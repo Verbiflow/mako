@@ -271,23 +271,46 @@ function statusBackstop(path: string): number {
  * `HEAD` names a branch (found in `tips`) or a commit. Undefined when the
  * files don't say, and the caller asks Git.
  */
-async function worktreeHead(path: string, tips: ReadonlyMap<string, string>): Promise<string | undefined> {
-  try {
-    const gitDir = await worktreeGitDir(path)
-    if (!gitDir) return undefined
-    const head = (await readFile(join(gitDir, "HEAD"), "utf8")).trim()
-    if (head.startsWith("ref: refs/heads/")) return tips.get(head.slice("ref: refs/heads/".length))
-    return /^[0-9a-f]{40,64}$/.test(head) ? head : undefined
-  } catch {
-    return undefined
-  }
+async function worktreeHead(path: string, tips: ReadonlyMap<string, string>, reads = new PassReads()): Promise<string | undefined> {
+  const head = await reads.head(path)
+  if (head === undefined) return undefined
+  if (head.startsWith("ref: refs/heads/")) return tips.get(head.slice("ref: refs/heads/".length))
+  return /^[0-9a-f]{40,64}$/.test(head) ? head : undefined
 }
 
 /** The actual checked-out branch, which may differ from the branch recorded when this worktree was made. */
-async function worktreeBranch(path: string): Promise<string | undefined> {
-  const gitDir = await worktreeGitDir(path)
-  const head = gitDir && await readFile(join(gitDir, "HEAD"), "utf8").catch(() => "")
-  return head?.trim().startsWith("ref: refs/heads/") ? head.trim().slice("ref: refs/heads/".length) : undefined
+async function worktreeBranch(path: string, reads = new PassReads()): Promise<string | undefined> {
+  const head = await reads.head(path)
+  return head?.startsWith("ref: refs/heads/") ? head.slice("ref: refs/heads/".length) : undefined
+}
+
+/**
+ * What one summaries pass reads of each worktree's own files, read once in it: the folder its `.git` names and that
+ * folder's `HEAD`, and each repository's shared folder (`commonDirOf`). Four steps of a pass each want a worktree's
+ * branch or commit, and each read them again: with 300 worktrees a pass read every `.git` five times, every `HEAD`
+ * five times and the shared folder, synchronously, once a worktree, a pass every few seconds while windows are open
+ * (about 600 of the host's 1,440 file calls a second at rest, 2026-12-20). A pass is one moment: a HEAD that moves
+ * while it runs is the next pass's, as it was.
+ */
+class PassReads {
+  readonly #heads = new Map<string, Promise<string | undefined>>()
+  readonly #common = new Map<string, string>()
+
+  /** The worktree's `HEAD`, trimmed; undefined when its `.git` or its `HEAD` can't be read. */
+  head(path: string): Promise<string | undefined> {
+    let read = this.#heads.get(path)
+    if (!read) this.#heads.set(path, read = (async () => {
+      const gitDir = await worktreeGitDir(path)
+      return gitDir ? (await readFile(join(gitDir, "HEAD"), "utf8").catch(() => undefined))?.trim() : undefined
+    })())
+    return read
+  }
+
+  commonDir(repoRoot: string): string {
+    let common = this.#common.get(repoRoot)
+    if (common === undefined) this.#common.set(repoRoot, common = commonDirOf(repoRoot))
+    return common
+  }
 }
 
 /**
@@ -1605,7 +1628,7 @@ export class ThreadWorktreeService {
   }
 
   /** Watches each listed worktree's Git directory and each repository's, and lets go of the rest. */
-  private async watchSummaries(worktrees: readonly ThreadWorktree[]): Promise<void> {
+  private async watchSummaries(worktrees: readonly ThreadWorktree[], reads: PassReads): Promise<void> {
     if (this.summaryWatchesClosed) return
     const generation = this.summaryWatchGeneration
     const wanted = new Map<string, { gitDir: () => Promise<string | undefined>; paths: () => string[]; kind: StaleKind; markers: readonly string[]; roots: readonly string[] }>()
@@ -1614,13 +1637,13 @@ export class ThreadWorktreeService {
       const own = () => [worktree.path]
       wanted.set(worktree.path, { gitDir: () => worktreeGitDir(worktree.path), paths: own, kind: "status", markers: HEAD_MARKER, roots: [] })
       wanted.set(`index\0${worktree.path}`, { gitDir: () => worktreeGitDir(worktree.path), paths: own, kind: "index", markers: INDEX_MARKER, roots: [] })
-      const common = commonDirOf(worktree.repoRoot)
+      const common = reads.commonDir(worktree.repoRoot)
       let group = shared.get(common)
       if (!group) shared.set(common, group = { paths: [], roots: new Set(), branches: new Set() })
       group.paths.push(worktree.path)
       group.roots.add(worktree.repoRoot)
       group.branches.add(worktree.branch)
-      const current = await worktreeBranch(worktree.path)
+      const current = await worktreeBranch(worktree.path, reads)
       if (current) group.branches.add(current)
     }
     for (const [common, group] of shared) {
@@ -1735,7 +1758,8 @@ export class ThreadWorktreeService {
       for (const folder of active) if (folder.startsWith(prefix)) return true
       return false
     }
-    await this.watchSummaries(worktrees)
+    const reads = new PassReads()
+    await this.watchSummaries(worktrees, reads)
     this.summaryListed = worktrees
     this.places = new Map(worktrees.map((worktree) => [checkoutKey(worktree.path), worktree.path]))
     this.shared.follow(listed)
@@ -1755,7 +1779,7 @@ export class ThreadWorktreeService {
       unsaid.removed.add(path)
     }
     if (gone) this.keep()
-    await this.readListed(worktrees, worktrees, pullsOf, atWork)
+    await this.readListed(worktrees, worktrees, pullsOf, atWork, reads)
     const summaries = this.listedSummaries()
     await this.sayIfChanged(summaries)
     return summaries
@@ -1772,16 +1796,16 @@ export class ThreadWorktreeService {
    * way has another. A landing only a merge can tell, of a worktree nobody shows or works in, waits until the others
    * are read (`laterLandings`).
    */
-  private async readListed(all: readonly ThreadWorktree[], targets: readonly ThreadWorktree[], pullsOf: PullsOf | undefined, atWork: (worktree: ThreadWorktree) => boolean): Promise<void> {
+  private async readListed(all: readonly ThreadWorktree[], targets: readonly ThreadWorktree[], pullsOf: PullsOf | undefined, atWork: (worktree: ThreadWorktree) => boolean, reads = new PassReads()): Promise<void> {
     if (!targets.length) return this.laterLandings()
     const now = Date.now()
     const facts = new Map<string, RepositoryFacts>()
     // Pull requests are read at most once a minute a repository (`pullsIn`); one that changed is the worktree's event too.
     const pulls = new Map<string, PullsReading>()
     for (const repoRoot of new Set(targets.map((worktree) => worktree.repoRoot))) {
-      const known = await this.repositoryFacts(repoRoot, true, all)
+      const known = await this.repositoryFacts(repoRoot, true, all, reads)
       facts.set(repoRoot, known)
-      const reading: PullsReading = { pulls: this.pullsIn(repoRoot, pullsOf, await this.repositoryPoints(repoRoot, all, known)) }
+      const reading: PullsReading = { pulls: this.pullsIn(repoRoot, pullsOf, await this.repositoryPoints(repoRoot, all, known, reads)) }
       void reading.pulls.then((read) => {
         reading.read = { pulls: read }
         this.pullsSaid.set(repoRoot, read)
@@ -1792,7 +1816,7 @@ export class ThreadWorktreeService {
     await Promise.race([Promise.all([...pulls.values()].map((reading) => reading.pulls)), new Promise((resolve) => setImmediate(resolve))])
     const plans = await mapLimit(targets, 12, async (worktree) => {
       const known = facts.get(worktree.repoRoot)!
-      const head = await worktreeHead(worktree.path, known.tips)
+      const head = await worktreeHead(worktree.path, known.tips, reads)
       const refs = summaryRefs(worktree, known, head)
       const held = this.heldSummaries.get(worktree.path)
       // An event while it's read marks it again. One that says its files may have changed reads its status afresh: a
@@ -1898,9 +1922,9 @@ export class ThreadWorktreeService {
   }
 
   /** The same repository-wide input for full, stale and single-summary PR reads. */
-  private async repositoryPoints(repoRoot: string, worktrees: readonly ThreadWorktree[], facts: RepositoryFacts): Promise<RepositoryPoints> {
+  private async repositoryPoints(repoRoot: string, worktrees: readonly ThreadWorktree[], facts: RepositoryFacts, reads = new PassReads()): Promise<RepositoryPoints> {
     const points = await Promise.all(worktrees.filter(worktree => worktree.repoRoot === repoRoot).map(async worktree => ({
-      head: await worktreeHead(worktree.path, facts.tips), branch: await worktreeBranch(worktree.path),
+      head: await worktreeHead(worktree.path, facts.tips, reads), branch: await worktreeBranch(worktree.path, reads),
     })))
     return {
       heads: points.flatMap(point => point.head ? [point.head] : []),
@@ -1913,9 +1937,9 @@ export class ThreadWorktreeService {
    * `worktrees` are on, where new Threads start. Read from Git's files, which starts no process; a repository whose
    * files can't say (`storedFacts`) is asked of Git, every branch's commit with one `for-each-ref`.
    */
-  private async repositoryFacts(repoRoot: string, idle: boolean, worktrees: readonly Pick<ThreadWorktree, "repoRoot" | "branch" | "path">[]): Promise<RepositoryFacts> {
+  private async repositoryFacts(repoRoot: string, idle: boolean, worktrees: readonly Pick<ThreadWorktree, "repoRoot" | "branch" | "path">[], reads = new PassReads()): Promise<RepositoryFacts> {
     const point = this.starts.point(repoRoot, false).catch(() => null)
-    const stored = await this.storedFacts(repoRoot, worktrees).catch(() => undefined)
+    const stored = await this.storedFacts(repoRoot, worktrees, reads).catch(() => undefined)
     if (stored) return { ...stored, point: await point }
     const read = (args: string[]) => (idle ? this.git.idleOutput(repoRoot, args) : this.git.readOutput(repoRoot, args))
     const [into, refs] = await Promise.all([
@@ -1930,7 +1954,7 @@ export class ThreadWorktreeService {
    * The main checkout's branch and the commits of the branches `worktrees` are on, from the repository's files.
    * Undefined when they can't say: no HEAD to read, a branch with no commit yet, refs kept another way.
    */
-  private async storedFacts(repoRoot: string, worktrees: readonly Pick<ThreadWorktree, "repoRoot" | "branch" | "path">[]): Promise<Pick<RepositoryFacts, "into" | "tips"> | undefined> {
+  private async storedFacts(repoRoot: string, worktrees: readonly Pick<ThreadWorktree, "repoRoot" | "branch" | "path">[], reads: PassReads): Promise<Pick<RepositoryFacts, "into" | "tips"> | undefined> {
     const gitDir = await locateGitDir(repoRoot)
     const head = gitDir ? await gitFileText(join(gitDir, "HEAD")) : undefined
     if (!head) return undefined
@@ -1940,10 +1964,10 @@ export class ThreadWorktreeService {
     await Promise.all(worktrees.map(async (worktree) => {
       if (worktree.repoRoot !== repoRoot) return
       branches.add(worktree.branch)
-      const on = await worktreeBranch(worktree.path)
+      const on = await worktreeBranch(worktree.path, reads)
       if (on) branches.add(on)
     }))
-    const stored = await storedRefs(commonDirOf(repoRoot), [...branches].map((branch) => `refs/heads/${branch}`))
+    const stored = await storedRefs(reads.commonDir(repoRoot), [...branches].map((branch) => `refs/heads/${branch}`))
     if (!stored || (into && !stored.has(`refs/heads/${into}`))) return undefined
     return { into, tips: new Map([...stored].map(([ref, commit]) => [ref.slice("refs/heads/".length), commit])) }
   }
