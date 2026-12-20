@@ -9,7 +9,7 @@ import { rowUnitKey } from "./record-rows.js"
 import { openReadOnly } from "./read-only-sqlite.js"
 import { writersOf, type RecordWriter, type SessionWriters, SessionWritersSchema, type WriterEvidence } from "./record-writers.js"
 import type { RecordRef } from "./entries.js"
-import { FingerprintSchema, SessionAtSchema, SessionLayoutSchema, VersionKindSchema, WRITERS } from "./record-units.js"
+import { FingerprintSchema, SessionAtSchema, SessionLayoutSchema, VersionKindSchema, WRITERS, SessionRowSchema } from "./record-units.js"
 
 /**
  * What other parts of Mako read of the record store without opening it as a `RecordStore`: on a read-only connection
@@ -40,6 +40,7 @@ export function recordedPaths(folder: string): Map<string, RecordedPath> {
   }
 }
 
+const SessionByPathSchema = z.lazy(() => z.object({ id: z.number(), harness: z.string(), nativeId: z.string() }).optional())
 /**
  * Every harness version that wrote the session the catalog read at `path`
  * (`RecordStore.writers`), read without writing: what the host's continuation
@@ -52,7 +53,7 @@ export function recordWritersAt(folder: string, path: string): { harness: string
   if (!existsSync(file)) return null
   const { database } = openReadOnly(file, { timeout: 5_000 })
   try {
-    const session = z.object({ id: z.number(), harness: z.string(), nativeId: z.string() }).optional().parse(database.prepare(`
+    const session = SessionByPathSchema.parse(database.prepare(`
       SELECT s.id, s.harness, s.native_id AS nativeId FROM session_paths p JOIN sessions s ON s.id = p.session WHERE p.path = ?`).get(path))
     if (!session) return null
     const kept = FingerprintSchema.optional().parse(database.prepare("SELECT fingerprint FROM marks WHERE session = ? AND name = ?").get(session.id, WRITERS))
@@ -62,6 +63,8 @@ export function recordWritersAt(folder: string, path: string): { harness: string
   }
 }
 
+const WriterColumnsSchema = z.lazy(() => z.object({ writer: z.string().nullable(), writer_source: z.enum(["record", "observed"]).nullable() }).optional())
+const FileUnitPathSchema = z.lazy(() => z.object({ id: z.number(), seen_path: z.string().nullable() }).array())
 /**
  * Which harness version wrote the bytes an entry names (`Entry.record`),
  * read from a record store without writing: what counts an unread record
@@ -124,7 +127,7 @@ export class RecordWriterLookup {
   private session(harness: string, nativeId: string): LookupSession | null {
     const key = `${harness}\n${nativeId}`
     if (this.sessions.has(key)) return this.sessions.get(key) ?? null
-    const found = z.object({ id: z.number(), layout: z.string().nullable() }).optional().parse(this.db.prepare("SELECT id, layout FROM sessions WHERE harness = ? AND native_id = ?").get(harness, nativeId))
+    const found = SessionRowSchema.parse(this.db.prepare("SELECT id, layout FROM sessions WHERE harness = ? AND native_id = ?").get(harness, nativeId))
     let session: LookupSession | null = null
     if (found) {
       const kept = FingerprintSchema.optional().parse(this.db.prepare("SELECT fingerprint FROM marks WHERE session = ? AND name = ?").get(found.id, WRITERS))
@@ -133,7 +136,7 @@ export class RecordWriterLookup {
       const layout = found.layout ? SessionLayoutSchema.parse(JSON.parse(found.layout)) : null
       const files = new Map<string, number>()
       if (writers.length > 1)
-        for (const unit of z.object({ id: z.number(), seen_path: z.string().nullable() }).array().parse(this.db.prepare("SELECT u.id, u.seen_path FROM session_units su JOIN units u ON u.id = su.unit WHERE su.session = ? AND u.role = 'file'").all(found.id)))
+        for (const unit of FileUnitPathSchema.parse(this.db.prepare("SELECT u.id, u.seen_path FROM session_units su JOIN units u ON u.id = su.unit WHERE su.session = ? AND u.role = 'file'").all(found.id)))
           if (unit.seen_path) files.set(plainRecordPath(unit.seen_path), unit.id)
       session = { writers, roots: Object.entries(layout?.roots ?? {}).map(([name, path]) => ({ name, path })), files, ...parsed?.evidence?.source === "range" && parsed.evidence.upTo && { upTo: parsed.evidence.upTo, ...parsed.evidence.bound && { bound: parsed.evidence.bound } } }
     }
@@ -142,8 +145,7 @@ export class RecordWriterLookup {
   }
 
   private newestWriter(unit: number): RecordWriter | null {
-    const row = z.object({ writer: z.string().nullable(), writer_source: z.enum(["record", "observed"]).nullable() }).optional()
-      .parse(this.db.prepare("SELECT writer, writer_source FROM versions WHERE unit = ? AND writer IS NOT NULL ORDER BY seq DESC LIMIT 1").get(unit))
+    const row = WriterColumnsSchema.parse(this.db.prepare("SELECT writer, writer_source FROM versions WHERE unit = ? AND writer IS NOT NULL ORDER BY seq DESC LIMIT 1").get(unit))
     return row?.writer && row.writer_source ? { version: row.writer.split(" ").at(-1)!, source: row.writer_source } : null
   }
 }

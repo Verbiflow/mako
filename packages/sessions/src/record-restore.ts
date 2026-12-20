@@ -1476,8 +1476,10 @@ async function prepareFile(places: RootPlaces, unit: Pick<UnitRow, "key" | "seen
 
 // Moving paths
 
+const TextSchema = z.string()
+
 function movedValue(places: RootPlaces, value: RecordValue): RecordValue {
-  const text = z.string().safeParse(value)
+  const text = TextSchema.safeParse(value)
   return text.success ? places.moved(text.data) : value
 }
 

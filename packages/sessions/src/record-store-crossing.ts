@@ -144,6 +144,13 @@ const RemoteHeadSchema = z.lazy(() => z.object({ head: z.number() }).optional())
 /** The units a newest-only store's export numbered past a gap, by `<remote>\n<session>\n<unit key>`: the remote's number for the first version it sent, and the shift from this store's numbers. */
 type Renumbered = { from: number; shift: number }
 
+const HeldVersionSchema = z.lazy(() => z.object({ kind: VersionKindSchema, chunks: z.instanceof(Uint8Array) }).optional())
+const PulledSchema = z.lazy(() => z.object({ pulled: z.number() }).optional())
+const RemoteVersionsSchema = z.lazy(() => z.object({ versions: z.number().nullable() }))
+const PushedRowSchema = z.lazy(() => z.object({ harness: z.string(), nativeId: z.string(), capture: z.number(), at: z.number() }).array())
+const MarkRowSchema = z.lazy(() => z.object({ name: z.string(), fingerprint: z.string() }).array())
+const UnitHeadKeySchema = z.lazy(() => z.object({ key: z.string(), head: z.number() }).array())
+
 export class RecordStoreCrossing extends RecordStoreCore {
   /** What `exportSteps` numbered past a gap, for `remoteHolds` to note once the remote took it. */
   private readonly renumbered = new Map<string, Renumbered>()
@@ -165,8 +172,7 @@ export class RecordStoreCrossing extends RecordStoreCore {
   holdings(harness: string, nativeId: string): RecordHoldings {
     const session = this.sessionId(harness, nativeId, false)
     if (session === null) return {}
-    const units = z.object({ key: z.string(), head: z.number() }).array()
-      .parse(this.prepared("SELECT u.key, u.head FROM session_units su JOIN units u ON u.id = su.unit WHERE su.session = ?").all(session))
+    const units = UnitHeadKeySchema.parse(this.prepared("SELECT u.key, u.head FROM session_units su JOIN units u ON u.id = su.unit WHERE su.session = ?").all(session))
     return Object.fromEntries(units.map((unit) => [unit.key, unit.head]))
   }
 
@@ -213,8 +219,7 @@ export class RecordStoreCrossing extends RecordStoreCore {
         const next = unitsFrom(page.units, after.unit + 1)
         through = page.units[next + EXPORT_UNITS_A_READ - 1]
         listed = JSON.stringify(page.units.slice(from, through === undefined ? undefined : next + EXPORT_UNITS_A_READ))
-      } else through = z.object({ unit: z.number() }).optional()
-        .parse(this.committedRead("SELECT unit FROM session_units WHERE session = ? AND unit > ? ORDER BY unit LIMIT 1 OFFSET ?").get(found.id, after.unit, EXPORT_UNITS_A_READ - 1))?.unit
+      } else through = HeldThroughSchema.parse(this.committedRead("SELECT unit FROM session_units WHERE session = ? AND unit > ? ORDER BY unit LIMIT 1 OFFSET ?").get(found.id, after.unit, EXPORT_UNITS_A_READ - 1))?.unit
       // A newest-only store sends each unit from its newest whole version on: what came before it, a reader never reads.
       const newest = this.newestOnly ? "AND v.seq >= coalesce((SELECT max(w.seq) FROM versions w WHERE w.unit = u.id AND w.seq <= u.head AND w.kind != 'append'), 0)" : ""
       // Units given are looked up one by one, the list first: a range of the session's would pass over all between them.
@@ -283,8 +288,7 @@ export class RecordStoreCrossing extends RecordStoreCore {
 
   /** What a bundle of the session carries besides its units: its layout, and its marks but the stamp naming one machine's files. */
   private sessionHead(session: number, harness: string, nativeId: string, layout: string): Omit<RecordBundle, "units"> {
-    const marks = z.object({ name: z.string(), fingerprint: z.string() }).array()
-      .parse(this.committedRead("SELECT name, fingerprint FROM marks WHERE session = ? AND name != ?").all(session, HELD_STAMP))
+    const marks = MarkRowSchema.parse(this.committedRead("SELECT name, fingerprint FROM marks WHERE session = ? AND name != ?").all(session, HELD_STAMP))
     return { harness, nativeId, layout: SessionLayoutSchema.parse(JSON.parse(layout)), marks: Object.fromEntries(marks.map((mark) => [mark.name, mark.fingerprint])) }
   }
 
@@ -433,8 +437,7 @@ export class RecordStoreCrossing extends RecordStoreCore {
 
   /** What `remote` holds whole of each session, by the capture its last whole push took (`notePushed`), and when. */
   pushed(remote: string): Map<string, { capture: number; at: number }> {
-    const rows = z.object({ harness: z.string(), nativeId: z.string(), capture: z.number(), at: z.number() }).array()
-      .parse(this.prepared("SELECT s.harness, s.native_id AS nativeId, p.capture, p.at FROM remote_pushed p JOIN sessions s ON s.id = p.session WHERE p.remote = ?").all(remote))
+    const rows = PushedRowSchema.parse(this.prepared("SELECT s.harness, s.native_id AS nativeId, p.capture, p.at FROM remote_pushed p JOIN sessions s ON s.id = p.session WHERE p.remote = ?").all(remote))
     return new Map(rows.map((row) => [`${row.harness}\n${row.nativeId}`, { capture: row.capture, at: row.at }]))
   }
 
@@ -504,8 +507,7 @@ export class RecordStoreCrossing extends RecordStoreCore {
       units.push({ key: unit.key, head: unit.head, content })
     }
     for (let after = 0; ;) {
-      const through = HeldThroughSchema
-        .parse(this.committedRead("SELECT unit FROM session_units WHERE session = ? AND unit > ? ORDER BY unit LIMIT 1 OFFSET ?").get(found.id, after, HELD_UNITS_A_READ - 1))?.unit
+      const through = HeldThroughSchema.parse(this.committedRead("SELECT unit FROM session_units WHERE session = ? AND unit > ? ORDER BY unit LIMIT 1 OFFSET ?").get(found.id, after, HELD_UNITS_A_READ - 1))?.unit
       const rows = HeldContentRowSchema.array().parse(this.committedRead(`SELECT u.id, u.key, u.head + coalesce(r.shift, 0) AS head, v.kind, v.chunks
           FROM session_units su JOIN units u ON u.id = su.unit
           LEFT JOIN remote_session_units r ON r.remote = ? AND r.session = su.session AND r.unit = u.id
@@ -547,7 +549,7 @@ export class RecordStoreCrossing extends RecordStoreCore {
    * comparison goes a session at a time between other work.
    */
   remoteVersionCount(remote: string, harness: string, nativeId: string): number {
-    return z.object({ versions: z.number().nullable() }).parse(this.prepared("SELECT sum(r.head + 1 + r.shift) AS versions FROM remote_session_units r JOIN sessions s ON s.id = r.session WHERE r.remote = ? AND s.harness = ? AND s.native_id = ?").get(remote, harness, nativeId)).versions ?? 0
+    return RemoteVersionsSchema.parse(this.prepared("SELECT sum(r.head + 1 + r.shift) AS versions FROM remote_session_units r JOIN sessions s ON s.id = r.session WHERE r.remote = ? AND s.harness = ? AND s.native_id = ?").get(remote, harness, nativeId)).versions ?? 0
   }
 
   /** `remote` no longer holds the session whole as of any capture: its next push goes through to its newest. */
@@ -563,7 +565,7 @@ export class RecordStoreCrossing extends RecordStoreCore {
   pulledThrough(remote: string, harness: string, nativeId: string): number {
     const session = this.sessionId(harness, nativeId, false)
     if (session === null) return 0
-    return z.object({ pulled: z.number() }).optional().parse(this.prepared("SELECT pulled FROM remote_sessions WHERE remote = ? AND session = ?").get(remote, session))?.pulled ?? 0
+    return PulledSchema.parse(this.prepared("SELECT pulled FROM remote_sessions WHERE remote = ? AND session = ?").get(remote, session))?.pulled ?? 0
   }
 
   /** `head` in this store's numbers, and `shift` set anew: what a newest-only export numbered past a gap (`exportSteps`). */
@@ -795,7 +797,7 @@ export class RecordStoreCrossing extends RecordStoreCore {
     if (!unit) return undefined
     const version = this.prepared("SELECT kind, chunks FROM versions WHERE unit = ? AND seq = ?")
     const local = (seq: number) => {
-      const held = z.object({ kind: VersionKindSchema, chunks: z.instanceof(Uint8Array) }).optional().parse(version.get(unit.id, seq))
+      const held = HeldVersionSchema.parse(version.get(unit.id, seq))
       return held && { kind: held.kind, chunks: Buffer.from(held.chunks).toString("hex") }
     }
     if (!shifted) return { head: unit.head, version: local }

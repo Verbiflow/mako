@@ -142,6 +142,8 @@ export const SizedVersionSchema = z.lazy(() => z.object({ kind: VersionKindSchem
 export const NewestSeqSchema = z.lazy(() => z.object({ seq: z.number().nullable() }))
 export const ChunkPlaceSchema = z.object({ pack: z.number(), offset: z.number(), stored: z.number(), size: z.number(), codec: z.union([z.literal(0), z.literal(1)]) })
 
+const RootRowSchema = z.lazy(() => z.object({ root: z.string() }).array())
+
 export class RecordStoreCore {
   readonly folder: string
   protected readonly db: DatabaseSync
@@ -512,7 +514,7 @@ export class RecordStoreCore {
 
   /** The roots a session's units are named under (`codex:sessions/…` is under `codex`). */
   protected unitRoots(session: number): string[] {
-    const rows = z.object({ root: z.string() }).array().parse(this.prepared("SELECT DISTINCT substr(u.key, 1, instr(u.key, ':') - 1) AS root FROM session_units s JOIN units u ON u.id = s.unit WHERE s.session = ? AND instr(u.key, ':') > 1").all(session))
+    const rows = RootRowSchema.parse(this.prepared("SELECT DISTINCT substr(u.key, 1, instr(u.key, ':') - 1) AS root FROM session_units s JOIN units u ON u.id = s.unit WHERE s.session = ? AND instr(u.key, ':') > 1").all(session))
     return rows.map((row) => row.root)
   }
 }

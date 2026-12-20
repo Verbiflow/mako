@@ -246,6 +246,8 @@ interface Taking {
   writers: CaptureReport["writers"]
 }
 
+const LayoutRowSchema = z.lazy(() => z.object({ layout: z.string().nullable() }).optional())
+
 export class RecordStoreCapture extends RecordStoreCrossing {
   /** What each capture in progress observed of its session's writers. */
   private readonly takings = new WeakMap<CaptureReport, Taking>()
@@ -269,7 +271,7 @@ export class RecordStoreCapture extends RecordStoreCrossing {
    */
   private layoutKept(session: number, home: string, records: SessionRecords): SessionLayout {
     const layout = layoutOf(home, records)
-    const found = z.object({ layout: z.string().nullable() }).optional().parse(this.prepared("SELECT layout FROM sessions WHERE id = ?").get(session))
+    const found = LayoutRowSchema.parse(this.prepared("SELECT layout FROM sessions WHERE id = ?").get(session))
     if (!found?.layout) return layout
     const before = SessionLayoutSchema.parse(JSON.parse(found.layout))
     extendLayout(layout, before, new Set(this.unitRoots(session)))
