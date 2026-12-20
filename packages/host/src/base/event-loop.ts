@@ -135,7 +135,9 @@ export class EventLoopWatch implements HostWork {
   private due = 0
   private lingerUntil = 0
   private loggedAt = -Infinity
+  /** Holds since the last line, and how long they held it together: said in the next line, or once the watch stops. */
   private unlogged = 0
+  private unloggedMs = 0
   private stopped = false
   private readonly heldLong: ((ms: number) => void) | undefined
   private readonly longMs: number
@@ -206,12 +208,21 @@ export class EventLoopWatch implements HostWork {
     this.stopped = true
     clearTimeout(this.timer)
     this.timer = undefined
+    this.sayUnlogged()
   }
 
   private watch(): void {
     if (this.timer) return
     this.lastCheck = performance.now()
     this.schedule()
+  }
+
+  /** Holds the throttle kept out of a line, said as one once the watch stops rather than lost. */
+  private sayUnlogged(): void {
+    if (!this.unlogged) return
+    hostWarn("loop", "more holds since the last line", { holds: this.unlogged, heldMs: Math.round(this.unloggedMs) })
+    this.unlogged = 0
+    this.unloggedMs = 0
   }
 
   private schedule(): void {
@@ -227,7 +238,10 @@ export class EventLoopWatch implements HostWork {
     if (late >= this.heldMs) this.held(this.lastCheck, now, late)
     this.lastCheck = now
     if (this.open.size > 0 || now < this.lingerUntil) this.schedule()
-    else this.timer = undefined
+    else {
+      this.timer = undefined
+      this.sayUnlogged()
+    }
   }
 
   /**
@@ -252,14 +266,16 @@ export class EventLoopWatch implements HostWork {
     if (this.holds.length > RECENT_HOLDS) this.holds.shift()
     if (to - this.loggedAt < LOG_EVERY_MS) {
       this.unlogged += 1
+      this.unloggedMs += ms
       return
     }
     hostWarn("loop", "event loop held", {
       ms: hold.ms,
       during: during.join(", ") || "no named work",
-      ...(this.unlogged > 0 && { alsoHeldSinceLastLine: this.unlogged }),
+      ...(this.unlogged > 0 && { alsoHeldSinceLastLine: this.unlogged, alsoHeldMs: Math.round(this.unloggedMs) }),
     })
     this.loggedAt = to
     this.unlogged = 0
+    this.unloggedMs = 0
   }
 }
