@@ -106,13 +106,6 @@ function parseJson<T>(
   }
 }
 
-function openDatabase(stores: NativeStores, path: string): DatabaseSync | null {
-  try {
-    return stores.open(path, { timeout: READ_BUSY_TIMEOUT_MS })
-  } catch {
-    return null
-  }
-}
 
 /**
  * One aggregate over the header table stands in for the whole listing:
@@ -250,7 +243,7 @@ export class CursorDesktopStore {
    */
   private keyKinds(): string[] {
     if (this.kinds && Date.now() - this.kinds.at < KEY_KINDS_TRUST_MS) return this.kinds.list
-    const db = openDatabase(this.stores, this.databasePath)
+    const db = this.stores.openIfReadable(this.databasePath, { timeout: READ_BUSY_TIMEOUT_MS })
     if (!db) return []
     try {
       const next = db.prepare("SELECT key FROM cursorDiskKV WHERE key > ? ORDER BY key LIMIT 1")
@@ -283,7 +276,7 @@ export class CursorDesktopStore {
 
   async discover(): Promise<NativeFile[]> {
     const storeBytes = (await stat(this.databasePath).catch(() => null))?.size
-    const db = openDatabase(this.stores, this.databasePath)
+    const db = this.stores.openIfReadable(this.databasePath, { timeout: READ_BUSY_TIMEOUT_MS })
     if (!db) return []
     try {
       // A write anywhere in the database re-runs discovery; when no header
@@ -332,7 +325,7 @@ export class CursorDesktopStore {
   async stat(path: string): Promise<NativeFile | null> {
     const id = this.id(path)
     const info = id ? await stat(this.databasePath).catch(() => null) : null
-    const db = info && openDatabase(this.stores, this.databasePath)
+    const db = info && this.stores.openIfReadable(this.databasePath, { timeout: READ_BUSY_TIMEOUT_MS })
     if (!id || !info || !db) return null
     try {
       const parsed = HeaderStamp.safeParse(
@@ -349,7 +342,7 @@ export class CursorDesktopStore {
   /** The composer's record and its bubbles, as a read takes them: `octet_length` reads each row's size from its header, not its value. */
   async recordBytes(path: string): Promise<number | null> {
     const id = this.id(path)
-    const db = id ? openDatabase(this.stores, this.databasePath) : null
+    const db = id ? this.stores.openIfReadable(this.databasePath, { timeout: READ_BUSY_TIMEOUT_MS }) : null
     if (!id || !db) return null
     try {
       const row = db
@@ -366,7 +359,7 @@ export class CursorDesktopStore {
   async peek(file: NativeFile): Promise<ThreadRef | null> {
     const id = this.id(file.path)
     if (!id) return null
-    const db = openDatabase(this.stores, this.databasePath)
+    const db = this.stores.openIfReadable(this.databasePath, { timeout: READ_BUSY_TIMEOUT_MS })
     if (!db) return null
     try {
       const row = db
@@ -448,7 +441,7 @@ export class CursorDesktopStore {
     if (!info) return null
     const ref = await this.peek({ path, bytes: 0, mtimeMs: info.mtimeMs })
     if (!ref) return null
-    const db = openDatabase(this.stores, this.databasePath)
+    const db = this.stores.openIfReadable(this.databasePath, { timeout: READ_BUSY_TIMEOUT_MS })
     if (!db) return null
     try {
       const composer: RecordRef = { rows: [{ table: "cursorDiskKV", key: { key: `composerData:${id}` } }] }

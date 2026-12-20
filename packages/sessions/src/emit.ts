@@ -27,13 +27,14 @@ import { AGENT_PLAN_TOOL } from "./tool-identity.js"
 import { DatabaseSync } from "node:sqlite"
 import type { NativeStores } from "./read-only-sqlite.js"
 import { devinCliDirectory } from "./providers/devin-location.js"
+import { OPENCODE_IMPORTED_MODEL } from "./providers/opencode.js"
 
 export interface EmitResult {
   sessionId: string
   path: string
 }
 
-export interface EmitOptions {
+interface EmitOptions {
   cwd?: string
   home?: string
   /** The provider's own root when an account moves it (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`). */
@@ -488,20 +489,13 @@ export async function emitDevinSession(
   return { sessionId, path: `${path}#${sessionId}` }
 }
 
-export interface OpenCodeImport {
+interface OpenCodeImport {
   sessionId: string
   /** The working directory the session belongs to. */
   directory: string
   /** The body `opencode session import` takes. */
   document: unknown
 }
-
-/**
- * The model imported assistant turns name. OpenCode refuses an assistant turn
- * without one, has no such model, and resumes the session on the user's
- * default; Mako's reader shows no model for these turns.
- */
-export const OPENCODE_IMPORTED_MODEL = { id: "imported", providerID: "imported" } as const
 
 const OPENCODE_ID_ALPHABET =
   "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"

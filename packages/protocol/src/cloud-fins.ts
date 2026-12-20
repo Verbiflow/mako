@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { ContinueRepositorySchema } from "./continue-rows.js"
 import { namedUuid } from "./continues.js"
+import { canonicalJson } from "./canonical-json.js"
 import type { Json } from "./ids.js"
 
 /** Account admission for a Fin's cloud machine. A reading is an explanation, never a grant to allocate. */
@@ -170,20 +171,14 @@ export type CloudFinLaunch = {
  * written). Any change to what it launches is another digest, so a start can't be repeated with other work.
  */
 export async function cloudFinInputSha256(launch: CloudFinLaunch): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical(launch)))
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonicalJson(launch)))
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("")
 }
 
-function canonical(value: Json | CloudFinLaunch | undefined): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`
-  if (value instanceof Object)
-    return `{${Object.entries(value).filter(([, each]) => each !== undefined).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)).map(([key, each]) => `${JSON.stringify(key)}:${canonical(each)}`).join(",")}}`
-  return JSON.stringify(value)
-}
 
 /** The owner generations and exact checkout are part of the reservation, even after a lost reply. */
 export async function finMoveDigest({ moving, repository, folder, harness }: Pick<CloudFinPlace, "moving" | "repository" | "folder" | "harness">): Promise<string> {
   if (!moving || !folder) throw new Error("A Fin move needs a destination and its original start.")
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical({ moving, repository, folder, harness })))
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonicalJson({ moving, repository, folder, harness })))
   return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("")
 }

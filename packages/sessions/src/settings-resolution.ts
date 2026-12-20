@@ -14,7 +14,7 @@ import {
   type SettingsPreference,
 } from "./settings.js"
 
-export interface ResolveSessionSettingsInput {
+interface ResolveSessionSettingsInput {
   models: readonly SessionModel[]
   context: "new" | "existing"
   phase?: "launch" | "turn"

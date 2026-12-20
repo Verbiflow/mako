@@ -27,7 +27,7 @@ export function claudeCompactSummary(text: string): string {
  * A `local_command` record: the slash command a user ran in the terminal
  * (`/model`), or what it printed.
  */
-export type ClaudeLocalCommand =
+type ClaudeLocalCommand =
   | { kind: "command"; command: string }
   | { kind: "output"; output: string; failed: boolean }
 

@@ -54,7 +54,7 @@ export interface ChildCompleteness {
   slowestList?: { path: string; ms: number }
 }
 
-export interface CompletenessOptions {
+interface CompletenessOptions {
   /** Read each located child and each parent; off lists links only. */
   decode?: boolean
   /** Stop after this many sessions with children. */

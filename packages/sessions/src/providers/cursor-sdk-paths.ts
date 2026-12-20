@@ -106,7 +106,7 @@ export function cursorLegacyIdentity(origin: CursorStoreOrigin, nativeId: string
 }
 
 /** Every `chats/<workspace>/<session>/store.db` holding this session id. */
-export function cursorChatStores(chatsRoot: string, sessionId: string): string[] {
+function cursorChatStores(chatsRoot: string, sessionId: string): string[] {
   let workspaces: string[]
   try {
     workspaces = readdirSync(chatsRoot)

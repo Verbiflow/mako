@@ -2,7 +2,7 @@ import type { ChildProcess } from "node:child_process"
 import type { LogFields, LogLevel } from "./process-log.js"
 
 /** The serving sync daemon's backfill passes (`daemon-main.ts`): begun once discovery is in, ended when it stops. */
-export interface BackfillPasses {
+interface BackfillPasses {
   /** Start a pass now and one `everyMs` after each ends, never two at once. Nothing, once stopped. */
   start(): void
   /** Start no more, and end the one running. Holds whenever it's said: a `start` after it starts nothing. */

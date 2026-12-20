@@ -176,7 +176,7 @@ export async function claimDaemon(
  * and each piece woke Electron's main loop: a 7 MB thread took 200 ms to
  * cross from the worker that had it ready in 45. A port posts it whole.
  */
-export interface DaemonLink {
+interface DaemonLink {
   send(frame: string): void
   onFrame(listener: (raw: string) => void): void
   /** Fires when the link ends, with the error that ended it when one did. */
@@ -245,7 +245,7 @@ function hiddenLink(link: DaemonLink, held: HeldPrints | null): DaemonLink {
   }
 }
 
-export function portLink(port: DaemonPort, frameLimit: number): DaemonLink {
+function portLink(port: DaemonPort, frameLimit: number): DaemonLink {
   let closed = false
   const closeListeners = new Set<() => void>()
   const close = () => {
@@ -279,14 +279,14 @@ export function portLink(port: DaemonPort, frameLimit: number): DaemonLink {
  * and why it retires. The detached reader keeps these lines in `syncd.log`
  * (`daemon-main.ts`); nothing else is told why a reader went away.
  */
-export type DaemonLogger = (
+type DaemonLogger = (
   level: "info" | "warn" | "error",
   message: string,
   fields?: Record<string, string | number | boolean | undefined>
 ) => void
 
 /** Why a serving catalog retires: its last client left long enough ago, its memory stayed over its limits with its uploads shed (`MemoryGuard`), discovery failed, or a client asked (a newer build, or a host that saw its memory). */
-export type DaemonRetireReason = "no clients" | "memory" | "asked" | "discovery failed"
+type DaemonRetireReason = "no clients" | "memory" | "asked" | "discovery failed"
 
 /** Serve one catalog over the socket. Resolves once listening. */
 export interface ServeCatalogOptions {
@@ -664,7 +664,7 @@ export async function serveCatalog(
  * catalog running on a worker thread of the process that reads it. Serving
  * stops on `close`, on `retire`, or when the port closes.
  */
-export interface PortServer {
+interface PortServer {
   close(): void
   onClose(listener: () => void): void
 }

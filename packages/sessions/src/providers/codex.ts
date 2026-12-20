@@ -24,7 +24,6 @@ import { ownedRows, type RecordPlace, type RecordRoot, type SessionRecords } fro
 import type { ChildTranscript } from "../children.js"
 import { CodexChildren } from "./codex-children.js"
 import { stat, rm } from "node:fs/promises"
-import type { SQLOutputValue } from "node:sqlite"
 import { encodeRow } from "../record-rows.js"
 import type { NativeStores } from "../read-only-sqlite.js"
 import { titleFrom, type DecodedBlock, type Thread, type DecodedEntry, type ThreadRef, type ThreadTail, type TurnUsage } from "../format.js"
@@ -46,6 +45,7 @@ import { CodexRollouts, namedRollout, rolloutName, rolloutThread } from "./codex
 import { EntrySink, type TurnState } from "../entry-sink.js"
 import type { Entry } from "../entries.js"
 import { codexFork } from "./codex-fork.js"
+import { numberValue, stringValue } from "../json-value.js"
 
 interface CodexThreadMetadata {
   rolloutPath?: string
@@ -80,19 +80,6 @@ const MAX_MARKS = 4096
 
 interface CodexTranslator extends RecordTranslator {
   readonly needsReset: boolean
-}
-
-function sqliteText(value: SQLOutputValue | undefined): string | undefined {
-  return Object.prototype.toString.call(value) === "[object String]"
-    ? String(value)
-    : undefined
-}
-
-function sqliteNumber(value: SQLOutputValue | undefined): number | undefined {
-  if (Object.prototype.toString.call(value) !== "[object Number]")
-    return undefined
-  const number = Number(value)
-  return Number.isFinite(number) ? number : undefined
 }
 
 const FILED_ROLLOUT = /^(.*?)(?:sessions\/\d{4}\/\d{2}\/\d{2}|archived_sessions)\/(rollout-(\d{4})-(\d{2})-(\d{2})T[^/]+\.jsonl)$/
@@ -172,8 +159,8 @@ export class CodexProvider implements SessionProvider {
       const database = this.stores.open(this.metadataPath)
       try {
         const row = database.prepare("SELECT model, reasoning_effort FROM threads WHERE id = ?").get(id)
-        const model = sqliteText(row?.model)
-        const effort = sqliteText(row?.reasoning_effort)
+        const model = stringValue(row?.model)
+        const effort = stringValue(row?.reasoning_effort)
         if (!model && !effort) return undefined
         return { ...model && { model }, ...effort && { options: { effort } } }
       } finally {
@@ -216,16 +203,16 @@ export class CodexProvider implements SessionProvider {
         if (this.metadataMtime !== mtime) return this.metadata.get(id)
         this.metadataKnown.add(id)
         if (!row) return undefined
-        const updatedAtMs = sqliteNumber(row.updated_at_ms)
-        const storedTitle = sqliteText(row.title)
+        const updatedAtMs = numberValue(row.updated_at_ms)
+        const storedTitle = stringValue(row.title)
         const conciseTitle =
           storedTitle && !storedTitle.includes("\n") && storedTitle.length <= 80
             ? titleFrom(storedTitle)
             : undefined
         const metadata = {
-          rolloutPath: sqliteText(row.rollout_path),
-          title: titleFrom(sqliteText(row.name)) ?? conciseTitle,
-          cwd: sqliteText(row.cwd),
+          rolloutPath: stringValue(row.rollout_path),
+          title: titleFrom(stringValue(row.name)) ?? conciseTitle,
+          cwd: stringValue(row.cwd),
           updatedAt: updatedAtMs
             ? new Date(updatedAtMs).toISOString()
             : undefined,
@@ -278,8 +265,8 @@ export class CodexProvider implements SessionProvider {
       const database = this.stores.open(this.metadataPath)
       try {
         for (const row of database.prepare("SELECT id, name FROM threads WHERE name IS NOT NULL AND name != ''").all()) {
-          const id = sqliteText(row.id)
-          const name = sqliteText(row.name)
+          const id = stringValue(row.id)
+          const name = stringValue(row.name)
           if (id && name) names.set(id, name)
         }
       } finally {
@@ -306,8 +293,8 @@ export class CodexProvider implements SessionProvider {
       const rows = query.all(ref.nativeId)
       const row = rows[0]
       if (!row) return
-      const name = sqliteText(row.name)
-      const named = sqliteText(row.rollout_path)
+      const name = stringValue(row.name)
+      const named = stringValue(row.rollout_path)
       if (!named || !isAbsolute(named)) throw new Error("Missing rollout path")
       // Codex keeps the plain path when compressing a rollout. A competing
       // plain file is ambiguous even when the names otherwise agree.

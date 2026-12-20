@@ -4,7 +4,8 @@ import { dirname, join, relative } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { recordChunks } from "../packages/sessions/src/record-files.ts"
-import { RecordStore, type RestoreReport } from "../packages/sessions/src/record-store.ts"
+import { RecordStore } from "../packages/sessions/src/record-store.ts"
+import type { RestoreReport } from "../packages/sessions/src/record-restore.ts"
 import { storeReader } from "./decode-compare.ts"
 
 /**

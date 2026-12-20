@@ -68,7 +68,8 @@ import { EVIDENCE_RULES, type WriterEvidence } from "./record-writers.js"
 import { RecordCapture } from "./record-capture.js"
 import { RecordReads, RESTORED, type ReadBack, type RestoredSession } from "./record-reads.js"
 import type { ReaderPlace } from "./readers.js"
-import { RecordStore, type ColdMark, type RetiredSession, type RestoreInput } from "./record-store.js"
+import { RecordStore, type ColdMark, type RetiredSession } from "./record-store.js"
+import type { RestoreInput } from "./record-restore.js"
 import type { RecordRoot } from "./harness-records.js"
 import { ReadingCopies, ReceivedCopies, type CopyPage } from "./reading-copies.js"
 import { isJournalPath, journalCopySource, journalStamp } from "./journal-copies.js"
@@ -79,7 +80,7 @@ import { onLinux } from "./platform.js"
 import { sessionPathBelow, underRoots } from "./linked-paths.js"
 import { UploadBudget } from "./upload-budget.js"
 import { moveRecords, MOVE_RECORD_BASE } from "./move-records.js"
-import { RecordPushes, RecordSync, RecordsLinkRefusedError, type LinkForm, type PushStatus, type ReceivedRecords, type ReceivingSession, type RecordsLink, type SentRecords, type StagedRecords, type SyncReport } from "./record-sync.js"
+import { RecordPushes, RecordSync, RecordsLinkRefusedError, type LinkForm, type ReceivedRecords, type ReceivingSession, type RecordsLink, type SentRecords, type StagedRecords, type SyncReport } from "./record-sync.js"
 import { LinkCredential } from "./link-credential.js"
 import { mapLimit } from "@mako/protocol/map-limit"
 import { recordsOverHttp } from "@mako/protocol/records-http"
@@ -2411,11 +2412,6 @@ export class SessionCatalog {
       translator: (harness) => this.translators(harness),
     }, log, { budget: this.uploadBudget, history: this.historyUploads(), ...this.work && { work: this.work }, linkDue: () => this.emit({ type: "link-due", form: "copies" }) })
     return this.readingCopies
-  }
-
-  /** How keeping the remote in step has gone; null without a link. */
-  recordsStatus(): PushStatus | null {
-    return this.recordPushes?.status() ?? null
   }
 
   private checkHoldings(store: RecordStore, { harness, nativeId, holdings: sent }: ReceivingSession) {

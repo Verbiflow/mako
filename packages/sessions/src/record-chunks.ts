@@ -107,7 +107,7 @@ export function chunkHash(bytes: Uint8Array): Buffer {
 }
 
 /** Where a chunk's stored bytes are. */
-export interface ChunkPlace {
+interface ChunkPlace {
   pack: number
   offset: number
   /** Bytes in the pack, after the entry header. */

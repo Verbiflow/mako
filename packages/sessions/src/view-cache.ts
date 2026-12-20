@@ -56,7 +56,7 @@ const MEMORY_VIEWS = 16
 const WHOLE_VIEW_CHARS = 64 * 1024
 
 /** The native file a view was decoded from, as the catalog stamps it. */
-export interface ViewStamp {
+interface ViewStamp {
   bytes: number
   mtimeMs: number
   revision?: string

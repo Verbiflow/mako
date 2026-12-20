@@ -23,7 +23,7 @@ export type OpenCodeToolContent =
   | { type: "file"; name?: string; mime: string; uri: string }
 
 /** How a call ended: its result, or the error that ended it (`aborted` when stopped). */
-export interface OpenCodeToolEnd {
+interface OpenCodeToolEnd {
   content?: readonly OpenCodeToolContent[]
   metadata?: JsonValue
   error?: { type: string; message: string }

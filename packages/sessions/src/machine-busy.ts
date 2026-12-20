@@ -4,7 +4,7 @@ import { availableParallelism, cpus } from "node:os"
  * More than this share of the cores kept busy by other work, and work that can wait (the whole history's upload) does:
  * the host's measure of a machine too busy to time code on (`BUSY_SHARE` in its machine-load), read here without it.
  */
-export const OTHERS_BUSY_SHARE = 0.5
+const OTHERS_BUSY_SHARE = 0.5
 /** A reading spans at least this long: a shorter one reads a burst of a few ms as the whole Mac's load. */
 const READING_MS = 5_000
 

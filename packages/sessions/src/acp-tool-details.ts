@@ -1,50 +1,19 @@
 import { z } from "zod"
-import { attachmentFromUrl, ToolDetailSchema, type AttachmentContent, type ToolDetail } from "./content.js"
+import { attachmentFromUrl, type AttachmentContent, type ToolDetail } from "./content.js"
 import { mediaDetails } from "./turn-media.js"
-
-/** An ACP value as JSON carries it: tool content, raw output, a history line's field. */
-export type AcpContentValue =
-  | string
-  | number
-  | boolean
-  | null
-  | AcpContentValue[]
-  | { [key: string]: AcpContentValue | undefined }
-
-const acpDetail = z.lazy(() => z.union([
-  ToolDetailSchema,
-  z
-    .object({
-      type: z.literal("diff"),
-      path: z.string(),
-      oldText: z.string().nullish(),
-      newText: z.string(),
-    })
-    .transform((diff) => ({ ...diff, oldText: diff.oldText ?? null })),
-]))
+import { isJsonObject, isStringValue, type JsonValue } from "./json-value.js"
 
 /** ACP's `locations`: the files a tool call works on. */
-export const AcpLocationsSchema = z.lazy(() => z.array(z.object({ path: z.string(), line: z.number().nullish() })))
-export type AcpLocation = z.infer<typeof AcpLocationsSchema>[number]
+const AcpLocationsSchema = z.lazy(() => z.array(z.object({ path: z.string(), line: z.number().nullish() })))
+type AcpLocation = z.infer<typeof AcpLocationsSchema>[number]
 
 /** The files a tool call works on, as links after its content. */
-export function acpLocationDetails(locations: readonly AcpLocation[] | null | undefined): ToolDetail[] {
+function acpLocationDetails(locations: readonly AcpLocation[] | null | undefined): ToolDetail[] {
   return (locations ?? []).map((location) => ({
     type: "location",
     path: location.path,
     line: location.line ?? undefined,
   }))
-}
-
-/** Native ACP journals carry the same structured tool content as live updates. */
-export function acpToolDetails(
-  content: AcpContentValue | undefined
-): ToolDetail[] {
-  if (!Array.isArray(content)) return []
-  return content.flatMap((part) => {
-    const parsed = acpDetail.safeParse(part)
-    return parsed.success ? [parsed.data] : []
-  })
 }
 
 const TEXT_KEYS = ["content", "output_for_prompt", "output", "result", "message", "error"]
@@ -54,29 +23,21 @@ const TEXT_KEYS = ["content", "output_for_prompt", "output", "result", "message"
  * no such text (an edit's report, a todo list's state) has none; its content
  * or the vendor's decoder says what it did.
  */
-export function acpText(value: AcpContentValue | undefined): string {
+export function acpText(value: JsonValue | undefined): string {
   return wordsIn(value)
 }
 
-function wordsIn(value: AcpContentValue | undefined): string {
-  if (isWords(value)) return value
+function wordsIn(value: JsonValue | undefined): string {
+  if (isStringValue(value)) return value
   if (Array.isArray(value)) return value.map(wordsIn).join("")
-  if (!isFields(value)) return ""
+  if (!isJsonObject(value)) return ""
   const text = value["text"]
-  if (isWords(text)) return text
+  if (isStringValue(text)) return text
   for (const key of TEXT_KEYS) {
     const nested = wordsIn(value[key])
     if (nested) return nested
   }
   return ""
-}
-
-function isWords(value: AcpContentValue | undefined): value is string {
-  return Object.prototype.toString.call(value) === "[object String]"
-}
-
-function isFields(value: AcpContentValue | undefined): value is { [key: string]: AcpContentValue | undefined } {
-  return Object.prototype.toString.call(value) === "[object Object]"
 }
 
 /* --------------------------------------------------- one tool, one reading */
@@ -91,15 +52,15 @@ export const AcpContentBlockSchema = z.lazy(() => z.discriminatedUnion("type", [
   z.object({ type: z.literal("resource_link"), uri: z.string(), name: z.string(), title: z.string().nullish(), mimeType: z.string().nullish() }),
   z.object({ type: z.literal("resource"), resource: ResourceSchema }),
 ]))
-export type AcpContentBlock = z.infer<typeof AcpContentBlockSchema>
+type AcpContentBlock = z.infer<typeof AcpContentBlockSchema>
 
 /** One part of a tool call's `content`. */
-export const AcpToolContentSchema = z.lazy(() => z.discriminatedUnion("type", [
+const AcpToolContentSchema = z.lazy(() => z.discriminatedUnion("type", [
   z.object({ type: z.literal("content"), content: AcpContentBlockSchema }),
   z.object({ type: z.literal("diff"), path: z.string(), oldText: z.string().nullish(), newText: z.string() }),
   z.object({ type: z.literal("terminal"), terminalId: z.string() }),
 ]))
-export type AcpToolContent = z.infer<typeof AcpToolContentSchema>
+type AcpToolContent = z.infer<typeof AcpToolContentSchema>
 
 /** A `tool_call` or `tool_call_update` as ACP carries it, live or in a store that kept the wire. */
 export const AcpToolUpdateSchema = z.lazy(() => z.object({
@@ -136,7 +97,7 @@ export interface AcpToolReading {
   /** The status an update means when its own says less, as a call the person stopped reported only `failed`. */
   status?(update: AcpToolUpdate): string | undefined
   /** The input the harness keeps for a call whose `rawInput` repeats its own content; `undefined` keeps `rawInput`. */
-  input?(update: AcpToolUpdate): AcpContentValue | undefined
+  input?(update: AcpToolUpdate): JsonValue | undefined
   /**
    * The output the model was given, where the harness keeps it in `rawOutput` and its `content` is a line for its own
    * client ("found 5 matches") or nothing; `undefined` reads the update as ACP does.
@@ -291,7 +252,7 @@ export function acpAttachment(block: Exclude<AcpContentBlock, { type: "text" }>)
 }
 
 /** The attachments in a message chunk's content block, or in a tool's content parts. */
-export function acpAttachments(value: AcpContentValue | undefined): AttachmentContent[] {
+export function acpAttachments(value: JsonValue | undefined): AttachmentContent[] {
   if (Array.isArray(value)) return value.flatMap(acpAttachments)
   const part = AcpToolContentSchema.safeParse(value)
   if (part.success) return part.data.type === "content" && part.data.content.type !== "text" ? [acpAttachment(part.data.content)] : []

@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-export const SettingValueSchema = z.lazy(() => z.union([z.string(), z.boolean()]))
+const SettingValueSchema = z.lazy(() => z.union([z.string(), z.boolean()]))
 export type SettingValue = z.infer<typeof SettingValueSchema>
 
 /** Only requested/observed values. Absence means inherit, never false or medium. */
@@ -10,7 +10,7 @@ export const SessionSettingsSchema = z.object({
 })
 export type SessionSettings = z.infer<typeof SessionSettingsSchema>
 
-export const ModelChoiceSchema = z.lazy(() => z.object({
+const ModelChoiceSchema = z.lazy(() => z.object({
   value: z.string(),
   label: z.string(),
   description: z.string().optional(),
@@ -51,7 +51,7 @@ export const ModelOptionSchema = z.lazy(() => z.discriminatedUnion("kind", [
 ]))
 export type ModelOption = z.infer<typeof ModelOptionSchema>
 
-export const ModelVariantSchema = z.lazy(() => z.object({
+const ModelVariantSchema = z.lazy(() => z.object({
   id: z.string(),
   label: z.string(),
   values: z.record(z.string(), SettingValueSchema),
@@ -91,7 +91,7 @@ export const SettingsPreferenceSchema = z.lazy(() => z.object({
 }))
 export type SettingsPreference = z.infer<typeof SettingsPreferenceSchema>
 
-export type SettingsIssue =
+type SettingsIssue =
   | { kind: "option"; option: string; message: string }
   /**
    * A model chosen here (`override`) or in Settings (`saved`) that can't

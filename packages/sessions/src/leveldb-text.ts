@@ -38,14 +38,14 @@ const KEY_TRAILER = 8
 /** Times a folder is read again because a compaction moved its files mid-read. */
 const READS = 4
 
-export interface LevelDbEntry {
+interface LevelDbEntry {
   /** The user key; null for a log record that wasn't a write batch. */
   key: Buffer | null
   value: Buffer
 }
 
 /** The files of the folder at `folder` that hold keys and values: its logs and tables. */
-export async function levelDbFiles(folder: string): Promise<string[]> {
+async function levelDbFiles(folder: string): Promise<string[]> {
   const names = await readdir(folder)
   return names.filter((name) => /\.(log|ldb|sst)$/.test(name)).sort().map((name) => join(folder, name))
 }

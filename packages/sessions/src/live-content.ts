@@ -318,7 +318,7 @@ export interface LivePending {
 }
 
 /** A batch flushes before it holds more than this many updates or characters. */
-export const LIVE_BATCH_LIMITS = { updates: 128, characters: 256_000 } as const
+const LIVE_BATCH_LIMITS = { updates: 128, characters: 256_000 } as const
 
 /**
  * Adds `update` to the batch, merged into the last update when it continues
@@ -460,7 +460,7 @@ export function growTool(block: Extract<Entry, { type: "tool" }>, growth: ToolGr
 }
 
 /** One batch as the host delivers it; see `deliverLiveUpdates`. */
-export interface LiveDelivery {
+interface LiveDelivery {
   blocks: Entry[]
   /** The updates as they travel: each whole value that continues its block's is sent as the new end. */
   updates: LiveUpdate[]
@@ -477,7 +477,7 @@ export interface LiveDelivery {
  * placed it. A saved history keeps what blocks don't carry, such as when each
  * was written, by it.
  */
-export type LivePlacement = (block: Entry, previous: Entry | undefined, update: number) => void
+type LivePlacement = (block: Entry, previous: Entry | undefined, update: number) => void
 
 /** The host, the renderer and a store that saved the wire use the same pure projection. One allocation per delivered batch. */
 export function reduceLiveUpdates(
@@ -504,7 +504,7 @@ export function deliverLiveUpdates(blocks: Entry[], updates: LiveUpdate[]): Live
  * An update of the compact live form that goes on with the block a batch began with last, a text or a thinking: more of
  * its text, and its frames as more ranges of the block's own file. Only a batch's first updates are.
  */
-export type MoreUpdate = { kind: "more"; text: string; ranges?: [number, number][] }
+type MoreUpdate = { kind: "more"; text: string; ranges?: [number, number][] }
 
 /**
  * Updates as the compact live form writes them against the blocks their batch began with (`compactLiveUpdates`): the
