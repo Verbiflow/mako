@@ -2,6 +2,7 @@ import type { JSONPath } from "jsonc-parser"
 import { z } from "zod"
 import type { AuthoringEntry, McpFields } from "../contracts/native-authoring.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
+import { objectValue } from "../base/json-values.js"
 import type { AuthoringEdit, ReadSource } from "./editing-capability.js"
 import { parseMcpDefinition } from "./mcp-registry.js"
 import { insertJsonValue, parseJsonc, parseTomlText, removeTomlTables, setJsonValue, setTomlKey, tomlKey, tomlTables } from "./authoring-text.js"
@@ -20,9 +21,7 @@ export interface McpSwitchKey {
   off: boolean
 }
 
-const ObjectSchema = z.lazy(() => z.record(z.string(), z.json()))
 const NamesSchema = z.lazy(() => z.array(z.string()))
-const asObject = (value: JsonValue | undefined): JsonObject | null => { const parsed = ObjectSchema.safeParse(value); return parsed.success ? parsed.data : null }
 
 export function mcpEntryId(sourceId: string, name: string): string {
   return `${sourceId}#${encodeURIComponent(name)}`
@@ -42,13 +41,13 @@ export function parseMcpEntryId(id: string): McpEntryAddress {
 
 function at(value: JsonValue, path: JSONPath): JsonValue | undefined {
   let current: JsonValue | undefined = value
-  for (const key of path) current = asObject(current)?.[String(key)]
+  for (const key of path) current = objectValue(current)?.[String(key)]
   return current
 }
 
 /** Names, transport and where it runs; credentials never: environment and header values stay behind. */
 function fields(name: string, value: JsonValue): McpFields | null {
-  const raw = asObject(value)
+  const raw = objectValue(value)
   if (!raw) return null
   const command = z.array(z.string()).safeParse(raw.command)
   const normalized: JsonObject = command.success
@@ -65,12 +64,12 @@ function fields(name: string, value: JsonValue): McpFields | null {
 
 /** The servers in a parsed file, under `root`; `skip` leaves out keys that aren't servers (OpenCode's `timeout`). */
 export function readMcpServers(source: ReadSource, value: JsonValue, root: JSONPath, switchKey: McpSwitchKey | null, disabled: ReadonlySet<string>, skip: readonly string[] = []): AuthoringEntry[] {
-  const servers = asObject(at(value, root)) ?? {}
+  const servers = objectValue(at(value, root)) ?? {}
   return Object.entries(servers).flatMap(([name, server]) => {
     if (skip.includes(name)) return []
     const mcp = fields(name, server)
     if (!mcp) return []
-    const off = switchKey !== null && z.boolean().safeParse(asObject(server)?.[switchKey.key]).data === switchKey.off
+    const off = switchKey !== null && z.boolean().safeParse(objectValue(server)?.[switchKey.key]).data === switchKey.off
     const enabled = !off && !disabled.has(name)
     return [{ id: mcpEntryId(source.spec.id, name), sourceId: source.spec.id, name, enabled, mcp }]
   })
@@ -93,14 +92,14 @@ function edit(source: ReadSource, after: string | null, summary: string): Author
 
 /** A server's switch key set (off) or removed (on, the harness's default), in a JSON file. */
 export function jsonMcpSwitch(source: ReadSource, root: JSONPath, name: string, switchKey: McpSwitchKey, enabled: boolean): AuthoringEdit {
-  if (!asObject(at(jsonDocument(source), [...root, name]))) throw new Error(`${name} is no longer in ${source.spec.path}. Reload and try again.`)
+  if (!objectValue(at(jsonDocument(source), [...root, name]))) throw new Error(`${name} is no longer in ${source.spec.path}. Reload and try again.`)
   const after = setJsonValue(source.text ?? "", [...root, name, switchKey.key], enabled ? undefined : switchKey.off)
   return edit(source, after, `${enabled ? "Turn on" : "Turn off"} ${name} in ${source.spec.label}`)
 }
 
 /** A server removed from a JSON file, and its map with it when that was the last one. */
 export function jsonMcpRemove(source: ReadSource, root: JSONPath, name: string): AuthoringEdit {
-  const servers = asObject(at(jsonDocument(source), root)) ?? {}
+  const servers = objectValue(at(jsonDocument(source), root)) ?? {}
   if (!(name in servers)) throw new Error(`${name} is no longer in ${source.spec.path}. Reload and try again.`)
   const after = setJsonValue(source.text ?? "", Object.keys(servers).length === 1 ? root : [...root, name], undefined)
   return edit(source, after, `Remove ${name} from ${source.spec.label}`)
@@ -117,8 +116,8 @@ export function tomlMcpSwitch(source: ReadSource, table: string, name: string, e
   if (!tomlTables(before, [table, name]).own) throw new Error(`[${table}.${tomlKey(name)}] isn't its own table in ${source.spec.path}; it's written inline. Edit it in your editor.`)
   const after = setTomlKey(before, [table, name], "enabled", enabled ? null : "false")
   return edit(source, verifyToml(source, after, (value) => {
-    const servers = asObject(value[table]) ?? {}
-    const server = asObject(servers[name]) ?? {}
+    const servers = objectValue(value[table]) ?? {}
+    const server = objectValue(servers[name]) ?? {}
     if (enabled) delete server.enabled
     else server.enabled = false
     value[table] = { ...servers, [name]: server }
@@ -129,7 +128,7 @@ export function tomlMcpRemove(source: ReadSource, table: string, name: string): 
   const before = source.text ?? ""
   if (!tomlTables(before, [table, name]).own) throw new Error(`[${table}.${tomlKey(name)}] isn't its own table in ${source.spec.path}; it's written inline. Edit it in your editor.`)
   return edit(source, verifyToml(source, removeTomlTables(before, [table, name]), (value) => {
-    const servers = asObject(value[table]) ?? {}
+    const servers = objectValue(value[table]) ?? {}
     delete servers[name]
     value[table] = servers
   }), `Remove ${name} from ${source.spec.label}`)
@@ -139,10 +138,10 @@ export function tomlMcpRemove(source: ReadSource, table: string, name: string): 
  * A TOML edit is made on the text, so it is checked on the meaning: the new
  * file must parse to the old one with exactly `expected` applied, or it is
  * refused rather than written. `expected` changes the top-level object it is
- * given; what it reads below that is a copy, so it assigns its changes back.
+ * given, and assigns back what it changes below it.
  */
 export function verifyToml(source: ReadSource, after: string, expected: (value: JsonObject) => void): string {
-  const value = asObject(tomlDocument(source)) ?? {}
+  const value = objectValue(tomlDocument(source)) ?? {}
   expected(value)
   const written = parseTomlText(after, source.spec.path)
   if (JSON.stringify(canonical(written)) !== JSON.stringify(canonical(value)))
@@ -152,10 +151,10 @@ export function verifyToml(source: ReadSource, after: string, expected: (value: 
 
 /** Keys in order and empty tables left out, which TOML can't tell from absent ones once their last key goes. */
 function canonical(value: JsonValue): JsonValue {
-  const object = asObject(value)
+  const object = objectValue(value)
   if (object) return Object.fromEntries(Object.keys(object).sort().flatMap((key) => {
     const inner = canonical(object[key] ?? null)
-    return asObject(inner) && !Object.keys(asObject(inner) ?? {}).length ? [] : [[key, inner]]
+    return objectValue(inner) && !Object.keys(objectValue(inner) ?? {}).length ? [] : [[key, inner]]
   }))
   const list = z.array(z.json()).safeParse(value)
   return list.success ? list.data.map(canonical) : value
