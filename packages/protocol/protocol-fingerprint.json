@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 43
     },
-    "sha256": "2295ca0d75da7f83e4af93d011b008350c9c6d1cbabdb72ff4a6681f7f2580fd",
+    "sha256": "31c231ed9f3670506a1c1cf4d31b7b9752c83403be89758c3b68a96b9ee25618",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -573,23 +573,8 @@
       "gateway-http:CORRELATION_HEADER": "728a84d7fe4929ee",
       "gateway-http:ProblemTitle": "58e791ea30c3e0e9",
       "gateway-http:RETRY_AFTER_MOST_MS": "891937cb335016e9",
-      "handoff-project:ArrivalReceiptSchema": "6c08df0e8a78bd62",
-      "handoff-project:BindHandoverSchema": "2fcfd1c94a4c1f0c",
-      "handoff-project:ClaimRequestSchema": "173c94891abd9891",
-      "handoff-project:FinalizeSlotSchema": "ce228f2506d1b515",
-      "handoff-project:KnownGitHubRoleSchema": "1b541d2194c774a0",
-      "handoff-project:PreparationBindingSchema": "a42aa93911cb7c3d",
-      "handoff-project:PreparationReceiptSchema": "4bada4a6e51b3556",
-      "handoff-project:ProjectManifestSchema": "1eab1f60dabca766",
       "handoff-project:ProjectPathSchema": "4894178466b8f1eb",
-      "handoff-project:ProjectRequestSchema": "f95898f118fd7a46",
       "handoff-project:ProjectSlotSchema": "26033fd55d408aa6",
-      "handoff-project:ReadyReceiptSchema": "fefb42ae829a1cac",
-      "handoff-project:RegisterProjectSchema": "72577228958c6d60",
-      "handoff-project:ReleaseRequestSchema": "321814b7b596e790",
-      "handoff-project:RuntimeCapabilitySchema": "e08baeef26ce724c",
-      "handoff-project:SlotRequestSchema": "adf50ddaa9a8ddc4",
-      "handoff-project:SourceSessionFenceSchema": "d2d41a81932138e6",
       "handoff:AcknowledgedCheckpointSchema": "6d631d03186e672b",
       "handoff:OWNER_SESSIONS_MAX": "51e8ea280b44e169",
       "handoff:OwnerAnswerSchema": "b1e207dd6dd5f027",
@@ -1071,6 +1056,10 @@
       {
         "sha256": "11ee64f0a3805395954f6aae7d2e7fc66a4c0ace4a5f74185f1c0731e921d1a1",
         "reason": "rules-changed and skills-changed are new account event types: a build before them passes over an event of a type it doesn't know, never refuses it (test-cloud-account.ts, 'an unknown kind is passed over, never refused'), and keeps its ten-minute looks"
+      },
+      {
+        "sha256": "31c231ed9f3670506a1c1cf4d31b7b9752c83403be89758c3b68a96b9ee25618",
+        "reason": "Removed the inactive project-preparation schemas (manifest, slot requests, receipts, GitHub roles): no host, gateway or desk build sends or reads them since their only user, the source-project publisher, was deleted on 2026-12-04; packages/protocol/test/handoff-project.mjs keeps the slot and copier checks."
       }
     ]
   },
