@@ -653,3 +653,61 @@
   border-inline-start: 1px solid var(--hairline);
   padding-inline-start: 2ch;
 }
+
+/* ---------- a Fin's report: ◆ in the gutter in its state's tone, its words on the column */
+
+[data-chat-style="console"] [data-fin-report] {
+  justify-content: flex-start;
+  align-items: flex-start;
+  gap: 0;
+}
+[data-chat-style="console"] [data-fin-report] [data-message-avatar],
+[data-chat-style="console"] [data-fin-report] > :not(div) {
+  display: none;
+}
+[data-chat-style="console"] [data-fin-report] > div {
+  max-width: none;
+  flex: 1 1 auto;
+  padding: 0;
+  background: none;
+}
+[data-chat-style="console"] [data-fin-report]::before {
+  content: "◆";
+  position: absolute;
+  left: calc(0px - var(--cn-gut));
+  top: 0;
+  width: 2ch;
+  text-align: center;
+  line-height: var(--cn-lh);
+  color: var(--cn-ink-2);
+}
+[data-chat-style="console"] [data-fin-report="failed"]::before,
+[data-chat-style="console"] [data-fin-report="blocked"]::before {
+  color: var(--negative);
+}
+[data-chat-style="console"] [data-fin-report="needs-input"]::before {
+  color: var(--attention);
+}
+[data-chat-style="console"] [data-report-line] {
+  gap: 0;
+  padding: 0;
+}
+[data-chat-style="console"] [data-report-line] > :first-child {
+  display: none;
+}
+[data-chat-style="console"] [data-report-line]::before {
+  content: "◆";
+  position: absolute;
+  left: calc(0px - var(--cn-gut));
+  top: 0;
+  width: 2ch;
+  text-align: center;
+  line-height: var(--cn-lh);
+  color: var(--cn-ink-2);
+}
+[data-chat-style="console"] [data-report-line="needs-input"]::before {
+  color: var(--attention);
+}
+[data-chat-style="console"] :is([data-report-line="failed"], [data-report-line="blocked"])::before {
+  color: var(--negative);
+}
