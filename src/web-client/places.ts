@@ -2,7 +2,7 @@ import { agentOrder, harnessesByRecency } from "@mako/host/contracts/agent-order
 import type { ThreadWorktrees } from "@mako/host/contracts/thread-worktrees"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { z } from "zod"
-import { DeviceProjects, type StartProject } from "./device-projects"
+import { DeviceProjects, setUpOf, type StartProject } from "./device-projects"
 export type { StartProject } from "./device-projects"
 import type { AccountListState } from "./account-list"
 import type { Catalog, OfferedHarness } from "./start"
@@ -82,7 +82,7 @@ export function draftProject(projects: readonly StartProject[] | undefined, pick
   if (picked === undefined) return projects?.find((each) => each.id === remembered)?.id
   if (!picked) return undefined
   if (projects?.some((each) => each.id === picked)) return picked
-  return picked.startsWith("https://github.com/") && typedRepository(picked) ? picked : undefined
+  return (picked.startsWith("https://github.com/") && typedRepository(picked)) || setUpOf(picked) ? picked : undefined
 }
 
 /** What a phone remembers of its starts, per place: the project and the harness and model last started there. */

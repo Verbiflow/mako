@@ -677,6 +677,21 @@ export function installMockBridge() {
     acpSessions.set(snapshot.session.id, snapshot.session)
     boot.live.push(summary)
   }
+  // `?remote=same`: build-box lists a Thread in its own folder of this desk's `/Users/you/mako` project, which it keeps
+  // under another name, so a new Thread there starts in that folder (`identityOwners`).
+  if (new URLSearchParams(window.location.search).get("remote") === "same") {
+    const snapshot = cloudThreadSnapshot()
+    const summary = cloudThreadSummary()
+    if (summary.threadId && summary.sessionId) {
+      const source = { account: "u1", device: MOCK_MACHINES.online, generation: 1, conversation: summary.session.id, thread: summary.threadId, session: summary.sessionId }
+      snapshot.session.cwd = summary.session.cwd = "/home/example/monorepo/mako"
+      snapshot.elsewhere = summary.elsewhere = "build-box"
+      snapshot.rail = summary.rail = { source, project: { folder: "/home/example/monorepo", identity: "github.com/acme/mako" } }
+    }
+    liveSnapshots.set(snapshot.session.id, snapshot)
+    acpSessions.set(snapshot.session.id, snapshot.session)
+    boot.live.push(summary)
+  }
   // `?app=project-identity`: another device lists a Thread from its own checkout of the scene's project, and one from
   // a worktree of a project this device has no clone of, its folder named for the branch.
   if (scene === PROJECT_IDENTITY_SCENE) {
@@ -1371,7 +1386,7 @@ export function installMockBridge() {
     },
     importThreadTitles: async () => [],
     worktrees: async () => listedWorktrees(),
-    // As the host reads them (`ProjectIdentities`): the scene's own, else a repository named for its folder, as `folderRemote` says.
+    // As the host reads them (`ProjectIdentities`): the scene's own, else a repository named for its folder, as `folderSource` says.
     projectIdentities: async (folders: string[]) => Object.fromEntries(folders.map((folder) => {
       const named = sceneIdentity(folder)
       return [folder, named !== undefined ? named : new URLSearchParams(globalThis.location?.search).get("remote") === "none" ? null : `github.com/acme/${folder.split("/").filter(Boolean).at(-1)?.toLowerCase() ?? "shop"}`]

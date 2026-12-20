@@ -435,18 +435,43 @@ slot (`state/device-wake.ts`): `provideDeviceWake(waker)` fills it and every asl
 action; empty, those rows say how to wake it there. On the desk the composer's chip is the place picker (`NewThreadPicker` in `new-thread-picker.tsx`, loaded with the cloud start line's code,
 over `PlacePicker`/`PlaceList` in `composer/place-picker.tsx`, whose rows, a checked one and an optional action each,
 serve an open Thread's place too); `runPlaceStore.device` names a device chosen, and `mako:live-start` carries it as
-`options.device`. `CloudConversations.route` takes that start (`#startOn`): it reads the folder's `origin`, asks the
-device for its checkout of it (`mako:place-checkout`, gateway-allowed, `PlacedCheckouts.find`: one of its folders,
-else a clone into its projects folder; a remote that's a path is refused), starts there in that folder with the
-person's options less this Mac's (thread path, worktree start), and follows the conversation as that device's from its
-first batch, kept through a list that doesn't name it yet (`STARTED_ON_LIST_MS`). A project with no remote can't start
-elsewhere: each device's row says so (`noRemoteLine`, from the renderer-only `mako:folder-remote`) before anything is
-asked of the device. The web app's New (a phone's sheet, a laptop browser's form; `web-client/new-thread.tsx`,
-`PlaceSheet`) lists the same places in the same words, a Linux machine as a Mac, and starts on any of them as on a Mac
-(`startOnDevice`); a GitHub repository typed for a device it has no Thread in is found or cloned there first
-(`deviceCheckout`). What reads a Mac's own settings in the browser asks a Mac that's on (`awakeMacs`), never a machine.
-`test-account-devices.ts` and `test-web-client.ts` (the list), `test-cloud-conversations.ts` (a start on another
-device) and `test-cloud-start-ui.mjs` (the desk's picker) cover it.
+`options.device`. Each online device's row says what a start there works in, read before anything is asked of it:
+- **Its own folder of the project.** Another device's listed Threads say their project's identity
+  (`ListedProject.identity`), the one the account records for a project folder (`projects.folders`,
+  `settleProjectFolder`), so a folder holding more or fewer of its repositories, under another name, is the same
+  project: a PC's `work` folder of docs, app and api and a Mac's `monorepo` of app and `server` (a clone of api)
+  share two of the PC's three, more than half of the smaller set. `identityOwners`
+  (`state/synced-project.ts`) finds, per device, the placement of its newest Thread there whose owner is there to take
+  one; the row names that folder, choosing it keeps it (`runPlaceStore.owner`), and the start goes there as a listed
+  project's does (`listedProject`). A Thread started there in its folder works without the repositories only this
+  device's folder holds.
+- **The project set up there.** A folder the device has no listed Thread in, whose every repository has a remote it can
+  clone (`mako:folder-source`, `FolderSource`: one repository's remote, or a project folder's members, each its folder
+  inside and its remote), offers "Uses its folder of this project, or clones its 3 repositories there" (`setUpLine`).
+- **Exactly why not.** Otherwise the row says what's missing and can't be chosen (`unclonableLine`): "build-box doesn't
+  have this project yet, and docs has no remote build-box can clone." Nothing it says reads as the device being away; a
+  device that is away says so on its own line (`placeLine`).
+
+`CloudConversations.route` takes the start (`#startOn`): without a listed folder it reads the folder's source and asks
+the device for its checkout (`mako:place-checkout`, gateway-allowed). For one repository, `PlacedCheckouts.find`: one
+of its folders, else a clone into its projects folder; a remote that's a path is refused. For a project folder,
+`PlacedCheckouts.findSameProject`: its own folder of the project by the identity the account records (never a Thread's
+worktree), else one holding each repository at its path, else every repository cloned into a new folder named for the
+project, built beside its final name and renamed there once whole, `name-2` where `name` is taken, so nothing there is
+overwritten and a start asked again finds the clone. A device on a build before this refuses a project's input, and
+the start says it needs Mako's update. It then starts there in that folder with the person's options less this Mac's
+(thread path, worktree start), and follows the conversation as that device's from its first batch, kept through a list
+that doesn't name it yet (`STARTED_ON_LIST_MS`). A cloud start clones one repository, so a project folder's Cloud row
+names its repositories and says to start in one of them (`CloudStartPlan` `project-folder`). The web app's New (a
+phone's sheet, a laptop browser's form; `web-client/new-thread.tsx`, `PlaceSheet`) lists the same places in the same
+words, a Linux machine as a Mac, and starts on any of them as on a Mac (`startOnDevice`); its projects are grouped by
+identity, so one project is one group whatever each device calls its folder (`projectLocations`), a project only
+another device has offers Set up on the chosen one (`deviceProjectCheckout`: the owner's `mako:folder-source`, then the
+same `mako:place-checkout`), and a GitHub repository typed for a device it has no Thread in is found or cloned there
+first (`deviceCheckout`). What reads a Mac's own settings in the browser asks a Mac that's on (`awakeMacs`), never a machine.
+`test-account-devices.ts` and `test-web-client.ts` (the list and its words), `test-cloud-conversations.ts` (a start on
+another device, a project folder's included), `test-device-moves.ts` (`sameProjectLookup`: the device's side) and
+`test-cloud-start-ui.mjs` (the desk's picker: `?remote=same`, `project`, `project-partial`, `none`) cover it.
 
 A new Thread's Cloud choice says before the send what its start starts from and what stays here
 (`mako:cloud-start-plan`, `CloudStartPlans`, `cloud-start-line.tsx`): "From origin/main · 3 uncommitted files and 2
