@@ -837,13 +837,13 @@ function placedRules(input: AgentsPlaceInput["rules"]): PlacedRules | undefined 
   return rules?.forFins?.trim() || rules?.apexFins?.trim() || rules?.roleRules?.length ? rules : undefined
 }
 
-/** How the account's refusal of a cloud start reads to its Apex: full for now, not open to it, or not this start. */
 /** What lets a Fin from a project folder start in the cloud anyway: its cwd naming one of the folder's repositories. */
 function oneRepository(source: CommittedFinSource): string {
   const paths = source.project ? [source.project.path, ...source.project.others.map((other) => other.path)] : []
   return `Pass cwd naming one of its repositories (${paths.join(", ")}) to start it in that one alone.`
 }
 
+/** How the account's refusal of a cloud start reads to its Apex: full for now, not open to it, or not this start. */
 function cloudRefusal(reason: string): AgentRefused["refused"] {
   return reason === "slots" || reason === "spend" ? "budget" : reason === "conflict" || reason === "cancelled" || reason === "missing" || reason === "generation" || reason === "thread" ? "conflict" : "place-unavailable"
 }
@@ -933,7 +933,6 @@ const QUIET_PREFIX = "quiet:"
 const COLLIDE_PREFIX = "collide:"
 const stored = (id: string) => !id.startsWith(HELD_PREFIX) && !id.startsWith(QUIET_PREFIX) && !id.startsWith(REPLY_PREFIX) && !id.startsWith(COLLIDE_PREFIX)
 
-/** How many of a tree's Threads work now and how many it started, as its budget counts them. */
 /**
  * What the tree runs now, and what it started within its short window and within the hour: each `frees` is when enough
  * of those leave their window for one more start.
@@ -1087,7 +1086,6 @@ export class Agents implements AgentOperations, ConversationChildren {
   private readonly leadTunings = new WeakMap<ApexCaller, LeadTuning>()
   /** By child: records of a moved Apex's Fins that came with it, waiting for its Thread to be in this store (`adoptTree`). */
   private readonly treeArriving = new Map<string, { edge: ThreadParent; questions: Report[] }>()
-  /** Mail this host's Apexes send other hosts' Apexes, kept until the account answers each (`ApexMailOutbox`). */
   /** Messages between the person's top-level Threads, here and through the account (`ApexMessages`). */
   private readonly messages: ApexMessages
   /** The digests being steered into a running turn, by the steer's ID: Mako's own input, known by where it came from, never its words. */
@@ -3265,8 +3263,8 @@ export class Agents implements AgentOperations, ConversationChildren {
    * A cloud start's account steps, each settled there by the start's op, so a repeat after a lost answer is the same
    * step, never a second reservation, Thread or machine: reserved, then made into its cloud Thread on its own machine,
    * whose folder its committed source is prepared in. A lost answer keeps the start's row, asked again under its op.
+   * `apex`: the Apex's Thread, which the account keeps for the Fin's machine, so a grant for the Apex serves its Fin there.
    */
-  /** `apex`: the Apex's Thread, which the account keeps for the Fin's machine, so a grant for the Apex serves its Fin there. */
   private async makeCloud(op: string, away: CloudAway, harness: string, apex: string): Promise<AgentsStartResult | { folder: string }> {
     const cloud = this.deps.cloudFins
     if (!cloud) return this.refuse(op, "place-unavailable", `${capitalized(FIN_WORD)}s don't start in the cloud from this device now. Leave place out to start it here.`)
@@ -7602,8 +7600,8 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   /**
    * Why a Fin's edge is open now, as the sweep reads it without reading anything in; undefined for one it would close,
-   * or that isn't a Fin here. For Diagnostics, the log and a test's failure, never for a decision: `closeFinished` reads
-   * it all again as it closes.
+   * or that isn't a Fin here. Only tests read it, to say why a Fin stayed open; nothing decides by it, since
+   * `closeFinished` reads it all again as it closes.
    */
   keptOpenBy(child: string): string | undefined {
     const store = this.store()
@@ -9273,7 +9271,6 @@ export class Agents implements AgentOperations, ConversationChildren {
     return undefined
   }
 
-  /** How a tree stands against its budgets: Threads at work now, and Threads it started. */
   /** This Mac's load now, every tree's working Fins counted; undefined without a reading of it. */
   private async readMac(): Promise<MacLoad | undefined> {
     const reading = await this.deps.capacity?.read().catch((error: Error) => {
@@ -9388,7 +9385,6 @@ export class Agents implements AgentOperations, ConversationChildren {
     if ([...waiting.keys()].some((where) => !had.has(where) && places.room(where) && this.awayFull(where) === undefined)) void this.drain()
   }
 
-  /** The places a start may name that have room now, as a refused start offers them: " The cloud has room: pass place: cloud." */
   /**
    * Where a start that named no place goes when this device has no room for it: the first place, by facts and in this
    * order, that has the harness and room and is online. Here first, while it has room; then another of the person's
@@ -9445,6 +9441,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     return { facts: facts.join("; ") }
   }
 
+  /** The places a start may name that have room now, as a refused start offers them: " The cloud has room: pass place: cloud." */
   private elsewhere(where: string): string {
     const open = (this.deps.places?.() ?? [HERE]).filter((place) => place !== where && !this.full(place))
     if (!open.length) return ""
@@ -9508,7 +9505,6 @@ export class Agents implements AgentOperations, ConversationChildren {
     return { conversation: binding?.id ?? conversation, harness: binding?.provider ?? harness }
   }
 
-  /** A Fin at work holds a place against the budgets; one only waiting for its own Fins or its move holds none, or they'd wait for it. */
   /**
    * Whether a Fin holds a place: by its run's own life, never by how it reads. From its launch until its harness has
    * finished, or finished cancelling, it holds one; a Fin shown stopped whose turn is still being cancelled still does.
@@ -10624,7 +10620,6 @@ export class Agents implements AgentOperations, ConversationChildren {
     return thread
   }
 
-  /** Takes in what other hosts wrote: a commit drops every entry, read again from the store as it's asked for. */
   /**
    * Takes in what the store holds that this host's entries are built on. Edges that changed rebuild everything; any
    * other commit (another Mako's, a title, this host's own report) takes the reports and answers kept since, and only
@@ -10997,7 +10992,6 @@ function shiverMate(fin: FrontDoorChild): ShiverMate {
   return { name: fin.name, harness: fin.harness, state: fin.state, topic: fin.topic, ...(fin.branch && { branch: fin.branch }), ...(fin.report && { report: fin.report }), ...(fin.idleFor !== undefined && { idleFor: fin.idleFor }), ...(fin.openPRs && { openPRs: fin.openPRs }) }
 }
 
-/** Words on one line of a note: the first sentence, cut at `max` characters. */
 /**
  * The line a message from its Apex carries to a Fin whose questions it closes (`Agents.send`): which, and that one this
  * doesn't settle is asked again. Words for the agent only.
