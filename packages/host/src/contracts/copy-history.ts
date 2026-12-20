@@ -6,7 +6,7 @@ import type { Entry } from "@mako/sessions/entries"
 import { type HistoryRequest, type HistoryValue, HistoryRecords, HistoryVersions, arrayBlocks, historyCapture, historyPage, historyRange, isPartial } from "./history-pages.js"
 import { promptWords, snapshotPromptIndex, type PromptIndex } from "./prompt-index.js"
 import type { LiveRequest, LiveSnapshot, LiveSummary } from "./live-conversations.js"
-import { HISTORY_VIEW_EXPIRED, LiveHistoryReadSchema, type LiveHistoryChunk, type LiveHistoryCursor, type LiveHistoryRead } from "./live-history.js"
+import { HISTORY_VIEW_EXPIRED, LiveHistoryReadSchema, type LiveHistoryChunk, type LiveHistoryCursor, type LiveHistoryRead, type PromptPlace } from "./live-history.js"
 
 /**
  * A conversation whose device is off, read from the copy that device keeps of it in the account (`ReadingCopies`):
@@ -223,10 +223,7 @@ export class CopyHistory {
     if (input.kind === "original") throw new Error(copyRefusals.original(call.where))
     if (input.kind === "prompts") return this.#prompts(view, input.token, input.before)
     if (input.kind === "prompt") {
-      const at = input.at
-      const base = view.snapshot.base
-      const words = promptWords(at.side === "live" ? view.snapshot.blocks[at.index]
-        : at.id ? await this.#saved(view, input.token, at.id) : base?.entries[at.index - base.start])
+      const words = promptWords(await this.#promptAt(view, input.token, input.at))
       if (!words) throw new Error("That prompt is no longer in this conversation.")
       return words
     }
@@ -234,6 +231,22 @@ export class CopyHistory {
     const held = await this.#saved(view, input.token, input.at.id)
     if (isPartial(held)) throw new Error(`The whole of this output isn't in ${call.where}'s copy: it's read there once it's back.`)
     return held.type === "tool" ? { ...held, historyVersion: this.#versions.of(held) } : held
+  }
+
+  /**
+   * The prompt at `at`: in the page the view holds, among the earlier prompts its index read, or read from the copy's
+   * page by its id or, a prompt the harness gave none, by its position.
+   */
+  async #promptAt(view: CopyView, token: string, at: PromptPlace): Promise<Entry | undefined> {
+    if (at.side === "live") return view.snapshot.blocks[at.index]
+    const base = view.snapshot.base
+    const mine = (entry: Entry | undefined) => entry && (!at.id || entry.id === at.id) ? entry : undefined
+    const held = mine(base && at.index >= base.start ? base.entries[at.index - base.start] : undefined) ??
+      mine(view.earlierPrompts?.find((item) => item.index === at.index)?.entry)
+    if (held) return held
+    if (at.id) return this.#saved(view, token, at.id)
+    const page = await view.source.page(at.index + 1, 1)
+    return page?.start === at.index && page.header.stamp === base?.ref.revision ? page.entries[0] : undefined
   }
 
   /** Entry `entryId` of the copy's saved history, read from its page when the view no longer holds it. */
