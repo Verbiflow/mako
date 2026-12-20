@@ -1,18 +1,13 @@
 # Composable Local Control commands
 
-Historical CLI-only source and signed-candidate acceptance passed for browser and native computer use. The
-idle installation and installed checks are tracked in the
-[deployment receipt](local-control-cli-deployment.json); see
-[Wayfinder LC-20](local-control-map.md#lc-20--shared-engine-and-composable-cli).
-The [architecture contract](local-control-architecture.md) owns the boundaries;
-the [issue ledger](local-control-agent-issues.md) tracks the original agent failures.
+`mako-control` drives browsers and native apps from a shell, on the same engine as the `js` tool.
+The [architecture contract](local-control-architecture.md) owns the boundaries.
 
 ## Current integration
 
 Mako agents now primarily use the persistent JavaScript MCP adapter. The CLI is
 an optional composable interface for external callers; both borrow the same task
-engine. The previous CLI-only delivery decision below is superseded by
-[LC-29](local-control-map.md#lc-29--agent-discovery-and-mcp-integration). Its tests
+engine. The CLI-only delivery decision below was superseded when the MCP adapter shipped. Its tests
 remain evidence for the underlying engine, not acceptance of the new MCP adapter.
 
 For offline command discovery use `mako-control --help`. The attached CLI shares
@@ -56,8 +51,7 @@ Source acceptance covers separate CLI processes, lossless state, cancellation
 without replay, recording waiter cancellation, code/session mismatch, explicit
 shutdown, killed workers and killed parents. The managed MCP regression confirms
 Local Control is absent while other integrations remain. Fresh Codex, Claude and Cursor browser jobs and a Codex native AppKit job also
-passed. The [acceptance record](local-control-cli-evidence.md) retains
-failed attempts and limits, including Cursor’s eight help calls. The signed candidate also passes packaged CLI startup and 40 regular-profile Aside
+passed. The signed candidate also passes packaged CLI startup and 40 regular-profile Aside
 jobs. These results do not establish installed-host rollout or fresh-agent acceptance on every provider.
 Streaming work remains paused until those migration release gates are closed.
 

@@ -12,7 +12,7 @@ published. Contributors do not need AWS or Vercel accounts.
 
 Native Intel Xeon acceptance passed on a disposable EC2 VM on 2026-09-23.
 CLI/+mako.19 passed X11, Sway scale/rotation, both CLI jobs and eleven
-lifecycle scenarios on AMD EPYC on September 24; see [evidence](local-control-native-validation.md).
+lifecycle scenarios on AMD EPYC on September 24.
 +mako.24 passes the same five suites on ARM64 and translated x64, the three
 compositors, GNOME 46 and the CLI/lifecycle jobs on ARM64 (September 26,
 [evidence](audits/2026-09-26/linux24/README.md)). Native x64 with +mako.24 passed

@@ -288,18 +288,16 @@ key or button press is journaled beside the socket before it is posted, the
 next daemon on that socket posts the missing releases to the same process (pid
 and start time), and SIGTERM or clean shutdown releases held input and deletes
 the journal. +24 also stops confirming typed text merely because the field
-already contained it. See the
-[driver-death evidence](../../docs/local-control-map.md#lc-08--lc-14--uncertainty-ownership-and-independent-targets).
+already contained it.
 +22 retains recording context through right/double-click
 blocking workers. +23 retains connected implicit sessions across SDK idle cleanup;
-named TTL, explicit end and transport-close cleanup remain enforced. See
-[media and lifecycle evidence](../../docs/local-control-media-fixes.md).
+named TTL, explicit end and transport-close cleanup remain enforced.
 The earlier +21 release adds bounded attached-sheet
 discovery shared by observation and exact input validation. It still requires the
 sheet's own CGWindowID; no title, geometry or parent-window substitution is allowed.
 Mac +21 is signed and installed for new launches; exact file selection and
 cancellation pass through the CLI. Incomplete panel coverage and cross-process
-dialogs remain gates; see [the evidence](../../docs/local-control-file-sheet-evidence.md). Mac lossless values
+dialogs remain gates. Mac lossless values
 and keyboard changes are retained. Linux adds
 exact values and coverage, retained accessibility objects for semantic input,
 modal refusal and focus checks before foreground input. Non-actionable rows can
@@ -345,7 +343,7 @@ retains playable partial video. The helper and installer ship with the Linux
 package. Sway hidden capture/video and other compositors remain unverified. Linux x64
 passes complete jobs and X11 recording under OrbStack translation.
 Native AMD +19 acceptance covers X11 jobs/gestures/recording, Sway scale and
-rotation and standalone lifecycle; see [platform validation](../../docs/local-control-native-validation.md).
+rotation and standalone lifecycle.
 Linux +24 is packaged for ARM64 and x64 and passes the same suites on ARM64 (plus
 labwc/Weston/KWin, GNOME 46 and the CLI/lifecycle jobs) and on translated x64
 ([evidence](../../docs/audits/2026-09-26/linux24/README.md)). Native x64 has not
@@ -370,9 +368,7 @@ recording, covered video and interruption retention pass on Linux x64, alongside
 30 complete save jobs and 400/400 tagged concurrent keystrokes. The shared X11
 encoder regression also passed; an intermittent unmanaged-window setup failure
 remains documented separately.
-See the [current wayfinder](../../docs/local-control-map.md) and
-[current acceptance evidence](../../docs/audits/2026-09-22/local-control-acceptance13/README.md)
-for live results and remaining gates. These are locally signed builds, not a
+These are locally signed builds, not a
 notarized public release.
 
 ## Historical prototype

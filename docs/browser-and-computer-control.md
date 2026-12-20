@@ -4,8 +4,7 @@ This page holds @mako/control, browsers agents drive, computer use. It was a sec
 
 ## Browser and computer control
 
-For the Local Control API refactor, migration and validation progress, read
-[`docs/local-control-map.md`](local-control-map.md). It records accepted decisions, completion evidence and remaining limitations.
+[`docs/local-control-map.md`](local-control-map.md) lists the Local Control pages and the decisions to keep.
 The public API examples live in [`docs/local-control-api.md`](local-control-api.md).
 
 `@mako/control` (`packages/control`) is the pure layer under the control

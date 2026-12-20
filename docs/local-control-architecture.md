@@ -1,10 +1,9 @@
 # Local Control architecture and change boundaries
 
-Design requirements, revised 2026-09-24. The [wayfinder](local-control-map.md) owns progress.
+Design requirements, revised 2026-09-24. The [map](local-control-map.md) lists the other Local Control pages.
 The user wants one system that can evolve without fragile cross-component fixes:
 local Mac, remote browsers and future isolated Linux jobs must reuse the browser/
 computer engine, with low-latency media where useful. Human takeover is deferred.
-The session extraction is implemented locally; release acceptance is tracked in Wayfinder.
 
 ## One engine, separate responsibilities
 
@@ -66,7 +65,7 @@ a wrapper that only forwards methods does not earn another layer.
   connection is not automatically a request to destroy its running job.
 
 The [CLI contract](local-control-cli.md) defines consumer behavior. The
-[streaming plan](local-control-streaming.md) defines media experiments. Neither
+[streaming notes](local-control-streaming.md) record the media changes. Neither
 should introduce a duplicate engine to avoid doing the extraction above.
 
 ## Lifecycle and failure contracts

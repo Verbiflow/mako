@@ -441,7 +441,7 @@ The old public `control.act`, `control.observe`, `control.wait`,
 observations and explicit assertions. Internal driver/browser fixture runtimes
 remain separate test adapters; they are not an alternative public API.
 
-Implementation and acceptance evidence: [Local Control wayfinder](local-control-map.md).
+The other Local Control pages are listed in the [map](local-control-map.md).
 
 
 Native exact-value evidence requires a lossless driver. The host marks older
