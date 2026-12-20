@@ -163,7 +163,7 @@ export function StartForm({ onStarted, adding: target, startIn, desk = false }: 
   useEffect(() => {
     let current = true
     readAccessChoices(client.gateway).then(
-      (found) => current && setChoices(found ?? {}),
+      (found) => current && setChoices(found),
       () => current && setChoices({})
     )
     return () => {

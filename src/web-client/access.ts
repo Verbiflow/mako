@@ -1,22 +1,17 @@
 import { ACCESS_CHOICES_PATH, AccessChoicesAnswerSchema, type AccessChoices } from "@mako/protocol/access-choices"
 import { ACCESS_TIERS, ACCESS_TIER_NAMES, accessTierInfo, type AccessTier } from "@mako/host/contracts/access"
 import type { HarnessDescriptor, LiveSessionMode } from "@mako/host/contracts/providers-acp"
-import { GatewayError, type Gateway } from "./gateway"
+import type { Gateway } from "./gateway"
 import { macCall } from "./start"
 
 export type { AccessChoices }
 
 /**
  * The person's access choice for each harness, as their account keeps them: the same choices every Mac's window starts
- * with, so a start from here runs in the mode it would from the desk. Undefined from a cloud that doesn't keep them yet.
+ * with, so a start from here runs in the mode it would from the desk.
  */
-export async function readAccessChoices(gateway: Gateway): Promise<AccessChoices | undefined> {
-  try {
-    return AccessChoicesAnswerSchema.parse(await gateway.rest("GET", ACCESS_CHOICES_PATH)).choices
-  } catch (error) {
-    if (error instanceof GatewayError && error.status === 404) return undefined
-    throw error
-  }
+export async function readAccessChoices(gateway: Gateway): Promise<AccessChoices> {
+  return AccessChoicesAnswerSchema.parse(await gateway.rest("GET", ACCESS_CHOICES_PATH)).choices
 }
 
 /** Makes `mode` the person's choice for `harness`, for every device; all the choices as they stand after. */

@@ -468,7 +468,7 @@ function NewSessions({ harness, modes, thread, asked }: { harness: string; modes
     if (!asked) return
     let alive = true
     readAccessChoices(client.gateway).then(
-      (found) => alive && setChoices(found ?? {}),
+      (found) => alive && setChoices(found),
       () => alive && setChoices({})
     )
     return () => {

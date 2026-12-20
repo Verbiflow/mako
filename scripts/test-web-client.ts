@@ -736,10 +736,6 @@ test("a start runs in the access the person chose for its harness, the one their
     assert.deepEqual(await readAccessChoices(gateway), { codex: { mode: "access:ask", access: "ask" } })
     assert.deepEqual(await chooseAccess(gateway, "claude", claude.modes[2]!), { codex: { mode: "access:ask", access: "ask" }, claude: { mode: "bypassPermissions", access: "full" } })
     assert.deepEqual(sent, [{ method: "GET", path: "/v1/access", body: undefined }, { method: "PATCH", path: "/v1/access", body: { choices: { claude: { mode: "bypassPermissions", access: "full" } } } }])
-    // A cloud that doesn't keep them yet: no choices, and a start names no mode.
-    // SAFETY: as above; every request is answered as a gateway without the route answers it.
-    globalThis.fetch = (async () => new Response(JSON.stringify({ title: "Not found" }), { status: 404, headers: { "content-type": "application/problem+json" } })) as typeof fetch
-    assert.equal(await readAccessChoices(gateway), undefined)
   } finally {
     globalThis.fetch = fetched
     gateway.close()
