@@ -48,4 +48,16 @@ const row = (chars: number, pxPerChar: number, tools = 0, lines = 0): KeptRow =>
   assert.equal(new RowHeights(storage).kept("live:d", 1440), undefined, "Unreadable storage is as if nothing was kept")
 }
 
+// Console's rows are another look's: kept under their own key, and their ratio learned apart from Reader's.
+{
+  const stored = new Map<string, string>()
+  const storage = { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => void stored.set(key, value) }
+  const heights = new RowHeights(storage)
+  heights.keep("live:a", 1440, new Map([["turn-0", row(4000, 0.4)]]))
+  heights.keep("console:live:a", 1440, new Map([["turn-0", row(4000, 0.62)]]))
+  assert.ok(Math.abs(heights.pxPerChar(1440) - 0.4) < 0.01, "Reader learns only from Reader's rows")
+  assert.ok(Math.abs(heights.pxPerChar(1440, "console") - 0.62) < 0.01, "Console only from Console's")
+  assert.notDeepEqual(heights.kept("live:a", 1440)?.get("turn-0"), heights.kept("console:live:a", 1440)?.get("turn-0"), "a turn keeps a size per look")
+}
+
 console.log("row heights: sizes kept per conversation and width across a reload within bounds, and an estimate learned from measured rows")

@@ -298,6 +298,8 @@ export function mockMcpListChange(servers: McpServerRecord[], change: McpListCha
   if (change.action === "remove") return servers.filter((server) => !listed(server, change.name))
   if (change.action === "enable")
     return servers.map((server) => (listed(server, change.name) ? { ...server, origins: server.origins.map((origin) => ({ ...origin, enabled: change.enabled })) } : server))
+  if (change.action === "share")
+    return servers.map((server) => (listed(server, change.name) ? { ...server, origins: server.origins.map((origin) => (origin.provider === "mako" ? { ...origin, shared: change.shared } : origin)) } : server))
   if (change.action === "secret")
     return servers.map((server) => (listed(server, change.name) ? { ...server, missing: change.value === null ? [...new Set([...(server.missing ?? []), change.secret])] : server.missing?.filter((secret) => secret !== change.secret) } : server))
   const { server } = change
@@ -309,7 +311,7 @@ export function mockMcpListChange(servers: McpServerRecord[], change: McpListCha
     ...(server.secrets.length && { missing: server.secrets }),
     portable: true,
     // The mock answers as a signed-in device: a server added here goes to the account, and its removal reaches every device.
-    origins: [{ provider: "mako", account: "mako", scope: "user", provenance: "~/.mako/mcp-servers.json", enabled: server.enabled, everyDevice: true }],
+    origins: [{ provider: "mako", account: "mako", scope: "user", provenance: "~/.mako/mcp-servers.json", enabled: server.enabled, everyDevice: true, ...(server.transport === "stdio" && { shared: server.project === undefined }) }],
   }
   return [...servers.filter((each) => !listed(each, change.replaces ?? server.name)), record].sort((left, right) => left.name.localeCompare(right.name))
 }
@@ -379,7 +381,28 @@ export const MCP: McpRegistrySnapshot = {
       ],
       portable: true,
     },
-
+    {
+      id: "mock-mako-budget",
+      name: "budget",
+      transport: "stdio",
+      command: "node",
+      args: ["dist/index.js"],
+      envNames: [],
+      headerNames: [],
+      origins: [{ provider: "mako", account: "mako", scope: "user", provenance: "~/.mako/mcp-servers.json", enabled: true, shared: true }],
+      portable: true,
+    },
+    {
+      id: "mock-mako-browser",
+      name: "browser",
+      transport: "stdio",
+      command: "npx",
+      args: ["-y", "@example/browser-mcp"],
+      envNames: [],
+      headerNames: [],
+      origins: [{ provider: "mako", account: "mako", scope: "user", provenance: "~/.mako/mcp-servers.json", enabled: true, shared: false }],
+      portable: true,
+    },
   ],
 }
 

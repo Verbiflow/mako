@@ -224,7 +224,7 @@ esac
     const provider = new AntigravityProvider(new NativeStores(false), gemini)
     assert.deepEqual((await provider.discover()).map((file) => file.path), [join(shared, "conversations", OLD)], "one conversation, read once")
     assert.equal(agyConversationPath({ HOME: scratch, GEMINI_API_KEY: "k", MAKO_AGY_DATA_DIRECTORY: basename(older) }, OLD.slice(0, -3)), join(shared, "conversations", OLD))
-    assert.deepEqual(agyArgs({ HOME: scratch }), ["acp", "--process-per-session", "--app-data-dir", AGY_CLI_DATA], "a Google sign-in's store is named, never left to a build's default")
+    assert.deepEqual(agyArgs({ HOME: scratch }), ["acp", "--app-data-dir", AGY_CLI_DATA], "a Google sign-in's store is named, never left to a build's default")
     console.log("PASS: an account's folder links the shared store; an older key's conversations join it and still read at their old path")
 
     // A Google sign-in kept beside the default: agy's own login, in the account's own app data dir.

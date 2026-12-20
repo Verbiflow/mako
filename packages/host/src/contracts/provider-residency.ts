@@ -1,3 +1,28 @@
+/**
+ * Why a provider that isn't hibernated stays up, for the diagnostics readout: the first reason found, in the order
+ * the host checks them (`LiveHibernation.holdOf`).
+ *
+ * An active one's work: `turn` (a turn runs), `background-tasks` (the provider's own count), `native-agents` (its
+ * subagents or tasks), `goal`, `queued` (a message waits or is being delivered), `changing` (opening, a transfer).
+ *
+ * A protected one's hold, which keeps it out of the warm limit and its idle window: `no-record` (no turn wrote a
+ * record to resume from yet), `not-resumable` (its harness doesn't resume, or it has no connection), `changing` (a
+ * start, wake, close, checkpoint, rewind, mode or account change, sign-in or arrival), `continuing` (an automatic
+ * continue or goal), `waiting-on-person` (a permission, ask or question open), `approval-answer` (an answer on its way
+ * to the harness), `action` (a pending action), `queued`, `watcher` (a watcher it armed, Claude's Monitor),
+ * `composing` (the person is writing to it), `watched` (a window shows it, focused), `watched-elsewhere` (another
+ * device or reader follows it), `workspace-busy` (a move or checkout refresh), `owner-check`, `storage-fault`,
+ * `cannot-resume` (the session ledger can't take it back), `host-stopping`.
+ *
+ * A warm one: `idle`, until its idle window ends (`hibernatesAt`) or the warm limit lets it go.
+ */
+export type ProviderHold =
+  | "turn" | "background-tasks" | "native-agents" | "goal" | "queued" | "changing"
+  | "no-record" | "not-resumable" | "continuing" | "waiting-on-person" | "approval-answer" | "action" | "watcher"
+  | "composing" | "watched" | "watched-elsewhere" | "workspace-busy" | "owner-check" | "storage-fault" | "cannot-resume"
+  | "host-stopping"
+  | "idle"
+
 export interface ProviderResidencyEntry {
   conversationId: string
   provider: string
@@ -8,6 +33,12 @@ export interface ProviderResidencyEntry {
     | "protected"
     | "hibernated"
     | "disconnected"
+  /** Why it stays up; absent once hibernated or disconnected. */
+  hold?: ProviderHold
+  /** Since when it has rested without a turn (`Resident.idleSince`), while it does. */
+  idleSince?: number
+  /** A warm one's end of its idle window, when its timer is set. */
+  hibernatesAt?: number
   /**
    * What the session runs besides a turn, for the diagnostics readout:
    * the provider's own count, and each active roster entry with the native

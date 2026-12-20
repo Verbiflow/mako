@@ -1168,6 +1168,22 @@ export function installMockBridge() {
   }
 
   /**
+   * A type check that waits for a build slot (`build-wait`): two builds already hold this Mac's memory, so the build
+   * lane holds it for eight seconds until one ends, then it runs and passes.
+   */
+  const playBuildWaitTurn = (id: string) => {
+    const command = "npm run typecheck"
+    pushLive(id, [{ kind: "text", id: "typecheck-say", text: "Type checking before I open the pull request." }, { kind: "tool", id: "typecheck", title: command, toolKind: "execute", status: "in_progress", input: JSON.stringify({ command }) }])
+    const since = Date.now()
+    emit({ type: "build-wait", conversationId: id, wait: { conversation: id, command, since, until: since + 180_000, running: 2 } })
+    setTimeout(() => emit({ type: "build-wait", conversationId: id, wait: null }), 8_000)
+    setTimeout(() => pushLive(id, [
+      { kind: "tool-update", id: "typecheck", status: "completed", output: "All TypeScript projects passed in separate bounded processes" },
+      { kind: "text", id: "typecheck-done", text: "The type check passes." },
+    ], true), 20_000)
+  }
+
+  /**
    * A `mako-computer` js call that clicks through a page for a while, its steps sent as the host sends them
    * (`tool-steps`): the whole state at most every 250 ms, and `null` once it answers.
    */
@@ -3569,6 +3585,14 @@ export function installMockBridge() {
         playBrowserTurn(id)
         return running
       }
+      if (/type ?check/i.test(text)) {
+        const running: LiveRequest = { id: requestId, text, attachments, status: "dispatching" }
+        const session: LiveSessionState = { ...snapshot.session, status: "running" }
+        liveSnapshots.set(id, { ...snapshot, session, requests: [...snapshot.requests, running] })
+        pushLive(id, [{ kind: "user", requestId, text }])
+        playBuildWaitTurn(id)
+        return running
+      }
       if (/run the (?:\w+ )?(?:tests|suite)/i.test(text)) {
         const running: LiveRequest = { id: requestId, text, attachments, status: "dispatching" }
         const session: LiveSessionState = { ...snapshot.session, status: "running" }
@@ -4143,14 +4167,14 @@ export function installMockBridge() {
     makoFootprint: async () => ({
       at: new Date().toISOString(),
       processes: [
-        { pid: 501, role: "app", cpuPercent: 0.4, cpuSeconds: 308, residentBytes: 84 * 1024 ** 2 },
-        { pid: 502, role: "graphics", cpuPercent: 6.2, cpuSeconds: 8_942, residentBytes: 45 * 1024 ** 2 },
-        { pid: 503, role: "window", cpuPercent: 2.8, cpuSeconds: 6_868, residentBytes: 307 * 1024 ** 2 },
-        { pid: 504, role: "host", cpuPercent: 3.1, cpuSeconds: 12_541, residentBytes: 373 * 1024 ** 2 },
-        { pid: 505, role: "sync daemon", cpuPercent: 0.1, cpuSeconds: 6_048, residentBytes: 134 * 1024 ** 2 },
-        { pid: 506, role: "file watcher", cpuPercent: 0, cpuSeconds: 1, residentBytes: 70 * 1024 ** 2 },
+        { pid: 501, role: "app", cpuPercent: 0.4, cpuSeconds: 308, memoryBytes: 84 * 1024 ** 2 },
+        { pid: 502, role: "graphics", cpuPercent: 6.2, cpuSeconds: 8_942, memoryBytes: 45 * 1024 ** 2 },
+        { pid: 503, role: "window", cpuPercent: 2.8, cpuSeconds: 6_868, memoryBytes: 307 * 1024 ** 2 },
+        { pid: 504, role: "host", cpuPercent: 3.1, cpuSeconds: 12_541, memoryBytes: 373 * 1024 ** 2 },
+        { pid: 505, role: "sync daemon", cpuPercent: 0.1, cpuSeconds: 6_048, memoryBytes: 134 * 1024 ** 2 },
+        { pid: 506, role: "file watcher", cpuPercent: 0, cpuSeconds: 1, memoryBytes: 70 * 1024 ** 2 },
       ],
-      agents: { count: 4, cpuPercent: 11.5, residentBytes: 912 * 1024 ** 2 },
+      agents: { count: 4, cpuPercent: 11.5, memoryBytes: 912 * 1024 ** 2 },
       watching: {
         roots: [{ root: "/Users/mock/Code/mako", watches: 2 }, { root: "/Users/mock/Code/notes", watches: 1 }],
         streams: 3,
@@ -4171,14 +4195,23 @@ export function installMockBridge() {
         backedOff: [{ root: "/Users/mock/Code/mako", everyMs: 8 * 60_000 }],
       },
     }),
+    // A lead and its Fins: the Apex rests warm while they work (nothing holds it for them), one Fin runs a turn, one is
+    // held by its open window, one by a watcher it armed, and the rest are hibernated.
     providerResidency: async () => ({
-      entries: [],
-      active: 0,
-      warm: 0,
-      protected: 0,
-      hibernated: 0,
+      entries: [
+        { conversationId: "c-fin-audit", provider: "claude", title: "Audit the sync daemon", state: "active" as const, hold: "turn" as const },
+        { conversationId: "c-fin-docs", provider: "codex", title: "Rewrite the usage docs", state: "protected" as const, hold: "watched" as const, idleSince: Date.now() - 4 * 60_000 },
+        { conversationId: "c-fin-ci", provider: "claude", title: "Watch CI on the release branch", state: "protected" as const, hold: "watcher" as const, idleSince: Date.now() - 52 * 60_000 },
+        { conversationId: "c-apex", provider: "claude", title: "Make Mako lighter on memory", state: "warm" as const, hold: "idle" as const, idleSince: Date.now() - 3 * 60_000, hibernatesAt: Date.now() + 7 * 60_000 },
+        { conversationId: "c-old-1", provider: "claude", title: "Shared MCP servers", state: "hibernated" as const },
+        { conversationId: "c-old-2", provider: "opencode", title: "One OpenCode server", state: "hibernated" as const },
+      ],
+      active: 1,
+      warm: 1,
+      protected: 2,
+      hibernated: 2,
       disconnected: 0,
-      warmLimit: 2,
+      warmLimit: 3,
       idleMs: 10 * 60_000,
       memory: { loaded: 0, unloaded: 0, bytes: 0, pinnedBytes: 0, budget: 128 * 1024 * 1024, loads: [], held: [] },
     }),

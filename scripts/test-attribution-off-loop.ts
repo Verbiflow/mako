@@ -18,6 +18,7 @@ import { nodeFileSystem } from "@mako/host/attribution/ports"
 import { contentRef } from "@mako/host/attribution/content"
 import { collectPlanOffThread, JournalReader } from "@mako/host/attribution/journal-reader"
 import { JournalStore, type StoredActivity } from "@mako/host/attribution/journal-store"
+import { threadHistory } from "@mako/host/attribution/thread-history"
 import { removeScratch } from "./lib/remove-scratch.mjs"
 
 /*
@@ -174,6 +175,28 @@ test("a Thread's changes made are summed from counts on the reader, as reading i
     assert.deepEqual(await reader.threadChanges("nobody"), threadSummary(store, "nobody"))
   } finally {
     Object.assign(JournalStore.prototype, whole)
+    await reader.close()
+    store.close()
+    removeScratch(folder)
+  }
+})
+
+test("a Thread's file history for a move is read on the reader, the same as on the host's thread", async () => {
+  // On the person's journal it held the host's thread 60 to 750 ms a move.
+  const folder = scratch()
+  const now = Date.now()
+  const { store, refs } = journal(folder, now)
+  const reader = new JournalReader(store.path)
+  try {
+    const own = { certainty: "exact" as const, author: { thread: "t", session: "s", turn: "turn" }, effect: "modify" as const }
+    store.insertEntry({ at: now, changedAt: now, root: "r", path: "count.ts", kind: "modify", before: refs.oldOnly[0]!, after: refs.oldOnly[1]!, text: true, stored: true, observed: "event", author: own, settled: true })
+    store.saveActivity({ kind: "call", id: "c1", session: "s", thread: "t", turn: "turn", checkout: folder, named: [join(folder, "named.ts")], start: now, end: now + 1, effects: [{ kind: "modify", path: join(folder, "a.ts") }] })
+    store.saveChoice({ thread: "t", spelling: "a.ts", path: join(folder, "a.ts"), at: now })
+    const here = threadHistory(store, "t", now)
+    assert.ok(here.parts.length > 0, "the fixture has a history to carry")
+    assert.deepEqual(await reader.threadHistory("t", now), here)
+    assert.deepEqual(await reader.threadHistory("nobody", now), threadHistory(store, "nobody", now))
+  } finally {
     await reader.close()
     store.close()
     removeScratch(folder)

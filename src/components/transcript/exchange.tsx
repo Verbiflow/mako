@@ -34,7 +34,8 @@ import { Shimmer } from "@/components/ui/shimmer"
 import { AgentMark, LeadSlot, ToolRow } from "@/components/transcript/tool-row"
 import { readPersonTokenProblem } from "@mako/host/contracts/github-person"
 import { PersonTokenNotice } from "./person-token-notice"
-import { ToolGlyph } from "@/components/transcript/tool-views"
+import { ToolGlyph, ToolKindStrip } from "@/components/transcript/tool-views"
+import { ChatStyleContext } from "@/components/transcript/chat-style"
 import { ExchangeFailure, TurnError } from "@/components/transcript/failure-row"
 import { FailedRequestsContext } from "@/components/transcript/failed-requests"
 import { AgentGroup } from "./agent-group"
@@ -49,6 +50,7 @@ import type { ToolKind } from "@mako/sessions/tool-identity"
 import { ContextItemChip } from "@/components/composer/reference-chip"
 import { Slot } from "@/extend/slot"
 import {
+  callFacts,
   pairTools,
   reportedSubagentCount,
   summarizeToolWork,
@@ -450,7 +452,7 @@ const NOTHING_RUNNING: LiveStepData = { calls: [], thinking: false }
 function AgentByline({ provider, workingSince }: { provider?: string; workingSince?: number }) {
   useHarnessIdentity()
   return (
-    <div className="flex min-h-6 items-center gap-2 text-label text-faint">
+    <div data-byline={workingSince !== undefined ? "working" : ""} className="flex min-h-6 items-center gap-2 text-label text-faint">
       {provider ? <AgentAvatar harness={provider} /> : null}
       {provider ? <span>{harnessLabels()[provider] ?? provider}</span> : null}
       {workingSince !== undefined ? <TurnClock since={workingSince} bare={!provider} /> : null}
@@ -796,12 +798,12 @@ function Prompt({ message }: { message: ChatMessage }) {
   }
 
   return (
-    <div className="group/prompt relative flex flex-col items-end">
+    <div data-prompt className="group/prompt relative flex flex-col items-end">
       {/* The user's words are a bubble, not a slab: right-aligned and capped
           at a reading measure, unmistakably theirs without a ring. The
           assistant's reply below stays full-width and chrome-free. */}
       <div className="flex w-full items-end justify-end gap-2.5">
-      <div onCopy={event => copyPromptSelection(event, reused.records)} className="max-w-[min(82%,64ch)] bg-raised px-3.5 py-2.5">
+      <div data-prompt-bubble onCopy={event => copyPromptSelection(event, reused.records)} className="max-w-[min(82%,64ch)] bg-raised px-3.5 py-2.5">
         <Prose text={sent.body} sent={prose} className="prompt-prose whitespace-normal" />
         <PlanContextChips plans={reused.plans} />
         <TranscriptAttachments attachments={media.filter((block) => beside.has(block) || /^(?:image|audio|video)\//i.test(block.mimeType))} />
@@ -823,7 +825,7 @@ function Prompt({ message }: { message: ChatMessage }) {
         * session from this point, the later turns kept on a branch); Rewind,
         * the files back to before it.
         */}
-      <div className="mt-1 mr-[34px] flex min-h-7 items-center justify-end gap-0.5 px-0.5 text-label text-muted-foreground">
+      <div data-prompt-meta className="mt-1 mr-[34px] flex min-h-7 items-center justify-end gap-0.5 px-0.5 text-label text-muted-foreground">
         {note?.(message.requestId)}
         {liveId && message.requestId ? <PromptVersionSwitcher conversation={liveId} requestId={message.requestId} /> : null}
         {message.timestamp ? (
@@ -1065,7 +1067,8 @@ function thoughtLine(text: string): string {
   const lastLine = trimmed
     .slice(trimmed.lastIndexOf("\n") + 1)
     .replace(/^\s*(?:[-*+]|\d+[.)])\s+/, "")
-    .replace(/[*_`#>]+/g, "")
+    // Markdown's marks, but not the underscores inside a name (`MAX_ATTEMPTS`).
+    .replace(/[*`#>]+|(?<![\p{L}\p{N}])_+|_+(?![\p{L}\p{N}])/gu, "")
     .trim()
   return lastLine.length > 120 ? `…${lastLine.slice(-119)}` : lastLine
 }
@@ -1092,6 +1095,8 @@ function TurnFoldRow({ fold, foldKey, cut, kept, children }: { fold: FoldRow; fo
   const detail = fold.title ? said : undefined
   // On a phone a turn of work alone is the phone's own line, opening everything it hides, the words between steps included.
   const compact = useContext(CompactPresentationContext)?.steps
+  const consoleLook = useContext(ChatStyleContext) === "console"
+  const calls = useMemo(() => (consoleLook ? fold.messages.flatMap((message) => pairTools(message.blocks)) : []), [consoleLook, fold.messages])
   if (compact && work.tools > 0 && fold.parts.every((part) => part.kind === "worked"))
     return (
       <div data-turn-fold="compact" className="flex flex-col">
@@ -1111,9 +1116,12 @@ function TurnFoldRow({ fold, foldKey, cut, kept, children }: { fold: FoldRow; fo
     )
   return (
     <div data-turn-fold={open ? "open" : "closed"} data-fold-needs={fold.needs && !read ? "" : undefined} className="flex flex-col">
-      <FoldLine title={title} detail={detail} open={open} strong={fold.needs && !read} caution={cut} onToggle={() => setTurnFoldOpen(foldKey, !open)}>
+      {/* Console says what the work was once: its kinds as a strip while shut, its words on the run's own line inside. */}
+      <FoldLine title={title} detail={consoleLook ? undefined : detail} open={open} strong={fold.needs && !read} caution={cut} onToggle={() => setTurnFoldOpen(foldKey, !open)}>
         {headline?.failed ? <span data-work-failed className="shrink-0 font-normal text-negative">{headline.failed}</span> : null}
         <WorkEndings work={work} />
+        {consoleLook && !open ? <FoldKinds calls={calls} words={detail} /> : null}
+        {consoleLook ? <FoldChanges calls={calls} /> : null}
       </FoldLine>
       <Collapse open={open}>
         <div data-turn-fold-body className="mt-1.5 ml-[6.5px] flex flex-col gap-4 border-l border-hairline pt-1 pb-1 pl-4">
@@ -1123,6 +1131,39 @@ function TurnFoldRow({ fold, foldKey, cut, kept, children }: { fold: FoldRow; fo
       {!open && kept.length ? <div className="mt-3 flex flex-col gap-4">{kept}</div> : null}
       {!open ? tokenProblems : null}
     </div>
+  )
+}
+
+/**
+ * Console's strip on a shut fold: a glyph for each kind of call behind it (`ToolKindStrip`). Its words (`words`, "made
+ * 2 edits · ran 2 commands") are its tooltip and what a screen reader hears.
+ */
+function FoldKinds({ calls, words }: { calls: readonly ToolCall[]; words?: string }) {
+  if (!calls.length) return null
+  return (
+    <span data-fold-kinds title={words} aria-label={words} className="flex shrink-0 items-center text-faint">
+      <ToolKindStrip kinds={calls.map((call) => call.tool.kind)} />
+    </span>
+  )
+}
+
+/** Console's count of the lines a fold's edits changed: "+4 −2", the edits that went through, in the diff's colours. */
+function FoldChanges({ calls }: { calls: readonly ToolCall[] }) {
+  let added = 0
+  let removed = 0
+  for (const call of calls) {
+    if (call.isError) continue
+    const facts = callFacts(call)
+    added += facts.added ?? 0
+    removed += facts.removed ?? 0
+  }
+  if (!added && !removed) return null
+  return (
+    <span data-fold-changes className="shrink-0 tabular">
+      {added ? <span className="text-added">+{added}</span> : null}
+      {added && removed ? " " : null}
+      {removed ? <span className="text-removed">−{removed}</span> : null}
+    </span>
   )
 }
 
@@ -1264,7 +1305,7 @@ function Response({
   if (!visible) return null
 
   return (
-    <div className="flex flex-col gap-2.5">
+    <div data-response className="flex flex-col gap-2.5">
       {showWork && ((thinking && showThinking) || tools.length > 0) ? (
         <div className="flex flex-col">
           {thinking && showThinking ? (
@@ -1300,7 +1341,7 @@ function Thinking({ text, live }: { text: string; live: boolean }) {
   const [open, setOpen] = useState(false)
   const summary = thoughtLine(text)
   return (
-    <div>
+    <div data-thinking={live ? "live" : ""}>
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
@@ -1314,7 +1355,7 @@ function Thinking({ text, live }: { text: string; live: boolean }) {
  {summary && !open ? <span className="min-w-0 truncate text-faint">{summary}</span> : null}
  </button>
  {open ? (
- <div className="ml-1.75 border-l border-hairline py-1.5 pl-3.75 text-muted-foreground">
+ <div data-thinking-body className="ml-1.75 border-l border-hairline py-1.5 pl-3.75 text-muted-foreground">
  <Prose text={text} streaming={live} />
  </div>
  ) : null}
@@ -1382,7 +1423,7 @@ function Footer({ exchange, streaming, interrupted }: { exchange: ExchangeData; 
 
  return (
  <>
- <div className="mt-1.5 flex min-h-6 items-center gap-2.5 text-label text-muted-foreground">
+ <div data-turn-footer className="mt-1.5 flex min-h-6 items-center gap-2.5 text-label text-muted-foreground">
  {interrupted && !streaming ? <Stopped stop={interrupted} /> : null}
  {/* The answer's time and model are the finished answer's: a running turn's newest step is not its answer. */}
  {last?.timestamp && !streaming ? (

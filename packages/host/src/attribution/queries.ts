@@ -33,8 +33,8 @@ export interface JournalView {
 }
 
 /**
- * A read-only view of a journal no tracker is running. Its uncommitted files are read when a root is first asked
- * for, once, and kept by root: most readers want only the store, and the host makes a view after every commit of the
+ * A read-only view of a journal no tracker is running, at one version of it. Its uncommitted files are read when a
+ * root's are first asked for, once, and kept by root: most readers want only the store, and the host makes a view after every commit of the
  * journal's writer, so reading the table for each, then filtering it once per root, was every root against every file
  * on the host's thread.
  */
@@ -51,10 +51,13 @@ export function storedView(store: JournalStore): JournalView {
     }
     return files.get(root) ?? new Map()
   }
+  // The view stands for one version of the journal, so its roots are read once; a root's files only when a reader
+  // asks for them: `head` and `running` read only the roots, and every file's line map was decoded for them.
+  let roots: RootView[] | undefined
   const authors = new Map<number, Attribution | null>()
   return {
     store,
-    roots: () => store.roots().filter((root) => root.active).map((root) => ({ root, files: filesOf(root.id) })),
+    roots: () => roots ??= store.roots().filter((root) => root.active).map((root) => ({ root, get files() { return filesOf(root.id) } })),
     author: (seq) => {
       if (!authors.has(seq)) authors.set(seq, store.author(seq) ?? null)
       return authors.get(seq) ?? null

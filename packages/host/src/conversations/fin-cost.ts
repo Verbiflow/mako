@@ -4,11 +4,14 @@ import { z } from "zod"
 import { writeFileAtomicallySync } from "@mako/lazy/atomic-file"
 import { PRIOR_COST, type FinCost } from "./fin-capacity.js"
 
-/** One reading of a working Fin's processes: the cores they used over the reading's window and their resident memory. */
+/** One reading of a working Fin's processes: the cores they used over the reading's window and the memory they hold. */
 export interface FinCostSample {
   harness: string
   cores: number
+  /** Their physical footprint (`FinCostSampler`). */
   memoryBytes: number
+  /** Their resident sizes summed, which version 1 of the file measured: the ratio of the two moves its estimates once. */
+  residentBytes?: number
   /** A build or test run held the window (a known build process, or more than `BUILD_CORES`). */
   build?: boolean
 }
@@ -22,9 +25,17 @@ const STEP = 0.002
 
 const Estimate = z.lazy(() => z.object({ value: z.number(), scale: z.number().nonnegative() }))
 type Estimate = z.infer<typeof Estimate>
-const HarnessCost = z.lazy(() => z.object({ light: z.number().int().nonnegative(), builds: z.number().int().nonnegative(), cores: Estimate, memory: Estimate, buildCores: Estimate, buildMemory: Estimate }))
+/** `resident`: its memory estimates are still version 1's resident sizes, until a reading gives the ratio to move them by. */
+const HarnessCost = z.lazy(() => z.object({ light: z.number().int().nonnegative(), builds: z.number().int().nonnegative(), cores: Estimate, memory: Estimate, buildCores: Estimate, buildMemory: Estimate, resident: z.literal(true).optional() }))
 type HarnessCost = z.infer<typeof HarnessCost>
-const Stored = z.lazy(() => z.object({ version: z.literal(1), harnesses: z.record(z.string(), HarnessCost.optional().catch(undefined)) }))
+/**
+ * Version 1 measured memory as a tree's resident sizes summed, which count a shared binary in every process; version 2
+ * as its physical footprint. A version 1 file's harnesses keep their counts and core estimates, and their memory
+ * estimates are scaled once by the first reading's footprint over its resident sum (`add`).
+ */
+const Stored = z.lazy(() => z.object({ version: z.union([z.literal(1), z.literal(2)]), harnesses: z.record(z.string(), HarnessCost.optional().catch(undefined)) }))
+/** The least share of resident size a footprint is taken to be when scaling: a reading lower than this is a fluke. */
+const LEAST_FOOTPRINT_SHARE = 0.1
 
 /**
  * What a Fin costs on this machine, per harness (`fin-capacity.ts`): the 75th percentile of its light cores and
@@ -42,7 +53,8 @@ export class FinCostModel {
     if (!file) return
     try {
       const stored = Stored.parse(JSON.parse(readFileSync(file, "utf8")))
-      for (const [harness, cost] of Object.entries(stored.harnesses)) if (cost) this.#harnesses.set(harness, cost)
+      for (const [harness, cost] of Object.entries(stored.harnesses)) if (cost) this.#harnesses.set(harness, stored.version === 1 ? { ...cost, resident: true } : cost)
+      this.#dirty = stored.version === 1
     } catch {
       // A missing or unreadable file starts from the prior.
     }
@@ -51,6 +63,12 @@ export class FinCostModel {
   add(sample: FinCostSample): void {
     if (!Number.isFinite(sample.cores) || !Number.isFinite(sample.memoryBytes) || sample.cores < 0 || sample.memoryBytes < 0) return
     const held = this.#harnesses.get(sample.harness) ?? fresh()
+    if (held.resident && sample.residentBytes && sample.residentBytes > 0) {
+      const share = Math.min(1, Math.max(LEAST_FOOTPRINT_SHARE, sample.memoryBytes / sample.residentBytes))
+      held.memory = scaled(held.memory, share)
+      held.buildMemory = scaled(held.buildMemory, share)
+      delete held.resident
+    }
     const build = sample.build || sample.cores > BUILD_CORES
     if (build) {
       held.builds += 1
@@ -105,7 +123,7 @@ export class FinCostModel {
   save(): void {
     if (!this.#file || !this.#dirty) return
     mkdirSync(dirname(this.#file), { recursive: true })
-    writeFileAtomicallySync(this.#file, `${JSON.stringify({ version: 1, harnesses: Object.fromEntries(this.#harnesses) })}\n`)
+    writeFileAtomicallySync(this.#file, `${JSON.stringify({ version: 2, harnesses: Object.fromEntries(this.#harnesses) })}\n`)
     this.#dirty = false
   }
 }
@@ -119,6 +137,10 @@ function fresh(): HarnessCost {
     buildCores: { value: PRIOR_COST.buildCores, scale: PRIOR_COST.buildCores },
     buildMemory: { value: PRIOR_COST.buildMemoryBytes, scale: PRIOR_COST.buildMemoryBytes },
   }
+}
+
+function scaled(estimate: Estimate, share: number): Estimate {
+  return { value: estimate.value * share, scale: estimate.scale * share }
 }
 
 /**

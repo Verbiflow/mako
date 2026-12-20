@@ -2,10 +2,16 @@ import { z } from "zod"
 import { ProposedPlanSchema } from "@mako/sessions/content"
 import type { ProposedPlan } from "@mako/sessions/content"
 
-/** The plan's heading, without the "Plan:" agents often lead it with; the UI already says it is a plan. */
+/**
+ * The plan's first heading at any level, without the "Plan:" agents often lead it with; the UI already says it is a
+ * plan. Undefined when the plan has no heading.
+ */
+export function proposedPlanHeading(text: string): string | undefined {
+  const heading = /^#{1,6}\s+(.+)$/m.exec(text)?.[1]?.trim()
+  return heading?.replace(/^plan\s*[:—–-]\s*/i, "").trim() || heading || undefined
+}
 export function proposedPlanTitle(text: string): string {
-  const heading = /^#\s+(.+)$/m.exec(text)?.[1]?.trim()
-  return heading?.replace(/^plan\s*[:—–-]\s*/i, "").trim() || heading || "Proposed plan"
+  return proposedPlanHeading(text) ?? "Proposed plan"
 }
 export function proposedPlanFilename(text: string): string {
   const slug = proposedPlanTitle(text)
