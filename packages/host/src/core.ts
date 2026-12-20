@@ -1,5 +1,4 @@
 import type { PeerAgent } from "./transport/index.js"
-import { boundTreeOf } from "./conversations/index.js"
 import { untilStopped } from "./base/host-stopping.js"
 import { recipesOverHttp } from "@mako/protocol/recipes-http"
 import { z } from "zod"
@@ -9,28 +8,25 @@ import { githubRepositoryUrl } from "./contracts/cloud-threads.js"
 import { existsSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
-import { hostLabel } from "./host-config.js"
 import type { RoutedCall, startWebHost } from "./transport/index.js"
 import { heavy } from "./base/heavy-packages.js"
-import { CommandGroupLedger, endLeftCommandGroups } from "./base/command-groups.js"
+import { CommandGroupLedger } from "./base/command-groups.js"
 import { stagedAttachmentsFolder } from "./base/host-environment.js"
 import { processKeychain } from "./base/keychain.js"
-import { heldPrintsWriter, redactHeld, VariableValues } from "./base/variable-values.js"
+import { redactHeld } from "./base/variable-values.js"
 import { Admission } from "./base/admission.js"
-import { SessionIdSchema, ThreadIdSchema, type ThreadId } from "./contracts/thread-identity.js"
+import type { ThreadId } from "./contracts/thread-identity.js"
 import { hostLog, hostWarn, logsRoot } from "./base/host-log.js"
 import { ToolRefusals } from "./base/tool-refusals.js"
-import { fetchOwnCopies, HARNESS_BUILDS_VARIABLE, MachineAccounts, noteTurnEnd, PinnedBuilds, pinnedBuildsRoot } from "./harnesses/index.js"
+import { fetchOwnCopies, HARNESS_BUILDS_VARIABLE, MachineAccounts, noteTurnEnd, pinnedBuildsRoot } from "./harnesses/index.js"
 import { cloudUrl } from "./base/build-identity.js"
 import { NativeUnknown } from "./base/native-unknown.js"
 import { StreamMismatches } from "./base/stream-mismatches.js"
 import type { HostChannel } from "./contracts/host-call-inputs.js"
-import { detachedSecrets } from "./base/host-secrets.js"
 import { declareAttributionMethods, harnessStores, openAttribution, writtenPaths } from "./attribution/index.js"
-import { childProcessReader, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, ViewHints, declareViewHints, RecipeAccounts, ProjectVariables, runBaseSetup, RecipeApprovals, failedWords, type HostPool, type AgentHost } from "./workspaces/index.js"
+import { childProcessReader, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, ViewHints, declareViewHints, RecipeAccounts, runBaseSetup, RecipeApprovals, failedWords, type HostPool, type AgentHost } from "./workspaces/index.js"
 import { LiveHistory } from "./workspaces/index.js"
 import { hostClient, withHostClient } from "./base/host-client.js"
-import { ProviderChildren, readMakoProcesses } from "./base/provider-children.js"
 import { commonDirOf } from "@mako/git"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { makoRecords, streamsRoot } from "@mako/sessions/record-streams"
@@ -41,29 +37,26 @@ import { busySinceLastAsk } from "./base/machine-load.js"
 import { Advertiser, ADVERTISE_EVERY_MS, linkAdvertisement } from "./base/advertiser.js"
 import { deviceProbe, probeCapabilities, type SimulatorFacts } from "./base/capabilities.js"
 import { setupStep } from "./contracts/simulator-setup.js"
-import { declareTelemetryMethods, type MachineGatewayLink, MachineWorkspace, spendWatch, macIdleSeconds } from "./usage/index.js"
-import { createHarnessHost, machinePreferences, CliReadings, threadHarnesses, openHarnesses, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, WriteHolds, type CloudSignInPlace, type PrefetchOutcome, type ProjectTrust } from "./harnesses/index.js"
+import { declareTelemetryMethods, type MachineGatewayLink, MachineWorkspace, spendWatch } from "./usage/index.js"
+import { createHarnessHost, machinePreferences, CliReadings, liveToolEffects, mcpSetupFailures, liveCallBounds, installCloudSignIns, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, WriteHolds, type CloudSignInPlace, type PrefetchOutcome, type ProjectTrust } from "./harnesses/index.js"
 import type { CloudAccountSignIn, CloudSignIn, CloudSignInInstall, CloudWantedAccount } from "./contracts/cloud-sign-ins.js"
 import type { CarriedFile, MachineRefresh, PreparedSetup } from "./contracts/machine-agent.js"
 import { presentMachine, processMachine } from "./base/machine.js"
-import { hostPlatform, onLinux, onMac, onWindows } from "./base/platform.js"
+import { hostPlatform, onMac, onWindows } from "./base/platform.js"
 import { readLoginPath } from "./base/login-path.js"
 import type { HostEvent } from "./contracts/host-events-boot.js"
 import type { LifecycleWork } from "./contracts/app-lifecycle.js"
-import { openThreads } from "./threads/index.js"
 import type { Control } from "./control/index.js"
-import type { SimulatorAgent, SimulatorCaller, SimulatorsListed } from "./contracts/simulators.js"
+import type { SimulatorCaller, SimulatorsListed } from "./contracts/simulators.js"
 import { MachineRunner, openDeviceTrust, declareDeviceTrustMethods } from "./control/load.js"
-import { accountBorrowing, BorrowedSimulators, ControlSessions, SimulatorTools, controlVideoMedia } from "./control/load.js"
+import { controlVideoMedia } from "./control/load.js"
 import type { MediaHandler } from "@mako/protocol"
-import { SHUTDOWN_HOLD_MS, folderRepository, recountsWork, SessionPublisher, OwnerFiles, type Conversations, placeLink, MachinePeers } from "./conversations/index.js"
-import { openTools, McpSignIns, declareMcpSignInMethods } from "./tools/index.js"
+import { SHUTDOWN_HOLD_MS, recountsWork, SessionPublisher, OwnerFiles, type Conversations, placeLink, MachinePeers } from "./conversations/index.js"
+import { McpSignIns, declareMcpSignInMethods } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { hostGit } from "./git/index.js"
 import { ARTIFACTS_WORK, MachineArtifacts } from "./media/index.js"
 import { loginShell } from "./base/login-shell.js"
-import { openLinuxHostUpdates, Updates } from "./application/index.js"
-import { projectFolder } from "./contracts/worktree-paths.js"
 import { projectKeyOf } from "./contracts/project-identity.js"
 import { localWords } from "@mako/protocol/computer-words"
 import { hostRoute } from "./core-route.js"
@@ -85,6 +78,7 @@ import { openCloudConversations } from "./core-cloud-conversations.js"
 import { openCarried } from "./core-carried.js"
 import { openSessions } from "./core-sessions.js"
 import { openAccount } from "./core-account.js"
+import { openCoreThreads } from "./core-threads.js"
 
 /** How long after start the held messages the last host left are first looked at for their time. */
 const HELD_WAKES_AFTER_START_MS = 2_000
@@ -205,6 +199,9 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const pinnedRoot = pinnedBuildsRoot() ?? (environment.isolated || process.env[HARNESS_BUILDS_VARIABLE] === "none" ? undefined : join(environment.userRoot, "harness-builds"))
   if (pinnedRoot) process.env[HARNESS_BUILDS_VARIABLE] = pinnedRoot
   const web = () => shell.web()
+  // Browser and computer use loads at its first use (`openControlNow`, below): what follows reaches it through its
+  // domain, loading it where the call is a use of it and reading it only if loaded where it isn't.
+  const control = shell.control
   // Every probe that only reads the machine (`ps`, `lsof`, `sysctl`) runs in this one child from here on (`hostProbe`),
   // so none spawns on the loop; it starts at the first ask and reads the apps' processes too.
   const probes = childProcessReader()
@@ -466,159 +463,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const workspace = async () => (await ready()).active.workspace
 
   trace("host ready")
-  const children = new ProviderChildren(environment.dataRoot)
-  // A liveness check of one of this host's own running children is answered from its record, with no process listing.
-  shell.stopping.spawnedAt = (pid) => children.observedStart(pid)
-  // What decoders and spawners report is this host's from here until it stops.
-  const unfollow = [unknown.follow(), mismatches.follow(), children.follow()]
-  // Agents an earlier host left running are ended before this one starts any.
-  await children.reap().catch((error) => {
-    hostWarn("children", "reap failed", { error: error instanceof Error ? error.message : String(error) })
-  })
-  trace("earlier agents reaped")
-  if (commandGroups) endLeftCommandGroups(commandGroups, shell.jobs)
-  const threads = openThreads({
-    environment,
-    readOnly: fixtureDesk,
-    ledger: {
-      pid: process.pid,
-      startedAt: Math.round(performance.timeOrigin),
-      label: hostLabel(config),
-      socket: config.socket,
-      launch: {
-        dataRoot: environment.dataRoot, executable: config.executable,
-        args: environment.packaged ? [] : [environment.appRoot], cwd: process.cwd(), profile: environment.profile,
-        liveAssetsTouch: true,
-      },
-    },
-    harnesses: threadHarnesses(providerHost),
-    readFile: (cwd, path, dataDir, purpose) => conversationFiles.read(cwd, path, dataDir, purpose),
-    emit,
-    jobs: shell.jobs,
-    subscribed: shell.subscribed,
-    atWork,
-  })
-  const { catalog, store } = threads
-  trace("threads opened")
-  /** The key of the public API run whose tree a conversation's Thread is in; undefined for the person's own Threads. */
-  const apiRunOfConversation = (conversationId: string) => {
-    const opened = threads.store
-    const thread = opened?.journalPlacement(conversationId)?.thread
-    return opened && thread ? boundTreeOf(opened, thread) : undefined
-  }
-  /** The binding a conversation's Thread has through its tree, kept on the Thread itself: it goes with it anywhere now. */
-  const pinApiRun = (conversationId: string) => {
-    const bound = apiRunOfConversation(conversationId)
-    const thread = threads.store?.journalPlacement(conversationId)?.thread
-    if (bound && thread) threads.store?.keepApiRun(thread, bound)
-    return bound
-  }
-  // On a cloud Thread's machine its simulators are a Mac of the person's, borrowed under a session lease through the
-  // machine's own routes to the account's broker.
-  const borrowedSimulators = config.machineAgentFd === undefined
-    ? undefined
-    : new BorrowedSimulators({ port: accountBorrowing(machineLink, undefined, shell.stopping.signal), shots: join(environment.dataRoot, "simulators", "borrowed") })
-  // Browser and computer use loads at its first use (`openControlNow`, below): what follows reaches it through its
-  // domain, loading it where the call is a use of it and reading it only if loaded where it isn't.
-  const control = shell.control
-  /** A Session's Thread, conversation, title and project folder, which simulators' claims and consent read. */
-  const simulatorAgent = (session: string): SimulatorAgent | undefined => {
-    const parsed = SessionIdSchema.safeParse(session)
-    const placed = parsed.success && store ? store.sessionPlacement(parsed.data) : undefined
-    if (!store || !placed) return undefined
-    const conversation = store.conversationsOf(placed.session).at(-1)
-    const live = conversation ? late.conversations?.live.session(conversation) : undefined
-    if (!live) return undefined
-    const title = store.thread(placed.thread)?.title ?? live.title
-    const project = projectFolder(store.worktrees(), live.cwd)
-    return { thread: placed.thread, session: placed.session, folder: live.cwd, ...(project && { project }), ...(conversation && { conversation }), ...(title && { title }) }
-  }
-  // What an agent's launch takes of control, held here so a launch loads none of it: each agent's Local Control
-  // session, which listens from its launch and starts a worker at its first computer or browser call, reaching the
-  // driver through control then; and the simulator tools its `mako` server may offer. Control takes both as its own
-  // when it loads.
-  // On a cloud machine every session's driver comes at its agent's first computer use, through its machine agent,
-  // which starts the machine's desktop then and holds it to the Thread's Desktop switch (`Control.wantNative`).
-  const cloudMachine = config.machineAgentFd !== undefined
-  const controlSessions = new ControlSessions(
-    async (bindingId, signal) => (cloudMachine ? undefined : (await control.load("an agent's first computer or browser call")).grantDriver(bindingId, signal)),
-    undefined,
-    undefined,
-    (bindingId) => control.current()?.revokeDriver(bindingId),
-    cloudMachine ? async (bindingId, signal) => (await control.load("an agent's first computer use")).wantNative(bindingId, signal) : undefined
-  )
-  const simulatorTools = new SimulatorTools(simulatorAgent, borrowedSimulators !== undefined)
-  // A Linux machine whose launcher runs its host from a layout updates itself, and installs once its turns end.
-  const linuxUpdates = fixtureDesk || config.machineAgentFd !== undefined ? undefined : openLinuxHostUpdates(environment.appRoot, {
-    changed: () => late.updates?.desktopChanged(),
-    installWhenIdle: async () => {
-      const lifecycle = late.lifecycle
-      const operation = lifecycle?.snapshot().operation
-      if (!lifecycle || (operation && operation.kind !== "idle" && operation.kind !== "error")) return
-      await lifecycle.command({ kind: "wait", action: "install" })
-      hostLog("updates", "the host's update installs once its turns end")
-    },
-  })
-  const appUpdates = new Updates({
-    environment,
-    git,
-    emit,
-    ...(linuxUpdates && { linux: linuxUpdates }),
-    // An automatic install waits while the person is at the Mac.
-    idleSeconds: macIdleSeconds,
-    prefetch: async (next) => {
-      await late.pinnedBuilds?.prefetch(next)
-    },
-    // Whose each uncommitted file of the update's source is: the person sees another Thread's half-done work before building it.
-    writers: (paths) => {
-      const threadTitle = (id: string) => {
-        const parsed = ThreadIdSchema.safeParse(id)
-        return (parsed.success ? store?.thread(parsed.data)?.title : undefined) || "an untitled Thread"
-      }
-      const found = late.attribution?.rewindWriters(paths, 0)
-      if (!found) return undefined
-      return Object.fromEntries(Object.entries(found).map(([path, writers]) => [path, writers.flatMap((writer) =>
-        writer.kind === "thread" ? [threadTitle(writer.thread)] : writer.kind === "person" ? ["you"] : [])]))
-    },
-    desktop: {
-      // The desktop app's own updater: there is one only while a desktop is attached, which loads control.
-      state: () => control.current()?.desktop.update(),
-      check: async () => (await control.load("the desktop's update check")).desktop.ask("update-check", {}),
-      install: async () => (await control.load("the desktop's update")).desktop.ask("update-install", {}).then(() => {}),
-    },
-  })
-  late.updates = appUpdates
-  // Every host's record of the agents it starts, found through the session ledger, this host's own root always.
-  const makoProcesses = () => readMakoProcesses([environment.dataRoot, ...threads.memory?.hostDataRoots() ?? []])
-  const harnesses = openHarnesses({ host: providerHost, appRoot: environment.appRoot, userRoot: environment.userRoot, catalog, live: () => late.conversations?.live, emit, jobs: shell.jobs, subscribed: shell.subscribed, windowStream: (client) => web()?.windowStream(client), makoProcesses, foreground: shell.foreground })
-  const tools = openTools(harnesses.tools, environment.dataRoot, () => shell.foreground.idle(), environment.userRoot, commonDirOf, (fixtureDesk ? detachedSecrets() : secrets).secrets, folderProjects)
-  const pinnedBuilds = pinnedRoot === undefined || fixtureDesk ? undefined : new PinnedBuilds({ root: pinnedRoot, progress: (progress) => harnesses.updates.progressed(progress) })
-  if (pinnedBuilds) harnesses.updates.useBuilds(pinnedBuilds)
-  late.pinnedBuilds = pinnedBuilds
-  const conversationsIn = (path: string, status: (value: string) => boolean) => (late.conversations?.live.listed() ?? [])
-    .filter(({ session }) => status(session.status) && (session.cwd === path || session.cwd.startsWith(`${path}/`)))
-    .map(({ session }) => `“${session.title || "Untitled conversation"}”`)
-  const watchedOrAtWork = shell.jobs.demand("a client is subscribed or agents work here")
-  const followNeeded = () => watchedOrAtWork.set(shell.subscribed.on || atWork.on)
-  shell.subscribed.onChange(followNeeded)
-  atWork.onChange(followNeeded)
-  followNeeded()
-  // A project's environment variables in the account: Settings lists, writes and deletes them, and a Thread here of a
-  // project the person turned on here gets their values for its processes, in memory. Only a person's own Mac; a cloud
-  // machine's host reads its agent's placed values only to hide them in what it records.
-  const variableValues = new VariableValues(heldPrintsWriter(records, environment.dataRoot))
-  // What it writes beside its records (streams, unknown records, its log) masks them too, not only what it captures.
-  shell.stopping.maskVersion = () => variableValues.maskVersion()
-  shell.stopping.masked = (text) => variableValues.redaction()?.maskText(text) ?? text
-  const projectVariables = fixtureDesk || config.machineAgentFd !== undefined
-    ? undefined
-    : new ProjectVariables({
-        git,
-        values: variableValues,
-        account: () => ProjectVariables.deviceAccount(late.cloud),
-        repositoryOf: async (folder) => (await folderRepository(git, folder)).url,
-      })
-  if (config.machineAgentFd !== undefined && onLinux()) variableValues.followPlaced()
+  const { projectVariables, store, watchedOrAtWork, conversationsIn, harnesses, catalog, threads, tools, children, variableValues, controlSessions, cloudMachine, apiRunOfConversation, pinApiRun, simulatorTools, simulatorAgent, borrowedSimulators, appUpdates, pinnedBuilds, linuxUpdates, unfollow } = await openCoreThreads({ environment, shell, unknown, mismatches, trace, commandGroups, fixtureDesk, config, providerHost, conversationFiles, emit, atWork, machineLink, late, control, git, web, secrets, folderProjects, pinnedRoot, records })
   // The person's approvals of committed recipes, kept with the account's preferences (`recipes.approved`): a cloud
   // machine reads them to run a committed recipe only as they approved it, and never writes them.
   const recipeApprovals = new RecipeApprovals(git, {
