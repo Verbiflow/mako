@@ -545,7 +545,10 @@ export class LiveHistoryReader {
           const merged = await inSlices(mergedBaseSteps({ ...base, entries: [...earlier.entries, ...base.entries], start: earlier.start, hasEarlier: earlier.hasEarlier },
             blocks, baseCoveredBlocks ?? 0, baseLiveStart, { cutOff: cutOffRequests(requests) }))
           // Another read of this page may have prepended it meanwhile.
-          if (view.snapshot.base === base) view.snapshot = { ...view.snapshot, base: merged.base }
+          if (view.snapshot.base === base) {
+            view.snapshot = { ...view.snapshot, base: merged.base }
+            this.reweigh(view)
+          }
         }
         value = input.kind === "range" ? historyRange(input.token, view.snapshot, input.from, input.to, this.versions, this.pageBlocks(view))
           : historyPage(input.token, view.snapshot, input.before, this.versions, this.pageBlocks(view))
@@ -609,6 +612,12 @@ export class LiveHistoryReader {
     for (const [, other] of same.slice(0, VIEWS_PER_CONVERSATION)) this.weigh(other, held)
     if (this.viewBytes > VIEW_BYTES) this.pruneSoon()
     this.pruneLater()
+  }
+
+  /** A view grew (a native page prepended): weigh it again. */
+  private reweigh(view: View): void {
+    this.weigh(view, this.held?.(view.id))
+    if (this.viewBytes > VIEW_BYTES) this.pruneSoon()
   }
 
   private weigh(view: View, held: LiveSnapshot | undefined): void {
