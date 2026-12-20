@@ -45,8 +45,9 @@ export interface OpenCodeServer {
 }
 
 /**
- * The `opencode serve --stdio` processes this host runs: one per open
- * conversation, and one while it reads the model catalog. They publish no
+ * The `opencode serve --stdio` processes this host runs: shared ones
+ * (`OpenCodePool`), one per conversation that can't share, and one while it
+ * reads the model catalog. They publish no
  * service registration, so the activity probe asks each what it is running
  * instead of counting it as an executor it can't see into, which would hold
  * every other OpenCode session from waking while any one is open.
