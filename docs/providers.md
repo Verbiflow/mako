@@ -935,7 +935,8 @@ package's build tool run through its runner (`npx tsc`, `pnpm exec vitest`):
   running build may still take before its measured peak
   (`FinCost.buildMemoryBytes`, less what its processes hold now,
   `buildBytes`), less a margin of a sixteenth of memory, still holds one more
-  peak (`buildFits`). A machine read short of memory in the last half minute
+  peak (`buildFits`). Builds asking together go in one at a time, each reading
+  the room after the one before took its slot. A machine read short of memory in the last half minute
   takes no second build. Where free memory can't be read, capacity's build
   count is the bound. The app checks' slots count as running builds.
 - **Without room it waits, bounded.** It waits in line until a slot frees,
@@ -960,6 +961,15 @@ of its own), Grok's `pre_tool_use` client hook over ACP (200 s), and any ACP
 agent's permission ask before a command (`kind: "execute"`), whose allowed
 answer waits. Cursor's shell runs inside its SDK's child process, which has no
 hook that can wait, so its builds aren't gated.
+
+`npm run test:build-lane` holds the rule and the waits on a fake machine and
+clock. `scripts/prove-build-lane-live.ts` runs three real Claude Code CLIs
+through Mako's driver against the scripted model, each type checking its own
+scratch checkout at once: `alone` measures one check, `room` lets the lane
+read this machine, and `short` a stand-in with a given room to spare. On a
+36 GB Mac with room, all three started at once and held 10.4 GB together; with
+room for two, the third waited 37 s for a slot and the three held 8.6 GB at
+most.
 
 A wait armed by a Fin records the request that armed it (`originRequest`).
 When that turn completes without a report, Mako keeps the wait's description
