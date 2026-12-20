@@ -51,8 +51,8 @@ interface HistoriesParts {
   cloudConversations: CloudConversations | undefined
   accountProject: (folder: string) => Promise<string | undefined>
   sessions: SessionPublisher
-  UPLOADS_RETRY_MS: 5000
-  UPLOADS_RECONCILE_MS: 60000
+  UPLOADS_RETRY_MS: number
+  UPLOADS_RECONCILE_MS: number
   emit: (event: HostEvent, client?: string) => void
   devicesLink: ReturnType<typeof placeLink>
 }
