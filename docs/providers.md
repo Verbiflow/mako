@@ -3263,6 +3263,13 @@ the run-to-run spread larger than the difference. The work agy does is the same:
 `agy acp` instead of under a worker, and a process's life is still its conversation's, so the Agent Platform
 process-age limit (`AGENT_PLATFORM_LIFETIME`) is unchanged.
 
+**OpenCode** runs one `opencode serve --stdio` per conversation. OpenCode migrates its database as a server starts,
+without a lock, so servers started at once against a database that doesn't exist yet fail: 8 at once in a new home
+lost 2 to 6 of them in every run on 2.5.1 (2026-12-20), each exiting with code 1 on "table `account_state` already
+exists". Once one server had started there, 8 at once started every time. So the first start of a build against a
+database in a host's life goes alone and the rest wait for it to be ready (`OpenCodeFirstStarts`), then start
+together; `npx tsx scripts/prove-opencode-first-starts-live.ts --opencode <opencode>` starts 8 at once in a new home.
+
 ## Starting a Fin only with evidence
 
 Use `agents_start.after` for finish order. Add `requires` when a specific
