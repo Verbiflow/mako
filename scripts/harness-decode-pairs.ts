@@ -1117,8 +1117,8 @@ function agyArtifacts(heard: string): string {
 }
 
 /**
- * agy over ACP, as Mako's ACP source launches it with a Gemini API key: `agy acp --process-per-session --app-data-dir
- * mako-antigravity-key`, signed in with `gemini-api-key`, its model the scripted one through `GOOGLE_GEMINI_BASE_URL`,
+ * agy over ACP, as Mako's ACP source launches it with a Gemini API key: `agy acp --app-data-dir mako-antigravity-key`,
+ * signed in with `gemini-api-key`, its model the scripted one through `GOOGLE_GEMINI_BASE_URL`,
  * its conversations in files rather than the keychain (`AGY_ACP_FORCE_FILE_STORAGE`) and its updater off.
  */
 const antigravity: Recorder = {
