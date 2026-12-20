@@ -740,3 +740,36 @@
 [data-chat-style="console"] :is([data-report-line="failed"], [data-report-line="blocked"])::before {
   color: var(--negative);
 }
+
+/*
+ * What's running now turns in the gutter: a star that opens and closes (· ✢ ✳ ✶ ✻ ✽), slow and in the work's
+ * colour, never a pulse of the whole row. A call that is running, a thought still coming, the turn's own working row.
+ * Only the glyph changes; the row's box and the text beside it stay still.
+ */
+[data-chat-style="console"] :is([data-transcript-tool][data-tool-state="running"], [data-thinking="live"]) [data-lead]::before,
+[data-chat-style="console"] [data-live-step]:not([data-agent-activity="waiting"]) > div > [data-lead]::before {
+  content: "✻";
+  color: var(--cn-ink-2);
+  animation: cn-spin 1.6s linear infinite;
+}
+@keyframes cn-spin {
+  0%,
+  100% {
+    content: "·";
+  }
+  17% {
+    content: "✢";
+  }
+  33% {
+    content: "✳";
+  }
+  50% {
+    content: "✶";
+  }
+  67% {
+    content: "✻";
+  }
+  83% {
+    content: "✽";
+  }
+}
