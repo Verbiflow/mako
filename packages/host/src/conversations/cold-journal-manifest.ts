@@ -5,6 +5,7 @@ import { EntrySchema } from "@mako/sessions/entries"
 import { ThreadRefSchema } from "@mako/sessions/thread-schema"
 import { z } from "zod"
 import { RANGE_LAYOUT } from "./journal-append-ranges.js"
+import { BASE_HEADER_LAYOUT } from "./journal-base-header.js"
 
 /** These rows stay in place. A restore must leave even their order and unknown fields intact. */
 const RETAINED = [
@@ -46,14 +47,17 @@ export function coldJournalManifest(db: DatabaseSync, binding: string, revision:
   const tables = new Set<string>([...RETAINED, "blocks", "base_entries"])
   // The optional range table is empty after settlement. Permit only its
   // exact layout and cleanup triggers and include them in the schema digest.
-  const ordinary = schema.filter(row => !RANGE_LAYOUT.some(sql => row.sql === sql))
+  // The base row's header (`base_header`) is permitted whole or not at all, and its rows stay in place like the base's.
+  const ranges = schema.filter(row => RANGE_LAYOUT.some(sql => row.sql === sql))
+  const headers = schema.filter(row => BASE_HEADER_LAYOUT.some(sql => row.sql === sql))
+  const ordinary = schema.filter(row => !ranges.includes(row) && !headers.includes(row))
   if (ordinary.length !== tables.size || ordinary.some(row => row.type !== "table" || !tables.has(String(row.name))) ||
-    (ordinary.length !== schema.length && (schema.length !== tables.size + RANGE_LAYOUT.length ||
-      db.prepare("SELECT 1 FROM block_append_ranges LIMIT 1").get())))
+    (ranges.length && (ranges.length !== RANGE_LAYOUT.length || db.prepare("SELECT 1 FROM block_append_ranges LIMIT 1").get())) ||
+    (headers.length && headers.length !== BASE_HEADER_LAYOUT.length))
     throw new Error("Unknown journal layout")
   const header = Header.parse(JSON.parse(String(db.prepare("SELECT value FROM base WHERE id=1").get()?.value)))
   const retained = createHash("sha256").update(JSON.stringify(schema))
-  for (const table of RETAINED) {
+  for (const table of headers.length ? [...RETAINED, "base_header" as const] : RETAINED) {
     retained.update(table)
     for (const row of db.prepare(`SELECT rowid AS position, * FROM ${table} ORDER BY rowid`).iterate())
       retained.update(JSON.stringify(row))
