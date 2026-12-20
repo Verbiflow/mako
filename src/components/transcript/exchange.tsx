@@ -450,7 +450,7 @@ const NOTHING_RUNNING: LiveStepData = { calls: [], thinking: false }
 function AgentByline({ provider, workingSince }: { provider?: string; workingSince?: number }) {
   useHarnessIdentity()
   return (
-    <div className="flex min-h-6 items-center gap-2 text-label text-faint">
+    <div data-byline={workingSince !== undefined ? "working" : ""} className="flex min-h-6 items-center gap-2 text-label text-faint">
       {provider ? <AgentAvatar harness={provider} /> : null}
       {provider ? <span>{harnessLabels()[provider] ?? provider}</span> : null}
       {workingSince !== undefined ? <TurnClock since={workingSince} bare={!provider} /> : null}
@@ -1264,7 +1264,7 @@ function Response({
   if (!visible) return null
 
   return (
-    <div className="flex flex-col gap-2.5">
+    <div data-response className="flex flex-col gap-2.5">
       {showWork && ((thinking && showThinking) || tools.length > 0) ? (
         <div className="flex flex-col">
           {thinking && showThinking ? (

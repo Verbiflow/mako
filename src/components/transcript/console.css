@@ -136,3 +136,26 @@
 [data-chat-style="console"] [data-prompt-meta] .tabular {
   padding: 0;
 }
+
+/* ---------- who answers: one dim line, no face */
+
+[data-chat-style="console"] [data-byline] {
+  min-height: var(--cn-lh);
+  color: var(--cn-ink-3);
+}
+/* Settled, who answered is the footer's model; only a running turn keeps the line, for its clock. */
+[data-chat-style="console"] [data-byline=""] {
+  display: none;
+}
+[data-chat-style="console"] [data-byline] [data-message-avatar] {
+  display: none;
+}
+
+/* The answer's rows sit a half line apart, not a paragraph. */
+[data-chat-style="console"] [data-exchange] > .gap-4,
+[data-chat-style="console"] [data-run-turn] > .gap-4 {
+  gap: var(--cn-gap);
+}
+[data-chat-style="console"] [data-exchange] > .mt-4 {
+  margin-top: var(--cn-gap);
+}
