@@ -25,6 +25,7 @@ import { childMode, type Brief } from "@mako/host/contracts/agents"
 import type { LiveSessionMode } from "@mako/host/contracts/providers-acp"
 import { localWords } from "@mako/protocol/computer-words"
 import { placementWords } from "@/lib/automation-placement-words"
+import { upperFirst } from "@/lib/format"
 
 /**
  * An automation in words: each trigger as a sentence ("Every weekday at 9:00 in Europe/London", "When a release is
@@ -441,10 +442,6 @@ export function lowerFirst(words: string): string {
   return words ? words.charAt(0).toLowerCase() + words.slice(1) : words
 }
 
-export function upperFirst(words: string): string {
-  return words ? words.charAt(0).toUpperCase() + words.slice(1) : words
-}
-
 /* ------------------------------------------------------------------ */
 /* start settings                                                       */
 /* ------------------------------------------------------------------ */
@@ -577,8 +574,7 @@ const AWAY_STEP_WORDS = { devices: "another device", cloud: "the cloud", wait: "
 export function whenAwayWords(start: Pick<AutomationStart, "whenAway">): string {
   const order = awayOrderOf(start)
   if (!order.length) return "Skip it"
-  const words = order.map((step) => AWAY_STEP_WORDS[step]).join(", then ")
-  return words.charAt(0).toUpperCase() + words.slice(1)
+  return upperFirst(order.map((step) => AWAY_STEP_WORDS[step]).join(", then "))
 }
 
 /** The line a run's row says under its status: the result's summary, or why it didn't run. */

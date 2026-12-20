@@ -1,13 +1,6 @@
 import type { CarriedFilesView, CarriedFileView } from "@mako/host/contracts/cloud-carried-files"
 import { localWords } from "@mako/protocol/computer-words"
-
-/**
- * A project's carried files in Mako Cloud, in the words Settings › Projects & Git and a Thread's first move say them
- * (`project-app.tsx`, `run-place-choice.tsx`): whether they're copied, where each one stands, and the question asked
- * once per project. Apart from the components, so `test-carried-files-words.ts` checks them without a window.
- */
-
-const plural = (count: number, one: string) => `${count} ${count === 1 ? one : `${one}s`}`
+import { minutesAgo } from "@/lib/format"
 
 /** "a, b and c". */
 export function listed(entries: readonly string[], joiner = "and"): string {
@@ -15,22 +8,12 @@ export function listed(entries: readonly string[], joiner = "and"): string {
   return `${entries.slice(0, -1).join(", ")} ${joiner} ${entries.at(-1)}`
 }
 
-/** How long ago `at` was, from `now`: "just now", "5 min ago", "3 hours ago", "2 days ago". */
-export function ago(at: number, now = Date.now()): string {
-  const minutes = Math.round((now - at) / 60_000)
-  if (minutes < 1) return "just now"
-  if (minutes < 60) return `${minutes} min ago`
-  const hours = Math.round(minutes / 60)
-  if (hours < 24) return `${plural(hours, "hour")} ago`
-  return `${plural(Math.round(hours / 24), "day")} ago`
-}
-
 /** Where one copied file stands: kept here by the person, waiting for the next move, changed since, or in the cloud. */
 export function carriedFileState(file: CarriedFileView, now = Date.now()): string {
   if (file.kept) return localWords("Kept on this Mac")
   if (!file.cloud) return "Goes with the next move"
   if (!file.cloud.current) return "Changed here · goes with the next move"
-  return `In the cloud · ${ago(Date.parse(file.cloud.savedAt), now)}`
+  return `In the cloud · ${minutesAgo(Date.parse(file.cloud.savedAt), now)}`
 }
 
 /** A part's or a question's words: what it says first, then why. */

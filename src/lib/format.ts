@@ -62,6 +62,34 @@ export function copyAge(at: number, now = Date.now()): string {
   return days === 1 ? "a day ago" : `${days} days ago`
 }
 
+/** When something happened, for a sentence: "just now", "12m ago", "3d ago", then the day itself, "on Apr 3". */
+export function formatAgo(value?: string | number): string {
+  const relative = formatRelative(value)
+  if (!relative) return ""
+  if (relative === "now") return "just now"
+  return /^\d/.test(relative) ? `${relative} ago` : `on ${relative}`
+}
+
+/** As `copyAge` in the desk's shorter words: "just now", "4 min ago", "1 hour ago", "3 days ago". */
+export function minutesAgo(at: number, now = Date.now()): string {
+  const minutes = Math.round((now - at) / 60_000)
+  if (minutes < 1) return "just now"
+  if (minutes < 60) return `${minutes} min ago`
+  const hours = Math.round(minutes / 60)
+  if (hours < 24) return `${plural(hours, "hour")} ago`
+  return `${plural(Math.round(hours / 24), "day")} ago`
+}
+
+/** A count and its noun, the count grouped as the person's locale writes it: "1 file", "1,204 files", "2 copies". */
+export function plural(count: number, one: string, many = `${one}s`): string {
+  return `${count.toLocaleString()} ${count === 1 ? one : many}`
+}
+
+/** Words that start a line: "Pro" from "pro". */
+export function upperFirst(words: string): string {
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
 /**
  * How long until a time to come: "in 12 min", "in 5 h", "in 89 days", or "expired" once it has passed.
  * `formatRelative` reads only the past; a future time there reads "now".
@@ -83,14 +111,12 @@ function toDate(value?: string | number) {
   return Number.isNaN(date.getTime()) ? null : date
 }
 
-
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
   if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`
   if (bytes < 1024 ** 3) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
   return `${(bytes / 1024 ** 3).toFixed(bytes < 100 * 1024 ** 3 ? 1 : 0)} GB`
 }
-
 
 export function workspaceName(cwd?: string) {
   if (!cwd) return "Workspace"

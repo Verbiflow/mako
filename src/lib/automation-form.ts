@@ -29,7 +29,6 @@ import {
   toWords,
   triggerWaits,
   triggerWithCondition,
-  upperFirst,
   lowerFirst,
   WEEKDAY_NAMES,
   whenAwayWords,
@@ -37,6 +36,7 @@ import {
   localZone,
   whenAhead,
 } from "@/lib/automation-words"
+import { upperFirst } from "@/lib/format"
 
 /**
  * An automation's definition as a filled-in form: its prompt as prose and lists, each trigger as a sentence in the

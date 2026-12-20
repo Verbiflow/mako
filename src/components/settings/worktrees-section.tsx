@@ -4,7 +4,7 @@ import type { WorktreeInventory } from "@mako/host/contracts/thread-worktrees"
 import { Action, Blank, Chip, IconAction, ListCard, ListCardRow, MendLine, SettingRow, Toggle } from "@/components/ui/kit"
 import { mend, type Mend } from "@/lib/mend"
 import { Shimmer } from "@/components/ui/shimmer"
-import { formatBytes, formatRelative } from "@/lib/format"
+import { formatBytes, formatRelative, plural } from "@/lib/format"
 import { desktop } from "@/state/desktop"
 import { IfCanReveal } from "@/components/ui/machine-gate"
 import { togglePref, usePrefs } from "@/state/prefs"
@@ -13,7 +13,6 @@ import { removable, worktreeCheckouts, type CheckoutDetail } from "@/lib/worktre
 import { leavingWorktrees, readWorktreeInventory, removeCheckout, removeLandedWorktrees, useLeavingWorktrees, useWorktreeSizesMeasured } from "@/state/worktrees"
 import { localWords } from "@mako/protocol/computer-words"
 
-const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`
 const folderName = (path: string) => path.split("/").filter(Boolean).at(-1) ?? path
 
 function Landing({ checkout }: { checkout: CheckoutDetail }) {

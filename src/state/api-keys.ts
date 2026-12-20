@@ -17,6 +17,7 @@ import {
 import { getMako } from "@/lib/bridge"
 import { createHook, createStore } from "@/state/store"
 import { said } from "@/state/cloud-access"
+import { upperFirst } from "@/lib/format"
 
 /**
  * Settings › Integrations › API keys, the same on the desktop, in a laptop's browser and on a phone: each reaches the
@@ -69,7 +70,6 @@ const SCOPE_SHORT = {
 } as const satisfies Record<ApiScope, string>
 
 const listed = (names: readonly string[]) => (names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`)
-const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((each) => b.includes(each))
 
 /** What a key may do, short: "Everything but reasoning", "Everything", or its scopes in words. */
@@ -77,7 +77,7 @@ export function scopesWords(scopes: readonly ApiScope[]): string {
   if (same(scopes, API_SCOPES)) return "Everything"
   if (same(scopes, API_SCOPES_DEFAULT)) return "Everything but reasoning"
   if (same(scopes, ["runs:read"])) return "Read only"
-  return capital(listed(API_SCOPES.filter((scope) => scopes.includes(scope)).map((scope) => SCOPE_SHORT[scope])))
+  return upperFirst(listed(API_SCOPES.filter((scope) => scopes.includes(scope)).map((scope) => SCOPE_SHORT[scope])))
 }
 
 /**
@@ -93,7 +93,7 @@ export function placesWords(places: readonly string[], devices: readonly Pick<Ap
   // The cloud last, so a row reads "Studio and Mako's cloud".
   const words = listed([...names.filter((name) => name !== "Mako's cloud"), ...names.filter((name) => name === "Mako's cloud")])
   // A device's own name keeps its case; Mako's words start the line with a capital.
-  return /^(a removed|one of your)/.test(words) ? capital(words) : words
+  return /^(a removed|one of your)/.test(words) ? upperFirst(words) : words
 }
 
 /** An access tier's name and what it means, Mako's own words (`ACCESS_TIERS`). */

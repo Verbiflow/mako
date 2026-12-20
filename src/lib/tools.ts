@@ -4,6 +4,7 @@ import { commandExitCode, commandFolder, identifyTool, makoRefusal, makoToolWord
 import type { Block, ChatMessage } from "@/lib/types"
 import type { ToolCall } from "@/extend/slots"
 import type { Entry } from "@mako/sessions/entries"
+import { upperFirst } from "@/lib/format"
 
 
 export { normalizeToolOutput }
@@ -674,7 +675,7 @@ export function toolLabel(tool: ToolIdentity): string {
   const prefix = tool.server ? `${tool.server}: ` : ""
   if (!prefix || !tool.label.startsWith(prefix)) return tool.label
   const name = tool.label.slice(prefix.length)
-  return name.charAt(0).toUpperCase() + name.slice(1)
+  return upperFirst(name)
 }
 
 /** Whether a running call's verb ("Using") says nothing of the tool, so its label follows the verb. */

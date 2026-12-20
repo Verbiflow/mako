@@ -2,6 +2,7 @@ import type { ReactNode } from "react"
 import { cn } from "@/lib/utils"
 import { LazyFailed } from "./lazy-failed"
 import { usePatience } from "./use-patience"
+import { upperFirst } from "@/lib/format"
 
 /**
  * A preview's Suspense fallback with a patience: its own loading look (a skeleton, "Loading document…") while its code
@@ -10,7 +11,7 @@ import { usePatience } from "./use-patience"
  */
 export function PatientFallback({ what, children, className }: { what: string; children: ReactNode; className?: string }) {
   const late = usePatience()
-  if (late === "offline") return <LazyFailed what={what.charAt(0).toUpperCase() + what.slice(1)} />
+  if (late === "offline") return <LazyFailed what={upperFirst(what)} />
   if (late === "waiting") return children
   return (
     <div data-lazy-slow="" className={cn("flex min-w-0 flex-col", className)}>
