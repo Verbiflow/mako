@@ -567,8 +567,11 @@
 
   /* Sheets from the bottom on a phone; wide, the desk's popovers at what opened them. Nothing behind one dims: the
      backdrop only catches a tap outside, which closes it (docs/design-rules.md, "A popover at its control"). */
+  /* On the rectangle iOS shows, as the app is (`useKeyboardInset`): while a field in a sheet has the keyboard, iOS pans
+     the page, and a layer at the layout viewport's top would carry the sheet's field off the top of the screen. */
   .web-sheet-layer {
-    @apply fixed inset-x-0 top-0 z-50;
+    @apply fixed inset-x-0 z-50;
+    top: var(--app-top, 0px);
     height: var(--app-height, 100dvh);
   }
   .web-sheet-backdrop {
