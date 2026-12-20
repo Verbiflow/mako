@@ -1,3 +1,4 @@
+import { BUILD_HOOK_SECONDS } from "../../contracts/build-gate.js"
 import { z } from "zod"
 import { hostLog } from "../../base/host-log.js"
 import { deliveredRoute } from "../tool-delivery.js"
@@ -42,7 +43,8 @@ export const GROK_CALL_HOOKS: AcpCallHooks = {
   meta: {
     "x.ai/hooks": {
       // Every tool: which wait is `writes.holds`'s to say, so a tool Grok adds waits until it's known to only read.
-      pre_tool_use: [{ matcher: ".*", hookCallbackIds: ["mako-pre"], timeout: 10 }],
+      // A build may wait here for its slot (`BuildGate`): the hook outlasts that wait.
+      pre_tool_use: [{ matcher: ".*", hookCallbackIds: ["mako-pre"], timeout: BUILD_HOOK_SECONDS }],
       post_tool_use: [{ matcher: `^${GROK_SHELL}$`, hookCallbackIds: ["mako-post"], timeout: 10 }],
     },
   },
@@ -62,6 +64,11 @@ export const GROK_CALL_HOOKS: AcpCallHooks = {
       return { additionalContext: route.message }
     }
     return {}
+  },
+  shell(params) {
+    const run = HookRun.safeParse(params).data
+    const command = run?.toolName === GROK_SHELL ? run.toolInput?.command : undefined
+    return command ? { command, before: run?.hookEventName === "pre_tool_use" } : undefined
   },
   writes: {
     via: "Mako's `pre_tool_use` client hook for every Grok tool, answered over ACP (`_x.ai/hooks/run`), which Grok awaits before the tool runs (its subagents' tools too); only on a launch serving Mako's tools in a folder Grok trusts and reports none of the person's hooks, plugins, MCP or LSP servers for (`grok inspect --json`).",

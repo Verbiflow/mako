@@ -41,6 +41,18 @@ export function openCodeVersionProblem(version: string): string | undefined {
   return `OpenCode ${openCodeVersionNumber(reported)} is older than Mako supports. Update OpenCode to ${OPENCODE_OLDEST} or newer.`
 }
 
+/**
+ * The first release whose plugins can keep several conversations apart on one server: a plugin loads per folder with
+ * hooks on its shells' environment, its sessions' requests and their tool calls (`OpenCodePool`), proven on 2.5.1
+ * (2026-12-20). A prerelease build isn't trusted with it.
+ */
+const SHARED_SERVERS = "2.5.1"
+
+/** Whether this OpenCode may run several conversations on one server; an older one gets a server per conversation. */
+export function openCodeSharesServers(version: string): boolean {
+  return atLeast(version, SHARED_SERVERS, Number.POSITIVE_INFINITY) === true
+}
+
 /** Whether this OpenCode serves the API from before 2.0.4, which Mako speaks through `legacy-api.ts`. */
 export function openCodeServesLegacyApi(version: string): boolean {
   return atLeast(version, CURRENT_API, OLDEST_BUILD) === false

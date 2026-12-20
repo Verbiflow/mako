@@ -19,6 +19,7 @@ import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { antigravityAccounts } from "@mako/host/harnesses/antigravity/accounts"
 import { sameLogin } from "@mako/host/contracts/accounts"
 import { outline, parseAgyUsage, readAgyUsage } from "@mako/host/harnesses/antigravity/usage"
+import { HARNESS_BUILDS_VARIABLE } from "@mako/host/harnesses/pinned-builds"
 
 const LogLine = z.object({ level: z.string(), scope: z.string(), message: z.string(), fields: z.record(z.string(), z.json()).optional() })
 
@@ -148,7 +149,8 @@ case "$AGY_FIXTURE" in
 esac
 `)
   await chmod(join(bin, "agy"), 0o755)
-  const env = (fixture: string, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({ PATH: `${bin}:/usr/bin:/bin`, HOME: scratch, AGY_FIXTURE: fixture, ...extra })
+  // No folder of Mako's copies: a Thread's shell names one, and agy would be found there, not on this PATH.
+  const env = (fixture: string, extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv => ({ PATH: `${bin}:/usr/bin:/bin`, HOME: scratch, AGY_FIXTURE: fixture, [HARNESS_BUILDS_VARIABLE]: "none", ...extra })
   const seen: string[] = []
   const unread = (outlined: string) => seen.push(outlined)
 
@@ -166,7 +168,7 @@ esac
   console.log("PASS: `agy usage --json` runs through the host's runner; a refusal, an API key or an agy without it is no reading, quietly")
 
   // Wired: the terminal's sign-in reads through agy, and output Mako can't read is logged once, however often it's read.
-  const saved = { PATH: process.env.PATH, HOME: process.env.HOME, AGY_FIXTURE: process.env.AGY_FIXTURE, GEMINI_API_KEY: process.env.GEMINI_API_KEY }
+  const saved = { PATH: process.env.PATH, HOME: process.env.HOME, AGY_FIXTURE: process.env.AGY_FIXTURE, GEMINI_API_KEY: process.env.GEMINI_API_KEY, [HARNESS_BUILDS_VARIABLE]: process.env[HARNESS_BUILDS_VARIABLE] }
   const warnings: z.infer<typeof LogLine>[] = []
   const listen: Parameters<typeof subscribe>[1] = (message) => {
     const line = LogLine.parse(message)
@@ -224,7 +226,7 @@ esac
     const provider = new AntigravityProvider(new NativeStores(false), gemini)
     assert.deepEqual((await provider.discover()).map((file) => file.path), [join(shared, "conversations", OLD)], "one conversation, read once")
     assert.equal(agyConversationPath({ HOME: scratch, GEMINI_API_KEY: "k", MAKO_AGY_DATA_DIRECTORY: basename(older) }, OLD.slice(0, -3)), join(shared, "conversations", OLD))
-    assert.deepEqual(agyArgs({ HOME: scratch }), ["acp", "--process-per-session", "--app-data-dir", AGY_CLI_DATA], "a Google sign-in's store is named, never left to a build's default")
+    assert.deepEqual(agyArgs({ HOME: scratch }), ["acp", "--app-data-dir", AGY_CLI_DATA], "a Google sign-in's store is named, never left to a build's default")
     console.log("PASS: an account's folder links the shared store; an older key's conversations join it and still read at their old path")
 
     // A Google sign-in kept beside the default: agy's own login, in the account's own app data dir.

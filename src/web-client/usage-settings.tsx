@@ -109,7 +109,7 @@ export function UsageFrame({ onBack, children }: { onBack: () => void; children:
         </button>
         <h1 className="flex-1 text-ui font-semibold">Usage</h1>
       </header>
-      <div className="web-scroll min-h-0 flex-1 overflow-y-auto px-4 pb-[calc(env(safe-area-inset-bottom)+24px)]">
+      <div className="web-scroll min-h-0 flex-1 overflow-y-auto px-4 pb-[calc(var(--safe-bottom,env(safe-area-inset-bottom))+24px)]">
         <div className="mx-auto flex max-w-[560px] flex-col gap-7 pt-3">
           {children}
         </div>

@@ -799,6 +799,16 @@ async function expectRefusesWhatWontGo(): Promise<void> {
   }
 }
 
+/** Why a conversation's provider stays up, as Diagnostics reads it. */
+function holdOf(w: AgentsWorld, conversation: string): string | undefined {
+  return w.live.residency().entries.find((entry) => entry.conversationId === conversation)?.hold
+}
+
+function entryOf(w: AgentsWorld, conversation: string): { state: string; hold?: string } | undefined {
+  const entry = w.live.residency().entries.find((each) => each.conversationId === conversation)
+  return entry && { state: entry.state, ...(entry.hold && { hold: entry.hold }) }
+}
+
 /** A world whose Apex has one Fin at rest, and a record of each `expect` and `submit` the engine makes, in order. */
 async function family(options: { providerIdleMs?: number } = {}) {
   const gate = { open: () => {} }
@@ -870,7 +880,8 @@ async function sendWakesASleepingFin(): Promise<void> {
   const busy = await w.agents.send(f.apex.caller, { to: "labels", text: "Take your time", clientKey: randomUUID(), reply: "none" })
   assert.ok(!("refused" in busy), JSON.stringify(busy))
   await until("the Fin to be at work", () => w.prompts.some((prompt) => prompt.conversation === f.fin && prompt.text.includes("Take your time")))
-  assert.equal(w.live.hibernateIfIdle(f.apex.conversation), false, "a working Fin holds its Apex")
+  assert.equal(holdOf(w, f.apex.conversation), "idle", "a working Fin doesn't hold its Apex: it rests warm")
+  assert.equal(holdOf(w, f.fin), "turn", "the Fin itself is active for its turn")
   f.calls.length = 0
   const behind = await w.agents.send(f.apex.caller, { to: "labels", text: "Then this", clientKey: randomUUID(), reply: "none" })
   assert.ok(!("refused" in behind), JSON.stringify(behind))
@@ -960,6 +971,51 @@ async function digestWakesASleepingApex(): Promise<void> {
   await w.close()
 }
 
+// ── An Apex whose Fin works rests as any idle provider does: it hibernates on its idle window while the Fin works (a
+// lead's CLI was once held up for hours this way), a window that starts showing it wakes it ahead, and the Fin's result
+// finds it up. A window on an Apex with no Fin at work starts nothing.
+async function apexRestsWhileItsFinWorks(): Promise<void> {
+  const idleMs = 300
+  const f = await family({ providerIdleMs: idleMs })
+  const { w } = f
+  const apex = f.apex.conversation
+  try {
+    const busy = await w.agents.send(f.apex.caller, { to: "labels", text: "Take your time", clientKey: randomUUID() })
+    assert.ok(!("refused" in busy), JSON.stringify(busy))
+    await until("the Fin to be at work", () => w.prompts.some((prompt) => prompt.conversation === f.fin && prompt.text.includes("Take your time")))
+    await until("the Apex to hibernate on its idle window", () => f.connection(apex) === "hibernated", idleMs * 30)
+    assert.equal(entryOf(w, f.fin)?.state, "active", "while its Fin still works")
+    assert.equal(entryOf(w, apex)?.state, "hibernated")
+
+    // The person comes back to the Apex: it wakes as the window shows it, before anything is sent.
+    const resumed = f.resumes(apex)
+    const back = Date.now()
+    w.agents.threadWatched("desk", apex, true)
+    await until("the Apex to wake", () => f.connection(apex) === "connected")
+    const wokeMs = Date.now() - back
+    assert.equal(f.resumes(apex), resumed + 1, "one resume")
+    assert.deepEqual(entryOf(w, apex), { state: "protected", hold: "watched" }, "and it's held while watched")
+
+    // The Fin finishes: its result goes at once to the watched Apex, which is up already.
+    const before = w.prompts.length
+    f.gate.open()
+    await until("the result to reach the Apex", () => w.prompts.slice(before).some((prompt) => prompt.conversation === apex))
+    assert.equal(f.resumes(apex), resumed + 1, "the result found it up: no second wake")
+    await w.settle()
+
+    // Nobody watching, no Fin at work: it hibernates, and a window on it then starts nothing.
+    w.agents.threadWatched("desk", apex, false)
+    await until("the Apex to hibernate again", () => f.connection(apex) === "hibernated", idleMs * 30)
+    w.agents.threadWatched("desk", apex, true)
+    await pause(100)
+    assert.equal(f.connection(apex), "hibernated", "a viewer of an Apex with no Fin at work starts no provider")
+    assert.equal(f.resumes(apex), resumed + 1)
+    console.log(`fins at work: an Apex rests and hibernates while its Fin works; a window showing it woke it in ${wokeMs} ms, before its Fin's result, which found it up`)
+  } finally {
+    await w.close()
+  }
+}
+
 async function readersAndQuestions(): Promise<void> {
   const { w, apex, fin } = await family()
   const id = apex.conversation
@@ -967,9 +1023,11 @@ async function readersAndQuestions(): Promise<void> {
     assert.equal(w.live.session(id)?.connection, "connected")
     const warm = w.live.warmProviders()
     assert.ok(warm >= 1)
+    assert.equal(holdOf(w, id), "idle", "a resting Apex is warm")
     w.agents.threadWatched("desk", id, true)
     w.agents.threadWatched("phone", id, true)
     assert.equal(w.live.warmProviders(), warm - 1)
+    assert.deepEqual(entryOf(w, id), { state: "protected", hold: "watched" }, "a watched one is held, and says so")
     w.agents.threadWatched("desk", id, false)
     assert.equal(w.live.hibernateIfIdle(id), false)
     w.agents.threadWatched("phone", id, false)
@@ -978,8 +1036,10 @@ async function readersAndQuestions(): Promise<void> {
     assert.ok(!("refused" in question))
     await w.settle()
     assert.equal(w.live.session(id)?.status, "ready")
-    assert.equal(w.live.hibernateIfIdle(id), false, "the Fin ended but its question still needs an answer")
-    console.log("attention: the last viewer leaving restores eligibility, an ended Fin with an unanswered question protects its Apex")
+    // The Apex answers in a turn, and a turn starts on a message, which wakes it: the open question holds nothing.
+    assert.equal(holdOf(w, id), "idle", "an ended Fin's unanswered question leaves its Apex at rest")
+    assert.equal(w.live.hibernateIfIdle(id), true)
+    console.log("attention: the last viewer leaving restores eligibility; an ended Fin's unanswered question leaves its Apex free to hibernate")
   } finally {
     await w.close()
   }
@@ -1119,6 +1179,7 @@ try {
   await idleRaces()
   await readOnlyLedger()
   await readersAndQuestions()
+  await apexRestsWhileItsFinWorks()
   ruleTable()
   await capacityReads()
   unallocatedSwapIsNotPressure()

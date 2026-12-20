@@ -20,7 +20,7 @@ const CLAUDE_SDK_ARGS = ["--output-format", "stream-json", "--verbose", "--input
 const CLAUDE_INITIALIZE = JSON.stringify({ type: "control_request", request_id: "prefetch", request: { subtype: "initialize" } })
 const ControlResponse = z.lazy(() => z.object({ type: z.literal("control_response") }).loose())
 
-export function createClaudeLiveDriver(context: Pick<HarnessContext, "dataRoot" | "userRoot" | "stores" | "streams" | "writeHolds">, accounts: AccountRoot): ProviderLiveDriver {
+export function createClaudeLiveDriver(context: Pick<HarnessContext, "dataRoot" | "userRoot" | "stores" | "streams" | "writeHolds" | "builds">, accounts: AccountRoot): ProviderLiveDriver {
   const settings = new ClaudeSettingsReader()
   const dependencies: ClaudeSdkDependencies = {
     available: () => claudeRuntime() !== null,
@@ -35,6 +35,7 @@ export function createClaudeLiveDriver(context: Pick<HarnessContext, "dataRoot" 
     // Per user beside the session archive, as the history reader keeps them.
     outputs: new KeptOutputs(keptOutputsIn(context.userRoot), context.stores),
     ...context.writeHolds && { writeHolds: context.writeHolds, personCodeRuns: (config) => settings.personCodeRuns(config) },
+    ...context.builds && { builds: context.builds },
   }
   // The driver that runs sessions, the Agent SDK's stream and its parsers, loaded by the first session.
   const code = new SessionCode(async () => (await import("./sdk-driver.js")).createClaudeSdkDriver(dependencies))

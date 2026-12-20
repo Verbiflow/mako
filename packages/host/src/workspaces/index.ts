@@ -39,6 +39,7 @@ import { moveablePlace, registerWorkspaceTools, repositoryPlace, workspaceTools 
 import { projectRecipe, type RecipeAccounts, type RecipeWhere } from "./thread-recipe.js"
 import type { RecipeApprovals } from "./recipe-approvals.js"
 export { BuildSlots } from "./build-slots.js"
+export { freeMemory } from "./thread-processes.js"
 export { InstructionFiles } from "./instruction-files.js"
 export { RecipeAccounts } from "./thread-recipe.js"
 export { declareRecipeApprovalMethods, RecipeApprovals } from "./recipe-approvals.js"

@@ -40,6 +40,8 @@ const own = (title: string, sender: string, text: string, kind?: string) => [nes
 const call = (id: string, name: string, input: Record<string, string | number | boolean>) => nested(4, words(1, id), words(2, name), words(3, JSON.stringify(input)))
 const task = (id: string) => [nested(148, words(1, id))]
 const errorSaid = (text: string) => [nested(24, nested(3, words(2, text)))]
+/** agy 1.5.32's reply a Stop cut short: failed (7) with why on the step (31, 2) and no error step after it. */
+const replyStopped = (text: string) => [int(4, 7), nested(31, words(2, "context canceled by user")), nested(20, words(1, text), words(8, text))]
 
 const RESTART = "[Notice] All your background tasks have been stopped due to server restart. Interrupted subagents are being resumed automatically and may report back on their own. Please resume your work and restart tasks as needed."
 const TRIGGER = "cron (every minute): Cron trigger #1"
@@ -105,6 +107,17 @@ try {
   observer.watch((end) => stopped.push(end))()
   assert.deepEqual(stopped, [{ interrupted: true, spent: [] }], "Stop's cancel reads as interrupted, not failed")
 
+  // agy 1.5.32's Stop: the reply it cut short is the run's last step, failed as cancelled.
+  write(
+    { kind: 101, run: "run-cut", payload: own(TRIGGER, `${CONVERSATION}/task-2`, "Check the build now. (iteration 2)", "task_notification") },
+    { kind: 15, run: "run-cut", payload: replyStopped("Checking ") },
+  )
+  ended("run-cut")
+  assert.equal((await observer.unannounced())?.reason, TRIGGER)
+  const cut: AcpStoredTurnEnd[] = []
+  observer.watch((end) => cut.push(end))()
+  assert.deepEqual(cut, [{ interrupted: true, spent: [] }], "a reply Stop cut short reads as interrupted, not completed")
+
   // A run of a prompt's (the person's message after it) is Mako's: no turn of agy's own.
   write({ kind: 14, run: "run-next", payload: said("Thanks.") }, { kind: 15, run: "run-next", meta: [usage(1200, 40, "call-4")], payload: reply("You're welcome.") })
   ended("run-next")
@@ -136,6 +149,7 @@ try {
   assert.deepEqual(lines, [
     "user: Check the build every minute.", "text: Scheduled.",
     `turn: ${TRIGGER}`, "text: The build is green.",
+    `turn: ${TRIGGER}`, "text: Checking ",
     "user: Thanks.", "text: You're welcome.",
     "turn: All your background tasks have been stopped due to server restart.",
     "user: Wait a second, then answer.", "text: Waiting.", "text: Answered.",

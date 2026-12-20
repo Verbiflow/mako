@@ -142,7 +142,7 @@ test("no clock ticks in a hidden window, and each reads once as it comes back", 
   }
 })
 
-test("the window tells its host when it hides and shows, again on a new stream, and an older host changes nothing", async () => {
+test("the window tells its host when it starts, hides and shows, again on a new stream, and an older host changes nothing", async () => {
   setWindowShown(true)
   const told: boolean[] = []
   const following = followWindowShown({
@@ -151,15 +151,15 @@ test("the window tells its host when it hides and shows, again on a new stream, 
       return true
     },
   })
-  assert.deepEqual(told, [], "a stream starts out shown: nothing to say")
+  assert.deepEqual(told, [true], "a page that starts says it shows: a reload keeps the stream the page before it told")
   setWindowShown(false)
-  assert.deepEqual(told, [false])
+  assert.deepEqual(told, [true, false])
   following.renewed()
-  assert.deepEqual(told, [false, false], "a new stream is told again, since it starts out shown")
+  assert.deepEqual(told, [true, false, false], "a new stream is told again, since it starts out shown")
   setWindowShown(true)
-  assert.deepEqual(told, [false, false, true])
+  assert.deepEqual(told, [true, false, false, true])
   following.renewed()
-  assert.deepEqual(told, [false, false, true], "a shown window says nothing to a new stream")
+  assert.deepEqual(told, [true, false, false, true], "a shown window says nothing to a new stream")
   following.stop()
 
   // A host from before the call refuses it; a bridge from before it has no such call at all.

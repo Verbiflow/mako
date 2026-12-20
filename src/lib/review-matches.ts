@@ -1,4 +1,5 @@
 import type { FileDiffMetadata, SelectionSide } from "@pierre/diffs"
+import { whenIdle } from "./idle"
 
 export interface MatchEnd {
   path: string
@@ -147,18 +148,11 @@ export function matchIndex() {
   return { add, results, exhausted: () => exhausted }
 }
 
-function whenIdle(run: () => void) {
-  if ("requestIdleCallback" in globalThis) {
-    const task = requestIdleCallback(run, { timeout: 200 })
-    return () => cancelIdleCallback(task)
-  }
-  const frame = requestAnimationFrame(run)
-  return () => cancelAnimationFrame(frame)
-}
+const whenSoonIdle = (run: () => void) => whenIdle(run, { timeout: 200 })
 
 /** Work only on bodies that arrived through the normal review queue. Every status has its own
  * index. A late writer update reuses the body, so there is nothing to index on that update. */
-export function reviewMatches(defer = whenIdle) {
+export function reviewMatches(defer = whenSoonIdle) {
   let index = matchIndex()
   const pending = new Map<string, FileDiffMetadata>()
   const listeners = new Set<() => void>()

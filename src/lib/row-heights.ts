@@ -88,6 +88,12 @@ interface Kept {
 
 const STORAGE_KEY = "mako:transcript-row-heights"
 
+/** The look a kept source was measured in: the chat style its key starts with, none for Mako's own. */
+const LOOKS = ["console"]
+function lookOf(source: string): string | undefined {
+  return LOOKS.find((look) => source.startsWith(`${look}:`))
+}
+
 export class RowHeights {
   /** By conversation, the least recently kept first. */
   readonly #kept = new Map<string, Kept>()
@@ -117,11 +123,15 @@ export class RowHeights {
     while (this.#kept.size > this.#limits.conversations) this.#kept.delete(this.#kept.keys().next().value!)
   }
 
-  /** The pixels a character of prose takes at `width`, from every conversation kept at it. */
-  pxPerChar(width: number): number {
+  /**
+   * The pixels a character of prose takes at `width`, from every conversation kept at it in one look: Mako's own, or
+   * the one whose rows are kept under `look:` (the chat style's), whose characters take other pixels.
+   */
+  pxPerChar(width: number, look?: string): number {
     this.#load()
     const rows: KeptRow[] = []
-    for (const held of this.#kept.values()) if (held.width === width) rows.push(...held.rows.values())
+    for (const [source, held] of this.#kept)
+      if (held.width === width && lookOf(source) === look) rows.push(...held.rows.values())
     return learnedPxPerChar(rows)
   }
 

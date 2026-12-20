@@ -1,5 +1,6 @@
 import { SYNC_WINDOW_MS } from "@mako/host/contracts/sync-window"
 import type { CloudAccount, ThreadRef } from "@/lib/types"
+import { hasPostTask, postTask, whenIdle } from "@/lib/idle"
 import type { ListedProjectSource } from "@mako/host/contracts/live-conversations"
 import { projectFolder, projectPathKey } from "@mako/host/contracts/worktree-paths"
 import { acpStore, railAcpStore, type AcpConversation, type AcpState } from "./acp-state"
@@ -166,13 +167,13 @@ export function refreshProjectLinks(conversation?: string) {
 
 /** Rail changes invalidate synchronously. One alarm retires the oldest entries even on a quiet rail. */
 export function prepareRecentProjects() {
-  let pending: number | undefined
+  let pending: (() => void) | undefined
   let scheduled = false
   let discover: (() => void) | undefined
   const schedule = () => {
     if (scheduled) return
     scheduled = true
-    void scheduler.postTask(() => {
+    postTask(() => {
       scheduled = false
       discover?.()
     })
@@ -196,7 +197,8 @@ export function prepareRecentProjects() {
   }
   const clear = () => {
     discover = undefined
-    if (pending !== undefined) cancelIdleCallback(pending)
+    pending?.()
+    pending = undefined
     clearTimeout(alarm)
     ordered.length = 0
     warm.clear()
@@ -216,7 +218,7 @@ export function prepareRecentProjects() {
     rows = railAcpStore.get().conversations
     threads = threadsStore.get().threads
     account = next
-    if (!globalThis.requestIdleCallback || account?.status !== "signed-in") return
+    if (account?.status !== "signed-in") return
     const matching = links.candidates()
     const device = account.device.id
     const work = recentProjects(rows, account, threads, Date.now(), matching)
@@ -239,14 +241,14 @@ export function prepareRecentProjects() {
         }
       } while ((!deadline || deadline.timeRemaining() > 1) && performance.now() - start < 4)
       if (discover) schedule()
-      else pending = requestIdleCallback(prepare)
+      else pending = whenIdle(prepare)
     }
     // Coalesce bursts of listings into one visible task. Idle callbacks can
     // starve during startup, while these headings are already on screen.
-    if (account.connection === "connected" && globalThis.scheduler) {
+    if (account.connection === "connected" && hasPostTask()) {
       discover = prepare
       schedule()
-    } else pending = requestIdleCallback(prepare)
+    } else pending = whenIdle(prepare)
   }
   let checked = Date.now()
   recheck = conversation => {
