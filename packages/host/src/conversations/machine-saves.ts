@@ -74,7 +74,7 @@ export type MachineSavesDeps = {
   now?(): number
 }
 
-export type MachineSavesState = {
+type MachineSavesState = {
   saves: number
   sent: number
   last?: { at: number; why: string; ms: number; sha256?: string; bytes?: number; sent: boolean; problem?: string }
@@ -351,7 +351,7 @@ export async function sendCheckpoint(records: RecordsLink, checkpoint: MoveCheck
 }
 
 /** The free space on the disk `path` is on; undefined where it can't be read. */
-export async function diskOf(path: string): Promise<Disk | undefined> {
+async function diskOf(path: string): Promise<Disk | undefined> {
   try {
     const stats = await statfs(path)
     return { freeBytes: stats.bavail * stats.bsize, totalBytes: Math.max(1, stats.blocks * stats.bsize) }

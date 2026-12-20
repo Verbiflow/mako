@@ -52,7 +52,7 @@ export function publicationMismatch({ source, folder }: ProjectRequest, account:
   return undefined
 }
 
-export interface ProjectDesktop {
+interface ProjectDesktop {
   git: Git
   destination(request: ProjectRequest): Promise<string>
   read(request: ProjectRequest, mode?: "candidate" | "paired" | "sync"): Promise<Json | undefined>

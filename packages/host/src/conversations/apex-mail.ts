@@ -52,7 +52,7 @@ export function placeWords(apex: Pick<AccountApex, "place">): string {
 }
 
 /** What a post came to: the account's answer, no path for mail there, a credential it no longer takes, or no answer. */
-export type MailPosted = { kind: "answered"; answer: ApexMailAnswer } | { kind: "unserved" } | { kind: "unauthorized" } | { kind: "failed"; why: string }
+type MailPosted = { kind: "answered"; answer: ApexMailAnswer } | { kind: "unserved" } | { kind: "unauthorized" } | { kind: "failed"; why: string }
 
 /** The account as this host posts mail to it: whether it holds mail now, which account it is, and the post. */
 export interface MailAccount {
@@ -123,12 +123,12 @@ export function machineMail(link: () => NoticeLink | null, fetching: typeof fetc
 const OutRecordSchema = z.lazy(() => z.object({ mail: z.unknown(), request: z.string().optional() }))
 
 /** What became of a send: the account's answer, or held in the outbox with why it couldn't go now. */
-export type MailSent = { answer: ApexMailAnswer } | { held: string }
+type MailSent = { answer: ApexMailAnswer } | { held: string }
 
 /** Refusals that pass: the message waits in the outbox and goes again. The rest are final. */
 const PASSING: ReadonlySet<ApexMailRefusal> = new Set(["rate", "full"])
 
-export interface ApexMailOutboxDeps {
+interface ApexMailOutboxDeps {
   store(): ThreadStore | undefined
   account(): MailAccount | undefined
   now(): number

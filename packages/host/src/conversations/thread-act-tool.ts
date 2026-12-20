@@ -9,7 +9,7 @@ import { AFTER_ACT, type ThreadActInput, type ThreadActResult } from "../contrac
 import type { AgentAskGate } from "./agent-ask-gate.js"
 import { namedUuid } from "./cloud-moves.js"
 
-export interface ThreadActToolDeps {
+interface ThreadActToolDeps {
   /** The conversation a Session's agent runs in here. */
   conversationOf(session: string): string | undefined
   /** The conversation the person's own call names, by its ID or its Thread's handle or ID (`conversationNamed`); as named without it. */

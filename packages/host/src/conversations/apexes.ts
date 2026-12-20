@@ -117,7 +117,7 @@ import { namedUuid } from "./cloud-moves.js"
 const APEX_ACTOR: Actor = { kind: "service", name: "apex" }
 
 /** What the Apexes read of the agents engine: rosters, and how to tell windows a Shiver changed. */
-export interface ApexAgents {
+interface ApexAgents {
   roster(conversation: string): readonly NativeAgent[]
   leadsFins(conversation: string): boolean
   conversationFor(thread: string): string | undefined
@@ -529,7 +529,7 @@ export class Apexes {
         conversation: way === "in" ? message.conversation : this.deps.agents()?.conversationFor(message.thread) ?? message.conversation,
       }
     })
-    const first = (text: string) => text.split("\n", 1)[0]!.slice(0, 200)
+    const first = (text: string) => text.split("\n", 1)[0].slice(0, 200)
     for (const out of store.mailOut()) {
       const mail = MailOutSchema.safeParse(JSON.parse(out.record)).data?.mail
       if (!mail || mail.from.thread !== thread) continue
@@ -619,7 +619,7 @@ export class Apexes {
       .map(([folder, count]) => ({ folder, name: basename(folder), fins: count }))
     if (areas.length < 2) return undefined
     // Keyed by the second area: the one a new Apex would take, and what × waves off.
-    return { key: suggestionKey({ apex, folder: areas[1]!.folder }), apex, name, areas }
+    return { key: suggestionKey({ apex, folder: areas[1].folder }), apex, name, areas }
   }
 
   // ── Making one ──
@@ -1459,7 +1459,6 @@ export class Apexes {
     return { id, replaced: before !== undefined, ...(older && { superseded: older.topic }) }
   }
 
-  /** Every lesson kept on this device, replaced ones too: what a merge proposal checks its lessons against. */
   /**
    * What a conversation reads that the prose guard weighs (`ProseGuard`): the person's own rules, which are theirs to
    * set, and the live lessons kept for it, which anyone's agent may have written.
@@ -1472,6 +1471,7 @@ export class Apexes {
     }
   }
 
+  /** Every lesson kept on this device, replaced ones too: what a merge proposal checks its lessons against. */
   keptMemories(): Memory[] {
     return this.layers().memories.flatMap((raw) => MemorySchema.safeParse(raw).data ?? [])
   }

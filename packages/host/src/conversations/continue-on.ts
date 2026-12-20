@@ -30,7 +30,7 @@ export interface ThreadMove {
 }
 
 /** A reply to one of a conversation's dormant bindings: the person going back to a session they left. */
-export interface BindingReply {
+interface BindingReply {
   bindingId: string
   provider: string
   requestId: string
@@ -45,7 +45,7 @@ export type Continuation =
   | { kind: "move"; move: ThreadMove }
   | { kind: "reply"; reply: BindingReply }
 
-export interface ContinueOnDeps {
+interface ContinueOnDeps {
   live: Pick<LiveConversations, "session" | "historyReady" | "transfer" | "moveOn" | "continueBinding" | "admitInOrder" | "stopMark" | "stopHolds">
   /** Whether `harness`'s session goes on under another account (`ProviderLiveDriver.accountContinuation`); without it, another account is a hand-over. */
   resumesUnderAccount?(harness: string): boolean

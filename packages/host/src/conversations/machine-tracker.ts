@@ -21,9 +21,9 @@ import { sendThreadCarry, type ThreadCarryDeps } from "./move-departure.js"
  * (`restoreSave`). Only a cloud machine's host makes one.
  */
 
-export type MachineGateway = { gatewayUrl: string; machine: string; credential: string }
+type MachineGateway = { gatewayUrl: string; machine: string; credential: string }
 
-export type MachineTrackerDeps = {
+type MachineTrackerDeps = {
   git: Git
   dataRoot: string
   /** The host's recurring work, which the saves' every-so-often save while work goes on is one of. */
@@ -49,7 +49,7 @@ export type MachineTrackerDeps = {
 }
 
 /** The tracker reads the Thread's identity and restores its parent when claiming the saved Sessions. */
-export type TrackerStore = Pick<ThreadStore, "journalPlacement" | "threadHandoff" | "self" | "edges" | "keepEdge" | "apiRun" | "keepApiRun">
+type TrackerStore = Pick<ThreadStore, "journalPlacement" | "threadHandoff" | "self" | "edges" | "keepEdge" | "apiRun" | "keepApiRun">
 
 export type MachineTracker = {
   saves: MachineSaves
@@ -58,7 +58,7 @@ export type MachineTracker = {
   restore(gateway: MachineGateway, generation: number): Promise<{ from: number; ms: number } | undefined>
 }
 
-export function saveLink(gateway: MachineGateway, records: RecordsLink): MachineSaveLink {
+function saveLink(gateway: MachineGateway, records: RecordsLink): MachineSaveLink {
   return {
     records,
     save: { url: new URL(`/v1/machines/${encodeURIComponent(gateway.machine)}/save`, gateway.gatewayUrl).toString(), authorization: `Bearer ${gateway.credential}` },

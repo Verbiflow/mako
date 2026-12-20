@@ -144,7 +144,7 @@ export interface ColdRefused {
 }
 
 /** A journal read cold for a search: what `ColdJournal` gives of it. */
-export interface ColdRead {
+interface ColdRead {
   snapshot: LiveSnapshot
   journal: { readonly length: number; at(index: number): Entry | undefined; turnOpeners(covered: number): number[]; close(): void }
 }
@@ -324,7 +324,7 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
       let cut = entries.length
       while (cut > 0 && budget.left > 0) {
         cut -= 1
-        const chars = entryChars(entries[cut]!)
+        const chars = entryChars(entries[cut])
         budget.left -= chars
         read += chars
       }
@@ -344,7 +344,7 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
       const before = (i: number) => (i > 0 ? prefix[i - 1] : from === k * RECORD_CHUNK ? promptBefore(index.chunks[k - 1]?.last) : undefined)
       // The window's own first entry opens a turn, or what precedes it in this chunk does.
       let at = window[0] && opensTurn(window[0], prefix.at(-1) ?? before(0)) ? prefix.length : -1
-      for (let i = prefix.length - 1; at < 0 && i >= 0; i--) if (opensTurn(prefix[i]!, before(i))) at = i
+      for (let i = prefix.length - 1; at < 0 && i >= 0; i--) if (opensTurn(prefix[i], before(i))) at = i
       if (at >= 0 || from <= floor) {
         const from2 = at >= 0 ? at : 0
         window = [...prefix.slice(from2), ...window]
@@ -353,7 +353,7 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
         // Turns before: whole chunks from the index, then this chunk's own up to the window.
         // A range that begins inside this chunk begins at its own opener: the turns before it are the range's own count.
         let opens = from > k * RECORD_CHUNK && asked ? asked.from - 1 : index.chunks.slice(0, k).reduce((sum, chunk) => sum + chunk.opens, 0)
-        for (let i = 0; i < from2; i++) if (opensTurn(prefix[i]!, before(i))) opens += 1
+        for (let i = 0; i < from2; i++) if (opensTurn(prefix[i], before(i))) opens += 1
         return { entries: window, offset: start > 0 ? opens : 0, total, turns }
       }
       // No opener in this chunk before the window: all of it goes in, and the chunk before is read.
@@ -734,7 +734,7 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
     const name = ref.replace(/^fin:/, "")
     const named = tree?.edges.filter((edge) => edge.name === name) ?? []
     const member = tree?.top === ref || tree?.edges.some((edge) => edge.child === ref) ? ref
-      : named.length === 1 && !ref.startsWith("thread:") ? named[0]!.child : undefined
+      : named.length === 1 && !ref.startsWith("thread:") ? named[0].child : undefined
     // A Thread of this project, by the ID `search` with thread: project names it by, is readable too.
     const inProject = !member && !known && project(conversationId).some((each) => each.thread === ref)
     const scope = member || inProject ? placed(member ?? ref, undefined) : referenced(ref)
@@ -1163,7 +1163,7 @@ function index(view: View, input: ThreadHistoryInput): string {
   if (!turns.length) return [...header(view), "No turns yet."].join("\n")
   const last = turns.at(-1)!.number
   const to = asked?.to ?? last
-  const from = asked?.from ?? Math.max(turns[0]!.number, to - Math.min(input.limit ?? INDEX_TURNS, INDEX_TURNS) + 1)
+  const from = asked?.from ?? Math.max(turns[0].number, to - Math.min(input.limit ?? INDEX_TURNS, INDEX_TURNS) + 1)
   const lines: string[] = []
   let chars = 0
   let previousAt: number | undefined
@@ -1207,7 +1207,7 @@ function index(view: View, input: ThreadHistoryInput): string {
     previousHarness = line.harness
     shownTo = turn.number
   }
-  const earlier = from > turns[0]!.number ? ` Earlier: turns="${at}${Math.max(turns[0]!.number, from - INDEX_TURNS)}-${from - 1}".` : ""
+  const earlier = from > turns[0].number ? ` Earlier: turns="${at}${Math.max(turns[0].number, from - INDEX_TURNS)}-${from - 1}".` : ""
   const later = shownTo < last ? ` Later: turns="${at}${shownTo + 1}-${Math.min(last, shownTo + INDEX_TURNS)}".` : ""
   const which = view.parts.length > 1 ? `Session ${part.session}, turns` : "Turns"
   return [...header(view), `${which} ${from}–${shownTo} of ${last}.${earlier}${later}${more}`, ...lines].join("\n")
@@ -1215,7 +1215,7 @@ function index(view: View, input: ThreadHistoryInput): string {
 
 function turnLine(view: View, turn: Turn, previousAt: number | undefined, previousHarness: string | undefined): { text: string; at?: number; harness: string } {
   const entries = turn.part.entries
-  const first = entries[turn.start]!
+  const first = entries[turn.start]
   const tools = new Map<string, number>()
   const edited = new Set<string>()
   let replies = 0
@@ -1223,7 +1223,7 @@ function turnLine(view: View, turn: Turn, previousAt: number | undefined, previo
   let at: number | undefined
   let steered = 0
   for (let index = turn.start; index < turn.end; index++) {
-    const entry = entries[index]!
+    const entry = entries[index]
     at ??= entry.at
     if (turn.number !== 0 && entry.type === "user" && entry.steeringFor !== undefined) steered++
     if (entry.type === "text" && entry.text.trim()) {
@@ -1401,7 +1401,7 @@ async function readTurns(view: View, input: ThreadHistoryInput, resolve: (origin
     out.push(heading)
     chars += heading.length + 1
     for (let k = first; k <= last; k++) {
-      const text = renderEntry(turn.part.entries[turn.start + k]!, `${at}${turn.number}.${k}`)
+      const text = renderEntry(turn.part.entries[turn.start + k], `${at}${turn.number}.${k}`)
       if (out.length > 1 && chars + text.length > PAGE_CHARS) {
         const until = asked.toEntry !== undefined ? `-${asked.to}.${asked.toEntry}` : asked.to !== turn.number ? `-${asked.to}` : ""
         out.push(`\nMore: read turns="${at}${turn.number}.${k}${until}".`)
@@ -1488,7 +1488,7 @@ function promptBefore(mark: PromptMark | undefined): Entry | undefined {
 async function openersOf(entries: readonly Entry[]): Promise<number[]> {
   const opens: number[] = []
   for (let index = 0; index < entries.length; index++) {
-    if (opensTurn(entries[index]!, entries[index - 1])) opens.push(index)
+    if (opensTurn(entries[index], entries[index - 1])) opens.push(index)
     if (index % 50_000 === 49_999) await new Promise((next) => setImmediate(next))
   }
   return opens
@@ -1501,13 +1501,13 @@ async function openersOf(entries: readonly Entry[]): Promise<number[]> {
  */
 async function windowOf(entries: readonly Entry[], budget: { left: number }, asked?: AskedTurns): Promise<{ start: number; end: number; offset: number }> {
   const openers = await openersOf(entries)
-  const end = asked && asked.to < openers.length ? openers[asked.to]! : entries.length
+  const end = asked && asked.to < openers.length ? openers[asked.to] : entries.length
   const floor = asked ? Math.min(openers[asked.from - 1] ?? entries.length, end) : 0
   let start = end
   let read = 0
   while (start > floor && budget.left > 0) {
     start -= 1
-    const chars = entryChars(entries[start]!)
+    const chars = entryChars(entries[start])
     budget.left -= chars
     read += chars
     if (read >= SEARCH_READ_CHARS) {
@@ -1518,7 +1518,7 @@ async function windowOf(entries: readonly Entry[], budget: { left: number }, ask
   const opening = new Set(openers)
   while (start > floor && !opening.has(start)) {
     start -= 1
-    budget.left -= entryChars(entries[start]!)
+    budget.left -= entryChars(entries[start])
   }
   return { start, end, offset: openers.filter((opener) => opener < start).length }
 }
@@ -1543,13 +1543,13 @@ async function matches(view: View, input: ThreadHistoryInput, pattern: RegExp, h
     const at = prefix(view, part)
     const floor = asked || !part.forkOf ? 0 : part.inherited
     for (let t = part.turns.length - 1; t >= 0; t--) {
-      const turn = part.turns[t]!
+      const turn = part.turns[t]
       if (asked && (turn.number < asked.from || turn.number > asked.to)) continue
       if (turn.end <= floor) break
       searched++
       if (searched % SEARCH_TURNS_PER_YIELD === 0) await new Promise((next) => setImmediate(next))
       for (let index = Math.max(turn.start, floor); index < turn.end; index++) {
-        const entry = part.entries[index]!
+        const entry = part.entries[index]
         const ref = `${at}${turn.number}.${index - turn.start}`
         const named = entry.type === "tool" ? toolName(entry) : entry.type === "event" ? entry.label : undefined
         const searchable = fields(entry)
@@ -1610,7 +1610,7 @@ async function payload(view: View, input: ThreadHistoryInput, catalog: Pick<Thre
   const at = prefix(view, part)
   if (k >= turn.end - turn.start) throw new Error(`Turn ${at}${turn.number} has entries ${turn.number}.0–${turn.number}.${turn.end - turn.start - 1}.`)
   const index = turn.start + k
-  let entry = part.entries[index]!
+  let entry = part.entries[index]
   if (isPartial(entry) && part.record && index < part.baseLength) entry = await nativeEntry(catalog, part.record, entry)
   const all = fields(entry)
   const usual = all.find((field) => field.name === "output") ?? all[0]
@@ -1626,7 +1626,7 @@ async function payload(view: View, input: ThreadHistoryInput, catalog: Pick<Thre
     // A page ends at a line where one is near, and never between the halves of a surrogate pair.
     const newline = text.lastIndexOf("\n", end - 1)
     if (newline >= start + PAGE_CHARS * 0.8) end = newline + 1
-    else if (/[\uD800-\uDBFF]/.test(text[end - 1]!)) end--
+    else if (/[\uD800-\uDBFF]/.test(text[end - 1])) end--
   }
   const ref = `${at}${turn.number}.${k}/${field.name}`
   const range = `chars ${count(start)}–${count(end)} of ${count(text.length)}`

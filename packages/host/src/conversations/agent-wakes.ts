@@ -31,7 +31,7 @@ export type ResultNeed = "its wait ends" | "it answers the Apex" | "the person i
 export type ParentReady = "steer" | "queue" | "idle" | "paused" | "gone"
 
 /** A digest waiting in an Apex's queue, unsent: its request and the notices it carries (`LiveRequest.digest`). */
-export interface OpenDigest {
+interface OpenDigest {
   id: string
   notices: readonly Notice[]
   /** What it carries beside them (`takeLines`), which every rewrite of it keeps. */
@@ -164,8 +164,8 @@ export class AgentWakes {
     this.deps = deps
   }
 
-  /** A notice for `conversation`, the Apex's, under Apex `apex`; one already heard, waiting or carried changes nothing. */
-  notice(conversation: string, _apex: string, notice: Notice): void {
+  /** A notice for `conversation`, the Apex's; one already heard, waiting or carried changes nothing. */
+  notice(conversation: string, notice: Notice): void {
     if (this.stopped || this.heard.has(notice.id) || this.steering.has(notice.id)) return
     // Its receipt: a digest in the queue carries it already (a host that died between the digest and the store's
     // receipt wrote the one and not the other), so it's heard, never sent twice.
@@ -316,20 +316,20 @@ export class AgentWakes {
     return this.deps.unsent(conversation).length > 0
   }
 
-  /** How many digests wait unsent, every Apex's, and steers unanswered: Diagnostics shows it. */
   /**
    * A notice for an Apex whose conversation is being read in first (`Agents.noticeOf`): it's under way until `ready`
    * settles, and is noticed then if it says the conversation was read. Counted as pending meanwhile, so nothing that
    * waits for the wakes to settle (a stop, Diagnostics, a test's `settle`) takes the wait for none.
    */
-  noticeWhen(ready: Promise<boolean>, conversation: string, apex: string, notice: Notice): void {
+  noticeWhen(ready: Promise<boolean>, conversation: string, notice: Notice): void {
     this.reading += 1
     void ready.then((read) => {
-      if (read && !this.stopped) this.notice(conversation, apex, notice)
+      if (read && !this.stopped) this.notice(conversation, notice)
     }, (error: Error) => hostWarn("agents", "an Apex's conversation couldn't be read in for a notice; it waits unheard", { notice: notice.id, error: errorMessage({ error }) }))
       .finally(() => { this.reading -= 1 })
   }
 
+  /** How many digests wait unsent, every Apex's, and steers unanswered: Diagnostics shows it. */
   pending(): number {
     let count = this.steering.size + this.reading
     for (const conversation of this.digests) {
@@ -389,7 +389,7 @@ export class AgentWakes {
   /** A digest of its own in the Apex's queue, held for its burst's window; `heldSince`: behind a full one held for the Fins still at work, until its time. */
   private start(conversation: string, notices: Notice[], ready: ParentReady, heldSince?: number): void {
     const now = this.now()
-    const request = notices[0]!.wake ?? namedUuid(`wake:${conversation}:${notices.map((notice) => notice.report.id).join("\n")}`)
+    const request = notices[0].wake ?? namedUuid(`wake:${conversation}:${notices.map((notice) => notice.report.id).join("\n")}`)
     const window = notices.some((notice) => notice.settledOnly) ? RESULT_COALESCE_MS : WAKE_COALESCE_MS
     // An idle Apex hears the first at once; the next waits out its window from when the last digest went, so what
     // comes after it while its turn on it runs (queued for that turn's end, `ready`) or soon after is one digest more,
@@ -419,14 +419,14 @@ export class AgentWakes {
     const hold = ready === "paused" ? "paused" : since !== undefined ? { at: since + bound, since } : ready === "idle" && due > now ? { at: due } : undefined
     const lines = this.deps.takeLines?.(conversation) ?? []
     try {
-      if (!notices[0]!.wake) this.deps.assign(notices.map((notice) => notice.report.id), request)
+      if (!notices[0].wake) this.deps.assign(notices.map((notice) => notice.report.id), request)
       hostLog("agents", "digest start assigned", { conversation, request, notices: notices.length })
-      this.deps.admit(conversation, request, this.words(conversation, notices, lines), notices, { kind: "agent", session: SessionIdSchema.parse(notices[0]!.from) }, hold, lines)
+      this.deps.admit(conversation, request, this.words(conversation, notices, lines), notices, { kind: "agent", session: SessionIdSchema.parse(notices[0].from) }, hold, lines)
     } catch (error) {
       // The Apex's conversation refused it for now (a switch or a move under way): asked again after the window.
       hostWarn("agents", "a digest could not be queued yet; it's asked again", { conversation, error: errorMessage({ error }) })
       if (lines.length) this.deps.giveLines?.(conversation, lines)
-      const timer = setTimeout(() => { for (const notice of notices) this.notice(conversation, "", notice) }, WAKE_COALESCE_MS)
+      const timer = setTimeout(() => { for (const notice of notices) this.notice(conversation, notice) }, WAKE_COALESCE_MS)
       timer.unref?.()
       return
     }

@@ -38,9 +38,9 @@ export interface MacLoad {
  * The idle cores a Fin wants to start into. Measured 2026-11-03 on a 14-core Mac: 13 Fins at work, with the builds and
  * tests they ran, held the 1-minute load at 26.8, and one Fin building took 6 cores at its peak while idle ones took none.
  */
-export const FIN_LOAD = 2
+const FIN_LOAD = 2
 /** A working Fin's memory: the largest Fin's processes held 1.8 GB that day and the average 0.35 GB. */
-export const FIN_MEMORY = 1024 ** 3
+const FIN_MEMORY = 1024 ** 3
 /** What the person keeps for their own apps whatever Fins want: a seventh of the cores, at least two, and 4 GB. */
 const PERSON_CORES = (cores: number) => Math.max(2, cores / 7)
 const PERSON_MEMORY = 4 * 1024 ** 3

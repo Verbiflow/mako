@@ -12,7 +12,7 @@ import { localWords } from "@mako/protocol/computer-words"
  * that port (`/v1/threads/<id>/ports/<port>/…`) as this Mac's device, its body and answer passed through unread, a
  * WebSocket's upgrade included (a dev server's reload). Opening it is what wakes a paused machine; nothing is kept here.
  */
-export type CloudPreviewsOptions = {
+type CloudPreviewsOptions = {
   /** The gateway's address, while this Mac is signed in to a cloud. */
   gateway(): URL | undefined
   /** A connection token, asked for each request, so a renewed one is used at once. */

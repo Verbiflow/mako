@@ -23,7 +23,7 @@ export function checkpointCountersAvailable(): boolean {
   const parts = /^(\d+)\.(\d+)\.(\d+)$/.exec(process.versions.sqlite ?? "")
   if (!parts) return false
   const [major, minor, patch] = parts.slice(1).map(Number)
-  return [major, minor, patch].every(Number.isSafeInteger) && (major! > 3 || (major === 3 && minor! >= 51))
+  return [major, minor, patch].every(Number.isSafeInteger) && (major > 3 || (major === 3 && minor >= 51))
 }
 
 const PRIMER_SOURCE = `

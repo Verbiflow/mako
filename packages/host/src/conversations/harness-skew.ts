@@ -10,7 +10,7 @@ import type { InstalledRuntime } from "./kept-resume.js"
  * there from Mako's transcript. It's only what the log names, so a Thread that went on from the transcript is
  * explained by name.
  */
-export type HarnessSkew = { harness: string; here: string; cloud: string }
+type HarnessSkew = { harness: string; here: string; cloud: string }
 
 /** Each of `harnesses` whose version here (as a restore reads it) isn't the cloud's; one whose version here is unknown says nothing. */
 export function harnessSkew(cloud: CloudHarnesses, harnesses: Iterable<string>, installed: (harness: string) => InstalledRuntime): HarnessSkew[] {
@@ -28,7 +28,7 @@ export function skewText(skew: readonly HarnessSkew[]): string {
   return skew.map((each) => `${each.harness} ${each.here} here, ${each.cloud} in the cloud`).join("; ")
 }
 
-export type HarnessSkewLogOptions = {
+type HarnessSkewLogOptions = {
   /** The signed-in account, which asks the cloud; undefined while signed out. */
   account(): { cloudHarnesses?(): Promise<CloudHarnesses | null> } | undefined
   /** The harness here as a restore weighs it (`RuntimeUpdates.restoreRuntime`). */

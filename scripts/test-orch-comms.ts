@@ -678,7 +678,7 @@ async function manyReports(): Promise<void> {
     counts: () => "70 ended.",
   })
   try {
-    for (const each of many) wakesOf.notice("apex", "apex", each)
+    for (const each of many) wakesOf.notice("apex", each)
     assert.equal(entries.length, 2, "a burst of more than a digest holds is two digests in the Apex's queue")
     assert.equal(readFinReports(entries[0]!.text).reports.length, FIN_REPORTS_MAX, "the first of as many as it holds")
     assert.equal(readFinReports(entries[1]!.text).reports.length, many.length - FIN_REPORTS_MAX, "the rest in the next, which goes after it")

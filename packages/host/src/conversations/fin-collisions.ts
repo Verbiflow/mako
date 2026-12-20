@@ -7,13 +7,13 @@ export interface Mate {
 }
 
 /** Two Threads that changed the same files, as the watch holds them: every file found, oldest first, and who the pair is. */
-export interface Collided {
+interface Collided {
   a: string
   b: string
   files: readonly string[]
 }
 
-export interface FinCollisionsDeps {
+interface FinCollisionsDeps {
   now(): number
   /** A timer that runs `run` once after `ms`, and its cancel. */
   later(ms: number, run: () => void): () => void

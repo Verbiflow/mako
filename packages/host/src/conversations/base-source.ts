@@ -5,10 +5,10 @@ import type { Entry } from "@mako/sessions/entries"
 import type { BaseSource, BaseSpan, LiveSnapshot } from "../contracts/live-conversations.js"
 
 /** What says where a base was read from; a page's header is enough. */
-export type PageHeader = Pick<ThreadPage, "start" | "hasEarlier" | "preview"> & { ref: Pick<ThreadRef, "harness" | "nativeId" | "path"> }
+type PageHeader = Pick<ThreadPage, "start" | "hasEarlier" | "preview"> & { ref: Pick<ThreadRef, "harness" | "nativeId" | "path"> }
 
 /** What decides whether a journal keeps its own copy of the base. */
-export type BaseFacts = Pick<LiveSnapshot, "baseSource" | "baseCoveredBlocks"> & {
+type BaseFacts = Pick<LiveSnapshot, "baseSource" | "baseCoveredBlocks"> & {
   base: PageHeader | null
   blocks: ArrayLike<unknown>
   control?: Pick<NonNullable<LiveSnapshot["control"]>, "bindings">
@@ -38,7 +38,7 @@ export function baseKeptBecause(snapshot: BaseFacts): string | null {
       return `the conversation went on in ${bindings.length} sessions, none of them the one its history came from`
     return source.span ? null : `the conversation went on in ${bindings.length} sessions, and Mako hasn't yet read its history back from the first exactly`
   }
-  const binding = bindings[0]!
+  const binding = bindings[0]
   if (!binding.includesBase) return "the session Mako continued doesn't hold it"
   if (!binding.path || !samePlace(binding.path, source.path) || binding.nativeId !== source.nativeId) return "Mako continued it in another session"
   if (binding.coveredBlocks !== blocks || covered !== blocks) return "its session doesn't hold Mako's latest turns yet"

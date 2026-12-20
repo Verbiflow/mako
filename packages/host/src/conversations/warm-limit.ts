@@ -22,7 +22,7 @@ export const WARM_CEILING = 8
  */
 export const WARM_MOST_BYTES = 3 * 1024 ** 3
 /** The share of spare memory idle providers may hold: an eighth, so a full pool is small beside what Fins and builds take. */
-export const WARM_SHARE = 1 / 8
+const WARM_SHARE = 1 / 8
 /** How long after memory pressure was last read the pool stays at its floor, so one calm reading doesn't refill it. */
 export const WARM_RELIEF_MS = 5 * 60_000
 
@@ -42,7 +42,7 @@ export interface WarmReading {
 }
 
 /** Whether a reading still says the machine is short of memory at `now`. */
-export function warmPressed(reading: Pick<WarmReading, "pressedAt">, now: number): boolean {
+function warmPressed(reading: Pick<WarmReading, "pressedAt">, now: number): boolean {
   return reading.pressedAt !== undefined && now - reading.pressedAt < WARM_RELIEF_MS
 }
 

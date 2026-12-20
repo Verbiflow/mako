@@ -97,8 +97,6 @@ export class MemoryProposals {
   /**
    * `memory_save` with `merges`: the lesson and the older ones it folds in, proposed for the person. Each named lesson
    * must be one this Thread reads, kept on this device and not replaced already.
-   */
-  /**
    * `reads`: the lessons the Thread reads, or another folder's with `folder` (a consolidation run reads every folder's
    * from a folder of its own). Either way it's a proposal.
    */

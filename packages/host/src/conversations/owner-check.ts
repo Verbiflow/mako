@@ -38,7 +38,7 @@ export function ownerHold(parts: {
   }
 }
 
-export type OwnerCheckOptions = {
+type OwnerCheckOptions = {
   /** The check ended, heard or given up: what it held runs now, here or where the account said. */
   ended(outcome: "heard" | "gave-up"): void
   now?(): number

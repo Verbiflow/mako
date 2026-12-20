@@ -5,7 +5,7 @@ import { LIST_BUDGET_CHARS, LIST_ENDED_FOR_MS, type AgentStrip, type AgentsListF
 const ENVELOPE_CHARS = 1024
 
 /** The rows a list keeps, and what it folds. */
-export interface ListFold {
+interface ListFold {
   children: AgentStrip[]
   folded?: AgentsListFolded
 }
