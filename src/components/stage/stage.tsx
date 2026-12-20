@@ -305,7 +305,7 @@ export function Stage() {
           <div
             ref={dockRef}
             style={{ height: dockExpanded ? "100%" : dockHeight }}
-            className="terminal-panel relative flex shrink-0 flex-col overflow-hidden bg-surface"
+            className="dock-panel relative flex shrink-0 flex-col overflow-hidden bg-surface"
           >
             <ErrorBoundary key={dockSurface.id} surface={dockSurface.label}>
               <CompanionBody render={dockSurface.render} />

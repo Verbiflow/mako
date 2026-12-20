@@ -977,6 +977,15 @@ const inputs = {
         ]),
         workspace: z.object({
           remote: z.string().optional(),
+          project: z
+            .object({
+              name: z.string(),
+              members: z.array(
+                z.object({ path: z.string(), remote: z.string() })
+              ),
+              identity: z.string().optional(),
+            })
+            .optional(),
           branch: z.string().optional(),
           base: z.string().optional(),
           folder: z.string().optional(),
@@ -3049,7 +3058,7 @@ const inputs = {
       z.string(),
       z.string().optional(),
     ]),
-  "mako:folder-remote": () => z.tuple([z.string()]),
+  "mako:folder-source": () => z.tuple([z.string()]),
   "mako:folders-browse": () =>
     z.tuple([
       z.object({ partialPath: z.string(), base: z.string().optional() }),
@@ -5064,7 +5073,21 @@ const inputs = {
         .optional(),
     ]),
   "mako:pick-folder": () => z.tuple([z.string().optional()]),
-  "mako:place-checkout": () => z.tuple([z.object({ remote: z.string() })]),
+  "mako:place-checkout": () =>
+    z.tuple([
+      z.union([
+        z.object({ remote: z.string() }),
+        z.object({
+          project: z.object({
+            name: z.string(),
+            members: z.array(
+              z.object({ path: z.string(), remote: z.string() })
+            ),
+            identity: z.string().optional(),
+          }),
+        }),
+      ]),
+    ]),
   "mako:place-harnesses": () => z.tuple([]),
   "mako:place-reach": () => z.tuple([z.object({ remote: z.string() })]),
   "mako:place-sign-in": () => z.tuple([sharedInput4()]),
@@ -5722,24 +5745,6 @@ const inputs = {
         errors: z.boolean().optional(),
       }),
     ]),
-  "mako:terminal-acknowledge": () => z.tuple([z.string(), z.number()]),
-  "mako:terminal-attach": () => z.tuple([z.string()]),
-  "mako:terminal-create": () =>
-    z.tuple([
-      z.object({
-        cwd: z.string(),
-        title: z.string().optional(),
-        cols: z.number(),
-        rows: z.number(),
-        conversation: z.string().optional(),
-      }),
-    ]),
-  "mako:terminal-detach": () => z.tuple([z.string()]),
-  "mako:terminal-kill": () => z.tuple([z.string()]),
-  "mako:terminal-list": () => z.tuple([]),
-  "mako:terminal-read": () => z.tuple([z.string(), z.number(), z.number()]),
-  "mako:terminal-resize": () => z.tuple([z.string(), z.number(), z.number()]),
-  "mako:terminal-write": () => z.tuple([z.string(), z.string()]),
   "mako:thread-abort-run": () => z.tuple([z.string()]),
   "mako:thread-app": () => z.tuple([z.string(), z.string().optional()]),
   "mako:thread-app-check": () =>
@@ -6276,7 +6281,6 @@ export type HostMethodDomain =
   | "git"
   | "harnesses"
   | "media"
-  | "terminals"
   | "threads"
   | "tools"
   | "usage"
@@ -6538,7 +6542,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:fin-on-run-out", "harnesses"],
   ["mako:fin-policy-save", "harnesses"],
   ["mako:fin-role-rules-save", "harnesses"],
-  ["mako:folder-remote", "conversations"],
+  ["mako:folder-source", "conversations"],
   ["mako:folders-browse", "workspaces"],
   ["mako:folders-found", "workspaces"],
   ["mako:fork", "workspaces"],
@@ -6870,15 +6874,6 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:sync-status", "conversations"],
   ["mako:telemetry", "usage"],
   ["mako:telemetry-choose", "usage"],
-  ["mako:terminal-acknowledge", "terminals"],
-  ["mako:terminal-attach", "terminals"],
-  ["mako:terminal-create", "terminals"],
-  ["mako:terminal-detach", "terminals"],
-  ["mako:terminal-kill", "terminals"],
-  ["mako:terminal-list", "terminals"],
-  ["mako:terminal-read", "terminals"],
-  ["mako:terminal-resize", "terminals"],
-  ["mako:terminal-write", "terminals"],
   ["mako:thread-abort-run", "conversations"],
   ["mako:thread-app", "workspaces"],
   ["mako:thread-app-check", "workspaces"],

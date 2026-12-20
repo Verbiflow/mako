@@ -52,6 +52,25 @@ export function availableProject(choice: ProjectDevice, state: AcpState, account
   return !!current && !current.offline
 }
 
+/**
+ * Other devices' own folders of the project `identity` names (`ListedProject.identity`, the account's recorded identity,
+ * so a folder holding more or fewer of a project folder's repositories counts), as their Threads there are listed: per
+ * device, the placement of its newest Thread whose owner is there to take a new one. What a new Thread of this
+ * device's folder of the project starts in on that device.
+ */
+export function identityOwners(identity: string, state: AcpState, account?: Account): ProjectDevice[] {
+  const found = new Map<string, { place: ProjectDevice; at: number }>()
+  for (const row of Object.values(state.conversations)) {
+    if (!row.elsewhere || row.rail?.project?.identity !== identity) continue
+    const place = owner(row, account)
+    if (!place || !availableProject(place, state, account)) continue
+    const at = Math.max(row.createdAt, row.activityAt ?? 0, row.promptedAt ?? 0)
+    const held = found.get(place.source.device)
+    if (!held || at > held.at) found.set(place.source.device, { place, at })
+  }
+  return Array.from(found.values(), (item) => item.place)
+}
+
 interface Group {
   at: number
   busy: boolean

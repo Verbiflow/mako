@@ -83,7 +83,7 @@ try {
   }
   assert.equal(callerRefusal("mako:agents-send", { kind: "session", session: "s-apex", verified: false }, "web:1"), undefined, "a claim still sends, labelled unverified")
   assert.ok(callChanges("mako:live-start") && callChanges("mako:agents-stop"))
-  for (const passing of ["mako:git-status", "mako:account-usage", "mako:terminal-write", "mako:terminal-acknowledge", "mako:control-preview", "mako:thread-follow", "mako:watch-file"]) assert.ok(!callChanges(passing), `${passing} leaves no line`)
+  for (const passing of ["mako:git-status", "mako:account-usage", "mako:control-preview", "mako:thread-follow", "mako:watch-file"]) assert.ok(!callChanges(passing), `${passing} leaves no line`)
 
   // The method table: refuses a lead-only call from a claim, runs it with the proof, and logs each change once.
   const lines: Array<{ message: string; fields: unknown }> = []

@@ -33,7 +33,9 @@ Object.assign(globalThis, {
   },
 })
 const { CLOUD_COPIES, groupThreadFolders, orderThreadFolders, threadFolderKey, withCloudProjects } = await import("../src/lib/thread-folders")
-const { learnProjectNames, projectNamesStore } = await import("../src/state/project-names")
+const { learnProjectFolderNames, learnProjectNames, projectNamesStore } = await import("../src/state/project-names")
+const { projectHints } = await import("../src/lib/rail-marks")
+type ElsewhereFolder = import("../src/state/project-names").ElsewhereFolder
 
 test("every spelling of a repository's remote is one project, and a remote only this device reaches is none", () => {
   for (const remote of ["git@github.com:Acme/Shop.git", "https://github.com/acme/shop", "https://github.com/Acme/Shop.git/", "ssh://git@github.com:22/acme/shop.git", "http://GitHub.com/acme/shop/"])
@@ -284,9 +286,9 @@ test("the rail lists each project once: its checkouts here and there, its worktr
   const live = [there("elsewhere", "C:\\Users\\someone\\.mako\\projects\\shop", "github.com/acme/shop"), there("only-there", "C:\\work\\tools", "github.com/acme/tools"), there("also-there", "D:\\other\\tools", "github.com/acme/tools")]
   const filed = () => undefined
   const here = new Set<string>()
-  const others = new Map<string, string>()
+  const others = new Map<string, ElsewhereFolder>()
   for (const each of refs) here.add(threadFolderKey(each, filed))
-  for (const each of live) others.set(threadFolderKey(each, filed), each.projectIdentity!)
+  for (const each of live) others.set(threadFolderKey(each, filed), { device: each.elsewhere!, identity: each.projectIdentity! })
   learnProjectNames(here, others)
   for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 0))
   const { same, tokens } = projectNamesStore.get()
@@ -313,7 +315,7 @@ test("a heading of another device's worktree says its project's name, and a proj
   const worktree = "C:\\Users\\someone\\.mako\\worktrees\\tools-9f8e\\fix-login"
   const live: AcpPresence[] = [{ key: "there", harness: "claude", cwd: worktree, workspace: worktree, projectIdentity: "github.com/acme/tools", elsewhere: "Studio PC", status: "ready", createdAt: Date.UTC(2026, 11, 18, 8) }]
   const filed = () => undefined
-  learnProjectNames(new Set(refs.map((each) => threadFolderKey(each, filed))), new Map(live.map((each) => [threadFolderKey(each, filed), each.projectIdentity!])))
+  learnProjectNames(new Set(refs.map((each) => threadFolderKey(each, filed))), new Map(live.map((each) => [threadFolderKey(each, filed), { device: each.elsewhere!, identity: each.projectIdentity! }])))
   for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 0))
   const { same, names, identities: headings } = projectNamesStore.get()
   const folders = groupThreadFolders({ refs, live, pinnedThreads: [], pinnedFolders: [], sortBy: "recent", folderMap: Object.assign((): undefined => undefined, { same, names }) })
@@ -334,4 +336,63 @@ test("a heading of another device's worktree says its project's name, and a proj
     ["scratch", CLOUD_COPIES, "folder:5f2c"],
   ], "Tools' heading offers its Cloud copies; Docs and the scratch folder get headings of their own, after the rest")
   assert.deepEqual(shown.filter((folder) => folder.cloud && !folder.rows.length).map((folder) => folder.cwd), [null, null], "a Cloud copies heading has no folder to start a Thread in")
+})
+
+test("one project folder is one heading on every device, named as the account recorded it, with no 'Local · #n'", async () => {
+  // A Windows PC whose project folder is called mako, and a Mac whose folder of the same project is called platform:
+  // the account recorded the project as platform. The PC's Mako chats live under its folder, and are no project.
+  const project = "github.com/acme/mako/.."
+  const here = "C:\\Users\\someone\\mako"
+  const extended = "\\\\?\\C:\\Users\\someone\\mako"
+  const clone = "C:\\Users\\someone\\.mako\\projects\\platform"
+  const chats = "C:\\Users\\someone\\mako\\Chats\\Automations"
+  const filed = () => undefined
+  const key = (cwd: string) => threadFolderKey({ cwd }, filed)
+  for (const [folder, identity] of [[key(here), project], [key(clone), project], [key(chats), null]] as const) identities.set(folder, identity)
+  const ref = (id: string, cwd: string): ThreadRef => ({ harness: "codex", nativeId: id, path: `/p/${id}.jsonl`, title: id, cwd, updatedAt: "2026-12-18T09:00:00.000Z" })
+  const refs = [ref("pc-plain", here), ref("pc-extended", extended), ref("pc-lower", here.toLowerCase()), ref("pc-clone", clone), ref("pc-chats", chats)]
+  // The Mac lists its project folder with the identity, and its worktree Threads by the repository inside it, without
+  // one (a row from the account's copy, or a link from before identities) or as that repository's own.
+  const mac = "/Users/someone/platform"
+  const there = (id: string, cwd: string, workspace: string, elsewhere: string, projectIdentity?: string): AcpPresence => ({ key: id, harness: "claude", cwd, workspace, elsewhere, status: "ready", createdAt: Date.UTC(2026, 11, 18, 8), ...projectIdentity && { projectIdentity } })
+  const live = [
+    there("mac-folder", "/Users/someone/.mako/worktrees/platform-1/fix-a", mac, "Studio Mac", project),
+    there("mac-worktree", "/Users/someone/.mako/worktrees/platform-1/fix-b/mako", `${mac}/mako`, "Studio Mac"),
+    there("mac-repository", `${mac}/mako-backend`, `${mac}/mako-backend`, "Studio Mac", "github.com/acme/mako-backend"),
+    // A cloud machine's clone of one repository on its own is its own project; one listing a folder it can't read has none.
+    there("cloud-clone", "/home/node/work/acme/mako", "/home/node/work/acme/mako", "a cloud machine"),
+    there("cloud-moved", "/Users/someone/.mako/worktrees/platform-1/fix-c/mako", "/Users/someone/.mako/worktrees/platform-1/fix-c/mako", "a cloud machine"),
+  ]
+  const others = new Map<string, ElsewhereFolder>()
+  for (const each of live) if (!others.get(key(each.workspace!))?.identity) others.set(key(each.workspace!), { device: each.elsewhere!, ...each.projectIdentity && { identity: each.projectIdentity } })
+  learnProjectFolderNames({ [project]: { members: ["github.com/acme/mako", "github.com/acme/mako-backend"], name: "platform", at: 1 } })
+  learnProjectNames(new Set(refs.map((each) => threadFolderKey(each, filed))), others)
+  for (let i = 0; i < 10; i++) await new Promise((resolve) => setTimeout(resolve, 0))
+  const { same, names } = projectNamesStore.get()
+  const folders = groupThreadFolders({ refs, live, pinnedThreads: [], pinnedFolders: [], sortBy: "name", folderMap: Object.assign((): undefined => undefined, { same, names }) })
+  const heading = folders.find((folder) => folder.cwd === key(here))
+  assert.equal(heading?.name, "platform", "the account's recorded name, not this folder's own")
+  assert.deepEqual(heading?.rows.map((row) => ("path" in row ? row.nativeId : row.key)).sort(), ["mac-folder", "mac-repository", "mac-worktree", "pc-clone", "pc-extended", "pc-lower", "pc-plain"],
+    "every spelling of the folder, its clone, and the Mac's Threads in the project folder and the repositories inside it")
+  assert.equal(folders.find((folder) => folder.cwd === key(chats))?.name, "Automations", "Mako's chats under the folder stay out of the project")
+  const hints = projectHints(folders)
+  assert.equal(hints.get(key(here)), undefined, "the project's one heading needs no hint")
+  assert.deepEqual([...hints.values()].filter((hint) => hint.startsWith("Local")), [], "no 'Local · #n' for one project")
+  assert.deepEqual(folders.filter((folder) => folder.name === "mako").map((folder) => hints.get(folder.key)).sort(), ["a cloud machine · #1", "a cloud machine · #2"])
+  learnProjectFolderNames(undefined)
+})
+
+test("a hint numbers only the headings one device has twice", () => {
+  const hints = projectHints([
+    { name: "mako", key: "/Users/someone/.mako/worktrees/platform-1/fix-c/mako", remote: "a cloud machine" },
+    { name: "mako", key: "/Users/someone/platform/mako", remote: "Studio Mac" },
+    { name: "mako", key: "/home/node/work/acme/mako", remote: "a cloud machine" },
+    { name: "mako", key: "c:/users/someone/mako" },
+  ])
+  assert.deepEqual([...hints], [
+    ["/Users/someone/.mako/worktrees/platform-1/fix-c/mako", "a cloud machine · #1"],
+    ["/Users/someone/platform/mako", "Studio Mac"],
+    ["/home/node/work/acme/mako", "a cloud machine · #2"],
+    ["c:/users/someone/mako", "Local"],
+  ])
 })

@@ -299,6 +299,12 @@ export interface WorldOptions {
   remoteOf?: AgentsDeps["remoteOf"]
   /** This host's checkout of a remote, for a Fin placed here (`AgentsDeps.checkoutOf`). */
   checkoutOf?: AgentsDeps["checkoutOf"]
+  /** What another device clones for a folder (`AgentsDeps.folderSource`). */
+  folderSource?: AgentsDeps["folderSource"]
+  /** A folder's project identity (`AgentsDeps.projectIdentity`). */
+  projectIdentity?: AgentsDeps["projectIdentity"]
+  /** This host's folder of a project folder, for a Fin placed here (`AgentsDeps.projectCheckoutOf`). */
+  projectCheckoutOf?: AgentsDeps["projectCheckoutOf"]
   /** Cloud Fins open on this host (`AgentsDeps.cloudFins`): absent, `place: cloud` is refused as it ships. */
   cloudFins?: AgentsDeps["cloudFins"]
   /** The cloud's bounds as the account's last reading says them (`AgentsDeps.cloudLimits`). */
@@ -533,6 +539,9 @@ export class AgentsWorld {
       ...(this.options.readAccountApexes && { readAccountApexes: this.options.readAccountApexes }),
       ...(this.options.remoteOf && { remoteOf: this.options.remoteOf }),
       ...(this.options.checkoutOf && { checkoutOf: this.options.checkoutOf }),
+      ...(this.options.folderSource && { folderSource: this.options.folderSource }),
+      ...(this.options.projectIdentity && { projectIdentity: this.options.projectIdentity }),
+      ...(this.options.projectCheckoutOf && { projectCheckoutOf: this.options.projectCheckoutOf }),
       ...(this.options.cloudFins && { cloudFins: this.options.cloudFins }),
       ...(this.options.cloudLimits && { cloudLimits: this.options.cloudLimits }),
       ...(this.options.cloud && { cloud: this.options.cloud }),

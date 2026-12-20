@@ -261,7 +261,7 @@ try {
       )
     },
     onEvent: () => () => {},
-    onTerminalEvent: () => () => {},
+   
     pathForFile: () => null,
     resolveFileUrl: (url) => url,
   })

@@ -808,10 +808,10 @@ try {
       relocated.push([id, cwd])
       return id === "raced" ? undefined : checkoutFolder
     },
-  }, async (folder) => folder === checkoutFolder ? ["the terminal “zsh”"] : [])
-  assert.deepEqual(await conversationsOut.holding(checkoutFolder), ["“turn”", "“pinned”", "the terminal “zsh”"])
-  assert.deepEqual(await conversationsOut.holding(checkoutFolder, "turn"), ["“pinned”", "the terminal “zsh”"], "the agent whose turn the removal waits for doesn't hold it")
-  assert.deepEqual(await conversationsOut.holding(checkoutFolder, "pinned"), ["“turn”", "“pinned”", "the terminal “zsh”"], "one that can never move holds it all the same")
+  })
+  assert.deepEqual(await conversationsOut.holding(checkoutFolder), ["“turn”", "“pinned”"])
+  assert.deepEqual(await conversationsOut.holding(checkoutFolder, "turn"), ["“pinned”"], "the agent whose turn the removal waits for doesn't hold it")
+  assert.deepEqual(await conversationsOut.holding(checkoutFolder, "pinned"), ["“turn”", "“pinned”"], "one that can never move holds it all the same")
   summaries = summaries.filter(({ session }) => !["turn", "pinned"].includes(session.id))
   assert.deepEqual(await conversationsOut.leave(checkoutFolder, join(root, "main-checkout")), [])
   assert.deepEqual(relocated, [

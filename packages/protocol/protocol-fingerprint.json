@@ -1345,31 +1345,5 @@
         "reason": "The cold check's stamp fields (HeldQuery.known, ColdOutcome.stamp and unchanged) are optional, and each side's zod object drops keys it doesn't know; packages/sessions/test/cold-records.mjs, 'the cold check's stamp crosses builds either way', proves both directions."
       }
     ]
-  },
-  "terminal": {
-    "versions": {
-      "TERMINAL_PROTOCOL_VERSION": 2
-    },
-    "sha256": "455994fb7967a0cb6550802ed2e38251a89f56cc4c6fec5cc7bca79524aaedee",
-    "keys": {
-      "terminals/protocol:TERMINAL_DAEMON_VERSION": "b0aa848334cdce07",
-      "terminals/protocol:TERMINAL_FLOW_HIGH_BYTES": "54faea9b3eeffce2",
-      "terminals/protocol:TERMINAL_FLOW_LOW_BYTES": "d196d59bf4f8f8d2",
-      "terminals/protocol:TERMINAL_HISTORY_BYTES": "107f41ed92e01eb5",
-      "terminals/protocol:TERMINAL_MAX_COLS": "0604cd3138feed20",
-      "terminals/protocol:TERMINAL_MAX_FRAME_BYTES": "9641f70524a01757",
-      "terminals/protocol:TERMINAL_MAX_INPUT_BYTES": "0f255ec16482c343",
-      "terminals/protocol:TERMINAL_MAX_ROWS": "27badc983df1780b",
-      "terminals/protocol:TERMINAL_MAX_SESSIONS": "c2356069e9d1e79c",
-      "terminals/protocol:TERMINAL_MIN_COLS": "d4735e3a265e16ee",
-      "terminals/protocol:TERMINAL_MIN_ROWS": "6b86b273ff34fce1",
-      "terminals/protocol:TERMINAL_OUTPUT_CHUNK_BYTES": "d196d59bf4f8f8d2",
-      "terminals/protocol:TERMINAL_OUTPUT_WINDOW_MS": "d4735e3a265e16ee",
-      "terminals/protocol:TERMINAL_PROTOCOL_VERSION": "d4735e3a265e16ee",
-      "terminals/protocol:frames.events": "4f09d7d89c2a0ac4",
-      "terminals/protocol:frames.requests": "42288e8b108a7c36",
-      "terminals/protocol:frames.responses": "81afabf4ec19cf1b"
-    },
-    "compatibleChanges": []
   }
 }

@@ -5,7 +5,7 @@ const savedWindow = new Map<string, string>()
 Object.assign(globalThis, {
   localStorage: {
     getItem: (key: string) => key === "mako.prefs.v1" ? JSON.stringify({
-      theme: "light", agentsEditRules: true, harnessDefaultsReset: true, terminalFontSize: 16,
+      theme: "light", agentsEditRules: true, harnessDefaultsReset: true, notifyReady: false,
       providerSettings: { claude: { source: "saved", settings: { model: "other" } } },
       modelLoadout: [{ harness: "claude", model: "other" }],
     }) : null,
@@ -42,7 +42,7 @@ type ThreadRef = import("../src/lib/types.ts").ThreadRef
 const { prefsStore: initial } = await import("../src/state/prefs.ts")
 assert.equal(initial.get().theme, "dark", "first paint cannot assume the last window's identity")
 assert.equal(initial.get().agentsEditRules, false)
-assert.equal(initial.get().terminalFontSize, 16, "local settings survive migration")
+assert.equal(initial.get().notifyReady, false, "local settings survive migration")
 assert.deepEqual(initial.get().providerSettings, {})
 assert.ok(!("modelLoadout" in initial.get()))
 

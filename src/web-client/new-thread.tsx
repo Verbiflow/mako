@@ -34,12 +34,12 @@ import { addingWords, webHarnessLabel } from "./labels"
 import { CLOUD_PLACE, defaultPlace, draftProject, orderedHarnesses, placeKey, places, readStartMemory, rememberStart, startable, type DevicePlace, type Place, type PlaceKey, type StartProject } from "./places"
 import { placeLine } from "@mako/host/contracts/run-places"
 import type { ThreadWorktrees } from "@mako/host/contracts/thread-worktrees"
-import { DeviceProjects, projectLocations, projectRoot, sameSource, projectName as folderName, type DeviceProject } from "./device-projects"
+import { DeviceProjects, projectLocations, projectRoot, sameSource, setUpChoice, setUpOf, projectName as folderName, type DeviceProject } from "./device-projects"
 import { useWebPlaceFixes } from "./place-fixes"
 import { Sheet, SheetScroll } from "./sheet"
 import { DeviceSignIn } from "./device-sign-in"
 import { WEB_HARNESSES } from "./labels"
-import { addSession, checkStart, cloudCatalog, deviceCheckout, macCatalog, macWorktrees, startTuning, startInCloud, startOnDevice, type Catalog, type CloudStep, type HostCalling, type OfferedHarness, type Started } from "./start"
+import { addSession, checkStart, cloudCatalog, deviceCheckout, deviceProjectCheckout, macCatalog, macWorktrees, startTuning, startInCloud, startOnDevice, type Catalog, type CloudStep, type HostCalling, type OfferedHarness, type Started } from "./start"
 
 const CLOUD_ENTITLEMENT = "cloud"
 const CLOUD_STEPS = { making: "Making its Thread…", preparing: "Starting a machine…", starting: "Starting the harness…" } satisfies Record<CloudStep, string>
@@ -253,7 +253,7 @@ export function StartForm({ onStarted, adding: target, startIn, desk = false }: 
     ? `${webHarnessLabel(picked.harness)} isn't available here. Choose another harness or place.`
     : resolved?.issues[0]?.message
   const access = harness && choices ? startAccess(harness, carried, choices, ladders?.[harness]) : undefined
-  const projectName = adding && project ? folderName(project) : (projects?.find((each) => each.id === project)?.name ?? (project ? typedRepository(project)?.url.split("/").slice(-2).join("/") : undefined))
+  const projectName = adding && project ? folderName(project) : (projects?.find((each) => each.id === project)?.name ?? setUpOf(project)?.name ?? (project ? typedRepository(project)?.url.split("/").slice(-2).join("/") : undefined))
   const problem = issue ?? failure ?? (stale ? "The checkout changed. Choose the project again." : undefined)
   const ready = online && !issue && project !== undefined && harness !== undefined && status === undefined
 
@@ -300,9 +300,11 @@ export function StartForm({ onStarted, adding: target, startIn, desk = false }: 
         setStatus(`Starting ${webHarnessLabel(harness)} ${adding.apex ? "in this Apex" : "beside this Thread"}…`)
         started = await addSession(client, adding.row, { harness, tuning, mode: access?.mode, message })
       } else if (place.kind === "device") {
-        // A repository the device has no Thread in yet: its checkout found there, or cloned, first.
-        const repository = source ? undefined : typedRepository(project)
-        if (!source && !repository) throw new Error("Choose the project again before starting a Thread.")
+        // A repository the device has no Thread in yet: its checkout found there, or cloned, first. A project another
+        // device has: its own folder of it there, or its repositories cloned there whole.
+        const setUp = source ? undefined : setUpOf(project)
+        const repository = source || setUp ? undefined : typedRepository(project)
+        if (!source && !repository && !setUp) throw new Error("Choose the project again before starting a Thread.")
         if (source && !source.project) {
           setStatus("Checking project folders…")
           const trees = await macWorktrees(client.gateway, client.deviceId, place.deviceId)
@@ -312,6 +314,10 @@ export function StartForm({ onStarted, adding: target, startIn, desk = false }: 
         if (repository) {
           setStatus(`Getting ${repository.url.split("/").slice(-2).join("/")} on ${place.name}…`)
           folder = await deviceCheckout(client.gateway, client.deviceId, place.deviceId, repository.url)
+        }
+        if (setUp) {
+          setStatus(`Setting up ${setUp.name} on ${place.name}…`)
+          folder = await deviceProjectCheckout(client.gateway, client.deviceId, setUp.device, setUp.folder, place.deviceId, place.name, setUp.identity)
         }
         const webSource = checkStart(account, place.deviceId, source)
         setStatus(`Starting on ${place.name}…`)
@@ -561,6 +567,8 @@ function ProjectSheet({ anchor, open, onDismiss, place, all, live, locations, re
   const repository = typed.trim() ? typedRepository(typed) : undefined
   const devices = new Map(all.flatMap((each) => each.kind === "device" ? [[each.deviceId, each] as const] : []))
   const groups = useMemo(() => projectLocations(locations, new Set(all.map(placeKey))), [locations, all])
+  // The chosen device, when it's there to take a Thread: a project only another device has can be set up on it.
+  const setUpHere = place?.kind === "device" && live && startable(place) ? place : undefined
   return (
     <Sheet open={open} onDismiss={onDismiss} label="Project" tall anchor={anchor}>
       <h3 className="web-sheet-title">Project</h3>
@@ -581,7 +589,7 @@ function ProjectSheet({ anchor, open, onDismiss, place, all, live, locations, re
         {!resolving && !retry && groups.length === 0 && place?.kind === "device" && live && <p className="web-sheet-note">No projects yet. Name a GitHub repository to clone on {place.name}.</p>}
         {groups.map((group) => (
           <div key={group[0]!.repository ?? group[0]!.device + group[0]!.id}>
-            {group.length > 1 && <div className="mx-3 mt-2 truncate text-label font-medium text-muted-foreground">{group[0]!.repository?.split("/").slice(-2).join("/")}</div>}
+            {group.length > 1 && <div className="mx-3 mt-2 truncate text-label font-medium text-muted-foreground">{group[0]!.repository?.split("/").slice(-2).join("/") ?? group[0]!.name}</div>}
             {group.map((each) => {
               const device = devices.get(each.device)!
               return (
@@ -595,6 +603,15 @@ function ProjectSheet({ anchor, open, onDismiss, place, all, live, locations, re
                 </Choice>
               )
             })}
+            {setUpHere && !group.some((each) => each.device === setUpHere.deviceId) && (
+              <Choice chosen={place?.key === setUpHere.key && chosen === setUpChoice(group[0]!)} disabled={!live} onClick={() => onPick(setUpHere.key, setUpChoice(group[0]!))} detail={undefined}>
+                <PlaceMark place={setUpHere.mark} className="size-[18px] shrink-0 text-muted-foreground" />
+                <span className="flex min-w-0 flex-col items-start" data-set-up-on={setUpHere.deviceId}>
+                  <span className="max-w-full truncate">Set up {group[0]!.name} on {setUpHere.name}</span>
+                  <span className="max-w-full text-label text-muted-foreground">Uses its folder of this project, or clones it there</span>
+                </span>
+              </Choice>
+            )}
           </div>
         ))}
         {place && live && startable(place) ? (

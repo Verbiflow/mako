@@ -7,7 +7,7 @@ import { promisify } from "node:util"
 const origin = new URL(process.argv[2] ?? "http://127.0.0.1:5174/")
 assert.equal(origin.hostname, "127.0.0.1")
 const moduleResponse = await fetch(
-  new URL("/src/components/inspector/terminal-panel.tsx", origin)
+  new URL("/src/components/inspector/app-output.tsx", origin)
 )
 assert.equal(moduleResponse.status, 200)
 const source = await moduleResponse.text()
@@ -16,8 +16,8 @@ const dependencies = [
 ].map((match) => new URL(match[1], origin))
 assert.equal(
   dependencies.length,
-  4,
-  "All four optimized terminal dependencies must be observed in the live module"
+  2,
+  "Both optimized xterm dependencies must be observed in the live module"
 )
 async function verifyDependencies(phase) {
   for (const dependency of dependencies) {
@@ -36,5 +36,5 @@ await promisify(execFile)(process.execPath, ["scripts/test-web-proxy.mjs"], {
 })
 await verifyDependencies("after the web regression server")
 console.log(
-  "Web cache isolation: all four live terminal dependencies remain HTTP 200 after the independent gateway test starts and stops"
+  "Web cache isolation: both live xterm dependencies remain HTTP 200 after the independent gateway test starts and stops"
 )

@@ -194,6 +194,7 @@ import { resetWords, type BillingRoute, type HarnessLimit, type HarnessStanding 
 import { conversationBuckets, harnessRow, spendByRole, spendOf, statusAnswer, threadSpendOf, type Price, type SpendBucket, type StatusFinFacts, type TreeThreadSpend } from "./agent-status.js"
 import { signInPause, signInResuming } from "../contracts/sign-in-hold.js"
 import { FIN_LIMIT, finPolicyNote, placeFull, roleRule, roleRuleLines, type RoleRuleLines, type CloudFinLimits, type FinPlaceLimit, FinTuningSourceSchema, finTuningLine, finTuningWords, resolveFinTuning, type FinTuningWords, type FinPolicy, type FinRule, type FinTarget, type FinTuningSource, type RunOut } from "../contracts/fin-tuning.js"
+import { cloneableMembers, cloneableRemote, PlaceProjectSchema, unclonableLine, type FolderSource, type PlaceProject } from "../contracts/place-checkout.js"
 import { AFTER_LIMIT, ASK_OPTIONS, ChildStateSchema, SET_ASIDE_LIMIT, type FinAsk, type NativeAgent, type SetAsideAsk } from "../contracts/native-agents.js"
 import { backgroundWorkText, HELD_WORK_CEILING_MS, pendingWake, providerHolds, staleWork, WAKE_GRACE_MS } from "../contracts/background-work.js"
 import type { PendingAsk } from "../contracts/live-questions.js"
@@ -628,6 +629,15 @@ export interface AgentsDeps {
   remoteOf?(cwd: string): Promise<string | undefined>
   /** A checkout of `remote` on this device for a Fin placed here: one it has, or a clone it makes; refused with why. */
   checkoutOf?(remote: string): Promise<{ folder: string } | { refused: string }>
+  /**
+   * What another device clones for `cwd` (`FolderSource`): with no origin there, a project folder's members, so a Fin
+   * placed elsewhere from a project folder works in that device's folder of the same project, as a new Thread's start does.
+   */
+  folderSource?(cwd: string): Promise<FolderSource>
+  /** The project identity the account knows `cwd` by, sent with its members so the device finds its own folder of it. */
+  projectIdentity?(cwd: string): Promise<string | undefined>
+  /** This device's folder of a project folder for a Fin placed here (`PlacedCheckouts.findSameProject`): its own, or its repositories cloned. */
+  projectCheckoutOf?(project: PlaceProject): Promise<{ folder: string } | { refused: string }>
   /** Verify an already prepared private checkout and return the source's confined cwd before its brief is started. */
   verifySource?(folder: string, source: CommittedFinSource): Promise<string>
   /** The version of moves between devices this host takes (`AgentsCapabilities.moves`); absent on a cloud machine. */
@@ -853,7 +863,7 @@ interface QueuedStart {
    * start left for that place, written before the call: from then, whether a Fin runs there is that place's to say.
    * `stop` once its Apex stopped it with that unsaid, kept until that place answers (`cancelAway`).
    */
-  away?: { target: PlaceTarget; remote: string; sent?: number; stop?: { at: number; why: string }; cloud?: CloudAway }
+  away?: { target: PlaceTarget; remote?: string; project?: PlaceProject; sent?: number; stop?: { at: number; why: string }; cloud?: CloudAway }
 }
 
 interface AfterRef {
@@ -899,7 +909,7 @@ const QueuedStartSchema = z.object({
   after: z.array(z.object({ name: z.string(), gate: GateSchema.optional(), child: z.string().optional(), op: z.string().optional() })).optional(),
   refused: z.string().optional(),
   wake: z.string().optional(),
-  away: z.object({ target: PlaceTargetSchema, remote: z.string(), sent: z.number().optional(), stop: z.object({ at: z.number(), why: z.string() }).optional(), cloud: z.object({ start: CloudFinStartSchema, repository: ContinueRepositorySchema, source: CommittedFinSourceSchema, at: z.string().optional(), folder: z.string().optional() }).optional() }).optional(),
+  away: z.object({ target: PlaceTargetSchema, remote: z.string().optional(), project: PlaceProjectSchema.optional(), sent: z.number().optional(), stop: z.object({ at: z.number(), why: z.string() }).optional(), cloud: z.object({ start: CloudFinStartSchema, repository: ContinueRepositorySchema, source: CommittedFinSourceSchema, at: z.string().optional(), folder: z.string().optional() }).optional() }).optional(),
 }) satisfies z.ZodType<QueuedStart>
 /** A placement's rules as they arrived from another device: kept only when they read as `PlacedRules` and say something. */
 function placedRules(input: AgentsPlaceInput["rules"]): PlacedRules | undefined {
@@ -3073,9 +3083,11 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!tier) return this.refuse(op, "access", `A ${FIN_WORD} runs at most at its lead's access: this Thread is on ${own}, so ${input.access} is refused.`)
     const cwd = input.cwd ?? (apex.conversation ? this.deps.live.session(apex.conversation)?.cwd : undefined)
     const remote = cwd ? await this.deps.remoteOf?.(cwd).catch(() => undefined) : undefined
-    // A cloud start's checkout is its source's, read below: a project folder of several repositories has no origin of its own.
-    if (!remote && !cloud)
-      return this.refuse(op, "place-unavailable", `A ${FIN_WORD} on ${name} works in its own checkout of this project's Git remote, and ${cwd ? `${cwd} has none (no origin)` : "this Thread has no folder"}. Push the project to a remote, or leave place out to start it here.`)
+    // A cloud start's checkout is its source's, read below. On a device, a project folder of several repositories has no
+    // origin of its own: the device works in its own folder of the same project, or clones each repository into a new
+    // one, as a new Thread started there from this folder does (`PlacedCheckouts.findSameProject`).
+    const away = !remote && !cloud ? await this.awayCheckout(name, cwd, "projectCheckout" in offers && offers.projectCheckout === 1) : undefined
+    if (away && "refused" in away) return this.refuse(op, "place-unavailable", away.refused)
     const tree = this.rootOf(apex.thread)
     if ((input.after?.length ?? 0) > AFTER_LIMIT)
       return this.refuse(op, "conflict", `A start waits on at most ${AFTER_LIMIT} ${FIN_WORD}s; it names ${input.after!.length}. Name the last of a chain instead of each one.`)
@@ -3126,8 +3138,9 @@ export class Agents implements AgentOperations, ConversationChildren {
       cloudAway = made
     }
     const origin = remote ?? cloudAway?.repository.url
-    if (!origin) return this.refuse(op, "place-unavailable", `A ${FIN_WORD} on ${name} works in its own checkout of this project's Git remote, and this Thread's folder has none.`)
-    const record: QueuedStart = { lead: apex, input: asked, tier, harness, away: { target, remote: origin, ...(cloudAway && { cloud: cloudAway }) }, ...(why && { why }), ...(after.length && { after }) }
+    const project = away?.project
+    if (!origin && !project) return this.refuse(op, "place-unavailable", `A ${FIN_WORD} on ${name} works in its own checkout of this Thread's project, and this Thread's folder has nothing ${name} can clone.`)
+    const record: QueuedStart = { lead: apex, input: asked, tier, harness, away: { target, ...(origin ? { remote: origin } : { project }), ...(cloudAway && { cloud: cloudAway }) }, ...(why && { why }), ...(after.length && { after }) }
     // Recorded before anything goes to the other device: a host that dies with the call on its way finds the start
     // here and asks again under the same op, so a Fin started there is never left without its Apex's record of it.
     this.changeQueue((held) => held.queueSpawn({ op, tree, record: JSON.stringify(record), at: this.now(), away: true }))
@@ -3153,6 +3166,28 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /**
+   * What a Fin placed on device `name` from `cwd`, a folder with no origin, works in there: a project folder's members,
+   * for that device's own folder of the project or one it clones; or why it has nothing to clone, in the words a new
+   * Thread's picker says it (`unclonableLine`), never as though the device were away.
+   */
+  private async awayCheckout(name: string, cwd: string | undefined, takesProjects: boolean): Promise<{ project: PlaceProject } | { refused: string }> {
+    const leave = "or leave place out to start it here."
+    if (!cwd) return { refused: `A ${FIN_WORD} on ${name} works in its own folder of this Thread's project, and this Thread has no folder. Pass cwd, ${leave}` }
+    const source: FolderSource = await this.deps.folderSource?.(cwd).catch(() => undefined) ?? { kind: "none", why: "no-remote" }
+    const members = cloneableMembers(source)
+    if (source.kind === "project" && members) {
+      if (!takesProjects) return { refused: `${name} needs Mako's update before a ${FIN_WORD} there can work in a project folder of several repositories (${cwd}). Update Mako on ${name}, pass cwd naming one repository of it, ${leave}` }
+      const identity = await this.deps.projectIdentity?.(cwd).catch(() => undefined)
+      return { project: { name: source.name, members, ...(identity && { identity }) } }
+    }
+    const line = unclonableLine(name, source) ?? `${name} doesn't have this project yet, and ${cwd} has no remote ${name} can clone.`
+    const fix = source.kind === "none" && source.why === "not-git" ? `Pass cwd naming a repository or a project folder, ${leave}`
+      : source.kind === "none" && source.why === "too-many" ? `Pass cwd naming one repository of it, ${leave}`
+      : `Give ${source.kind === "project" ? "each" : "it"} a remote ${name} can clone, ${leave}`
+    return { refused: `${line} ${fix}` }
+  }
+
+  /**
    * Places a Fin on another device: one call there, settled by its op, carrying what its Apex asked, the most it may
    * have, the remote its checkout is of, and this Apex as its parent. That device starts it as it starts its own and
    * writes its edge; this one keeps where it put it (`ThreadParent.placed`), so its notices are taken and this Apex's
@@ -3162,7 +3197,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   private async launchAway(op: string, queued: QueuedStart, start: StartRecord): Promise<AgentsStartResult> {
     const store = this.store()!
     const { lead: apex, input, tier, harness } = queued
-    const { target, remote } = queued.away!
+    const { target, remote, project } = queued.away!
     const began = performance.now()
     // A cloud machine has no device of its own: the account relays its starts, and says where they came from itself.
     const self = this.places?.relays() ? "" : await this.places?.self()
@@ -3203,7 +3238,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...(input.touches?.length && { touches: input.touches }),
       access: tier,
       // A cloud Fin works in its machine's clone, at its committed source, verified there before its brief.
-      workspace: cloudAway && folder ? { folder, source: cloudAway.source } : { remote, ...(input.workspace?.branch && { branch: input.workspace.branch }), ...(input.workspace?.base && { base: input.workspace.base }) },
+      workspace: cloudAway && folder ? { folder, source: cloudAway.source } : { ...(remote ? { remote } : { project }), ...(input.workspace?.branch && { branch: input.workspace.branch }), ...(input.workspace?.base && { base: input.workspace.base }) },
       ...(input.mode && { mode: input.mode }),
       ...(input.wake && { wake: input.wake }),
       ...this.rulesToPlace(apex.thread),
@@ -6342,7 +6377,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const of = limit.place === "device" ? limit.atOnce : FIN_LIMIT
     const used = this.full(HERE) ? of : Math.min(of, this.working(HERE) + this.waitingForRoom(HERE))
     const cloud = this.cloudStanding()
-    return { orchestration: { version: ORCHESTRATION_VERSION }, slots: { used, of }, harnesses: [...this.deps.harnesses()], ...(cloud && { cloud }), ...(this.deps.verifySource && { committedSource: 1 as const, projectSource: 1 as const }), ...(this.deps.deviceMoves && { moves: this.deps.deviceMoves }) }
+    return { orchestration: { version: ORCHESTRATION_VERSION }, slots: { used, of }, harnesses: [...this.deps.harnesses()], ...(cloud && { cloud }), ...(this.deps.verifySource && { committedSource: 1 as const, projectSource: 1 as const }), ...(this.deps.projectCheckoutOf && { projectCheckout: 1 as const }), ...(this.deps.deviceMoves && { moves: this.deps.deviceMoves }) }
   }
 
   /**
@@ -6420,9 +6455,17 @@ export class Agents implements AgentOperations, ConversationChildren {
       try { folder = await this.deps.verifySource(folder!, source) }
       catch { return this.refuse(input.op, "conflict", "The prepared checkout does not match the Fin's committed source.") }
     }
+    const project = folder || input.workspace.remote ? undefined : PlaceProjectSchema.safeParse(input.workspace.project).data
+    if (project) {
+      if (!project.members.every((member) => cloneableRemote(member.remote)))
+        return this.refuse(input.op, "place-unavailable", `A repository of ${project.name} has a remote that's a folder on another computer, so it can't be cloned here.`)
+      const found = this.deps.projectCheckoutOf ? await this.deps.projectCheckoutOf(project).catch((error) => ({ refused: errorMessage({ error }) })) : { refused: "this device keeps no projects folder to clone it into" }
+      if ("refused" in found) return this.refuse(input.op, "place-unavailable", `This device has no folder of ${project.name} and couldn't set one up: ${found.refused}`)
+      folder = found.folder
+    }
     if (!folder) {
       const remote = input.workspace.remote
-      if (!remote) return this.refuse(input.op, "place-unavailable", `A ${FIN_WORD} placed here works in a checkout of its project's Git remote, and its lead named none.`)
+      if (!remote) return this.refuse(input.op, "place-unavailable", `A ${FIN_WORD} placed here works in a checkout of its project, and its lead named no remote or project folder to clone.`)
       const found = this.deps.checkoutOf ? await this.deps.checkoutOf(remote).catch((error) => ({ refused: errorMessage({ error }) })) : { refused: "this device keeps no projects folder to clone it into" }
       if ("refused" in found) return this.refuse(input.op, "place-unavailable", `This device has no checkout of ${remote} and couldn't make one: ${found.refused}`)
       folder = found.folder

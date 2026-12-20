@@ -9,7 +9,6 @@ on:
       - .github/workflows/host-windows.yml
       - packages/host/src/base/**
       - packages/host/src/transport/**
-      - packages/host/src/terminals/**
       - packages/host/src/harnesses/account-login.ts
       - packages/host/src/harnesses/discovery-process.ts
       - packages/host/src/harnesses/provider-process.ts
@@ -81,7 +80,7 @@ concurrency:
 
 jobs:
   # The host on Windows: started headless, reached on its named pipe by both clients, a conversation on a stand-in
-  # harness run, stopped and closed with its whole tree, a terminal on PowerShell, and the pipe private to its user.
+  # harness run, stopped and closed with its whole tree, and the pipe private to its user.
   windows:
     runs-on: windows-latest
     timeout-minutes: 30
@@ -132,7 +131,7 @@ jobs:
       - name: Mako's hooks on Mako's pinned agy for Windows, against the scripted model
         if: success() || failure()
         run: npx tsx --tsconfig tsconfig.scripts.json scripts/prove-antigravity-hooks-live.ts
-      - name: The host, its clients, a conversation and a terminal
+      - name: The host, its clients and a conversation
         if: success() || failure()
         run: node scripts/windows-host/prove.mjs --evidence "${{ runner.temp }}/evidence"
       - name: An idle host with no window keeps no helper process and starts none
@@ -226,8 +225,6 @@ jobs:
       - run: npm run test:control-cleanup
         if: success() || failure()
       - run: npx tsx scripts/test-mako-client.ts
-        if: success() || failure()
-      - run: npx tsx scripts/test-terminal-daemon.ts
         if: success() || failure()
       - run: npm run typecheck
         if: success() || failure()

@@ -81,7 +81,6 @@ const fixtureReads = [
   "mako:live-locate",
   "mako:automations-read",
   "mako:native-requests",
-  "mako:terminal-list",
   "mako:utility-model-settings",
   /** Read from the profile's own file; never a key. */
   "mako:model-connections",
