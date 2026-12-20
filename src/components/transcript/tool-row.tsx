@@ -33,6 +33,8 @@ import { Ticking } from "@/components/ui/ticking"
 import { RunningStep, SaidList, StepList } from "./tool-steps"
 import { callCaptions } from "@/lib/action-captions"
 import { useRunningSteps } from "./use-running-steps"
+import { BuildWaitWords } from "./build-wait"
+import { useBuildWait } from "./use-build-wait"
 import { HarnessContext, TurnRunningContext, useTranscriptSource } from "./source-context"
 import { ToolDetails } from "./tool-details"
 import { TranscriptAttachment } from "./attachment"
@@ -216,6 +218,7 @@ export function ToolWords({ call }: { call: ToolCall }) {
   const cwd = useTranscriptCwd()
   const running = call.pending && turnRunning
   const steps = useRunningSteps(call)
+  const buildWait = useBuildWait(call)
   const links = useBackgroundLinks()
   const work = backgroundWorkCode.use()
   // A read, input or stop of earlier work is named by that work: its command, never the handle it was named by.
@@ -255,11 +258,12 @@ export function ToolWords({ call }: { call: ToolCall }) {
     return (
       <>
         <Shimmer className="min-w-0 truncate">
-          {named && !command ? null : `${liveVerb(call.tool.kind)} `}
+          {buildWait ? "Waiting to run " : named && !command ? null : `${liveVerb(call.tool.kind)} `}
           {namedByLabel(call.tool) ? `${toolLabel(call.tool)} ` : null}
           {summary}
         </Shimmer>
         {steps ? <RunningStep steps={steps} /> : null}
+        {buildWait ? <BuildWaitWords wait={buildWait} /> : null}
         {call.startedAt !== undefined ? <RunningFor since={call.startedAt} /> : null}
       </>
     )
