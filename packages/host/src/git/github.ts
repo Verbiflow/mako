@@ -6,6 +6,7 @@ import { join } from "node:path"
 import { GitHubCliMissing, GitHubReads, GitHubRateLimitError, GitHubRepositoryLookupError, GitHubSignInLocked, githubAnonymous, githubRateLimit, githubResource } from "./github-reads.js"
 import { hostLog } from "../base/host-log.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
+import { isJsonObject, booleanValue, numberValue, stringValue, objectValue } from "../base/json-values.js"
 import { findExecutable } from "../base/executable.js"
 import { MACHINE_GITHUB_ENV } from "../contracts/machine-agent.js"
 import type { PullRequest, GitHubStatus, CheckSummary, ReviewSummary } from "../contracts/git-workspace-search.js"
@@ -1206,43 +1207,6 @@ export async function listRemoteBranches(git: Git, cwd: string): Promise<string[
 
 function parseProcessFailure(cause: unknown): ProcessFailure {
   return { message: cause instanceof Error ? cause.message : String(cause) }
-}
-
-function objectValue(value: JsonValue | undefined): JsonObject | undefined {
-  return isJsonObject(value) ? value : undefined
-}
-
-function stringValue(value: JsonValue | undefined): string | undefined {
-  return isString(value) ? value : undefined
-}
-
-function numberValue(value: JsonValue | undefined): number | undefined {
-  return isNumber(value) && Number.isFinite(value) ? value : undefined
-}
-
-function booleanValue(value: JsonValue | undefined): boolean | undefined {
-  return isBoolean(value) ? value : undefined
-}
-
-function isJsonObject(value: JsonValue | undefined): value is JsonObject {
-  return (
-    value !== undefined &&
-    value !== null &&
-    !Array.isArray(value) &&
-    Object.prototype.toString.call(value) === "[object Object]"
-  )
-}
-
-function isString(value: JsonValue | undefined): value is string {
-  return Object.prototype.toString.call(value) === "[object String]"
-}
-
-function isNumber(value: JsonValue | undefined): value is number {
-  return Object.prototype.toString.call(value) === "[object Number]"
-}
-
-function isBoolean(value: JsonValue | undefined): value is boolean {
-  return Object.prototype.toString.call(value) === "[object Boolean]"
 }
 
 export interface CreatePullOptions {
