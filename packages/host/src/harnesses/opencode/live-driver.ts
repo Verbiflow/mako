@@ -1056,5 +1056,11 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
       await live.api.close()
       if (sessions.get(id) === live) sessions.delete(id)
     },
+    // A shared server left lingering for the next conversation ends with the host rather than outliving it.
+    stop() {
+      void dependencies.pool?.close().catch((error) => {
+        hostWarn("opencode", "the shared servers did not all close", { error: errorText({ error }) })
+      })
+    },
   }
 }

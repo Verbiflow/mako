@@ -96,6 +96,8 @@ interface StartInput {
   fetch?: typeof globalThis.fetch
   /** A start that failed and couldn't end its server hands over the close to try again. */
   unclosed?: (close: () => Promise<void>) => void
+  /** How many startup watches may run at once, each listening for the server's exit: one per conversation starting on a shared server. */
+  watches?: number
 }
 
 /** OpenCode owns its execution and stores; stdin is its native ownership lease. API failures never retry mutations.
@@ -117,6 +119,7 @@ async function startServer(input: StartInput): Promise<OpenCodeApi> {
   let stderr = ""
   child.stderr.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-4096) })
   const newWatch = () => new ProviderStartupWatch(child, { harness: "OpenCode", stderr: () => stderr })
+  if (input.watches) child.setMaxListeners(child.getMaxListeners() + input.watches)
   const watch = newWatch()
   const closed = new Promise<void>(resolve => { child.once("close", () => resolve()) })
   const exited = new Promise<{ code: number | null; signal: NodeJS.Signals | null; memory: boolean }>(resolve => {

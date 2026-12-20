@@ -326,6 +326,7 @@ export class OpenCodePool {
       // Its own life, not the first conversation's: a start that conversation cancels leaves it for the others.
       api = await startOpenCodeApi({
         command: input.command, cwd: input.folder, env, conversationId: "opencode-pool", trace: input.trace, servers: this.#processes, fetch: input.fetch,
+        watches: FOLDERS_PER_SERVER,
       })
       api.watch.dispose()
       const started = api
