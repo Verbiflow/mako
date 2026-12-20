@@ -2,7 +2,7 @@ import { z } from "zod"
 import { ApiRunBoundSchema } from "./device-runs.js"
 import type { Capability } from "./borrow.js"
 import type { Actor, Operation, Reply, Target } from "./envelope.js"
-import { canonicalJson } from "./ids.js"
+import { canonicalJson } from "./canonical-json.js"
 import { Payload } from "./payload.js"
 import { PROTOCOL_VERSION } from "./version.js"
 

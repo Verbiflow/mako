@@ -1,6 +1,6 @@
 import type { webcrypto } from "node:crypto"
 import { z } from "zod"
-import { canonicalJson, type Canonical } from "./ids.js"
+import { canonicalJson, type Canonical } from "./canonical-json.js"
 import { mlDsa65Key, mlDsa65SpkiOfRaw, mlDsa65Verify, newMlDsa65Pkcs8 } from "./ml-dsa.js"
 
 export { ML_DSA_65_PUBLIC_BYTES, ML_DSA_65_SIGNATURE_BYTES, ML_DSA_65_SPKI_BYTES } from "./ml-dsa.js"

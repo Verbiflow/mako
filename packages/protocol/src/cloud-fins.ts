@@ -1,7 +1,8 @@
 import { z } from "zod"
 import { ContinueRepositorySchema } from "./continue-rows.js"
 import { namedUuid } from "./continues.js"
-import { canonicalJson, type Json } from "./ids.js"
+import { canonicalJson } from "./canonical-json.js"
+import type { Json } from "./ids.js"
 
 /** Account admission for a Fin's cloud machine. A reading is an explanation, never a grant to allocate. */
 export const CLOUD_FINS_PATH = "/v1/cloud/fins"
