@@ -682,9 +682,9 @@ export const ACTIVITY_REPORT_MS = 60_000
 
 /**
  * Rows the account lists as this device's, at work, that this host no longer reports (`reported`): withdrawn, by the
- * generation the account holds, unless already withdrawn on this link. While ownership is under review this host sends
- * no `owned` and withdraws only what it publishes, so an earlier listing stands as it was last told. One at rest may
- * stand; one at work would say working, with a Stop, on every other device for as long as review lasts, since nothing
+ * generation the account holds, unless already withdrawn on this link. While ownership is under review an earlier
+ * listing of a Session this host can't vouch for stands as it was last told (`standingRows`). One at rest may stand;
+ * one at work would say working, with a Stop, on every other device for as long as review lasts, since nothing
  * reports its work any more. Settling it at rest instead would announce a finished turn that never happened. A row on
  * its way between devices, or continued in the cloud, is its move's to settle.
  */
@@ -693,6 +693,23 @@ function stuckAtWork(held: readonly ListedSession[] | undefined, reported: reado
   const here = new Set(reported.map(row => row.session))
   return held.flatMap(row => (row.state === "working" || row.state === "waiting") && !row.move && !row.continued &&
     !here.has(row.session) && !withdrawn.has(`${row.session}:${row.generation}`) ? [{ session: row.session, generation: row.generation }] : [])
+}
+
+/**
+ * The rows the account lists as this device's for Sessions here this host can't vouch for (`unvouched`), at rest:
+ * named in a full list (`owned`) beside the rows it reports, so the account leaves them as they are, neither listed
+ * again nor erased, while every other row it holds for this device follows what this device reports. Undefined while
+ * the account's list isn't known, or when it and the reported rows together are more than one list may name: then no
+ * full list can go, and only what this host publishes is withdrawn.
+ */
+function standingRows(held: readonly ListedSession[] | undefined, reported: readonly ReportedSession[], unvouched: ReadonlySet<string>,
+  stuck: ReadonlyArray<{ session: string }>): Array<{ session: string; generation: number }> | undefined {
+  if (!held) return undefined
+  const here = new Set(reported.map(row => row.session))
+  const withdrawn = new Set(stuck.map(row => row.session))
+  const standing = held.flatMap(row => unvouched.has(row.session) && !here.has(row.session) && !withdrawn.has(row.session)
+    ? [{ session: row.session, generation: row.generation }] : [])
+  return reported.length + standing.length <= LISTED_PER_OWNER ? standing : undefined
 }
 
 /**
@@ -1025,6 +1042,8 @@ export class SessionPublisher {
   #listed: readonly ReportedSession[] | undefined
   /** A partial inventory cannot send owned on reconnect. Keep just the last successful list for this enrollment. */
   #lastSent: readonly ReportedSession[] = []
+  /** The link whose full list (`owned`) was held back while the account's list wasn't known: it goes once it can. */
+  #ownedOwed: RuntimeLink | undefined
   readonly #held?: () => readonly ListedSession[] | undefined
   /** Rows at work withdrawn on the link the last report went out on (`stuckAtWork`), by `session:generation`: said once a link. */
   readonly #withdrawn = new Set<string>()
@@ -1092,7 +1111,8 @@ export class SessionPublisher {
     behind?: (row: ReportedSession) => boolean | undefined
     /**
      * The rows the account lists as this device's, as this desktop last applied them; undefined while it doesn't know.
-     * Under review, a row there at work that this host no longer reports is withdrawn (`stuckAtWork`).
+     * Under review, a row there at work that this host no longer reports is withdrawn (`stuckAtWork`), and one at rest
+     * for a Session it can't vouch for is named in the full list, so it stands (`standingRows`).
      */
     held?: () => readonly ListedSession[] | undefined
     rows: () => readonly ReportedSession[] | undefined
@@ -1386,9 +1406,18 @@ export class SessionPublisher {
       const at = this.#changedAt.get(row.conversation)
       return at === undefined ? undefined : new Date(at).toISOString()
     }, now)
-    // Without a complete, attributable inventory an owned set would erase the previous device listing.
+    // Under review, a full list names the rows the account holds for Sessions this host can't vouch for, so it leaves
+    // them as they are (`standingRows`). Without the account's list it can't, and an owned set would erase them.
     const publication = this.#publication?.()
-    const stuck = publication?.review ? stuckAtWork(this.#held?.(), rows, this.#withdrawn) : []
+    const held = publication?.review ? this.#held?.() : undefined
+    const stuck = publication?.review ? stuckAtWork(held, rows, this.#withdrawn) : []
+    const standing = publication?.unvouched && standingRows(held, rows, publication.unvouched, stuck)
+    const full = !publication?.review || !!standing
+    // A link whose full list was held back hears it once it can go, without every row again.
+    if (full && this.#ownedOwed === current.link && !reports[0]?.owned) {
+      if (!reports.length) reports.push({ listed: [], gone: [] })
+      reports[0]!.owned = rows.map(({ session, generation }) => ({ session, generation }))
+    }
     if (!reports.length && stuck.length) reports.push({ listed: [], gone: [] })
     if (!reports.length) {
       this.#scheduleQuietReport()
@@ -1396,12 +1425,17 @@ export class SessionPublisher {
       if (expiry || changed || whole) this.#rowsSent?.()
       return
     }
+    let owed = false
     for (const report of reports) {
-      if (publication?.review) {
+      if (standing) {
+        report.owned?.push(...standing)
+        report.gone = report.gone.filter(row => !publication!.unvouched!.has(row.session))
+      } else if (publication?.review) {
         if (report.owned) {
           const kept = new Set(report.owned.map(row => row.session))
           report.gone = this.#lastSent.filter(row => !kept.has(row.session)).map(({ session, generation }) => ({ session, generation }))
           delete report.owned
+          owed = true
         }
         report.gone = report.gone.filter(row => publication.sessions.has(row.session))
       }
@@ -1414,6 +1448,8 @@ export class SessionPublisher {
     if (reports.every((report) => current.served.sessions(report))) {
       this.#reporter.sent(rows, now)
       this.#lastSent = rows
+      if (owed) this.#ownedOwed = current.link
+      else if (reports[0]?.owned) this.#ownedOwed = undefined
       for (const { session, generation } of stuck) this.#withdrawn.add(`${session}:${generation}`)
       if (this.#behind && this.#rowsOf && enrollment) {
         for (const report of reports) {

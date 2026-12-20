@@ -12,9 +12,9 @@ export function LocalSessions({ connected, ...destination }: Destination & { con
       {open ? <Review destination={destination} close={() => setOpen(false)} /> : (
         <ListCardRow className="flex items-center justify-between gap-4">
           <div>
-            <div className="text-ui font-medium">Local Sessions</div>
+            <div className="text-ui font-medium">Sessions on this computer</div>
             <p className="mt-0.5 text-label text-muted-foreground">
-              {connected ? "Choose which older Sessions or Sessions started while signed out belong to this account."
+              {connected ? "Mako adds the ones it can tell you started while signed in. Review the rest to add yours."
                 : "Reconnect to review Sessions on this computer."}
             </p>
           </div>
@@ -30,7 +30,7 @@ function Review({ destination, close }: { destination: Destination; close(): voi
   const [rows, setRows] = useState<SessionReview["sessions"]>([])
   const [choices, setChoices] = useState<string[]>([])
   const [confirming, setConfirming] = useState(false)
-  const [message, setMessage] = useState("Reading local Sessions…")
+  const [message, setMessage] = useState("Reading Sessions on this computer…")
   const { account, device, cloud, email } = destination
   useEffect(() => {
     let current = true
@@ -39,7 +39,7 @@ function Review({ destination, close }: { destination: Destination; close(): voi
       if (!current) return
       if (!review || review.account !== account || review.device !== device || review.cloud !== cloud || review.email !== email) return unavailable()
       setRows(review.sessions)
-      setMessage(review.sessions.length ? "" : "No eligible Sessions. Each Session must be inactive and have one verified local record. For a Fin, add the Session that started it first.")
+      setMessage(review.sessions.length ? "" : "Nothing to review. A Session shows here once it's inactive and has one verified record on this computer, and a Fin once the Thread that started it is yours.")
     }, unavailable)
     return () => { current = false }
   }, [account, device, cloud, email])
@@ -60,15 +60,15 @@ function Review({ destination, close }: { destination: Destination; close(): voi
   return (
     <ListCardRow className="flex flex-col gap-3 text-ui">
       <h3 className="font-medium">
-        {confirming && !message ? `Add ${choices.length === 1 ? "this Session" : "these Sessions"} to your account?` : "Review local Sessions"}
+        {confirming && !message ? `Add ${choices.length === 1 ? "this Session" : `these ${choices.length} Sessions`} to your account?` : "These look like yours"}
       </h3>
       {message ? <p role="status" className="text-muted-foreground">{message}</p> : (
         <>
           <p className="break-words text-muted-foreground">
-            {confirming ? "Only add work you own. This choice is permanent for " : "Select only your own work for "}
+            {confirming ? "Only add work you own. This choice is permanent for " : "Select the ones you started. Nothing from them leaves this computer until you add them to "}
             <strong className="font-medium text-foreground">{email}</strong> on {cloud}.
             {confirming ? " Session details and future updates can sync. With cloud access, reading copies, captures and original harness records can upload, including private content."
-              : " Unselected Sessions stay on this computer. Existing copies are kept. To add a Fin, first add the Session that started it, then reopen Review."}
+              : " The rest stay here. Fins follow the Thread that started them."}
           </p>
           <div className="max-h-60 overflow-y-auto">
             {rows.filter(row => !confirming || choices.includes(row.choice)).map(row => (

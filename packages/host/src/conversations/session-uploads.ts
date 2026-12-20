@@ -83,7 +83,7 @@ type Inventory = {
 
 /** Why a Session this device knows isn't sent to the account: the account's records hold only what its person owns here. */
 export const WITHHELD = {
-  /** Its Thread has no owner recorded here: it waits for Local Sessions review. */
+  /** Its Thread has no owner recorded here: it waits for the review of Sessions on this computer. */
   unowned: "unowned",
   /** A Fin whose Session has no owner recorded here: it goes once its parent's Session is reviewed. */
   fin: "fin",

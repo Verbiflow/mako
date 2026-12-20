@@ -547,7 +547,7 @@ a queue. A withdrawal, device removal, sign-out or authoritative restore that om
 placement removes the record. An incomplete list cannot establish withdrawal.
 
 Open the Thread on its current device to check access. Older eligible
-Sessions can be reviewed in Settings › Devices & sync › Local Sessions there. Once sharing is
+Sessions can be reviewed in Settings › Devices & sync › Sessions on this computer there. Once sharing is
 confirmed, Refresh asks for a fresh page. The normal seven-day window applies to that page.
 A saved copy cannot grant access.
 
