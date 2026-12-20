@@ -393,26 +393,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     const carried = options.resume ? restarts.get(options.resume) : undefined
     if (options.resume) restarts.delete(options.resume)
     if (carried && Date.now() - carried.at < RESTART_CARRIED_MS) live.restartedFor = carried.cause
-    // An account whose sign-in stops working in a process that runs on: let go between turns from `renewAfterMs`, a
-    // turn still running at `cutAfterMs` carried on in a new process (`AcpLaunch.lifetime`).
-    const lifetime = spec.lifetime
-    if (lifetime) {
-      dependencies.renewBy?.(id, launchedAt + lifetime.renewAfterMs)
-      const cut = () => {
-        live.lifetimeTimer = undefined
-        if (live.state.status !== "running" || !live.turn || live.restartCause || live.state.connection !== "connected") return
-        // A turn waiting on the person keeps its card: it's looked at again shortly, and carried on once it's answered.
-        if (live.pendingPermissions.size) {
-          live.lifetimeTimer = setTimeout(cut, LIFETIME_WAIT_MS)
-          live.lifetimeTimer.unref()
-          return
-        }
-        hostWarn("acp", "the account's sign-in stops working in this process; carrying the running turn on in a new one", { harness, conversation: id, ageMs: Date.now() - launchedAt })
-        restart(live, lifetime.reason)
-      }
-      live.lifetimeTimer = setTimeout(cut, Math.max(0, launchedAt + lifetime.cutAfterMs - Date.now()))
-      live.lifetimeTimer.unref()
-    }
+    if (spec.lifetime) watchLifetime(live, spec.lifetime, launchedAt)
     let open: (sessionId: string | null) => void = () => undefined
     const opened = new Promise<string | null>((resolve) => { open = resolve })
     live.startup.signal.addEventListener("abort", () => open(null), { once: true })
@@ -943,6 +924,28 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     live.stream?.record({ response: "session/prompt", result: response })
     const usage = live.usage.observe(...source.promptUsage(response))
     if (usage) update(live, { usage })
+  }
+
+  /**
+   * An account whose sign-in stops working in a process that runs on: let go between turns from `renewAfterMs`, a
+   * turn still running at `cutAfterMs` carried on in a new process (`AcpLaunch.lifetime`).
+   */
+  function watchLifetime(live: Live, lifetime: NonNullable<AcpLaunch["lifetime"]>, launchedAt: number): void {
+    dependencies.renewBy?.(live.id, launchedAt + lifetime.renewAfterMs)
+    const cut = () => {
+      live.lifetimeTimer = undefined
+      if (live.state.status !== "running" || !live.turn || live.restartCause || live.state.connection !== "connected") return
+      // A turn waiting on the person keeps its card: it's looked at again shortly, and carried on once it's answered.
+      if (live.pendingPermissions.size) {
+        live.lifetimeTimer = setTimeout(cut, LIFETIME_WAIT_MS)
+        live.lifetimeTimer.unref()
+        return
+      }
+      hostWarn("acp", "the account's sign-in stops working in this process; carrying the running turn on in a new one", { harness, conversation: live.id, ageMs: Date.now() - launchedAt })
+      restart(live, lifetime.reason)
+    }
+    live.lifetimeTimer = setTimeout(cut, Math.max(0, launchedAt + lifetime.cutAfterMs - Date.now()))
+    live.lifetimeTimer.unref()
   }
 
   /**
