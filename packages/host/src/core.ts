@@ -16,7 +16,6 @@ import { machineUsagePath } from "@mako/protocol/account-usage"
 import type { RecordsLink } from "@mako/sessions/record-sync"
 import { z } from "zod"
 import { decodeRuntimeValue, encodeRuntimeValue, type EncodedValue, type RuntimeEvent } from "./contracts/runtime-value.js"
-import { within } from "./base/path-style.js"
 import { sessionAccessTier } from "./contracts/access.js"
 import { closedFinished, listedUnderApex } from "./contracts/agents.js"
 import type { LiveStartOptions } from "./contracts/live-conversations.js"
@@ -24,7 +23,7 @@ import { FinTargetSchema } from "./contracts/fin-tuning.js"
 import { machinePullsPath, type CloudRun, type CloudRunStart, type CloudRunStarted } from "@mako/protocol/automations-cloud"
 import { harnessOrder } from "./contracts/harness-defaults.js"
 import { listedFins } from "./contracts/children.js"
-import { githubRepositoryUrl, type CloudCheckpointItem, type HandOffChange, type MoveTarget, type ThreadMoveTarget, type ThreadHandOff, type ThreadReturnOptions, type ThreadReturnOutcome } from "./contracts/cloud-threads.js"
+import { githubRepositoryUrl, type ThreadReturnOutcome } from "./contracts/cloud-threads.js"
 import { existsSync, watch, type FSWatcher } from "node:fs"
 import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises"
 import { controlArtifactsRoot, controlRecordingsRoot } from "@mako/control/program/artifacts"
@@ -39,7 +38,6 @@ import type { HostJobs, JobDemand } from "./base/host-jobs.js"
 import type { Foreground } from "./base/foreground.js"
 import { heavy } from "./base/heavy-packages.js"
 import { CommandGroupLedger, endLeftCommandGroups } from "./base/command-groups.js"
-import { localStageRead } from "./base/staged-attachments.js"
 import { stagedAttachmentsFolder } from "./base/host-environment.js"
 import { processKeychain } from "./base/keychain.js"
 import { heldPrintsWriter, redactHeld, VariableValues } from "./base/variable-values.js"
@@ -48,7 +46,7 @@ import { Admission } from "./base/admission.js"
 import { readPower, type PowerReading } from "./base/power.js"
 import { readNetworkCost, type NetworkCost } from "./base/network-cost.js"
 import { SessionIdSchema, ThreadIdSchema, type ThreadId } from "./contracts/thread-identity.js"
-import { threadArchiveKey, type ArchiveAnswer, type ArchiveCommand, type CloudArchiveOutcome } from "./contracts/thread-lifecycle.js"
+import { threadArchiveKey, type ArchiveCommand, type CloudArchiveOutcome } from "./contracts/thread-lifecycle.js"
 import type { ArchivedThread, ListedSession } from "@mako/protocol/thread-listing"
 import type { LiveSummary } from "./contracts/live-conversations.js"
 import type { Domain } from "./base/host-domains.js"
@@ -68,12 +66,12 @@ import { detachedSecrets, type HostSecretStore } from "./base/host-secrets.js"
 import type { SessionProofs } from "./base/session-proof.js"
 import { ATTRIBUTION_SETTLE_MS, declareAttributionMethods, harnessStores, openAttribution, writtenPaths, type Attribution } from "./attribution/index.js"
 import { PEER_FILES_DENIED } from "./contracts/host-connection.js"
-import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, reserveStanding, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, VariableAsks, MachineVariableAsks, type VariableAsking, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, RecipeApprovals, declareRecipeApprovalMethods, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, ElsewhereBoards, openElsewhereWords, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews, UserAutomations, SHIPPED_GATES, FIX_CHECKS, PullChecks, PULL_CHECKS_EVERY_MS, threadNow, reportOf, pullRepository, readLooseEndsGate, readFriction, readMemoryTidy, automationUsageOf } from "./workspaces/index.js"
+import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, reserveStanding, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, VariableAsks, MachineVariableAsks, type VariableAsking, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, RecipeApprovals, declareRecipeApprovalMethods, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, ElsewhereBoards, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews, UserAutomations, SHIPPED_GATES, FIX_CHECKS, PullChecks, PULL_CHECKS_EVERY_MS, threadNow, reportOf, pullRepository, readLooseEndsGate, readFriction, readMemoryTidy, automationUsageOf } from "./workspaces/index.js"
 import { chatsRoot } from "./base/chats.js"
 import { isUserAutomations, USER_AUTOMATIONS } from "./contracts/automations.js"
 import { ProposalFile } from "./base/proposal-file.js"
 import { LiveHistory } from "./workspaces/index.js"
-import { accountCall, GATEWAY_CLIENT, hostClient, hostSocketCall, withHostClient } from "./base/host-client.js"
+import { accountCall, hostClient, withHostClient } from "./base/host-client.js"
 import { ProviderChildren, readMakoProcesses } from "./base/provider-children.js"
 import { commonDirOf } from "@mako/git"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
@@ -99,7 +97,6 @@ import { machineOffer, presentMachine, processMachine } from "./base/machine.js"
 import { hostPlatform, nodePlatform, onLinux, onMac, onWindows, systemName } from "./base/platform.js"
 import { readLoginPath } from "./base/login-path.js"
 import type { HostEvent } from "./contracts/host-events-boot.js"
-import type { KeepAwakeSettings } from "./contracts/keep-awake.js"
 import type { LifecycleWork } from "./contracts/app-lifecycle.js"
 import { conversationNamed, doneEndsAtWork, turnCarrier, openThreads, declareThreadMethods, declareUnreadRecordMethods, IssueLinks, ISSUE_WATCH_EVERY_MS, ThreadTitler, ThreadIndex, type ThreadStore } from "./threads/index.js"
 import type { Control, ControlService } from "./control/index.js"
@@ -127,8 +124,9 @@ import { projectFolder, projectFolderOf, worktreeIn } from "./contracts/worktree
 import { projectKeyOf, type ProjectFolderRecord, type ProjectIdentity } from "./contracts/project-identity.js"
 import { PREFERENCE_SCHEMAS } from "./contracts/preferences.js"
 import { localWords } from "@mako/protocol/computer-words"
+import { hostRoute } from "./core-route.js"
 
-type WebHost = Awaited<ReturnType<typeof startWebHost>>
+export type WebHost = Awaited<ReturnType<typeof startWebHost>>
 
 /** How long after start the held messages the last host left are first looked at for their time. */
 const HELD_WAKES_AFTER_START_MS = 2_000
@@ -145,8 +143,6 @@ const THREAD_INDEX_START_MS = 3_000
  * At 30 s it was the one thing still listing the catalog whole: every 30 s, about 170 ms, on a quiet host.
  */
 const CATALOGUED_FRESH_MS = 10 * 60_000
-/** The path `mako:open-in-editor` and `mako:reveal` open, first of their arguments. */
-const OPENED_PATH = z.lazy(() => z.tuple([z.string()]).rest(z.unknown()))
 /** A Fin's notice on its way to the account, as a cloud machine's work lists it: nothing a person stops, and never a wait. */
 const NOTICE_WORK: LifecycleWork = { id: "notice:post", token: "notice:post", title: "Sending a Fin's report to the Thread that started it", provider: "", cwd: "", status: "finishing", stoppable: false }
 /** How often automations look at what's due: a schedule fires within this of its minute. */
@@ -296,7 +292,7 @@ function stepTimer() {
 }
 
 /** Parts of the core built further down `openCore`; reached before then only through `?.`, by a caller that came early. */
-interface LateParts {
+export interface LateParts {
   conversations?: Conversations
   /** Every Thread at any age, which every search surface asks (`ThreadIndex`). */
   threadIndex?: ThreadIndex
@@ -5063,168 +5059,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   trace("methods declared")
   hostLog("domains", "core steps", { steps: coreSteps.join(", ") })
 
+  const route = hostRoute({ staged, withHost, workspaceClients, cloudConversations, late, cloudBoards, cloudArchives, cloudReturns, lifecycle, archiveInCloud, threads, returnTarget, returnOn, cloudMoves, cloudContinues, keepAwake, cloudHandOffs, web, heldConversations, opened })
+
   return {
-    route: async (channel, args) => {
-      // A window whose folder is a conversation's on its machine reads and changes it there, and is told what only
-      // this Mac can do.
-      const attachment = localStageRead(staged, channel, args)
-      if (attachment) return { handled: true, value: encodeRuntimeValue(await withHost(host => host.readStaged(attachment))) }
-      const tab = workspaceClients.opened(hostClient())?.active
-      const elsewhere = tab?.elsewhere
-      if (tab && elsewhere) {
-        // The peer owns the path. Never watch a local file of the same name.
-        if (channel === "mako:watch-file") return { handled: true, value: undefined }
-        // Its folder opens in an editor or Finder only where this Mac keeps a copy: the worktree of a Thread moved from
-        // here, which follows each cloud turn.
-        const opened = channel === "mako:open-in-editor" || channel === "mako:reveal" ? OPENED_PATH.safeParse(args) : undefined
-        if (opened?.success && within(tab.workspace, opened.data[0])) {
-          const cloudThread = await cloudConversations?.cloudThreadOf({ conversationId: elsewhere.conversation })
-          if (cloudThread === undefined || !(await late.cloudFollow?.state(cloudThread))) throw new Error(openElsewhereWords(elsewhere.where))
-        }
-        if (answeredElsewhere(channel, args, tab.workspace) || ((channel === "mako:board-pull" || channel === "mako:board-issue") && cloudBoards.opens(args, tab.workspace))) {
-          const answered = await elsewhere.call(channel, args)
-          if (tab.elsewhere !== elsewhere || workspaceClients.opened(hostClient())?.active !== tab)
-            throw new Error("The active project changed. Try again in the selected Thread.")
-          // Its Thread came back: the folder is this Mac's again, and this host answers it.
-          if (answered !== "here") {
-            if (channel === "mako:project-board") cloudBoards.heard(tab.workspace, answered.value)
-            return { handled: true, value: answered.value }
-          }
-        }
-      }
-      if (channel === "mako:thread-archive" && cloudArchives && cloudConversations && cloudReturns) {
-        // A cloud Thread's archive is its own object's, never a key here: archived or restored there, for every device.
-        // SAFETY: the dispatcher parsed this call's arguments with `mako:thread-archive`'s schema before routing it.
-        const [command] = args as [ArchiveCommand]
-        const identity = lifecycle.identity(command.target)
-        const cloudThread = await cloudConversations.cloudThreadOf(identity)
-        if (cloudThread) {
-          const cloud = await archiveInCloud(cloudThread, command)
-          return { handled: true, value: encodeRuntimeValue({ ...threads.archives.snapshot(), cloud } satisfies ArchiveAnswer) }
-        }
-        // Another device's Session is archived by that device: its list drops it everywhere, and nothing here keeps it.
-        if (identity.conversationId && (await cloudConversations.archiveOnOwner(identity.conversationId, command)))
-          return { handled: true, value: encodeRuntimeValue(threads.archives.snapshot() satisfies ArchiveAnswer) }
-      }
-      if (channel === "mako:thread-return" && cloudReturns) {
-        // SAFETY: the dispatcher parsed this call's arguments with `mako:thread-return`'s schema before routing it.
-        const [conversationId, move, options] = args as [string, string, ThreadReturnOptions | undefined]
-        // Toward another of the person's devices: relayed there, and that device takes the Thread.
-        const target = options?.to ? await returnTarget(options.to.name) : undefined
-        if (target && "why" in target) return { handled: true, value: encodeRuntimeValue({ kind: "stayed", reason: target.why } satisfies ThreadReturnOutcome) }
-        if (target && "device" in target) return { handled: true, value: encodeRuntimeValue(await returnOn(target, conversationId, move)) }
-        return { handled: true, value: encodeRuntimeValue(await cloudReturns.bringBack(conversationId, move, options?.project !== undefined ? { project: options.project } : {})) }
-      }
-      if (channel === "mako:thread-harness-check" && cloudMoves) {
-        // SAFETY: the dispatcher parsed this call's arguments with `mako:thread-harness-check`'s schema before routing it.
-        const [conversationId] = args as [string]
-        return { handled: true, value: encodeRuntimeValue(await cloudMoves.harnessCheck(conversationId)) }
-      }
-      if (cloudContinues) {
-        if (channel === "mako:thread-continue-offer") {
-          // SAFETY: the dispatcher parsed this call's arguments with `mako:thread-continue-offer`'s schema before routing it.
-          const [conversationId] = args as [string]
-          return { handled: true, value: encodeRuntimeValue(await cloudContinues.offer(conversationId)) }
-        }
-        if (channel === "mako:thread-continue") {
-          // SAFETY: the dispatcher parsed this call's arguments with `mako:thread-continue`'s schema before routing it.
-          const [conversationId, op] = args as [string, string]
-          return { handled: true, value: encodeRuntimeValue(await cloudContinues.press(conversationId, op)) }
-        }
-        if (channel === "mako:continue-readings") return { handled: true, value: encodeRuntimeValue(cloudContinues.readings()) }
-      }
-      if (keepAwake) {
-        if (channel === "mako:keep-awake") return { handled: true, value: encodeRuntimeValue(await keepAwake.state()) }
-        if (channel === "mako:keep-awake-set") {
-          // SAFETY: the dispatcher parsed this call's arguments with `mako:keep-awake-set`'s schema before routing it.
-          const [change] = args as [Partial<KeepAwakeSettings>]
-          return { handled: true, value: encodeRuntimeValue(await keepAwake.set(change)) }
-        }
-      }
-      if (cloudConversations && (channel === "mako:cloud-thread-machine" || channel === "mako:cloud-keep-awake")) {
-        // SAFETY: the dispatcher parsed this call's arguments with the channel's schema before routing it.
-        const [conversationId, until] = args as [string, number | null | undefined]
-        const machine = channel === "mako:cloud-keep-awake" ? await cloudConversations.keepAwake(conversationId, until ?? null) : await cloudConversations.threadMachine(conversationId)
-        return { handled: true, value: encodeRuntimeValue(machine ?? null) }
-      }
-      if (cloudConversations && channel === "mako:cloud-machine-time") return { handled: true, value: encodeRuntimeValue(await cloudConversations.machineTime()) }
-      if (cloudConversations && channel === "mako:cloud-desktop") {
-        // SAFETY: the dispatcher parsed this call's arguments with `mako:cloud-desktop`'s schema before routing it.
-        const [conversationId, on] = args as [string, boolean | undefined]
-        return { handled: true, value: encodeRuntimeValue((await cloudConversations.desktop(conversationId, on)) ?? null) }
-      }
-      // A Thread another device runs is moved by that device, wherever to: asked of it through the account.
-      if (channel === "mako:thread-move" || channel === "mako:thread-move-check") {
-        const owner = await cloudConversations?.route(channel, args)
-        if (owner?.handled) return owner
-      }
-      if (channel === "mako:thread-move-check" && cloudMoves) {
-        // SAFETY: the dispatcher parsed this call's arguments with `mako:thread-move-check`'s schema before routing it.
-        const [conversationId, to] = args as [string, MoveTarget]
-        return { handled: true, value: encodeRuntimeValue(await cloudMoves.check(conversationId, to)) }
-      }
-      if (channel === "mako:thread-move" && cloudMoves) {
-        // SAFETY: the dispatcher parsed this call's arguments with `mako:thread-move`'s schema before routing it.
-        const [conversationId, move, handOff, to] = args as [string, string, ThreadHandOff | undefined, ThreadMoveTarget | undefined]
-        if (!to?.withFins) late.agentAsks?.retire(conversationId, "move")
-        const desktopRead = !hostClient().startsWith(GATEWAY_CLIENT) && !hostSocketCall()?.sessionProof
-        return { handled: true, value: encodeRuntimeValue(await cloudMoves.move(conversationId, move, handOff, to ? { to, desktopRead } : {})) }
-      }
-      if (cloudHandOffs) {
-        if (channel === "mako:handoff-candidates") return { handled: true, value: encodeRuntimeValue(await cloudHandOffs.candidates()) }
-        if (channel === "mako:handoff-settings") return { handled: true, value: encodeRuntimeValue(await cloudHandOffs.settings()) }
-        if (channel === "mako:handoff-settings-set") {
-          // SAFETY: the dispatcher parsed this call's arguments with `mako:handoff-settings-set`'s schema before routing it.
-          const [onSleep] = args as [boolean]
-          return { handled: true, value: encodeRuntimeValue(await cloudHandOffs.setOnSleep(onSleep)) }
-        }
-        if (channel === "mako:handoff-settings-change") {
-          // SAFETY: the dispatcher parsed this call's arguments with `mako:handoff-settings-change`'s schema before routing it.
-          const [change] = args as [HandOffChange]
-          const settings = await cloudHandOffs.change(change)
-          // Turned off: what this Mac kept in the account goes with it.
-          if (change.checkpoints === false) void late.checkpoints?.forgetAll().catch((error: Error) => hostWarn("checkpoints", "cloud checkpoints weren't all let go as they were turned off", { error: error.message }))
-          return { handled: true, value: encodeRuntimeValue(settings) }
-        }
-        if (channel === "mako:cloud-checkpoints") {
-          const listed = (await late.checkpoints?.list())?.threads ?? []
-          // The account's Threads are this host's by ID: each one's title, from this store when it keeps it.
-          const ids = listed.map((each) => ThreadIdSchema.safeParse(each.thread).data)
-          const titles = threads.store?.titlesOf(ids.filter((id) => id !== undefined))
-          const items: CloudCheckpointItem[] = listed.map((each, at) => {
-            const title = ids[at] && titles?.get(ids[at])?.title
-            return { thread: each.thread, ...title && { title }, at: each.at, bytes: each.bytes, changed: each.changed, unpushed: each.unpushed, left: each.left }
-          })
-          return { handled: true, value: encodeRuntimeValue(items) }
-        }
-        if (channel === "mako:cloud-checkpoints-delete") {
-          // SAFETY: the dispatcher parsed this call's arguments with `mako:cloud-checkpoints-delete`'s schema before routing it.
-          const [thread] = args as [string | undefined]
-          if (thread) await late.checkpoints?.forget(thread, true)
-          else await late.checkpoints?.forgetAll()
-          return { handled: true, value: encodeRuntimeValue(true) }
-        }
-        if (channel === "mako:handoff-away-held") {
-          // A window opening after startup missed the steps that restored these holds. Only that window needs them.
-          for (const held of cloudMoves?.heldMoves() ?? []) web()?.event({ type: "thread-move-step", ...held }, hostClient())
-          return { handled: true, value: encodeRuntimeValue(heldConversations(late.awayNotes?.held() ?? [])) }
-        }
-        if (channel === "mako:handoff-run-here") {
-          // SAFETY: the dispatcher parsed this call's arguments with `mako:handoff-run-here`'s schema before routing it.
-          const [conversationId] = args as [string]
-          const thread = threads.store?.journalPlacement(conversationId)?.thread
-          const sessions = thread ? (threads.store?.threadSessions(thread) ?? []).map((each) => each.session) : []
-          return { handled: true, value: encodeRuntimeValue((await late.awayNotes?.runHere(sessions)) ?? 0) }
-        }
-        if (channel === "mako:handoff") {
-          // SAFETY: the dispatcher parsed this call's arguments with `mako:handoff`'s schema before routing it.
-          const [handOff, why] = args as [string, "quit"]
-          return { handled: true, value: encodeRuntimeValue(await cloudHandOffs.handOff(handOff, why)) }
-        }
-      }
-      const cloud = await cloudConversations?.route(channel, args)
-      return cloud?.handled || cloud?.local ? cloud : opened.route(channel, args)
-    },
+    route,
     presentHistory: (value) => opened.history.present(value),
     file: (request, client = "web") => withHostClient(client, () => readWindowFile(request, withHost, renditions, owned)),
     signedFile: (request) => withHostClient("gateway:files", () => readSignedFile(request, renditions, owned)),
