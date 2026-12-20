@@ -1,3 +1,4 @@
+import { BUILD_WAIT_MOST_MS, type BuildGate, type BuildWait } from "../contracts/build-gate.js"
 import { buildCommand } from "./fin-cost-sampler.js"
 
 /**
@@ -13,10 +14,6 @@ import { buildCommand } from "./fin-cost-sampler.js"
 const GB = 1024 ** 3
 const MINUTE = 60_000
 
-/** The longest a build waits for a slot before it runs anyway. */
-export const BUILD_WAIT_MOST_MS = 3 * MINUTE
-/** A shell call's hook timeout where its harness lets Mako set one: the wait's bound and room to answer after it. */
-export const BUILD_HOOK_SECONDS = BUILD_WAIT_MOST_MS / 1000 + 20
 /** How often a waiting build looks at the machine again, besides each time a slot frees. */
 export const BUILD_LOOK_MS = 2_000
 /**
@@ -78,17 +75,6 @@ export type BuildPass =
   /** Its call was cancelled while it waited: it never runs, and holds nothing. */
   | { kind: "cancelled"; waitedMs: number }
 
-/** A build waiting for a slot, as its row says it. */
-export interface BuildWait {
-  conversation: string
-  command: string
-  since: number
-  /** When it runs anyway. */
-  until: number
-  /** Builds running now, the lane's and the app checks'. */
-  running: number
-}
-
 /** A slot held: its conversation, its shell line and when it took it. */
 export interface BuildHolding {
   conversation: string
@@ -122,7 +108,7 @@ interface Waiter {
  * build that runs a build, or several calls of one turn, take one slot between them. The rest wait in the order they
  * came, each until a look finds room for it, a slot frees, or its bound passes.
  */
-export class BuildLane {
+export class BuildLane implements BuildGate {
   readonly #deps: BuildLaneDeps
   readonly #held = new Map<string, BuildHolding>()
   readonly #line: Waiter[] = []
@@ -141,8 +127,9 @@ export class BuildLane {
    * memory has room; else once a slot frees or `budgetMs` (the hook's, at most `BUILD_WAIT_MOST_MS`) passes. A call
    * whose `signal` aborts leaves the line.
    */
-  async enter(call: BuildCall, budgetMs: number, signal?: AbortSignal): Promise<BuildPass> {
-    if (!buildCommand(call.command)) return { kind: "not-build" }
+  async enter(conversation: string, command: string, budgetMs: number, signal?: AbortSignal): Promise<BuildPass> {
+    if (!buildCommand(command)) return { kind: "not-build" }
+    const call = { conversation, command }
     this.#expire()
     const held = this.#held.get(call.conversation)
     if (held) return { kind: "held" }
@@ -172,9 +159,9 @@ export class BuildLane {
     })
   }
 
-  /** `conversation`'s build call ended: its slot frees, and the next in line may take it. */
-  left(conversation: string): void {
-    if (!this.#held.delete(conversation)) return
+  /** A shell call of `conversation` ended: if it was a build, its slot frees and the next in line may take it. */
+  ended(conversation: string, command: string): void {
+    if (!buildCommand(command) || !this.#held.delete(conversation)) return
     if (this.#line.length) void this.#look()
   }
 

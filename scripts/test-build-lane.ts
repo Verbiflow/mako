@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
-import { BUILD_HOLD_MOST_MS, BUILD_LOOK_MS, BUILD_WAIT_MOST_MS, BuildLane, buildFits, buildLeave, type BuildHolding, type BuildPass, type BuildRoom, type BuildWait } from "@mako/host/conversations/build-lane"
+import { BUILD_WAIT_MOST_MS, buildWaitOf, buildWaitUrl, type BuildWait } from "@mako/host/contracts/build-gate"
+import { BUILD_HOLD_MOST_MS, BUILD_LOOK_MS, BuildLane, buildFits, buildLeave, type BuildHolding, type BuildPass, type BuildRoom } from "@mako/host/conversations/build-lane"
 import { PRIOR_COST } from "@mako/host/conversations/fin-capacity"
 import { FinCapacity } from "@mako/host/conversations/fin-capacity-host"
 import { FinCostModel } from "@mako/host/conversations/fin-cost"
@@ -17,6 +18,11 @@ import type { MacReading } from "@mako/host/conversations/mac-capacity"
  * - a call cancelled while it waits leaves the line and holds nothing.
  */
 const GB = 1024 ** 3
+
+// ── How long a hook says the gate may hold it.
+assert.equal(buildWaitOf(buildWaitUrl("http://127.0.0.1:1/calls/pre")), BUILD_WAIT_MOST_MS)
+assert.equal(buildWaitOf("/calls/pre"), 0, "a hook that doesn't say isn't held for a build")
+assert.equal(buildWaitOf("/calls/pre?wait=99999999"), BUILD_WAIT_MOST_MS, "and none is held past the lane's bound")
 
 // ── Which shell lines are builds.
 for (const [line, expected] of [
@@ -105,36 +111,37 @@ function world(freeGb: number) {
   return { clock, machine, rows, lane }
 }
 
-const typecheck = (conversation: string) => ({ conversation, command: "npm run typecheck" })
-
 // ── With room: three builds start at once, none waits, and only the later two take a look.
 {
   const { lane, machine, rows } = world(28)
-  const passes = await Promise.all(["a", "b", "c"].map((id) => lane.enter(typecheck(id), BUILD_WAIT_MOST_MS)))
+  const passes = await Promise.all(["a", "b", "c"].map((id) => lane.enter(id, "npm run typecheck", BUILD_WAIT_MOST_MS)))
   assert.deepEqual(passes, [{ kind: "room", waitedMs: 0 }, { kind: "room", waitedMs: 0 }, { kind: "room", waitedMs: 0 }])
   assert.equal(lane.holding().length, 3)
   assert.equal(rows.size, 0, "no row says it waits")
   assert.ok(machine.looks <= 2, "the first build goes without a look")
-  assert.deepEqual(await lane.enter({ conversation: "a", command: "ls" }, BUILD_WAIT_MOST_MS), { kind: "not-build" })
+  assert.deepEqual(await lane.enter("a", "ls", BUILD_WAIT_MOST_MS), { kind: "not-build" })
   console.log("build lane: with room, three builds start at once with no wait")
 }
 
 // ── Short of memory: the third waits, says so, and runs the moment a slot frees.
 {
   const { lane, machine, rows, clock } = world(12)
-  assert.equal((await lane.enter(typecheck("a"), BUILD_WAIT_MOST_MS)).kind, "room")
-  assert.equal((await lane.enter(typecheck("b"), BUILD_WAIT_MOST_MS)).kind, "room", "12 GB holds a second 4 GB build past the margin")
+  assert.equal((await lane.enter("a", "npm run typecheck", BUILD_WAIT_MOST_MS)).kind, "room")
+  assert.equal((await lane.enter("b", "npm run typecheck", BUILD_WAIT_MOST_MS)).kind, "room", "12 GB holds a second 4 GB build past the margin")
   let third: BuildPass | undefined
-  void lane.enter(typecheck("c"), BUILD_WAIT_MOST_MS).then((pass) => (third = pass))
+  void lane.enter("c", "npm run typecheck", BUILD_WAIT_MOST_MS).then((pass) => (third = pass))
   await settle()
   assert.equal(third, undefined, "12 GB less two builds still to grow can't hold a third")
   assert.deepEqual(rows.get("c"), { conversation: "c", command: "npm run typecheck", since: clock.now(), until: clock.now() + BUILD_WAIT_MOST_MS, running: 2 }, "its row says it waits, behind two builds, until when")
   // A nested build of a conversation that holds a slot takes no second one, and waits for nothing.
-  assert.deepEqual(await lane.enter({ conversation: "a", command: "npx tsc -p packages/host" }, BUILD_WAIT_MOST_MS), { kind: "held" })
+  assert.deepEqual(await lane.enter("a", "npx tsc -p packages/host", BUILD_WAIT_MOST_MS), { kind: "held" })
   await clock.advance(BUILD_LOOK_MS * 3)
   assert.equal(third, undefined, "looks while nothing changed leave it waiting")
   const looks = machine.looks
-  lane.left("a")
+  lane.ended("a", "ls")
+  await settle()
+  assert.equal(third, undefined, "a's other call ending frees nothing: its build still runs")
+  lane.ended("a", "cd mako && npm run typecheck")
   await settle()
   assert.deepEqual(third, { kind: "room", waitedMs: BUILD_LOOK_MS * 3 }, "a's build ended: c runs at once, not at the next look")
   assert.equal(machine.looks, looks + 1)
@@ -146,10 +153,10 @@ const typecheck = (conversation: string) => ({ conversation, command: "npm run t
 // ── Memory frees without a slot freeing (other work ended): the next look lets it through.
 {
   const { lane, machine, clock } = world(12)
-  await lane.enter(typecheck("a"), BUILD_WAIT_MOST_MS)
-  await lane.enter(typecheck("b"), BUILD_WAIT_MOST_MS)
+  await lane.enter("a", "npm run typecheck", BUILD_WAIT_MOST_MS)
+  await lane.enter("b", "npm run typecheck", BUILD_WAIT_MOST_MS)
   let third: BuildPass | undefined
-  void lane.enter(typecheck("c"), BUILD_WAIT_MOST_MS).then((pass) => (third = pass))
+  void lane.enter("c", "npm run typecheck", BUILD_WAIT_MOST_MS).then((pass) => (third = pass))
   await settle()
   machine.freeBytes = 20 * GB
   await clock.advance(BUILD_LOOK_MS)
@@ -159,10 +166,10 @@ const typecheck = (conversation: string) => ({ conversation, command: "npm run t
 // ── Under pressure with no slot freeing: the bound passes and it runs anyway, holding a slot.
 {
   const { lane, machine, rows, clock } = world(30)
-  await lane.enter(typecheck("a"), BUILD_WAIT_MOST_MS)
+  await lane.enter("a", "npm run typecheck", BUILD_WAIT_MOST_MS)
   machine.pressed = true
   let second: BuildPass | undefined
-  void lane.enter(typecheck("b"), BUILD_WAIT_MOST_MS).then((pass) => (second = pass))
+  void lane.enter("b", "npm run typecheck", BUILD_WAIT_MOST_MS).then((pass) => (second = pass))
   await settle()
   await clock.advance(BUILD_WAIT_MOST_MS - 1)
   assert.equal(second, undefined)
@@ -172,12 +179,12 @@ const typecheck = (conversation: string) => ({ conversation, command: "npm run t
   assert.equal(lane.holding().length, 2, "a build past its bound holds a slot like any other")
   // A hook that can wait less than the lane's bound (its own timeout) is let go within it.
   let third: BuildPass | undefined
-  void lane.enter(typecheck("c"), 5_000).then((pass) => (third = pass))
+  void lane.enter("c", "npm run typecheck", 5_000).then((pass) => (third = pass))
   await settle()
   await clock.advance(5_000)
   assert.deepEqual(third, { kind: "bound", waitedMs: 5_000 })
   // One that can't wait at all runs at once, and still counts.
-  assert.deepEqual(await lane.enter(typecheck("d"), 0), { kind: "bound", waitedMs: 0 })
+  assert.deepEqual(await lane.enter("d", "npm run typecheck", 0), { kind: "bound", waitedMs: 0 })
   assert.equal(lane.holding().length, 4)
   console.log("build lane: under pressure a build waits its bound, then runs anyway")
 }
@@ -187,14 +194,14 @@ const typecheck = (conversation: string) => ({ conversation, command: "npm run t
   const { lane, machine, rows, clock } = world(4)
   machine.others = 1
   const first: BuildPass[] = []
-  void lane.enter(typecheck("a"), BUILD_WAIT_MOST_MS).then((pass) => first.push(pass))
+  void lane.enter("a", "npm run typecheck", BUILD_WAIT_MOST_MS).then((pass) => first.push(pass))
   await settle()
   assert.equal(first.length, 0, "a running app check is a build: the lane's first waits for room beside it")
   const stop = new AbortController()
   let cancelled: BuildPass | undefined
-  void lane.enter(typecheck("b"), BUILD_WAIT_MOST_MS, stop.signal).then((pass) => (cancelled = pass))
+  void lane.enter("b", "npm run typecheck", BUILD_WAIT_MOST_MS, stop.signal).then((pass) => (cancelled = pass))
   const order: string[] = []
-  void lane.enter(typecheck("c"), BUILD_WAIT_MOST_MS).then(() => order.push("c"))
+  void lane.enter("c", "npm run typecheck", BUILD_WAIT_MOST_MS).then(() => order.push("c"))
   await settle()
   assert.deepEqual([...rows.keys()], ["a", "b", "c"])
   stop.abort()

@@ -93,6 +93,27 @@ export class FinCostSampler {
   }
 }
 
+/**
+ * What the builds running in each of `conversations`' process trees hold now, from one process table: every build
+ * process (`buildProcess`) and all it started, each counted once. A conversation with no build running reads 0.
+ */
+export function buildBytes(rows: readonly ProcessRow[], owned: readonly OwnedProcess[], conversations: readonly string[]): Map<string, number> {
+  const byPid = new Map(rows.map((row) => [row.pid, row]))
+  const children = new Map<number, ProcessRow[]>()
+  for (const row of rows) {
+    const siblings = children.get(row.ppid)
+    if (siblings) siblings.push(row)
+    else children.set(row.ppid, [row])
+  }
+  const found = new Map<string, number>()
+  for (const conversation of conversations) {
+    const roots = owned.flatMap((process) => process.owner === conversation ? byPid.get(process.pid) ?? [] : [])
+    const builds = subtree(roots, children).filter((row) => buildProcess(row.command))
+    found.set(conversation, subtree(builds, children).reduce((sum, row) => sum + row.rssKb * 1024, 0))
+  }
+  return found
+}
+
 /** `roots` and every process under them, each once. */
 function subtree(roots: readonly ProcessRow[], children: ReadonlyMap<number, readonly ProcessRow[]>): ProcessRow[] {
   const seen = new Set<number>()
