@@ -1572,6 +1572,16 @@ diffs-container {
   --lm-ink: var(--foreground);
   --lm-face: var(--sea);
 }
+/*
+ * A mark that moves is a layer of its own. Its fin moves on the compositor, and its badge, painted over the fin, has to
+ * be a layer above it. Chromium tests what paints after a running transform animation against an unbounded rect, so
+ * the badge's layer took in everything after it on the desk that it could touch: on the working Apex one layer the size
+ * of the window, 16 MB of tiles, and 37 panes promoted for overlap (`npm run audit:desk -- --phases layers`). Held in a
+ * layer of the mark's own, the overlap stays inside the mark: renderer tiles 153 → 113 MB.
+ */
+.live-mark:is([data-live-mark="working"], [data-live-mark="background"], [data-live-mark="starting"], [data-live-mark="needs"], [data-live-mark="lead"]) {
+  will-change: transform;
+}
 /* The harness, secondary: a square badge cut out of the corner. */
 .live-mark-badge {
   position: absolute;
