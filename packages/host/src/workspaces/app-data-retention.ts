@@ -15,6 +15,11 @@ const RECENT_MS = 2 * 86_400_000
 /** A Thread's own folder in `thread-data` holds its registered scratch too, and the retirements under way of either. */
 const REGISTERED = new Set(["scratch"])
 const RETIRING = /^\.(?:scratch|data|app-data)-retiring-/
+/**
+ * How old a look at open files and running apps may be when an item is removed against it. Removing many items used to
+ * run lsof once for each: a person's OK for the 3,000 entries of one folder's app data was 3,000 runs.
+ */
+const FRESH_LOOK_MS = 5_000
 
 interface Deps {
   /** `<shared>/thread-data`: one folder per app key, a Thread's or a folder's. */
@@ -51,6 +56,7 @@ class Kept extends Error {}
  * `open` unknown; running apps are read the first time an item asks, and a failed read keeps each item that asked.
  */
 interface Look {
+  at: number
   open: OpenFileIndex | undefined
   running(): Promise<ReadonlySet<AppKey>>
 }
@@ -76,7 +82,7 @@ export class AppDataRetention {
   async #look(): Promise<Look> {
     const open = await this.#deps.openFiles().then((paths) => new OpenFileIndex(paths), () => undefined)
     let running: Promise<ReadonlySet<AppKey>> | undefined
-    return { open, running: () => running ??= this.#deps.runningApps().then((apps) => new Set(apps)) }
+    return { at: performance.now(), open, running: () => running ??= this.#deps.runningApps().then((apps) => new Set(apps)) }
   }
 
   /**
@@ -130,9 +136,11 @@ export class AppDataRetention {
   /** Removes each item a fresh look still puts within `consent`; the rest are kept, each with why. */
   async reclaim(items: readonly ReclaimItem[], consent: "now" | "approve"): Promise<Map<string, true | string>> {
     const outcome = new Map<string, true | string>()
+    let look: Look | undefined
     for (const item of items) {
       try {
-        const current = await this.#current(item)
+        if (!look || performance.now() - look.at > FRESH_LOOK_MS) look = await this.#look()
+        const current = await this.#current(item, look)
         if (!current) throw new Kept("It is no longer there.")
         if (current.class === "keep" || (current.class === "approve" && consent === "now")) throw new Kept(current.reason)
         for (const part of current.parts ?? [current.path]) await this.#remove(part)
@@ -142,8 +150,7 @@ export class AppDataRetention {
     return outcome
   }
 
-  async #current(item: ReclaimItem): Promise<ReclaimItem | undefined> {
-    const look = await this.#look()
+  async #current(item: ReclaimItem, look: Look): Promise<ReclaimItem | undefined> {
     const relative = item.path.startsWith(`${this.#deps.root}${sep}`) ? item.path.slice(this.#deps.root.length + 1).split(sep) : []
     const app = AppKeySchema.safeParse(relative[0])
     if (!app.success) return undefined
