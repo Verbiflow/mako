@@ -303,6 +303,15 @@
   .web-needs-more {
     @apply flex min-h-11 items-center gap-1 text-label font-medium text-muted-foreground;
   }
+  /* Running Threads as one line under Needs you and Finished, "Working · 3" and their names, unfolding to their rows. */
+  .web-working-line {
+    @apply -mx-4 flex min-h-11 items-center gap-2.5 px-4 text-left text-ui;
+    transition: background-color 220ms ease;
+  }
+  .web-working-line:active {
+    @apply bg-fill-selected;
+    transition-duration: 0ms;
+  }
   .web-finished-row {
     @apply -mx-4 flex min-h-11 items-center gap-3 px-4 text-left text-ui text-foreground;
     transition: background-color 220ms ease;

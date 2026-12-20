@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { ChevronRightIcon, CheckIcon, XIcon } from "lucide-react"
 import { bareCommand } from "@mako/sessions/tool-identity"
 import { useExit } from "@/components/ui/exit-motion"
@@ -6,6 +6,7 @@ import { useAcp } from "@/state/acp-state"
 import { answerLiveApproval } from "@/state/live-approvals"
 import { formatRelative } from "@/lib/format"
 import { ProjectAvatar } from "@/components/rail/rail-avatars"
+import { StatusDot } from "@/components/rail/status-dot"
 import { cn } from "@/lib/utils"
 import { useWebClient } from "./client"
 import { FinAskCard } from "./fin-ask"
@@ -16,24 +17,27 @@ import { openingSession, projectOf, type WebSession, type WebThread } from "./th
 import type { WebFinAsk } from "./inbox"
 
 /**
- * The head of the phone's list while anything waits on the person: what each asks in its own words, whole, and the
- * answer a thumb gives it in place, so a thirty-second visit answers an approval without opening anything. A card's
- * head opens its Thread, where the dock asks it whole; finished turns not yet read follow as rows, opened to read.
- * Nothing waiting, it isn't drawn: the list starts with the Threads.
+ * The head of the phone's list, in the order a thirty-second visit needs it: what each Thread asks in its own words,
+ * whole, and the answer a thumb gives it in place, so an approval is answered without opening anything; then the
+ * finished and failed turns not yet read, newest first, each a row opened to read; then what's running, folded into
+ * one "Working · 3" line that unfolds to its rows (`row`, the list's own). A card's head opens its Thread, where the
+ * dock asks it whole. The projects follow below. With none of these, it isn't drawn: the list starts with the Threads.
  */
-export function NeedsYou({ threads, fins, waiting, toRead, onOpen, onInbox }: { threads: readonly WebThread[]; fins: readonly WebFinAsk[]; waiting: readonly WebThread[]; toRead: readonly WebThread[]; onOpen: (thread: WebThread) => void; onInbox: (() => void) | undefined }) {
+export function NeedsYou({ threads, fins, waiting, toRead, working, row, onOpen, onInbox }: { threads: readonly WebThread[]; fins: readonly WebFinAsk[]; waiting: readonly WebThread[]; toRead: readonly WebThread[]; working: readonly WebThread[]; row: (thread: WebThread) => ReactNode; onOpen: (thread: WebThread) => void; onInbox: (() => void) | undefined }) {
+  const [workingOpen, setWorkingOpen] = useState(false)
   const ordered = useMemo(() => needsYouOrder(waiting), [waiting])
   const finsShown = fins.slice(0, NEEDS_SHOWN)
   const shown = ordered.slice(0, Math.max(0, NEEDS_SHOWN - finsShown.length))
   const more = fins.length + ordered.length - finsShown.length - shown.length
-  const reading = toRead.slice(0, 3)
+  const reading = newestFirst(toRead).slice(0, 3)
+  const running = newestFirst(working)
   const unread = toRead.length - reading.length
   // A Fin's ask opens its Apex's Thread, where its Shiver card holds it, as the Inbox's does.
   const openApex = (id: string) => {
     const thread = threads.find((each) => each.id === id)
     return thread ? () => onOpen(thread) : undefined
   }
-  if (!fins.length && !waiting.length && !toRead.length) return null
+  if (!fins.length && !waiting.length && !toRead.length && !working.length) return null
   return (
     <div data-needs-you className="web-needs">
       {fins.length || waiting.length ? (
@@ -75,8 +79,34 @@ export function NeedsYou({ threads, fins, waiting, toRead, onOpen, onInbox }: { 
           ) : null}
         </section>
       ) : null}
+      {running.length ? (
+        <section aria-label="Working" data-needs-section="working" className="flex flex-col">
+          <button type="button" data-working-fold={running.length} aria-expanded={workingOpen} onClick={() => setWorkingOpen((open) => !open)} className="web-working-line">
+            <StatusDot state="working" label="Working" />
+            <span className="shrink-0 font-medium text-foreground">
+              Working<span className="tabular"> · {running.length}</span>
+            </span>
+            {workingOpen ? <span className="flex-1" /> : <span className="min-w-0 flex-1 truncate text-faint">{running.map((thread) => thread.title).join(", ")}</span>}
+            <ChevronRightIcon aria-hidden className={cn("size-4 shrink-0 text-faint transition-transform duration-200 ease-[var(--ease-out)]", workingOpen && "rotate-90")} />
+          </button>
+          {workingOpen ? (
+            <ul role="list" className="web-rows -mx-4">
+              {running.map((thread) => (
+                <li key={thread.id} data-working={thread.id}>
+                  {row(thread)}
+                </li>
+              ))}
+            </ul>
+          ) : null}
+        </section>
+      ) : null}
     </div>
   )
+}
+
+/** The newest first: the turn that finished last, or the run that moved last, is the one the person came back to. */
+function newestFirst(threads: readonly WebThread[]): readonly WebThread[] {
+  return [...threads].sort((left, right) => right.activityAt - left.activityAt)
 }
 
 /** The waiting Session a card speaks for: the one its row says is waiting, else the one the Thread opens on. */

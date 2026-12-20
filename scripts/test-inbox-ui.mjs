@@ -330,6 +330,22 @@ async function checkWindow() {
   await capture("phone-list.png")
   console.log("PASS: the phone's top rows, projects and asking Fins")
 
+  // 5b. What's running is one "Working · n" line under Needs you, unfolding to its rows; a finished Thread not yet read
+  // stands under Finished, and its row's Done swipe reads it there and keeps it in the list, unarchived.
+  const workingLine = await evaluate(`Number(document.querySelector('[data-needs-you] [data-working-fold]')?.dataset.workingFold ?? 0)`)
+  assert.ok(workingLine > 0, "the running Apex counts in Working")
+  await click('[data-working-fold]')
+  await until(`document.querySelectorAll('[data-needs-you] [data-working] [data-thread][data-standing="working"]').length === ${workingLine}`, "Working unfolded to its rows")
+  await click('[data-working-fold]')
+  await until(`document.querySelector('[data-needs-you] [data-working]') === null`, "Working folded again")
+  const settled = await evaluate(`document.querySelector('[data-project-group] .web-swipe:has(.web-swipe-actions) [data-thread][data-standing="idle"]')?.dataset.thread ?? null`)
+  assert.ok(settled, "an idle Thread that swipes")
+  await evaluate(`import('/src/web-client/read-state.ts').then(({ markUnread }) => markUnread(${JSON.stringify(settled)}))`)
+  await until(`document.querySelector('[data-finished="${settled}"]') !== null && document.querySelector('[data-project-group] [data-thread="${settled}"]')?.closest('.web-swipe')?.querySelector('[data-swipe-action="done"]') != null`, "the unread Thread under Finished, its row offering Done")
+  await evaluate(`document.querySelector('[data-project-group] [data-thread="${settled}"]').closest('.web-swipe').querySelector('[data-swipe-action="done"]').click()`)
+  await until(`document.querySelector('[data-finished="${settled}"]') === null && document.querySelector('[data-project-group] [data-thread="${settled}"]') !== null && document.querySelector('[data-project-group] [data-thread="${settled}"]')?.closest('.web-swipe')?.querySelector('[data-swipe-action="done"]') == null`, "Done: out of Finished, still listed, no Done left")
+  console.log(`PASS: the phone's Working line (${workingLine}) unfolds and folds; Done reads a finished Thread out of Finished`)
+
   // 6. The phone's Inbox screen: the asks answered in place.
   await click('[data-bar-inbox]')
   await until(`document.querySelector('[data-inbox] [data-ask=fin]') !== null`, "the phone's Inbox")
