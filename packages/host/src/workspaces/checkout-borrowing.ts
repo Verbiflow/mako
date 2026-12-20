@@ -244,7 +244,8 @@ export class CheckoutBorrowing {
   /**
    * Finishes removals cut short, renews what each worktree holds, takes again what lapsed while the device was off,
    * and removes what was revoked, from this broker or another over the same folder. Every lease is renewed in one
-   * change.
+   * change. A background pass also lets go of what was placed in a worktree that no longer exists: its files went with
+   * it, and renewing its leases kept them, and their share of every write, for good.
    */
   async keep(checkout?: string): Promise<void> {
     await this.borrowing.tick()
@@ -259,7 +260,12 @@ export class CheckoutBorrowing {
         return false
       }
     }
-    const held = (await this.#placed()).filter((item) => !checkout || item.checkout === checkout)
+    let held = (await this.#placed()).filter((item) => !checkout || item.checkout === checkout)
+    if (!checkout) {
+      const gone = await goneCheckouts(held.filter((item) => !item.placing).map((item) => item.checkout))
+      if (gone.size && (await tried(() => this.#letGo((item) => !item.placing && gone.has(item.checkout)))))
+        held = held.filter((item) => item.placing || !gone.has(item.checkout))
+    }
     for (const item of held) if (item.removing) await tried(() => this.#unplace(item))
     const renewing = held.filter((item) => !item.removing)
     if (!renewing.length) return
@@ -474,6 +480,14 @@ export class CheckoutBorrowing {
     else if (keep !== placed) await writeFileAtomically(join(folder, "placed.json"), JSON.stringify(keep), { mode: 0o600 })
     return value
   }
+}
+
+/** Of these worktrees, the ones whose folder is gone. One that can't be looked at for another reason is kept. */
+async function goneCheckouts(checkouts: readonly string[]): Promise<Set<string>> {
+  const gone = new Set<string>()
+  for (const checkout of new Set(checkouts))
+    if (await lstat(checkout).then(() => false, (error: NodeJS.ErrnoException) => error.code === "ENOENT")) gone.add(checkout)
+  return gone
 }
 
 /** Never use a checkpoint link as the parent of a local file or follow an alias into a sibling repository. */
