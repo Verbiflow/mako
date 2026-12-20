@@ -321,3 +321,27 @@
 [data-chat-style="console"] [data-tool-took] {
   color: var(--cn-ink-3);
 }
+
+/* ---------- a thought: ✻ in the gutter; opened, its words on the column a step down */
+
+[data-chat-style="console"] [data-thinking] > button {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  gap: 1ch;
+}
+[data-chat-style="console"] [data-thinking] > button:hover {
+  background: none;
+}
+[data-chat-style="console"] [data-thinking] [data-lead]::before {
+  content: "✻";
+}
+[data-chat-style="console"] [data-thinking-body] {
+  margin: 0;
+  padding: 0 0 4px;
+  border: 0;
+  color: var(--cn-ink-2);
+}
+[data-chat-style="console"] [data-thinking-body] .mako-prose {
+  color: var(--cn-ink-2);
+}

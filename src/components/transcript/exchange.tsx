@@ -1300,7 +1300,7 @@ function Thinking({ text, live }: { text: string; live: boolean }) {
   const [open, setOpen] = useState(false)
   const summary = thoughtLine(text)
   return (
-    <div>
+    <div data-thinking={live ? "live" : ""}>
       <button
         type="button"
         onClick={() => setOpen((value) => !value)}
@@ -1314,7 +1314,7 @@ function Thinking({ text, live }: { text: string; live: boolean }) {
  {summary && !open ? <span className="min-w-0 truncate text-faint">{summary}</span> : null}
  </button>
  {open ? (
- <div className="ml-1.75 border-l border-hairline py-1.5 pl-3.75 text-muted-foreground">
+ <div data-thinking-body className="ml-1.75 border-l border-hairline py-1.5 pl-3.75 text-muted-foreground">
  <Prose text={text} streaming={live} />
  </div>
  ) : null}
