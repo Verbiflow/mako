@@ -51,7 +51,10 @@ text said ahead is dropped, and every clock that only ages a label is gone,
 timer and all (`everyWhileShown`: the second clocks, the rail's and the
 tabs' minutes, the wait and quiet clocks, the layout watch, the transcript's
 second's row check, the composer's minute asking which account has room). It tells its
-host, which sends it no `live-ahead`. Shown again, it tells the host, draws
+host, which sends it no `live-ahead`. A page that starts tells its host where it
+stands, shown or not, since a reload keeps the window's stream: a page reloaded
+after its window had hidden once assumed it showed, said nothing, and heard
+nothing ahead again, so a long answer painted once a paragraph. Shown again, it tells the host, draws
 the conversation once from what it last drew (`drawUndrawn`) and reads each
 clock at once. `test-window-hidden.ts` holds a hidden window to no
 projection and no tick, and to the same state on return as a window that was
