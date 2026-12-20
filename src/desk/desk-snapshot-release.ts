@@ -1,6 +1,7 @@
 import { acpStore } from "@/state/acp-state"
 import { store } from "@/state/session"
 import { keepDeskSnapshot, releaseDeskSnapshot, SNAPSHOT_LAYER } from "./desk-snapshot"
+import { whenIdle } from "@/lib/idle"
 
 /** How often the desk is copied again while it's shown (`keepDeskSnapshot`): a few milliseconds, at an idle moment. */
 const KEEP_EVERY_MS = 30_000
@@ -63,7 +64,7 @@ export function bindDeskSnapshot(): () => void {
     if (store.get().phase === "ready" && !document.getElementById(SNAPSHOT_LAYER)) keepDeskSnapshot()
   }
   const every = setInterval(() => {
-    if (document.visibilityState === "visible") requestIdleCallback(keep, { timeout: 2_000 })
+    if (document.visibilityState === "visible") whenIdle(keep, { timeout: 2_000 })
   }, KEEP_EVERY_MS)
   const hidden = () => { if (document.visibilityState === "hidden") keep() }
   window.addEventListener("pagehide", keep)

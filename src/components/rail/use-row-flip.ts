@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, type RefObject } from "react"
 import { EXIT_GLIDE } from "@/components/ui/exit-motion"
+import { whenIdle } from "@/lib/idle"
 
 /**
  * Rows that change place glide there instead of teleporting.
@@ -40,13 +41,6 @@ function easing(): string {
   return easeOut
 }
 
-/**
- * When the frame is idle. WebKit has no `requestIdleCallback` (Safari, every iPhone browser): there it's the next task,
- * which still lands after the commit's paint.
- */
-const idleCallbacks = "requestIdleCallback" in globalThis
-const whenIdle = (callback: () => void): number => (idleCallbacks ? requestIdleCallback(callback) : window.setTimeout(callback, 1))
-const cancelIdle = (handle: number): void => (idleCallbacks ? cancelIdleCallback(handle) : window.clearTimeout(handle))
 
 function reducedMotion(): boolean {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches
@@ -108,7 +102,7 @@ export function useRowFlip<Order>(
   order: Order
 ): void {
   const previous = useRef<Places | null>(null)
-  const refresh = useRef<number | null>(null)
+  const refresh = useRef<(() => void) | null>(null)
   const settle = useRef<number | undefined>(undefined)
   useLayoutEffect(() => {
     const root = scroller.current
@@ -118,7 +112,7 @@ export function useRowFlip<Order>(
     const nodes = [...root.querySelectorAll<HTMLElement>("[data-flip-key]")]
     const order = nodes.map((node) => node.dataset["flipKey"] ?? "").join("\n")
     if (refresh.current !== null) {
-      cancelIdle(refresh.current)
+      refresh.current()
       refresh.current = null
     }
     // Rows in the same order, a first fill or a new scene: nothing moves, and the places are read when the frame is
@@ -182,7 +176,7 @@ export function useRowFlip<Order>(
   })
   useLayoutEffect(
     () => () => {
-      if (refresh.current !== null) cancelIdle(refresh.current)
+      refresh.current?.()
       window.clearTimeout(settle.current)
     },
     []
