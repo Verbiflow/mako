@@ -38,6 +38,8 @@
     "test:fixture-desk": "npm run build:electron && node scripts/test-fixture-desk.mjs && node scripts/test-remove-fixture-desk.mjs",
     "test:thread-lifecycle": "tsx scripts/test-thread-lifecycle.ts && tsx scripts/test-runtime-transport.ts && tsx scripts/test-runtime-recovery.ts && tsx scripts/test-host-liveness.ts",
     "test:workspace-ui": "node scripts/test-workspace-ui.mjs",
+    "test:storage-settings-ui": "node scripts/test-storage-settings-ui.mjs",
+    "test:saved-worktree-ui": "node scripts/test-saved-worktree-ui.mjs",
     "test:inbox-ui": "node scripts/test-inbox-ui.mjs",
     "test:inbox-count": "esbuild scripts/test-inbox-count.ts --bundle --platform=node --format=esm --packages=external --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-inbox-count.mjs --log-level=warning && node node_modules/.tmp/test-inbox-count.mjs",
     "test:model-picker-ui": "node scripts/test-model-picker-ui.mjs",
