@@ -854,3 +854,34 @@
   line-height: var(--cn-lh);
   letter-spacing: 0;
 }
+
+/* The controls and where the work runs: one flat strip each, a size down, no fills, the send a cell-sized square. */
+[data-composer][data-chat-style="console"] .composer-controls {
+  min-height: 28px;
+  padding: 4px 0 0;
+  gap: 1ch;
+}
+[data-composer][data-chat-style="console"] :is(.composer-controls, [data-composer-status]) :is(.text-ui, .text-label, .text-row) {
+  font-size: var(--text-label);
+  letter-spacing: 0;
+}
+[data-composer][data-chat-style="console"] [data-composer-status] {
+  height: 24px;
+  margin-bottom: 4px;
+  padding-left: 0;
+}
+[data-composer][data-chat-style="console"] :is(.composer-controls, [data-composer-status]) :is(button, [role="button"]) {
+  font-family: var(--font-mono);
+}
+/* The box itself has no fill to lift: the draft's frame is what says it has focus. */
+[data-composer][data-chat-style="console"] .composer-box::after {
+  content: none;
+}
+[data-composer][data-chat-style="console"] .composer-send {
+  width: 24px;
+  height: 24px;
+}
+[data-composer][data-chat-style="console"] .composer-send[data-composer-resume] {
+  width: auto;
+  padding-inline: 1ch;
+}
