@@ -741,6 +741,25 @@
   color: var(--negative);
 }
 
+/* ---------- the turn's end: its time, model and actions on one dim line */
+
+[data-chat-style="console"] [data-turn-footer] {
+  margin-top: 0;
+  min-height: var(--cn-lh);
+  gap: 2ch;
+  color: var(--cn-ink-3);
+}
+[data-chat-style="console"] [data-turn-footer] svg {
+  display: none;
+}
+[data-chat-style="console"] [data-turn-footer] button {
+  padding: 0;
+}
+/* Its actions hang there while the turn is under the pointer or holds focus; the line keeps its height either way. */
+[data-chat-style="console"] :is([data-exchange], [data-earlier]):not(:hover, :focus-within) [data-turn-footer] button {
+  opacity: 0;
+}
+
 /*
  * What's running now turns in the gutter: a star that opens and closes (· ✢ ✳ ✶ ✻ ✽), slow and in the work's
  * colour, never a pulse of the whole row. A call that is running, a thought still coming, the turn's own working row.

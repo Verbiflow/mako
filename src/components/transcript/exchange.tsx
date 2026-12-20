@@ -1383,7 +1383,7 @@ function Footer({ exchange, streaming, interrupted }: { exchange: ExchangeData; 
 
  return (
  <>
- <div className="mt-1.5 flex min-h-6 items-center gap-2.5 text-label text-muted-foreground">
+ <div data-turn-footer className="mt-1.5 flex min-h-6 items-center gap-2.5 text-label text-muted-foreground">
  {interrupted && !streaming ? <Stopped stop={interrupted} /> : null}
  {/* The answer's time and model are the finished answer's: a running turn's newest step is not its answer. */}
  {last?.timestamp && !streaming ? (
