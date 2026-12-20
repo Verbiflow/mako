@@ -17,6 +17,7 @@ import type { RecordsLink } from "@mako/sessions/record-sync"
 import { z } from "zod"
 import { decodeRuntimeValue, encodeRuntimeValue, type EncodedValue, type RuntimeEvent } from "./contracts/runtime-value.js"
 import { within } from "./base/path-style.js"
+import { physicalFootprints } from "./base/process-footprint.js"
 import { sessionAccessTier } from "./contracts/access.js"
 import { closedFinished, listedUnderApex } from "./contracts/agents.js"
 import type { LiveStartOptions } from "./contracts/live-conversations.js"
@@ -1658,7 +1659,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const finCapacity = new FinCapacity({
     read: (() => { const mac = new MacCapacity(); return () => mac.read() })(),
     costs: new FinCostModel(join(environment.userRoot, "fin-cost.json")),
-    sampler: new FinCostSampler({ table: readProcessTable, owned: () => children.processes().map(({ pid, owner }) => ({ pid, owner })) }),
+    sampler: new FinCostSampler({ table: readProcessTable, owned: () => children.processes().map(({ pid, owner }) => ({ pid, owner })), footprints: physicalFootprints }),
     own: () => finDefaults.reading().limit,
     ...(finSlots() !== undefined && { fixed: finSlots()! }),
   })

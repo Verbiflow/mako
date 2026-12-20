@@ -4144,14 +4144,14 @@ export function installMockBridge() {
     makoFootprint: async () => ({
       at: new Date().toISOString(),
       processes: [
-        { pid: 501, role: "app", cpuPercent: 0.4, cpuSeconds: 308, residentBytes: 84 * 1024 ** 2 },
-        { pid: 502, role: "graphics", cpuPercent: 6.2, cpuSeconds: 8_942, residentBytes: 45 * 1024 ** 2 },
-        { pid: 503, role: "window", cpuPercent: 2.8, cpuSeconds: 6_868, residentBytes: 307 * 1024 ** 2 },
-        { pid: 504, role: "host", cpuPercent: 3.1, cpuSeconds: 12_541, residentBytes: 373 * 1024 ** 2 },
-        { pid: 505, role: "sync daemon", cpuPercent: 0.1, cpuSeconds: 6_048, residentBytes: 134 * 1024 ** 2 },
-        { pid: 506, role: "file watcher", cpuPercent: 0, cpuSeconds: 1, residentBytes: 70 * 1024 ** 2 },
+        { pid: 501, role: "app", cpuPercent: 0.4, cpuSeconds: 308, memoryBytes: 84 * 1024 ** 2 },
+        { pid: 502, role: "graphics", cpuPercent: 6.2, cpuSeconds: 8_942, memoryBytes: 45 * 1024 ** 2 },
+        { pid: 503, role: "window", cpuPercent: 2.8, cpuSeconds: 6_868, memoryBytes: 307 * 1024 ** 2 },
+        { pid: 504, role: "host", cpuPercent: 3.1, cpuSeconds: 12_541, memoryBytes: 373 * 1024 ** 2 },
+        { pid: 505, role: "sync daemon", cpuPercent: 0.1, cpuSeconds: 6_048, memoryBytes: 134 * 1024 ** 2 },
+        { pid: 506, role: "file watcher", cpuPercent: 0, cpuSeconds: 1, memoryBytes: 70 * 1024 ** 2 },
       ],
-      agents: { count: 4, cpuPercent: 11.5, residentBytes: 912 * 1024 ** 2 },
+      agents: { count: 4, cpuPercent: 11.5, memoryBytes: 912 * 1024 ** 2 },
       watching: {
         roots: [{ root: "/Users/mock/Code/mako", watches: 2 }, { root: "/Users/mock/Code/notes", watches: 1 }],
         streams: 3,
