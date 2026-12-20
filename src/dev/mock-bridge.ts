@@ -134,7 +134,7 @@ import { mockCheckpointChange, mockCheckpointSettings, mockCloudCheckpoints, moc
 import { openAsk } from "@mako/host/contracts/children"
 import { PORT_QUESTION, WAKE_QUESTIONS, WAKE_QUESTIONS_TITLE } from "./mock-questions"
 import type { LiveInputQuestion } from "@mako/host/contracts/live-questions"
-import { ELSEWHERE_ROWS, PROJECT_IDENTITY_SCENE, projectIdentityCloudHistory, projectIdentityRefs, sceneIdentity } from "./mock-project-identity"
+import { ELSEWHERE_ROWS, ONE_PROJECT_RECORDS, ONE_PROJECT_ROWS, oneProjectScene, PROJECT_IDENTITY_SCENE, projectIdentityCloudHistory, projectIdentityRefs, sceneIdentity } from "./mock-project-identity"
 import { AWAY_DEVICE_SCENE, AWAY_FOLDER, AWAY_IDENTITY, AWAY_LOCAL, awayDeviceRefs, awayDeviceSnapshot, awayDeviceSummaries } from "./mock-away-device"
 import { apexWorktrees, apexWorktreeSummaries, benchChild, benchApexes, CHURN, apexRefs, apexSnapshots, apexSummaries, apexThreadSpend, APEX_CONVERSATION, APEX_THREAD, APEX_TITLE } from "./mock-apex-thread"
 
@@ -680,7 +680,7 @@ export function installMockBridge() {
   // `?app=project-identity`: another device lists a Thread from its own checkout of the scene's project, and one from
   // a worktree of a project this device has no clone of, its folder named for the branch.
   if (scene === PROJECT_IDENTITY_SCENE) {
-    for (const there of ELSEWHERE_ROWS) {
+    for (const there of oneProjectScene() ? ONE_PROJECT_ROWS : ELSEWHERE_ROWS) {
       const snapshot = cloudThreadSnapshot()
       const summary = cloudThreadSummary()
       if (there.own) {
@@ -693,8 +693,8 @@ export function installMockBridge() {
         const source = { account: "u1", device: MOCK_MACHINES.online, generation: 1, conversation: summary.session.id, thread: summary.threadId, session: summary.sessionId }
         snapshot.session.cwd = summary.session.cwd = there.cwd
         snapshot.session.title = summary.session.title = summary.threadTitle = there.title
-        snapshot.elsewhere = summary.elsewhere = "Studio PC"
-        snapshot.rail = summary.rail = { source, project: { folder: there.folder, identity: there.identity } }
+        snapshot.elsewhere = summary.elsewhere = there.device ?? "Studio PC"
+        snapshot.rail = summary.rail = { source, project: { folder: there.folder, ...there.identity && { identity: there.identity } } }
       }
       liveSnapshots.set(snapshot.session.id, snapshot)
       acpSessions.set(snapshot.session.id, snapshot.session)
@@ -1250,7 +1250,7 @@ export function installMockBridge() {
   let workspaceMoves: WorkspaceMoves = { requests: [], alwaysAllowed: [] }
   let planBuilds: PlanBuilds = {}
   let accessChoices: AccessChoices = {}
-  let preferenceValues: PreferenceValues = {}
+  let preferenceValues: PreferenceValues = scene === PROJECT_IDENTITY_SCENE && oneProjectScene() ? { "projects.folders": ONE_PROJECT_RECORDS, "rail.grouping": "project" } : {}
   // Every mock window of this page is one host's: a preference set in one is announced in each, as the host announces it.
   // A page's alone: in Node (the tests that load this mock) an open channel would hold the process up.
   const preferenceWindows = "document" in globalThis ? new BroadcastChannel("mako.mock.preferences") : undefined
