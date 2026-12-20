@@ -92,7 +92,6 @@ const CapabilitiesSchema = z.lazy(() => z.object({
   orchestration: z.object({ version: z.number() }),
   committedSource: z.literal(1).optional(),
   projectSource: z.literal(1).optional(),
-  projectCheckout: z.literal(1).optional(),
   slots: z.object({ used: z.number(), of: z.number() }),
   harnesses: z.array(z.string()),
 }))

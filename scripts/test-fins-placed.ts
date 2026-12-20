@@ -21,7 +21,6 @@ import { OUTBOX_JOB, type PlaceDevice, type PlaceLink } from "@mako/host/convers
 import { declareAgentMethods } from "@mako/host/conversations/agent-tools"
 import { FROM_AGENTS } from "@mako/host/conversations/agent-wakes"
 import { remoteKey } from "@mako/host/conversations/placed-checkouts"
-import type { FolderSource, PlaceProject } from "@mako/host/contracts/place-checkout"
 import { serveHostThroughGateway } from "@mako/host/transport/gateway"
 import { HostMethods } from "@mako/host/transport/methods"
 import { AgentsWorld, type Script, type WorldOptions } from "./lib/agents-world.ts"
@@ -580,7 +579,7 @@ async function refusals(): Promise<void> {
       const shedApex = await bare.world.apex("codex")
       const noRemote = refused(await bare.world.agents.start(shedApex.caller, { brief: { objective: "Look." }, harness: "claude", place: "device:Studio", clientKey: "n", cwd: bare.world.root }))
       assert.equal(noRemote.refused, "place-unavailable")
-      assert.equal(noRemote.why, "Studio doesn't have this project yet, and its repository has no remote Studio can clone. Give it a remote Studio can clone, or leave place out to start it here.", "a project with no remote is refused with why, never as though the device were away")
+      assert.match(noRemote.why, /has none \(no origin\)\. Push the project to a remote/, "a project with no remote is refused with why")
     } finally {
       await bare.close()
     }
@@ -1374,64 +1373,11 @@ async function placedFinRunsOnItsLeadsModel(): Promise<void> {
   }
 }
 
-/**
- * An Apex in a project folder of several repositories, which has no origin of its own, places a Fin on another device:
- * that device is sent the project's members and identity, works in its own folder of the same project (or clones it,
- * `PlacedCheckouts.findSameProject`), and a folder it can't set up is refused with the picker's words.
- */
-async function projectFolderOnAnotherDevice(): Promise<void> {
-  const cloud = account()
-  const members = [{ path: "api", remote: REMOTE }, { path: "web", remote: "https://github.com/acme/web.git" }]
-  const project = async (): Promise<FolderSource> => ({ kind: "project", name: "monorepo", members })
-  const asked: PlaceProject[] = []
-  const studio = await device(cloud, "Studio", (turn) => (isBrief(turn.text) ? "Done." : "ok"), {
-    projectCheckoutOf: async (wanted) => {
-      asked.push(wanted)
-      return { folder: studio.world.root }
-    },
-  })
-  const loft = await device(cloud, "Loft", () => "Noted.")
-  const mac = await device(cloud, "MacBook", () => "Noted.", { remoteOf: async () => undefined, folderSource: project, projectIdentity: async () => "github.com/acme/api/.." })
-  try {
-    assert.equal(studio.world.agents.capabilities().projectCheckout, 1, "a device that sets up project folders says so")
-    assert.equal(loft.world.agents.capabilities().projectCheckout, undefined)
-    const apex = await mac.world.apex("codex", "full")
-    const answer = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the sidebar." }, harness: "claude", name: "sidebar", place: "device:Studio", clientKey: "p1", cwd: mac.world.root }))
-    assert.deepEqual(asked, [{ name: "monorepo", members, identity: "github.com/acme/api/.." }], "the device is asked for its folder of the same project, by identity and members")
-    const there = studio.world.store.edges().of(answer.child!)
-    assert.ok(there, "the Fin started there")
-    assert.equal(studio.world.live.session(conversationOf(studio, there.child))?.cwd, studio.world.root, "in that device's folder of the project")
-
-    // A device from before project folders: why, and what to do, never that it's away.
-    const old = refused(await mac.world.agents.start(apex.caller, { brief: { objective: "Look." }, harness: "claude", place: "device:Loft", clientKey: "p2", cwd: mac.world.root }))
-    assert.equal(old.refused, "place-unavailable")
-    assert.match(old.why, /^Loft needs Mako's update before a Fin there can work in a project folder of several repositories/)
-    assert.equal(loft.world.store.edges().all.length, 0)
-
-    // One member with no remote: the picker's words, naming it.
-    const partial = await device(cloud, "Shed", () => "Noted.", { remoteOf: async () => undefined, folderSource: async () => ({ kind: "project", name: "monorepo", members: [members[0]!, { path: "docs" }] }) })
-    try {
-      const shedApex = await partial.world.apex("codex")
-      const half = refused(await partial.world.agents.start(shedApex.caller, { brief: { objective: "Look." }, harness: "claude", place: "device:Studio", clientKey: "p3", cwd: partial.world.root }))
-      assert.equal(half.why, "Studio doesn't have this project yet, and docs has no remote Studio can clone. Give each a remote Studio can clone, or leave place out to start it here.")
-    } finally {
-      await partial.close()
-    }
-    assert.equal(asked.length, 1, "nothing more was asked of Studio")
-    console.log("project folder: a Fin placed from a project folder works in the device's own folder of the project; an old device or a member with no remote says exactly why")
-  } finally {
-    await mac.close()
-    await studio.close()
-    await loft.close()
-  }
-}
-
 /** Every case by its name; naming some after the script runs those alone. */
 const CASES = {
   "retained-questions": retainedQuestionCapability,
   remotes,
   starts: startsOnAnotherDevice,
-  "project-folder": projectFolderOnAnotherDevice,
   "placed-rules": placedFinReadsItsRules,
   routed: operationsAreRouted,
   "apex-offline": apexOfflineThenBack,

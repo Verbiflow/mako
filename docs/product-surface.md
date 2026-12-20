@@ -473,15 +473,6 @@ first (`deviceCheckout`). What reads a Mac's own settings in the browser asks a 
 another device, a project folder's included), `test-device-moves.ts` (`sameProjectLookup`: the device's side) and
 `test-cloud-start-ui.mjs` (the desk's picker: `?remote=same`, `project`, `project-partial`, `none`) cover it.
 
-A Fin an agent places on a device (`agents_start` with `place: "device:<name>"`) works in the same folder. From a
-repository, the device's checkout of its remote. From a project folder, which has no remote of its own, its members
-and identity go in the start (`PlaceWorkspace.project`), and the device finds its own folder of the project or clones
-it as above (`AgentsDeps.projectCheckoutOf`, `findSameProject`). A device says it takes these (`projectCheckout`), so
-one on an older build is refused with "needs Mako's update" before anything is sent. A folder that can't be set up is
-refused in the picker's words (`unclonableLine`) and the fix: "Studio doesn't have this project yet, and docs has no
-remote Studio can clone. Give each a remote Studio can clone, or leave place out to start it here."
-`test-fins-placed.ts` (`project-folder`) covers it.
-
 A new Thread's Cloud choice says before the send what its start starts from and what stays here
 (`mako:cloud-start-plan`, `CloudStartPlans`, `cloud-start-line.tsx`): "From origin/main · 3 uncommitted files and 2
 commits stay here" with Bring them, read as Cloud is chosen and again as the folder's Git moves. Bring them is asked
