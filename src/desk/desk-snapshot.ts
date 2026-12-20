@@ -111,15 +111,28 @@ export function showDeskSnapshot(): boolean {
   layer.setAttribute("aria-hidden", "true")
   layer.innerHTML = snapshot.html
   document.body.prepend(layer)
+  restoreScroll(layer)
+  // The window opens at its default size and is fitted to the screen after: an offset put back at the taller size is
+  // cut short by the box's end, so it's put back again at each size until the copy goes.
+  window.addEventListener("resize", restoreOnResize)
+  return true
+}
+
+function restoreScroll(layer: HTMLElement): void {
   for (const element of layer.querySelectorAll<HTMLElement>(`[${SCROLLED}]`)) {
     const [top = 0, left = 0] = (element.getAttribute(SCROLLED) ?? "").split(",").map(Number)
     element.scrollTop = top
     element.scrollLeft = left
   }
-  return true
+}
+
+function restoreOnResize(): void {
+  const layer = document.getElementById(SNAPSHOT_LAYER)
+  if (layer) restoreScroll(layer)
 }
 
 /** Takes the copy away: the live desk has drawn, or can't. */
 export function releaseDeskSnapshot(): void {
+  window.removeEventListener("resize", restoreOnResize)
   document.getElementById(SNAPSHOT_LAYER)?.remove()
 }
