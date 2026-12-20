@@ -80,11 +80,6 @@ export interface LiveContent {
   configOptions?: readonly ModelOption[]
 }
 
-/** What holding `content`'s own arrays and their items costs, whoever else holds the items. */
-function overhead(content: LiveContent): number {
-  return 1024 + 8 * (content.blocks.length + (content.base?.entries.length ?? 0) + (content.requests?.length ?? 0))
-}
-
 /** What `ContentWeights` measures: each kept once by whoever holds it. */
 export type Measured = Entry | LiveRequest | ConversationControl | readonly ModelOption[]
 
@@ -112,8 +107,8 @@ export class ContentWeights {
    * A capture cache supplies `shared` to count immutable payload once across
    * views; `share` adds a view's objects to it once it decides to keep it.
    */
-  of(content: LiveContent, shared?: Set<object>): number {
-    let bytes = overhead(content)
+  of(content: LiveContent, shared?: WeakSet<object>): number {
+    let bytes = 1024 + 8 * (content.blocks.length + (content.base?.entries.length ?? 0) + (content.requests?.length ?? 0))
     const weight = (value: Measured) => (shared?.has(value) ? 0 : this.#measure(value))
     for (const block of content.blocks) bytes += weight(block)
     for (const entry of content.base?.entries ?? []) bytes += weight(entry)
@@ -124,35 +119,12 @@ export class ContentWeights {
   }
 
   /** Counts `content` in `shared` without measuring it: what a view shares with it then weighs nothing. */
-  share(content: LiveContent, shared: Set<object>): void {
+  share(content: LiveContent, shared: WeakSet<object>): void {
     for (const block of content.blocks) shared.add(block)
     for (const entry of content.base?.entries ?? []) shared.add(entry)
     for (const request of content.requests ?? []) shared.add(request)
     if (content.control) shared.add(content.control)
     if (content.configOptions) shared.add(content.configOptions)
-  }
-
-  /**
-   * What `content` keeps alive beyond `held`, compared by position: a block or entry that is the same object at the
-   * same index in `held` weighs nothing. A new revision shares its arrays' items with the last one, so this is a walk
-   * of pointer comparisons, cheap enough for every capture. It can only overstate what `of` with a shared set says:
-   * an item that moved to another index is counted.
-   */
-  beyond(content: LiveContent, held: LiveContent | undefined): number {
-    let bytes = overhead(content)
-    bytes += this.#beyond(content.blocks, held?.blocks)
-    bytes += this.#beyond(content.base?.entries ?? [], held?.base?.entries)
-    bytes += this.#beyond(content.requests ?? [], held?.requests)
-    if (content.control && content.control !== held?.control) bytes += this.#measure(content.control)
-    if (content.configOptions && content.configOptions !== held?.configOptions) bytes += this.#measure(content.configOptions)
-    return bytes
-  }
-
-  #beyond(items: readonly Measured[], held: readonly Measured[] | undefined): number {
-    if (items === held) return 0
-    let bytes = 0
-    for (let index = 0; index < items.length; index++) if (items[index] !== held?.[index]) bytes += this.#measure(items[index]!)
-    return bytes
   }
 
   /** What one entry weighs, measured once while it is the same object: twice its JSON length. */

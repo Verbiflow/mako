@@ -1118,18 +1118,7 @@ export function childEntryId(child: ThreadId): string {
  * hold. What it reads moves the time along with it.
  */
 export function sameChildEntry(before: NativeAgent, entry: NativeAgent): boolean {
-  return before === entry || childEntryKey(before) === childEntryKey(entry)
-}
-
-/** Each entry's words for `sameChildEntry`, made once: an entry is made whole and never changed after (`childEntry`). */
-const childEntryKeys = new WeakMap<NativeAgent, string>()
-function childEntryKey(entry: NativeAgent): string {
-  let key = childEntryKeys.get(entry)
-  if (key === undefined) {
-    key = JSON.stringify({ ...entry, observedAt: 0 })
-    childEntryKeys.set(entry, key)
-  }
-  return key
+  return JSON.stringify({ ...before, observedAt: 0 }) === JSON.stringify({ ...entry, observedAt: 0 })
 }
 
 /**

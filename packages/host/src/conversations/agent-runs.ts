@@ -971,23 +971,13 @@ function clip(text: string, limit: number): string {
   return line.length > limit ? `${line.slice(0, limit - 1)}…` : line
 }
 
-/**
- * Each tool block's step, worded once while it is the same block. A working Fin's last step is read again on every
- * batch it streams, and wording one parses the call's arguments; a block is replaced, never changed, when its call moves.
- */
-const toolSteps = new WeakMap<Entry, { harness: string; step: string }>()
-
 /** What its Session last shows it doing, worded as the transcript's tool rows are (`identifyTool`). */
 export function lastStep(entries: readonly Entry[], harness: string): string | undefined {
   for (let index = entries.length - 1; index >= 0; index -= 1) {
     const entry = entries[index]!
     if (entry.type === "tool") {
-      const known = toolSteps.get(entry)
-      if (known?.harness === harness) return known.step
       const identity = identifyTool({ harness, name: entry.name, input: entry.input, acpKind: entry.toolKind, title: entry.title })
-      const step = clip(toolPhrase(identity, entry.status === "pending" || entry.status === "running"), STEP_CHARS)
-      toolSteps.set(entry, { harness, step })
-      return step
+      return clip(toolPhrase(identity, entry.status === "pending" || entry.status === "running"), STEP_CHARS)
     }
     if (entry.type === "thinking") return "Thinking"
     if (entry.type === "text" && entry.text.trim()) return clip(entry.text.replace(/^[#>*\-\s]+/, ""), STEP_CHARS)
