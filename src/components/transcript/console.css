@@ -15,7 +15,8 @@
  * - Markdown reads as Markdown: `## ` headings, `- ` lists, fenced code, [x] to-dos;
  * - colour is the only hierarchy: the person's words and the answer in the text colour, work a step down, its facts a
  *   step further; hue only where it means something (a failure, a diff);
- * - a wide measure, and the composer as one prompt line in a hairline box, its controls a flat strip under it.
+ * - the pane's whole width, up to a measure only a wide screen reaches, and the composer as one prompt line in a
+ *   hairline box, its controls a flat strip under it.
  *
  * The accent stays punctuation (docs/design-rules.md): ❯ is the text's colour, the sea only the caret and the send.
  *
@@ -28,7 +29,8 @@
   --cn-lh: 20px;
   --cn-gut: 3ch;
   --cn-gap: 10px;
-  --cn-measure: 1040px;
+  /* The column: the whole pane on a laptop, a bounded line on a wide screen. Its 24px sides are inside it. */
+  --cn-column: calc(160ch + 48px);
   --cn-ink: var(--foreground);
   --cn-ink-2: var(--muted-foreground);
   --cn-ink-3: var(--faint);
@@ -38,7 +40,7 @@
 /* ---------- the column: the gutter is inside it, left of the text */
 
 [data-transcript-column][data-chat-style="console"] {
-  --container-content: calc(var(--cn-measure) + var(--cn-gut));
+  max-width: var(--cn-column);
   font-family: var(--font-mono);
   font-size: var(--cn-fs);
   line-height: var(--cn-lh);
@@ -807,9 +809,11 @@
 
 /* It lines up with the column: its ❯ in the transcript's gutter, its words where the transcript's start. */
 [data-composer][data-chat-style="console"] {
-  --container-content: calc(var(--cn-measure) + var(--cn-gut));
   font-family: var(--font-mono);
   font-variant-ligatures: none;
+}
+[data-composer][data-chat-style="console"] .max-w-content {
+  max-width: var(--cn-column);
 }
 [data-composer][data-chat-style="console"] .composer-box {
   margin-inline: calc(24px - 1ch) 24px;
