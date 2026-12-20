@@ -160,7 +160,7 @@ export class TunnelEnds {
 }
 
 /** One host call on the far end of a forward: `net-open`, `net-read`, `net-write` or `net-close`, with its command. */
-export type TunnelCall = (command: JsonObject, signal: AbortSignal) => Promise<JsonValue>
+type TunnelCall = (command: JsonObject, signal: AbortSignal) => Promise<JsonValue>
 
 const OpenedSchema = z.lazy(() => z.object({ id: z.string() }))
 /** Where a listener on the loopback took its port: a TCP server's address is always this shape once it listens. */

@@ -63,7 +63,7 @@ export const MACHINE_NODE = {
 const GLIBC_NEEDED = [2, 28] as const
 
 /** One of `MACHINE_NODE`'s builds, by the name its download is kept under on this Mac. */
-export interface MachineNodeBuild {
+interface MachineNodeBuild {
   name: string
   url: string
   sha256: string
@@ -77,9 +77,9 @@ export function machineNodeBuild(arch: MachineArch, glibc: string): MachineNodeB
   return { name: "arm64", ...MACHINE_NODE.arm64 }
 }
 
-export type MachineArch = "x64" | "arm64"
+type MachineArch = "x64" | "arm64"
 
-export interface MachineSetupDeps {
+interface MachineSetupDeps {
   /** A built checkout of the host this Mac runs: its lockfile and each workspace's `dist`. Undefined: none here. */
   buildRoot(): string | undefined
   /** The cloud this Mac is signed in to, which the machine joins. */
@@ -95,7 +95,7 @@ export interface MachineSetupDeps {
 }
 
 /** A setup or a removal that stopped, and the one thing that fixes it. */
-export interface MachineSetupStopped {
+interface MachineSetupStopped {
   problem: MachineSetupProblem
   message: string
   fix: MachineSetupFix

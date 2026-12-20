@@ -199,6 +199,9 @@ from the pack, and a rollback drops what waited (`Packs.abandon`). The buffer
 once answered every read past where its own process last wrote, so the daemon
 sent chunks the backfill had just captured with stale bytes and the account
 refused each (`test/record-pack-reads.mjs`).
+Which packs there are is listed again only when the store's folder changed (its inode and
+change times, `Packs.packs`): each capture asked, and listing it was about a tenth of the sync daemon's capture time while
+Fins worked.
 
 When the sync daemon is not enabled, the host still never reads a store on
 its main thread: `packages/host/src/threads/catalog-worker.ts` runs the catalog on a

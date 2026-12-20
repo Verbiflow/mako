@@ -10,7 +10,7 @@ import type { WarmReading } from "./warm-limit.js"
 /** How long a reading of what Fins took stands when none comes after it: a few of the engine's looks. It says nothing of now past that. */
 const SAMPLE_FRESH_MS = 30_000
 
-export interface FinCapacityDeps {
+interface FinCapacityDeps {
   /** This machine's load and pressure (`MacCapacity`). */
   read(): Promise<MacReading>
   costs: FinCostModel
@@ -22,6 +22,17 @@ export interface FinCapacityDeps {
   sampler?: { sample(fins: readonly FinAtWork[]): Promise<FinCostReading[] | undefined> }
   hardware?(): FinHardware
   now?(): number
+}
+
+/** What the build lane reads of this machine besides its free memory (`FinCapacity.buildReading`). */
+export interface BuildReading {
+  /** One build's peak, as measured here. */
+  peakBytes: number
+  /** The builds capacity keeps room for. */
+  slots: number
+  totalBytes: number
+  /** A reading in the last half minute found memory short. */
+  pressed: boolean
 }
 
 /**
@@ -151,6 +162,16 @@ export class FinCapacity {
     const hardware = this.#hardware()
     const idle = !this.#pressedNow && this.#busyCores !== undefined && this.#busyCores + base.cost.buildCores <= hardware.cores - reserveOf(hardware).cores
     return base.builds + (idle ? 1 : 0)
+  }
+
+  /**
+   * What the build lane reads of this machine besides its free memory (`BuildRoom`): one build's peak as it was measured
+   * here, the builds capacity keeps room for, its memory, and whether a reading in the last half minute found memory
+   * short.
+   */
+  buildReading(): BuildReading {
+    const pressed = this.#memoryPressedAt !== undefined && this.#now() - this.#memoryPressedAt < SAMPLE_FRESH_MS
+    return { peakBytes: this.#base().cost.buildMemoryBytes, slots: this.builds(), totalBytes: this.#hardware().memoryBytes, pressed }
   }
 
   /** Hears each time this device may take more than before: what waits for it goes then, not at the next look. */

@@ -37,7 +37,7 @@ const LOG_RUNS = 3
 const COMMITS_LISTED = 30
 const COMMENT_CHARS = 600
 
-const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`
+export const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`
 
 export interface PullRequestDraft {
   title?: string
@@ -97,7 +97,7 @@ function personProblemOf(error: Error, acting: Acting, repository: string | unde
   return undefined
 }
 
-export interface PullRequestOpened {
+interface PullRequestOpened {
   pull: PullRequest
   /** On a cloud machine, who it went as; undefined on a Mac. */
   author?: PullRequestAuthor
@@ -324,7 +324,7 @@ export interface PullRequestReport {
 }
 
 /** The checks as an agent waiting on CI reads them: a count per state, then each check that didn't pass, one line each. */
-export interface CompactChecks {
+interface CompactChecks {
   /** `59 passed, 12 skipped, 2 failed`: only the states some check is in. */
   totals: string
   /** `name: state link`, a matrix family sharing a state as one line: `gate (4, 9, 17): running link-of-the-first`. */
@@ -335,7 +335,7 @@ const CHECK_STATES = ["passed", "skipped", "failed", "running", "cancelled", "un
 /** A matrix job's name, `gate (12)` or `checks (eslint)`: its family and its value. */
 const MATRIX = /^(.+) \(([^()]+)\)$/
 
-export function compactChecks(checks: readonly CheckSummary[]): CompactChecks {
+function compactChecks(checks: readonly CheckSummary[]): CompactChecks {
   const counts = new Map<string, number>()
   const families = new Map<string, { family: string | null; state: string; checks: CheckSummary[] }>()
   for (const check of checks) {

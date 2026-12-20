@@ -216,8 +216,8 @@ export type CloudReturnsOptions = {
   }
   /** The mode a session ran in, remembered here as the session's (`SessionMemory.remember`), so it resumes in it. */
   rememberMode?(harness: string, nativeId: string, modeId: string): void
-  /** A journal here for a conversation begun in the cloud, from its records written back at `path`. */
   /**
+   * A journal here for a conversation begun in the cloud, from its records written back at `path`.
    * `within`: the Thread's folder here. A conversation begun on a machine whose folder isn't this Mac's (a slot on one
    * of the person's own machines) names that machine's folder in its records: it goes on here in the Thread's.
    */
@@ -652,7 +652,7 @@ export class CloudReturns {
     if (!take || !finder?.projectCheckout) throw new Error(localWords("A project of several repositories doesn't move to this device yet. Bring it back to the device it came from."))
     // Early machines recorded the primary repository as the folder. Only those
     // carries need the common parent. A deeper common prefix is part of each slot.
-    const project = folder === repositories[0]!.path ? commonFolder(repositories.map(row => row.path)) : folder
+    const project = folder === repositories[0].path ? commonFolder(repositories.map(row => row.path)) : folder
     const members = projectMembers(project, repositories.map(({ path, url }, at) => ({ path, url: at === 0 ? take.repository.url : url })))
     const found = await finder.projectCheckout(nameOf(project), members.map(({ path, remote }) => ({ path, remote })))
     if ("refused" in found) throw new Error(localWords(`This device couldn't clone ${nameOf(project)}'s repositories: ${found.refused}`))
@@ -1134,7 +1134,7 @@ export class CloudReturns {
             const folder = carried.carry.folder
             const project = await this.#options.worktrees.returnWrite(plan.cloudThread, () => this.#makeTakeProject(plan, folder, repositories))
             await this.#dropTakeWorktree(plan)
-            const first = project.members[0]!
+            const first = project.members[0]
             take.project = project
             take.created = first.created
             take.here = first.path
@@ -1234,7 +1234,7 @@ export class CloudReturns {
     // A project of several, kept as a start in one keeps it: one row for the folder mirroring the project, and each
     // repository's worktree inside it.
     const members = await Promise.all(take.project.members.map(async (member) => ({ ...member, ...await read(member.path) })))
-    const first = members[0]!
+    const first = members[0]
     this.#options.take.attachWorktree({ path: take.project.folder, thread: plan.thread, repoRoot: take.project.root, project: take.project.root, branch: first.branch, base: first.base }, members.map(({ path, repoRoot, base }) => ({ path, repoRoot, base })))
   }
 
@@ -1563,9 +1563,4 @@ function unsettledReason(waitsOn: ReturnWaitsOn, phase: ReturnPlan["phase"], mes
   return phase === "preparing"
     ? `Mako couldn't hear the cloud: ${message}. Until it does, it can't tell whether the cloud let the Thread go, so it runs nowhere. ${again}`
     : localWords(`Mako couldn't hear the cloud: ${message}. The cloud let the Thread go and this Mac hasn't taken it, so it runs nowhere until Mako hears. ${again}`)
-}
-
-/** The Session ids a return's handoff names, for a test or a readout. */
-export function returnSessions(handoff: Handoff): SessionId[] {
-  return handoff.sessions.map((session) => SessionIdSchema.parse(session.id))
 }

@@ -793,7 +793,7 @@ A merged pull request of a Thread's worktree marks it Done once per pull request
 issues all closing do once per closing (`issueRead`), and a Done
 Thread folds into its project's "N done" after three days. Work that starts in a Done Thread ends its Done
 (`doneEndsAtWork`): its status clears, not back to the one before, so it reads as at work on every surface. It's heard
-at each turn's start and each steer here (`core.ts`'s `turnStarted` and `steered`), and for a Thread running on the
+at each turn's start and each steer here (`core-conversations.ts`'s `turnStarted` and `steered`), and for a Thread running on the
 cloud or another device, from its batches as they reach this Mac (`CloudConversations`' `workStarted`: once a turn,
 and at each message or steer of the person's, `promptedAt`). Any turn or steer does it (the person's, an automation's
 or the API's, an agent's, one its harness started by itself) but Mako's own note of what happened (`isMakoNote`: a pull request's outcome, a wait that
@@ -807,11 +807,18 @@ project… moves a chat's folder out of Chats, `git init`s it and moves its conv
 "N to resolve", whose popover holds the MCP, sync, unopened, turn-on and store-format lines and their fixes (its dot
 violet only for a sign-in). Finish setting up (`setup-checklist.ts`) reads real facts, sits above the footer until
 done or put away, and stays in the palette and the account menu. The phone and iPad list (`src/web-client/list.tsx`)
-draws the same anatomy at touch size (52 px rows on a phone, 44 on an iPad, 20 px tiles and fins): projects with their
+draws the same anatomy at touch size (52 px rows on a phone, 44 on an iPad, 20 px tiles and fins; on a phone a waiting
+Thread's ask stands under its title, as Mail puts a preview under its sender, where an iPad's rail keeps it beside the
+title): projects with their
 tiles (`rail-groups.ts`), an Apex's Fins on the same elbows, status glyphs and "N done", Mark as unread and Status in
 the long-press menu sent to the owner (`thread-marks.ts`), and on the phone a Finish setting up card of what the
 browser knows (`setup-steps.ts`); `test-web-client.ts` holds the grouping, the hung Fins (`hung-fins.ts`), the marks
-sent and read once, and the card's steps. A phone is opened for half a minute at a time, so its list starts with what
+sent and read once, and the card's steps. Search in the phone's bar is the desk's palette; the keyboard comes up with
+the tap (`holdKeyboard` in `keyboard.ts` focuses a stand-in field inside the tap, since iOS raises the keyboard only
+for a focus made during one, and the palette's field takes it over once its code has loaded). Under a finger the
+palette's field is 16px, because it's portaled out of the phone app's type scale and iOS zooms the page into a
+smaller field; on a phone it sits under the status bar with its list ending above the keyboard, its tabs one line
+each and its rows 44 px. `scripts/test-phone-reach-ui.mjs` holds these on the mock Apex scene. A phone is opened for half a minute at a time, so its list starts with what
 needs the person (`needs-you-section.tsx`): Needs you, each waiting Thread a card that says what it asks in full (an
 approval's command, a question's words) with its answer under a thumb, Allow once and Deny or the question's two to
 four answers, sent to the Session's owner in place (`WebConversations.peek` reads the first three waiting Sessions
@@ -821,7 +828,14 @@ follow as the Inbox's cards, then Finished, the turns that ended unread, newest 
 finished or failed Thread not yet read swipes left to Done beside Archive: Done marks it read here and on its owner
 (`markRead`, as the hold menu's Mark as read), so it leaves Finished and stays listed, where Archive would put it away.
 Finish setting up is one row under them that unfolds; Search and the Inbox stand in the bar, so the Threads start right
-under that. The Inbox's waiting Threads are the same cards. `test-web-client.ts` holds what a card offers
+under that. The Inbox's waiting Threads are the same cards. An ask need not be answered to go: a card swipes left to
+Dismiss (with Undo), and Clear beside Needs you dismisses those waiting over a day, or all of them
+(`dismiss-swipe.tsx`). Dismissing isn't answering: the agent still waits, the ask stays in its Thread for the dock, and
+its row still says it waits; it leaves Needs you, the Inbox and their count on this device, kept as read state is
+(`dismissed-asks.ts`), since the account keeps no per-person marks of an ask. A dismissal is of one ask, known by its
+Thread and the moment its Session began to wait, so the Thread's next ask shows again; the Inbox brings back those put
+aside from one line. Asks waiting over a day fold under Needs you into one "Older · n" line, and the Inbox lists them
+apart; neither counts, so the badge says what's live. `test-web-client.ts` holds what a card offers
 (`needs-you.ts`) and the two-action swipe; `test-inbox-ui.mjs` holds the list's head, the Working line and Done. `test-rail-calm.ts` (the top rows, a row's mark and
 tip, ⌘1–9, Status, Mark as unread and Done folding, Finish setting up, an Apex's hung Fins), `test-thread-marks.ts` and
 `test-chat-projects.ts` hold it.

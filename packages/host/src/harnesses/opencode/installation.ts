@@ -12,7 +12,7 @@ import { pinnedExecutable } from "../pinned-builds.js"
 import { OPENCODE_OLDEST, openCodeVersionProblem } from "./version.js"
 import { openCodeSessionOpening, openCodeStoreHoldsSession } from "./resume.js"
 
-export interface OpenCodeInstallation {
+interface OpenCodeInstallation {
   command: string
   generation: "v2"
 }

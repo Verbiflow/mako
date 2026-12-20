@@ -17,7 +17,7 @@ export type SessionId = z.infer<typeof SessionIdSchema>
 export const PrincipalIdSchema = z.string().uuid().brand<"PrincipalId">()
 export type PrincipalId = z.infer<typeof PrincipalIdSchema>
 
-export const SERVICE_ACTORS = [
+const SERVICE_ACTORS = [
   "migration",
   "catalog",
   "auto-continue",

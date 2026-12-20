@@ -39,7 +39,7 @@ const McpFileSchema = z.lazy(() => z
   })
   .catchall(z.json()))
 
-export interface RetiredMcpLaunch {
+interface RetiredMcpLaunch {
   command?: string | readonly string[]
   args?: readonly string[]
 }

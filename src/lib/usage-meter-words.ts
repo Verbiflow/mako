@@ -6,7 +6,7 @@ import { resetWords, type MeterReading } from "@/lib/usage-meter"
 // What a plan window's meter says in words (`UsageMeter`, the phone's line): kept from `usage-meter.ts`, which the
 // model picker's bar reads in the composer's first paint.
 
-export const PACE_WORDS = { ahead: "ahead of pace", behind: "behind pace" } satisfies Record<NonNullable<UsagePace["off"]>, string>
+const PACE_WORDS = { ahead: "ahead of pace", behind: "behind pace" } satisfies Record<NonNullable<UsagePace["off"]>, string>
 
 /** A window's pace for a tip or a screen reader: "40% of the window passed, ahead of pace". */
 export function paceText(pace: UsagePace): string {

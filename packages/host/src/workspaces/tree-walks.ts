@@ -1,5 +1,6 @@
 import { Worker } from "node:worker_threads"
 import { z } from "zod"
+import { workerLimits } from "../base/worker-limits.js"
 
 /** A walk's worker ends after this long with nothing asked; the next walk starts another. */
 const IDLE_MS = 30_000
@@ -44,7 +45,7 @@ export interface FolderAsk {
 export type CheckoutWalk = z.infer<typeof CheckoutWalkSchema>
 
 /** A checkout to walk: its folder, its repositories, where Mako's project file would be, and what counts as recent. */
-export interface CheckoutWalkJob {
+interface CheckoutWalkJob {
   path: string
   members: string[]
   marker: string
@@ -122,7 +123,7 @@ export class TreeWalks {
   }
 
   #start(): Worker {
-    const worker = new Worker(this.#entry, { resourceLimits: { maxOldGenerationSizeMb: 64 } })
+    const worker = new Worker(this.#entry, { resourceLimits: workerLimits({ maxOldGenerationSizeMb: 64 }) })
     this.#worker = worker
     worker.on("message", (message) => {
       const reply = ReplySchema.parse(message)

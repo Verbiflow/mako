@@ -22,7 +22,7 @@ export interface PlaceRow {
 }
 
 /** What the chip says of the place chosen: its glyph and name, and in words for a tooltip and a screen reader. */
-export interface PlaceChip {
+interface PlaceChip {
   name: string
   mark: RunPlace
   /** The chip's tooltip: where it runs, or why it can't run elsewhere. */

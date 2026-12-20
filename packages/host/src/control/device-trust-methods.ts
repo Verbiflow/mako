@@ -5,7 +5,7 @@ import type { DeviceTrustHost } from "./device-trust.js"
 import type { JsonValue } from "../contracts/json.js"
 
 /** A proof's Apex call on another device, through the account as an Apex's own call goes (`placeLink`). */
-export type ProofAgentCall = (device: string, channel: "mako:agents-list" | "mako:agents-read", apex: string) => Promise<JsonValue>
+type ProofAgentCall = (device: string, channel: "mako:agents-list" | "mako:agents-read", apex: string) => Promise<JsonValue>
 
 /**
  * Settings › Devices' device grants (`DeviceTrustHost`): read and changed from this device's own windows alone. A call

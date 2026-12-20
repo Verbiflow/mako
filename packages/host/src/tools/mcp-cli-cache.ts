@@ -53,7 +53,7 @@ export interface CliListingStore<T> {
   save(kept: ReadonlyMap<string, KeptListing<T>>): Promise<void>
 }
 
-export interface CliListingCacheOptions<T = string> {
+interface CliListingCacheOptions<T = string> {
   refreshAfterMs: number
   /** Listings kept at once; the least recently read goes first. */
   limit: number

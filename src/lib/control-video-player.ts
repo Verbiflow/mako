@@ -1,7 +1,7 @@
 import { ControlVideoPace } from "./control-video-pace"
 import { controlVideoCodec, decodeControlVideo, type ControlVideoPacket } from "@mako/control-runtime/preview-contracts"
 
-export interface ControlVideoStats {
+interface ControlVideoStats {
   decoded: number
   /** Units dropped while waiting for a key frame. */
   skipped: number

@@ -1,4 +1,5 @@
 import { existsSync } from "node:fs"
+import { stat } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 import { PreviewBudget } from "./preview-cache.js"
 import { locate, Repository } from "./repository.js"
@@ -50,7 +51,7 @@ export class Repositories {
     const known = this.known(cwd)
     if (known) return known
     if (this.#outside.has(cwd)) {
-      if (!holdsDotGit(cwd)) return null
+      if (!(await holdsDotGit(cwd))) return null
       this.#outside.delete(cwd)
     }
     // Callers share one lookup, so none of their signals may cancel it; each stops waiting on its own.
@@ -106,7 +107,7 @@ export class Repositories {
     const location = await locate(this.#git, cwd)
     if (!location) {
       // Only where the files agree with Git: a `.git` Git wouldn't read (a broken one, one it doesn't trust) is asked about each time.
-      if (!holdsDotGit(cwd)) {
+      if (!(await holdsDotGit(cwd))) {
         this.#outside.add(cwd)
         if (this.#outside.size > FOLDER_LIMIT) this.#outside.delete(this.#outside.keys().next().value!)
       }
@@ -150,9 +151,9 @@ export class Repositories {
 }
 
 /** Whether `cwd` or a folder above it holds a `.git`, which is where Git looks for a repository around a folder. */
-function holdsDotGit(cwd: string): boolean {
+async function holdsDotGit(cwd: string): Promise<boolean> {
   for (let folder = resolve(cwd); ; folder = dirname(folder)) {
-    if (existsSync(join(folder, ".git"))) return true
+    if (await stat(join(folder, ".git")).then(() => true, () => false)) return true
     if (dirname(folder) === folder) return false
   }
 }

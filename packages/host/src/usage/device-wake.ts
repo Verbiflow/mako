@@ -27,7 +27,7 @@ const REPEATS = 3
 const REPEAT_GAP_MS = 120
 
 /** Sends one datagram from a local address to a broadcast address. */
-export type DatagramSend = (packet: Uint8Array, from: string, to: string, port: number) => Promise<void>
+type DatagramSend = (packet: Uint8Array, from: string, to: string, port: number) => Promise<void>
 
 export interface DeviceWakeOptions {
   /** The account as this device is signed in to it; undefined while it isn't. */
@@ -52,7 +52,7 @@ export interface DeviceWakeOptions {
 }
 
 /** The account's devices as its list says them, and which is this one. */
-export interface ListedDevices {
+interface ListedDevices {
   devices: ListedDevice[]
   current: string
 }
@@ -61,7 +61,7 @@ export interface ListedDevices {
 export type ListedDevice = { id: string; name: string; createdAt?: string; lastSeenAt?: string } & Partial<Pick<CloudDevice, "link" | "wake">>
 
 /** What a woken device answers the device that woke it: when its hold ends, in ms since the epoch. */
-export interface WakeHeld {
+interface WakeHeld {
   until: number
 }
 
@@ -69,7 +69,7 @@ export interface WakeHeld {
 const ANSWER_POLL_MS = 2_000
 
 /** What a wake asked here says: the device that sent the packet, and the links it went to. */
-export type WakeOutcome = WakeSendAnswer & { by: string }
+type WakeOutcome = WakeSendAnswer & { by: string }
 
 export class DeviceWake {
   readonly #options: DeviceWakeOptions

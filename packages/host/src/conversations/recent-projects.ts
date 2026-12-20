@@ -328,9 +328,9 @@ export class RecentProjects {
     const ranked = this.#ranked ??= [...this.#pending].sort((a, b) => a.newest!.activity - b.newest!.activity)
     let index = ranked.length - 1
     if (this.#issued % 8 === 7) {
-      for (let i = index - 1; i >= 0; i--) if (ranked[i]!.since < ranked[index]!.since) index = i
+      for (let i = index - 1; i >= 0; i--) if (ranked[i].since < ranked[index].since) index = i
     }
-    const project = ranked[index]!
+    const project = ranked[index]
     ranked.splice(index, 1)
     this.#pending.delete(project)
     return project

@@ -12,7 +12,7 @@ interface DeviceMoveChecksState {
   checks: Readonly<Record<string, DeviceMoveCheck>>
 }
 
-export const deviceMoveChecksStore = createStore<DeviceMoveChecksState>({ checks: {} })
+const deviceMoveChecksStore = createStore<DeviceMoveChecksState>({ checks: {} })
 export const useDeviceMoveChecks = createHook(deviceMoveChecksStore)
 
 /** The key of one Thread's check for one device. */

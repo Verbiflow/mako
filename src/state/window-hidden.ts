@@ -3,7 +3,7 @@ import { onWindowShown, windowShown } from "@/lib/window-shown"
 import { drawUndrawn } from "@/state/live-recovery"
 
 /** What following needs of the bridge; a bridge from before `windowShown` (the web's, an older preload) has none. */
-export type WindowShownBridge = Partial<Pick<MakoBridge, "windowShown">>
+type WindowShownBridge = Partial<Pick<MakoBridge, "windowShown">>
 
 /** The follower: `renewed` when the window's stream was opened anew, `stop` when the window is done with it. */
 export interface WindowShownFollower {
@@ -16,13 +16,15 @@ export interface WindowShownFollower {
  * exists only to be painted (`live-ahead`); the batches still land and are kept, undrawn (`applyBatch`). Shown again,
  * the host is told first and the conversation on screen is drawn once from everything it took in (`drawUndrawn`).
  *
- * A stream starts out shown, so a reconnect while hidden says hidden again (`renewed`, which whoever hears the host's
- * events calls: the bridge's events have one reader), and nothing is said to a host that was never told otherwise. A
- * host from before the call refuses it, which is ignored: it goes on sending everything, and this window goes on
- * skipping what it doesn't draw.
+ * A page that starts says where it stands once, shown or not: a reload keeps the window's stream, and what the page
+ * before it said last stays said. Until 2026-12-20 a page started out assuming shown, so one reloaded after its window
+ * had hidden was told nothing ahead for as long as it lived, and a long answer painted once a paragraph. A stream
+ * starts out shown, so a reconnect while hidden says hidden again (`renewed`, which whoever hears the host's events
+ * calls: the bridge's events have one reader), and a shown one says nothing to it. A host from before the call refuses
+ * it, which is ignored: it goes on sending everything, and this window goes on skipping what it doesn't draw.
  */
 export function followWindowShown(bridge: WindowShownBridge): WindowShownFollower {
-  let told = true
+  let told: boolean | undefined
   const tell = () => {
     const shown = windowShown()
     if (shown === told || !bridge.windowShown) return

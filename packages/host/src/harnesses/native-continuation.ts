@@ -87,7 +87,7 @@ export type NativeResumeEvidence =
   | Exclude<ResumeVerdict, { kind: "resumable" }>
 
 /** Why an ownership probe gave no answer: it has none for this harness, or the one it ran said it couldn't tell. */
-export type OwnershipUnchecked = "no-probe" | Extract<ProviderActivityResult, { kind: "unavailable" }>["reason"]
+type OwnershipUnchecked = "no-probe" | Extract<ProviderActivityResult, { kind: "unavailable" }>["reason"]
 
 export function assessResumeEvidence(binding: ProviderBinding, evidence: NativeResumeEvidence): ResumeVerdict {
   return evidence.kind === "available"

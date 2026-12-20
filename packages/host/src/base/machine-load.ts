@@ -15,7 +15,7 @@ import { onMac } from "./platform.js"
 
 export type MemoryPressure = "normal" | "warning" | "critical"
 /** macOS's thermal pressure: above nominal, the system slows the cores to cool down. */
-export type ThermalPressure = "nominal" | "moderate" | "heavy" | "critical"
+type ThermalPressure = "nominal" | "moderate" | "heavy" | "critical"
 
 /**
  * How short of memory this machine is: macOS's own pressure level, or
@@ -32,7 +32,7 @@ export async function memoryPressure(): Promise<MemoryPressure> {
 }
 
 /** macOS's thermal pressure, as `OSThermalNotification` levels it; undefined where it can't be read. */
-export async function thermalPressure(): Promise<ThermalPressure | undefined> {
+async function thermalPressure(): Promise<ThermalPressure | undefined> {
   if (!onMac()) return undefined
   const level = await hostProbe("notifyutil", ["-g", "com.apple.system.thermalpressurelevel"])
     .then(({ stdout }) => Number(stdout.trim().split(/\s+/).at(-1)), () => Number.NaN)

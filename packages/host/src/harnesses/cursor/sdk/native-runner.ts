@@ -9,7 +9,7 @@ import type { CursorCheckpointCollector } from "./checkpoint-collector.js"
 import { cursorSdkChildEntry } from "./client.js"
 import { CURSOR_SDK_HEADLESS, SdkHeadlessSpecSchema, type SdkHeadlessSpec, type SdkImportSource } from "./wire.js"
 
-export interface CursorNativeRunnerDependencies {
+interface CursorNativeRunnerDependencies {
   /** The child's environment: the account's, with Mako's own key when it holds one. */
   childLaunch(env?: NodeJS.ProcessEnv): Promise<NativeLaunch>
   stateRoot(): string

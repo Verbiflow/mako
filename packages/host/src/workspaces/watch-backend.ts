@@ -9,6 +9,7 @@ import { readdir, readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
 import { SLOW_DELIVERY_MS, WatcherReplySchema, type DropReason, type HistoryMark, type WatchEvent, type WatcherReply, type WatcherRequest, type NativeWatch } from "../contracts/watcher-child.js"
 import { headlessNodeExecutable } from "../base/headless-node.js"
+import { helperExecArgv } from "../base/helper-options.js"
 import { onLinux, onMac } from "../base/platform.js"
 import { WatchReadings, type ChildStart } from "./watch-readings.js"
 import type { Row, RunLeader } from "../base/process-table.js"
@@ -44,16 +45,6 @@ export type ChildWatchBackend = WatchBackend & {
   warm(): void
 }
 
-type ParcelCallback = (error: Error | null, events: WatchEvent[]) => void
-type ParcelSubscribe = (root: string, callback: ParcelCallback, options: { ignore: string[] }) => Promise<WatchSubscription>
-
-/** A backend that calls `subscribe` in this process, as the watcher child does; tests pass a fake. */
-export function parcelBackend(subscribe: ParcelSubscribe): WatchBackend {
-  return (root, ignore, listener, native) => native
-    ? Promise.reject(new Error("Native watches require the watcher child."))
-    : subscribe(root, (error, events) => (error ? listener.dropped() : listener.events(events)), { ignore: [...ignore] })
-}
-
 /** No watch for this long lets the child go; the next one starts it again. */
 const IDLE_MS = 30_000
 /** Callers bound their own waits; keep a slow child's late subscription owned until this final deadline. */
@@ -82,6 +73,94 @@ interface ChildWatch {
 }
 
 /**
+ * The watcher child the host's watches and its probes share (`childBackend`, `childProcessReader`): one process where
+ * each kept one, 30 to 60 MB of memory apiece on a Mac. A probe takes no part in parcel's lock, which a read of history
+ * holds, so the two can share a child where history can't (`childHistory`). The child runs while either holds it and
+ * ends once neither does. Every request it carries takes its id from here, so a reply is only ever its asker's.
+ */
+export class SharedWatcherChild {
+  readonly script: string
+  #child: ChildProcess | undefined
+  /** Who holds the child, and whether each needs it to keep the host's process alive. */
+  readonly #holders = new Map<symbol, boolean>()
+  #nextId = 1
+
+  constructor(script = defaultChildScript()) {
+    this.script = script
+  }
+
+  /** The child now, if one runs. */
+  get current(): ChildProcess | undefined {
+    return this.#child
+  }
+
+  nextId(): number {
+    return this.#nextId++
+  }
+
+  /** The child, started if none runs; `holder` keeps it until it lets go. */
+  hold(holder: symbol): ChildProcess {
+    if (!this.#holders.has(holder)) this.#holders.set(holder, false)
+    if (this.#child) return this.#child
+    const next = hostFork(this.script, ["watch"], {
+      execPath: headlessNodeExecutable(),
+      // Under tsx (tests, development scripts) the child needs its loader to run TypeScript.
+      execArgv: helperExecArgv(this.script),
+      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
+      stdio: ["ignore", "ignore", "inherit", "ipc"],
+    })
+    this.#child = next
+    const gone = () => {
+      if (this.#child === next) this.#child = undefined
+    }
+    next.once("exit", gone)
+    next.once("error", gone)
+    this.#apply()
+    return next
+  }
+
+  /** Whether `holder` needs the child to keep the host's process alive, as a watch does and an idle child doesn't. */
+  ref(holder: symbol, needed: boolean): void {
+    if (!this.#holders.has(holder)) return
+    this.#holders.set(holder, needed)
+    this.#apply()
+  }
+
+  /** `holder` lets go; the child ends once nobody holds it. */
+  release(holder: symbol): void {
+    if (!this.#holders.delete(holder)) return
+    if (this.#holders.size) return this.#apply()
+    const going = this.#child
+    this.#child = undefined
+    going?.kill()
+  }
+
+  /** Whether anyone besides `holder` holds the child: then a stuck ask of `holder`'s is not the child's to end. */
+  sharedBeyond(holder: symbol): boolean {
+    for (const other of this.#holders.keys()) if (other !== holder) return true
+    return false
+  }
+
+  /** Ends `child` now, as a restart does, whoever holds it: the next `hold` starts another. */
+  end(child: ChildProcess): void {
+    if (this.#child === child) this.#child = undefined
+    child.kill()
+  }
+
+  #apply(): void {
+    const child = this.#child
+    if (!child) return
+    if ([...this.#holders.values()].some(Boolean)) {
+      child.ref()
+      child.channel?.ref()
+    } else {
+      child.unref()
+      child.channel?.unref()
+    }
+  }
+}
+
+/**
  * Every watch in one child process running @parcel/watcher. A crash there
  * restarts it with backoff and subscribes every watch again, each hearing
  * `dropped` since events were missed in between; a watch whose root can't
@@ -96,13 +175,17 @@ interface ChildWatch {
  * Diagnostics and the read of fseventsd's health. `recover` restarts the
  * child after fseventsd started over: every watch hears `dropped`.
  */
-export function childBackend(script = defaultChildScript(), readings = new WatchReadings()): ChildWatchBackend {
+export function childBackend(script: string | SharedWatcherChild = defaultChildScript(), readings = new WatchReadings()): ChildWatchBackend {
   const stopping = hostStopping()?.signal
+  const shared = script instanceof SharedWatcherChild ? script : new SharedWatcherChild(script)
+  /** This backend, as one of the shared child's holders. */
+  const holder = Symbol("watches")
   const watches = new Map<number, ChildWatch>()
   let child: ChildProcess | undefined
+  /** Children this backend listens to: one the probes started, or kept while this let go, is listened to once. */
+  const attached = new WeakSet<ChildProcess>()
   let startedAt = 0
   let crashes = 0
-  let nextId = 1
   let idle: NodeJS.Timeout | undefined
   let restart: NodeJS.Timeout | undefined
   let muted = false
@@ -119,15 +202,7 @@ export function childBackend(script = defaultChildScript(), readings = new Watch
   }
 
   // Like a watch in this process, a watch keeps the process alive; an idle child doesn't.
-  const hold = (held: boolean) => {
-    if (held) {
-      child?.ref()
-      child?.channel?.ref()
-    } else {
-      child?.unref()
-      child?.channel?.unref()
-    }
-  }
+  const hold = (held: boolean) => shared.ref(holder, held)
 
   // Native Git markers were persistent:false. Pending readiness and all other watches still hold their caller.
   const keepsAlive = () => {
@@ -155,8 +230,9 @@ export function childBackend(script = defaultChildScript(), readings = new Watch
       child = undefined
       muted = false
       recycled = false
-      ended.set(going, "idle")
-      going.kill()
+      // The probes may hold it still: then it runs on, and the next watch takes it up again.
+      if (!shared.sharedBeyond(holder)) ended.set(going, "idle")
+      shared.release(holder)
     }, IDLE_MS)
     idle.unref()
   }
@@ -189,7 +265,7 @@ export function childBackend(script = defaultChildScript(), readings = new Watch
       const stuck = child
       child = undefined
       ended.set(stuck, "silence")
-      stuck.kill()
+      shared.end(stuck)
       start("silence")
     }
   }
@@ -247,7 +323,8 @@ export function childBackend(script = defaultChildScript(), readings = new Watch
   const lost = (gone: ChildProcess) => {
     if (child !== gone) return
     child = undefined
-    if (!watches.size) return
+    // Nothing to watch again: let go, so a child the probes start next isn't held for watches that are gone.
+    if (!watches.size) return shared.release(holder)
     if (stopping?.aborted) return giveUp()
     crashes = Date.now() - startedAt >= STABLE_MS ? 1 : crashes + 1
     if (crashes >= MAX_CRASHES) return giveUp()
@@ -260,26 +337,23 @@ export function childBackend(script = defaultChildScript(), readings = new Watch
   }
 
   const start = (why: ChildStart) => {
-    const next = hostFork(script, ["watch"], {
-      execPath: headlessNodeExecutable(),
-      // Under tsx (tests, development scripts) the child needs its loader to run TypeScript.
-      execArgv: script.endsWith(".ts") ? process.execArgv : [],
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
-      stdio: ["ignore", "ignore", "inherit", "ipc"],
-    })
+    const next = shared.hold(holder)
     child = next
     startedAt = Date.now()
-    readings.started(next.pid, why)
-    next.on("message", (raw) => {
-      if (child !== next || stopping?.aborted) return
-      const reply = WatcherReplySchema.safeParse(raw)
-      if (reply.success) onReply(reply.data)
-    })
-    next.once("exit", (code, signal) => {
-      readings.stopped(next.pid, code, signal, ended.get(next) ?? "exit")
-      lost(next)
-    })
-    next.once("error", () => lost(next))
+    if (!attached.has(next)) {
+      attached.add(next)
+      readings.started(next.pid, why)
+      next.on("message", (raw) => {
+        if (child !== next || stopping?.aborted) return
+        const reply = WatcherReplySchema.safeParse(raw)
+        if (reply.success) onReply(reply.data)
+      })
+      next.once("exit", (code, signal) => {
+        readings.stopped(next.pid, code, signal, ended.get(next) ?? "exit")
+        lost(next)
+      })
+      next.once("error", () => lost(next))
+    }
     for (const [id, watch] of watches) {
       limitReadiness(id, watch)
       post({ t: "sub", id, root: watch.root, ignore: watch.ignore, ...watch.native && { native: watch.native } })
@@ -290,7 +364,7 @@ export function childBackend(script = defaultChildScript(), readings = new Watch
   const backend: WatchBackend = (root, ignore, listener, native) => {
     if (stopping?.aborted) return Promise.reject(stopping.reason)
     clearTimeout(idle)
-    const id = nextId++
+    const id = shared.nextId()
     return new Promise<WatchSubscription>((resolve, reject) => {
       const unsubscribe = async () => forget(id)
       const watch = { root, ignore: [...ignore], ...native && { native }, listener, pending: { resolve: () => resolve({ unsubscribe }), reject } }
@@ -315,7 +389,7 @@ export function childBackend(script = defaultChildScript(), readings = new Watch
     const stale = child
     child = undefined
     ended.set(stale, "recovery")
-    stale.kill()
+    shared.end(stale)
     try { start("recovery") } catch { giveUp() }
   }
   const warm = () => {
@@ -377,7 +451,7 @@ export interface DaemonRestarts {
 }
 
 /** A mark's time, parcel's nanoseconds of wall-clock time, in milliseconds. */
-export function markMs(mark: HistoryMark): number {
+function markMs(mark: HistoryMark): number {
   return Number(BigInt(mark.at) / 1_000_000n)
 }
 
@@ -432,7 +506,7 @@ export function childHistory(script = defaultChildScript(), readings = new Watch
     if (child) return child
     const next = hostFork(script, [role], {
       execPath: headlessNodeExecutable(),
-      execArgv: script.endsWith(".ts") ? process.execArgv : [],
+      execArgv: helperExecArgv(script),
       env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
       stdio: ["ignore", "ignore", "inherit", "ipc"],
     })
@@ -599,21 +673,25 @@ export interface ProcessReader extends HostProbes {
 }
 
 /**
- * The process table read in a watcher child of its own, so `ps`'s spawn and its wait leave the host's loop: what
- * reads the apps' marks and traces asks every few seconds while an app runs, and on a busy Mac one spawn from the
- * host's thread held it for seconds. `members` leaves the parsing and matching there too, and sends back only the
- * rows the runs asked about. The child starts at the first ask and goes after `PROBES_IDLE_MS` without one; one that
- * doesn't answer in time is ended with what it had, and the next ask starts another.
+ * The process table read in the watcher child (`SharedWatcherChild`, the watches' own), so `ps`'s spawn and its wait
+ * leave the host's loop: what reads the apps' marks and traces asks every few seconds while an app runs, and on a busy
+ * Mac one spawn from the host's thread held it for seconds. `members` leaves the parsing and matching there too, and
+ * sends back only the rows the runs asked about. The reader holds the child from its first ask and lets go after
+ * `PROBES_IDLE_MS` without one. An ask that isn't answered in time fails; it ends the child with every ask it had only
+ * when nothing else holds it, since a child the watches share answers their canary too, and one stuck is restarted by
+ * that (`childBackend`). The next ask starts a child if none runs.
  */
-export function childProcessReader(script = defaultChildScript(), askMs = TABLE_ASK_MS): ProcessReader {
-  let child: ChildProcess | undefined
-  let nextId = 1
+export function childProcessReader(script: string | SharedWatcherChild = defaultChildScript(), askMs = TABLE_ASK_MS): ProcessReader {
+  const shared = script instanceof SharedWatcherChild ? script : new SharedWatcherChild(script)
+  /** This reader, as one of the shared child's holders. */
+  const holder = Symbol("probes")
+  /** Children whose replies and exit this reader listens to, each once. */
+  const attached = new WeakSet<ChildProcess>()
   let idle: NodeJS.Timeout | undefined
   const pending = new Map<number, { child: ChildProcess; settle(reply: WatcherReply): void; fail(error: Error): void; timer: NodeJS.Timeout }>()
 
-  const end = (gone: ChildProcess, error: Error) => {
-    if (child === gone) child = undefined
-    gone.kill()
+  /** Every ask `gone` had fails. */
+  const failAll = (gone: ChildProcess, error: Error) => {
     for (const [id, request] of pending) {
       if (request.child !== gone) continue
       pending.delete(id)
@@ -622,29 +700,21 @@ export function childProcessReader(script = defaultChildScript(), askMs = TABLE_
     }
   }
 
-  const rest = (current: ChildProcess) => {
-    current.unref()
-    current.channel?.unref()
+  const rest = () => {
+    shared.ref(holder, false)
     clearTimeout(idle)
     idle = setTimeout(() => {
-      if (pending.size || child !== current) return
-      child = undefined
-      current.kill()
+      if (!pending.size) shared.release(holder)
     }, PROBES_IDLE_MS)
     idle.unref()
   }
 
   const running = () => {
     clearTimeout(idle)
-    if (child) return child
-    const next = hostFork(script, ["probes"], {
-      execPath: headlessNodeExecutable(),
-      execArgv: script.endsWith(".ts") ? process.execArgv : [],
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
-      stdio: ["ignore", "ignore", "inherit", "ipc"],
-    })
-    child = next
-    next.on("message", (raw) => {
+    const current = shared.hold(holder)
+    if (attached.has(current)) return current
+    attached.add(current)
+    current.on("message", (raw) => {
       const reply = WatcherReplySchema.safeParse(raw)
       if (!reply.success || !("id" in reply.data)) return
       const request = pending.get(reply.data.id)
@@ -653,21 +723,35 @@ export function childProcessReader(script = defaultChildScript(), askMs = TABLE_
       clearTimeout(request.timer)
       if (reply.data.t === "failed") request.fail(new Error(reply.data.message))
       else request.settle(reply.data)
-      if (![...pending.values()].some((other) => other.child === next)) rest(next)
+      if (!pending.size) rest()
     })
-    next.once("exit", () => end(next, new Error("The process table's reader stopped")))
-    next.once("error", (error) => end(next, error))
-    return next
+    current.once("exit", () => failAll(current, new Error("The process table's reader stopped")))
+    current.once("error", (error) => failAll(current, error))
+    return current
+  }
+
+  /** An ask past its time: the child ended with what it had when it's the reader's alone, else only the ask fails. */
+  const overdue = (current: ChildProcess, id: number, error: Error) => {
+    if (!shared.sharedBeyond(holder)) {
+      shared.end(current)
+      failAll(current, error)
+    } else {
+      const request = pending.get(id)
+      pending.delete(id)
+      request?.fail(error)
+      // A probe still running in the child is stopped; a table or members read ends by itself, and its late reply has no asker.
+      sendToChild(current, { t: "cancel", id }).catch(() => {})
+    }
+    if (!pending.size) rest()
   }
 
   const ask = (request: (id: number) => WatcherRequest, waitMs = askMs) => new Promise<WatcherReply>((settle, fail) => {
     const current = running()
-    current.ref()
-    current.channel?.ref()
-    const id = nextId++
-    const timer = setTimeout(afterReplies(() => pending.has(id), () => end(current, new Error(`The process table's reader didn't answer within ${Math.round(waitMs / 1000)} seconds`)), waitMs), waitMs)
+    shared.ref(holder, true)
+    const id = shared.nextId()
+    const timer = setTimeout(afterReplies(() => pending.has(id), () => overdue(current, id, new Error(`The process table's reader didn't answer within ${Math.round(waitMs / 1000)} seconds`)), waitMs), waitMs)
     pending.set(id, { child: current, settle, fail, timer })
-    sendToChild(current, request(id)).catch((error: Error) => end(current, error))
+    sendToChild(current, request(id)).catch((error: Error) => overdue(current, id, error))
   })
   const unexpected = (reply: WatcherReply) => new Error(`Unexpected reply ${reply.t}`)
 
@@ -699,7 +783,8 @@ export function childProcessReader(script = defaultChildScript(), askMs = TABLE_
     if (!options.signal) return result
     const signal = options.signal
     const cancel = () => {
-      if (asked !== undefined && child) sendToChild(child, { t: "cancel", id: asked }).catch(() => {})
+      const asking = asked === undefined ? undefined : pending.get(asked)?.child
+      if (asked !== undefined && asking) sendToChild(asking, { t: "cancel", id: asked }).catch(() => {})
     }
     // Both listeners come off once the probe ends: a signal can live as long as the host (`AgentRuns`' own), and a
     // listener left on it held its probe's whole answer. The person's host, three days up, held 45 of `ps -E`'s 2.2 MB.
@@ -786,7 +871,7 @@ export function probeDelivery(script = defaultChildScript(), beats = 5): Promise
   return new Promise((settle) => {
     const child = hostFork(script, ["delivery"], {
       execPath: headlessNodeExecutable(),
-      execArgv: script.endsWith(".ts") ? process.execArgv : [],
+      execArgv: helperExecArgv(script),
       env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
       stdio: ["ignore", "ignore", "inherit", "ipc"],
     })

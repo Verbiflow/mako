@@ -43,7 +43,7 @@ export function openCloudAccess(): void {
 /** A refusal in the cloud's own words, without the bridge's wrapping. */
 export const said = (failure: Error) => errorMessage({ error: failure }).replace(/^Error invoking remote method '[^']+': (Error: )?/, "")
 
-export type CloudAccessPhase =
+type CloudAccessPhase =
   | { kind: "loading" }
   | { kind: "ready"; answer: CloudAccessAnswer }
   | { kind: "failed"; message: string }

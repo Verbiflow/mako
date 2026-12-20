@@ -11,12 +11,10 @@ import type {
   UsageWindow,
 } from "../../contracts/accounts.js"
 import {
-  cleanAccountName,
   principalFingerprint,
   readOptionalFile,
   jsonFields,
   loginPending,
-  markLoginPending,
   parseUsageReset,
   stringValue,
   valueFields,
@@ -248,17 +246,7 @@ async function prepareAccountLogin(root: AccountRoot, { name, renew }: AccountLo
   const base = childProcessEnv(process.env)
   const executable = grokExecutable(base)
   if (!executable) throw new Error("Grok isn't installed. Install it, then sign in.")
-  const dir = root.dir("grok", renew ? name : cleanAccountName(name))
-  if (renew) {
-    if (!existsSync(dir)) throw new Error("That Grok account is gone. Refresh to see your accounts.")
-  } else {
-    await mkdir(root.provider("grok"), { recursive: true, mode: 0o700 })
-    await mkdir(dir, { mode: 0o700 })
-    await markLoginPending(dir).catch(async (error) => {
-      await rm(dir, { recursive: true, force: true })
-      throw error
-    })
-  }
+  const dir = renew ? await root.renewal("grok", name, "Grok") : await root.started("grok", name, async (made) => made)
   const env: NodeJS.ProcessEnv = { ...base, GROK_AUTH_PATH: join(dir, "auth.json"), GROK_DISABLE_AUTOUPDATER: "1" }
   for (const key of AUTH_ENV) delete env[key]
   return { kind: "command", executable, args: ["login", "--oauth"], env, paste: "address" }

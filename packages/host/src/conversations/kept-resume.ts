@@ -32,7 +32,7 @@ export function installedReading(installed: InstalledRuntime): InstalledReading 
   }
 }
 
-export interface KeptResumeDeps {
+interface KeptResumeDeps {
   /** The harness's own verdict (`Harnesses.assessResume`). */
   assess(binding: ProviderBinding): Promise<ResumeVerdict>
   /** The catalog's row at `path`, kept rows included. */

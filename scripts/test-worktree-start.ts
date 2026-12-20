@@ -11,7 +11,7 @@ import { Git } from "@mako/git"
 import { WorktreeStarts } from "@mako/host/workspaces/worktree-start"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import type { WorktreeBranchPull, WorktreeDetail, WorktreeSummary } from "@mako/host/contracts/thread-worktrees"
-import { worktreeMark, worktreeMarkLabel, worktreeTip } from "../src/lib/worktree-marks.ts"
+import { worktreeTip } from "../src/lib/worktree-marks.ts"
 import { landState, readLandWith } from "../src/lib/worktree-landing.ts"
 import { landedFor, removable, removedNote, worktreeCheckouts } from "../src/lib/worktree-removal.ts"
 
@@ -424,18 +424,12 @@ await service.abandon(remoteId)
 assert.equal(git(app, "branch", "--list", "existing"), "")
 await service.settled()
 
-// The mark and the tip say the same thing in a glyph and in words.
+// The tip says the branch's state in words.
 const opened = { path: "/w", into: "main", ahead: 3, changes: 2, landing: { kind: "open", into: "main", commits: 3 }, pull: null, behind: null } satisfies WorktreeSummary
 const worktree = { path: "/w", thread: ThreadIdSchema.parse(randomUUID()), repoRoot: "/r", project: "/r", branch: "mako/x", base: "abc", createdAt: 0, start: { from: "main", adopted: false, tookMs: 400, copied: 0, spare: true } }
-assert.deepEqual(worktreeMark(undefined), { kind: "branch" })
-assert.deepEqual(worktreeMark(opened), { kind: "ahead", ahead: 3 })
-assert.deepEqual(worktreeMark({ ...opened, pull: { number: 4, title: "", url: "", branch: "mako/x", state: "draft", head: "", checks: null } }), { kind: "pull", number: 4, draft: true })
-assert.deepEqual(worktreeMark({ ...opened, pull: { number: 4, title: "", url: "", branch: "mako/x", state: "closed", head: "", checks: null } }), { kind: "ahead", ahead: 3 }, "a closed pull request leaves the branch's own state")
-assert.deepEqual(worktreeMark({ ...opened, landing: { kind: "merged", into: "main" } }), { kind: "landed" })
 assert.deepEqual(worktreeTip(worktree, opened), ["On mako/x from main", "3 commits not in main · 2 files not committed"])
 assert.deepEqual(worktreeTip(worktree, { ...opened, ahead: 0, landing: { kind: "empty" } }), ["On mako/x from main", "2 files not committed yet"])
 assert.deepEqual(worktreeTip(worktree, { ...opened, changes: 0, pull: { number: 4, title: "", url: "", branch: "mako/x", state: "open", head: "", checks: "failed" } }), ["On mako/x from main", "3 commits not in main", "#4 open · checks failed"])
-assert.equal(worktreeMarkLabel({ kind: "ahead", ahead: 1 }, worktree, "main"), "mako/x: 1 commit not in main")
 
 // Since main offers one landing action, and it follows the branch.
 const facts = { commits: 3, changed: false, operation: false, landed: false, pullOpen: false, last: undefined }

@@ -30,7 +30,7 @@ const rules: Array<{ scope: string[]; token?: SyntaxToken; fontStyle?: "italic" 
 ]
 
 /** The theme's rules, its colours the CSS tokens. */
-export const SYNTAX_TOKEN_COLORS = rules.map(({ scope, token, fontStyle }) => ({
+const SYNTAX_TOKEN_COLORS = rules.map(({ scope, token, fontStyle }) => ({
   scope,
   settings: { ...(token && { foreground: `var(--syntax-${token})` }), ...(fontStyle && { fontStyle }) },
 }))

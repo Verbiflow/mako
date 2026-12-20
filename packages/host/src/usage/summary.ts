@@ -60,7 +60,7 @@ export interface UsageHarness {
   history?: ProviderUsageHistory
 }
 
-export interface UsageSummaryOptions {
+interface UsageSummaryOptions {
   /** Kept between summaries so each reads only what changed; a summary without one reads everything once. */
   ledger?: UsageLedger
   /** Only this enrollment's calls go to the account. The local windows still cover every record here. */
@@ -163,7 +163,7 @@ const WINDOW_DAYS = { week: 7, month: 30, quarter: DAYS } as const
  * so a day in the chart is the day the person lived. The longest window's
  * start is what the ledger keeps.
  */
-export function windowSpans(now: number): WindowSpan[] {
+function windowSpans(now: number): WindowSpan[] {
   return USAGE_WINDOWS.map((id) => {
     if (id === "day") {
       const hour = new Date(now)

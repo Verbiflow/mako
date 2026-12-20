@@ -2,13 +2,13 @@ import type { ChildProcessByStdio } from "node:child_process"
 import type { Readable, Writable } from "node:stream"
 import type { Git } from "./run.js"
 
-export interface ObjectInfo {
+interface ObjectInfo {
   oid: string
   type: string
   size: number
 }
 
-export interface ObjectContents extends ObjectInfo {
+interface ObjectContents extends ObjectInfo {
   data: Buffer
 }
 

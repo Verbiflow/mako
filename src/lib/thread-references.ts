@@ -25,14 +25,14 @@ export { findThreadReference, type PreparedThreadReference }
  * draw the chip again and a reused prompt reference again; a prompt sent
  * before headings carried it has only the title and harness to show.
  */
-export interface ThreadAppendixEntry {
+interface ThreadAppendixEntry {
   number: number
   title: string
   harness?: string
   token?: { harness: string; id: string }
 }
 
-export interface ParsedThreadAppendix {
+interface ParsedThreadAppendix {
   /** The prompt without its appendix, placeholders still in place. */
   body: string
   references: ThreadAppendixEntry[]

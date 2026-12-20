@@ -22,19 +22,19 @@ import type { ToolCall } from "@/extend/slots"
 /** A reply this long or longer can be an answer of its own (trimmed characters), unless it's a progress note. */
 export const SUBSTANTIVE = 180
 /** A reply no longer than this, with no structure, can be a sign-off after the answer. */
-export const SIGN_OFF = 260
+const SIGN_OFF = 260
 /** How much longer than the sign-off the answer before it must be. */
 const OVER_SIGN_OFF = 1.5
 /** A progress note this short or shorter, at the head of the answer, folds when a reply at least twice its length closes it. */
 const NARRATION = 320
 /** The most calls other than housekeeping a stretch may run after its last reply and still keep that reply in view. */
-export const LATER_CALLS = 2
+const LATER_CALLS = 2
 
 /**
  * Calls an agent makes to tidy up or wait once it has answered: its to-do list, a background command's output or its
  * end, a timed wait. Each harness's own names, as its vocabulary declares them (`packages/sessions/src/harnesses`).
  */
-export const HOUSEKEEPING = new Map([
+const HOUSEKEEPING = new Map([
   ["claude", new Set(["TodoWrite", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate", "BashOutput", "TaskOutput", "KillShell", "TaskStop", "ScheduleWakeup", "Monitor"])],
   ["codex", new Set(["update_plan", "wait", "sleep"])],
   ["cursor", new Set(["updateTodos", "readTodos", "AwaitShell"])],
@@ -48,7 +48,7 @@ export const HOUSEKEEPING = new Map([
  * Mako's own tools that only read where things stand, wait, or file the agent's report: whatever the harness, a call
  * of these after an answer is housekeeping. Every other `mako` tool acts (starts, sends, opens, merges, moves).
  */
-export const MAKO_HOUSEKEEPING: ReadonlySet<string> = new Set([
+const MAKO_HOUSEKEEPING: ReadonlySet<string> = new Set([
   "agents_list", "agents_status", "agents_read", "agents_wait", "agents_report",
   "pull_request_status", "worktree_status", "workspace_status", "app_status", "app_logs", "port_holder", "thread_history",
   "wait", "thread",
@@ -95,7 +95,7 @@ export function isProgressNote(text: string): boolean {
 }
 
 /** Whether a section is a reply with nothing in it: whitespace, no attachment, no failure. */
-export function isEmptyReply(section: PlacedSection): boolean {
+function isEmptyReply(section: PlacedSection): boolean {
   if (section.kind !== "prose" || section.message.error) return false
   const read = readReply(section)
   return !read.media && read.text.length === 0
@@ -105,7 +105,7 @@ export function isEmptyReply(section: PlacedSection): boolean {
  * A reply that answers on its own: the harness's own `final_answer`, or words at least `SUBSTANTIVE` long (or
  * structured: a heading, code, a table, a list) that aren't a progress note. Never a `commentary` message.
  */
-export function isSubstantive(read: ReplyRead): boolean {
+function isSubstantive(read: ReplyRead): boolean {
   if (read.phase === "commentary") return false
   if (read.phase === "final_answer" || read.media) return read.media || read.text.length > 0
   return (read.text.length >= SUBSTANTIVE || structured(read.text)) && !isProgressNote(read.text)
@@ -114,7 +114,7 @@ export function isSubstantive(read: ReplyRead): boolean {
 const isSignOff = (read: ReplyRead) => !read.media && read.text.length <= SIGN_OFF && !structured(read.text)
 
 /** What one stretch shows: where its answer begins, what else stays drawn under its closed fold, what isn't drawn at all. */
-export interface StretchAnswer {
+interface StretchAnswer {
   /** The first section of the answer: everything from here to the stretch's end is drawn as messages. */
   answer: number
   /** Sections before `answer` drawn under the closed fold: replies the old rule hid. */

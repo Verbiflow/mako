@@ -16,7 +16,7 @@ import type { ScreenPointer } from "../contracts/desktop-channel.js"
  * With neither, the action goes at once and only pays for this request's round trip.
  */
 
-export interface NativePointersOptions {
+interface NativePointersOptions {
   /** Whether the desk shows this Thread's preview to someone now. */
   watching(conversationId: string): boolean
   /** A move for the desk's preview card. */

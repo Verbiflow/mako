@@ -5,7 +5,7 @@ import type { MethodTable } from "../base/methods.js"
 import type { UnknownKind } from "../base/native-unknown.js"
 import type { UnreadReport, UnreadRow } from "../contracts/unread-records.js"
 
-export interface UnreadSources {
+interface UnreadSources {
   /** The views folder, whose index holds every decoded session's unread records. */
   views: string
   /** The record store's folder, which names the version that wrote each record. */

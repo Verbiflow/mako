@@ -67,7 +67,7 @@ export function useSetupLeft(): number {
 }
 
 /** Keeps `setupLeftStore` current; mounted with the rail. */
-export function useFollowSetupLeft(): number {
+function useFollowSetupLeft(): number {
   const left = useSetupLeft()
   useEffect(() => setupLeftStore.set({ left }), [left])
   return left

@@ -290,11 +290,6 @@
    */
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-swift: cubic-bezier(0.2, 0, 0, 1);
-
-  /* The tool-status label spring; surfaces may retune locally. */
-  --tool-motion-spring: 480ms;
-  --tool-motion-fade: 240ms;
-  --tool-motion-blur: 2px;
 }
 
 :root {
@@ -677,6 +672,29 @@ diffs-container {
     height: 100%;
   }
 
+  /* The last desk's copy, over the page until the live desk has drawn (desk/desk-snapshot.ts). Still: it's a picture. */
+  #desk-snapshot {
+    position: fixed;
+    inset: 0;
+    z-index: 2147483647;
+    overflow: hidden;
+    background: var(--background);
+  }
+
+  #desk-snapshot *,
+  #desk-snapshot *::before,
+  #desk-snapshot *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+
+  /* A fresh copy has no remembered sizes: skipped rows would stand at their placeholders and cut its scroll short. */
+  /* Its scrollbars would show as just scrolled: the live desk's have faded by the time it's left. */
+  #desk-snapshot * {
+    content-visibility: visible !important;
+    scrollbar-width: none !important;
+  }
+
   body {
     margin: 0;
     background: var(--background);
@@ -733,12 +751,6 @@ diffs-container {
   button:disabled,
   [aria-disabled="true"] {
     cursor: not-allowed;
-  }
-
-  /* A drag handle should say which way it moves before it is grabbed. */
-  [data-panel-resize-handle-id],
-  .resize-x {
-    cursor: ew-resize;
   }
 
   /* The title strip is draggable, so it must not offer a text caret. */
@@ -894,23 +906,6 @@ diffs-container {
     min-width: 0 !important;
   }
 
-  /*
-   * Glass. A preview floating over the transcript is a pane of frosted
-   * glass rather than a framed card: the scene behind shows through
-   * blurred, one specular rim catches light along the top edge, and the
-   * caption is a strip of the same material laid over the image instead
-   * of a bar beneath it. No border — the elevation ring is the edge.
-   */
-  .glass-panel {
-    background: color-mix(in oklab, var(--popover) 76%, transparent);
-    -webkit-backdrop-filter: blur(24px) saturate(1.4);
-    backdrop-filter: blur(24px) saturate(1.4);
-    box-shadow:
-      var(--elevation-floating),
-      inset 0 0 0 0.5px var(--hairline),
-      inset 0 1px 0 0 var(--glass-rim);
-  }
-
   .glass-control {
     background: color-mix(in oklab, var(--popover) 70%, transparent);
     -webkit-backdrop-filter: blur(12px) saturate(1.3);
@@ -948,15 +943,6 @@ diffs-container {
       animation: none;
       transition: none;
     }
-  }
-
-  /* Hairlines drawn at half a pixel, outside the border box. */
-  .hairline-t {
-    box-shadow: inset 0 0.5px 0 0 var(--hairline);
-  }
-
-  .hairline-b {
-    box-shadow: inset 0 -0.5px 0 0 var(--hairline);
   }
 
   /*
@@ -1549,6 +1535,16 @@ diffs-container {
   --lm-ink: var(--foreground);
   --lm-face: var(--sea);
 }
+/*
+ * A mark that moves is a layer of its own. Its fin moves on the compositor, and its badge, painted over the fin, has to
+ * be a layer above it. Chromium tests what paints after a running transform animation against an unbounded rect, so
+ * the badge's layer took in everything after it on the desk that it could touch: on the working Apex one layer the size
+ * of the window, 16 MB of tiles, and 37 panes promoted for overlap (`npm run audit:desk -- --phases layers`). Held in a
+ * layer of the mark's own, the overlap stays inside the mark: renderer tiles 153 → 113 MB.
+ */
+.live-mark:is([data-live-mark="working"], [data-live-mark="background"], [data-live-mark="starting"], [data-live-mark="needs"], [data-live-mark="lead"]) {
+  will-change: transform;
+}
 /* The harness, secondary: a square badge cut out of the corner. */
 .live-mark-badge {
   position: absolute;
@@ -2026,42 +2022,78 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 .ref-token[data-pending] { opacity: 0.6; }
 /* A sigil or bracket the reference was typed with, kept for the caret's sake but not read. */
 .ref-token .ref-sigil { color: var(--faint); }
-.ref-token .ref-bracket { color: transparent; }
 
 /*
- * Loading text, and the words of a call while it runs. A crest of light
- * sweeps through the words, rests, and sweeps again: one gradient clipped to
- * the text, so a label is one element however long it is and however many
- * parts it has. Its parts take the sweep's paint, not their own colour. How
- * far across the crest is, 0 to 1, is `--shimmer-at`, which the sweep's clock moves in 30 steps
- * a cycle, and only while `observeVisibleAnimation` says the label is on screen
- * (`src/lib/motion-steps.ts`): as a CSS animation the same steps cost a
- * restyle and a repaint every frame. Reduced motion draws the words still,
- * each part in its own colour.
+ * Loading text, and the words of a call while it runs. A crest of light sweeps through the words, rests, and sweeps
+ * again, entirely on the compositor: the label's words in the muted ink, and over them a copy in full ink seen through a
+ * 4.5rem window (`.shimmer-crest`, masked soft at both edges) that slides across the label while the copy inside it
+ * slides back by as much, so the copy stays on the words and only the window moves. Two transforms, nothing restyled or
+ * repainted a frame, where the gradient this replaced (`background-position` under `background-clip: text`) repainted
+ * its label and every layer under it ten times a second: 51 paints a second on the working Apex, 7 without it
+ * (`npm run audit:desk -- --phases layers`). It moves only while `observeVisibleAnimation` says the label is on screen,
+ * stepped 30 a second with every other loop (`motion-steps.ts`), and is a layer of its own while it moves, so its
+ * running transform never makes what paints after it a layer too. Its parts take the sweep's ink, not their own colour;
+ * reduced motion draws the words still, each part in its own colour.
  */
 
 .shimmer-text {
   color: var(--muted-foreground);
 }
+.shimmer-crest {
+  display: none;
+}
 
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   .shimmer-text {
-    color: transparent;
-    background-image:
-      linear-gradient(to right, transparent, var(--foreground), transparent),
-      linear-gradient(var(--muted-foreground), var(--muted-foreground));
-    background-size:
-      4.5rem 100%,
-      100% 100%;
-    background-repeat: no-repeat;
-    background-position:
-      calc(var(--shimmer-at, 0) * (100% + 9rem) - 4.5rem) 0,
-      0 0;
-    -webkit-background-clip: text;
-    background-clip: text;
+    position: relative;
+    will-change: var(--visible-animation-will-change, auto);
+  }
+  /* A box for the window to fill, unless the label asks for its own (`flex`, from a utility, which outranks a layer). */
+  @layer components {
+    .shimmer-text {
+      display: inline-block;
+    }
   }
   .shimmer-text * {
-    color: transparent;
+    color: var(--muted-foreground);
+  }
+  .shimmer-text .shimmer-crest {
+    position: absolute;
+    inset: 0;
+    display: block;
+    pointer-events: none;
+    user-select: none;
+    mask: linear-gradient(to right, transparent, black, transparent) center / 4.5rem 100% no-repeat;
+    animation: shimmer-crest 2.2s linear infinite;
+  }
+  .shimmer-text .shimmer-crest-words {
+    position: absolute;
+    inset: 0;
+    animation: shimmer-crest-words 2.2s linear infinite;
+  }
+  .shimmer-text .shimmer-crest,
+  .shimmer-text .shimmer-crest * {
+    color: var(--foreground);
+    animation-play-state: var(--visible-animation-state, running);
+  }
+}
+/* The window's centre runs from 2.25rem before the words to 2.25rem past them in the first 64% of a cycle, then rests. */
+@keyframes shimmer-crest {
+  from {
+    transform: translateX(calc(-50% - 2.25rem));
+  }
+  64%,
+  to {
+    transform: translateX(calc(50% + 2.25rem));
+  }
+}
+@keyframes shimmer-crest-words {
+  from {
+    transform: translateX(calc(50% + 2.25rem));
+  }
+  64%,
+  to {
+    transform: translateX(calc(-50% - 2.25rem));
   }
 }
 
@@ -2307,32 +2339,6 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 }
 
 /*
- * A label that changes in place — "Reading…" becoming "Read" — as one
- * object rather than two elements swapping. Both labels stack in a single
- * grid cell; the container springs its width (interpolate-size lets `auto`
- * animate) while the labels crossfade, with the blur resolving before the
- * fade so the incoming text sharpens as it lands.
- */
-.status-swap {
-  display: inline-grid;
-  width: auto;
-  transition: width var(--tool-motion-spring) var(--ease-out);
-}
-
-.status-swap > * {
-  grid-area: 1 / 1;
-  transition:
-    opacity var(--tool-motion-fade) var(--ease-out),
-    filter calc(var(--tool-motion-fade) * 0.8) var(--ease-out);
-}
-
-.status-swap > [data-stale] {
-  opacity: 0;
-  filter: blur(calc(var(--tool-motion-blur) * 0.45));
-  pointer-events: none;
-}
-
-/*
  * Edge fades are toggled by the existing scroll handlers. Chromium otherwise
  * recomputes scroll-driven animation styles every frame while nothing moves.
  */
@@ -2348,37 +2354,6 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 
 [data-estimated-paragraph] {
   content-visibility: auto;
-}
-
-/*
- * A streaming answer's reveal (stream-reveal.ts): the text is in the page as it lands, drawn transparent until its
- * turn in the reveal comes, then at a few steps toward its own colour. Custom highlights over the text nodes that are
- * there: nothing is added to the page for it. Only under a root revealing now (`data-stream-reveal`): a highlight rule
- * for every element made each restyle of the page compute five highlight styles for each element it touched.
- */
-[data-stream-reveal]::highlight(mako-reveal-hidden),
-[data-stream-reveal] ::highlight(mako-reveal-hidden) {
-  color: transparent;
-}
-
-[data-stream-reveal]::highlight(mako-reveal-0),
-[data-stream-reveal] ::highlight(mako-reveal-0) {
-  color: color-mix(in oklab, var(--foreground) 20%, transparent);
-}
-
-[data-stream-reveal]::highlight(mako-reveal-1),
-[data-stream-reveal] ::highlight(mako-reveal-1) {
-  color: color-mix(in oklab, var(--foreground) 45%, transparent);
-}
-
-[data-stream-reveal]::highlight(mako-reveal-2),
-[data-stream-reveal] ::highlight(mako-reveal-2) {
-  color: color-mix(in oklab, var(--foreground) 70%, transparent);
-}
-
-[data-stream-reveal]::highlight(mako-reveal-3),
-[data-stream-reveal] ::highlight(mako-reveal-3) {
-  color: color-mix(in oklab, var(--foreground) 88%, transparent);
 }
 
 .scroll-fade-scroller[data-preserve-scroll] .contain-turn,
@@ -2464,12 +2439,6 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 
   .skeleton::after {
     display: none;
-  }
-
-  .status-swap,
-  .status-swap > * {
-    transition: opacity 120ms ease !important;
-    filter: none;
   }
 }
 
@@ -3060,11 +3029,7 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 .agent-surface:has(.composer-input:focus) .ocean-light .ocean-engraving,
 .agent-surface:has(.composer-input:focus) .ocean-grain,
 .agent-surface:has(.composer-input:focus) .ocean-fin-glint,
-.agent-surface:has(.composer-input:focus) .aurora-band,
-.ocean-preview:has(textarea:focus) .ocean-light,
-.ocean-preview:has(textarea:focus) .ocean-light .ocean-engraving,
-.ocean-preview:has(textarea:focus) .ocean-grain,
-.ocean-preview:has(textarea:focus) .ocean-fin-glint {
+.agent-surface:has(.composer-input:focus) .aurora-band {
   animation-play-state: paused;
 }
 
@@ -3110,33 +3075,6 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   .ocean-light, .ocean-light .ocean-engraving, .ocean-grain, .ocean-fin-glint, .aurora-band { animation: none; }
 }
 
-.ocean-preview {
-  position: relative;
-  isolation: isolate;
-  height: 440px;
-  overflow: hidden;
-  background: var(--surface);
-  border: 1px solid var(--hairline);
-}
-
-.ocean-preview .ocean-scene {
-  bottom: 0;
-}
-
-.ocean-preview .ocean-engraving,
-.ocean-preview .ocean-fin {
-  bottom: 0;
-}
-
-.ocean-preview-selected {
-  height: 100%;
-  border: 0;
-}
-
-.ocean-preview-controls {
-  transition: border-color 120ms var(--ease-out), background-color 120ms var(--ease-out);
-}
-
 .usage-dither {
   background-color: color-mix(in srgb, var(--foreground) 10%, transparent);
   background-image: radial-gradient(var(--faint) 0.6px, transparent 0.7px);
@@ -3168,7 +3106,6 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
    ring survived only as a bracket on the chip's right edge. */
 .composer-routing :focus-visible,
 .composer-status :focus-visible,
-.terminal-tabs :focus-visible,
 [data-side-rail] :focus-visible {
   outline-width: 1.5px;
   outline-offset: -1.5px;
@@ -3176,13 +3113,13 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 
 /* The row hides its scrollbar; the edge that still hides a control fades
    so the cut is visible. */
-:is(.composer-routing, .composer-status, .terminal-tabs, .attachment-strip)[data-overflow="end"] {
+:is(.composer-routing, .composer-status, .attachment-strip)[data-overflow="end"] {
   mask-image: linear-gradient(to right, black calc(100% - 28px), transparent);
 }
-:is(.composer-routing, .composer-status, .terminal-tabs, .attachment-strip)[data-overflow="start"] {
+:is(.composer-routing, .composer-status, .attachment-strip)[data-overflow="start"] {
   mask-image: linear-gradient(to right, transparent, black 28px);
 }
-:is(.composer-routing, .composer-status, .terminal-tabs, .attachment-strip)[data-overflow="both"] {
+:is(.composer-routing, .composer-status, .attachment-strip)[data-overflow="both"] {
   mask-image: linear-gradient(to right, transparent, black 28px, black calc(100% - 28px), transparent);
 }
 

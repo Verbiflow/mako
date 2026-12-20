@@ -27,7 +27,7 @@ export { declareTraceMethods, TraceService, type TraceAccountDevice, type TraceD
 export { MAKO_BUNDLE_ID, type MAKO_GRANT_SERVICES, desktopLaunchEnvironment, hostReplacementPending } from "./local-update-installer.js"
 
 /** The live conversations, as a quit, restart or install waits for and stops them. */
-export interface LiveWork {
+interface LiveWork {
   lifecycleWork(): LifecycleWork[]
   /** Conversations whose turn is over and whose harness still runs processes: what the action would stop beside turns. */
   lifecycleBackground(): LifecycleBackground[]
@@ -51,7 +51,7 @@ export interface NativeRuns {
   abort(path: string, token: string): void
 }
 
-export interface ApplicationDependencies {
+interface ApplicationDependencies {
   live: LiveWork
   native: NativeQueue
   nativeRuns: NativeRuns
@@ -63,8 +63,10 @@ export interface ApplicationDependencies {
   /** Stops this host for a client's quit, restart or update, once its work allows. */
   finish(action: LifecycleAction, install?: () => void): void
   wake: WakeWatch
-  /** The Mac is going to sleep (`suspend`) or shutting down, as the desktop app hears it: said to the cloud while it can be. */
-  /** Answers once what this Mac does as it goes is done: a shutdown's handoff, its hold at most (`machineLeaving`). */
+  /**
+   * The Mac is going to sleep (`suspend`) or shutting down, as the desktop app hears it: said to the cloud while it can be.
+   * Answers once what this Mac does as it goes is done: a shutdown's handoff, its hold at most (`machineLeaving`).
+   */
   leaving(source: "suspend" | "shutdown"): Promise<void>
   jobs: HostJobs
   /** On while any client is subscribed to events; the lifecycle is published only to subscribers. */

@@ -8,14 +8,14 @@
  * paths on a 16-unit grid: `ink` layers at full strength, `soft` ones at half, `line` ones stroked. Mako's corners are
  * square, so the tile is too, and a square in the rail is always a project.
  */
-export interface GeneratedIcon {
+interface GeneratedIcon {
   id: GeneratedIconId
   /** The tile's oklch hue. */
   hue: number
   layers: readonly IconLayer[]
 }
 
-export type IconLayer = readonly [tone: "ink" | "soft" | "line" | "soft-line", d: string]
+type IconLayer = readonly [tone: "ink" | "soft" | "line" | "soft-line", d: string]
 
 export const GENERATED_ICON_IDS = [
   "arc", "split", "orbit", "bars", "kite", "grid", "wave", "rise",
@@ -80,13 +80,13 @@ export function generatedIcon(id: GeneratedIconId): GeneratedIcon {
 }
 
 /** Where a project's picture came from, for its tip and Settings. */
-export type ProjectImageSource = "repository" | "github"
+type ProjectImageSource = "repository" | "github"
 
 export type ProjectIcon =
   | { kind: "image"; src: string; source: ProjectImageSource }
   | { kind: "generated"; icon: GeneratedIcon; chosen: boolean }
 
-export interface ProjectIconFacts {
+interface ProjectIconFacts {
   /** `projectIdentity` of the project. */
   identity: string
   /** The person's choice for it (`rail.projectIcons`), when they made one this build reads. */

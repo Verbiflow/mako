@@ -29,7 +29,7 @@ import { localWords } from "@mako/protocol/computer-words"
 const PREFIX = "host."
 
 export type { HostChannel }
-export type HostOperation = { channel: HostChannel; replay: HostCallReplay }
+type HostOperation = { channel: HostChannel; replay: HostCallReplay }
 
 export function hostOperationName(channel: string): string {
   return PREFIX + channel.slice("mako:".length)
@@ -86,8 +86,8 @@ export function toHostOperation(channel: string, input: Payload, options: {
   return operation
 }
 
-export type HostCallRequest = { kind: "call"; channel: HostChannel; args: unknown[]; history: boolean }
-export type HostCallRefusal = { kind: "refused"; problem: Problem }
+type HostCallRequest = { kind: "call"; channel: HostChannel; args: unknown[]; history: boolean }
+type HostCallRefusal = { kind: "refused"; problem: Problem }
 
 /** The call an operation asks for, its input decoded once; the call's own schema checks its arguments. */
 export function fromHostOperation(operation: Operation): HostCallRequest | HostCallRefusal {

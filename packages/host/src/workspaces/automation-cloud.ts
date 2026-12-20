@@ -53,7 +53,7 @@ import { localWords } from "@mako/protocol/computer-words"
  */
 
 /** How often, besides when one of the account's runs was skipped, what it stopped firing is read. */
-export const ISSUES_EVERY_MS = 5 * 60_000
+const ISSUES_EVERY_MS = 5 * 60_000
 
 /** The account's automations calls, through this Mac's device sign-in (`CloudAccount`). */
 export interface AutomationCloudApi {
@@ -79,19 +79,19 @@ export interface AutomationCloudApi {
 }
 
 /** The device that registers an automation, as the account keeps each one that does. */
-export interface RegisteringDevice {
+interface RegisteringDevice {
   id?: string
   name: string
 }
 
 /** A project's GitHub repository, as the account names it: its stable key, and what a cloud run clones. */
-export interface ProjectRepository {
+interface ProjectRepository {
   key: string
   /** Absent for one the account holds under the person's own key (`heldUnderPerson`), whose runs bring their own. */
   repository?: { url: string; branch?: string }
 }
 
-export interface AutomationCloudDeps {
+interface AutomationCloudDeps {
   /** The account's calls, while this Mac is signed in to one with the cloud; undefined otherwise. */
   api(): AutomationCloudApi | undefined
   automations: Automations
@@ -122,7 +122,7 @@ export interface AutomationCloudDeps {
 const KEY_MS = 5 * 60_000
 
 /** How long after a cloud run ends its Thread's host is still asked for its agent's proposals. */
-export const PROPOSALS_AFTER_RUN_MS = 60 * 60_000
+const PROPOSALS_AFTER_RUN_MS = 60 * 60_000
 const ForwardedSchema = z.lazy(() => z.array(AutomationProposalSchema).max(200))
 
 /**
@@ -152,7 +152,7 @@ function folderKey(device: string, project: string): string {
  * Whether the account holds it under the person's own key (`USER_AUTOMATIONS`), with no repository of its own: Fix
  * failing checks, whose every run is a pull request's, in that pull request's repository.
  */
-export function heldUnderPerson(project: string, definition: AutomationDefinition): boolean {
+function heldUnderPerson(project: string, definition: AutomationDefinition): boolean {
   return project === USER_AUTOMATIONS && definition.triggers.every((trigger) => trigger.kind === "pull-checks")
 }
 

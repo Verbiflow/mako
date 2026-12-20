@@ -41,7 +41,7 @@ function caller(): AgentCaller {
 }
 
 /** `mako thread move <to>`'s input, from its arguments. */
-export function threadMoveInput(argv: string[]): ThreadsMoveInput {
+function threadMoveInput(argv: string[]): ThreadsMoveInput {
   const { values, positionals } = parseArgs({ args: argv, allowPositionals: true, options: OPTIONS })
   const [, , to, ...name] = positionals
   const base = { clientKey: values.key ?? randomUUID(), ...(values.conversation && { conversation: values.conversation }) }

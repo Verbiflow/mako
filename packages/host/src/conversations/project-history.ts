@@ -260,7 +260,7 @@ export function projectHistory(deps: ThreadHistoryDeps, excerpt: (entry: Entry, 
       const sessions: { thread: string; session: string; activity: string; source?: string; harness: string; title?: string }[] = []
       let at = 0
       while (at < ordered.length && sessions.length < Math.min(input.limit ?? LIST_LIMIT, LIST_LIMIT)) {
-        const itemAt = ordered[at]!
+        const itemAt = ordered[at]
         if (page?.next && order(itemAt, page.next) > 0) break
         at++
         const { session, thread, activity } = itemAt

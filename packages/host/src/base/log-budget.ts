@@ -1,7 +1,7 @@
 import type { LogFields, LogLevel } from "@mako/sessions/process-log"
 
 /** How long one summarized logger's window lasts: its first line in it is written whole, the rest counted. */
-export const LOG_BUDGET_WINDOW_MS = 5 * 60_000
+const LOG_BUDGET_WINDOW_MS = 5 * 60_000
 
 /**
  * The loggers (a scope and a message) that are periodic totals, not steps of a request: the only lines ever summarized.
@@ -36,7 +36,7 @@ const KEPT_OUTCOMES: ReadonlySet<string> = new Set(["failed", "refused", "error"
 /** Fields a summary reports the largest of, so a slow one among those not written still shows. */
 const DURATIONS = ["durationMs", "elapsedMs", "ms"] as const
 
-export interface BudgetLine {
+interface BudgetLine {
   level: LogLevel
   scope: string
   message: string

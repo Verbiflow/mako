@@ -26,7 +26,7 @@ const WORK_PHRASES = [
 /** The most phrases a headline says. */
 const PHRASES = 3
 
-export interface WorkHeadline {
+interface WorkHeadline {
   /** The kinds of work it counts, for the summary's one glyph. */
   kinds: ToolKind[]
   /** What failed and stayed failed, its first phrase: "2 commands failed (exit 1)", "a command and 2 other steps failed". */

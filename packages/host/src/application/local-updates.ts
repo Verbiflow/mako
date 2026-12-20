@@ -117,7 +117,7 @@ export const PACKAGED_APP_BYTES = 1e9
  */
 export const DISK_MARGIN_BYTES = 5e9
 
-export type DiskReader = (path: string) => Promise<{ bavail: number; bsize: number }>
+type DiskReader = (path: string) => Promise<{ bavail: number; bsize: number }>
 
 const gigabytes = (bytes: number) => `${(bytes / 1e9).toFixed(1)} GB`
 
@@ -196,7 +196,7 @@ const KeptReadySchema = z.lazy(() => z.object({
 /** A reading younger than this answers a check without fetching again; Check again and Build always fetch. */
 const FETCH_EVERY_MS = 60_000
 
-export interface LocalUpdateOptions {
+interface LocalUpdateOptions {
   /**
    * Pass `MAKO_BUILD_SOURCE` to the build. Updaters released before
    * it was added never passed it; `test:settings-build --as-installed-updater`
@@ -212,7 +212,7 @@ export interface LocalUpdateOptions {
   writers?: Writers
 }
 
-export interface CandidateMaker {
+interface CandidateMaker {
   package(checkout: string, output: string, env: NodeJS.ProcessEnv): Promise<void>
   verify(app: string): Promise<BuildIdentity>
 }
@@ -725,7 +725,7 @@ export class LocalUpdates {
 }
 
 /** What `runUpdateChecks` runs in, and where it reports which step it's on. */
-export interface UpdateCheckRun {
+interface UpdateCheckRun {
   npm: string
   checkout: string
   env: NodeJS.ProcessEnv
@@ -757,7 +757,7 @@ export async function runUpdateChecks(run: UpdateCheckRun): Promise<UnsurePerfor
  * settle come back as the update's caveat. A checkout from before verdicts
  * writes none; its exit code says it all.
  */
-export async function checkPerformance(npm: string, checkout: string, script: string, env: NodeJS.ProcessEnv, folder: string, revision: string | undefined): Promise<UnsurePerformance | undefined> {
+async function checkPerformance(npm: string, checkout: string, script: string, env: NodeJS.ProcessEnv, folder: string, revision: string | undefined): Promise<UnsurePerformance | undefined> {
   const file = join(folder, VERDICTS)
   await (await physicalFiles()).rm(file, { force: true })
   const started = Date.now()
@@ -999,7 +999,7 @@ async function checkLink(files: Awaited<ReturnType<typeof physicalFiles>>, root:
 }
 
 /** Every link under `folder`'s node_modules resolves inside `folder`. */
-export async function checkDependencyLinks(folder: string): Promise<void> {
+async function checkDependencyLinks(folder: string): Promise<void> {
   const files = await physicalFiles()
   const root = await files.realpath(folder)
   const pending = [join(root, "node_modules")]

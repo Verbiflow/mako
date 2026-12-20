@@ -8,7 +8,7 @@ import { harnessLabel } from "@/lib/harness-label"
 /** `/btw` or `/side` and the words after it, as the composer's own command. */
 const SIDE_LINE = /^\/(?:btw|side)(?:\s+([\s\S]*))?$/
 
-export type SideLine = { kind: "open" } | { kind: "ask"; question: string } | { kind: "too-long"; length: number }
+type SideLine = { kind: "open" } | { kind: "ask"; question: string } | { kind: "too-long"; length: number }
 
 /** What a draft asks of the side conversation, or null when it is an ordinary message. */
 export function readSideLine(draft: string): SideLine | null {
@@ -27,14 +27,14 @@ interface SidePanelState {
   focus: number
 }
 
-export const sidePanelStore = createStore<SidePanelState>({ open: new Set(), focus: 0 })
+const sidePanelStore = createStore<SidePanelState>({ open: new Set(), focus: 0 })
 export const useSidePanel = createHook(sidePanelStore)
 
-export function openSidePanel(key: string): void {
+function openSidePanel(key: string): void {
   sidePanelStore.set(({ open, focus }) => ({ open: new Set(open).add(key), focus: focus + 1 }))
 }
 
-export function focusSidePanel(): void {
+function focusSidePanel(): void {
   sidePanelStore.set(({ focus }) => ({ focus: focus + 1 }))
 }
 
@@ -48,7 +48,7 @@ export function forgetSidePanel(key: string): void {
 }
 
 /** The live conversation a side question goes to, or why there isn't one. */
-export function sideRoute(): { kind: "conversation"; key: string } | { kind: "elsewhere"; reason: string } {
+function sideRoute(): { kind: "conversation"; key: string } | { kind: "elsewhere"; reason: string } {
   const conversation = activeAcp(acpStore.get())
   const live = activeLiveAcp(acpStore.get())
   const viewing = threadsStore.get().viewing?.ref

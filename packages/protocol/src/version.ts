@@ -81,9 +81,6 @@ export const ACTIVITY_VERSION = 2
 /** The first link version a gateway may ask a runtime for media on; a runtime that agreed less is never asked. */
 export const MEDIA_VERSION = 3
 
-/** The link version whose `listing` frame a gateway takes and drops: runtimes from 2026-10-24 that speak 4 send it. */
-export const LISTING_VERSION = 4
-
 /** The first link version a runtime may send `sessions` on; a gateway that agreed less never sees one. */
 export const SESSIONS_VERSION = 5
 

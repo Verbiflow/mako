@@ -22,7 +22,6 @@ import { ListCard, Segmented } from "@/components/ui/kit"
 import { PoolMeter } from "@/components/usage/pool-meter"
 import { UsageChart } from "@/components/settings/usage-chart"
 import type { UsageSeries } from "@/components/settings/usage-figures"
-import { GatewayError } from "./gateway"
 import { useWebClient } from "./client"
 import { useAccountList } from "./account-list"
 import { macCall } from "./start"
@@ -30,7 +29,7 @@ import { WebHarnessIcon } from "./harness-icon"
 import { webHarnessLabel } from "./labels"
 import { Group, Row } from "./settings-rows"
 
-export type UsageRead = { kind: "asking" } | { kind: "read"; answer: AccountUsageAnswer; at: number } | { kind: "none"; at: number } | { kind: "failed"; why: string }
+export type UsageRead = { kind: "asking" } | { kind: "read"; answer: AccountUsageAnswer; at: number } | { kind: "failed"; why: string }
 
 /** How long after telling the account's hosts it looks the screen reads the account again: their round and upload. */
 const LOOKED_READ_MS = 6_000
@@ -56,7 +55,7 @@ export function UsageSettings() {
       client.gateway.rest("GET", ACCOUNT_USAGE_PATH).then(
         (body) => current && setRead({ kind: "read", answer: AccountUsageAnswerSchema.parse(body), at: Date.now() }),
         // A read again that fails keeps what the screen shows; only the first says so.
-        (error) => current && setRead((shown) => shown.kind === "read" ? shown : error instanceof GatewayError && error.status === 404 ? { kind: "none", at: Date.now() } : { kind: "failed", why: errorMessage({ error }) })
+        (error) => current && setRead((shown) => shown.kind === "read" ? shown : { kind: "failed", why: errorMessage({ error }) })
       )
     const macs = hosts ? hosts.split(" ") : []
     let later: ReturnType<typeof setTimeout> | undefined
@@ -109,7 +108,7 @@ export function UsageFrame({ onBack, children }: { onBack: () => void; children:
         </button>
         <h1 className="flex-1 text-ui font-semibold">Usage</h1>
       </header>
-      <div className="web-scroll min-h-0 flex-1 overflow-y-auto px-4 pb-[calc(env(safe-area-inset-bottom)+24px)]">
+      <div className="web-scroll min-h-0 flex-1 overflow-y-auto px-4 pb-[calc(var(--safe-bottom,env(safe-area-inset-bottom))+24px)]">
         <div className="mx-auto flex max-w-[560px] flex-col gap-7 pt-3">
           {children}
         </div>
@@ -133,11 +132,10 @@ export function UsageScreen({ read }: { read: UsageRead }) {
   const [span, setSpan] = useState<AccountUsageWindow>("month")
   if (read.kind === "asking") return <Group title="Usage"><Row label="Reading your account's usage…" /></Group>
   if (read.kind === "failed") return <Group title="Usage"><Row label="Usage couldn't be read" detail={read.why} /></Group>
-  const answer = read.kind === "read" ? read.answer : { places: [] }
   return (
     <>
-      <PlanLimits limits={latestLimits(answer)} now={read.at} />
-      <Spend answer={answer} now={read.at} span={span} onSpan={setSpan} />
+      <PlanLimits limits={latestLimits(read.answer)} now={read.at} />
+      <Spend answer={read.answer} now={read.at} span={span} onSpan={setSpan} />
     </>
   )
 }

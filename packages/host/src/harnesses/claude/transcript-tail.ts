@@ -277,7 +277,7 @@ export class ClaudeRequests {
 }
 
 /** How long a model request waits for a notification Claude Code queued to be written into the turn: about one flush of its writer. */
-export const TAKE_IN_WAIT_MS = 750
+const TAKE_IN_WAIT_MS = 750
 
 /**
  * What Claude Code took in for a model request that is starting, which it

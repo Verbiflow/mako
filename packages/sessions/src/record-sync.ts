@@ -64,17 +64,17 @@ export class RecordSyncConflictError extends Error {
  * call sent more than once counts once, its tries in `tries` and what ended each in `failures`; the slowest names its
  * correlation ID, under which the gateway logged each of its tries.
  */
-export const SyncCallsSchema = z.lazy(() => z.object({
+const SyncCallsSchema = z.lazy(() => z.object({
   count: z.number(), ms: z.number(),
   tries: z.number().optional(),
   failures: z.array(z.string()).optional(),
   slowest: z.object({ ms: z.number(), correlationId: z.string() }).optional(),
 }))
 /** A call this slow names its correlation ID where the exchange is described. */
-export const SLOW_CALL_MS = 2_000
+const SLOW_CALL_MS = 2_000
 /** The most failed tries an exchange's report keeps of one kind of call. */
 const FAILURES_KEPT = 4
-export const SyncReportSchema = z.object({
+const SyncReportSchema = z.object({
   versions: z.number(), held: z.number(), chunks: z.number(), bytes: z.number(), requests: z.number(), ms: z.number(),
   /** Each kind of call to the remote, with its time; with `queuedMs`, what says where an exchange's time went. */
   calls: z.record(z.string(), SyncCallsSchema).optional(),

@@ -5,10 +5,8 @@ import { SnapshotCatalog, SnapshotGroupSchema as GroupSchema, type SnapshotGroup
 import { SnapshotCatalogWriter } from "./snapshot-catalog-writer.js"
 import type { SnapshotSettlement } from "../contracts/snapshot-budget.js"
 import { createHash, randomUUID } from "node:crypto"
-import {
-  existsSync,
-  mkdirSync,
-} from "node:fs"
+import { mkdirSync } from "node:fs"
+import { present } from "../base/present.js"
 import {
   copyFile,
   lstat,
@@ -61,6 +59,7 @@ import {
 import { copyGitIndex } from "./index-copy.js"
 import type { FileHistory, HistoryRead } from "./watch-backend.js"
 import type { HistoryMark } from "../contracts/watcher-child.js"
+import { gitRoot } from "../tools/index.js"
 const OperationSchema = z.lazy(() => z.object({
   plan: RewindPlanSchema,
   backupId: z.string().uuid(),
@@ -154,14 +153,6 @@ interface Taken {
   whole: boolean
 }
 
-/** The nearest folder at or above `folder` that holds a `.git`: where Git puts a working tree's top. */
-function checkoutAbove(folder: string): string | undefined {
-  for (let dir = folder; ; dir = dirname(dir)) {
-    if (existsSync(join(dir, ".git"))) return dir
-    if (dirname(dir) === dir) return undefined
-  }
-}
-
 /**
  * What an index stages, by mode, object and path, from its `ls-files --stage -v -z` listing: the same listing without
  * each entry's tag (`ls-files --stage -z`), so its stat cache and its flags are left out.
@@ -216,10 +207,6 @@ function partId(forkId: string, part: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${"89ab"[Number.parseInt(hex[16]!, 16) % 4]}${hex.slice(17, 20)}-${hex.slice(20, 32)}`
 }
 
-export function expandBudgetSnapshotIds(db: DatabaseSync, ids: readonly string[]): Set<string> {
-  return new SnapshotCatalog(db).expand(ids)
-}
-
 /** What rewinds under way hold: their target, the state they expect, and their backup. */
 function restoreHolds(db: DatabaseSync): string[] {
   const held: string[] = []
@@ -230,15 +217,9 @@ function restoreHolds(db: DatabaseSync): string[] {
   return held
 }
 
-/** The same durable holds used by the host and its read-only storage preview. */
-export function protectedBudgetSnapshots(db: DatabaseSync, activeScopes: readonly string[] = []): Set<string> {
-  return heldSnapshots(new SnapshotCatalog(db), db, activeScopes)
-}
+/** What no prune may take: snapshots of scopes still running, and those rewinds under way hold. */
 function heldSnapshots(catalog: SnapshotCatalog, db: DatabaseSync, activeScopes: readonly string[]): Set<string> {
   return catalog.held(overlapsScopes(activeScopes), restoreHolds(db))
-}
-export function budgetSnapshotRecords(db: DatabaseSync): SnapshotRecord[] {
-  return [...new SnapshotCatalog(db).records()]
 }
 
 /** Submodules nested this deep are taken; deeper ones are left to their own repository. */
@@ -821,7 +802,7 @@ export class WorkspaceSnapshots {
    */
   private async toplevel(cwd: string): Promise<string> {
     const known = this.tops.get(cwd)
-    if (known && checkoutAbove(await realpath(cwd).catch(() => cwd)) === known) return known
+    if (known && await gitRoot(await realpath(cwd).catch(() => cwd)) === known) return known
     const top = await realpath((await this.snapshotGit(cwd, ["rev-parse", "--show-toplevel"])).trim())
     this.tops.delete(cwd)
     this.tops.set(cwd, top)
@@ -1195,13 +1176,13 @@ export class WorkspaceSnapshots {
 
   /** A repository and the submodules checked out in it, each its own repository. */
   private async withSubmodules(repository: string, depth: number): Promise<string[]> {
-    if (depth >= SUBMODULE_DEPTH || !existsSync(join(repository, ".gitmodules"))) return [repository]
+    if (depth >= SUBMODULE_DEPTH || !(await present(join(repository, ".gitmodules")))) return [repository]
     const listed = await this.snapshotGit(repository, ["config", "--file", ".gitmodules", "-z", "--get-regexp", "^submodule\\..*\\.path$"]).catch(() => "")
     const out = [repository]
     for (const entry of listed.split("\0")) {
       const path = entry.slice(entry.indexOf("\n") + 1)
       const folder = resolve(repository, path)
-      if (!entry || !foldersOverlap(repository, folder) || folder === repository || !existsSync(join(folder, ".git"))) continue
+      if (!entry || !foldersOverlap(repository, folder) || folder === repository || !(await present(join(folder, ".git")))) continue
       out.push(...(await this.withSubmodules(await realpath(folder), depth + 1)))
     }
     return out
@@ -1526,7 +1507,7 @@ export class WorkspaceSnapshots {
       const head = await this.head(scope)
       const split = reserve && (await readdir(gitDir)).some((name) => name.startsWith("sharedindex."))
       const copy = async () => {
-        if (!existsSync(userIndex)) return false
+        if (!(await present(userIndex))) return false
         if ((await lstat(userIndex)).size > Math.min(MAX_INDEX_BYTES, this.retention.maxSnapshotBytes))
           throw new Error("The checkpoint exceeds its object storage limit. No workspace files were changed.")
         await copyGitIndex(userIndex, index)
@@ -1921,7 +1902,7 @@ export class WorkspaceSnapshots {
   private async substituted(scope: string, tree: string, other: string, paths: readonly string[], stores: readonly string[], scratch: string): Promise<{ tree: string; stores: string[] }> {
     const repository = (await this.snapshotGit(scope, ["rev-parse", "--path-format=absolute", "--git-path", "objects"])).trim()
     const written = join(scratch, "objects")
-    mkdirSync(written, { recursive: true, mode: 0o700 })
+    await mkdir(written, { recursive: true, mode: 0o700 })
     const objects = { write: written, read: [repository, ...stores] }
     const index = join(scratch, `substituted-${randomUUID()}`)
     await this.snapshotGit(scope, ["read-tree", tree], index, undefined, objects)
@@ -1970,7 +1951,7 @@ export class WorkspaceSnapshots {
         if (
           targetFiles.has(path) &&
           !currentFiles.has(path) &&
-          existsSync(join(target.scope, path)) &&
+          await present(join(target.scope, path)) &&
           !(await this.ownedDirectory(target.scope, path, currentFiles))
         )
           throw new Error(
@@ -1983,7 +1964,7 @@ export class WorkspaceSnapshots {
       // The current state's own working index knows each file's stat, so Git rewrites only the files that differ;
       // an index read from its tree knows none, and Git would read every file again.
       const working = join(this.root, current.id, "working-index")
-      if (existsSync(working)) await copyGitIndex(working, index)
+      if (await present(working)) await copyGitIndex(working, index)
       else
         await this.snapshotGit(
           target.scope,

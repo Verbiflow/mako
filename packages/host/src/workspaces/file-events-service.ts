@@ -55,7 +55,7 @@ export async function readFseventsd(known?: number): Promise<DaemonReading | und
 
 export type PrivilegedOutcome = { kind: "done"; stdout: string } | { kind: "cancelled" } | { kind: "failed"; message: string }
 /** Runs `command` as root once the person allows it; `prompt` is said in the dialog. */
-export type RunPrivileged = (command: string, prompt: string) => Promise<PrivilegedOutcome>
+type RunPrivileged = (command: string, prompt: string) => Promise<PrivilegedOutcome>
 
 /**
  * macOS's administrator password dialog, through `osascript`: the command
@@ -106,7 +106,7 @@ export function restartCommand(uid: number, temporary = EVIDENCE_TEMPORARY): str
 }
 
 /** The allocation counts `vmmap --summary` lists for fseventsd's two zones: what it holds, as objects and as path strings. */
-export interface ZoneCounts {
+interface ZoneCounts {
   DefaultMallocZone?: number
   PathStringZone?: number
 }

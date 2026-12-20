@@ -122,7 +122,7 @@ export async function refreshDaemonLoginJob(app: DaemonApp): Promise<void> {
  * didn't show proves nothing, so a job is never taken for another's on what
  * can't be read.
  */
-export function foreignDaemonJob(job: DaemonLoginJob, app: DaemonApp): ("program" | "script" | "version")[] {
+function foreignDaemonJob(job: DaemonLoginJob, app: DaemonApp): ("program" | "script" | "version")[] {
   const differs: ("program" | "script" | "version")[] = []
   if (job.program !== undefined && job.program !== headlessNodeExecutable()) differs.push("program")
   if (job.arguments !== undefined && !job.arguments.includes(daemonScript(app))) differs.push("script")
@@ -135,7 +135,7 @@ function launchdUid(): number {
 }
 
 /** What launchd holds for the job: whether it's loaded, its pid while it runs, and what it runs, as `launchctl print` shows it. */
-export interface DaemonLoginJob {
+interface DaemonLoginJob {
   loaded: boolean
   pid: number | null
   program?: string
@@ -151,7 +151,7 @@ export interface DaemonLoginJob {
  * they did in fact load or unload, which once left a job running for days
  * with its plist deleted and no host able to see it.
  */
-export async function daemonLoginJob(): Promise<DaemonLoginJob> {
+async function daemonLoginJob(): Promise<DaemonLoginJob> {
   if (!onMac()) return { loaded: false, pid: null }
   try {
     const { stdout } = await run("launchctl", ["print", `gui/${launchdUid()}/${LABEL}`])
@@ -162,7 +162,7 @@ export async function daemonLoginJob(): Promise<DaemonLoginJob> {
 }
 
 /** The pid, program, arguments and daemon build in `launchctl print`'s output; what it doesn't show stays unknown. */
-export function printedJob(stdout: string): Omit<DaemonLoginJob, "loaded"> {
+function printedJob(stdout: string): Omit<DaemonLoginJob, "loaded"> {
   const pid = /\bpid = (\d+)/.exec(stdout)
   const program = /^\tprogram = (.+)$/m.exec(stdout)?.[1]
   const block = (name: string) => new RegExp(`^\\t${name} = \\{\\n((?:\\t\\t.*\\n)*)\\t\\}`, "m").exec(stdout)?.[1]?.split("\n").filter(Boolean).map((line) => line.slice(2))
@@ -182,7 +182,7 @@ export async function daemonLoginProcess(): Promise<number | null> {
 }
 
 /** Unload the job and wait until launchd agrees it is gone. */
-export async function stopDaemonLoginJob(): Promise<void> {
+async function stopDaemonLoginJob(): Promise<void> {
   if (!onMac()) return
   await run("launchctl", ["bootout", `gui/${launchdUid()}/${LABEL}`]).catch(() => {})
   for (let attempt = 0; attempt < 20; attempt += 1) {

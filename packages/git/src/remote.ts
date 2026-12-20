@@ -30,7 +30,7 @@ export async function remote(repository: Repository, action: RemoteAction, expec
         throw new GitError({ kind: "moved", message: action === "continue" || action === "abort" ? "HEAD or branch changed. Refresh before continuing." : "HEAD or branch changed since you chose this action. Refresh and review the branch again." })
       switch (action) {
         case "pull": {
-          idle(repository)
+          await idle(repository)
           if (!status.head.upstream) throw new GitError({ message: "This branch has no upstream. Set one with Git before pulling." })
           if (status.head.ahead > 0 && status.head.behind > 0) throw new GitError({ message: "Both branches have new commits. Choose an explicit merge or rebase before pushing." })
           await repository.git.run({ cwd: repository.root, args: ["pull", "--ff-only", "--no-rebase", "--no-autostash", "--no-recurse-submodules"], timeoutMs: NETWORK_TIMEOUT_MS, signal })
@@ -38,7 +38,7 @@ export async function remote(repository: Repository, action: RemoteAction, expec
         }
         case "merge":
         case "merge_autostash": {
-          idle(repository)
+          await idle(repository)
           if (!status.head.upstream) throw new GitError({ message: "This branch has no upstream to merge." })
           await repository.git.run({ cwd: repository.root, args: ["fetch", "--all", "--no-recurse-submodules"], timeoutMs: NETWORK_TIMEOUT_MS, signal })
           await repository.git.run({ cwd: repository.root, args: ["merge", "--ff", "--no-edit", action === "merge_autostash" ? "--autostash" : "--no-autostash", "--", status.head.upstream], env: NO_EDITOR, timeoutMs: NETWORK_TIMEOUT_MS, signal })
@@ -46,13 +46,13 @@ export async function remote(repository: Repository, action: RemoteAction, expec
         }
         case "continue": {
           if (status.entries.some((entry) => entry.conflicted)) throw new GitError({ kind: "conflicts", message: "Resolve and stage the conflicted files before continuing." })
-          const operation = repository.operation()
+          const operation = await repository.operation()
           if (!operation) throw new GitError({ message: "There is no operation to continue." })
           await repository.git.run({ cwd: repository.root, args: [operation, "--continue"], env: NO_EDITOR, signal })
           return
         }
         case "abort": {
-          const operation = repository.operation()
+          const operation = await repository.operation()
           if (!operation) throw new GitError({ message: "There is no operation to abort." })
           await repository.git.run({ cwd: repository.root, args: [operation, "--abort"], env: NO_EDITOR, signal })
           return
@@ -64,8 +64,8 @@ export async function remote(repository: Repository, action: RemoteAction, expec
   })
 }
 
-function idle(repository: Repository): void {
-  if (repository.operation()) throw new GitError({ message: "Finish the current merge, rebase, or cherry-pick before changing branches or pulling." })
+async function idle(repository: Repository): Promise<void> {
+  if (await repository.operation()) throw new GitError({ message: "Finish the current merge, rebase, or cherry-pick before changing branches or pulling." })
 }
 
 /**
@@ -106,7 +106,7 @@ export async function fastForward(repository: Repository, expected: ExpectedHead
       const status = await repository.status()
       if (expected.branch !== status.head.branch || expected.head !== status.head.oid)
         throw new GitError({ kind: "moved", message: `${expected.branch} moved since it was read. Check again before updating.` })
-      idle(repository)
+      await idle(repository)
       const changed = status.entries.filter((entry) => !entry.untracked).length
       if (changed) throw new GitError({ kind: "local_changes", message: `${expected.branch} has uncommitted changes in ${changed === 1 ? "1 file" : `${changed} files`}.` })
       await repository.git.run({ cwd: repository.root, args: ["merge", "--ff-only", "--no-autostash", "--no-stat", to], timeoutMs: NETWORK_TIMEOUT_MS, signal })

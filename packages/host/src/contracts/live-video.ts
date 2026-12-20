@@ -14,7 +14,7 @@ import { ControlVideoBoxSchema } from "./control-video.js"
  *
  * Every unit reaches the host as one encoded `ControlVideoPacket`, and every key unit carries its `avcC`.
  */
-export const LiveVideoSourceSchema = z.lazy(() => z.discriminatedUnion("kind", [
+const LiveVideoSourceSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("frames") }).strict(),
   z.object({ kind: z.literal("page"), page: z.string().min(1).max(100) }).strict(),
   z.object({ kind: z.literal("window"), windowId: z.number().int().positive() }).strict(),
@@ -31,7 +31,6 @@ export const LiveVideoOpenSchema = z.lazy(() => z.object({
   /** The largest picture its viewers draw; none for the source's own size. */
   box: ControlVideoBoxSchema.nullable(),
 }).strict())
-export type LiveVideoOpen = z.infer<typeof LiveVideoOpenSchema>
 
 /** One picture of a `frames` session: a JPEG, base64, and its place in the capture. */
 export const LiveVideoFrameSchema = z.lazy(() => z.object({

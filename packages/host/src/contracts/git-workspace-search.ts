@@ -31,7 +31,7 @@ export interface GitRemoteResult {
   problem?: { kind: "incoming" | "conflicts" | "dirty" | "untracked" | "failed"; message: string; detail?: string }
 }
 
-export interface GitRepositorySummary {
+interface GitRepositorySummary {
   label: string
   root: string
   branch?: string
@@ -179,7 +179,7 @@ export interface SearchOptions {
   scope?: "workspace" | "all"
 }
 
-export interface SearchLine {
+interface SearchLine {
   line: number
   text: string
 }

@@ -6,7 +6,7 @@ import type { Appshot, AppshotTarget, AppshotWindow } from "@/lib/types"
 const LABEL_LENGTH = 56
 
 /** A capture's chip words: the app, then the window's title. */
-export function appshotLabel(window: Pick<AppshotWindow, "app" | "title">): string {
+function appshotLabel(window: Pick<AppshotWindow, "app" | "title">): string {
   const title = window.title.replace(/\s+/g, " ").trim()
   const label = title && title !== window.app ? `${window.app} — ${title}` : window.app
   return label.length > LABEL_LENGTH ? `${label.slice(0, LABEL_LENGTH - 1).trimEnd()}…` : label

@@ -16,6 +16,9 @@ const WorkerDataSchema = z.lazy(() => z.record(z.string(), z.unknown()))
 /** The stop port, as a worker finds it in its data. */
 const StopPortSchema = z.lazy(() => z.object({ [STOP_PORT]: z.instanceof(MessagePort) }))
 
+/** A worker's young generation unless it names one (`worker-limits.ts`). */
+export const WORKER_YOUNG_MB = 4
+
 /**
  * A worker its host stops by asking it to end itself (`exitWhenStopped`), and terminates only if it hasn't by the
  * grace. `terminate()` stops a worker's JS wherever it is, and in Node 24 one that lands between a zlib stream's
@@ -32,7 +35,7 @@ export class StoppableWorker extends Worker {
   constructor(entry: string | URL, options: WorkerOptions = {}) {
     const { port1, port2 } = new MessageChannel()
     const data = WorkerDataSchema.parse(options.workerData ?? {})
-    super(entry, { ...options, workerData: { ...data, [STOP_PORT]: port2 }, transferList: [...(options.transferList ?? []), port2] })
+    super(entry, { ...options, resourceLimits: { maxYoungGenerationSizeMb: WORKER_YOUNG_MB, ...options.resourceLimits }, workerData: { ...data, [STOP_PORT]: port2 }, transferList: [...(options.transferList ?? []), port2] })
     this.stopPort = port1
     this.once("exit", (code) => {
       this.exited = code

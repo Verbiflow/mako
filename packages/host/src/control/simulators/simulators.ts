@@ -48,7 +48,7 @@ const PERSON = "person"
 type Who = ({ kind: "agent" } & SimulatorAgent) | { kind: "person" }
 
 /** Which Thread ended, by whichever of its names the ending knows. */
-export type EndedThread = { thread?: string; conversation?: string; session?: string }
+type EndedThread = { thread?: string; conversation?: string; session?: string }
 
 const NOT_LEASED = "This Mac lends its simulators only under a lease of your Thread. Borrow an iOS simulator first; it's routed to a Mac that has one free."
 const OTHER_LEASE = "This simulator is held under another of your Thread's leases; each lease drives only the simulator it opened."
@@ -76,7 +76,7 @@ export interface SimulatorLeases {
  * (`leases`), checked on every call.
  */
 /** A cloud Thread's borrowed simulators, as the list asks for one and a stopping host lets them go (`BorrowedSimulators`). */
-export interface SimulatorsBorrowing {
+interface SimulatorsBorrowing {
   ensure(why: string): Promise<SimulatorHostSummary | undefined>
   close?(): Promise<void>
 }

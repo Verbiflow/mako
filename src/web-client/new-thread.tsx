@@ -163,7 +163,7 @@ export function StartForm({ onStarted, adding: target, startIn, desk = false }: 
   useEffect(() => {
     let current = true
     readAccessChoices(client.gateway).then(
-      (found) => current && setChoices(found ?? {}),
+      (found) => current && setChoices(found),
       () => current && setChoices({})
     )
     return () => {
@@ -522,7 +522,7 @@ function PlaceSheet({ anchor, open, onDismiss, all, chosen, now, onPick }: { anc
   return (
     <Sheet open={open} onDismiss={onDismiss} label="Where it runs" anchor={anchor}>
       <h3 className="web-sheet-title">Where it runs</h3>
-      <SheetScroll className="flex flex-col px-2 pb-[calc(env(safe-area-inset-bottom)+12px)]">
+      <SheetScroll className="flex flex-col px-2 pb-[calc(var(--safe-bottom,env(safe-area-inset-bottom))+12px)]">
         {all.length === 0 ? <p className="px-3 py-4 text-ui text-muted-foreground">No computer is signed in to this account yet, and the cloud isn't on for it.</p> : null}
         {all.map((place) => {
           const { line, fix, action } = place.kind === "cloud" ? { line: "On a machine of Mako's, in a clone of a GitHub repository", fix: undefined, action: undefined } : fixes(place, now)
@@ -572,7 +572,7 @@ function ProjectSheet({ anchor, open, onDismiss, place, all, live, locations, re
   return (
     <Sheet open={open} onDismiss={onDismiss} label="Project" tall anchor={anchor}>
       <h3 className="web-sheet-title">Project</h3>
-      <SheetScroll className="flex flex-col px-2 pb-[calc(env(safe-area-inset-bottom)+12px)]">
+      <SheetScroll className="flex flex-col px-2 pb-[calc(var(--safe-bottom,env(safe-area-inset-bottom))+12px)]">
         {place?.kind === "cloud" && (hosted === undefined ? (
           <span className="mx-3 my-2 flex items-center gap-2 text-ui text-muted-foreground">
             <Spinner className="size-3.5" /> Reading cloud projects…
@@ -667,7 +667,7 @@ function LoadoutSheet({ anchor, open, onDismiss, offered, harness, model, onPick
           </button>
         ))}
       </div>
-      <SheetScroll className="flex flex-col px-2 pb-[calc(env(safe-area-inset-bottom)+12px)]">
+      <SheetScroll className="flex flex-col px-2 pb-[calc(var(--safe-bottom,env(safe-area-inset-bottom))+12px)]">
         {current && !current.available && signingIn !== current.harness ? <p className="px-3 py-2 text-ui text-muted-foreground">{current.pending ? "Still checking this harness there…" : (current.error ?? "Not signed in there.")}</p> : null}
         {current && signIn && signingIn === current.harness ? (
           <DeviceSignIn
@@ -722,7 +722,7 @@ function AccessSheet({ anchor, open, onDismiss, harness, ladder, access, onPick 
     <Sheet open={open} onDismiss={onDismiss} label="Access" anchor={anchor}>
       <h3 className="web-sheet-title pb-0">Access</h3>
       <p className="web-sheet-note">Every new {name} session starts with it, on any of your devices.</p>
-      <SheetScroll className="flex flex-col px-2 pb-[calc(env(safe-area-inset-bottom)+12px)]">
+      <SheetScroll className="flex flex-col px-2 pb-[calc(var(--safe-bottom,env(safe-area-inset-bottom))+12px)]">
         {ladder ? (
           startingModes(ladder.modes).map((mode) => (
             <Choice key={mode.id} chosen={access?.mode === mode.id} onClick={() => onPick(mode)} detail={mode.access && mode.name !== accessTierInfo(mode.access).label ? mode.name : undefined}>

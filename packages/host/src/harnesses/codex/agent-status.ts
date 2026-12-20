@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-export const CodexAgentRunSchema = z.object({
+const CodexAgentRunSchema = z.object({
   id: z.string().min(1).max(512),
   status: z.enum(["inProgress", "completed", "failed", "interrupted"]),
 })

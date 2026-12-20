@@ -54,7 +54,7 @@ export class RuntimeDisconnectedError extends Error {
   }
 }
 
-export const HOST_CALL_SLOW_MESSAGE = "Mako's shared host is busy and didn't answer in time. Try again in a moment."
+const HOST_CALL_SLOW_MESSAGE = "Mako's shared host is busy and didn't answer in time. Try again in a moment."
 export const HOST_CALL_SLOW_UNCONFIRMED_MESSAGE =
   "Mako's shared host is busy and hasn't answered yet. The last action was not confirmed; check its result before repeating it."
 

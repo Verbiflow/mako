@@ -45,7 +45,7 @@ export async function catalogCodeIdentity(
   return hash.digest("hex")
 }
 
-export interface CatalogSharingScope {
+interface CatalogSharingScope {
   code: string
   archivePath: string
   providers: Array<{ harness: string; roots: string[] }>

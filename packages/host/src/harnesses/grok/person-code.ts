@@ -23,7 +23,7 @@ const Inspect = z.lazy(() => z.object({
 const INSPECT_MS = 10_000
 
 /** What Mako itself gave this launch: the MCP servers it passes Grok over ACP, by name, each a process or not, Mako's own told apart. */
-export interface GrokLaunch {
+interface GrokLaunch {
   servers: readonly { name: string; process: boolean }[]
 }
 

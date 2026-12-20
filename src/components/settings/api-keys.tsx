@@ -34,7 +34,7 @@ import {
 } from "@/state/api-keys"
 
 /** How the section is drawn: a Mac's or a laptop browser's rows, or a finger's (a phone, an iPad). */
-export type ApiKeysLayout = "desk" | "touch"
+type ApiKeysLayout = "desk" | "touch"
 
 /**
  * Settings › Integrations › API keys: make a key in one click and a name, see its secret once with a ready-to-run

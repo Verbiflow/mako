@@ -20,7 +20,7 @@ type DevicePlace = Extract<Place, { kind: "device" }>
  * - `update`: a Mac on the account's link, asked to update itself (`mako:place-update`);
  * - `there`: only on it, `words` saying what to do there.
  */
-export type PlaceFix = { kind: "wake" } | { kind: "setup"; label: string } | { kind: "update"; label: string } | { kind: "there"; words: string }
+type PlaceFix = { kind: "wake" } | { kind: "setup"; label: string } | { kind: "update"; label: string } | { kind: "there"; words: string }
 
 /** What a client can reach of a device: whether this Mac set it up over SSH, and whether it can ask its updater. */
 export interface PlaceReach {
@@ -67,14 +67,14 @@ export type PlaceUpdating =
   | { kind: "failed"; why: string }
 
 /** What a row reads while an update or setup goes: its line, whether it stopped, and what to do on the device. */
-export interface UpdatingLine {
+interface UpdatingLine {
   line: string
   failed?: true
   there?: string
 }
 
 /** What a row reads while an update or setup asked from here goes, or what stopped it. */
-export function updatingLine(updating: PlaceUpdating, name: string): UpdatingLine {
+function updatingLine(updating: PlaceUpdating, name: string): UpdatingLine {
   if (updating.kind === "asking") return { line: `Asking ${name} for its update…` }
   // What the transport says of a call that didn't arrive is its own (a Thread's reconnecting, a gateway's code): the
   // row says the device didn't answer, and Try again asks again.
@@ -106,7 +106,7 @@ export interface PlaceRowFix {
 }
 
 /** What a client hands `placeRowFix`: what it reaches, what it's doing, and how it does each fix. */
-export interface PlaceFixDeps {
+interface PlaceFixDeps {
   reach(deviceId: string): PlaceReach
   /** An update or setup this client asked of the device, while it stands. */
   updating(deviceId: string): PlaceUpdating | undefined

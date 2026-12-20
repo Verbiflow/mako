@@ -23,6 +23,7 @@ import type { RecordRef } from "./entries.js"
 import type { TurnPoint, TurnState } from "./entry-sink.js"
 import type { SessionFollower, SessionUpdate } from "./providers/types.js"
 import { oneFilePerRecord, plainRecordPath, recordChunks, recordEncoding, recordFile, statRecord, type RecordChunk } from "./record-files.js"
+import { isJsonObject, type JsonObject, type JsonValue } from "./json-value.js"
 
 /** The longest line that decodes to one string: none is longer than its bytes. */
 const MAX_LINE_BYTES = constants.MAX_STRING_LENGTH
@@ -62,9 +63,9 @@ export function lineRecord(place: LinePlace | undefined): RecordRef | undefined 
 }
 
 /** A line callback: `place` says where the line is. Returning `false` stops the read. */
-export type OnLine = (line: string, place: LinePlace) => void | boolean
+type OnLine = (line: string, place: LinePlace) => void | boolean
 
-export interface LineTranslator {
+interface LineTranslator {
   push(raw: string, place?: LinePlace): void
   snapshot(): Entry[]
   /** A line reached back before where this translator began: only a read from the record's start can place it. */
@@ -76,13 +77,6 @@ export interface LineTranslator {
    * every entry is compared.
    */
   readonly unchanged?: number
-}
-
-type JsonScalar = boolean | number | string | null
-type JsonValue = JsonScalar | JsonRecord | JsonValue[]
-
-interface JsonRecord {
-  [key: string]: JsonValue | undefined
 }
 
 interface LineRead {
@@ -99,7 +93,7 @@ interface LineRead {
  * bytes before the last newline read. A record that still has them only
  * grew past them; one rewritten in place or replaced doesn't.
  */
-export interface RecordSeal {
+interface RecordSeal {
   identity: string
   from: number
   to: number
@@ -119,7 +113,7 @@ export interface RecordTranslator extends LineTranslator {
 }
 
 /** One read of a record's lines through a translator. */
-export interface RecordDecode {
+interface RecordDecode {
   checkpoint: number
   entries: Entry[]
   unread?: UnreadRecord[]
@@ -127,19 +121,15 @@ export interface RecordDecode {
 }
 
 /** Parse one JSONL line, returning null rather than throwing on torn writes. */
-export function parseLine(line: string): JsonRecord | null {
+export function parseLine(line: string): JsonObject | null {
   const trimmed = line.trim()
   if (!trimmed) return null
   try {
     const value: JsonValue = JSON.parse(trimmed)
-    return isJsonRecord(value) ? value : null
+    return isJsonObject(value) ? value : null
   } catch {
     return null
   }
-}
-
-function isJsonRecord(value: JsonValue | undefined): value is JsonRecord {
-  return Object.prototype.toString.call(value) === "[object Object]"
 }
 
 /** The first `bytes` of a record, decoded. */
@@ -389,7 +379,7 @@ export async function readLineage(spans: readonly RecordSpan[], onLine: OnLine, 
 }
 
 /** `UnreadRecord`s of a record read in two parts, as one read of it counts them. */
-export function mergeUnread(before: readonly UnreadRecord[] | undefined, after: readonly UnreadRecord[] | undefined): UnreadRecord[] | undefined {
+function mergeUnread(before: readonly UnreadRecord[] | undefined, after: readonly UnreadRecord[] | undefined): UnreadRecord[] | undefined {
   if (!before?.length) return after?.length ? [...after] : undefined
   if (!after?.length) return [...before]
   const merged = new Map(before.map((record) => [`${record.reason}\0${record.kind}`, { ...record }]))
@@ -403,7 +393,7 @@ export function mergeUnread(before: readonly UnreadRecord[] | undefined, after: 
 }
 
 /** Whether `path` is still the record `seal` names, with the same bytes up to its end. */
-export async function sealHolds(path: string, seal: RecordSeal): Promise<boolean> {
+async function sealHolds(path: string, seal: RecordSeal): Promise<boolean> {
   if (recordEncoding(path) !== "plain") return false
   const handle = await open(path, "r").catch(() => null)
   if (!handle) return false

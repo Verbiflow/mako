@@ -40,7 +40,7 @@ import { NativePromptIdentityCapabilitySchema, type NativePromptIdentityCapabili
  * A provider must confirm completion, failure, or cancellation; idle is not proof.
  * An exception means delivery is unknown and must never cause an automatic replay.
  */
-export type ProviderCompaction =
+type ProviderCompaction =
   | { kind: "supported"; start(id: string, actionId: string): Promise<void> }
   /** The harness compacts on its own as the context fills, and Mako cannot start it. */
   | { kind: "automatic"; reason: string }
@@ -79,7 +79,7 @@ export type BackgroundStop =
  *   mid-turn and check both.
  * A provider whose sessions cannot be reopened says why instead.
  */
-export type TurnRecovery =
+type TurnRecovery =
   | { kind: "continues"; accepted: string; exit: string; tests: readonly string[] }
   | { kind: "manual"; reason: string }
 
@@ -137,13 +137,13 @@ export type NativeResume =
  * the next message resumes it there, with `via` saying how. Left out, the
  * move forks the conversation with its history instead.
  */
-export interface ResumeElsewhere {
+interface ResumeElsewhere {
   via: string
   verified: string
 }
 
 /** A session measured to keep its first folder when resumed in another: a move forks it with its history. */
-export interface ResumeStaysPut {
+interface ResumeStaysPut {
   reason: string
   verified: string
 }
@@ -199,7 +199,7 @@ export type SteerCapability =
  * `history` is read-only catch-up that rejects unavailable or incomplete
  * evidence and never returns partial history.
  */
-export type QuestionCapability =
+type QuestionCapability =
   | { kind: "request"; via: string }
   | {
       kind: "session"
@@ -210,7 +210,7 @@ export type QuestionCapability =
   | DriverAbsent
 
 /** Subagents the harness starts, observed with their progress and results. */
-export type NativeAgentsCapability = { kind: "observed"; via: string } | DriverAbsent
+type NativeAgentsCapability = { kind: "observed"; via: string } | DriverAbsent
 
 /**
  * How a prompt's attachments reach the agent, each staged as a file first. `images`: `inline` when the model sees the
@@ -218,13 +218,13 @@ export type NativeAgentsCapability = { kind: "observed"; via: string } | DriverA
  * any other file, by its staged path, as a link the harness reads (`link`) or named in the prompt's words (`text`).
  * Every harness takes both today; the session flows' `image` flow holds `inline` on the real CLI, and `files` holds `files`.
  */
-export interface AttachmentCapability {
+interface AttachmentCapability {
   images: { kind: "inline" | "path"; via: string } | DriverAbsent
   files: { kind: "link" | "text"; via: string } | DriverAbsent
 }
 
 /** What fills the running session's context, by category. */
-export type ContextBreakdownCapability =
+type ContextBreakdownCapability =
   | { kind: "itemized"; via: string; read(id: string): Promise<import("../contracts/providers-acp.js").ContextBreakdown> }
   | DriverAbsent
 
@@ -321,7 +321,7 @@ export type PromptSuggestionsCapability =
  * Naming the harness's own session after the Thread's generated title, so its own list (a resume picker, its app)
  * shows the same name. `native`: the harness's own call, on the running session.
  */
-export type SessionTitleCapability =
+type SessionTitleCapability =
   | { kind: "native"; via: string; set(id: string, title: string): Promise<void> }
   | DriverAbsent
 
@@ -354,7 +354,7 @@ export type ReviewCapability =
   | { kind: "mako"; reason: string; reviewer?: string }
 
 /** Changing the running session's mode. `single`: the harness runs one mode, and why. */
-export type ModeSwitching = { kind: "native"; via: string } | { kind: "single"; reason: string }
+type ModeSwitching = { kind: "native"; via: string } | { kind: "single"; reason: string }
 
 /**
  * A running agent's grant to Mako's own MCP servers: `mako-computer` for
@@ -372,14 +372,6 @@ export function conversationServers(tools: ConversationTools): Array<{ name: str
   // The servers on Mako's list that name secrets: every adapter hands them over as it hands Mako's own.
   if (tools.servers) servers.push(...tools.servers.filter(server => !conversationServer(server.name)))
   return servers
-}
-
-/**
- * How media reaches the person, on its own. A launch's words are
- * `launchBlocks`: the primer when it's on, and this line when it's off.
- */
-export function conversationInstructions(tools: ConversationTools | undefined): string | undefined {
-  return tools?.makoUrl ? SHOW_MEDIA_LINE : undefined
 }
 
 /** Why an unattended start (`ProviderStartOptions.unattended`) that needed a person to sign in failed. */
@@ -499,7 +491,7 @@ export type PlanningCapability = (
  * (`LivePermissionRequest.feedbackOption`); otherwise they go as the next
  * message.
  */
-export type PlanFeedback =
+type PlanFeedback =
   | { kind: "in-refusal"; via: string }
   | { kind: "next-message"; reason: string }
 

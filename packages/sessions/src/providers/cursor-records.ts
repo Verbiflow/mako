@@ -4,6 +4,7 @@ import type { UnreadRecord } from "../format.js"
 import { cursorMessagePart } from "../harnesses/cursor.js"
 import { readPromptAttachments } from "../prompt-attachments.js"
 import { normalizeToolOutput } from "../tool-output.js"
+import { isJsonObject, isStringValue, parseJson, stringValue, type JsonValue } from "../json-value.js"
 
 /**
  * The records a Cursor agent store keeps, shared by the CLI's chats and the
@@ -11,41 +12,34 @@ import { normalizeToolOutput } from "../tool-output.js"
  * root protobuf lists the conversation's hashes in order.
  */
 
-export type JsonScalar = boolean | number | string | null
-export type JsonValue = JsonScalar | JsonObject | JsonValue[]
-
-export interface JsonObject {
-  [key: string]: JsonValue | undefined
-}
-
 export interface CursorRoot {
   hashes: string[]
   cwd?: string
 }
 
-export interface ParsedRoot extends CursorRoot {
+interface ParsedRoot extends CursorRoot {
   /** Blob ids of the archived windows, oldest first. */
   windows: string[]
 }
 
-export interface CursorTextPart {
+interface CursorTextPart {
   type: "text"
   text: string
 }
 
-export interface CursorReasoningPart {
+interface CursorReasoningPart {
   type: "reasoning"
   text: string
 }
 
-export interface CursorToolCallPart {
+interface CursorToolCallPart {
   type: "tool-call"
   toolName: string
   args?: JsonValue
   toolCallId?: string
 }
 
-export interface CursorToolResultPart {
+interface CursorToolResultPart {
   type: "tool-result"
   toolCallId: string
   result?: JsonValue
@@ -53,27 +47,27 @@ export interface CursorToolResultPart {
 }
 
 /** A record history can't draw, kept for the thread to name. */
-export interface CursorUnread {
+interface CursorUnread {
   kind: string
   reason: UnreadRecord["reason"]
   record: JsonValue
 }
 
-export interface CursorOtherPart {
+interface CursorOtherPart {
   type: "other"
   unread?: CursorUnread
 }
 
-export type CursorAssistantPart =
+type CursorAssistantPart =
   | CursorTextPart
   | CursorReasoningPart
   | CursorToolCallPart
   | CursorOtherPart
   | { type: "attachment"; value: AttachmentContent }
-export type CursorToolPart = CursorToolResultPart | CursorOtherPart
+type CursorToolPart = CursorToolResultPart | CursorOtherPart
 export type CursorTextContent = string | CursorTextPart[]
 
-export interface CursorUserMessage {
+interface CursorUserMessage {
   role: "user"
   attachments: AttachmentContent[]
   content: CursorTextContent
@@ -83,24 +77,24 @@ export interface CursorUserMessage {
   summary: boolean
 }
 
-export interface CursorAssistantMessage {
+interface CursorAssistantMessage {
   role: "assistant"
   content: CursorAssistantPart[]
   model?: string
 }
 
-export interface CursorToolMessage {
+interface CursorToolMessage {
   role: "tool"
   content: CursorToolPart[]
   isError: boolean
 }
 
-export interface CursorOtherMessage {
+interface CursorOtherMessage {
   role: "other"
   unread?: CursorUnread
 }
 
-export type CursorMessage =
+type CursorMessage =
   | CursorUserMessage
   | CursorAssistantMessage
   | CursorToolMessage
@@ -108,41 +102,14 @@ export type CursorMessage =
 
 export type SqliteStatementResult = ReturnType<StatementSync["get"]>
 
-export interface BlobDataRow {
+interface BlobDataRow {
   data: NodeJS.NonSharedUint8Array
-}
-
-export function isStringValue(
-  value: JsonValue | SQLOutputValue | undefined
-): value is string {
-  return Object.prototype.toString.call(value) === "[object String]"
-}
-
-export function isNumberValue(value: JsonValue | SQLOutputValue | undefined): value is number {
-  return Object.prototype.toString.call(value) === "[object Number]"
 }
 
 export function isBytesValue(
   value: SQLOutputValue | undefined
 ): value is NodeJS.NonSharedUint8Array {
   return Object.prototype.toString.call(value) === "[object Uint8Array]"
-}
-
-export function isJsonObject(value: JsonValue | undefined): value is JsonObject {
-  return Object.prototype.toString.call(value) === "[object Object]"
-}
-
-export function stringValue(value: JsonValue | undefined): string | undefined {
-  return isStringValue(value) ? value : undefined
-}
-
-export function parseJson(raw: string): JsonValue | undefined {
-  try {
-    const value: JsonValue = JSON.parse(raw)
-    return value
-  } catch {
-    return undefined
-  }
 }
 
 /**

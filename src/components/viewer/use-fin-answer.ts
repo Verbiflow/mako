@@ -4,7 +4,7 @@ import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { answerFin, type FinAnswer } from "@/state/fin-asks"
 
 /** What a Fin's ask is answered with: the answer sent and not yet settled, and the way to send one. */
-export interface FinAnswering {
+interface FinAnswering {
   sent: FinAnswer | undefined
   send: (answer: FinAnswer) => void
 }

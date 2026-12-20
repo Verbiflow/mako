@@ -18,7 +18,7 @@ export interface SessionReview {
  * reading copy, which any device shows at once) and as its harness wrote it (its records, from which it continues
  * anywhere). Counted from what the account confirmed holding, which the stores keep beside what they push.
  */
-export const SyncTierNameSchema = z.enum(["now", "day", "week"])
+const SyncTierNameSchema = z.enum(["now", "day", "week"])
 export type SyncTierName = z.infer<typeof SyncTierNameSchema>
 
 export const SyncTierSchema = z.object({
@@ -44,7 +44,7 @@ export const SyncFailureKindSchema = z.enum(["refused", "unreachable", "conflict
  * A Session not synced: its pushes have failed for a while and been tried again since (the sync daemon's rule,
  * `LASTING_MS`), so a failure the next try heals is never one. It stays until the Session goes.
  */
-export const SyncFailureViewSchema = z.lazy(() => z.object({
+const SyncFailureViewSchema = z.lazy(() => z.object({
   at: z.number(),
   harness: z.string(),
   nativeId: z.string(),
@@ -60,7 +60,7 @@ export const SyncFailureViewSchema = z.lazy(() => z.object({
 export type SyncFailureView = z.infer<typeof SyncFailureViewSchema>
 
 /** What a person reads of a Session not synced: what happened, in a few words, and what Mako does about it. */
-export interface SyncFailureWords {
+interface SyncFailureWords {
   what: string
   next: string
 }
@@ -82,13 +82,13 @@ export function syncFailureWords(kind: SyncFailureKind | undefined): SyncFailure
 }
 
 /** The record store's backfill as its last pass wrote it beside the store: how far it has taken this Mac's sessions. */
-export const SyncBackfillSchema = z.lazy(() => z.object({ sessions: z.number().int().nonnegative(), done: z.number().int().nonnegative(), startedAt: z.number(), endedAt: z.number().optional() }))
+const SyncBackfillSchema = z.lazy(() => z.object({ sessions: z.number().int().nonnegative(), done: z.number().int().nonnegative(), startedAt: z.number(), endedAt: z.number().optional() }))
 
 /**
  * The whole history's upload (`HistoryProgress`): every Session the record store captured, and those the account holds
  * whole through their last capture; their bytes once counted; and why its next push waits, if it does.
  */
-export const SyncHistorySchema = z.lazy(() => z.object({
+const SyncHistorySchema = z.lazy(() => z.object({
   sessions: z.number().int().nonnegative(),
   whole: z.number().int().nonnegative(),
   bytes: z.number().nonnegative().optional(),

@@ -8,6 +8,7 @@ import { watchGitMarkersHere } from "./git-marker-native.js"
 import { OTHER_APPS_DATA } from "../base/other-apps-data.js"
 import { onLinux, onWindows } from "../base/platform.js"
 import { membersOnly, parseTable, PS_ARGS, type RunLeader } from "../base/process-table.js"
+import { isProbe } from "../base/probe-programs.js"
 import { CanaryTestSchema, HISTORY_SCRATCH, HistoryMarkSchema, MAX_EXCLUDED, WatcherRequestSchema, type CanaryTest, type DropReason, type HistoryMark, type WatcherReply, type WatcherRequest } from "../contracts/watcher-child.js"
 
 /*
@@ -515,18 +516,15 @@ function readTable(): Promise<string> {
   })
 }
 
-/** Programs a probe may run: they only read the machine. The host asks only for these (`isProbe`). */
-const PROBE_PROGRAMS = new Set(["ps", "pgrep", "lsof", "sysctl", "footprint", "vm_stat", "pmset", "notifyutil", "nice"])
 /** Probes under way, by the host's id, so a `cancel` ends one. */
 const probes = new Map<number, ChildProcess>()
 
 /** A probe, answered whatever becomes of it: its output, its exit, and why it failed when it did. */
 function runProbe(asked: Extract<WatcherRequest, { t: "run" }>): void {
   const { id, file, args } = asked
-  const program = basename(file)
-  const lowered = program === "nice" ? basename(args[2] ?? "") : program
-  // None of these is a Windows program, and a bare name there is looked for in the working folder first.
-  if (onWindows() || !PROBE_PROGRAMS.has(program) || lowered === "nice" || !PROBE_PROGRAMS.has(lowered)) {
+  // None of these is a Windows program, and a bare name there is looked for in the working folder first. The host asks
+  // only for what `isProbe` names, the same list read here.
+  if (onWindows() || !isProbe(file, args)) {
     reply({ t: "failed", id, message: `Not a probe: ${file}` })
     return
   }

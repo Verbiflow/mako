@@ -2,7 +2,7 @@ import type { AcpAsk, AcpFolderTrust } from "./acp-source.js"
 import type { ProjectTrust } from "./host.js"
 
 /** What a new session's folder trust comes to before it opens: nothing to do, a grant without asking, or the person's card. */
-export type FolderTrustStep =
+type FolderTrustStep =
   | { kind: "none" }
   | { kind: "grant"; folders: readonly string[]; from: "project" | "account" }
   | { kind: "ask"; folders: readonly string[]; ask: AcpAsk }

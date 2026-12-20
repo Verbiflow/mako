@@ -33,9 +33,6 @@ export function mailWords(text: string): MailWords | undefined {
   return { from: head[1]!, ...(head[2] && { handle: head[2] }), kind, ...(task && { task }), ...(parts.includes(SENT_BACK_PART) && { back: true as const }), body: text.slice(head[0].length).trim() }
 }
 
-/** "handoff", "ask": a kind as the line names it. */
-export const MAIL_KIND_WORDS = { ask: "ask", answer: "answer", handoff: "handoff", fyi: "fyi" } as const
-
 /** The sender's line for a message it sent another Apex: "Handed off to Backend", "Asked Backend". */
 export function sentTitle(kind: MailWords["kind"], name: string): string {
   switch (kind) {

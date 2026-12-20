@@ -64,7 +64,7 @@ export interface SearchKeyPlace {
 }
 
 /** What a key does to Search: close it, select another match, open the selected one (beside, in a tab), or nothing. */
-export type SearchKeyStep =
+type SearchKeyStep =
   | { kind: "close" }
   | { kind: "select"; key: string }
   | { kind: "open"; row: SearchLineRow; newTab: boolean }

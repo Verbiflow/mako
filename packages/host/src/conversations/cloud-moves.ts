@@ -115,18 +115,18 @@ function named<Value>(what: string, work: Promise<Value>): Promise<Value> {
   })
 }
 
-/**
- * What a machine answers when it's ready for a move: `carry`, that it takes one (`MoveCarry`). `runtimes`: the build of
- * each harness an older machine chose for the Thread, accepted from an older machine, read by nothing.
- */
 /** What a device says of itself (`mako:agents-capabilities`), read for the moves it takes alone. */
 const MovesSpokenSchema = z.lazy(() => z.object({ moves: z.number().optional() }).loose())
 
 /** How a device that took a move's hand-over says it stands (`mako:move-hand-over`), read for its phase alone. */
 const DeviceHandOverStateSchema = z.lazy(() => z.object({ phase: z.string() }).loose())
 
-/** `owner`: a device's answer, the owner its Thread store is, which the release names as its target. */
 const CarriedFinSchema = z.json()
+/**
+ * What a machine answers when it's ready for a move: `carry`, that it takes one (`MoveCarry`). `runtimes`: the build of
+ * each harness an older machine chose for the Thread, accepted from an older machine, read by nothing.
+ * `owner`: a device's answer, the owner its Thread store is, which the release names as its target.
+ */
 const ReadyAnswerSchema = z.lazy(() => z.object({ bases: MoveBases.optional(), folder: z.string(), carry: z.boolean().optional(), tree: z.boolean().optional(), following: z.boolean().optional(), nativeGroup: z.record(z.string(), z.string()).optional(), promptActor: z.boolean().optional(), promptHold: z.boolean().optional(), account: z.boolean().optional(), missingSignIns: z.array(z.string()).optional(), runtimes: z.record(z.string(), z.unknown()).optional(), owner: ExecutionOwnerSchema.optional() }).loose())
 
 /**
@@ -166,7 +166,7 @@ const TOO_LATE = localWords("There wasn't time to hand it off before this Mac we
 const ANSWER_WAIT_MS = 5 * 60_000
 
 /** What a caller of `move` may wait for short of the whole move: this Mac let go (`released`), or the cloud has it (`handed`). */
-export type Milestone = "released" | "handed"
+type Milestone = "released" | "handed"
 
 /** A milestone a move reaches once, with the cloud Thread it reached it for. */
 type Reached = { promise: Promise<string>; resolve(cloudThread: string): void }
@@ -485,7 +485,7 @@ export type CloudMovesOptions = {
   /** The Thread's paths outside its folder that its journal ties to it (`Attribution.changes`' footprint, with evidence). */
   outside?(thread: ThreadId): OutsideCandidate[]
   /** The Thread's file history (`Attribution.threadHistory`), carried so the side it lands on resolves its files alike. */
-  history?(thread: ThreadId): ThreadFileHistory | undefined
+  history?(thread: ThreadId): Promise<ThreadFileHistory> | undefined
   /** The Thread's notes files and the profile of the Apex it is (`Apexes.carriedNotes`), which its carry takes. */
   notes?(thread: ThreadId): CarriedNotes | undefined
   /** The person's own instruction files, once they said they go to cloud machines (`CloudGlobalInstructions.carried`). */
@@ -597,7 +597,7 @@ function carriedOf(plan: Plan): MoveCarried | undefined {
  * A move refused because it would cut a tree of agents (`treeCut`), in the words that say so: apart from every other
  * refusal, since asking again changes nothing until the tree does, and whoever shows it offers no retry.
  */
-export class TreeKeepsError extends Error {
+class TreeKeepsError extends Error {
   readonly cut: TreeCut
   constructor(cut: TreeCut) {
     super(treeCutWords(cut))
@@ -610,7 +610,7 @@ export class TreeKeepsError extends Error {
  * A move refused because a Session of the Thread is on a harness a cloud machine doesn't run (`HarnessDefinition.cloud`):
  * asking again changes nothing until it's on another harness, which `instead` names.
  */
-export class HarnessKeepsError extends Error {
+class HarnessKeepsError extends Error {
   readonly harness: string
   readonly instead: string | undefined
   constructor(harness: string, words: string, instead: string | undefined) {
@@ -718,7 +718,7 @@ function elsewhereBlock(catalog: z.infer<typeof PlaceHarnessesSchema>, harness: 
  * A move's harness block in a sentence with its fix, as an agent's `thread_move` is refused with it and a row says it:
  * "Codex isn't installed on build-box. Install it there, then move the Thread."
  */
-export function harnessMoveWords(block: PlaceHarnessBlock, label: (harness: string) => string, device: string): string {
+function harnessMoveWords(block: PlaceHarnessBlock, label: (harness: string) => string, device: string): string {
   if (block.kind === "install") return `${block.line}. Install it there, then move the Thread.`
   if (block.kind === "sign-in") return `${block.line}. Sign in to it there (its sign-in runs there, from wherever you are), then move the Thread.`
   if (block.kind === "switch") return `${block.line}. Its next message here can go on on ${label(block.instead)}, which is ready on ${device}; then it moves.`
@@ -1239,7 +1239,7 @@ export class CloudMoves {
     const branch = await this.#options.git.run({ cwd: state.folder, args: ["symbolic-ref", "--short", "--quiet", "HEAD"], codes: [0, 1, 128] })
       .then((read) => (read.code === 0 ? read.stdout.toString("utf8").trim() : undefined), () => undefined)
     const plan: Plan = {
-      move, thread, asked: state.sessions[0]!.conversation, cloudThread: state.cloudThread, folder: state.folder,
+      move, thread, asked: state.sessions[0].conversation, cloudThread: state.cloudThread, folder: state.folder,
       repository: CloudRepositorySchema.parse(state.repository), others: [], phase: "released", began: Date.now(), timings: {},
       sessions: state.sessions.map((carried) => {
         const session = this.#options.session(carried.conversation)
@@ -1557,7 +1557,7 @@ export class CloudMoves {
       if (owner?.state !== "here" || owner.owner.kind !== "device") throw new Error("The owner of a selected Session changed.")
       return owner.generation
     }
-    const placements = await mapLimit(children.map((child, i) => ({ child, fin: group[i]! })), CLOUD_FIN_CONCURRENCY, async ({ child, fin }) => {
+    const placements = await mapLimit(children.map((child, i) => ({ child, fin: group[i] })), CLOUD_FIN_CONCURRENCY, async ({ child, fin }) => {
       const edge = this.#options.finEdge?.(child.thread)
       if (!edge || edge.op !== child.following?.op || edge.parent !== parent.thread || !parent.sessions.some(session => session.session === edge.parentSession))
         throw new Error("The Fin selection changed. Choose the Fins again.")
@@ -1566,7 +1566,7 @@ export class CloudMoves {
         group: parent.move, child: child.thread, move: child.move, sessions: child.sessions.map(({ session }) => ({ id: session, generation: generation(session) })),
       })
       child.binding = moving
-      const where = { moving, harness: child.sessions[0]!.harness, folder: child.folder, repository: child.repository }
+      const where = { moving, harness: child.sessions[0].harness, folder: child.folder, repository: child.repository }
       const op = finMoveOp(moving)
       child.cloudThread = await cloudFinThread(op)
       const start = { thread: child.cloudThread, op, inputSha256: await finMoveDigest(where) }
@@ -1890,7 +1890,7 @@ export class CloudMoves {
       await this.#confirm(plan, answer)
       // A continue's start, the checkout the cloud began from, is known once its machine arrived.
       if (plan.continued && !plan.checkpoint) {
-        const state = continued?.start ? continued : await this.#account().continueState?.(plan.sessions[0]!.session, plan.move).catch(() => undefined)
+        const state = continued?.start ? continued : await this.#account().continueState?.(plan.sessions[0].session, plan.move).catch(() => undefined)
         if (state?.start) plan.checkpoint = state.start
       }
       plan.phase = "claimed"
@@ -2449,7 +2449,7 @@ export class CloudMoves {
       }
       const { read, left } = await readOutside(this.#options.outside?.(plan.thread) ?? [], plan.project ?? plan.folder, !!plan.transfer)
       left.push(...skipped)
-      const history = this.#options.history?.(plan.thread)
+      const history = await this.#options.history?.(plan.thread)
       const tree = plan.takesTree || this.#options.carriesTree?.() ? this.#options.carriedTree?.(plan.thread) : undefined
       if (plan.groupDevice && plan.group && plan.handoff && !tree) throw new Error("The selected Fin report routes are missing.")
       if (tree && plan.groupDevice && plan.group && plan.handoff) {

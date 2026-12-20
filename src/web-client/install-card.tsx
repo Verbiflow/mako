@@ -52,7 +52,7 @@ export function InstallCard() {
 export function IosInstallSheet({ open, onDismiss }: { open: boolean; onDismiss: () => void }) {
   return (
     <Sheet open={open} onDismiss={onDismiss} label="Add Mako to your Home Screen">
-      <div className="flex flex-col gap-5 px-5 pt-1 pb-[calc(env(safe-area-inset-bottom)+20px)]">
+      <div className="flex flex-col gap-5 px-5 pt-1 pb-[calc(var(--safe-bottom,env(safe-area-inset-bottom))+20px)]">
         <h2 className="text-title font-semibold">Add to Home Screen</h2>
         <ol className="flex flex-col gap-4 text-ui">
           <li className="flex items-center gap-3">

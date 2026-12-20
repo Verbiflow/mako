@@ -3,7 +3,7 @@ import type { ControlSessions } from "./sessions.js"
 import type { startControlService } from "./service.js"
 
 /** How long a hibernated binding's Local Control session waits for its provider to wake. */
-export const CONTROL_SLEEP_MS = 30 * 60_000
+const CONTROL_SLEEP_MS = 30 * 60_000
 
 interface Dependencies<Grant> {
   sessions: Pick<ControlSessions, "get" | "startOptional" | "stop" | "suspend" | "resume">

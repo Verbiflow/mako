@@ -103,7 +103,7 @@ webSync.listFrom(() => accountListStore.get().rows)
 export const useAccountList = createHook(accountListStore)
 
 /** A device joined the account, as its stream says it: kept as the newest to join, for whoever waits on one (Add a machine). */
-export function heardDeviceJoined(device: Omit<JoinedDevice, "at">): void {
+function heardDeviceJoined(device: Omit<JoinedDevice, "at">): void {
   accountListStore.set({ joined: { ...device, at: Date.now() } })
 }
 

@@ -157,22 +157,3 @@ export function proposedPlanBlock(id: string, text: string): ProposedPlan | unde
     ? { type: "proposed-plan", id, text: text.slice(0, MAX_PROPOSED_PLAN_LENGTH), status: "proposed", truncated: true }
     : { type: "proposed-plan", id, text, status: "proposed" }
 }
-
-/** A session's plan cards, one per id: a revised plan rewrites the card already placed. */
-export class ProposedPlans {
-  private readonly placed = new Map<string, ProposedPlan>()
-
-  /** The card to place for a new plan, or the placed card a revision rewrote; a blank plan is neither. */
-  propose(id: string, text: string): { card: ProposedPlan; revised: boolean } | undefined {
-    const block = proposedPlanBlock(id, text)
-    if (!block) return undefined
-    const placed = this.placed.get(id)
-    if (!placed) {
-      this.placed.set(id, block)
-      return { card: block, revised: false }
-    }
-    delete placed.truncated
-    Object.assign(placed, block)
-    return { card: placed, revised: true }
-  }
-}

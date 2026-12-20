@@ -7,7 +7,7 @@ export interface Unsure {
   files: number
 }
 
-export const NOTHING_UNSURE: Unsure = { lines: 0, files: 0 }
+const NOTHING_UNSURE: Unsure = { lines: 0, files: 0 }
 
 /** What one finished turn changed: the line under its answer. */
 export interface TurnChangeSummary {

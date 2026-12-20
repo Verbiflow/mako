@@ -10,9 +10,9 @@ const execute = hostCommand
  * bound to the MCP transport, and the tool surface the wrapper relies on.
  */
 export const VERIFIED_CUA_DRIVER_VERSION = "0.28.0"
-export const UPDATE_TIMEOUT_MS = 4 * 60_000
+const UPDATE_TIMEOUT_MS = 4 * 60_000
 
-export type CommandRunner = (
+type CommandRunner = (
   command: string,
   args: string[],
   timeoutMs: number

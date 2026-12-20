@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto"
-import { createReadStream, existsSync } from "node:fs"
+import { createReadStream } from "node:fs"
+import { present } from "../base/present.js"
 import { lstat, mkdir, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, normalize, resolve } from "node:path"
@@ -221,7 +222,7 @@ export async function captureMoveCheckpoint(git: Git, checkout: string, folder: 
     // Take the live index once. Copy it before write-tree refreshes its timestamp so Git still
     // detects same-size edits made in the second the original was written.
     const index = join(scratch, "index"), work = join(scratch, "work")
-    if (existsSync(store.index)) await copyGitIndex(store.index, index)
+    if (await present(store.index)) await copyGitIndex(store.index, index)
     else await run(git, { cwd: checkout, args: ["read-tree", head], env: { ...store.env, GIT_INDEX_FILE: index } })
     await copyGitIndex(index, work)
     const tree = async (indexFile: string, stage: boolean): Promise<string> => {
@@ -415,7 +416,7 @@ export async function prepareMoveCheckpoint(git: Git, checkout: string, file: st
       // The temporary index owns exactly what was visible before the switch, including the old
       // checkpoint's untracked files. Never run clean under the incoming checkout's ignore rules.
       const copy = join(scratch, "index")
-      if (existsSync(store.index)) {
+      if (await present(store.index)) {
         await copyGitIndex(store.index, copy)
         await copyGitIndex(copy, env.GIT_INDEX_FILE)
       }
@@ -423,7 +424,7 @@ export async function prepareMoveCheckpoint(git: Git, checkout: string, file: st
       await read("add", "--all", "--", ".")
       if (like) await addIgnoredOf(git, checkout, like, env)
       const work = await read("write-tree")
-      if (!options.replace && (work !== index || head && existsSync(store.index) && index !== await read("rev-parse", "HEAD^{tree}")))
+      if (!options.replace && (work !== index || head && await present(store.index) && index !== await read("rev-parse", "HEAD^{tree}")))
         throw new MoveCheckpointError("mismatch", "The new checkout already has local changes. Save them elsewhere before retrying.")
       // The first inspection is already after an import. It cannot authorize replacing an
       // edit made after the copy was kept. Compare in this pass, using the exact index Git will use.
@@ -456,7 +457,7 @@ export async function prepareMoveCheckpoint(git: Git, checkout: string, file: st
       const prepared = join(repository.gitDir, `mako-index-${randomUUID()}`)
       try {
         // Keep Git's stat cache for unchanged files instead of rehashing the entire checkout.
-        if (existsSync(copy)) await copyGitIndex(copy, prepared)
+        if (await present(copy)) await copyGitIndex(copy, prepared)
         await run(git, { cwd: checkout, args: ["read-tree", "--reset", checkpoint.index], env: { ...env, GIT_INDEX_FILE: prepared } })
         await repository.withLockedIndex(async () => {
           const write = (...args: string[]) => run(git, { cwd: checkout, args })
@@ -597,8 +598,9 @@ export async function verifyMoveCheckpoint(git: Git, checkout: string, checkpoin
     // From a copy of the checkout's index, which knows each file's stat: an index read fresh from HEAD knows none, and
     // `add` then hashes every file of the checkout (seconds in a large one, on the hand-over's path both ways).
     const own = (await run(git, { cwd: checkout, args: ["rev-parse", "--path-format=absolute", "--git-path", "index"] }))
-    if (existsSync(own)) await copyGitIndex(own, at.GIT_INDEX_FILE)
-    await run(git, { cwd: checkout, args: ["read-tree", ...existsSync(own) ? ["--reset"] : [], "HEAD"], env: at })
+    const indexed = await present(own)
+    if (indexed) await copyGitIndex(own, at.GIT_INDEX_FILE)
+    await run(git, { cwd: checkout, args: ["read-tree", ...indexed ? ["--reset"] : [], "HEAD"], env: at })
     await run(git, { cwd: checkout, args: ["add", "--all", "--", "."], env: at })
     // What the checkpoint carries that this checkout ignores is still the checkpoint's: read as it lies.
     await addIgnoredOf(git, checkout, checkpoint, at)

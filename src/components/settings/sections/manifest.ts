@@ -60,7 +60,7 @@ export function rowLink(section: Pick<SettingsSection, "id">, row: SettingsRow):
 }
 
 /** Whether a row answers a search: its name or one of its words holds the lowercase `term`. */
-export function rowMatches(row: SettingsRow, term: string): boolean {
+function rowMatches(row: SettingsRow, term: string): boolean {
   return row.title.toLowerCase().includes(term) || (row.keywords?.some((keyword) => keyword.toLowerCase().includes(term)) ?? false)
 }
 
@@ -109,7 +109,7 @@ export function sectionMatches(
 }
 
 /** Where a search goes as it's typed, and the setting it lights. */
-export interface SearchLanding {
+interface SearchLanding {
   readonly section: SettingsSection
   readonly row?: SettingsRow
 }

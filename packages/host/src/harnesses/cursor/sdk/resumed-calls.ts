@@ -22,14 +22,13 @@ export interface ResumeAnswer {
 }
 
 /** A `tool_call` message of the run's stream, as far as the account reads it. */
-export const StreamedCallSchema = z.lazy(() => z.object({
-  call_id: z.string(),
-  name: z.string(),
-  status: z.string(),
-  args: z.unknown().optional(),
-  result: z.unknown().optional(),
-}))
-export type StreamedCall = z.infer<typeof StreamedCallSchema>
+export interface StreamedCall {
+  call_id: string
+  name: string
+  status: string
+  args?: unknown
+  result?: unknown
+}
 
 /** Arguments named by one field are told by it: a command, a path, a pattern. */
 const NAMED_INPUT = ["command", "path", "file_path", "filePath", "pattern", "query", "url"] as const

@@ -67,7 +67,7 @@ export interface Usage {
   close(): Promise<void>
 }
 
-export interface UsageDeps {
+interface UsageDeps {
   dataRoot: string
   /** `HostEnvironment.userRoot`: the built-in runtime's old sessions, and Cursor's SDK agents, are read from it. */
   userRoot: string

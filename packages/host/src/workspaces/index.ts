@@ -14,7 +14,8 @@ import { closedFinished } from "../contracts/agents.js"
 import type { GitHubPerson } from "../contracts/github-person.js"
 import type { PullRequestsAs } from "../contracts/github-authorship.js"
 import type { Git } from "@mako/git"
-import { existsSync, realpathSync } from "node:fs"
+import { realpathSync } from "node:fs"
+import { present } from "../base/present.js"
 import { rm, stat } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { declareSessionMethods, type SessionMethodsDeps } from "./session-methods.js"
@@ -39,6 +40,7 @@ import { moveablePlace, registerWorkspaceTools, repositoryPlace, workspaceTools 
 import { projectRecipe, type RecipeAccounts, type RecipeWhere } from "./thread-recipe.js"
 import type { RecipeApprovals } from "./recipe-approvals.js"
 export { BuildSlots } from "./build-slots.js"
+export { freeMemory } from "./thread-processes.js"
 export { InstructionFiles } from "./instruction-files.js"
 export { RecipeAccounts } from "./thread-recipe.js"
 export { declareRecipeApprovalMethods, RecipeApprovals } from "./recipe-approvals.js"
@@ -129,7 +131,7 @@ export type { HostPool } from "./pool.js"
 export { SnapshotBudget } from "./snapshot-budget.js"
 export { WorkspaceSnapshots, type CheckpointComparison } from "./snapshots.js"
 export { applyThreadEnvironment, CLOUD_MACHINE_INSTRUCTIONS, threadEnvironmentInstructions } from "./thread-environment.js"
-export { childBackend, probeDelivery, type FileHistory } from "./watch-backend.js"
+export { childBackend, probeDelivery, SharedWatcherChild, type FileHistory } from "./watch-backend.js"
 export { LiveHistory } from "./live-history.js"
 export { administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd } from "./file-events-service.js"
 export { childProcessReader, type ProcessReader } from "./watch-backend.js"
@@ -196,7 +198,7 @@ export interface Workspaces {
   close(): Promise<void>
 }
 
-export interface WorkspacesDeps {
+interface WorkspacesDeps {
   git: Git
   dataRoot: string
   /** Where recipes run here: this computer or a cloud machine, and what it is (`recipeIn`). */
@@ -469,7 +471,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       },
       openFiles,
       idleDays: scratchDays,
-      registered: (thread) => existsSync(join(shared, "scratch-owners", `${thread}.json`)),
+      registered: (thread) => present(join(shared, "scratch-owners", `${thread}.json`)),
       walks,
     })
   }
@@ -586,7 +588,7 @@ export interface WorkspaceMovers {
   diffComments: DiffComments
 }
 
-export interface WorkspaceMoversDeps {
+interface WorkspaceMoversDeps {
   /** A pull request body an agent wrote, as it goes to GitHub (`CommitAttribution.credit`). */
   pullRequestCredit?(body: string): string
   /** A pull request a Thread here opened or pushed to (`pull_request_open`), as the account's set of the person's hears of it. */
@@ -809,7 +811,7 @@ function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs
   ]
 }
 
-export interface WorkspaceMethodsDeps {
+interface WorkspaceMethodsDeps {
   workspaces: Workspaces
   movers: WorkspaceMovers
   live: WorkspaceConversations

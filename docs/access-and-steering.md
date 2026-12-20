@@ -1563,8 +1563,8 @@ go at the time its driver names (`renewBy`), its window or not, and one whose
 turn ends past it at once (`test:warm-wakes`). The number is `warmLimit`
 (`warm-limit.ts`): an eighth of the memory left after the person's reserve and
 the Fins at work, and never more than 3 GB, divided by what a provider holds
-there (a Fin's light memory from `FinCostModel`, 0.8 GB before it has measured
-any), never fewer than two nor more than eight. That is 2 on an 8 or 16 GB
+there (a Fin's light memory from `FinCostModel`, its processes' physical
+footprint, 0.8 GB before it has measured any), never fewer than two nor more than eight. That is 2 on an 8 or 16 GB
 machine and 3 on a 36 GB Mac or anything larger. A reading that finds memory
 short (the system's pressure level, or swap nearly gone) makes it two for five
 minutes and hibernates the excess at that reading, not at the next turn's end
@@ -1629,12 +1629,26 @@ the job holds no timer.
 Only idle providers count against the warm limit. A window's existing
 `thread-watched` lease, a gateway subscription on the served link or a direct
 reader protects the provider. A saved page and the replay tail left when the
-last reader disconnected do not. A viewer never starts a provider. A typing
-signal protects the current draft through the idle window, including under
-memory pressure.
+last reader disconnected do not. A viewer starts a provider only for an Apex
+whose Fins are at work: while watched it hears their results at once, so a
+window that starts showing it wakes it ahead (`Agents.threadWatched`, through
+`expect`). A typing signal protects the current draft through the idle window,
+including under memory pressure.
 
-The host checks the live Fin roster, including unanswered questions, and the
-queue, including messages still being admitted. A pending approval, an
+Fins at work don't hold their Apex's provider. An Apex at rest waits for their
+results, which come as messages, and a message wakes it: through `expect`
+while a digest waits out its window, else on its own submit, where a resume
+takes 0.1 to 0.6 s for most harnesses and up to about 1.5 s for a Claude CLI
+with many MCP servers. Held for its Fins, a lead's CLI once sat idle for hours
+outside the warm limit, fifteen at once on one Mac (2026-12-20). The
+conversation stays in memory while its Fins move (`busy`).
+
+Diagnostics says why each provider that isn't hibernated stays up
+(`ProviderResidencyEntry.hold`): an active one's work, a resting one's first
+hold in the order below, or `idle` with when its window ends, and it counts the
+protected ones by hold (`test:warm-wakes` checks the holds it reads).
+
+The host checks the queue, including messages still being admitted. A pending approval, an
 approval answer still on its way to the harness, an uncertain message
 delivery, provider task, checkout refresh, active machine shell, recent
 remote shell input or output, ownership check or move also holds idle
@@ -2823,7 +2837,8 @@ declares where it keeps a sign-in (`signIn` on its loader, the contract's
 and `.credentials.json`, Codex's `auth.json`, `config.toml` and the Keychain
 item its config names, Grok's `auth.json`, Devin's `credentials.toml`, Cursor's
 SDK `auth.json`, OpenCode 1's `auth.json`, and the file an Antigravity account
-Mako keeps signs in by. Every `SIGN_IN_CHECK_MS` (20 s) the host stamps each
+Mako keeps signs in by. Every `SIGN_IN_CHECK_MS` (20 s) the host asks once which harnesses are
+installed (each answer searches `PATH` for every harness's program) and stamps each
 store from its metadata alone, a file's size and time or a Keychain item's
 attributes, never what it holds; a stamp that moved for the same account reads
 the harness again (`HarnessProfiles.signInChanged`), and a discovery that fails

@@ -5,7 +5,8 @@ import { mkdir, readdir, readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { nodePlatform, systemVersion } from "./platform.js"
 import type { CrashApp, CrashKind, CrashOs, CrashReport } from "../contracts/crash-report.js"
-import type { JsonObject, JsonValue } from "../contracts/json.js"
+import type { JsonValue } from "../contracts/json.js"
+import { isString, objectValue, stringValue } from "./json-values.js"
 
 /**
  * Crash reporting: a failure leaves a trace you can find, read, and hand over.
@@ -161,14 +162,6 @@ function crashKindValue(value: JsonValue | undefined): CrashKind | null {
   }
 }
 
-function objectValue(value: JsonValue | undefined): JsonObject | null {
-  return isJsonObject(value) ? value : null
-}
-
-function stringValue(value: JsonValue | undefined): string | undefined {
-  return isString(value) ? value : undefined
-}
-
 function optionalStringValue(
   value: JsonValue | undefined
 ): string | null | undefined {
@@ -176,25 +169,12 @@ function optionalStringValue(
   return isString(value) ? value : null
 }
 
-function isJsonObject(value: JsonValue | undefined): value is JsonObject {
-  return (
-    value !== undefined &&
-    value !== null &&
-    !Array.isArray(value) &&
-    Object.prototype.toString.call(value) === "[object Object]"
-  )
-}
-
-function isString(value: JsonValue | undefined): value is string {
-  return Object.prototype.toString.call(value) === "[object String]"
-}
-
 /** The ID a report written at `at` would sort after, for a watermark that starts now. */
 export function crashIdAt(at: number): string {
   return new Date(at).toISOString().replace(/[:.]/g, "-")
 }
 
-export interface CrashReportsOptions {
+interface CrashReportsOptions {
   /** Where reports are kept; every window shares the host's list. */
   directory: string
   /** The app's version, which every report names. */
@@ -325,7 +305,7 @@ export type NativeCrashes = (root: string, crashes: CrashReports) => void
  * beside the reports as a JSON diagnostic report: the stack of every thread,
  * the heap and the libraries loaded. A host under Node has no Crashpad.
  */
-export const diagnosticReports: NativeCrashes = (root) => {
+const diagnosticReports: NativeCrashes = (root) => {
   const directory = join(root, "diagnostic-reports")
   mkdirSync(directory, { recursive: true })
   process.report.directory = directory

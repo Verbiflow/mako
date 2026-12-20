@@ -30,7 +30,7 @@ export function dismissSuggestion(conversation: string, after: string): void {
 }
 
 /** Asks the conversation's host for the turn's suggestion, once, if the window can be seen; an answer comes in its state. */
-export function askSuggestion(conversation: string, after: string): void {
+function askSuggestion(conversation: string, after: string): void {
   const key = turnKey(conversation, after)
   if (!hasBridge() || asked.has(key) || !windowShown()) return
   asked.add(key)

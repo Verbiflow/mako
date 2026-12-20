@@ -9,7 +9,7 @@ import { diagnosticFormat, filePreviewFormat, type FilePreviewFormat } from "@ma
  */
 
 /** The glyphs, each drawn by `FileGlyph`. A two- or three-letter monogram is a language with no shape of its own. */
-export type FileGlyph =
+type FileGlyph =
   | { kind: "glyph"; name: GlyphName }
   | { kind: "letters"; text: string }
 
@@ -45,7 +45,7 @@ export type GlyphName =
   | "container"
   | "profile"
 
-export interface FileKind {
+interface FileKind {
   glyph: FileGlyph
   /** What it is, in words: `TypeScript`, `Image`. */
   label: string

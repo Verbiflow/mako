@@ -27,8 +27,8 @@ import type { LiveSessionMode } from "../../../contracts/providers-acp.js"
  * mode with that id, and an id this ladder does not know falls back to the
  * one mode there is, so nothing saved under the old ids is refused.
  */
-export const CURSOR_SDK_MODE_IDS = ["full-access"] as const
-export type CursorSdkModeId = (typeof CURSOR_SDK_MODE_IDS)[number]
+const CURSOR_SDK_MODE_IDS = ["full-access"] as const
+type CursorSdkModeId = (typeof CURSOR_SDK_MODE_IDS)[number]
 
 export const CURSOR_SDK_DEFAULT_MODE: CursorSdkModeId = "full-access"
 

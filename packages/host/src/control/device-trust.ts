@@ -92,7 +92,7 @@ export interface TrustAccount {
 /** The native prompt, when a desktop is attached to answer it; undefined when none is, or it didn't answer. */
 export type TrustPrompt = (prompt: DeviceGrantPrompt) => Promise<"thread" | "apex" | "deny" | "dismissed" | undefined>
 
-export type DeviceTrustDeps = {
+type DeviceTrustDeps = {
   userRoot: string
   keys: DeviceKeys
   account: TrustAccount
@@ -170,7 +170,7 @@ export type TrustOutcome =
  * The correlation id of a signed call: a UUID worked out from its request's nonce, so the line the caller logs as it
  * signs and the line the device logs as it decides match without the call carrying anything new.
  */
-export function callCorrelation(carried: CarriedAuth | undefined): string | undefined {
+function callCorrelation(carried: CarriedAuth | undefined): string | undefined {
   const nonce = (carried?.hybrid ?? carried?.auth)?.req.nonce
   if (!nonce) return undefined
   const hex = createHash("sha256").update(`device-call:${nonce}`).digest("hex")
@@ -201,7 +201,7 @@ const StateSchema = z.lazy(() => z.object({
 type State = z.infer<typeof StateSchema>
 
 /** A nonce book kept across restarts: a request can't be replayed to a host that restarted inside its window. */
-export class FileNonceBook implements NonceBook {
+class FileNonceBook implements NonceBook {
   readonly #path: string
   readonly #until = new Map<string, number>()
   #writing: Promise<void> = Promise.resolve()

@@ -6,7 +6,6 @@ import {
   removeAttachmentReference,
   removedAttachments,
   restoreAttachmentReferences,
-  reusablePromptAttachments,
 } from "../src/lib/attachment-references.ts"
 import { formatBytes, type Attachment } from "../src/lib/attachments.ts"
 import { sentDraft, writeDraft, recordLabel } from "../src/lib/context/draft.ts"
@@ -153,11 +152,6 @@ assert.equal(new Set(merged.map(attachmentReference)).size, 2)
 assert.equal(merged[0], incoming)
 assert.deepEqual(mergeAttachmentDraft(merged, [incoming]), merged)
 
-const sparse = reusablePromptAttachments(
-  [{ index: 2, name: text.name, path: text.stagedPath! }],
-  [{ type: "attachment", name: "extra.txt", mimeType: "text/plain", source: { kind: "file", path: "/retained/extra.txt" } }]
-)
-assert.deepEqual(sparse.map((item) => item.index), [2, 3])
 const withMedia = sentDraft(readSent(writeDraft({ draft: `See ${attachmentReference(text)}`, records: [text] }).text), [
   { type: "attachment", name: "extra.txt", mimeType: "text/plain", source: { kind: "file", path: "/retained/extra.txt" } },
 ])

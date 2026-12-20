@@ -38,7 +38,7 @@ interface TabActivity {
   streaming: boolean
 }
 
-export interface TabPatch {
+interface TabPatch {
   title?: string
   cwd?: string
   working?: boolean

@@ -6,7 +6,7 @@ import { CursorSdkClient } from "./client.js"
 import type { CursorSdkProbeClient, CursorSdkSpawnOptions } from "./auth.js"
 import type { SdkModelListItem } from "./wire.js"
 
-export interface CursorSdkModelsOptions {
+interface CursorSdkModelsOptions {
   env: NodeJS.ProcessEnv
   cwd?: string
   signal?: AbortSignal
@@ -58,7 +58,7 @@ export const CURSOR_SDK_AUTH_FILE = join(".cursor", "sdk", "auth.json")
  * models side by side, two SDK children at once on a cloud machine (2026-10-20). Undefined when neither says who:
  * the SDK may sign in some other way, so no answer is kept.
  */
-export async function cursorCredentialScope(env: NodeJS.ProcessEnv): Promise<string | undefined> {
+async function cursorCredentialScope(env: NodeJS.ProcessEnv): Promise<string | undefined> {
   const settings = cursorSettings(env)
   const file = env.CURSOR_API_KEY ? null : await readFile(join(env.HOME ?? homedir(), CURSOR_SDK_AUTH_FILE), "utf8").catch(() => undefined)
   if (file === undefined) return undefined
@@ -77,7 +77,7 @@ interface AccountEntry<T> {
 }
 
 /** Asks Cursor, or answers from what it said for this credential within the hour. */
-export interface CursorAccountCache<T> {
+interface CursorAccountCache<T> {
   (env: NodeJS.ProcessEnv, load: () => Promise<T>, refresh?: boolean, signal?: AbortSignal): Promise<T>
   /** Drops what this credential's answers were: Cursor refused it. */
   forget(env: NodeJS.ProcessEnv): Promise<void>

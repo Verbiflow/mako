@@ -99,7 +99,7 @@ export function glowBounds(frame: Rect): Rect {
 }
 
 /** The gap between the window's bottom edge and the bar. */
-export const BAR_GAP = 10
+const BAR_GAP = 10
 
 /**
  * Where the bar goes: centred under the window, just below its bottom edge, where it covers none of what the agent

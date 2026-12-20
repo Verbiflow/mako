@@ -21,7 +21,7 @@ import type { JsonObject, JsonValue } from "../contracts/json.js"
 export const MAKO_LOG_SCHEMA = 1
 
 /** Mako's own facts in a conversation, as the snapshot holds them. */
-export interface MakoFacts {
+interface MakoFacts {
   requests: readonly LiveRequest[]
   permissions: readonly LivePermissionRequest[]
   control?: ConversationControl
@@ -123,7 +123,7 @@ const ChangeSchema = z.lazy(() => z.object({ key: z.string().optional(), set: Fi
 const OrderSchema = z.lazy(() => z.object({ keys: z.array(z.string()) }))
 
 /** The facts as the log's JSON. */
-export interface FoldedFacts {
+interface FoldedFacts {
   requests: JsonObject[]
   permissions: JsonObject[]
   control?: JsonObject

@@ -65,7 +65,7 @@ interface Preview {
   wakeCapacity?: () => void
 }
 
-export interface CloudControlPreviewsOptions {
+interface CloudControlPreviewsOptions {
   /** The session to the cloud as this Mac's device. */
   session(): Promise<ClientSession>
 }

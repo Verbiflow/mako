@@ -13,7 +13,7 @@ interface MachineSetupsState {
   refused?: string
 }
 
-export const machineSetupsStore = createStore<MachineSetupsState>({ setups: [] })
+const machineSetupsStore = createStore<MachineSetupsState>({ setups: [] })
 export const useMachineSetups = createHook(machineSetupsStore)
 
 function put(setup: MachineSetup) {

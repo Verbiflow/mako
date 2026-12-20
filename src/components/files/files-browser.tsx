@@ -13,7 +13,7 @@ import { TEXT_FIRST, useFileSearch, type FileSearchState } from "./use-file-sear
  * later. Keyboard first: arrows walk the rows (right opens a folder, left closes it or goes up), Enter opens, and
  * typing anywhere in it searches. Shared by the desk's Files panel and the web app's, each with its own source.
  */
-export interface FilesBrowserProps {
+interface FilesBrowserProps {
   source: FilesSource
   /** Open folders, by path. */
   open: ReadonlySet<string>

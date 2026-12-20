@@ -8,7 +8,7 @@ import { discoverRepositories, MAX_PROJECT_REPOSITORIES } from "../git/index.js"
 import { publicOnGitHub } from "./move-access.js"
 import { captureLeaving, checkoutWork, SecretScan, unpushedSecret } from "./cloud-checkpoints.js"
 
-export type CloudStartPlanDeps = {
+type CloudStartPlanDeps = {
   git: Git
   /** Whether anyone can clone it (`publicOnGitHub`). */
   isPublic?(url: string): Promise<boolean>

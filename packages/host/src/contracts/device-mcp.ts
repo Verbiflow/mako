@@ -4,8 +4,8 @@ import { McpServerNameSchema } from "./config-kinds.js"
 // A device supplies data, never connection settings. A string must also match the value the owner reviewed.
 export const McpField = z.string().regex(/^[a-zA-Z][a-zA-Z0-9_-]{0,47}$/)
   .refine((name) => !/(auth|token|secret|cookie|passw|credential|header|url|uri|endpoint|command|cmd|key|constructor|prototype)/i.test(name))
-export const McpChoice = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/)
-export const DeviceTool = { server: McpServerNameSchema, tool: z.string().regex(/^[a-zA-Z0-9_.-]{1,128}$/) }
+const McpChoice = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$/)
+const DeviceTool = { server: McpServerNameSchema, tool: z.string().regex(/^[a-zA-Z0-9_.-]{1,128}$/) }
 export const DeviceMcpCommand = z.lazy(() => z.object({
   action: z.literal("mcp-call"),
   ...DeviceTool,
@@ -15,7 +15,7 @@ export const DeviceMcpCommand = z.lazy(() => z.object({
 export const DeviceMcpAnswer = z.string().max(32_768).refine((text) => new TextEncoder().encode(text).byteLength <= 32_768)
 export type DeviceMcpCall = z.infer<typeof DeviceMcpCommand>
 
-export type DeviceLogin = { url: string; issuer: string; login: string }
+type DeviceLogin = { url: string; issuer: string; login: string }
 export interface DeviceMcp {
   connection(server: string): Promise<DeviceLogin | undefined>
   run(call: DeviceMcpCall, connection: DeviceLogin, signal: AbortSignal, check: (effect?: boolean) => Promise<void>): Promise<string>

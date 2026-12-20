@@ -11,7 +11,7 @@ export interface McpSetupFailure {
   reason: string
 }
 
-export interface McpSignInsDeps {
+interface McpSignInsDeps {
   /** How a harness signs one of its servers in, if it says. */
   login(harness: string, server: string): McpLogin | undefined
   /** Runs a harness's own command for it (`ProviderMcpSource.command` with the login's arguments); resolves once it exits 0. */

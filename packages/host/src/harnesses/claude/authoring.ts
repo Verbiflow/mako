@@ -14,8 +14,6 @@ import {
   jsonMcpRemove,
   nameListSwitch,
   namesAt,
-  parseHookEntryId,
-  parseMcpEntryId,
   readCommandFolder,
   readHooks,
   readMcpServers,
@@ -29,6 +27,7 @@ import {
   type ProviderMcpEditing,
   type ReadSource,
 } from "../../tools/index.js"
+import { hookChangeSource, mcpChangeSource } from "../authoring-sources.js"
 import { localWords } from "@mako/protocol/computer-words"
 
 /**
@@ -68,7 +67,7 @@ function settingsFiles(context: AuthoringContext, root: string): AuthoringSource
 
 const SDK_TRUST = "Claude Code's SDK, which Mako runs, reads this folder's settings without asking you to trust it."
 
-export const CLAUDE_HOOKS: HookDialect = {
+const CLAUDE_HOOKS: HookDialect = {
   layout: "grouped",
   root: ["hooks"],
   typeKey: "type",
@@ -114,9 +113,7 @@ export function createClaudeHooks(): ProviderAuthoringCapability {
       return { entries, off, problems }
     },
     change(sources, change) {
-      const sourceId = change.kind === "create" ? change.sourceId : parseHookEntryId(change.entryId).sourceId
-      const source = sources.find((entry) => entry.spec.id === sourceId)
-      if (!source) throw new Error("That settings file is no longer one Claude Code reads here. Reload and try again.")
+      const source = hookChangeSource(sources, change, "Claude Code")
       return hookFileEdit(CLAUDE_HOOKS, source, change)
     },
   }
@@ -190,14 +187,11 @@ export function createClaudeMcpEditing(): ProviderMcpEditing {
       return { entries, off: [], problems }
     },
     change(sources, change) {
-      if (change.kind !== "enable" && change.kind !== "remove") throw new Error("Claude Code's servers can be turned off and on, or removed, here.")
-      const { sourceId, name } = parseMcpEntryId(change.entryId)
-      const source = sources.find((entry) => entry.spec.id === sourceId)
-      if (!source) throw new Error("That file is no longer one Claude Code reads here. Reload and try again.")
-      if (change.kind === "remove") return jsonMcpRemove(source, source.spec.within ?? ["mcpServers"], name)
+      const { server, name, source } = mcpChangeSource(sources, change, "Claude Code")
+      if (server.kind === "remove") return jsonMcpRemove(source, source.spec.within ?? ["mcpServers"], name)
       const local = state(sources)
       if (!local) throw new Error("Claude Code keeps this project's switches in ~/.claude.json, which Mako couldn't find.")
-      return nameListSwitch(local, [...(local.spec.within ?? []).slice(0, -1), "disabledMcpServers"], name, change.enabled, name)
+      return nameListSwitch(local, [...(local.spec.within ?? []).slice(0, -1), "disabledMcpServers"], name, server.enabled, name)
     },
   }
 }

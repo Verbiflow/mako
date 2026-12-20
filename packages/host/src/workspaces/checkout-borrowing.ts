@@ -135,7 +135,7 @@ function withoutPlacing(entry: Placed): Placed {
   return settled
 }
 
-export interface CheckoutBorrowingOptions {
+interface CheckoutBorrowingOptions {
   borrowing: LocalBorrowing
   git: Git
   /** How a placement is deleted; a test fails it on purpose. */

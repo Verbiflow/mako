@@ -116,23 +116,23 @@ const ReplacementSchema = z.lazy(() => z.object({
 type ReturnStep = { move: MoveId; checkpoint: MoveCheckpoint; step: "inspect" | "begin" } | { move: MoveId; step: "finished" }
 
 export const DeviceHandOverInputSchema = z.lazy(() => z.object({ from: z.uuid(), move: z.uuid(), request: MoveHandOverRequestSchema }).strict())
-export type DeviceHandOverInput = z.infer<typeof DeviceHandOverInputSchema>
+type DeviceHandOverInput = z.infer<typeof DeviceHandOverInputSchema>
 /** As the wire takes it: the request read by `DeviceHandOverInputSchema` in the handler, its handoff being any JSON. */
 export type DeviceHandOverWire = { from: string; move: string; request: JsonValue }
 export const DeviceMoveAnswerInputSchema = z.lazy(() => z.object({ move: z.uuid(), waitMs: z.number().int().min(0).max(MOVE_ANSWER_WAIT_MS).optional() }).strict())
 export type DeviceMoveAnswerInput = z.infer<typeof DeviceMoveAnswerInputSchema>
 export const DeviceMoveRefuseInputSchema = z.lazy(() => z.object({ move: z.uuid(), from: z.uuid(), reason: z.string().min(1).max(MOVE_REASON_MAX), handoff: HandoffSchema.optional() }).strict())
-export type DeviceMoveRefuseInput = z.infer<typeof DeviceMoveRefuseInputSchema>
+type DeviceMoveRefuseInput = z.infer<typeof DeviceMoveRefuseInputSchema>
 /** As the wire takes it: IDs plain strings, which `DeviceMoveRefuseInputSchema` parses into the branded ones. */
 export type DeviceMoveRefuseWire = z.input<typeof DeviceMoveRefuseInputSchema>
-export type DeviceHandOverState = { move: string; phase: z.infer<typeof HandOverSchema>["phase"]; step: number; of: number; lastError?: string }
+type DeviceHandOverState = { move: string; phase: z.infer<typeof HandOverSchema>["phase"]; step: number; of: number; lastError?: string }
 
 /** How long an answer's ask looks at the store between reads while it's held open. */
 const ANSWER_LOOK_MS = 200
 /** How many times an operation after the claim is tried before the hand-over says it failed. */
 const OPERATION_TRIES = 4
 
-export type DeviceArrivalsDeps = {
+type DeviceArrivalsDeps = {
   files?: {
     recordsRoot: string
     capacity?: TransferCapacity
@@ -209,7 +209,7 @@ export function returningProject(had: ReturnType<ArrivalStore["worktrees"]>, mem
     if (!row || row.project !== first.project || worktreeCheckout(row) !== root) throw new Error(changed)
     return { path: row.path, repoRoot: row.repoRoot }
   })
-  return { here: root, repoRoot: ordered[0]!.repoRoot, project: { folder: ordered[0]!.path, root: first.project, members: ordered } }
+  return { here: root, repoRoot: ordered[0].repoRoot, project: { folder: ordered[0].path, root: first.project, members: ordered } }
 }
 
 export class DeviceArrivals {
@@ -372,7 +372,7 @@ export class DeviceArrivals {
       const members = record.project?.members ?? [{ path: record.here }]
       for (const [at, member] of members.entries()) {
         await this.#check(record)
-        bases.push(await moveBase(this.#deps.git, member.path, record.transfer.history[at]!))
+        bases.push(await moveBase(this.#deps.git, member.path, record.transfer.history[at]))
       }
       await this.#check(record)
     }
@@ -557,10 +557,10 @@ export class DeviceArrivals {
   async #prepareProject(from: NonNullable<MoveReadyInput["from"]>, { folder: project, name }: { folder: string; name: string }, input: MoveReadyInput, had: ReturnType<ArrivalStore["worktrees"]>, access?: DesktopGitAccess): Promise<ArrivalRecord> {
     const base = { move: MoveIdSchema.parse(from.move), from: from.device, thread: from.thread, asked: project }
     const members = projectMembers(project, [{ path: input.folder, url: from.repository.url }, ...input.repositories ?? []])
-    const first = members[0]!.path
+    const first = members[0].path
     if (had.length) {
       const returning = returningProject(had, members)
-      const departure = await this.#returning(from.thread, members.map(({ remote }, i) => ({ path: returning.project.members[i]!.path, remote })))
+      const departure = await this.#returning(from.thread, members.map(({ remote }, i) => ({ path: returning.project.members[i].path, remote })))
       if (!from.transfer) for (const worktree of had) await this.#fetch(worktree.repoRoot, "a returning Thread's repository couldn't be fetched; its checkpoint says what it lacks")
       return { ...base, departure, ...returning }
     }
@@ -573,7 +573,7 @@ export class DeviceArrivals {
     await mkdir(dirname(here), { recursive: true })
     await mkdir(here, { mode: 0o700 })
     for (const [index, member] of members.entries()) {
-      const { repoRoot, path } = made[index]!
+      const { repoRoot, path } = made[index]
       await checkProjectFolder(here, path)
       if (!from.transfer) await this.#fetch(repoRoot, "a repository couldn't be fetched for an arriving Thread")
       fresh.members.push({ path, url: member.remote, created: await createMoveWorktree(this.#deps.git, repoRoot, path, !!from.transfer) })

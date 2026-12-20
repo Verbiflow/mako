@@ -2159,7 +2159,7 @@ try {
     const tmp = mkdtempSync("/tmp/mako-cloud-moves-")
     writeFileSync(join(tmp, "notes.md"), "written outside its folder\n")
     const outside: CloudMovesOptions["outside"] = () => [{ path: join(tmp, "notes.md"), access: "write" }, { path: join(tmp, "credentials"), access: "write", secret: true }]
-    const history: CloudMovesOptions["history"] = (thread) => ThreadFileHistorySchema.parse({ format: 1, thread, from: randomUUID(), parts: [], choices: [] })
+    const history: CloudMovesOptions["history"] = async (thread) => ThreadFileHistorySchema.parse({ format: 1, thread, from: randomUUID(), parts: [], choices: [] })
     const s = setup("carried", { make: (base) => ({ ...base, outside, history }) })
     s.gateway.readyAnswer = { folder: s.checkout, carry: true }
     const id = move()

@@ -147,12 +147,13 @@ export { RuleProposals } from "./rule-proposals.js"
 export { MemoryMerges } from "./memory-merges.js"
 export type { MemoryProposals } from "./memory-proposals.js"
 export { SlotFolders, sameClone, type SlotFolder } from "./slot-folders.js"
-export { DeviceArrivals, type DeviceArrivalsDeps } from "./device-moves.js"
+export { DeviceArrivals } from "./device-moves.js"
 export { PlacedCheckouts } from "./placed-checkouts.js"
 export { MachinePeers, machineLand } from "./apex-cloud.js"
 export { FinCapacity } from "./fin-capacity-host.js"
 export { FinCostModel } from "./fin-cost.js"
-export { FinCostSampler } from "./fin-cost-sampler.js"
+export { buildBytes, FinCostSampler } from "./fin-cost-sampler.js"
+export { BuildLane, buildLeave } from "./build-lane.js"
 export { MacCapacity, finSlots } from "./mac-capacity.js"
 export { callThreadOf } from "./live-runtime.js"
 export { makoNote } from "./mako-note.js"
@@ -164,14 +165,14 @@ export { CloudStartPlans } from "./cloud-start-plan.js"
 export { CloudContinues } from "./cloud-continues.js"
 export { CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, workingThreads, WorkingSet } from "./cloud-handoffs.js"
 export { QuietSessions } from "./quiet-sessions.js"
-export { CloudThreadIndex, declareThreadIndexMethods, searchThreadIndex, type ThreadIndexSearch } from "./cloud-thread-index.js"
-export { conversationShown, finAsking, ownedSessions, ReportWindow, sessionOrderIn, REPORT_WORK, SessionPublisher, SessionReporter, withThreadNames, type ArchiveSource, type FinAsking, type ReportSources, type SessionLink } from "./session-report.js"
+export { CloudThreadIndex, declareThreadIndexMethods, searchThreadIndex } from "./cloud-thread-index.js"
+export { conversationShown, finAsking, ownedSessions, ReportWindow, sessionOrderIn, REPORT_WORK, SessionPublisher, SessionReporter, withThreadNames, type ArchiveSource, type ReportSources, type SessionLink } from "./session-report.js"
 export { ApexBelonging, belongingThreadsOf, filedByPerson, type BelongingThread } from "./apex-belonging.js"
 export { MovesUnderWay } from "./moves-under-way.js"
 export { CloudTurnOnFollower, declareTurnOnMethods, TURN_ON_POLL_MS, turnOnOf, type TurnOnReading, type TurnOnSources } from "./cloud-turn-on.js"
 export { ReadingPublisher, declareReadingSettings } from "./retained-history.js"
 export { declareSessionReview } from "./session-review.js"
-export { SessionUploads, SessionUploadLooks, declareSyncMethods, readBackfill, syncStatusOf, uploadScope, type UploadSources } from "./session-uploads.js"
+export { SessionUploads, SessionUploadLooks, declareSyncMethods, readBackfill, syncStatusOf, uploadScope } from "./session-uploads.js"
 export { SYNC_WINDOW_MS, syncTier, windowStart } from "./sync-window.js"
 export { CloudReadiness, READY_EVERY_MS, type ReadinessLedger } from "./cloud-readiness.js"
 export { checkpointAccount, CloudCheckpoints, checkpointThreads, keptSessions, SWEEP_EVERY_MS } from "./cloud-checkpoints.js"
@@ -202,7 +203,7 @@ export { SettingsTool, declareSettingsMethods } from "./settings-tool.js"
 export { AppearanceTool, declareAppearanceMethods } from "./appearance-tool.js"
 export { HarnessTool, declareHarnessToolMethods } from "./harness-tool.js"
 export { AutomationTool, declareAutomationToolMethods } from "./automation-tool.js"
-export { ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, threadToolText, type ThreadToolDoor } from "./thread-move-tool.js"
+export { ThreadMoveTool, ThreadMoveAnswerSchema, declareThreadMoveMethods, registerThreadTools, threadToolText } from "./thread-move-tool.js"
 
 /** The rewind budget's first pass after the host starts, with Settings › Maintenance's first collection. */
 const REWIND_BUDGET_FIRST_MS = 10 * 60_000
@@ -1128,7 +1129,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   }
 }
 
-export interface ConversationMethodsDeps {
+interface ConversationMethodsDeps {
   workspacePermission?: WorkspacePermission
   savedWorktree?(request: SavedWorktreeRequest): Promise<SavedWorktreeReply | null>
   projectSync?: ProjectSync
@@ -1817,22 +1818,22 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     conversations.agents?.direct(conversation, input) ?? FINS_UNAVAILABLE)
   /** The person answering what one of an Apex's Fins asks them, from the Apex's Thread on any device (`Agents.respond`). */
   methods.handle("mako:agents-next-place", async (conversation: string, notice?: string) => {
-    const next = await conversations.agents?.nextPlace(conversation, notice)
+    const next = await conversations.agents?.limitMoves.nextPlace(conversation, notice)
     return next ? { label: next.label, harness: next.harness, ...(next.choice && { choice: next.choice }) } : null
   })
-  methods.handle("mako:agents-continue-next", async (conversation: string, id: string, choice?: LimitNoticeChoice) => await conversations.agents?.continueNext(conversation, id, choice) ?? false)
-  methods.handle("mako:agents-wait-until", (conversation: string, id: string, until: LimitWaitUntil, choice: LimitWaitChoice) => conversations.agents?.waitUntil(conversation, id, until, choice) ?? false)
+  methods.handle("mako:agents-continue-next", async (conversation: string, id: string, choice?: LimitNoticeChoice) => await conversations.agents?.limitMoves.continueNext(conversation, id, choice) ?? false)
+  methods.handle("mako:agents-wait-until", (conversation: string, id: string, until: LimitWaitUntil, choice: LimitWaitChoice) => conversations.agents?.limitMoves.waitUntil(conversation, id, until, choice) ?? false)
   /** Where a Thread a limit moved goes back to at the reset, when the person chose wait or ask (`Agents.backPlace`). */
-  methods.handle("mako:agents-back-place", async (conversation: string) => await conversations.agents?.backPlace(conversation) ?? null)
-  methods.handle("mako:agents-go-back", async (conversation: string) => await conversations.agents?.goBackNow(conversation) ?? false)
+  methods.handle("mako:agents-back-place", async (conversation: string) => await conversations.agents?.limitMoves.backPlace(conversation) ?? null)
+  methods.handle("mako:agents-go-back", async (conversation: string) => await conversations.agents?.limitMoves.goBackNow(conversation) ?? false)
   /** Every place the person can click to from a limit, for a Thread or a tree's notice (`Agents.limitPlaces`). */
-  methods.handle("mako:agents-limit-places", async (conversation: string, notice?: string) => await conversations.agents?.limitPlaces(conversation, notice) ?? null)
+  methods.handle("mako:agents-limit-places", async (conversation: string, notice?: string) => await conversations.agents?.limitMoves.limitPlaces(conversation, notice) ?? null)
   /** The person's click on a Thread held by a limit, to one of those places (`Agents.continueAt`). */
-  methods.handle("mako:agents-continue-at", async (conversation: string, id: string, place?: string) => await conversations.agents?.continueAt(conversation, id, place) ?? false)
+  methods.handle("mako:agents-continue-at", async (conversation: string, id: string, place?: string) => await conversations.agents?.limitMoves.continueAt(conversation, id, place) ?? false)
   /** The person moving a Thread to another of its harness's accounts, limit or not (`Agents.switchAccount`). */
-  methods.handle("mako:agents-switch-account", async (conversation: string, id: string, account: string) => await conversations.agents?.switchAccount(conversation, id, account) ?? false)
+  methods.handle("mako:agents-switch-account", async (conversation: string, id: string, account: string) => await conversations.agents?.limitMoves.switchAccount(conversation, id, account) ?? false)
   /** Before a message goes: whether its account is out, until when, and one with room (`Agents.accountRoom`). */
-  methods.handle("mako:agents-account-room", async (harness: string, account?: string) => await conversations.agents?.accountRoom(harness, account) ?? null)
+  methods.handle("mako:agents-account-room", async (harness: string, account?: string) => await conversations.agents?.limitMoves.accountRoom(harness, account) ?? null)
   methods.handle("mako:agents-respond", (conversation: string, input: AgentsRespondInput) =>
     conversations.agents?.respond(conversation, input) ?? FINS_UNAVAILABLE)
   methods.handle("mako:native-routing", () => conversations.nativeRouting())

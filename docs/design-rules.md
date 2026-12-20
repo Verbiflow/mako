@@ -15,7 +15,8 @@ This page holds tokens, chrome, motion and component rules (docs/design.md is th
   gutter of the shell (`Divider`, whose bar shows only under the pointer), and
   a pane's sections by tone and spacing, never a hairline. The composer is
   one box in the transcript's column, a tone up from the pane and floated by a
-  soft shadow, never outlined, the same in a new Thread, an existing one, a resting pane and the
+  soft shadow, never outlined (Console's chat style frames its draft in a hairline, as a terminal's prompt line:
+  `docs/transcript.md`, "Chat style"), the same in a new Thread, an existing one, a resting pane and the
   web app's on every form (`composer-frame.tsx`, which `web-client/composer.tsx`
   draws too: a phone's and an iPad's take a finger's sizes, a 36 px send and a
   44 px control row and status line, and keep their mic; a Thread's status
@@ -132,10 +133,16 @@ This page holds tokens, chrome, motion and component rules (docs/design.md is th
   or they reset it), and no React state moves it. Every gated animation (the
   marks, spinners, the Shiver bar) moves in steps, 30 a second, on one grid
   (`motion-steps.ts`, loaded with the first to move): the compositor draws
-  nothing for a frame where nothing changed, and a shimmer's sweep
-  moves on every other step, so a working Apex on
+  nothing for a frame where nothing changed, so a working Apex on
   screen costs the GPU process 6–7% of a core where it cost 15% at the
-  display's 120 Hz (`npm run audit:desk -- --phases motion`). Keep each loop
+  display's 120 Hz (`npm run audit:desk -- --phases motion`). A `Shimmer`
+  label's bright crest is a copy of its words under a mask, both sliding on
+  the compositor (`.shimmer-crest`): the words never repaint, where a sweep
+  set from script repainted each label's row 15 times a second (the working
+  Apex painted 51 times a second, now 7). A moving mark holds a layer of its
+  own (`will-change: transform`), so what paints after it isn't promoted for
+  overlapping its animation: renderer tiles 153 → 115 MB on the working Apex
+  (`npm run audit:desk -- --phases layers`). Keep each loop
   a whole number of thirtieths of a second long. `npm run bench:live-marks`
   holds 500 moving marks, and the desk at 500 more Apexes watched in one load
   with its marks stopped and then moving, to no React commit, no layout and
@@ -158,7 +165,9 @@ This page holds tokens, chrome, motion and component rules (docs/design.md is th
 
   The web app's `Sheet` (`src/web-client/sheet.tsx`) follows the same rule: on a phone a sheet from the bottom, wide a
   popover at its chip (`anchor`) or at the control pressed to open it, and nothing behind it dims in either form; its
-  backdrop only catches a tap outside.
+  backdrop only catches a tap outside. Its layer sits on the rectangle iOS shows (`top: var(--app-top)`, as the app
+  does): iOS pans the page when a field takes the keyboard, and a layer at the layout viewport's top carried New's
+  field off the top of the screen.
 
   What takes the whole window is few, and listed with why in `scripts/check-centered-modals.mjs`, which `npm run lint`
   runs: a lightbox, drawing on an image, Expand table, a record's raw entries, the palettes, Settings' page, quitting

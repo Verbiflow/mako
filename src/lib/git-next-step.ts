@@ -40,7 +40,7 @@ export interface GitStepFacts {
 }
 
 /** The one step the control offers, and the others behind its chevron. */
-export interface GitSteps {
+interface GitSteps {
   primary: GitStep | null
   more: GitStep[]
 }

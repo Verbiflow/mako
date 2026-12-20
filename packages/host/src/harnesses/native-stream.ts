@@ -2,6 +2,8 @@ import { constants } from "node:fs"
 import { mkdir, open, rename, type FileHandle } from "node:fs/promises"
 import { basename, dirname } from "node:path"
 import type { RecordRef } from "@mako/sessions/entries"
+import type { LiveUpdate } from "@mako/sessions/live-content"
+import type { ProviderTurnCause } from "@mako/sessions/provider-turn"
 import { claimStreamWriter, STREAMS_ROOT, streamPath } from "@mako/sessions/record-streams"
 import type { ExecutionContext } from "../contracts/execution-context.js"
 import type { JsonObject } from "../contracts/json.js"
@@ -65,7 +67,7 @@ export interface NativeStream<Frame> {
    * What the host drew from what it read across several messages or by its
    * own clock, which no decoder draws, so a replay draws it where it was.
    */
-  drawn(update: JsonObject): RecordedLine | undefined
+  drawn(update: LiveUpdate): RecordedLine | undefined
   /**
    * The harness reported its version in its handshake: a `{ "at", "runtime",
    * "via" }` line, once per version a launch reports. The record store reads
@@ -99,7 +101,7 @@ export interface StreamedPrompt {
    * the SDK when its transcript line can't be read), so a replay draws the
    * same opener.
    */
-  turn?: JsonObject
+  turn?: ProviderTurnCause
   /** What the harness was sent. */
   text?: string
   /** What Mako showed for the prompt, where it differs from what was sent (a review's or goal's words, a question's reply). */
@@ -117,6 +119,18 @@ export interface StreamedPrompt {
   compaction?: true
 }
 
+/** A `prompted` line as the stream writes it (see `NativeStream`). */
+interface PromptedLine {
+  prompted: true
+  text?: string
+  shown?: string
+  run?: string
+  attachments?: Pick<PromptAttachment, "name" | "mimeType">[]
+  turn?: ProviderTurnCause
+  compaction?: true
+  shownAt?: string
+}
+
 /**
  * A line of a stream file, as an entry names it (`Entry.stream`): the file
  * by its key in the record store, `mako-streams:<harness>/<name>`, and the
@@ -124,7 +138,7 @@ export interface StreamedPrompt {
  * session, so a line written before then names `<launch>.jsonl`, which
  * `<session>@<launch>.jsonl` holds (`readStreamOriginal`).
  */
-export type StreamFrame = RecordRef
+type StreamFrame = RecordRef
 
 /**
  * A line as the decode reading it takes it (`withFrame`): its frame, and
@@ -139,7 +153,7 @@ export interface RecordedLine {
 }
 
 /** Each frame a driver records, as it arrives and before it is encoded: when its harness was heard from, and by which conversation. */
-export const nativeFrames = topic<{ harness: string; conversation: string }>("mako:native-frame")
+const nativeFrames = topic<{ harness: string; conversation: string }>("mako:native-frame")
 
 /** The line being decoded, while its decode runs: work the decode starts that runs later wasn't decoded from it. */
 const decoding = new SyncScope<RecordedLine>()
@@ -370,7 +384,7 @@ export function nativeStream<Frame>(
     return placed ? { file: `${STREAMS_ROOT}:${harness}/${basename(target.path)}`, ranges: [[from, to]] } : undefined
   }
 
-  const line = (body: JsonObject): RecordedLine | undefined => {
+  const line = (body: JsonObject | PromptedLine | { drawn: LiveUpdate }): RecordedLine | undefined => {
     const frame = append(`${nativeStreamJson({ at: new Date().toISOString(), ...body })}\n`)
     return frame && { frame }
   }
@@ -394,7 +408,7 @@ export function nativeStream<Frame>(
       return frame && { frame, at }
     },
     prompted: (prompt = {}) => {
-      const body: JsonObject = { prompted: true }
+      const body: PromptedLine = { prompted: true }
       if (prompt.text !== undefined) body.text = prompt.text
       if (prompt.shown !== undefined && prompt.shown !== prompt.text) body.shown = prompt.shown
       if (prompt.run !== undefined) body.run = prompt.run

@@ -32,7 +32,7 @@ const StateSchema = z.lazy(() => z.strictObject({
 }))
 type State = z.infer<typeof StateSchema>
 
-export interface CloudThreadIndexOptions {
+interface CloudThreadIndexOptions {
   account: () => Owner | undefined
   /** A folder's portable project key, as the history inventory resolves it. */
   project: (folder: string) => Promise<string | undefined>
@@ -224,14 +224,14 @@ export class CloudThreadIndex {
     const text = new Map<string, string>()
     words.forEach((said, at) => {
       if (!said) return
-      const thread = owners[at]!
+      const thread = owners[at]
       const before = text.get(thread)
       text.set(thread, before ? `${before}\n${said}`.slice(0, THREAD_INDEX_TEXT_CHARS) : said)
     })
     const projects = new Map<string, string | undefined>()
     const built: [ThreadIndexRow, string][] = []
     for (const group of batch) {
-      const newest = group.rows[0]!
+      const newest = group.rows[0]
       const folder = group.rows.find(row => row.project?.folder)?.project?.folder
       if (folder && !projects.has(folder)) projects.set(folder, await this.#options.project(folder))
       const project = folder ? projects.get(folder) : undefined
@@ -268,7 +268,7 @@ export class CloudThreadIndex {
 }
 
 /** A page of the account's Threads, for the desk: words or a project narrow it, `before` follows the last page. */
-export type ThreadIndexSearch = Omit<ThreadIndexQuery, "account" | "limit">
+type ThreadIndexSearch = Omit<ThreadIndexQuery, "account" | "limit">
 
 type IndexReader = Pick<CloudAccount, "accountId" | "threadIndexPage">
 

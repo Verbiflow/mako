@@ -22,7 +22,7 @@ export interface ProviderTurnCause {
 }
 
 /** The most of a body a turn's cause keeps: a long agent report whole, never a log. */
-export const CAUSE_BODY_LIMIT = 48_000
+const CAUSE_BODY_LIMIT = 48_000
 
 /** `text` cut to `CAUSE_BODY_LIMIT` at a line, saying so, or `undefined` when there's nothing to read. */
 export function causeBody(text: string | undefined): string | undefined {

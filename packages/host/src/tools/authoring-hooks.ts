@@ -1,6 +1,7 @@
 import { z } from "zod"
 import type { AuthoringChange, AuthoringDraft, AuthoringEntry, HookFields, HookVocabulary } from "../contracts/native-authoring.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
+import { objectValue } from "../base/json-values.js"
 import type { AuthoringEdit, ReadSource } from "./editing-capability.js"
 import { insertJsonValue, parseJsonc, parseTomlText, setJsonValue } from "./authoring-text.js"
 
@@ -23,10 +24,7 @@ export interface HookDialect {
   ownsFile: boolean
 }
 
-const ObjectSchema = z.lazy(() => z.record(z.string(), z.json()))
-const ArraySchema = z.lazy(() => z.array(z.json()))
-const asObject = (value: JsonValue | undefined): JsonObject | null => { const parsed = ObjectSchema.safeParse(value); return parsed.success ? parsed.data : null }
-const asArray = (value: JsonValue | undefined): JsonValue[] => { const parsed = ArraySchema.safeParse(value); return parsed.success ? parsed.data : [] }
+const asArray = (value: JsonValue | undefined): JsonValue[] => (Array.isArray(value) ? value : [])
 const text = (value: JsonValue | undefined): string | undefined => z.string().safeParse(value).data
 const seconds = (value: JsonValue | undefined): number | undefined => z.number().nonnegative().safeParse(value).data
 
@@ -57,8 +55,8 @@ function runKey(dialect: HookDialect, type: string): string {
 /** The event map of a parsed file, whatever its root. */
 function events(dialect: HookDialect, value: JsonValue): JsonObject {
   let current: JsonValue | undefined = value
-  for (const key of dialect.root) current = asObject(current)?.[key]
-  return asObject(current) ?? {}
+  for (const key of dialect.root) current = objectValue(current)?.[key]
+  return objectValue(current) ?? {}
 }
 
 /** The file's contents as JSON: JSON or JSONC, or TOML for a harness that also reads hooks from its config. */
@@ -83,9 +81,9 @@ export function readHooks(dialect: HookDialect, source: ReadSource, value: JsonV
   const entries: AuthoringEntry[] = []
   for (const [event, list] of Object.entries(events(dialect, value))) {
     asArray(list).forEach((item, group) => {
-      const object = asObject(item)
+      const object = objectValue(item)
       if (!object) return
-      const handlers = dialect.layout === "grouped" ? asArray(object.hooks).map(asObject) : [object]
+      const handlers = dialect.layout === "grouped" ? asArray(object.hooks).map((hook) => objectValue(hook)) : [object]
       const matcher = text(object.matcher)
       handlers.forEach((handler, index) => {
         if (!handler) return
@@ -120,7 +118,7 @@ function handlerFor(dialect: HookDialect, draft: Extract<AuthoringDraft, { kind:
 /** A new handler at the end of its event, so no existing one moves. */
 function appendHook(dialect: HookDialect, before: string, value: JsonValue, draft: Extract<AuthoringDraft, { kind: "hook" }>): string {
   let next = before
-  for (const [key, scaffold] of Object.entries(dialect.scaffold)) if (asObject(value)?.[key] === undefined) next = setJsonValue(next, [key], scaffold)
+  for (const [key, scaffold] of Object.entries(dialect.scaffold)) if (objectValue(value)?.[key] === undefined) next = setJsonValue(next, [key], scaffold)
   const list = asArray(events(dialect, value)[draft.event])
   const handler = handlerFor(dialect, draft)
   let item = handler
@@ -135,7 +133,7 @@ function appendHook(dialect: HookDialect, before: string, value: JsonValue, draf
 /** One handler removed, then its group, its event and the hooks object when each is left empty. */
 function removeHook(dialect: HookDialect, before: string, value: JsonValue, address: HookAddress): string | null {
   const list = asArray(events(dialect, value)[address.event])
-  const group = asObject(list[address.group])
+  const group = objectValue(list[address.group])
   const eventPath = [...dialect.root, address.event]
   let next: string
   if (dialect.layout === "grouped" && asArray(group?.hooks).length > 1) next = setJsonValue(before, [...eventPath, address.group, "hooks", address.handler], undefined)
@@ -143,7 +141,7 @@ function removeHook(dialect: HookDialect, before: string, value: JsonValue, addr
   else next = setJsonValue(before, eventPath, undefined)
   const after = parseJsonc(next, "the edited file")
   if (!Object.keys(events(dialect, after)).length && dialect.root.length) next = setJsonValue(next, dialect.root, undefined)
-  const left = asObject(parseJsonc(next, "the edited file")) ?? {}
+  const left = objectValue(parseJsonc(next, "the edited file")) ?? {}
   if (dialect.ownsFile && Object.keys(left).every((key) => key in dialect.scaffold)) return null
   return next
 }
@@ -151,9 +149,9 @@ function removeHook(dialect: HookDialect, before: string, value: JsonValue, addr
 /** The handler's own keys set from the draft; keys Mako doesn't edit stay as they are. */
 function editHook(dialect: HookDialect, before: string, value: JsonValue, address: HookAddress, draft: Extract<AuthoringDraft, { kind: "hook" }>): string {
   const list = asArray(events(dialect, value)[address.event])
-  const group = asObject(list[address.group])
+  const group = objectValue(list[address.group])
   if (!group) throw new Error("That hook is no longer in the file. Reload and try again.")
-  const handler = dialect.layout === "grouped" ? asObject(asArray(group.hooks)[address.handler]) : group
+  const handler = dialect.layout === "grouped" ? objectValue(asArray(group.hooks)[address.handler]) : group
   if (!handler) throw new Error("That hook is no longer in the file. Reload and try again.")
   const current = fields(dialect, address.event, text(group.matcher), handler)
   const sharesGroup = dialect.layout === "grouped" && asArray(group.hooks).length > 1

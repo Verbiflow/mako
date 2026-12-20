@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react"
 
 /** A status shows once it has held this long: a reconnect that's over in a moment never paints its words. */
-export const STATUS_SHOW_AFTER_MS = 400
+const STATUS_SHOW_AFTER_MS = 400
 /** Once shown, it stays at least this long: words that arrive never blink straight back out. */
-export const STATUS_HOLD_MS = 400
+const STATUS_HOLD_MS = 400
 
 /**
  * Where a status word stands on screen: `idle` (nothing to say), `pending` (something to say, not yet for long enough),

@@ -207,3 +207,36 @@ export async function recoverCold(store: RecordStore, remote: RecordRemote, mark
     pages.close()
   }
 }
+
+/**
+ * When the background sweep may try each legacy cold mark again (`SessionCatalog.sweepCold`). A mark whose recovery
+ * failed waits twice as long after each failure, from one sweep up to a day: the account that lacks a session today
+ * mostly lacks it tomorrow, and retrying it every sweep only repeats the same reads and the same warning. A foreground
+ * open never waits on this; a restart forgets it, so one try per mark follows each start.
+ */
+export class ColdRetries {
+  readonly #failed = new Map<string, { failures: number; at: number }>()
+
+  constructor(readonly firstMs: number, readonly longestMs: number) {}
+
+  /** Whether the sweep may try this mark at `now`. */
+  due(key: string, now: number): boolean {
+    const failed = this.#failed.get(key)
+    return !failed || now >= failed.at + this.waitMs(failed.failures)
+  }
+
+  /** Notes a failed try at `now`; how long the sweep now leaves the mark. */
+  failed(key: string, now: number): number {
+    const failures = (this.#failed.get(key)?.failures ?? 0) + 1
+    this.#failed.set(key, { failures, at: now })
+    return this.waitMs(failures)
+  }
+
+  recovered(key: string): void {
+    this.#failed.delete(key)
+  }
+
+  private waitMs(failures: number): number {
+    return Math.min(this.longestMs, this.firstMs * 2 ** Math.max(0, failures - 1))
+  }
+}

@@ -114,7 +114,7 @@ export interface ThreadTokenUse {
   id: string
 }
 
-export interface LocatedReference {
+interface LocatedReference {
   key: string
   thread?: ThreadRef
   /** The token as typed, for a heading whose conversation did not resolve. */
@@ -132,13 +132,13 @@ export interface PreparedThreadReference {
 
 type ResolveToken = (harness: string, id: string) => ThreadRef | undefined
 
-export interface LocatedTokens {
+interface LocatedTokens {
   uses: { token: ThreadTokenUse; reference: LocatedReference }[]
   references: LocatedReference[]
 }
 
 /** Each token's conversation, and each conversation once however many tokens name it. */
-export function locateTokens(tokens: readonly ThreadTokenUse[], resolve: ResolveToken): LocatedTokens {
+function locateTokens(tokens: readonly ThreadTokenUse[], resolve: ResolveToken): LocatedTokens {
   const references: LocatedReference[] = []
   const byKey = new Map<string, LocatedReference>()
   const uses = tokens.map((token) => {
@@ -160,7 +160,7 @@ export function locateTokens(tokens: readonly ThreadTokenUse[], resolve: Resolve
  * resolved (a shortened id from an old draft comes back whole), else the one
  * typed, so even an unavailable reference reads back as the chip it was.
  */
-export function headingToken(reference: Pick<LocatedReference, "thread" | "raw">): string {
+function headingToken(reference: Pick<LocatedReference, "thread" | "raw">): string {
   return reference.thread
     ? threadToken(reference.thread.harness, threadReferenceId(reference.thread))
     : reference.raw

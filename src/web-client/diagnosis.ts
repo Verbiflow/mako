@@ -17,14 +17,14 @@ import { quietFix, quietTitle } from "@/lib/quiet-device"
 
 export type HopState = "ok" | "failed" | "unknown"
 
-export interface Hop {
+interface Hop {
   id: "phone" | "cloud" | "mac" | "machine" | "harness"
   label: string
   state: HopState
 }
 
 /** Which stage failed, where it's known: for the card's `data-stage` and the tests. */
-export type DiagnosisStage = "here" | "cloud" | "never" | "asleep" | "closed" | "signed-out" | "network" | "update" | "machine" | "harness"
+type DiagnosisStage = "here" | "cloud" | "never" | "asleep" | "closed" | "signed-out" | "network" | "update" | "machine" | "harness"
 
 export interface Diagnosis {
   /** What's wrong, in a sentence: "Studio is asleep or offline". */

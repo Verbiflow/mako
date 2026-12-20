@@ -8,7 +8,7 @@ import { z } from "zod"
  */
 
 /** Away at least this long, what the page shows is taken as stale: read again, not only checked (T3's long background). */
-export const LONG_AWAY_MS = 10_000
+const LONG_AWAY_MS = 10_000
 /**
  * Back after a long absence, how soon each socket must answer its ping before it's replaced: a phone's sleep often
  * leaves a socket dead without closing it, and waiting the usual three seconds on one held up the first fresh read
@@ -26,7 +26,7 @@ export function returnKind(hiddenAt: number | undefined, now: number): ReturnKin
   return hiddenAt !== undefined && now - hiddenAt >= LONG_AWAY_MS ? "long" : "probe"
 }
 
-export interface ReturnHandlers {
+interface ReturnHandlers {
   /** The page went out of view: keep what's worth keeping, let go of what's cheap to read again. */
   hidden(): void
   /** The page is back in front: `away` is how long it was hidden, 0 when it never was (focus, the network back). */

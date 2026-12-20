@@ -231,7 +231,7 @@ function place(sprite: Sprite, left: number, top: number, width: number, height:
 }
 
 /** A sprite at its place on the picture, unclipped: its cache key, its pixels and its top-left corner. */
-export interface PlacedSprite {
+interface PlacedSprite {
   key: string
   sprite: Sprite
   left: number
@@ -269,7 +269,7 @@ export function recordingPoint(frame: RecordingRender["frame"], point: { x: numb
  * rasterized through `sprite`'s cache. Both renderers start here: sharp below, and the video helper, which is given
  * these sprites and places and draws nothing of its own.
  */
-export async function layoutRecordingFrame(
+async function layoutRecordingFrame(
   sprite: (key: string, make: () => Promise<Sprite>) => Promise<Sprite>,
   frame: RecordingRender["frame"],
   at: number,

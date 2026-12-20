@@ -114,7 +114,7 @@ export interface Harnesses {
   tools: ToolHarnesses
 }
 
-export interface HarnessesDeps {
+interface HarnessesDeps {
   host: ProviderHost
   appRoot: string
   /** What the host keeps per user (`HostEnvironment.userRoot`): the models each harness offered, its installed readings, release dates. */
@@ -176,7 +176,7 @@ export function openHarnesses({ host, appRoot, userRoot, catalog, live, emit, jo
   const signIns = new SignInWatch({
     loaders: () => host.profiles.list(),
     env: (harness) => accounts.env(harness, process.env),
-    installed: (harness) => installed().has(harness),
+    installed,
     profiles,
   })
   jobs.every("harness-sign-ins", SIGN_IN_CHECK_MS, () => signIns.check(), { needs: [subscribed] })
@@ -205,7 +205,7 @@ export function openHarnesses({ host, appRoot, userRoot, catalog, live, emit, jo
   }
 }
 
-export interface HarnessMethodsDeps {
+interface HarnessMethodsDeps {
   harnesses: Harnesses
   /** The folder of the tab in front, where a tuning asked without one is read. */
   workspace(): Promise<string>

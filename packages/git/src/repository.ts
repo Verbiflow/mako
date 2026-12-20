@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs"
 import { lstat, stat } from "node:fs/promises"
 import { isAbsolute, join, resolve } from "node:path"
 import { GitError } from "./errors.js"
@@ -261,10 +260,10 @@ export class Repository {
 
   private async readFull(): Promise<RepositoryStatus> {
     this.lastFull = { reason: this.fullReason, at: Date.now() }
-    const [result, tracked] = await Promise.all([this.git.run({ cwd: this.root, args: STATUS_ARGS, read: true }), this.trackedUnheard()])
+    const [result, tracked, operation] = await Promise.all([this.git.run({ cwd: this.root, args: STATUS_ARGS, read: true }), this.trackedUnheard(), this.operation()])
     const { head, entries } = parseStatus(result.stdout)
     this.rereads = joinFolders(tracked, this.unheardFolders(entries))
-    return { root: this.root, head, entries, operation: this.operation() }
+    return { root: this.root, head, entries, operation }
   }
 
   /** A status limited to `scopes`; a path Git refuses, such as one inside a submodule, fails it. */
@@ -337,9 +336,10 @@ export class Repository {
     }
   }
 
-  operation(): Operation | null {
-    for (const [name, operation] of OPERATIONS) if (existsSync(join(this.gitDir, name))) return operation
-    return null
+  /** The operation under way, by its marker in the Git directory, each looked for at once. */
+  async operation(): Promise<Operation | null> {
+    const there = await Promise.all(OPERATIONS.map(([name]) => stat(join(this.gitDir, name)).then(() => true, () => false)))
+    return OPERATIONS[there.indexOf(true)]?.[1] ?? null
   }
 
   /** HEAD as of now, read fresh. */
@@ -543,7 +543,7 @@ export class Repository {
     const input = this.pathspecs(paths)
     return this.write(async () => {
       try {
-        if (this.operation()) throw new GitError({ kind: "conflicts", message: "Finish or abort the merge before discarding changes." })
+        if (await this.operation()) throw new GitError({ kind: "conflicts", message: "Finish or abort the merge before discarding changes." })
         if ((await this.head()).oid === null) throw new GitError({ kind: "failed", message: "Discarding needs a first commit to go back to." })
         const before = await this.stashTop()
         await this.git.run({ cwd: this.root, args: ["stash", "push", "--include-untracked", "--quiet", `--message=${commitMessage(message).trim()}`, "--pathspec-from-file=-", "--pathspec-file-nul"], input })

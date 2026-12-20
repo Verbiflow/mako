@@ -19,8 +19,12 @@ import { paintAppearance, themePainted, withoutTransitions } from "@/state/appea
 
 export type Theme = "dark" | "light" | "system"
 
+/** The conversation's look on the desk: see `Prefs.chatStyle`. */
+export type ChatStyle = "reader" | "console"
+export const CHAT_STYLES = ["reader", "console"] as const satisfies readonly ChatStyle[]
+
 /** What the left rail is showing: your conversations, or the project. */
-export type RailMode = "threads" | "agents" | "files"
+type RailMode = "threads" | "agents" | "files"
 
 export { RAIL_DENSITIES, RAIL_GROUPINGS, type RailDensity, type RailGrouping, type RailScope, type RailSortBy }
 
@@ -54,6 +58,11 @@ export interface Prefs {
   recentModels: string[]
   showThinking: boolean
   denseTools: boolean
+  /**
+   * How a Thread's conversation is drawn on the desk: Mako's reading look, or Console, the same transcript as a dense
+   * terminal log in the code face (`docs/transcript.md`, "Chat style"). A skin over one renderer, never a second one.
+   */
+  chatStyle: ChatStyle
   /** An Original button on each answer and marker, for reading the bytes a harness wrote, and where Mako continued a turn: a debugging aid, off by default. */
   showOriginals: boolean
   railMode: RailMode
@@ -189,7 +198,6 @@ const UnitPricesSchema = z.object({ credits: UnitPriceSchema, ACUs: UnitPriceSch
 const desktop = !!globalThis.window?.mako
 const PREVIOUS_KEY = "mako.prefs.v1"
 const KEY = desktop ? "mako.prefs.v2" : PREVIOUS_KEY
-const LEGACY_KEY = "pi.prefs.v1"
 
 /**
  * The Appshot shortcut until the person picks one: both Shift keys. Here with the desk's other preferences, not in
@@ -212,6 +220,7 @@ const defaults: Prefs = {
   recentModels: [],
   showThinking: true,
   denseTools: false,
+  chatStyle: "reader",
   showOriginals: false,
   railMode: "threads",
   railScope: "all",
@@ -420,20 +429,9 @@ function readSettingsOverrides(value: StoredValue): Prefs["settingsOverrides"] {
   return result
 }
 
-/** One-shot migration from the inspector-era width and open state. */
-function readSurfaceWidths(value: JsonObject): SurfaceWidthMap {
-  const stored = readNumberRecord(value.surfaceWidths)
-  if (Object.keys(stored).length > 0) return stored
-  const seeded: SurfaceWidthMap = {}
-  if (isJsonNumber(value.inspectorWidth)) seeded.changes = value.inspectorWidth
-  return seeded
-}
-
 function readLastCompanion(value: JsonObject): string | null {
   if (isJsonString(value.lastCompanion)) return value.lastCompanion
-  if (value.lastCompanion === null || value.inspectorOpen === false) return null
-  if (isJsonString(value.inspectorTab)) return value.inspectorTab
-  return defaults.lastCompanion
+  return value.lastCompanion === null ? null : defaults.lastCompanion
 }
 
 /** The rail's top rows the person can keep or drop, in the order they show. */
@@ -487,7 +485,7 @@ function parsePrefs(value: JsonValue): Prefs | null {
     theme: readChoice(value.theme, ["dark", "light", "system"], defaults.theme),
     railOpen: readBoolean(value.railOpen, defaults.railOpen),
     railWidth: readNumber(value.railWidth, defaults.railWidth),
-    surfaceWidths: readSurfaceWidths(value),
+    surfaceWidths: readNumberRecord(value.surfaceWidths),
     surfaceHeights: readNumberRecord(value.surfaceHeights),
     lastCompanion: readLastCompanion(value),
     apexCompanions: readStringRecord(value.apexCompanions),
@@ -498,6 +496,7 @@ function parsePrefs(value: JsonValue): Prefs | null {
     recentModels: readStringList(value.recentModels, defaults.recentModels),
     showThinking: readBoolean(value.showThinking, defaults.showThinking),
     denseTools: readBoolean(value.denseTools, defaults.denseTools),
+    chatStyle: readChoice(value.chatStyle, CHAT_STYLES, defaults.chatStyle),
     showOriginals: readBoolean(value.showOriginals, defaults.showOriginals),
     railMode: readChoice(
       value.railMode,
@@ -588,9 +587,6 @@ function parsePrefs(value: JsonValue): Prefs | null {
     appshotThenMako: readBoolean(value.appshotThenMako, defaults.appshotThenMako),
   }
 
-  // The rail redesigned around showing every folder; a "workspace" scope
-  // persisted under the old design would silently narrow it. One flip.
-  if (value.railScopeMigrated !== true) prefs.railScope = "all"
   // Apexes on top and Threads below became the rail's default (2026-11-30); "By project", the old default, was kept by
   // every window that ever saved its prefs, so it's moved once and stays a choice in the rail's view menu.
   if (value.railOrganiseMigrated !== true && prefs.railGrouping === "project") prefs.railGrouping = "apexes"
@@ -608,7 +604,7 @@ function parsePrefs(value: JsonValue): Prefs | null {
 
 function load(): Prefs {
   try {
-    const raw = localStorage.getItem(KEY) ?? (desktop ? localStorage.getItem(PREVIOUS_KEY) : null) ?? localStorage.getItem(LEGACY_KEY)
+    const raw = localStorage.getItem(KEY) ?? (desktop ? localStorage.getItem(PREVIOUS_KEY) : null)
     if (!raw) return defaults
     const parsed: JsonValue = JSON.parse(raw)
     return parsePrefs(parsed) ?? defaults
@@ -676,7 +672,7 @@ const KEPT = fieldsOf(parsePrefs({}) ?? defaults).filter((key) => !notThisRecord
 const said = (value: Prefs[keyof Prefs]) => JSON.stringify(value) ?? "undefined"
 /** Each kept field as this window last read it from the record or wrote it there. */
 const known = new Map<keyof Prefs, string>(KEPT.map((key) => [key, said(initial[key])]))
-const MIGRATED = { railScopeMigrated: true, railOrganiseMigrated: true, openCodeProviderDefaultMigrated: true, harnessDefaultsReset: true }
+const MIGRATED = { railOrganiseMigrated: true, harnessDefaultsReset: true }
 
 /** The record as storage holds it now; with none yet (a first start, or one before this key), this window's whole copy. */
 function storedRecord(): JsonObject {
@@ -797,15 +793,6 @@ export function toggleApexOpen(thread: string, open = !prefsStore.get().openApex
 
 export function modelKey(provider: string, id: string) {
   return `${provider}/${id}`
-}
-
-export function toggleFavoriteModel(key: string) {
-  const current = prefsStore.get().favoriteModels
-  prefsStore.set({
-    favoriteModels: current.includes(key)
-      ? current.filter((entry) => entry !== key)
-      : [key, ...current],
-  })
 }
 
 export function noteModelUse(key: string) {

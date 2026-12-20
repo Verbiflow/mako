@@ -146,14 +146,14 @@ console.log(
   "Appshot image and context paths restore as one attachment independently for each task"
 )
 
-const { clearSubmittedDraft } = await import("../src/state/drafts.ts")
+const { clearCapturedDraft } = await import("../src/state/drafts.ts")
 rememberDraft("queue:one:edit", "original task")
 rememberDraft("queue:two:edit", "other conversation")
 rememberDraft("queue:one:edit", "new task typed before acceptance")
-clearSubmittedDraft("queue:one:edit", "original task")
+clearCapturedDraft("queue:one:edit", "original task")
 assert.equal(draftText("queue:one:edit"), "new task typed before acceptance")
 assert.equal(draftText("queue:two:edit"), "other conversation")
-clearSubmittedDraft("queue:one:edit", "new task typed before acceptance")
+clearCapturedDraft("queue:one:edit", "new task typed before acceptance")
 assert.equal(draftText("queue:one:edit"), "")
 assert.equal(draftText("queue:two:edit"), "other conversation")
 assert.ok(stored("other conversation"))

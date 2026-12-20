@@ -616,6 +616,14 @@ const DESK_COMMANDS: DeskCommand[] = [
     run: () => togglePref("showThinking"),
   },
   {
+    // The same switch as Settings › Appearance › Chat style.
+    id: "view.toggle-console",
+    title: "Toggle Console chat style",
+    section: "View",
+    hint: "Conversations as a terminal log, or as Reader",
+    run: () => setPref("chatStyle", prefsStore.get().chatStyle === "console" ? "reader" : "console"),
+  },
+  {
     // For reading what a harness wrote behind an answer; it was a switch in Settings › Maintenance.
     id: "view.toggle-originals",
     title: "Toggle originals",
@@ -779,8 +787,8 @@ export function useDeskCommands() {
 
       // ⌘⇧1 shows the chat; ⌘⇧2…⌘⇧9 open the reading surfaces in strip order.
       // ⌘1–9 open the rail's first nine Threads (`AgentThreads`), and ⌃⌘1–5
-      // your first five models (Settings › Models). Terminal is a dock with its own ⌘J command. Bound
-      // here rather than as nine palette commands nobody would search for.
+      // your first five models (Settings › Models). Bound here rather than
+      // as nine palette commands nobody would search for.
       // Both `key` and `code` are consulted: `code` is layout-independent,
       // `key` is what synthetic events actually carry. Attached sessions cycle
       // with ⌘⇧[ and ⌘⇧] instead.

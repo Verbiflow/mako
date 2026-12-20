@@ -279,9 +279,9 @@ assert.deepEqual(
   "an ACP update Mako does not translate is reported by kind, with nothing drawn or changed"
 )
 
-const { ClaudeSettingsResponseSchema } = await import("@mako/host/harnesses/claude/settings")
-const settingsResponse = (effective: Record<string, string | boolean>) => ({type:"control_response",response:{subtype:"success",response:{applied:{effort:"high",model:"fable"},effective,sources:[{secret:"fixture-secret"}]}}})
-assert.deepEqual(ClaudeSettingsResponseSchema.parse(settingsResponse({fastMode:true,apiKey:"fixture-secret"})),{effort:"high",fast:true})
-assert.deepEqual(ClaudeSettingsResponseSchema.parse(settingsResponse({fastMode:true,fastModePerSessionOptIn:true})),{effort:"high",fast:false})
-assert.deepEqual(ClaudeSettingsResponseSchema.parse(settingsResponse({})),{effort:"high",fast:false})
-assert.equal(ClaudeSettingsResponseSchema.safeParse({type:"control_response",response:{subtype:"error"}}).success,false)
+const { ClaudeEffectiveSettingsSchema } = await import("@mako/host/harnesses/claude/settings")
+const settingsResponse = (effective: Record<string, string | boolean>) => ({applied:{effort:"high",model:"fable"},effective,sources:[{secret:"fixture-secret"}]})
+assert.deepEqual(ClaudeEffectiveSettingsSchema.parse(settingsResponse({fastMode:true,apiKey:"fixture-secret"})),{effort:"high",fast:true})
+assert.deepEqual(ClaudeEffectiveSettingsSchema.parse(settingsResponse({fastMode:true,fastModePerSessionOptIn:true})),{effort:"high",fast:false})
+assert.deepEqual(ClaudeEffectiveSettingsSchema.parse(settingsResponse({})),{effort:"high",fast:false})
+assert.equal(ClaudeEffectiveSettingsSchema.safeParse({applied:{}}).success,false)

@@ -4,7 +4,7 @@ import { windowsComSpec } from "./system-tools.js"
 import { onWindows } from "./platform.js"
 
 /** A shell to start: its program and the words it starts with. */
-export interface TerminalShell {
+interface TerminalShell {
   file: string
   args: string[]
 }

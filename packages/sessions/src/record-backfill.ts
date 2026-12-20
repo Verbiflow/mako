@@ -71,7 +71,7 @@ const SLOW_SESSION_MS = 1_000
 export const BACKFILL_PROGRESS = "backfill.json"
 
 /** What a pass's rebuild of stale views came to. */
-export const ViewRebuildSchema = z.lazy(() => z.object({
+const ViewRebuildSchema = z.lazy(() => z.object({
   /** Views and unread records an earlier build made, newest use first. */
   stale: z.number().int().nonnegative(),
   rebuilt: z.number().int().nonnegative(),
@@ -83,7 +83,7 @@ export const ViewRebuildSchema = z.lazy(() => z.object({
 export type ViewRebuild = z.infer<typeof ViewRebuildSchema>
 
 /** What a pass's look for the writers of sessions nothing named one for came to (`fillWriters`), by where each was found. */
-export const WriterFillSchema = z.lazy(() => z.object({
+const WriterFillSchema = z.lazy(() => z.object({
   looked: z.number().int().nonnegative(),
   record: z.number().int().nonnegative(),
   log: z.number().int().nonnegative(),
@@ -96,7 +96,7 @@ export const WriterFillSchema = z.lazy(() => z.object({
 export type WriterFill = z.infer<typeof WriterFillSchema>
 
 /** What a pass's linking of children's paths for sessions captured before captures named them came to (`SessionCatalog.linkChildren`). */
-export const ChildLinkFillSchema = z.lazy(() => z.object({
+const ChildLinkFillSchema = z.lazy(() => z.object({
   looked: z.number().int().nonnegative(),
   /** Sessions with a child, and the children whose paths were kept. */
   parents: z.number().int().nonnegative(),
@@ -165,13 +165,13 @@ export const BackfillProgressSchema = z.lazy(() => z.object({
     holds: z.string().optional(),
   }).optional(),
 }))
-export type BackfillProgress = z.infer<typeof BackfillProgressSchema>
+type BackfillProgress = z.infer<typeof BackfillProgressSchema>
 
 /** What a log line names beside its words: counts, bytes, ms, ids. */
-export type BackfillFields = Record<string, string | number | boolean | null>
+type BackfillFields = Record<string, string | number | boolean | null>
 export type BackfillLog = (message: string, fields: BackfillFields) => void
 
-export interface RecordBackfillOptions {
+interface RecordBackfillOptions {
   /** Every session in the rail, newest first, as the catalog lists it now. */
   sessions: () => ThreadRef[]
   /** Whether the catalog still lists `ref`: the person may delete it mid-pass. */

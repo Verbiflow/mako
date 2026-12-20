@@ -11,7 +11,7 @@ import type { McpList } from "./mcp-list.js"
  * on an Inbox card: a project's (a server only Threads there get) or the person's (every Thread). The card shows the
  * server's settings as they were and as they would be; it never holds a value, only the names of the secrets it needs.
  */
-export interface McpProposalsDeps {
+interface McpProposalsDeps {
   list: Pick<McpList, "server" | "change">
   /** Where they're kept, read before the first use (`ProposalFile.load`), and the lifecycle's own deps. */
   store: ProposalStore<McpProposal> & { load(): Promise<void> }

@@ -26,7 +26,7 @@ export interface ThreadChangeSummary {
 }
 
 /** Files changed, each counted once per project, and lines summed over every change. */
-export interface ChangeTotals {
+interface ChangeTotals {
   files: number
   added: number
   removed: number

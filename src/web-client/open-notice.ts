@@ -7,8 +7,8 @@ import { z } from "zod"
  * the app that hosts this client; these names are the contract between the two. Not under `mako-web-`: the worker
  * clears those caches as each build of it takes over.
  */
-export const NOTICE_NOTE_CACHE = "mako-notice"
-export const NOTICE_NOTE_PATH = "/__mako/notice"
+const NOTICE_NOTE_CACHE = "mako-notice"
+const NOTICE_NOTE_PATH = "/__mako/notice"
 
 /** What the service worker says when a notice is tapped: the app's address to go to. */
 const OpenNoticeSchema = z.object({ type: z.literal("mako:open"), url: z.string().min(1) })

@@ -737,9 +737,13 @@ refuse it because their debugger API has no browser-context capability.
 
 The browser with id `mako` (`desk-browser.ts`) is Mako itself: hidden 1600×1000
 windows of the desk exposed as page targets over a private loopback bridge,
-capped at four, reaped after thirty idle minutes, never counted as a client that
+capped at four, reaped after five idle minutes, never counted as a client that
 keeps a profile host alive, and navigating only to the exact desk document
-(`deskUrlPolicy` in `packages/host/src/control/desk-policy.ts`). It exists so an agent can inspect or capture Mako
+(`deskUrlPolicy` in `packages/host/src/control/desk-policy.ts`). Each such window costs about 400 MB, most of it the
+GPU process's picture of it, so a window every agent has detached from goes to
+the next agent that opens one: it loads a fresh desk under a preview of its own
+and comes under a new target id, so the agent that left can't reach the next
+one's window through its old id. It exists so an agent can inspect or capture Mako
 without touching the window the user is in. Scripts run there inside the
 trusted renderer with its host bridge; it is a convenience for the user's own
 agents, not an isolation boundary, which is why the URL policy is exact.

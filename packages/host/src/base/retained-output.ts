@@ -16,7 +16,7 @@ export interface RetainBudget {
 export const RETAINED: RetainBudget = { chars: 32_000 }
 
 /** What a reply shows of a text past its budget (`text`), and those lines in words for the note (`shows`). */
-export interface Excerpt {
+interface Excerpt {
   text: string
   shows: string
 }
@@ -29,7 +29,7 @@ const HEAD_SHARE = 4
 export const RETAINED_PREVIEW = Math.floor(RETAINED.chars / HEAD_SHARE)
 
 /** The text's whole first lines within a quarter of the budget; the first line's start when it alone is longer. */
-export const headExcerpt: Excerpter = (lines, budget) => {
+const headExcerpt: Excerpter = (lines, budget) => {
   const room = Math.floor(budget.chars / HEAD_SHARE)
   const first = lines[0] ?? ""
   if (first.length >= room) return { text: first.slice(0, room), shows: `shown are its first ${room} characters` }

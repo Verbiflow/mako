@@ -15,7 +15,7 @@ import type { ProviderActivitySession } from "./harnesses.js"
  */
 export const WRITE_ACTIVE_MS = 45_000
 
-export type ActivityRef = Pick<ThreadRef, "path" | "harness" | "nativeId" | "identity">
+type ActivityRef = Pick<ThreadRef, "path" | "harness" | "nativeId" | "identity">
 
 export interface ActivityIndex {
   refs: ActivityRef[]

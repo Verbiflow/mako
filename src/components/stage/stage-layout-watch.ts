@@ -11,7 +11,7 @@ const FILL_SLACK = 24
 /** A pane this tall with nothing in it is a blank stretch of the window. */
 const EMPTY_TALL = 120
 
-export interface PaneReading {
+interface PaneReading {
   id: string | undefined
   width: number
   height: number
@@ -24,7 +24,7 @@ export interface PaneReading {
   empty: boolean
 }
 
-export interface LayoutReading {
+interface LayoutReading {
   window: { width: number; height: number }
   workbench: { width: number; height: number }
   split: "right" | "down"
@@ -38,7 +38,7 @@ export interface LayoutReading {
  * why it's off, when it is: panes that don't fill the workbench, a composer above the bottom of its pane, or a pane
  * with nothing in it.
  */
-export function readStageLayout(stage: HTMLElement): LayoutReading | undefined {
+function readStageLayout(stage: HTMLElement): LayoutReading | undefined {
   const workbench = stage.querySelector<HTMLElement>("[data-workbench]")
   if (!workbench) return undefined
   const box = workbench.getBoundingClientRect()

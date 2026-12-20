@@ -3,7 +3,7 @@ import { ChevronDownIcon, ChevronRightIcon, FolderOpenIcon, Trash2Icon } from "l
 import type { ReclaimClass, ReclaimItem, ReclaimOutcome, ReclaimPlan, ReclaimStore } from "@mako/host/contracts/storage"
 import { Action, Check, Chip, IconAction, ListCard, ListCardRow, Meter } from "@/components/ui/kit"
 import { IfCanReveal } from "@/components/ui/machine-gate"
-import { formatBytes, formatRelative } from "@/lib/format"
+import { formatAgo, formatBytes, plural } from "@/lib/format"
 import { desktop } from "@/state/desktop"
 import { localWords } from "@mako/protocol/computer-words"
 
@@ -34,16 +34,10 @@ const CLASSES = {
   },
 } satisfies Record<ReclaimClass, { title: string; body: string }>
 
-const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`
 const sum = (items: readonly ReclaimItem[]) => items.reduce((total, item) => total + (item.bytes ?? 0), 0)
-const ago = (at: string | number) => {
-  const age = formatRelative(at)
-  // A recent time reads as an age ("2d"), an older one as its date ("Nov 4").
-  return age === "now" ? "just now" : /^\d/.test(age) ? `${age} ago` : age ? `on ${age}` : ""
-}
 
 function ItemRow({ item, checked, onCheck }: { item: ReclaimItem; checked?: boolean; onCheck?: () => void }) {
-  const used = item.usedAt ? ago(item.usedAt) : ""
+  const used = item.usedAt ? formatAgo(item.usedAt) : ""
   return (
     <ListCardRow className="flex items-center gap-3" data-reclaim-item={item.class}>
       {onCheck ? <Check label={`Remove ${item.label}`} checked={checked === true} onChange={onCheck} /> : null}
@@ -210,7 +204,7 @@ const TRIGGERS = { person: "when you asked", "low disk": "when the disk ran low"
 /** "Freed 41.2 GB when you asked, just now: 12 folders removed, 1 kept (in use)." */
 function reclaimLine(outcome: ReclaimOutcome): string {
   const kept = outcome.kept.length ? `, ${plural(outcome.kept.length, "folder")} kept (${outcome.kept[0]!.reason.replace(/\.$/, "").toLowerCase()})` : ""
-  return `Freed ${formatBytes(outcome.freedBytes)} ${TRIGGERS[outcome.trigger]}, ${ago(outcome.at)}: ${plural(outcome.removed.length, "folder")} removed${kept}.`
+  return `Freed ${formatBytes(outcome.freedBytes)} ${TRIGGERS[outcome.trigger]}, ${formatAgo(outcome.at)}: ${plural(outcome.removed.length, "folder")} removed${kept}.`
 }
 
 /** The latest removals, the person's and the low-disk pass's, newest first. */

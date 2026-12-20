@@ -15,7 +15,7 @@ import { viewer } from "@/state/viewer"
 export type AutomationsFilter = "all" | "scheduled" | "needs" | "paused" | `apex:${string}`
 
 /** Where an editor's definition came from, which its heading says. */
-export type DraftSource = "blank" | "template" | "thread" | "duplicate" | "existing"
+type DraftSource = "blank" | "template" | "thread" | "duplicate" | "existing"
 
 export type AutomationsRoute =
   | { kind: "list" }

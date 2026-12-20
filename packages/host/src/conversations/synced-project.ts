@@ -151,7 +151,7 @@ async function place(git: Git, checkouts: PlacedCheckouts, request: ProjectReque
   destination: Destination, read: Read, approved: Approved, signal?: AbortSignal) {
   const { device, repositories } = preview
   const name = nameOf(request.folder)
-  if (repositories[0]!.path && !portable(name)) throw new Error(unavailable)
+  if (repositories[0].path && !portable(name)) throw new Error(unavailable)
   const canClone = await approved(preview)
   const current = async () => !signal?.aborted && await destination() === device &&
     (!canClone || isDeepStrictEqual(await approved(preview), canClone)) && !signal?.aborted

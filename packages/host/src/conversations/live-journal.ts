@@ -76,7 +76,7 @@ import { holdDue, holdOf, sooner, transferDue } from "../contracts/request-hold.
 /** The folder a held message waits for, read from the journal's requests for its summary (`LiveSummary.folderHold`). */
 const HeldFolderRowSchema = z.lazy(() => z.object({ path: z.string() }).optional())
 
-export const LiveSessionModeSchema: z.ZodType<LiveSessionMode> = z.object({
+const LiveSessionModeSchema: z.ZodType<LiveSessionMode> = z.object({
   id: z.string(),
   name: z.string(),
   access: z.enum(ACCESS_TIER_NAMES).optional(),
@@ -121,11 +121,6 @@ const TurnSpendSchema = z.lazy(() => z.object({
 /** A turn Mako didn't send, or what was spent after the last; see `HarnessTurn`. */
 export const HarnessTurnSchema = z.lazy(() => z.object({ id: z.string(), kind: z.enum(["turn", "after"]), spend: TurnSpendSchema }))
 
-/**
- * A request as its row keeps it: a reason older builds don't know saved as the
- * one they read it as, with the exact one beside it (`OLDER_READING`), so a
- * journal this build writes still opens in a build before it.
- */
 /** Only owned slots (failure evidence and kind, a retry's cause) are encoded; native permission/tool payloads remain opaque. */
 const RequestEvidenceFieldsSchema = z.lazy(() => z.looseObject({ ...StoredFailureFields, failureEvidence: ProviderFailureEvidenceSchema.optional(), retry: RequestRetrySchema.optional() }).overwrite(readStoredFailure))
 const RequestEvidencePatchSchema = z.lazy(() => z.looseObject({ set: RequestEvidenceFieldsSchema.optional() }))
@@ -159,6 +154,11 @@ function readLogValue(kind: string, value: MakoLogEvent["value"]): MakoLogEvent[
   return value
 }
 
+/**
+ * A request as its row keeps it: a reason older builds don't know saved as the
+ * one they read it as, with the exact one beside it (`OLDER_READING`), so a
+ * journal this build writes still opens in a build before it.
+ */
 function requestRow(request: LiveRequest): string {
   const { interruption, continues } = request
   const stored = storedRequestFields(request)
@@ -426,7 +426,7 @@ const BaseHeaderRowSchema = BaseFields.extend({ entryRows: z.number().int().nonn
 const BaseEntryRowSchema = z.lazy(() => z.object({ id: z.number().int().nonnegative(), value: z.string() }))
 
 /** A stored base as `readBase` gives it back. `whole` is one an earlier build wrote as one row: written as rows once it changes. */
-export interface StoredBase {
+interface StoredBase {
   base: ThreadPage
   entryIndex?: (message: number) => number
   whole?: true
@@ -486,7 +486,7 @@ function storedBaseOf(rows: BaseRows | null): StoredBase | null {
   for (const message of grouped.entries) starts.push(starts.at(-1)! + itemsIn(message))
   const entries = entriesFromMessages(grouped.entries)
   const { start } = grouped
-  const entryIndex = (message: number) => start + starts[Math.max(0, Math.min(message - start, grouped.entries.length))]!
+  const entryIndex = (message: number) => start + starts[Math.max(0, Math.min(message - start, grouped.entries.length))]
   const total = entryIndex(Math.min(grouped.total, start + grouped.entries.length)) + Math.max(0, grouped.total - start - grouped.entries.length)
   return { base: { ...grouped, entries, total }, entryIndex, whole: true }
 }
@@ -621,7 +621,7 @@ function appendedTo(previous: readonly LiveRequest[] | undefined, next: readonly
       continue
     }
     if (added) return false
-    while (at < previous.length && previous[at]!.id !== request.id) at++
+    while (at < previous.length && previous[at].id !== request.id) at++
     if (at === previous.length) return false
     at++
   }
@@ -674,7 +674,7 @@ function appendValue(before: Entry | undefined, block: Entry, growth?: ToolGrowt
   if (!prior?.ranges || !next?.ranges || prior.file !== next.file || prior.rows || next.rows) return
   let keep = 0
   while (keep < prior.ranges.length && keep < next.ranges.length) {
-    const a = prior.ranges[keep]!, b = next.ranges[keep]!
+    const a = prior.ranges[keep], b = next.ranges[keep]
     if (a !== b && (a[0] !== b[0] || a[1] !== b[1])) break
     keep++
   }
@@ -727,7 +727,7 @@ const LogRowSchema = z.lazy(() => z.object({
   schema: z.number().int().positive(),
 }))
 const LogValueSchema = z.lazy(() => z.record(z.string(), z.json()))
-export type MakoLogEntry = Omit<z.infer<typeof LogRowSchema>, "value"> & MakoLogEvent
+type MakoLogEntry = Omit<z.infer<typeof LogRowSchema>, "value"> & MakoLogEvent
 
 /**
  * Kept in their own tables, or by this host only; `revision` is in `progress`, which every flush moves; `wakeAt` is
@@ -904,7 +904,7 @@ export function reviewLaunch(root: string, summary: LiveSummary, session: string
 }
 
 /** What a journal's metadata row says about the conversation, without its content. */
-export function journalSummary(metadata: string) {
+function journalSummary(metadata: string) {
   const { session, revision, threadPath, createdAt, control } =
     MetadataSchema.parse(JSON.parse(metadata))
   const { path, pin } = bindingMetadata({ session, control })
@@ -1270,7 +1270,7 @@ export class LiveJournal implements Sleeper {
           upsert.run(index, JSON.stringify(queued.blocks[index]))
           clear.run(index)
           this.appends.delete(index)
-          const turn = turnRowOf(queued.blocks[index]!)
+          const turn = turnRowOf(queued.blocks[index])
           if (turn) db.prepare(TURN_INDEX_PUT).run(index, ...turn)
           else db.prepare(TURN_INDEX_DROP).run(index)
         }
@@ -1327,7 +1327,7 @@ export class LiveJournal implements Sleeper {
     const counts = new Map<number, number>()
     const from = changedEntryStart(previous.blocks, blocks)
     for (let index = from; index < blocks.length; index++) {
-      const block = blocks[index]!
+      const block = blocks[index]
       const before = previous.blocks[index]
       if (block === before) continue
       const count = this.appends.get(index) ?? 0
@@ -1488,7 +1488,7 @@ export class LiveJournal implements Sleeper {
     let exact = true
     let at = from
     for (; at < to && performance.now() < until; at++) {
-      const entry = blocks[at]!
+      const entry = blocks[at]
       const paged = this.pager.page(entry, "blocks", at, inlineChars)
       if (paged !== entry) {
         // A plain row was written from this entry as JSON. Never infer
@@ -1511,7 +1511,7 @@ export class LiveJournal implements Sleeper {
     let exact = true
     let at = from
     for (; at < to && performance.now() < until; at++) {
-      const entry = entries[at]!
+      const entry = entries[at]
       if (this.closed) break
       const held = this.baseRows[at] === entry
       if (!held && (this.rowsNamed !== false || this.staging || this.baseRowsCut || this.baseRows.length)) continue
@@ -1571,7 +1571,7 @@ export class LiveJournal implements Sleeper {
     const order = this.ordered ? this.db.prepare("SELECT keys FROM request_order WHERE id=1").get() : undefined
     const keys = order ? KeyListSchema.safeParse(JSON.parse(RowKeysSchema.parse(order).keys)).data : undefined
     if (keys) {
-      for (let index = keys.length - 1; index >= 0; index--) if (ran(CutRowSchema.safeParse(facts.get(keys[index]!)).data)) break
+      for (let index = keys.length - 1; index >= 0; index--) if (ran(CutRowSchema.safeParse(facts.get(keys[index])).data)) break
     } else {
       for (const row of this.db.prepare("SELECT json_extract(value, '$.status') AS status, json_extract(value, '$.interruption.reason') AS reason FROM requests ORDER BY rowid DESC").iterate()) if (ran(CutRowSchema.safeParse(row).data)) break
     }
@@ -1796,13 +1796,13 @@ export class LiveJournal implements Sleeper {
         clear.run(index)
         counts.set(index, 0)
         // Its line of the turn index, in the same transaction as the block: neither is ever there without the other.
-        const turn = turnRowOf(blocks[index]!)
+        const turn = turnRowOf(blocks[index])
         if (turn) this.kept(TURN_INDEX_PUT).run(index, ...turn)
         else this.kept(TURN_INDEX_DROP).run(index)
       }
       const from = previous ? changedEntryStart(previous.blocks, blocks) : 0
       for (let index = from; index < blocks.length; index++) {
-        const block = blocks[index]!
+        const block = blocks[index]
         const before = previous?.blocks[index]
         if (block === before) continue
         const count = this.appends.get(index) ?? 0
@@ -1941,7 +1941,7 @@ export class LiveJournal implements Sleeper {
     const rows = new Map<number, Entry>()
     let at = from
     for (; at < to && (until === undefined || performance.now() < until); at++) {
-      const entry = entries[at]!
+      const entry = entries[at]
       if (this.baseRows[at] === entry) continue
       const value = JSON.stringify(entry)
       this.pager.detach("base", at, entry)
@@ -2597,13 +2597,6 @@ const BlockCountSchema = z.lazy(() => z.object({ count: z.number().int().nonnega
 const TURN_ROWS_WHERE = "WHERE json_extract(value,'$.type') IN ('user','provider-turn') ORDER BY id"
 
 /**
- * What a cold journal's opening reads of every block: how many there are, which have appends, and the ones that begin
- * a turn or name a request, with the revision they were read at. Each is a walk of the whole `blocks` table, most of a
- * 158 MB journal's file: read where the file had left the disk's cache, the count alone held the host's thread 8.6 s.
- * A reader thread makes it (`JournalReaders.scan`), and the opening uses it when the journal still stands at its
- * revision.
- */
-/**
  * The turn index: one line for each block that begins a turn or names a request (what `TURN_ROWS` reads of it),
  * written in the transaction that writes the block, so a cold open reads these few lines and the newest blocks and
  * never walks `blocks`. Walked, a 158 MB journal's first read was 2.3 s with its pages in the disk's cache and 8 to
@@ -2620,7 +2613,7 @@ const ThroughRowsSchema = z.lazy(() => z.array(z.object({ id: z.number(), revisi
 const LastBlockSchema = z.lazy(() => z.object({ last: z.number().int().nullable() }))
 
 /** A block's line of the turn index, as `TURN_ROWS` reads the same block; null for one that has none. */
-export function turnRowOf(block: Entry): [type: string, steering: number, request: string | null, message: string | null] | null {
+function turnRowOf(block: Entry): [type: string, steering: number, request: string | null, message: string | null] | null {
   if (block.type !== "user" && block.type !== "provider-turn") return null
   const steering = "steeringFor" in block && block.steeringFor !== undefined && block.steeringFor !== null ? 1 : 0
   const request = "requestId" in block ? block.requestId ?? null : null
@@ -2688,6 +2681,13 @@ export function buildTurnIndex(db: DatabaseSync, scan: ColdScan): boolean {
   }
 }
 
+/**
+ * What a cold journal's opening reads of every block: how many there are, which have appends, and the ones that begin
+ * a turn or name a request, with the revision they were read at. Each is a walk of the whole `blocks` table, most of a
+ * 158 MB journal's file: read where the file had left the disk's cache, the count alone held the host's thread 8.6 s.
+ * A reader thread makes it (`JournalReaders.scan`), and the opening uses it when the journal still stands at its
+ * revision.
+ */
 export const ColdScanSchema = z.lazy(() => z.object({
   revision: z.number().int().nonnegative(),
   count: z.number().int().nonnegative(),

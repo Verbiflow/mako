@@ -10,7 +10,7 @@ import { useCallback, useRef, useSyncExternalStore } from "react"
  */
 
 export type StorePatch<T> = Partial<T>
-export type StoreUpdater<T> = (state: T) => StorePatch<T>
+type StoreUpdater<T> = (state: T) => StorePatch<T>
 
 export interface Store<T> {
   get: () => T
@@ -31,7 +31,7 @@ interface SelectorCache<T, S> {
   selector: (state: T) => S
 }
 
-export interface StoreHook<T> {
+interface StoreHook<T> {
   <S>(selector: (state: T) => S, isEqual?: (a: S, b: S) => boolean): S
 }
 
@@ -125,7 +125,7 @@ export function createHook<T extends object>(store: Store<T>): StoreHook<T> {
 }
 
 /** A store's keyed entries, each with its own listeners: `subscribe(key, listener)` hears only that entry change. */
-export interface KeyedSubscriptions<Entry> {
+interface KeyedSubscriptions<Entry> {
   get: (key: string) => Entry | undefined
   subscribe: (key: string, listener: () => void) => () => void
 }
@@ -173,7 +173,7 @@ export function keyedSubscriptions<T extends object, Entry>(
   }
 }
 
-export interface EntryHook<Entry> {
+interface EntryHook<Entry> {
   <S>(key: string | undefined, selector: (entry: Entry | undefined) => S, isEqual?: (a: S, b: S) => boolean): S
 }
 

@@ -114,7 +114,7 @@ export class RoutingRecords {
     const next: RoutingRecord = {
       ...record,
       ...(was && { was }),
-      owners: owners.length > 8 ? [owners[0]!, ...owners.slice(-7)] : owners,
+      owners: owners.length > 8 ? [owners[0], ...owners.slice(-7)] : owners,
       ...(landed.conversation !== undefined && { conversation: landed.conversation }),
       ...(landed.request !== undefined && { request: landed.request }),
     }
@@ -174,7 +174,7 @@ export class RoutingRecords {
           key,
           cluster: records.at(-1)!.cluster!,
           count: records.length,
-          since: records[0]!.at,
+          since: records[0].at,
           titles: records.slice(-5).reverse().map((record) => record.title),
           ...(folder && { folder }),
         }

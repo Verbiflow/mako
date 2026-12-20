@@ -13,7 +13,7 @@ const VERSION_ARGS = new Map([
   ["xcodebuild", ["-version"]],
 ])
 
-export interface CliReadingsDeps {
+interface CliReadingsDeps {
   /** RuntimeUpdates' readings: each runtime's binary and the version installed there. */
   installed(): HarnessUpdates
   processes: DiscoveryProcesses

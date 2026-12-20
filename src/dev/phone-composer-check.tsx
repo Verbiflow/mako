@@ -15,6 +15,7 @@ import type { SessionSettings } from "@mako/sessions/settings"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { listedOwner, listedSummary } from "@mako/host/contracts/listed-conversations"
 import { WebClient, WebClientContext } from "@/web-client/client"
+import { RemoteAppViews } from "@/web-client/app-views"
 import LiveSession from "@/web-client/live-session"
 import { applyTheme } from "@/web-client/theme"
 import { listedFacts, type WebSession } from "@/web-client/threads"
@@ -215,6 +216,8 @@ const client: WebClient = Object.assign(Object.create(WebClient.prototype), {
   gateway: { wake: () => undefined },
   conversations: async () => ({ open: () => () => undefined }),
 })
+// The started client's app follower, as its constructor makes it.
+Object.assign(client, { appViews: new RemoteAppViews(client) })
 
 /** Commits of the composer's tree, counted for the re-render check. */
 const renders = { composer: 0 }

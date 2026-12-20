@@ -20,7 +20,7 @@ import { backgroundCommandTurn, causeBody, subagentTurn, type ProviderTurnCause 
 const idFile = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}\.db$/i
 export const AGY_KEY_DATA = "mako-antigravity-key"
 /** Where `agy acp` kept a Google sign-in's conversations without `--app-data-dir` before 1.5.19; still read. */
-export const AGY_ACP_DATA = "antigravity-acp"
+const AGY_ACP_DATA = "antigravity-acp"
 /**
  * The one conversation store: where agy keeps a Google sign-in's conversations by default from 1.5.19 (the terminal
  * CLI's and `agy acp`'s), and where every other account's folder links its conversations (`ensureAgyAccountDirectory`).
@@ -119,7 +119,7 @@ const RESET_STAMP = /\bquotaResetTimeStamp"?\s*:\s*"?(\d{4}-\d\d-\d\dT[\d:.]+(?:
  * The page Google names for verifying an account, and nothing else: its sign-in continuation on accounts.google.com,
  * with no whitespace, control character, backslash or fragment, as T3 Code allows it (#41210).
  */
-export const GOOGLE_VERIFICATION_PAGE = /^https:\/\/accounts\.google\.com\/(?:v3\/)?signin\/continue\?[^\s\p{Cc}\\#]+$/u
+const GOOGLE_VERIFICATION_PAGE = /^https:\/\/accounts\.google\.com\/(?:v3\/)?signin\/continue\?[^\s\p{Cc}\\#]+$/u
 const ErrorBody = z.lazy(() => z.object({ error: z.object({ details: z.array(z.unknown()) }) }))
 const ValidationInfo = z.lazy(() => z.object({
   "@type": z.literal("type.googleapis.com/google.rpc.ErrorInfo"),
@@ -360,6 +360,15 @@ const wordsAt = (fields: ProtoFields, field: number) => {
 export function agyStepError(payload: Uint8Array | null): string | undefined {
   if (!payload) return undefined
   try { return wordsAt(messageAt(messageAt(messageFields(payload), 24), 3), 2) || undefined } catch { return undefined }
+}
+
+/**
+ * Why a step failed, said on the step itself (31, 2). agy 1.5.32 ends a model reply (15) a Stop cut short this way,
+ * failed with `context canceled by user` and the words it had, where earlier builds wrote an error step after it.
+ */
+export function agyStepFailedWith(payload: Uint8Array | null): string | undefined {
+  if (!payload) return undefined
+  try { return wordsAt(messageAt(messageFields(payload), 31), 2) || undefined } catch { return undefined }
 }
 
 /**
@@ -759,7 +768,7 @@ async function agySubagentRecord(dataDirectory: string, parent: string, child: s
 const WORKFLOW_AGENT = /^- \[agent:[^\]]*\] ([^:\n]*): [^\n]*\(([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})\)/gm
 
 /** The agents a conversation's workflows ran, each by the `run_workflow` call that ran it. */
-export function agyWorkflowAgents(stores: Pick<NativeStores, "open">, path: string): { toolId: string; nativeId: string; role?: string }[] {
+function agyWorkflowAgents(stores: Pick<NativeStores, "open">, path: string): { toolId: string; nativeId: string; role?: string }[] {
   const found: { toolId: string; nativeId: string; role?: string }[] = []
   try {
     const db = stores.open(path)

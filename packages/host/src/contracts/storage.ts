@@ -4,8 +4,8 @@
  * of finished Threads' scratch, worktrees and rewind checkpoints nothing read.
  */
 export const STORAGE_LOW_BYTES = 15 * 1024 ** 3
-export const STORAGE_LOW_MAX_BYTES = 30 * 1024 ** 3
-export const STORAGE_LOW_SHARE = 0.05
+const STORAGE_LOW_MAX_BYTES = 30 * 1024 ** 3
+const STORAGE_LOW_SHARE = 0.05
 
 export function storageLowBytes(totalBytes: number): number {
   return Math.min(STORAGE_LOW_MAX_BYTES, Math.max(STORAGE_LOW_BYTES, Math.round(totalBytes * STORAGE_LOW_SHARE)))

@@ -1,4 +1,6 @@
-import { fileMedia } from "@mako/host/workspaces/file-media"
+import { fileContentType, mediaForContentType } from "@mako/host/workspaces/file-media"
+
+const fileMedia = async (path: string, head: Buffer) => mediaForContentType(await fileContentType(path, head))
 import assert from "node:assert/strict"
 import { mkdtemp, writeFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"

@@ -36,7 +36,7 @@ export interface FollowedDevice {
 }
 
 /** This host's own Mako: its version and the build that tells it apart from another of that version. */
-export interface FollowSelf {
+interface FollowSelf {
   version: string
   build?: string | undefined
 }
@@ -75,7 +75,7 @@ export interface DeviceFollowDeps {
 /** How long a failed try waits before the next, by how many failed in a row: then six hours each. */
 export const RETRY_MS = [5 * 60_000, 15 * 60_000, 60 * 60_000, 6 * 60 * 60_000] as const
 /** A device still updating is looked at again this often: its row says when it's done. */
-export const UPDATING_EVERY_MS = 60_000
+const UPDATING_EVERY_MS = 60_000
 /** The backstop: every device looked at this often, whatever was heard. */
 export const SWEEP_EVERY_MS = 30 * 60_000
 /** Longer than this said updating with nothing changing, it's asked again as a try that didn't land. */
@@ -90,7 +90,7 @@ export function selfTarget(self: FollowSelf): string {
 }
 
 /** Whether a device the account says is there is, by its link or, from a cloud without one, a record seen lately. */
-export function followedOnline(device: FollowedDevice, now: number): boolean {
+function followedOnline(device: FollowedDevice, now: number): boolean {
   if (device.link) return device.link.up
   const seen = device.lastSeenAt ? Date.parse(device.lastSeenAt) : Number.NaN
   return Number.isFinite(seen) && now - seen < 10 * 60_000

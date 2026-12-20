@@ -7,14 +7,14 @@ import { SIMULATOR_TOOLS, type SimulatorAgent, type SimulatorToolDefinition } fr
 import { consentFor, iosAvailability } from "./offering.js"
 
 /** What a Thread's `mako` server calls the host through, as a client would, and who it calls as. */
-export interface SimulatorToolDoor {
+interface SimulatorToolDoor {
   invoke(channel: SimulatorToolDefinition["channel"], args: Json[]): Promise<Json | undefined>
   /** The agent calling, by its Session alone (`via` is the host's to stamp); none for a server no Thread's Session holds. */
   caller(): { kind: "agent"; session: string } | undefined
 }
 
 /** A tool's MCP input: its host call's generated input, each field described for the model. */
-export function simulatorToolSchema(tool: SimulatorToolDefinition): z.ZodType {
+function simulatorToolSchema(tool: SimulatorToolDefinition): z.ZodType {
   const input = hostCallSchema(tool.channel).def.items[1]
   if (input === undefined) return z.object({})
   if (!(input instanceof z.ZodObject)) throw new Error(`${tool.channel}'s input isn't an object`)
@@ -27,7 +27,7 @@ export function simulatorToolSchema(tool: SimulatorToolDefinition): z.ZodType {
 }
 
 /** What a tool says back: the host's answer as JSON, a refusal's reason on its first line. */
-export function simulatorToolText(answer: Json | undefined): string {
+function simulatorToolText(answer: Json | undefined): string {
   const json = JSON.stringify(answer)
   const refused = z.object({ refused: z.string() }).safeParse(answer)
   return refused.success ? `refused: ${refused.data.refused}\n${json}` : json

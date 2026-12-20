@@ -65,7 +65,7 @@ export function turningMark(state: LiveMarkState): boolean {
  * Where an Apex's Fins at work show on its row (`apexMark`): in its status dot's own ring, or, while that dot asks for
  * the person or is hollow, as a ring beside it; nothing for a Thread with no Fins at work.
  */
-export type FinsRing = "dot" | "beside" | undefined
+type FinsRing = "dot" | "beside" | undefined
 
 /**
  * A row's status dot with its Fins counted in: the state it draws, what it says (its label and its row's tip), and

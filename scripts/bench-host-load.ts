@@ -70,10 +70,11 @@ import { helperOf } from "./bench-host-headless.mjs"
  * seeded Apex). A recorder inside the host (`host-load-recorder.mjs`) keeps every gap of 20 ms or more between two
  * 5 ms ticks with the work open in it; the run's CPU profile names the function on the thread in each
  * (`host-load-holds.ts`), and the yardstick's delay is cut to the same stretches. `--scale person` is the world of the
- * person's host on 2026-11-17 (`PERSON`); `--working <n>` starts n Codex Fins under its seeded Apexes, each streaming
- * text at a model's pace and patching a file, turn after turn, until the burst. `--send-every` and `--probe-every`
- * slow the timed sends and the stress probes to what a person and a window ask. `--rest <seconds>` ends the run with
- * the host left alone that long, then reads what it holds at rest (its open files, those on journals, the conversations
+ * person's host on 2026-11-17 (`PERSON`), and `--scale person-wide` that host with the 300 worktrees of 2026-12-20;
+ * `--working <n>` starts n Codex Fins under its seeded Apexes, each streaming text at a model's pace and patching a
+ * file, turn after turn, until the burst. `--send-every` and `--probe-every` slow the timed sends and the stress probes to what a person and a window ask. `--rest <seconds>` ends the run with
+ * the host left alone that long (its first minute with the world's Fins still editing; then they and the prober stop,
+ * and only the windows ask), then reads what it holds at rest (its open files, those on journals, the conversations
  * in memory, its resident memory); `--max-journal-files` fails on more descriptors on journals than that for each
  * conversation in memory.
  *
@@ -162,10 +163,15 @@ const SCALES = {
   /** For changing the bench itself. */
   tiny: { threads: 2, fins: [1], files: [60, 60], apps: 3, running: 1, processes: 4, sessions: 5 },
   person: PERSON,
+  /**
+   * `person` as wide as the person's Mac on 2026-12-20: 150 checkouts of the two repositories (300 worktrees), 50 of
+   * them Fins', beside the same 5,336 sessions, seeded Apexes and journals: what the host's memory is measured on.
+   */
+  "person-wide": { ...PERSON, threads: 100, fins: [12, 10, 9, 8, 6, 5] },
   /** `person` in small, for changing what `--record` does; its first tree is past a tree's hourly limit on starts. */
   "tiny-person": { threads: 4, fins: [2, 1], files: [60, 60], apps: 3, running: 1, processes: 4, sessions: 20, olderSessions: 40, trees: [125, 5], journalsMb: [6, 1], scratch: 20 },
 } satisfies Record<string, WorldScale>
-const scale: WorldScale = z.enum(["today", "ci", "tiny", "person", "tiny-person"]).transform((name) => SCALES[name]).parse(values.scale)
+const scale: WorldScale = z.enum(["today", "ci", "tiny", "person", "person-wide", "tiny-person"]).transform((name) => SCALES[name]).parse(values.scale)
 const hostScript = resolve(values.host ?? join(import.meta.dirname, "../packages/host/dist/mako-host.js"))
 if (!["node", "helper"].includes(values.runtime)) throw new Error(`--runtime is node or helper, not ${values.runtime}`)
 const electronBinary = values.runtime === "helper" ? z.string().parse(createRequire(import.meta.url)("electron")) : undefined
@@ -463,6 +469,38 @@ if (model) {
     if (!values.memory || !record || process.platform !== "darwin") return
     writeFileSync(join(record, `regions-${name}.txt`), spawnSync("vmmap", ["--summary", hostPid], { encoding: "utf8", timeout: 60_000 }).stdout)
   }
+  /** The host process's CPU time so far, every thread's, in seconds. */
+  const cpuSeconds = () => {
+    const time = spawnSync("ps", ["-o", "time=", "-p", hostPid], { encoding: "utf8" }).stdout.trim()
+    return time.split(":").reduce((sum, part) => sum * 60 + Number(part), 0)
+  }
+  /**
+   * What the host did over each stretch, read from outside so neither `--record`'s recorder nor a profiler adds to
+   * it: the process's CPU (every thread), how busy its loop was and the holds its own watch counted (`/health`, whose
+   * utilization runs from the host's start).
+   */
+  const useMarks = new Map<string, { at: number; cpu: number; utilization: number; holds: number; jobs: Map<string, number> }>()
+  const markUse = async (name: string) => {
+    const probe = await probeRuntime(socket).catch(() => undefined)
+    const info = probe?.state === "ready" ? probe.info : undefined
+    const loop = info?.eventLoop
+    useMarks.set(name, {
+      at: Date.now(), cpu: cpuSeconds(), utilization: loop?.utilization ?? Number.NaN, holds: loop?.holds.count ?? Number.NaN,
+      jobs: new Map((info?.jobs ?? []).map((job) => [job.name, job.runs])),
+    })
+  }
+  const useOver = (from: string, to: string) => {
+    const [a, b] = [useMarks.get(from), useMarks.get(to)]
+    if (!a || !b) return undefined
+    const seconds = (b.at - a.at) / 1000
+    const round = (value: number) => Math.round(value * 1000) / 1000
+    return {
+      seconds: Math.round(seconds), hostCpuShare: round((b.cpu - a.cpu) / seconds),
+      loopUtilization: round((b.utilization * (b.at - spawnedAt) - a.utilization * (a.at - spawnedAt)) / (b.at - a.at)), holdsOver100ms: b.holds - a.holds,
+      // The host's recurring jobs that ran in the stretch, and how often: what woke it.
+      jobs: Object.fromEntries([...b.jobs].map(([job, runs]) => [job, runs - (a.jobs.get(job) ?? 0)] as const).filter(([, runs]) => runs > 0).sort((x, y) => y[1] - x[1])),
+    }
+  }
   for (const deadline = Date.now() + 60_000; ; await delay(100)) {
     const probe = await probeRuntime(socket, { timeoutMs: 2_000 }).catch(() => undefined)
     if (probe?.state === "ready") break
@@ -515,10 +553,6 @@ if (model) {
       const probe = await probeRuntime(socket)
       const info = probe.state === "ready" ? probe.info : undefined
       return { jobs: new Map((info?.jobs ?? []).map((job) => [job.name, job.runs])), checks: info?.eventLoop?.delayMs.checks ?? 0 }
-    }
-    const cpuSeconds = () => {
-      const time = spawnSync("ps", ["-o", "time=", "-p", hostPid], { encoding: "utf8" }).stdout.trim()
-      return time.split(":").reduce((sum, part) => sum * 60 + Number(part), 0)
     }
     await delay(30_000)
     const [fromCpu, from, before] = [cpuSeconds(), Date.now(), await wakeups()]
@@ -760,8 +794,10 @@ if (model) {
   say(`probing for ${values.seconds} s`)
   const probedFrom = Date.now()
   const reportsFrom = cloud?.reported?.()
+  await markUse("steady")
   await delay(Number(values.seconds) * 1000)
   phases.push({ name: "steady", from: probedFrom, to: Date.now() })
+  await markUse("burst")
   regions("working")
   // The burst: every working Fin's turn ends in one moment, while a window opens the longest conversation and reads
   // it back a page at a time, and each seeded Apex's Fins are listed, as its own turn and its window's Shiver ask.
@@ -804,6 +840,7 @@ if (model) {
     await opening.catch((error: Error) => say(`burst: the long conversation's read failed: ${error.message}`))
     await delay(Math.max(0, Number(values.burst) * 1000 - (Date.now() - burstFrom)))
     phases.push({ name: "burst", from: burstFrom, to: Date.now() })
+    await markUse("burst end")
     burst = { seconds: Number(values.burst), finsEnded: workDone.size, finsGated: gate.waiting.size, pages: opened.pages, bytes: opened.bytes, openMs: opened.openMs < 0 ? null : opened.openMs, listMs, railMs: railMs ?? null }
     say(`burst: ${burst.finsEnded} of ${workingCount} working Fins ended (${burst.finsGated} together); the long conversation opened in ${burst.openMs} ms and ${burst.pages} earlier pages (${burst.bytes} characters); lists ${listMs.join(", ")} ms`)
   }
@@ -814,7 +851,21 @@ if (model) {
   let rest: { seconds: number; files: number; journalFiles: number; conversations: number; perConversation: number; rssMb: number } | undefined
   if (Number(values.rest) > 0) {
     say(`at rest for ${values.rest} s`)
-    await delay(Number(values.rest) * 1000)
+    const restFrom = Date.now()
+    // The first minute after the burst is said apart, with the world's Fins still editing and the prober asking: it is
+    // when the host settles what the burst left, and how runs before the quiet stretch measured "at rest". Then the
+    // churn stops and the prober with it, and the rest is quiet: the windows stay open, asking what they ask.
+    await markUse("rest")
+    await delay(Math.min(60, Number(values.rest)) * 1000)
+    await markUse("rest after a minute")
+    churn.kill("SIGKILL")
+    const proberQuiet = prober.exitCode === null ? new Promise((done) => prober.once("exit", done)) : Promise.resolve()
+    prober.kill("SIGTERM")
+    await proberQuiet
+    await markUse("quiet")
+    await delay(Math.max(0, Number(values.rest) - 60) * 1000)
+    phases.push({ name: "rest", from: restFrom, to: Date.now() })
+    await markUse("rest end")
     const files = openFiles(hostPid)
     const journalFiles = openFilesUnder(join(world.dataRoot, "conversations"), hostPid).length
     const residency = z.object({ memory: z.object({ loaded: z.number() }).loose() }).loose().parse(await call("mako:provider-residency"))
@@ -827,7 +878,7 @@ if (model) {
   await reading
   await planning
   await sending
-  const proberDone = new Promise((done) => prober.once("exit", done))
+  const proberDone = prober.exitCode === null && prober.signalCode === null ? new Promise((done) => prober.once("exit", done)) : Promise.resolve()
   const yardstickDone = new Promise((done) => yardstick.once("exit", done))
   prober.kill("SIGTERM")
   yardstick.kill("SIGTERM")
@@ -924,10 +975,14 @@ if (model) {
     const log = join(world.dataRoot, "logs", "host.log")
     if (existsSync(log)) copyFileSync(log, join(record, "host.log"))
   }
+  const use = {
+    working: useOver("steady", "burst"), burst: useOver("burst", "burst end"),
+    restWithChurn: useOver("rest", "rest after a minute"), quiet: useOver("quiet", "rest end"),
+  }
   const report = {
     scale: values.scale, host: hostScript, seconds: Number(values.seconds), fins: fins.length, windows, windowCalls, windowFailures,
     ...record && { world: worldSaid, start, ...quiet && { quiet }, phases, working: { fins: workingCount, steps: [...workSteps.values()].reduce((sum, steps) => sum + steps, 0) }, ...burst && { burst }, ...recorded && { recorded }, ...sources && { sources }, ...slowCommits && { slowCommits }, ...threads && { threads } },
-    measuredWindow: { from: probedFrom, to: probedTo }, outputs, ...storagePlans.length && { storagePlans },
+    measuredWindow: { from: probedFrom, to: probedTo }, use, outputs, ...storagePlans.length && { storagePlans },
     ...values["tool-heavy"] && { toolWorkload: { callsPerTurn: TOOL_CALLS, requestedTurns: TOOL_TURNS, steps: Object.fromEntries(toolSteps), completed: [...completedTools] } },
     ...answers, ...model && { sendSamples: sends, sendDetails }, eventLoop: health.eventLoop, peakMb: unread ? null : peakMb, ...rest && { rest }, memoryReadings: memory.readings, memoryMisses: memory.misses,
     nodeArgs, ...idle && { idle }, ...reportsFrom && reportsTo && { account: accountRate(reportsFrom, reportsTo, (probedTo - probedFrom) / 60_000) }, ...snapshotsTaken.length && { snapshots: snapshotsTaken }, ...rss && { rss }, ...gc && { gc },
@@ -981,6 +1036,7 @@ if (model) {
     "",
     `Host peak resident memory: ${unread ? `unmeasured (${unread})` : `${peakMb} MB`}${peakLimit ? `, fails past ${peakLimit} MB` : ""}.`,
     ...rest ? [`At rest after ${rest.seconds} s: ${rest.rssMb} MB resident, ${rest.files} open files, ${rest.journalFiles} on journals for ${rest.conversations} conversations in memory (${rest.perConversation} each)${journalLimit !== undefined ? `, fails past ${journalLimit}` : ""}.`] : [],
+    ...Object.entries(use).flatMap(([stretch, used]) => used ? [`Host ${stretch} (${used.seconds} s): ${Math.round(used.hostCpuShare * 1000) / 10}% of a core, loop utilization ${used.loopUtilization}, ${used.holdsOver100ms} holds of 100 ms or more.`] : []),
     `Loop held in slices of 50 ms or more: ${report.slices ? `${report.slices.count} slices, ${report.slices.totalMs} ms` : "not profiled"}.`,
     ...failures.map((failure) => `- **${failure}**`),
   ].join("\n")

@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { JsonSchema, type Json } from "./ids.js"
 import { GatewayHttpError, ProblemTitle, gatewayCalls, type GatewayHttpOptions } from "./gateway-http.js"
 import {
   RecordHeadAnswerSchema,
@@ -15,6 +16,16 @@ import {
 
 /** A gateway's records routes for one Thread (a machine's `/v1/machines/<name>/records`, a device's `/v1/threads/<thread>/records`). */
 export type RecordsHttpOptions = GatewayHttpOptions
+
+const PushConflictSchema = z.lazy(() => z.object({ conflict: z.enum(["diverged", "gap"]), key: z.string(), seq: z.number(), head: z.number(), title: z.string() }))
+
+/** A push's 409: the record diverged from the gateway's, or skipped a version. Anything else is the gateway's own problem. */
+function refusedPush(body: Json) {
+  const conflict = PushConflictSchema.safeParse(body)
+  if (!conflict.success) throw new GatewayHttpError(409, ProblemTitle.safeParse(body).data?.title ?? "The push was refused")
+  const { title, ...refused } = conflict.data
+  return { ok: false as const, ...refused, message: title }
+}
 
 export function recordsOverHttp(options: RecordsHttpOptions): RecordRemote {
   const call = gatewayCalls(options)
@@ -34,24 +45,14 @@ export function recordsOverHttp(options: RecordsHttpOptions): RecordRemote {
     async push(bundle, trace) {
       const response = await call("/sessions", { method: "POST", json: bundle, accept: [409], ...trace && { trace } })
       const body: unknown = await response.json()
-      if (response.status === 409) {
-        const conflict = z.object({ conflict: z.enum(["diverged", "gap"]), key: z.string(), seq: z.number(), head: z.number(), title: z.string() }).safeParse(body)
-        if (!conflict.success) throw new GatewayHttpError(409, ProblemTitle.safeParse(body).data?.title ?? "The push was refused")
-        const { title, ...refused } = conflict.data
-        return { ok: false, ...refused, message: title }
-      }
-      return RecordPushAnswerSchema.parse(body)
+      return response.status === 409 ? refusedPush(JsonSchema.parse(body)) : RecordPushAnswerSchema.parse(body)
     },
     async pushWith(bundle, chunks, trace) {
       const response = await call("/sessions/with-chunks", { method: "POST", body: encodeRecordPush(bundle, chunks), accept: [409], ...trace && { trace } })
       const body: unknown = await response.json()
       if (response.status === 409) {
         const missing = z.object({ missing: z.array(z.string()) }).safeParse(body)
-        if (missing.success) return { missing: missing.data.missing }
-        const conflict = z.object({ conflict: z.enum(["diverged", "gap"]), key: z.string(), seq: z.number(), head: z.number(), title: z.string() }).safeParse(body)
-        if (!conflict.success) throw new GatewayHttpError(409, ProblemTitle.safeParse(body).data?.title ?? "The push was refused")
-        const { title, ...refused } = conflict.data
-        return { ok: false, ...refused, message: title }
+        return missing.success ? { missing: missing.data.missing } : refusedPush(JsonSchema.parse(body))
       }
       return RecordPushAnswerSchema.parse(body)
     },

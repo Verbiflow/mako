@@ -5,14 +5,14 @@ import { localWords } from "@mako/protocol/computer-words"
  * the web app's strip (`web-client/move-card.tsx`) say a step, a title and an action the same way. Only where the
  * Thread is from changes: the computer that holds it says itself (`localWords`) and "here", any other device names it.
  */
-export type MoveVantage = { kind: "here" } | { kind: "away"; mac: string }
+type MoveVantage = { kind: "here" } | { kind: "away"; mac: string }
 
 const HERE: MoveVantage = { kind: "here" }
 export const moveHere = (): MoveVantage => HERE
 export const moveAway = (mac: string): MoveVantage => ({ kind: "away", mac })
 
 /** The computer that holds the Thread, said from it, or by its name from anywhere else. */
-export function macWords(vantage: MoveVantage): string {
+function macWords(vantage: MoveVantage): string {
   return vantage.kind === "here" ? localWords("this Mac") : vantage.mac
 }
 

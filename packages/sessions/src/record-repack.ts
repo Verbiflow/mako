@@ -9,9 +9,10 @@ import { SqliteBusy } from "./providers/sqlite-busy.js"
 import { deadEntry, ENTRY_HEADER_BYTES, HASH_BYTES, PACK_LIMIT, packEntry, packName, type ChunkCodec, type Packs } from "./record-chunks.js"
 import { droppable, OWNERS, ownerLockPath } from "./record-intents.js"
 import { probeLock, takeLock } from "./record-locks.js"
-import { DROPPED_VERDICTS, GRACE_MS, hasTable, intentStandings, judgeUnnamed, listUnnamed, newestTail, SWEEP_MS, SWEPT, TRIM_RECORD, trimBlocker, type OrphanVerdict, type TrimRecord } from "./record-orphans.js"
+import { DROPPED_VERDICTS, GRACE_MS, intentStandings, judgeUnnamed, listUnnamed, newestTail, SWEEP_MS, SWEPT, TRIM_RECORD, trimBlocker, type OrphanVerdict, type TrimRecord } from "./record-orphans.js"
 import { onMac } from "./platform.js"
 import { declareStoreFormat } from "./store-format.js"
+import { hasTable } from "./record-rows.js"
 
 /**
  * The record store's packs, compacted and laid out by session.
@@ -102,7 +103,7 @@ const BATCH_BYTES = 256 * 1024 * 1024
 /** Chunks moved in one turn of the switch. */
 const SWITCH_ROWS = 2048
 
-export type RepackStep = "dropping" | "dropped" | "copied" | "placed" | "switched" | "trimming"
+type RepackStep = "dropping" | "dropped" | "copied" | "placed" | "switched" | "trimming"
 
 export interface RepackOptions {
   /** A session is grouped once no version of it is newer than this. */
@@ -132,7 +133,7 @@ export interface RepackOptions {
 export const LAYOUT_EVERY_MS = 6 * 60 * 60_000
 
 /** What the drop found no version naming, and what it did with it. */
-export interface OrphanCounts {
+interface OrphanCounts {
   /** Whether it read every version this repack: a sweep, or forgotten or abandoned chunks to find. */
   scanned: boolean
   /** Whether it looked at every chunk (a sweep), not only the candidates. */
@@ -195,7 +196,7 @@ interface Layout {
   runs: number
 }
 
-export interface RepackParts {
+interface RepackParts {
   folder: string
   packs: Packs
   /** The store's turn: no capture's transaction is open on its connection while it's held. */

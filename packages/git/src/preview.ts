@@ -54,7 +54,7 @@ type Side =
   /** A submodule's commit, or a directory where a file was: Git's patch says it best. */
   | { kind: "special" }
 
-export interface PreviewContext {
+interface PreviewContext {
   git: Git
   root: string
   objects: ObjectReader

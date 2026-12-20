@@ -12,7 +12,7 @@ export const WARM_LOOK_MS = 10_000
 /** How soon after a provider past the floor comes to rest: the last reading may be from before the machine filled. */
 export const WARM_FIRST_LOOK_MS = 1_000
 
-export interface WarmWatchDeps {
+interface WarmWatchDeps {
   jobs: Pick<HostJobs, "every" | "demand">
   /** This machine's reading for the rule (`FinCapacity.warm`), its look at memory alone, and its word of pressure. */
   capacity: Pick<FinCapacity, "warm" | "look" | "subscribeMemoryPressure">
@@ -44,7 +44,7 @@ export function watchWarmProviders(deps: WarmWatchDeps): Required<Pick<Dependenc
 /** The job that takes warm conversations' held account reads again. */
 export const ACCOUNT_WATCH_JOB = "keep warm conversations' account readings fresh"
 
-export interface AccountWatchDeps {
+interface AccountWatchDeps {
   jobs: Pick<HostJobs, "every" | "demand">
   accounts: Pick<HarnessAccounts, "refreshCredentials">
   /** The conversations, once they're made. */

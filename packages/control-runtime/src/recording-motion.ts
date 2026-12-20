@@ -71,7 +71,7 @@ export function captionAt(keys: readonly KeySample[], at: number): string | unde
   return text.length > 42 ? `…${text.slice(-41)}` : text
 }
 
-export interface ZoomFrame {
+interface ZoomFrame {
   scale: number
   x: number
   y: number

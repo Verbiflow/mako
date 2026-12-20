@@ -24,7 +24,7 @@ interface LifecycleDependencies {
  * What a waiting operation waits for, each with its kind, as its log line names it: a turn (or an operation, a build,
  * a startup, with no provider), then each background process the person didn't let it stop.
  */
-export function waitedFor(work: readonly LifecycleWork[], background: readonly LifecycleBackground[], stops: ReadonlySet<string>): string[] {
+function waitedFor(work: readonly LifecycleWork[], background: readonly LifecycleBackground[], stops: ReadonlySet<string>): string[] {
   const turns = work.map((item) => `${item.title} (${item.status} ${item.provider ? "turn" : "operation"})`)
   const processes = background.flatMap((item) => {
     const named = item.processes.filter((process) => !stops.has(`${item.id}\0${process.id}`)).map((process) => `${process.label} (background process of ${item.title})`)

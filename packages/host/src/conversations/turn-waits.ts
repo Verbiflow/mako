@@ -15,7 +15,7 @@ import {
 import { namedUuid } from "./cloud-moves.js"
 
 /** What `TurnWaits` keeps its waits in: the Thread store's `turn_waits` (`ThreadStore`). */
-export interface TurnWaitStore {
+interface TurnWaitStore {
   armTurnWait(wait: TurnWait): { wait: TurnWait; replaced: TurnWait[]; existed: boolean }
   turnWait(id: string): TurnWait | undefined
   armedTurnWaits(): TurnWait[]
@@ -45,7 +45,7 @@ export interface TurnWaitsDeps {
 }
 
 /** What arming asks for: `seconds` or `at` (epoch ms), never both; `items` and a time may go together, the time then the cap. */
-export interface ArmTurnWait {
+interface ArmTurnWait {
   conversation: string
   thread: string
   originRequest?: string
@@ -66,7 +66,7 @@ export interface ArmTurnWait {
   crewStep?: number
 }
 
-export type ArmTurnWaitResult =
+type ArmTurnWaitResult =
   | { refused: "never" | "too-long" | "invalid"; why: string }
   /** Everything it names is met already, so nothing was armed: the turn goes on. */
   | { alreadyDone: true; met: Record<string, { at: number; words: string }> }

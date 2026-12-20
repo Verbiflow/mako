@@ -80,7 +80,7 @@ export class CursorSdkDisconnectedError extends HostFailureError {
   }
 }
 
-export interface CursorSdkClientOptions {
+interface CursorSdkClientOptions {
   /** The conversation the child serves; recorded so a later host can reap it. */
   owner: string
   cwd: string

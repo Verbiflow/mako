@@ -1,11 +1,12 @@
 import { hostCommand } from "../base/host-command.js"
 import { hostFetch, hostStopping, type HostStopping } from "../base/host-stopping.js"
-import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { GitHubCliMissing, GitHubReads, GitHubRateLimitError, GitHubRepositoryLookupError, GitHubSignInLocked, githubAnonymous, githubRateLimit, githubResource } from "./github-reads.js"
 import { hostLog } from "../base/host-log.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
+import { isJsonObject, booleanValue, numberValue, stringValue, objectValue } from "../base/json-values.js"
 import { findExecutable } from "../base/executable.js"
 import { MACHINE_GITHUB_ENV } from "../contracts/machine-agent.js"
 import type { PullRequest, GitHubStatus, CheckSummary, ReviewSummary } from "../contracts/git-workspace-search.js"
@@ -17,6 +18,7 @@ import { MERGE_METHODS, type MergeMethod } from "../contracts/git-actions.js"
 import type { BranchPull } from "./pull-request-credit.js"
 import { commonDirOf, type Git } from "@mako/git"
 import { z } from "zod"
+import { present } from "../base/present.js"
 
 const run = hostCommand
 
@@ -104,7 +106,7 @@ function gh(cwd: string, args: string[], env?: Readonly<Record<string, string>>,
       run: directGh,
       common: async cwd => commonDirOf(cwd),
       branch: async cwd => (await run("git", ["symbolic-ref", "--short", "HEAD"], { cwd, timeout: TIMEOUT })).stdout.trim(),
-      exists: cwd => stat(cwd).then(() => true, () => false),
+      exists: present,
       now: Date.now,
       trace: (event, kind, detail) => { if (event !== "cached") hostLog("github", event, { kind, ...detail }) },
     })
@@ -117,7 +119,7 @@ function gh(cwd: string, args: string[], env?: Readonly<Record<string, string>>,
  * Until when GitHub holds the pools a pull request needs (REST `core` and `graphql`) for the person's login on this
  * host, or undefined. What was last heard, never a request.
  */
-export function githubLimitedUntil(resources?: readonly string[]): number | undefined {
+function githubLimitedUntil(resources?: readonly string[]): number | undefined {
   const host = hostStopping()
   return host ? readers.get(host)?.limitedUntil(resources) : undefined
 }
@@ -504,7 +506,7 @@ function parseJsonArray<TResult>(
  * so (`toCheck`). Every other run stays as GitHub lists it: gh's rollup doesn't say which event started a run, so a
  * workflow run on both push and pull_request reads as two runs of one check, and neither's outcome may hide the other's.
  */
-export function withoutSuperseded<Check extends { name?: string; workflowName?: string; context?: string; conclusion?: string; startedAt?: string; completedAt?: string }>(checks: readonly Check[]): Check[] {
+function withoutSuperseded<Check extends { name?: string; workflowName?: string; context?: string; conclusion?: string; startedAt?: string; completedAt?: string }>(checks: readonly Check[]): Check[] {
   const key = (check: Check) => `${check.workflowName ?? ""}\0${check.name ?? check.context ?? ""}`
   const cancelled = (check: Check) => check.conclusion?.toUpperCase() === "CANCELLED"
   const at = (check: Check) => timeOf(check.startedAt ?? check.completedAt) ?? Number.NEGATIVE_INFINITY
@@ -668,7 +670,7 @@ function pullRefRepository(url: string): string | undefined {
 }
 
 /** How long a repository branch's required checks are kept once read; a failed read is tried again sooner. */
-export const REQUIRED_FRESH_MS = 60 * 60_000
+const REQUIRED_FRESH_MS = 60 * 60_000
 const REQUIRED_RETRY_MS = 10 * 60_000
 
 /** A ruleset rule as REST lists it for a branch; only `required_status_checks` names checks. */
@@ -970,7 +972,7 @@ async function readQueueEvents(cwd: string, repository: string, number: number, 
 }
 
 /** What `mergeBlockers` reads of a pull request: its base, GitHub's merge facts, its head's checks and what the base requires. */
-export interface MergeFacts {
+interface MergeFacts {
   base: string
   mergeable?: string
   reviewDecision?: string
@@ -1208,43 +1210,6 @@ function parseProcessFailure(cause: unknown): ProcessFailure {
   return { message: cause instanceof Error ? cause.message : String(cause) }
 }
 
-function objectValue(value: JsonValue | undefined): JsonObject | undefined {
-  return isJsonObject(value) ? value : undefined
-}
-
-function stringValue(value: JsonValue | undefined): string | undefined {
-  return isString(value) ? value : undefined
-}
-
-function numberValue(value: JsonValue | undefined): number | undefined {
-  return isNumber(value) && Number.isFinite(value) ? value : undefined
-}
-
-function booleanValue(value: JsonValue | undefined): boolean | undefined {
-  return isBoolean(value) ? value : undefined
-}
-
-function isJsonObject(value: JsonValue | undefined): value is JsonObject {
-  return (
-    value !== undefined &&
-    value !== null &&
-    !Array.isArray(value) &&
-    Object.prototype.toString.call(value) === "[object Object]"
-  )
-}
-
-function isString(value: JsonValue | undefined): value is string {
-  return Object.prototype.toString.call(value) === "[object String]"
-}
-
-function isNumber(value: JsonValue | undefined): value is number {
-  return Object.prototype.toString.call(value) === "[object Number]"
-}
-
-function isBoolean(value: JsonValue | undefined): value is boolean {
-  return Object.prototype.toString.call(value) === "[object Boolean]"
-}
-
 export interface CreatePullOptions {
   title: string
   body: string
@@ -1391,7 +1356,7 @@ export async function mergeMethods(cwd: string): Promise<MergeMethod[] | null> {
 }
 
 /** A GitHub Actions run that failed on a commit. */
-export interface FailedRun {
+interface FailedRun {
   id: number
   workflow: string
   url: string

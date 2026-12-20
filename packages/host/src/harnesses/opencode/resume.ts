@@ -7,6 +7,7 @@ import type { NativeForkSource } from "../live-driver.js"
 import type { NativeTurnReader } from "../native-turn.js"
 import type { ProviderProcessProbe } from "../../threads/index.js"
 import { openCodeRecordLocator, type OpenCodeOpening, type OpenCodeResumeRecord } from "./resume-store.js"
+import { workerLimits } from "../../base/worker-limits.js"
 
 const recordSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("available"), checkpoint: z.string(), generation: z.literal("v2") }),
@@ -41,7 +42,7 @@ function readInWorker<T>(stores: NativeStores, read: WorkerRead, schema: z.ZodTy
   return new Promise<T>((resolve) => {
     const worker = new Worker(new URL("./resume-worker.js", import.meta.url), {
       workerData: { ...read, strictStores: stores.strict },
-      resourceLimits: { maxOldGenerationSizeMb: 64 },
+      resourceLimits: workerLimits({ maxOldGenerationSizeMb: 64 }),
     })
     let settled = false
     const finish = (value: T) => {
@@ -61,7 +62,7 @@ function readInWorker<T>(stores: NativeStores, read: WorkerRead, schema: z.ZodTy
   })
 }
 
-export async function readOpenCodeRecord(stores: NativeStores, binding: ProviderBinding): Promise<OpenCodeResumeRecord> {
+async function readOpenCodeRecord(stores: NativeStores, binding: ProviderBinding): Promise<OpenCodeResumeRecord> {
   const target = binding.path ? openCodeRecordLocator(binding.path) : null
   if (!binding.path || !target || target.nativeId !== binding.nativeId)
     return { kind: "unavailable", reason: "The saved OpenCode source does not match its native session ID." }

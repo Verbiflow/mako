@@ -19,7 +19,7 @@ const REASONING_ORDER = [
   "ultra",
 ]
 
-export interface ClaudeModelRow {
+interface ClaudeModelRow {
   value?: string
   resolvedModel?: string
   displayName?: string
@@ -29,17 +29,17 @@ export interface ClaudeModelRow {
   supportsFastMode?: boolean
 }
 
-export interface CodexReasoningEffort {
+interface CodexReasoningEffort {
   reasoningEffort?: string
 }
 
-export interface CodexServiceTier {
+interface CodexServiceTier {
   id?: string
   name?: string
   description?: string
 }
 
-export interface CodexModelRow {
+interface CodexModelRow {
   model?: string
   displayName?: string
   description?: string
@@ -55,21 +55,21 @@ export interface CodexModelListResponse {
   data?: CodexModelRow[]
 }
 
-export interface AcpOptionValueInput {
+interface AcpOptionValueInput {
   value?: string
   name?: string
   description?: string | null
 }
 
-export interface AcpOptionGroupInput {
+interface AcpOptionGroupInput {
   group?: string
   name?: string
   options: AcpOptionValueInput[]
 }
 
-export type AcpOptionEntryInput = AcpOptionValueInput | AcpOptionGroupInput
+type AcpOptionEntryInput = AcpOptionValueInput | AcpOptionGroupInput
 
-export interface AcpOptionGroups {
+interface AcpOptionGroups {
   [group: string]: AcpOptionEntryInput[]
 }
 
@@ -82,28 +82,24 @@ export interface AcpConfigOptionInput {
   options?: AcpOptionEntryInput[] | AcpOptionGroups
 }
 
-export interface CursorModelRow {
+interface CursorModelRow {
   value?: string
   name?: string
   configOptions?: AcpConfigOptionInput[]
 }
 
-export interface CursorModelListResponse {
+interface CursorModelListResponse {
   models?: CursorModelRow[]
 }
 
-export interface CursorConfig {
-  model?: { modelId?: string }
-}
-
-export interface GrokReasoningEffort {
+interface GrokReasoningEffort {
   value?: string
   label?: string
   description?: string
   default?: boolean
 }
 
-export interface GrokModelInfo {
+interface GrokModelInfo {
   name?: string
   description?: string | null
   context_window?: number | null
@@ -112,11 +108,11 @@ export interface GrokModelInfo {
   reasoning_efforts?: GrokReasoningEffort[]
 }
 
-export interface GrokCachedModel {
+interface GrokCachedModel {
   info?: GrokModelInfo
 }
 
-export interface GrokModelMap {
+interface GrokModelMap {
   [id: string]: GrokCachedModel
 }
 
@@ -124,7 +120,7 @@ export interface GrokModelCache {
   models?: GrokModelMap
 }
 
-export interface OpenCodeModelRow {
+interface OpenCodeModelRow {
   id?: string
   providerID?: string
   name?: string
@@ -145,7 +141,7 @@ export interface OpenCodeModelRow {
   }
 }
 
-export interface DevinVariantRow {
+interface DevinVariantRow {
   model_uid?: string
   label?: string
   description?: string | null
@@ -154,7 +150,7 @@ export interface DevinVariantRow {
   is_default?: boolean
 }
 
-export interface DevinFamilyRow {
+interface DevinFamilyRow {
   family_label?: string
   slug?: string
   aliases?: string[]
@@ -168,8 +164,6 @@ export interface DevinModelListResponse {
   defaultModel?: string
 }
 
-export type HarnessTuning = SessionSettings
-
 export interface HarnessModelCatalog {
   models: HarnessModel[]
   defaultModel?: string
@@ -180,7 +174,7 @@ export interface HarnessModelCatalog {
   signInRequired?: true
 }
 
-export function harnessModelByIdentity(
+function harnessModelByIdentity(
   models: HarnessModel[],
   identity: string | undefined
 ): HarnessModel | undefined {

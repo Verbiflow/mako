@@ -55,7 +55,7 @@ export function cursorSdkExitReason(code: number | null): string | undefined {
 export const JsonValueSchema = z.json()
 export type JsonValue = z.infer<typeof JsonValueSchema>
 
-export const SdkModelListItemSchema = z.lazy(() => z.object({
+const SdkModelListItemSchema = z.lazy(() => z.object({
   id: z.string(),
   displayName: z.string(),
   description: z.string().optional(),
@@ -82,10 +82,10 @@ export const SdkModelListItemSchema = z.lazy(() => z.object({
 }))
 export type SdkModelListItem = z.infer<typeof SdkModelListItemSchema>
 
-export const SdkImageSchema = z.lazy(() => z.object({ data: z.string(), mimeType: z.string() }))
+const SdkImageSchema = z.lazy(() => z.object({ data: z.string(), mimeType: z.string() }))
 export type SdkImage = z.infer<typeof SdkImageSchema>
 
-export const SdkMcpServerSchema = z.lazy(() => z.union([
+const SdkMcpServerSchema = z.lazy(() => z.union([
   z.object({
     type: z.literal("stdio"),
     command: z.string(),
@@ -102,10 +102,10 @@ export const SdkMcpServerSchema = z.lazy(() => z.union([
 export type SdkMcpServer = z.infer<typeof SdkMcpServerSchema>
 
 /** Results a run's checkpoints kept for calls its stream never ended (`CursorSdkRunCheckpoints`). */
-export const SdkSettledCallsSchema = z.lazy(() => z.array(z.object({ callId: z.string(), output: z.string(), failed: z.boolean() })))
+const SdkSettledCallsSchema = z.lazy(() => z.array(z.object({ callId: z.string(), output: z.string(), failed: z.boolean() })))
 export type SdkSettledCalls = z.infer<typeof SdkSettledCallsSchema>
 
-export const SdkRunResultSchema = z.lazy(() => z.object({
+const SdkRunResultSchema = z.lazy(() => z.object({
   runId: z.string(),
   status: z.enum(["finished", "error", "cancelled"]),
   error: z.object({ message: z.string(), code: z.string().optional() }).optional(),
@@ -132,7 +132,7 @@ export function turnEndedAfter(ended: boolean, type: string): boolean {
   return type === "turn-ended" || (ended && !TURN_WORK.has(type))
 }
 
-export const SdkAuthStatusSchema = z.lazy(() => z.discriminatedUnion("status", [
+const SdkAuthStatusSchema = z.lazy(() => z.discriminatedUnion("status", [
   z.object({ status: z.literal("logged-out") }),
   z.object({
     status: z.literal("logged-in"),
@@ -140,10 +140,9 @@ export const SdkAuthStatusSchema = z.lazy(() => z.discriminatedUnion("status", [
     apiKeyExpiresAtMs: z.number().optional(),
   }),
 ]))
-export type SdkAuthStatus = z.infer<typeof SdkAuthStatusSchema>
 
 /** How the SDK classified a failure; the host turns this into user guidance. */
-export const SdkErrorKindSchema = z.enum([
+const SdkErrorKindSchema = z.enum([
   "authentication",
   "rate-limit",
   "configuration",
@@ -152,7 +151,6 @@ export const SdkErrorKindSchema = z.enum([
   "not-found",
   "unknown",
 ])
-export type SdkErrorKind = z.infer<typeof SdkErrorKindSchema>
 
 /** Closed native error codes only; nested error text can contain endpoints or secrets. */
 export const CursorNetworkCauseSchema = z.enum([
@@ -176,7 +174,7 @@ export type SdkWireError = z.infer<typeof SdkWireErrorSchema>
 // ---------------------------------------------------------------------------
 // Requests: host → child. One agent handle per child.
 
-export const SdkImportSourceSchema = z.lazy(() => z.object({
+const SdkImportSourceSchema = z.lazy(() => z.object({
   /** The legacy `store.db`. */
   path: z.string(),
   /** The legacy row's catalog identity, recorded on the agent so the two collapse. */
@@ -244,7 +242,7 @@ export const SdkHeadlessSpecSchema = SdkOpenParamsSchema.pick({
 })
 export type SdkHeadlessSpec = z.infer<typeof SdkHeadlessSpecSchema>
 
-export const SdkSendParamsSchema = z.lazy(() => z.object({
+const SdkSendParamsSchema = z.lazy(() => z.object({
   /** Mako's id for the turn; every message, delta and result of the run carries it back. */
   turn: z.string(),
   /** The Thread as its shell commands are routed from this send on (`SdkOpenParams.calls`). */
@@ -262,7 +260,7 @@ export const SdkSendParamsSchema = z.lazy(() => z.object({
  * tools; a follow-up continues it, and `earlier` restores a side conversation
  * the copy no longer holds (after the child restarted).
  */
-export const SdkSideParamsSchema = z.lazy(() => z.object({
+const SdkSideParamsSchema = z.lazy(() => z.object({
   side: z.string(),
   question: z.string(),
   earlier: z.array(z.object({ question: z.string(), answer: z.string() })),
@@ -350,11 +348,10 @@ export const SdkResultSchemas = {
 } satisfies Record<SdkMethod, z.ZodType>
 export type SdkResult<Method extends SdkMethod> = z.infer<(typeof SdkResultSchemas)[Method]>
 
-export const SdkResponseSchema = z.lazy(() => z.union([
+const SdkResponseSchema = z.lazy(() => z.union([
   z.object({ id: z.number(), ok: z.literal(true), result: JsonValueSchema.optional() }),
   z.object({ id: z.number(), ok: z.literal(false), error: SdkWireErrorSchema }),
 ]))
-export type SdkResponse = z.infer<typeof SdkResponseSchema>
 
 // ---------------------------------------------------------------------------
 // Events: child → host, unsolicited.

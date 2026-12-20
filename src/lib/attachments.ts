@@ -45,7 +45,7 @@ import {
 export type AttachmentOrigin = "terminal" | "git-conflicts" | "pull-request" | "window"
 
 /** Whose window an Appshot is: the tile and chip show the app's icon, its name and the window's title. */
-export interface CapturedWindowInfo {
+interface CapturedWindowInfo {
   app: string
   title: string
   /** The app's icon as a `data:` URL, while the desk has one; not carried in the message. */
@@ -105,7 +105,7 @@ export interface AttachmentFileReference {
   contextPath?: string
 }
 
-export interface ParsedAttachmentAppendix {
+interface ParsedAttachmentAppendix {
   body: string
   files: AttachmentFileReference[]
 }

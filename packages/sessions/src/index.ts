@@ -262,15 +262,8 @@ export { attachmentFiles } from "./attachment-files.js"
 export type { ColdProof, WarmProof, RecordLines, RecordPlace, RecordRoot, SessionRecords } from "./harness-records.js"
 export { extraRoot } from "./record-roots.js"
 export { EntryOriginalSchema, readOriginal, readStreamOriginal, type EntryOriginal, type OriginalPart, type OriginalValue } from "./record-original.js"
-export {
-  RecordStore,
-  type CaptureInput,
-  type CaptureReport,
-  type RestoreInput,
-  type RestoreReport,
-  type RestoreAction,
-  type RestoreRows,
-} from "./record-store.js"
+export { RecordStore, type CaptureInput, type CaptureReport } from "./record-store.js"
+export type { RestoreInput, RestoreReport, RestoreAction, RestoreRows } from "./record-restore.js"
 
 export * from "./settings.js"
 export * from "./events.js"
@@ -279,4 +272,4 @@ export { openCodeDatabasePaths } from "./providers/opencode-location.js"
 export { devinCliDirectory, devinDataHome } from "./providers/devin-location.js"
 export { claudeTranscriptRoots } from "./providers/claude-location.js"
 
-export { AGY_RUNS, AntigravityProvider, agyApiError, agyConversationPath, agyDataDirectory, agyRunDirectory, isAgyRunOf, agyErrorWords, agyExecutorFailure, agyFailureEvent, agyRetrySteps, agyStepCallId, agyStepEntries, agyStepError, agyReplyFinished, agyStepExecution, agyExecutionId, agyOwnMessage, agyStoredCalls, agySubagentsFolder, AgySubagentRecord, agyWorkflowOrigin, agyCallSteps, agyConversationCalls, type AgyWorkflowOrigin, AGY_CANCELED, AGY_COMPACT, AGY_CLI_DATA, AGY_KEY_DATA, AGY_STEP, agySignInDirectory, type AgyApiError, type AgyStoredCall } from "./providers/antigravity.js"
+export { AGY_RUNS, AntigravityProvider, agyApiError, agyConversationPath, agyDataDirectory, agyRunDirectory, isAgyRunOf, agyErrorWords, agyExecutorFailure, agyFailureEvent, agyRetrySteps, agyStepCallId, agyStepEntries, agyStepError, agyStepFailedWith, agyReplyFinished, agyStepExecution, agyExecutionId, agyOwnMessage, agyStoredCalls, agySubagentsFolder, AgySubagentRecord, agyWorkflowOrigin, agyCallSteps, agyConversationCalls, type AgyWorkflowOrigin, AGY_CANCELED, AGY_COMPACT, AGY_CLI_DATA, AGY_KEY_DATA, AGY_STEP, agySignInDirectory, type AgyApiError, type AgyStoredCall } from "./providers/antigravity.js"

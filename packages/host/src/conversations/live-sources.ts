@@ -568,7 +568,6 @@ export class LiveSources {
     }
   }
 
-  /** Where `source`'s session is now, by its identity; its harness may have moved it, as Codex compresses an idle rollout in place. */
   /**
    * The newest page of a conversation's history as its session's record holds it, for a window's cold view: as
    * `readBaseNow` reads it (an earlier build's view of the unchanged record first), but one page, not every one. Null
@@ -657,6 +656,7 @@ export class LiveSources {
     for (const wait of this.windowsQuiet.splice(0)) wait()
   }
 
+  /** Where `source`'s session is now, by its identity; its harness may have moved it, as Codex compresses an idle rollout in place. */
   private located(source: BaseSource): string {
     return bindingPath(this.access.dependencies, { harness: source.harness, nativeId: source.nativeId }, source.path) ?? source.path
   }
@@ -1340,8 +1340,8 @@ function sameMergeInputs(before: LiveSnapshot, now: LiveSnapshot): boolean {
     if (was.size !== is.size || [...was].some((request) => !is.has(request))) return false
   }
   for (let index = 0; index < covered; index++) {
-    const was = before.blocks[index]!
-    const is = now.blocks[index]!
+    const was = before.blocks[index]
+    const is = now.blocks[index]
     if (was !== is && pagedOf(was) !== is && pagedOf(is) !== was) return false
   }
   return true
@@ -1377,7 +1377,7 @@ export function settled(status: LiveSnapshot["session"]["status"]): boolean {
 function* sameTurns(left: readonly Entry[], right: readonly Entry[]): Steps<boolean> {
   if (left.length !== right.length) return false
   for (let index = 0; index < left.length; index++) {
-    if (turnItem(left[index]!) !== turnItem(right[index]!)) return false
+    if (turnItem(left[index]) !== turnItem(right[index])) return false
     if (index % 256 === 255) yield
   }
   return true

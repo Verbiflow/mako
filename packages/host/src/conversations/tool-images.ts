@@ -39,7 +39,7 @@ export function retainedPreview(entry: Entry, block: Entry | undefined): Entry {
   const attachments = entry.attachments.map((attachment, index) => {
     const { source, mimeType } = attachment
     if (source.kind !== "inline" || source.data.length > Math.ceil(INLINE_OUTPUT_BYTES / 3) * 4) return attachment
-    const kept = retained[index]!
+    const kept = retained[index]
     const image = retainedImage(kept)
     if (!image || image.mimeType !== mimeType || createHash("sha256").update(source.data, "base64").digest("hex") !== image.digest)
       return attachment
@@ -64,7 +64,7 @@ export function toolImageMime(root: string, id: string, path: string, index: num
   if (held) {
     if (index !== undefined) return held[index] && match(held[index])
     for (let i = held.length - 1; i >= Math.max(0, held.length - PAGE_ITEMS); i--) {
-      const mime = match(held[i]!)
+      const mime = match(held[i])
       if (mime) return mime
     }
     return

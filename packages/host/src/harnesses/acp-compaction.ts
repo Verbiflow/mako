@@ -40,7 +40,7 @@ export type AcpCompactionSpec =
 export const STORE_COMPACTED = { response: "store/compacted", result: { trigger: "manual" } } as const
 
 /** How often a store-confirmed compaction reads the store once the command's reply has come. */
-export const STORE_CONFIRMATION_POLL_MS = 50
+const STORE_CONFIRMATION_POLL_MS = 50
 
 /** How the harness's own decoded notices settle a compaction Mako asked for, when they do. */
 export function compactionOutcome(notices: readonly NativeNotice[], usage: readonly UsageObservation[] = []): LiveActionResult | undefined {

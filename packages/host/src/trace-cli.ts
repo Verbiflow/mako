@@ -27,7 +27,7 @@ desktops that are online, in one timeline by each device's clock. Read-only.
 const UNIT_MS = new Map([["s", 1_000], ["m", 60_000], ["h", 3_600_000], ["d", 86_400_000]])
 
 /** `90m`, `6h`, `3d` back from `now`, or an ISO time, in ms. */
-export function traceTime(text: string | undefined, now: number): number | undefined {
+function traceTime(text: string | undefined, now: number): number | undefined {
   if (text === undefined) return undefined
   const span = /^(\d+(?:\.\d+)?)(s|m|h|d)$/.exec(text)
   if (span) return now - Number(span[1]) * (UNIT_MS.get(span[2] ?? "") ?? 0)

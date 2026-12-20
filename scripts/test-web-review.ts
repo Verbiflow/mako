@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { getSingularPatch, parseDiffFromFile } from "@pierre/diffs"
+import { getSingularPatch } from "@pierre/diffs"
 import type { GitDiff } from "@mako/host/contracts/git-workspace-search"
 import type { LiveRequest } from "@mako/host/contracts/live-conversations"
 import type { TurnChanges } from "@mako/host/contracts/turn-changes"
@@ -8,7 +8,7 @@ import type { TurnFileHunks, TurnFileWriters } from "@mako/host/contracts/turn-r
 import { beginDelivery, saveMessage, settleMessage } from "../src/state/message-outbox"
 import { readMessage } from "@mako/sessions/context-wire"
 import { textHunks } from "@mako/host/conversations/turn-hunks"
-import { changedRequests, commentDetails, hunksDiff, hunksWriters, sessionPath, fileView, hunksFromParsed, largeByRecord, largeByView, rangeLabel, readsAsEdit, reviewFiles, wordRanges, type FileView } from "../src/web-client/review-model"
+import { changedRequests, commentDetails, hunksDiff, hunksWriters, sessionPath, fileView, largeByRecord, largeByView, rangeLabel, readsAsEdit, reviewFiles, wordRanges, type FileView } from "../src/web-client/review-model"
 import { addReviewNotes, resumeReviewNotes, returnReviewNotes, reviewNotes, sendWithReviewNotes, settleReviewNotes, takeReviewNotes, withReviewNotes, type ReviewNote } from "../src/web-client/review-notes"
 import { evictions, HunksReader, hunksKeyOf, type DeviceStore, type HunksKey, type HunksSource } from "../src/web-client/review-data"
 
@@ -127,16 +127,6 @@ test("comments go out in Mako's context format with the words, never alone", () 
   assert.equal(readMessage(withReviewNotes("", notes)).items.length, 1)
 })
 
-test("an older host's whole versions make the same changed rows the bounded read does", () => {
-  const before = Array.from({ length: 40 }, (_, i) => `line ${i + 1}`).join("\n") + "\n"
-  const after = before.replace("line 7\n", "line seven\n").replace("line 30\n", "line 30\nline 30b\n")
-  const host = fileView({ kind: "text", path: "f.ts", ...textHunks(before, after), body: "journal" })
-  const fallback = fileView(hunksFromParsed("f.ts", parseDiffFromFile({ name: "f.ts", contents: before }, { name: "f.ts", contents: after }), undefined, "journal"))
-  // The diff engine keeps a line more around each change; the changes themselves, and their numbers, are the same.
-  const rows = (view: FileView) => view.hunks.flatMap((hunk) => hunk.rows.filter((row) => row.kind !== " ").map((row) => `${row.kind}${row.old ?? "."}/${row.new ?? "."} ${row.text}`))
-  assert.deepEqual(rows(fallback), rows(host))
-})
-
 test("a laptop's desk draws the bounded read with the desktop's own review: the stretches as a patch it parses, the writers beside", () => {
   const before = Array.from({ length: 40 }, (_, i) => `line ${i + 1}`).join("\n") + "\n"
   const after = before.replace("line 7\n", "line seven\n").replace("line 30\n", "line 30\nline 30b\n")
@@ -147,7 +137,12 @@ test("a laptop's desk draws the bounded read with the desktop's own review: the 
   // Parsed as the desk parses a shortened patch, it is the same stretches the phone draws.
   const parsed = getSingularPatch(diff.preview?.kind === "patch" ? diff.preview.contents : "")
   assert.equal(parsed.name, "src/f.ts")
-  assert.deepEqual(hunksFromParsed("src/f.ts", parsed, undefined, "journal").hunks, read.hunks)
+  const side = (kinds: string, other: string) => [...kinds].filter((kind) => kind !== other).length
+  assert.deepEqual(
+    parsed.hunks.map((hunk) => [hunk.deletionStart, hunk.deletionCount, hunk.additionStart, hunk.additionCount]),
+    read.hunks.map((hunk) => [hunk.oldStart, side(hunk.kinds, "+"), hunk.newStart, side(hunk.kinds, "-")])
+  )
+  assert.deepEqual(parsed.additionLines.map((line) => line.replace(/\n$/u, "")), read.hunks.flatMap((hunk) => hunk.lines.filter((_, index) => hunk.kinds[index] !== "-")))
   assert.deepEqual(hunksWriters(read), { path: "src/f.ts", runs: writers, body: "journal" } satisfies TurnFileWriters)
   assert.equal(hunksWriters({ ...read, writers: undefined }), null)
   // A new file and a rename keep what they are; a cut file says it was shortened.
@@ -178,24 +173,15 @@ test("the turns to review are those that changed something, or kept both checkpo
 })
 
 /** A Session's owner for the reader: each read answered when the test says, every call counted. */
-function owner(options: { older?: boolean } = {}) {
+function owner() {
   const asked: string[] = []
   const waiting = new Map<string, () => void>()
   const answer = (path: string): TurnFileHunks => text(" +", ["a", path])
   const source: HunksSource = {
     hunks: async (key) => {
       asked.push(`hunks ${key.path}`)
-      if (options.older) throw new Error("This host has no such call")
       await new Promise<void>((resolve) => waiting.set(key.path, resolve))
       return answer(key.path)
-    },
-    diff: async (key) => {
-      asked.push(`diff ${key.path}`)
-      return { path: key.path, binary: false, oldFile: { name: key.path, contents: "a\n" }, newFile: { name: key.path, contents: `a\n${key.path}\n` } }
-    },
-    writers: async (key) => {
-      asked.push(`writers ${key.path}`)
-      return null
     },
   }
   const stored = new Map<string, TurnFileHunks>()
@@ -257,20 +243,6 @@ test("a settled record's read is kept on the device and paints from there next t
   // Another journal, or a recount, is another record: read again.
   assert.notEqual(hunksKeyOf(keyFor("a", { journal: "j2" })), hunksKeyOf(keyFor("a")))
   assert.notEqual(hunksKeyOf(keyFor("a", { through: 4 })), hunksKeyOf(keyFor("a")))
-})
-
-test("an older Mac without the bounded read is asked the older way, once found, and gives the same stretches", async () => {
-  const mac = owner({ older: true })
-  const reader = new HunksReader(mac.source, mac.device)
-  const first = await reader.read(keyFor("a"))
-  const second = await reader.read(keyFor("b"))
-  assert.deepEqual(mac.asked, ["hunks a", "diff a", "writers a", "diff b", "writers b"])
-  assert.equal(first.kind, "text")
-  assert.deepEqual(first.kind === "text" && first.hunks.map((hunk) => hunk.kinds), [" +"])
-  assert.equal(second.kind === "text" && second.hunks[0]!.lines.at(-1), "b")
-  // Any other refusal is the read's own failure, not an older Mac.
-  const failing = new HunksReader({ ...mac.source, hunks: async () => Promise.reject(new Error("Not connected")) }, mac.device)
-  await assert.rejects(failing.read(keyFor("c", { conversation: "c2" })), /Not connected/)
 })
 
 test("the device's budget lets go of the least recently opened first, never the one just written", () => {

@@ -86,11 +86,6 @@ export interface MachineSetupCall {
   (call: "setup-again", device: string, name?: string): Promise<MachineSetup | null>
 }
 
-/** A setup still going by itself: not waiting on the person, not ready, not stopped. */
-export function machineSetupWorking(setup: MachineSetup): boolean {
-  return setup.state.step !== "approve" && setup.state.step !== "ready" && setup.state.step !== "failed"
-}
-
 /** The steps as the person reads them, in order, `approve` theirs. */
 export const MACHINE_SETUP_STEPS: readonly { step: Exclude<MachineSetupStep, "agents">; words: string }[] = [
   { step: "reach", words: "Reach it over SSH" },

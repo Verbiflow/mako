@@ -321,7 +321,7 @@ function toggleFiles(): void {
  * the palette, New, Settings, the rail, the composer, Stop, the next Thread that needs you, and the next and previous
  * Thread. Every Thread is the palette's own rows (`listedThreadItems`), not a command each.
  */
-function useDeskKeys({ threads, selected, open, newThread, settings }: { threads: WebThread[]; selected: string | undefined; open: (route: ScreenRoute) => void; newThread: () => void; settings: () => void }) {
+function useDeskKeys({ threads, selected, open, newThread, settings }: { threads: readonly WebThread[]; selected: string | undefined; open: (route: ScreenRoute) => void; newThread: () => void; settings: () => void }) {
   const latest = useRef({ threads, selected, open, newThread, settings })
   useEffect(() => {
     latest.current = { threads, selected, open, newThread, settings }

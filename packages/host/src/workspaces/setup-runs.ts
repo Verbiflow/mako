@@ -19,11 +19,11 @@ import { installedDigests } from "./checkout-install.js"
 /** The most of a run's output kept: its end, where a failure says why. */
 export const SETUP_LOG_MAX = 32 * 1024
 /** How long a setup step may run on a builder: the builder's own lease is fifteen minutes. */
-export const BASE_STEP_MS = 10 * 60_000
+const BASE_STEP_MS = 10 * 60_000
 /** How much one step's output is read before the rest is dropped. */
 const STEP_BUFFER = 8 * 1024 * 1024
 
-export const SetupStepRunSchema = z.lazy(() => z.object({
+const SetupStepRunSchema = z.lazy(() => z.object({
   name: z.string(),
   ok: z.boolean(),
   /** Its exit code; null when it was stopped. */
@@ -31,9 +31,9 @@ export const SetupStepRunSchema = z.lazy(() => z.object({
   ms: z.number().nonnegative(),
   timedOut: z.literal(true).optional(),
 }).strict())
-export type SetupStepRun = z.infer<typeof SetupStepRunSchema>
+type SetupStepRun = z.infer<typeof SetupStepRunSchema>
 
-export const SetupRunSchema = z.object({
+const SetupRunSchema = z.object({
   at: z.number(),
   why: z.string(),
   ok: z.boolean(),
@@ -46,7 +46,7 @@ export type SetupRun = z.infer<typeof SetupRunSchema>
 /** A run as a checkout keeps it, with the checkout it ran in. */
 const KeptRunSchema = SetupRunSchema.extend({ checkout: z.string() })
 
-export type SetupStepSpec = { name: string; command: string; timeoutMs: number }
+type SetupStepSpec = { name: string; command: string; timeoutMs: number }
 
 /** `text`'s last `max` bytes or so, cut at a line where it can be. */
 export function logTail(text: string, max = SETUP_LOG_MAX): string {
@@ -101,12 +101,12 @@ export async function runSetupSteps(steps: readonly SetupStepSpec[], options: { 
 }
 
 /** A recipe's refresh steps as they run. */
-export function refreshSpecs(recipe: Recipe): SetupStepSpec[] {
+function refreshSpecs(recipe: Recipe): SetupStepSpec[] {
   return (recipe.refresh ?? []).map((step) => ({ name: step.name, command: step.command, timeoutMs: (step.timeoutSeconds ?? REFRESH_DEFAULT_SECONDS) * 1000 }))
 }
 
 /** The setup's base steps, which need no Thread and no secret: what a snapshot is built with. */
-export function baseSteps(recipe: Recipe): PrepareStep[] {
+function baseSteps(recipe: Recipe): PrepareStep[] {
   return recipe.prepare.filter((step) => (step.phase ?? "base") === "base")
 }
 
@@ -184,7 +184,7 @@ export class RecipeRefresh {
 }
 
 /** Where a snapshot's setup came from: the account's published version, the committed file, or neither. */
-export type BaseSetupSource = "account" | "committed" | "none"
+type BaseSetupSource = "account" | "committed" | "none"
 
 /** What a snapshot's builder ran of the setup, as its host answers `prepared`. */
 export type BaseSetup = { source: BaseSetupSource; version?: number; ok: boolean; ms: number; steps: SetupStepRun[]; log: string }

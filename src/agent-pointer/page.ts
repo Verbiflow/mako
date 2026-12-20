@@ -24,7 +24,7 @@ import {
 } from "@mako/control-runtime/pointer"
 import type { AgentPointerMove } from "@mako/host/contracts/agent-pointer"
 
-export interface OverlayBridge {
+interface OverlayBridge {
   move(move: AgentPointerMove): void
   /** The Thread's pointer fades out; `now` drops it at once (it moved to another display). */
   leave(id: string, now?: boolean): void

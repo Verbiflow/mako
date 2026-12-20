@@ -1146,6 +1146,15 @@ function accessChanged(summary: LiveListing, refusal: PeerRefusal | null): void 
   }
 }
 
+/** The conversation the app last showed in any window, which its next start opens (`reloadSelection`). */
+function lastShown(): string | null {
+  try {
+    return globalThis.localStorage?.getItem("mako:last-conversation") ?? null
+  } catch {
+    return null
+  }
+}
+
 export function hydrateLiveSummaries(
   summaries: LiveListing[],
   reconnect = false
@@ -1157,7 +1166,7 @@ export function hydrateLiveSummaries(
   // A remote Thread can be absent from this host's boot list. The reconnect still reads it by its saved route.
   else if (active && reconnect) supersedeHydration(active)
   if (reconnect) return
-  const selection = reloadSelection(summaries, globalThis.sessionStorage?.getItem("mako:reload-conversation"), acpStore.get().activeKey)
+  const selection = reloadSelection(summaries, globalThis.sessionStorage?.getItem("mako:reload-conversation"), acpStore.get().activeKey, lastShown())
   if (selection?.kind === "elsewhere") {
     // The selected conversation may belong to another host and therefore be
     // absent from this host's boot list. Its persisted route can restore it.
@@ -1403,7 +1412,7 @@ export async function loadEarlierLive(id: string): Promise<void> {
  * there is one, else the conversation read again over the window on screen. The view the window names afterwards, or
  * `undefined` when it couldn't take one.
  */
-export async function renewLiveView(id: string, dead: string): Promise<string | undefined> {
+async function renewLiveView(id: string, dead: string): Promise<string | undefined> {
   const named = () => {
     const held = acpStore.get().conversations[id]
     return held?.kind === "live" ? held.history?.token : undefined

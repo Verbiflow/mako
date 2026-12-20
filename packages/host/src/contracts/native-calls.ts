@@ -24,7 +24,7 @@
  */
 
 /** The families of work Mako has its own tools for. */
-export type CallFamily = "worktree" | "branch" | "pull-request" | "app" | "port" | "browser" | "agent-cli" | "background" | "polling" | "build" | "automation"
+type CallFamily = "worktree" | "branch" | "pull-request" | "app" | "port" | "browser" | "agent-cli" | "background" | "polling" | "build" | "automation"
 
 export type CallRoute =
   | { kind: "allow" }
@@ -175,7 +175,7 @@ export function shellWords(line: string): string[] {
 const ASSIGNMENT = /^[A-Za-z_][A-Za-z0-9_]*=/
 
 /** A shell's flags that take the next word as its script: `-c`, `-lc`, `-ec`. */
-export const scriptFlag = (word: string) => /^-[a-z]+$/.test(word) && word.includes("c")
+const scriptFlag = (word: string) => /^-[a-z]+$/.test(word) && word.includes("c")
 
 /** An MCP tool's server and tool, from the `mcp__<server>__<tool>` name harnesses give it. */
 export function mcpToolName(name: string): { server: string; tool: string } | undefined {
@@ -676,14 +676,6 @@ export function routeNativeTool(thread: CallThread, call: NativeTool, names: Too
 export type NativeCallsCapability =
   | { kind: "per-call"; via: string; families: readonly CallFamily[]; verified: { version: string; how: string } }
   | { kind: "words"; reason: string }
-
-/** The per-call policy as one value, for a layer that hands it to each harness's adapter (`CallPolicy`). */
-export interface NativeCallPolicy {
-  shell(thread: CallThread, call: { command: string; cwd?: string }, names?: ToolNames): CallRoute
-  tool(thread: CallThread, call: NativeTool, names?: ToolNames): CallRoute
-}
-
-export const NATIVE_CALL_POLICY: NativeCallPolicy = { shell: routeShellCall, tool: routeNativeTool }
 
 /** Package-manager scripts and tools that build or run a whole suite: what a build slot is for. */
 const HEAVY_SCRIPTS = new Set(["test", "build", "check", "typecheck", "lint", "e2e"])

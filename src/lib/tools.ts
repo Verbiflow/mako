@@ -4,6 +4,7 @@ import { commandExitCode, commandFolder, identifyTool, makoRefusal, makoToolWord
 import type { Block, ChatMessage } from "@/lib/types"
 import type { ToolCall } from "@/extend/slots"
 import type { Entry } from "@mako/sessions/entries"
+import { upperFirst } from "@/lib/format"
 
 
 export { normalizeToolOutput }
@@ -27,7 +28,7 @@ const identities = new WeakMap<Block | Entry, ToolIdentity>()
  * mutated, when a call changes, so a long transcript re-resolves only the call
  * that moved.
  */
-export function cachedToolIdentity(owner: Block, source: ToolSource): ToolIdentity {
+function cachedToolIdentity(owner: Block, source: ToolSource): ToolIdentity {
   const cached = identities.get(owner)
   if (cached) return cached
   const identity = identifyTool(source)
@@ -303,7 +304,7 @@ export function makoCallRefusal(call: Pick<ToolCall, "tool" | "isError" | "resul
 }
 
 /** What the person did to an agent's computer use, when a call ended on it: paused it by taking over, or stopped it. */
-export type PersonHold = "paused" | "stopped"
+type PersonHold = "paused" | "stopped"
 
 /**
  * A computer call the person held back: it ended because they took over the window it drove or pressed Stop, which
@@ -553,7 +554,7 @@ export function primaryArgument<Content>(value: Content): string {
   return ""
 }
 
-export interface ToolExecutionOutput {
+interface ToolExecutionOutput {
   status: string
   duration?: string
   output: string
@@ -585,6 +586,13 @@ export function formatToolArguments<Content>(value: Content): string {
   return parsed ? JSON.stringify(parsed, null, 2) : ""
 }
 
+/** A call's arguments as name and value lines: a string as itself, anything else as compact JSON (Console's body). */
+export function toolArgumentLines<Content>(value: Content): [string, string][] {
+  const parsed = parseToolArguments(value)
+  if (!parsed) return []
+  return Object.entries(parsed).map(([key, item]) => [key, stringContent(item) ?? JSON.stringify(item)])
+}
+
 export function argAt<Content>(
   value: Content,
   key: string
@@ -592,7 +600,7 @@ export function argAt<Content>(
   return stringContent(parseToolArguments(value)?.[key])
 }
 
-export function booleanArgAt<Content>(
+function booleanArgAt<Content>(
   value: Content,
   key: string
 ): boolean | undefined {
@@ -627,13 +635,6 @@ export function subagentStanding(call: ToolCall): SubagentStanding {
   const background = booleanArgAt(call.arguments, "background") === true || booleanArgAt(call.arguments, "run_in_background") === true
   if (call.pending || (background && /(?:working|running) in the background|state="running"/i.test(call.result ?? ""))) return "working"
   return "done"
-}
-
-export function subagentResultId(
-  result: string | undefined
-): string | undefined {
-  if (!result) return undefined
-  return /<subagent\s+[^>]*sessionID="([^"]+)"/.exec(result)?.[1]
 }
 
 export function subagentResultText(
@@ -676,18 +677,12 @@ export function editsOf(call: ToolCall): ToolEdit[] {
     : [{ oldText, newText }]
 }
 
-/** Kinds whose target is something you could paste into a terminal or editor. */
-export const CODE_KINDS: ReadonlySet<ToolKind> = new Set<ToolKind>([
-  "shell", "shell-input", "read", "edit", "write", "delete", "move",
-  "list", "search", "find", "code", "web-fetch",
-])
-
 /** An MCP tool's label without the server, which sits at the row's far end. */
 export function toolLabel(tool: ToolIdentity): string {
   const prefix = tool.server ? `${tool.server}: ` : ""
   if (!prefix || !tool.label.startsWith(prefix)) return tool.label
   const name = tool.label.slice(prefix.length)
-  return name.charAt(0).toUpperCase() + name.slice(1)
+  return upperFirst(name)
 }
 
 /** Whether a running call's verb ("Using") says nothing of the tool, so its label follows the verb. */

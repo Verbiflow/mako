@@ -16,7 +16,7 @@ import { baseFacts, checkList, cloudReach, hereOf, useNow, useOnline } from "./t
 import { useForm } from "./route"
 
 /** A Mac asked whether it's there gets this long to answer before it's said not to. */
-export const MAC_ANSWER_MS = 8_000
+const MAC_ANSWER_MS = 8_000
 
 /** A place as its last call left it: answered, not connected (or never answering), or not asked yet. */
 function placeState(reached: Reached | undefined): HopState {

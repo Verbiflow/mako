@@ -9,6 +9,7 @@ import type { ProcessRunner } from "@mako/git/process-runner"
 import { sendToChild } from "@mako/sessions/child-input"
 import { errorMessage } from "../base/error-message.js"
 import { headlessNodeExecutable } from "../base/headless-node.js"
+import { helperExecArgv } from "../base/helper-options.js"
 import { hostFork } from "../base/host-command.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { processTreeAlive, signalProcessTree } from "../base/process-tree.js"
@@ -27,7 +28,7 @@ const RETRY_MAX_MS = 5 * 60_000
  * minutes or hours, and a process kept for the next one is some 25 MB held for nothing; the watcher's child and the
  * process table's reader go after the same wait (`workspaces/watch-backend.ts`).
  */
-export const HELPER_IDLE_MS = 30_000
+const HELPER_IDLE_MS = 30_000
 /** A helper that hasn't said a `git` started this long after it was asked is wedged (stopped, blocked, its IPC jammed). */
 const SPAWN_WATCH_MS = 5_000
 /** Nor one that hasn't said a `git` ended this long after a stop was asked: the runner's own stop takes at most 5 s. */
@@ -276,7 +277,7 @@ export class GitHelper {
       child = hostFork(this.#entry, [], {
         execPath: headlessNodeExecutable(),
         // Under tsx (tests, development scripts) the child needs its loader to run TypeScript.
-        execArgv: this.#entry.endsWith(".ts") ? process.execArgv : [],
+        execArgv: helperExecArgv(this.#entry),
         env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
         stdio: ["ignore", "ignore", "inherit", "ipc"],
         serialization: "advanced",

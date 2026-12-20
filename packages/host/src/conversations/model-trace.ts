@@ -2,7 +2,7 @@ import type { ModelTraceAnswer, ModelTraceTarget, ModelTraceTurn } from "../cont
 import { loadModelTrace, type ModelTraceCapability } from "../harnesses/index.js"
 
 /** What reading a turn's trace needs of the host: where a session is, and what its harness can read. */
-export interface ModelTraceSources {
+interface ModelTraceSources {
   /** A live conversation's harness and record. */
   live(id: string): { harness: string; nativePath?: string } | undefined
   /** A saved session's harness, by its record's path. */

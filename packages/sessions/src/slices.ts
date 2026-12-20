@@ -15,7 +15,7 @@ export type Steps<Result> = Generator<void, Result, void>
 export const SLICE_MS = 8
 
 /** What a slice of background work waits for after its turn of the loop; undefined: go on now. */
-export type SliceGate = () => Promise<void> | undefined
+type SliceGate = () => Promise<void> | undefined
 
 /**
  * The gate of the work running now (`withSliceGate`), carried by its async context rather than held by this module, so

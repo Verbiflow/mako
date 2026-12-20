@@ -17,7 +17,7 @@ const DAY_MS = 24 * 60 * 60 * 1000
 /** A packument with every version's metadata: Grok's is about 400 KB. */
 const PACKUMENT_LIMIT = 4 * 1024 * 1024
 
-export interface ReleaseTimelinesOptions {
+interface ReleaseTimelinesOptions {
   /** The record store's evidence folder. */
   evidence: string
   sources: () => ProviderUpdateSource[]

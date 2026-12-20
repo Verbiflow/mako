@@ -9,7 +9,7 @@ import { MakoTile } from "@/components/ui/mako-mark"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { Shimmer } from "@/components/ui/shimmer"
 import { Spinner } from "@/components/ui/spinner"
-import { formatDuration } from "@/lib/format"
+import { formatDuration, plural, upperFirst } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { decideCarriedFiles, readCarriedFiles, useCarriedFiles } from "@/state/carried-files"
 import { useCloudAccount } from "@/state/cloud-account"
@@ -148,7 +148,7 @@ function useSummary(turnOn: CloudTurnOn): Summary {
     const parts = [settingUp ? "setting up your projects" : undefined, syncing ? "syncing your last 7 days" : undefined].filter((part) => part !== undefined)
     if (thread?.machine === "ready" && project) line = `A machine is ready for ${project}. Your first message starts at once.`
     else if (thread?.machine === "warming" && project) line = `Warming up a machine for ${project}…`
-    else if (parts.length) line = `${sentence(parts.join(" and "))}${syncing && todayIn ? ". Today's are already in." : "…"}`
+    else if (parts.length) line = `${upperFirst(parts.join(" and "))}${syncing && todayIn ? ". Today's are already in." : "…"}`
     else {
       going = false
       line = projects?.projects.length || firstThread ? "Your agents, projects and last 7 days are in the cloud." : "Your agents and last 7 days are in the cloud."
@@ -367,8 +367,8 @@ export function TurnOnDetails({ turnOn }: { turnOn: CloudTurnOn }) {
     rows.push({
       id: "history",
       label: "Last 7 days",
-      value: history.threads ? `${history.inCloud.toLocaleString()} of ${count(history.threads, "Thread")}` : localWords("Reading this Mac"),
-      status: history.failures ? `${count(history.failures, "Session")} retrying` : history.paused ? "Waiting for power" : history.state === "done" ? took(history) ?? "In the cloud" : "Syncing",
+      value: history.threads ? `${history.inCloud.toLocaleString()} of ${plural(history.threads, "Thread")}` : localWords("Reading this Mac"),
+      status: history.failures ? `${plural(history.failures, "Session")} retrying` : history.paused ? "Waiting for power" : history.state === "done" ? took(history) ?? "In the cloud" : "Syncing",
     })
   const thread = stepOf(turnOn, "thread")
   if (thread && thread.state !== "later") rows.push({ id: "thread", label: "First cloud Thread", value: thread.state === "done" ? "Running" : "Not yet", status: took(thread) ?? "" })
@@ -481,16 +481,8 @@ function folderName(folder: string): string {
   return folder.split("/").filter(Boolean).at(-1) ?? folder
 }
 
-function sentence(text: string): string {
-  return text.charAt(0).toUpperCase() + text.slice(1)
-}
-
 function joinWords(names: string[]): string {
   if (names.length <= 1) return names[0] ?? ""
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
-}
-
-function count(n: number, noun: string): string {
-  return `${n.toLocaleString()} ${noun}${n === 1 ? "" : "s"}`
 }
 

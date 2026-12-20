@@ -59,7 +59,7 @@ export type SyncScope = z.infer<typeof SyncScopeSchema>
  * the account holds whole through their last capture, which the store's own marks say (`RecordStore.notePushed`), so
  * a restart goes on where it stopped; the bytes their captures stored, once counted; what this process sent of it.
  */
-export const HistoryProgressSchema = z.lazy(() => z.object({
+const HistoryProgressSchema = z.lazy(() => z.object({
   sessions: z.number().int().nonnegative(),
   whole: z.number().int().nonnegative(),
   /** The bytes every captured Session's captures stored, and those of the Sessions held whole: absent until counted. */
@@ -95,8 +95,8 @@ export const HELD_QUERY_MOST = 1_000
  * lacks a unit's version or a chunk, or names other ones (`why` says which); `unknown`, the account didn't answer
  * (or this device keeps no originals there), so nothing is known either way.
  */
-export const HeldStateSchema = z.enum(["held", "behind", "unknown"])
-export type HeldState = z.infer<typeof HeldStateSchema>
+const HeldStateSchema = z.enum(["held", "behind", "unknown"])
+type HeldState = z.infer<typeof HeldStateSchema>
 export const HeldVerdictSchema = z.lazy(() => z.object({ harness: z.string(), nativeId: z.string(), state: HeldStateSchema, why: z.string().optional() }))
 export type HeldVerdict = z.infer<typeof HeldVerdictSchema>
 
@@ -124,7 +124,7 @@ export const SyncFailureKindSchema = z.enum(["refused", "unreachable", "conflict
 export type SyncFailureKind = z.infer<typeof SyncFailureKindSchema>
 
 /** A push that failed, said as the person and an operator need it: the gateway's words and its correlation ID. */
-export const SyncFailureSchema = z.lazy(() => z.object({
+const SyncFailureSchema = z.lazy(() => z.object({
   at: z.number(),
   harness: z.string(),
   nativeId: z.string(),
@@ -142,7 +142,7 @@ export const SyncFailureSchema = z.lazy(() => z.object({
 export type SyncFailure = z.infer<typeof SyncFailureSchema>
 
 /** How one store's uploads go: what's in flight, what went, and what failed and wasn't pushed since. */
-export const UploadsStatusSchema = z.lazy(() => z.object({
+const UploadsStatusSchema = z.lazy(() => z.object({
   /** In flight now. */
   sending: z.array(z.object({ harness: z.string(), nativeId: z.string() })),
   paused: z.boolean(),
@@ -254,7 +254,7 @@ const RECONCILE_SLICE_MS = 10
  * at most `sessions` Sessions started each `intervalMs`, one push at a time, and none while `busy` says other work keeps
  * the Mac busy (`otherWorkBusy`).
  */
-export type HistoryPace = { bytesPerSecond: number; sessions: number; intervalMs: number; busy?: () => boolean }
+type HistoryPace = { bytesPerSecond: number; sessions: number; intervalMs: number; busy?: () => boolean }
 /**
  * 2 MiB a second and 20 Sessions a minute: on 2026-12-01 a Mac held 1,829 Sessions, 448 of them in the account, the
  * other 1,370 about 10 GB of stored chunks, some 80 minutes of sending at this pace while plugged in and quiet. A

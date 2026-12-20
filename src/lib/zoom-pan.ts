@@ -15,12 +15,12 @@ export interface ZoomView {
   y: number
 }
 
-export interface ZoomPoint {
+interface ZoomPoint {
   x: number
   y: number
 }
 
-export interface ZoomSize {
+interface ZoomSize {
   width: number
   height: number
 }
@@ -40,7 +40,7 @@ export interface ZoomMeasure {
 export const FIT: ZoomView = Object.freeze({ scale: 1, x: 0, y: 0 })
 
 /** Never smaller than fitted. */
-export const MIN_SCALE = 1
+const MIN_SCALE = 1
 /** Eight times fitted, or four times actual size for a picture far larger than its box. */
 export function maxScale(actual: number): number {
   return Math.max(8, actual * 4)
@@ -120,7 +120,7 @@ export function toggleTarget(view: ZoomView, measure: ZoomMeasure, anchor: ZoomP
   return clampView(zoomAround(view, scale, anchor), measure)
 }
 
-export const KEY_STEP = Math.SQRT2
+const KEY_STEP = Math.SQRT2
 
 /**
  * One ⌘+ or ⌘− from `view`, about the box's centre. A step that would pass actual size stops there, as Preview's
@@ -158,7 +158,7 @@ export const PINCH_OPEN_DISTANCE = 24
 /** A pause this long between two of a pinch's wheels, by their own timestamps, ends it: the next starts afresh. */
 export const PINCH_OPEN_GAP_MS = 240
 /** A Safari pinch past this scale opens the viewer. */
-export const PINCH_OPEN_SCALE = 1.2
+const PINCH_OPEN_SCALE = 1.2
 
 /**
  * A pinch out on a thumbnail, gathered from its ctrl-wheels until it has gone far enough to open the viewer. A pinch
@@ -195,9 +195,9 @@ export interface Spring {
 }
 
 /** Response in seconds: how quickly a spring closes on its target (Apple's `response`). */
-export const SPRING_RESPONSE = 0.32
+const SPRING_RESPONSE = 0.32
 
-export function stepSpring(spring: Spring, ms: number, response = SPRING_RESPONSE): void {
+function stepSpring(spring: Spring, ms: number, response = SPRING_RESPONSE): void {
   const omega = (2 * Math.PI) / (response * 1000)
   // Small fixed steps: a long frame can't make the integration overshoot.
   for (let left = ms; left > 0; left -= 4) {
@@ -208,7 +208,7 @@ export function stepSpring(spring: Spring, ms: number, response = SPRING_RESPONS
   }
 }
 
-export function springSettled(spring: Spring, tolerance: number): boolean {
+function springSettled(spring: Spring, tolerance: number): boolean {
   return Math.abs(spring.value - spring.target) < tolerance && Math.abs(spring.velocity) < tolerance / 16
 }
 
@@ -258,8 +258,8 @@ const DOUBLE_TAP_MS = 300
 const DOUBLE_TAP_SLOP = 30
 const TAP_SLOP = 10
 /** A pull let go this far down, in pixels, or this fast, in pixels a millisecond, dismisses the viewer. */
-export const PULL_DISMISS_DISTANCE = 110
-export const PULL_DISMISS_VELOCITY = 0.5
+const PULL_DISMISS_DISTANCE = 110
+const PULL_DISMISS_VELOCITY = 0.5
 /** How much a picture pulled down by the viewport's whole height shrinks, as Photos' does as it's swiped away. */
 const PULL_SHRINK = 0.3
 /**

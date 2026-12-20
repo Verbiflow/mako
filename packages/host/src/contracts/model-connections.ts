@@ -10,7 +10,7 @@ import { localWords } from "@mako/protocol/computer-words"
 export type ModelConnectionKind = "subscription" | "gateway" | "local" | "custom"
 
 /** Whether a provider asks for a key: always, when its server is set up to, or never. */
-export type ModelConnectionKey = "required" | "optional" | "none"
+type ModelConnectionKey = "required" | "optional" | "none"
 
 /** One entry of the Add a connection list. */
 export interface ModelConnectionProvider {
@@ -89,7 +89,7 @@ export interface ModelConnection {
 }
 
 /** A harness a connection is put to work in, and how many of its models it offers there. */
-export interface ConnectionServes {
+interface ConnectionServes {
   harness: string
   models: number
 }

@@ -1,3 +1,4 @@
+import { usePrefs } from "@/state/prefs"
 import { useReferenceLabelKey } from "@/state/reference-names"
 import { ComposerActionButton } from "@/components/composer/composer-action-button"
 import { ComposerAdditions } from "@/components/composer/composer-additions"
@@ -51,6 +52,7 @@ export function PaneComposer() {
     for (const record of records) labels.set(attachmentReference(record), chipLabel(recordLabel(record)))
     return draftView(draft, labels).text
   }, [draft, labelKey, records])
+  const chatStyle = usePrefs((prefs) => prefs.chatStyle)
   const harness = liveHarness ?? ref?.harness
   const title = harness ? harnessTitle(harness) : "the agent"
   const placeholder = running
@@ -60,6 +62,7 @@ export function PaneComposer() {
   return (
     <div
       data-composer
+      data-chat-style={chatStyle === "reader" ? undefined : chatStyle}
       data-pane-reply
       onPointerDown={(event) => event.preventDefault()}
       className="flex max-h-[55dvh] min-h-(--composer-rest) shrink-0 cursor-text flex-col"

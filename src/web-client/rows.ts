@@ -5,7 +5,7 @@ import type { MoveWay } from "./move-progress"
 import { CLOUD_WHERE, placeLine, type WebThread } from "./threads"
 
 /** What a row says under its title, and in which tone. */
-export interface RowDetail {
+interface RowDetail {
   text: string
   tone: "attention" | "negative" | "working" | "faint"
   /** Where it runs, as a glyph at the line's head: only on a row that says where. */
@@ -31,8 +31,16 @@ export interface RowContext {
   move?: MoveWay
 }
 
+/**
+ * Whether a Thread's turn ended since it was last on screen here (`seen`, `read-state.ts`): finished or failed, as both
+ * are news to read under Finished. A Thread never opened here isn't news; nor is an archived one.
+ */
+export function endedUnread(thread: Pick<WebThread, "standing" | "archived" | "activityAt">, seen: number | undefined): boolean {
+  return (thread.standing === "idle" || thread.standing === "failed") && !thread.archived && seen !== undefined && thread.activityAt > seen
+}
+
 /** A run's length as a row counts it: seconds in its first minute, then minutes, then hours and minutes. */
-export function workingFor(ms: number): string {
+function workingFor(ms: number): string {
   const seconds = Math.max(0, Math.floor(ms / 1000))
   if (seconds < 60) return `${seconds}s`
   const minutes = Math.floor(seconds / 60)

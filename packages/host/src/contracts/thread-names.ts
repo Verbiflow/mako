@@ -11,7 +11,7 @@
  */
 
 /** A Session as the rule reads it: its own title, its harness, and where it stands among its Thread's Sessions. */
-export interface NamedSession {
+interface NamedSession {
   title?: string | undefined
   harness: string
   /** Its place among its Thread's Sessions as the owner's store keeps them, 0 the first (`ReportedSession.order`). */
@@ -32,12 +32,12 @@ export function leadSession<T extends Pick<NamedSession, "order" | "createdAt">>
 }
 
 /** What a Thread nobody named, whose first Session has no title either, is called: "Claude Code session". */
-export function unnamedThreadTitle(harnessLabel: string): string {
+function unnamedThreadTitle(harnessLabel: string): string {
   return `${harnessLabel.trim() || "Agent"} session`
 }
 
 /** The most of a name a row carries, as the account's list holds it. */
-export const THREAD_NAME_CHARS = 200
+const THREAD_NAME_CHARS = 200
 
 const cut = (text: string) => (text.length > THREAD_NAME_CHARS ? `${text.slice(0, THREAD_NAME_CHARS - 1)}…` : text)
 

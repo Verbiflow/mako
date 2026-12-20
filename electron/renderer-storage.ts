@@ -27,7 +27,7 @@ const EntriesSchema = z.array(z.tuple([z.string(), z.string()]))
 /** Long enough for a cold renderer, short enough that a stuck one cannot delay the desk. */
 const STEP_TIMEOUT_MS = 8_000
 
-export type StorageMoveResult =
+type StorageMoveResult =
   | { kind: "current" }
   | { kind: "fresh" }
   | { kind: "moved"; entries: number }

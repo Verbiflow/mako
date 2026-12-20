@@ -2,7 +2,7 @@ import { z } from "zod"
 import { SessionIdSchema } from "./thread-identity.js"
 
 /** Where this attempt passed the host's send gate. No authority over the device or any file. */
-export const DispatchOriginSchema = z.lazy(() => z.object({
+const DispatchOriginSchema = z.lazy(() => z.object({
   session: SessionIdSchema,
   kind: z.enum(["device", "cloud", "slot"]),
   system: z.enum(["macOS", "Windows", "Linux", "other"]),
@@ -11,7 +11,7 @@ export const DispatchOriginSchema = z.lazy(() => z.object({
 export type DispatchOrigin = z.infer<typeof DispatchOriginSchema>
 
 /** Delivery evidence is independent of whether the native execution succeeded. */
-export const PromptDeliveryEvidenceSchema = z.lazy(() => z.discriminatedUnion("kind", [
+const PromptDeliveryEvidenceSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("prepared") }),
   z.object({
     kind: z.literal("submitted"),

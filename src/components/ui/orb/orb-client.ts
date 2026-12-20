@@ -64,7 +64,7 @@ export function orbWorkerAvailable(): boolean {
   return start() !== null
 }
 
-export interface OrbSettings {
+interface OrbSettings {
   state: OrbState
   dark: boolean
   tint?: OrbTint

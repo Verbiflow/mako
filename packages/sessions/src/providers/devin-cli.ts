@@ -55,16 +55,10 @@ import type {
 } from "./types.js"
 import { devinFork } from "./devin-fork.js"
 import { addTurnUsage } from "../turn-usage.js"
+import { isJsonObject, isStringValue, numberValue, objectValue, parseJson, stringValue, type JsonObject, type JsonValue } from "../json-value.js"
 
 type SqliteFields = Record<string, SQLOutputValue>
 type StoredTimestamp = number | undefined
-type JsonValue = null | boolean | number | string | JsonValue[] | JsonObject
-
-type TextSource = JsonValue | SQLOutputValue | undefined
-
-interface JsonObject {
-  [key: string]: JsonValue
-}
 
 type ChatContent = JsonValue
 
@@ -128,13 +122,6 @@ interface MessageTranslator {
   unread(): UnreadRecord[] | undefined
 }
 
-function openDatabase(stores: NativeStores, path: string): DatabaseSync | null {
-  try {
-    return stores.open(path)
-  } catch {
-    return null
-  }
-}
 
 /** Epoch seconds or millis — the store has carried both readings. */
 function isoOf(value: StoredTimestamp): string | undefined {
@@ -215,7 +202,7 @@ export class DevinCliProvider implements SessionProvider {
     const identity = `${info.dev}:${info.ino}:${this.stores.version(this.dbPath())}`
     if (this.db && this.dbIdentity === identity) return this.db
     this.db?.close()
-    this.db = openDatabase(this.stores, this.dbPath())
+    this.db = this.stores.openIfReadable(this.dbPath())
     this.dbIdentity = this.db ? identity : null
     return this.db
   }
@@ -605,7 +592,7 @@ interface ChildSpend {
  * (`GrokWokenSpend`), or with none after it, in the last.
  */
 function translatedMainChain(db: DatabaseSync, sessionId: string, rows: readonly MessageRow[], spend: readonly ChildSpend[] = []): TranslatedChain {
-  const cwd = sqliteText(db.prepare("SELECT working_directory AS cwd FROM sessions WHERE id = ?").get(sessionId)?.cwd)
+  const cwd = stringValue(db.prepare("SELECT working_directory AS cwd FROM sessions WHERE id = ?").get(sessionId)?.cwd)
   const into = translator(sessionId, storedAcpCalls(db, sessionId), cwd)
   let next = 0
   for (const row of rows) {
@@ -623,14 +610,8 @@ interface StoredAcpCall {
 }
 
 function storedJson(value: SQLOutputValue | undefined): JsonObject | undefined {
-  const text = sqliteText(value)
-  if (!text) return undefined
-  try {
-    const parsed: JsonValue = JSON.parse(text)
-    return isJsonObject(parsed) ? parsed : undefined
-  } catch {
-    return undefined
-  }
+  const text = stringValue(value)
+  return text ? objectValue(parseJson(text)) : undefined
 }
 
 function storedFields(value: JsonObject | undefined): AcpToolFields {
@@ -644,20 +625,15 @@ function storedFields(value: JsonObject | undefined): AcpToolFields {
  * kept matches the model's, the model's arguments are what it sent.
  */
 function sentInput(kept: JsonValue | undefined, model: JsonValue | undefined): JsonValue | undefined {
-  const given = isTextValue(model) ? jsonObject(model) ?? model : model
+  const given = isStringValue(model) ? jsonObject(model) ?? model : model
   if (kept === undefined || given === undefined) return kept ?? given
   if (!isJsonObject(kept) || !isJsonObject(given)) return kept
   const abridged = Object.entries(kept).every(([key, value]) => key in given && JSON.stringify(given[key]) === JSON.stringify(value))
   return abridged ? given : kept
 }
 
-function jsonObject(text: string): Record<string, JsonValue> | undefined {
-  try {
-    const parsed: JsonValue = JSON.parse(text)
-    return isJsonObject(parsed) ? parsed : undefined
-  } catch {
-    return undefined
-  }
+function jsonObject(text: string): JsonObject | undefined {
+  return objectValue(parseJson(text))
 }
 
 /** Each call's ACP updates as Devin kept them. Older stores have no such table. */
@@ -678,7 +654,7 @@ function storedAcpCalls(
     )
     .all(sessionId)
   for (const row of rows) {
-    const id = sqliteText(row.tool_call_id)
+    const id = stringValue(row.tool_call_id)
     if (id) calls.set(id, { call: storedJson(row.tool_call_json), update: storedJson(row.tool_call_update_json) })
   }
   return calls
@@ -772,7 +748,7 @@ const ImageSize = z.lazy(() => z.object({ width: z.number(), height: z.number() 
 function viewedImage(input: string | undefined, images: JsonValue | undefined, cwd: string | undefined): string | undefined {
   const size = ImageSize.parse(Array.isArray(images) ? images[0] : undefined)
   const path = input === undefined ? undefined : jsonObject(input)?.["file_path"]
-  if (!size || !isTextValue(path)) return undefined
+  if (!size || !isStringValue(path)) return undefined
   const inside = cwd ? relative(cwd, path) : undefined
   const shown = inside && !inside.startsWith("..") && !isAbsolute(inside) ? `./${inside}` : path
   return `View image ${shown} (${size.width}x${size.height})`
@@ -1014,7 +990,7 @@ function translator(
           const name = call.name ?? call.function?.name ?? "tool"
           const rawInput = call.arguments ?? call.function?.arguments
           if (name === "todo_write") {
-            const todos = DevinTodoWrite.safeParse(isTextValue(rawInput) ? jsonObject(rawInput) : rawInput).data?.todos ?? []
+            const todos = DevinTodoWrite.safeParse(isStringValue(rawInput) ? jsonObject(rawInput) : rawInput).data?.todos ?? []
             send({ sessionUpdate: "plan", entries: todos.map(({ content, status }) => ({ content, status })) }, at)
             continue
           }
@@ -1094,7 +1070,7 @@ function toolEnd(id: string, call: MadeCall, stored: StoredAcpCall | undefined, 
   if (isJsonObject(kept?._meta)) Object.assign(meta, kept._meta)
   if (failure !== undefined && DevinToolFailure.safeParse(failure).data?.reason === "Canceled") meta["cognition.ai/canceled"] = true
   if (exitCode != null && meta["terminal_exit"] === undefined) meta["terminal_exit"] = { exit_code: exitCode }
-  const status = failure === undefined ? jsonText(kept?.status) ?? "completed" : "failed"
+  const status = failure === undefined ? stringValue(kept?.status) ?? "completed" : "failed"
   const update: SentUpdate = { ...kept, sessionUpdate: "tool_call_update", toolCallId: id, status, _meta: meta }
   if (!stored) {
     if (output) update.content = [textPart(output)]
@@ -1103,7 +1079,7 @@ function toolEnd(id: string, call: MadeCall, stored: StoredAcpCall | undefined, 
   const content = Array.isArray(kept?.content) ? [...kept.content] : []
   const shown = mergeAcpTool(storedFields(stored.call), storedFields(kept))
   if (shown.output === undefined) {
-    const input = call.input === undefined || isTextValue(call.input) ? call.input : JSON.stringify(call.input)
+    const input = call.input === undefined || isStringValue(call.input) ? call.input : JSON.stringify(call.input)
     const said = (call.name === "read" ? viewedImage(input, message.images, cwd) : undefined) ??
       devinPicks(message.extensions?.[DEVIN_QUESTION_ANSWERS], input) ??
       (call.name === "exec" ? devinQuietExit(message.extensions?.[DEVIN_TERMINAL_OUTPUT]) : undefined) ??
@@ -1138,32 +1114,32 @@ function unchangedUpdate(nextByte: number): SessionUpdate {
 }
 
 function parseDiscoveryRow(fields: SqliteFields): DiscoveryRow | null {
-  if (!isTextValue(fields.id) || !fields.id) return null
+  if (!isStringValue(fields.id) || !fields.id) return null
   return {
     id: fields.id,
-    activity: sqliteNumber(fields.activity),
+    activity: numberValue(fields.activity),
     top: isSqliteNumber(fields.top) ? fields.top : 0,
-    title: isTextValue(fields.title) ? fields.title : null,
-    cwd: isTextValue(fields.cwd) ? fields.cwd : null,
+    title: isStringValue(fields.title) ? fields.title : null,
+    cwd: isStringValue(fields.cwd) ? fields.cwd : null,
   }
 }
 
 function parseSessionRow(fields: SqliteFields): SessionRow {
   return {
-    workingDirectory: sqliteText(fields.working_directory),
-    model: sqliteText(fields.model) || undefined,
-    title: sqliteText(fields.title),
-    createdAt: sqliteNumber(fields.created_at),
-    lastActivityAt: sqliteNumber(fields.last_activity_at),
+    workingDirectory: stringValue(fields.working_directory),
+    model: stringValue(fields.model) || undefined,
+    title: stringValue(fields.title),
+    createdAt: numberValue(fields.created_at),
+    lastActivityAt: numberValue(fields.last_activity_at),
   }
 }
 
 function parseMessageRow(fields: SqliteFields): MessageRow {
-  const metadata = parseMetadata(sqliteText(fields.metadata))
+  const metadata = parseMetadata(stringValue(fields.metadata))
   return {
     rowId: isSqliteNumber(fields.row_id) ? fields.row_id : 0,
-    chatMessage: sqliteText(fields.chat_message),
-    createdAt: sqliteNumber(fields.created_at),
+    chatMessage: stringValue(fields.chat_message),
+    createdAt: numberValue(fields.created_at),
     usage: usageFromMetadata(metadata),
     summarizedFrom: SummarizedFromSchema.parse(metadata)?.summarized_from,
   }
@@ -1202,19 +1178,19 @@ function parseChatMessage(text: string): ChatMessage | null {
     const parsed: JsonValue = JSON.parse(text)
     if (!isJsonObject(parsed)) return null
     return {
-      role: jsonText(parsed.role),
+      role: stringValue(parsed.role),
       content: parsed.content,
       images: parsed.images,
       thinking: parsed.thinking,
       tool_calls: parseToolCalls(parsed.tool_calls),
-      tool_call_id: jsonText(parsed.tool_call_id),
+      tool_call_id: stringValue(parsed.tool_call_id),
       usage: usageFromMetadata(parsed.metadata),
       extensions:
         isJsonObject(parsed.metadata) &&
         isJsonObject(parsed.metadata.extensions)
           ? parsed.metadata.extensions
           : undefined,
-      writtenAt: isJsonObject(parsed.metadata) ? jsonText(parsed.metadata.created_at) : undefined,
+      writtenAt: isJsonObject(parsed.metadata) ? stringValue(parsed.metadata.created_at) : undefined,
     }
   } catch {
     return null
@@ -1227,8 +1203,8 @@ function parseToolCalls(value: JsonValue | undefined): ToolCall[] | undefined {
   for (const item of value) {
     if (!isJsonObject(item)) continue
     calls.push({
-      id: jsonText(item.id),
-      name: jsonText(item.name),
+      id: stringValue(item.id),
+      name: stringValue(item.name),
       arguments: item.arguments,
       function: parseToolFunction(item.function),
     })
@@ -1241,25 +1217,9 @@ function parseToolFunction(
 ): ToolFunction | undefined {
   if (!isJsonObject(value)) return undefined
   return {
-    name: jsonText(value.name),
+    name: stringValue(value.name),
     arguments: value.arguments,
   }
-}
-
-function sqliteText(value: SQLOutputValue | undefined): string | undefined {
-  return isTextValue(value) ? value : undefined
-}
-
-function jsonText(value: JsonValue | undefined): string | undefined {
-  return isTextValue(value) ? value : undefined
-}
-
-function sqliteNumber(value: SQLOutputValue | undefined): StoredTimestamp {
-  return isSqliteNumber(value) ? value : undefined
-}
-
-function isTextValue(value: TextSource): value is string {
-  return Object.prototype.toString.call(value) === "[object String]"
 }
 
 function isSqliteNumber(value: SQLOutputValue | undefined): value is number {
@@ -1269,21 +1229,12 @@ function isSqliteNumber(value: SQLOutputValue | undefined): value is number {
   )
 }
 
-function isJsonObject(value: JsonValue | undefined): value is JsonObject {
-  return (
-    value !== null &&
-    value !== undefined &&
-    Object(value) === value &&
-    !Array.isArray(value)
-  )
-}
-
 function subagentTitle(input: JsonValue | undefined): string | undefined {
-  if (isJsonObject(input)) return jsonText(input.title)
-  if (!isTextValue(input)) return undefined
+  if (isJsonObject(input)) return stringValue(input.title)
+  if (!isStringValue(input)) return undefined
   try {
     const parsed: JsonValue = JSON.parse(input)
-    return isJsonObject(parsed) ? jsonText(parsed.title) : undefined
+    return isJsonObject(parsed) ? stringValue(parsed.title) : undefined
   } catch {
     return undefined
   }
@@ -1291,7 +1242,7 @@ function subagentTitle(input: JsonValue | undefined): string | undefined {
 
 function toolInputText(input: JsonValue | undefined): string | undefined {
   if (input === undefined) return undefined
-  return isTextValue(input) ? input : JSON.stringify(input)
+  return isStringValue(input) ? input : JSON.stringify(input)
 }
 
 /** The session a path names; a subagent's path (`devinChildPath`) names its session's. */
@@ -1301,17 +1252,17 @@ function idOf(path: string): string | null {
 }
 
 function contentText(content: ChatContent | undefined): string {
-  if (isTextValue(content)) return content
+  if (isStringValue(content)) return content
   if (isJsonObject(content)) {
-    if (isTextValue(content.text)) return content.text
-    if (isTextValue(content.thinking)) return content.thinking
+    if (isStringValue(content.text)) return content.text
+    if (isStringValue(content.thinking)) return content.thinking
     if (content.content !== undefined) return contentText(content.content)
   }
   if (Array.isArray(content)) {
     return content
       .map((part) => {
-        if (isTextValue(part)) return part
-        return isJsonObject(part) && isTextValue(part.text) ? part.text : ""
+        if (isStringValue(part)) return part
+        return isJsonObject(part) && isStringValue(part.text) ? part.text : ""
       })
       .filter(Boolean)
       .join("\n")
@@ -1326,26 +1277,26 @@ function devinAttachments(
   const attachments: AttachmentContent[] = []
   for (const part of content) {
     if (!isJsonObject(part)) continue
-    const type = jsonText(part.type)
+    const type = stringValue(part.type)
     if (type !== "image_url" && type !== "input_audio" && type !== "file")
       continue
     const image = isJsonObject(part.image_url) ? part.image_url : undefined
     const audio = isJsonObject(part.input_audio) ? part.input_audio : undefined
     const url =
-      jsonText(image?.url) ?? jsonText(part.image_url) ?? jsonText(part.url)
+      stringValue(image?.url) ?? stringValue(part.image_url) ?? stringValue(part.url)
     const mimeType =
       type === "image_url"
         ? "image/png"
         : type === "input_audio"
-          ? `audio/${jsonText(audio?.format) ?? "wav"}`
+          ? `audio/${stringValue(audio?.format) ?? "wav"}`
           : "application/octet-stream"
-    const data = jsonText(audio?.data)
+    const data = stringValue(audio?.data)
     attachments.push(
       url
         ? attachmentFromUrl(type, mimeType, url)
         : {
             type: "attachment",
-            name: jsonText(part.filename) ?? type,
+            name: stringValue(part.filename) ?? type,
             mimeType,
             source: data
               ? { kind: "inline", data }

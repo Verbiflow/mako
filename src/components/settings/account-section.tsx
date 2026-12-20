@@ -26,7 +26,7 @@ import { RecentReading } from "./recent-reading"
 import { LocalSessions } from "./local-sessions"
 import { SyncSection } from "@/components/settings/sync-section"
 import { TurnOnCard } from "@/components/settings/cloud-turn-on"
-import { formatDay, formatRelative } from "@/lib/format"
+import { formatDay, formatRelative, formatAgo } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import type { CloudAccountState, CloudBrowserSession, CloudKeptSignIn, CloudPerson, CloudSignInRow } from "@/lib/types"
 import { localWords } from "@mako/protocol/computer-words"
@@ -473,7 +473,7 @@ function rotatingView(row: CloudSignInRow, name: string): RowView {
   if (row.status === "signed-out") return { detail: localWords("Not signed in on this Mac"), signIn: true }
   if (row.status === "offered") return { detail: kept?.label ? localWords(`Signed in as ${kept.label} on another device`) : localWords("Signed in on another device"), take: true }
   if (!kept) return { chip: { tone: "neutral", label: "Syncing" }, detail: row.label ?? undefined }
-  const refreshed = `Refreshed ${ago(kept.refreshedAt ?? kept.connectedAt)}${REFRESHED_BECAUSE[kept.refreshedBecause ?? "schedule"]}`
+  const refreshed = `Refreshed ${formatAgo(kept.refreshedAt ?? kept.connectedAt)}${REFRESHED_BECAUSE[kept.refreshedBecause ?? "schedule"]}`
   // Held after a refresh whose answer was lost: its token may be spent, so the cloud never sends it again. This Mac's
   // own next refresh brings it back by itself; signing in again does now.
   if (kept.state === "retrying" && kept.problem?.reason === "interrupted")
@@ -544,13 +544,6 @@ function CloudSignInRowView({ row }: { row: CloudSignInRow }) {
       ) : null}
     </ListCardRow>
   )
-}
-
-/** "just now", "12m ago", "3h ago", or the day. */
-function ago(at: string): string {
-  const relative = formatRelative(at)
-  if (relative === "now") return "just now"
-  return /^\d/.test(relative) ? `${relative} ago` : `on ${relative}`
 }
 
 /** How long a sign-in in the cloud works before this Mac sends a fresh one. */

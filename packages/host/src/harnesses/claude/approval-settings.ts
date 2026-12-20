@@ -2,6 +2,7 @@ import { Worker } from "node:worker_threads"
 import { z } from "zod"
 import type { Options } from "@anthropic-ai/claude-agent-sdk"
 import { claudeTelemetryOptionsCompatible } from "./approval-telemetry-settings.js"
+import { workerLimits } from "../../base/worker-limits.js"
 
 /** A check that takes longer is answered "not compatible", and its worker replaced. */
 const CHECK_MS = 2_000
@@ -86,7 +87,7 @@ export class ClaudeSettingsReader {
     this.idle = setTimeout(() => this.close(), IDLE_MS)
     this.idle.unref()
     if (this.loaded) return this.loaded
-    const thread = new Worker(this.entry, { resourceLimits: { maxOldGenerationSizeMb: 64 } })
+    const thread = new Worker(this.entry, { resourceLimits: workerLimits({ maxOldGenerationSizeMb: 64 }) })
     thread.unref()
     let loadedSdk!: (ready: boolean) => void
     const loaded: Loaded = { thread, ready: new Promise<boolean>((resolve) => { loadedSdk = resolve }) }

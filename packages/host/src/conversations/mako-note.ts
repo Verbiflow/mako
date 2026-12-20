@@ -8,7 +8,7 @@ import { CLOUD_MACHINE_INSTRUCTIONS, threadEnvironmentInstructions } from "../wo
 import type { ControlInstructions } from "./control-cadence.js"
 
 /** Where Mako's note reads what it says for a conversation. */
-export interface MakoNoteSources {
+interface MakoNoteSources {
   cloudMachine: boolean
   delivery?(bindingId: string): ToolDelivery | undefined
   /** The values the conversation's process started with. */

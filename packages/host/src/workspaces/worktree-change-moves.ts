@@ -10,7 +10,7 @@ import { projectRepositories } from "../git/index.js"
 import { bringStayed, broughtSentence, MovePlanSchema, moveByAuthor, previewShares, putBack, resumeMove, returnedSentence, stayedPaths, type AdjustHooks, type Adjuster, type MoveLedger, type MovePlan, type StayedPaths } from "./worktree-move.js"
 import { membersOf, type Receipt, type WorktreeReceipts } from "./worktree-receipts.js"
 
-export interface WorktreeChangeMovesDeps {
+interface WorktreeChangeMovesDeps {
   git: Git
   threads: ThreadStore
   /** Who changed what, once the journal is open (`ThreadWorktreeDeps.ledger`). */

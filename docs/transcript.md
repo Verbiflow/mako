@@ -299,6 +299,44 @@ says it (`WakeReport.answered`). The Overview is the side rail's own surface and
 `scripts/test-report-runs.ts` holds the rule and the words, and `scripts/test-shiver-card.tsx` the update's lines,
 the one place to answer and the Shiver card's rows.
 
+## Chat style
+
+Settings › Appearance › Chat style (and "Toggle Console chat style" in the palette) picks how a Thread's conversation
+is drawn on a computer: Reader, Mako's own look and the default, or Console, a terminal log. A phone and a pane drawn
+compact (`CompactPresentationContext`) keep Reader whatever the setting says.
+
+Console is a skin over the one transcript, never a second renderer. The timeline marks its column and the composer
+marks its own root with `data-chat-style="console"`; `src/components/transcript/console.css` restyles the rows the
+transcript already draws through their data attributes (`data-prompt`, `data-transcript-tool`, `data-tool-state`,
+`data-fold-line`, `data-thinking`, `data-fin-report`, `data-diff-line`, `data-run`, …), and nothing in it matches
+outside such a root. So windowing, measured rows, the prose and highlight workers and the rules above hold for both
+looks. React knows the look only where Console draws a fact Reader doesn't (`ChatStyleContext`): a call's time at the end
+of its row (`CallTook`), an output as one row per line for its tree (`TreeRows`), a call's input as name and value
+lines instead of JSON (`ArgumentLines`), a failed call's "✗ Failed · 7s" foot (`FailedFoot`), a diff's syntax colours
+(the highlight worker, by the file's language), a shut fold's strip of tool glyphs and lines changed (`FoldKinds`,
+`FoldChanges`, the fold's words then its tooltip), and the composer's resting prompt and single status bar. An edit's
+diff is its whole body in Console: neither the input nor an "Applied" line under it. A live thought opens in place on
+a click.
+
+The language, taken from terminal agents' logs: one face (the code font) on a cell grid of 17 px lines (about 1.3 of
+the face), across the pane's whole width up to 160 columns; a three-cell gutter holding what each line is (❯ the
+person, ● a call, grey when it ended well and red when it failed, a turning star while it runs, ✻ a thought or a
+stretch of work, ◆ a Fin's report in its state's tone, ▤ a plan, ▸/▾ a fold); a dotted leader from a call's words to
+its time at the right edge; what a call returned hanging from it on a tree, a failed call's inside a red frame; a diff
+with one line-number column, thin red and green bars, syntax colours, and long lines that scroll sideways rather than
+wrap; Markdown drawn as Markdown (`## ` headings, `- ` lists, fenced code, [x] to-dos, a table as ruled columns);
+colour as the only hierarchy. A running turn's clock is a status line under what's being written. The composer is one
+prompt line in a hairline box ("Ask Claude Code — / commands · @ files") over one status bar (model, access, folder,
+branch), the one place a composer is outlined. A reader who asks for less motion gets still glyphs: a running call is
+a plain dot.
+
+Switching looks changes every row's height, so the timeline remounts on a switch (`key={chatStyle}`) and keeps each
+look's measured heights apart (`console:` before the conversation's key in `RowHeights`, and its own learned ratio of
+pixels to characters). The reading position survives the switch the way it survives leaving and coming back to a
+pane. `src/dev/console-check.tsx` (`/scripts/console-browser.html?style=console`, `&theme=light`, `&repeat=N`,
+`&settled`; `&scene=look` is the ten-turn conversation the comparison with Tern used, with `&live` and `&noplan`) draws a long Thread with every kind of row on the mock bridge for screenshots and timing;
+`scripts/test-tool-row-words.tsx` and `scripts/test-row-heights.ts` hold the facts and the heights.
+
 ## Never lose a paragraph
 
 A draft is the one thing in the desk the user made and cannot get back. Every

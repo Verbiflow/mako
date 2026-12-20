@@ -32,12 +32,12 @@ export interface AccountIsolation {
 }
 
 /** Whether the person can keep several accounts of the harness, and how they're kept apart. */
-export type SeveralAccounts =
+type SeveralAccounts =
   | { kind: "supported"; isolation: AccountIsolation }
   | { kind: "unsupported"; reason: string }
 
 /** How the harness's limits are seen, each in words: what the person's account runs out of, and when it's back. */
-export interface LimitDetection {
+interface LimitDetection {
   /** How a turn refused at a limit is recognized, and whether its reset time is read. */
   refusal: string
   /** How each account's windows are read (`accountUsage`), or why they can't be. */

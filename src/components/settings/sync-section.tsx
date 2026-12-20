@@ -5,7 +5,7 @@ import { syncFailureWords, type SyncFailureView, type SyncStatus, type SyncTier,
 import { Action, Chip, Eyebrow, IconAction, ListCard, ListCardRow, Meter } from "@/components/ui/kit"
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@/components/ui/menu"
 import { syncStatus, useSyncStatus } from "@/state/sync-status"
-import { formatDay, formatRelative, formatTime } from "@/lib/format"
+import { formatAgo, formatDay, formatTime, plural } from "@/lib/format"
 import { useThreads } from "@/state/thread-store"
 import { toast } from "sonner"
 import { cn } from "@/lib/utils"
@@ -68,7 +68,7 @@ export function SyncSection() {
           <ListCardRow>
             <p className="flex items-center gap-1.5 text-label text-faint">
               <Spinner className="size-3" />
-              {status?.state === "starting" ? localWords(`Reading ${count(status.sessions, "Session")} on this Mac…`) : localWords("Reading what's on this Mac…")}
+              {status?.state === "starting" ? localWords(`Reading ${plural(status.sessions, "Session")} on this Mac…`) : localWords("Reading what's on this Mac…")}
             </p>
           </ListCardRow>
         )}
@@ -97,12 +97,12 @@ function TierRow({ tier, sending }: { tier: SyncTier; sending: boolean }) {
         <div className="min-w-0">
           <div className="text-ui font-medium">{TIER_LABELS[tier.tier]}</div>
           <p className="mt-0.5 truncate text-label text-faint">
-            {count(tier.threads, "Thread")} · {count(tier.sessions, "Session")}
+            {plural(tier.threads, "Thread")} · {plural(tier.sessions, "Session")}
           </p>
         </div>
         <div className={cn("flex shrink-0 items-center gap-1.5 text-label tabular-nums", done ? "text-positive" : "text-muted-foreground")}>
           {done ? <CheckIcon className="size-3.5" /> : sending ? <Spinner className="size-3 text-faint" /> : null}
-          {done ? `All ${count(tier.threads, "Thread")}` : `${tier.threadsInCloud} of ${count(tier.threads, "Thread")}`}
+          {done ? `All ${plural(tier.threads, "Thread")}` : `${tier.threadsInCloud} of ${plural(tier.threads, "Thread")}`}
         </div>
       </div>
       {done ? null : (
@@ -129,9 +129,9 @@ function detail(tier: SyncTier): string {
 function footer(status: Running): string {
   const parts: string[] = []
   if (status.state === "paused") parts.push(localWords("Catching up waits while this Mac is on a low battery or in Low Power Mode; the Thread you're working in still goes up."))
-  parts.push(status.lastSuccessAt ? `Last sent ${ago(status.lastSuccessAt)}.` : "Nothing sent yet.")
-  if (status.stale > 0) parts.push(`${count(status.stale, "Session")} changed since ${status.stale === 1 ? "its" : "their"} last copy, going up in turn.`)
-  if (status.retrying && status.unreachableSince === undefined) parts.push(`${count(status.retrying, "Session")} will be sent again shortly.`)
+  parts.push(status.lastSuccessAt ? `Last sent ${formatAgo(status.lastSuccessAt)}.` : "Nothing sent yet.")
+  if (status.stale > 0) parts.push(`${plural(status.stale, "Session")} changed since ${status.stale === 1 ? "its" : "their"} last copy, going up in turn.`)
+  if (status.retrying && status.unreachableSince === undefined) parts.push(`${plural(status.retrying, "Session")} will be sent again shortly.`)
   const backfill = status.backfill
   if (backfill && backfill.endedAt === undefined && backfill.done < backfill.sessions)
     parts.push(localWords(`Reading this Mac's older sessions into its records: ${backfill.done.toLocaleString()} of ${backfill.sessions.toLocaleString()}.`))
@@ -150,11 +150,11 @@ function Failures({ status }: { status: Running }) {
   const notSynced = status.notSynced ?? status.failures.length
   return (
     <div role="status" className="flex flex-col px-3" data-sync-failures>
-      {notSynced === 1 ? null : <p className="py-1 text-label font-medium text-negative">{count(notSynced, "Session")} aren't synced</p>}
+      {notSynced === 1 ? null : <p className="py-1 text-label font-medium text-negative">{plural(notSynced, "Session")} aren't synced</p>}
       {status.failures.map((failure) => (
         <FailureLine key={`${failure.harness}:${failure.nativeId}`} failure={failure} named={name(failure).text} alone={notSynced === 1} />
       ))}
-      {notSynced > status.failures.length ? <p className="py-1 text-label text-faint">And {count(notSynced - status.failures.length, "more Session")}.</p> : null}
+      {notSynced > status.failures.length ? <p className="py-1 text-label text-faint">And {plural(notSynced - status.failures.length, "more Session")}.</p> : null}
     </div>
   )
 }
@@ -265,7 +265,7 @@ export function SyncRailLine() {
             <span className="shrink-0">isn't synced</span>
           </span>
         ) : (
-          <span className="truncate text-label font-medium text-negative">{count(notSynced, "Session")} not synced</span>
+          <span className="truncate text-label font-medium text-negative">{plural(notSynced, "Session")} not synced</span>
         )}
         <span className="truncate text-label text-faint" title={reason}>{reason}</span>
       </span>
@@ -285,7 +285,7 @@ function UnreachableRailLine({ since, waiting }: { since: number; waiting: numbe
       className="pressable flex w-full items-center gap-2.5 px-3 py-2.5 text-left hover:bg-fill-hover"
     >
       <span className="flex min-w-0 flex-1 flex-col">
-        <span className="truncate text-label font-medium text-negative">{waiting ? `${count(waiting, "Session")} not synced` : "Not syncing"}</span>
+        <span className="truncate text-label font-medium text-negative">{waiting ? `${plural(waiting, "Session")} not synced` : "Not syncing"}</span>
         <span className="truncate text-label text-faint" title={reason}>{reason}</span>
       </span>
       <span className="shrink-0 text-label text-muted-foreground">Why</span>
@@ -293,20 +293,9 @@ function UnreachableRailLine({ since, waiting }: { since: number; waiting: numbe
   )
 }
 
-function count(n: number, noun: string): string {
-  return `${n.toLocaleString()} ${noun}${n === 1 ? "" : "s"}`
-}
-
 /** When something began, as a clock reads it: "5:20 AM" today, else its day. */
 function sinceAt(at: number): string {
   return new Date(at).toDateString() === new Date().toDateString() ? formatTime(at) : formatDay(at)
-}
-
-/** "just now", "12m ago", "3h ago", or the day. */
-function ago(at: number): string {
-  const relative = formatRelative(at)
-  if (relative === "now") return "just now"
-  return /^\d/.test(relative) ? `${relative} ago` : `on ${relative || formatDay(at)}`
 }
 
 function copy(text: string) {

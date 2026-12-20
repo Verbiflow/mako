@@ -16,14 +16,14 @@ import { createHook, createStore } from "@/state/store"
  * desktop on its own host, the browser and the phone on the Thread's Mac through the account. Nothing here judges:
  * each answer is the host's, asked once a Thread and an Apex, and asked again after a change the person made.
  */
-export interface BelongingState {
+interface BelongingState {
   /** A Thread's offer, by Thread: null where the host offers none. */
   offers: Readonly<Record<string, ApexBelongs | null>>
   /** An Apex's latest work elsewhere, by Apex, newest first. */
   elsewhere: Readonly<Record<string, readonly ApexElsewhere[]>>
 }
 
-export const belongingStore = createStore<BelongingState>({ offers: {}, elsewhere: {} })
+const belongingStore = createStore<BelongingState>({ offers: {}, elsewhere: {} })
 const useBelonging = createHook(belongingStore)
 
 /** What's been asked, so a Thread's offer is asked once however many components show it. */

@@ -3,6 +3,7 @@ import { actionableFins, useAcp, type AcpState } from "@/state/acp-state"
 import { personAsks, type PersonAsk } from "@/state/fin-asks"
 import type { WebPlanAsk } from "./apexes"
 import type { WebThread } from "./threads"
+import { sortAsks, type Dismissed } from "./dismissed-asks"
 
 /**
  * The phone's Inbox: what waits on the person, from the records its marks read. A Fin asking the person, from its
@@ -90,8 +91,10 @@ export function waitingThreads(threads: readonly WebThread[], fins: readonly Web
 
 /**
  * The Inbox's count: every Fin, Thread and Apex plan line waiting on the person, as the desk counts its own
- * (`inboxCount`). The list's Inbox chip and the Inbox page's "N need you" are this one number, so they never disagree.
+ * (`inboxCount`), but the asks put aside here and those waiting over a day (`sortAsks`): a count that never falls is
+ * one nobody reads. The list's Inbox chip and the Inbox page's "N need you" are this one number, so they never disagree.
  */
-export function webInboxCount(threads: readonly WebThread[], fins: readonly WebFinAsk[], placed: readonly WebThread[], plans: readonly WebPlanAsk[]): number {
-  return asksBesidePlaced(fins, placed).length + waitingThreads(threads, fins, placed).length + plans.length
+export function webInboxCount(threads: readonly WebThread[], fins: readonly WebFinAsk[], placed: readonly WebThread[], plans: readonly WebPlanAsk[], dismissed: Dismissed, now: number): number {
+  const asks = sortAsks({ fins: asksBesidePlaced(fins, placed), waiting: waitingThreads(threads, fins, placed), dismissed, now })
+  return asks.fins.length + asks.waiting.length + plans.length
 }

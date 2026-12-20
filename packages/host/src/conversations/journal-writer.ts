@@ -2,6 +2,7 @@ import { Worker } from "node:worker_threads"
 import { z } from "zod"
 import { errorMessage } from "../base/error-message.js"
 import { hostWarn } from "../base/host-log.js"
+import { workerLimits } from "../base/worker-limits.js"
 
 /** One row a streamed flush writes: a block whole (its appends cleared), or what a block grew by, at its place among its appends. */
 export type JournalWriteOp =
@@ -247,7 +248,7 @@ export class JournalWriter {
 
   private thread(): Worker {
     if (this.worker) return this.worker
-    const worker = new Worker(this.entry, { resourceLimits: { maxOldGenerationSizeMb: 256 } })
+    const worker = new Worker(this.entry, { resourceLimits: workerLimits({ maxOldGenerationSizeMb: 256 }) })
     worker.on("message", (message) => {
       if (ReadySchema.safeParse(message).success) {
         if (this.worker === worker) this.ready = true

@@ -11,7 +11,7 @@ export const SideQuestionCommandSchema = z.lazy(() => z.discriminatedUnion("kind
 ]))
 export type SideQuestionCommand = z.infer<typeof SideQuestionCommandSchema>
 
-export type SideExchangeStatus = "answering" | "answered" | "stopped" | "failed"
+type SideExchangeStatus = "answering" | "answered" | "stopped" | "failed"
 
 /** One question in a side conversation and its answer so far. */
 export interface SideExchange {

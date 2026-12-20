@@ -10,6 +10,7 @@ import { webVariablesWriter } from "../src/web-client/variables-writer"
 import { threadChildren } from "../src/state/apex-fins"
 import { rollup } from "@mako/host/contracts/children"
 import { foldThreads, openingSession, projectOf, sessionTarget, subtitle } from "../src/web-client/threads"
+import { listedApexOf } from "@mako/host/contracts/listed-conversations"
 import { railGroups } from "../src/web-client/rail-groups"
 import { askedMarksStore, settleAskedMarks, shownMarks } from "../src/web-client/thread-marks"
 import { parseRoute, routeHref, type WebRoute } from "../src/web-client/route"
@@ -18,10 +19,9 @@ import { applyPreferenceWrites, PreferenceWritesSchema, type PreferencesAnswer }
 import { WebPreferences, webPreference, webPreferencesStore } from "../src/web-client/account-preferences"
 import { WebClient } from "../src/web-client/client"
 import { Gateway, GatewayError, SignedOutError, type WebConnection } from "../src/web-client/gateway"
-import { webGitHubAuthorships } from "../src/web-client/github-authorship"
 import { renewAtMs } from "@mako/protocol"
 import { deviceOf, errorReading, note, openingThread, readingsStore, readingWords } from "../src/web-client/probe"
-import { rowDetail } from "../src/web-client/rows"
+import { endedUnread, rowDetail } from "../src/web-client/rows"
 import { awakeMacs, CLOUD_PLACE, defaultPlace, draftProject, macOfFolder, macProjects, orderedHarnesses, placeKey, places, projectPlace, readStartMemory, rememberStart, startable } from "../src/web-client/places"
 import { DeviceProjects, projectLocations, setUpChoice, setUpOf } from "../src/web-client/device-projects"
 import { placeLine } from "@mako/host/contracts/run-places"
@@ -35,11 +35,12 @@ import { accessInEffect, chooseAccess, orderedModes, readAccessChoices, startAcc
 import { AccessChoosingSchema, type AccessChoices } from "@mako/protocol/access-choices"
 import { delayedStatusDeadline, stepDelayedStatus, type DelayedStatus } from "../src/web-client/delayed-status"
 import { returnKind } from "../src/web-client/resume"
-import { newerBuild, QUIET_AFTER_MS, quietMoment } from "../src/web-client/update"
+import { keptBottom, oldIcon } from "../src/web-client/old-icon"
+import { dismissAsks, dismissedStore, keptDismissals, sortAsks, STALE_AFTER_MS, threadAskKey, undismissAsks } from "../src/web-client/dismissed-asks"
+import { FRESH_RETURN_MS, newerBuild, QUIET_AFTER_MS, quietMoment, takeOnReturn } from "../src/web-client/update"
 import { AT_END_PX, DISMISS_DRAG_PX, dragPutsKeyboardAway, keyboardCovers, keyboardGoesAfterSend } from "../src/web-client/keyboard"
 import { newDraftKey, noteSending, openingText, readDraft, settleSending, threadDraftKey, writeDraft } from "../src/web-client/drafts"
 import { answeredWords, awaitsLink, dockStatus, linkAction, linkWords, statusWords, workingWords, type DockStatusInput } from "../src/web-client/dock-status"
-import { RECONNECT_QUIET_MS, RESTART_AFTER_MS, reconnectStageAt } from "../src/lib/reconnect-stages"
 import { anyUnconfirmed, nextLoss } from "../src/web-client/link-loss"
 import { DELIVERY_WORDS, deliveryOf, type Sending } from "../src/web-client/delivery"
 import { SAY_WAKING_MS, wakeThread, wakingNow, wakingStore } from "../src/web-client/wake"
@@ -136,10 +137,22 @@ function row(n: number, fields: Partial<ListedSession>): ListedSession {
 
 const devices = new Map([[STUDIO, { id: STUDIO, kind: "desktop", name: "Studio", platform: "macOS" }]])
 
-test("a gateway without who commits are authored as says so with no error, and any other failure stays one", async () => {
-  const answering = (status: number) => webGitHubAuthorships({ rest: async () => { throw new GatewayError(status, "No such route", undefined) } }, "u1")
-  assert.equal(await answering(404).read(), null)
-  await assert.rejects(answering(500).read(), GatewayError)
+test("a Fin placed on another device goes under the Apex whose row names it, as listedApexOf reads it, and one list folds once", () => {
+  const fin = (n: number): ListedFin => ({ thread: uuid(900 + n), name: `fin-${n}`, harness: "claude", state: { kind: "idle" }, startedAt: at(1) })
+  const apex = row(1, { thread: uuid(800), threadTitle: "Lead", fins: [fin(1), fin(2)] })
+  // A second Session of the Apex's own Thread names its Fins too; a Thread never sits under itself.
+  const twin = row(2, { thread: uuid(800), fins: [fin(1)] })
+  const placed = row(3, { thread: uuid(901), runsOn: { kind: "device", deviceId: STUDIO } })
+  const self = row(4, { thread: uuid(902), fins: [fin(2), fin(3)] })
+  const alone = row(5, { thread: uuid(903) })
+  const list = { rows: [apex, twin, placed, self, alone], devices, quiet: new Map(), waiting: new Map(), archived: [] }
+  const folded = foldThreads(list)
+  for (const listed of [...folded.threads, ...folded.placed])
+    for (const session of listed.sessions) assert.deepEqual(session.summary.parent, listedApexOf(session.row, list.rows), session.row.thread)
+  // A Thread whose own row names it among its Fins goes under the other Apex that does; a Fin of a Fin under that Fin.
+  assert.deepEqual(folded.placed.map((thread) => [thread.id, thread.apex?.thread]).sort(), [[uuid(901), uuid(800)], [uuid(902), uuid(800)], [uuid(903), uuid(902)]])
+  assert.equal(foldThreads(list), folded, "the list, the desk and each open Thread share one fold of a list")
+  assert.notEqual(foldThreads({ ...list }), folded, "a changed list folds again")
 })
 
 test("one row per Thread, folded by its ID, the ones that need the person first", () => {
@@ -724,10 +737,6 @@ test("a start runs in the access the person chose for its harness, the one their
     assert.deepEqual(await readAccessChoices(gateway), { codex: { mode: "access:ask", access: "ask" } })
     assert.deepEqual(await chooseAccess(gateway, "claude", claude.modes[2]!), { codex: { mode: "access:ask", access: "ask" }, claude: { mode: "bypassPermissions", access: "full" } })
     assert.deepEqual(sent, [{ method: "GET", path: "/v1/access", body: undefined }, { method: "PATCH", path: "/v1/access", body: { choices: { claude: { mode: "bypassPermissions", access: "full" } } } }])
-    // A cloud that doesn't keep them yet: no choices, and a start names no mode.
-    // SAFETY: as above; every request is answered as a gateway without the route answers it.
-    globalThis.fetch = (async () => new Response(JSON.stringify({ title: "Not found" }), { status: 404, headers: { "content-type": "application/problem+json" } })) as typeof fetch
-    assert.equal(await readAccessChoices(gateway), undefined)
   } finally {
     globalThis.fetch = fetched
     gateway.close()
@@ -832,6 +841,54 @@ test("a newer build is taken only at a quiet moment: nothing touched for 8 s, no
   assert.equal(newerBuild("abc123", undefined), false, "a host that names no build")
 })
 
+test("an ask put aside leaves Needs you until its Thread asks again, and one waiting over a day folds into Older", () => {
+  const now = 10 * STALE_AFTER_MS
+  // SAFETY: Threads and Fins' asks as the list holds them, only the fields the sort and keys read.
+  const waitingThread = (id: string, since: number, other = since) => ({ id, activityAt: other, sessions: [{ row: { state: "waiting", activityAt: new Date(since).toISOString() } }] }) as never
+  const fresh = waitingThread("fresh", now - 60_000)
+  const old = waitingThread("old", now - STALE_AFTER_MS - 1)
+  // SAFETY: a Fin's ask as the list holds it, only its key and when its Fin was seen, which the sort reads.
+  const fin = (key: string, observedAt: number) => ({ key, agent: { observedAt } }) as never
+  const all = sortAsks({ fins: [fin("fin:a:1", now - 1_000), fin("fin:b:1", now - 2 * STALE_AFTER_MS)], waiting: [fresh, old], dismissed: {}, now })
+  assert.deepEqual(all.waiting, [fresh], "under a day old: in Needs you")
+  assert.deepEqual(all.older.waiting, [old], "waiting over a day: folded into Older, still there to answer")
+  assert.equal(all.fins.length, 1)
+  assert.equal(all.older.fins.length, 1)
+  const dismissed = { [threadAskKey(fresh)]: now, "fin:a:1": now }
+  const after = sortAsks({ fins: [fin("fin:a:1", now - 1_000)], waiting: [fresh], dismissed, now })
+  assert.equal(after.waiting.length + after.fins.length, 0, "dismissed: gone from Needs you and the Inbox")
+  // Another Session of the Thread moving doesn't bring the ask back; the Thread asking again does.
+  assert.equal(threadAskKey(waitingThread("fresh", now - 60_000, now)), threadAskKey(fresh), "the Thread's other activity is the same ask")
+  const asksAgain = waitingThread("fresh", now - 5_000)
+  assert.deepEqual(sortAsks({ fins: [], waiting: [asksAgain], dismissed, now }).waiting, [asksAgain], "a new ask in the same Thread shows again")
+  const kept = keptDismissals({ recent: now - 1_000, stale: now - 15 * 24 * 60 * 60_000 }, now)
+  assert.deepEqual(Object.keys(kept), ["recent"], "a dismissal is forgotten after two weeks")
+  dismissAsks(["one", "two"])
+  undismissAsks(["one"])
+  assert.deepEqual(Object.keys(dismissedStore.get().asks), ["two"], "Undo brings back the ask it names, and only it")
+})
+
+test("an icon added under the old status bar style is found by its top inset, and keeps the home indicator's clearance", () => {
+  const icon = { standalone: true, portrait: true, insetTop: 62 }
+  assert.equal(oldIcon(icon), true, "standalone in portrait with the page under the status bar")
+  assert.equal(oldIcon({ ...icon, insetTop: 0 }), false, "an icon added under the default style: the status bar sits above the page")
+  assert.equal(oldIcon({ ...icon, standalone: false }), false, "a Safari tab")
+  assert.equal(oldIcon({ ...icon, portrait: false }), false, "landscape hides the status bar under either style")
+  assert.equal(keptBottom(34, true), 34)
+  assert.equal(keptBottom(34, false), 21, "a Face ID iPhone in landscape")
+  assert.equal(keptBottom(0, false), 0, "an SE has no home indicator")
+})
+
+test("a newer build found as the app comes back is taken before the person starts, never under their thumb", () => {
+  const back = { sinceReturn: 400, touchedSinceReturn: false, sheetOpen: false, typing: false, busy: false }
+  assert.equal(takeOnReturn(back), true, "just back, nothing touched: reload now, not after eight quiet seconds")
+  assert.equal(takeOnReturn({ ...back, touchedSinceReturn: true }), false, "they've already started: wait for a quiet moment")
+  assert.equal(takeOnReturn({ ...back, sinceReturn: FRESH_RETURN_MS + 1 }), false, "the answer came late: the page is in use by now")
+  assert.equal(takeOnReturn({ ...back, typing: true }), false, "the composer has the keyboard")
+  assert.equal(takeOnReturn({ ...back, busy: true }), false, "a message is on its way")
+  assert.equal(takeOnReturn({ ...back, sheetOpen: true }), false, "a sheet is open")
+})
+
 test("a row speaks for its Thread by what needs the person most: an approval, a question, waiting, then work, a failure", () => {
   const rows = [
     row(40, { thread: uuid(140), state: "waiting", waitingFor: "needs-you", waitingOn: "Waiting for you", activityAt: at(9) }),
@@ -867,6 +924,15 @@ test("a working row counts its run, and a finished one says Done until it's open
   assert.deepEqual(rowDetail(working, false, { now: 75 * 60_000, workingSince: 0 }).elapsed, "1h 15m")
   assert.deepEqual(rowDetail(working, false), { text: "Working", tone: "working" }, "a run whose start isn't known says only that it works")
   assert.deepEqual(rowDetail(idle, false, { done: true }), { text: "api", tone: "faint", place: "cloud", lead: "Done" })
+
+  // A failed turn is news to read as a finished one is, so it reaches Finished; one never seen here, or archived, isn't.
+  const ended = (standing: "idle" | "failed" | "working", extra: { archived?: { move: string; archivedAt: string } } = {}) => ({ standing, activityAt: 20, ...extra })
+  assert.equal(endedUnread(ended("idle"), 10), true)
+  assert.equal(endedUnread(ended("failed"), 10), true, "a failed turn not yet read stands under Finished")
+  assert.equal(endedUnread(ended("working"), 10), false)
+  assert.equal(endedUnread(ended("failed"), undefined), false, "a Thread never on screen here isn't news")
+  assert.equal(endedUnread(ended("failed"), 20), false)
+  assert.equal(endedUnread(ended("failed", { archived: { move: "m", archivedAt: at(1) } }), 10), false)
 
   // Read state: first listed reads as seen; a run that finishes after is news until the Thread is opened.
   const listed = { id: uuid(151), activityAt: Date.parse(at(20)) }
@@ -1147,7 +1213,6 @@ test("the capsule says one thing, by priority, and Working only once the host st
 })
 
 test("a lost link follows the desk's stages: quiet, then Try now, then Reload, and offline never reloads", () => {
-  assert.deepEqual([0, RECONNECT_QUIET_MS - 1, RECONNECT_QUIET_MS, RESTART_AFTER_MS - 1, RESTART_AFTER_MS].map(reconnectStageAt), ["quiet", "quiet", "long", "long", "restart"])
   const reconnecting = { kind: "reconnecting" } as const
   const offline = { kind: "offline" } as const
   assert.deepEqual((["quiet", "long", "restart"] as const).map((stage) => linkAction(reconnecting, stage)), [undefined, "try", "reload"])

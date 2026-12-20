@@ -138,7 +138,7 @@ export type ArrivingSession = {
 }
 
 /** What an arrival opens its sessions in: the host's live conversations (`LiveConversations`). */
-export type ArrivalConversations = {
+type ArrivalConversations = {
   start(provider: string, cwd: string, options: LiveStartOptions): Promise<LiveSessionState>
   startHibernated(provider: string, cwd: string, options: LiveStartOptions & { resume: string; threadPath: string }): Promise<LiveSessionState>
   opened(id: string): Promise<LiveSessionState>
@@ -623,7 +623,7 @@ export async function openArrivedSessions(
 }
 
 /** What an arrival's checkout takes of its deps: Git, its scratch, and for a carry, the journal and cloning. */
-export type ArrivalCheckoutDeps = Pick<MoveArrivalDeps, "preparedProject" | "bundle" | "git" | "scratch" | "carryHistory" | "carryTree" | "carryNotes" | "carryHome" | "clone" | "here" | "deviceCheckouts">
+type ArrivalCheckoutDeps = Pick<MoveArrivalDeps, "preparedProject" | "bundle" | "git" | "scratch" | "carryHistory" | "carryTree" | "carryNotes" | "carryHome" | "clone" | "here" | "deviceCheckouts">
 
 /** An arrival with nothing to lay over the clone: the clone as it stands, captured and sent beside the Thread's records. */
 async function startFromClone(deps: ArrivalCheckoutDeps, folder: string, link: RecordsLink): Promise<MoveCheckpoint> {
@@ -694,7 +694,7 @@ export async function applyArrivalCheckout(
         const bundle = await readCheckpoint(deps, link, carry, file)
         const contents = await openCarry(deps.git, bundle, carry, scratch)
         await checkCarry(deps, contents)
-        const first = contents.carry.repositories[0]!
+        const first = contents.carry.repositories[0]
         if (!input.restoring && first.checkpoint.sha256 !== checkpoint.sha256) throw new Error("The carry names another checkout than the move's.")
         if (deps.deviceCheckouts && (deps.here?.(first.path) !== input.folder || deps.here?.(contents.carry.folder) !== deps.deviceCheckouts.root))
           throw new Error("The carry doesn't match the prepared project.")

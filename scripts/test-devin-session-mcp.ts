@@ -108,7 +108,7 @@ try {
     assert.equal(DEVIN_ROUTED_MATCHER, "^(exec|run_subagent)$", "its spawn tool reaches the gate, which refuses it")
     const held = await hooksOf(true)
     assert.deepEqual([held.PreToolUse!.at(-1)!.matcher, held.PostToolUse!.at(-1)!.matcher], [DEVIN_WRITE_MATCHER, "^exec$"], "a launch that holds writes asks before every tool that may write")
-    assert.match(held.PreToolUse!.at(-1)!.hooks[0]!.command, /curl -s -m 8 .*\/c\/calls\/pre'$/)
+    assert.match(held.PreToolUse!.at(-1)!.hooks[0]!.command, /curl -s -m 200 .*\/c\/calls\/pre\?wait=180000'$/, "the hook before a call outlasts a build's wait for its slot")
     // The hook runs for what may write and never for a read, which would pay for its process on every call.
     const hooked = new RegExp(DEVIN_WRITE_MATCHER)
     for (const tool of ["exec", "write", "edit", "notebook_edit", "write_to_process", "kill_shell", "write_plan", "skill", "run_subagent", "mcp_call_tool", "request_scope", "mcp__notes__save", "mcp__mako__thread_history"])

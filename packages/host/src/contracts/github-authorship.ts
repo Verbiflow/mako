@@ -8,7 +8,7 @@ import { z } from "zod"
  * squashed. Under `mako` commits name Mako's bot with the person as co-author, and pull requests open as the App; a
  * saved token is kept but not used.
  */
-export const COMMIT_AUTHORS = ["you", "mako"] as const
+const COMMIT_AUTHORS = ["you", "mako"] as const
 export type CommitAuthor = (typeof COMMIT_AUTHORS)[number]
 
 /** Who a cloud Thread's pull requests actually go as: the person, Mako's App by choice, or the App until a token is saved. */

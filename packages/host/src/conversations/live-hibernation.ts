@@ -7,7 +7,7 @@ import { folderHeld } from "../contracts/folder-hold.js"
 import { goalWorking } from "../contracts/live-goals.js"
 import { heldWork } from "../contracts/background-work.js"
 import { disconnectNativeAgents, isActiveNativeAgent, isBusyProviderWork } from "../contracts/native-agents.js"
-import type { ConversationMemory, ProviderResidencyEntry, ProviderResidencySnapshot } from "../contracts/provider-residency.js"
+import type { ConversationMemory, ProviderHold, ProviderResidencyEntry, ProviderResidencySnapshot } from "../contracts/provider-residency.js"
 import type { LiveSessionState } from "../contracts/providers-acp.js"
 import { signInPause } from "../contracts/sign-in-hold.js"
 import { resumes, restorableTotals, verifyRecoveredSession, type AdmittedLiveDriver } from "../harnesses/index.js"
@@ -37,9 +37,10 @@ type HibernationAccess = Pick<LiveAccess,
  */
 export class LiveHibernation {
   private readonly access: HibernationAccess
-  private readonly held: (resident: Resident) => boolean
+  private readonly held: (resident: Resident) => ProviderHold | undefined
 
-  constructor(access: HibernationAccess, held: (resident: Resident) => boolean) {
+  /** `held`: work outside this class that keeps a provider up, and which (`LiveConversations.idleHold`). */
+  constructor(access: HibernationAccess, held: (resident: Resident) => ProviderHold | undefined) {
     this.held = held
     this.access = access
   }
@@ -52,24 +53,17 @@ export class LiveHibernation {
       .map(
       (resident) => {
         const { session } = resident.snapshot
+        const down = session.connection === "hibernated" || session.connection === "disconnected"
+        const work = down ? undefined : this.activeWork(resident)
+        const hold = down ? undefined : work ?? this.holdOf(resident) ?? "idle"
         const state: ProviderResidencyEntry["state"] =
           session.connection === "hibernated"
             ? "hibernated"
             : session.connection === "disconnected"
               ? "disconnected"
-              : session.status === "running" ||
-                  session.backgroundTasks ||
-                  resident.snapshot.nativeAgents?.agents.some(isBusyProviderWork) ||
-                  goalWorking(resident.snapshot.goal) ||
-                  resident.opening ||
-                  resident.transferring ||
-                  resident.snapshot.requests.some(
-                    (request) =>
-                      request.status === "queued" ||
-                      request.status === "dispatching"
-                  )
+              : work
                 ? "active"
-                : this.idle(resident)
+                : hold === "idle"
                   ? "warm"
                   : "protected"
         const active = (resident.snapshot.nativeAgents?.agents ?? []).filter(isActiveNativeAgent)
@@ -78,6 +72,9 @@ export class LiveHibernation {
           provider: session.harness,
           title: session.title || "Untitled conversation",
           state,
+          ...(hold && { hold }),
+          ...(hold && resident.idleSince !== undefined && { idleSince: resident.idleSince }),
+          ...(state === "warm" && resident.idleTimer && resident.idleSince !== undefined && { hibernatesAt: resident.idleSince + this.idleMs(resident) }),
           ...((active.length || session.backgroundTasks) && {
             work: {
               level: session.backgroundTasks ?? 0,
@@ -190,11 +187,36 @@ export class LiveHibernation {
 
   /** Idle cleanup requires a connection we can reopen. Coordinated changes have their own admission. */
   private idle(resident: Resident, owner?: number): boolean {
-    const binding = activeBinding(resident)
-    if (!binding || binding.lost || !resident.connections.has(binding.id) || resident.composing || !this.canHibernate(resident, owner !== undefined) ||
-      this.held(resident) || this.attentionUntil(resident)) return false
+    if (this.holdOf(resident, owner !== undefined) !== undefined) return false
     const current = this.idleOwner(resident)
     return current !== undefined && (owner === undefined || current === owner)
+  }
+
+  /** The work that makes a connected provider active, as the diagnostics readout counts it; undefined when it rests. */
+  private activeWork(resident: Resident): ProviderHold | undefined {
+    const { session, nativeAgents, goal, requests } = resident.snapshot
+    if (session.status === "running") return "turn"
+    if (session.backgroundTasks) return "background-tasks"
+    if (nativeAgents?.agents.some(isBusyProviderWork)) return "native-agents"
+    if (goalWorking(goal)) return "goal"
+    if (resident.opening || resident.transferring) return "changing"
+    if (requests.some((request) => request.status === "queued" || request.status === "dispatching")) return "queued"
+    return undefined
+  }
+
+  /** What keeps a resting provider out of idle cleanup, the first found; undefined when only its idle window does. */
+  private holdOf(resident: Resident, preparing = false): ProviderHold | undefined {
+    const binding = activeBinding(resident)
+    if (!binding || binding.lost || !resident.connections.has(binding.id)) return "not-resumable"
+    if (resident.composing) return "composing"
+    const hold = this.hibernationBlock(resident, preparing) ?? this.held(resident)
+    if (hold) return hold
+    if (this.attentionUntil(resident)) return "watched"
+    const { dependencies, moves } = this.access
+    const { id, cwd } = resident.snapshot.session
+    if (dependencies.workspaceBusy?.(id, cwd)) return "workspace-busy"
+    if (moves.idleOwner(resident) === undefined || moves.ownerCheck(resident) !== undefined) return "owner-check"
+    return undefined
   }
 
   private attentionUntil(resident: Resident): number {
@@ -212,46 +234,34 @@ export class LiveHibernation {
   }
 
   canHibernate(resident: Resident, preparing = false, recoverAccount = false): boolean {
+    return this.hibernationBlock(resident, preparing, recoverAccount) === undefined
+  }
+
+  /** What keeps the provider from hibernating now, the first found; undefined when it can. */
+  private hibernationBlock(resident: Resident, preparing = false, recoverAccount = false): ProviderHold | undefined {
     const binding = activeBinding(resident)
     const driver = this.access.dependencies.driver(binding?.provider ?? "")
-    return Boolean(
-      resident.driver &&
-        resumes(driver) &&
-        resident.snapshot.session.connection === "connected" &&
-        resident.snapshot.session.status === "ready" &&
-        !resident.snapshot.session.backgroundTasks &&
-        binding?.nativeId &&
-        binding.path &&
-        !resident.opening &&
-        !resident.closing &&
-        (!resident.hibernating || preparing) &&
-        !resident.waking &&
-        !resident.transferring &&
-        !resident.checkpointing &&
-        !resident.rewinding &&
-        !resident.autoContinue &&
-        !resident.goalContinue &&
-        !goalWorking(resident.snapshot.goal) &&
-        !resident.sideAnswer &&
-        !resident.snapshot.permissions.length &&
-        !resident.snapshot.control?.asks?.length &&
-        // A session needs a record to open again from: one a turn here wrote, or the one it resumed.
-        (recoverAccount || binding.resumed || resident.snapshot.requests.some(
-          (request) =>
-            request.status === "completed" ||
-            request.status === "interrupted"
-        )) &&
-        !resident.snapshot.requests.some(
-          (request) =>
-            request.status === "dispatching" ||
-            (request.status === "queued" && !this.access.moves.holdsQueued(resident) &&
-              !(recoverAccount && (!request.nativeDelivery || request.nativeDelivery.evidence.kind === "not-accepted")))
-        ) &&
-        // A watcher it armed (Claude's Monitor) is ambient, so no level counts it, but it lives in the provider's process:
-        // closing that ends the watcher, and then nothing wakes the session when what it watches happens. One past the
-        // ceiling without word of it is no longer believed (`heldWork`).
-        !heldWork(resident.snapshot.nativeAgents, this.access.dependencies.now?.() ?? Date.now()).length
-    )
+    const { session, permissions, control, requests, goal, nativeAgents } = resident.snapshot
+    if (!resident.driver || !resumes(driver) || session.connection !== "connected") return "not-resumable"
+    if (session.status !== "ready") return "turn"
+    if (session.backgroundTasks) return "background-tasks"
+    if (!binding?.nativeId || !binding.path) return "no-record"
+    if (resident.opening || resident.closing || (resident.hibernating && !preparing) || resident.waking || resident.transferring ||
+      resident.checkpointing || resident.rewinding) return "changing"
+    if (resident.autoContinue || resident.goalContinue || goalWorking(goal)) return "continuing"
+    if (resident.sideAnswer) return "turn"
+    if (permissions.length || control?.asks?.length) return "waiting-on-person"
+    // A session needs a record to open again from: one a turn here wrote, or the one it resumed.
+    if (!recoverAccount && !binding.resumed && !requests.some((request) => request.status === "completed" || request.status === "interrupted")) return "no-record"
+    if (requests.some((request) =>
+      request.status === "dispatching" ||
+      (request.status === "queued" && !this.access.moves.holdsQueued(resident) &&
+        !(recoverAccount && (!request.nativeDelivery || request.nativeDelivery.evidence.kind === "not-accepted"))))) return "queued"
+    // A watcher it armed (Claude's Monitor) is ambient, so no level counts it, but it lives in the provider's process:
+    // closing that ends the watcher, and then nothing wakes the session when what it watches happens. One past the
+    // ceiling without word of it is no longer believed (`heldWork`).
+    if (heldWork(nativeAgents, this.access.dependencies.now?.() ?? Date.now()).length) return "watcher"
+    return undefined
   }
 
   scheduleHibernation(
@@ -410,7 +420,7 @@ export class LiveHibernation {
     // A process whose close failed hibernates as a closed one does: its admission closes it again until it's gone, and
     // the wake that follows waits for that (`AdmittedLiveDriver.lingering`). Only one nothing closes again keeps the provider as it was.
     const kept = closes.find((result, index) => {
-      const { key: bindingId, connection } = connections[index]!
+      const { key: bindingId, connection } = connections[index]
       return result.status === "rejected" && !connection.driver.lingering?.(bindingId)
     })
     if (kept?.status === "rejected") {

@@ -16,7 +16,8 @@ import type { AcpLiveFiles, AcpLiveReading } from "../acp-source.js"
  *   `RetryInfo` asks or backing off, with nothing on the wire: 5 refusals with `retryDelay: 37s` were 195 s of silence
  *   (agy 1.5.22, scripted endpoint, 2026-12-02), 8 refusals of 503 were 141 s before it gave up. Each retry is one
  *   line of the session's process log (`<data>/log/acp-*-<pid>.log`): `run.go:308] Run: attempt 2 failed (Error 429,
- *   Message: …, Status: RESOURCE_EXHAUSTED, Details: […]), retrying in 39.08s`.
+ *   Message: …, Status: RESOURCE_EXHAUSTED, Details: […]), retrying in 39.08s`. agy 1.5.32 logs the same words from
+ *   `machine_generate.go:598`, so the source file and line it names aren't read.
  * - The output of a command or a workflow still running. `run_command` and `run_workflow` wait `WaitMsBeforeAsync`
  *   and then leave their work running in the background, and the call says nothing until it ends: its output so far is
  *   the file `<data>/brain/<session>/.system_generated/tasks/task-<n>.log`, made when it goes to the background and
@@ -35,7 +36,7 @@ import type { AcpLiveFiles, AcpLiveReading } from "../acp-source.js"
 const TAIL_BYTES = 8 * 1024
 /** The most a read takes of a log's new lines; agy writes a few hundred bytes a step. */
 const LOG_READ_BYTES = 256 * 1024
-const RETRY = /\brun\.go:\d+\] Run: attempt (\d+) failed \((.*)\), retrying in ([\d.]+)(ms|s|m|h)\s*$/
+const RETRY = /\b\w+\.go:\d+\] Run: attempt (\d+) failed \((.*)\), retrying in ([\d.]+)(ms|s|m|h)\s*$/
 /** A Go duration's unit in ms, as agy's log writes the wait ("39.08s", "500ms", "2m"). */
 const unitMs = (unit: string) => unit === "ms" ? 1 : unit === "s" ? 1_000 : unit === "m" ? 60_000 : 3_600_000
 const TASK = /^task-(\d+)\.log$/
@@ -51,7 +52,7 @@ const RESULT_READS = 20
 /** The most of a result read: a search's answer and its sources, a workflow's logs. */
 const RESULT_BYTES = 64 * 1024
 
-export interface AgyRetry {
+interface AgyRetry {
   attempt: number
   /** Gemini's status and words, or agy's own when it isn't an API error. */
   reason: string
@@ -77,7 +78,7 @@ export function agyRetry(line: string): AgyRetry | undefined {
 /** `watches`: a timer showing the task it waits on, whose file is another call's. */
 interface RunningCall { id: string; startedAt: number; task?: string; watches?: true }
 
-export interface AgyLiveFilesInput {
+interface AgyLiveFilesInput {
   nativeId: string
   env: NodeJS.ProcessEnv
   /** Host epoch ms the launch started: a log or task file older than it is another launch's. */
@@ -190,8 +191,9 @@ export class AgyLiveFiles implements AcpLiveFiles {
   }
 
   /**
-   * The log of the process that runs the session: with `--process-per-session` a worker's
-   * (`acp-worker-<time>-<pid>.log`), else the server's, the one written since the launch that names the session.
+   * The log of the process that runs the session: the server's, the one written since the launch that names the
+   * session, or a worker's (`acp-worker-<time>-<pid>.log`) where agy ran with `--process-per-session`, as Mako did
+   * before 2026-12-20.
    */
   private async findLog(): Promise<{ path: string; offset: number } | undefined> {
     const folder = join(this.root, "log")

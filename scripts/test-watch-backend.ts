@@ -1,11 +1,11 @@
 import assert from "node:assert/strict"
 import { ChildProcess, execFileSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { mock } from "node:test"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { WatchEvent } from "@mako/host/contracts/watcher-child"
-import { childBackend, childHistory, probeDelivery, type FileHistory, type WatchListener } from "@mako/host/workspaces/watch-backend"
+import { childBackend, childHistory, childProcessReader, probeDelivery, SharedWatcherChild, type FileHistory, type WatchListener } from "@mako/host/workspaces/watch-backend"
 import { WatchReadings } from "@mako/host/workspaces/watch-readings"
 import { FileEventsServiceWatch } from "@mako/host/workspaces/file-events-service"
 import { runCases } from "./lib/cases.ts"
@@ -512,9 +512,62 @@ async function deadRootBeside(): Promise<void> {
   assert.deepEqual(deaf, [], `a live root heard its write beside a missing one in every round of ${rounds}`)
 }
 
+/**
+ * The probes ride in the watches' child (`SharedWatcherChild`): one process for both, where each kept one. A probe
+ * that runs out of time fails alone while a watch holds the child, which runs on and keeps hearing; the child ends
+ * only once neither holds it. `ps` here is a wrapper first on PATH that sleeps in place of answering while `slow` is
+ * there.
+ */
+async function probesShareTheChild(): Promise<void> {
+  const folder = caseFolder("probes-share")
+  const bin = caseFolder("probes-share-bin")
+  const slow = join(bin, "slow")
+  writeFileSync(join(bin, "ps"), `#!/bin/sh\nif [ -e '${slow}' ]; then exec /bin/sleep 30; fi\nexec /bin/ps "$@"\n`)
+  chmodSync(join(bin, "ps"), 0o755)
+  const path = process.env.PATH
+  process.env.PATH = `${bin}:${path ?? ""}`
+  const before = new Set(watcherChildren())
+  const ours = () => watcherChildren().filter((pid) => !before.has(pid))
+  const shared = new SharedWatcherChild()
+  try {
+    const backend = childBackend(shared)
+    const reader = childProcessReader(shared, 3_000)
+    const watch = recorder()
+    const subscription = await backend(folder, [], watch.listener)
+    // A child starting under load (tsx compiling it) can miss the short deadline; a later ask answers within it.
+    let read = false
+    for (let tries = 0; !read; tries += 1) {
+      assert.ok(tries < 5, "the reader reads the table once the child is up")
+      read = await reader.table().then(() => true, () => false)
+    }
+    const pid = shared.current?.pid
+    await until("one child serves the watch and the probes", () => ours().length === 1 && ours()[0] === pid, 5_000)
+    writeFileSync(slow, "")
+    await assert.rejects(reader.table(), /didn't answer/, "a table that doesn't come in time fails")
+    rmSync(slow)
+    assert.equal(shared.current?.pid, pid, "and doesn't end the child the watch shares")
+    await drained(folder, watch)
+    assert.match(await reader.table(), /\d/, "which still reads the table")
+    await subscription.unsubscribe()
+
+    // Held by two, a child outlives either letting go, and ends once both have.
+    const lone = new SharedWatcherChild()
+    const first = Symbol("first"), second = Symbol("second")
+    const one = lone.hold(first)
+    assert.equal(lone.hold(second), one, "a second holder takes the child that runs")
+    lone.release(first)
+    assert.equal(lone.current, one, "one letting go leaves it to the other")
+    lone.release(second)
+    assert.equal(lone.current, undefined, "and the last ends it")
+    assert.ok(one.killed, "its process told to end")
+  } finally {
+    process.env.PATH = path
+  }
+}
+
 // Each case on its own folders and children, so CI can run them on separate shards (`CASES`, scripts/lib/cases.ts).
 try {
-  await runCases([historyReaderTermination, historyKeptBetweenTurns, markBesideDaemonLook, sharedChildAndCrash, warmedChild, lateCanary, silentCanary, degradedFseventsd, deadRootBeside])
+  await runCases([historyReaderTermination, historyKeptBetweenTurns, markBesideDaemonLook, sharedChildAndCrash, probesShareTheChild, warmedChild, lateCanary, silentCanary, degradedFseventsd, deadRootBeside])
   // Only something else holding this process open lets an unref'd timer fire.
   setTimeout(() => {
     console.error("the watcher child still holds the process open with no watch left")

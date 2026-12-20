@@ -11,7 +11,7 @@ import { onWindows } from "./platform.js"
 import { parseTable, PS_ARGS, TableIndex, type Row, type RunLeader } from "./process-table.js"
 
 /** What a test replaces: the table, the signal, and the waits. */
-export interface CommandGroupsOptions {
+interface CommandGroupsOptions {
   table?: () => Promise<Row[]>
   /** `process.kill`: a pid, or a group as its negative. */
   kill?: (target: number, signal: NodeJS.Signals) => void
@@ -223,7 +223,7 @@ interface KeptGroups {
 }
 
 /** What a test replaces of the ledger: the table, the signal, the grace, and which host it is. */
-export interface CommandGroupLedgerOptions {
+interface CommandGroupLedgerOptions {
   table?: () => Promise<Row[]>
   kill?: (target: number, signal: NodeJS.Signals) => void
   graceMs?: number

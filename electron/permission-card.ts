@@ -13,7 +13,7 @@ import type { CardState, GrantStep } from "@mako/host/contracts/permission-card"
  */
 export type { CardState, GrantStep }
 
-export const GRANT_STEPS: readonly GrantStep[] = ["accessibility", "screen-recording"]
+const GRANT_STEPS: readonly GrantStep[] = ["accessibility", "screen-recording"]
 
 export function stepGranted(step: GrantStep, permissions: Pick<MakoComputerPermissions, "accessibility" | "screenRecording">): boolean {
   return step === "accessibility" ? permissions.accessibility : permissions.screenRecording === "granted"
@@ -40,7 +40,7 @@ export const CARD_GAP = 12
  * either side, over the window's sidebar at the bottom, which the open pane doesn't need. With no window found yet, at
  * the screen's top right, where a notice stands. `side` is where the list is from the card, for its arrow.
  */
-export interface CardPlacement {
+interface CardPlacement {
   x: number
   y: number
   side: CardState["side"]
@@ -62,7 +62,7 @@ export function cardPlacement(settings: Rect | undefined, screen: Rect, card: { 
   }
 }
 
-export const GRANT_LABELS = { accessibility: "Accessibility", "screen-recording": "Screen Recording" } as const satisfies Record<GrantStep, string>
+const GRANT_LABELS = { accessibility: "Accessibility", "screen-recording": "Screen Recording" } as const satisfies Record<GrantStep, string>
 
 const WHY = {
   accessibility: "So agents can click and type in your apps.",

@@ -26,7 +26,7 @@ export function sentBackWords(from: string, at: number, time: (at: number) => st
 }
 
 /** What the sender's line shows: its divider, its first words quoted, where it stands, and the Thread Open opens. */
-export interface SentLine {
+interface SentLine {
   title: string
   said: string | undefined
   state: string | undefined

@@ -13,7 +13,7 @@ import { RecordWriterSchema } from "@mako/sessions/record-writers"
  */
 
 /** How the harness installed here gets to the version the records need. */
-export const RuntimeUpdateOfferSchema = z.lazy(() => z.discriminatedUnion("kind", [
+const RuntimeUpdateOfferSchema = z.lazy(() => z.discriminatedUnion("kind", [
   /** Mako runs the update: npm, bun, pnpm, Homebrew or the CLI's own updater, as the runtime's plan says (`RuntimeUpdates.update`). */
   z.object({ kind: z.literal("update"), runtimeId: z.string(), label: z.string() }),
   /** Another app owns the install, or Mako ships the build itself (a bundled SDK): updating that app is the way. */

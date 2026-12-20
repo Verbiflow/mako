@@ -4,7 +4,7 @@
  * (`native-authoring`). Hooks live in a harness's files, so there's no Thread's own: each change is a config proposal
  * the person approves, unless they let agents change hooks (`agents.editHooks`).
  */
-export type HookAction = "list" | "add" | "edit" | "remove"
+type HookAction = "list" | "add" | "edit" | "remove"
 
 export interface HookActInput {
   action: HookAction

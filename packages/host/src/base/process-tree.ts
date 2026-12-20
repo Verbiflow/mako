@@ -10,7 +10,7 @@ import { windowsTaskkill } from "./system-tools.js"
  * process at once with `taskkill /T /F`, which finds its children by their parent while the process is still there to
  * find them by, and a console program hears no SIGTERM anyway.
  */
-export interface TreeSignalOptions {
+interface TreeSignalOptions {
   /**
    * Whether `pid` is surely the process meant: true where its caller holds it (its child, unreaped, so Node holds its
    * handle and the pid can be no other's). On macOS and Linux, a pid that leads no group (it shares its parent's) is

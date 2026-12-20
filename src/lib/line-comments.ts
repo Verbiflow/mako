@@ -11,7 +11,7 @@ import type { CommentDetail, ContextInput } from "@/lib/context-detail"
  */
 
 /** The diff engine's names for a diff's two sides. */
-export type DiffSide = "additions" | "deletions"
+type DiffSide = "additions" | "deletions"
 
 /** A picked range of lines; the diff engine's `SelectedLineRange` fits it. */
 export interface LineRange {
@@ -218,7 +218,7 @@ export function diffCommentDetails({ path, base, diff, range, comment = "" }: {
 }
 
 /** One end of a picked range, where its field sits. */
-export interface PickEnd {
+interface PickEnd {
   lineNumber: number
   side: DiffSide
 }

@@ -72,7 +72,7 @@ export function IssueGlyph({ issue }: { issue: BoardIssue }) {
  * `✓ 7`, `✕ 2/7`, a turning `3/7` while they run; nothing when the head reports none or wasn't read. `passed` false
  * leaves out checks that all passed, where the row's glyph and section already say so.
  */
-export function ChecksCell({ pull, passed = true }: { pull: BoardPull; passed?: boolean }) {
+function ChecksCell({ pull, passed = true }: { pull: BoardPull; passed?: boolean }) {
   if (pull.state !== "open") return null
   const words = checksWords(pull.checks)
   if (!words || (!passed && words.tone === "positive")) return null
@@ -115,7 +115,7 @@ function StartThread({ onStart }: { onStart: () => void }) {
 }
 
 /** How many Threads are linked to an issue (`thread-issues.ts`); nothing when none are. */
-export function IssueThreadsCell({ issue }: { issue: BoardIssue }) {
+function IssueThreadsCell({ issue }: { issue: BoardIssue }) {
   if (!issue.threads) return null
   const words = `${issue.threads} ${issue.threads === 1 ? "Thread" : "Threads"}`
   return (

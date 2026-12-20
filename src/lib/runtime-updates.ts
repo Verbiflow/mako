@@ -184,7 +184,7 @@ export function runtimeRowView(
 }
 
 /** A vendor release newer than the build this Mako runs, in the row's words. */
-export function releasedWords(info: HarnessUpdateInfo): string | undefined {
+function releasedWords(info: HarnessUpdateInfo): string | undefined {
   if (!info.newerRelease) return undefined
   return `${info.releaseOf ? `${info.releaseOf} ` : ""}${info.newerRelease} is out · Mako is checking it`
 }
@@ -209,29 +209,9 @@ export function runtimeRows(
     .sort(([left], [right]) => left.localeCompare(right))
 }
 
-/** The oldest installed reading among the rows, for the card's "checked … ago". */
-export function runtimeCheckedAt(
-  updates: HarnessUpdates | null
-): number | undefined {
-  let oldest: number | undefined
-  for (const [, info] of runtimeRows(updates)) {
-    if (!info.checkedAt) return undefined
-    oldest =
-      oldest === undefined ? info.checkedAt : Math.min(oldest, info.checkedAt)
-  }
-  return oldest
-}
-
 /** Whether any row is being read or updated right now. */
 export function runtimeBusy(updates: HarnessUpdates | null): boolean {
   return Object.values(updates ?? {}).some((info) => info.phase !== undefined)
-}
-
-/** The runtimes with a newer public version than the one installed. */
-export function runtimesBehind(updates: HarnessUpdates | null): string[] {
-  return runtimeRows(updates)
-    .filter(([, info]) => versionBehind(info.installed, info.latest) === true)
-    .map(([provider]) => provider)
 }
 
 /**

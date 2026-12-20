@@ -19,7 +19,7 @@ import type { AuthorizationServerMetadata } from "@modelcontextprotocol/sdk/shar
  * refresh at a time a server; no harness, window, log, proposal or transcript holds one. Sign out and removal delete the
  * record before they revoke, so a revocation that fails never leaves a token kept.
  */
-export interface McpOAuthDeps {
+interface McpOAuthDeps {
   secrets: Pick<Secrets, "read" | "write" | "delete">
   /** Opens the person's default browser (`presentMachine.openUrl`); a host without one says so in the log. */
   openUrl(url: string): Promise<void>

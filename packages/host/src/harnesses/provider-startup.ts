@@ -22,7 +22,7 @@ import { killedForMemory, MEMORY_KILL } from "./provider-process.js"
  * already finished, and whether the process is still alive, which is the
  * difference between "install is broken" and "retry".
  */
-export interface StartupProcess extends EventEmitter {
+interface StartupProcess extends EventEmitter {
   readonly exitCode: number | null
   readonly signalCode: NodeJS.Signals | null
   readonly stdout: EventEmitter
@@ -42,7 +42,7 @@ export interface StartupWatchOptions {
   awake?: () => number
 }
 
-export interface StartupStepReport {
+interface StartupStepReport {
   name: string
   ms: number
   outcome: "done" | "silent" | "timed-out" | "exited" | "failed"

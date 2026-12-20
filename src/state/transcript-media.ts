@@ -7,7 +7,7 @@ import { acpStore } from "@/state/acp-state"
 import { hostConnectionStore } from "@/state/host-connection"
 
 /** A file a transcript shows, as it's asked of the conversation that owns it. */
-export interface TranscriptFileRead {
+interface TranscriptFileRead {
   path: string
   threadPath?: string
   liveId?: string

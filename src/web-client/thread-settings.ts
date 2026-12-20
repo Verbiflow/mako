@@ -32,7 +32,7 @@ export function riskyMode(mode: LiveSessionMode | undefined): boolean {
   return mode?.access === "full"
 }
 
-export interface EffortChoice {
+interface EffortChoice {
   value: SettingValue
   label: string
 }
@@ -45,7 +45,7 @@ export interface EffortChoice {
  * - `fixed`: this model has one that can't be chosen here (a running session that doesn't report it, or one level).
  * - `choose`: the levels this model offers, least to most, and the one in effect.
  */
-export type EffortControl =
+type EffortControl =
   | { kind: "none" }
   | { kind: "absent"; model: string }
   | { kind: "fixed"; label: string | undefined; reason: string | undefined }
@@ -69,7 +69,7 @@ function effortValue(reading: SettingsReading, option: ModelOption): SettingValu
 }
 
 /** The chip's reading: the model, its effort as a soft suffix, and whether the access is the risky one. */
-export interface ChipReading {
+interface ChipReading {
   model: string
   effort: string | undefined
   risky: boolean

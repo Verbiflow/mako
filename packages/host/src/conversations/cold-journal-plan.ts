@@ -25,7 +25,7 @@ export interface ColdJournalInput {
   now: number
 }
 
-export type ColdJournalPlan =
+type ColdJournalPlan =
   | { state: "keep"; reason: "unowned" | "active" | "unsupported" | "unreadable" }
   | { state: "keep"; reason: "no-journal-backup"; manifest: ColdJournalManifest }
 

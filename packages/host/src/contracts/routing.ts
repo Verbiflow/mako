@@ -8,14 +8,14 @@ import { z } from "zod"
  */
 
 export const ROUTE_LEVELS = ["clear", "likely", "unsure", "none"] as const
-export type RouteLevel = (typeof ROUTE_LEVELS)[number]
+type RouteLevel = (typeof ROUTE_LEVELS)[number]
 
 /** The fewest words a draft has before it's worth routing: shorter ones say too little to place. */
 export const ROUTE_MIN_WORDS = 6
 /** The longest the router waits for the model; past it the answer is `unsure`, and the work goes where it would. */
 export const ROUTE_TIMEOUT_MS = 4_000
 /** The most of a task's words the router reads. */
-export const ROUTE_TASK_CHARS = 4_000
+const ROUTE_TASK_CHARS = 4_000
 
 /** One Apex as the router reads it: who it is, what it handles, where it works and what it took lately. */
 export interface RouteApex {
@@ -30,7 +30,7 @@ export interface RouteApex {
 }
 
 /** Where a task came from: the person's composer, an automation's schedule or commit, or an event the account took. */
-export const ROUTE_SOURCES = ["composer", "automation", "github", "slack", "linear", "sentry", "webhook"] as const
+const ROUTE_SOURCES = ["composer", "automation", "github", "slack", "linear", "sentry", "webhook"] as const
 export type RouteSource = (typeof ROUTE_SOURCES)[number]
 
 /**
@@ -50,7 +50,7 @@ export interface RecentRoute {
 export const ROUTE_RECENT = 5
 
 /** What the router is asked: the task, where it came from, and the Apexes it may go to. */
-export interface RouteInput {
+interface RouteInput {
   task: string
   source: RouteSource
   /** The project folder the task is for, when known: Apexes in other folders are ruled out before the model reads. */
@@ -68,7 +68,6 @@ export const RouteVerdictSchema = z.lazy(() => z.object({
   why: z.string(),
   cluster: z.string(),
 }))
-export type RouteVerdict = z.infer<typeof RouteVerdictSchema>
 
 export const ROUTE_VERDICT_JSON_SCHEMA = {
   type: "object",
@@ -157,7 +156,7 @@ export const DESCRIBE_JSON_SCHEMA = {
 export const ROUTED_TO_THREAD = "thread"
 
 /** Who put a task where it is: the router, the person (a correction), or the Apex that handed it on. */
-export const RoutedOwnerSchema = z.lazy(() => z.object({
+const RoutedOwnerSchema = z.lazy(() => z.object({
   /** The Apex's Thread, or `thread`. */
   to: z.string().min(1).max(200),
   /** Its name then, as the line says it. */
@@ -265,22 +264,6 @@ export interface RoutedSend {
 export type RouteMove = { to: string } | { to: typeof ROUTED_TO_THREAD }
 
 export type RouteMoved = { record: RoutingRecord } | { refused: string }
-
-/** The routing host calls, each `mako:routing-<verb>`. */
-export const ROUTING_CALLS = {
-  /** `(conversation)`: the records whose task is in that conversation, oldest first. */
-  of: "mako:routing-of",
-  /** `(send: RoutedSend)`: the composer's routed send, or its chip taken off. */
-  sent: "mako:routing-sent",
-  /** `(key, move: RouteMove)`: the person sends a routed task elsewhere; the record keeps the correction. */
-  move: "mako:routing-move",
-  /** `()`: clusters of unowned work that propose a new Apex. */
-  clusters: "mako:routing-clusters",
-  /** `(key)`: the person waved a cluster's proposal off, for 30 days. */
-  mute: "mako:routing-mute",
-  /** `(key)`: a description drafted for the new Apex a cluster proposes; null without a utility model. */
-  draft: "mako:routing-cluster-draft",
-} as const
 
 /** Whether a record's task is, or was before a move, the message `request` in `conversation`. */
 export function routedAt(record: Pick<RoutingRecord, "conversation" | "request" | "was">, conversation: string, request?: string): boolean {

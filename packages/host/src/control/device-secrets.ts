@@ -45,22 +45,22 @@ const CookieSchema = z.lazy(() => z.object({
   httpOnly: z.boolean().optional(),
   sameSite: z.string().nullable().optional(),
 }))
-export type CopiedCookie = z.infer<typeof CookieSchema>
+type CopiedCookie = z.infer<typeof CookieSchema>
 
 const OpenedSchema = z.lazy(() => z.object({ browser: z.string(), tab: z.string(), generation: z.string(), lease: z.string() }).loose())
 const CookiesListedSchema = z.lazy(() => z.object({ cookies: z.array(CookieSchema) }).loose())
 const EvaluatedSchema = z.lazy(() => z.object({ result: z.object({ value: z.string().optional() }).loose() }).loose())
 const StorageSchema = z.lazy(() => z.array(z.tuple([z.string(), z.string()])))
 export const SiteCopySchema = z.lazy(() => z.object({ site: z.string(), cookies: z.array(CookieSchema), localStorage: z.array(z.tuple([z.string(), z.string()])) }))
-export type SiteCopy = z.infer<typeof SiteCopySchema>
+type SiteCopy = z.infer<typeof SiteCopySchema>
 export const CredentialCopySchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("aws"), profile: z.string(), accessKeyId: z.string(), secretAccessKey: z.string(), sessionToken: z.string().optional(), expiration: z.string().optional(), region: z.string().optional() }),
   z.object({ kind: z.literal("gh"), host: z.string(), token: z.string() }),
 ]))
-export type CredentialCopy = z.infer<typeof CredentialCopySchema>
+type CredentialCopy = z.infer<typeof CredentialCopySchema>
 
 /** One control command in the calling Thread's session on this device: the person's browser, through Mako's control. */
-export type SessionCall = (command: JsonObject) => Promise<JsonValue>
+type SessionCall = (command: JsonObject) => Promise<JsonValue>
 
 /**
  * The device's side of a site's copy: a task tab on the site opened in the person's browser (the one chosen in

@@ -118,7 +118,7 @@ export function outline(value: JsonValue): string {
   return `{${Object.entries(fields).map(([key, field]) => `${key}: ${kind(field)}`).join(", ")}}`
 }
 
-export type AgyUsageReading =
+type AgyUsageReading =
   | { kind: "read"; usage: Extract<AccountUsage, { status: "ok" }> }
   /** agy printed something other than its quota: `seen` outlines what, for the log. */
   | { kind: "unread"; seen: string }
@@ -143,7 +143,7 @@ export function parseAgyUsage(stdout: string): AgyUsageReading {
 }
 
 /** What running `agy usage --json` gave: what it printed, or the failure it ended on. */
-export type AgyUsageRun = { stdout: string } | { failed: string; stderr: string }
+type AgyUsageRun = { stdout: string } | { failed: string; stderr: string }
 
 /** `agy usage --json` under the account's environment, with agy's own updater held back: Mako installs agy's updates. */
 export function runAgyUsage(executable: string, env: NodeJS.ProcessEnv): Promise<AgyUsageRun> {

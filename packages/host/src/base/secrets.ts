@@ -403,7 +403,7 @@ export const SECRET_READ_FORMATS = [1, 2] as const
  * The format new records are written in. It stays 1 until the oldest build that may still open this store (the app's
  * rollback floor) reads format 2; raising it then is the whole migration, since records move as they're rewritten.
  */
-export const SECRET_WRITE_FORMAT: (typeof SECRET_READ_FORMATS)[number] = 1
+const SECRET_WRITE_FORMAT: (typeof SECRET_READ_FORMATS)[number] = 1
 
 const FileRecordSchema = z.lazy(() => z.object({
   format: z.union([z.literal(1), z.literal(2)]),
@@ -560,13 +560,13 @@ export function fileSecrets(root: string, sealer: SecretSealer): Secrets {
 }
 
 /** A record the rotation couldn't open, moved out of the store to quarantine: what it was, never its value. */
-export interface QuarantinedRecord {
+interface QuarantinedRecord {
   readonly kind: SecretKind
   readonly name: string
   readonly reason: string
 }
 
-export interface RotationReport {
+interface RotationReport {
   /** Records re-sealed under the new key. */
   moved: number
   /** Records that couldn't be opened, each moved to `<root>/quarantine`. */
@@ -723,7 +723,7 @@ export interface LegacyFiles {
   names(kind: SecretKind): Promise<string[]>
 }
 
-export interface LegacySecretFiles extends LegacyFiles {
+interface LegacySecretFiles extends LegacyFiles {
   /** LEGACY: the `safeStorage` that sealed them, read only to move them into the store. */
   encryption: LegacySafeStorage
 }

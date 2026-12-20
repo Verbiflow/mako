@@ -17,6 +17,7 @@ import type {
 import { ChildTranscriptsSchema, type ChildTranscripts } from "./children.js"
 import { KeptRestoreSchema, type KeptRestore } from "./kept-restore.js"
 import { ForeignWritesSchema, InstalledReadingSchema, type ForeignWrites, type InstalledReading } from "./record-writers.js"
+import { isBooleanValue, isJsonObject, readNumber, readString, type JsonObject, type JsonValue } from "./json-value.js"
 
 export { LineAssembler } from "./line-assembler.js"
 
@@ -40,13 +41,6 @@ export interface DaemonStats {
   observations?: number
   cpuUserMicros?: number
   cpuSystemMicros?: number
-}
-
-type JsonScalar = boolean | number | string | null
-type JsonValue = JsonScalar | JsonRecord | JsonValue[]
-
-export interface JsonRecord {
-  [key: string]: JsonValue | undefined
 }
 
 export type DaemonRequestFrame =
@@ -258,7 +252,7 @@ export type PendingRequest =
   | ColdRecordsPending
   | AckPending
 
-export type ParsedDaemonResponse =
+type ParsedDaemonResponse =
   | { kind: "ping"; pending: PingPending; result: DaemonStats }
   | { kind: "list"; pending: ListPending; result: ThreadRef[] }
   | { kind: "open"; pending: OpenPending; result: Thread | null }
@@ -331,16 +325,16 @@ export function refusedRequest(raw: string): RefusedRequest {
   return { id, op, why: issue ? `${issue.path.join(".") || "its arguments"}: ${issue.message}` : "its arguments don't read" }
 }
 
-export function parseJsonRecord(raw: string): JsonRecord | null {
+export function parseJsonRecord(raw: string): JsonObject | null {
   try {
     const value: JsonValue = JSON.parse(raw)
-    return isJsonRecord(value) ? value : null
+    return isJsonObject(value) ? value : null
   } catch {
     return null
   }
 }
 
-export function readDaemonFrameId(record: JsonRecord): number | undefined {
+export function readDaemonFrameId(record: JsonObject): number | undefined {
   return readNumber(record, "id")
 }
 
@@ -521,7 +515,7 @@ export function parseDaemonRequest(raw: string): DaemonRequestFrame | null {
 }
 
 export function parseDaemonResponse(
-  record: JsonRecord,
+  record: JsonObject,
   pending: PendingRequest
 ): ParsedDaemonResponse | null {
   const ok = readBoolean(record, "ok")
@@ -613,7 +607,7 @@ export function parseDaemonResponse(
   }
 }
 
-export function parseDaemonEvent(record: JsonRecord): DaemonEvent | null {
+export function parseDaemonEvent(record: JsonObject): DaemonEvent | null {
   const event = readString(record, "event")
   switch (event) {
     case "added":
@@ -646,7 +640,7 @@ export function parseDaemonEvent(record: JsonRecord): DaemonEvent | null {
 }
 
 function parseDaemonStats(value: JsonValue | undefined): DaemonStats | null {
-  if (!isJsonRecord(value)) return null
+  if (!isJsonObject(value)) return null
   const pid = readNumber(value, "pid")
   const startedAt = readNumber(value, "startedAt")
   const sessions = readNumber(value, "sessions")
@@ -679,7 +673,7 @@ function parseDaemonStats(value: JsonValue | undefined): DaemonStats | null {
 }
 
 function parseThread(value: JsonValue | undefined): Thread | null {
-  if (!isJsonRecord(value)) return null
+  if (!isJsonObject(value)) return null
   const ref = parseThreadRef(value.ref)
   const entries = parseArray(value.entries, parseEntry)
   if (!ref || !entries) return null
@@ -697,7 +691,7 @@ function parseUnread(value: JsonValue | undefined): UnreadRecord[] | undefined {
 }
 
 function parseThreadPage(value: JsonValue | undefined): ThreadPage | null {
-  if (!isJsonRecord(value)) return null
+  if (!isJsonObject(value)) return null
   const ref = parseThreadRef(value.ref)
   const entries = parseArray(value.entries, parseEntry)
   const start = readNumber(value, "start")
@@ -752,33 +746,7 @@ function parseArray<T>(
   return parsed
 }
 
-function isJsonRecord(value: JsonValue | undefined): value is JsonRecord {
-  return Object.prototype.toString.call(value) === "[object Object]"
-}
-
-function isStringValue(value: JsonValue | undefined): value is string {
-  return Object.prototype.toString.call(value) === "[object String]"
-}
-
-function isNumberValue(value: JsonValue | undefined): value is number {
-  return Object.prototype.toString.call(value) === "[object Number]"
-}
-
-function isBooleanValue(value: JsonValue | undefined): value is boolean {
-  return Object.prototype.toString.call(value) === "[object Boolean]"
-}
-
-function readString(record: JsonRecord, key: string): string | undefined {
-  const value = record[key]
-  return isStringValue(value) ? value : undefined
-}
-
-function readNumber(record: JsonRecord, key: string): number | undefined {
-  const value = record[key]
-  return isNumberValue(value) && Number.isFinite(value) ? value : undefined
-}
-
-function readBoolean(record: JsonRecord, key: string): boolean | undefined {
+function readBoolean(record: JsonObject, key: string): boolean | undefined {
   const value = record[key]
   return isBooleanValue(value) ? value : undefined
 }

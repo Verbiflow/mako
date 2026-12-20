@@ -23,8 +23,8 @@ export async function sharedEntries(previous: readonly Entry[], next: Entry[]): 
   let until = performance.now() + COMPARE_SLICE_MS
   const length = Math.min(previous.length, next.length)
   for (let index = 0; index < length; index++) {
-    const before = previous[index]!
-    if (before !== next[index] && sameEntry(before, next[index]!)) (shared ??= [...next])[index] = before
+    const before = previous[index]
+    if (before !== next[index] && sameEntry(before, next[index])) (shared ??= [...next])[index] = before
     if (performance.now() >= until) {
       await new Promise((resolve) => setImmediate(resolve))
       until = performance.now() + COMPARE_SLICE_MS
@@ -38,8 +38,8 @@ export function* sharedBase(previous: ThreadPage, next: ThreadPage): Steps<Threa
   let shared: Entry[] | undefined
   const length = Math.min(previous.entries.length, next.entries.length)
   for (let index = 0; index < length; index++) {
-    const before = previous.entries[index]!
-    if (before !== next.entries[index] && sameEntry(before, next.entries[index]!)) (shared ??= [...next.entries])[index] = before
+    const before = previous.entries[index]
+    if (before !== next.entries[index] && sameEntry(before, next.entries[index])) (shared ??= [...next.entries])[index] = before
     if (index % 256 === 255) yield
   }
   return shared ? { ...next, entries: shared } : next

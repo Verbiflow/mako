@@ -1,13 +1,6 @@
 import type { UnreadReport, UnreadRow } from "@mako/host/contracts/unread-records"
 import type { MessageOrigin } from "@/lib/types"
-
-/**
- * The words Settings › Maintenance uses for records Mako couldn't read.
- * Kept React-free so they can be checked without a renderer. Every number
- * carries its noun.
- */
-
-const plural = (count: number, noun: string, many = `${noun}s`) => `${count.toLocaleString()} ${count === 1 ? noun : many}`
+import { plural } from "@/lib/format"
 
 /** The line under the section's title: what the counts are, and how many. */
 export function unreadSummary(report: Pick<UnreadReport, "rows" | "records" | "sessions" | "unattributed">): string {
@@ -20,7 +13,7 @@ export function unreadSummary(report: Pick<UnreadReport, "rows" | "records" | "s
   return `Mako couldn't read ${parts.join(" and ")}, shown by the harness version that wrote them.${unknown}`
 }
 
-export interface UnreadRowWords {
+interface UnreadRowWords {
   version: string
   /** Where the version comes from, for its tip. */
   versionDetail: string

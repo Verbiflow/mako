@@ -5,13 +5,25 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
-import { WorkspaceGit, waitForIndexWrites } from "@mako/host/git/workspace-git"
+import { WorkspaceGit } from "@mako/host/git/workspace-git"
 import { Git, draftCommit, type JsonSchema } from "@mako/git"
 import { AgentHost } from "@mako/host/workspaces/agent-host"
 import type { GitStatus } from "@mako/host/contracts/git-workspace-search"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { ArtifactPreviews } from "@mako/host/workspaces/artifact-previews"
 import { childBackend } from "@mako/host/workspaces/watch-backend"
+
+/** Resolves once every Git write queued for `root` has finished, or rejects when `signal` aborts first. */
+async function waitForIndexWrites(git: Git, root: string, signal: AbortSignal): Promise<void> {
+  const repository = await git.openRepository(root, signal)
+  if (!repository) throw new Error("This folder is not a Git repository")
+  signal.throwIfAborted()
+  await new Promise<void>((resolve, reject) => {
+    const abort = () => reject(signal.reason)
+    signal.addEventListener("abort", abort, { once: true })
+    repository.settled().then(resolve, resolve).finally(() => signal.removeEventListener("abort", abort))
+  })
+}
 
 const gitRunner = new Git()
 

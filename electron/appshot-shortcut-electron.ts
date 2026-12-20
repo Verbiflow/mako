@@ -172,14 +172,14 @@ export async function readSystemShortcuts(): Promise<readonly SystemShortcut[]> 
 }
 
 /** What the checks say of a chord: a clash, nothing they can see (`failed` when the probe couldn't run), or `busy`: its modifiers were down, so nothing was registered. */
-export type ChordCheck = { clash: ChordClash | null; failed: boolean } | { busy: true }
+type ChordCheck = { clash: ChordClash | null; failed: boolean } | { busy: true }
 
 /**
  * The probe's word on `chord`: one of macOS's hidden shortcuts, held
  * exclusively elsewhere, or nothing it can see. With `guard`, nothing is
  * registered while any of the chord's modifiers is down.
  */
-export async function probeChord(chord: string, guard = false): Promise<ChordCheck> {
+async function probeChord(chord: string, guard = false): Promise<ChordCheck> {
   const hotKey = carbonHotKeyOf(chord)
   if (!hotKey) return { clash: null, failed: false }
   const flags = guard ? FLAG_OF_CARBON.reduce((all, [carbon, flag]) => (hotKey.modifiers & carbon ? all | flag : all), 0) : 0
@@ -197,7 +197,7 @@ export async function probeChord(chord: string, guard = false): Promise<ChordChe
 }
 
 /** Every check of a chord: the rules over macOS's shortcuts as this Mac has them, then the probe. */
-export async function checkChord(chord: string, guard = false): Promise<ChordCheck> {
+async function checkChord(chord: string, guard = false): Promise<ChordCheck> {
   const clash = chordClash(chord, await readSystemShortcuts())
   return clash ? { clash, failed: false } : probeChord(chord, guard)
 }
@@ -235,7 +235,7 @@ const ACTIVATIONS_KEPT = 8
 /** Hints dismissed, by keys and app, kept at most this many. */
 const DISMISSED_KEPT = 32
 
-export interface AppshotShortcutHolderOptions {
+interface AppshotShortcutHolderOptions {
   /** Told whenever what Settings and Diagnostics show of the shortcut changes. */
   onWatch?: (watch: AppshotShortcutWatch) => void
   /** Told when another app came to the front right after a press, unless the person dismissed that hint for those keys and that app. */

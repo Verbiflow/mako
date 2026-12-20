@@ -21,7 +21,7 @@ export function catalogGeneration(db: DatabaseSync): void {
       db.exec(`CREATE TRIGGER IF NOT EXISTS ${table}_${event.toLowerCase()}_generation AFTER ${event} ON ${table} BEGIN UPDATE catalog_generation SET n = n + 1 WHERE id = 1; END`)
   }
 }
-export const GENERATION_READ = "SELECT n FROM catalog_generation WHERE id = 1"
+const GENERATION_READ = "SELECT n FROM catalog_generation WHERE id = 1"
 export const readGeneration = (db: DatabaseSync) => GenerationSchema.parse(db.prepare(GENERATION_READ).get()).n
 
 /** A write the catalog hands its writer: its statements, run in one transaction. */

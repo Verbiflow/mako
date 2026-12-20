@@ -150,7 +150,7 @@ export function connectionLost(result: SdkRunResult): boolean {
 }
 
 /** A run the SDK's retry loop gave up on after re-running it. */
-export function retriesExhausted(result: SdkRunResult): boolean {
+function retriesExhausted(result: SdkRunResult): boolean {
   return result.status === "error" && !!result.error &&
     (TRANSPORT_RETRIES_EXHAUSTED_MESSAGE.test(result.error.message) || RESUMES_MADE_NO_PROGRESS_MESSAGE.test(result.error.message))
 }
@@ -164,7 +164,7 @@ export function retriesExhausted(result: SdkRunResult): boolean {
  * on screen. A transport give-up stays a failure, because those retries
  * resend the action and re-run its tools.
  */
-export function resumesFailedAfterAnswer(result: SdkRunResult): boolean {
+function resumesFailedAfterAnswer(result: SdkRunResult): boolean {
   return result.status === "error" && result.turnEnded === true && RESUMES_MADE_NO_PROGRESS_MESSAGE.test(result.error?.message ?? "")
 }
 
@@ -227,7 +227,7 @@ function settleTurn(engine: Engine, live: Live, outcome: CursorTurnOutcome, erro
   live.turn = null
   const decoded = live.decoder.finish(outcome, error, settled)
   if (observed)
-    for (const item of decoded) if (item.kind === "update") live.stream?.drawn(JSON.parse(JSON.stringify(item.update)))
+    for (const item of decoded) if (item.kind === "update") live.stream?.drawn(item.update)
   deliver(engine, live, decoded)
 }
 
@@ -656,7 +656,7 @@ export function createCursorSdkDriver(dependencies: CursorSdkDriverDependencies)
         if (live.state.status === "running") {
           settleTurn(engine, live, "error", ended, undefined, true)
           const failed = messageEvent(TURN_FAILED, ended, "error")
-          live.stream?.drawn(JSON.parse(JSON.stringify({ kind: "event", ...failed })))
+          live.stream?.drawn({ kind: "event", ...failed })
           engine.event(live, failed)
         }
         stop(engine, live)

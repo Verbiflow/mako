@@ -1,7 +1,5 @@
 import { chunk } from "@/lib/code-chunk"
 
-export { chunk }
-
 /** A Thread's transcript: read as soon as the list has painted, and drawn by its screen in the frame it's opened. */
 export const transcriptChunk = chunk(() => import("./live-session"))
 

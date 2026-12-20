@@ -26,7 +26,7 @@ export function filePolicyHeaders(mimeType: string | undefined): FilePolicyHeade
 }
 
 /** The headers a served file carries for its type; media has no policy at all. */
-export interface FilePolicyHeaders {
+interface FilePolicyHeaders {
   "x-content-type-options": "nosniff"
   "content-security-policy"?: typeof SVG_POLICY | typeof PAGE_POLICY | typeof INERT_POLICY
 }

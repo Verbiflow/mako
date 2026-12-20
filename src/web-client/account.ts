@@ -4,7 +4,7 @@ import { z } from "zod"
 import { GatewayError, type Gateway } from "./gateway"
 
 /** A project the account can start a cloud Thread in: a repository its Macs offered, or one a cloud Thread was made in. */
-export interface WebProject {
+interface WebProject {
   url: string
   name: string
   /** When a Thread was last started in it, or it was last offered, in ISO time. */

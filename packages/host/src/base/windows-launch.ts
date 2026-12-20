@@ -14,7 +14,7 @@ const { dirname, extname, isAbsolute, join, resolve } = win32
  * only by its whole path, with delayed expansion off (`/v:off`), and no word may hold a line break or NUL, which
  * cmd.exe would end the command at, dropping what follows or running it as another.
  */
-export interface WindowsLaunch {
+interface WindowsLaunch {
   file: string
   args: string[]
   /** The arguments are one command line already quoted for cmd.exe: Node must pass them as they are. */

@@ -20,7 +20,7 @@ const GrokBackgroundTask = z.lazy(() => z.object({
   exit_code: z.number().nullish(),
   signal: z.string().nullish(),
 }))
-export const GrokBackgroundTasksSchema = z.lazy(() => z.object({
+const GrokBackgroundTasksSchema = z.lazy(() => z.object({
   sessionId: z.string(),
   update: z.object({
     sessionUpdate: z.literal("background_tasks"),

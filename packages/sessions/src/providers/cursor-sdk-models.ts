@@ -16,13 +16,13 @@ import {
  * sets. This is the SDK's `ModelListItem` reduced to the fields Mako reads;
  * it is declared here so the pure catalog never imports the SDK.
  */
-export interface CursorSdkModelParameter {
+interface CursorSdkModelParameter {
   id: string
   displayName?: string
   values: readonly { value: string; displayName?: string }[]
 }
 
-export interface CursorSdkModelVariant {
+interface CursorSdkModelVariant {
   params: readonly { id: string; value: string }[]
   displayName: string
   description?: string

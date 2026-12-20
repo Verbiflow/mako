@@ -13,7 +13,7 @@ export interface ProposalStore<P extends ProposalCore> {
 }
 
 /** What one kind of proposal supplies; the lifecycle is `ConfigProposals`'. */
-export interface ProposalKindApi<P extends ProposalCore> {
+interface ProposalKindApi<P extends ProposalCore> {
   /** Its name, in the log. */
   name: string
   /** The fingerprint of what it changes, as it is now; undefined where there's none (a create's target, a delete's after). */
@@ -254,7 +254,7 @@ export class RemovalHold {
 }
 
 /** One kind's proposals as the Inbox's card reads and decides them. */
-export interface ProposalCardKind<P extends ProposalCore> {
+interface ProposalCardKind<P extends ProposalCore> {
   /** Its proposals, read from their file. */
   ready(): Promise<ConfigProposals<P>>
   /** What its card shows. */

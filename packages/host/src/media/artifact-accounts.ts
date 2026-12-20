@@ -8,7 +8,7 @@ import type { ArtifactBlobAnswer, ArtifactBlobRequest } from "../contracts/artif
 import type { ArtifactAccount, ArtifactFile } from "./run-artifacts.js"
 
 /** Where a cloud machine reaches the account, and as whom: its machine's link. */
-export type MachineArtifactLink = { gatewayUrl: string; machine: string; credential: string }
+type MachineArtifactLink = { gatewayUrl: string; machine: string; credential: string }
 
 /** How long a call waits for the account's answer; a file's upload gets this plus its bytes at a slow link's pace. */
 const CALL_MS = 30_000
@@ -59,7 +59,7 @@ export function machineArtifactAccount(link: () => MachineArtifactLink | null, o
 }
 
 /** What a device's artifacts go through: its Mako account, on its own connection token. */
-export type DeviceArtifactCloud = {
+type DeviceArtifactCloud = {
   accountHeard?(): boolean
   artifactKeep?(thread: string, parent: string | undefined): Promise<ArtifactKeep>
   /** One request on a file's blob path, on the device's token (`ArtifactBlobRequest`), its file's SHA-256 first. */

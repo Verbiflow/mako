@@ -12,7 +12,7 @@ export interface PaletteRequest {
   scope?: PaletteScope
 }
 
-export type PaletteShowStep =
+type PaletteShowStep =
   | { kind: "close" }
   /** `fresh`: it was closed, so it opens with nothing typed, as of now. `clearQuery`: a scope asked for starts empty. */
   | { kind: "show"; category: PaletteCategory; scope: PaletteScope | undefined; fresh: boolean; clearQuery: boolean }
@@ -28,10 +28,10 @@ export function paletteShowStep(held: { open: boolean; category: PaletteCategory
 }
 
 /** The desk commands whose chords work the palette itself rather than closing it. */
-export const PALETTE_CHORDS: ReadonlySet<string> = new Set(["view.command-palette", "view.quick-open", "model.pick"])
+const PALETTE_CHORDS: ReadonlySet<string> = new Set(["view.command-palette", "view.quick-open", "model.pick"])
 
 /** A key as the palette reads it. */
-export interface PaletteKey {
+interface PaletteKey {
   key: string
   metaKey: boolean
   ctrlKey: boolean
@@ -40,7 +40,7 @@ export interface PaletteKey {
 }
 
 /** Where the palette stands as a key lands. */
-export interface PaletteKeyState {
+interface PaletteKeyState {
   /** Nothing typed. */
   empty: boolean
   /** The caret at the end of what's typed. */
@@ -53,7 +53,7 @@ export interface PaletteKeyState {
   active: boolean
 }
 
-export type PaletteKeyStep =
+type PaletteKeyStep =
   | { kind: "close" }
   | { kind: "leave-scope" }
   | { kind: "move"; by: 1 | -1 }
@@ -112,7 +112,7 @@ export interface PaletteExtrasContext {
 }
 
 /** The rows the palette makes from what's typed. */
-export interface PaletteExtraRows {
+interface PaletteExtraRows {
   openProject: (raw: string) => PaletteItem
   searchConversations: (raw: string) => PaletteItem
   newThread: (raw: string, scope: PaletteScope | undefined) => PaletteItem

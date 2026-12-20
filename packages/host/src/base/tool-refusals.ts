@@ -41,7 +41,7 @@ export interface ToolCallTold {
   code?: string
 }
 
-export interface ToolRefusalLine {
+interface ToolRefusalLine {
   at: string
   door: ToolDoor
   tool: string
@@ -152,7 +152,7 @@ async function append(path: string, line: string): Promise<void> {
   await appendFile(path, line, "utf8")
 }
 
-export interface RefusalTally {
+interface RefusalTally {
   tool: string
   code: string
   /** Refused or failed calls. */

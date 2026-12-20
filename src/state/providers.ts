@@ -9,7 +9,7 @@ import { pageRefetch } from "@/state/view-refetch"
 import { DESK_SCOPE } from "@/state/desk-refetch"
 import type { ViewRefetch } from "@/lib/view-refetch"
 
-export interface DaemonInfo {
+interface DaemonInfo {
   pid: number
   startedAt: number
   sessions: number

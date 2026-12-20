@@ -1,4 +1,5 @@
 import { hostProbe } from "../base/host-command.js"
+import { physicalFootprints, type ProcessFootprint } from "../base/process-footprint.js"
 import type { JournalWriterFootprint, MakoFootprint, MakoProcess, RescanFootprint, WatchFootprint } from "../contracts/mako-footprint.js"
 import type { MethodTable } from "../base/methods.js"
 
@@ -43,20 +44,47 @@ export function processRows(stdout: string): ProcessRow[] {
   return rows
 }
 
+type HostPlace = { pid: number; ppid: number; inApp: boolean }
+
+function childrenOf(rows: readonly ProcessRow[]): Map<number, ProcessRow[]> {
+  const children = new Map<number, ProcessRow[]>()
+  for (const row of rows) {
+    const siblings = children.get(row.ppid)
+    if (siblings) siblings.push(row)
+    else children.set(row.ppid, [row])
+  }
+  return children
+}
+
+/** The pids `makoProcesses` counts: the app and its helpers, the host and everything under it. */
+export function makoPids(rows: readonly ProcessRow[], host: HostPlace): number[] {
+  const children = childrenOf(rows)
+  const pids = new Set(host.inApp && rows.some((row) => row.pid === host.ppid) ? [host.ppid, ...(children.get(host.ppid) ?? []).map((row) => row.pid)] : [])
+  const stack = [host.pid]
+  while (stack.length) {
+    const pid = stack.pop()!
+    if (pids.has(pid) && pid !== host.pid) continue
+    pids.add(pid)
+    for (const child of children.get(pid) ?? []) stack.push(child.pid)
+  }
+  return [...pids]
+}
+
 /**
  * Mako's processes in a process table: the app that runs this host, its
  * helpers, the host and the children it runs for itself (named daemons, the
  * watcher and history children). Everything else under the host is an
- * agent or what an agent ran, counted apart.
+ * agent or what an agent ran, counted apart. Memory is each process's
+ * physical footprint from `footprints`, its resident size where it has none.
  */
 export function makoProcesses(
-  rows: readonly ProcessRow[], host: { pid: number; ppid: number; inApp: boolean }, own: ReadonlyMap<number, string>,
+  rows: readonly ProcessRow[], host: HostPlace, own: ReadonlyMap<number, string>, footprints: ReadonlyMap<number, ProcessFootprint> = new Map(),
 ): Pick<MakoFootprint, "processes" | "agents"> {
-  const children = new Map<number, ProcessRow[]>()
-  for (const row of rows) children.set(row.ppid, [...(children.get(row.ppid) ?? []), row])
+  const children = childrenOf(rows)
+  const memoryOf = (row: ProcessRow) => footprints.get(row.pid)?.bytes ?? row.rssKb * 1024
   const processes: MakoProcess[] = []
   const add = (row: ProcessRow, role: string) =>
-    processes.push({ pid: row.pid, role, cpuPercent: row.cpuPercent, cpuSeconds: row.cpuSeconds, residentBytes: row.rssKb * 1024 })
+    processes.push({ pid: row.pid, role, cpuPercent: row.cpuPercent, cpuSeconds: row.cpuSeconds, memoryBytes: memoryOf(row) })
   // A host run on its own (tests, `npm run host`) has a shell above it, not the app.
   const app = host.inApp ? rows.find((row) => row.pid === host.ppid) : undefined
   if (app) {
@@ -70,11 +98,11 @@ export function makoProcesses(
   }
   const self = rows.find((row) => row.pid === host.pid)
   if (self) add(self, "host")
-  const agents = { count: 0, cpuPercent: 0, residentBytes: 0 }
+  const agents = { count: 0, cpuPercent: 0, memoryBytes: 0 }
   const agent = (row: ProcessRow) => {
     agents.count++
     agents.cpuPercent += row.cpuPercent
-    agents.residentBytes += row.rssKb * 1024
+    agents.memoryBytes += memoryOf(row)
     for (const child of children.get(row.pid) ?? []) agent(child)
   }
   for (const child of children.get(host.pid) ?? []) {
@@ -96,15 +124,16 @@ export async function readProcessTable(): Promise<ProcessRow[]> {
   return processRows(stdout)
 }
 
-/** Mako's footprint on this Mac now: its processes from `ps`, and the file watching and rescans this host reports. */
+/** Mako's footprint on this Mac now: its processes from `ps` and their physical footprint, and the file watching and rescans this host reports. */
 export async function readMakoFootprint(deps: { watching: WatchFootprint; rescans: RescanFootprint | null; journalWriter?: JournalWriterFootprint; attributionFailure?: string }): Promise<MakoFootprint> {
   const rows = await readProcessTable()
   const own = new Map<number, string>()
   if (deps.watching.child?.pid) own.set(deps.watching.child.pid, "file watcher")
   if (deps.watching.historyChild?.pid) own.set(deps.watching.historyChild.pid, "history reader")
+  const host = { pid: process.pid, ppid: process.ppid, inApp: Boolean(process.versions.electron) }
   return {
     at: new Date().toISOString(),
-    ...makoProcesses(rows, { pid: process.pid, ppid: process.ppid, inApp: Boolean(process.versions.electron) }, own),
+    ...makoProcesses(rows, host, own, await physicalFootprints(makoPids(rows, host))),
     watching: deps.watching,
     rescans: deps.rescans,
     ...(deps.journalWriter && { journalWriter: deps.journalWriter }),

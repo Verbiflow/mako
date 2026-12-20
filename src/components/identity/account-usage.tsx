@@ -522,7 +522,7 @@ function SwitchMark({ account, busy }: { account: ProviderAccount; busy: boolean
   )
 }
 
-export function UsageLines({
+function UsageLines({
   usage,
   label,
   active,

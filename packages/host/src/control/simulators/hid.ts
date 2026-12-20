@@ -15,14 +15,14 @@ const BUTTON = 0x04
 const MULTI_TOUCH = 0x05
 const KEY = 0x06
 const ORIENTATION = 0x07
-export const SCREEN_CONFIG = 0x82
+const SCREEN_CONFIG = 0x82
 /** `ws`'s ready state for an open socket. */
 const OPEN = 1
 
-export type TouchPhase = "begin" | "move" | "end"
+type TouchPhase = "begin" | "move" | "end"
 
 /** A point as a fraction of the raw portrait framebuffer, what serve-sim's touches take. */
-export interface RawPoint {
+interface RawPoint {
   x: number
   y: number
 }
@@ -46,7 +46,7 @@ export function touchMessage(phase: TouchPhase, at: RawPoint): Uint8Array {
   return tagged(TOUCH, { type: phase, x: at.x, y: at.y })
 }
 
-export function pinchMessage(phase: TouchPhase, first: RawPoint, second: RawPoint): Uint8Array {
+function pinchMessage(phase: TouchPhase, first: RawPoint, second: RawPoint): Uint8Array {
   return tagged(MULTI_TOUCH, { type: phase, x1: first.x, y1: first.y, x2: second.x, y2: second.y })
 }
 
@@ -54,7 +54,7 @@ export function buttonMessage(button: "home" | "lock" | "app_switcher"): Uint8Ar
   return tagged(BUTTON, { button })
 }
 
-export function keyMessage(phase: "down" | "up", usage: number): Uint8Array {
+function keyMessage(phase: "down" | "up", usage: number): Uint8Array {
   return tagged(KEY, { type: phase, usage })
 }
 

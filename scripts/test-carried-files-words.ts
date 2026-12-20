@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import type { CarriedFilesView } from "@mako/host/contracts/cloud-carried-files"
-import { ago, carriedFilesToAsk, carriedFileState, carriedOffWords, carriedQuestionWords, listed } from "../src/lib/carried-files-words.ts"
+import { carriedFilesToAsk, carriedFileState, carriedOffWords, carriedQuestionWords, listed } from "../src/lib/carried-files-words.ts"
+import { minutesAgo as agoWords } from "../src/lib/format.ts"
 
 /**
  * A project's carried files in Mako Cloud, as Settings › Projects & Git and a Thread's first move say them
@@ -35,7 +36,7 @@ assert.equal(carriedFileState(file(".env.local", null, true), NOW), "Kept on thi
 // 3. Changed here since it went up: said, and the next move sends it.
 assert.equal(carriedFileState(file(".env.local", { savedAt: minutesAgo(60 * 26), current: false }), NOW), "Changed here · goes with the next move")
 assert.equal(carriedFileState(file(".env.local", null), NOW), "Goes with the next move")
-assert.deepEqual([ago(NOW - 5 * 60_000, NOW), ago(NOW - 3 * 3_600_000, NOW), ago(NOW - 2 * 86_400_000, NOW)], ["5 min ago", "3 hours ago", "2 days ago"])
+assert.deepEqual([agoWords(NOW - 5 * 60_000, NOW), agoWords(NOW - 3 * 3_600_000, NOW), agoWords(NOW - 2 * 86_400_000, NOW)], ["5 min ago", "3 hours ago", "2 days ago"])
 assert.equal(listed(["a", "b", "c"], "or"), "a, b or c")
 
 // 4. A Thread's first move asks once, with the files named; a project already answered isn't asked again.

@@ -7,7 +7,7 @@ import {
 } from "@mako/sessions/settings"
 
 /** A model by catalog id or alias, and the options to start it with. */
-export interface ModelPick {
+interface ModelPick {
   model: string
   options?: Readonly<Record<string, SettingValue>>
 }
@@ -35,10 +35,10 @@ export interface HarnessDefaults {
 }
 
 /** A model's option values by the catalog's option ids. */
-export type ModelOptions = Record<string, SettingValue>
+type ModelOptions = Record<string, SettingValue>
 
 /** A model from a harness's catalog and the options to run it with. */
-export interface HarnessPick {
+interface HarnessPick {
   model: SessionModel
   options: ModelOptions
 }

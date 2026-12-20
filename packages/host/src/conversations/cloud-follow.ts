@@ -36,7 +36,7 @@ export type FollowState = z.infer<typeof FollowStateSchema>
 
 const FollowAnswerSchema = z.lazy(() => z.object({ repositories: z.array(z.object({ path: z.string(), checkpoint: MoveCheckpointSchema })) }))
 
-export type CloudFollowOptions = {
+type CloudFollowOptions = {
   /** `<data root>/cloud/follow`. */
   folder: string
   /** Where moves' plans are: a followed Thread is one a move took to the cloud and nothing brought back. */

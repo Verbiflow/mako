@@ -5,7 +5,7 @@ import { DAYS, type UsageEvent } from "./scan.js"
 import { isBillingUnit } from "../contracts/usage-ledger.js"
 
 /** Where a file's last read stopped, and the reader's state there. */
-export interface FileCursor {
+interface FileCursor {
   offset: number
   state: JsonValue
   /** Why part of the file was left unread; kept while the file is in the window. */
@@ -14,6 +14,9 @@ export interface FileCursor {
 
 /** The reader of Mako's own journals, which counts a harness only while the harness's own store keeps no counts. */
 export const JOURNALS = "Mako journals"
+
+/** A kept call as the summary reads it (`UsageLedger.events`): a `UsageEvent` with its time in epoch ms. */
+export type LedgerEvent = Omit<UsageEvent, "key" | "session" | "timestamp"> & { at: number }
 
 /**
  * What harnesses' records said they spent, kept between summaries: each file
@@ -24,9 +27,6 @@ export const JOURNALS = "Mako journals"
  * history drops what Mako's journals measured of it, never counting a call
  * twice.
  */
-/** A kept call as the summary reads it (`UsageLedger.events`): a `UsageEvent` with its time in epoch ms. */
-export type LedgerEvent = Omit<UsageEvent, "key" | "session" | "timestamp"> & { at: number }
-
 export class UsageLedger {
   /** Bump when a reader or this schema changes what a record counts as: an older ledger is dropped and every file read again. */
   static readonly VERSION = 6

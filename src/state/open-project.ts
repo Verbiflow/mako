@@ -340,7 +340,7 @@ export function turnChatIntoProject(folder: string, title: string): void {
 }
 
 /** A folder name from a chat's title: its words, lower-cased and joined by hyphens, at most 40 letters. */
-export function projectNameOf(title: string): string {
+function projectNameOf(title: string): string {
   return title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "").slice(0, 40).replace(/-+$/, "") || "project"
 }
 

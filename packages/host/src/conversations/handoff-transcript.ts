@@ -29,8 +29,8 @@ function excerpt(raw: string, bytes: number): string {
   const tail = Buffer.from(text.slice(-side))
   let end = side
   let start = tail.length - side
-  while ((head[end]! & 0xc0) === 0x80) end--
-  while ((tail[start]! & 0xc0) === 0x80) start++
+  while ((head[end] & 0xc0) === 0x80) end--
+  while ((tail[start] & 0xc0) === 0x80) start++
   return head.toString("utf8", 0, end) + OMITTED + tail.toString("utf8", start)
 }
 

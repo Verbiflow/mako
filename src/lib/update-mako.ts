@@ -1,7 +1,7 @@
 import type { UpdateState } from "@/lib/types"
 
 /** The update button's words, whether it's busy, and what a press does. */
-export interface UpdateMakoStep {
+interface UpdateMakoStep {
   label: string
   busy: boolean
   act: "install" | "check" | "settings"

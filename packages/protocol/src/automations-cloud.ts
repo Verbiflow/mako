@@ -363,9 +363,6 @@ export const CloudRunSchema = z.lazy(() => z.object({
 }).loose())
 export type CloudRun = z.infer<typeof CloudRunSchema>
 
-/** `GET /runs`'s answer. */
-export const CloudRunsSchema = z.lazy(() => z.object({ runs: z.array(CloudRunSchema), next: z.number().int().nonnegative() }))
-
 /**
  * A run as a reader of runs feed version `version` reads it: from before 2, a `missed` one is `skipped` with its why,
  * since that reader's schema has no `missed`. What the account sends each Mac.

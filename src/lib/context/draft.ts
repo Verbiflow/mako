@@ -54,13 +54,13 @@ function fileItem(record: Attachment): FileItem {
 }
 
 /** A record as its kind writes it. */
-export function writeRecord(record: Attachment): WrittenItem {
+function writeRecord(record: Attachment): WrittenItem {
   return record.detail
     ? writeDetail(record.detail, recordLabel(record), record.stagedPath)
     : writeFile(fileItem(record))
 }
 
-export interface DraftMessage {
+interface DraftMessage {
   draft: string
   /** The draft's records, staged. */
   records: readonly Attachment[]
@@ -75,7 +75,7 @@ export interface DraftMessage {
   tokens?: boolean
 }
 
-export interface WrittenDraft {
+interface WrittenDraft {
   /** The message text: the words with markers, and the context block. */
   text: string
   /** The records the agent also gets as files, in the order they were written. */
@@ -127,7 +127,7 @@ export function writeDraft({ draft, records, conversations = new Map(), plans = 
   return { text: writeMessage({ body: body.trim(), items }), files }
 }
 
-export interface SentDraft {
+interface SentDraft {
   text: string
   records: Attachment[]
   plans: ProposedPlan[]

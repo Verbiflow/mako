@@ -23,7 +23,7 @@ export interface ContinuationDependencies<Snapshot = unknown> {
   resumeRefusal?(): string | null
 }
 
-export type AttachedResolution<Snapshot = unknown> = Extract<ContinuationResolution<Snapshot>, { transport: "attached" }>
+type AttachedResolution<Snapshot = unknown> = Extract<ContinuationResolution<Snapshot>, { transport: "attached" }>
 
 export interface ContinuationPlanner<Snapshot = unknown> {
   resolve(path: string): Promise<ContinuationResolution<Snapshot>>

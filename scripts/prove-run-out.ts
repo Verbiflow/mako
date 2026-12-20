@@ -100,9 +100,9 @@ await sandboxed("mako-run-out", "claude", async (sandbox) => {
           assert.equal(world.agents.personAsk(apex.conversation), undefined, "a notice asks nothing")
           const said = `notice "${notice()!.line}", resets ${new Date(notice()!.waiting!.at).toISOString()}`
           if (which === "wait") {
-            const next = await world.agents.nextPlace(apex.conversation, notice()!.id)
+            const next = await world.agents.limitMoves.nextPlace(apex.conversation, notice()!.id)
             assert.equal(next?.label, "Codex", "with the next place")
-            assert.equal(await world.agents.continueNext(apex.conversation, randomUUID(), next!.choice), true, "the press is the answer")
+            assert.equal(await world.agents.limitMoves.continueNext(apex.conversation, randomUUID(), next!.choice), true, "the press is the answer")
             await until("the Fin to go on on Codex", () => harnessOf() === "codex")
             await until("the notice to go", () => notice() === undefined, 15_000)
             assert.equal(world.agents.personAsk(apex.conversation), undefined, "and nothing more is asked")
