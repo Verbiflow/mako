@@ -1,4 +1,4 @@
-import { apexNamedBy } from "@mako/host/contracts/automations"
+import { apexNamedBy } from "@mako/host/contracts/apexes"
 
 /**
  * The automation editor's Goes to and Thread choices (`automation-editor.tsx`), apart from the component so

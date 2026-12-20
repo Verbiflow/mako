@@ -278,13 +278,6 @@ export function automationOwner(definition: Pick<AutomationDefinition, "to">): s
   return definition.to.startsWith("apex:") ? definition.to.slice(5) : undefined
 }
 
-/** Whether `apex` is the one `ref` names, as `apex:<ref>` does: its handle (or the code after its word), name or Thread. */
-export function apexNamedBy(apex: { thread: string; handle: string; name: string }, ref: string): boolean {
-  const words = ref.trim().replace(/^apex:/, "").toLowerCase()
-  const handle = apex.handle.toLowerCase()
-  return words.length > 0 && (words === apex.thread || words === handle || handle.endsWith(`-${words}`) || words === apex.name.toLowerCase())
-}
-
 /** One automation as the project's file keeps it. */
 export const AutomationDefinitionSchema = z.object({
   id: AutomationIdSchema,

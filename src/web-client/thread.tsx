@@ -662,7 +662,8 @@ export function QuietSession({ session }: { session: WebSession }) {
         ) : null}
       </div>
       <div className="web-dock shrink-0">
-        <Composer attach={false} placeholder={`Message for when ${session.where} is back`} onSend={send} draftKey={threadDraftKey(client.account.id, session.row.conversation)} header={line ? <QuietDeviceLine line={line} device={session.row.runsOn.kind === "device" ? { id: session.row.runsOn.deviceId, name: session.where, quiet: true } : undefined} /> : undefined} />
+        {/* Its status line folds under the keyboard as the dock's does, so the box sits on the keyboard here too. */}
+        <Composer attach={false} foldStatus placeholder={`Message for when ${session.where} is back`} onSend={send} draftKey={threadDraftKey(client.account.id, session.row.conversation)} header={line ? <QuietDeviceLine line={line} device={session.row.runsOn.kind === "device" ? { id: session.row.runsOn.deviceId, name: session.where, quiet: true } : undefined} /> : undefined} />
       </div>
     </div>
   )

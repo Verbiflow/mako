@@ -16,3 +16,9 @@ export const deskComposerChunk = chunk(() => import("@/components/composer/compo
 
 /** The roster a phone's Agents sheet draws (the desk's Agents panel): read when the sheet first opens. */
 export const agentsPanelChunk = chunk(() => import("@/components/inspector/agents-panel"))
+
+/**
+ * What a row offers when it's held (its menu, Share's panel, copying its transcript): read after the list's next screens,
+ * or at once when a row is held first, so the list paints without it.
+ */
+export const rowMenuChunk = chunk(() => import("./row-menu"))

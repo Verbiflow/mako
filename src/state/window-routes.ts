@@ -1,10 +1,7 @@
 import type { ReactNode } from "react"
-import { acp } from "@/state/acp"
-import { stage } from "@/state/stage"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import type { AcpPresence } from "@/state/acp-presence"
 import { createHook, createStore } from "@/state/store"
-import { inboxView } from "@/state/inbox-view"
 
 /**
  * How a window opens what its rail and its tab strip point at. The desktop
@@ -42,20 +39,4 @@ export function routeWindow(routes: WindowRoutes): () => void {
   return () => {
     if (windowRoutesStore.get().routes === routes) windowRoutesStore.set({ routes: null })
   }
-}
-
-/** The Agents panel, opened or put away: the window's own where it routes, the stage's on the desktop. */
-export function toggleAgentsPanel(): void {
-  const { routes } = windowRoutesStore.get()
-  if (routes?.agents) routes.agents()
-  else stage.toggle("agents")
-}
-
-/** Open a listed conversation: in place on the desktop, at its address where the window routes. */
-export function openConversation(presence: AcpPresence): void {
-  const { routes } = windowRoutesStore.get()
-  if (routes) {
-    inboxView.close()
-    routes.open(presence)
-  } else acp.open(presence.key)
 }

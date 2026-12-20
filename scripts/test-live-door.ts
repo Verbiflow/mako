@@ -429,7 +429,36 @@ for (const kind of ["fork", "relocated fork", "transfer"] as const) {
   settleSendingDraft(older)
   answer = undefined
 }
+// A page this window kept from an earlier visit (the web's IndexedDB) draws while the read that opens its conversation
+// is out, through the door. The owner's snapshot replaces it whole and is handed on to be kept; a page answered from a
+// copy isn't. Once the read has answered, or over a transcript already drawn, a kept page draws nothing.
+{
+  Object.assign(globalThis.window, { mako: legacy })
+  const id = "kept-page", epoch = "g1.keptroot.a"
+  const kept: LiveSnapshot[] = []
+  const stop = recovery.keepLivePages((page) => kept.push(page))
+  recovery.listLive([summary(id, epoch, 5, { elsewhere: "another Mac" })])
+  const earlier = { ...snapshot(id, epoch, 3), blocks: [{ type: "text" as const, id: "kept", text: "As it was" }] }
+  assert.equal(recovery.previewKeptPage(id, earlier), false, "nothing draws without a read out to replace it")
+  const opening = recovery.hydrateLive(id)
+  await settle()
+  assert.equal(reads.length, 1, "the opening read is out")
+  await through("a kept page", id, () => { assert.equal(recovery.previewKeptPage(id, earlier), true) })
+  const drawn = held(id)
+  assert.ok(drawn?.kind === "live" && !drawn.hydrated && drawn.blocks[0]?.id === "kept", "drawn, and still waiting on its owner")
+  assert.equal(recovery.previewKeptPage(id, earlier), false, "a transcript already drawn isn't drawn over")
+  reads.shift()!({ ...snapshot(id, epoch, 5), blocks: [{ type: "text", id: "now", text: "As it is" }] })
+  await opening
+  await settle()
+  const now = held(id)
+  assert.ok(now?.kind === "live" && now.hydrated && now.blocks.map((block) => block.id).join() === "now", "the owner's page replaces it whole")
+  assert.deepEqual(kept.map((page) => page.revision), [5], "and is kept for the next visit")
+  assert.equal(recovery.previewKeptPage(id, earlier), false, "a kept page never draws over the owner's")
+  stop()
+  recovery.unlistLive([id])
+  reads.length = 0
+}
 assert.deepEqual(door.strays, [], "nothing went around the door")
 assert.deepEqual(bypassed(), [], "and nothing read around the window's one read")
-console.log("Live door: every way in to a conversation's state goes through one door and every snapshot read through one read, a write or read around them is caught, a listing during a fresh read is read after it, and a read out when its Session is unlisted doesn't bring it back, on both bridges")
+console.log("Live door: every way in to a conversation's state goes through one door and every snapshot read through one read, a write or read around them is caught, a listing during a fresh read is read after it, and a read out when its Session is unlisted doesn't bring it back, on both bridges; a page kept from an earlier visit draws only while its opening read is out")
 process.exit(0)

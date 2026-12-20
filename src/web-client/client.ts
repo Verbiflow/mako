@@ -7,12 +7,13 @@ import type { WebConversations } from "./conversations"
 import { ARCHIVE_PLANS, Gateway, type WebAccount, type WebConnection } from "./gateway"
 import { WebPush } from "./push"
 import { loadReadState } from "./read-state"
-import { RETURNED_EVENT, watchReturns, type Returned, type ReturnKind } from "./resume"
+import { LONG_RETURN_ANSWER_MS, RETURNED_EVENT, watchReturns, type Returned, type ReturnKind } from "./resume"
 import { setWakeDriver } from "@/lib/wake-device"
 import { setShareBridge } from "@/state/thread-shares"
 import { setVariablesWriter } from "@/state/project-variables"
 import { webVariablesWriter } from "./variables-writer"
 import { webWakeDriver } from "./wake-web"
+import { forgetPages } from "./kept-pages"
 
 /** What the page that hosts the client gives it: where the gateway is, and this browser's sign-in. */
 export interface WebClientOptions {
@@ -108,7 +109,7 @@ export class WebClient {
    */
   conversations(): Promise<WebConversations> {
     this.#conversations ??= import("./conversations").then(({ WebConversations }) => {
-      const conversations = new WebConversations({ gateway: this.gateway, deviceId: this.deviceId, row: (conversation) => this.list.byConversation(conversation), appHint: (owner, hint) => this.appViews.heard(owner, hint), appsReconnected: (owner) => this.appViews.reconnected(owner) })
+      const conversations = new WebConversations({ gateway: this.gateway, deviceId: this.deviceId, account: this.account.id, row: (conversation) => this.list.byConversation(conversation), appHint: (owner, hint) => this.appViews.heard(owner, hint), appsReconnected: (owner) => this.appViews.reconnected(owner) })
       window.mako = conversations.bridge
       this.#loaded = conversations
       return conversations
@@ -117,14 +118,15 @@ export class WebClient {
   }
 
   /**
-   * Back in front. Every socket is asked whether it's alive, and one that stays silent for three seconds (or was already
-   * quiet past its heartbeat, as a frozen page's is) is ended and opened again, while the list's next follow starts
-   * now rather than after its backoff. The list, which followed nothing while hidden, is followed again. Away ten seconds
+   * Back in front. Every socket is asked whether it's alive, and one that stays silent for three seconds (700 ms after
+   * a long absence), or was already quiet past its heartbeat as a frozen page's is, is ended and opened again, while the
+   * list's next follow starts now rather than after its backoff. The list, which followed nothing while hidden, is followed again. Away ten seconds
    * or more, what's shown is stale: the list and the open conversation are read again over HTTP at once, which answers
    * even while a dead socket is being replaced.
    */
   #returned(kind: ReturnKind, away: number): void {
-    this.gateway.wake()
+    // Long away, a socket the phone left asleep is more likely dead than slow: it has less time to answer.
+    this.gateway.wake(kind === "long" ? LONG_RETURN_ANSWER_MS : undefined)
     // The list let its stream go while hidden; shown again it's read and followed again.
     this.list.unpark()
     this.list.wake()
@@ -139,6 +141,7 @@ export class WebClient {
   /** Ends this browser's sign-in everywhere, and forgets what it kept to paint the next visit. */
   async signOut(): Promise<void> {
     this.list.forget()
+    await forgetPages(this.account.id).catch(() => undefined)
     this.stop()
     await this.options.signOut()
   }

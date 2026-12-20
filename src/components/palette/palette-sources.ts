@@ -22,12 +22,13 @@ import { settingsItems, type SettingsEntry } from "@/components/palette/settings
 import { useAutomations } from "@/state/automations"
 import { showAutomation } from "@/state/automations-view"
 import { inboxModel, openInboxItem, useInbox, sameItems, type InboxAsk } from "@/state/inbox"
-import { openConversation } from "@/state/window-routes"
+import { openConversation } from "@/state/window-open"
 import { remoteProjectName } from "@/lib/thread-folders"
 import { foldThreads, type FoldRow } from "@/lib/thread-fold"
 import { currentThreadTabs, railRowTimes } from "@/state/thread-sessions"
 import { openInPane } from "@/state/session-panes"
 import { desktop } from "@/state/desktop"
+import { listedThreadItem, URGENCY } from "@/components/palette/listed-threads"
 import { fieldsOf, type GlyphName, type PaletteIcon, type PaletteItem } from "@/components/palette/palette-search"
 import type { ThreadIndexHit } from "@mako/host/contracts/thread-index"
 import { openIndexedThread, useThreadIndexSearch } from "@/state/thread-index"
@@ -147,7 +148,6 @@ function markState(kind: ThreadStatusKind, unread: boolean): Extract<PaletteIcon
   return "idle"
 }
 
-const URGENCY = { needs: 0, working: 1, failed: 2, unread: 3, idle: 4 } satisfies Record<Extract<PaletteIcon, { kind: "thread" }>["state"], number>
 
 function timeOf(ref: ThreadRef): number | undefined {
   const at = Date.parse(ref.updatedAt ?? ref.startedAt ?? "")
@@ -411,46 +411,6 @@ export function useSettingsItems(open: boolean, load: (() => Promise<readonly Se
     const own = new Set(list.map((command) => command.id))
     return settingsItems(sections, (section) => own.has(`view.${section.id}`))
   }, [open, sections, list])
-}
-
-/** A laptop browser's Threads (`WebThread`, folded from the account's list), as the palette's rows. */
-export interface ListedThread {
-  id: string
-  title: string
-  project?: string
-  harness?: string
-  agents: string
-  where?: string
-  sessionTitle?: string
-  offline?: boolean
-  at: number
-  standing: "waiting" | "failed" | "working" | "moving" | "idle"
-  archived: boolean
-  apex?: string
-  open: () => void
-}
-
-const LISTED_STATE = { waiting: "needs", working: "working", moving: "working", failed: "failed", idle: "idle" } as const
-
-export function listedThreadItems(listed: readonly ListedThread[]): PaletteItem[] {
-  return listed.map(listedThreadItem)
-}
-
-function listedThreadItem(thread: ListedThread): PaletteItem {
-  const state = LISTED_STATE[thread.standing]
-  return {
-    id: `thread:${thread.id}`,
-    group: thread.apex ? "fins" : "threads",
-    title: thread.title,
-    fields: fieldsOf(thread.title, thread.project, thread.agents, thread.where, thread.id, thread.sessionTitle !== thread.title ? thread.sessionTitle : undefined),
-    primary: 1,
-    meta: [thread.apex ? `Fin of ${thread.apex}` : thread.project, thread.agents, thread.where, thread.offline ? "offline" : undefined, thread.archived ? "archived" : undefined].filter(Boolean).join(" · "),
-    at: thread.at,
-    icon: thread.apex ? { kind: "fin", harness: thread.harness, state } : { kind: "thread", harness: thread.harness, state },
-    urgency: URGENCY[state],
-    ...(thread.archived && { queryOnly: true }),
-    run: thread.open,
-  }
 }
 
 /** A pull request as a row: opens on GitHub. */

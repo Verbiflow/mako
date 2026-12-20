@@ -5,7 +5,6 @@ import { watchSocket } from "./probe"
 import { answered, CLOUD, unanswered } from "./reach"
 import { LIVE_FORM, clientEndpointPath, clientSessionOverSockets, problemType, renewAtMs, subprotocols, type ClientEndpoint, type ConnectionCredential, type MessageSocket } from "@mako/protocol"
 import { directRoutedSession, type DirectRoute, type DirectRoutedSession } from "@mako/protocol/direct-routes"
-import { askDirectRoutes } from "@mako/host/contracts/direct-routes"
 
 /** Who this browser is signed in as, as the gateway says it with each connection token. */
 export interface WebAccount {
@@ -127,7 +126,8 @@ export class Gateway {
       },
     })
     this.session = directRoutedSession(gateway, {
-      learn: async (runtimeId) => askDirectRoutes(gateway, runtimeId, { kind: "client", client: "web", deviceId: (await this.connection()).deviceId }),
+      // Read with the host calls it makes, once a device is first called, not with the list.
+      learn: async (runtimeId) => (await import("@mako/host/contracts/direct-routes")).askDirectRoutes(gateway, runtimeId, { kind: "client", client: "web", deviceId: (await this.connection()).deviceId }),
       usable: (route) => options.direct !== false && route.kind === "tailnet",
       open: (route, endpoint, signal) => this.#openDirect(route, endpoint, signal),
       session: { heartbeatMs: HEARTBEAT_MS, credential },
@@ -215,9 +215,12 @@ export class Gateway {
     return answer
   }
 
-  /** After a sleep or a network change: sockets that went quiet end now rather than whenever TCP notices. */
-  wake(): void {
-    this.session.wake()
+  /**
+   * After a sleep or a network change: sockets that went quiet end now rather than whenever TCP notices, and one that
+   * doesn't answer its ping within `answerMs` (three seconds unless given) is replaced.
+   */
+  wake(answerMs?: number): void {
+    this.session.wake(undefined, answerMs)
   }
 
   close(): void {

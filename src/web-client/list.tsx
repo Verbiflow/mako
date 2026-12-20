@@ -5,8 +5,9 @@ import { listedPromptedAt } from "@mako/host/contracts/listed-conversations"
 import { useExit } from "@/components/ui/exit-motion"
 import { observeVisibleAnimation } from "@/lib/visible-animation"
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
-import { ArchiveIcon, ArrowDownIcon, ArrowUpIcon, ChevronRightIcon, CloudIcon, InboxIcon, MessagesSquareIcon, MoonIcon, SearchIcon, ServerIcon, SquarePenIcon } from "lucide-react"
+import { ArchiveIcon, ArrowDownIcon, ArrowUpIcon, CheckIcon, ChevronRightIcon, CloudIcon, InboxIcon, MessagesSquareIcon, MoonIcon, SearchIcon, ServerIcon, SquarePenIcon } from "lucide-react"
 import { loadWebSettings, paletteThreads, useThreadOpener } from "./palette-threads"
+import { rowMenuChunk } from "./chunks"
 import type { PaletteItem } from "@/components/palette/palette-search"
 import { childStateOf, childWord, finLine, finsAsChildren, rollup, rollupLabel, type Rollup } from "@mako/host/contracts/children"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
@@ -42,7 +43,6 @@ import { PullIndicator } from "./pull-indicator"
 import { archiveWithUndo, useArchiving } from "./archive-thread"
 import { isUnread, noteListed, useReadState, type ReadState } from "./read-state"
 import { useRowGestures } from "./row-gestures"
-import { RowMenu } from "./row-menu"
 import { shownTitle } from "./renames"
 import { rowDetail, type RowContext } from "./rows"
 import { foldThreads, projectOf, type ThreadStanding, type WebThread } from "./threads"
@@ -54,12 +54,13 @@ import { ConnectMac } from "./connect-mac"
 import { macConnection } from "./mac-connection"
 import { macPlace, useReach } from "./reach"
 import { DiagnosisCard } from "./trouble"
-import { useWebFinAsks, webInboxCount } from "./inbox"
+import { asksBesidePlaced, useWebFinAsks, waitingThreads, webInboxCount } from "./inbox"
+import { NeedsYou } from "./needs-you-section"
 import { hungFins, listSections, type HungAsk, type HungFins } from "./hung-fins"
 import { checkList, useListDiagnosis, useTryAgain } from "./trouble-state"
 import { CHATS_KEY, railGroups, type RailGroup } from "./rail-groups"
 import { SetupCard } from "./setup-card"
-import { settleAskedMarks, shownMarks, useAskedMarks, type ShownMarks } from "./thread-marks"
+import { markRead, settleAskedMarks, shownMarks, useAskedMarks, type ShownMarks } from "./thread-marks"
 
 /**
  * What the person folded and unfolded in the list this visit: a project's rows put away, an Apex's Fins all shown, a
@@ -132,6 +133,7 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
   const made = useEveryWebApex()
   const apexIds = useMemo(() => new Set(made.map((apex) => apex.thread)), [made])
   // The held row's menu; `serial` starts each one afresh, a rename half-typed in the last one left behind.
+  const rowMenu = rowMenuChunk.use()
   const [menu, setMenu] = useState<{ thread: WebThread; anchor: HTMLElement | null; open: boolean; serial: number } | undefined>(undefined)
   // Which way each followed move goes, and only that: a step's bytes re-render no row.
   const ways = useMoves((state) => followedWays(state.moves), shallowEqual)
@@ -139,20 +141,34 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
   const rowProps = (thread: WebThread) => {
     const context = rowContext(thread, read, now, ways[thread.id])
     const marks = shownMarks(thread, asked)
+    // News: a run that finished since it was last opened here, or a Mark as unread, here or on any device.
+    const unread = Boolean(read.unread[thread.id]) || context.done === true || marks.markedUnread
     return {
       thread,
       selected: thread.id === selected,
       named,
       context,
       marks,
-      // News: a run that finished since it was last opened here, or a Mark as unread, here or on any device.
-      unread: Boolean(read.unread[thread.id]) || context.done === true || marks.markedUnread,
+      unread,
       swipe: !thread.archived && !thread.quietSince,
       onOpen: () => onOpen(thread),
-      onHold: (anchor: HTMLElement | null) => setMenu((last) => ({ thread, anchor, open: true, serial: (last?.serial ?? 0) + 1 })),
+      onHold: (anchor: HTMLElement | null) => {
+        void rowMenuChunk.read()
+        setMenu((last) => ({ thread, anchor, open: true, serial: (last?.serial ?? 0) + 1 }))
+      },
       onArchive: () => archiveWithUndo(client, thread),
+      // A finished or failed turn not yet read is Done with a swipe: read, out of Finished, and kept, not archived.
+      onDone: unread && (thread.standing === "idle" || thread.standing === "failed") ? () => void markRead(client, thread) : undefined,
     }
   }
+  // A phone's list starts with what waits on the person, answered in place, and the finished turns not yet read.
+  const needs = useMemo(() => (wide ? undefined : { fins: asksBesidePlaced(fins, placed), waiting: waitingThreads(threads, fins, placed) }), [wide, fins, placed, threads])
+  const toRead = wide ? NO_THREADS : threads.filter((thread) => (thread.standing === "idle" || thread.standing === "failed") && !thread.quietSince && rowProps(thread).unread)
+  // What's running folds into one line under them; the projects below still list every Thread where it belongs.
+  const working = wide ? NO_THREADS : threads.filter((thread) => thread.standing === "working")
+  const listed = threads.length > 0 || archived.length > 0
+  const inboxCount = listed ? webInboxCount(threads, fins, placed, planAsks) : 0
+  const openSearch = listed ? () => setSearchAsked((asked) => asked + 1) : undefined
   const [showArchived, setShowArchived] = useState(false)
   const [newApex, setNewApex] = useState(false)
   const scroller = useRef<HTMLDivElement>(null)
@@ -185,6 +201,18 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
         <header className="web-bar flex shrink-0 items-center gap-0.5 pr-1.5 pl-4">
           <h1 className="min-w-0 flex-1 truncate text-title font-semibold">Threads</h1>
           <ListPhase list={list} />
+          {/* Search and the Inbox in the bar, a thumb's square each, so the list under it starts with what needs the person. */}
+          {openSearch ? (
+            <button type="button" aria-label="Search" data-bar-search onClick={openSearch} className="web-icon-button">
+              <SearchIcon aria-hidden className="size-[21px]" strokeWidth={1.9} />
+            </button>
+          ) : null}
+          {onInbox && listed ? (
+            <button type="button" aria-label={inboxCount ? `Inbox, ${inboxCount} ${inboxCount === 1 ? "needs" : "need"} you` : "Inbox"} data-bar-inbox={inboxCount} onClick={onInbox} className="web-icon-button">
+              <InboxIcon aria-hidden className="size-[21px]" strokeWidth={1.9} />
+              {inboxCount ? <span data-inbox-count={inboxCount} className="web-bar-badge tabular">{inboxCount}</span> : null}
+            </button>
+          ) : null}
           <button type="button" aria-label="Settings" onClick={onSettings} className="web-icon-button">
             <Avatar name={client.account.name} src={client.account.image ?? undefined} size={6} />
           </button>
@@ -195,8 +223,9 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
         <PullIndicator pulled={pull.pulled} refreshing={pull.refreshing} />
         <div ref={content} className="pb-[calc(var(--dock,0px)+24px)]">
           <ListTrouble />
-          {wide || list.phase === "starting" ? null : <SetupCard onNew={onNew} onSettings={onSettings} />}
-          <ListTop wide={wide} starting={starting} onNew={onNew} onSearch={threads.length > 0 || archived.length > 0 ? () => setSearchAsked((asked) => asked + 1) : undefined} inbox={onInbox && (threads.length > 0 || archived.length > 0) ? { count: webInboxCount(threads, fins, placed, planAsks), open: inbox, onOpen: onInbox } : undefined} />
+          {needs ? <NeedsYou threads={threads} fins={needs.fins} waiting={needs.waiting} toRead={toRead} working={working} row={(thread) => <ThreadRow {...rowProps(thread)} />} onOpen={onOpen} onInbox={onInbox} /> : null}
+          {wide || list.phase === "starting" ? null : <SetupCard folded onNew={onNew} onSettings={onSettings} />}
+          {wide ? <RailTop starting={starting} onNew={onNew} onSearch={openSearch} inbox={onInbox && listed ? { count: inboxCount, open: inbox, onOpen: onInbox } : undefined} /> : null}
           {threads.length === 0 && archived.length === 0 ? (
             <EmptyList answered={list.phase === "live" || list.asOf !== undefined} onNew={onNew} />
           ) : groups.length ? (
@@ -263,7 +292,7 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
         <InstallCard />
       </div>
       <NewApexSheet open={newApex} onDismiss={() => setNewApex(false)} />
-      <RowMenu
+      {rowMenu ? <rowMenu.RowMenu
         key={menu?.serial}
         thread={menu?.thread}
         open={menu?.open ?? false}
@@ -271,7 +300,7 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
         unread={menu ? isUnread(read, menu.thread) || shownMarks(menu.thread, asked).markedUnread : false}
         onDismiss={() => setMenu((shown) => (shown ? { ...shown, open: false } : shown))}
         onArchive={(thread) => archiveWithUndo(client, thread)}
-      />
+      /> : null}
       {/* Finish setting up, at the rail's foot on an iPad as on the desk; at the head of a phone's list. */}
       {wide && list.phase !== "starting" ? <SetupCard onNew={onNew} onSettings={onSettings} /> : null}
       {wide ? (
@@ -621,10 +650,10 @@ function titleTone(selected: boolean, thread: WebThread, unread: boolean, marks:
  * One Thread in the list, in the desk's rail's anatomy at touch size: its live mark (an Apex's fin, which folds and
  * unfolds its Fins), its title, what it waits on the person for beside it, then at its end its Fins at work, where it
  * runs when that's not a Mac, its Status and its time. Under a finger it opens as the finger lifts, offers its menu
- * when held, and swipes left to Archive (`row-gestures.ts`). News (a run that finished since it was last opened here, a
+ * when held, and swipes left to Archive (`row-gestures.ts`), with Done before it when it's given `onDone`. News (a run that finished since it was last opened here, a
  * Mark as unread from any device) wears the unread sphere and a full-tone title; a Done one fades.
  */
-export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks, unread = false, swipe = false, onHold, onArchive, apex, flat = false, projectShown = false }: { thread: WebThread; selected: boolean; named: boolean; onOpen: () => void; context?: RowContext; marks?: ShownMarks; unread?: boolean; swipe?: boolean; onHold?: (anchor: HTMLElement | null) => void; onArchive?: () => void; apex?: ApexFold; flat?: boolean; projectShown?: boolean }) {
+export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks, unread = false, swipe = false, onHold, onArchive, onDone, apex, flat = false, projectShown = false }: { thread: WebThread; selected: boolean; named: boolean; onOpen: () => void; context?: RowContext; marks?: ShownMarks; unread?: boolean; swipe?: boolean; onHold?: (anchor: HTMLElement | null) => void; onArchive?: () => void; onDone?: (() => void) | undefined; apex?: ApexFold; flat?: boolean; projectShown?: boolean }) {
   const detail = rowDetail(thread, named, context)
   // An Apex's project: its face takes the project's hue, and in a list of every project its row names it.
   const projectName = thread.projectFolder ? projectOf(thread.projectFolder) : undefined
@@ -632,7 +661,7 @@ export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks
   const shown = marks ?? { markedUnread: thread.markedUnread === true, ...(thread.workStatus && { workStatus: thread.workStatus }) }
   const box = useRef<HTMLDivElement>(null)
   const front = useRef<HTMLDivElement>(null)
-  useRowGestures(box, front, swipe, { onTap: onOpen, onHold: () => onHold?.(box.current), onArchive: () => onArchive?.() })
+  useRowGestures(box, front, swipe, { onTap: onOpen, onHold: () => onHold?.(box.current), onArchive: () => onArchive?.(), onDone })
   // A Mac that's off says so on its own rows, dimmed with a moon; the cloud and a machine of the person's own are marked,
   // as the places apart from their Macs; a move under way wears its blinking arrow.
   const Place = detail.move ? (detail.move === "cloud" ? ArrowUpIcon : ArrowDownIcon) : thread.quietSince ? MoonIcon : detail.place === "cloud" ? CloudIcon : detail.place === "machine" ? ServerIcon : undefined
@@ -655,7 +684,13 @@ export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks
     <div ref={box} className="web-swipe">
       {swipe ? (
         <div className="web-swipe-actions" aria-hidden>
-          <button type="button" tabIndex={-1} data-swipe-action className="web-swipe-archive">
+          {onDone ? (
+            <button type="button" tabIndex={-1} data-swipe-action="done" className="web-swipe-archive web-swipe-done">
+              <CheckIcon className="size-5" />
+              <span>Done</span>
+            </button>
+          ) : null}
+          <button type="button" tabIndex={-1} data-swipe-action="archive" className="web-swipe-archive">
             <ArchiveIcon className="size-5" />
             <span>Archive</span>
           </button>
@@ -751,19 +786,19 @@ export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks
 }
 
 /**
- * The rail's fixed top, the desk's own rows (`RailRow`, as `rail-top.tsx` draws them) at a finger's height: on a
- * tablet New thread and the Inbox, on a phone the Inbox alone, since New floats at the foot in thumb's reach. The
- * Inbox's count is the desk's, a number in the attention hue. Search opens the desk's palette on its Threads, as the
- * laptop's Search row does, over every Thread the account lists. Pull requests and Automations need a Mac's checkouts
- * and schedules, which this browser doesn't reach, so they have no row here.
+ * A tablet's rail's fixed top, the desk's own rows (`RailRow`, as `rail-top.tsx` draws them) at a finger's height: New
+ * thread, Search and the Inbox. The Inbox's count is the desk's, a number in the attention hue. Search opens the desk's
+ * palette on its Threads, as the laptop's Search row does, over every Thread the account lists. Pull requests and
+ * Automations need a Mac's checkouts and schedules, which this browser doesn't reach, so they have no row here. A
+ * phone's list has none of these rows: Search and the Inbox stand in its bar and New floats at its foot, so the list
+ * under the bar starts with what needs the person (`NeedsYou`).
  */
-function ListTop({ wide, starting, onNew, inbox, onSearch }: { wide: boolean; starting: boolean; onNew: () => void; inbox: { count: number; open: boolean; onOpen: () => void } | undefined; onSearch: (() => void) | undefined }) {
-  if (!wide && !inbox && !onSearch) return null
-  // A finger's 44 px, its icon in the column the projects' tiles stand in: inset on the tablet's rail as on the desk's.
-  const row = cn("h-11 gap-3", wide ? "px-2" : "px-4")
+function RailTop({ starting, onNew, inbox, onSearch }: { starting: boolean; onNew: () => void; inbox: { count: number; open: boolean; onOpen: () => void } | undefined; onSearch: (() => void) | undefined }) {
+  // A finger's 44 px, its icon in the column the projects' tiles stand in, inset as on the desk's rail.
+  const row = "h-11 gap-3 px-2"
   return (
-    <nav aria-label="Go to" data-rail-top className={cn("flex shrink-0 flex-col gap-px pt-2", wide && "px-2")}>
-      {wide ? <RailRow data-rail-top-row="session.new" icon={<SquarePenIcon />} label="New thread" open={starting} onClick={onNew} className={row} /> : null}
+    <nav aria-label="Go to" data-rail-top className="flex shrink-0 flex-col gap-px px-2 pt-2">
+      <RailRow data-rail-top-row="session.new" icon={<SquarePenIcon />} label="New thread" open={starting} onClick={onNew} className={row} />
       {onSearch ? <RailRow data-rail-top-row="view.command-palette" icon={<SearchIcon />} label="Search" onClick={onSearch} className={row} /> : null}
       {inbox ? (
         <RailRow
@@ -842,7 +877,7 @@ function ViewSwitch({ view, wide }: { view: ListView; wide: boolean }) {
           data-list-view-choice={each}
           onClick={() => chooseListView(each)}
           className={cn(
-            "pressable flex h-8 flex-1 items-center justify-center text-label transition-colors duration-150",
+            "pressable flex h-8 flex-1 items-center justify-center text-label transition-colors duration-150 pointer-coarse:h-11",
             view === each ? "bg-fill-selected font-medium text-foreground" : "text-faint active:bg-fill-hover",
           )}
         >

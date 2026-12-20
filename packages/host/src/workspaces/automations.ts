@@ -8,6 +8,7 @@ import type { MethodTable } from "../base/methods.js"
 import type { AgentAskWant } from "../contracts/agent-asks.js"
 import type { ReportStatus } from "../contracts/agents.js"
 import { lastCronAtOrBefore, nextCron, parseCron } from "../contracts/automation-cron.js"
+import { apexNamedBy } from "../contracts/apexes.js"
 import {
   AUTOMATION_MEMORY_MAX,
   AUTOMATION_PAUSE_AFTER_FAILURES,
@@ -27,7 +28,6 @@ import {
   beforeFingerprint,
   isUserAutomations,
   USER_AUTOMATIONS,
-  apexNamedBy,
   branchFor,
   approvedDefinitionOf,
   isApproved,

@@ -14,10 +14,13 @@ import { ThreadRow } from "./list"
 import { useArchiving } from "./archive-thread"
 import { isUnread, useReadState } from "./read-state"
 import { foldThreads, type WebThread } from "./threads"
+import { NeedCard } from "./needs-you-section"
+import { PEEKED, needsYouOrder } from "./needs-you"
 
 /**
  * The phone's Inbox: every Fin asking the person, its answers in reach of a thumb and sent through its Apex's host, so
- * the answer leaves the dock, the Shiver and the desk at once; then the Threads waiting on the person, opened to answer;
+ * the answer leaves the dock, the Shiver and the desk at once; then the Threads waiting on the person, each answered
+ * in place when one tap answers it (`NeedCard`), else opened;
  * then what's to read, the unread answers and the failures. Back returns to the list; wide, it's the pane beside it.
  */
 export function InboxScreen({ onBack, onOpen }: { onBack: (() => void) | undefined; onOpen: (thread: WebThread) => void }) {
@@ -28,7 +31,7 @@ export function InboxScreen({ onBack, onOpen }: { onBack: (() => void) | undefin
   const read = useReadState((state) => state)
   const asks = useWebFinAsks()
   const fins = asksBesidePlaced(asks, folded.placed)
-  const waiting = waitingThreads(threads, asks, folded.placed)
+  const waiting = needsYouOrder(waitingThreads(threads, asks, folded.placed))
   const toRead = threads.filter((thread) => thread.standing === "failed" || (thread.standing === "idle" && isUnread(read, thread)))
   // The person's Apexes' plan lines that wait on them, read from each Mac their Threads are on.
   const client = useWebClient()
@@ -103,10 +106,10 @@ export function InboxScreen({ onBack, onOpen }: { onBack: (() => void) | undefin
         {waiting.length ? (
           <section aria-label={fins.length ? "Waiting in their Threads" : "Needs you"} data-inbox-section="waiting" className="web-section">
             <h2 className={cn("web-section-label", !fins.length && "text-attention")}>{fins.length ? "Waiting in their Threads" : "Needs you"}</h2>
-            <ul role="list" className="web-rows">
-              {waiting.map((thread) => (
+            <ul role="list" className="flex flex-col gap-2 px-4">
+              {waiting.map((thread, index) => (
                 <li key={thread.id} data-inbox-item={`thread:${thread.id}`}>
-                  {row(thread)}
+                  <NeedCard thread={thread} peek={index < PEEKED} onOpen={() => onOpen(thread)} />
                 </li>
               ))}
             </ul>

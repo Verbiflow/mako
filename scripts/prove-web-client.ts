@@ -24,6 +24,7 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * Lines on stdin drive it; each answers with one line on stdout:
  * - `start`: a Codex Session in `api` at "Ask first", whose first turn asks to run the payments tests: the first makes its
  *   Thread, each after is a Session added to it. `STARTED <conversation>`
+ * - `prompt <conversation> <words>`: a message to that Thread from this Mac. `PROMPTED <conversation>`
  * - `begin <access> <first message>`: a Thread of its own in `api` at that access ("full", "ask"), its first turn the
  *   script its words name: "Say hello", "Stream a long answer", "Hold the turn", "Ask me a question", "Fail this turn",
  *   "Check the retry fix" (three steps), "Break the last step" (three, the last failing), "Work through the steps" (three,
@@ -469,6 +470,12 @@ for await (const line of createInterface({ input: process.stdin })) {
     const conversationId = randomUUID()
     await call("mako:live-start", ["codex", api, { conversationId, modeId: `access:${access}`, title: text, initialRequest: { id: randomUUID(), text, attachments: [] } }])
     console.log(`STARTED ${conversationId}`)
+  } else if (line.startsWith("prompt ")) {
+    // `prompt <conversation> <words>`: a message to a Thread from this Mac, as its own window sends one (a phone's
+    // measure of coming back to a Thread that moved on while it was away).
+    const [, conversation, ...words] = line.trim().split(/\s+/)
+    await call("mako:live-prompt", [conversation, randomUUID(), words.join(" "), []])
+    console.log(`PROMPTED ${conversation}`)
   } else if (line.startsWith("access ")) {
     const [, harness, mode] = line.trim().split(/\s+/)
     console.log(`ACCESS ${JSON.stringify(await call("mako:access-choose", [harness, mode]))}`)

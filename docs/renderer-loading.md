@@ -139,3 +139,70 @@ transition (`src/main.tsx`), so React draws it in slices; a layout read in a
 row or pane's first layout effect forces the whole desk's first layout into
 that one task, so a measurement nothing uses until something moves waits for
 idle (`use-row-flip.ts`).
+
+## The phone's web client
+
+The web client (`src/web-client/`, built as `packages/web-client`) paints the
+Thread list from a first load that holds only the list, its connection and
+its live store. The transcript, the sheets, the row menu and the desk's own
+state come later through `chunk()` (`src/lib/code-chunk.ts`), read after the
+first paint (`readNextScreens` in `app.tsx`). On a phone's line every 100 KB
+of script is about half a second, so one static import matters: a module the
+list reads that imports `state/acp.ts` brings the whole desk state with it.
+That is why `state/window-routes.ts` holds only the routes and
+`state/window-open.ts` opens Threads, why the list's palette rows are in
+`palette/listed-threads.ts` and the review opener in `state/review-opener.ts`,
+and why the web client imports its host calls and direct routes when it first
+uses them. Before these splits the host page's first scripts were 564 KB
+gzipped; after them, 299 KB. The build's `INEFFECTIVE_DYNAMIC_IMPORT`
+warnings name modules a dynamic import didn't split off. None of the five
+left is in the phone's first load; check that a new one isn't either.
+
+A Thread opened again after the app was ended draws what this browser kept of
+it while its opening read is out (`kept-pages.ts`). The newest page of each of
+the last eight Threads opened is kept in IndexedDB (`mako-pages`), per
+account, a second after the Mac's page lands; keeping one never subscribes to
+anything. The kept page is drawn through the live door (`previewKeptPage` in
+`state/live-recovery.ts`) only while the read is out, never over content
+already drawn and never once the Thread has its Mac's page, which then
+replaces it. Signing out forgets them. `scripts/test-live-door.ts` holds this.
+
+Coming back after more than ten seconds away (`LONG_AWAY_MS` in `resume.ts`),
+the old socket gets 700 ms (`LONG_RETURN_ANSWER_MS`) to answer its probe
+instead of the usual three seconds. A phone's radio leaves a socket silent,
+not closed, and waiting out the full probe held the newest message back by
+about 3.4 seconds. The socket session's `wake(onPong, answerMs)` shortens the
+deadline of a probe already out and never lengthens it.
+
+A call made while its socket is being asked whether it's alive waits for the
+answer (`check.held` in `packages/protocol/src/socket.ts`). It goes out once
+the socket is heard. If the socket is dropped, the call is answered
+`not-applied`, never `unknown`, because it was never written. A message sent
+the moment the person is back is therefore repeated on the new socket under
+its ID and arrives once. Before this hold, it went into the dead socket, its
+outcome was unknown, and the outbox only waited for a receipt that never came
+("Delivery hasn't been confirmed"). A message written into a socket that died
+unnoticed is still unknown and still waits for its receipt: prompts are
+receipt-only on loss (`receiptOnlyOnLoss`). The capsule above the composer
+says "Reconnecting…" only for messages waiting on the link (`awaitsLink`).
+`packages/protocol/test/socket-liveness.mjs` holds the probe and the hold.
+
+The page's `connect` is the app's first request and everything else waits on
+it, so a host page may ask for the connection before the scripts arrive and
+hand that answer to the first `connect` call.
+
+The app fills the rectangle the phone shows (`keyboard.ts`). It is as tall as
+the visual viewport (`--app-height`), and while a field is focused its top
+follows the visual viewport's (`--app-top`), because iOS pans the page to the
+field instead of resizing it. The keyboard's height is the layout viewport
+less what's visible (`keyboardCovers`: `documentElement.clientHeight` less
+`visualViewport.height`). It is never read from `innerHeight`: iOS 27 shrinks
+`innerHeight` with the keyboard, in Safari and on the Home Screen, so a sum
+built on it always said no keyboard was up. While the keyboard is up the root
+says so (`data-keyboard`), and every composer at the foot of a Thread folds
+its status line, so the box sits on the keyboard. A send made at the end of
+the transcript puts the keyboard away, and so does a drag on the transcript
+toward older messages. The host page's status bar style decides how much of
+the screen a Home Screen app gets: on iOS 27, `black-translucent` leaves the
+status bar's height at the bottom as a band no page can draw in, and the
+default gives the page the whole screen below the status bar.

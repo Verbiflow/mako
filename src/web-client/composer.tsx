@@ -21,6 +21,7 @@ import { sendPresentation } from "./send-action"
 import type { EditStanding } from "@/state/queued-edit"
 import { SendButton } from "./send-button"
 import { useFieldHistory } from "./field-history"
+import { afterSend } from "./keyboard"
 
 /** Held this long, the mic is push-to-talk: it listens while held and stops on release. A tap toggles it. */
 const HOLD_MS = 300
@@ -266,6 +267,7 @@ export function Composer({
     history.sent()
     setText("")
     setPicked([])
+    afterSend(input.current)
     const went = await (steer ? steering.steer(message, attachments, id) : onSend(message, attachments, id)).finally(() => {
       if (draftKey) settleSending(draftKey, id)
     })

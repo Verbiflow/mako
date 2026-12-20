@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { resolveObjectURL } from "node:buffer"
 import { createHash } from "node:crypto"
 import { zstdCompressSync } from "node:zlib"
+import { readdirSync, readFileSync } from "node:fs"
 import { test } from "node:test"
 import type { ListedFin, ListedSession } from "@mako/protocol/thread-listing"
 import { answerVariables, setVariablesWriter } from "../src/state/project-variables"
@@ -35,8 +36,9 @@ import { AccessChoosingSchema, type AccessChoices } from "@mako/protocol/access-
 import { delayedStatusDeadline, stepDelayedStatus, type DelayedStatus } from "../src/web-client/delayed-status"
 import { returnKind } from "../src/web-client/resume"
 import { newerBuild, QUIET_AFTER_MS, quietMoment } from "../src/web-client/update"
+import { AT_END_PX, DISMISS_DRAG_PX, dragPutsKeyboardAway, keyboardCovers, keyboardGoesAfterSend } from "../src/web-client/keyboard"
 import { newDraftKey, noteSending, openingText, readDraft, settleSending, threadDraftKey, writeDraft } from "../src/web-client/drafts"
-import { answeredWords, dockStatus, linkAction, linkWords, statusWords, workingWords, type DockStatusInput } from "../src/web-client/dock-status"
+import { answeredWords, awaitsLink, dockStatus, linkAction, linkWords, statusWords, workingWords, type DockStatusInput } from "../src/web-client/dock-status"
 import { RECONNECT_QUIET_MS, RESTART_AFTER_MS, reconnectStageAt } from "../src/lib/reconnect-stages"
 import { anyUnconfirmed, nextLoss } from "../src/web-client/link-loss"
 import { DELIVERY_WORDS, deliveryOf, type Sending } from "../src/web-client/delivery"
@@ -550,7 +552,7 @@ test("opening beside a Thread keeps its own worktree and refuses a change during
     assert.throws(() => checkStart(account.id, uuid(8), first), /Reconnect|checkout changed/)
     assert.equal(checkStart(account.id, STUDIO, first).folder, first.folder)
     const { threads } = foldThreads(accountListStore.get())
-    const web = new WebConversations({ gateway, deviceId: uuid(7), row: (id) => rows.find((each) => each.conversation === id) })
+    const web = new WebConversations({ gateway, deviceId: uuid(7), account: uuid(2), row: (id) => rows.find((each) => each.conversation === id) })
     for (const split of [first, sibling]) {
       const opened = openingSession(threads.find((each) => each.id === split.thread)!)
       assert.equal(opened.row.session, split.session)
@@ -766,6 +768,56 @@ test("coming back after ten seconds away reads everything again; a glance away o
   assert.equal(returnKind(40_000, 50_000), "long", "away ten seconds")
 })
 
+test("the keyboard's height is the layout viewport less what's visible, as iOS 27 reports both in Safari and on the Home Screen", () => {
+  // Measured on an iPhone 17 simulator (iOS 27.2) with a field focused: innerHeight shrank with the visual viewport, so a
+  // sum built on it said no keyboard was up.
+  assert.equal(keyboardCovers({ layoutPx: 714, visiblePx: 384 }), 330, "a Safari tab")
+  assert.equal(keyboardCovers({ layoutPx: 812, visiblePx: 416 }), 396, "a Home Screen app")
+  assert.equal(keyboardCovers({ layoutPx: 812, visiblePx: 812 }), 0, "no keyboard")
+  assert.equal(keyboardCovers({ layoutPx: 600, visiblePx: 600.4 }), 0, "never less than none")
+})
+
+/** Each `<Composer …/>` in a source file: its name and its props, read to the tag's end past any JSX or braces inside. */
+function composerTags(source: string): string[] {
+  const tags: string[] = []
+  for (let at = source.indexOf("<Composer"); at >= 0; at = source.indexOf("<Composer", at + 1)) {
+    if (/\w/.test(source[at + "<Composer".length] ?? "")) continue
+    let depth = 0
+    let end = at + 1
+    for (; end < source.length; end++) {
+      const char = source[end]
+      if (char === "{") depth++
+      else if (char === "}") depth--
+      else if (depth === 0 && (source.startsWith("/>", end) || char === ">")) break
+    }
+    tags.push(source.slice(at, end))
+  }
+  return tags
+}
+
+test("every composer at the foot of a Thread folds its status line under the keyboard, so the box sits on it", () => {
+  // The Thread's dock and a quiet Mac's both sit on the keyboard; New's sheet keeps where the Thread will run in view.
+  const folding = readdirSync("src/web-client")
+    .filter((file) => file.endsWith(".tsx") && file !== "new-thread.tsx")
+    .flatMap((file) => composerTags(readFileSync(`src/web-client/${file}`, "utf8")).map((tag) => ({ file, tag })))
+  assert.ok(folding.length >= 2, "the dock's composer and a quiet Mac's")
+  for (const { file, tag } of folding) assert.match(tag, /\bfoldStatus\b/, `${file}: ${tag.slice(0, 80)}`)
+})
+
+test("a send made at the end of the transcript puts the on-screen keyboard away, so the reply has the screen", () => {
+  assert.equal(keyboardGoesAfterSend({ keyboardUp: true, fromEndPx: 0 }), true, "at the end")
+  assert.equal(keyboardGoesAfterSend({ keyboardUp: true, fromEndPx: AT_END_PX }), true, "a few pixels short of it still counts")
+  assert.equal(keyboardGoesAfterSend({ keyboardUp: true, fromEndPx: AT_END_PX + 1 }), false, "reading further up, the person is still working")
+  assert.equal(keyboardGoesAfterSend({ keyboardUp: false, fromEndPx: 0 }), false, "a laptop's keyboard, or none up: nothing to put away")
+})
+
+test("a drag on the transcript toward older messages puts the keyboard away; a small one or the other way doesn't", () => {
+  assert.equal(dragPutsKeyboardAway({ keyboardUp: true, downPx: DISMISS_DRAG_PX + 1 }), true)
+  assert.equal(dragPutsKeyboardAway({ keyboardUp: true, downPx: DISMISS_DRAG_PX }), false, "a tap's wobble")
+  assert.equal(dragPutsKeyboardAway({ keyboardUp: true, downPx: -40 }), false, "toward newer messages")
+  assert.equal(dragPutsKeyboardAway({ keyboardUp: false, downPx: 80 }), false, "no keyboard up")
+})
+
 test("a newer build is taken only at a quiet moment: nothing touched for 8 s, no sheet, no keyboard, nothing on its way", () => {
   const quiet = { sinceInput: QUIET_AFTER_MS, sheetOpen: false, typing: false, busy: false }
   assert.equal(quietMoment(quiet), true)
@@ -845,6 +897,18 @@ test("a row swiped left opens on Archive past 42% of it, and archives past the f
   // The row's spring is T3's (stiffness 330, damping 26, mass 0.7): barely under critical, at rest within 0.4 s.
   assert.ok(Math.abs(ROW.response - 0.2894) < 0.001 && Math.abs(ROW.damping - 0.855) < 0.001)
   assert.ok(springPath(-ACTION_PX, 0, 0, ROW).length / 120 < 0.4)
+})
+
+test("a finished row not yet read opens on Done and Archive together, and a full swipe still archives", () => {
+  const width = 393
+  const both = 2 * ACTION_PX
+  const release = (offset: number, velocity = 0) => swipeRelease({ offset, velocity, width, actions: both })
+  assert.equal(release(-both * 0.41), "close", "short of 42% of both: shut")
+  assert.equal(release(-both * 0.43), "open", "past it: open on Done and Archive")
+  assert.equal(release(-ACTION_PX - 10, -0.8), "open", "thrown left with Archive alone out isn't a full swipe here: Done is still to see")
+  assert.equal(release(-both - 10, -0.8), "commit", "thrown left once both are out: archived")
+  assert.equal(commitDistance(width, both), Math.max(both + 44, width * 0.58), "the full swipe sits past both actions")
+  assert.equal(release(-commitDistance(width, both)), "commit")
 })
 
 /** A page's `localStorage`, for the drafts a composer keeps. */
@@ -1070,6 +1134,12 @@ test("the capsule says one thing, by priority, and Working only once the host st
   assert.deepEqual(dockStatus({ ...quiet, running: true, since: 1, canceling: true }), { kind: "stopping" })
   assert.deepEqual(dockStatus({ ...quiet, wakingMessage: true }), { kind: "waking", message: true })
   assert.deepEqual(dockStatus({ ...quiet, canceling: true, unconfirmed: true }), { kind: "reconnecting" })
+  // Only a message asked again once the link is back waits on the link; one that waits for its receipt, or was
+  // refused, says so in its own row while the link is up.
+  assert.equal(awaitsLink([{ unconfirmed: true }]), true)
+  assert.equal(awaitsLink([{ unconfirmed: true, checking: true }]), false)
+  assert.equal(awaitsLink([{ unconfirmed: true, refused: true }]), false)
+  assert.equal(awaitsLink([{ unconfirmed: false }, { unconfirmed: true, checking: true }]), false)
   assert.deepEqual(dockStatus({ ...quiet, online: false, unconfirmed: true, running: true, since: 1 }), { kind: "offline" })
   assert.equal(statusWords({ kind: "waking", message: true }), "Waking the agent… your message sends when it's ready.")
   assert.deepEqual([0, 9_400, 59_999, 60_000, 83_000, 3_600_000 + 120_000].map(workingWords), ["Working 0s", "Working 9s", "Working 59s", "Working 1m 00s", "Working 1m 23s", "Working 1h 02m"])
@@ -1125,7 +1195,7 @@ test("a sent message says how its delivery stands, and never Delivered on a gues
 test("the web bridge preserves both hold outcomes and typing cannot wake the held Thread again", async t => {
   const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
   const held = row(504, {})
-  const web = new WebConversations({ gateway, deviceId: uuid(1), row: () => held })
+  const web = new WebConversations({ gateway, deviceId: uuid(1), account: uuid(2), row: () => held })
   let outcome: "unknown" | "not-applied" = "not-applied"
   const calls = t.mock.method(gateway.session, "call", async (operation: Operation) => ({
     v: operation.v, id: operation.id, ok: false as const,
@@ -2705,4 +2775,50 @@ test("sharing from the list or Settings, before any conversation is opened, goes
     setShareBridge(undefined)
     Object.assign(globalThis, { window: held })
   }
+})
+
+test("a phone's Needs you answers in one tap only what one tap answers, and opens the Thread for the rest", async () => {
+  const { needAnswers, needsYouOrder, NEED_CHOICES } = await import("../src/web-client/needs-you")
+  const options = [
+    { optionId: "always", name: "Allow matching commands", kind: "allow_always" },
+    { optionId: "once", name: "Allow once", kind: "allow_once" },
+    { optionId: "stop", name: "Deny and stop", kind: "reject_once" },
+  ]
+  // SAFETY: a stand-in for a live conversation as this page holds it, only the fields a card reads.
+  const live = (fields: { hydrated?: boolean; permission?: Permission; control?: { questions: { id: string; native: { questions: Question[] } }[]; actions: []; transfers: [] } }) => ({ kind: "live", hydrated: true, harness: "codex", requests: [], ...fields }) as never
+  const question = (id: string, picks: number, fields: { valueType?: "string-array" } = {}) => ({ id, header: "Colour", question: "Which colour should the new button be?", options: Array.from({ length: picks }, (_, index) => ({ label: index ? `Green` : "Blue (Recommended)", value: index ? "green" : "blue" })), ...fields })
+  type Question = ReturnType<typeof question>
+  type Permission = ReturnType<typeof permission>
+  const permission = (fields: { kind?: string; gone?: boolean; link?: { url: string; opens: string }; options?: typeof options; questions?: Question[] } = {}) => ({ id: "p1", title: "node test/payments.mjs --repeat 20", kind: "execute", options, ...fields })
+
+  assert.deepEqual(needAnswers(undefined, "Codex"), { kind: "open" }, "a Session this page doesn't hold opens its Thread")
+  assert.deepEqual(needAnswers(live({ hydrated: false, permission: permission() }), "Codex"), { kind: "open" }, "nor one it hasn't read: what it asks may be older than its row")
+  const approval = needAnswers(live({ permission: permission() }), "Codex")
+  assert.equal(approval.kind, "approval")
+  if (approval.kind !== "approval") return
+  assert.deepEqual(approval.allow, { label: "Allow once", response: { kind: "choice", optionId: "once" } }, "Allow once, never Allow matching commands, is the one tap")
+  assert.deepEqual(approval.deny, { label: "Deny", response: { kind: "choice", optionId: "stop" } }, "beside the refusal that refuses once")
+  assert.equal(approval.title, "node test/payments.mjs --repeat 20", "the command shown whole")
+  for (const opens of [{ kind: "authentication" }, { gone: true }, { link: { url: "https://example.com", opens: "once" } }, { options: [options[2]] }])
+    assert.deepEqual(needAnswers(live({ permission: permission(opens) }), "Codex"), { kind: "open" }, `${JSON.stringify(opens)} is answered in its Thread`)
+
+  const asked = needAnswers(live({ permission: permission({ questions: [question("q1", 2)] }) }), "Codex")
+  assert.deepEqual(asked, { kind: "choice", id: "p1", harness: "Codex", question: "Which colour should the new button be?", choices: [{ label: "Blue", response: { kind: "answers", answers: { q1: ["blue"] } } }, { label: "Green", response: { kind: "answers", answers: { q1: ["green"] } } }] }, "one question with answers to pick: each a tap, its value sent")
+  assert.deepEqual(needAnswers(live({ permission: permission({ questions: [question("q1", 2), question("q2", 2)] }) }), "Codex"), { kind: "open" }, "two questions are answered together, in the Thread")
+  assert.deepEqual(needAnswers(live({ permission: permission({ questions: [question("q1", NEED_CHOICES + 1)] }) }), "Codex"), { kind: "open" }, "more answers than a thumb's column holds")
+  assert.deepEqual(needAnswers(live({ permission: permission({ questions: [question("q1", 2, { valueType: "string-array" })] }) }), "Codex"), { kind: "open" }, "several to pick")
+  assert.deepEqual(needAnswers(live({ permission: permission({ questions: [question("q1", 0)] }) }), "Codex"), { kind: "open" }, "words to type")
+
+  const pending = live({ control: { questions: [{ id: "lq", native: { questions: [question("n1", 2)] } }], actions: [], transfers: [] } })
+  const native = needAnswers(pending, "Codex")
+  assert.equal(native.kind === "choice" && native.id, "lq", "a question the agent asked outside an approval is answered by its own ID")
+
+  // SAFETY: Threads as the list folds them, only the fields the order reads.
+  const waiting = [
+    { id: "a", waitingFor: "needs-you", activityAt: 1 },
+    { id: "b", waitingFor: "question", activityAt: 2 },
+    { id: "c", waitingFor: "approval", activityAt: 9 },
+    { id: "d", waitingFor: "approval", activityAt: 3 },
+  ] as never[]
+  assert.deepEqual(needsYouOrder(waiting).map((thread: { id: string }) => thread.id), ["c", "d", "b", "a"], "approvals, then questions, then the rest; the newest first, the one whose notice brought the person here")
 })

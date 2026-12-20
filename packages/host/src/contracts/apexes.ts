@@ -7,6 +7,13 @@ import type { RoleRules } from "./fin-tuning.js"
 import { notedMemories, unnotedCount, type Memory, type MemoryKind, type MemoryScope } from "./memory.js"
 import type { ProposedLayer } from "./config-kinds.js"
 
+/** Whether `apex` is the one `ref` names, as `apex:<ref>` does: its handle (or the code after its word), name or Thread. */
+export function apexNamedBy(apex: { thread: string; handle: string; name: string }, ref: string): boolean {
+  const words = ref.trim().replace(/^apex:/, "").toLowerCase()
+  const handle = apex.handle.toLowerCase()
+  return words.length > 0 && (words === apex.thread || words === handle || handle.endsWith(`-${words}`) || words === apex.name.toLowerCase())
+}
+
 /**
  * An Apex (docs/providers.md, "Apexes"): a top-level Thread the person, or an agent for them, made an Apex to own an area, with
  * a name, a description of what it handles, its own rules, its Fins' rules and a plan. No kinds or types: what it's for

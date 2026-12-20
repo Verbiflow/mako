@@ -14,8 +14,8 @@ import { checkInboxNavigation } from "./lib/inbox-navigation-ui.mjs"
  * polish" and its twelve Fins): the rows in order with no view switch under them, the Inbox's count equal to the
  * needs-you facts the marks read (each Fin blocked on the person, each Thread whose status needs the person), an
  * answer in the Inbox reaching the Apex's host and moving that Fin to working in the Inbox and the rail at once,
- * Cmd+Shift+U opening it, and the phone's list with the desk's Inbox row, its sections, the asking Fins as rows of their
- * own and its Inbox screen answering in place. Screenshots stay in the printed directory.
+ * Cmd+Shift+U opening it, and the phone's list with Search and the Inbox in its bar, Needs you at its head, the asking
+ * Fins as rows of their own and its Inbox screen answering in place. Screenshots stay in the printed directory.
  */
 
 if (process.versions.electron) {
@@ -311,13 +311,18 @@ async function checkWindow() {
 
   await checkOverviewQuestions({ window, page, base, evaluate, until, click })
 
-  // 5. The phone: the desk's Inbox row with its count; projects with their Threads, an Apex's asking Fins hung under it.
+  // 5. The phone: Search and the Inbox with its count in the bar, Needs you at the list's head; projects with their
+  // Threads, an Apex's asking Fins hung under it.
   window.setContentSize(390, 844)
   await navigate(window, `${base}scripts/phone-apex.html?app=apex`)
-  await until(`document.querySelector('[data-rail-top]') !== null && document.querySelectorAll('[data-asking-fin]').length > 0`, "the phone's top rows and asking Fins")
-  const phone = await evaluate(`({ chips: [...document.querySelectorAll('[data-rail-top] [data-rail-top-row]')].map((node) => node.dataset.railTopRow), count: Number(document.querySelector('[data-rail-top-row="inbox"] [data-inbox-count]')?.textContent ?? 0), groups: document.querySelectorAll('[data-project-group]').length, fins: [...document.querySelectorAll('[data-asking-fin]')].map((node) => ({ fin: node.dataset.finRow, text: node.innerText.replace(/\\s+/g, ' '), under: node.closest('[data-hung-fins]')?.dataset.hungFins })) })`)
+  await until(`document.querySelector('[data-bar-inbox]') !== null && document.querySelectorAll('[data-asking-fin]').length > 0`, "the phone's bar and asking Fins")
+  const phone = await evaluate(`({ chips: [...document.querySelectorAll('[data-rail-top] [data-rail-top-row]')].map((node) => node.dataset.railTopRow), bar: [...document.querySelectorAll('.web-bar [data-bar-search], .web-bar [data-bar-inbox]')].map((node) => node.getAttribute('aria-label').split(',')[0]), needsFirst: document.querySelector('[data-list="screen"] .web-scroll [data-needs-you], [data-list="screen"] .web-scroll [data-setup-card], [data-list="screen"] .web-scroll [data-list-view]')?.hasAttribute('data-needs-you') ?? false, needs: document.querySelectorAll('[data-needs-you] [data-need]').length, needsOpen: document.querySelectorAll('[data-needs-you] [data-need] [data-fin-open]').length, count: Number(document.querySelector('[data-bar-inbox] [data-inbox-count]')?.textContent ?? 0), groups: document.querySelectorAll('[data-project-group]').length, fins: [...document.querySelectorAll('[data-asking-fin]')].map((node) => ({ fin: node.dataset.finRow, text: node.innerText.replace(/\\s+/g, ' '), under: node.closest('[data-hung-fins]')?.dataset.hungFins })) })`)
   console.log("PHONE", JSON.stringify(phone))
-  assert.deepEqual(phone.chips, ["view.command-palette", "inbox"], "the phone's top rows: Search and the Inbox (pull requests and automations live on a Mac, and New floats)")
+  assert.deepEqual(phone.chips, [], "a phone's list has no top rows: the list under its bar starts with what needs the person")
+  assert.deepEqual(phone.bar, ["Search", "Inbox"], "Search and the Inbox stand in the phone's bar (pull requests and automations live on a Mac, and New floats)")
+  assert.ok(phone.needsFirst, "Needs you heads the phone's list, before Finish setting up and the view switch")
+  assert.equal(phone.needs, phone.fins.length, "each asking Fin answers in place at the list's head")
+  assert.equal(phone.needsOpen, phone.fins.length, "and each opens its Apex, a Thread that isn't itself waiting")
   assert.ok(phone.groups > 0, "Threads stand under their projects")
   assert.ok(phone.fins.length >= 2, "each asking Fin is a row")
   assert.ok(phone.fins.every((fin) => fin.under), "hung under its Apex")
@@ -325,8 +330,24 @@ async function checkWindow() {
   await capture("phone-list.png")
   console.log("PASS: the phone's top rows, projects and asking Fins")
 
+  // 5b. What's running is one "Working · n" line under Needs you, unfolding to its rows; a finished Thread not yet read
+  // stands under Finished, and its row's Done swipe reads it there and keeps it in the list, unarchived.
+  const workingLine = await evaluate(`Number(document.querySelector('[data-needs-you] [data-working-fold]')?.dataset.workingFold ?? 0)`)
+  assert.ok(workingLine > 0, "the running Apex counts in Working")
+  await click('[data-working-fold]')
+  await until(`document.querySelectorAll('[data-needs-you] [data-working] [data-thread][data-standing="working"]').length === ${workingLine}`, "Working unfolded to its rows")
+  await click('[data-working-fold]')
+  await until(`document.querySelector('[data-needs-you] [data-working]') === null`, "Working folded again")
+  const settled = await evaluate(`document.querySelector('[data-project-group] .web-swipe:has(.web-swipe-actions) [data-thread][data-standing="idle"]')?.dataset.thread ?? null`)
+  assert.ok(settled, "an idle Thread that swipes")
+  await evaluate(`import('/src/web-client/read-state.ts').then(({ markUnread }) => markUnread(${JSON.stringify(settled)}))`)
+  await until(`document.querySelector('[data-finished="${settled}"]') !== null && document.querySelector('[data-project-group] [data-thread="${settled}"]')?.closest('.web-swipe')?.querySelector('[data-swipe-action="done"]') != null`, "the unread Thread under Finished, its row offering Done")
+  await evaluate(`document.querySelector('[data-project-group] [data-thread="${settled}"]').closest('.web-swipe').querySelector('[data-swipe-action="done"]').click()`)
+  await until(`document.querySelector('[data-finished="${settled}"]') === null && document.querySelector('[data-project-group] [data-thread="${settled}"]') !== null && document.querySelector('[data-project-group] [data-thread="${settled}"]')?.closest('.web-swipe')?.querySelector('[data-swipe-action="done"]') == null`, "Done: out of Finished, still listed, no Done left")
+  console.log(`PASS: the phone's Working line (${workingLine}) unfolds and folds; Done reads a finished Thread out of Finished`)
+
   // 6. The phone's Inbox screen: the asks answered in place.
-  await click('[data-rail-top-row="inbox"]')
+  await click('[data-bar-inbox]')
   await until(`document.querySelector('[data-inbox] [data-ask=fin]') !== null`, "the phone's Inbox")
   const cards = await evaluate(`document.querySelectorAll('[data-inbox] [data-ask=fin]').length`)
   assert.equal(cards, phone.fins.length, "one card per asking Fin")
@@ -348,7 +369,7 @@ async function checkWindow() {
   assert.equal((await evaluate("window.apexScene.responds()[0]")).fin, phoneTarget)
   await until(`document.querySelectorAll('[data-inbox] [data-ask=fin]').length === ${cards - 1}`, "the answered Fin leaves the phone's Inbox")
   await click('[aria-label="Back to threads"]')
-  await until(`document.querySelectorAll('[data-asking-fin]').length === ${phone.fins.length - 1} && Number(document.querySelector('[data-rail-top-row="inbox"] [data-inbox-count]')?.textContent ?? 0) === ${phone.count - 1}`, "the list and its chip say it too")
+  await until(`document.querySelectorAll('[data-asking-fin]').length === ${phone.fins.length - 1} && document.querySelectorAll('[data-needs-you] [data-need]').length === ${phone.needs - 1} && Number(document.querySelector('[data-bar-inbox] [data-inbox-count]')?.textContent ?? 0) === ${phone.count - 1}`, "the list, its Needs you and its chip say it too")
   console.log("PASS: the phone's Inbox answers in place")
 
   assert.deepEqual(errors.filter((message) => !/Download the React DevTools/.test(message)), [])

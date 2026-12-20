@@ -239,6 +239,97 @@
   [data-list="rail"] .web-done-line {
     padding-left: 58px;
   }
+  /*
+   * Needs you, at the head of a phone's list: each ask a raised card, its words whole and its answers a thumb's row
+   * under them, the one that lets the agent go on filled, as the dock's card lights it. The finished turns follow as
+   * quiet rows. Inset as Finish setting up is, so the two read as the list's head and the Threads start under them.
+   */
+  .web-needs {
+    @apply flex flex-col px-4 pt-3;
+  }
+  .web-need {
+    @apply flex flex-col bg-raised;
+    transition: opacity 160ms var(--ease-out);
+    animation: web-rise 220ms var(--ease-out) both;
+  }
+  .web-need[aria-busy="true"] {
+    opacity: 0.55;
+  }
+  .web-need-head {
+    @apply flex min-h-11 w-full flex-col gap-1 px-3.5 pt-3 pb-2.5 text-left;
+    transition: background-color 220ms ease;
+  }
+  .web-need-head:active {
+    @apply bg-fill-selected;
+    transition-duration: 0ms;
+  }
+  /* What it asks, whole up to three lines: a command reads in full before it's allowed. */
+  .web-need-words {
+    @apply text-ui break-words text-foreground;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    overflow: hidden;
+  }
+  .web-need-answers {
+    @apply flex gap-2 px-3.5 pb-3.5;
+  }
+  .web-need-answers[data-wrap] {
+    @apply flex-wrap;
+  }
+  .web-need-answer {
+    @apply flex min-h-11 min-w-0 flex-1 items-center justify-center gap-2 bg-fill-hover px-3 text-ui text-foreground;
+    transition:
+      transform 160ms var(--ease-out),
+      background-color 160ms ease,
+      box-shadow 160ms ease;
+  }
+  .web-need-answers[data-wrap] .web-need-answer {
+    flex-basis: calc(50% - 4px);
+  }
+  .web-need-answer:active:not(:disabled) {
+    transform: scale(0.97);
+    transition-duration: 40ms;
+  }
+  .web-need-answer[data-primary] {
+    @apply bg-foreground text-background;
+  }
+  .web-need-answer[data-refuse] {
+    @apply flex-none px-4 text-negative;
+  }
+  .web-need-answer[data-chosen] {
+    box-shadow: inset 0 0 0 1.5px var(--foreground);
+  }
+  .web-needs-more {
+    @apply flex min-h-11 items-center gap-1 text-label font-medium text-muted-foreground;
+  }
+  /* Running Threads as one line under Needs you and Finished, "Working · 3" and their names, unfolding to their rows. */
+  .web-working-line {
+    @apply -mx-4 flex min-h-11 items-center gap-2.5 px-4 text-left text-ui;
+    transition: background-color 220ms ease;
+  }
+  .web-working-line:active {
+    @apply bg-fill-selected;
+    transition-duration: 0ms;
+  }
+  .web-finished-row {
+    @apply -mx-4 flex min-h-11 items-center gap-3 px-4 text-left text-ui text-foreground;
+    transition: background-color 220ms ease;
+  }
+  .web-finished-row:active {
+    @apply bg-fill-selected;
+    transition-duration: 0ms;
+  }
+  .web-finished-dot {
+    @apply size-2 shrink-0 rounded-full bg-attention;
+  }
+  .web-finished-dot[data-failed] {
+    @apply bg-negative;
+  }
+  /* The Inbox's count over its glyph in a phone's bar: the attention hue, small, never covering the glyph's middle. */
+  .web-bar-badge {
+    @apply absolute top-1 right-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-attention px-1 text-[11px] leading-none font-semibold text-white;
+  }
   /* Finish setting up, at the top of a phone's list: raised on the list, its steps a thumb's height. */
   .web-setup-card {
     @apply mx-4 mt-3 bg-raised;
@@ -311,8 +402,12 @@
   .web-swipe-archive > svg {
     transition: scale 180ms var(--ease-out);
   }
-  .web-swipe[data-armed] .web-swipe-archive > svg {
+  .web-swipe[data-armed] [data-swipe-action="archive"] > svg {
     scale: 1.18;
+  }
+  /* Done, before Archive on a finished Thread not yet read: the hue of news, as the unread sphere wears it. */
+  .web-swipe-done {
+    @apply bg-attention text-background;
   }
 
   [data-list="rail"] .web-rows {
@@ -1653,7 +1748,7 @@
     transform: none !important;
   }
   .web-swipe[data-held],
-  .web-swipe[data-armed] .web-swipe-archive > svg {
+  .web-swipe[data-armed] [data-swipe-action="archive"] > svg {
     scale: none !important;
   }
   /* Pressed, New dims instead of shrinking. */

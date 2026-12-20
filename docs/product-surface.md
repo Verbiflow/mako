@@ -812,7 +812,18 @@ draws the same anatomy at touch size (52 px rows on a phone, 44 on an iPad, 20 p
 tiles (`rail-groups.ts`), an Apex's Fins on the same elbows, status glyphs and "N done", Mark as unread and Status in
 the long-press menu sent to the owner (`thread-marks.ts`), and on the phone a Finish setting up card of what the
 browser knows (`setup-steps.ts`); `test-web-client.ts` holds the grouping, the hung Fins (`hung-fins.ts`), the marks
-sent and read once, and the card's steps. `test-rail-calm.ts` (the top rows, a row's mark and
+sent and read once, and the card's steps. A phone is opened for half a minute at a time, so its list starts with what
+needs the person (`needs-you-section.tsx`): Needs you, each waiting Thread a card that says what it asks in full (an
+approval's command, a question's words) with its answer under a thumb, Allow once and Deny or the question's two to
+four answers, sent to the Session's owner in place (`WebConversations.peek` reads the first three waiting Sessions
+without opening them); anything more (several questions, typed words, a sign-in) opens the Thread. The Fins asking
+follow as the Inbox's cards, then Finished, the turns that ended unread, newest first, then everything running as one
+"Working · 2" line that names its Threads and unfolds to their rows; the projects below still list every Thread. A
+finished or failed Thread not yet read swipes left to Done beside Archive: Done marks it read here and on its owner
+(`markRead`, as the hold menu's Mark as read), so it leaves Finished and stays listed, where Archive would put it away.
+Finish setting up is one row under them that unfolds; Search and the Inbox stand in the bar, so the Threads start right
+under that. The Inbox's waiting Threads are the same cards. `test-web-client.ts` holds what a card offers
+(`needs-you.ts`) and the two-action swipe; `test-inbox-ui.mjs` holds the list's head, the Working line and Done. `test-rail-calm.ts` (the top rows, a row's mark and
 tip, ⌘1–9, Status, Mark as unread and Done folding, Finish setting up, an Apex's hung Fins), `test-thread-marks.ts` and
 `test-chat-projects.ts` hold it.
 

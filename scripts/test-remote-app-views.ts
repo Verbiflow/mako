@@ -103,7 +103,7 @@ const reads = new ViewRefetch(clock)
 const apps = new RemoteAppViews(client, reads, clock)
 const recipients = new Set([apps])
 let dropHints = false
-const conversations = new WebConversations({ gateway: webGateway, deviceId: browser, row: () => undefined, appHint: (place, hint) => { if (!dropHints) for (const receiver of recipients) receiver.heard(place, hint) }, appsReconnected: (place) => { for (const receiver of recipients) receiver.reconnected(place) } })
+const conversations = new WebConversations({ gateway: webGateway, deviceId: browser, account: "someone", row: () => undefined, appHint: (place, hint) => { if (!dropHints) for (const receiver of recipients) receiver.heard(place, hint) }, appsReconnected: (place) => { for (const receiver of recipients) receiver.reconnected(place) } })
 const stopStream = conversations.followMac(device, conversation)
 await settle()
 let stop = apps.watch(conversation, owner, "/fixture/app")

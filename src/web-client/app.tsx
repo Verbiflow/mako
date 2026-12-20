@@ -22,7 +22,7 @@ import { useThread } from "./use-thread"
 import { ReviewLayer } from "./review-layer"
 import { FilesLayer } from "./files-layer"
 import { arrivedUpdated, takeUpdates } from "./update"
-import { chunk, deskComposerChunk, filesScreenChunk, transcriptChunk } from "./chunks"
+import { chunk, deskComposerChunk, filesScreenChunk, rowMenuChunk, transcriptChunk } from "./chunks"
 import { LazyBoundary } from "@/components/ui/lazy-boundary"
 import { ScreenFailed, ScreenLoading } from "./code-unavailable"
 import { Sheet } from "./sheet"
@@ -53,6 +53,7 @@ const UsagePage = lazy(() => import("./usage-settings").then((module) => ({ defa
 async function readNextScreens(form: WebForm): Promise<void> {
   await Promise.allSettled([threadChunk.read(), transcriptChunk.read(), conversationsChunk.read()])
   await startChunk.read().catch(() => undefined)
+  await rowMenuChunk.read().catch(() => undefined)
   await (form === "desk" ? deskReviewCode : touchReviewCode).read().catch(() => undefined)
   await filesScreenChunk.read().catch(() => undefined)
 }

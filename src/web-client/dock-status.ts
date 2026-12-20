@@ -31,6 +31,15 @@ export interface DockStatusInput {
   asking: boolean
 }
 
+/**
+ * Whether a waiting message is waiting on the link: its answer was lost and it's asked again under its ID once the link
+ * is back. One that waits only for its receipt (`checking`, never sent again) or was refused says so in its own row, and
+ * the link, back already, isn't being made again for it: no "Reconnecting…" for it.
+ */
+export function awaitsLink(pending: ReadonlyArray<{ unconfirmed?: boolean; checking?: boolean; refused?: boolean }>): boolean {
+  return pending.some((prompt) => prompt.unconfirmed && !prompt.checking && !prompt.refused)
+}
+
 export function dockStatus(input: DockStatusInput): DockStatus | undefined {
   if (!input.online) return { kind: "offline" }
   if (input.unconfirmed) return { kind: "reconnecting" }
