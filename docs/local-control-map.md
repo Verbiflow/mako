@@ -1037,9 +1037,9 @@ host does not report `fixture: true`. The boundary is in the host, not the page:
   new registration field and does not list fixture desks, so it fails closed.
 
 `scripts/test-fixture-desk.mjs` (`npm run test:fixture-desk`) runs a real
-Electron fixture host. Provider, write, git, relaunch, archive and
+Electron fixture host. Provider, write, git, terminal, relaunch, archive and
 unknown calls with garbage arguments are refused on the socket, the page proxy
-and a hidden desk window driven over the desk protocol; automations
+and a hidden desk window driven over the desk protocol; terminals and automations
 are unchanged afterwards; reads and `boot` still run; the host quits through its
 lifecycle. Disabling host enforcement fails it at the socket; removing only the
 in-process check fails it at the hidden desk window. The real launcher was also

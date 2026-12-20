@@ -20,8 +20,9 @@ import { softwareGlElectron } from "./lib/electron-software-gl.mjs"
  * `test:control-api-e2e` and `test:cloud-archive-ui` each failed one run in four.
  *
  * The Mac runner's screen is 1024×768 and it asks for reduced motion; a UI test sizes its window and turns motion on
- * itself (`lib/test-window.mjs`), or its window is cut to the screen and its marks stand still. Not here yet:
- * `test:live-refresh`, whose page fails as Vite bundles its dependencies again while it loads.
+ * itself (`lib/test-window.mjs`), or its window is cut to the screen and its marks stand still. Not here yet, each
+ * for a reason of its own: `test:live-refresh`'s page fails as Vite bundles its dependencies again
+ * while it loads; `test:terminal-live-ui` timed out waiting for both terminals' output in one run of six.
  *
  * Each suite is `[seconds, script, where]`: its time on a macos-15 runner when it was added, and where it runs. The shards
  * are sized, longest first onto the lightest, by each part's median as CI last measured it on the runner it runs on
@@ -85,6 +86,8 @@ const SUITES = [
   // Under 20 s, or too new to have a record, so they stay at review.
   [30, "test:queued-edit-ui", LINUX],
   [18, "test:mend-ui", LINUX],
+  [8, "test:terminal-ui", MAC],
+  [15, "test:shell-run-ui", LINUX],
   [12, "test:recipe-approval-ui", LINUX],
   // Quarantined on main until 2026-12-09, and each failure there was the product's. page-fit-ui (13 main commits, 6
   // pull requests): a frame that chased its own page (#1465), took a height from a page not laid out yet (#1670), or
@@ -160,7 +163,7 @@ const NIGHTLY = new Set([
   "test:desk-browser-electron", "test:folder-hold-ui", "test:git-ui", "test:grok-trust-ui", "test:image-markup-ui",
   "test:internal-review-ui", "test:line-comments-ui", "test:machine-notice-ui", "test:mend-ui", "test:model-picker-ui",
   "test:page-assets-ui", "test:prompt-suggestions-ui", "test:pulls-ui", "test:recipe-approval-ui",
-  "test:recovery-notice-ui", "test:ui-failure-evidence", "test:window-cover",
+  "test:recovery-notice-ui", "test:shell-run-ui", "test:terminal-ui", "test:ui-failure-evidence", "test:window-cover",
 ])
 
 /**

@@ -11,6 +11,7 @@ import { packageLoads } from "@mako/lazy"
 import { z } from "zod"
 import { ROSTER_LIVE_FORM, saidWindowForm, type WindowLiveForm } from "@mako/protocol/live-form"
 import type { HostEvent } from "../contracts/host-events-boot.js"
+import type { TerminalEvent } from "../contracts/terminal.js"
 import { CORRELATION_HEADER, CorrelationIdSchema, LIVE_FORM_HEADER, RuntimeCallSchema, SESSION_PROOF_HEADER, decodeRuntimeArgs, runtimeEventRouting, runtimeFailure, type RuntimeInfo } from "../contracts/runtime.js"
 import { encodeRuntimeEvent, payloadFor, runtimeEventLine, runtimeSuccessBody, type EncodedValue, type RuntimeEvent, type RuntimeEventChannel } from "../contracts/runtime-value.js"
 import { HOST_CLOSED_CODE, HOST_RECONNECTING_MESSAGE, HOST_RESTARTING_CODE } from "../contracts/host-connection.js"
@@ -544,6 +545,7 @@ export async function startWebHost(
     event: (event: HostEvent, client?: string) => send("event", encodeRuntimeEvent(event), client),
     /** Another host's conversation event, as that host encoded it. */
     conversationEvent: (event: RuntimeEvent) => send("event", event),
+    terminal: (event: TerminalEvent, client?: string) => send("terminal", encodeRuntimeEvent(event), client),
     /**
      * Leave without resetting anyone. Every call still waiting gets an explicit
      * "restarting" reply on a connection marked to close, so a client can tell a

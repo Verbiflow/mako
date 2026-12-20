@@ -168,7 +168,7 @@ try {
         // SAFETY: as with the desktop's preload, the answer is the channel handler's own result, decoded once, and createMakoBridge names its type per channel.
         return decodeRuntimeValue(await run(channel, args)) as Result
       },
-      onEvent: () => () => {},
+      onEvent: () => () => {}, onTerminalEvent: () => () => {},
       pathForFile: () => null, resolveFileUrl: (url) => url,
     })
     const socketChannels: string[] = []

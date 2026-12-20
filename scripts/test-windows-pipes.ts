@@ -1,9 +1,10 @@
 /**
  * What a program holding a pipe's name gets on Windows, where any account can list the names in use and take one no
- * server listens on (`transport/pipe.ts`, `base/pipe-handshake.ts`). The host's pipe is taken over the moment its
- * server is gone, the way an attacker who saw the name would, and every client of it is run against the impostor: the
- * impostor must hear the handshake's nonce and nothing else (no call, no data key), and each client must find no host.
- * Also a `git.exe` planted at a project's root, which must never run. Windows only.
+ * server listens on (`transport/pipe.ts`, `base/pipe-handshake.ts`). The host's pipe and the terminal daemon's are
+ * each taken over the moment their server is gone, the way an attacker who saw the name would, and every client of
+ * them is run against the impostor: the impostor must hear the handshake's nonce and nothing else (no call, no data
+ * key, no keystroke), and each client must find no host, or start a daemon of its own on a new name. Also a
+ * `git.exe` planted at a project's root, which must never run. Windows only.
  *
  *   npx tsx scripts/test-windows-pipes.ts
  */
@@ -20,6 +21,7 @@ import { startWebHost } from "@mako/host/transport/server"
 import { invokeRuntime, probeRuntime, runtimeRequest, subscribeRuntime } from "@mako/host/transport/connection"
 import { drawHostPipe, publishHostPipe, runtimeIdentity, windowsRuntimeDirectory } from "@mako/host/transport/pipe"
 import { runtimeLocation } from "@mako/host/transport/service"
+import { TerminalDaemonClient, terminalEndpoint } from "@mako/host/terminals/client"
 import { handOverSecretKey } from "../electron/secret-key-link.js"
 import { NO_SAFE_STORAGE } from "@mako/host/base/secure-storage"
 import { standInKeychain, standInWrapping } from "./lib/stand-in-keychain.ts"
@@ -32,7 +34,7 @@ import { probeLock, takeLock } from "../packages/sessions/src/record-locks.ts"
 import { resolveExecutable } from "@mako/host/base/executable"
 import { windowsHelperLines } from "@mako/host/base/windows-helper"
 import { identityOf, parseVerdict } from "@mako/host/base/executable-trust"
-import { terminalShell } from "@mako/host/base/login-shell"
+import { terminalShell } from "@mako/host/terminals/shell"
 import { connectBrokeredDriver, DriverBroker, DriverNotDispatchedError } from "@mako/control-runtime/host"
 
 const run = promisify(execFile)
@@ -108,6 +110,44 @@ try {
   assert.ok(onlyGreetings(taken.heard()), `the impostor heard only handshake nonces: ${JSON.stringify(taken.heard().slice(0, 300))}`)
   assert.doesNotMatch(taken.heard(), /DATA-KEY|POST|GET|mako:/)
   console.log("ok   an impostor on the host's published pipe hears only nonces: no call, no event stream, no data key")
+
+  // The terminal daemon's pipe: a daemon, gone, its name taken; the client must start another on a new name.
+  const stateDir = join(scratch, "terminals")
+  const terminals = new TerminalDaemonClient(resolve("packages/host/dist/terminals/daemon.js"), stateDir, () => undefined, "windows-pipes")
+  const session = await terminals.create({ cwd: scratch, title: "before", cols: 80, rows: 24 })
+  const before = terminalEndpoint(stateDir)
+  const daemon = terminals.daemonPid()
+  assert.ok(daemon, "the client knows its daemon")
+  await terminals.kill(session.id)
+  process.kill(daemon, "SIGKILL")
+  for (let tries = 0; tries < 50; tries += 1) {
+    try {
+      process.kill(daemon, 0)
+      await delay(100)
+    } catch {
+      break
+    }
+  }
+  // The name is free once the last handle to it closes, this client's own end included, a moment after the daemon died.
+  let squatted: Awaited<ReturnType<typeof impostor>> | undefined
+  for (let tries = 0; !squatted; tries += 1) {
+    squatted = await impostor(before).catch((error: Error) => {
+      if (tries >= 50) throw error
+      return undefined
+    })
+    if (!squatted) await delay(100)
+  }
+  const after = await terminals.create({ cwd: scratch, title: "after", cols: 80, rows: 24 })
+  await terminals.kill(after.id)
+  const replaced = terminalEndpoint(stateDir)
+  assert.notEqual(replaced, before, "the client started a daemon on a new name")
+  assert.ok(onlyGreetings(squatted.heard()), `the impostor heard only handshake nonces: ${JSON.stringify(squatted.heard().slice(0, 300))}`)
+  assert.doesNotMatch(squatted.heard(), /create|write|hello/)
+  const replacement = terminals.daemonPid()
+  terminals.dispose()
+  await squatted.close()
+  if (replacement) process.kill(replacement, "SIGKILL")
+  console.log("ok   an impostor on the terminal daemon's pipe hears only nonces; a new daemon starts on a new name")
 
   // A git.exe at a project's root: Windows would run it for a bare `git` started there. cmd.exe stands in for it, so
   // what ran is plain: Git says what it is, cmd.exe its banner.
@@ -194,7 +234,7 @@ try {
       const found = resolveExecutable(name, env)
       assert.ok(found && !found.toLowerCase().startsWith(planted.toLowerCase()) && !found.toLowerCase().startsWith(open.toLowerCase()), `${name} isn't taken from a folder another account can write: ${found}`)
     }
-    assert.ok(!terminalShell(env).file.toLowerCase().startsWith("c:\\opt"), "the person's shell is never the planted pwsh")
+    assert.ok(!terminalShell(env).file.toLowerCase().startsWith("c:\\opt"), "a terminal never opens the planted pwsh")
     const { stdout } = await hostCommand("git", ["--version"], { env, timeout: 20_000 })
     assert.match(stdout, /^git version/, `Git ran, not what was planted: ${stdout.slice(0, 120)}`)
     // And a POSIX path, which Windows reads from the drive's root, is never started.

@@ -88,6 +88,7 @@ export class ShareReader {
         this.#listeners.add(listener)
         return () => this.#listeners.delete(listener)
       },
+      onTerminalEvent: () => () => undefined,
       pathForFile: () => null,
       resolveFileUrl: (url) => url,
     })

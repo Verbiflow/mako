@@ -412,6 +412,9 @@ const reads = [
   "mako:external-editors",
   "mako:default-commit-prompt",
   "mako:native-requests",
+  "mako:terminal-list",
+  /** Reads a shell's output after a sequence; a repeat reads the same or more. */
+  "mako:terminal-read",
   "mako:browser-control-status",
   "mako:element-pick-targets",
   "mako:element-pick-source",

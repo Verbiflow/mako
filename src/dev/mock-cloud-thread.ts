@@ -1,5 +1,6 @@
 import type { LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
 import type { PrincipalId } from "@mako/host/contracts/thread-identity"
+import { TERMINAL_NOT_ON_MACHINE } from "@mako/host/contracts/terminal"
 import { personPromptedAt } from "@mako/host/contracts/worked-at"
 
 /*
@@ -67,6 +68,11 @@ export function cloudThreadSnapshot(): LiveSnapshot {
 export function cloudThreadSummary(): LiveSummary {
   const { session, revision, createdAt, threadPath, threadId, sessionId, requests, elsewhere, rail } = cloudThreadSnapshot()
   return { session, revision, createdAt, threadPath, threadId, sessionId, elsewhere, ...(rail && { rail }), threadTitle: CLOUD_THREAD_TITLE, promptedAt: personPromptedAt(requests, undefined) }
+}
+
+/** What the fixture's machine says to a shell asked of it: nothing (it opens one), or that it's from before shells. */
+export function cloudShellRefusal(conversation: string | undefined): string | undefined {
+  return conversation === CLOUD_THREAD_CONVERSATION && scene().get("shell") === "older" ? TERMINAL_NOT_ON_MACHINE : undefined
 }
 
 /** What opening the cloud Thread's folder here says: nothing with a copy of it on this Mac (`&copy=1`). */

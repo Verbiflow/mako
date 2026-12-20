@@ -16,6 +16,7 @@ export type { Capabilities, CommandSummary, IntegrationCatalogSnapshot, Integrat
 export type { ExternalEditor, FileContents, GitBinarySide, GitCommitEntry, GitCommitFile, GitDiff, GitDiffPreview, GitFile, GitFileStatus, GitStatus, GitPushInput, GitRemoteAction, GitRemoteInput, GitRemoteResult, GitHubStatus, CheckSummary, PullRequest, ReviewSummary, FileMatches, SearchOptions, SearchResults, ThreadMatches, StagedFile, WorkspaceFile } from "@mako/host/contracts/git-workspace-search"
 export type { BrowserControlStatus, ControlActivity, ControlPointer, ControlPreview, AppshotTarget, AppshotWindow, Appshot } from "@mako/control-runtime/contracts"
 export type { DesktopNotification, NotificationDelivery, NotificationPermission } from "@mako/host/contracts/notifications"
+export type { TerminalCreateOptions, TerminalEvent, TerminalSession, TerminalSessionStatus, TerminalSnapshot } from "@mako/host/contracts/terminal"
 
 export { THINKING_LEVELS } from "@mako/host/contracts/conversation-session"
 

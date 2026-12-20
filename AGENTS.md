@@ -100,7 +100,7 @@ Each area's design and the reasons behind it:
 - `docs/product-surface.md`: what the desk shows and doesn't, the calm rail, and notifications.
 - `docs/automations.md`: prompt-driven recurring work run as Threads.
 - `docs/updates-and-exit.md`: updates, quitting and restarting.
-- `docs/daemons.md`: the sync daemon and per-profile hosts.
+- `docs/daemons.md`: the terminal and sync daemons and per-profile hosts.
 - `docs/design.md`: the design system (tokens, shape, components, motion).
 - `docs/harness-concepts.md`, `docs/adding-a-harness.md`, `docs/harness-conformance.md`,
   `docs/pinned-harness-builds.md`, `docs/multiple-accounts.md`: harnesses and their accounts.

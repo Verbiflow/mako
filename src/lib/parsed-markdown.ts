@@ -14,15 +14,16 @@ export function prosePlugins(
   references?: Parameters<typeof remarkPromptReferences>[0] | null
 ): PluggableList {
   return references
-    ? [remarkGfm, [remarkPromptReferences, references], remarkFileCitations, remarkHeadingAnchors, remarkPartialCodeLines]
-    : [remarkGfm, remarkFileCitations, remarkHeadingAnchors, remarkPartialCodeLines]
+    ? [remarkGfm, [remarkPromptReferences, references], remarkFileCitations, remarkHeadingAnchors, remarkClosedFences]
+    : [remarkGfm, remarkFileCitations, remarkHeadingAnchors, remarkClosedFences]
 }
 
 /**
- * Marks a code block left open at the end of the text whose last line is still being written (`data-partial-line` on
- * its `code`), so a streaming answer doesn't draw that line as whole. A block whose closing fence was written is done.
+ * Marks a fenced code block whose closing fence was written (`data-fence="closed"` on its `code`). Markdown draws a
+ * fence left open as code to the end of the text, so an answer that stopped partway draws its last block as whole;
+ * what runs it (Run on a shell block) must know it may not be.
  */
-export function remarkPartialCodeLines(): Transformer<MarkdownRoot> {
+export function remarkClosedFences(): Transformer<MarkdownRoot> {
   return (tree, file) => {
     const text = String(file)
     visit(tree, "code", (node: Code) => {
@@ -33,8 +34,10 @@ export function remarkPartialCodeLines(): Transformer<MarkdownRoot> {
       // The first and last lines without the quote or list marks around them: the fences, if it has both.
       const opening = /^[\s>]*(`{3,}|~{3,})/.exec(lines[0] ?? "")?.[1]
       const closing = lines.length > 1 ? /^[\s>]*(`{3,}|~{3,})\s*$/.exec(lines.at(-1) ?? "")?.[1] : undefined
-      const closed = Boolean(opening && closing && closing[0] === opening[0] && closing.length >= opening.length)
-      if (!closed && end === text.length && !text.endsWith("\n")) {
+      if (opening && closing && closing[0] === opening[0] && closing.length >= opening.length) {
+        node.data ??= {}
+        node.data.hProperties = { ...node.data.hProperties, "data-fence": "closed" }
+      } else if (end === text.length && !text.endsWith("\n")) {
         // Rehype adds a newline even when the last line is still being written.
         node.data ??= {}
         node.data.hProperties = { ...node.data.hProperties, "data-partial-line": "true" }
@@ -48,7 +51,7 @@ export function parseProse(text: string): Root {
     .use(remarkParse)
     .use(prosePlugins())
     .use(remarkRehype, { allowDangerousHtml: true })
-  // The text goes with its tree: a plugin that reads the source (`remarkPartialCodeLines`) reads it as React Markdown's do.
+  // The text goes with its tree: a plugin that reads the source (`remarkClosedFences`) reads it as React Markdown's do.
   return parser.runSync(parser.parse(text), text)
 }
 

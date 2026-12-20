@@ -43,7 +43,7 @@ const COMMANDS = [
   command("view.toggle-rail", "Toggle the session list"),
   command("view.toggle-companion", "Toggle the right sidebar"),
   command("view.toggle-theme", "Toggle light and dark"),
-  command("view.output", "Toggle output dock"),
+  command("view.terminal", "Toggle terminal dock"),
   command("tab.close", "Close active tab"),
   command("app.restart", "Restart Mako", "relaunch reload engine rebuild host"),
   command("view.reset-zoom", "Reset zoom"),

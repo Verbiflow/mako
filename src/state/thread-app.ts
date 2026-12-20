@@ -221,10 +221,10 @@ export function pickTarget(cwd: string, target: string): void {
   threadAppStore.set({ targets })
 }
 
-/** Put one of the app's outputs in the Output dock, opening it if needed. */
+/** Put one of the app's outputs in the terminal dock, opening it if needed. */
 export function showAppOutput(cwd: string, key: AppOutputKey): void {
   threadAppStore.set({ shown: { cwd, key } })
-  stage.openDock("output")
+  stage.openDock("terminal")
 }
 
 export function hideAppOutput(): void {

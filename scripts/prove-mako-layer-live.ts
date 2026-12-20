@@ -53,7 +53,7 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 import { scriptedWindsurf } from "./scripted-windsurf.ts"
 import { pinnedProof } from "./lib/pinned-proof.ts"
 import { fileMark, LoginPath, runShell } from "@mako/host/base/login-path"
-import { loginShell } from "@mako/host/base/login-shell"
+import { loginShell } from "@mako/host/terminals/shell"
 import { makoToolCalls } from "./lib/mako-tool-calls.ts"
 
 const args = process.argv.slice(2)

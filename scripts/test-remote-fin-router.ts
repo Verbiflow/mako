@@ -136,7 +136,7 @@ async function desk(t: TestContext, independent = false) {
       // SAFETY: the renderer and router pair every call in the desktop through this same bridge.
       return decodeRuntimeValue(result.value) as Result
     },
-    onEvent: (listen) => { listeners.add(listen); return () => { listeners.delete(listen) } }, pathForFile: () => null, resolveFileUrl: (url) => url,
+    onEvent: (listen) => { listeners.add(listen); return () => { listeners.delete(listen) } }, onTerminalEvent: () => () => {}, pathForFile: () => null, resolveFileUrl: (url) => url,
   })
   const key = { account: "account", device: mac, generation: 1, thread: row.thread, session: row.session, conversation: parent, harness: row.harness }
   const locations = agents.flatMap(({ child }) => finLocation(row, agents, child.thread) ?? [])

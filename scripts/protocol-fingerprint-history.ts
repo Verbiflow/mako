@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -13,11 +13,11 @@ import { LiveSurfaceSchema, SURFACE_NAMES, keyChanges, liveSurfaces, versionsMov
  *   npx tsx scripts/protocol-fingerprint-history.ts [<rev-range>]     default: the last 100 commits of HEAD
  *
  * A change under the same version is what `test-protocol-fingerprint.ts` refuses today unless it's recorded as
- * compatible. Before the wire's frames were exported for the fingerprint (`daemonWireSurface`), each commit's daemon
- * module is given that export, made of the schemas it already held.
+ * compatible. Before the wire's frames were exported for the fingerprint (`daemonWireSurface`, `terminalWireSurface`),
+ * each commit's daemon and terminal modules are given that export, made of the schemas they already held.
  */
 const repository = fileURLToPath(new URL("..", import.meta.url))
-const PATHS = ["packages/protocol/src", "packages/sessions/src", "packages/lazy/src"]
+const PATHS = ["packages/protocol/src", "packages/sessions/src", "packages/lazy/src", "packages/host/src/terminals", "packages/host/src/contracts/terminal.ts"]
 /** What the daemon's frames are read with, by name, wherever a commit had them. */
 const DAEMON_SCHEMAS = [
   "RecordsLinkSchema", "SyncScopeSchema", "HeldQuerySchema", "ReceivingSessionSchema", "ThreadRefSchema", "EntrySchema", "EntryOriginalSchema",
@@ -26,7 +26,7 @@ const DAEMON_SCHEMAS = [
   "SYNC_SCOPE_MOST", "HELD_QUERY_MOST", "REQUEST_ARGUMENTS", "DAEMON_OPS",
 ]
 
-const DumpSchema = z.object({ link: LiveSurfaceSchema, "public-api": LiveSurfaceSchema, "run-events": LiveSurfaceSchema, syncd: LiveSurfaceSchema })
+const DumpSchema = z.object({ link: LiveSurfaceSchema, "public-api": LiveSurfaceSchema, "run-events": LiveSurfaceSchema, syncd: LiveSurfaceSchema, terminal: LiveSurfaceSchema })
 type Dump = Record<SurfaceName, LiveSurface>
 /** A commit's surfaces, or why they couldn't be read there. */
 type Measured = { read: true; dump: Dump } | { read: false; why: string }
@@ -39,6 +39,13 @@ function giveSurfaces(tree: string): void {
     const value = (name: string) => (name === "REQUEST_ARGUMENTS" ? `${name}: Object.fromEntries(${name})` : name === "DAEMON_OPS" ? `${name}: Object.keys(${name}).sort()` : name)
     text += `\nexport function daemonWireSurface() { return { ${held.map(value).join(", ")} } }\n`
     writeFileSync(wire, text)
+  }
+  const terminal = join(tree, "packages/host/src/terminals/protocol.ts")
+  if (!existsSync(terminal)) return
+  let source = readFileSync(terminal, "utf8")
+  if (!source.includes("terminalWireSurface") && source.includes("requestFrameSchema")) {
+    source += "\nexport function terminalWireSurface() { return { requests: requestFrameSchema, responses: responseSchema, events: daemonEventSchema } }\n"
+    writeFileSync(terminal, source)
   }
 }
 

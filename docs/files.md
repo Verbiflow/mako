@@ -166,6 +166,35 @@ repository (`ElsewhereBoards`). A commit message is drafted by this Mac's model,
 person's model connections: the machine reads the changes' evidence (`mako:git-draft-evidence`) and keeps the written
 draft (`mako:git-draft-keep`) only if nothing moved meanwhile, so its Commit commits exactly what the message says
 (`GitDrafting.commitMessageFrom`; `readCommitEvidence` and `writeCommitMessage` in `@mako/git`, `draftCommit` made of
-both). Open in editor and Reveal in Finder open this Mac's copy of a Thread moved from here (its followed worktree)
-and say so; with none they offer Bring back to edit. `scripts/test-commit-draft-elsewhere.ts` runs a draft, and
-`scripts/test-cloud-desk-ui.mjs` (`?mock&app=cloud-thread`) the desk.
+both). Its shells run on the machine
+(`workspaces/remote-terminals.ts`): a shell made for a cloud conversation (`TerminalCreateOptions.conversation`) is known here as
+`cloud~<conversation>~<id>`, so every later call finds its machine whichever Thread is in front, and a window attached
+to one is sent its output as a local shell's, read on the machine one held read at a time (`mako:terminal-read`,
+`terminals/reads.ts`). A read acknowledges what it passed, so a slow link pauses the shell through the daemon's own
+flow control; reads are passive and never wake a sleeping machine, typing and a resize do. A shell typed in or writing
+within a minute is the machine's work, and so is one running a command, silent or not: the daemon lists each running
+shell's foreground program when it isn't the shell (`TerminalSession.foreground`, from the PTY), the machine reads that
+every 10 s (`TerminalReads.watchForeground`), names it in its work ("Running npm in a shell") and the tab says it
+keeps the machine awake. A host started without `$SHELL`, as a machine's is, opens the login shell the user database
+names (`loginShell`), never `/bin/sh` reading bash's profile. A new host lists the machine's running shells for the cloud Thread in front, without waking
+it, and a new shell asked at a folder where one still runs is that one, so a restart never leaves shells unseen. These calls reach a host through
+the gateway only on a cloud machine (`CLOUD_MACHINE_CALLS`, `HostMethods` `cloudMachine`): no device opens a shell on
+a person's Mac that way. A machine from before them says so in the Terminal panel beside Bring back to this Mac, never
+with one of this Mac's shells in its place. Open in editor and Reveal in Finder open this Mac's copy of a Thread moved
+from here (its followed worktree) and say so; with none they offer Bring back to edit. `scripts/test-terminal-remote.ts` runs a shell
+end to end on the real daemon, `scripts/test-commit-draft-elsewhere.ts` a draft, and `scripts/test-cloud-desk-ui.mjs`
+(`?mock&app=cloud-thread`) the desk.
+
+A shell block in an answer offers Run beside Copy (`ShellRunButton`): a `bash`, `sh`, `zsh` or `shell` block runs as
+written, and a `console` block, or an unnamed one, its `$ ` commands without their prompts or output, with the lines
+the shell would read as part of each (`shellCommand`). Only once its closing fence was written (`remarkClosedFences`)
+and the answer finished, never on the person's own message, and never on a block whose drawn text could differ from
+what the shell gets (a control or invisible format character) or would leave the shell waiting. Nothing runs until the
+person clicks. Run opens the Terminal dock and types into a shell of the Thread's folder where the Thread's shells run
+(`shellPlace`): this Mac's, or its cloud machine's, named by the conversation; a Thread on another device or read from
+its copy has no Run. It takes an idle shell there, the one on screen first, never one with a program in its foreground
+as the daemon lists it this moment, or opens one and waits for its prompt (`runInTerminal`, loaded on the click); where none starts
+(its folder is gone, its machine can't open one) nothing is typed. Several lines go as one bracketed paste where the
+shell says it takes them (zsh, bash 5.1), so a line that reads the terminal never takes the lines after it, and entered
+line by line otherwise. Only the desktop's window offers it (`ShellRunContext`): the web client has no terminals.
+`npm run test:shell-run` holds the parsing and the routing, `test:shell-run-ui` the desk.

@@ -104,6 +104,8 @@ import type {
   BootPayload,
   HostEvent,
   SessionMeta,
+  TerminalEvent,
+  TerminalSession,
 } from "@/lib/types"
 import {
   GIT,
@@ -121,12 +123,13 @@ import { mockDiffComments } from "./mock-diff-comments"
 import { mockBackups } from "./mock-backups"
 import {
   createCapabilities,
+  initialTerminalSessions,
   mockThreads,
 } from "./mock-runtime-fixtures"
 import { automationRefs, automationSnapshots, automationSummaries, mockAutomations, mockConfigProposals, RUN_THREADS } from "./mock-automations"
 import { mockCloudMachine } from "./mock-cloud-machine"
 import { busyRefs, busySnapshot, busySummaries, BUSY_SESSIONS, BUSY_THREAD, BUSY_TITLE } from "./mock-busy-thread"
-import { cloudOpenRefusal, cloudThreadScene, cloudThreadSnapshot, cloudThreadSummary } from "./mock-cloud-thread"
+import { cloudOpenRefusal, cloudShellRefusal, cloudThreadScene, cloudThreadSnapshot, cloudThreadSummary } from "./mock-cloud-thread"
 import { mockCheckpointChange, mockCheckpointSettings, mockCloudCheckpoints, mockDeleteCloudCheckpoints } from "./mock-cloud-checkpoints"
 import { openAsk } from "@mako/host/contracts/children"
 import { PORT_QUESTION, WAKE_QUESTIONS, WAKE_QUESTIONS_TITLE } from "./mock-questions"
@@ -425,6 +428,7 @@ export function installMockBridge() {
     mockGitHubLinked = { id: "9100224", login: "previous", source: "linked", linkedAt: new Date().toISOString() }
   const pickStarted = new Map<string, number>()
   const listeners = new Set<(event: HostEvent) => void>()
+  const terminalListeners = new Set<(event: TerminalEvent) => void>()
   const emit = (event: HostEvent) =>
     listeners.forEach((listener) => listener(event))
   // `?events`: a UI check sends host events as the host would (another device's Thread listed), through the window's own path.
@@ -450,6 +454,8 @@ export function installMockBridge() {
       if (releaseMovePhase) nextMovePhase()
     },
   })
+  const emitTerminal = (event: TerminalEvent) =>
+    terminalListeners.forEach((listener) => listener(event))
   /**
    * `?app=rail&since=commits|behind|pull|landed`: the tab works in the
    * billing-webhooks worktree, with commits main lacks; `behind` adds 4 from
@@ -476,6 +482,10 @@ export function installMockBridge() {
   })
   let meta = { ...META }
   if (sinceWorktree) meta.cwd = sinceWorktree.path
+  // `&terminal=busy`: the workspace's one shell is running a program, as a dev server or a build would.
+  let terminalSessions = initialTerminalSessions().map((session) =>
+    "location" in window && new URLSearchParams(window.location.search).get("terminal") === "busy" ? { ...session, foreground: "npm" } : session
+  )
   const capabilities = createCapabilities()
   let sinceConflict = false
   const sinceBehind = () => ({ from: "origin/main", commits: since === "behind" && !sinceConflict && !sinceLanded ? 4 : 0 })
@@ -4018,6 +4028,67 @@ export function installMockBridge() {
       const decided = await automationMock.bridge.decideAutomationProposal(proposal, approve)
       if (decided.ask) for (const [conversationId] of liveSnapshots) settleAgentAsk(conversationId, decided.ask)
       return decided
+    },
+    terminalList: async () => terminalSessions,
+    terminalCreate: async (options) => {
+      const refused = cloudShellRefusal(options.conversation)
+      if (refused) throw new Error(refused)
+      const now = Date.now()
+      const session: TerminalSession = {
+        id: `mock-terminal-${terminalSessions.length + 1}`,
+        title: options.title ?? options.cwd.split("/").pop() ?? "Terminal",
+        cwd: options.cwd,
+        createdAt: now,
+        updatedAt: now,
+        status: "running",
+        cols: options.cols,
+        rows: options.rows,
+        sequence: 0,
+        ...(options.conversation && { conversation: options.conversation }),
+      }
+      terminalSessions = [session, ...terminalSessions]
+      emitTerminal({ type: "status", session })
+      return session
+    },
+    terminalAttach: async (sessionId: string) => {
+      const session = terminalSessions.find((entry) => entry.id === sessionId)
+      if (!session) throw new Error("Terminal session was not found")
+      return {
+        session,
+        data:
+          sessionId === "mock-terminal-1"
+            ? "printf 'Mako terminal mock ready\\n'\r\nMako terminal mock ready\r\n$ "
+            : "$ ",
+        sequence: session.sequence,
+      }
+    },
+    terminalDetach: async () => {},
+    terminalWrite: async (sessionId: string, data: string) => {
+      const current = terminalSessions.find(
+        (session) => session.id === sessionId
+      )
+      if (!current) throw new Error("Terminal session was not found")
+      const sequence = current.sequence + 1
+      terminalSessions = terminalSessions.map((session) =>
+        session.id === sessionId
+          ? { ...session, sequence, updatedAt: Date.now() }
+          : session
+      )
+      // Echoed as a terminal does: each Enter on a line of its own, a paste's brackets not drawn.
+      emitTerminal({ type: "output", sessionId, sequence, data: data.replaceAll("\x1b[200~", "").replaceAll("\x1b[201~", "").replaceAll("\r", "\r\n") })
+    },
+    terminalAcknowledge: async () => {},
+    terminalResize: async () => {},
+    terminalKill: async (sessionId: string) => {
+      terminalSessions = terminalSessions.filter(
+        (session) => session.id !== sessionId
+      )
+      emitTerminal({ type: "removed", sessionId })
+    },
+    onTerminalEvent: (listener) => {
+      terminalListeners.add(listener)
+      queueMicrotask(() => listener({ type: "connection", state: "ready" }))
+      return () => terminalListeners.delete(listener)
     },
     lifecycleState: async () => mockLifecycle(params.get("lifecycle")),
     lifecycleCommand: async () => mockLifecycle(params.get("lifecycle")),

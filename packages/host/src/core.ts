@@ -68,7 +68,7 @@ import { detachedSecrets, type HostSecretStore } from "./base/host-secrets.js"
 import type { SessionProofs } from "./base/session-proof.js"
 import { ATTRIBUTION_SETTLE_MS, declareAttributionMethods, harnessStores, openAttribution, writtenPaths, type Attribution } from "./attribution/index.js"
 import { PEER_FILES_DENIED } from "./contracts/host-connection.js"
-import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, reserveStanding, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, VariableAsks, MachineVariableAsks, type VariableAsking, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, RecipeApprovals, declareRecipeApprovalMethods, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, ElsewhereBoards, openElsewhereWords, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews, UserAutomations, SHIPPED_GATES, FIX_CHECKS, PullChecks, PULL_CHECKS_EVERY_MS, threadNow, reportOf, pullRepository, readLooseEndsGate, readFriction, readMemoryTidy, automationUsageOf } from "./workspaces/index.js"
+import { childProcessReader, CheckoutLeave, cloudHasAll, cloneRepository, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, Automations, AutomationStore, AutomationCloud, planAutomationStart, reserveStanding, automationUuid, type AutomationStartPorts, AutomationNotStartedError, type AutomationLaunch, type AutomationsDeps, type AutomationThreadReading, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, type FileHistory, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, openWorkspaceMovers, declareRemoteAppMethods, ViewHints, declareViewHints, BuildSlots, declareWorkspaceMethods, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, VariableAsks, MachineVariableAsks, type VariableAsking, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, RecipeApprovals, declareRecipeApprovalMethods, failedWords, threadArchived, DEFAULT_WORKTREE_RETENTION, answeredElsewhere, ElsewhereBoards, openElsewhereWords, RemoteTerminals, type HostPool, type AgentHost, type WorkspaceMovers, declareSetupMethods, SetupViews, UserAutomations, SHIPPED_GATES, FIX_CHECKS, PullChecks, PULL_CHECKS_EVERY_MS, threadNow, reportOf, pullRepository, readLooseEndsGate, readFriction, readMemoryTidy, automationUsageOf } from "./workspaces/index.js"
 import { chatsRoot } from "./base/chats.js"
 import { isUserAutomations, USER_AUTOMATIONS } from "./contracts/automations.js"
 import { ProposalFile } from "./base/proposal-file.js"
@@ -117,7 +117,7 @@ import { openTools, startConversationMcp, watchPluginChanges, declareToolMethods
 import { hostCommand } from "./base/host-command.js"
 import { AccountLandLeases, declareDiffCommentMethods, declareGitMethods, GitHubRateLimitError, githubApi, githubIssueSource, hostGit, LandLeases, machinePullRequestsAs, readIssue, readPull, registerIssueTools, RequiredChecks, UtilityRunWhen } from "./git/index.js"
 import { ARTIFACTS_WORK, branchDiff, ConversationMedia, declareConversationMediaMethods, declareMediaMethods, declareRunArtifactMethods, deviceArtifactAccount, MachineArtifacts, machineArtifactAccount, machineArtifactPlaces, registerShowTool, RunArtifacts, TurnMedia, turnChanges, turnOf, turnWrites, unsavedPaths } from "./media/index.js"
-import { loginShell, terminalShell } from "./base/login-shell.js"
+import { loginShell, terminalShell, type TerminalClients } from "./terminals/index.js"
 import { declareApplicationMethods, declarePlaceUpdateMethods, declareTraceMethods, DeviceFollow, openLinuxHostUpdates, Updates, type Application } from "./application/index.js"
 import { devHostBuildDirectories } from "./base/dev-host-build.js"
 import type { HostOwner } from "./create-host.js"
@@ -197,6 +197,7 @@ export interface CoreShell {
   secrets: HostSecretStore
   /** What each Thread's agent proves its Session with (`MAKO_SESSION_PROOF`). */
   sessionProofs?: SessionProofs
+  terminals: Domain<TerminalClients>
   /**
    * Browser and computer use, the host's control domain: built by `Core.openControl` at its first use, which is an
    * agent's launch, a call to one of its methods, or the desktop app attaching. A host none of those reach never
@@ -278,7 +279,7 @@ export interface Core {
   /** What tells the account's list of this host's Sessions, and relays a watched conversation to another device. */
   sessions: SessionPublisher
   lifecycleBlocked(): boolean
-  /** Everything the core holds, released in order, with the socket. */
+  /** Everything the core holds, released in order, with the socket and the terminals. */
   stop(): Promise<void>
 }
 
@@ -817,6 +818,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const conversationsIn = (path: string, status: (value: string) => boolean) => (late.conversations?.live.listed() ?? [])
     .filter(({ session }) => status(session.status) && (session.cwd === path || session.cwd.startsWith(`${path}/`)))
     .map(({ session }) => `“${session.title || "Untitled conversation"}”`)
+  // A terminal daemon outlives the host, so a folder's shells are asked of it even before a window opens a terminal.
+  const shellsIn = async (path: string) => (await (await shell.terminals.load("a folder's open shells")).runningShells().catch(() => []))
+    .filter((terminal) => terminal.cwd === path || terminal.cwd.startsWith(`${path}/`))
+    .map((terminal) => `the terminal “${terminal.title}”`)
   const watchedOrAtWork = shell.jobs.demand("a client is subscribed or agents work here")
   const followNeeded = () => watchedOrAtWork.set(shell.subscribed.on || atWork.on)
   shell.subscribed.onChange(followNeeded)
@@ -861,7 +866,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     subscribed: shell.subscribed,
     turnsNear: watchedOrAtWork,
     emit,
-    inUse: async (path) => conversationsIn(path, (status) => status !== "closed"),
+    inUse: async (path) => [...conversationsIn(path, (status) => status !== "closed"), ...await shellsIn(path)],
     finished: (thread) => late.conversations?.finishedThreadAt(thread),
     archived: (id) => late.archivedHere?.(id),
     scratchOwner: (thread) => {
@@ -883,16 +888,21 @@ export async function openCore(shell: CoreShell): Promise<Core> {
         read: (sha256, file) => readDeviceCheckpoint(sha256, file),
       }
     },
-    retirementUsers: async (path, thread) => (late.conversations?.live.listed() ?? [])
-      .filter(({ session }) => (session.connection === "connected" || session.connection === "starting" || session.status === "running" || session.status === "starting") && (session.cwd === path || session.cwd.startsWith(`${path}/`) || (thread !== undefined && store?.journalPlacement(session.id)?.thread === thread)))
-      .map(() => "an open provider"),
+    retirementUsers: async (path, thread) => [
+      ...(late.conversations?.live.listed() ?? [])
+        .filter(({ session }) => (session.connection === "connected" || session.connection === "starting" || session.status === "running" || session.status === "starting") && (session.cwd === path || session.cwd.startsWith(`${path}/`) || (thread !== undefined && store?.journalPlacement(session.id)?.thread === thread)))
+        .map(() => "an open provider"),
+      ...(await (await shell.terminals.load("worktree retirement")).runningShells())
+        .filter((terminal) => terminal.cwd === path || terminal.cwd.startsWith(`${path}/`))
+        .map(() => "an open terminal"),
+    ],
     working: async (path) => conversationsIn(path, (status) => status === "running"),
     workingFolders: async () => (late.conversations?.live.listed() ?? []).filter(({ session }) => session.status === "running").map(({ session }) => session.cwd),
     conversations: checkoutConversations({
       summaries: () => late.conversations?.live.summaries() ?? [],
       relocation: (id) => late.conversations?.live.relocation(id) ?? { kind: "never", reason: "isn't open" },
       relocate: async (id, cwd) => late.conversations?.live.relocate(id, cwd),
-    }),
+    }, shellsIn),
     cleanup: (path) => late.movers?.appTools?.cleanup(path),
     // A move's division of a checkout is read on the journal's reader: on this thread, 553 changed files held it 558 ms.
     ledger: () => {
@@ -1012,6 +1022,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const wake = watchWake(shell.jobs, (source) => {
     hostLog("host", "woke", { source })
     fileEvents.woke()
+    web()?.terminal({ type: "wake" })
     late.cloud?.wake()
     late.sessions?.showsChanged()
     late.uploadsLook?.()
@@ -2049,6 +2060,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   if (cloudConversations && deviceTrust) void deviceTrust.access.setting().then(() => cloudConversations.refreshWorktrees())
   // The repositories a cloud folder's board named: a pull request opened from it is read on its machine.
   const cloudBoards = new ElsewhereBoards()
+  const remoteTerminals = cloudConversations && new RemoteTerminals({
+    folder: (conversation) => cloudConversations.folder(conversation),
+    emit: (event, owner) => void shell.terminals.load("a cloud shell's output").then((clients) => clients.emit(event, owner)),
+  })
   // Turning the cloud on, as one line every window shows: read again as what owns each step says it changed (above),
   // never by asking them on a timer. Only a base being made and a machine made ahead say nothing as they change: the
   // slow tick looks at those, while one is under way and a window is there to see it.
@@ -2374,9 +2389,11 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     workMoved: (id) => late.sessions?.conversationMoved(id),
     movePending,
     watchedElsewhere: id => sessions.watching(id),
+    terminalActiveUntil: id => shell.terminals.current()?.reads.activeUntil(id),
     workspaceBusy: (id, cwd) => {
       const thread = threads.store?.journalPlacement(id)?.thread
-      return Boolean((thread && movesUnderWay.of(thread)) || movePending(id) || workspaces.refresh.running(cwd))
+      return Boolean((thread && movesUnderWay.of(thread)) || movePending(id) || workspaces.refresh.running(cwd) ||
+        shell.terminals.current()?.reads.foregroundBusy(id, workspaceSettled))
     },
     archived: (id) => late.archivedHere?.(id) ?? false,
     // Each turn's changes, counted by the attribution journal once it opens.
@@ -5039,6 +5056,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     "application updates": () => application.dispose(),
     "cloud continuations": () => cloudContinues?.close(),
     "cloud calls": () => late.cloud?.stop(),
+    "terminal calls": () => shell.terminals.current()?.dispose(),
     "builds": () => { for (const build of builds) build.close() },
     // Control closes the sessions with the rest of what it runs; never loaded, they are closed here.
     "browser and computer calls": async () => {
@@ -5066,6 +5084,16 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     route: async (channel, args) => {
       // A window whose folder is a conversation's on its machine reads and changes it there, and is told what only
       // this Mac can do.
+      // A cloud Thread's shells run on its machine, whichever window or Thread asks (`RemoteTerminals`).
+      if (channel.startsWith("mako:terminal-") && remoteTerminals) {
+        const remote = await remoteTerminals.call(channel, args, hostClient())
+        if (remote) return { handled: true, value: remote.value }
+        if (channel === "mako:terminal-list") {
+          const here = await (await shell.terminals.load("a window's shells")).forOwner(hostClient()).list()
+          const front = workspaceClients.opened(hostClient())?.active?.elsewhere?.conversation
+          return { handled: true, value: encodeRuntimeValue([...here, ...(await remoteTerminals.list(front))]) }
+        }
+      }
       const attachment = localStageRead(staged, channel, args)
       if (attachment) return { handled: true, value: encodeRuntimeValue(await withHost(host => host.readStaged(attachment))) }
       const tab = workspaceClients.opened(hostClient())?.active
@@ -5244,6 +5272,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     },
     disconnected: (client) => {
       workspaceMovers.outputHints?.reconcile()
+      shell.terminals.current()?.release(client)
+      remoteTerminals?.released(client)
       desktopHistory.disconnect(client)
       cloudConversations?.disconnected(client)
       void workspaceClients.release(client)

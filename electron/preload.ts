@@ -4,6 +4,7 @@ import { contextBridge, ipcRenderer, webUtils } from "electron"
 import { interruptionWords, type HostInterruption, type RecoveryHold } from "@mako/host/contracts/host-connection"
 import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
+import type { TerminalEvent } from "@mako/host/contracts/terminal"
 import { resolveDeskPreviewUrl } from "@mako/host/contracts/desk-url"
 import { answerCrossesEncoded, decodeRuntimeEvent, decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 
@@ -32,6 +33,16 @@ const api = createMakoBridge({
     ipcRenderer.on("mako:event", receive)
     return () => {
       ipcRenderer.removeListener("mako:event", receive)
+    }
+  },
+  onTerminalEvent: (listener) => {
+    const receive = (
+      _event: Electron.IpcRendererEvent,
+      payload: string
+    ) => listener(decodeRuntimeEvent<TerminalEvent>(payload))
+    ipcRenderer.on("mako:terminal-event", receive)
+    return () => {
+      ipcRenderer.removeListener("mako:terminal-event", receive)
     }
   },
   resolveFileUrl: (url) => {

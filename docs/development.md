@@ -91,7 +91,7 @@ To look at the interface without being able to change anything, run
 starts no desktop window, and its host refuses every host call outside
 `packages/host/src/contracts/fixture-desk-policy.ts` from every client: the page proxy,
 Electron windows on its socket, and its own hidden desk windows that agents
-drive. Writes, provider calls, git and unknown calls fail with
+drive. Writes, provider calls, git, terminals and unknown calls fail with
 `fixture-refused` before their arguments are parsed. It still reads the real
 conversation catalog, so real titles and transcripts appear. Below the host
 calls, the shared Thread store, session ledger and archive are constructed

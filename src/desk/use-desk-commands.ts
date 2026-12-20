@@ -46,6 +46,8 @@ import { AGENT_TAB_ID, viewer, viewerStore } from "@/state/viewer"
 import { markAllSeen } from "@/state/notifications"
 import { inboxShortcut } from "@/components/inbox/open-inbox"
 import { toggleAutomations } from "@/state/automations-view"
+import { terminalActions, terminalStore } from "@/state/terminal"
+import { terminalGroupFor } from "@/lib/terminal-layout"
 import { toast } from "sonner"
 import { chooseInFinder, openProjectPalette } from "@/state/open-project"
 import { localWords } from "@mako/protocol/computer-words"
@@ -592,12 +594,46 @@ const DESK_COMMANDS: DeskCommand[] = [
     run: () => openPullsPage(),
   },
   {
-    id: "view.output",
-    title: "Toggle output dock",
+    id: "view.terminal",
+    title: "Toggle terminal dock",
     section: "View",
     keys: "mod+j",
-    hint: "Show what this folder's app prints, below the conversation",
-    run: () => stage.toggleDock("output"),
+    hint: "Open the terminal below the conversation",
+    run: () => stage.toggleDock("terminal"),
+  },
+  {
+    id: "terminal.new", title: "New terminal", section: "View", keys: "mod+shift+`",
+    when: () => Boolean(terminalStore.get().activeId),
+    run: () => {
+      const state = terminalStore.get()
+      const session = state.sessions.find((s) => s.id === state.activeId)
+      if (session) void terminalActions.create(session.cwd, { conversation: session.conversation })
+    },
+  },
+  {
+    id: "terminal.split-right", title: "Split terminal right", section: "View", keys: "mod+alt+\\",
+    when: () => Boolean(terminalStore.get().activeId),
+    run: () => { void terminalActions.split("horizontal") },
+  },
+  {
+    id: "terminal.split-down", title: "Split terminal down", section: "View",
+    when: () => Boolean(terminalStore.get().activeId),
+    run: () => { void terminalActions.split("vertical") },
+  },
+  {
+    id: "terminal.next-pane", title: "Focus next terminal pane", section: "View", keys: "mod+alt+]",
+    when: () => Boolean(document.activeElement?.closest("[data-terminal-panel]")),
+    run: () => {
+      const state = terminalStore.get()
+      const ids = terminalGroupFor(state.groups, state.activeId)?.sessionIds ?? []
+      const next = ids[(ids.indexOf(state.activeId ?? "") + 1) % ids.length]
+      if (next) terminalActions.activate(next)
+    },
+  },
+  {
+    id: "terminal.close", title: "Close terminal pane", section: "View",
+    when: () => Boolean(terminalStore.get().activeId),
+    run: () => terminalActions.requestClose(),
   },
   {
     id: "view.all-projects",

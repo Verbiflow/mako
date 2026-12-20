@@ -77,6 +77,11 @@ try {
   host.event({type:"notice",level:"info",message:"private"},`web:${a}`)
   await wait(()=>framesA.length===3&&framesB.length===2)
   assert.deepEqual(framesB.at(-1),{channel:"event",type:"notice",payload:JSON.stringify({type:"notice",level:"info",message:"global"})})
+  host.terminal({ type: "output", sessionId: "left", sequence: 1, data: "private terminal" }, `web:${a}`)
+  host.terminal({ type: "wake" })
+  await wait(() => framesA.length === 5 && framesB.length === 3)
+  assert.deepEqual(framesA.at(-2), { channel: "terminal", type: "output", payload: JSON.stringify({ type: "output", sessionId: "left", sequence: 1, data: "private terminal" }) })
+  assert.deepEqual(framesB.at(-1), { channel: "terminal", type: "wake", payload: JSON.stringify({ type: "wake" }) })
   console.log("Runtime transport: shared health, exact arguments, distinct clients, global events and targeted workspace delivery verified")
 } finally {closeA();closeB();host.close();await rm(root,{recursive:true,force:true})}
 
@@ -253,11 +258,8 @@ try {
   assert.deepEqual(splitRuntimeEventLine(line.slice(0, -1)), { head: '{"channel":"event","type":"live-batch","conversation":"conversation-1"}', payload: JSON.stringify(batch) })
 
   const spaced = '{ "type" : "notice", "message": "\\u00e9" }'
-  const quoted = splitRuntimeEventLine(runtimeEventLine("event", { type: 'odd ,"payload": "type', payload: spaced }).slice(0, -1))
-  assert.deepEqual(quoted && JSON.parse(quoted.head), { channel: "event", type: 'odd ,"payload": "type' }, "a header's own strings can't end it early")
-  // An earlier build's host sent shells' output on a `terminal` channel: its line still splits, so a reader passes it
-  // over rather than taking it for a `ready` line and ending the stream.
-  assert.deepEqual(splitRuntimeEventLine('{"channel":"terminal","type":"wake","payload":{"type":"wake"}}'), { head: '{"channel":"terminal","type":"wake"}', payload: '{"type":"wake"}' })
+  const quoted = splitRuntimeEventLine(runtimeEventLine("terminal", { type: 'odd ,"payload": "type', payload: spaced }).slice(0, -1))
+  assert.deepEqual(quoted && JSON.parse(quoted.head), { channel: "terminal", type: 'odd ,"payload": "type' }, "a header's own strings can't end it early")
   assert.equal(quoted?.payload, spaced, "the payload crosses byte for byte")
 
   const older = JSON.stringify({ channel: "event", payload: batch })
@@ -272,8 +274,7 @@ try {
   const path = join(dir, "host.sock")
   const server = createServer((_request, response) => {
     response.writeHead(200, { "content-type": "application/x-ndjson" })
-    // An earlier build's `terminal` line between two events is passed over, and the event after it still arrives.
-    response.write(`${JSON.stringify({ channel: "ready" })}\n${older}\n${JSON.stringify({ channel: "terminal", payload: { type: "wake" } })}\n${older}\n`)
+    response.write(`${JSON.stringify({ channel: "ready" })}\n${older}\n${JSON.stringify({ channel: "terminal", payload: { type: "wake" } })}\n`)
   })
   await new Promise<void>((resolve) => server.listen(path, resolve))
   const packets: RuntimePacket[] = []
@@ -287,7 +288,7 @@ try {
     assert.deepEqual(packets, [
       { channel: "ready" },
       { channel: "event", payload: JSON.stringify(batch) },
-      { channel: "event", payload: JSON.stringify(batch) },
+      { channel: "terminal", payload: JSON.stringify({ type: "wake" }) },
     ])
   } finally {
     close()

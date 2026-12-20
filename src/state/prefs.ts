@@ -1,6 +1,7 @@
 import { RAIL_DENSITIES, RAIL_GROUPINGS, RAIL_SCOPES, RAIL_SORTS, type RailDensity, type RailGrouping, type RailScope, type RailSortBy } from "@mako/host/contracts/rail-choices"
 import { z } from "zod"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
+import { terminalGroupSchema, type TerminalGroup } from "@/lib/terminal-layout"
 import { SessionSettingsSchema, SettingsPreferenceSchema, type SessionSettings, type SettingsPreference } from "@mako/sessions/settings"
 import { preferenceScope } from "./preference"
 import { createHook, createStore } from "@/state/store"
@@ -148,12 +149,19 @@ export interface Prefs {
   /** Explicit option edits per model and conversation; new drafts also remember harness defaults. */
   modelSettings: Record<string, SessionSettings>
   keybindings: PreferenceStringMap
+  terminalFontSize: number
+  terminalFontFamily: string
+  terminalGroups: TerminalGroup[]
+  terminalPaneSizes: SurfaceWidthMap
+  terminalOptionAsMeta: "auto" | "on" | "off"
   /** Your names for threads, by path — native stores don't take renames. */
   titleOverrides: PreferenceStringMap
   /** Dismissed saved-message occurrences; presentation only, never delivery state. */
   dismissedRecoveryRequests: PreferenceStringMap
   /** "Warn me at N% left", by `harness:account`; an account not named warns at a tenth left (`WARN_AT_PERCENT_LEFT`). */
   accountWarnAt: SurfaceWidthMap
+  /** Your names for persistent terminal sessions, by daemon id. */
+  terminalTitles: PreferenceStringMap
   /** Overrides the host's default commit-drafting prompt. */
   commitPrompt?: string
   /** How hard a commit draft reads: the diff once, or the diff and the source where it's unclear. */
@@ -265,7 +273,13 @@ const defaults: Prefs = {
   settingsOverrides: {},
   modelSettings: {},
   keybindings: {},
+  terminalFontSize: 12,
+  terminalFontFamily: "",
+  terminalGroups: [],
+  terminalPaneSizes: {},
+  terminalOptionAsMeta: "auto",
   titleOverrides: {},
+  terminalTitles: {},
   dismissedRecoveryRequests: {},
   accountWarnAt: {},
   notifyDesktop: true,
@@ -572,7 +586,17 @@ function parsePrefs(value: JsonValue): Prefs | null {
     settingsOverrides: readSettingsOverrides(value.settingsOverrides),
     modelSettings: Object.fromEntries(Object.entries(readSettingsOverrides(value.modelSettings)).slice(-256)),
     keybindings: readStringRecord(value.keybindings),
+    terminalFontSize: Math.min(24, Math.max(10, readNumber(value.terminalFontSize, defaults.terminalFontSize))),
+    terminalFontFamily: (readOptionalString(value.terminalFontFamily) ?? "").slice(0, 200),
+    terminalGroups: z.array(terminalGroupSchema).max(24).catch([]).parse(value.terminalGroups),
+    terminalPaneSizes: readNumberRecord(value.terminalPaneSizes),
+    terminalOptionAsMeta: readChoice(
+      value.terminalOptionAsMeta,
+      ["auto", "on", "off"],
+      defaults.terminalOptionAsMeta
+    ),
     titleOverrides: readStringRecord(value.titleOverrides),
+    terminalTitles: readStringRecord(value.terminalTitles),
     dismissedRecoveryRequests: readStringRecord(value.dismissedRecoveryRequests),
     accountWarnAt: readNumberRecord(value.accountWarnAt),
     commitPrompt: readOptionalString(value.commitPrompt),

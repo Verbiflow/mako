@@ -8,10 +8,12 @@ const holds = (folder: string, path: string) => path === folder || path.startsWi
  * The open conversations in a checkout being removed: each goes on in the
  * same place in the main checkout under its own native session, so none is
  * left in a folder that no longer exists. Those that can't move now, mid-turn
- * or on a harness that only resumes where it began, hold the removal.
+ * or on a harness that only resumes where it began, hold the removal, as
+ * terminals do.
  */
 export function checkoutConversations(
   live: Pick<WorkspaceConversations, "summaries" | "relocation" | "relocate">,
+  shells: (folder: string) => Promise<string[]>,
 ): CheckoutConversations {
   const open = (folder: string) => live.summaries()
     .map(({ session }) => session)
@@ -23,7 +25,7 @@ export function checkoutConversations(
         const { kind } = live.relocation(session.id)
         return kind === "never" || (kind === "wait" && session.id !== waitingFor)
       }).map(named)
-      return staying
+      return [...staying, ...await shells(folder)]
     },
     async leave(from, to) {
       const stayed: string[] = []

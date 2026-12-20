@@ -17,11 +17,11 @@ import { z } from "zod"
  * A surface's promise is every exported zod schema (as JSON Schema, so a field, a type or a `.max()` shows), every
  * number, every string that's a word on the wire (a path, an op, a header: no spaces, so not a sentence for a person),
  * and lists and records of them three deep, read from source: `root` may be another checkout. A refinement says
- * nothing JSON Schema can show; a limit kept in one says it with `.meta()`.
+ * nothing JSON Schema can show; a limit kept in one says it with `.meta()` (`terminals/protocol.ts`).
  */
-export type SurfaceName = "link" | "public-api" | "run-events" | "syncd"
+export type SurfaceName = "link" | "public-api" | "run-events" | "syncd" | "terminal"
 
-export const SURFACE_NAMES: readonly SurfaceName[] = ["link", "public-api", "run-events", "syncd"]
+export const SURFACE_NAMES: readonly SurfaceName[] = ["link", "public-api", "run-events", "syncd", "terminal"]
 
 /** Where each surface's version lives, for the failure that asks for a bump. */
 export const VERSION_HOMES = {
@@ -29,6 +29,7 @@ export const VERSION_HOMES = {
   "public-api": "PUBLIC_API_VERSION in packages/protocol/src/public-api.ts",
   "run-events": "RUN_EVENTS_VERSION in packages/protocol/src/run-events.ts",
   syncd: "PROTOCOL_VERSION in packages/sessions/src/daemon.ts",
+  terminal: "TERMINAL_PROTOCOL_VERSION in packages/host/src/terminals/protocol.ts",
 } as const satisfies Record<SurfaceName, string>
 
 export const FINGERPRINT_FILE = "packages/protocol/protocol-fingerprint.json"
@@ -55,6 +56,7 @@ const RecordedFingerprintSchema = z.object({
   "public-api": RecordedSurfaceSchema.optional(),
   "run-events": RecordedSurfaceSchema.optional(),
   syncd: RecordedSurfaceSchema.optional(),
+  terminal: RecordedSurfaceSchema.optional(),
 })
 export type RecordedFingerprint = z.infer<typeof RecordedFingerprintSchema>
 
@@ -191,11 +193,17 @@ export async function liveSurfaces(root: string): Promise<Record<SurfaceName, Li
   exportsOf(syncd, "daemon-wire", wire)
   framesOf(syncd, "daemon-wire:frames", wire, "daemonWireSurface")
 
+  const terminal: Promises = new Map()
+  const terminals = await importFile(root, join("packages", "host", "src", "terminals", "protocol.ts"))
+  exportsOf(terminal, "terminals/protocol", terminals)
+  framesOf(terminal, "terminals/protocol:frames", terminals, "terminalWireSurface")
+
   return {
     link: surfaceOf({ PROTOCOL_VERSION: versionOf(version, "PROTOCOL_VERSION"), LINK_VERSION: versionOf(version, "LINK_VERSION") }, link),
     "public-api": surfaceOf({ PUBLIC_API_VERSION: versionOf(publicModule, "PUBLIC_API_VERSION") }, publicApi),
     "run-events": surfaceOf({ RUN_EVENTS_VERSION: versionOf(runModule, "RUN_EVENTS_VERSION") }, runEvents),
     syncd: surfaceOf({ PROTOCOL_VERSION: versionOf(daemon, "PROTOCOL_VERSION") }, syncd),
+    terminal: surfaceOf({ TERMINAL_PROTOCOL_VERSION: versionOf(terminals, "TERMINAL_PROTOCOL_VERSION") }, terminal),
   }
 }
 

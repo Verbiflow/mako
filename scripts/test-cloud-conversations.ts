@@ -1425,7 +1425,7 @@ test("the desktop composer hands one draft to the cloud through Send", async (t)
         assert.ok(result.handled)
         return JSON.parse(JSON.stringify(decodeRuntimeValue(result.value)))
       },
-      onEvent: () => () => {},
+      onEvent: () => () => {}, onTerminalEvent: () => () => {},
       pathForFile: () => null, resolveFileUrl: url => url,
     })
     Object.assign(globalThis, { window: Object.assign(new EventTarget(), { mako }) })
@@ -3729,7 +3729,7 @@ for (const destination of ["device", "cloud"] as const) test(`a desk opens a Fin
       // SAFETY: the same router and bridge pair these results in the desktop.
       return decodeRuntimeValue(result.value) as Result
     },
-    onEvent: () => () => {}, pathForFile: () => null, resolveFileUrl: (url) => url,
+    onEvent: () => () => {}, onTerminalEvent: () => () => {}, pathForFile: () => null, resolveFileUrl: (url) => url,
   })
   Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: bridge } })
   t.after(() => {

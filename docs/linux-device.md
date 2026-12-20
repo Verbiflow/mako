@@ -335,7 +335,8 @@ some. Mako asks the kernel to end an agent's process first so the host can
 keep the machine's other Threads running.
 
 - Every process the host starts asks to be ended first (`oom_score_adj` 800):
-  each harness, the tools and builds it runs, and a Thread's apps and checks.
+  each harness, the tools and builds it runs, a Thread's apps and checks, and
+  the shells in its terminals.
 - The service asks for the host to be ended last (`OOMScoreAdjust=-900`), and
   keeps the host running when one of its processes is ended
   (`OOMPolicy=continue`); systemd's default stops the whole service then. A

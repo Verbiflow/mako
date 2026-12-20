@@ -35,7 +35,7 @@ import { AgentsReading, ChangesReading, ControlReading } from "@/components/stag
 import { AGENTS_LABEL, useAgentsLabel, useAgentsOffered } from "@/state/agents-offered"
 import { ApexMark } from "@/components/ui/apex-mark"
 import { FileTree } from "@/components/rail/file-tree"
-import { OutputPanel } from "@/components/inspector/output-lazy"
+import { TerminalPanel } from "@/components/inspector/terminal-lazy"
 import { installToolKindViews } from "@/desk/tool-kind-views"
 
 /**
@@ -78,10 +78,10 @@ export function installBuiltins(): () => void {
       order: 1,
     }),
     registerSurface({
-      id: "output",
-      label: "Output",
+      id: "terminal",
+      label: "Terminal",
       icon: TerminalSquareIcon,
-      render: OutputPanel,
+      render: TerminalPanel,
       order: 2,
       placement: "bottom",
       minHeight: 180,

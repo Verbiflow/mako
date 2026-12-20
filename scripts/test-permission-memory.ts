@@ -88,7 +88,7 @@ try {
       throw new Error(`The fixture host does not serve ${channel}`)
     },
     onEvent: () => () => {},
-   
+    onTerminalEvent: () => () => {},
     pathForFile: () => null,
     resolveFileUrl: (url) => url,
   })

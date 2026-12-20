@@ -103,7 +103,7 @@ async function openWindow(socket: string): Promise<{ calls: Call[]; marks: Recor
         call.to = performance.now() - began
       }
     },
-    onEvent: () => () => {}, pathForFile: () => null, resolveFileUrl: (url) => url,
+    onEvent: () => () => {}, onTerminalEvent: () => () => {}, pathForFile: () => null, resolveFileUrl: (url) => url,
   })
   const mark = (name: string) => { marks[name] = performance.now() - began }
   const quiet = <T>(work: () => Promise<T>) => work().catch(() => undefined)

@@ -498,7 +498,7 @@ async function pair(t: TestContext, count = 1, options: {
       // SAFETY: the same renderer bridge decodes each routed desktop call.
       return decodeRuntimeValue(result.value) as Result
     },
-    onEvent: () => () => {}, pathForFile: () => null, resolveFileUrl: (url) => url,
+    onEvent: () => () => {}, onTerminalEvent: () => () => {}, pathForFile: () => null, resolveFileUrl: (url) => url,
   })
   const notice = (notice: AccountListNotice) => eventsFor.get(windows)!(notice)
   const change = (event: AccountListHeard["event"]) => notice({ seq: ++state.seq, event })

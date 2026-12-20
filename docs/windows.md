@@ -69,6 +69,7 @@ Live [device connections](device-network.md) and provider resume need separate c
 | Harness CLIs found and started | PATH and the harnesses' folders | Same | PATHEXT, npm `.cmd` shims run as Node, other batch files through `cmd.exe`; only from folders no other account can write | `test-windows-launch.ts`, `test-windows-pipes.ts` |
 | A harness's whole tree ended | Process group | Process group | A job object per provider (`mako-windows run-in-job`); `taskkill /T` where a pid is held. The spawned child is the helper, so a harness that names its own pid (OpenCode's server) is matched as the helper's child (`isLaunchedProgram`) | `prove.mjs`: closing a Thread, and killing the host outright, leave no process; `test-windows-launch.ts`: a program under the helper known by the pid it names |
 | Stopping the host | SIGTERM | SIGTERM | `mako-host stop` (Windows has no SIGTERM), Ctrl-Break | `prove.mjs`, the installer smoke |
+| Terminals | Login shell | Login shell | PowerShell 7, else Windows PowerShell, else `cmd.exe`, in a ConPTY | `prove.mjs` |
 | Sign-in flows that need a terminal | `script` | `script` | A ConPTY bridge | `test-windows-launch.ts` (the bridge, not a real sign-in) |
 | Projects by typed path | `/…`, `~/…` | Same | Also `C:\…`, `C:/…`, `~\…`; shares are opened only when asked, device paths never | `test-host-paths.ts` |
 | A Thread's app (`thread-processes`) | `ps` | `ps`, `/proc` | One CIM query, kept 1.5 s; ports by `Get-NetTCPConnection` | `prove-thread-app.ts` |

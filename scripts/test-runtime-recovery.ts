@@ -24,7 +24,7 @@ async function rejection<T>(promise: Promise<T>): Promise<Error> {
 // repeated blindly.
 for (const channel of readOnlyHostCalls) assert.ok(isHostChannel(channel), `${channel} is not a host channel`)
 for (const channel of replayableHostCalls) assert.ok(isHostChannel(channel), `${channel} is not a host channel`)
-for (const mutation of ["mako:preference-set", "mako:preference-offer", "mako:harness-order", "mako:fin-default-choose", "mako:fin-policy-save", "mako:fin-role-rules-save", "mako:fin-ceiling-set", "mako:fin-on-run-out", "mako:git-stage", "mako:git-commit", "mako:git-push", "mako:prompt", "mako:set-cwd", "mako:lifecycle-command", "mako:install-update", "mako:thread-run", "mako:live-cancel", "mako:live-cancel-request", "mako:live-stop-agent"]) {
+for (const mutation of ["mako:preference-set", "mako:preference-offer", "mako:harness-order", "mako:fin-default-choose", "mako:fin-policy-save", "mako:fin-role-rules-save", "mako:fin-ceiling-set", "mako:fin-on-run-out", "mako:git-stage", "mako:git-commit", "mako:git-push", "mako:prompt", "mako:set-cwd", "mako:lifecycle-command", "mako:install-update", "mako:thread-run", "mako:terminal-write", "mako:live-cancel", "mako:live-cancel-request", "mako:live-stop-agent"]) {
   assert.ok(!readOnlyHostCalls.has(mutation), `${mutation} must never be repeated blindly`)
   assert.equal(hostCallReplay(mutation), "never")
 }

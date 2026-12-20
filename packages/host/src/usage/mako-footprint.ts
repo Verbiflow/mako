@@ -16,6 +16,7 @@ export interface ProcessRow {
 const TITLES = new Map([
   ["mako-syncd", "sync daemon"],
   ["mako-sleep-watch", "sleep watch"],
+  ["mako-terminal-daemon", "terminals"],
 ])
 
 /** What Chromium's `--type` names a helper of the app. */

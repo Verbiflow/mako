@@ -123,12 +123,9 @@ export const RuntimePackagesSchema = z.lazy(() => z.array(z.object({
 })))
 /** The first line on `/events`, which says what host this is. */
 export const RuntimeReadySchema = z.lazy(() => z.object({ channel: z.literal("ready"), runtime: RuntimeInfoSchema.optional() }))
-/**
- * An event line's header (`splitRuntimeEventLine`); its payload is read by whoever the event is for. A line of another
- * channel, such as the `terminal` an earlier build sent, is passed over before this reads it (`readRuntimePacket`).
- */
+/** An event line's header (`splitRuntimeEventLine`); its payload is read by whoever the event is for. */
 export const RuntimeEventHeadSchema = z.lazy(() => z.object({
-  channel: z.literal("event"),
+  channel: z.enum(["event", "terminal"]),
   type: z.string().optional(),
   conversation: z.string().optional(),
 }))

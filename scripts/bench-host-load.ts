@@ -608,7 +608,7 @@ if (model) {
         } catch (error) { windowFailures++; throw error }
       },
       onEvent: listener => { listeners.add(listener); return () => { listeners.delete(listener) } },
-      pathForFile: () => null, resolveFileUrl: url => url,
+      onTerminalEvent: () => () => {}, pathForFile: () => null, resolveFileUrl: url => url,
     })
     const following = await followHostLoadOutputs(bridge, shown, values["legacy-output"])
     outputFollowers.push(following)

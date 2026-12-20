@@ -69,7 +69,7 @@ const routed: string[] = []
 let argumentsSent: unknown[] = []
 const bridge = createMakoBridge({
   invoke: async (channel, ...args) => { routed.push(channel); argumentsSent = args; throw Error("routing probe") },
-  onEvent: () => () => {},
+  onEvent: () => () => {}, onTerminalEvent: () => () => {},
   pathForFile: () => null, resolveFileUrl: (url) => url,
 })
 const action = { ...queuedSteer, kind: "steer-queued" as const }

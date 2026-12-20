@@ -362,7 +362,7 @@ desk starts in Mako's default look until the host sends the current settings.
 The previous window store (`mako.prefs.v1`) has no account identity. Desktop
 reads only local settings from it and saves those in `mako.prefs.v2`. The
 previous look, model choices and permissions cannot appear on first paint.
-Whatever draws colours of its own (the Output dock) hears `mako:theme-painted` and recolours in place.
+Whatever draws colours of its own (the terminals) hears `mako:theme-painted` and recolours in place.
 
 Settings › Appearance has one model. **Theme** is a row of cards (`LOOKS`,
 `theme-picker.tsx`), each a palette with the background that suits it and glass
