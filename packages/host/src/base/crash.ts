@@ -5,7 +5,8 @@ import { mkdir, readdir, readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { nodePlatform, systemVersion } from "./platform.js"
 import type { CrashApp, CrashKind, CrashOs, CrashReport } from "../contracts/crash-report.js"
-import type { JsonObject, JsonValue } from "../contracts/json.js"
+import type { JsonValue } from "../contracts/json.js"
+import { isString, objectValue, stringValue } from "./json-values.js"
 
 /**
  * Crash reporting: a failure leaves a trace you can find, read, and hand over.
@@ -161,32 +162,11 @@ function crashKindValue(value: JsonValue | undefined): CrashKind | null {
   }
 }
 
-function objectValue(value: JsonValue | undefined): JsonObject | null {
-  return isJsonObject(value) ? value : null
-}
-
-function stringValue(value: JsonValue | undefined): string | undefined {
-  return isString(value) ? value : undefined
-}
-
 function optionalStringValue(
   value: JsonValue | undefined
 ): string | null | undefined {
   if (value === undefined) return undefined
   return isString(value) ? value : null
-}
-
-function isJsonObject(value: JsonValue | undefined): value is JsonObject {
-  return (
-    value !== undefined &&
-    value !== null &&
-    !Array.isArray(value) &&
-    Object.prototype.toString.call(value) === "[object Object]"
-  )
-}
-
-function isString(value: JsonValue | undefined): value is string {
-  return Object.prototype.toString.call(value) === "[object String]"
 }
 
 /** The ID a report written at `at` would sort after, for a watermark that starts now. */
