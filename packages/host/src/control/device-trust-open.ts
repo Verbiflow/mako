@@ -75,9 +75,8 @@ export function openDeviceTrust(options: {
     actsAlways: () => access.actsAlways(),
     setActAlways: async (on) => void await access.setActAlways(on),
     prompt: options.prompt,
-    // A checkout's host only: a proof's shorter grants and asks, and its second look at each request as a replay.
+    // A checkout's host only: a proof's shorter grants, and its second look at each request as a replay.
     ...(!options.packaged && Number(process.env.MAKO_DEVICE_GRANT_MS) > 0 && { grantMs: Number(process.env.MAKO_DEVICE_GRANT_MS) }),
-    ...(!options.packaged && Number(process.env.MAKO_DEVICE_ASK_MS) > 0 && { askWaitMs: Number(process.env.MAKO_DEVICE_ASK_MS) }),
     ...(!options.packaged && process.env.MAKO_DEVICE_TRUST_PROOF === "1" && { replayProof: true }),
     changed: options.changed,
     log,
