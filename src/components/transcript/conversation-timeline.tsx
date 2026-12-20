@@ -2506,10 +2506,14 @@ function Timeline({
           onScroll={onScroll}
           onScrollEnd={() => {
             if (touching.current) return
-            if (userScrolling.current || scrollMotion.current) onScroll()
+            const reader = userScrolling.current || scrollMotion.current
+            if (reader) onScroll()
             userScrolling.current = false
             scrollMotion.current = false
-            reportReading.current()
+            // The end followed as an answer grows ends a scroll each paint; its report is paced like the scroll's own.
+            const node = viewport.current
+            if (!reader && pinned.current && node && node.scrollTop === lastOwnScrollTop.current) reportGrowth.current()
+            else reportReading.current()
           }}
           onKeyDown={(event) => {
             if (
