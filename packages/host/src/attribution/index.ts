@@ -34,8 +34,7 @@ import type { BackfillResult } from "./backfill.js"
 import { LiveActivity, reportedEffect } from "./live-activity.js"
 import { within } from "./paths.js"
 import type { SystemHistory, TreeWatcher } from "./ports.js"
-import { changes, hunks, outsideCounts, partition, restorable, RETENTION_DAYS, shares, storedView, type CheckoutHunk, type CheckoutShares, type JournalView, type Partition, type PartitionOptions, type Restorable, type ThreadChanges } from "./queries.js"
-import { threadTrees, type ThreadTree } from "./thread-tree.js"
+import { outsideCounts, RETENTION_DAYS, storedView, type CheckoutShares, type JournalView, type Partition, type PartitionOptions, type ThreadChanges } from "./queries.js"
 import { runningIn, type ShownPair, type UndoPlan } from "./turn-lines.js"
 import type { TurnUndoScope, WriterRun } from "../contracts/turn-review.js"
 import type { RescanFootprint } from "../contracts/mako-footprint.js"
@@ -57,7 +56,6 @@ export { writtenPaths } from "./written-paths.js"
 export { gitRepository, nodeFileSystem, watcherEvents, type SystemHistory, type TreeWatcher } from "./ports.js"
 export { attributionStatus, type AttributionStatus } from "./status.js"
 export { carryHistory, threadHistory, type CarryResult } from "./thread-history.js"
-import { attributionStatus, type AttributionStatus } from "./status.js"
 
 /** How long after a change the journal may still give it another author: a turn is counted for good once this has passed since it ended. */
 export const ATTRIBUTION_SETTLE_MS = SETTLE_MS
@@ -155,24 +153,19 @@ export interface Attribution {
   /** Who changed each of these files (absolute) since `since`, for a rewind's preview. */
   rewindWriters(paths: readonly string[], since: number): FileWriters
   mako(write: MakoWrite): MakoWriting
-  hunks(checkout: string): CheckoutHunk[]
-  changes(thread: string): ThreadChanges
   /**
    * The paths outside its checkouts the journal ties to the Thread (`ThreadChanges.outside`), read alone: `changes`
    * reads every entry and call the Thread ever made, which a move's reading asked for every half minute.
    */
   outside(thread: string): ThreadChanges["outside"]
-  partition(checkout: string, thread: string, options?: PartitionOptions): Partition
   /**
-   * `partition` without `options`, read on a worker from what the journal committed, never on the host's thread: what
-   * work that runs on its own (a Thread's checkpoint as it writes) asks, and a move. Rejects if the worker can't answer.
+   * How the checkout divides between the Thread and everyone else, read on a worker from what the journal committed,
+   * never on the host's thread: a Thread's checkpoint as it writes and a move ask it. Rejects if the worker can't answer.
    */
   partitionOffLoop(checkout: string, thread: string, options?: PartitionOptions): Promise<Partition>
   /** Constant-size identity, partitioning and hashing only on the journal reader. */
   checkpointFingerprint(checkout: string, thread: string): Promise<string>
-  /** How the checkout's changes divide by whose they are, for one Thread. */
-  shares(checkout: string, thread: string): CheckoutShares
-  /** `shares`, read on the worker as `partitionOffLoop` is: a move reads both, of every changed file in the checkout. */
+  /** How the checkout's changes divide by whose they are, for one Thread, read on the worker as `partitionOffLoop` is: a move reads both. */
   sharesOffLoop(checkout: string, thread: string): Promise<CheckoutShares>
   /** Every change heard so far journaled. */
   settled(checkouts?: readonly string[]): Promise<void>
@@ -187,9 +180,6 @@ export interface Attribution {
   head(repository: string): string | null | undefined
   /** A version the journal keeps. */
   blob(ref: ContentRef): Uint8Array | undefined
-  /** The Thread's side of each repository of `checkout` as a Git tree, without touching the checkout. */
-  threadTrees(checkout: string, thread: string): Promise<ThreadTree[]>
-  restorable(target: { root: string; path: string } | { thread: string }): Restorable[]
   /**
    * Read back from the records of sessions that worked in `checkout` which
    * of its unsure uncommitted lines they wrote, within `budgetMs`; a move
@@ -251,7 +241,8 @@ export interface Attribution {
   /** Write a kept version back, keeping what the file holds now as a version too. The person asked, so it's theirs. */
   restore(root: string, entry: number): Promise<{ path: string }>
   failure(): string | undefined
-  status(): AttributionStatus & { sharing: SharingStatus }
+  /** Who keeps the device's record of changes, and its file. */
+  sharing(): SharingStatus & { path: string }
   /** The rescans for lost events this host's tracker made lately; null where another host owns the journal. */
   rescans(): RescanFootprint | null
   /** What this host's journal writer holds in memory, as its last snapshot said; undefined where it runs none. */
@@ -505,9 +496,11 @@ export async function openAttribution(deps: AttributionDeps): Promise<Attributio
    * division or a tree read of it asks, so what changed there while it slept is read before the next answer. The
    * answer under way reads what the journal holds now.
    */
-  const wakeFor = (checkout: string): Promise<void>[] => [writer.command({ kind: "wake", checkout }).then(() => undefined).catch((error: Error) => {
-    hostWarn("attribution", "a checkout could not be woken", { checkout, error: error.message })
-  })]
+  const wakeFor = (checkout: string): void => {
+    writer.command({ kind: "wake", checkout }).catch((error: Error) => {
+      hostWarn("attribution", "a checkout could not be woken", { checkout, error: error.message })
+    })
+  }
   // Roots nobody changed or worked around for hours let go of their stat caches; a turn there wakes them.
   deps.jobs.every("let quiet attribution roots sleep", 60 * 60_000, async () => {
     for (const root of WriterPathsSchema.parse(await writer.command({ kind: "sleep" }) ?? [])) asked.delete(root)
@@ -542,16 +535,7 @@ export async function openAttribution(deps: AttributionDeps): Promise<Attributio
       return { end: () => journal.writes.makoEnd(id, Date.now()) }
     },
     rewindWriters: (paths, since) => writersSince(view(), paths, since),
-    hunks: (checkout) => {
-      wakeFor(checkout)
-      return hunks(view(), checkout)
-    },
-    changes: (thread) => changes(view(), thread),
     outside: (thread) => view().store.footprint("thread", thread),
-    partition: (checkout, thread, options) => {
-      wakeFor(checkout)
-      return partition(view(), checkout, thread, options)
-    },
     partitionOffLoop: async (checkout, thread, options) => {
       wakeFor(checkout)
       if (releasingReaders.size) await Promise.all(releasingReaders)
@@ -563,10 +547,6 @@ export async function openAttribution(deps: AttributionDeps): Promise<Attributio
       if (releasingReaders.size) await Promise.all(releasingReaders)
       if (readerReleaseFailure) throw readerReleaseFailure.error
       return offLoopReader().checkpointFingerprint(checkout, thread)
-    },
-    shares: (checkout, thread) => {
-      wakeFor(checkout)
-      return shares(view(), checkout, thread)
     },
     sharesOffLoop: (checkout, thread) => {
       wakeFor(checkout)
@@ -585,12 +565,6 @@ export async function openAttribution(deps: AttributionDeps): Promise<Attributio
     readBack: (checkout, budgetMs) => journal.writes.readBack(checkout, budgetMs),
     head: (repository) => [...view().roots()].find((state) => state.root.path === kept(repository))?.root.head,
     blob: (ref) => view().store.blob(ref),
-    threadTrees: async (checkout, thread) => {
-      await Promise.all(wakeFor(checkout))
-      await journal.writes.settled()
-      return threadTrees(deps.git, view(), partition(view(), checkout, thread))
-    },
-    restorable: (target) => restorable(view(), target),
     threadChanges: (thread) => offLoopRead((reader) => reader.threadChanges(thread)),
     countTurn: async (thread, turn, state) => {
       const source = reader
@@ -647,10 +621,7 @@ export async function openAttribution(deps: AttributionDeps): Promise<Attributio
     restore: (root, entry) => journal.writes.restore(root, entry),
     retryFromPerson: () => journal.retryFromPerson(),
     failure: () => journal.status().failure,
-    status: () => ({
-      ...attributionStatus(view(), { recent: writer.snapshot()?.recent, live: writer.snapshot()?.role.kind === "owner" || writer.snapshot()?.role.kind === "private" }),
-      sharing: { ...(journal.role().kind === "failed" ? journal.status() : writer.snapshot()?.sharing ?? journal.status()), unsent: journal.status().unsent },
-    }),
+    sharing: () => ({ ...(journal.role().kind === "failed" ? journal.status() : writer.snapshot()?.sharing ?? journal.status()), unsent: journal.status().unsent, path: activeFile }),
     rescans: () => { void writer.command({ kind: "snapshot" }).catch(() => {}); return writer.snapshot()?.rescans ?? null },
     writerMemory: () => writer.snapshot()?.memory,
     close: () => closePromise ??= (async () => {
