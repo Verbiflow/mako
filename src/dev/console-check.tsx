@@ -9,9 +9,9 @@
  * the style in place, as the Settings row does, to check the reading position survives it.
  *
  * `?scene=look` draws instead the ten turns the side-by-side comparison with other terminal-style chat views opens
- * (`docs/public-audits/2026-12-20/console-vs-tern`): each a prompt, a thought, a read, a search, a listing, to-dos, an
- * edit, a failed test run, the fix and a passing run, a plan on the tenth, and an answer with a table and code. With
- * `?live` its Thread ends in an answer still being written.
+ * (its shots are in `docs/public-audits/2026-12-20/console-chat-style`): each a prompt, a thought, a read, a search, a
+ * listing, to-dos, an edit, a failed test run, the fix and a passing run, a plan on the tenth, and an answer with a
+ * table and code. With `?live` its Thread ends in an answer still being written; `?noplan` leaves the plan out.
  */
 import { createRoot } from "react-dom/client"
 import { AcpPanel } from "@/components/viewer/acp-panel"
