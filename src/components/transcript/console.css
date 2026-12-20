@@ -223,6 +223,19 @@
 [data-chat-style="console"] [data-transcript-tool] :is(button, [data-tool-plain]) > .flex-1:last-child {
   background: none;
 }
+/* Its open-the-file button floats over the row's end on hover, so every row's facts end in the same column. */
+[data-chat-style="console"] [data-transcript-tool] > .group\/row {
+  position: relative;
+}
+[data-chat-style="console"] [data-transcript-tool] > .group\/row > :is(button, a):not(:first-child) {
+  position: absolute;
+  top: 0;
+  right: 0;
+  height: var(--cn-lh);
+  margin: 0;
+  padding: 0 0 0 1ch;
+  background: var(--surface);
+}
 [data-chat-style="console"] [data-tool-took] {
   color: var(--cn-ink-3);
 }
