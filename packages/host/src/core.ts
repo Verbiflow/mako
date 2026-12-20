@@ -9,7 +9,7 @@ import { hostLog, hostWarn } from "./base/host-log.js"
 import { fetchOwnCopies, MachineAccounts } from "./harnesses/index.js"
 import type { HostChannel } from "./contracts/host-call-inputs.js"
 import { declareAttributionMethods, harnessStores, openAttribution, writtenPaths } from "./attribution/index.js"
-import { watchTree, watchOutsideGitDir, checkoutConversations, openWorkspaces, RecipeApprovals } from "./workspaces/index.js"
+import { watchTree, watchOutsideGitDir } from "./workspaces/index.js"
 import type { ThreadRef } from "@mako/sessions"
 import { unreadCounts } from "@mako/sessions/unread-index"
 import { watchWake } from "./base/wake.js"
@@ -17,7 +17,6 @@ import { declareTelemetryMethods, type MachineGatewayLink } from "./usage/index.
 import { liveToolEffects, mcpSetupFailures, liveCallBounds, AccessChoiceStore, declareAccessChoiceMethods, PreferenceStore, declarePreferenceMethods, type CloudSignInPlace, type PrefetchOutcome } from "./harnesses/index.js"
 import type { CloudAccountSignIn, CloudSignIn, CloudSignInInstall, CloudWantedAccount } from "./contracts/cloud-sign-ins.js"
 import type { CarriedFile, MachineRefresh, PreparedSetup } from "./contracts/machine-agent.js"
-import { hostPlatform, onMac } from "./base/platform.js"
 import type { LifecycleWork } from "./contracts/app-lifecycle.js"
 import type { Control } from "./control/index.js"
 import type { MediaHandler } from "@mako/protocol"
@@ -25,7 +24,6 @@ import { SessionPublisher } from "./conversations/index.js"
 import { McpSignIns, declareMcpSignInMethods } from "./tools/index.js"
 import { hostCommand } from "./base/host-command.js"
 import { MachineArtifacts } from "./media/index.js"
-import { localWords } from "@mako/protocol/computer-words"
 import { hostRoute } from "./core-route.js"
 import type { CoreShell } from "./core-parts.js"
 import { openApplication } from "./core-application.js"
@@ -49,6 +47,7 @@ import { openCoreThreads } from "./core-threads.js"
 import { openCoreBase } from "./core-base.js"
 import { advertiseThisMac } from "./core-advertiser.js"
 import { coreSurface } from "./core-surface.js"
+import { openCoreWorkspaces } from "./core-workspaces.js"
 
 /** How long after start the held messages the last host left are first looked at for their time. */
 const HELD_WAKES_AFTER_START_MS = 2_000
@@ -160,85 +159,27 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const linkMachine = (link: MachineGatewayLink | null) => { gatewayLink = link }
   const { unknown, mismatches, commandGroups, providerHost, conversationFiles, emit, atWork, late, control, git, web, folderProjects, pinnedRoot, records, probes, recipes, watchReadings, watchBackend, liveHistory, watchedTrees, fileEvents, views, streams, accountProject, viewHints, accountProjects, deviceTrust, ownCapabilities, renditions, owned, machine, watchChild, staged, conversationsOpened, workspaceClients, writeHolds, machinePeers, machineRunner, linkMentionedIssues, admission, conversationsOpen, folderProject, toolRefusals, withHost, ready, machineWorkspace, workspace } = openCoreBase({ shell, machineLink, trace })
   const { projectVariables, store, watchedOrAtWork, conversationsIn, harnesses, catalog, threads, tools, children, variableValues, controlSessions, cloudMachine, apiRunOfConversation, pinApiRun, simulatorTools, simulatorAgent, borrowedSimulators, appUpdates, pinnedBuilds, linuxUpdates, unfollow } = await openCoreThreads({ environment, shell, unknown, mismatches, trace, commandGroups, fixtureDesk, config, providerHost, conversationFiles, emit, atWork, machineLink, late, control, git, web, secrets, folderProjects, pinnedRoot, records })
-  // The person's approvals of committed recipes, kept with the account's preferences (`recipes.approved`): a cloud
-  // machine reads them to run a committed recipe only as they approved it, and never writes them.
-  const recipeApprovals = new RecipeApprovals(git, {
-    read: () => preferences.value("recipes.approved"),
-    ...config.machineAgentFd === undefined
-      ? { write: async (next) => { await preferences.set("recipes.approved", next) } }
-      : { refresh: () => preferences.sync() },
-  })
-  const workspaces = openWorkspaces({
-    git,
-    probes,
-    ...(projectVariables && { variables: (checkout: string, thread: ThreadId) => projectVariables.prepare(checkout, thread) }),
-    dataRoot: environment.dataRoot,
-    recipes,
-    approvals: recipeApprovals,
-    // A recipe runs as its place says: a cloud machine's host is started by the machine's agent.
-    where: { place: config.machineAgentFd === undefined ? "local" : "cloud", platform: onMac() ? "mac" : hostPlatform() === "linux" ? "linux" : "other" },
-    readOnly: fixtureDesk,
-    store,
-    jobs,
-    subscribed: shell.subscribed,
-    turnsNear: watchedOrAtWork,
-    emit,
-    inUse: async (path) => conversationsIn(path, (status) => status !== "closed"),
-    finished: (thread) => late.conversations?.finishedThreadAt(thread),
-    archived: (id) => late.archivedHere?.(id),
-    scratchOwner: (thread) => {
-      const quietAt = late.conversations?.scratchQuietSince(thread)
-      return quietAt === undefined ? undefined : { quietAt, finishedAt: late.conversations?.finishedThreadAt(thread) }
-    },
-    // The account as cold Threads' worktrees reach it: only on the cloud plan, signed in on this device.
-    coldAccount: () => {
-      const cloud = late.cloud
-      const { sendDeviceCheckpoint, deviceCheckpointBytes, readDeviceCheckpoint } = cloud ?? {}
-      if (!cloud || !sendDeviceCheckpoint || !deviceCheckpointBytes || !readDeviceCheckpoint) return undefined
-      return {
-        unavailable: async () => {
-          const blocked = await (cloud.cloudBlocked?.() ?? Promise.resolve("signed-out" as const)).catch(() => "signed-out" as const)
-          return blocked === "no-cloud" ? "Cold Threads go to your Mako cloud on the cloud plan." : blocked ? localWords("This Mac isn't signed in to the Mako cloud.") : undefined
-        },
-        send: async (checkpoint, file) => { await sendDeviceCheckpoint(checkpoint, file) },
-        heldBytes: (sha256) => deviceCheckpointBytes(sha256),
-        read: (sha256, file) => readDeviceCheckpoint(sha256, file),
+  // The preferences that follow the person's account (theme, Fin settings, harness order): the account's, kept here
+  // too so this Mac works without the network, and alone on a Mac that isn't signed in. What reads one (the Fin
+  // settings, the harness order) hears every change.
+  const preferenceListeners = new Set<() => void>()
+  const preferences = new PreferenceStore({
+    file: join(environment.userRoot, "preferences.json"),
+    announce: (values) => {
+      emit({ type: "preferences", values })
+      for (const listener of preferenceListeners) {
+        try {
+          listener()
+        } catch {
+          // A failed mirror must never interrupt sign-out or leave another listener on the old account.
+          hostWarn("preferences", "a local preference listener couldn't apply the change")
+        }
       }
     },
-    retirementUsers: async (path, thread) => (late.conversations?.live.listed() ?? [])
-      .filter(({ session }) => (session.connection === "connected" || session.connection === "starting" || session.status === "running" || session.status === "starting") && (session.cwd === path || session.cwd.startsWith(`${path}/`) || (thread !== undefined && store?.journalPlacement(session.id)?.thread === thread)))
-      .map(() => "an open provider"),
-    working: async (path) => conversationsIn(path, (status) => status === "running"),
-    workingFolders: async () => (late.conversations?.live.listed() ?? []).filter(({ session }) => session.status === "running").map(({ session }) => session.cwd),
-    conversations: checkoutConversations({
-      summaries: () => late.conversations?.live.summaries() ?? [],
-      relocation: (id) => late.conversations?.live.relocation(id) ?? { kind: "never", reason: "isn't open" },
-      relocate: async (id, cwd) => late.conversations?.live.relocate(id, cwd),
-    }),
-    cleanup: (path) => late.movers?.appTools?.cleanup(path),
-    // A move's division of a checkout is read on the journal's reader: on this thread, 553 changed files held it 558 ms.
-    ledger: () => {
-      const attribution = late.attribution
-      return attribution && {
-        settled: (checkouts) => attribution.settled(checkouts),
-        track: (checkout) => attribution.track(checkout),
-        head: (repository) => attribution.head(repository),
-        mako: (write) => attribution.mako(write),
-        readBack: (checkout, budgetMs) => attribution.readBack(checkout, budgetMs),
-        moved: (move) => attribution.moved(move),
-        partition: (checkout, thread, options) => attribution.partitionOffLoop(checkout, thread, options),
-        shares: (checkout, thread) => attribution.sharesOffLoop(checkout, thread),
-      }
-    },
-    watchReadings,
-    watch: watchBackend,
-    ...liveHistory && { liveHistory },
-    trees: watchedTrees,
-    daemonRestarts: fileEvents,
+    log: (message, fields) => hostLog("preferences", message, fields),
   })
-  trace("harnesses and workspaces opened")
-  late.fileHistory = workspaces.fileHistory
-  late.checkpointHistory = workspaces.checkpointHistory
+  declarePreferenceMethods(methods, preferences)
+  const { workspaces, recipeApprovals } = openCoreWorkspaces({ git, preferences, config, probes, projectVariables, environment, recipes, fixtureDesk, store, jobs, shell, watchedOrAtWork, emit, conversationsIn, late, watchReadings, watchBackend, liveHistory, watchedTrees, fileEvents, trace })
   // Who changed what in every checkout a Thread works in. It catches up on its own, after the host is up.
   const unfollowEffects = fixtureDesk ? undefined : liveToolEffects.subscribe((reported) => {
     late.attribution?.effects(reported.conversation, reported.call)
@@ -401,26 +342,6 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     log: (message, fields) => hostLog("access", message, fields),
   })
   declareAccessChoiceMethods(methods, accessChoices)
-  // The preferences that follow the person's account (theme, Fin settings, harness order): the account's, kept here
-  // too so this Mac works without the network, and alone on a Mac that isn't signed in. What reads one (the Fin
-  // settings, the harness order) hears every change.
-  const preferenceListeners = new Set<() => void>()
-  const preferences = new PreferenceStore({
-    file: join(environment.userRoot, "preferences.json"),
-    announce: (values) => {
-      emit({ type: "preferences", values })
-      for (const listener of preferenceListeners) {
-        try {
-          listener()
-        } catch {
-          // A failed mirror must never interrupt sign-out or leave another listener on the old account.
-          hostWarn("preferences", "a local preference listener couldn't apply the change")
-        }
-      }
-    },
-    log: (message, fields) => hostLog("preferences", message, fields),
-  })
-  declarePreferenceMethods(methods, preferences)
   const { placeHome, rulesRoot, rulesEdited, rulesAccount, finDefaults, machineRules, finCapacity, lent, buildSlots, followedChanged, refreshMcp, followSkills } = await openAccount({ config, machineLink, accountProject, late, preferences, environment, tools, shell, preferenceListeners, accountProjects, providerHost, children, fixtureDesk, control, methods, threads, emit, deviceTrust, ownCapabilities, accessChoices, sessions, renditions, owned, secrets, machine, telemetry, harnesses, catalog, trace })
   const { carriedFiles, globalInstructions, carryHome, checkoutRefreshes } = openCarried({ fixtureDesk, config, environment, git, late, workspaces, recipeApprovals, methods, watchChild, placeHome, projectVariables, recipes })
   const { cloudConversations, checkpointsFile, cloudBoards } = openCloudConversations({ git, late, environment, fixtureDesk, config, emit, variableValues, deviceTrust, staged, providerHost, syncReadings, telemetry, shell, web, conversationsOpened, carriedFiles, globalInstructions, workspaceClients, threads, catalog, reportWindow, methods, harnesses, uploads })
