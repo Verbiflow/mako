@@ -1,4 +1,5 @@
 import { basename } from "node:path"
+import { shellLine } from "../contracts/native-calls.js"
 import type { ProcessRow } from "../usage/index.js"
 
 /** A Fin at work on this device: the conversation whose provider processes are its own, and its harness. */
@@ -132,4 +133,23 @@ export function buildProcess(command: string): boolean {
   if (executable.startsWith("python") && script === "pytest") return true
   const name = basename(script).replace(/\.(c|m)?js$/, "")
   return SCRIPT_BUILDS.has(name) || (RUNNERS.has(name) && args.slice(1, 3).some((word) => BUILD_VERBS.test(word)))
+}
+
+/** What runs a package's own tool by name: `npx tsc`, `bunx vitest`, `pnpm exec tsgo`, `yarn dlx jest`. */
+const TOOL_RUNNERS = new Set(["npx", "bunx", "pnpx"])
+const RUNNER_EXEC = new Set(["exec", "dlx", "x"])
+
+/**
+ * Whether a shell call an agent is about to run starts a build or a test run: any of its simple commands
+ * (`cd app && npm run typecheck | tail`, `bash -lc 'cargo test'`) that `buildProcess` reads as one, or a package's
+ * build tool run through its runner (`npx tsc`, `pnpm exec vitest`), which `ps` shows as the tool itself.
+ */
+export function buildCommand(line: string): boolean {
+  return shellLine(line).segments.some(({ argv }) => {
+    if (buildProcess(argv.join(" "))) return true
+    const program = basename(argv[0] ?? "")
+    const rest = argv.slice(1).filter((word) => !word.startsWith("-"))
+    const tool = TOOL_RUNNERS.has(program) ? rest[0] : RUNNERS.has(program) && RUNNER_EXEC.has(rest[0] ?? "") ? rest[1] : undefined
+    return tool !== undefined && (SCRIPT_BUILDS.has(basename(tool)) || NATIVE_BUILDS.has(basename(tool)))
+  })
 }
