@@ -2907,6 +2907,11 @@ export class ColdJournal {
     return opens
   }
 
+  /** The blocks from `from` that are a prompt and not a steer, with the request each names, by the turn index: the prompt index reads only these rows. */
+  promptRows(from: number): { index: number; request: string | null }[] {
+    return this.#turnRows().flatMap((row) => row.id >= from && row.type === "user" && !row.steering ? [{ index: row.id, request: row.request }] : [])
+  }
+
   /** About what the blocks read so far weigh, for the views' budget. */
   get chars(): number {
     return this.#chars

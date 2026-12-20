@@ -1,7 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { isDeepStrictEqual } from "node:util"
 import { z } from "zod"
-import type { ThreadPage } from "@mako/sessions"
 import type { SessionPublication } from "../threads/index.js"
 import { publishedWork } from "./fin-window.js"
 import type { LiveSnapshot } from "../contracts/live-conversations.js"
@@ -20,6 +19,7 @@ import { retainedPreview, toolImages } from "./tool-images.js"
 import { writtenMaskVersion, type WrittenMask } from "../base/written-mask.js"
 import { markPrefix, prefixGap, VIEWS_PER_CONVERSATION } from "./peer-history-prefix.js"
 import { pagedOf, pagedWeight } from "./paged-entries.js"
+import { PromptIndexes, type NativeEntry, type NativePage } from "./prompt-index.js"
 
 const NATIVE_CHANGED = "The native history changed since this capture. Open the current conversation before loading earlier messages."
 /** What views keep alive beyond what memory holds of their conversations anyway. */
@@ -194,8 +194,9 @@ export class LiveHistoryReader {
   private readonly records = new HistoryRecords()
   private readonly versions = new HistoryVersions()
   private readonly weights = new ContentWeights(pagedWeight)
-  private readonly nativePage?: (path: string, before?: number) => Promise<ThreadPage | null>
-  private readonly nativeEntry?: (path: string, id: string) => Promise<Entry | null>
+  private readonly nativePage?: NativePage
+  private readonly nativeEntry?: NativeEntry
+  private readonly prompts: PromptIndexes
   private readonly originals?: Originals
   /** What memory holds of a conversation now, without reading one only on disk back in. */
   private readonly held?: (id: string) => LiveSnapshot | undefined
@@ -216,12 +217,15 @@ export class LiveHistoryReader {
   private pruneTimer?: ReturnType<typeof setTimeout>
 
   constructor(
-    nativePage?: (path: string, before?: number) => Promise<ThreadPage | null>,
-    nativeEntry?: (path: string, id: string) => Promise<Entry | null>,
+    nativePage?: NativePage,
+    nativeEntry?: NativeEntry,
     originals?: Originals,
     held?: (id: string) => LiveSnapshot | undefined,
     coldReleased?: (key: string, id: string) => void,
-  ) { this.nativePage = nativePage; this.nativeEntry = nativeEntry; this.originals = originals; this.held = held; this.coldReleased = coldReleased }
+  ) {
+    this.nativePage = nativePage; this.nativeEntry = nativeEntry; this.originals = originals; this.held = held; this.coldReleased = coldReleased
+    this.prompts = new PromptIndexes(nativePage, nativeEntry)
+  }
 
   /**
    * Conversation `id`'s entries were paged (`paged-entries.ts`): its views of
@@ -292,6 +296,7 @@ export class LiveHistoryReader {
 
   /** Conversation `id` was let go: its views go with it, and a window reading one reads the conversation again. */
   released(id: string): void {
+    this.prompts.forget(id)
     this.invalidateProofs(id, "released")
     for (const [token, view] of Array.from(this.views)) if (view.id === id) this.letGo(token, view, "released")
   }
@@ -534,7 +539,9 @@ export class LiveHistoryReader {
       if (!view || view.id !== id) throw new Error(HISTORY_VIEW_EXPIRED)
       path.source = prior ? "prior-roster" : "retained"
       this.touchView(prior?.[0] ?? input.token, view, input.kind === "earlier" && !!input.passive)
-      if (input.kind === "earlier" || input.kind === "range") {
+      if (input.kind === "prompts") value = await this.prompts.index(id, input.token, view.snapshot, blocksOf(view), input.before)
+      else if (input.kind === "prompt") value = await this.prompts.words(view.snapshot, blocksOf(view), input.at)
+      else if (input.kind === "earlier" || input.kind === "range") {
         const before = input.kind === "earlier" ? input.before : input.to
         const base = view.snapshot.base
         if (base?.hasEarlier && before.base === base.start && before.blocks === (view.snapshot.baseCoveredBlocks ?? 0)) {
@@ -560,32 +567,36 @@ export class LiveHistoryReader {
           : historyPage(input.token, view.snapshot, input.before, this.versions, this.pageBlocks(view))
       }
       else if (input.kind === "original") value = await this.original(view.snapshot, blocksOf(view), input.at)
-      else if (input.at.kind === "live") {
-        value = blocksOf(view).at(input.at.index)
-        if (value?.type === "tool") value = { ...value, historyVersion: this.versions.of(value) }
-      } else {
-        const base = view.snapshot.base
-        const id = input.at.id
-        value = base?.entries.find(entry => entry.id === id)
-        const version = value?.type === "tool" ? this.versions.of(value) : undefined
-        if (base && value && isPartial(value)) {
-          const before = await this.nativePage?.(base.ref.path)
-          if (!before || nativeHistoryRevision(before) !== nativeHistoryRevision(base))
-            throw new Error("The native history changed. Open the conversation again before reading this output.")
-          const full = await this.nativeEntry?.(base.ref.path, id)
-          const after = await this.nativePage?.(base.ref.path)
-          if (!full || full.type !== value.type || isPartial(full) || !after || nativeHistoryRevision(after) !== nativeHistoryRevision(base))
-            throw new Error("The whole entry could not be read from the captured native history.")
-          value = value.stream ? { ...full, stream: value.stream } : full
-        }
-        if (value?.type === "tool") value = { ...value, historyVersion: version }
-      }
+      else value = await this.detail(view, input.at)
       if (value === undefined) throw new Error("That retained history item is unavailable.")
     }
     // Filter after capture. Local and remote readers can hold the same pinned view.
     if (published && input.kind === "snapshot" && value && "session" in value && "blocks" in value)
       value = publishedWork(value, published)
     return value
+  }
+
+  /** Entry `at` of the view whole: a large call's every byte, a saved one read again from its record when the view holds its head. */
+  private async detail(view: View, at: LiveHistoryAddress): Promise<Entry | undefined> {
+    if (at.kind === "live") {
+      const value = blocksOf(view).at(at.index)
+      return value?.type === "tool" ? { ...value, historyVersion: this.versions.of(value) } : value
+    }
+    const base = view.snapshot.base
+    const id = at.id
+    let value = base?.entries.find(entry => entry.id === id)
+    const version = value?.type === "tool" ? this.versions.of(value) : undefined
+    if (base && value && isPartial(value)) {
+      const before = await this.nativePage?.(base.ref.path)
+      if (!before || nativeHistoryRevision(before) !== nativeHistoryRevision(base))
+        throw new Error("The native history changed. Open the conversation again before reading this output.")
+      const full = await this.nativeEntry?.(base.ref.path, id)
+      const after = await this.nativePage?.(base.ref.path)
+      if (!full || full.type !== value.type || isPartial(full) || !after || nativeHistoryRevision(after) !== nativeHistoryRevision(base))
+        throw new Error("The whole entry could not be read from the captured native history.")
+      value = value.stream ? { ...full, stream: value.stream } : full
+    }
+    return value?.type === "tool" ? { ...value, historyVersion: version } : value
   }
 
   /**

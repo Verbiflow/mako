@@ -8,6 +8,7 @@ import type { JsonObject, JsonValue } from "./json.js"
 import type { ContextManifest } from "./conversation-control.js"
 import { CHILDREN_BINDING, type ChildStateReading } from "./native-agents.js"
 import type { LiveSnapshot } from "./live-conversations.js"
+import type { PromptIndex, PromptWords } from "./prompt-index.js"
 import { HISTORY_PARTS_IN_FLIGHT, PEER_PAGE_BYTES, PEER_PAGE_FRAMES, PROJECT_PAGE_FRAMES, type FinPath, type LiveHistoryRead, LIVE_HISTORY_CHUNK_CHARS, SNAPSHOT_CHUNK_CHARS, type LiveHistoryChunk, type LiveHistoryCursor, type LiveHistoryPage, type LiveHistorySnapshot } from "./live-history.js"
 
 /**
@@ -336,11 +337,27 @@ function largeTool(block: { input?: string; output?: string; details?: unknown; 
 const JsonTop = z.lazy(() => z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(z.unknown()), z.record(z.string(), z.unknown())]))
 const HistoryJsonSchema = z.custom<JsonValue>((value) => JsonTop.safeParse(value).success)
 
+/**
+ * Values made by Mako with every string bounded (`boundedJson`): framed whole by `JSON.stringify`, which a prompt index's
+ * thousands of entries need, the walk below taking 25 ms for 2,400 of them where `JSON.stringify` takes 1.
+ */
+const bounded = new WeakSet<object>()
+
+/** Marks `value` as one whose strings are each short, so it frames as one piece (`pieces`). */
+export function boundedJson<T extends object>(value: T): T {
+  bounded.add(value)
+  return value
+}
+
 /** Serialize trusted JSON-shaped history without allocating an entire giant
  * tool result's encoded string. Splitting strings before escaping preserves
  * even surrogate pairs and control characters across frame boundaries. An
  * own `__proto__` key is data, and kept. */
 function* pieces(input: JsonValue | undefined): Generator<string> {
+  if ((Array.isArray(input) || isJsonObject(input)) && bounded.has(input)) {
+    yield JSON.stringify(input)
+    return
+  }
   if (isString(input)) {
     yield '"'
     for (let start = 0; start < input.length; start += 16 * 1024)
@@ -431,7 +448,7 @@ export const HISTORY_READ_EXPIRED = "This history read expired. Open the convers
 /** Only a new request can capture a value. Parts address that same answer. */
 export type HistoryRequest = Exclude<LiveHistoryRead, { kind: "part" }>
 /** What a history read answers: a snapshot, a page, an entry whole, or the record an entry was read from. */
-export type HistoryValue = LiveHistorySnapshot | LiveHistoryPage | Entry | EntryOriginal
+export type HistoryValue = LiveHistorySnapshot | LiveHistoryPage | Entry | EntryOriginal | PromptIndex | PromptWords
 
 interface HistoryRecord {
   id: string

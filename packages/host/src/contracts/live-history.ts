@@ -15,6 +15,13 @@ export const LiveHistoryAddressSchema = z.lazy(() => z.discriminatedUnion("kind"
   z.object({ kind: z.literal("base"), id: z.string() }),
 ]))
 export type LiveHistoryAddress = z.infer<typeof LiveHistoryAddressSchema>
+export type PromptPlace = z.infer<typeof PromptPlaceSchema>
+
+/** Where a prompt lies (`PromptPlace`): a journal block by index, or a native history entry by position and id. */
+export const PromptPlaceSchema = z.lazy(() => z.discriminatedUnion("side", [
+  z.object({ side: z.literal("live"), index: z.number().int().nonnegative() }),
+  z.object({ side: z.literal("base"), index: z.number().int().nonnegative(), id: z.string().max(512).optional() }),
+]))
 
 // A path starts at a listed Session and ends at the journal being read. Bound both
 // the work of rechecking every part and the size of one saved route.
@@ -47,6 +54,10 @@ export const LiveHistoryReadSchema = z.lazy(() => z.discriminatedUnion("kind", [
   /** The bytes an entry of the view was read from (`EntryOriginal`): its record's, and the stream lines it names. */
   z.object({ kind: z.literal("original"), token: z.string().uuid(), at: LiveHistoryAddressSchema }),
   z.object({ kind: z.literal("part"), via: FinPath.optional(), record: z.string().uuid(), offset: z.number().int().nonnegative() }),
+  /** Every prompt of the view's history before `before` (`PromptIndex`, `contracts/prompt-index.ts`). */
+  z.object({ kind: z.literal("prompts"), token: z.string().uuid(), before: LiveHistoryCursorSchema.optional() }),
+  /** One prompt's whole words (`PromptWords`), wherever in the view's history it lies, loaded or not. */
+  z.object({ kind: z.literal("prompt"), token: z.string().uuid(), at: PromptPlaceSchema }),
 ]))
 export type LiveHistoryRead = z.infer<typeof LiveHistoryReadSchema>
 export type LiveHistorySnapshot = LiveSnapshot | { kind: "unchanged"; token: string; revision: number; epoch: string } | null

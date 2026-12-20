@@ -2,7 +2,9 @@ import type { ThreadPage } from "@mako/sessions"
 import type { CopyPage } from "@mako/sessions/copy-reader"
 import { WAITING_TEXT_CHARS, type WaitingMessage } from "@mako/protocol/waiting"
 import { HostCallInputs } from "./host-call-inputs.js"
-import { type HistoryRequest, type HistoryValue, HistoryRecords, HistoryVersions, historyCapture, historyPage, historyRange, isPartial } from "./history-pages.js"
+import type { Entry } from "@mako/sessions/entries"
+import { type HistoryRequest, type HistoryValue, HistoryRecords, HistoryVersions, arrayBlocks, historyCapture, historyPage, historyRange, isPartial } from "./history-pages.js"
+import { promptWords, snapshotPromptIndex, type PromptIndex } from "./prompt-index.js"
 import type { LiveRequest, LiveSnapshot, LiveSummary } from "./live-conversations.js"
 import { HISTORY_VIEW_EXPIRED, LiveHistoryReadSchema, type LiveHistoryChunk, type LiveHistoryCursor, type LiveHistoryRead } from "./live-history.js"
 
@@ -136,6 +138,8 @@ interface CopyView {
   source: CopySource
   used: number
   positions?: Map<string, number>
+  /** The prompts of the copy's entries before its head page, read once for the prompt index. */
+  earlierPrompts?: { index: number; entry: Entry }[]
 }
 
 /** How a call to a conversation whose device is off is answered, by whoever reads its copy. */
@@ -217,16 +221,56 @@ export class CopyHistory {
       return historyRange(input.token, view.snapshot, input.from, input.to, this.#versions)
     }
     if (input.kind === "original") throw new Error(copyRefusals.original(call.where))
+    if (input.kind === "prompts") return this.#prompts(view, input.token, input.before)
+    if (input.kind === "prompt") {
+      const at = input.at
+      const base = view.snapshot.base
+      const words = promptWords(at.side === "live" ? view.snapshot.blocks[at.index]
+        : at.id ? await this.#saved(view, input.token, at.id) : base?.entries[at.index - base.start])
+      if (!words) throw new Error("That prompt is no longer in this conversation.")
+      return words
+    }
     if (input.at.kind === "live") throw new Error("That retained history item is unavailable.")
-    const entryId = input.at.id
+    const held = await this.#saved(view, input.token, input.at.id)
+    if (isPartial(held)) throw new Error(`The whole of this output isn't in ${call.where}'s copy: it's read there once it's back.`)
+    return held.type === "tool" ? { ...held, historyVersion: this.#versions.of(held) } : held
+  }
+
+  /** Entry `entryId` of the copy's saved history, read from its page when the view no longer holds it. */
+  async #saved(view: CopyView, token: string, entryId: string): Promise<Entry> {
     const base = view.snapshot.base
     const head = view.positions && base?.entries.findIndex(entry => entry.id === entryId)
     const position = view.positions?.get(entryId) ?? (head !== undefined && head >= 0 ? base!.start + head : undefined)
-    const saved = position === undefined ? base : (await this.#slice(view, input.token, position + 1, position)).base
+    const saved = position === undefined ? base : (await this.#slice(view, token, position + 1, position)).base
     const held = saved?.entries.find((entry) => entry.id === entryId)
     if (!held) throw new Error("That retained history item is unavailable.")
-    if (isPartial(held)) throw new Error(`The whole of this output isn't in ${call.where}'s copy: it's read there once it's back.`)
-    return held.type === "tool" ? { ...held, historyVersion: this.#versions.of(held) } : held
+    return held
+  }
+
+  /**
+   * The copy's prompt index: its held entries', and those of the pages before them, read once a page at a time and
+   * kept as their prompts alone (`earlierPrompts`), so a long copy isn't held whole for its ticks.
+   */
+  async #prompts(view: CopyView, token: string, before?: LiveHistoryCursor): Promise<PromptIndex> {
+    const base = view.snapshot.base
+    if (!base?.hasEarlier || base.start === 0) return snapshotPromptIndex(token, view.snapshot, arrayBlocks(view.snapshot.blocks), before)
+    if (!view.earlierPrompts) {
+      const prompts: { index: number; entry: Entry }[] = []
+      let start = base.start
+      while (start > 0) {
+        const page = await view.source.page(start, COPY_PAGE)
+        if (!page || this.#views.get(token) !== view || page.header.stamp !== base.ref.revision || !page.entries.length ||
+            page.start + page.entries.length !== start) throw new Error(HISTORY_VIEW_EXPIRED)
+        for (let index = page.entries.length - 1; index >= 0; index--) {
+          const entry = page.entries[index]!
+          if (entry.type === "user") prompts.push({ index: page.start + index, entry })
+        }
+        start = page.start
+        await new Promise(resolve => setTimeout(resolve, 0))
+      }
+      view.earlierPrompts = prompts.reverse()
+    }
+    return snapshotPromptIndex(token, view.snapshot, arrayBlocks(view.snapshot.blocks), before, view.earlierPrompts)
   }
 
   /** A conversation's views let go: its device is back, and windows read it there. */
