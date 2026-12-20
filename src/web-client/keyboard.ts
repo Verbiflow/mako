@@ -6,6 +6,47 @@ const KEYBOARD_PX = 120
 /** After a field lets go, iOS may still pan the page back for a moment: the page is put back again this much later. */
 const SETTLE_AFTER_BLUR_MS = 350
 
+/** Within this of the transcript's end, a send is made "at the end": the person is following the conversation. */
+export const AT_END_PX = 48
+
+/** A finger that drags the transcript this far toward older messages puts the keyboard away. */
+export const DISMISS_DRAG_PX = 10
+
+/**
+ * Whether a send puts the on-screen keyboard away. Sent at the end of the transcript, the reply is what the person
+ * waits to read, and the keyboard would leave it a third of the screen; sent while reading further up, they're still
+ * working, and it stays. Only an on-screen keyboard: a laptop's never goes.
+ */
+export function keyboardGoesAfterSend(input: { keyboardUp: boolean; fromEndPx: number }): boolean {
+  return input.keyboardUp && input.fromEndPx <= AT_END_PX
+}
+
+/**
+ * Whether a one-finger drag begun on the transcript puts the on-screen keyboard away: moved toward older messages (down
+ * the screen). Never one begun in the composer, where a drag scrolls a long draft. Safari has no interactive dismissal
+ * and a Home Screen app no Done bar, so without this the only way to put the keyboard away is a tap somewhere else.
+ */
+export function dragPutsKeyboardAway(input: { keyboardUp: boolean; downPx: number }): boolean {
+  return input.keyboardUp && input.downPx > DISMISS_DRAG_PX
+}
+
+const TRANSCRIPT = "[data-transcript-viewport]"
+
+/**
+ * After a send, in the frame after the composer emptied (so the sent message is drawn before the keyboard moves):
+ * the keyboard goes when the send was made at the end (`keyboardGoesAfterSend`). The page settles as the keyboard
+ * closes, as any blur does here.
+ */
+export function afterSend(field: HTMLElement | null): void {
+  const keyboardUp = document.documentElement.hasAttribute("data-keyboard")
+  const transcript = document.querySelector<HTMLElement>(TRANSCRIPT)
+  const fromEndPx = transcript ? transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight : 0
+  if (!field || !keyboardGoesAfterSend({ keyboardUp, fromEndPx })) return
+  requestAnimationFrame(() => {
+    if (document.activeElement === field) field.blur()
+  })
+}
+
 /**
  * Keeps the app the height of what's visible: with the keyboard up, the visual viewport. Android resizes the page for
  * its keyboard (`interactive-widget=resizes-content`); iOS doesn't, and pans the page to the focused field instead, so
@@ -49,7 +90,23 @@ export function useKeyboardInset(): void {
       requestAnimationFrame(putBack)
       settle = setTimeout(putBack, SETTLE_AFTER_BLUR_MS)
     }
+    // A drag on the transcript toward older messages puts the keyboard away (`dragPutsKeyboardAway`).
+    let dragFrom: number | undefined
+    const touchStart = (event: TouchEvent) => {
+      const at = event.target instanceof Element ? event.target : null
+      dragFrom = event.touches.length === 1 && at?.closest(TRANSCRIPT) ? event.touches[0]?.clientY : undefined
+    }
+    const touchMove = (event: TouchEvent) => {
+      const y = event.touches[0]?.clientY
+      if (dragFrom === undefined || y === undefined) return
+      if (!dragPutsKeyboardAway({ keyboardUp: root.hasAttribute("data-keyboard"), downPx: y - dragFrom })) return
+      dragFrom = undefined
+      const focused = document.activeElement
+      if (focused instanceof HTMLElement && typing()) focused.blur()
+    }
     update()
+    document.addEventListener("touchstart", touchStart, { passive: true })
+    document.addEventListener("touchmove", touchMove, { passive: true })
     viewport.addEventListener("resize", update)
     viewport.addEventListener("scroll", update)
     document.addEventListener("focusin", update)
@@ -61,6 +118,8 @@ export function useKeyboardInset(): void {
       viewport.removeEventListener("scroll", update)
       document.removeEventListener("focusin", update)
       document.removeEventListener("focusout", blurred)
+      document.removeEventListener("touchstart", touchStart)
+      document.removeEventListener("touchmove", touchMove)
     }
   }, [])
 }

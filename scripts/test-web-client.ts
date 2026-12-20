@@ -35,6 +35,7 @@ import { AccessChoosingSchema, type AccessChoices } from "@mako/protocol/access-
 import { delayedStatusDeadline, stepDelayedStatus, type DelayedStatus } from "../src/web-client/delayed-status"
 import { returnKind } from "../src/web-client/resume"
 import { newerBuild, QUIET_AFTER_MS, quietMoment } from "../src/web-client/update"
+import { AT_END_PX, DISMISS_DRAG_PX, dragPutsKeyboardAway, keyboardGoesAfterSend } from "../src/web-client/keyboard"
 import { newDraftKey, noteSending, openingText, readDraft, settleSending, threadDraftKey, writeDraft } from "../src/web-client/drafts"
 import { answeredWords, dockStatus, linkAction, linkWords, statusWords, workingWords, type DockStatusInput } from "../src/web-client/dock-status"
 import { RECONNECT_QUIET_MS, RESTART_AFTER_MS, reconnectStageAt } from "../src/lib/reconnect-stages"
@@ -764,6 +765,20 @@ test("coming back after ten seconds away reads everything again; a glance away o
   assert.equal(returnKind(undefined, 50_000), "probe", "never hidden (a focus, the network back)")
   assert.equal(returnKind(41_000, 50_000), "probe", "away nine seconds")
   assert.equal(returnKind(40_000, 50_000), "long", "away ten seconds")
+})
+
+test("a send made at the end of the transcript puts the on-screen keyboard away, so the reply has the screen", () => {
+  assert.equal(keyboardGoesAfterSend({ keyboardUp: true, fromEndPx: 0 }), true, "at the end")
+  assert.equal(keyboardGoesAfterSend({ keyboardUp: true, fromEndPx: AT_END_PX }), true, "a few pixels short of it still counts")
+  assert.equal(keyboardGoesAfterSend({ keyboardUp: true, fromEndPx: AT_END_PX + 1 }), false, "reading further up, the person is still working")
+  assert.equal(keyboardGoesAfterSend({ keyboardUp: false, fromEndPx: 0 }), false, "a laptop's keyboard, or none up: nothing to put away")
+})
+
+test("a drag on the transcript toward older messages puts the keyboard away; a small one or the other way doesn't", () => {
+  assert.equal(dragPutsKeyboardAway({ keyboardUp: true, downPx: DISMISS_DRAG_PX + 1 }), true)
+  assert.equal(dragPutsKeyboardAway({ keyboardUp: true, downPx: DISMISS_DRAG_PX }), false, "a tap's wobble")
+  assert.equal(dragPutsKeyboardAway({ keyboardUp: true, downPx: -40 }), false, "toward newer messages")
+  assert.equal(dragPutsKeyboardAway({ keyboardUp: false, downPx: 80 }), false, "no keyboard up")
 })
 
 test("a newer build is taken only at a quiet moment: nothing touched for 8 s, no sheet, no keyboard, nothing on its way", () => {
