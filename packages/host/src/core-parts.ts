@@ -1,3 +1,4 @@
+import { z } from "zod"
 import type { RunLogs, ListedJournal } from "./conversations/index.js"
 import type { HostStopping } from "./base/host-stopping.js"
 import type { ProposalCards } from "./base/config-proposals.js"
@@ -219,3 +220,6 @@ export function accountApexesOf(cloud: { listedRows(): Iterable<ListedSession>; 
     }]
   })
 }
+
+/** The person's order of harnesses, as preferences keep it; an unreadable one is no order. */
+export const SavedOrderSchema = z.lazy(() => z.array(z.string()).catch([]))
