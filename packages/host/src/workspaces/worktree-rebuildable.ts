@@ -34,11 +34,6 @@ export function rebuildable(entry: string, outputs: readonly string[] = []): Reb
   return undefined
 }
 
-/** Whether `entry` is a build's or an install's own output (`rebuildable`). */
-export function generatedEntry(entry: string): boolean {
-  return rebuildable(entry) !== undefined
-}
-
 /** The ignored entries of a worktree that must be kept: every one an install or a build doesn't make again. */
 export function keptIgnored(entries: readonly string[], outputs: readonly string[] = []): string[] {
   return entries.filter((entry) => rebuildable(entry, outputs) === undefined)

@@ -44,16 +44,6 @@ export type ChildWatchBackend = WatchBackend & {
   warm(): void
 }
 
-type ParcelCallback = (error: Error | null, events: WatchEvent[]) => void
-type ParcelSubscribe = (root: string, callback: ParcelCallback, options: { ignore: string[] }) => Promise<WatchSubscription>
-
-/** A backend that calls `subscribe` in this process, as the watcher child does; tests pass a fake. */
-export function parcelBackend(subscribe: ParcelSubscribe): WatchBackend {
-  return (root, ignore, listener, native) => native
-    ? Promise.reject(new Error("Native watches require the watcher child."))
-    : subscribe(root, (error, events) => (error ? listener.dropped() : listener.events(events)), { ignore: [...ignore] })
-}
-
 /** No watch for this long lets the child go; the next one starts it again. */
 const IDLE_MS = 30_000
 /** Callers bound their own waits; keep a slow child's late subscription owned until this final deadline. */

@@ -6,10 +6,17 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { Git } from "@mako/git"
 import type { WatchEvent } from "@mako/host/contracts/watcher-child"
-import { parcelBackend } from "@mako/host/workspaces/watch-backend"
+import type { WatchBackend, WatchSubscription } from "@mako/host/workspaces/watch-backend"
 import { ArtifactPreviews } from "@mako/host/workspaces/artifact-previews"
 
 type Callback = (error: Error | null, events: WatchEvent[]) => void
+
+/** A backend that calls `subscribe` in this process, as the watcher child does. */
+function parcelBackend(subscribe: (root: string, callback: Callback, options: { ignore: string[] }) => Promise<WatchSubscription>): WatchBackend {
+  return (root, ignore, listener, native) => native
+    ? Promise.reject(new Error("Native watches require the watcher child."))
+    : subscribe(root, (error, events) => (error ? listener.dropped() : listener.events(events)), { ignore: [...ignore] })
+}
 const subscriptions: { path: string; closed: number; callback: Callback }[] = []
 const services = {
   git: new Git(),
