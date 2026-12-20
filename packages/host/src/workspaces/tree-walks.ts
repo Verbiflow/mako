@@ -1,0 +1,137 @@
+import { Worker } from "node:worker_threads"
+import { z } from "zod"
+
+/** A walk's worker ends after this long with nothing asked; the next walk starts another. */
+const IDLE_MS = 30_000
+
+const ReplySchema = z.lazy(() => z.union([
+  z.object({ id: z.number(), ok: z.literal(true), value: z.unknown() }),
+  z.object({ id: z.number(), ok: z.literal(false), error: z.string() }),
+]))
+const CheckoutWalkSchema = z.lazy(() => z.object({
+  packages: z.array(z.object({ path: z.string(), device: z.number(), inode: z.number() })),
+  outside: z.boolean(),
+  recent: z.boolean(),
+  markerText: z.string().optional(),
+  stopped: z.string().optional(),
+}))
+
+const AllocatedSchema = z.lazy(() => z.number())
+/**
+ * What a walk of a checkout found (`tree-walk-worker.ts`): its installed package folders, whether anything but Mako's
+ * project file lies outside its repositories, that file's text if it's there, whether a file changed since the cutoff,
+ * and, when the walk stopped early, why. What it found before it stopped is kept.
+ */
+export type CheckoutWalk = z.infer<typeof CheckoutWalkSchema>
+
+/** A checkout to walk: its folder, its repositories, where Mako's project file would be, and what counts as recent. */
+export interface CheckoutWalkJob {
+  path: string
+  members: string[]
+  marker: string
+  markerMaxBytes: number
+  cutoff: number
+  limit: number
+}
+
+type Reply = z.infer<typeof ReplySchema>
+/** A walk asked and not yet answered: what reads its reply, and what fails it. */
+interface Asked {
+  answer(reply: Reply): void
+  fail(error: Error): void
+}
+
+type Job =
+  | { kind: "allocated"; paths: string[] }
+  | ({ kind: "checkout" } & CheckoutWalkJob)
+
+/**
+ * The retention passes' tree walks, run on a worker so the host's main thread only reads their answers: on
+ * 2026-12-19 they were about 31 s of its CPU across 425 s of profiles. One worker serves every pass while walks are
+ * asked, and ends once none has been for `IDLE_MS`.
+ */
+export class TreeWalks {
+  readonly #entry: URL
+  readonly #asked = new Map<number, Asked>()
+  #worker: Worker | undefined
+  #idle: NodeJS.Timeout | undefined
+  #next = 0
+
+  constructor(entry = new URL("./tree-walk-worker.js", import.meta.url)) { this.#entry = entry }
+
+  /** Allocated bytes of the trees at `paths`, as `du` counts them; links are not followed. */
+  async allocatedBytes(paths: readonly string[]): Promise<number> {
+    return this.#ask({ kind: "allocated", paths: [...paths] }, AllocatedSchema)
+  }
+
+  async checkout(job: CheckoutWalkJob): Promise<CheckoutWalk> {
+    return this.#ask({ kind: "checkout", ...job }, CheckoutWalkSchema)
+  }
+
+  /** Ends the worker; walks still asked fail. */
+  async close(): Promise<void> {
+    const worker = this.#worker
+    this.#worker = undefined
+    clearTimeout(this.#idle)
+    this.#fail(new Error("Tree walks were stopped."))
+    await worker?.terminate()
+  }
+
+  #ask<T>(job: Job, schema: z.ZodType<T>): Promise<T> {
+    const worker = this.#worker ?? this.#start()
+    clearTimeout(this.#idle)
+    worker.ref()
+    const id = ++this.#next
+    return new Promise<T>((resolve, reject) => {
+      this.#asked.set(id, {
+        answer: (reply) => {
+          if (!reply.ok) return reject(new Error(reply.error))
+          const value = schema.safeParse(reply.value)
+          if (value.success) resolve(value.data)
+          else reject(new Error("A tree walk's answer couldn't be read."))
+        },
+        fail: reject,
+      })
+      worker.postMessage({ id, job })
+    })
+  }
+
+  #start(): Worker {
+    const worker = new Worker(this.#entry, { resourceLimits: { maxOldGenerationSizeMb: 64 } })
+    this.#worker = worker
+    worker.on("message", (message) => {
+      const reply = ReplySchema.parse(message)
+      const asked = this.#asked.get(reply.id)
+      this.#asked.delete(reply.id)
+      asked?.answer(reply)
+      if (!this.#asked.size) this.#rest(worker)
+    })
+    worker.once("error", (error) => this.#ended(worker, error))
+    worker.once("exit", (code) => this.#ended(worker, new Error(`The tree walk worker exited with ${code}.`)))
+    return worker
+  }
+
+  /** Nothing asked: the worker no longer holds the host open, and ends if nothing is asked soon. */
+  #rest(worker: Worker): void {
+    worker.unref()
+    clearTimeout(this.#idle)
+    this.#idle = setTimeout(() => {
+      if (this.#worker !== worker || this.#asked.size) return
+      this.#worker = undefined
+      void worker.terminate()
+    }, IDLE_MS)
+    this.#idle.unref()
+  }
+
+  #ended(worker: Worker, error: Error): void {
+    if (this.#worker !== worker) return
+    this.#worker = undefined
+    clearTimeout(this.#idle)
+    this.#fail(error)
+  }
+
+  #fail(error: Error): void {
+    for (const asked of this.#asked.values()) asked.fail(error)
+    this.#asked.clear()
+  }
+}
