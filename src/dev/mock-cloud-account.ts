@@ -31,7 +31,8 @@ export const MOCK_GITHUB_USER_ID = "583231"
  * user; `signin=google` with Google and no GitHub user, and `signin=legacy`
  * before the cloud said either. `invited` gives the account the cloud, and
  * `sharing` has this Mac already sharing its harnesses' sign-ins with it, and `joined` has a machine join the account a moment after the desk opens, and `kept` has the cloud keeping
- * Codex fresh, retrying Grok and needing Claude signed in again. Three browsers are signed in to the account's pages,
+ * Codex fresh, retrying Grok and needing Claude signed in again. `review=sessions` has three Sessions on this computer
+ * for the review (Settings › Devices & sync › Sessions on this computer). Three browsers are signed in to the account's pages,
  * one of them last used from another country; `browsers=none` has none.
  *
  * The account's devices are every state Settings › Devices & sync › Devices draws: this Mac; `build-box`, a Linux machine that's
@@ -224,6 +225,15 @@ export function mockCloudAccount(emit: (event: HostEvent) => void, titleOf: (con
   const setups = new Map<string, MachineSetup>()
   let reading: Pick<ReadingStatus, "on" | "version"> = { on: false, version: null }
   const sync = mockSyncStatus(params.get("sync"))
+  // `review=sessions`: Sessions on this computer the review offers (Settings › Devices & sync).
+  let reviewed = params.get("review") === "sessions" ? [
+    { title: "Fix the flaky upload retry", folder: "/Users/ada/code/api", harness: "claude", daysAgo: 64 },
+    { title: "Draft the onboarding checklist", folder: "/Users/ada/code/web", harness: "codex", daysAgo: 71 },
+    { title: "Profile the search index build", folder: "/Users/ada/code/api", harness: "cursor", daysAgo: 85 },
+  ].map(({ daysAgo, ...row }, index) => {
+    const session = `0000000${index + 1}-0000-4000-8000-000000000000`
+    return { ...row, session, choice: `${session}.mock`, createdAt: Date.now() - daysAgo * 86_400_000 }
+  }) : []
   const turnOn = mockCloudTurnOn(() => account.state.status === "signed-in" && person.entitlements.includes("cloud"))
   return {
     ...turnOn,
@@ -235,9 +245,14 @@ export function mockCloudAccount(emit: (event: HostEvent) => void, titleOf: (con
       return { ...reading, count: 0, full: false }
     },
     reviewSessions: async () => account.cloud && account.state.status === "signed-in"
-      ? { account: person.id, device: thisMac.id, email: person.email, cloud: account.cloud, sessions: [] }
+      ? { account: person.id, device: thisMac.id, email: person.email, cloud: account.cloud, sessions: reviewed }
       : null,
-    confirmSessions: async () => false,
+    confirmSessions: async (choices: string[]) => {
+      await new Promise((resolve) => setTimeout(resolve, 400))
+      const before = reviewed.length
+      reviewed = reviewed.filter((row) => !choices.includes(row.choice))
+      return reviewed.length < before
+    },
     syncReadAgain: async () => {
       await new Promise((resolve) => setTimeout(resolve, 400))
       return sync.readAgain()
