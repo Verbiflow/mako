@@ -238,8 +238,7 @@ export class CheckoutBorrowing {
 
   /** The worktree is gone: every lease it held ends, released. */
   async forget(checkout: string): Promise<void> {
-    const gone = await this.#edit((placed) => ({ keep: placed.filter((item) => item.checkout !== checkout), value: placed.filter((item) => item.checkout === checkout) }))
-    for (const item of gone) await this.borrowing.release(item.lease)
+    await this.#letGo((item) => item.checkout === checkout)
   }
 
   /**
@@ -265,6 +264,13 @@ export class CheckoutBorrowing {
         if (checkout) throw error
       }
     }
+  }
+
+  /** Placements whose worktree is gone, out of the index with their manifests, and their leases released. */
+  async #letGo(gone: (item: Placed) => boolean): Promise<void> {
+    const going = await this.#edit((placed) => ({ keep: placed.filter((item) => !gone(item)), value: placed.filter(gone) }))
+    for (const item of going) await this.#dropManifest(item.lease)
+    await this.borrowing.releaseAll(going.map((item) => item.lease))
   }
 
   async #decide(thread: string, repoRoot: string, checkout: string, asked: ReadonlyArray<{ path: string; link: boolean }>, why: string, arriving = false) {
