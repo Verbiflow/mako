@@ -1172,6 +1172,19 @@ export class SessionPublisher {
     return this.#listedFor === this.#enrollment?.() ? this.#listed : undefined
   }
 
+  /** Another enrollment's list starts over: nothing listed, sent or vouched for under the last one is kept. */
+  #enroll(enrollment: string | undefined): void {
+    if (this.#listedFor === enrollment) return
+    this.#unconfirmed.clear()
+    this.#withdrawn.clear()
+    this.#checkAt = Infinity
+    this.#listed = undefined
+    this.#lastSent = []
+    this.#listedFor = enrollment
+    this.#reporter.forget()
+    this.#dirty = true
+  }
+
   /** No report may read a store after the host releases it, even if an early callback was already queued. */
   close(): void {
     this.#closed = true
@@ -1336,18 +1349,12 @@ export class SessionPublisher {
   #reportOn(current: SessionLink | undefined): void {
     // A link reported on before, served again after a moment without one, already holds the rows.
     const enrollment = this.#enrollment?.()
-    if (!current || current.link !== this.#reportedLink || this.#listedFor !== enrollment) {
+    if (!current || current.link !== this.#reportedLink) {
       this.#unconfirmed.clear()
       this.#withdrawn.clear()
       this.#checkAt = Infinity
     }
-    if (this.#listedFor !== enrollment) {
-      this.#listed = undefined
-      this.#lastSent = []
-      this.#listedFor = enrollment
-      this.#reporter.forget()
-      this.#dirty = true
-    }
+    this.#enroll(enrollment)
     if (current && current.link !== this.#reportedLink) this.#dirty = true
     this.#setCurrent(current)
     this.#cancelDeadline()
