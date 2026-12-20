@@ -10,6 +10,7 @@ import { webVariablesWriter } from "../src/web-client/variables-writer"
 import { threadChildren } from "../src/state/apex-fins"
 import { rollup } from "@mako/host/contracts/children"
 import { foldThreads, openingSession, projectOf, sessionTarget, subtitle } from "../src/web-client/threads"
+import { listedApexOf } from "@mako/host/contracts/listed-conversations"
 import { railGroups } from "../src/web-client/rail-groups"
 import { askedMarksStore, settleAskedMarks, shownMarks } from "../src/web-client/thread-marks"
 import { parseRoute, routeHref, type WebRoute } from "../src/web-client/route"
@@ -134,6 +135,24 @@ function row(n: number, fields: Partial<ListedSession>): ListedSession {
 }
 
 const devices = new Map([[STUDIO, { id: STUDIO, kind: "desktop", name: "Studio", platform: "macOS" }]])
+
+test("a Fin placed on another device goes under the Apex whose row names it, as listedApexOf reads it, and one list folds once", () => {
+  const fin = (n: number): ListedFin => ({ thread: uuid(900 + n), name: `fin-${n}`, harness: "claude", state: { kind: "idle" }, startedAt: at(1) })
+  const apex = row(1, { thread: uuid(800), threadTitle: "Lead", fins: [fin(1), fin(2)] })
+  // A second Session of the Apex's own Thread names its Fins too; a Thread never sits under itself.
+  const twin = row(2, { thread: uuid(800), fins: [fin(1)] })
+  const placed = row(3, { thread: uuid(901), runsOn: { kind: "device", deviceId: STUDIO } })
+  const self = row(4, { thread: uuid(902), fins: [fin(2), fin(3)] })
+  const alone = row(5, { thread: uuid(903) })
+  const list = { rows: [apex, twin, placed, self, alone], devices, quiet: new Map(), waiting: new Map(), archived: [] }
+  const folded = foldThreads(list)
+  for (const listed of [...folded.threads, ...folded.placed])
+    for (const session of listed.sessions) assert.deepEqual(session.summary.parent, listedApexOf(session.row, list.rows), session.row.thread)
+  // A Thread whose own row names it among its Fins goes under the other Apex that does; a Fin of a Fin under that Fin.
+  assert.deepEqual(folded.placed.map((thread) => [thread.id, thread.apex?.thread]).sort(), [[uuid(901), uuid(800)], [uuid(902), uuid(800)], [uuid(903), uuid(902)]])
+  assert.equal(foldThreads(list), folded, "the list, the desk and each open Thread share one fold of a list")
+  assert.notEqual(foldThreads({ ...list }), folded, "a changed list folds again")
+})
 
 test("one row per Thread, folded by its ID, the ones that need the person first", () => {
   const rows = [

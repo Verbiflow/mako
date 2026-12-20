@@ -3,7 +3,7 @@ import type { ArchivedThread, ListedSession, ListedState, QuietWhy } from "@mako
 import type { WaitingMessage } from "@mako/protocol/waiting"
 import type { WaitingFor } from "@mako/protocol/attention"
 import type { WorkStatus } from "@mako/host/contracts/thread-marks"
-import { CLOUD_FOLDER_WHERE, listedApexOf, listedOwner, listedPromptedAt, listedSummary, type ListedOwner } from "@mako/host/contracts/listed-conversations"
+import { CLOUD_FOLDER_WHERE, listedOwner, listedPromptedAt, listedSummary, type ListedApex, type ListedOwner } from "@mako/host/contracts/listed-conversations"
 import { byLastWorked, openingChoice, sessionStanding, staleTarget, type OpenedBy, type SessionFacts } from "@mako/host/contracts/session-choice"
 import type { LiveSummary } from "@mako/host/contracts/live-conversations"
 import { runPlace, type RunPlace } from "@mako/host/contracts/account-devices"
@@ -127,6 +127,26 @@ export function projectOf(folder: string | undefined): string | undefined {
   return folder ? projectName(folder) : undefined
 }
 
+/** The rows that name each Thread among their Fins, in the list's order: read once per list, not once per row. */
+const finNamers = new WeakMap<readonly ListedSession[], Map<string, ListedSession[]>>()
+
+/** The Apex whose row names `row`'s Thread among its Fins, as `listedApexOf` reads it, from the list's index. */
+function apexOf(row: ListedSession, rows: readonly ListedSession[]): ListedApex | undefined {
+  let named = finNamers.get(rows)
+  if (!named) {
+    named = new Map()
+    for (const other of rows)
+      for (const fin of other.fins ?? []) {
+        const namers = named.get(fin.thread)
+        if (namers) namers.push(other)
+        else named.set(fin.thread, [other])
+      }
+    finNamers.set(rows, named)
+  }
+  const apex = named.get(row.thread)?.find((other) => other.session !== row.session && other.thread !== row.thread)
+  return apex && { thread: apex.thread, session: apex.session }
+}
+
 /** One listed row as the browser holds it: who answers it, where it runs, and how a window lists it. */
 export function sessionOf(row: ListedSession, list: Pick<AccountListState, "rows" | "devices" | "quiet" | "waiting"> & Partial<Pick<AccountListState, "quietWhy">>): WebSession {
   const where = whereOf(row, list.devices)
@@ -135,7 +155,7 @@ export function sessionOf(row: ListedSession, list: Pick<AccountListState, "rows
   const session: WebSession = {
     row,
     owner: listedOwner(row),
-    summary: listedSummary(row, row.runsOn.kind === "cloud" ? CLOUD_FOLDER_WHERE : where, quietSince, deviceKind, listedApexOf(row, list.rows), row.runsOn.kind === "cloud" && row.placedOn ? (list.devices.get(row.placedOn)?.name ?? "your machine") : undefined),
+    summary: listedSummary(row, row.runsOn.kind === "cloud" ? CLOUD_FOLDER_WHERE : where, quietSince, deviceKind, apexOf(row, list.rows), row.runsOn.kind === "cloud" && row.placedOn ? (list.devices.get(row.placedOn)?.name ?? "your machine") : undefined),
     where,
     waiting: list.waiting.get(row.session) ?? [],
     facts: listedFacts(row, quietSince !== undefined),
@@ -240,9 +260,9 @@ function fold(id: string, sessions: WebSession[], archived?: ArchivedThread): We
  * placed on other devices, each under its Apex (`WebThread.apex`), never among the Threads.
  */
 export interface FoldedThreads {
-  threads: WebThread[]
-  archived: WebThread[]
-  placed: WebThread[]
+  readonly threads: readonly WebThread[]
+  readonly archived: readonly WebThread[]
+  readonly placed: readonly WebThread[]
 }
 
 /** The Thread a route or a row names, among the Threads, the Fins placed elsewhere and the archived. */
@@ -255,11 +275,25 @@ export function placedUnder(folded: Pick<FoldedThreads, "placed">, apex: string)
   return folded.placed.filter((thread) => thread.apex?.thread === apex)
 }
 
+type FoldedList = Pick<AccountListState, "rows" | "devices" | "quiet" | "waiting" | "archived"> & Partial<Pick<AccountListState, "quietWhy">>
+
+/** Each list's fold, by the list state it was read from: the list, the desk, the Inbox and every open Thread share one. */
+const folds = new WeakMap<FoldedList, FoldedThreads>()
+
 /**
  * The account's Threads, one per Thread ID, the ones that need the person first, then the ones at work, then the rest
- * newest first. Archived cloud Threads are folded apart, as the account keeps them.
+ * newest first. Archived cloud Threads are folded apart, as the account keeps them. Folded once per list state.
  */
-export function foldThreads(list: Pick<AccountListState, "rows" | "devices" | "quiet" | "waiting" | "archived"> & Partial<Pick<AccountListState, "quietWhy">>): FoldedThreads {
+export function foldThreads(list: FoldedList): FoldedThreads {
+  let folded = folds.get(list)
+  if (!folded) {
+    folded = foldList(list)
+    folds.set(list, folded)
+  }
+  return folded
+}
+
+function foldList(list: FoldedList): FoldedThreads {
   const byThread = new Map<string, WebSession[]>()
   for (const row of list.rows) {
     const sessions = byThread.get(row.thread)
