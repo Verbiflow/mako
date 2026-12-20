@@ -35,6 +35,7 @@ import type { DesktopHistory } from "./usage/index.js"
 import type { declareConversationMethods } from "./conversations/index.js"
 import type { CloudSignInInstall } from "./contracts/cloud-sign-ins.js"
 import type { CarriedFile } from "./contracts/machine-agent.js"
+import type { ArchivedThread } from "@mako/protocol/thread-listing"
 
 export type WebHost = Awaited<ReturnType<typeof startWebHost>>
 
@@ -83,6 +84,8 @@ export interface CoreShell {
 
 /** Parts of the core built further down `openCore`; reached before then only through `?.`, by a caller that came early. */
 export interface LateParts {
+  /** The account's archived cloud Threads, as its list last said them; undefined until a list is read this run. */
+  accountArchived?: { account: string; archived: ReadonlyMap<string, ArchivedThread> }
   /** On a cloud machine: the account's sign-ins as last installed here; undefined until the agent gave a set. */
   machineSignIns?: readonly CloudSignInInstall[]
   /** On a cloud machine: what the account's store gave its checkout, which meets a recipe's named secrets there. */
