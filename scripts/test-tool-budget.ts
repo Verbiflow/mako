@@ -109,10 +109,10 @@ for (const role of [...AGENT_TOOL_ROLES, undefined]) {
   }
   assert.match(description("thread_history"), /search requires query/i)
   assert.match(description("thread_history"), /thread to project.*list.*batch.*next/i)
-  assert.match(description("worktree_move"), /several repositories.*omit base/i)
+  assert.match(description("worktree_move"), /In this Thread's worktree already, it moves that worktree onto the new branch/)
   assert.match(description("agents_start"), /workspace\.base.*workspace\.branch/)
   assert.match(description("agents_read"), /omit view.*actions.*exact Thread ID/)
-  assert.match(description("wait"), /clientKey.*list.*finished Fin.*agents_read/)
+  assert.match(description("wait"), /Fin not at work is left out.*finished Fin.*agents_read/)
   assert.match(description("pull_request_status"), /finished jobs.*pass repository/)
   assert.match(description("pull_request_merge"), /queued.*nothing was queued.*uncertain/)
   const lean = listedBytes(regular)

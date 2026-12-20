@@ -6122,7 +6122,7 @@ const inputs = {
         at: z.string().optional(),
         returnWhen: z.union([z.literal("any"), z.literal("all")]).optional(),
         conversation: z.string().optional(),
-        clientKey: z.string(),
+        clientKey: z.string().optional(),
       }),
     ]),
   "mako:unopened-conversations": () => z.tuple([]),

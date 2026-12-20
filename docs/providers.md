@@ -393,7 +393,13 @@ slot goes out, and a read of it that fails holds them all (`recoverSlots`). The 
 can fix a number per device instead of Auto (Settings › Models), and
 `FinCapacity` reads the machine on the engine's 10 s tick, which runs only
 while a Fin here holds a place or a start waits (`roomNeeded`, a `HostJobs`
-demand): an idle host reads no load and no process table. The one other
+demand): an idle host reads no load and no process table. A start refused because
+this device is full says its usual number and why it's lower now, and how it comes back
+(`FinCapacity.lowered`, `placeFull`): "6 Fins are at work here, and this device takes 1
+at once for now, not its usual 7: memory pressure; it takes one more every 10 seconds
+once that clears". A memory, swap or disk shortage drops the number to 1 on the first
+reading and gives back one place per healthy 10 s look; the slower governor only lowers it
+to half (`test-fin-capacity.ts`). The one other
 reader is the warm providers' watch, which reads memory pressure alone while
 more than two idle providers are warm (`FinCapacity.look`). The cloud, a
 machine per Fin, is bounded by the plan and the daily spend ceiling only

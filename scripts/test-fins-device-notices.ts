@@ -111,7 +111,7 @@ interface Device {
  * A device's host. `tree: false` is a build from before the account held a device's notices: it keeps no record and
  * posts nothing. `now`: its engine's clock, which a case moves on.
  */
-function device(account: Account, name: string, script: Script, how: { ceiling?: () => "auto" | "ask"; tree?: boolean; now?: () => number; finLimit?: () => number } = {}): Device {
+function device(account: Account, name: string, script: Script, how: { ceiling?: () => "auto" | "ask"; tree?: boolean; now?: () => number; finLimit?: () => number; noRemote?: () => boolean } = {}): Device {
   const id = randomUUID()
   let reach = true
   let session: Promise<ClientSession> | undefined
@@ -174,7 +174,7 @@ function device(account: Account, name: string, script: Script, how: { ceiling?:
     ...(how.finLimit && { finLimit: how.finLimit }),
     away,
     ...(how.tree !== false && { tree }),
-    remoteOf: async () => REMOTE,
+    remoteOf: async () => (how.noRemote?.() ? undefined : REMOTE),
     checkoutOf: async (remote) => (remoteKey(remote) === remoteKey(REMOTE) ? { folder: world.root } : { refused: "not found" }),
   })
   const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
@@ -1058,13 +1058,19 @@ async function cloudApexControls(): Promise<void> {
  */
 async function placedByFacts(): Promise<void> {
   const account = accountOf()
-  const mac = device(account, "MacBook", () => "Noted.", { finLimit: () => 0 })
+  let noRemote = false
+  const mac = device(account, "MacBook", () => "Noted.", { finLimit: () => 0, noRemote: () => noRemote })
   const studio = device(account, "Studio", held)
   try {
     const apex = await mac.world.apex("claude")
     mac.owns.push(apex.caller.kind === "agent" ? apex.caller.session : "")
     await mac.online()
     await studio.online()
+    // A project with no Git remote fits no other device: Mako never chooses one only to refuse it as unavailable.
+    noRemote = true
+    const local = await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the menu." }, harness: "codex", name: "menu", clientKey: "no-remote", cwd: mac.world.root })
+    assert.ok("refused" in local && local.refused === "budget" && local.why.includes("No other place fits it now: other devices: another device doesn't have this project yet, and its repository has no remote another device can clone"), JSON.stringify(local))
+    noRemote = false
     const fin = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the sidebar." }, harness: "codex", name: "sidebar", clientKey: "auto", cwd: mac.world.root }))
     assert.match(fin.placedBecause ?? "", /^on Studio: here is full \(.+\), and Studio had room for \d+ more$/, JSON.stringify(fin))
     assert.ok(fin.child && studio.world.store.edges().of(fin.child)?.remote, "it runs on the Studio, as a Fin of the MacBook's Apex")

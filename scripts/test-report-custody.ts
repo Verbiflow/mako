@@ -33,6 +33,11 @@ try {
   const sourceCaller = () => world.caller(source.conversation!)
   const A = kept(await world.agents.report(sourceCaller(), { status: "done", summary: "Review needed.", action: "Review the exact fixture PR and return a verdict.", followUp: target, clientKey: "A" }))
   const B = kept(await world.agents.report(sourceCaller(), { status: "done", summary: "Independent sibling action.", action: "Inspect the other target.", followUp: { ...target, version: "other-sha" }, clientKey: "B" }))
+  // A followUp on a blocked report, as agents sent it, says that's the part to change and what to send instead.
+  const blocked = await world.agents.report(sourceCaller(), { status: "blocked", summary: "Can't merge.", action: "Review the refusal.", followUp: target, clientKey: "blocked-follow-up" })
+  assert.ok("refused" in blocked && blocked.why === "followUp goes on a done or failed result, and this report is blocked: leave followUp out and say what you need in question, or report done with action and followUp once the work is.", JSON.stringify(blocked))
+  const noAction = await world.agents.report(sourceCaller(), { status: "done", summary: "Done.", followUp: target, clientKey: "no-action" })
+  assert.ok("refused" in noAction && noAction.why.startsWith("followUp needs action"), JSON.stringify(noAction))
   const checkSummary = async (total: number, report: string) => {
     const actions = kept(await world.agents.status(apex.caller, {})).actions!
     assert.equal(actions.total, total)
@@ -63,7 +68,10 @@ try {
     assert.match(front(apex.conversation), /request failed/)
     const custody = kept(await world.agents.read(world.caller(receiver.conversation!), { child: receiver.child!, view: "actions" }))
     assert.equal(custody.actions?.items[0]?.report, A.id)
-    assert.ok("refused" in await world.agents.read(world.caller(stranger.conversation!), { child: receiver.child!, view: "actions" }), "custody view grants no sibling access")
+    const sibling = await world.agents.read(world.caller(stranger.conversation!), { child: receiver.child!, view: "actions" })
+    assert.ok("refused" in sibling, "custody view grants no sibling access")
+    // The refusal names the ID that works and where another Fin's follow-ups are read, as callers kept asking.
+    assert.equal(sibling.why, `view actions pages the follow-ups handed to you, so child is your own Thread ID, ${stranger.child}, not ${receiver.child}. A Fin's report and the follow-ups it left you come with agents_read and its name, without view.`)
     await world.restart()
     await checkSummary(2, A.id)
     const delegated = kept(await world.agents.status(world.caller(receiver.conversation!), {})).actions!
@@ -80,6 +88,9 @@ try {
     assert.equal(deferred.action.owner, receiver.child)
     assert.equal(deferred.action.custody?.request, sent.request)
     assert.ok("refused" in await settle(before.version, transfer, `stale-${kind}`))
+    // A stale version says the current one, not that a fresh clientKey "was already recorded with different content".
+    const stale = await settle(before.version, { kind: "dismiss", reason: "Stale." }, `stale-dismiss-${kind}`)
+    assert.ok("refused" in stale && stale.why === `Disposition changed nothing: ${A.id} is at version ${deferred.action.version}, not ${before.version}: settle it again with version ${deferred.action.version}.`, JSON.stringify(stale))
     kept(await settle(deferred.action.version, { kind: "reclaim", reason: "Apex will decide the retry." }, `reclaim-${kind}`))
     assert.equal(world.store.reportAction(A.id)!.owner, world.store.journalPlacement(apex.conversation)!.thread)
     assert.equal(kept(await world.agents.status(world.caller(receiver.conversation!), {})).actions, undefined)
@@ -128,7 +139,17 @@ try {
   await checkSummary(1, B.id)
   assert.ok(world.store.edges().of(source.child!)!.closedAt !== undefined, "silent resolution cannot resume stopped source native work")
   assert.ok(world.store.edges().of(receiver.child!)!.closedAt !== undefined, "silent resolution cannot resume stopped custodian native work")
-  assert.ok("refused" in await settle(terminal.action.version, { kind: "reclaim", reason: "Cannot reopen resolved work." }, "cannot-reopen"))
+  const reopen = await settle(terminal.action.version, { kind: "reclaim", reason: "Cannot reopen resolved work." }, "cannot-reopen")
+  assert.ok("refused" in reopen && reopen.why === `Disposition changed nothing: ${A.id} is settled already (resolve); nothing is left to do with it.`, JSON.stringify(reopen))
+  // A supersede naming a report with no pending follow-up says to resolve or dismiss instead.
+  const B2 = world.store.reportAction(B.id)!
+  const notNewer = await world.agents.settle(apex.caller, { to: "source", report: B.id, version: B2.version, target: B2.target, disposition: { kind: "supersede", report: A.id, reason: "Replaced." }, clientKey: "supersede-settled" })
+  assert.ok("refused" in notNewer && /supersede names a newer follow-up of the same Fin that's still pending; .* isn't one\. To close this one without a successor, use resolve or dismiss\.$/.test(notNewer.why), JSON.stringify(notNewer))
+  const reused = await world.agents.settle(apex.caller, { to: "source", report: A.id, version: terminal.action.version, target, disposition: { kind: "dismiss", reason: "Other content." }, clientKey: "finally-resolve" })
+  assert.ok("refused" in reused && /this clientKey already settled a different disposition: use a new clientKey/.test(reused.why), JSON.stringify(reused))
+  // A dispatch with a message's text for request says to send it first and pass the ID agents_send returned.
+  const textRequest = await world.agents.settle(apex.caller, { to: "source", report: B.id, version: B2.version, target: B2.target, disposition: { kind: "dispatch", to: "receiver", request: "Please review this" }, clientKey: "dispatch-text" })
+  assert.ok("refused" in textRequest && /stopped or archived|isn't a message receiver holds: send it the work with agents_send first/.test(textRequest.why), JSON.stringify(textRequest))
   const stale = world.store.reportAction(A.id)!
   assert.equal(kept(await settle(current.version, { kind: "dispatch", to: "receiver", request: sent.request }, "success-custody")).deduped, true)
   assert.deepEqual(world.store.reportAction(A.id), stale, "stale duplicate receipt never reopens or redispatches newer terminal generation")

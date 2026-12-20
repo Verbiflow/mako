@@ -239,7 +239,7 @@ import { baseBranch, checkedFinSource, type FinSourceStart } from "./fin-source.
 import { CommittedFinSourceSchema, type CommittedFinSource } from "../contracts/fin-source.js"
 import { CloudFinFolderSchema, CloudFinStartSchema, cloudFinInputSha256, cloudFinThread, type CloudFinAnswer, type CloudFinPlace, type CloudFinPlaced, type CloudFinStart } from "@mako/protocol/cloud-fins"
 import { ContinueRepositorySchema } from "@mako/protocol/continues"
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { TreeEvidenceAskSchema, sameTreeEdge, noticeIdOf, treeNoticeIdentity, TreeEdgeSchema, TreeNoticeDeliverySchema, treeEdgeRefusalText, type TreeEdgeAsk } from "@mako/protocol/tree-notices"
 import { ApexCloudFinCallSchema, ApexFinCallSchema, type ApexFinCall } from "@mako/protocol/apex-cloud"
 import { apiRunUnreachable, ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
@@ -581,6 +581,8 @@ export interface AgentsDeps {
   budget?: Partial<TreeBudget>
   /** How many of the person's Fins run at once on this device, every tree's: its capacity or their own number (`FinCapacity`); `FIN_LIMIT` without it. */
   finLimit?(): number
+  /** While `finLimit` is below what this device's hardware gives, that number and why (`FinCapacity.lowered`), for a refused start's words. */
+  finLowered?(): { normal: number; why: string } | undefined
   /** Operations this device runs for another place's Threads under borrowing's leases: each takes a Fin's place here. */
   lent?(): number
   /** Reads the machine for its capacity, with the Fins at work here and their harnesses, as what waits is looked at. */
@@ -2895,11 +2897,16 @@ export class Agents implements AgentOperations, ConversationChildren {
     // answer says where and why. A start that queues, waits on others, or repeats one that went ahead is never moved.
     const fresh = !store.edges().byOp(op) && !store.queuedSpawns().some((spawn) => spawn.op === op)
     const chosen = input.place === undefined && input.queue !== true && !input.after?.length && !input.requires && fresh ? await this.placeByFacts(apex, input) : undefined
+    let away = chosen
     if (chosen && "place" in chosen) {
       const placed = await this.admitAway(apex, { ...input, place: chosen.place, placedBecause: chosen.because.slice(0, 300) }, start, chosen.place)
-      return "refused" in placed ? placed : { ...placed, placedBecause: chosen.because }
+      if (!("refused" in placed)) return { ...placed, placedBecause: chosen.because }
+      // A place Mako chose that can't take this project is a fact for the answer, never the answer: the caller named no
+      // place, so a refusal that says "leave place out" would send it round in a circle.
+      if (placed.refused !== "place-unavailable") return placed
+      away = { facts: `${chosen.place === "cloud" ? "cloud" : chosen.place.slice("device:".length)}: ${placed.why}` }
     }
-    if (chosen) start.facts = chosen.facts
+    if (away && "facts" in away) start.facts = away.facts
     if (place !== HERE) return this.admitAway(apex, input, start, place)
     const kept = store.edges().byOp(op)
     if (kept) return this.started(kept, apex, true)
@@ -3661,7 +3668,15 @@ export class Agents implements AgentOperations, ConversationChildren {
     const epoch = (edge.placed?.epoch ?? 1) + 1
     this.placedSending.set(edge.child, (this.placedSending.get(edge.child) ?? 0) + 1)
     try {
-      return { answer: await this.askPlace<Answer>(apex, edge, channel, input, what, forwards, epoch), epoch }
+      const answer = await this.askPlace<Answer>(apex, edge, channel, input, what, forwards, epoch)
+      // The place answered that it doesn't hold this Fin by the ID this device sent: say so by its name and place,
+      // not as "No Fin of this Thread is named <an ID the caller never wrote>".
+      if ("refused" in answer && answer.refused === "unknown-child") {
+        const cloud = edge.placed?.target.kind === "cloud"
+        const place = cloud ? "the cloud" : placeOf(edge.asked.place).replace(/^device:/, "")
+        return { answer: { ...answer, why: `${edge.name} runs ${cloud ? "in" : "on"} ${place}, and ${place} doesn't hold it for this Thread now: it may have ended or moved there. agents_list shows where each ${FIN_WORD} is.` }, epoch }
+      }
+      return { answer, epoch }
     } finally {
       const left = (this.placedSending.get(edge.child) ?? 1) - 1
       if (left > 0) this.placedSending.set(edge.child, left)
@@ -4196,8 +4211,12 @@ export class Agents implements AgentOperations, ConversationChildren {
       return { refused: "unavailable", why: "No receipt is available for that start in this Session. Its outcome is unknown. Check agents_list before starting more work." }
     }
     if (input.view === "actions") {
-      if (apex.away || input.child !== apex.thread || input.report !== undefined || input.afterAsk !== undefined || input.snapshot !== undefined || input.offset !== undefined || input.limit !== undefined)
-        return { refused: "conflict", why: "view actions reads only your own delegated custody with your exact Thread ID and optional afterAction; it grants no source conversation access." }
+      // Agents read "actions of my Fin" here: say whose they are and where a Fin's own follow-ups are read instead.
+      if (!apex.away && input.child !== apex.thread)
+        return { refused: "conflict", why: `view actions pages the follow-ups handed to you, so child is your own Thread ID, ${apex.thread}, not ${input.child}. A ${FIN_WORD}'s report and the follow-ups it left you come with agents_read and its name, without view.` }
+      const extra = (["report", "afterAsk", "snapshot", "offset", "limit"] as const).filter((field) => input[field] !== undefined)
+      if (apex.away || extra.length)
+        return { refused: "conflict", why: apex.away ? "view actions reads only the custody of a Thread on this device." : `view actions takes only child (your own Thread ID) and afterAction; leave out ${extra.join(", ")}.` }
       try {
         const actions = this.store()!.reportCustody(apex.thread, input.afterAction)
         const own = this.store()!.edges().of(apex.thread)
@@ -4338,8 +4357,14 @@ export class Agents implements AgentOperations, ConversationChildren {
     if ("refused" in apex) return apex
     const edge = this.store()!.edges().of(apex.thread)
     if (!edge) return { refused: "no-parent", why: `This Thread has no lead: agents_report is for a ${FIN_WORD}, a Thread another one started.` }
-    if (input.followUp !== undefined && (!ReportActionTargetSchema.safeParse(input.followUp).success || !input.action?.trim() || input.question?.trim() || input.decides === "person" || (input.status !== "done" && input.status !== "failed")))
-      return { refused: "conflict", why: "followUp pairs action with an exact target/version on a done/failed action-only result. Questions/person decisions use their retained ask; progress stays quiet." }
+    if (input.followUp !== undefined && (!ReportActionTargetSchema.safeParse(input.followUp).success || !input.action?.trim() || input.question?.trim() || input.decides === "person" || (input.status !== "done" && input.status !== "failed"))) {
+      // Which rule the report broke, with what to send instead: one sentence for all of them left callers guessing.
+      const why = !ReportActionTargetSchema.safeParse(input.followUp).success ? "followUp is {ref, version}: the exact target, such as a PR, and its version, such as the head SHA"
+        : input.status !== "done" && input.status !== "failed" ? `followUp goes on a done or failed result, and this report is ${input.status}: leave followUp out${input.status === "blocked" || input.status === "needs-input" ? " and say what you need in question" : ""}, or report done with action and followUp once the work is`
+        : !input.action?.trim() ? "followUp needs action: the one next step your lead takes on that target"
+        : "followUp is for an action your lead takes; a question, or a decision for the person, is asked with question and options instead: leave followUp out"
+      return { refused: "conflict", why: `${why}.` }
+    }
     if (input.followUp && (edge.placed || edge.remote))
       return { refused: "unsupported", why: "Action-only follow-up requires a local parent/Fin; remote ownership capability is not negotiated. Use the existing explicit question/answer contract." }
     const session = SessionIdSchema.parse(apex.session)
@@ -4424,10 +4449,16 @@ export class Agents implements AgentOperations, ConversationChildren {
       const requestId = disposition.request
       const request = there ? sentAs(this.deps.live.snapshot(there)?.requests ?? [], requestId) : undefined
       const sender = request && request.actor?.kind === "agent" ? store.sessionPlacement(request.actor.session) : undefined
-      if (!next || next.placed || next.remote || (!store.hasReportActionOperation(op) &&
-          (edgeStopped(next) || (there && this.deps.archived?.(there)) || !request || sender?.thread !== apex.thread ||
-          (request.status !== "queued" && request.status !== "dispatching" && request.status !== "completed"))))
-        return { refused: "conflict", why: "Dispatch/handoff must link an existing admitted request from this Thread to its own local Fin; a receipt is not completion of that work." }
+      // Which of its conditions failed, said with what to send instead: one sentence for all left callers guessing.
+      const unlinked = !next ? `${disposition.to} isn't a ${FIN_WORD} of this Thread: name one of yours by its name or Thread ID`
+        : next.placed || next.remote ? `${next.name} runs on another device; dispatch only to a ${FIN_WORD} on this one, or resolve this action yourself`
+        : store.hasReportActionOperation(op) ? undefined
+        : edgeStopped(next) || (there && this.deps.archived?.(there)) ? `${next.name} is stopped or archived, so it can't take the work`
+        : !request ? `request ${JSON.stringify(clipped(requestId, 80))} isn't a message ${next.name} holds: send it the work with agents_send first, and pass the ID that call returned as request`
+        : sender?.thread !== apex.thread ? `that message to ${next.name} wasn't sent from this Thread`
+        : request.status !== "queued" && request.status !== "dispatching" && request.status !== "completed" ? `that message to ${next.name} is ${request.status}, not delivered: send it again`
+        : undefined
+      if (unlinked || !next) return { refused: "conflict", why: `Dispatch/handoff hands this action to a ${FIN_WORD} with a message you sent it: ${unlinked}.` }
       disposition = { ...disposition, to: next.child }
     }
     try {
@@ -6035,6 +6066,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       if (reading && standing) met[turnWaitItemKey(item)] = { at: this.now(), words: clipped(pullWakeNote(item.pull, reading.url, standing).slice(`Mako: PR ${item.pull} `.length), MET_WORDS_MAX) }
       pulls.set(index, item)
     }
+    const idle: string[] = []
     for (const [index, on] of asked.entries()) {
       const pull = pulls.get(index) ?? checks.get(index) ?? devices.get(index)
       if (pull) {
@@ -6045,10 +6077,16 @@ export class Agents implements AgentOperations, ConversationChildren {
       if (!apex) return { refused: "invalid", why: `Wait on a ${FIN_WORD} from its lead's own Thread.` }
       const edge = this.resolve(apex, on.fin, false)
       if (!edge) return { refused: "unknown-fin", why: `${on.fin} isn't a ${FIN_WORD} of this Thread: agents_list names them.` }
-      if (edge.closedAt !== undefined || this.stateOf(edge).kind === "ended")
-        return { refused: "never", why: `${edge.name} isn't at work, so it has no result coming: send it work with agents_send, or read its report with agents_read.` }
+      if (edge.closedAt !== undefined || this.stateOf(edge).kind === "ended") {
+        idle.push(edge.name)
+        continue
+      }
       items.push({ kind: "fin", fin: edge.child, name: edge.name })
     }
+    // A Fin with no result coming is left out of a wait on other things, which goes on without it; alone, it's refused.
+    const idleWords = (names: readonly string[]) =>
+      `${names.join(", ")} ${names.length === 1 ? "isn't" : "aren't"} at work, so no result is coming: read ${names.length === 1 ? "its report" : "their reports"} with agents_read, or send work with agents_send.`
+    if (idle.length && !items.length) return { refused: "never", why: idleWords(idle) }
     let at: number | undefined
     if (input.at !== undefined) {
       at = Date.parse(input.at)
@@ -6062,7 +6100,8 @@ export class Agents implements AgentOperations, ConversationChildren {
       conversation,
       thread,
       originRequest,
-      clientKey: input.clientKey,
+      // Without a key a start can't be told from its retry, so it's a wait of its own.
+      clientKey: input.clientKey ?? randomUUID(),
       description: input.description ?? "",
       items,
       ...(input.returnWhen && { returnWhen: input.returnWhen }),
@@ -6080,6 +6119,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       waitsOn: armed.wait.items.map(turnWaitItemWords),
       ...(armed.wait.endsBy !== undefined && { endsBy: new Date(armed.wait.endsBy).toISOString() }),
       ...(armed.replaced.length && { replaced: armed.replaced.map(turnWaitDescription) }),
+      ...(idle.length && { notWaitedOn: [idleWords(idle)] }),
       next: AFTER_WAIT.armed,
     }
   }
@@ -10676,7 +10716,8 @@ export class Agents implements AgentOperations, ConversationChildren {
   /** What a place's Fins at once are held to: a device's own count, or the cloud's plan and spend (`placeFull`). */
   private placeLimit(where: string): FinPlaceLimit {
     if (where === "cloud") return { place: "cloud", ...this.deps.cloudLimits?.() }
-    return { place: "device", atOnce: this.deps.finLimit?.() ?? FIN_LIMIT }
+    const lowered = this.deps.finLowered?.()
+    return { place: "device", atOnce: this.deps.finLimit?.() ?? FIN_LIMIT, ...(lowered && { lowered }) }
   }
 
   /** Why a place takes no more now, with `more` already starting there; undefined while it has room. */
@@ -10734,7 +10775,19 @@ export class Agents implements AgentOperations, ConversationChildren {
     const facts: string[] = []
     const fits: Array<{ place: string; free: number; name: string }> = []
     const self = places ? await places.self().catch(() => undefined) : undefined
-    const devices = places && self && this.deps.away ? await this.deps.away.devices().catch(() => []) : []
+    // Another device works in its own checkout of the project's Git remote, or, for a project folder of several
+    // repositories with no origin of its own, in its own folder of that project if it sets those up (`awayCheckout`).
+    // With neither, no device fits, whatever its room: Mako never chooses a place only to refuse it as unavailable.
+    const cwd = input.cwd ?? (apex.conversation ? this.deps.live.session(apex.conversation)?.cwd : undefined)
+    const remote = cwd ? await this.deps.remoteOf?.(cwd).catch(() => undefined) : undefined
+    const weighs = Boolean(places && self && this.deps.away)
+    const source: FolderSource | undefined = weighs && !remote && cwd ? await this.deps.folderSource?.(cwd).catch(() => undefined) ?? { kind: "none", why: "no-remote" } : undefined
+    const project = source?.kind === "project" && cloneableMembers(source) !== undefined
+    const devices = weighs && (remote || project) ? await this.deps.away!.devices().catch(() => []) : []
+    if (weighs && !remote && !project) {
+      const line = source && unclonableLine("another device", source)
+      facts.push(`other devices: ${line ? line.charAt(0).toLowerCase() + line.slice(1, -1) : "this project has no Git remote (origin) for them to check out"}`)
+    }
     // An API run's tree weighs only the places its key allows that accept API runs: it's never put anywhere else.
     const bound = this.bindingOf(apex)
     await Promise.all(devices.filter((device) => device.id !== self).map(async (device) => {
@@ -10742,6 +10795,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       if (bound && apiRunUnreachable(bound, { kind: "device", id: device.id, name: device.name, ...(device.apiRuns !== undefined && { apiRuns: device.apiRuns }) })) return void facts.push(`${device.name}: not one of this API run's places`)
       const read = await places!.capabilities({ kind: "device", device: device.id, name: device.name }, where).catch(() => undefined)
       if (!read || "refused" in read) return void facts.push(`${device.name}: offline`)
+      if (!remote && read.projectCheckout !== 1) return void facts.push(`${device.name}: needs Mako's update to work in a project folder of several repositories`)
       const free = read.slots.of - read.slots.used - this.unwritten((launch) => launch.where === where)
       if (harness && !read.harnesses.includes(harness)) return void facts.push(`${device.name}: no ${this.deps.harnessLabel(harness)} signed in`)
       if (free <= 0 || this.full(where)) return void facts.push(`${device.name}: full (${read.slots.used} of ${read.slots.of})`)

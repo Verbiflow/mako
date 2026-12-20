@@ -171,6 +171,22 @@ export class FinCapacity {
     return this.#shortage ? Math.min(limit, this.#shortage.limit) : limit
   }
 
+  /**
+   * While this device takes fewer Fins than usual (the person's own number, else what its hardware gives), that number
+   * and why it's lower now, as a refused start says them; undefined while it takes its usual number.
+   */
+  lowered(): { normal: number; why: string } | undefined {
+    if (this.#deps.fixed !== undefined) return undefined
+    const normal = this.#deps.own() ?? this.#base().atOnce
+    if (this.atOnce() >= normal) return undefined
+    const why = this.#shortage
+      ? this.#shortage.why === "recovering from pressure"
+        ? "it is recovering from memory pressure and takes one more every 10 seconds while the machine stays healthy"
+        : `${this.#shortage.why}; it takes one more every 10 seconds once that clears`
+      : `${this.#pressure?.replace(/^\d+ now, not \d+: /, "") ?? "pressure on the machine"}; it takes one more each minute once that has eased for 5 minutes`
+    return { normal, why }
+  }
+
   reading(): FinCapacityReading {
     const base = this.#base()
     const allowed = this.#allowed ?? this.#allow()

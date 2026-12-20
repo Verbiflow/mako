@@ -101,6 +101,19 @@ try {
   // A Fin that has finished has no result coming: waiting on it is refused.
   const finished = await world.agents.turnWait(apex.caller, { description: "Waiting for docs again", on: [{ fin: "docs" }], clientKey: "again" })
   assert.ok("refused" in finished && finished.refused === "never", JSON.stringify(finished))
+  assert.match(finished.why, /^docs isn't at work, so no result is coming: read its report with agents_read/)
+  // Beside other things, it's left out and the wait goes on for them: the refusal log's most common wait refusal.
+  const withDeadline = await world.agents.turnWait(apex.caller, { description: "Waiting for docs for a minute", on: [{ fin: "docs" }], seconds: 60, clientKey: "deadline" })
+  assert.ok("refused" in withDeadline && withDeadline.refused === "never", "a deadline alone is no wait on the Fin")
+  const withPull = armed(await world.agents.turnWait(apex.caller, { description: "Waiting for #371 and docs", on: [{ fin: "docs" }, { pull: "acme/app#371", until: "checks" }], clientKey: "with-pull" }))
+  assert.ok(withPull.waitsOn.some((what) => what.includes("371")) && !withPull.waitsOn.includes("fin:docs"), JSON.stringify(withPull))
+  assert.deepEqual(withPull.notWaitedOn, ["docs isn't at work, so no result is coming: read its report with agents_read, or send work with agents_send."])
+  await world.agents.turnWait(apex.caller, { action: "cancel", clientKey: "cancel-with-pull" })
+
+  // A wait without a clientKey arms as its own wait: the key only makes a retried call the same one.
+  const keyless = armed(await world.agents.turnWait(apex.caller, { description: "Waiting without a key", seconds: 30 }))
+  assert.ok(keyless.wait)
+  await world.agents.turnWait(apex.caller, { action: "cancel" })
 
   // A time: the Thread is woken when it comes.
   armed(await world.agents.turnWait(apex.caller, { description: "Checking the deploy in a minute", seconds: 60, clientKey: "minute" }))
@@ -231,7 +244,7 @@ try {
   assert.equal(late.length, 1, "once")
   assert.match(late[0]!, /this host was asleep or off until .*, so this comes late\.$/)
 
-  // A Fin that ends while the pull request read is pending: its check comes after the read, so the wait is refused.
+  // A Fin that ends while the pull request read is pending: its check comes after the read, so it's left out and said.
   const slow = await world.agents.start(apex.caller, { brief: { objective: "Something slow" }, harness: "codex", name: "slow", clientKey: "slow", cwd: world.root })
   assert.ok(!("refused" in slow) && slow.conversation)
   fins.set(slow.conversation!, "slow")
@@ -244,8 +257,9 @@ try {
   assert.ok(!("refused" in stopped))
   openRead!()
   const raced = await racing
-  assert.ok("refused" in raced && raced.refused === "never", `a Fin that ended during the read is refused: ${JSON.stringify(raced)}`)
-  assert.equal(world.store.armedTurnWaitOf(apex.conversation), undefined, "nothing armed that could never end")
+  assert.ok("outcome" in raced && raced.outcome === "armed" && raced.notWaitedOn?.[0]?.startsWith("slow isn't at work"), `a Fin that ended during the read is left out: ${JSON.stringify(raced)}`)
+  assert.deepEqual(world.store.armedTurnWaitOf(apex.conversation)?.items.map((item) => item.kind), ["pull"], "only what can still end is armed")
+  await world.agents.turnWait(apex.caller, { action: "cancel", clientKey: "cancel-race" })
   releaseSlow!()
   readGate = undefined
 

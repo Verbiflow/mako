@@ -41,7 +41,7 @@ const APP_LINE = {
 function routes(thread: PrimerThread): string {
   return [
     ROUTES_LEAD,
-    "- Check worktree_status first. If editsIn says this Thread's worktree, continue there. Prefer worktree_move for a new branch. It moves only this Thread's own changes. With several repositories omit base. Mako's Changes panel, pull request, app and checks follow only this Thread's checkouts, so git worktree add, a new branch in the main checkout and EnterWorktree are refused, and a copy of the checkout goes unseen.",
+    "- Check worktree_status first. If editsIn says this Thread's worktree, continue there. Prefer worktree_move for a new branch. It moves only this Thread's own changes; in this Thread's worktree it moves that one onto the new branch. Mako's Changes panel, pull request, app and checks follow only this Thread's checkouts, so git worktree add, a new branch in the main checkout and EnterWorktree are refused, and a copy of the checkout goes unseen.",
     "- Prefer pull_request_open to open or update this branch's pull request, and pull_request_status for its checks, reviews and failed logs: they do what the Git sidebar's buttons do. Prefer pull_request_merge to merge.",
     thread.noRecipe ? APP_LINE.none : APP_LINE.recipe,
     "- Prefer agents_start when the person asks for an agent, a subagent, someone else or a cloud agent, or names another harness or model (\"a cloud agent on Opus 5.5\"), and for background or parallel work: an agent started from the shell isn't a Fin the person can open and steer, and nothing wakes you when it ends. agents_status or agents_list says what their agents are doing, agents_stop stops one, agents_send tells one, or one of their Apexes, something.",

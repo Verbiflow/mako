@@ -7,6 +7,7 @@ import { join } from "node:path"
 import { CapacityGovernor, cloudCapacity, deviceCapacity, PRIOR_COST, DEVICE_CEILING } from "@mako/host/conversations/fin-capacity"
 import { FinRestarts } from "@mako/host/conversations/fin-restarts"
 import { FinCapacity, pressureOf } from "@mako/host/conversations/fin-capacity-host"
+import { placeFull } from "@mako/host/contracts/fin-tuning"
 import { FinCostModel } from "@mako/host/conversations/fin-cost"
 import { FinCostSampler } from "@mako/host/conversations/fin-cost-sampler"
 import type { ProcessRow } from "@mako/host/usage/mako-footprint"
@@ -274,8 +275,20 @@ const GB = 1024 ** 3
   const pressed = capacity.reading()
   assert.equal(pressed.atOnce, 1, "a memory warning still holds after the slow governor reacts")
   assert.match(pressed.pressure ?? "", /memory pressure/)
+  // A refused start says the usual number, why it's lower and how it comes back, never "5 of the 1".
+  assert.deepEqual(capacity.lowered(), { normal: 17, why: "memory pressure; it takes one more every 10 seconds once that clears" })
+  assert.equal(placeFull({ place: "device", atOnce: 1, lowered: capacity.lowered()! }, 5),
+    "5 Fins are at work here, and this device takes 1 at once for now, not its usual 17: memory pressure; it takes one more every 10 seconds once that clears")
+  reading = { ...reading, memoryPressure: false }
+  now += 10_000
+  await capacity.observe(5, { claude: 5 })
+  assert.match(capacity.lowered()?.why ?? "", /recovering from memory pressure/)
+  own = 3
+  assert.equal(capacity.lowered()?.normal, 3, "the person's own number is the usual one a shortage lowers")
+  own = undefined
   const fixed = new FinCapacity({ read: async () => reading, costs: new FinCostModel(), own: () => 3, fixed: 8 })
   assert.equal(fixed.atOnce(), 8, "MAKO_FIN_SLOTS sets a test host's whatever else")
+  assert.equal(fixed.lowered(), undefined)
 }
 
 // A shortage takes effect on the first reading. Starts that share a reading cannot reopen the floodgates.

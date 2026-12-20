@@ -1059,7 +1059,12 @@ rmSync(docs, { recursive: true, force: true })
 git(app, "worktree", "add", "-q", "-b", "feature", join(suite, "app-feature"))
 assert.deepEqual(await projectRepositories(gitRunner, suite), { roots: [api, app] })
 git(app, "worktree", "remove", join(suite, "app-feature"))
-await assert.rejects(worktrees.prepare(randomUUID(), suite, "x", { kind: "from", ref: "main" }), /holds several repositories/)
+// A base alone (a move's) names a ref every repository has: each starts at its own commit for it.
+const fromMainId = randomUUID()
+const fromMain = await worktrees.prepare(fromMainId, suite, "From main", { kind: "from", ref: "main" })
+for (const [name, repo] of [["app", app], ["api", api]] as const) assert.equal(git(join(fromMain.path, name), "rev-parse", "HEAD"), git(repo, "rev-parse", "main"))
+await worktrees.abandon(fromMainId)
+await assert.rejects(worktrees.prepare(randomUUID(), suite, "x", { kind: "pull", number: 1, branch: "fix", cross: false }), /holds several repositories/)
 // A branch it names is every repository's: worked on where it exists, made from the newest start where it doesn't.
 git(api, "branch", "fix/shared", "HEAD")
 const apiShared = git(api, "rev-parse", "fix/shared")

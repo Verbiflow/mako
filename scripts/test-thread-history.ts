@@ -671,6 +671,26 @@ async function main() {
     assert.ok(badSession.isError && /sessions 1–2/.test(badSession.content[0]!.text))
     const badRef = await call({ action: "payload", ref: "2.9" })
     assert.ok(badRef.isError && /Turn 2 has entries 2\.0–2\.2/.test(badRef.content[0]!.text))
+
+    // What agents sent that was refused for no reason (the refusal log's top thread_history groups).
+    // limit on turns and search counts their lines and hits, at most each page's own, never "Use list ...".
+    const lastTwo = await text({ action: "turns", limit: 2 })
+    assert.match(lastTwo, /^Session 1, turns 3–4 of 4\. Earlier: turns="1-2"\.$/m, "turns with limit lists the newest that many")
+    assert.ok(!(await call({ action: "turns", limit: 100 })).isError, "a limit past the page reads as the most")
+    const fewHits = await text({ action: "search", query: "test", limit: 1 })
+    assert.match(fewHits, /; 1–1 shown\. More: offset=1\./, "search with limit shows that many hits")
+    assert.ok(!(await call({ action: "search", thread: "tree", query: "parser", limit: 40 })).isError, "a tree search takes limit too")
+    const listOnly = await call({ action: "search", query: "parser", since: "2026-10-01T00:00:00Z" })
+    assert.ok(listOnly.isError && listOnly.content[0]!.text.startsWith("since is for action list (thread project) or batch, not search."), "a list-only field is named")
+    // "2.1-2" is entries 1–2 of turn 2, as agents write it, not turn 2.1 back to turn 2.
+    const entrySpan = await text({ action: "read", turns: "2.1-2" })
+    assert.match(entrySpan, /\[2\.1\] tool Bash[\s\S]*\[2\.2\] reply\nAll 1,999 tests pass\./)
+    assert.doesNotMatch(entrySpan, /\[2\.0\]|## Turn 3/)
+    const backwards = await call({ action: "read", turns: "3-2" })
+    assert.ok(backwards.isError && /3-2 runs backwards: turn 3 to turn 2\. Write 2-3/.test(backwards.content[0]!.text))
+    // A field a reply hasn't (/input) reads the text it has, saying so, instead of refusing.
+    const reply = await text({ action: "payload", ref: "2.2/input" })
+    assert.match(reply, /^2\.2 is a reply, with no input; its text follows\. It has text\.\n\[2\.2\/text\] reply · [^\n]*\nAll 1,999 tests pass\.$/)
     console.log("PASS: thread_history over the mako server: turns, read, search, payload, references, scoping, a switched harness, a fork, paging")
   } finally {
     await agent.close()
