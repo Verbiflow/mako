@@ -417,52 +417,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       live.sessionId
         ? ((source.resume.kind === "native" ? source.resume.locate({ nativeId: live.sessionId, cwd: workingDir, env }) : undefined) ?? live.state.nativePath)
         : live.state.nativePath
-    child.on("exit", (code, signal) => {
-      live.storedEnd?.()
-      live.storedEnd = undefined
-      clearTimeout(live.lifetimeTimer)
-      if (spec.lifetime) dependencies.renewBy?.(id, undefined)
-      // A failure the agent said as its reply was held for its turn's end: one Mako ended the process to carry on is
-      // never drawn, any other exit draws it, as the turn ends on it.
-      const held = live.heldFailures?.splice(0) ?? []
-      if (!live.restartCause) for (const draw of held) draw()
-      live.agents?.dispose()
-      live.liveFiles?.dispose()
-      live.stall?.dispose()
-      live.compaction?.dispose()
-      live.startup.abort()
-      // Its commands' own groups, which its exit leaves running when it didn't close its session (`commandGroups`).
-      void live.commandGroups?.groups.end().then((groups) => {
-        if (groups.length) hostLog("acp", "ended the commands the agent left running", { harness, conversation: id, pid: child.pid, groups: groups.join(",") })
-      })
-      hostLog("acp", "exited", {
-        harness,
-        conversation: id,
-        pid: child.pid,
-        code,
-        signal,
-        status: live.state.status,
-        // Durable logs carry no native output; a failure says it on the session.
-        stderrBytes: stderr.length,
-      })
-      engine.release(live)
-      if (live.state.status === "closed") return
-      // A process Mako ended to carry its turn on in a new one is a dropped connection: the turn goes on by itself.
-      const restart = live.restartCause
-      const memory = !restart && killedForMemory(child)
-      update(live, {
-        status: "failed",
-        connection: "disconnected",
-        nativePath: located(),
-        backgroundTasks: 0,
-        failureEvidence: restart ? { kind: "network", source: "host" } : memory ? MEMORY_KILL.evidence : providerExitEvidence(stderrDetail(stderr)),
-        error:
-          restart ||
-          (memory ? MEMORY_KILL.message : undefined) ||
-          stderrDetail(stderr) ||
-          `${spec.command} exited${signal ? ` on ${signal}` : code === null ? "" : ` with code ${code}`}`,
-      })
-    })
+    child.on("exit", (code, signal) => exited(live, code, signal, { command: spec.command, lifetime: spec.lifetime !== undefined, stderr, located }))
 
     // Its output is all read once its pipes close: the launch's stream is finished.
     child.once("close", () => live.stream?.ended())
@@ -924,6 +879,59 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     live.stream?.record({ response: "session/prompt", result: response })
     const usage = live.usage.observe(...source.promptUsage(response))
     if (usage) update(live, { usage })
+  }
+
+  /** The launch's process exited: what watched it stops, and a session Mako didn't close fails with why. */
+  function exited(
+    live: Live,
+    code: number | null,
+    signal: NodeJS.Signals | null,
+    launch: { command: string; lifetime: boolean; stderr: string; located(): string | undefined }
+  ): void {
+    live.storedEnd?.()
+    live.storedEnd = undefined
+    clearTimeout(live.lifetimeTimer)
+    if (launch.lifetime) dependencies.renewBy?.(live.id, undefined)
+    // A failure the agent said as its reply was held for its turn's end: one Mako ended the process to carry on is
+    // never drawn, any other exit draws it, as the turn ends on it.
+    const held = live.heldFailures?.splice(0) ?? []
+    if (!live.restartCause) for (const draw of held) draw()
+    live.agents?.dispose()
+    live.liveFiles?.dispose()
+    live.stall?.dispose()
+    live.compaction?.dispose()
+    live.startup.abort()
+    // Its commands' own groups, which its exit leaves running when it didn't close its session (`commandGroups`).
+    void live.commandGroups?.groups.end().then((groups) => {
+      if (groups.length) hostLog("acp", "ended the commands the agent left running", { harness, conversation: live.id, pid: live.child.pid, groups: groups.join(",") })
+    })
+    hostLog("acp", "exited", {
+      harness,
+      conversation: live.id,
+      pid: live.child.pid,
+      code,
+      signal,
+      status: live.state.status,
+      // Durable logs carry no native output; a failure says it on the session.
+      stderrBytes: launch.stderr.length,
+    })
+    engine.release(live)
+    if (live.state.status === "closed") return
+    // A process Mako ended to carry its turn on in a new one is a dropped connection: the turn goes on by itself.
+    const restart = live.restartCause
+    const memory = !restart && killedForMemory(live.child)
+    update(live, {
+      status: "failed",
+      connection: "disconnected",
+      nativePath: launch.located(),
+      backgroundTasks: 0,
+      failureEvidence: restart ? { kind: "network", source: "host" } : memory ? MEMORY_KILL.evidence : providerExitEvidence(stderrDetail(launch.stderr)),
+      error:
+        restart ||
+        (memory ? MEMORY_KILL.message : undefined) ||
+        stderrDetail(launch.stderr) ||
+        `${launch.command} exited${signal ? ` on ${signal}` : code === null ? "" : ` with code ${code}`}`,
+    })
   }
 
   /**
