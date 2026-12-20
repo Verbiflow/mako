@@ -190,7 +190,8 @@ function lookThread(turns: number): Block[] {
       thought("Retry-After is in seconds; I compared it against milliseconds. Multiply by 1000 before taking the larger."),
       tool("Edit", { file_path: `${cwd}/src/sync/backoff.ts` }, "The file has been updated.", 1, { details: [{ type: "diff", path: `${cwd}/src/sync/backoff.ts`, oldText: "const asked = retryAfter ? Number(retryAfter) : 0", newText: "const asked = retryAfter ? Number(retryAfter) * 1000 : 0" }] }),
       tool("Bash", { command: "npm test -- test/sync.test.ts", description: "Run the sync tests again" }, "PASS test/sync.test.ts\nTests: 12 passed, 12 total\nTime: 1.84 s", 2),
-      ...(i % 10 === 9 ? [
+      // `?noplan` leaves the plan out, so the composer rests on its own prompt rather than the plan's question.
+      ...(i % 10 === 9 && !search.has("noplan") ? [
         tool("ExitPlanMode", { plan }, "User has approved your plan.", 1, { id: `look-plan-${i}` }),
         { type: "proposed-plan", id: `look-plan-${i}`, status: "proposed", text: plan, at: after(1) } satisfies Block,
       ] : []),
