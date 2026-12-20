@@ -1,3 +1,4 @@
+import type { BuildGate } from "../contracts/build-gate.js"
 import { randomUUID } from "node:crypto"
 import type { ProviderAuthoringCapability, ProviderEditingCapability, ProviderMcpEditing, ProviderMcpSource, ProviderSkillSource } from "../tools/index.js"
 import type { ProviderArtifactPreview } from "../workspaces/index.js"
@@ -87,6 +88,8 @@ export interface HarnessContext {
   readonly streams?: string
   /** Where a harness that holds its agent's tools asks whether they may write yet (`ProviderLiveDriver.firstWrite`). */
   readonly writeHolds?: WriteHolds
+  /** Where a build an agent starts from its shell waits for room on the machine, for a harness that gates its calls in process. */
+  readonly builds?: BuildGate
   /** Where the groups a provider's commands lead are kept for the next host (`CommandGroupLedger`); a host without one keeps none. */
   readonly commandGroups?: CommandGroupLedger
   /** Where the person's trust in a project's own files is kept beyond this host (`ProjectTrust`); a host without one keeps it in the harness alone. */

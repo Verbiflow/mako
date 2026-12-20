@@ -1,5 +1,6 @@
 import { StoppableWorker } from "../base/worker-stop.js"
 import { z } from "zod"
+import { ThreadFileHistorySchema, type ThreadFileHistory } from "@mako/protocol/attribution"
 import type { FileResolution, MovedPaths } from "../contracts/file-references.js"
 import type { ChangeUsage, ThreadChangeSummary } from "../contracts/thread-changes.js"
 import { TurnChangesSchema, type TurnChanges } from "../contracts/turn-changes.js"
@@ -34,6 +35,7 @@ export const JournalReadSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ id: z.number(), kind: z.literal("turn-only"), thread: z.string(), turn: z.string(), file: TurnFileSpanSchema }),
   z.object({ id: z.number(), kind: z.literal("undo-plan"), thread: z.string(), scope: TurnUndoScopeSchema, checkout: z.string() }),
   z.object({ id: z.number(), kind: z.literal("change-usage"), since: z.number() }),
+  z.object({ id: z.number(), kind: z.literal("thread-history"), thread: z.string(), now: z.number() }),
   z.object({ id: z.number(), kind: z.literal("count-turn"), thread: z.string(), turn: z.string(), state: z.enum(["settling", "settled"]) }),
 ]))
 type JournalRead = z.infer<typeof JournalReadSchema>
@@ -89,6 +91,7 @@ const ReplySchema = z.lazy(() => z.union([
   // whole; an answer built from the journal's own rows has its shape checked and its members passed through, as a partition's.
   z.object({ id: z.number(), ok: z.literal(true), answered: z.literal("thread-changes"), value: ThreadChangeSummarySchema }),
   z.object({ id: z.number(), ok: z.literal(true), answered: z.literal("change-usage"), value: ChangeUsageSchema }),
+  z.object({ id: z.number(), ok: z.literal(true), answered: z.literal("thread-history"), value: ThreadFileHistorySchema }),
   z.object({ id: z.number(), ok: z.literal(true), answered: z.literal("resolve-files"), value: z.array(PostedResolutionSchema) }),
   z.object({ id: z.number(), ok: z.literal(true), answered: z.literal("moved-paths"), value: PostedMoveSchema.nullable() }),
   z.object({ id: z.number(), ok: z.literal(true), answered: z.literal("shares"), value: PostedSharesSchema }),
@@ -239,6 +242,14 @@ export class JournalReader {
   /** Every Thread's changes made since `since` (`changeUsage`): three scans of the journal's window of entries. */
   changeUsage(since: number): Promise<ChangeUsage> {
     return this.answer("change-usage", (id) => ({ id, kind: "change-usage", since }), (value) => value)
+  }
+
+  /**
+   * A Thread's file history for a move to carry (`threadHistory`): every call and write it made, read here because on
+   * the person's journal it held the host's thread 60 to 750 ms a move.
+   */
+  threadHistory(thread: string, now: number): Promise<ThreadFileHistory> {
+    return this.answer("thread-history", (id) => ({ id, kind: "thread-history", thread, now }), (value) => value)
   }
 
   /** The worker's answer to `kind`, its shape checked as it arrived (`ReplySchema`), as `read` makes of it; any other reply rejects. */

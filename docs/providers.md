@@ -345,7 +345,13 @@ person (a seventh of the cores and a fifth of memory where they work at it,
 less on a headless box), less room for a few builds, divided by what a Fin
 costs there, its light cores and memory outside builds, learned per harness
 on that machine (`FinCostModel`, 75th percentiles moving over days, priors
-from 2026-11-03: 0.35 core, 0.8 GB, builds 6 cores and 3 GB). That is 17 on
+from 2026-11-03: 0.35 core, 0.8 GB, builds 6 cores and 3 GB). Memory is the
+physical footprint of the Fin's process tree (`physicalFootprints`:
+`ri_phys_footprint` on macOS, `Pss` on Linux), which counts a shared binary
+once; summed resident sizes, which version 1 of `fin-cost.json` stored, read
+two to three times higher (a Claude Fin about 0.3 GB against 0.13 GB). A
+version 1 file's memory estimates are scaled once, per harness, by its first
+reading's footprint over its resident sum; its cores are kept. That is 17 on
 a 14-core, 36 GB Mac, 2 on a 2 vCPU 8 GB box, and at most `DEVICE_CEILING`
 (64). When memory or swap runs short or disk falls below the worktree
 reserve, admission immediately limits this device to one Fin and one
@@ -367,8 +373,9 @@ load average, and the person's own work, the busy cores the Fins' own
 processes weren't measured to take, presses only while it leaves fewer idle
 cores than their reserve: on 2026-11-05 six short `git status` at a time
 held this 14-core Mac's load at 18 with 5 cores idle. Every Mako app check holds
-one of the builds capacity keeps room for (`BuildSlots`). A suite started
-directly by a harness shell runs outside those slots. What's shared (the
+one of the builds capacity keeps room for (`BuildSlots`). A build or test run
+an agent starts from its own shell goes through the build lane at its call's
+gate instead (below). What's shared (the
 device's room for Fins, its build slots, a base to land on) speaks one
 vocabulary (`contracts/leases.ts`): a holder, a hold limit, release when the
 work ends, and a line served by priority class, then round robin across
@@ -395,9 +402,9 @@ can fix a number per device instead of Auto (Settings › Models), and
 while a Fin here holds a place or a start waits (`roomNeeded`, a `HostJobs`
 demand): an idle host reads no load and no process table. A start refused because
 this device is full says its usual number and why it's lower now, and how it comes back
-(`FinCapacity.lowered`, `placeFull`): "6 Fins are at work here, and this device takes 1
+(`FinCapacity.lowered`, `placeFull`): "6 Fins are at work on this device, and it takes 1
 at once for now, not its usual 7: memory pressure; it takes one more every 10 seconds
-once that clears". A memory, swap or disk shortage drops the number to 1 on the first
+once that clears. 5 past it: …". A memory, swap or disk shortage drops the number to 1 on the first
 reading and gives back one place per healthy 10 s look; the slower governor only lowers it
 to half (`test-fin-capacity.ts`). The one other
 reader is the warm providers' watch, which reads memory pressure alone while
@@ -916,6 +923,62 @@ so a `wait` start and what waits `after` it hold
 (`test:fin-turn-ends`; `AgentsDeps.reportAsks`, which `AgentsWorld` leaves
 off unless a test passes `reportAsks`, so a script of one turn per Fin keeps
 its subject).
+
+### The build lane
+
+Builds several agents start at once are what push a Mac into compression,
+swap and jetsam, not the agents: three `tsgo` type checks held 12.3 GB on a
+36 GB Mac, and agent commands peaked at 8 GB within an hour. So a build or
+test run an agent starts from its shell takes a slot at the call's gate,
+before it runs (`BuildLane`, `conversations/build-lane.ts`). A shell line is a
+build when any of its commands is one `buildProcess` reads as a build, or a
+package's build tool run through its runner (`npx tsc`, `pnpm exec vitest`):
+`buildCommand`.
+
+- **With room nothing waits.** The only build goes without a look at the
+  machine. Past it, a build goes at once while free memory (`freeMemory`:
+  macOS's `kern.memorystatus_level`, Linux's `MemAvailable`), less what each
+  running build may still take before its measured peak
+  (`FinCost.buildMemoryBytes`, less what its processes hold now,
+  `buildBytes`), less a margin of a sixteenth of memory, still holds one more
+  peak (`buildFits`). Builds asking together go in one at a time, each reading
+  the room after the one before took its slot. A machine read short of memory in the last half minute
+  takes no second build. Where free memory can't be read, capacity's build
+  count is the bound. The app checks' slots count as running builds.
+- **Without room it waits, bounded.** It waits in line until a slot frees,
+  a look every 2 s finds room, or 3 minutes pass (`BUILD_WAIT_MOST_MS`), and
+  then runs anyway. Its row says so: "Waiting to run npm run typecheck · for a
+  build slot · 2 running" (`build-wait`).
+- **One slot per call tree.** A conversation that holds a slot passes again at
+  once, so a build that runs a build, a subagent's build or a second call of
+  the same turn takes no second slot and never waits on its own.
+- **Released when the call ends.** A post hook, or the stream's finished
+  command for a harness without one (Codex), frees the slot; a slot whose end
+  is never heard frees after 15 minutes. A build sent to the background frees
+  its slot when its call returns, and the memory it holds is what the next
+  look reads.
+
+Each harness's way in says how long its hook may be held, so a wait always
+ends before the harness gives up on Mako: Claude's in-process PreToolUse
+callback (timeout 200 s), Codex's, Devin's and agy's command hooks before a
+call (`curl -m 200`, posting to `/calls/<event>?wait=180000`; Codex gives a
+PreToolUse hook 600 s by default), OpenCode's plugin (OpenCode sets no timeout
+of its own), Grok's `pre_tool_use` client hook over ACP (200 s), and any ACP
+agent's permission ask before a command (`kind: "execute"`), whose allowed
+answer waits. Cursor's shell runs inside its SDK's child process, which has no
+hook that can wait, so its builds aren't gated.
+
+`npm run test:build-lane` holds the rule and the waits on a fake machine and
+clock. `scripts/prove-build-lane-live.ts` runs three real Claude Code CLIs
+through Mako's driver against the scripted model, each type checking its own
+scratch checkout at once: `alone` measures one check, `room` lets the lane
+read this machine, and `short` a stand-in with a given room to spare. On a
+36 GB Mac with room, all three started at once and held 10.4 GB together; with
+room for two, the third waited 37 s for a slot and the three held 8.6 GB at
+most. `scripts/prove-antigravity-hooks-live.ts` holds a build on real agy
+through Mako's conversation server while the lane finds no room: its hook
+waited 16 s, past the 8 s agy's hooks once had, and the build ran once room
+freed.
 
 A wait armed by a Fin records the request that armed it (`originRequest`).
 When that turn completes without a report, Mako keeps the wait's description
@@ -1450,13 +1513,27 @@ and why each queued one waits (`StatusWait`: a slot, the limit, its device,
 Fins it starts after, or a start held for it to decide); the Fins that aren't
 idle or done named, at most `STATUS_LISTED`, with location, age, quiet time,
 questions and failures. It includes its tree's running
-budget and this device's Fins at once; once Fins may start in the cloud, the
+budget and this device's Fins at once (`room`); once Fins may start in the cloud, the
 account's machines running of how many its plan and spend ceiling allow, as
 the account's last reading says (`room.machines`, `CloudFinLimits.running`);
 what the Shiver spent by model and
 billing route (`BillingRoute`: subscription, API key, or unknown); each
 harness it runs on with what's left of the window that runs out first, its
 reset and how old the reading is; and its own context left.
+
+Every count of Fins at work counts one thing (`DeviceRoom`, `Agents.occupies`): a Fin whose turn runs now
+(launching, sent, running, or a retry Mako sends itself) and that isn't waiting on the person. Only those hold a
+place. `room.tree.running` counts them under the caller at any depth and place, as `agents_list`'s tree does;
+`room.here` (and a start's `atOnce`) counts every Thread's on this device with what it runs for another place
+(`others`, `lent`), against the number read once for that answer (`Agents.deviceRoom`). A Fin that shows as
+working with no turn running, a lead waiting on its own Fins, a wait it armed, a command it left running, its move,
+holds no place, or a lead's Fins would wait for it: `room.tree.waiting` counts those apart. `fins` is only the
+caller's own Fins, by state. The number moves while Fins run (pressure lowers it a step at a time, and the
+harnesses at work set what a Fin costs), while Fins at work keep going and a Fin given new work goes on without
+waiting for room, so `working` can pass `of`: `room.here.why` then says so, in the words a refused or queued start
+says (`deviceRoomWords`, `test:fin-counts`). On 2026-12-20 a lead read 3, 8 and "9 of 5" from one status and "8 of
+the 7" from a refusal a minute apart: its own Fins by state, its tree, every Thread's Fins with lent work, and a
+number that had dropped, none of which said so.
 
 Both MCP servers leave account labels out of status. The default skips
 routine progress and completion reports, PRs, per-Fin models and spend by
@@ -3217,6 +3294,38 @@ its open files are listed under `node`. Store writes are seeded from
 `updatedAt` at boot so the first paint after a restart is right.
 `scripts/test-thread-activity.ts` covers the promotion, settle, and identity
 rules.
+
+## Processes a conversation runs
+
+Each harness's own process is most of what a conversation costs in memory, so a launch starts no more of them than
+the harness needs. `npx tsx scripts/bench-harness-sessions.ts <harness> <N>` measures N conversations of one harness
+at once through its live driver, each in a sealed home against the scripted model: the process tree's footprint
+(macOS's `phys_footprint`, which counts a binary's shared text once where RSS counts it in every process) and CPU at
+rest, its peak during a turn, where it rests after ten turns, and how long opening, a turn and a resume take.
+
+**Antigravity** runs one `agy acp --app-data-dir <folder>` per conversation and nothing beside it. Until 2026-12-20
+it also passed `--process-per-session`, with which agy started two `acp --worker` processes for each session beside
+the one Mako runs anyway. Measured on agy 1.5.32, 2026-12-20, on a loaded machine (load average 25–40 on 14 cores):
+
+| Conversations | Footprint at rest | After 10 turns | Processes | CPU seconds to open | Open, median | Resume |
+|---|---|---|---|---|---|---|
+| 4, with the flag | 1,182 MB | 1,408 MB | 12 | | 949 ms | 466 ms |
+| 4, without | 447 MB | 648 MB | 4 | | 481 ms | 217 ms |
+| 8, with the flag | 2,349–2,367 MB | 2,810–2,830 MB | 24 | 4.8 | 0.87–1.30 s | 384–438 ms |
+| 8, without | 880–889 MB | 1,311–1,382 MB | 8 | 1.6–2.4 | 0.47–1.50 s | 193–837 ms |
+
+Turn medians were 0.40 s at 4 either way and 0.46–0.55 s with the flag against 0.60–1.24 s without at 8, with
+the run-to-run spread larger than the difference. The work agy does is the same: a session's log is the server's
+(`AgyLiveFiles` reads it when no worker log names the session), its commands lead their own process groups under
+`agy acp` instead of under a worker, and a process's life is still its conversation's, so the Agent Platform
+process-age limit (`AGENT_PLATFORM_LIFETIME`) is unchanged.
+
+**OpenCode** runs one `opencode serve --stdio` per conversation. OpenCode migrates its database as a server starts,
+without a lock, so servers started at once against a database that doesn't exist yet fail: 8 at once in a new home
+lost 2 to 6 of them in every run on 2.5.1 (2026-12-20), each exiting with code 1 on "table `account_state` already
+exists". Once one server had started there, 8 at once started every time. So the first start of a build against a
+database in a host's life goes alone and the rest wait for it to be ready (`OpenCodeFirstStarts`), then start
+together; `npx tsx scripts/prove-opencode-first-starts-live.ts --opencode <opencode>` starts 8 at once in a new home.
 
 ## Starting a Fin only with evidence
 

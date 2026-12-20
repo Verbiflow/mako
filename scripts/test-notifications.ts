@@ -964,6 +964,35 @@ assert.equal(notificationHeadline("finished", "Codex", []), "Codex finished")
 }
 
 {
+  // The rail's unread dot says what the banner says: a turn that ended with an answer for the person. An old Apex wore
+  // "Answer ready to review" for days after the person stopped its turn from another device, so this window, not
+  // showing it, read the stop as an answer; a wake its Apex answered with no words marked it the same way.
+  reset()
+  const fake = fakeEnvironment()
+  fake.setFocused(false)
+  const uninstall = installNotificationEnvironment(fake.env)
+  const path = "/sessions/dot.jsonl"
+  const dot = () => threadsStore.get().attention[path]
+  const resting = (overrides: Partial<LiveAcpConversation>) => liveConversation({ key: "dot", threadPath: path, ...overrides, session: { ...liveConversation().session, id: "dot", ...overrides.session } })
+  for (const lastStop of ["interrupted", "cancelled", "aborted"]) {
+    syncThreadStatus(resting({ revision: 40, session: { ...liveConversation().session, lastStop } }), "running")
+    assert.equal(dot(), undefined, `a turn that ended ${lastStop} is no answer to read`)
+  }
+  const wake = { id: "wake-dot", createdAt: 1, text: "From your Fins", attachments: [], status: "completed" as const, digest: { notices: [] } }
+  syncThreadStatus(resting({ revision: 41, requests: [wake], blocks: [{ type: "user", text: "From your Fins", requestId: "wake-dot" }, { type: "tool", id: "w", title: "wait", status: "completed" }] }), "running")
+  assert.equal(dot(), undefined, "a wake that said nothing to the person leaves no dot")
+  syncThreadStatus(resting({ revision: 42, session: { ...liveConversation().session, lastStop: "interrupted" } }), "running", undefined, "hydrate")
+  assert.equal(dot(), undefined, "nor does a stopped turn read again after a reconnect")
+  assert.equal(notificationsStore.get().items.length, 0, "and none of them was said")
+  syncThreadStatus(resting({ revision: 43, blocks: [{ type: "user", text: "go" }, { type: "text", text: "Merged." }] }), "running")
+  const answered = dot()
+  assert.equal(answered?.kind === "review" && answered.unread, true, "a turn that answered is one to read")
+  assert.equal(notificationsStore.get().items.length, 1, "said once, with its dot")
+  markAllSeen()
+  uninstall()
+}
+
+{
   // Fins' asks on one Apex within ten seconds of each other are one announcement, each still an item of its own.
   reset()
   const fake = fakeEnvironment()

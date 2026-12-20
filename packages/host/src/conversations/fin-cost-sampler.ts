@@ -1,4 +1,6 @@
 import { basename } from "node:path"
+import type { ProcessFootprint } from "../base/process-footprint.js"
+import { shellLine } from "../contracts/native-calls.js"
 import type { ProcessRow } from "../usage/index.js"
 
 /** A Fin at work on this device: the conversation whose provider processes are its own, and its harness. */
@@ -18,8 +20,10 @@ export interface FinCostReading {
   harness: string
   /** CPU seconds per second its processes spent over the window. */
   cores: number
-  /** Its processes' resident memory now. */
+  /** What its processes hold now: their physical footprint, each one's resident size where that can't be read. */
   memoryBytes: number
+  /** Their resident sizes summed, which count a shared binary once per process: what readings were before footprint. */
+  residentBytes?: number
   /** One of its processes was a build or a test run (`buildProcess`). */
   build?: boolean
 }
@@ -28,6 +32,8 @@ export interface FinCostSamplerDeps {
   /** Every process on the machine now (`readProcessTable`). */
   table(): Promise<ProcessRow[]>
   owned(): readonly OwnedProcess[]
+  /** Each process's physical footprint (`physicalFootprints`); without it, or for a process it leaves out, resident size. */
+  footprints?(pids: readonly number[]): Promise<ReadonlyMap<number, ProcessFootprint>>
   now?(): number
 }
 
@@ -36,7 +42,7 @@ const LEAST_WINDOW_MS = 1_000
 
 /**
  * What each Fin at work costs, read from the process table: its provider's processes and everything they started
- * (shells, MCP servers, what the agent ran), their resident memory now and the CPU time they spent since the last
+ * (shells, MCP servers, what the agent ran), their physical footprint now and the CPU time they spent since the last
  * reading, per harness, each reading marked when a build or test ran in it. The first reading only sets the window;
  * a Fin whose provider isn't running yet gives none. A process that started and ended between two readings isn't
  * seen, so a build of many short compiler processes reads lower than it ran.
@@ -72,24 +78,53 @@ export class FinCostSampler {
       if (pids) pids.push(owned.pid)
       else roots.set(owned.owner, [owned.pid])
     }
-    const readings: FinCostReading[] = []
-    for (const fin of fins) {
+    const trees = fins.flatMap((fin) => {
       const tree = subtree((roots.get(fin.conversation) ?? []).flatMap((pid) => byPid.get(pid) ?? []), children)
-      if (!tree.length) continue
+      return tree.length ? [{ fin, tree }] : []
+    })
+    // Every Fin's processes in one read.
+    const footprints = trees.length && this.#deps.footprints
+      ? await this.#deps.footprints(trees.flatMap(({ tree }) => tree.map((row) => row.pid))).catch(() => undefined)
+      : undefined
+    const readings: FinCostReading[] = []
+    for (const { fin, tree } of trees) {
       let spent = 0
       let memoryBytes = 0
+      let residentBytes = 0
       let build = false
       for (const row of tree) {
         const before = last.cpu.get(row.pid)
         // A process new since the last reading spent all its time in this window.
         spent += Math.max(0, row.cpuSeconds - (before ?? 0))
-        memoryBytes += row.rssKb * 1024
+        residentBytes += row.rssKb * 1024
+        memoryBytes += footprints?.get(row.pid)?.bytes ?? row.rssKb * 1024
         build ||= buildProcess(row.command)
       }
-      readings.push({ harness: fin.harness, cores: spent / elapsed, memoryBytes, ...(build && { build: true }) })
+      readings.push({ harness: fin.harness, cores: spent / elapsed, memoryBytes, residentBytes, ...(build && { build: true }) })
     }
     return readings
   }
+}
+
+/**
+ * What the builds running in each of `conversations`' process trees hold now, from one process table: every build
+ * process (`buildProcess`) and all it started, each counted once. A conversation with no build running reads 0.
+ */
+export function buildBytes(rows: readonly ProcessRow[], owned: readonly OwnedProcess[], conversations: readonly string[]): Map<string, number> {
+  const byPid = new Map(rows.map((row) => [row.pid, row]))
+  const children = new Map<number, ProcessRow[]>()
+  for (const row of rows) {
+    const siblings = children.get(row.ppid)
+    if (siblings) siblings.push(row)
+    else children.set(row.ppid, [row])
+  }
+  const found = new Map<string, number>()
+  for (const conversation of conversations) {
+    const roots = owned.flatMap((process) => process.owner === conversation ? byPid.get(process.pid) ?? [] : [])
+    const builds = subtree(roots, children).filter((row) => buildProcess(row.command))
+    found.set(conversation, subtree(builds, children).reduce((sum, row) => sum + row.rssKb * 1024, 0))
+  }
+  return found
 }
 
 /** `roots` and every process under them, each once. */
@@ -132,4 +167,23 @@ export function buildProcess(command: string): boolean {
   if (executable.startsWith("python") && script === "pytest") return true
   const name = basename(script).replace(/\.(c|m)?js$/, "")
   return SCRIPT_BUILDS.has(name) || (RUNNERS.has(name) && args.slice(1, 3).some((word) => BUILD_VERBS.test(word)))
+}
+
+/** What runs a package's own tool by name: `npx tsc`, `bunx vitest`, `pnpm exec tsgo`, `yarn dlx jest`. */
+const TOOL_RUNNERS = new Set(["npx", "bunx", "pnpx"])
+const RUNNER_EXEC = new Set(["exec", "dlx", "x"])
+
+/**
+ * Whether a shell call an agent is about to run starts a build or a test run: any of its simple commands
+ * (`cd app && npm run typecheck | tail`, `bash -lc 'cargo test'`) that `buildProcess` reads as one, or a package's
+ * build tool run through its runner (`npx tsc`, `pnpm exec vitest`), which `ps` shows as the tool itself.
+ */
+export function buildCommand(line: string): boolean {
+  return shellLine(line).segments.some(({ argv }) => {
+    if (buildProcess(argv.join(" "))) return true
+    const program = basename(argv[0] ?? "")
+    const rest = argv.slice(1).filter((word) => !word.startsWith("-"))
+    const tool = TOOL_RUNNERS.has(program) ? rest[0] : RUNNERS.has(program) && RUNNER_EXEC.has(rest[0] ?? "") ? rest[1] : undefined
+    return tool !== undefined && (SCRIPT_BUILDS.has(basename(tool)) || NATIVE_BUILDS.has(basename(tool)))
+  })
 }

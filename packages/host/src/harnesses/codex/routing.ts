@@ -1,3 +1,4 @@
+import { BUILD_HOOK_SECONDS, buildWaitUrl } from "../../contracts/build-gate.js"
 import type { JsonObject } from "../../contracts/json.js"
 import type { RoutedThread } from "../../contracts/native-routing.js"
 import { hostLog } from "../../base/host-log.js"
@@ -39,13 +40,19 @@ const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`
  * 0.164.0 and 0.166.0 against a scripted model (2026-11-03): a deny is what
  * the model reads (`Command blocked by PreToolUse hook: …`) and the command
  * never runs; a note without a decision arrives as a developer message. A
- * hook that can't reach Mako fails, and the call goes on.
+ * hook that can't reach Mako fails, and the call goes on. The shell's hook
+ * may be held while a build waits for its slot: Codex gives a PreToolUse
+ * hook the timeout it's configured with (600 s by default, uncapped), so
+ * the bound is the lane's, not Codex's.
  */
 export function codexCallsConfig(conversation: string, gate: CodexCallGate | undefined): JsonObject {
   if (!gate) return {}
-  const handler = { type: "command", command: `curl -s -m 8 -X POST --data-binary @- -H ${quote(`Authorization: Bearer ${gate.token}`)} ${quote(gate.url)}`, timeout: 10 }
+  const post = (url: string, seconds: number) => ({ type: "command", command: `curl -s -m ${seconds} -X POST --data-binary @- -H ${quote(`Authorization: Bearer ${gate.token}`)} ${quote(url)}`, timeout: seconds + 2 })
+  // The shell's hook may be held while a build waits for room (`BuildGate`), so it says how long and waits that long.
+  const handlers = [post(buildWaitUrl(gate.url), BUILD_HOOK_SECONDS), post(gate.url, 8)]
   const state: JsonObject = {}
   const groups = CODEX_GATED.map((matcher, group) => {
+    const handler = handlers[group]!
     const hash = codexHookHash("PreToolUse", matcher, handler)
     if (hash) state[codexHookKey(SESSION_FLAGS, { sourceId: SESSION_FLAGS, event: "PreToolUse", group, handler: 0 })] = { trusted_hash: hash }
     return { matcher, hooks: [handler] }

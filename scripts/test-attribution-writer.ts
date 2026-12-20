@@ -62,7 +62,7 @@ test("the host opens only committed read connections, even when it owns the jour
   let journal: Awaited<ReturnType<typeof openAttribution>> | undefined
   try {
     journal = await openAttribution(dependencies(root))
-    assert.equal(journal.status().sharing.role, "owner")
+    assert.equal(journal.sharing().role, "owner")
     assert.ok(opened.length > 0)
     assert.ok(opened.every(Boolean), "no host connection can write")
   } finally {
@@ -163,7 +163,7 @@ test("a stopping host commits a turn that ends while its calls drain", async () 
   const calls = new HostCallLifetime(scope)
   const deps = { ...dependencies(root), placement: () => ({ thread: "drain-thread", session: "session" }) }
   const journal = await scope.run(() => openAttribution(deps))
-  const path = journal.status().journal.path
+  const path = journal.sharing().path
   let release!: () => void
   let entered!: () => void
   const gate = new Promise<void>(resolve => { release = resolve })

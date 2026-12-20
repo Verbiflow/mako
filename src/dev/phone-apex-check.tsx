@@ -142,6 +142,8 @@ const client: WebClient = Object.assign(Object.create(WebClient.prototype), {
       void hydrateLive(conversation).finally(() => syncingStore.set({ conversation: undefined }))
       return () => undefined
     },
+    // A waiting card reads its Session in place (`WebConversations.peek`); the scene's are in the store already.
+    peek: () => () => undefined,
   }),
 })
 // The started client's app follower, as its constructor makes it.

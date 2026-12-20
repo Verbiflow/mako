@@ -170,6 +170,11 @@ export interface McpServerOrigin {
   enabled?: boolean
   /** On Mako's list, signed in: it follows the account, so it's on every device and a removal reaches them all. */
   everyDevice?: true
+  /**
+   * On Mako's list, a stdio server: whether it runs once for every Thread on this device, which every harness reaches
+   * through Mako's endpoint (`McpProxy`), or once for each harness session, which each harness starts itself.
+   */
+  shared?: boolean
 }
 
 export interface McpServerRecord extends McpServerDefinition {
@@ -208,6 +213,8 @@ export type McpListServer = {
 export type McpListChange =
   | { action: "put"; server: McpListServer; replaces?: string }
   | { action: "enable"; name: string; enabled: boolean }
+  /** A stdio server: whether it runs once for every Thread on this device, or once for each harness session. */
+  | { action: "share"; name: string; shared: boolean }
   | { action: "remove"; name: string }
   /** One secret's value for a server on the list; `null` forgets it. Never read back. */
   | { action: "secret"; name: string; secret: string; value: string | null }
