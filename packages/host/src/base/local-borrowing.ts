@@ -18,6 +18,7 @@ import {
   type Borrower,
   type Borrowing,
   type BrokerInput,
+  type BrokerStepResult,
   type Capability,
   type Grant,
   type Kind,
@@ -292,6 +293,11 @@ export class LocalBorrowing implements Borrowing {
     if (input.type === "borrow" && !kept.state.devices[this.device]?.online) kept.state = step(kept.state, { type: "device", device: this.device, online: true, at: input.at }).state
     const result = step(kept.state, input)
     kept.state = result.state
+    return this.#follow(kept, input, result)
+  }
+
+  /** A step's effects: its log lines and pushes kept for the change, and its asks to this broker's sources answered. */
+  async #follow<R extends BrokerStepResult>(kept: Kept, input: BrokerInput, result: R): Promise<R> {
     const asks: SourceAsk[] = []
     this.#collect(result.effects, asks)
     for (const ask of asks) {
