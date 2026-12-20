@@ -36,7 +36,9 @@ try {
   console.log("ok  Mako's list keeps its servers, refuses a secret and Mako's own names, renames and switches")
 
   // Every harness gets the list's servers; one whose own file has the name keeps its own; one switched off reaches none.
+  // A stdio server each harness session starts itself, as the person chose for this one, goes through the projection.
   await list.change({ action: "enable", name: "linear", enabled: true })
+  await list.change({ action: "share", name: "files-local", shared: false })
   await list.change({ action: "put", server: { name: "off", enabled: false, secrets: [], transport: "http", url: "https://example.com/off" } })
   const listed = await list.definitions()
   const clean: McpRegistrySnapshot = { cwd: root, generatedAt: 0, providers: [], servers: mergeMcpDefinitions(listed) }
@@ -65,6 +67,20 @@ try {
   assert.ok(!reachableMcpServers(keyed, "codex", ["stdio", "http"]).some((server) => server.name === "keyed"), "and not while one is missing")
   await assert.rejects(list.change({ action: "put", server: { name: "twice", enabled: true, secrets: ["KEY", "key"], transport: "stdio", command: "x", args: [] } }), /named once/)
   console.log("ok  a server that names a secret reaches harnesses only through Mako's endpoint")
+
+  // A stdio server that runs once for every Thread is handed to no harness to start: every launch reaches the one
+  // process through Mako's endpoint, as a server that names a secret does.
+  await list.change({ action: "share", name: "files-local", shared: true })
+  const shared: McpRegistrySnapshot = { cwd: root, generatedAt: 0, providers: [], servers: mergeMcpDefinitions(await list.definitions()) }
+  assert.equal(shared.servers.find((server) => server.name === "files-local")?.origins[0]?.shared, true, "its card says it's shared")
+  for (const harness of ["claude", "codex", "grok"]) {
+    assert.ok(!projectedMcpServers(shared, harness, ["stdio", "http"]).some((server) => server.name === "files-local"), `${harness} isn't handed its command`)
+    assert.ok(reachableMcpServers(shared, harness, ["stdio", "http"]).some((server) => server.name === "files-local"), `${harness}'s menu still offers it`)
+  }
+  assert.ok(!acpMcpServers(shared, "grok", ["stdio", "http", "sse"]).some((server) => server.name === "files-local"))
+  assert.ok(!(("files-local") in z.record(z.string(), z.json()).parse(codexMcpConfig(shared).mcp_servers)))
+  assert.deepEqual(list.served().map((server) => server.name), ["files-local", "keyed"], "every launch is served it through Mako")
+  console.log("ok  a stdio server that runs once for every Thread reaches harnesses only through Mako's endpoint")
 
   // A project folder of several repositories was kept by its path before it had a portable identity. A server kept so
   // still reaches its Threads, in the folder or any of its repositories, now that they're named by the identity.

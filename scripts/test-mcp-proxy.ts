@@ -158,8 +158,9 @@ async function shared(): Promise<void> {
   assert.ok(list.shares((await list.server("shared"))!), "a server of every Thread is shared by default")
   assert.ok(!list.shares({ name: "project", enabled: true, secrets: [], project: "github.com/example/project", transport: "stdio", command: "node", args: ["server.js"] }), "a project's server isn't")
   assert.ok(!list.shares({ name: "relative", enabled: true, secrets: [], transport: "stdio", command: "node", args: ["./server.js"] }), "nor one that names a path in the checkout")
-  const shares = list.shares.bind(list)
-  list.shares = (server) => server.name !== "per-thread" && shares(server)
+  await list.change({ action: "share", name: "per-thread", shared: false })
+  // A server with no values that runs once for every Thread is served through Mako too, rather than handed to each harness.
+  await list.change({ action: "put", server: { name: "plain", enabled: true, secrets: [], transport: "stdio", command: process.execPath, args: [fixture] } })
 
   const sessions: Client[] = []
   const heard: string[] = []
@@ -177,7 +178,7 @@ async function shared(): Promise<void> {
 
   const first = endpoint.mint("shared-1", conversation)
   const second = endpoint.mint("shared-2", other)
-  assert.deepEqual(first.servers?.map((server) => server.name), ["local", "per-thread", "shared"])
+  assert.deepEqual(first.servers?.map((server) => server.name), ["local", "per-thread", "plain", "shared"])
   const one = await connect(first, "shared", "one")
   const two = await connect(second, "shared", "two")
   const a = await said(one)
@@ -187,6 +188,9 @@ async function shared(): Promise<void> {
   assert.equal(a.cwd, homedir(), "a server of every Thread starts in the person's home, not one Thread's checkout")
   const running = proxy.running().find((each) => each.name === "shared")
   assert.deepEqual({ grants: running?.grants, sessions: running?.sessions }, { grants: 2, sessions: 2 })
+  const plain = await connect(first, "plain", "plain")
+  assert.notEqual((await said(plain)).pid, a.pid, "a server with other values is another process")
+  assert.equal(proxy.running().filter((each) => each.name === "plain").length, 1)
   console.log("ok  two Threads' grants share one process of a server of every Thread, each through a session of its own")
 
   const p1 = await connect(first, "per-thread", "p1")
@@ -232,5 +236,5 @@ async function shared(): Promise<void> {
   await Promise.all(sessions.map((each) => each.close().catch(() => undefined)))
   await list.change({ action: "remove", name: "shared" })
   await list.change({ action: "remove", name: "per-thread" })
-  list.shares = shares
+  await list.change({ action: "remove", name: "plain" })
 }

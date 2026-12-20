@@ -17,6 +17,7 @@ import { parseMcpDefinition, type McpDiscoveredDefinition } from "./mcp-registry
  * reaches every harness Mako launches, as origin provider `mako`. One with no secret goes through the same projection
  * as a server another harness's file holds (`projectedMcpServers`); one that names secrets is served through Mako's
  * own endpoint (`McpProxy`), which fills their values, so no harness's config, command line or environment holds one.
+ * So is a stdio server that runs once for every Thread (`shares`), which one process serves for every launch.
  * The file is read once and kept in memory, and the names of the saved values on the first discovery that needs them;
  * only this module writes either, so a launch reads nothing more than it did.
  */
@@ -229,7 +230,7 @@ export class McpList {
    */
   served(cwd?: string): McpListServer[] {
     const keys = cwd === undefined ? [] : this.#projectsNow.get(cwd) ?? []
-    return this.#with(this.#current).filter((server) => server.enabled && throughMako(server) && this.#missingNow(server).length === 0 && this.#reaches(server, keys))
+    return this.#with(this.#current).filter((server) => server.enabled && this.servedByMako(server) && this.#missingNow(server).length === 0 && this.#reaches(server, keys))
   }
 
   /**
@@ -255,6 +256,14 @@ export class McpList {
     }
     this.checkEnrollment(scope)
     return missing.length ? { missing } : { values }
+  }
+
+  /**
+   * Whether launches reach a server through Mako's endpoint (`McpProxy`) rather than starting it from their own config:
+   * it names values, signs in, or runs once for every Thread (`shares`).
+   */
+  servedByMako(server: McpListServer): boolean {
+    return throughMako(server) || this.shares(server)
   }
 
   /** Whether a stdio server on the list runs once for every Thread: the person's choice, else `sharesByDefault`. */
@@ -307,6 +316,7 @@ export class McpList {
         provider: MAKO_LIST_PROVIDER, account: MAKO_LIST_PROVIDER, scope: "user", provenance: this.#scope.file, enabled: server.enabled,
         // Signed in, a server that follows the account is on every device's list, and its removal reaches them all.
         ...(this.#scope.prefix && !this.followed && followsAccount(server, homedir()) && { everyDevice: true as const }),
+        ...(server.transport === "stdio" && { shared: this.shares(server) }),
       },
     }))
   }

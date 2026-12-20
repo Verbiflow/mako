@@ -31,7 +31,7 @@ const RETURNED = ["content-type", "mcp-session-id", "mcp-protocol-version"] as c
 const SHARED_LINGER_MS = 60_000
 
 /** One list of servers a conversation reaches through Mako: Mako's own, or its Thread's (`ThreadServers`). */
-export type ServedList = Pick<McpList, "listed" | "served" | "values" | "signInKey"> & Partial<Pick<McpList, "enrollment" | "shares">>
+export type ServedList = Pick<McpList, "listed" | "served" | "values" | "signInKey"> & Partial<Pick<McpList, "enrollment" | "shares" | "servedByMako">>
 
 export interface McpProxyDeps {
   list: ServedList
@@ -87,7 +87,7 @@ export class McpProxy {
   /** The server `name` a conversation reaches: its Thread's own first, then Mako's list's. */
   async #find(conversationId: string, name: string): Promise<{ server: McpListServer; list: ServedList } | undefined> {
     for (const list of [this.#deps.threadList?.(conversationId), this.#deps.list]) {
-      const server = list && (await list.listed()).find((each) => each.name === name && each.enabled && (list !== this.#deps.list || throughMako(each)))
+      const server = list && (await list.listed()).find((each) => each.name === name && each.enabled && (list !== this.#deps.list || (list.servedByMako?.(each) ?? throughMako(each))))
       if (list && server) return { server, list }
     }
     return undefined
