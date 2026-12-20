@@ -1494,6 +1494,31 @@
 .web-reply-action:disabled {
   opacity: 0.6;
 }
+/*
+ * Under a finger every action under an answer takes a 44 px target that reaches into the space around it, so the line
+ * stays as tall as it looks: Copy answer and Fork (36 px drawn), and the changes line's Review and Undo, which are
+ * words in a line of text and drew a 20 px target each, a few points apart.
+ */
+@media (pointer: coarse) {
+  .web-reply-action,
+  .web-app [data-review-turn],
+  .web-app [data-undo-turn] {
+    position: relative;
+  }
+  .web-reply-action::after,
+  .web-app [data-review-turn]::after,
+  .web-app [data-undo-turn]::after {
+    content: "";
+    position: absolute;
+  }
+  .web-reply-action::after {
+    inset: -4px 0;
+  }
+  .web-app [data-review-turn]::after,
+  .web-app [data-undo-turn]::after {
+    inset: -12px -8px;
+  }
+}
 
 @keyframes web-choices-in {
   from {
