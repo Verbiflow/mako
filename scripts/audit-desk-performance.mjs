@@ -24,7 +24,7 @@ import { parseArgs } from "node:util"
  * - stream: 240 batches of a long answer, one a frame, through the window's batch path (`applyLiveBatch`) into the
  *   open Thread: React commits and rendered components per batch, frame gaps, long tasks, script ms per batch.
  * - scroll: a wheel through a 300-turn transcript for four seconds: frame gaps and long tasks.
- * - surfaces: the terminal dock (⌘J), and the Changes surface, opened and painted.
+ * - surfaces: the Output dock (⌘J), and the Changes surface, opened and painted.
  * - idle: ten seconds of a settled desk shown, then ten hidden (`visibilityState` said hidden, as a minimized window's
  *   is): timers, frames, observer callbacks and React commits that ran, task time, running animations. With `--dev`
  *   the timers are named by the module that set them.
@@ -772,7 +772,7 @@ const PHASES = {
         await act()
         return watching
       }
-      const terminal = await timeTo(".xterm-rows, .xterm-screen", async () => {
+      const output = await timeTo("[data-output-panel]", async () => {
         const params = { key: "j", code: "KeyJ", windowsVirtualKeyCode: 74, modifiers: 4 }
         await desk.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...params })
         await desk.send("Input.dispatchKeyEvent", { type: "keyUp", ...params })
@@ -780,7 +780,7 @@ const PHASES = {
       await wait(800)
       const changes = await timeTo("[data-changes-header]", () => desk.evaluate("window.__deskPerf().then(({ stage }) => (stage.open('changes'), true))"))
       desk.close()
-      runs.push({ terminalMs: terminal, changesMs: changes })
+      runs.push({ outputMs: output, changesMs: changes })
     }
     return medians(runs)
   },

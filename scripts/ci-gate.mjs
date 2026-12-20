@@ -94,7 +94,8 @@ export const STEPS = [
   [1, "npm run -s test:search-keys"],
   [8, "npm run test:transcript"],
   [3, "npm run test:transcript-events"],
-  // Run on a transcript's shell blocks: which blocks get it, and the shell of the Thread's folder that takes the command.
+  // The stage and composer: layout, the file tree, test files, Git's next step, opening a Thread, composer settings and
+  // capabilities, model readings, session identity and the window's preferences.
   [12, "npm run test:stage"],
   // The highlight pool's workers: an abandoned render's end after the idle wait, a held view's stay, the last view's leaving ends them.
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-idle-pool.ts"],
