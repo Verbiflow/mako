@@ -35,7 +35,9 @@ import {
   NAVIGATOR_WIDTH,
   TurnNavigator,
 } from "@/components/transcript/turn-navigator"
-import { useNavigatorPrompts } from "@/components/transcript/navigator-prompts"
+import { holdsWholeWords, navigatorWords, useNavigatorPrompts, type NavigatorPrompt } from "@/components/transcript/navigator-prompts"
+import { promptBefore } from "@mako/host/contracts/prompt-index"
+import { readPromptWords, releasedPromptPlace, usePromptIndex, wantPromptIndex } from "@/state/prompt-index"
 import {
   exchangeRequests,
   LEAD_EXCHANGE_ID,
@@ -48,7 +50,7 @@ import {
   turnRequest,
   type Exchange as ExchangeData,
 } from "@/lib/exchanges"
-import type { PromptAuthors } from "@/state/person-prompts"
+import { indexedPromptWords, type PromptAuthors } from "@/state/person-prompts"
 import type { CarriedHistory, MakoPrompt, TurnStop } from "@/state/prompt-delivery"
 import { cn } from "@/lib/utils"
 import { ArrowDownIcon } from "lucide-react"
@@ -105,6 +107,8 @@ const LOAD_AHEAD = 720
  * large session.
  */
 const INITIAL_TURNS = 30
+/** How long a question a navigator jump landed on stays marked (`data-landed`). */
+const LANDED_MS = 1600
 const MORE_TURNS = 30
 /**
  * How many of those turns are drawn in the commit that opens a conversation, before the pane has been measured, and
@@ -911,6 +915,8 @@ function Timeline({
 
   const restoringReader = useRef<ScrollAnchor | null>(null)
   const pendingJump = useRef<string | null>(null)
+  /** The question a navigator jump asked for: its landing marks it (`data-landed`). */
+  const flashNext = useRef<string | null>(null)
   const persistentPane = useContext(TranscriptPaneContext)
   const paneKey = persistentPane ?? readerPane
   const bookmarkRestore = useRef<TranscriptReading["anchor"]>(undefined)
@@ -2292,6 +2298,14 @@ function Timeline({
     const node = viewport.current
     if (!node) return
     element.scrollIntoView({ behavior: "auto", block: "start" })
+    // A jump from the navigator marks where it landed for a moment, so the eye finds the question it asked for.
+    if (flashNext.current && element.getAttribute("data-exchange") === flashNext.current) {
+      flashNext.current = null
+      element.removeAttribute("data-landed")
+      void (element as HTMLElement).offsetWidth
+      element.setAttribute("data-landed", "")
+      setTimeout(() => element.removeAttribute("data-landed"), LANDED_MS)
+    }
     // Measurement reconciliation must no longer own the old index target.
     endSeek(node)
     readingAnchor.current = captureAnchor(node, [], false, element)
@@ -2414,21 +2428,77 @@ function Timeline({
     requestAnimationFrame(settle)
   }, [exchanges, hidden, mountedKeys, endSeek, owned, holdReader])
 
-  const navigation = useNavigatorPrompts(exchanges, promptAuthors)
+  // Every question before the pages this window holds, from the conversation's prompt index (`state/prompt-index.ts`).
+  const liveId = source.liveId
+  const promptIndex = usePromptIndex(liveId)
+  useEffect(() => {
+    if (liveId) wantPromptIndex(liveId)
+  }, [liveId, historyBlocks, historyBase])
+  const indexed = useMemo(() => {
+    if (!promptIndex || historyBlocks === undefined) return undefined
+    const start = { blocks: historyBlocks, base: historyBase ?? 0 }
+    return promptIndex.prompts.filter((prompt) => promptBefore(prompt.from, start))
+  }, [promptIndex, historyBlocks, historyBase])
+  const navigation = useNavigatorPrompts(exchanges, promptAuthors, indexed)
+  /** The question a jump is loading the page of, and the one the next landing marks. */
+  const [loadingId, setLoadingId] = useState<string>()
+  const farJump = useRef<string | null>(null)
   // Registered once: a stream renders the transcript every batch, and registering again each time sets every
   // command's reader (the palette) to work through the whole list.
-  const moving = useRef({ activeTurn, navigation, jump })
-  moving.current = { activeTurn, navigation, jump }
+  const moving = useRef({ activeTurn, navigation, jump, exchanges })
+  moving.current = { activeTurn, navigation, jump, exchanges }
   // The navigator's jump, the same function for the transcript's life: `jump` changes with every streamed batch, and the
-  // navigator, memoized on its props, would otherwise draw again for each.
-  const jumpTo = useCallback((id: string) => moving.current.jump(id), [])
+  // navigator, memoized on its props, would otherwise draw again for each. A question on a page not loaded yet is read
+  // back to first (`loadLiveHistoryTo`), and the jump lands once its turn is drawn (the effect below).
+  const jumpTo = useCallback((id: string) => {
+    const { navigation, jump, exchanges } = moving.current
+    flashNext.current = id
+    if (exchanges.some((exchange) => exchange.id === id)) {
+      farJump.current = null
+      setLoadingId(undefined)
+      jump(id)
+      return
+    }
+    const target = navigation.prompts[navigation.indexOf(id)]?.indexed
+    if (!target || !liveId) return
+    farJump.current = id
+    setLoadingId(id)
+    void import("@/state/live-recovery")
+      .then(({ loadLiveHistoryTo }) => loadLiveHistoryTo(liveId, target.from))
+      .catch(() => false)
+      .then(() => {
+        // Landed, or the history couldn't reach it: either way nothing is loading any more.
+        if (farJump.current !== id) return
+        requestAnimationFrame(() => {
+          if (farJump.current !== id) return
+          farJump.current = null
+          setLoadingId(undefined)
+        })
+      })
+  }, [liveId])
+  useLayoutEffect(() => {
+    const id = farJump.current
+    if (!id || !exchanges.some((exchange) => exchange.id === id)) return
+    farJump.current = null
+    setLoadingId(undefined)
+    jump(id)
+  }, [exchanges, jump])
+  const promptWords = useCallback((prompt: NavigatorPrompt) => navigatorWords(prompt, promptAuthors), [promptAuthors])
+  const wholeWords = useCallback(async (prompt: NavigatorPrompt) => {
+    if (holdsWholeWords(prompt) || !liveId) return navigatorWords(prompt, promptAuthors)
+    const place = prompt.indexed?.place ?? releasedPromptPlace(liveId, prompt.id)
+    if (!place) return navigatorWords(prompt, promptAuthors)
+    const whole = await readPromptWords(liveId, place)
+    const requestId = prompt.indexed?.requestId ?? prompt.exchange?.prompt?.requestId
+    return indexedPromptWords({ requestId, text: whole.text, attachments: whole.attachments }, promptAuthors) ?? whole.text
+  }, [liveId, promptAuthors])
   // What `show` versioned by name: each turn is read once (`shownVersions`), and only a named show reads this.
   const versions = useMemo(() => ({ versions: shownVersions(exchanges), jump: jumpTo }), [exchanges, jumpTo])
   useEffect(() => {
     const move = (direction: -1 | 1) => {
-      const { activeTurn, navigation, jump } = moving.current
+      const { activeTurn, navigation } = moving.current
       const id = navigation.adjacent(activeTurn, direction)
-      if (id) jump(id)
+      if (id) jumpTo(id)
     }
     return registerCommands([
       {
@@ -2446,7 +2516,7 @@ function Timeline({
         run: () => move(1),
       },
     ])
-  }, [])
+  }, [jumpTo])
 
   const showNavigator = navigates && navigation.prompts.length >= 3
   // The same object for a turn that woke the same way: the turns change with every paced frame of a stream, and a new
@@ -2616,9 +2686,12 @@ function Timeline({
         </div>
         {showNavigator ? (
           <TurnNavigator
-            prompts={navigation.prompts}
+            navigation={navigation}
             activeId={navigation.active(activeTurn)}
+            loadingId={loadingId}
             onJump={jumpTo}
+            words={promptWords}
+            wholeWords={wholeWords}
             paneRef={pane}
           />
         ) : null}

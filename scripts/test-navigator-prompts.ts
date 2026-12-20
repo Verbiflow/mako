@@ -6,7 +6,10 @@ import { goalStartPrompt } from "@mako/host/contracts/live-goals"
 import { PrincipalIdSchema, SessionIdSchema } from "@mako/host/contracts/thread-identity"
 import { continueTurnPrompt } from "@mako/host/contracts/turn-continuation"
 import type { Entry } from "@mako/sessions/entries"
-import { navigatorPrompts } from "../src/components/transcript/navigator-prompts"
+import { navigatorPrompts, navigatorRows } from "../src/components/transcript/navigator-prompts"
+import { projectLive } from "../src/state/live-projection"
+import { snapshotPromptIndex } from "@mako/host/contracts/prompt-index"
+import { arrayBlocks } from "@mako/host/contracts/history-pages"
 import { writeFile } from "../src/lib/context/kinds"
 import { writeMessage } from "../src/lib/context/wire"
 import { entriesToMessages } from "../src/lib/entry-messages"
@@ -58,6 +61,8 @@ const authors = promptAuthors([
 ])
 
 const turns = project(entries)
+/** What a tick shows: its turn and its line. */
+const ticks = (navigation: ReturnType<typeof navigatorPrompts>) => navigation.prompts.map(({ id, label }) => ({ id, label }))
 const nav = navigatorPrompts(turns, authors)
 const id = (request: string) => "acp-request-" + request
 assert.deepEqual(nav.prompts.map(prompt => prompt.id), ["first", "joined", "pasted", "edit", "passed", "image", "image-news", "last"].map(id))
@@ -79,9 +84,9 @@ assert.equal(navigatorPrompts(turns).prompts.some(prompt => prompt.id === id("pa
 const released = historyTurns(turns, entries, 0, [], 0, authors)
 const stubs = releasedExchanges(project(releaseEntries(entries, 0, released, "blocks")), released)
 assert.ok(stubs.find(turn => turn.id === id("goal"))?.unloaded)
-assert.deepEqual(navigatorPrompts(stubs).prompts, nav.prompts)
+assert.deepEqual(ticks(navigatorPrompts(stubs)), ticks(nav))
 assert.equal(navigatorPrompts(stubs).adjacent(id("first"), 1), id("joined"))
-assert.deepEqual(navigatorPrompts(project(entries), authors).prompts, nav.prompts)
+assert.deepEqual(ticks(navigatorPrompts(project(entries), authors)), ticks(nav))
 const earlier = project([user("earlier", "Before the page."), user("wake", wait)])
 const paged = navigatorPrompts([...earlier, ...stubs.slice(1)])
 assert.equal(paged.adjacent(id("first"), -1), id("earlier"))
@@ -117,8 +122,40 @@ const saved = toExchanges(entriesToMessages(withContext, { kind: "saved", start:
 assert.deepEqual(navigatorPrompts(saved).prompts.map(prompt => prompt.label), expected)
 const cold = historyTurns(attachedTurns, withContext, 0, [], 0, withAuthors)
 const unloaded = releasedExchanges(project(releaseEntries(withContext, 0, cold, "blocks")), cold)
-assert.deepEqual(navigatorPrompts(unloaded).prompts, navigated.prompts)
+assert.deepEqual(ticks(navigatorPrompts(unloaded)), ticks(navigated))
 const direct = { to: "build", fin: uuid, request: "send", received: "receive", delivery: "turn", at: 10 } as const
 const routed = toExchanges([{ role: "system", id: "direct", blocks: [], note: { label: "Direct", body: attached("Open the file."), direct } }])
-assert.deepEqual(navigatorPrompts(routed).prompts, [{ id: "direct", label: "To build: Open the file." }])
-console.log("Prompt authors, attached context, folded words, jumps, paging and released turns passed.")
+assert.deepEqual(ticks(navigatorPrompts(routed)), [{ id: "direct", label: "To build: Open the file." }])
+
+// The prompt index names each prompt as the projection names its turn, so a tick read from the index and the same
+// question once its page loads are one tick: a native history (a fork's parent, read as its record) then the
+// journal's own prompts, steers and continuations among them, and a window holding only the newest page.
+const record: Entry[] = [
+  { type: "user", id: "rec-1", text: "Parent question one", at: 1000 },
+  { type: "text", id: "rec-2", text: "Parent answer" },
+  { type: "user", id: "rec-3", text: "Parent steer", steeringFor: "rec-1" },
+  { type: "user", id: "rec-4", text: "Parent question two" },
+  { type: "text", id: "rec-5", text: "Another answer" },
+]
+const own: Entry[] = [...entries.slice(1), { type: "user", text: "No request named" }, { type: "text", text: "Reply" }]
+const snapshot = {
+  session: { status: "ready" as const, harness: "claude" },
+  base: { ref: { harness: "claude", nativeId: "parent", path: "/fixture/parent.jsonl", title: "Parent" }, entries: record, start: 0, total: record.length, hasEarlier: false },
+  baseCoveredBlocks: 0, blocks: own, requests: [],
+}
+const index = snapshotPromptIndex("token", snapshot, arrayBlocks(own))
+const whole = projectLive(snapshot).exchanges
+assert.deepEqual(ticks(navigatorPrompts([], authors, index.prompts)), ticks(navigatorPrompts(whole, authors)),
+  "every question the index lists is the loaded turn's, by id and line")
+// The newest page alone, with the index of the prompts before it: the same ticks, in the same order.
+const start = { blocks: 8, base: record.length }
+const page = projectLive({ ...snapshot, base: { ...snapshot.base, entries: [], start: record.length }, blocks: own.slice(8),
+  history: { token: "token", blockStart: 8, blockEnd: own.length, turnStart: 0, earlierRequests: [], before: start } }).exchanges
+const before = snapshotPromptIndex("token", snapshot, arrayBlocks(own), start).prompts
+assert.ok(before.length > 2 && before.length < index.prompts.length)
+assert.deepEqual(ticks(navigatorPrompts(page, authors, before)), ticks(navigatorPrompts(whole, authors)), "a paged window and its index draw every tick once")
+assert.ok(navigatorPrompts(page, authors, before).prompts[0]!.indexed, "the first ticks are the index's until their page loads")
+assert.equal(navigatorRows(2400, 400).rows.length, 100, "2,400 questions in 400 px share rows of 4 px")
+assert.deepEqual(navigatorRows(2400, 400).rows.at(-1), { first: 2376, last: 2399 })
+assert.equal(navigatorRows(12, 400).pitch, 14, "a short conversation keeps a row a question")
+console.log("Prompt authors, attached context, folded words, jumps, paging, released turns and the prompt index passed.")

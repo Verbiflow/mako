@@ -3820,3 +3820,28 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
 [data-asked] > .rail-branch[data-last]::before {
   height: 14px;
 }
+
+/*
+ * The question a navigator jump landed on (`data-landed`, set for `LANDED_MS` by the transcript): a ring in the text's
+ * own ink that fades as the eye arrives, on the bubble in Reader and the strip in Console. Reduced motion holds it
+ * still for the moment and lets it go without a fade.
+ */
+@keyframes prompt-landed {
+  from {
+    outline-color: color-mix(in oklab, var(--foreground) 32%, transparent);
+  }
+  to {
+    outline-color: transparent;
+  }
+}
+[data-landed] [data-prompt-bubble] {
+  outline: 2px solid transparent;
+  outline-offset: 3px;
+  animation: prompt-landed 1.6s var(--ease-out);
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-landed] [data-prompt-bubble] {
+    animation: none;
+    outline-color: color-mix(in oklab, var(--foreground) 24%, transparent);
+  }
+}
