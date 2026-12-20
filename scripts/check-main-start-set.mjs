@@ -52,9 +52,11 @@ for (const file of kept)
  * Stop around a window an agent drives and the person's pause, whose params and frames main parses, with the drive's
  * small contract (`native-drive.ts`) beside the preview's; its overlay loads with import() at the first drive. 126 files:
  * `probe-programs.ts`, the list of probes the host routes to its probe child and the child runs, out of
- * `host-command.ts` so the child reads the same list without loading the host's command module.
+ * `host-command.ts` so the child reads the same list without loading the host's command module. 127 files:
+ * `base/crash.ts` reads a report with `base/json-values.ts` (1.5 KB) rather than its own copy of the same four
+ * helpers, so the bytes fell as the count rose by one.
  */
-const BUDGET = { files: 126, bytes: 916_000 }
+const BUDGET = { files: 127, bytes: 916_000 }
 const bytes = [...parent.keys()].reduce((total, file) => total + (inputs[file]?.bytes ?? 0), 0)
 const over = parent.size > BUDGET.files || bytes > BUDGET.bytes
 if (over)

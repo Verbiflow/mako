@@ -75,9 +75,8 @@ import { localWords } from "@mako/protocol/computer-words"
 import type { ArtifactKeep, ArtifactManifest, ArtifactRecordAnswer } from "@mako/protocol/run-artifacts"
 import type { ArtifactBlobBody, ArtifactBlobRequest } from "../contracts/artifact-blobs.js"
 
-/** The Mako account this host is signed in to, for the services that act as it. */
 /** The account's stream skipped a number, or said one was lost: the list is read whole again (`onAccountGap`). */
-export type AccountListGap = { gap: { after: number; seq: number; why: "skipped" | "lost" } }
+type AccountListGap = { gap: { after: number; seq: number; why: "skipped" | "lost" } }
 /**
  * What the account's list is told: each change, `account-changed` when this Mac signs in, out or to another account
  * (the list is another's then), a gap, and `linked` each time the account's link opens (`onAccountLinked`).
@@ -92,6 +91,7 @@ export interface SkillAccountStore {
   get(sha256: string): Promise<Uint8Array>
 }
 
+/** The Mako account this host is signed in to, for the services that act as it. */
 export interface CloudAccount {
   /** The skills that follow the account (`tools/skill-account.ts`), through this device's sign-in. */
   skills?: SkillAccountStore
@@ -262,11 +262,11 @@ export interface CloudAccount {
   unwaitMessage?(session: string, id: string): Promise<WaitingMessage[]>
   /** This Mac's claim on a message that waited for one of its Sessions, before it runs it here (`CloudAccount.claimWaiting`). */
   claimWaiting?(session: string, id: string): Promise<WaitingClaim>
-  /** The account's devices, by ID and name, and which is this one. */
   /** An API run's event into its log on this device's runtime link (`CloudAccounts.runLogEmit`). */
   runLogEmit?(log: string, event: Payload, correlationId: string | undefined, compact: Payload | undefined): boolean
   /** Stops claiming an API run's log owed nothing (`CloudAccounts.runLogRelease`). */
   runLogRelease?(log: string): boolean
+  /** The account's devices, by ID and name, and which is this one. */
   devices?(): Promise<{ devices: Array<{ id: string; name: string; kind?: string; platform?: string; lastSeenAt?: string; createdAt?: string } & Partial<Pick<CloudDevice, "link" | "wake" | "apiRuns" | "appVersion">>>; current: string }>
   /** The harness versions the cloud's machines run, or null from a cloud that doesn't say (`CloudAccounts.cloudHarnesses`). */
   cloudHarnesses?(): Promise<CloudHarnesses | null>
@@ -374,7 +374,7 @@ export interface CloudAccount {
 
 
 /** The account's store of shared sign-ins in Mako Cloud, through this Mac's device sign-in. */
-export interface HarnessSignInStore {
+interface HarnessSignInStore {
   scope?(): string | undefined
   enrollment?(): string | undefined
   /** Why nothing can be sent now, or undefined when it can. */
@@ -394,7 +394,7 @@ export interface HarnessSignInStore {
 }
 
 /** Keeps the account's store holding this Mac's harness sign-ins, once the person has said to share them. */
-export interface HarnessSignInSharing {
+interface HarnessSignInSharing {
   start(): void
   stop(): void
   check(): Promise<CloudSignInsState>

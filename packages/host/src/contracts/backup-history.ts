@@ -4,7 +4,7 @@
  * file as it was before Mako wrote it (`backups/native-config`). Restore writes one back over what's there now, which
  * is kept in turn, so a restore is a change of its own.
  */
-export type BackupKind = "skill" | "config"
+type BackupKind = "skill" | "config"
 
 export interface BackupEntry {
   /** Where it's kept, under the backups folder: what Restore names. */

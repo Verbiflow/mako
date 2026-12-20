@@ -36,7 +36,7 @@ export function heapLevel(reading: HeapReading): HeapLevel {
   return share >= HEAP_PRESSURE[1] ? 2 : share >= HEAP_PRESSURE[0] ? 1 : 0
 }
 
-export function heapShare(reading: HeapReading): number {
+function heapShare(reading: HeapReading): number {
   return reading.limit > 0 ? reading.used / reading.limit : 0
 }
 

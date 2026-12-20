@@ -4,12 +4,12 @@ import { APEX_MAIL_CAPABILITY } from "@mako/protocol/apex-mail"
 import { TREE_NOTICES_CAPABILITY } from "@mako/protocol/tree-notices"
 
 /** This device's room as Fins and lent operations share it: its own Fins at work, out of what it runs at once. */
-export type AdvertisedRoom = { slots: Slots; load?: string }
+type AdvertisedRoom = { slots: Slots; load?: string }
 
 /** Where an advertisement goes: the runtime link (false while it isn't up), or this device's own broker. */
-export type AdvertisementSink = (advertisement: Advertisement) => boolean | Promise<void> | void
+type AdvertisementSink = (advertisement: Advertisement) => boolean | Promise<void> | void
 
-export interface AdvertiserDeps {
+interface AdvertiserDeps {
   probe(): Promise<Capability[]>
   /** The grants that stand, wherever this device reads them (its own brokers, the account's): what the person lends. */
   lending(): Promise<readonly Grant[]>
@@ -26,7 +26,7 @@ export interface AdvertiserDeps {
  * `requires` matches it), where the grant names no devices or names this one. Nothing lent, nothing advertised; what
  * the broker issues is decided again at issuance.
  */
-export function lentCapabilities(capabilities: readonly Capability[], grants: readonly Grant[], devices: readonly string[]): Capability[] {
+function lentCapabilities(capabilities: readonly Capability[], grants: readonly Grant[], devices: readonly string[]): Capability[] {
   const lending = lentQueries(grants, devices)
   return capabilities.filter((capability) => lending.some((query) => satisfies([capability], [query])))
 }

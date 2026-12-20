@@ -3,7 +3,7 @@ import { windowsPowerShell } from "./system-tools.js"
 import { windowsHelper, windowsHelperLines } from "./windows-helper.js"
 
 /** A process Windows runs, and when it started (0 where Windows doesn't say). */
-export interface WindowsProcess {
+interface WindowsProcess {
   pid: number
   startedMs: number
 }
@@ -32,7 +32,7 @@ export async function windowsProcessesNamed(names: readonly string[], signal: Ab
   })
 }
 
-export type FileHolders = { kind: "known"; pids: number[] } | { kind: "unknown"; reason: "unsupported" | "failed" }
+type FileHolders = { kind: "known"; pids: number[] } | { kind: "unknown"; reason: "unsupported" | "failed" }
 
 /**
  * Which processes have the file at `path` open: Windows' answer to `lsof <path>`, from the Restart Manager through

@@ -7,13 +7,13 @@ import { topic } from "./topic.js"
  * the driver is asked (`begin` and `end` around the await), the driver asked and answering (`asked`, `answered`,
  * `refused`), or a moment with no length (`at`). Name a new wait here rather than timing it where it happens.
  */
-export interface LiveStep {
+interface LiveStep {
   conversation: string
   step: string
   phase: "begin" | "end" | "asked" | "answered" | "refused" | "at"
   detail?: string
 }
-export const liveSteps = topic<LiveStep>("mako:live-step")
+const liveSteps = topic<LiveStep>("mako:live-step")
 
 export function liveStep(conversation: string, step: string, phase: LiveStep["phase"] = "at", detail?: string): void {
   if (liveSteps.heard) liveSteps.publish({ conversation, step, phase, ...detail !== undefined && { detail } })

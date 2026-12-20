@@ -15,7 +15,7 @@ export interface CpuSample {
 }
 
 /** What used the CPU between two samples: the busiest names first, and what no listed process accounts for. */
-export interface CpuUse {
+interface CpuUse {
   ms: number
   /** CPU seconds spent, every CPU's together. */
   busy: number

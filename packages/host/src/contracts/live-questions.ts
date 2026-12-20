@@ -89,7 +89,7 @@ export const NativeQuestionAnswerSchema = z.lazy(() => z.object({
   sessionId: z.string().min(1), itemId: z.string().min(1), questionIds: z.array(z.string()).min(1),
 }))
 export type NativeQuestionAnswer = z.infer<typeof NativeQuestionAnswerSchema>
-export type LiveQuestion = z.infer<typeof LiveQuestionSchema>
+type LiveQuestion = z.infer<typeof LiveQuestionSchema>
 
 /** Positive evidence after complete source catch-up; absence never retires a question. */
 export const NativeQuestionHistorySchema = z.lazy(() => z.array(z.object({

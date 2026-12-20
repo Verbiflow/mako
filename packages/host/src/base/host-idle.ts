@@ -23,7 +23,7 @@ import { join } from "node:path"
  */
 export const PROFILE_HOST_IDLE_MS = 15_000
 
-export interface IdleShutdownDependencies {
+interface IdleShutdownDependencies {
   idleMs: number
   busy(): boolean
   quit(): void
@@ -90,7 +90,7 @@ export async function holdHostLease(hostDirectory: string, pid = process.pid): P
 }
 
 /** What `removeRuntimeDirectory` may take: only what the host itself put there. */
-export interface RuntimeDirectoryOwned {
+interface RuntimeDirectoryOwned {
   /** The host's own files in the directory, by path: its socket. Each is unlinked; one that is a folder is left. */
   files?: readonly string[]
   /**

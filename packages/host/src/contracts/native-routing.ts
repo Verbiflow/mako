@@ -110,7 +110,7 @@ export type NativeRoutingCapability =
   | { kind: "at-launch"; via: string; verified: NativeRoutingVerified }
   | { kind: "instructions"; reason: string }
 
-export interface NativeRoutingVerified {
+interface NativeRoutingVerified {
   version: string
   how: string
 }

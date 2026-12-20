@@ -83,7 +83,7 @@ export class RequestTraces {
 type ConnectionUse = { first: number; calls: number; answeredAt?: number }
 
 /** The connection a call went out on: opened for it, or kept from `calls` earlier ones, quiet since the last answer. */
-export type TracedConnection = { kind: "new" } | { kind: "kept"; calls: number; openMs: number; quietMs: number | undefined }
+type TracedConnection = { kind: "new" } | { kind: "kept"; calls: number; openMs: number; quietMs: number | undefined }
 
 /** One call's way out, as far as it got. */
 export class Trace {

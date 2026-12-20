@@ -78,7 +78,7 @@ export type LiveListing = LiveSummary & {
   railOnly?: true
 }
 
-export type HostEventBody =
+type HostEventBody =
   | { type: "view-hint"; hint: import("./view-hints.js").ViewHint }
   | { type: "application-lifecycle"; lifecycle: LifecycleState }
   | { type: "installation"; installation: UpdateInstallation }
@@ -157,13 +157,12 @@ export type HostEventBody =
   | { type: "github-changed" }
   /** Agents' requests to move onto their Thread's own branch, and the projects that always allow it. */
   | { type: "workspace-moves"; moves: WorkspaceMoves }
-  /** Agents' asks to move their Thread to the cloud (`thread_move` below full access), which the person answers above its composer. */
   /** The host's record of built plans changed; window-wide. */
   | { type: "plan-builds"; builds: PlanBuilds }
   /** The person's access choices changed, here or on another device (`contracts/access-choices.ts`); window-wide. */
   | { type: "access-choices"; choices: import("./access-choices.js").AccessChoices }
-  /** The preferences that follow the person's account, as they're in effect now (`contracts/preferences.ts`). */
   | { type: "fin-defaults"; reading: import("./fin-tuning.js").FinChoicesReading }
+  /** The preferences that follow the person's account, as they're in effect now (`contracts/preferences.ts`). */
   | { type: "preferences"; values: import("./preferences.js").PreferenceSnapshot }
   /**
    * A move's "Bring these" or "Put back" happened, from a window or by the Thread's agent with worktree_bring: the card
@@ -335,6 +334,12 @@ export type HostEventBody =
    */
   | { type: "window-covered"; covered: boolean | null }
 
+/** A rewind the last host stopped in the middle of, which this one couldn't finish on its own. */
+export const REWIND_CUT_SHORT = "A rewind didn't finish when Mako last stopped, so some files may be only partly put back."
+
+/** The one thing a notice's button does: open Settings › Maintenance or Updates, restart Mako, or finish a rewind cut short. */
+export type NoticeAction = { label: string; does: "open-storage" | "open-updates" | "restart" | "recover-rewinds" }
+
 /**
  * Every event says which tab it came from.
  *
@@ -342,12 +347,6 @@ export type HostEventBody =
  * untagged event would be applied to whichever conversation happens to be on
  * screen. Absent only on window-wide events like `plugins-changed`.
  */
-/** A rewind the last host stopped in the middle of, which this one couldn't finish on its own. */
-export const REWIND_CUT_SHORT = "A rewind didn't finish when Mako last stopped, so some files may be only partly put back."
-
-/** The one thing a notice's button does: open Settings › Maintenance or Updates, restart Mako, or finish a rewind cut short. */
-export type NoticeAction = { label: string; does: "open-storage" | "open-updates" | "restart" | "recover-rewinds" }
-
 export type HostEvent = HostEventBody & { tabId?: string }
 
 /** Everything the renderer needs to draw one tab from cold. */

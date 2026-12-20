@@ -20,7 +20,7 @@ export const GRANTED_AGENT_CHANNELS: ReadonlySet<string> = new Set([
  * both (`CarriedAuth`), the one checked chosen by what the device pins (`carriedAuth`); the Apex is the caller or the
  * parent.
  */
-export type AgentCallParts = { thread: string; carried: CarriedAuth; head: { readonly [key: string]: Json }; bare: Json[] }
+type AgentCallParts = { thread: string; carried: CarriedAuth; head: { readonly [key: string]: Json }; bare: Json[] }
 
 const AuthJson = z.json()
 /** An Apex's call on its Fin: the caller names the Apex's Thread. */

@@ -31,7 +31,7 @@ export interface RepositoryChanges {
   moreFiles: number
 }
 
-export interface ResumeAccount {
+interface ResumeAccount {
   calls: readonly ResumedCall[]
   checkout: readonly RepositoryChanges[]
   /** Why the turn goes on from an older point. */
@@ -167,7 +167,7 @@ export interface BranchChanges {
 }
 
 /** A Fin a message resumes after it was stopped or its turn failed, or one whose cut turn Mako continues, and what moved since (`finResumedText`). */
-export interface FinResume {
+interface FinResume {
   how: "stopped" | "failed" | "cut"
   at: number
   reason?: string
@@ -241,7 +241,7 @@ export function worktreeRemadeWords(name: string, restored: WorktreeRestored): s
 }
 
 /** A Fin whose turn stopped on its account's usage limit, going on elsewhere (`finMovedText`). */
-export interface FinMovedOn {
+interface FinMovedOn {
   /** Where it was, where it goes on, and why, in the person's words (`movedWords`). */
   from: string
   to: string

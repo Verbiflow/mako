@@ -91,7 +91,7 @@ export function ledgerReplyWords(notice: Pick<LedgerNotice, "reply">, name: stri
 }
 
 /** A reply under the ledger's refusal: the plan's reason, whether it goes on from the transcript, and the notice the composer shows. */
-export interface LedgerReply {
+interface LedgerReply {
   reason: string
   transcript: boolean
   notice: LedgerNotice

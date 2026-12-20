@@ -56,7 +56,7 @@ export interface CopyConversation {
 }
 
 /** The account's waiting messages for a conversation's Session, by the routes every client calls (`/v1/sessions/<id>/waiting`). */
-export interface CopyWaiting {
+interface CopyWaiting {
   wait(requestId: string, text: string): Promise<void>
   edit(requestId: string, expectedText: string, text: string): Promise<void>
   remove(requestId: string): Promise<void>

@@ -37,7 +37,7 @@ import { DirectServer, type DirectSink } from "./direct-server.js"
 /** The HTTPS port on the device's tailnet name that Tailscale Serve forwards to Mako's direct listener. */
 export const DIRECT_TAILNET_PORT = 47_443
 /** How often the device's addresses and Tailscale are looked at again: a laptop moves between networks. */
-export const DIRECT_NETWORK_CHECK_MS = 30_000
+const DIRECT_NETWORK_CHECK_MS = 30_000
 /** A tailscale command that hasn't finished in this long is killed: a Serve waiting on a person never returns. */
 const TAILSCALE_MS = 10_000
 /** How long the device waits to reach itself through Serve before it doesn't say the tailnet route. */

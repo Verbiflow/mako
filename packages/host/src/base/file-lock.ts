@@ -21,7 +21,7 @@ const SQLITE_IOERR_READ = 266
 /** How long a caller waits for another holder by default. */
 const WAIT_MS = 30_000
 
-export interface FileLockOptions {
+interface FileLockOptions {
   waitMs?: number
 }
 

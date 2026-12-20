@@ -68,7 +68,7 @@ export function goesOnWithHistory(kind: ProviderFailureKind | undefined): boolea
 
 /** Host-owned failures are never quota evidence; only the provider can attest to quota. */
 export const HOST_FAILURE_KINDS = ["unknown", "auth", "permission", "wrong-account", "missing-folder", "resume-failed", "launch-failed", "launch-stalled", "rejected-input", "transport-limit", "network", "out-of-memory", "keychain-locked", "keychain-denied"] as const
-export type HostFailureKind = (typeof HOST_FAILURE_KINDS)[number]
+type HostFailureKind = (typeof HOST_FAILURE_KINDS)[number]
 
 /**
  * A page the harness named that clears a failure, such as Google's account verification: the failure row's one action

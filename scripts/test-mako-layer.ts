@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { NATIVE_CAPABILITIES, TOOL_FAMILIES, replacementPath, type LayerAdapter, type LayerCapabilities } from "@mako/host/contracts/mako-layer"
+import { NATIVE_CAPABILITIES, TOOL_FAMILIES, type LayerAdapter, type LayerCapabilities, type Replacement } from "@mako/host/contracts/mako-layer"
 import type { RoutedThread } from "@mako/host/contracts/native-routing"
 import { MAKO_COMPUTER_SERVER, MAKO_THREAD_SERVER, withoutInstructions } from "@mako/host/contracts/mcp-reach"
 import { carriedBlocks, MAKO_SERVER_INSTRUCTIONS } from "@mako/host/contracts/primer"
@@ -92,6 +92,16 @@ for (const { harness, capabilities } of declared) {
   const { instructions, toolServing, removal, interception, subagents, hooks } = capabilities
   for (const [name, support] of Object.entries({ instructions, toolServing, removal, interception, subagents, hooks }))
     assert.ok(support.kind === "native" ? support.how.length > 0 : support.kind === "fallback" ? support.loses.length > 0 : support.reason.length > 0, `${harness} says how it stands on ${name}`)
+}
+/**
+ * How a replacement is carried out on a harness, as its capabilities declare: removed at launch only when it's `remove`
+ * and the harness can; otherwise answered per call (refused for `intercept`, a note for `guide`) where the harness can;
+ * otherwise named in the instructions.
+ */
+function replacementPath(capabilities: LayerCapabilities, strength: Replacement["strength"]): "removal" | "intercept" | "guide" | "words" {
+  if (strength === "remove" && capabilities.removal.kind === "native") return "removal"
+  if (capabilities.interception.kind !== "native") return "words"
+  return strength === "guide" ? "guide" : "intercept"
 }
 // Antigravity has no switch for a native tool, so one Mako replaces is refused per call by its PreToolUse hook.
 assert.deepEqual(declared.map(({ capabilities }) => replacementPath(capabilities, "remove")), ["removal", "removal", "removal", "removal", "removal", "removal", "intercept"])

@@ -27,7 +27,7 @@ export const HOST_ROOT_ENV = "MAKO_HOST_ROOT"
 /** The device image's own build, which a newer build in the layout takes over from (`/opt/mako`). */
 export const HOST_IMAGE_BUILD_ENV = "MAKO_HOST_IMAGE_BUILD"
 /** What a machine follows where it has no `follows` file (the device image says `release`). */
-export const HOST_FOLLOWS_ENV = "MAKO_HOST_FOLLOWS"
+const HOST_FOLLOWS_ENV = "MAKO_HOST_FOLLOWS"
 /** A host's exit that asks its launcher to start it again, on whatever `current` is then (EX_TEMPFAIL). */
 export const HOST_RELAUNCH_CODE = 75
 
@@ -35,11 +35,11 @@ export type HostFollows = "release" | "mac"
 
 /** A swap the launcher hasn't seen start yet. */
 const HostTrialSchema = z.lazy(() => z.object({ build: z.string().min(1), previous: z.string().min(1), attempts: z.number().int().min(0) }))
-export type HostTrial = z.infer<typeof HostTrialSchema>
+type HostTrial = z.infer<typeof HostTrialSchema>
 
 /** What a build was stamped with (`makoBuild` in its package.json); a build from a checkout has no stamp. */
 const HostBuildStampSchema = z.lazy(() => z.object({ id: z.string().min(1), builtAt: z.string().min(1), revision: z.string().nullable().catch(null), dirty: z.boolean().catch(false) }))
-export type HostBuildStamp = z.infer<typeof HostBuildStampSchema>
+type HostBuildStamp = z.infer<typeof HostBuildStampSchema>
 const StampedManifestSchema = z.lazy(() => z.object({ makoBuild: HostBuildStampSchema }))
 
 /** A JSON file as `schema` reads it; undefined where it's missing or isn't that. */

@@ -129,9 +129,6 @@ export interface ChangeCounts {
   maybe?: number
 }
 
-/** What change counts are asked for: a turn by its request id, a session, or a thread. */
-export type ChangeScope = { turn: string } | { session: string } | { thread: string }
-
 /** What answering one request spent, as the journal keeps it. */
 export interface TurnSpend {
   provider: string
@@ -149,7 +146,7 @@ export interface TurnSpend {
 }
 
 /** What started a turn, from the request's own record: who sent it and on whose behalf. */
-export type TurnTrigger = "message" | "goal" | "review" | "continuation" | "agent" | "service"
+type TurnTrigger = "message" | "goal" | "review" | "continuation" | "agent" | "service"
 
 export function turnTrigger(request: Pick<LiveRequest, "actor" | "goal" | "review" | "continues">): TurnTrigger {
   if (request.review) return "review"
@@ -346,7 +343,7 @@ export function spendBetween(
  * side questions, and these.
  */
 export const HELPER_PURPOSES = ["commit-message", "connection-check", "thread-title", "routing", "prompt-suggestion"] as const
-export type HelperPurpose = (typeof HELPER_PURPOSES)[number]
+type HelperPurpose = (typeof HELPER_PURPOSES)[number]
 
 export const HELPER_PURPOSE_LABELS = {
   "commit-message": "Commit messages",

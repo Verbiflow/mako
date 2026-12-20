@@ -17,7 +17,7 @@ export interface UsageDestination {
   send(digest: UsageDigest): Promise<"sent" | "unserved">
 }
 
-export interface UsageDigestDeps {
+interface UsageDigestDeps {
   destination(): UsageDestination | undefined
   read(digestSince: number): Promise<UsageSummary>
   limits(): UsageLimitReading[]

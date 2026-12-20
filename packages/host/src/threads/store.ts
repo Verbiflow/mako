@@ -1,5 +1,4 @@
 import { TurnWaitSchema, type TurnWait, type TurnWaitCancel } from "../contracts/turn-waits.js"
-import { MoveCheckpointSchema } from "@mako/protocol/moves"
 import { ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
 import { ReportActionSchema, ReportActionTargetSchema, ReportDispositionSchema, pendingReportAction, type ReportAction, type ReportActionTarget, type ReportActionsPage, type ReportDisposition } from "../contracts/report-actions.js"
 import { createHash, randomUUID } from "node:crypto"
@@ -59,7 +58,7 @@ import type { ThreadTitleEntry } from "../contracts/thread-titles.js"
 import { WorkStatusSchema, type ThreadMarkChange, type ThreadMarkEntry } from "../contracts/thread-marks.js"
 import type { IssueLinkHow, IssueReading, IssueThread, ThreadIssueLink } from "../contracts/thread-issues.js"
 import { ApexProfileSchema, RetiredFinsSchema, type ApexProfile, type RetiredFins } from "../contracts/apexes.js"
-import { AppKeySchema, type AppKey, type ThreadEnvironmentValues } from "../contracts/thread-environments.js"
+import type { AppKey, ThreadEnvironmentValues } from "../contracts/thread-environments.js"
 import { AskAsideSchema, FinTurnSchema, INTERNAL_RUN_CLOSE, LimitNoticeSchema, ReportSchema, ThreadParentSchema, internalDiscoveredRun, type AskAside, type FinDeparture, type FinBack, type FinRerouted, type FinTurn, type FollowedRun, type LimitNotice, type Placed, type Report, type ThreadParent } from "../contracts/agents.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { enableSharedWal } from "../base/sqlite-wal.js"
@@ -67,6 +66,8 @@ import { handTree, isApex, keepPlaceSources, keepPreSplitCopy, liveSession, plac
 import { reviewForks, type ForkPair } from "./review-forks.js"
 import { JOURNAL_OWNERS_KEY, JOURNAL_OWNERS_VERSION, planOwners, type OwnerProof, type OwnersPlan } from "./journal-owners.js"
 import { ThreadHandles, type HandleFound } from "./thread-handles.js"
+import { ADD_SOURCE, API_RUN_TABLE, APEX_TABLES, changesChildNatives, CLAIM_NATIVE, EDGE_TABLES, ENVIRONMENT_TABLE, EXECUTION_TABLES, heldBy, ISSUE_TABLE, MARK_TABLE, PLACEMENT_LOG, PLACEMENT_LOG_KEEP, PURPOSE_TABLE, RETIRED_WORKTREE_TABLE, SCHEMA, TITLE_COLUMNS, TITLE_TABLES, WORKTREE_REPOSITORY_TABLE, WORKTREE_TABLE, writesExecutions, writesPublication } from "./store-tables.js"
+import { MetaRowSchema, SessionRowSchema, LocatorRowSchema, LocatorPathRowSchema, AnsweredAskRowSchema, ReportStampRowSchema, AsksStampRowSchema, DeliveredAtRowSchema, RefusedNoticeRowSchema, PendingActionRowSchema, SessionDetailSchema, MembershipRowSchema, ThreadRowSchema, ThreadPlaceRowSchema, OperationRowSchema, PlacementSchema, CountSchema, ReminderCounts, ReportPositionSchema, FirstJournalSchema, VersionSchema, TotalChangesSchema, PlacementChangeRowSchema, ExecutionRowSchema, SessionExecutionRowSchema, ForkRowSchema, SeqRowSchema, JournalThreadRowSchema, SeqRecordRowSchema, ThreadConversationRowSchema, ThreadTitleRowSchema, GroupMemberRowSchema, groupMember, MovePhaseSchema, MoveRowSchema, MoveBeganSchema, MovedSchema, JournalRowSchema, NativeRowSchema, ChildNativeRowSchema, RetiredWorktreeSchema, WorktreeRowSchema, WorktreeRepositoryRowSchema, IssueRowSchema, linkHow, LooseRecordSchema, SplitOriginRowSchema, DerivedRowSchema, PlaceOriginRowSchema, AtRowSchema, MarkRowSchema, PurposeRowSchema, TitleRowSchema, NAMED_THREADS, TITLE_ROW, UNNAMED, TITLE_SETTLED, TITLE_LEASE_MS, GeneratedTitleRowSchema, TitleChangeRowSchema, ColumnRowSchema, PurposeKindSchema, LegacyBackgroundAgentSchema, RecordRowSchema, LimitNoticeRowSchema, FinMoveRowSchema, ReportRowSchema, KeptAnswerSchema, keptAnswer, KeptPullWakeSchema, keptPullWake, ApexMessageSchema, ApexSentRowSchema, MailSentRowSchema, MAIL_SENT_KEPT_MS, MailOutRowSchema, apexMessage, keptTurnWait, QueuedSpawnRowSchema, EnvironmentRowSchema, EnvironmentTaken, environmentValues, type ExecutionRow, type KeptMark, type KeptSince, type MoveRow, type MovePhase, type ReleasedMove, type WorktreeRepository, type IssueRow, type TitleRow, type KeptAnswer, type KeptPullWake, type ApexMessage, type WaitingReport } from "./store-rows.js"
 
 /**
  * The per-user Thread store: which Session every journal and native session
@@ -110,83 +111,21 @@ export const THREAD_STORE_READS = 1
  */
 export const THREAD_STORE_MIGRATION = 7
 
+/** The fields of a profile this build knows: a row keeps the rest a newer build added. */
+const APEX_FIELDS: ReadonlySet<string> = new Set(ApexProfileSchema.keyof().options)
+/** Fields an earlier build kept that this one migrated away: a row written again drops them. */
+const RETIRED_APEX_FIELDS: ReadonlySet<string> = new Set(["fins"])
+
 /**
  * The store is synchronous on the host's main thread. Opening waits as long
  * as another host's migration could take; after that no host holds the write
  * lock for more than one batch of `PLACE_BATCH` rows (about 25 ms), so a
  * longer wait means a host is stuck, and freezing this one helps nobody.
  */
-/** The fields of a profile this build knows: a row keeps the rest a newer build added. */
-const APEX_FIELDS: ReadonlySet<string> = new Set(ApexProfileSchema.keyof().options)
-/** Fields an earlier build kept that this one migrated away: a row written again drops them. */
-const RETIRED_APEX_FIELDS: ReadonlySet<string> = new Set(["fins"])
-
 const OPEN_WAIT_MS = 5000
 const WRITE_WAIT_MS = 1000
 const PLACE_BATCH = 500
-/**
- * A statement that can change what `edges` reads: the parent edges, and the native sessions of their children's
- * Threads (a claim, a source, a Session's Thread). A Session or a Thread removed takes its memberships with it.
- */
-/**
- * Every table of the store, and what the store holds in memory that a write to it can change: the parent `edges`
- * (the edges, and the native sessions of their children's Threads), each Thread's record and conversations
- * (`threads`), `both`, or `neither`. A statement that writes a table goes by this (`heldBy`); a table that isn't
- * here, and a statement that can't be read, drop both, so a table or a statement added without a line here is slow,
- * never stale. `test:flush-costs` fails on a table of the schema that has no line.
- */
-export const HELD_BY_TABLE = new Map<string, "edges" | "threads" | "both" | "neither">(Object.entries({
-  thread_parents: "edges", native_claims: "edges", sources: "edges",
-  memberships: "both", threads: "both", sessions: "both",
-  journals: "threads", journal_accounts: "neither", fin_launches: "neither", session_reservations: "neither", journal_natives: "neither",
-  agent_answers: "neither", agent_asks_aside: "neither", agent_cancels: "neither", agent_notice_refusals: "neither", agent_placings: "neither", agent_pull_wakes: "neither", agent_report_action_ops: "neither",
-  agent_report_actions: "neither", agent_spawns: "neither", apex_mail_out: "neither", apex_messages: "neither", apexes: "neither", fin_messages: "neither", app_environments: "neither", executions: "neither", fin_moves: "neither",
-  limit_notices: "neither", locators: "neither", moves: "neither", operations: "neither", placement_changes: "neither", principals: "neither",
-  retired_worktrees: "neither", store_meta: "neither", store_migrations: "neither", thread_environments: "neither", thread_places: "neither",
-  thread_api_runs: "neither", thread_issues: "neither", thread_marks: "neither", thread_purposes: "neither", thread_reports: "neither", thread_splits: "neither", thread_worktree_repositories: "neither",
-  thread_worktrees: "neither", title_changes: "neither", title_exchanges: "neither", turn_waits: "neither",
-}))
-/** The tables a Session's execution is read from (`executionsOf`): its row, its Session's merges, its move. */
-const EXECUTION_READS = new Set(["executions", "sessions", "moves"])
-/** A statement that rewrites edges' records alone: it makes no edge and removes none. */
-export function rewritesEdgeRecord(text: string): boolean {
-  // An UPDATE that sets `child_thread` moves an edge to another child: that one's Sessions are read again.
-  return TABLE_WRITE.exec(text)?.[1] === "thread_parents" && /^\s*UPDATE\b/i.test(text) && !/\bchild_thread\s*=/i.test(text.split(/\bWHERE\b/i)[0] ?? "")
-}
-/**
- * A native session claimed, or a source found, on this device: one row more for the edges' child Sessions, added to
- * what was read (`nativeAdded`) rather than the join read again.
- */
-const CLAIM_NATIVE = "INSERT INTO native_claims (device_id, harness, native_id, session_id) VALUES (?, ?, ?, ?)"
-const ADD_SOURCE = "INSERT INTO sources (device_id, harness, key, session_id, first_seen_at) VALUES (?, ?, ?, ?, ?)"
-/** The tables the edges' child Sessions are read from (`childNatives`), but the edges themselves. */
-const CHILD_NATIVE_READS = new Set(["native_claims", "memberships", "sources"])
-/**
- * Whether a statement can change the edges' child Sessions: it writes a claim, a membership or a source, makes an edge,
- * removes one or moves it to another child, or what it writes can't be told. A Thread's or a Session's row, or an
- * edge's record rewritten, leaves them.
- */
-export function changesChildNatives(text: string): boolean {
-  const table = TABLE_WRITE.exec(text)?.[1]
-  if (!table) return !READ_ONLY.test(text)
-  if (table === "thread_parents") return !rewritesEdgeRecord(text)
-  return CHILD_NATIVE_READS.has(table) || !HELD_BY_TABLE.has(table)
-}
-/** Whether a statement can change a Session's execution: it writes one of `EXECUTION_READS`, or what it writes can't be told. */
-export function writesExecutions(text: string): boolean {
-  const table = TABLE_WRITE.exec(text)?.[1]
-  if (table) return EXECUTION_READS.has(table) || !HELD_BY_TABLE.has(table)
-  return !READ_ONLY.test(text)
-}
-const TABLE_WRITE = /^\s*(?:INSERT(?:\s+OR\s+\w+)?\s+INTO|REPLACE\s+INTO|UPDATE(?:\s+OR\s+\w+)?|DELETE\s+FROM)\s+["`]?([A-Za-z_]+)/i
-const READ_ONLY = /^\s*(?:SELECT|PRAGMA\s+\w+\s*$|PRAGMA\s+table_info)/i
 
-/** What a statement of the store can change of what it holds in memory (`HELD_BY_TABLE`): everything, unless it reads or writes a table known not to. */
-export function heldBy(text: string): "edges" | "threads" | "both" | "neither" {
-  const table = TABLE_WRITE.exec(text)?.[1]
-  if (table) return HELD_BY_TABLE.get(table) ?? "both"
-  return READ_ONLY.test(text) ? "neither" : "both"
-}
 /**
  * How long `placeAll` places rows before the loop turns, and the rows it starts with: each slice's size follows how long
  * the last one took. A fixed 200 rows was 10 ms here and 100 ms on a person's busy Mac, whose rows cost 0.5 ms each
@@ -236,7 +175,7 @@ export class ThreadOperationConflictError extends Error {
 }
 
 /** A follow-up's disposition that doesn't match the action as it stands, saying how, so the caller can send the right one. */
-export class ReportActionMismatchError extends ThreadOperationConflictError {
+class ReportActionMismatchError extends ThreadOperationConflictError {
   constructor(id: string, why: string) {
     super(id)
     this.message = why
@@ -266,7 +205,7 @@ const DAMAGED_CODES = new Set([11, 26])
 const SqliteErrorSchema = z.lazy(() => z.object({ errcode: z.number() }))
 
 /** The store, or why Threads are off; a store started over after damage has both. */
-export interface OpenedThreadStore {
+interface OpenedThreadStore {
   store: ThreadStore | null
   problem?: string
 }
@@ -296,7 +235,7 @@ export function openThreadStore(path: string, options: ThreadStoreOptions = {}):
   }
 }
 
-export type SessionOrigin = "imported" | "started" | "captured" | "fork" | "new"
+type SessionOrigin = "imported" | "started" | "captured" | "fork" | "new"
 
 /** What a journal's metadata says about where it came from. */
 export interface JournalFacts {
@@ -418,7 +357,7 @@ export interface QueuedSpawn {
 /** A Thread's name and where it came from, as a list of many Threads reads it (`titlesOf`). */
 export type ThreadTitle = Pick<ThreadRecord, "title" | "titleSource">
 
-export interface StoreConflict {
+interface StoreConflict {
   sessions: [SessionId, SessionId]
   reason: string
 }
@@ -460,13 +399,13 @@ export interface ThreadStoreOptions {
   versionPerTurn?: boolean
 }
 
-export interface MoveStatus {
+interface MoveStatus {
   phase: MovePhase
   thread: ThreadId
   target: ExecutionOwner
 }
 
-export interface MovingSession {
+interface MovingSession {
   session: SessionId
   journals: string[]
   natives: { harness: string; nativeId: string }[]
@@ -497,624 +436,7 @@ export function realNativePath(path: string): string {
   return realPath(file) + suffix
 }
 
-const MetaRowSchema = z.lazy(() => z.object({ value: z.string() }))
-const SessionRowSchema = z.lazy(() => z.object({ session_id: z.string() }))
-const LocatorRowSchema = z.lazy(() => z.object({ session_id: z.string(), harness: z.string(), native_id: z.string().nullable() }))
-const LocatorPathRowSchema = z.lazy(() => z.object({ path: z.string(), harness: z.string() }))
-/** An answered ask's row, read for every row each time a Fin's open asks are read, so its schema is made once. */
-const AnsweredAskRowSchema = z.lazy(() => z.object({ ask: z.string() }))
-const ReportStampRowSchema = z.lazy(() => z.object({ seq: z.number(), count: z.number() }))
-const AsksStampRowSchema = z.lazy(() => z.object({ reports: z.number(), reportCount: z.number(), answers: z.number(), answerCount: z.number(), asides: z.number() }))
-const DeliveredAtRowSchema = z.lazy(() => z.object({ delivered_at: z.number().nullable() }))
-const RefusedNoticeRowSchema = z.lazy(() => z.object({ report: z.string() }))
-const PendingActionRowSchema = z.lazy(() => z.object({ child_thread: z.string(), owner: z.string().nullable() }))
-const SessionDetailSchema = z.lazy(() => z.object({
-  id: z.string(),
-  origin: z.string(),
-  parent_session: z.string().nullable(),
-  created_at: z.number(),
-  merged_into: z.string().nullable(),
-}))
-const MembershipRowSchema = z.lazy(() => z.object({ thread_id: z.string() }))
-const ThreadRowSchema = z.lazy(() => z.object({
-  id: z.string(),
-  owner_id: z.string(),
-  title: z.string().nullable(),
-  title_source: z.enum(["user", "frozen", "auto"]).nullable(),
-  revision: z.number(),
-  merged_into: z.string().nullable(),
-}))
-/** A Thread's row as the handles' index reads it: its place in the table, which only grows, and its ID. */
-const ThreadPlaceRowSchema = z.lazy(() => z.object({ place: z.number(), id: z.string() }))
-const OperationRowSchema = z.lazy(() => z.object({ kind: z.string(), digest: z.string(), result: z.string() }))
-const PlacementSchema = z.lazy(() => z.object({ thread: ThreadIdSchema, session: SessionIdSchema }))
-const CountSchema = z.lazy(() => z.object({ count: z.number() }))
-const ReminderCounts = z.lazy(() => z.object({ total: z.number(), delegated: z.number(), deferred: z.number() }))
-const ReportPositionSchema = z.lazy(() => z.object({ position: z.number() }))
-const FirstJournalSchema = z.lazy(() => z.object({ count: z.number(), first: z.number().nullable() }))
-const VersionSchema = z.lazy(() => z.object({ data_version: z.number() }))
-const TotalChangesSchema = z.lazy(() => z.object({ count: z.number() }))
-const PlacementChangeRowSchema = z.lazy(() => z.object({ seq: z.number(), session_id: z.string() }))
-const ExecutionRowSchema = z.object({
-  owner_kind: z.enum(["device", "cloud"]).nullable(),
-  owner_id: z.string().nullable(),
-  generation: z.number().int().positive(),
-  move_id: z.string().nullable(),
-})
-type ExecutionRow = z.infer<typeof ExecutionRowSchema>
-/** A Session's row beside its execution's, when it has one (`held`): what `executionsOf` reads of many at once. */
-const SessionExecutionRowSchema = ExecutionRowSchema.extend({
-  id: z.string(),
-  merged_into: z.string().nullable(),
-  held: z.string().nullable(),
-  generation: z.number().int().positive().nullable(),
-})
-const ForkRowSchema = z.lazy(() => z.object({ id: z.string(), parent_session: z.string() }))
-/**
- * Where a reader of reports, answers, title changes and journals read them to, by the store's order of taking them
- * (`rowid`, a title change's `seq`).
- */
-export interface KeptMark {
-  reports: number
-  answers: number
-  titles: number
-  journals: number
-}
-/** What was kept after a mark, oldest first, and the mark it leaves off at (`keptSince`). */
-export interface KeptSince {
-  reports: Report[]
-  answers: KeptAnswer[]
-  /** Threads whose title changed or whose Sessions gained a journal. */
-  threads: string[]
-  /** The title changes since the mark were pruned before they were read: anything may have changed. */
-  lost: boolean
-  mark: KeptMark
-}
-const SeqRowSchema = z.lazy(() => z.object({ seq: z.number() }))
-const JournalThreadRowSchema = z.lazy(() => z.object({ seq: z.number(), thread_id: z.string() }))
-const SeqRecordRowSchema = z.lazy(() => z.object({ seq: z.number(), record: z.string() }))
-const ThreadConversationRowSchema = z.lazy(() => z.object({ thread: z.string(), session: z.string(), merged: z.string().nullable(), conversation: z.string().nullable() }))
-const ThreadTitleRowSchema = z.lazy(() => z.object({ id: z.string(), title: z.string().nullable(), title_source: z.enum(["user", "frozen", "auto"]).nullable(), merged_into: z.string().nullable() }))
-const GroupMemberRowSchema = z.lazy(() => z.object({ thread_id: z.string(), merged_into: z.string().nullable(), session_id: z.string(), added_at: z.number(), origin: z.string(), parent_session: z.string().nullable(), started: z.number() }))
-/** One Session of a Thread's group as a window draws it: a fork says the Session it was forked from. */
-function groupMember(id: string, origin: string, started: boolean, parent: string | null) {
-  return { id, origin, started, ...(origin === "fork" && parent && { forkOf: parent }) }
-}
-const MovePhaseSchema = z.enum(["leaving", "cancelled", "released", "arrived", "refused", "reclaimed"])
-const MoveRowSchema = z.lazy(() => z.object({
-  id: MoveIdSchema,
-  thread_id: z.string(),
-  source_kind: z.enum(["device", "cloud"]),
-  source_id: z.string(),
-  target_kind: z.enum(["device", "cloud"]),
-  target_id: z.string(),
-  phase: MovePhaseSchema,
-  handoff: z.string().nullable(),
-  outcome: z.string().nullable(),
-}))
-type MoveRow = z.infer<typeof MoveRowSchema>
-export type MovePhase = z.infer<typeof MovePhaseSchema>
-interface ReleasedMove { move: MoveRow; handoff: Handoff }
-const MoveBeganSchema = z.lazy(() => z.object({ move: MoveIdSchema, thread: ThreadIdSchema, sessions: z.array(SessionIdSchema) }))
-const MovedSchema = z.lazy(() => z.object({ move: MoveIdSchema }))
-const JournalRowSchema = z.lazy(() => z.object({ conversation_id: z.string() }))
-const NativeRowSchema = z.object({ harness: z.string(), native_id: z.string() })
-const ChildNativeRowSchema = NativeRowSchema.extend({ thread_id: z.string() })
 
-/**
- * Migration 2 (track A2): who may execute each Session, and every move of a
- * Thread between environments. Rows describe this store's view; a Session
- * minted by an older build has no row until the next open writes one.
- */
-const EXECUTION_TABLES = `
-CREATE TABLE IF NOT EXISTS moves (
-  id TEXT PRIMARY KEY, thread_id TEXT NOT NULL,
-  source_kind TEXT NOT NULL CHECK (source_kind IN ('device', 'cloud')), source_id TEXT NOT NULL,
-  target_kind TEXT NOT NULL CHECK (target_kind IN ('device', 'cloud')), target_id TEXT NOT NULL,
-  phase TEXT NOT NULL CHECK (phase IN ('leaving', 'cancelled', 'released', 'arrived', 'refused', 'reclaimed')),
-  handoff TEXT, outcome TEXT, created_at INTEGER NOT NULL, created_by TEXT NOT NULL, updated_at INTEGER NOT NULL);
-CREATE INDEX IF NOT EXISTS moves_thread ON moves(thread_id, phase);
-CREATE TABLE IF NOT EXISTS executions (
-  session_id TEXT PRIMARY KEY REFERENCES sessions(id),
-  owner_kind TEXT CHECK (owner_kind IN ('device', 'cloud')), owner_id TEXT,
-  generation INTEGER NOT NULL CHECK (generation > 0),
-  move_id TEXT REFERENCES moves(id), updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL,
-  CHECK ((owner_kind IS NULL) = (owner_id IS NULL)));
-CREATE INDEX IF NOT EXISTS executions_move ON executions(move_id);
-CREATE TABLE IF NOT EXISTS store_migrations (version INTEGER PRIMARY KEY, applied_at INTEGER NOT NULL);
-`
-
-/**
- * Every Session whose Thread changed, in commit order. Hosts share one store,
- * and a host that sees another's commit forgets only these Sessions'
- * placements instead of re-placing its whole catalog. Triggers write the log,
- * so a build that predates it logs its merges too once any newer build has
- * opened the store. A new Session's first membership isn't logged: nothing
- * can have cached it.
- */
-const PLACEMENT_LOG = `
-CREATE TABLE IF NOT EXISTS placement_changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL);
-CREATE TRIGGER IF NOT EXISTS placement_member_moved AFTER UPDATE OF thread_id ON memberships
-  WHEN OLD.thread_id IS NOT NEW.thread_id
-  BEGIN INSERT INTO placement_changes (session_id) VALUES (NEW.session_id); END;
-CREATE TRIGGER IF NOT EXISTS placement_member_left AFTER DELETE ON memberships
-  BEGIN INSERT INTO placement_changes (session_id) VALUES (OLD.session_id); END;
-CREATE TRIGGER IF NOT EXISTS placement_session_merged AFTER UPDATE OF merged_into ON sessions
-  WHEN NEW.merged_into IS NOT NULL
-  BEGIN INSERT INTO placement_changes (session_id) VALUES (NEW.id); END;
-CREATE TRIGGER IF NOT EXISTS placement_thread_merged AFTER UPDATE OF merged_into ON threads
-  WHEN NEW.merged_into IS NOT NULL
-  BEGIN INSERT INTO placement_changes (session_id) SELECT session_id FROM memberships WHERE thread_id = NEW.id; END;
-`
-/** Log rows kept past a store open; a host further behind than this forgets everything once. */
-const PLACEMENT_LOG_KEEP = 10_000
-
-/**
- * Worktrees Mako made for a Thread on a device. A Thread has at most one per
- * device; its Sessions run in `path` or a folder under it, and `project` is
- * the folder in the main checkout that the Thread was started from.
- */
-const WORKTREE_TABLE = `
-CREATE TABLE IF NOT EXISTS thread_worktrees (
-  path TEXT PRIMARY KEY, thread_id TEXT NOT NULL REFERENCES threads(id), device_id TEXT NOT NULL,
-  repo_root TEXT NOT NULL, project TEXT NOT NULL, branch TEXT NOT NULL, base TEXT NOT NULL, created_at INTEGER NOT NULL);
-CREATE UNIQUE INDEX IF NOT EXISTS thread_worktrees_thread ON thread_worktrees(thread_id, device_id);
-`
-/**
- * For a Thread's checkout of a project folder holding several repositories,
- * whose `thread_worktrees` row is the folder mirroring the project: each
- * repository's worktree inside it. A table of its own, so the Thread keeps
- * one row there that older builds read as they always have.
- */
-const WORKTREE_REPOSITORY_TABLE = `
-CREATE TABLE IF NOT EXISTS thread_worktree_repositories (
-  path TEXT PRIMARY KEY, checkout TEXT NOT NULL, repo_root TEXT NOT NULL, base TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS thread_worktree_repositories_checkout ON thread_worktree_repositories(checkout);
-`
-/**
- * Worktrees retired from under Fins closed as finished, each as it stood (`RetiredWorktree`), until a message to its
- * Fin makes it again. A table of its own, which a build from before it never reads: such a build opens the Fin in its
- * project's folder, as it does any Fin whose worktree is gone.
- */
-const RETIRED_WORKTREE_TABLE = `
-CREATE TABLE IF NOT EXISTS retired_worktrees (
-  path TEXT PRIMARY KEY, thread_id TEXT NOT NULL, device_id TEXT NOT NULL, record TEXT NOT NULL, at INTEGER NOT NULL);
-`
-const RetiredRepositorySchema = z.lazy(() => z.object({
-  path: z.string().min(1), repoRoot: z.string().min(1), recorded: z.string(), branch: z.string().min(1).optional(),
-  head: z.string().min(1), base: z.string(), pinned: z.string().min(1).optional(), checkpoint: MoveCheckpointSchema.optional(),
-}))
-const RetiredWorktreeSchema = z.lazy(() => z.object({
-  path: z.string().min(1), thread: ThreadIdSchema, repoRoot: z.string().min(1), project: z.string().min(1), recorded: z.string(),
-  branch: z.string().min(1).optional(), head: z.string().min(1), base: z.string(), at: z.number(),
-  pinned: z.string().min(1).optional(), checkpoint: MoveCheckpointSchema.optional(), repositories: z.array(RetiredRepositorySchema).min(1).optional(),
-}))
-const WorktreeRowSchema = z.lazy(() => z.object({
-  path: z.string(), thread_id: z.string(), repo_root: z.string(), project: z.string(),
-  branch: z.string(), base: z.string(), created_at: z.number(),
-}))
-const WorktreeRepositoryRowSchema = z.lazy(() => z.object({ path: z.string(), checkout: z.string(), repo_root: z.string(), base: z.string() }))
-/** One repository's worktree in a Thread's checkout of several. */
-export interface WorktreeRepository {
-  path: string
-  repoRoot: string
-  base: string
-}
-/**
- * Threads Mako started for a job of its own, such as setting up a project's
- * app. `purpose` is unchecked so a later build can add one; a build that
- * doesn't know a purpose leaves its Thread unmarked.
- */
-const PURPOSE_TABLE = `
-CREATE TABLE IF NOT EXISTS thread_purposes (
-  thread_id TEXT PRIMARY KEY REFERENCES threads(id), purpose TEXT NOT NULL, project TEXT NOT NULL, created_at INTEGER NOT NULL);
-`
-/**
- * What the person marks a Thread with (`contracts/thread-marks.ts`): its workflow status, when and by whom it was set,
- * the pull request that last set it Done (so a merge marks a Thread Done once), and Mark as unread. `status` is
- * unchecked so a later build can add one; a build that doesn't know a status shows none. Added without a number.
- */
-const MARK_TABLE = `
-CREATE TABLE IF NOT EXISTS thread_marks (
-  thread_id TEXT PRIMARY KEY REFERENCES threads(id), status TEXT, status_at INTEGER, status_by TEXT, merged_pull TEXT,
-  unread_at INTEGER, updated_at INTEGER NOT NULL);
-`
-/**
- * GitHub issues linked to Threads (`contracts/thread-issues.ts`), by Thread and issue (`repository` lower-cased, as
- * `issueKey`): how each came to be linked, how GitHub last named it and whether it was open, when it last closed
- * (`closed_at`), and the closing that last marked its Thread Done (`done_for`), so a closing marks a Thread Done once.
- * `how` and `state` are unchecked so a later build can add one. Added without a number.
- */
-const ISSUE_TABLE = `
-CREATE TABLE IF NOT EXISTS thread_issues (
-  thread_id TEXT NOT NULL REFERENCES threads(id), repository TEXT NOT NULL, number INTEGER NOT NULL, name TEXT NOT NULL,
-  title TEXT NOT NULL, url TEXT NOT NULL, how TEXT NOT NULL, state TEXT, closed_at INTEGER, done_for INTEGER,
-  linked_at INTEGER NOT NULL, PRIMARY KEY (thread_id, repository, number));
-CREATE INDEX IF NOT EXISTS thread_issues_issue ON thread_issues(repository, number);
-`
-const IssueRowSchema = z.lazy(() => z.object({
-  thread_id: z.string(), repository: z.string(), number: z.number(), name: z.string(), title: z.string(), url: z.string(),
-  how: z.string(), state: z.string().nullable(), closed_at: z.number().nullable(), done_for: z.number().nullable(), linked_at: z.number(),
-}))
-type IssueRow = z.infer<typeof IssueRowSchema>
-/** A link's `how`; one a newer build wrote that this one doesn't know reads as a mention. */
-function linkHow(how: string): IssueLinkHow {
-  return how === "started" || how === "agent" ? how : "mentioned"
-}
-/**
- * Deliberate Apexes (`contracts/apexes.ts`): each one's profile, kept whole as JSON a newer build may add to, by its
- * Thread. A Thread with no row is an Apex only by the Fins it leads. Added without a number. `fin_messages` counts the
- * messages one Fin sends a sibling, at most `SIBLING_SENDS_PER_HOUR` an hour to one, as `apex_messages` counts Threads'.
- */
-const APEX_TABLES = `
-CREATE TABLE IF NOT EXISTS apexes (
-  thread_id TEXT PRIMARY KEY REFERENCES threads(id), record TEXT NOT NULL, updated_at INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS fin_messages (
-  request TEXT PRIMARY KEY, sender_thread TEXT NOT NULL, thread TEXT NOT NULL, at INTEGER NOT NULL);
-CREATE INDEX IF NOT EXISTS fin_messages_pair ON fin_messages(sender_thread, thread, at);
-`
-/**
- * What binds a public API run's tree (`@mako/protocol/device-runs`), by the Thread it binds: a run's own Thread started
- * here, or the Apex's Thread on another device of a Fin placed here from a bound tree. Every Thread under one is bound
- * by it (`Agents.apiRunOf`), so its Fins reach only the places its key allows. No reference to `threads`: a placed
- * Fin's Apex has no row here until its edge is written, and the binding comes first. The first binding said stands, so
- * nothing widens one. Added without a number.
- */
-const API_RUN_TABLE = `
-CREATE TABLE IF NOT EXISTS thread_api_runs (
-  thread_id TEXT PRIMARY KEY, record TEXT NOT NULL, created_at INTEGER NOT NULL);
-`
-const LooseRecordSchema = z.lazy(() => z.record(z.string(), z.unknown()))
-const SplitOriginRowSchema = z.lazy(() => z.object({ from_thread: z.string(), from_title: z.string().nullable() }))
-const DerivedRowSchema = z.lazy(() => z.object({ thread: z.string(), conversation: z.string().nullable() }))
-const PlaceOriginRowSchema = z.lazy(() => z.object({ why: z.string(), place_thread: z.string(), from_thread: z.string().nullable() }))
-const AtRowSchema = z.lazy(() => z.object({ at: z.number() }))
-const MarkRowSchema = z.lazy(() => z.object({
-  thread_id: z.string(),
-  status: z.string().nullable(),
-  status_at: z.number().nullable(),
-  status_by: z.string().nullable(),
-  unread_at: z.number().nullable(),
-}))
-const PurposeRowSchema = z.lazy(() => z.object({ thread_id: z.string(), purpose: z.string(), project: z.string(), created_at: z.number() }))
-/**
- * Migration 3, from builds that named Threads automatically. `title` with
- * `title_source` is the Thread's own name (a person's, or one Mako chose
- * and `frozen`); a title with no source came from a build that didn't say,
- * and counts as the user's. `original_title` is the name the Thread showed
- * before it was first renamed, and `title_revision` rises on every change.
- * A title Mako generated is `title` with source `auto` (`ThreadTitler`):
- * builds from before it was shown read it as no name, as they always have.
- * `auto_context` says how often a model was asked for it, `asked` after the
- * first request and `settled` once nothing more is asked (as is anything
- * else an older build left there); `auto_at` is when
- * it was written; `title_pending` is the conversation a host is asking
- * about now, `title_pending_by` that host and `title_pending_at` since
- * when, for `TITLE_LEASE_MS`, so two hosts don't ask about one Thread.
- * `auto_title` and `title_exchanges` held an older build's titles and the
- * exchanges it kept for them; this build neither reads nor writes
- * them, and keeps them for builds that share the store.
- */
-const TITLE_COLUMNS = [
-  "original_title TEXT",
-  "auto_title TEXT",
-  "auto_context TEXT",
-  "auto_at INTEGER",
-  "title_revision INTEGER NOT NULL DEFAULT 0",
-  "title_pending TEXT",
-  "title_pending_at INTEGER",
-  "title_pending_by TEXT",
-]
-/** `title_exchanges` as migration 3 made it, and every change of a Thread's name in commit order, for other hosts' windows. */
-const TITLE_TABLES = `
-CREATE TABLE IF NOT EXISTS title_exchanges (
-  session_id TEXT NOT NULL REFERENCES sessions(id), exchange TEXT NOT NULL, completed_at INTEGER NOT NULL,
-  prompt TEXT NOT NULL, answer TEXT NOT NULL, PRIMARY KEY (session_id, exchange));
-CREATE INDEX IF NOT EXISTS title_exchanges_recent ON title_exchanges(session_id, completed_at);
-CREATE TABLE IF NOT EXISTS title_changes (seq INTEGER PRIMARY KEY AUTOINCREMENT, thread_id TEXT NOT NULL);
-CREATE TRIGGER IF NOT EXISTS thread_title_changed AFTER UPDATE OF title, title_source, auto_title ON threads
-  WHEN OLD.title IS NOT NEW.title OR OLD.title_source IS NOT NEW.title_source OR OLD.auto_title IS NOT NEW.auto_title
-  BEGIN INSERT INTO title_changes (thread_id) VALUES (NEW.id); END;
-`
-const TitleRowSchema = z.lazy(() => z.object({
-  id: z.string(),
-  title: z.string().nullable(),
-  title_source: z.enum(["user", "frozen", "auto"]).nullable(),
-}))
-type TitleRow = z.infer<typeof TitleRowSchema>
-/**
- * A Thread's name as every surface reads it: its own, else, for a Fin, the name its Apex started it under
- * (`agents_start`'s `name`, kept in `thread_parents`), as a name Mako gave it (`frozen`). A Fin's first Session
- * otherwise named it by the opening words of its brief, the same for every Fin.
- */
-const NAMED_THREADS = `SELECT threads.id AS id, COALESCE(threads.title, fin.name) AS title,
-  CASE WHEN threads.title IS NULL AND fin.name IS NOT NULL THEN 'frozen' ELSE threads.title_source END AS title_source,
-  threads.merged_into AS merged_into, threads.owner_id AS owner_id, threads.revision AS revision
-  FROM threads LEFT JOIN thread_parents fin ON fin.child_thread = threads.id`
-const TITLE_ROW = `SELECT id, title, title_source FROM (${NAMED_THREADS})`
-/** A Thread without a name of its own; a title Mako generated isn't one, and a person's or a frozen name replaces it. */
-const UNNAMED = "(title IS NULL OR title_source IS 'auto')"
-/** The person decided the Thread's name: no model is asked for one again, and a host asking now has lost its claim. */
-const TITLE_SETTLED = "auto_context = 'settled', title_pending = NULL, title_pending_at = NULL, title_pending_by = NULL"
-/** How long a host's request for a Thread's title keeps other hosts from asking; a request ends well inside it. */
-export const TITLE_LEASE_MS = 90_000
-const GeneratedTitleRowSchema = z.lazy(() => z.object({
-  title: z.string().nullable(),
-  auto_context: z.string().nullable(),
-  title_pending_at: z.number().nullable(),
-}))
-const TitleChangeRowSchema = z.lazy(() => z.object({ seq: z.number(), thread_id: z.string() }))
-const ColumnRowSchema = z.lazy(() => z.object({ name: z.string() }))
-const PurposeKindSchema = z.enum(["setup"])
-/**
- * The values that keep one folder's running app from colliding with
- * another's on a device: its hostname and the first of its block of ports.
- * Each is held by one app per device, and an app keeps its values for its
- * folder's whole life unless the device runs out and it has gone unused
- * longest. `thread_environments`, keyed by Thread before apps were one per
- * folder, stays for hosts that still write it; its rows move here on open.
- */
-const ENVIRONMENT_TABLE = `
-CREATE TABLE IF NOT EXISTS thread_environments (
-  thread_id TEXT NOT NULL REFERENCES threads(id), device_id TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL,
-  created_at INTEGER NOT NULL, used_at INTEGER NOT NULL, PRIMARY KEY (thread_id, device_id));
-CREATE UNIQUE INDEX IF NOT EXISTS thread_environments_host ON thread_environments(device_id, host);
-CREATE UNIQUE INDEX IF NOT EXISTS thread_environments_port ON thread_environments(device_id, port);
-CREATE TABLE IF NOT EXISTS app_environments (
-  app TEXT NOT NULL, device_id TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL,
-  created_at INTEGER NOT NULL, used_at INTEGER NOT NULL, PRIMARY KEY (app, device_id));
-CREATE UNIQUE INDEX IF NOT EXISTS app_environments_host ON app_environments(device_id, host);
-CREATE UNIQUE INDEX IF NOT EXISTS app_environments_port ON app_environments(device_id, port);
-INSERT OR IGNORE INTO app_environments (app, device_id, host, port, created_at, used_at) SELECT thread_id, device_id, host, port, created_at, used_at FROM thread_environments;
-DELETE FROM thread_environments;
-`
-/**
- * Migration 5's table, from builds that kept a conversation's background agents beside its Session; migration 6
- * moves its rows into `thread_parents` and drops it (`migrateBackgroundAgents`). Read only there.
- */
-const LegacyBackgroundAgentSchema = z.lazy(() => z.object({
-  id: z.string(),
-  parent: z.string(),
-  harness: z.string(),
-  nativeId: z.string().optional(),
-  title: z.string(),
-  detail: z.string().optional(),
-  model: z.string().optional(),
-  origin: z.enum(["started", "discovered", "linked"]),
-  device: z.string().uuid(),
-  process: z.object({ pid: z.number().int().positive(), startedAt: z.number().optional() }).optional(),
-  runDir: z.string().optional(),
-  startedAt: z.number(),
-  ended: z.object({ at: z.number(), kind: z.enum(["done", "failed", "stopped", "unknown"]), detail: z.string().max(2000).optional(), toolUses: z.number().int().nonnegative().optional() }).optional(),
-}))
-/**
- * Migration 6: who leads whom (`contracts/agents.ts`). One edge per child Thread, kept whole as JSON a newer build may
- * add to, with the columns it's found by; a child's reports, each written once by its id, with the request that
- * carries it to its parent named before that request is sent and marked once it was, so a host that stopped between
- * the two sends that same request again; and spawns the tree's running budget holds.
- */
-const EDGE_TABLES = `
-CREATE TABLE IF NOT EXISTS thread_parents (
-  child_thread TEXT PRIMARY KEY REFERENCES threads(id), parent_thread TEXT NOT NULL REFERENCES threads(id),
-  name TEXT NOT NULL, op TEXT NOT NULL, run_harness TEXT, run_native_id TEXT,
-  record TEXT NOT NULL, created_at INTEGER NOT NULL, closed_at INTEGER);
-CREATE UNIQUE INDEX IF NOT EXISTS thread_parents_name ON thread_parents(parent_thread, name);
-CREATE UNIQUE INDEX IF NOT EXISTS thread_parents_op ON thread_parents(op);
-CREATE UNIQUE INDEX IF NOT EXISTS thread_parents_run ON thread_parents(run_harness, run_native_id) WHERE run_native_id IS NOT NULL;
-CREATE TABLE IF NOT EXISTS thread_reports (
-  id TEXT PRIMARY KEY, child_thread TEXT NOT NULL REFERENCES threads(id), record TEXT NOT NULL, at INTEGER NOT NULL,
-  wake_request TEXT, delivered_at INTEGER);
-CREATE INDEX IF NOT EXISTS thread_reports_child ON thread_reports(child_thread, at);
-CREATE INDEX IF NOT EXISTS thread_reports_waiting ON thread_reports(at) WHERE delivered_at IS NULL;
-CREATE TABLE IF NOT EXISTS agent_report_actions (
-  report TEXT PRIMARY KEY REFERENCES thread_reports(id), parent_thread TEXT NOT NULL REFERENCES threads(id),
-  child_thread TEXT NOT NULL REFERENCES threads(id), pending INTEGER NOT NULL, record TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS agent_report_actions_pending ON agent_report_actions(parent_thread, pending, child_thread);
-CREATE INDEX IF NOT EXISTS agent_report_actions_owner ON agent_report_actions(json_extract(record, '$.owner'), pending);
-CREATE TABLE IF NOT EXISTS agent_report_action_ops (
-  op TEXT PRIMARY KEY, fingerprint TEXT NOT NULL, record TEXT NOT NULL);
-
-CREATE TABLE IF NOT EXISTS agent_spawns (op TEXT PRIMARY KEY, tree TEXT NOT NULL, record TEXT NOT NULL, at INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS agent_placings (op TEXT PRIMARY KEY, tree TEXT NOT NULL, record TEXT NOT NULL, at INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS agent_cancels (op TEXT PRIMARY KEY, at INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS agent_notice_refusals (report TEXT PRIMARY KEY, reason TEXT NOT NULL, at INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS fin_moves (child_thread TEXT PRIMARY KEY, record TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS limit_notices (root_thread TEXT NOT NULL, id TEXT NOT NULL, record TEXT NOT NULL, PRIMARY KEY (root_thread, id));
-CREATE TABLE IF NOT EXISTS agent_answers (
-  ask TEXT PRIMARY KEY, child_thread TEXT NOT NULL, op TEXT NOT NULL, record TEXT NOT NULL, at INTEGER NOT NULL, delivered_at INTEGER);
-CREATE INDEX IF NOT EXISTS agent_answers_child ON agent_answers(child_thread, at);
-CREATE INDEX IF NOT EXISTS agent_answers_op ON agent_answers(op);
-CREATE TABLE IF NOT EXISTS agent_asks_aside (
-  ask TEXT PRIMARY KEY, child_thread TEXT NOT NULL, record TEXT NOT NULL, at INTEGER NOT NULL);
-CREATE INDEX IF NOT EXISTS agent_asks_aside_child ON agent_asks_aside(child_thread);
-CREATE TABLE IF NOT EXISTS agent_pull_wakes (
-  wait TEXT PRIMARY KEY, child_thread TEXT NOT NULL, record TEXT NOT NULL, at INTEGER NOT NULL, delivered_at INTEGER);
-CREATE INDEX IF NOT EXISTS agent_pull_wakes_waiting ON agent_pull_wakes(at) WHERE delivered_at IS NULL;
-CREATE TABLE IF NOT EXISTS turn_waits (
-  id TEXT PRIMARY KEY, conversation TEXT NOT NULL, state TEXT NOT NULL, record TEXT NOT NULL, at INTEGER NOT NULL,
-  request TEXT, delivered_at INTEGER);
-CREATE INDEX IF NOT EXISTS turn_waits_armed ON turn_waits(conversation) WHERE state = 'armed';
-CREATE INDEX IF NOT EXISTS turn_waits_unsent ON turn_waits(at) WHERE state = 'fired' AND delivered_at IS NULL;
-CREATE INDEX IF NOT EXISTS turn_waits_request ON turn_waits(request) WHERE request IS NOT NULL;
-CREATE INDEX IF NOT EXISTS turn_waits_origin ON turn_waits(conversation, json_extract(record, '$.originRequest'))
-  WHERE json_extract(record, '$.originRequest') IS NOT NULL;
-CREATE TABLE IF NOT EXISTS apex_messages (
-  request TEXT PRIMARY KEY, sender_thread TEXT NOT NULL, thread TEXT NOT NULL, steered TEXT, record TEXT NOT NULL,
-  at INTEGER NOT NULL, heard_at INTEGER);
-CREATE INDEX IF NOT EXISTS apex_messages_pair ON apex_messages(sender_thread, thread, at);
-CREATE INDEX IF NOT EXISTS apex_messages_at ON apex_messages(at);
-CREATE INDEX IF NOT EXISTS apex_messages_owed ON apex_messages(at) WHERE heard_at IS NULL;
-CREATE INDEX IF NOT EXISTS apex_messages_steered ON apex_messages(steered) WHERE steered IS NOT NULL AND heard_at IS NULL;
-CREATE TABLE IF NOT EXISTS apex_mail_out (
-  id TEXT PRIMARY KEY, to_session TEXT NOT NULL, record TEXT NOT NULL, at INTEGER NOT NULL, next_at INTEGER NOT NULL,
-  tries INTEGER NOT NULL DEFAULT 0, settled_at INTEGER);
-CREATE INDEX IF NOT EXISTS apex_mail_out_due ON apex_mail_out(next_at) WHERE settled_at IS NULL;
-`
-const RecordRowSchema = z.lazy(() => z.object({ record: z.string() }))
-const LimitNoticeRowSchema = z.lazy(() => z.object({ root_thread: z.string(), record: z.string() }))
-const FinMoveRowSchema = z.lazy(() => z.object({ child_thread: z.string(), record: z.string() }))
-const ReportRowSchema = z.lazy(() => z.object({ record: z.string(), wake_request: z.string().nullable() }))
-
-/**
- * The answer that took a question in a Fin's report, kept as it's claimed and before it's delivered: the ask it
- * answers, the operation whose repeat it is, who gave it and its words, and the message that carries it to the Fin
- * under the request it's sent as, so a host that stopped before it was delivered sends that same request once.
- */
-export const KeptAnswerSchema = z.lazy(() => z.object({
-  ask: z.string().min(1).max(600),
-  child: ThreadIdSchema,
-  op: z.string().min(1).max(600),
-  by: z.enum(["lead", "person"]),
-  answer: z.string().max(400),
-  /** Canonical option selected at claim time. Older answers and free text cannot prove a choice. */
-  choice: z.string().max(200).optional(),
-  request: z.string().min(1).max(200),
-  text: z.string().max(20_000),
-  actor: z.object({ kind: z.literal("agent"), session: SessionIdSchema }).optional(),
-  at: z.number(),
-  /** When it reached the Fin's conversation, and how. */
-  delivered: z.object({ at: z.number(), delivery: z.enum(["turn", "steer", "queued", "interrupt"]) }).optional(),
-}))
-export type KeptAnswer = z.infer<typeof KeptAnswerSchema>
-const AnswerRowSchema = z.lazy(() => z.object({ record: z.string(), delivered_at: z.number().nullable() }))
-function keptAnswer(row: Record<string, SQLOutputValue>): KeptAnswer {
-  return KeptAnswerSchema.parse(JSON.parse(AnswerRowSchema.parse(row).record))
-}
-
-/**
- * The outcome of a pull request that woke a Fin waiting on it, claimed before it's delivered: the wait (its Fin, the
- * dependency's first report, pull request and observation cursor), the outcome, and the note that carries it under the
- * request it's sent as, so a host that stopped before it was delivered sends that same request once, and none sends
- * a wait's outcome twice.
- */
-export const KeptPullWakeSchema = z.lazy(() => z.object({
-  wait: z.string().min(1).max(1200),
-  child: ThreadIdSchema,
-  /** A report in the retained dependency registration, and its pull request by `pullKey`: what must still stand for it to go. */
-  report: z.string().min(1).max(600),
-  pull: z.string().min(1).max(300),
-  outcome: z.enum(["settled", "failed", "review", "merged", "closed"]),
-  request: z.string().min(1).max(200),
-  text: z.string().max(2_000),
-  at: z.number(),
-  delivered: z.object({ at: z.number(), delivery: z.enum(["turn", "steer", "queued", "interrupt"]) }).optional(),
-  /** When its wait stopped holding before its note was sent (withdrawal, changed condition, stop): retired, never sent. */
-  obsolete: z.number().optional(),
-}))
-export type KeptPullWake = z.infer<typeof KeptPullWakeSchema>
-function keptPullWake(row: Record<string, SQLOutputValue>): KeptPullWake {
-  return KeptPullWakeSchema.parse(JSON.parse(RecordRowSchema.parse(row).record))
-}
-
-/**
- * A message one Apex sent another (`agents_send` `to: apex:`), kept before it's sent, under the request it goes as:
- * who sent it and to whom, for the hour's count of the pair, and how the sender's digest names the other, for the reply
- * it's owed. `steered`: the running turn it joined, whose end answers it. `reply`: what the answering turn said, kept
- * before it wakes the sender, so a host that stopped before that wake was queued sends it once, and a turn that ends
- * again (a continuation of one a host's stop cut) replies nothing more.
- */
-export const ApexMessageSchema = z.lazy(() => z.object({
-  request: z.string().min(1).max(200),
-  sender: z.object({ thread: ThreadIdSchema, session: SessionIdSchema }),
-  thread: ThreadIdSchema,
-  conversation: z.string().min(1).max(200),
-  steered: z.string().min(1).max(200).optional(),
-  /** Sent with `reply: none`: a turn that answers it and completes owes no reply. */
-  notification: z.literal(true).optional(),
-  label: z.string(),
-  fin: z.object({ name: z.string(), harness: z.string().optional() }),
-  at: z.number(),
-  reply: z.object({ status: z.enum(["done", "failed"]), summary: z.string().max(16_000), from: SessionIdSchema, at: z.number() }).optional(),
-  /** A handoff the person sent back to the Apex it came from (`Agents.sendBack`): when, and the message it went back as. */
-  sentBack: z.object({ at: z.number(), id: z.string().min(1).max(200) }).optional(),
-  /** Sent by a public API run's tree: the turn that answers it is held to that run's key (`Agents.bindingOf`). */
-  bound: ApiRunBoundSchema.optional(),
-  /**
-   * What it is when it isn't a plain message between this host's Threads: mail from another host's Apex, held and
-   * delivered by the account (`@mako/protocol/apex-mail`), or a kind this host's own sender gave it. `id` is the
-   * message's own; `kind` is ask, answer, handoff or fyi (an fyi wakes nobody and rides the recipient's next turn);
-   * `from` names the sender as the recipient replies to it; `chain` and `task` go with what the reply sends on.
-   * Absent on a row from before kinds: a local ask.
-   */
-  mail: z.object({
-    id: z.string().min(1).max(200),
-    kind: z.enum(["ask", "answer", "handoff", "fyi"]),
-    remote: z.literal(true).optional(),
-    from: z.object({ session: SessionIdSchema, thread: ThreadIdSchema, name: z.string().max(60), handle: z.string().max(128).optional() }),
-    chain: z.object({ root: z.string().min(1).max(200), hop: z.number().int().nonnegative(), path: z.array(z.string()).max(8) }),
-    task: z.string().max(200).optional(),
-    by: z.number().optional(),
-    re: z.string().max(200).optional(),
-    text: z.string().max(4_000).optional(),
-    /** The person sent this task back to the Apex it came from: their decision, past the handback rule. */
-    back: z.literal("person").optional(),
-  }).optional(),
-}))
-export type ApexMessage = z.infer<typeof ApexMessageSchema>
-const ApexSentRowSchema = z.lazy(() => z.object({ at: z.number() }))
-const MailSentRowSchema = z.lazy(() => z.object({ id: z.string(), record: z.string(), at: z.number() }))
-/** How long mail the account took stays kept: a week, as long as Between Apexes lists it. */
-const MAIL_SENT_KEPT_MS = 7 * 24 * 60 * 60_000
-const MailOutRowSchema = z.lazy(() => z.object({ id: z.string(), to_session: z.string(), record: z.string(), at: z.number(), next_at: z.number(), tries: z.number() }))
-function apexMessage(row: Record<string, SQLOutputValue>): ApexMessage {
-  return ApexMessageSchema.parse(JSON.parse(RecordRowSchema.parse(row).record))
-}
-
-function keptTurnWait(row: Record<string, SQLOutputValue>): TurnWait {
-  return TurnWaitSchema.parse(JSON.parse(RecordRowSchema.parse(row).record))
-}
-
-/** A report its parent hasn't heard yet, and the request already named to carry it, if one was. */
-export interface WaitingReport {
-  report: Report
-  wake?: string
-}
-const QueuedSpawnRowSchema = z.lazy(() => z.object({ op: z.string(), tree: z.string(), record: z.string(), at: z.number(), away: z.number() }))
-const EnvironmentRowSchema = z.lazy(() => z.object({ app: z.string(), host: z.string(), port: z.number(), used_at: z.number() }))
-class EnvironmentTaken extends Error {}
-function environmentValues(row: z.infer<typeof EnvironmentRowSchema>): ThreadEnvironmentValues {
-  return { app: AppKeySchema.parse(row.app), host: row.host, port: row.port, usedAt: row.used_at }
-}
-
-const SCHEMA = `
-CREATE TABLE principals (
-  id TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('person')), label TEXT, created_at INTEGER NOT NULL);
-CREATE TABLE threads (
-  id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES principals(id),
-  title TEXT, title_source TEXT CHECK (title_source IN ('user', 'frozen', 'auto')),
-  created_at INTEGER NOT NULL, created_by TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0,
-  merged_into TEXT REFERENCES threads(id));
-CREATE TABLE sessions (
-  id TEXT PRIMARY KEY,
-  origin TEXT NOT NULL CHECK (origin IN ('imported', 'started', 'captured', 'fork', 'new')),
-  parent_session TEXT REFERENCES sessions(id), created_at INTEGER NOT NULL, created_by TEXT NOT NULL,
-  merged_into TEXT REFERENCES sessions(id));
-CREATE TABLE memberships (
-  session_id TEXT PRIMARY KEY REFERENCES sessions(id), thread_id TEXT NOT NULL REFERENCES threads(id),
-  position INTEGER NOT NULL, added_at INTEGER NOT NULL, added_by TEXT NOT NULL);
-CREATE INDEX memberships_thread ON memberships(thread_id, position);
-CREATE TABLE journals (
-  conversation_id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id),
-  created_at INTEGER NOT NULL, registered_at INTEGER NOT NULL);
-CREATE INDEX journals_session ON journals(session_id);
-CREATE TABLE sources (
-  device_id TEXT NOT NULL, harness TEXT NOT NULL, key TEXT NOT NULL,
-  session_id TEXT NOT NULL REFERENCES sessions(id), first_seen_at INTEGER NOT NULL,
-  PRIMARY KEY (device_id, harness, key));
-CREATE INDEX sources_session ON sources(session_id);
-CREATE TABLE locators (
-  device_id TEXT NOT NULL, path TEXT NOT NULL, harness TEXT NOT NULL, native_id TEXT,
-  session_id TEXT NOT NULL REFERENCES sessions(id), origin TEXT NOT NULL CHECK (origin IN ('journal', 'catalog')),
-  PRIMARY KEY (device_id, path));
-CREATE INDEX locators_session ON locators(session_id);
-CREATE TABLE native_claims (
-  device_id TEXT NOT NULL, harness TEXT NOT NULL, native_id TEXT NOT NULL,
-  session_id TEXT NOT NULL REFERENCES sessions(id), PRIMARY KEY (device_id, harness, native_id));
-CREATE INDEX native_claims_session ON native_claims(session_id);
-CREATE TABLE operations (
-  id TEXT PRIMARY KEY, kind TEXT NOT NULL, digest TEXT NOT NULL, actor TEXT NOT NULL,
-  result TEXT NOT NULL, at INTEGER NOT NULL);
-`
 
 export class ThreadStore {
   readonly path: string
@@ -1937,12 +1259,6 @@ export class ThreadStore {
     return groups
   }
 
-  /**
-   * Every parent edge this store knows (`contracts/agents.ts`): read in one query, then answered from memory until any
-   * commit (`revision`), so the catalog asks it of every row it serves. A commit that changed no edge (a title, a
-   * report, another Mako's write to any table) answers the same object it did, read again but not parsed again, so
-   * what's built on it (`Agents.sync`) is kept: rebuilt on every commit, every Fin's roster entry was, all day.
-   */
   /** Of native sessions claimed or found since the child Sessions were read, those of a child Thread's, by `runKey`. */
   private childNativesOf(added: readonly { harness: string; nativeId: string; session: string }[]): string[] {
     if (!added.length) return []
@@ -1959,6 +1275,12 @@ export class ThreadStore {
     return new Set(nativeRows.map((found) => runKey(found.harness, found.native_id)))
   }
 
+  /**
+   * Every parent edge this store knows (`contracts/agents.ts`): read in one query, then answered from memory until any
+   * commit (`revision`), so the catalog asks it of every row it serves. A commit that changed no edge (a title, a
+   * report, another Mako's write to any table) answers the same object it did, read again but not parsed again, so
+   * what's built on it (`Agents.sync`) is kept: rebuilt on every commit, every Fin's roster entry was, all day.
+   */
   edges(): ThreadEdges {
     this.syncVersion()
     const held = this.edgesSeen
@@ -2602,7 +1924,6 @@ export class ThreadStore {
     })
   }
 
-  /** Moves with every write to this store, this host's or another's, without reading a table. */
   /**
    * Where the store's placements stand: moves when a row's Thread or Session is new, changes or is forgotten here, or
    * another host commits, never on this host's other writes (`version` moves on every one). For a reader that holds
@@ -2613,6 +1934,7 @@ export class ThreadStore {
     return `${this.reopened}:${this.dataVersion}:${this.placementEpoch}`
   }
 
+  /** Moves with every write to this store, this host's or another's, without reading a table. */
   version(): string {
     this.syncVersion()
     // Connection's own counters: a snapshot reopened on a newer file starts them again, so the reopening has to count.
@@ -5462,8 +4784,10 @@ export class ThreadStore {
     return session
   }
 
-  /** `owner`: where it runs when that isn't here (a Session its Thread gains in the cloud). */
-  /** `id`: the one the Thread's other place gave it, so the two stores name it alike; else a new one. */
+  /**
+   * `owner`: where it runs when that isn't here (a Session its Thread gains in the cloud).
+   * `id`: the one the Thread's other place gave it, so the two stores name it alike; else a new one.
+   */
   private mintSession(origin: SessionOrigin, parent: string | null, actor: Actor, owner: ExecutionOwner = this.self, id?: SessionId): string {
     const session = id ?? randomUUID()
     if (id && this.sql("SELECT id FROM sessions WHERE id = ?").get(id)) {
@@ -5841,7 +5165,7 @@ export class ThreadStore {
       if (held === "edges" || held === "both") this.edgeWrites.add(text)
       if (held === "threads" || held === "both") this.threadWrites.add(text)
       if (writesExecutions(text)) this.executionWrites.add(text)
-      if (/^(journal_accounts|fin_launches|thread_parents|threads|journal_natives|journals|memberships|locators|sources|native_claims|session_reservations|sessions|executions)$/.test(TABLE_WRITE.exec(text)?.[1] ?? "")) this.publicationWrites.add(text)
+      if (writesPublication(text)) this.publicationWrites.add(text)
     }
     // Asked for to be run: what the edges are read from is about to change.
     if (this.publicationWrites.has(text)) this.published = undefined

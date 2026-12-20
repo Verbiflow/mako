@@ -18,8 +18,8 @@ export const CLOUD_PLACE = "cloud"
  * older than this build works with (`quiet` too when it's also gone quiet, which an update over the account can't
  * reach).
  */
-export type PlaceQuiet = { since: number; why?: QuietWhy }
-export type PlaceStop = ({ kind: "quiet" } & PlaceQuiet) | { kind: "never" } | { kind: "update"; quiet?: PlaceQuiet }
+type PlaceQuiet = { since: number; why?: QuietWhy }
+type PlaceStop = ({ kind: "quiet" } & PlaceQuiet) | { kind: "never" } | { kind: "update"; quiet?: PlaceQuiet }
 
 /** One place a list offers. `key` is `HERE_PLACE`, `CLOUD_PLACE`, or the device's ID. */
 export type Place =
@@ -28,7 +28,7 @@ export type Place =
   | { kind: "cloud"; key: typeof CLOUD_PLACE; name: string; mark: RunPlace }
 
 /** What a list is read from: the account's devices, and its word on each. */
-export interface PlaceFacts {
+interface PlaceFacts {
   devices: readonly DeviceRecord[]
   /**
    * The device the list is drawn on, where that's one that runs Threads: listed first as `here` ("This Mac"), never as
@@ -111,7 +111,7 @@ export function placeLine(place: Place, now: number): string | undefined {
 }
 
 /** A quiet device's state: "Asleep since 2:14 PM", "Mako closed since…", "Signed out since…", "Off since…". */
-export function quietWords(quiet: PlaceQuiet, now: number): string {
+function quietWords(quiet: PlaceQuiet, now: number): string {
   return `${quiet.why ? QUIET_SINCE[quiet.why] : "Off"} since ${sinceWords(quiet.since, now)}`
 }
 

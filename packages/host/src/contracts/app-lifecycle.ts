@@ -5,7 +5,7 @@ import type { AutoUpdateState } from "./auto-update.js"
 export const UNCOMMITTED_LISTED = 200
 
 /** A file with changes Git hasn't committed, as `git status` sees it. */
-export const UncommittedFileSchema = z.lazy(() => z.object({
+const UncommittedFileSchema = z.lazy(() => z.object({
   path: z.string(),
   change: z.enum(["edited", "added", "deleted", "renamed", "untracked", "conflicted"]),
   /** A renamed file's earlier path. */
@@ -50,7 +50,7 @@ export const BuildIdentitySchema = z.lazy(() => z.object({
   automatic: z.boolean().optional(),
 }))
 export type BuildIdentity = z.infer<typeof BuildIdentitySchema>
-export const LifecycleWorkSchema = z.lazy(() => z.object({
+const LifecycleWorkSchema = z.lazy(() => z.object({
   id: z.string(),
   token: z.string(),
   title: z.string(),
@@ -68,7 +68,7 @@ export type LifecycleWork = z.infer<typeof LifecycleWorkSchema>
  * stops it, so the person says go ahead first. `processes` names each by what it runs; `unnamed` is what its harness
  * counts without a name.
  */
-export const LifecycleBackgroundSchema = z.lazy(() => z.object({
+const LifecycleBackgroundSchema = z.lazy(() => z.object({
   id: z.string(),
   title: z.string(),
   provider: z.string(),
@@ -84,7 +84,7 @@ export function backgroundKeys(background: readonly LifecycleBackground[]): stri
     ...Array.from({ length: item.unnamed }, (_, index) => `${item.id}\0#${index}`),
   ])
 }
-export const LifecycleActionSchema = z.enum(["quit", "install", "restart"])
+const LifecycleActionSchema = z.enum(["quit", "install", "restart"])
 export type LifecycleAction = z.infer<typeof LifecycleActionSchema>
 export const LifecycleStateSchema = z.lazy(() => z.object({
   work: z.array(LifecycleWorkSchema),

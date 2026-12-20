@@ -37,7 +37,7 @@ export function shiverWaitSeconds(step: number): number {
   return SHIVER_WAIT_S * 2 ** Math.min(Math.max(0, step), SHIVER_STEPS_MAX)
 }
 
-export const TurnWaitItemSchema = z.lazy(() => z.discriminatedUnion("kind", [
+const TurnWaitItemSchema = z.lazy(() => z.discriminatedUnion("kind", [
   /** A Fin of this Thread: its next report, or its end. `fin` is its Thread, `name` how the note names it. */
   z.object({ kind: z.literal("fin"), fin: z.string().min(1).max(200), name: z.string().min(1).max(200) }),
   /** A pull request by its `pullKey`, until its checks settle, a review lands or it merges; merged or closed ends any. */
@@ -66,7 +66,7 @@ export function turnWaitItemWords(item: TurnWaitItem): string {
 }
 
 /** Who or what ended a wait that didn't fire. */
-export const TurnWaitCancelSchema = z.enum([
+const TurnWaitCancelSchema = z.enum([
   /** The agent's own `wait` cancel. */
   "agent",
   /** The person's Stop waiting. */

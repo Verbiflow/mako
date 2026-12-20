@@ -34,7 +34,7 @@ export const CLIENT_CALLS = [
   "mako:restart-client",
 ] as const satisfies readonly HostChannel[]
 
-export type ClientCall = (typeof CLIENT_CALLS)[number]
+type ClientCall = (typeof CLIENT_CALLS)[number]
 
 const clientCalls: ReadonlySet<string> = new Set(CLIENT_CALLS)
 
@@ -78,7 +78,7 @@ export function gatewayCalls<Channel extends string>(channels: readonly Channel[
 }
 
 /** What each client call answers, as the renderer bridge reads it. */
-export interface ClientCallResults {
+interface ClientCallResults {
   "mako:open-url": void
   "mako:copy": void
   "mako:notify": NotificationDelivery
@@ -98,7 +98,7 @@ export interface ClientCallResults {
   "mako:restart-client": void
 }
 
-export type ClientCallResult = ClientCallResults[ClientCall]
+type ClientCallResult = ClientCallResults[ClientCall]
 
 /** One client's answers, by call; `Context` is what the client knows about who asked, like the window. */
 export type ClientAnswers<Context> = {

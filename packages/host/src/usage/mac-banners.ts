@@ -60,11 +60,11 @@ export function bannersShow(banners: MacBanners | undefined): boolean | undefine
 }
 
 /** The helper of a packaged Mac app, beside its executable; a checkout runs unsigned, and macOS refuses its banners. */
-export function bannerHelperPath(environment: Pick<HostEnvironment, "appRoot" | "packaged">): string | undefined {
+function bannerHelperPath(environment: Pick<HostEnvironment, "appRoot" | "packaged">): string | undefined {
   return environment.packaged ? join(dirname(dirname(environment.appRoot)), "MacOS", BANNER_HELPER) : undefined
 }
 
-export interface MacBannerReaders {
+interface MacBannerReaders {
   helper(path: string): Promise<string>
   focus(): Promise<string>
   exists(path: string): Promise<boolean>

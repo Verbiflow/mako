@@ -130,7 +130,7 @@ export type ThreadHandOff = { why: "asked" | "quit" | "sleep" | "shutdown"; rele
 export type MoveTarget = { device: string; name?: string; withFins?: string[] }
 export type CloudGroupTarget = { cloud: true; withFins: string[]; centsPerHour: number }
 export type ThreadMoveTarget = MoveTarget | CloudGroupTarget
-export type FinMoveResult = { name: string; at: "source" | "destination" | "unconfirmed"; reason?: string }
+type FinMoveResult = { name: string; at: "source" | "destination" | "unconfirmed"; reason?: string }
 
 /** Whether a handoff is this Mac going off: asleep or shut down, it can't carry on a turn it paused. */
 export function goesOff(handOff: Pick<ThreadHandOff, "why"> | undefined): boolean {
@@ -191,17 +191,15 @@ export type HandOffSettings = {
   unavailable?: string
 }
 
-/**
- * What `mako:thread-move` came to: the Thread runs on a cloud Thread now, or it stayed here, and why. `released`, only
- * for a quit's handoff: this Mac let go of the Thread and its host carries the rest (the last changes sent, the claim,
- * the start), so the window can close; the move's steps say how it ends.
- */
 /** The device a Thread moved to, when it went to one rather than the cloud (its `cloudThread` is then empty). */
 export type MovedDevice = { id: string; name?: string }
 
 /**
- * What `mako:thread-move` came to. `conversation`: the conversation that went, when it isn't the one asked (a Thread in
- * the main checkout whose harness forked onto its own branch).
+ * What `mako:thread-move` came to: the Thread runs on a cloud Thread now, or it stayed here, and why. `released`, only
+ * for a quit's handoff: this Mac let go of the Thread and its host carries the rest (the last changes sent, the claim,
+ * the start), so the window can close; the move's steps say how it ends.
+ * `conversation`: the conversation that went, when it isn't the one asked (a Thread in the main checkout whose harness
+ * forked onto its own branch).
  */
 export type ThreadMoveOutcome = { kind: "moved"; cloudThread: string; fins?: FinMoveResult[]; conversation?: string; device?: MovedDevice } | { kind: "released"; cloudThread: string; device?: MovedDevice } | { kind: "kept-here"; reason: string; tree?: TreeCut["kind"]; access?: MoveAccess } | { kind: "unsettled"; reason: string }
 
@@ -242,7 +240,6 @@ export type ThreadContinueOffer = { offer: ContinueOffer; waiting: number }
 export const ReturnProjectMissingSchema = z.lazy(() => z.object({ folder: z.string(), project: z.string().optional() }))
 export type ReturnProjectMissing = z.infer<typeof ReturnProjectMissingSchema>
 
-/** How a person asks a Thread back: `project`, the folder its project is in now, when the one it was made from moved. */
 /**
  * `project`: the folder its project is in now, when the one its worktree was made from moved. `to`: another of the
  * person's devices, by its name or ID, which takes the Thread: the host asked relays the return to that device's own
@@ -330,7 +327,7 @@ const GITHUB_APP_INSTALL = /\s+at\s+(https:\/\/github\.com\/apps\/[A-Za-z0-9-]+\
  * A start's failure as its person reads it: the words, and apart from them the GitHub page where they give Mako's
  * GitHub App access to the repository, when that's what's missing (the same page the cloud's turn-on card offers).
  */
-export interface StartFailure {
+interface StartFailure {
   said: string
   install?: string
   /** Mako doesn't know the person's GitHub account to check the repository against: Connect GitHub fixes it. */

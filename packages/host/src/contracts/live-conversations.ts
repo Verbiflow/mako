@@ -188,8 +188,8 @@ export type InterruptionReason = (typeof INTERRUPTION_REASONS)[number]
  * reason against these alone and refuse the whole journal for any other, so a
  * newer reason is never saved as `reason` itself.
  */
-export const SAVED_REASONS = ["stopped", "host-quit", "host-crashed", "connection-lost", "provider-exited", "signed-out", "handed-off"] as const satisfies readonly InterruptionReason[]
-export type SavedReason = (typeof SAVED_REASONS)[number]
+const SAVED_REASONS = ["stopped", "host-quit", "host-crashed", "connection-lost", "provider-exited", "signed-out", "handed-off"] as const satisfies readonly InterruptionReason[]
+type SavedReason = (typeof SAVED_REASONS)[number]
 
 /**
  * What a build that predates a reason should take it for: the nearest reason
@@ -722,8 +722,8 @@ export function sameListedFolder(left: ListedRail | undefined, right: ListedRail
 /**
  * Whether a quiet device's Thread may continue in the cloud now (no `refusal` when it may), the tree of agents a
  * refusal for one names (`continueTreeCut`), and the continue the account carries of it.
+ * `working`: the list says a turn of its Thread ran as its device went quiet, which the continue's words weigh.
  */
-/** `working`: the list says a turn of its Thread ran as its device went quiet, which the continue's words weigh. */
 export type ListedContinueChoice = { refusal?: ContinueRefusal; tree?: TreeCut; continued?: ListedContinue; working?: true }
 
 /** A native session, as the catalog reads it. */
@@ -1102,7 +1102,7 @@ export function requestsAfter(current: readonly LiveRequest[] | undefined, batch
 }
 
 /** What changed of one object of a list kept by `id`, against the one a reader holds: the fields set anew, and those gone. */
-export type FieldPatch<Value extends { id: string }> = { id: string; set?: Partial<Value>; unset?: (keyof Value & string)[] }
+type FieldPatch<Value extends { id: string }> = { id: string; set?: Partial<Value>; unset?: (keyof Value & string)[] }
 
 /** `next` as what changed of `held`, when that says it in fewer characters than `next` whole. */
 function fieldPatch<Value extends { id: string }>(held: Value, next: Value): FieldPatch<Value> | undefined {
@@ -1171,7 +1171,7 @@ export type CompactLiveBatch = Omit<LiveBatch, "updates"> & {
  * one the host wrote this against (a conversation read back from its journal holds only its provider's entries, or one
  * entry's title moved without a batch it heard) reads as a gap, never as a wrong roster.
  */
-export type RosterPatch = { agents?: NativeAgent[]; gone?: string[]; limited?: boolean; seal: number }
+type RosterPatch = { agents?: NativeAgent[]; gone?: string[]; limited?: boolean; seal: number }
 
 const agentKey = (agent: NativeAgent) => `${agent.bindingId}\0${agent.nativeId}`
 
@@ -1286,7 +1286,7 @@ export function isCompactBatch(batch: HeardLiveBatch): batch is CompactLiveBatch
 }
 
 /** What every reader of a conversation holds at the revision before a batch: the blocks it reduced `updates` against. */
-export type LiveBatchBase = { blocks: Entry[]; requests: readonly LiveRequest[]; control?: ConversationControl }
+type LiveBatchBase = { blocks: Entry[]; requests: readonly LiveRequest[]; control?: ConversationControl }
 
 /** `batch`, as a flush writes it, in the compact live form against `before`. */
 export function compactLiveBatch(batch: LiveBatch, before: LiveBatchBase): CompactLiveBatch {
@@ -1319,7 +1319,7 @@ export function compactLiveBatch(batch: LiveBatch, before: LiveBatchBase): Compa
 }
 
 /** A compact batch as its reader read it (`expandLiveBatch`). */
-export type ExpandedLiveBatch = { batch: LiveBatch; unread: boolean; unheld: FieldPatch<LiveRequest>[]; unreadRoster?: RosterPatch }
+type ExpandedLiveBatch = { batch: LiveBatch; unread: boolean; unheld: FieldPatch<LiveRequest>[]; unreadRoster?: RosterPatch }
 
 /**
  * A compact batch read against what its reader holds (`held`), as the whole batch its owner wrote it from. What `held`
@@ -1410,7 +1410,7 @@ export interface LiveAhead {
 }
 
 /** One batch in this many of a conversation is traced, besides each that changes its status, approvals or requests. */
-export const TRACE_EVERY = 25
+const TRACE_EVERY = 25
 
 /**
  * The trace a batch carries, if it's one of the sampled: every `TRACE_EVERY`th, and each one that starts or ends a turn,

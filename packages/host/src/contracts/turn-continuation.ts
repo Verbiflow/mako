@@ -30,7 +30,7 @@ const RESTART_CONTINUED: ReadonlySet<InterruptionReason> = new Set(["host-quit",
  * person's Continue turn rather than with the agent picking the turn up each time.
  */
 export const RESTART_CHAIN = 3
-export const RESTART_CHAIN_MS = 5 * 60_000
+const RESTART_CHAIN_MS = 5 * 60_000
 
 /** How a person set Mako's conversations to behave. */
 export interface ConversationSettings {
@@ -39,7 +39,7 @@ export interface ConversationSettings {
 }
 
 /** Who sent a continuation: Mako on its own, or the person through Continue turn. */
-export type ContinuationSender = "mako" | "person"
+type ContinuationSender = "mako" | "person"
 
 /** What cut the turn short and what to check, in the words the agent is told. */
 const SITUATIONS = {

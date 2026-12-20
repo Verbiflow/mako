@@ -12,7 +12,7 @@ export const APEX_SORTS = ["manual", "updated", "created"] as const
 export type ApexSort = (typeof APEX_SORTS)[number]
 
 /** How many folders, and Thread ids in one list, the account keeps: the whole value stays well under its 16 KiB. */
-export const APEX_FOLDERS_MAX = 40
+const APEX_FOLDERS_MAX = 40
 const LIST_MAX = 400
 /** The JSON a value may take when it's written: the account takes 16 KiB, and the folder names need their room too. */
 const VALUE_BYTES = 15_000
@@ -94,7 +94,7 @@ export function fittedApexPlaces(places: ApexPlaces): ApexPlaces {
 }
 
 /** What the rail knows of an Apex to order it: its Thread, and when the person last worked it and when it began. */
-export interface ApexPlaceRow {
+interface ApexPlaceRow {
   thread: string
   /** When it was last worked, as an ISO time; "" for never. */
   at: string
@@ -102,7 +102,7 @@ export interface ApexPlaceRow {
   created: number
 }
 
-export interface ArrangedApexes<Row> {
+interface ArrangedApexes<Row> {
   folders: { folder: ApexFolder; rows: Row[] }[]
   loose: Row[]
 }

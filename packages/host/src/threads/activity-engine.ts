@@ -6,7 +6,7 @@ import type {
 /** How often a harness with nothing open is looked at for one opening (`ProviderProcessProbe.idlePollMs`). */
 const IDLE_POLL_MS = 30_000
 
-export interface ProviderActivitySnapshot {
+interface ProviderActivitySnapshot {
   provider: string
   sessions: ProviderActivitySession[]
 }

@@ -55,7 +55,7 @@ const PermissionsSchema = z.lazy(() => z.object({
 const NoParams = z.lazy(() => z.object({}).strict())
 
 /** What the native prompt for a device grant says: who asks, from where, what for, and the Apex it may stand for. */
-export const DeviceGrantPromptSchema = z.lazy(() => z.object({
+const DeviceGrantPromptSchema = z.lazy(() => z.object({
   device: z.string().max(200),
   label: z.string().max(200),
   from: z.enum(["cloud", "device"]),
@@ -70,7 +70,7 @@ export type DeviceGrantPrompt = z.infer<typeof DeviceGrantPromptSchema>
  * The agent's pointer on the person's screen (`agent-pointer-electron.ts`): one move of a Thread's pointer, `x` and
  * `y` in the window's points and `screen` the window's frame, or the pointer leaving as the Thread's turn ends.
  */
-export const ScreenPointerSchema = z.lazy(() => {
+const ScreenPointerSchema = z.lazy(() => {
   const rect = z.object({ x: z.number(), y: z.number(), width: z.number().positive(), height: z.number().positive() })
   const id = z.string().max(1024)
   return z.union([
@@ -85,7 +85,7 @@ export type ScreenPointer = z.infer<typeof ScreenPointerSchema>
  * and a bar with Stop, and Resume while `paused`. `acted` says an input is about to land, for the glow's brief lift.
  * Or the drive leaving: the Thread's turn ended, the person pressed Stop, or the agent has sent no input for a while.
  */
-export const ScreenDriveSchema = z.lazy(() => {
+const ScreenDriveSchema = z.lazy(() => {
   const id = z.string().max(1024)
   return z.union([
     z.object({ conversationId: id, pid: z.number().int().positive(), windowId: z.number().int().positive(), state: z.enum(["active", "paused"]), acted: z.boolean() }).strict(),
@@ -98,13 +98,13 @@ export type ScreenDrive = z.infer<typeof ScreenDriveSchema>
  * What the person did about a drive, from the desktop: took over with their own input (a press or a scroll in the
  * window, a key while its app is in front, Escape anywhere), or pressed Stop or Resume on its bar.
  */
-export const DesktopDriveFrameSchema = z.union([
+const DesktopDriveFrameSchema = z.union([
   z.object({ kind: z.literal("drive"), conversationId: z.string().max(1024), event: z.literal("person"), input: PersonInputSchema }).strict(),
   z.object({ kind: z.literal("drive"), conversationId: z.string().max(1024), event: z.enum(["stop", "resume"]) }).strict(),
 ])
 export type DesktopDriveFrame = z.infer<typeof DesktopDriveFrameSchema>
 
-export const DESKTOP_METHODS = [
+const DESKTOP_METHODS = [
   "computer-permissions",
   "computer-permissions-request",
   "window-thumbnails",
@@ -126,9 +126,6 @@ export const DESKTOP_METHODS = [
   "agent-drive",
 ] as const
 export type DesktopMethod = (typeof DESKTOP_METHODS)[number]
-
-/** What the agent views app answers: the desk windows, nothing about the person's Mac. */
-export const DESK_PAGE_METHODS = ["desk-page-create", "desk-page-send", "desk-page-destroy"] as const satisfies readonly DesktopMethod[]
 
 /** Each method's parameters and answer. */
 export const DESKTOP_CALLS = {

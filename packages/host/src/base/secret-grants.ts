@@ -10,7 +10,7 @@ import { DEVICE_ACCOUNT, SECRET_KINDS, secretGrantId, type Lent, type SecretKind
  * by value. The device reading its own store (signing in, refreshing a harness's sign-in) is the source at work, not
  * a borrow, and reads as before.
  */
-export const SECRET_DEVICE = "this-device"
+const SECRET_DEVICE = "this-device"
 
 export function secretRef(kind: SecretKind, name: string): string {
   return `${kind}/${name}`
@@ -21,7 +21,7 @@ export function secretVersion(record: Pick<SecretListing, "version">): string {
   return createHash("sha256").update(record.version).digest("hex")
 }
 
-export function secretGrant(record: SecretListing, at: number): Grant {
+function secretGrant(record: SecretListing, at: number): Grant {
   const grant: Grant = {
     id: secretGrantId(record),
     resource: { kind: "credential", ref: secretRef(record.kind, record.name) },

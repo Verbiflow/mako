@@ -50,7 +50,7 @@ export type FinRuleRole = ChildRole
  * What a rule for a role says in words, which a build from before rules for roles reads and shows as any rule's: its
  * Apex follows it by its words there, and it drops `role` on its next save, leaving the words.
  */
-export const ROLE_RULE_WHEN = {
+const ROLE_RULE_WHEN = {
   lead: "Fins started with role lead, to start Fins of their own",
   researcher: "Fins started with role researcher",
   worker: "Fins started with role worker",
@@ -134,7 +134,7 @@ export const ROLE_READERS = { forFins: "every Fin", forLeads: "every Thread that
 export type RoleRuleLines = { [Role in RoleRules as (typeof ROLE_RULE_LINES)[Role]]?: string }
 
 /** Which roles' rules a conversation takes (`ROLE_RULES`), and the rule lines its history ever carried. */
-export interface RuleReader {
+interface RuleReader {
   takes: Readonly<Record<RoleRules, boolean>>
   /** The rule lines (`ROLE_RULE_LINES`) the conversation's history ever carried: a line it read stays, to say the rules went. */
   read: ReadonlySet<string>
@@ -337,7 +337,7 @@ export type RunOutChoice = Exclude<RunOut, "continue">
  * included, which builds from before 2026-12-03 acted on by moving work themselves. `fins.moveOnLimit`, the switch
  * builds before the three-way choice read, isn't read: every account that ran a build since holds it as false.
  */
-export interface RunOutReading {
+interface RunOutReading {
   choice: RunOutChoice
   chosen: boolean
 }
@@ -372,7 +372,7 @@ export const FinTuningSourceSchema = z.enum(["asked", "rule", "fins", "apex", "u
 export type FinTuningSource = z.infer<typeof FinTuningSourceSchema>
 
 /** What a spawn named, as the person said it through its Apex. */
-export interface FinAsked {
+interface FinAsked {
   model?: string
   reasoning?: string
   /** True for the model's fast lane or its fast sibling, false for its standard one. */

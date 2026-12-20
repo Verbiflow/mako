@@ -45,7 +45,7 @@ export const ApprovalSubmissionSchema = z.lazy(() => z.discriminatedUnion("kind"
 export type ApprovalSubmission = z.infer<typeof ApprovalSubmissionSchema>
 
 /** A request ended; this does not prove which answer, if any, was consumed. */
-export const ApprovalEndSourceSchema = z.enum(["native-resolution", "request-aborted", "connection-close"])
+const ApprovalEndSourceSchema = z.enum(["native-resolution", "request-aborted", "connection-close"])
 export type ApprovalEndSource = z.infer<typeof ApprovalEndSourceSchema>
 
 export const ApprovalResponseSchema = z.lazy(() => z.object({

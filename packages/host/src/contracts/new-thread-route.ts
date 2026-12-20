@@ -6,7 +6,7 @@ import type { HarnessDescriptor } from "./providers-acp.js"
  * (`LiveDrivers.startable`): its start gets the copy first. Only a harness that can't start here at all is
  * `unavailable`, which the person is told once with the action that fixes it.
  */
-export type NewThreadRoute = { kind: "live" } | { kind: "unavailable"; harness: string }
+type NewThreadRoute = { kind: "live" } | { kind: "unavailable"; harness: string }
 
 /** The route a new Thread on `harness` takes, by what the host says the harness can do (`HarnessDescriptor.live`). */
 export function newThreadRoute(descriptor: Pick<HarnessDescriptor, "provider" | "live"> | undefined, harness: string): NewThreadRoute {

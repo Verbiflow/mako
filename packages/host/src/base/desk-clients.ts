@@ -29,7 +29,7 @@ const DeskClientsSchema = z.lazy(() => z.object({
   since: z.number(),
   browsers: z.record(z.string(), z.object({ firstSeen: z.number(), lastSeen: z.number(), origins: z.array(z.string()) })),
 }))
-export type DeskClientsRecord = z.infer<typeof DeskClientsSchema>
+type DeskClientsRecord = z.infer<typeof DeskClientsSchema>
 
 const MAX_ORIGINS = 32
 

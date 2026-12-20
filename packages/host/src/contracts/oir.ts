@@ -12,9 +12,9 @@ import type { LayerCapabilities } from "./mako-layer.js"
  * is one entry here, a carrier on every harness, and a line in the doc.
  */
 
-export type OirLayerId = "person" | "turn" | "policy" | "role" | "routes" | "server" | "environment" | "tools" | "calls"
+type OirLayerId = "person" | "turn" | "policy" | "role" | "routes" | "server" | "environment" | "tools" | "calls"
 
-export interface OirLayer {
+interface OirLayer {
   id: OirLayerId
   /** Its one job. Anything else it says belongs to another layer. */
   job: string
@@ -50,10 +50,10 @@ export const PERSON_ORDER = [
 ] as const
 
 /** How one layer reaches the model on a harness, or why it doesn't. */
-export type OirCarrier = { kind: "slot" | "note" | "server" | "listing" | "hook" | "harness"; how: string } | { kind: "missing"; reason: string }
+type OirCarrier = { kind: "slot" | "note" | "server" | "listing" | "hook" | "harness"; how: string } | { kind: "missing"; reason: string }
 
 /** Every layer's carrier on one harness. */
-export interface OirCarriers {
+interface OirCarriers {
   turn: OirCarrier
   person: OirCarrier
   policy: OirCarrier

@@ -24,7 +24,7 @@ export function fittedProjectFolders(records: ProjectFolderRecords, named: Reado
 }
 
 /** A project folder's identity, and its record as the account should hold it now (none: as it holds it). */
-export interface SettledProjectFolder {
+interface SettledProjectFolder {
   identity: ProjectIdentity
   record?: ProjectFolderRecord
 }

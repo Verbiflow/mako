@@ -1,5 +1,5 @@
 /** One operation this device runs for another place's Thread, under a session lease: what it is, and for whom, in words. */
-export type LentOperation = { lease: string; what: string; for: string; since: number }
+type LentOperation = { lease: string; what: string; for: string; since: number }
 
 /**
  * What this device lends now: each session lease it serves takes one of its Fins' places (one pool, so the Mac never

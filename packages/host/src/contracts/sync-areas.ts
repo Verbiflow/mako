@@ -5,7 +5,7 @@
  */
 
 /** Where an area stands now, from its latest outcome: what a person reads first. */
-export type SyncAreaState = "ok" | "pending" | "held" | "failing" | "idle"
+type SyncAreaState = "ok" | "pending" | "held" | "failing" | "idle"
 
 export type SyncAreaReading = {
   /** The area's id, the scope its log lines carry: `quiet-sessions`, `settings-sync`. */

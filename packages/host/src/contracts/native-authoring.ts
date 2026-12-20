@@ -73,7 +73,7 @@ export interface HookFields {
   other: string[]
 }
 
-export interface CommandFields {
+interface CommandFields {
   /** What the person types after `/`. */
   invocation: string
   description?: string

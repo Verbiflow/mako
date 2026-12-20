@@ -64,7 +64,7 @@ export type GitHubPerson = z.infer<typeof GitHubPersonSchema>
 export type PullRequestAuthor = { as: "person"; login: string } | { as: "app"; chosen: boolean }
 
 /** Why a pull request couldn't go as its person. */
-export type PersonTokenReason = "expired" | "refused" | "no-access" | "unusable" | "unknown"
+type PersonTokenReason = "expired" | "refused" | "no-access" | "unusable" | "unknown"
 
 export type PersonTokenProblem = {
   reason: PersonTokenReason
@@ -79,7 +79,7 @@ export type PersonTokenProblem = {
 }
 
 /** A problem in words: what happened, then what to do. */
-export type PersonTokenWords = { title: string; detail: string }
+type PersonTokenWords = { title: string; detail: string }
 
 /** The words of a problem, as the transcript's notice and the agent both read them. */
 export function personTokenWords(problem: PersonTokenProblem): PersonTokenWords {

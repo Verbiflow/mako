@@ -1,7 +1,7 @@
 import { folderName, type FolderHold } from "./folder-hold.js"
 
 /** The hold's one line: what's gone, then what brings it back. */
-export interface FolderHoldWords {
+interface FolderHoldWords {
   title: string
   detail: string
 }

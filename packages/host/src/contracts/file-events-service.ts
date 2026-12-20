@@ -35,11 +35,11 @@ export const WORSE_BY = 2
 /** How often the rolling history keeps a sample. */
 export const SAMPLE_EVERY_MS = 15 * 60_000
 
-export const FileEventsStateSchema = z.enum(["healthy", "degraded", "unknown"])
+const FileEventsStateSchema = z.enum(["healthy", "degraded", "unknown"])
 export type FileEventsState = z.infer<typeof FileEventsStateSchema>
 
 /** What Mako was doing around a sample, to line a degradation's start up with. */
-export const FileEventsContextSchema = z.lazy(() => z.object({
+const FileEventsContextSchema = z.lazy(() => z.object({
   /** Folders Mako watches, and the FSEvents streams they take. */
   watched: z.number().int().nonnegative(),
   streams: z.number().int().nonnegative(),

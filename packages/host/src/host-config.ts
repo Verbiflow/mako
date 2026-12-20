@@ -6,7 +6,7 @@ import type { KeptPipe } from "./base/kept-pipe.js"
 import { drawHostPipe, publishedHostPipe, runtimeIdentity, windowsRuntimeDirectory } from "./transport/index.js"
 
 /** Set by a cloud machine's agent, which starts the host with its channel on this descriptor (`contracts/machine-agent.ts`). */
-export const MACHINE_AGENT_FD_ENV = "MAKO_MACHINE_AGENT_FD"
+const MACHINE_AGENT_FD_ENV = "MAKO_MACHINE_AGENT_FD"
 
 /** What a host is started with: where it keeps its data, where clients reach it, and what it may launch. */
 export interface HostConfig {

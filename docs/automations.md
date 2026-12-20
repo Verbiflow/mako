@@ -22,7 +22,7 @@ wakes it again (its Fins at work, a wait it armed, their reports on the way: `Ag
 run goes on, its timeout (a cap on a turn at work) doesn't stop it, and the turn they wake carries it on and ends it with
 its last reply. Read as ended there, a run that started Fins was done before they were: its quiet archive and
 `archiveOnceRead` put its Thread away while they worked, each report brought it back, and its own `result` was refused. One run at a time, one catch-up within
-`AUTOMATION_CATCH_UP_GRACE_MS`, a pause after `AUTOMATION_PAUSE_AFTER_FAILURES` failures in a row, and a pause when
+the grace its cadence gives (`automationGrace`), a pause after `AUTOMATION_PAUSE_AFTER_FAILURES` failures in a row, and a pause when
 the definition changes after the person turned it on (a pull can't change what runs). An agent's create, update,
 delete or enable through the `automation` tool is a config proposal, the first kind of `ConfigProposals`
 (`base/config-proposals.ts`, `contracts/config-proposals.ts`), which keeps every kind's one lifecycle: saved

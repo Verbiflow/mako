@@ -77,12 +77,3 @@ export const LIVE_CAPABILITY_LABELS = {
 export function capabilityText(capability: Capability): string {
   return capability.state === "implemented" ? capability.via : capability.reason
 }
-
-/** Where a harness's capabilities are unknown, as for one this Mac cannot run; nothing is offered. */
-export function unknownCapabilities(reason: string): LiveCapabilities {
-  const unknown = { state: "absent", by: "mako", reason } as const
-  return {
-    resume: unknown, residency: unknown, turnRecovery: unknown, fork: unknown, steering: unknown, compaction: unknown, planning: unknown,
-    approvals: unknown, questions: unknown, modes: unknown, nativeAgents: unknown, backgroundStop: unknown, contextBreakdown: unknown,
-  }
-}

@@ -2853,9 +2853,6 @@ export function installMockBridge() {
     setDaemonLogin: async () => {},
     followThread: async () => {},
     unfollowThread: async () => {},
-    threadChildren: async () => null,
-    followChildThread: async () => {},
-    unfollowChildThread: async () => {},
     harnessDescriptors: async () => fixtureHarnesses.map((entry) => ({ ...entry, ...MOCK_MODES.get(entry.provider) })),
     resolveContinuation: async (path: string) => {
       const snapshot = await window.mako!.liveAttach(path)

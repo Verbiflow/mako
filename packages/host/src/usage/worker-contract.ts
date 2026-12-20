@@ -8,7 +8,7 @@ import { OwnPricesSchema } from "../contracts/own-prices.js"
  * `[hour, index in hourSources, tokens, cost, estimated part, calls]`. The host's own; a window reads the summary
  * without them.
  */
-export const HostUsageSummarySchema = z.lazy(() => UsageSummarySchema.and(z.object({
+const HostUsageSummarySchema = z.lazy(() => UsageSummarySchema.and(z.object({
   hours: z.array(z.tuple([z.number(), z.number(), z.number(), z.number(), z.number(), z.number()])).optional(),
   hourSources: z.array(z.string()).optional(),
 })))

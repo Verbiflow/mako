@@ -21,14 +21,14 @@ export const RuntimeCallSchema = z.lazy(() => z.object({
   /** 2 when a client re-issues a call the host dropped; the host records the replay. Absent on a first attempt. */
   attempt: z.number().int().min(1).max(8).optional(),
 }).strict())
-export type RuntimeCall = z.infer<typeof RuntimeCallSchema>
+type RuntimeCall = z.infer<typeof RuntimeCallSchema>
 export const RUNTIME_PROTOCOL = 1
 /**
  * One of the host's domains as it loads. `reason` is why it loaded: after
  * the socket listened, at start for `MAKO_HOST_LOAD=all`, or the first
  * method that needed it. Times are milliseconds since the process started.
  */
-export const HostDomainSchema = z.lazy(() => z.object({
+const HostDomainSchema = z.lazy(() => z.object({
   name: z.string(),
   /** The domains of packages/host/src it builds. */
   covers: z.array(z.string()),
@@ -44,7 +44,7 @@ export const HostDomainSchema = z.lazy(() => z.object({
 }))
 export type HostDomain = z.infer<typeof HostDomainSchema>
 /** One of the host's recurring jobs and how it has gone. */
-export const HostJobSchema = z.lazy(() => z.object({
+const HostJobSchema = z.lazy(() => z.object({
   name: z.string(),
   everyMs: z.number(),
   runs: z.number().int(),
@@ -56,7 +56,7 @@ export const HostJobSchema = z.lazy(() => z.object({
 }))
 export type HostJob = z.infer<typeof HostJobSchema>
 /** A stretch the event loop was held, and the work named as running then; `at` is milliseconds since the epoch. */
-export const LoopHoldSchema = z.lazy(() => z.object({
+const LoopHoldSchema = z.lazy(() => z.object({
   at: z.number(),
   ms: z.number(),
   during: z.array(z.string()),
@@ -67,7 +67,7 @@ export type LoopHold = z.infer<typeof LoopHoldSchema>
  * check (every `resolutionMs`), holds of `heldMs` or more, and how much of
  * the time since the process started it was busy.
  */
-export const EventLoopSchema = z.lazy(() => z.object({
+const EventLoopSchema = z.lazy(() => z.object({
   watching: z.boolean(),
   resolutionMs: z.number(),
   heldMs: z.number(),
@@ -153,7 +153,7 @@ export const RuntimeReplySchema = z.lazy(() => z.discriminatedUnion("ok", [
   z.object({ ok: z.literal(true), value: ParsedJson.optional() }),
   RuntimeFailureSchema,
 ]))
-export type RuntimeReply = z.infer<typeof RuntimeReplySchema>
+type RuntimeReply = z.infer<typeof RuntimeReplySchema>
 export type RuntimeFailure = z.infer<typeof RuntimeFailureSchema>
 export type RuntimeValue = Extract<RuntimeReply, { ok: true }>["value"]
 

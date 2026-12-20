@@ -1,6 +1,6 @@
 import { z } from "zod"
 
-export const ThreadTargetSchema = z.lazy(() => z.discriminatedUnion("kind", [
+const ThreadTargetSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("live"), id: z.string().uuid() }),
   z.object({ kind: z.literal("file"), path: z.string().min(1) }),
   z.object({ kind: z.literal("native"), provider: z.string().min(1), nativeId: z.string().min(1) }),
@@ -74,7 +74,7 @@ export function archivedByKeys(keys: readonly string[], hidden: ReadonlySet<stri
 }
 
 /** What of a conversation's listing names it to an archive: its id, and the native sessions and files its bindings read. */
-export interface ArchiveNamed {
+interface ArchiveNamed {
   session: { id: string; harness: string; nativeId?: string | undefined }
   nativeIds?: readonly { provider: string; nativeId: string }[] | undefined
   nativePaths?: readonly string[] | undefined
