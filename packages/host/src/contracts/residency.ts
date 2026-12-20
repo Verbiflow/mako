@@ -132,6 +132,29 @@ export class ContentWeights {
     if (content.configOptions) shared.add(content.configOptions)
   }
 
+  /**
+   * What `content` keeps alive beyond `held`, compared by position: a block or entry that is the same object at the
+   * same index in `held` weighs nothing. A new revision shares its arrays' items with the last one, so this is a walk
+   * of pointer comparisons, cheap enough for every capture. It can only overstate what `of` with a shared set says:
+   * an item that moved to another index is counted.
+   */
+  beyond(content: LiveContent, held: LiveContent | undefined): number {
+    let bytes = overhead(content)
+    bytes += this.#beyond(content.blocks, held?.blocks)
+    bytes += this.#beyond(content.base?.entries ?? [], held?.base?.entries)
+    bytes += this.#beyond(content.requests ?? [], held?.requests)
+    if (content.control && content.control !== held?.control) bytes += this.#measure(content.control)
+    if (content.configOptions && content.configOptions !== held?.configOptions) bytes += this.#measure(content.configOptions)
+    return bytes
+  }
+
+  #beyond(items: readonly Measured[], held: readonly Measured[] | undefined): number {
+    if (items === held) return 0
+    let bytes = 0
+    for (let index = 0; index < items.length; index++) if (items[index] !== held?.[index]) bytes += this.#measure(items[index]!)
+    return bytes
+  }
+
   /** What one entry weighs, measured once while it is the same object: twice its JSON length. */
   entry(value: Entry): number {
     return this.#measure(value)
