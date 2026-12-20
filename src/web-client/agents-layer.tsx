@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useState } from "react"
 import { ConversationAgents } from "@/components/inspector/agents-panel"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { activeAcp, useAcp } from "@/state/acp"
@@ -8,6 +8,7 @@ import { leftReview, reviewOpenStore } from "./review-open"
 import { setupOpenStore } from "./setup-open"
 import { WebSideRail } from "./side-rail"
 import { useDeskSideLeaving } from "./desk-side-leaving"
+import { useLeavesWithPlace } from "./side-layer"
 
 /**
  * Agents in the right rail of a laptop's browser, as the desktop draws it: the roster, where Changes and Files go, the
@@ -38,11 +39,7 @@ export function AgentsLayer({ place }: { place: string | undefined }) {
     const stops = [reviewOpenStore.subscribe(away), filesOpenStore.subscribe(away), setupOpenStore.subscribe(away)]
     return () => stops.forEach((stop) => stop())
   }, [])
-  const was = useRef(place)
-  useEffect(() => {
-    if (was.current !== place) closeAgents()
-    was.current = place
-  }, [place])
+  useLeavesWithPlace(place, closeAgents)
   // Kept on screen while the right rail slides away with it (`desk-side.tsx`).
   const sideLeaving = useDeskSideLeaving()
   const [showing, setShowing] = useState(false)
