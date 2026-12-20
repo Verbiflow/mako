@@ -35,6 +35,7 @@ import { accessInEffect, chooseAccess, orderedModes, readAccessChoices, startAcc
 import { AccessChoosingSchema, type AccessChoices } from "@mako/protocol/access-choices"
 import { delayedStatusDeadline, stepDelayedStatus, type DelayedStatus } from "../src/web-client/delayed-status"
 import { returnKind } from "../src/web-client/resume"
+import { keptBottom, oldIcon } from "../src/web-client/old-icon"
 import { newerBuild, QUIET_AFTER_MS, quietMoment } from "../src/web-client/update"
 import { AT_END_PX, DISMISS_DRAG_PX, dragPutsKeyboardAway, keyboardCovers, keyboardGoesAfterSend } from "../src/web-client/keyboard"
 import { newDraftKey, noteSending, openingText, readDraft, settleSending, threadDraftKey, writeDraft } from "../src/web-client/drafts"
@@ -831,6 +832,18 @@ test("a newer build is taken only at a quiet moment: nothing touched for 8 s, no
   assert.equal(newerBuild(undefined, "def456"), false)
   assert.equal(newerBuild("abc123", undefined), false, "a host that names no build")
 })
+
+test("an icon added under the old status bar style is found by its top inset, and keeps the home indicator's clearance", () => {
+  const icon = { standalone: true, portrait: true, insetTop: 62 }
+  assert.equal(oldIcon(icon), true, "standalone in portrait with the page under the status bar")
+  assert.equal(oldIcon({ ...icon, insetTop: 0 }), false, "an icon added under the default style: the status bar sits above the page")
+  assert.equal(oldIcon({ ...icon, standalone: false }), false, "a Safari tab")
+  assert.equal(oldIcon({ ...icon, portrait: false }), false, "landscape hides the status bar under either style")
+  assert.equal(keptBottom(34, true), 34)
+  assert.equal(keptBottom(34, false), 21, "a Face ID iPhone in landscape")
+  assert.equal(keptBottom(0, false), 0, "an SE has no home indicator")
+})
+
 
 test("a row speaks for its Thread by what needs the person most: an approval, a question, waiting, then work, a failure", () => {
   const rows = [
