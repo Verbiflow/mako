@@ -345,7 +345,13 @@ person (a seventh of the cores and a fifth of memory where they work at it,
 less on a headless box), less room for a few builds, divided by what a Fin
 costs there, its light cores and memory outside builds, learned per harness
 on that machine (`FinCostModel`, 75th percentiles moving over days, priors
-from 2026-11-03: 0.35 core, 0.8 GB, builds 6 cores and 3 GB). That is 17 on
+from 2026-11-03: 0.35 core, 0.8 GB, builds 6 cores and 3 GB). Memory is the
+physical footprint of the Fin's process tree (`physicalFootprints`:
+`ri_phys_footprint` on macOS, `Pss` on Linux), which counts a shared binary
+once; summed resident sizes, which version 1 of `fin-cost.json` stored, read
+two to three times higher (a Claude Fin about 0.3 GB against 0.13 GB). A
+version 1 file's memory estimates are scaled once, per harness, by its first
+reading's footprint over its resident sum; its cores are kept. That is 17 on
 a 14-core, 36 GB Mac, 2 on a 2 vCPU 8 GB box, and at most `DEVICE_CEILING`
 (64). When memory or swap runs short or disk falls below the worktree
 reserve, admission immediately limits this device to one Fin and one
