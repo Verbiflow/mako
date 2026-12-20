@@ -1,6 +1,6 @@
 import type { ConversationSettings } from "@mako/host/contracts/turn-continuation"
 import { getMako, hasBridge } from "@/lib/bridge"
-import { createHook, createStore } from "@/state/store"
+import { createStore } from "@/state/store"
 
 /**
  * The person's conversation settings the host keeps, because the host acts on
@@ -8,7 +8,6 @@ import { createHook, createStore } from "@/state/store"
  * its own quit, restart or update cut short. Null until read.
  */
 export const conversationSettingsStore = createStore<{ settings: ConversationSettings | null }>({ settings: null })
-export const useConversationSettings = createHook(conversationSettingsStore)
 
 export const conversationSettings = {
   async load(): Promise<void> {

@@ -676,12 +676,6 @@ export function editsOf(call: ToolCall): ToolEdit[] {
     : [{ oldText, newText }]
 }
 
-/** Kinds whose target is something you could paste into a terminal or editor. */
-export const CODE_KINDS: ReadonlySet<ToolKind> = new Set<ToolKind>([
-  "shell", "shell-input", "read", "edit", "write", "delete", "move",
-  "list", "search", "find", "code", "web-fetch",
-])
-
 /** An MCP tool's label without the server, which sits at the row's far end. */
 export function toolLabel(tool: ToolIdentity): string {
   const prefix = tool.server ? `${tool.server}: ` : ""

@@ -77,20 +77,6 @@ export function formatUntil(value?: string | number, now = Date.now()) {
   return `on ${formatDay(date.getTime())}`
 }
 
-/** Day buckets for the session rail. */
-export function bucketFor(value?: string | number) {
-  const date = toDate(value)
-  if (!date) return "Earlier"
-  const start = new Date()
-  start.setHours(0, 0, 0, 0)
-  const days = Math.floor((start.getTime() - date.getTime()) / 86_400_000)
-  if (days < 0) return "Today"
-  if (days === 0) return "Yesterday"
-  if (days < 7) return "This week"
-  if (days < 30) return "This month"
-  return "Earlier"
-}
-
 function toDate(value?: string | number) {
   if (value == null || value === "") return null
   const date = new Date(value)
@@ -105,21 +91,6 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / 1024 ** 3).toFixed(bytes < 100 * 1024 ** 3 ? 1 : 0)} GB`
 }
 
-
-/**
- * A model's price, which arrives already denominated per million tokens.
- *
- * It used to multiply by a million on the way in, on the assumption that the
- * catalog quoted per-token. It does not — Opus at $5/Mtok was rendering as
- * "$5000000 per Mtok", which is the sort of number that makes a whole panel
- * look untrustworthy.
- */
-export function formatRate(perMillion: number) {
-  if (!perMillion) return "—"
-  if (perMillion >= 100) return `$${perMillion.toFixed(0)}`
-  if (perMillion >= 1) return `$${perMillion.toFixed(2)}`
-  return `$${perMillion.toFixed(3)}`
-}
 
 export function workspaceName(cwd?: string) {
   if (!cwd) return "Workspace"

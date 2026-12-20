@@ -86,10 +86,6 @@ export function automationView(state: AutomationsState, project: string, id: str
   return state.projects.find((reading) => reading.project === project)?.automations.find((view) => view.definition.id === id)
 }
 
-export function projectReading(state: AutomationsState, project: string): AutomationProjectReading | undefined {
-  return state.projects.find((reading) => reading.project === project)
-}
-
 export function proposalById(state: AutomationsState, id: string): AutomationProposal | undefined {
   for (const reading of state.projects) {
     const found = reading.proposals.find((proposal) => proposal.id === id)

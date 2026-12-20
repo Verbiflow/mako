@@ -227,10 +227,6 @@ export function showAppOutput(cwd: string, key: AppOutputKey): void {
   stage.openDock("output")
 }
 
-export function hideAppOutput(): void {
-  if (threadAppStore.get().shown) threadAppStore.set({ shown: undefined })
-}
-
 export function processKey(name: string): AppOutputKey {
   return `process:${name}`
 }

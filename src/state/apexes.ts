@@ -484,7 +484,6 @@ export async function answerPlan(thread: string, section: string, index: number,
 /** Each Apex's Between Apexes list as its host last said it (`mako:apex-between`), by Thread. */
 const betweenStore = createStore<{ rows: Readonly<Record<string, readonly BetweenRow[]>> }>({ rows: {} })
 export const useBetween = createHook(betweenStore)
-export const betweenApexesStore = betweenStore
 
 /** The reads under way, by Thread: the lines of one transcript that ask at once share one. */
 const betweenReads = new Map<string, Promise<void>>()

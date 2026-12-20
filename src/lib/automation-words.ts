@@ -266,11 +266,6 @@ export function whenAgo(at: number, now = Date.now()): string {
   return DATE.format(at)
 }
 
-/** A full date and time, for a title: "Thu, 20 Nov, 09:00". */
-export function whenExactly(at: number): string {
-  return new Date(at).toLocaleString(undefined, { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
-}
-
 /* ------------------------------------------------------------------ */
 /* triggers                                                             */
 /* ------------------------------------------------------------------ */
@@ -569,8 +564,6 @@ export function causeWords(cause: AutomationCause): string {
       return cause.batch && cause.batch > 1 ? `${cause.summary} · ${cause.batch} events` : cause.summary
   }
 }
-
-export const EVENT_SOURCE_WORDS = { github: "GitHub", slack: "Slack", linear: "Linear", sentry: "Sentry", webhook: "Webhook" } as const
 
 /** What its `runWhen` check said, for a run's row: "Checked: …" for a pass; a skip says it as its why. */
 export function runWhenWords(run: AutomationRun): string | undefined {

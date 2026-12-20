@@ -21,7 +21,7 @@ import { openProjectSettings } from "@/state/project-settings"
 import { settingsItems, type SettingsEntry } from "@/components/palette/settings-items"
 import { useAutomations } from "@/state/automations"
 import { showAutomation } from "@/state/automations-view"
-import { inboxModel, openInboxItem, useInbox, sameItems, type InboxAsk } from "@/state/inbox"
+import { openInboxItem, useInbox, sameItems, type InboxAsk } from "@/state/inbox"
 import { openConversation } from "@/state/window-open"
 import { remoteProjectName } from "@/lib/thread-folders"
 import { foldThreads, type FoldRow } from "@/lib/thread-fold"
@@ -322,11 +322,6 @@ function askItem(ask: InboxAsk): PaletteItem {
     verb: "Answer",
     run: () => openInboxItem(ask),
   }
-}
-
-/** For tests and the timing check: the Inbox's asks now. */
-export function needsItems(): PaletteItem[] {
-  return inboxModel().asks.map(askItem)
 }
 
 /** Every project with a Thread, newest work first: Enter starts a Thread there; Tab looks inside. */

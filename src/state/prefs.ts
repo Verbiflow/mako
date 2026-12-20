@@ -799,15 +799,6 @@ export function modelKey(provider: string, id: string) {
   return `${provider}/${id}`
 }
 
-export function toggleFavoriteModel(key: string) {
-  const current = prefsStore.get().favoriteModels
-  prefsStore.set({
-    favoriteModels: current.includes(key)
-      ? current.filter((entry) => entry !== key)
-      : [key, ...current],
-  })
-}
-
 export function noteModelUse(key: string) {
   const current = prefsStore.get().recentModels.filter((entry) => entry !== key)
   prefsStore.set({ recentModels: [key, ...current].slice(0, 8) })

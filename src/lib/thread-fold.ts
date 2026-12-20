@@ -26,9 +26,6 @@ export interface ThreadFold {
 
 export const EMPTY_FOLD: ThreadFold = { byLead: new Map(), hidden: new Set() }
 
-/** Marks a folded row shows; the tip names every Session. */
-export const FOLD_GLYPHS = 3
-
 export function foldRowSession(row: FoldRow): string | undefined {
   return row.kind === "native" ? row.ref.sessionId : row.presence.sessionId
 }
