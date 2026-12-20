@@ -677,14 +677,6 @@ export type NativeCallsCapability =
   | { kind: "per-call"; via: string; families: readonly CallFamily[]; verified: { version: string; how: string } }
   | { kind: "words"; reason: string }
 
-/** The per-call policy as one value, for a layer that hands it to each harness's adapter (`CallPolicy`). */
-interface NativeCallPolicy {
-  shell(thread: CallThread, call: { command: string; cwd?: string }, names?: ToolNames): CallRoute
-  tool(thread: CallThread, call: NativeTool, names?: ToolNames): CallRoute
-}
-
-export const NATIVE_CALL_POLICY: NativeCallPolicy = { shell: routeShellCall, tool: routeNativeTool }
-
 /** Package-manager scripts and tools that build or run a whole suite: what a build slot is for. */
 const HEAVY_SCRIPTS = new Set(["test", "build", "check", "typecheck", "lint", "e2e"])
 const HEAVY_TOOLS = new Set(["vitest", "jest", "mocha", "playwright", "xcodebuild", "gradle", "gradlew", "mvn", "bazel", "tsgo"])

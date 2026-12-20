@@ -1,8 +1,6 @@
 import { join } from "node:path"
 import { format } from "node:util"
 import {
-  formatLogLine,
-  LOG_MAX_BYTES,
   openProcessLog,
   type ProcessLogOptions,
   type LogFields,
@@ -42,24 +40,17 @@ export { scrubSecrets } from "@mako/sessions/process-log"
  * and the person's variables the host holds are masked in every kept line
  * (`maskWritten`).
  */
-type HostLogLevel = LogLevel
 export type HostLogFields = LogFields
 
 interface HostLog {
   readonly path: string
-  write(level: HostLogLevel, scope: string, message: string, fields?: HostLogFields): void
+  write(level: LogLevel, scope: string, message: string, fields?: HostLogFields): void
   /** Resolves once every line written so far is on disk. */
   flush(): Promise<void>
 }
 
-export const HOST_LOG_MAX_BYTES = LOG_MAX_BYTES
-
-export const formatHostLogLine = formatLogLine
-
-type HostLogOptions = ProcessLogOptions
-
 /** Bounded by rotation and kept by days; writes are serialized and never throw: a logging failure must not fail the host. */
-export function openHostLog(path: string, options: HostLogOptions = {}): HostLog {
+export function openHostLog(path: string, options: ProcessLogOptions = {}): HostLog {
   return openProcessLog(path, options)
 }
 
@@ -69,7 +60,7 @@ export function logsRoot(dataRoot: string): string {
 }
 
 export interface HostLogLine {
-  level: HostLogLevel
+  level: LogLevel
   scope: string
   message: string
   fields?: HostLogFields
@@ -155,7 +146,7 @@ export function mirrorConsole(): () => void {
 }
 
 /** A process's log: opened at `path`, kept, and fed by the console. A process installs one. */
-export function installHostLog(path: string, options: HostLogOptions & { budget?: boolean } = {}): HostLog {
+export function installHostLog(path: string, options: ProcessLogOptions & { budget?: boolean } = {}): HostLog {
   const { budget, ...opening } = options
   const log = openHostLog(path, opening)
   keepHostLog(log, { ...budget !== undefined && { budget } })
@@ -177,7 +168,7 @@ function requestFields(fields?: HostLogFields): HostLogFields | undefined {
 }
 
 /** A line written while a call runs names that call, so one request's lines are found together. */
-function say(level: HostLogLevel, scope: string, message: string, fields?: HostLogFields): void {
+function say(level: LogLevel, scope: string, message: string, fields?: HostLogFields): void {
   if (!lines.heard) return
   lines.publish({ level, scope, message, fields: requestFields(fields) })
 }

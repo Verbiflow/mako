@@ -6,11 +6,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { gunzipSync } from "node:zlib"
 import { z } from "zod"
-import { logSegments } from "@mako/sessions/process-log"
+import { formatLogLine, logSegments } from "@mako/sessions/process-log"
 import { hostCorrelation, withHostClient } from "@mako/host/base/host-client"
 import {
   followHostLog,
-  formatHostLogLine,
   hostLog,
   hostLogKept,
   installHostLog,
@@ -25,7 +24,7 @@ const dir = await mkdtemp(join(tmpdir(), "mako-host-log-"))
 try {
   // Fields are `key=value`, quoted when they contain whitespace, bounded, and
   // never carry a bearer token or a `token=` value even if a stderr tail did.
-  const line = formatHostLogLine(
+  const line = formatLogLine(
     new Date("2026-09-11T21:14:02.000Z"),
     "warn",
     "acp",
@@ -45,7 +44,7 @@ try {
     '2026-09-11T21:14:02.000Z warn  acp start failed harness=grok error="grok produced no output for 20 s during session/new" stderr="Authorization: Bearer … url=http://127.0.0.1:62779/mcp?token=…" code=- pid=70699 exited=false\n'
   )
   assert.equal(scrubSecrets("x-api-key=abcdef Bearer short"), "x-api-key=… Bearer short")
-  const long = formatHostLogLine(new Date(0), "info", "s", "m", { text: "a".repeat(2_000) })
+  const long = formatLogLine(new Date(0), "info", "s", "m", { text: "a".repeat(2_000) })
   assert.ok(long.length < 1_400, "an oversized field is cut, not written whole")
 
   // Rotation: the file becomes a dated, compressed rotation once it would pass the cap (`test-log-retention.ts`).

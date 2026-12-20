@@ -208,15 +208,3 @@ export interface LayerAdapter<Fragment> {
   /** Pure: the part of the harness's launch options the layer decides. `conversation` names the launch in logs. */
   apply(layer: MakoLayer, conversation: string): Fragment
 }
-
-/**
- * How a replacement is carried out on a harness: removed at launch only when
- * it's `remove` and the harness can; otherwise answered per call (refused for
- * `intercept`, a note for `guide`) where the harness can; otherwise named in
- * the instructions.
- */
-export function replacementPath(capabilities: LayerCapabilities, strength: Replacement["strength"]): "removal" | "intercept" | "guide" | "words" {
-  if (strength === "remove" && capabilities.removal.kind === "native") return "removal"
-  if (capabilities.interception.kind !== "native") return "words"
-  return strength === "guide" ? "guide" : "intercept"
-}
