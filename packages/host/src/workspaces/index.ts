@@ -460,9 +460,9 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       fin: (thread) => store.edges().of(thread) !== undefined,
       ancestorsClosed: (thread) => threadDataAncestorsClosed(store, deps.archived, thread),
       whose: (app) => whoseApp(app),
-      appRunning: async (app) => {
+      runningApps: async () => {
         if (!processes) throw new Error("Running apps are unavailable.")
-        return (await processes.activeRead()).some((running) => running.app === app)
+        return (await processes.activeRead()).map((running) => running.app)
       },
       using: async (path) => {
         if (!deps.retirementUsers) throw new Error("Live-use checks are unavailable.")

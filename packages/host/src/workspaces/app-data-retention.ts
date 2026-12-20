@@ -28,8 +28,8 @@ interface Deps {
   ancestorsClosed(thread: ThreadId): boolean
   /** Who a folder's app key belongs to, in words. */
   whose(app: AppKey): string | undefined
-  /** Whether an app of this key runs now; unreadable throws, and the folder is kept. */
-  appRunning(app: AppKey): Promise<boolean>
+  /** Every app running now, read once per look; unreadable throws, and each folder it would decide is kept. */
+  runningApps(): Promise<readonly AppKey[]>
   using(path: string): Promise<string[]>
   /** A complete open-file snapshot; rejection is unknown, not an empty list. */
   openFiles(): Promise<string[]>
@@ -44,6 +44,15 @@ interface Deps {
 }
 
 class Kept extends Error {}
+
+/**
+ * One look at what's open and what's running, shared by every item judged against it. Unreadable open files leave
+ * `open` unknown; running apps are read the first time an item asks, and a failed read keeps each item that asked.
+ */
+interface Look {
+  open: string[] | undefined
+  running(): Promise<ReadonlySet<AppKey>>
+}
 
 /**
  * What Fins left in `thread-data/<app key>` before Thread scratch had a root of its own (#732, #759): the folder was
@@ -61,6 +70,13 @@ export class AppDataRetention {
   constructor(deps: Deps) { this.#deps = deps }
 
   #now(): number { return (this.#deps.now ?? Date.now)() }
+
+  /** What's open now, and what's running, read once for every item judged against it: each folder read every app's records. */
+  async #look(): Promise<Look> {
+    const open = await this.#deps.openFiles().catch(() => undefined)
+    let running: Promise<ReadonlySet<AppKey>> | undefined
+    return { open, running: () => running ??= this.#deps.runningApps().then((apps) => new Set(apps)) }
+  }
 
   /**
    * Removes what is expendable now (`now`) by itself, each item looked at again first; what needs the person's OK
@@ -95,16 +111,17 @@ export class AppDataRetention {
   async items(): Promise<ReclaimItem[]> {
     const names = await readdir(this.#deps.root).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return []; throw error })
     // Open files are listed only when there is a folder to judge: the hourly pass of an idle host starts no process.
-    const open = names.some((name) => AppKeySchema.safeParse(name).success) ? await this.#deps.openFiles().catch(() => undefined) : []
+    if (!names.some((name) => AppKeySchema.safeParse(name).success)) return []
+    const look = await this.#look()
     const items: ReclaimItem[] = []
     for (const name of names.sort()) {
       const app = AppKeySchema.safeParse(name)
       if (!app.success) continue
       const thread = ThreadIdSchema.safeParse(name)
       if (thread.success) {
-        const item = await this.#threadItem(app.data, thread.data, open)
+        const item = await this.#threadItem(app.data, thread.data, look)
         if (item) items.push(item)
-      } else for (const part of await this.#parts(join(this.#deps.root, name))) items.push(await this.#folderItem(app.data, part, open))
+      } else for (const part of await this.#parts(join(this.#deps.root, name))) items.push(await this.#folderItem(app.data, part, look))
     }
     return items
   }
@@ -125,15 +142,15 @@ export class AppDataRetention {
   }
 
   async #current(item: ReclaimItem): Promise<ReclaimItem | undefined> {
-    const open = await this.#deps.openFiles()
+    const look = await this.#look()
     const relative = item.path.startsWith(`${this.#deps.root}${sep}`) ? item.path.slice(this.#deps.root.length + 1).split(sep) : []
     const app = AppKeySchema.safeParse(relative[0])
     if (!app.success) return undefined
     const thread = ThreadIdSchema.safeParse(relative[0])
-    if (thread.success && relative.length === 1) return this.#threadItem(app.data, thread.data, open)
+    if (thread.success && relative.length === 1) return this.#threadItem(app.data, thread.data, look)
     if (!thread.success && relative.length === 2) {
       const present = await lstat(item.path).then(() => true, () => false)
-      return present ? this.#folderItem(app.data, item.path, open) : undefined
+      return present ? this.#folderItem(app.data, item.path, look) : undefined
     }
     return undefined
   }
@@ -146,7 +163,7 @@ export class AppDataRetention {
     return (await readdir(folder)).filter((name) => !registered(name) && !RETIRING.test(name) && name !== ".keep" && name !== ".DS_Store").sort().map((name) => join(folder, name))
   }
 
-  async #threadItem(app: AppKey, thread: ThreadId, open: string[] | undefined): Promise<ReclaimItem | undefined> {
+  async #threadItem(app: AppKey, thread: ThreadId, look: Look): Promise<ReclaimItem | undefined> {
     const path = join(this.#deps.root, thread)
     const parts = await this.#parts(path, thread)
     if (!parts.length) return undefined
@@ -155,9 +172,9 @@ export class AppDataRetention {
       id: `app-data:${path}`, store: "app-data", path, label: this.#deps.title(thread) ?? (known ? `Thread ${thread}` : "A Thread no longer listed"),
       thread, bytes: null, class: "keep", reason: "", parts,
     }
-    const judged = await this.#judge(path, parts, open, async () => {
+    const judged = await this.#judge(path, parts, look, async () => {
       if (!known) return ["approve", localWords("Its Thread is no longer listed on this Mac.")]
-      if (await this.#deps.appRunning(app)) throw new Kept("The Thread's app is running.")
+      if ((await look.running()).has(app)) throw new Kept("The Thread's app is running.")
       const owner = this.#deps.owner(thread)
       if (this.#deps.archived(thread)) return ["now", "The Thread is archived."]
       if (!owner) throw new Kept("The Thread is active, elsewhere, or its state is unknown.")
@@ -174,24 +191,24 @@ export class AppDataRetention {
     return { ...item, ...judged, usedAt: Math.max(item.usedAt ?? 0, judged.newest) || undefined }
   }
 
-  async #folderItem(app: AppKey, path: string, open: string[] | undefined): Promise<ReclaimItem> {
+  async #folderItem(app: AppKey, path: string, look: Look): Promise<ReclaimItem> {
     const whose = this.#deps.whose(app)
     const name = path.slice(path.lastIndexOf(sep) + 1)
     const item: ReclaimItem = { id: `app-data:${path}`, store: "app-data", path, label: `${name}, in ${whose ?? "a folder's app data"}`, ...(whose && { project: whose }), bytes: null, class: "keep", reason: "" }
-    const judged = await this.#judge(path, [path], open, async () => {
-      if (await this.#deps.appRunning(app)) throw new Kept("The folder's app is running.")
+    const judged = await this.#judge(path, [path], look, async () => {
+      if ((await look.running()).has(app)) throw new Kept("The folder's app is running.")
       return ["approve", "A folder's app data, shared by every Thread working there."]
     })
     return { ...item, ...judged, usedAt: judged.newest || undefined }
   }
 
-  async #judge(path: string, parts: string[], open: string[] | undefined, classify: () => Promise<[ReclaimClass, string]>): Promise<{ class: ReclaimClass; reason: string; newest: number }> {
+  async #judge(path: string, parts: string[], look: Look, classify: () => Promise<[ReclaimClass, string]>): Promise<{ class: ReclaimClass; reason: string; newest: number }> {
     let newest = 0
     try {
       if (await realpath(path) !== path) throw new Kept("The folder is a link.")
       if (await lstat(join(path, ".keep")).then(() => true, () => false)) throw new Kept("Explicitly kept.")
-      if (!open) throw new Kept("Open-file inspection is unavailable.")
-      if (open.some((file) => file === path || file.startsWith(`${path}${sep}`)) || (await this.#deps.using(path)).length)
+      if (!look.open) throw new Kept("Open-file inspection is unavailable.")
+      if (look.open.some((file) => file === path || file.startsWith(`${path}${sep}`)) || (await this.#deps.using(path)).length)
         throw new Kept("A provider, terminal or process has it open.")
       for (const part of parts) newest = Math.max(newest, await newestWrite(part))
       if (this.#now() - newest < RECENT_MS) throw new Kept("Written in the last two days.")
