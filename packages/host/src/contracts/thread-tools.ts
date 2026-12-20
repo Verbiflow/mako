@@ -590,9 +590,9 @@ export const MCP_TOOL: ThreadToolDefinition = {
   filled: ["conversation"],
   mcp: {
     name: "mcp",
-    description: "List, add, edit or remove MCP servers across harnesses. Add with name and either command or url. Defaults to this Thread. Give secret names only. Changes apply next launch.",
+    description: "List, add, edit or remove MCP servers across harnesses, or move a harness's own local server onto Mako's list so one copy serves every Thread. Add with name and either command or url. Defaults to this Thread. Give secret names only. Changes apply next launch.",
     fields: {
-      action: "List includes missing values by name. Project or personal changes may need approval.",
+      action: "List includes missing values by name and marks a harness's movable servers. Project or personal changes may need approval; a move always does.",
       name: "Use a lowercase letter or digit first, then lowercase letters, digits, underscores, dots or hyphens. Up to 64 characters. Mako's own server names are reserved.",
       scope: "add: thread (default; this Thread only), project or you (every Thread).",
       command: "add, edit: a local server's command.",
