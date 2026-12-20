@@ -69,6 +69,7 @@ import { ROUTING_COMPACT_LEVELS, useCompactRow } from "@/components/composer/use
 import { COMPOSER_BOX, COMPOSER_COLUMN, COMPOSER_CONTROLS, COMPOSER_INPUT, COMPOSER_ROUTING, ComposerStatus } from "@/components/composer/composer-frame"
 
 import { usePrefs } from "@/state/prefs"
+import "@/components/transcript/console.css"
 import { takeComposerFocus } from "@/state/session-panes"
 import { ComposerAdditions } from "@/components/composer/composer-additions"
 import { harnessTitle } from "@/components/composer/harness-title"
@@ -1480,6 +1481,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
   })
   const supportsSteering = steeringKind !== null
   const steerOnEnter = usePrefs((state) => state.steerOnEnter)
+  const chatStyle = usePrefs((state) => state.chatStyle)
   const steerTitle = steeringTitle(steeringKind)
   const liveRunning = useAcp((state) => {
     const active = activeAcp(state)
@@ -1715,7 +1717,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
   // and the input with its control row is one framed box in the transcript's
   // column, with where the work runs on the line under it (`composer-frame.tsx`).
   return (
-    <div data-composer inert={!draftReady} aria-busy={!draftReady} className={cn("flex min-h-(--composer-rest) shrink-0 flex-col", expanded ? "max-h-[80dvh]" : "max-h-[55dvh]")}>
+    <div data-composer data-chat-style={chatStyle === "reader" ? undefined : chatStyle} inert={!draftReady} aria-busy={!draftReady} className={cn("flex min-h-(--composer-rest) shrink-0 flex-col", expanded ? "max-h-[80dvh]" : "max-h-[55dvh]")}>
       <div className={COMPOSER_COLUMN}>
         <div data-composer-row className="mx-3">
           <StillGoalBar />

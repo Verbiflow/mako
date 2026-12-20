@@ -802,3 +802,55 @@
     content: "●";
   }
 }
+
+/* ---------- the composer: one prompt line in a hairline box, its controls a flat strip under it */
+
+/* It lines up with the column: its ❯ in the transcript's gutter, its words where the transcript's start. */
+[data-composer][data-chat-style="console"] {
+  --container-content: calc(var(--cn-measure) + var(--cn-gut));
+  font-family: var(--font-mono);
+  font-variant-ligatures: none;
+}
+[data-composer][data-chat-style="console"] .composer-box {
+  margin-inline: calc(24px - 1ch) 24px;
+  background: none;
+  box-shadow: none;
+}
+/* The draft: the one framed thing, a line of the grid with ❯ where the person's lines have it. */
+[data-composer][data-chat-style="console"] .composer-box > :has(> .composer-input) {
+  background: var(--surface);
+  outline: 1px solid var(--hairline);
+  outline-offset: -1px;
+}
+[data-composer][data-chat-style="console"] .composer-box > :has(> .composer-input:focus) {
+  outline-color: var(--muted-foreground);
+}
+[data-composer][data-chat-style="console"] .composer-box > :has(> .composer-input)::before {
+  content: "❯";
+  position: absolute;
+  left: 1ch;
+  top: 8px;
+  font-size: var(--cn-fs);
+  line-height: var(--cn-lh);
+  color: var(--cn-ink-3);
+  pointer-events: none;
+}
+[data-composer][data-chat-style="console"] .composer-box > :has(> .composer-input:focus)::before {
+  color: var(--cn-ink);
+}
+[data-composer][data-chat-style="console"] .composer-input {
+  min-height: calc(var(--cn-lh) + 16px);
+  padding: 8px 2ch 8px 4ch;
+  font-family: var(--font-mono);
+  font-size: var(--cn-fs);
+  line-height: var(--cn-lh);
+  letter-spacing: 0;
+}
+/* What's drawn behind the draft (its chips) sits on the same grid as the words over it, as far below as in Reader. */
+[data-composer][data-chat-style="console"] [data-reference-overlay] {
+  padding: 10px 2ch 8px 4ch;
+  font-family: var(--font-mono);
+  font-size: var(--cn-fs);
+  line-height: var(--cn-lh);
+  letter-spacing: 0;
+}
