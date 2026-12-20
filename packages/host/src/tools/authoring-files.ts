@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import { chmod, copyFile, lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises"
+import { chmod, lstat, mkdir, open, readdir, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, relative } from "node:path"
 import { lock } from "proper-lockfile"
 
@@ -159,21 +159,4 @@ export class AuthoringFiles {
       return { path: target, backup }
     } finally { await release() }
   }
-}
-
-/** The newest kept copy of `path`, for undoing a write by hand. */
-export async function newestBackup(backups: string, path: string): Promise<string | null> {
-  const folder = backupFolder(backups, path)
-  const kept = (await readdir(folder).catch((error: Error) => { ignoreMissing(error); return [] })).filter((name) => name !== "path.txt").sort()
-  return kept.length ? join(folder, kept.at(-1) ?? "") : null
-}
-
-/** A kept copy's text, read back for a test or a restore. */
-export function readBackup(path: string): Promise<string> {
-  return readFile(path, "utf8")
-}
-
-/** Copies a backup over the file it came from, as a write of its own. */
-export async function copyBack(backup: string, path: string): Promise<void> {
-  await copyFile(backup, path)
 }

@@ -3,7 +3,7 @@ import { cp, readdir, readFile, rename } from "node:fs/promises"
 import { basename, dirname, join, relative, sep } from "node:path"
 import { BACKUPS_LISTED, type BackupEntry, type BackupRestore } from "../contracts/backup-history.js"
 import type { MethodTable } from "../base/methods.js"
-import { boundedRead, readBackup, revisionOf, type AuthoringFiles } from "./authoring-files.js"
+import { boundedRead, revisionOf, type AuthoringFiles } from "./authoring-files.js"
 import { skillBackupFolder } from "./skill-sync.js"
 
 /** A skill's kept folder: `<name>-<ms>-<uuid>`, as `skillBackupFolder` names it. */
@@ -82,7 +82,7 @@ export class BackupHistory {
       } else {
         const kept = join(this.#deps.config, relative("native-config", entry.id))
         const current = await boundedRead(entry.target)
-        await this.#deps.files.write(dirname(entry.target), entry.target, revisionOf(current), await readBackup(kept), null)
+        await this.#deps.files.write(dirname(entry.target), entry.target, revisionOf(current), await readFile(kept, "utf8"), null)
       }
       return { outcome: "restored", entry }
     } catch (error) {
