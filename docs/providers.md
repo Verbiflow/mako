@@ -3263,7 +3263,48 @@ the run-to-run spread larger than the difference. The work agy does is the same:
 `agy acp` instead of under a worker, and a process's life is still its conversation's, so the Agent Platform
 process-age limit (`AGENT_PLATFORM_LIFETIME`) is unchanged.
 
-**OpenCode** runs one `opencode serve --stdio` per conversation. OpenCode migrates its database as a server starts,
+**OpenCode** from 2.5.1 runs a person's conversations on shared `opencode serve --stdio` servers (`OpenCodePool`):
+one per build and account settings (the environment left once the conversation's own values are taken out), one
+conversation per folder on each, at most 8 folders. A second conversation in a folder a server already hosts, a resume
+moved into one, or another account or tier gets a server of its own, so two conversations never share a folder's
+plugin or MCP state. Everything that is one conversation's stays outside the server's environment: its grant, tier
+gate, primer, Thread values and shell environment live in the host's relay (`opencode/relay.ts`), a loopback listener
+the plugin each folder loads (`opencode/pool-plugin.ts`) asks before a turn's context is built (the folder's
+instruction files and the primer), before a shell starts (the server's environment is replaced by the
+conversation's) and before and after each tool (forwarded to that conversation's own gate with its own token). The
+relay answers a plugin only with that server's token and only for the folder it registered, and only about the
+session the conversation opened there or one of its subagents, found through the session's parents; a session from
+another folder is refused. The token goes to the plugin through a file only the person's user can read, in a
+private temporary folder, which the plugin reads once and deletes; it is never in the server's arguments or
+environment. OpenCode's own server password is still in its environment, as it is with a server per conversation,
+because OpenCode reads it from nowhere else: any process of the same user can read it with `ps -E` either way, and
+it opens OpenCode's API, not the relay. The plugin fails closed: a tool call it can't check is refused, and a folder
+whose plugin doesn't report all three hooks within 30 s, or an older build, gets one server per conversation as
+before. One event stream per server is routed to each conversation by its session tree and folder
+(`OpenCodeEventRoute`). Leaving interrupts the conversation's turn, removes the MCP servers it added and frees the
+folder; a server nobody runs on stays 30 s for the next one, and ends with the host. A conversation whose stream or
+stop can't be trusted leaves, and its server takes nobody new and closes once the rest have left. A crash ends every
+conversation on it, and each resumes on a new server. `npx tsx scripts/prove-opencode-pool-live.ts --opencode
+<opencode>` proves this on the real build against the scripted model, with a person's stdio MCP server configured:
+an agent's shell, its subagent and a Code Mode call each read the server's environment and process list, look for the
+token file and call the relay as the other folder's conversation, and all of it fails; values, instructions and
+events stay each conversation's; a subagent is asked at the parent's tier; a resume into a hosted folder gets its own
+server; a crash resumes both conversations on one new server; and a plugin too slow to report falls back.
+
+`--one-home` runs the bench's conversations as one person's are, in one home and one folder each. On 2.5.1,
+2026-12-20, on a loaded machine (load average 12–24 on 14 cores):
+
+| Conversations | Footprint at rest | After 10 turns | RSS at rest | Processes | CPU seconds to open | Open, median | Resume |
+|---|---|---|---|---|---|---|---|
+| 4, a server each | 659 MB | 702 MB | 1,295 MB | 4 | 4.0 | 2.02 s | 1.11 s |
+| 4, shared | 233 MB | 264 MB | 410–423 MB | 1 | 1.5–1.6 | 1.64–2.09 s | 0.29–0.46 s |
+| 8, a server each | 1,359 MB | 1,488 MB | 1,895 MB | 8 | 8.6 | 3.44 s | 1.11 s |
+| 8, shared | 272–290 MB | 323–337 MB | 507–543 MB | 1 | 2.4–2.5 | 3.30–3.58 s | 0.42–0.55 s |
+
+Turn medians were 0.35 s against 0.29–0.41 s shared at 4, and 0.49 s against 0.53 s at 8. Opening isn't faster:
+each conversation still waits for its folder's plugin to load and report.
+
+OpenCode migrates its database as a server starts,
 without a lock, so servers started at once against a database that doesn't exist yet fail: 8 at once in a new home
 lost 2 to 6 of them in every run on 2.5.1 (2026-12-20), each exiting with code 1 on "table `account_state` already
 exists". Once one server had started there, 8 at once started every time. So the first start of a build against a
