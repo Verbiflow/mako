@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
 import { PauseIcon, RefreshCwIcon } from "lucide-react"
 import { toolKindActivity } from "@mako/sessions/tool-identity"
 import { durationText } from "@mako/sessions/events"
@@ -18,6 +18,7 @@ import { useTranscriptSource } from "./source-context"
 import { namedByLabel, toolLabel, toolTarget } from "@/lib/tools"
 import { ToolRow } from "./tool-row"
 import { ToolGlyph } from "./tool-views"
+import { ChatStyleContext } from "./chat-style"
 
 /**
  * What a running turn is doing now, said once. The turn's newest step is
@@ -165,7 +166,7 @@ export function LiveRow({ step, open = false, answering = false }: { step: LiveS
   return (
     <div role="status" data-agent-activity={kind} data-live-step="" className="flex min-w-0 flex-col">
       <div className="flex h-7 min-w-0 items-center gap-2 text-ui">
-        <span className="flex size-3.5 shrink-0 items-center justify-center">{glyph}</span>
+        <span data-lead className="flex size-3.5 shrink-0 items-center justify-center">{glyph}</span>
         <span className="flex min-w-0 items-baseline gap-1.5">{words}</span>
         {quietFor}
       </div>
@@ -186,8 +187,25 @@ function CallObject({ call }: { call: ToolCall }) {
   )
 }
 
-/** One line of the model's newest thought, above the step it led to: a row of the list, the thought's glyph in front. */
+/**
+ * One line of the model's newest thought, above the step it led to: a row of the list, the thought's glyph in front.
+ * In Console the line opens in place on a click, its whole thought wrapping under its first words.
+ */
 function ThoughtLine({ text }: { text: string }) {
+  const [whole, setWhole] = useState(false)
+  const consoleLook = useContext(ChatStyleContext) === "console"
+  if (consoleLook)
+    return (
+      <button
+        type="button"
+        data-live-thought
+        aria-expanded={whole}
+        onClick={() => setWhole((value) => !value)}
+        className="flex min-h-7 min-w-0 items-start gap-2 text-left text-ui text-faint hover:text-muted-foreground"
+      >
+        <span className={whole ? "min-w-0 [overflow-wrap:anywhere]" : "min-w-0 truncate"}>{text}</span>
+      </button>
+    )
   return (
     <p data-live-thought className="flex h-7 min-w-0 items-center gap-2 text-ui text-faint">
       <ToolGlyph kind="think" className="size-3.5 shrink-0" />

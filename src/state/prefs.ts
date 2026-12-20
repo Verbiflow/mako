@@ -19,6 +19,10 @@ import { paintAppearance, themePainted, withoutTransitions } from "@/state/appea
 
 export type Theme = "dark" | "light" | "system"
 
+/** The conversation's look on the desk: see `Prefs.chatStyle`. */
+export type ChatStyle = "reader" | "console"
+export const CHAT_STYLES = ["reader", "console"] as const satisfies readonly ChatStyle[]
+
 /** What the left rail is showing: your conversations, or the project. */
 export type RailMode = "threads" | "agents" | "files"
 
@@ -54,6 +58,11 @@ export interface Prefs {
   recentModels: string[]
   showThinking: boolean
   denseTools: boolean
+  /**
+   * How a Thread's conversation is drawn on the desk: Mako's reading look, or Console, the same transcript as a dense
+   * terminal log in the code face (`docs/transcript.md`, "Chat style"). A skin over one renderer, never a second one.
+   */
+  chatStyle: ChatStyle
   /** An Original button on each answer and marker, for reading the bytes a harness wrote, and where Mako continued a turn: a debugging aid, off by default. */
   showOriginals: boolean
   railMode: RailMode
@@ -212,6 +221,7 @@ const defaults: Prefs = {
   recentModels: [],
   showThinking: true,
   denseTools: false,
+  chatStyle: "reader",
   showOriginals: false,
   railMode: "threads",
   railScope: "all",
@@ -498,6 +508,7 @@ function parsePrefs(value: JsonValue): Prefs | null {
     recentModels: readStringList(value.recentModels, defaults.recentModels),
     showThinking: readBoolean(value.showThinking, defaults.showThinking),
     denseTools: readBoolean(value.denseTools, defaults.denseTools),
+    chatStyle: readChoice(value.chatStyle, CHAT_STYLES, defaults.chatStyle),
     showOriginals: readBoolean(value.showOriginals, defaults.showOriginals),
     railMode: readChoice(
       value.railMode,
