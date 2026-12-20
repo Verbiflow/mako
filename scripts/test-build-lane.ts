@@ -10,6 +10,7 @@ import { CallBounds } from "@mako/host/harnesses/call-bounds"
 import { conversationGateAnswer, PendingNotes } from "@mako/host/harnesses/call-gate"
 import { CallNotes } from "@mako/host/harnesses/call-notes"
 import { claudeCallHooks } from "@mako/host/harnesses/claude/call-hooks"
+import { GROK_CALL_HOOKS } from "@mako/host/harnesses/grok/call-hooks"
 import { WriteHolds } from "@mako/host/harnesses/write-holds"
 import type { MacReading } from "@mako/host/conversations/mac-capacity"
 
@@ -263,6 +264,12 @@ function world(freeGb: number) {
   await hooks.pre(call("PreToolUse", "Edit", { file_path: "/w/a" }) as never, "t", { signal })
   await hooks.post(call("PostToolUse", "Bash", { command: "npm run typecheck" }) as never, "t", { signal })
   assert.deepEqual(seen, [`enter c npm run typecheck ${BUILD_WAIT_MOST_MS}`, "ended c npm run typecheck"], "Claude's hook, in process, waits the lane's whole bound")
+  // Grok's client hooks over ACP: its shell's line before and after, and a hook that outlasts the wait.
+  const run = (hookEventName: string, toolName: string, command: string) => ({ hookEventName, sessionId: "s", toolName, toolInput: { command } })
+  assert.deepEqual(GROK_CALL_HOOKS.shell?.(run("pre_tool_use", "run_terminal_command", "npm test")), { command: "npm test", before: true })
+  assert.deepEqual(GROK_CALL_HOOKS.shell?.(run("post_tool_use", "run_terminal_command", "npm test")), { command: "npm test", before: false })
+  assert.equal(GROK_CALL_HOOKS.shell?.(run("pre_tool_use", "write_file", "x")), undefined)
+  assert.match(JSON.stringify(GROK_CALL_HOOKS.meta), /"pre_tool_use":\[\{"matcher":"\.\*","hookCallbackIds":\["mako-pre"\],"timeout":200\}/)
   console.log("build lane: the call gate and Claude's hook hold a build and free its slot after it")
 }
 
