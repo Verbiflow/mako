@@ -31,6 +31,8 @@ import type { LiveSummary } from "./contracts/live-conversations.js"
 import type { MachineGatewayLink } from "./usage/index.js"
 import type { RecordsLink } from "@mako/sessions/record-sync"
 import type { ListedSession } from "@mako/protocol/thread-listing"
+import type { DesktopHistory } from "./usage/index.js"
+import type { declareConversationMethods } from "./conversations/index.js"
 
 export type WebHost = Awaited<ReturnType<typeof startWebHost>>
 
@@ -79,6 +81,12 @@ export interface CoreShell {
 
 /** Parts of the core built further down `openCore`; reached before then only through `?.`, by a caller that came early. */
 export interface LateParts {
+  /** Another device's read of this one's Thread histories, once this host publishes its Sessions. */
+  peerHistory?: NonNullable<Parameters<typeof declareConversationMethods>[1]["peerHistory"]>
+  /** Thread histories kept on the person's desktops, read from here (`DesktopHistory`). */
+  desktopHistory?: DesktopHistory
+  /** This Mac's pages of the account's Thread list look again (`scheduleReading`), on a host that reads them. */
+  lookForPages?: () => void
   /** The person's other devices over the account, once control opened it (`placeLink`): "Run cloud Threads here" goes there. */
   machineThreadsLink?: ReturnType<typeof placeLink>
   conversations?: Conversations
