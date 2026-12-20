@@ -2212,7 +2212,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
       record: (run) => late.recordHelperRun?.(run),
     },
     // What a Thread's Apex is judged from: the list as it last went to the account, or made now on a Mac with none.
-    belongingThreads: () => belongingThreadsOf(late.sessions?.named() ?? withThreadNames(reportedRows()?.rows ?? [], (harness) => harnessLabel(providerHost, harness))),
+    belongingThreads: () => belongingThreadsOf(late.sessions?.named() ?? withThreadNames(sessions.inventory() ?? [], (harness) => harnessLabel(providerHost, harness))),
     elsewhere: (id) => late.cloudConversations?.has(id) ?? false,
     watchCheck: (conversation, tier, onEnd) => late.movers?.appTools?.watchCheck(conversation, tier, onEnd) ?? Promise.resolve(false),
     watchDeviceAsk: (conversation, device, ask, onEnd) => late.remoteControl?.watchAsk(conversation, device, ask, onEnd) ?? Promise.resolve(false),
