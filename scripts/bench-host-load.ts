@@ -70,9 +70,9 @@ import { helperOf } from "./bench-host-headless.mjs"
  * seeded Apex). A recorder inside the host (`host-load-recorder.mjs`) keeps every gap of 20 ms or more between two
  * 5 ms ticks with the work open in it; the run's CPU profile names the function on the thread in each
  * (`host-load-holds.ts`), and the yardstick's delay is cut to the same stretches. `--scale person` is the world of the
- * person's host on 2026-11-17 (`PERSON`); `--working <n>` starts n Codex Fins under its seeded Apexes, each streaming
- * text at a model's pace and patching a file, turn after turn, until the burst. `--send-every` and `--probe-every`
- * slow the timed sends and the stress probes to what a person and a window ask. `--rest <seconds>` ends the run with
+ * person's host on 2026-11-17 (`PERSON`), and `--scale person-wide` that host with the 300 worktrees of 2026-12-20;
+ * `--working <n>` starts n Codex Fins under its seeded Apexes, each streaming text at a model's pace and patching a
+ * file, turn after turn, until the burst. `--send-every` and `--probe-every` slow the timed sends and the stress probes to what a person and a window ask. `--rest <seconds>` ends the run with
  * the host left alone that long, then reads what it holds at rest (its open files, those on journals, the conversations
  * in memory, its resident memory); `--max-journal-files` fails on more descriptors on journals than that for each
  * conversation in memory.
@@ -162,10 +162,15 @@ const SCALES = {
   /** For changing the bench itself. */
   tiny: { threads: 2, fins: [1], files: [60, 60], apps: 3, running: 1, processes: 4, sessions: 5 },
   person: PERSON,
+  /**
+   * `person` as wide as the person's Mac on 2026-12-20: 150 checkouts of the two repositories (300 worktrees), 50 of
+   * them Fins', beside the same 5,336 sessions, seeded Apexes and journals: what the host's memory is measured on.
+   */
+  "person-wide": { ...PERSON, threads: 100, fins: [12, 10, 9, 8, 6, 5] },
   /** `person` in small, for changing what `--record` does; its first tree is past a tree's hourly limit on starts. */
   "tiny-person": { threads: 4, fins: [2, 1], files: [60, 60], apps: 3, running: 1, processes: 4, sessions: 20, olderSessions: 40, trees: [125, 5], journalsMb: [6, 1], scratch: 20 },
 } satisfies Record<string, WorldScale>
-const scale: WorldScale = z.enum(["today", "ci", "tiny", "person", "tiny-person"]).transform((name) => SCALES[name]).parse(values.scale)
+const scale: WorldScale = z.enum(["today", "ci", "tiny", "person", "person-wide", "tiny-person"]).transform((name) => SCALES[name]).parse(values.scale)
 const hostScript = resolve(values.host ?? join(import.meta.dirname, "../packages/host/dist/mako-host.js"))
 if (!["node", "helper"].includes(values.runtime)) throw new Error(`--runtime is node or helper, not ${values.runtime}`)
 const electronBinary = values.runtime === "helper" ? z.string().parse(createRequire(import.meta.url)("electron")) : undefined

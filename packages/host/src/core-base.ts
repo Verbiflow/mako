@@ -15,7 +15,7 @@ import { HARNESS_BUILDS_VARIABLE, noteTurnEnd, pinnedBuildsRoot } from "./harnes
 import { cloudUrl } from "./base/build-identity.js"
 import { NativeUnknown } from "./base/native-unknown.js"
 import { StreamMismatches } from "./base/stream-mismatches.js"
-import { childProcessReader, MediaRenditions, OwnedFiles, WorkspaceClients, WatchedTrees, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, ViewHints, declareViewHints, RecipeAccounts, type HostPool, type AgentHost } from "./workspaces/index.js"
+import { childProcessReader, SharedWatcherChild, MediaRenditions, OwnedFiles, WorkspaceClients, WatchedTrees, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, ViewHints, declareViewHints, RecipeAccounts, type HostPool, type AgentHost } from "./workspaces/index.js"
 import { LiveHistory } from "./workspaces/index.js"
 import { hostClient } from "./base/host-client.js"
 import { commonDirOf } from "@mako/git"
@@ -66,8 +66,10 @@ export function openCoreBase({ shell, machineLink, trace }: CoreBaseParts) {
   // domain, loading it where the call is a use of it and reading it only if loaded where it isn't.
   const control = shell.control
   // Every probe that only reads the machine (`ps`, `lsof`, `sysctl`) runs in this one child from here on (`hostProbe`),
-  // so none spawns on the loop; it starts at the first ask and reads the apps' processes too.
-  const probes = childProcessReader()
+  // so none spawns on the loop; it starts at the first ask and reads the apps' processes too. The watches share the
+  // child (`watchChild`): one process for both.
+  const watcherChild = new SharedWatcherChild()
+  const probes = childProcessReader(watcherChild)
   shell.stopping.probes = probes
   const git = hostGit(config.gitTrace ?? false)
   const admission = new Admission()
@@ -213,7 +215,7 @@ export function openCoreBase({ shell, machineLink, trace }: CoreBaseParts) {
   const watchReadings = new WatchReadings((message, fields) => hostLog("watch", message, fields))
   // Every tree watch goes through one backend, which says what each hears to whoever follows files without watching.
   const watchedTrees = new WatchedTrees()
-  const watchChild = childBackend(undefined, watchReadings)
+  const watchChild = childBackend(watcherChild, watchReadings)
   // Where the system keeps no journal of file changes (no FSEvents), turns' checkpoints follow on from what the live
   // watches heard (`LiveHistory`), which hears every watch in the child for what may have dropped an event.
   const liveHistory = onMac() ? undefined : new LiveHistory(git, new WatchReadings((message, fields) => hostLog("checkpoints", message, fields)))

@@ -5,6 +5,7 @@ import { z } from "zod"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { topic } from "../base/topic.js"
+import { workerLimits } from "../base/worker-limits.js"
 
 /** Free space a closed journal holds before it is compacted: at least this, and a quarter of the file. */
 export const RECLAIM_MIN_BYTES = 8 * 1024 * 1024
@@ -98,7 +99,7 @@ function reclaimNow(path: string, cancellation: SharedArrayBuffer): Promise<Recl
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL("./journal-reclaim-worker.js", import.meta.url), {
       workerData: { path, cancellation },
-      resourceLimits: { maxOldGenerationSizeMb: 64 },
+      resourceLimits: workerLimits({ maxOldGenerationSizeMb: 64 }),
     })
     let settled = false
     const finish = (outcome: { before: number; after: number } | { error: string } | { skipped: true }) => {
