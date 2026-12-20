@@ -17,6 +17,7 @@ import { MetaValueSchema, migrateStore, SCHEMA_VERSION } from "./record-format.j
  * committed in slices so other work runs between them, and the rows each operation writes (sessions, units, versions,
  * marks) with the intents that keep what a capture stored from the repack until a version names it.
  */
+
 /**
  * How long a write waits for another process to release the store's write lock: a backfill pass's capture keeps it
  * until its next commit, and a repack while it drops chunks.
