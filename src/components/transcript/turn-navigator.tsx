@@ -39,6 +39,23 @@ function sentWhen(at: number | undefined): string {
 }
 
 /**
+ * Calls `changed` on the frame after `node` resizes, and returns the stop. Setting state in the observer's own
+ * callback redrew the ticks inside the browser's resize pass, which then reported a resize loop.
+ */
+function watchSize(node: Element, changed: () => void): () => void {
+  let frame = 0
+  const observer = new ResizeObserver(() => {
+    cancelAnimationFrame(frame)
+    frame = requestAnimationFrame(changed)
+  })
+  observer.observe(node)
+  return () => {
+    cancelAnimationFrame(frame)
+    observer.disconnect()
+  }
+}
+
+/**
  * The turn navigator.
  *
  * A tick per question, in a gutter the scroller reserves for it: every question
@@ -100,9 +117,7 @@ export const TurnNavigator = memo(function TurnNavigator({
     const node = nav.current
     if (!node) return
     setHeight(node.clientHeight)
-    const observer = new ResizeObserver(([entry]) => setHeight(entry.contentRect.height))
-    observer.observe(node)
-    return () => observer.disconnect()
+    return watchSize(node, () => setHeight(node.clientHeight))
   }, [wide])
 
   const { rows, pitch } = navigatorRows(prompts.length, Math.max(0, height - 2 * INSET))
@@ -283,9 +298,7 @@ function Flyout({ prompts, row, top, height, total, activeId, loadingId, onJump,
     const node = panel.current
     if (!node) return
     setOwn(node.offsetHeight)
-    const observer = new ResizeObserver(() => setOwn(node.offsetHeight))
-    observer.observe(node)
-    return () => observer.disconnect()
+    return watchSize(node, () => setOwn(node.offsetHeight))
   }, [])
   const offset = Math.max(0, Math.min(height - own, top - own / 2))
   const single = row.first === row.last
