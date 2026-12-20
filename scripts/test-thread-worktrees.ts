@@ -118,28 +118,21 @@ async function unchangedSummaryPassBudget() {
     hook.enable()
     // Each worktree's own files the pass reads: its `.git`, its `HEAD`, and the `.git` a repository's shared folder is
     // found from, which is read synchronously, on the host's thread.
-    const fileReads = { dotGit: 0, head: 0, sharedLookups: 0 }
-    const readFile = fsPromises.readFile, statSync = fs.statSync
-    controls.push(mock.method(fsPromises, "readFile", function (this: unknown, ...args: Parameters<typeof readFile>) {
-      const path = String(args[0])
-      if (path.endsWith("/.git")) fileReads.dotGit++
-      if (path.endsWith("/HEAD")) fileReads.head++
-      return readFile.apply(this, args)
-    }) as unknown as { mock: { restore(): void } })
-    controls.push(mock.method(fs, "statSync", function (this: unknown, ...args: Parameters<typeof statSync>) {
-      if (String(args[0]).endsWith("/.git")) fileReads.sharedLookups++
-      return statSync.apply(this, args)
-    }) as unknown as { mock: { restore(): void } })
+    const fileReads = mock.method(fsPromises, "readFile")
+    const sharedLookups = mock.method(fs, "statSync")
+    controls.push(fileReads, sharedLookups)
     syncBuiltinESMExports()
     let after: WorktreeSummary[]
     try {
       after = await new Promise<WorktreeSummary[]>((resolve, reject) => setImmediate(() => { void service!.summaries().then(resolve, reject) }))
       sample()
     } finally { hook.disable() }
-    console.log(`unchanged summaries of ${count} worktrees: raw rows ${rawReads}, canonical DB reads ${canonicalReads}, statuses ${statuses}, max callback CPU ${maxCpuMs.toFixed(2)} ms, .git reads ${fileReads.dotGit}, HEAD reads ${fileReads.head}, shared-folder lookups ${fileReads.sharedLookups}`)
+    const reads = (calls: readonly { arguments: readonly unknown[] }[], end: string) => calls.filter((call) => String(call.arguments[0]).endsWith(end)).length
+    const dotGit = reads(fileReads.mock.calls, "/.git"), head = reads(fileReads.mock.calls, "/HEAD"), shared = reads(sharedLookups.mock.calls, "/.git")
+    console.log(`unchanged summaries of ${count} worktrees: raw rows ${rawReads}, canonical DB reads ${canonicalReads}, statuses ${statuses}, max callback CPU ${maxCpuMs.toFixed(2)} ms, .git reads ${dotGit}, HEAD reads ${head}, shared-folder lookups ${shared}`)
     // The main checkout's own HEAD is read too, for where its worktrees land.
-    assert.ok(fileReads.dotGit <= count && fileReads.head <= count + 2, `a pass reads each worktree's .git and HEAD once (${fileReads.dotGit} and ${fileReads.head} of ${count} worktrees)`)
-    assert.ok(fileReads.sharedLookups <= 2, `a pass finds each repository's shared folder once, not once a worktree (${fileReads.sharedLookups})`)
+    assert.ok(dotGit <= count && head <= count + 2, `a pass reads each worktree's .git and HEAD once (${dotGit} and ${head} of ${count} worktrees)`)
+    assert.ok(shared <= 2, `a pass finds each repository's shared folder once, not once a worktree (${shared})`)
     assert.deepEqual(after, before)
     assert.equal(rawReads, 0, "an unrelated commit does not reread unchanged worktree rows")
     assert.ok(canonicalReads <= count, "Thread resolution reuses its cache within the pass")
