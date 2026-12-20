@@ -87,6 +87,8 @@ two binary searches (`OpenFileIndex`), instead of scanning all 57,582 paths for 
 apps run once per look, instead of every app's records for each folder. A pass reuses a folder's newest write while the
 folder's own entry is unchanged and the reading is under a day old. What it shows can be that late, but a removal reads
 the newest write again, and removals share an open-file list at most five seconds old.
+`scripts/bench-retention-passes.ts` measures the passes on a world of that size: the Thread data pass went from minutes
+of the main thread to under half a second, and a 30,000-file checkout's walk from about half a second to 10 ms.
 
 A retired worktree comes back by itself: the next message to its Thread makes it again at its path.
 It returns on its branch, or at its commit if the branch was deleted.
