@@ -66,6 +66,49 @@ session opens, before its first turn (Grok, OpenCode, agy): the handshake and th
 listings go on the grant alone, and a call needs the binding's turn, as on `mako`. `npm run test:mcp`
 (`test-mcp-list.ts`, `test-mcp-proxy.ts`) holds it.
 
+A stdio server the proxy starts runs once for every grant that would start the same process
+(`SharedStdioServers`, `tools/mcp-shared.ts`). The key is its definition, a digest of its values and the folder it
+starts in. Each harness session reaches it over Streamable HTTP through a front of its own: an MCP `Server` that
+answers `initialize` as the server did and forwards every other request to one upstream `Client`, so nothing rewrites
+ids or shares a stdin stream. Fourteen sessions' copies of one small Node server held 516 MB; one copy holds about 37 MB.
+
+- **Which servers share.** A stdio server on Mako's list runs once for every Thread when its "One copy for every
+  Thread" switch is on (`McpList.shares`, `action: "share"`). It's on by default for a server of every Thread that
+  names no path in a checkout (`sharesByDefault`) and off for a project's, which starts in a Thread's checkout and
+  may keep state for the one client it expects. The choice is this device's, kept beside the list in its file
+  (`shared`), never in a definition that follows the account: older builds pass over a server with a field they
+  don't know. A shared server is handed to every launch as Mako's endpoint (`servedByMako`, the origin's `shared`,
+  `servedThroughMako`), never projected for a harness to start, with or without values. Off, a server without
+  values is projected as before and each harness session starts its own. A Thread's own servers are never shared.
+- **Where it starts.** A shared server of every Thread starts in the person's home, a project's in the Thread's
+  checkout (so Threads of one checkout share), and one that isn't shared runs for its grant alone in the checkout.
+  Each starts on the login shell's `PATH` (`McpProxyDeps.path`), as harness launches do: an app opened from the
+  Finder has launchd's, where `node` or `uvx` isn't found.
+- **Values.** Each grant still borrows a server's values under its own lease before it joins; grants whose values
+  differ get separate processes. The digest is only part of the key and is never logged.
+- **What it asks back.** Stdio doesn't say which call a server's own request (sampling, elicitation, `roots/list`)
+  is for. It goes to the one grant with calls in flight, on its oldest call's stream, or to the only grant that holds
+  the server when none is. When two grants' calls are in flight it's refused rather than guessed, since the other
+  Thread's harness would read it; `roots/list` then answers no roots. A list that changed, a log line and a resource
+  update reach every session. A call's progress comes back under the session's own token.
+- **Lifetime.** A shared process lingers a minute after its last grant, so a Thread that opens then joins it
+  instead of starting it again. One that exits starts again on the next request. The endpoint's close stops all of
+  them (`McpProxy.stopAll`).
+- **Measured** (`scripts/bench-shared-mcp.ts`: N sealed sessions of one harness's pinned build opened side by side,
+  one turn each, then the process tree's `footprint`). With Claude Code and a Node server of about 39 MB, 4 sessions
+  went from 4 server copies (156 MB) to 1 (39 MB) and the tree from 321 MB to 204 MB; 8 sessions from 8 copies
+  (315 MB) to 1 (40 MB) and the tree from 636 MB to 363 MB. How long a session took to open didn't move beyond the
+  noise. A tool call through Mako takes 3.5 to 4.5 ms at the median (11 to 13 ms at p95) against under 0.2 ms
+  straight over stdio; a session joins a running server in 3 to 6 ms against 270 to 410 ms to start one; 8
+  sessions making 50 calls each at once finished in 395 ms on the one process.
+  `scripts/prove-shared-mcp-live.ts` runs Claude, Codex, Grok, OpenCode, Antigravity and Devin on their pinned builds against the scripted model: each lists the shared server's
+  tools and calls one, every call answered by one process. Codex lists it as a deferred namespace its `exec` reaches,
+  OpenCode behind its Code Mode `search`, Grok through `search_tool` and `use_tool`, Devin through
+  `mcp_list_tools` and `mcp_call_tool`. Cursor has no sealed run.
+
+A harness's own server of the same name as a shared one is still started by that harness; moving it onto Mako's
+list is what lets it share.
+
 An agent changes these servers with the `mcp` tool on the `mako` server
 (`tools/mcp-tool.ts`, `contracts/mcp-tool.ts`): `list` names every server its
 Thread reaches (its own, Mako's list's for its project and the person, its
