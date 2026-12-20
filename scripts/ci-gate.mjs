@@ -703,6 +703,11 @@ export const MAC_STEPS = [
   [22, "tsx scripts/test-app-probe.ts"],
   [1, "npm run -s build:electron && node scripts/test-browser-extension.mjs"],
   [30, "tsx scripts/test-claude-sdk-startup.ts"],
+  // Run by no CI job until 2026-12-20 and passing on a Mac: installed Chromium browsers found and merged, the agent's
+  // cursor kept apart from the page it draws on, and the desktop preview's isolated profiles and builds.
+  [1, "tsx --tsconfig tsconfig.scripts.json scripts/test-browser-installed.ts"],
+  [2, "node scripts/test-browser-cursor-visual.mjs"],
+  [2, "npm run -s build:electron && node scripts/test-desk-iterate.mjs"],
   [9, "tsx scripts/test-control-page-verbs.ts"],
   [23, "npm run -s build:electron && node scripts/test-fixture-desk.mjs"],
   [2, "tsx scripts/test-host-probes.ts"],
