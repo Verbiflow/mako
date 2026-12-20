@@ -35,7 +35,7 @@ import { AccessChoosingSchema, type AccessChoices } from "@mako/protocol/access-
 import { delayedStatusDeadline, stepDelayedStatus, type DelayedStatus } from "../src/web-client/delayed-status"
 import { returnKind } from "../src/web-client/resume"
 import { newerBuild, QUIET_AFTER_MS, quietMoment } from "../src/web-client/update"
-import { AT_END_PX, DISMISS_DRAG_PX, dragPutsKeyboardAway, keyboardGoesAfterSend } from "../src/web-client/keyboard"
+import { AT_END_PX, DISMISS_DRAG_PX, dragPutsKeyboardAway, keyboardCovers, keyboardGoesAfterSend } from "../src/web-client/keyboard"
 import { newDraftKey, noteSending, openingText, readDraft, settleSending, threadDraftKey, writeDraft } from "../src/web-client/drafts"
 import { answeredWords, dockStatus, linkAction, linkWords, statusWords, workingWords, type DockStatusInput } from "../src/web-client/dock-status"
 import { RECONNECT_QUIET_MS, RESTART_AFTER_MS, reconnectStageAt } from "../src/lib/reconnect-stages"
@@ -765,6 +765,15 @@ test("coming back after ten seconds away reads everything again; a glance away o
   assert.equal(returnKind(undefined, 50_000), "probe", "never hidden (a focus, the network back)")
   assert.equal(returnKind(41_000, 50_000), "probe", "away nine seconds")
   assert.equal(returnKind(40_000, 50_000), "long", "away ten seconds")
+})
+
+test("the keyboard's height is the layout viewport less what's visible, as iOS 27 reports both in Safari and on the Home Screen", () => {
+  // Measured on an iPhone 17 simulator (iOS 27.2) with a field focused: innerHeight shrank with the visual viewport, so a
+  // sum built on it said no keyboard was up.
+  assert.equal(keyboardCovers({ layoutPx: 714, visiblePx: 384 }), 330, "a Safari tab")
+  assert.equal(keyboardCovers({ layoutPx: 812, visiblePx: 416 }), 396, "a Home Screen app")
+  assert.equal(keyboardCovers({ layoutPx: 812, visiblePx: 812 }), 0, "no keyboard")
+  assert.equal(keyboardCovers({ layoutPx: 600, visiblePx: 600.4 }), 0, "never less than none")
 })
 
 test("a send made at the end of the transcript puts the on-screen keyboard away, so the reply has the screen", () => {

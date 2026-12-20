@@ -30,6 +30,15 @@ export function dragPutsKeyboardAway(input: { keyboardUp: boolean; downPx: numbe
   return input.keyboardUp && input.downPx > DISMISS_DRAG_PX
 }
 
+/**
+ * How much of the page the on-screen keyboard covers: the layout viewport's height (`documentElement.clientHeight`)
+ * less what's visible. Never `innerHeight`: iOS shrinks it with the visual viewport while the keyboard is up, in Safari
+ * and on the Home Screen alike, so a sum built on it says no keyboard is there.
+ */
+export function keyboardCovers(input: { layoutPx: number; visiblePx: number }): number {
+  return Math.max(0, Math.round(input.layoutPx - input.visiblePx))
+}
+
 const TRANSCRIPT = "[data-transcript-viewport]"
 
 /**
@@ -73,7 +82,7 @@ export function useKeyboardInset(): void {
         if (viewport.scale > 1.01) return
         root.style.setProperty("--app-height", `${Math.round(viewport.height)}px`)
         root.style.setProperty("--app-top", `${typing() ? Math.max(0, Math.round(viewport.offsetTop)) : 0}px`)
-        const keyboard = Math.max(0, Math.round(innerHeight - viewport.height - viewport.offsetTop))
+        const keyboard = keyboardCovers({ layoutPx: root.clientHeight, visiblePx: viewport.height })
         root.style.setProperty("--keyboard", `${keyboard}px`)
         // The on-screen keyboard is up (a bar of suggestions alone is shorter): the composer folds what it can spare.
         root.toggleAttribute("data-keyboard", keyboard > KEYBOARD_PX && typing())
