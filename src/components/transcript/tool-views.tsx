@@ -133,6 +133,23 @@ export function ToolGlyph({
   return createElement(override ?? (mako ? MAKO_ICONS[mako] : ICONS[kind]), { className })
 }
 
+/** Glyphs a strip shows before an ellipsis says there are more; a count would read as lines changed beside "+3 −1". */
+const STRIP_GLYPHS = 7
+
+/**
+ * A glyph for each kind in `kinds`, in the order they first came, each glyph once (a grep and a glob are both a
+ * search), and past `STRIP_GLYPHS` an ellipsis: Console's picture of a stretch of work.
+ */
+export function ToolKindStrip({ kinds }: { kinds: readonly ToolKind[] }) {
+  const icons = [...new Set(kinds.map((kind) => ICONS[kind]))]
+  return (
+    <span data-tool-kind-strip className="flex items-center gap-1">
+      {icons.slice(0, STRIP_GLYPHS).map((icon, index) => createElement(icon, { key: icon.displayName ?? index, className: "size-3" }))}
+      {icons.length > STRIP_GLYPHS ? <span>…</span> : null}
+    </span>
+  )
+}
+
 /* ------------------------------------------------------------------ */
 /* diff rendering                                                      */
 /* ------------------------------------------------------------------ */

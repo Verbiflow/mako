@@ -34,7 +34,8 @@ import { Shimmer } from "@/components/ui/shimmer"
 import { AgentMark, LeadSlot, ToolRow } from "@/components/transcript/tool-row"
 import { readPersonTokenProblem } from "@mako/host/contracts/github-person"
 import { PersonTokenNotice } from "./person-token-notice"
-import { ToolGlyph } from "@/components/transcript/tool-views"
+import { ToolGlyph, ToolKindStrip } from "@/components/transcript/tool-views"
+import { ChatStyleContext } from "@/components/transcript/chat-style"
 import { ExchangeFailure, TurnError } from "@/components/transcript/failure-row"
 import { FailedRequestsContext } from "@/components/transcript/failed-requests"
 import { AgentGroup } from "./agent-group"
@@ -49,6 +50,7 @@ import type { ToolKind } from "@mako/sessions/tool-identity"
 import { ContextItemChip } from "@/components/composer/reference-chip"
 import { Slot } from "@/extend/slot"
 import {
+  callFacts,
   pairTools,
   reportedSubagentCount,
   summarizeToolWork,
@@ -1093,6 +1095,8 @@ function TurnFoldRow({ fold, foldKey, cut, kept, children }: { fold: FoldRow; fo
   const detail = fold.title ? said : undefined
   // On a phone a turn of work alone is the phone's own line, opening everything it hides, the words between steps included.
   const compact = useContext(CompactPresentationContext)?.steps
+  const consoleLook = useContext(ChatStyleContext) === "console"
+  const calls = useMemo(() => (consoleLook ? fold.messages.flatMap((message) => pairTools(message.blocks)) : []), [consoleLook, fold.messages])
   if (compact && work.tools > 0 && fold.parts.every((part) => part.kind === "worked"))
     return (
       <div data-turn-fold="compact" className="flex flex-col">
@@ -1112,9 +1116,12 @@ function TurnFoldRow({ fold, foldKey, cut, kept, children }: { fold: FoldRow; fo
     )
   return (
     <div data-turn-fold={open ? "open" : "closed"} data-fold-needs={fold.needs && !read ? "" : undefined} className="flex flex-col">
-      <FoldLine title={title} detail={detail} open={open} strong={fold.needs && !read} caution={cut} onToggle={() => setTurnFoldOpen(foldKey, !open)}>
+      {/* Console says what the work was once: its kinds as a strip while shut, its words on the run's own line inside. */}
+      <FoldLine title={title} detail={consoleLook ? undefined : detail} open={open} strong={fold.needs && !read} caution={cut} onToggle={() => setTurnFoldOpen(foldKey, !open)}>
         {headline?.failed ? <span data-work-failed className="shrink-0 font-normal text-negative">{headline.failed}</span> : null}
         <WorkEndings work={work} />
+        {consoleLook && !open ? <FoldKinds calls={calls} words={detail} /> : null}
+        {consoleLook ? <FoldChanges calls={calls} /> : null}
       </FoldLine>
       <Collapse open={open}>
         <div data-turn-fold-body className="mt-1.5 ml-[6.5px] flex flex-col gap-4 border-l border-hairline pt-1 pb-1 pl-4">
@@ -1124,6 +1131,39 @@ function TurnFoldRow({ fold, foldKey, cut, kept, children }: { fold: FoldRow; fo
       {!open && kept.length ? <div className="mt-3 flex flex-col gap-4">{kept}</div> : null}
       {!open ? tokenProblems : null}
     </div>
+  )
+}
+
+/**
+ * Console's strip on a shut fold: a glyph for each kind of call behind it (`ToolKindStrip`). Its words (`words`, "made
+ * 2 edits · ran 2 commands") are its tooltip and what a screen reader hears.
+ */
+function FoldKinds({ calls, words }: { calls: readonly ToolCall[]; words?: string }) {
+  if (!calls.length) return null
+  return (
+    <span data-fold-kinds title={words} aria-label={words} className="flex shrink-0 items-center text-faint">
+      <ToolKindStrip kinds={calls.map((call) => call.tool.kind)} />
+    </span>
+  )
+}
+
+/** Console's count of the lines a fold's edits changed: "+4 −2", the edits that went through, in the diff's colours. */
+function FoldChanges({ calls }: { calls: readonly ToolCall[] }) {
+  let added = 0
+  let removed = 0
+  for (const call of calls) {
+    if (call.isError) continue
+    const facts = callFacts(call)
+    added += facts.added ?? 0
+    removed += facts.removed ?? 0
+  }
+  if (!added && !removed) return null
+  return (
+    <span data-fold-changes className="shrink-0 tabular">
+      {added ? <span className="text-added">+{added}</span> : null}
+      {added && removed ? " " : null}
+      {removed ? <span className="text-removed">−{removed}</span> : null}
+    </span>
   )
 }
 
