@@ -2,6 +2,7 @@ import { inSlices } from "@mako/sessions/slices"
 import { summaryRows, summaryTips, summaryChanges } from "./worktree-summary-rows.js"
 import { createHash, randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
+import { present } from "../base/present.js"
 import { relativeInFolder, sameFolder, withinFolder } from "../base/real-folders.js"
 import { checkoutKey, checkoutOf, nearestCheckout, pathInside, worktreeIn, worktreePathKey } from "../contracts/worktree-paths.js"
 import { isFolder, localFolderPath } from "../base/folder-return.js"
@@ -56,8 +57,12 @@ const UNDER_WAY: readonly (readonly [string, string])[] = [
   ["rebase-merge", "rebase"], ["rebase-apply", "rebase"], ["MERGE_HEAD", "merge"],
   ["CHERRY_PICK_HEAD", "cherry-pick"], ["REVERT_HEAD", "revert"], ["BISECT_LOG", "bisect"],
 ]
+/** The Git operation under way in `gitDir`, by its `UNDER_WAY` name. */
+async function operationUnderWay(gitDir: string): Promise<string | undefined> {
+  const there = await Promise.all(UNDER_WAY.map(([marker]) => present(join(gitDir, marker))))
+  return UNDER_WAY[there.indexOf(true)]?.[1]
+}
 const MAX_REMEMBERED_CARRIES = 64
-/** Events in a burst (an agent's `git add` then commit) read the worktree once, this long after the first. */
 /**
  * How old a receipt of a start that never finished must be before the tidy gives its worktree back: well past the
  * longest a start takes (a checkout, the post-checkout hook's two minutes, the carry), so another host's start under
@@ -171,8 +176,8 @@ async function removalBlocker(git: Git, path: string, status?: string | Promise<
     return `Git couldn't read ${name}: ${error instanceof Error ? error.message : String(error)}`
   }
   if (changes) return `${name} has changes that aren't committed. Commit or discard them, then remove the worktree.`
-  const underWay = UNDER_WAY.find(([marker]) => existsSync(join(gitDir, marker)))
-  if (underWay) return `${name} is in the middle of a ${underWay[1]}. Finish or abort it, then remove the worktree.`
+  const underWay = await operationUnderWay(gitDir)
+  if (underWay) return `${name} is in the middle of a ${underWay}. Finish or abort it, then remove the worktree.`
   if (!remoteProof && !(await onBranch(git, path, gitDir))) {
     const kept = await git.output(path, ["for-each-ref", "--count=1", "--contains", "HEAD", "--format=%(refname)", "refs/heads", "refs/tags", "refs/remotes"]).catch(() => "")
     if (!kept) return `${name} is on a commit no branch has. Create a branch there, then remove the worktree.`
@@ -347,16 +352,16 @@ async function undoRestore(git: Git, add: RestoreAdd): Promise<string | undefine
   try {
     await git.output(repoRoot, ["worktree", "move", path, aside])
     if (!await unchangedRestore(git, aside, add).catch(() => false)) {
-      if (existsSync(path)) return aside
+      if (await present(path)) return aside
       await git.output(repoRoot, ["worktree", "move", aside, path])
       return path
     }
-    const force = add.checkpoint || (!add.filled && !existsSync(join(add.gitDir, "index"))) ? ["--force"] : []
+    const force = add.checkpoint || (!add.filled && !(await present(join(add.gitDir, "index")))) ? ["--force"] : []
     await git.output(repoRoot, ["worktree", "remove", ...force, aside])
-    return existsSync(path) ? path : undefined
+    return await present(path) ? path : undefined
   } catch {
     // Git's result may be uncertain. Never repeat a move or a removal on that evidence.
-    return existsSync(aside) ? aside : path
+    return await present(aside) ? aside : path
   } finally {
     await pruneEmpty(dirname(path), folder)
   }
@@ -736,7 +741,12 @@ export class ThreadWorktreeService {
     for (const root of found.roots)
       for (const branch of (await this.git.output(root, ["for-each-ref", "--format=%(refname:short)", `refs/heads/${BRANCH_PREFIX}`])).split("\n")) taken.add(branch)
     // The last name a start may take is a random one, which nothing can say beforehand.
-    const slug = slugCandidates(worktreeSlug(name)).slice(0, -1).find((candidate) => !taken.has(`${BRANCH_PREFIX}${candidate}`) && !existsSync(join(parent, candidate)))
+    let slug: string | undefined
+    for (const candidate of slugCandidates(worktreeSlug(name)).slice(0, -1)) {
+      if (taken.has(`${BRANCH_PREFIX}${candidate}`) || await present(join(parent, candidate))) continue
+      slug = candidate
+      break
+    }
     if (!slug) return undefined
     const path = join(parent, slug)
     const roots = found.roots.map((root) => ({ root, folder: repoRoot ? path : join(path, relative(source, root)) })).sort((left, right) => left.folder.localeCompare(right.folder))
@@ -912,7 +922,7 @@ export class ThreadWorktreeService {
     if (!current) return undefined
     const inside = relativeInFolder(await realpath(current.project).catch(() => current.project), await realpath(cwd).catch(() => cwd))
     const folder = inside ? join(current.path, inside) : current.path
-    return existsSync(folder) ? folder : current.path
+    return await present(folder) ? folder : current.path
   }
 
   /** A worktree of the Thread this conversation's journal joined, on this device; a project of several repositories has one per repository. */
@@ -1016,11 +1026,11 @@ export class ThreadWorktreeService {
       throw new ProjectMissingError(localWords(`Its project, ${repoRoot}, isn't on this Mac anymore: it was moved or deleted. It goes on in the cloud.`), { folder, project: repoRoot })
     await verifyReturningWorktree(this.git, repoRoot, repoRoot, input.repository)
     const branch = input.branch ?? row?.branch ?? receipt?.branch
-    if (!existsSync(folder)) {
+    if (!(await present(folder))) {
       const head = input.head ?? made?.base
       if (!recorded || !branch || !head || await this.git.output(repoRoot, ["rev-parse", "--verify", "refs/heads/" + branch]).catch(() => "") !== head)
         throw new Error("Restore the Thread’s original branch and worktree before bringing it back.")
-    } else if (!project || !recorded || existsSync(recorded)) {
+    } else if (!project || !recorded || await present(recorded)) {
       throw new Error("Restore the Thread’s original worktree before bringing it back.")
     }
     await reattachWorktree(this.git, repoRoot, folder, branch)
@@ -1138,7 +1148,7 @@ export class ThreadWorktreeService {
     for (const { receipt, createdAt } of await this.receipts.list()) {
       if (receipt.state !== "ready") continue
       for (const { path, repoRoot, base } of membersOf(receipt)) {
-        if (attached.has(path) || !existsSync(join(path, ".git"))) continue
+        if (attached.has(path) || !(await present(join(path, ".git")))) continue
         loose.set(path, { path, thread: null, repoRoot, project: receipt.source, branch: receipt.branch, base, createdAt })
       }
     }
@@ -1997,7 +2007,7 @@ export class ThreadWorktreeService {
    * forgets the target, as does null.
    */
   async setTarget(path: string, branch: string | null): Promise<{ kept: string | null; found: "origin" | "local" | null }> {
-    const worktree = this.known(path)
+    const worktree = await this.known(path)
     if (branch === null) {
       await this.targets.set(path, null)
       return { kept: null, found: null }
@@ -2099,13 +2109,13 @@ export class ThreadWorktreeService {
   /** Commits on a worktree's branch since the commit it started at; undefined for a folder that isn't one of Mako's worktrees. */
   async ahead(path: string): Promise<number | undefined> {
     const worktree = this.threads.worktrees().find((entry) => entry.path === path)
-    if (!worktree || !existsSync(path)) return undefined
+    if (!worktree || !(await present(path))) return undefined
     return Number(await this.git.output(path, ["rev-list", "--count", `${worktree.base}..HEAD`]))
   }
 
-  private known(path: string): ThreadWorktree {
+  private async known(path: string): Promise<ThreadWorktree> {
     const worktree = this.threads.worktrees().find((entry) => entry.path === path)
-    if (!worktree || !existsSync(path)) throw new Error("Mako didn't make this worktree.")
+    if (!worktree || !(await present(path))) throw new Error("Mako didn't make this worktree.")
     return worktree
   }
 
@@ -2115,7 +2125,7 @@ export class ThreadWorktreeService {
    * it there is safe now.
    */
   async review(path: string): Promise<WorktreeReview> {
-    const worktree = this.known(path)
+    const worktree = await this.known(path)
     const into = await this.git.output(worktree.repoRoot, ["symbolic-ref", "-q", "--short", "HEAD"]).catch(() => "") || null
     // A Thread's target branch is what its work goes into, so its diff is read from where the branch meets it.
     const target = await this.targets.get(path)
@@ -2167,12 +2177,12 @@ export class ThreadWorktreeService {
    * resolve it, continue or abort it in the Changes panel.
    */
   async update(path: string): Promise<WorktreeUpdate> {
-    const worktree = this.known(path)
+    const worktree = await this.known(path)
     if (await this.git.readOutput(path, ["status", "--porcelain", "--untracked-files=no"]).catch(() => "unreadable"))
       throw new Error("Commit or stash your changes first.")
     const gitDir = await this.git.output(path, ["rev-parse", "--absolute-git-dir"])
-    const underWay = UNDER_WAY.find(([marker]) => existsSync(join(gitDir, marker)))
-    if (underWay) throw new Error(`Finish or abort the ${underWay[1]} first.`)
+    const underWay = await operationUnderWay(gitDir)
+    if (underWay) throw new Error(`Finish or abort the ${underWay} first.`)
     if (!(await this.git.succeeds(path, ["symbolic-ref", "-q", "HEAD"]))) throw new Error("The worktree isn't on its branch.")
     const behind = await this.behind(worktree.repoRoot, path, true)
     if (!behind) throw new Error("Git couldn't tell which branch new Threads start from.")
@@ -2217,7 +2227,7 @@ export class ThreadWorktreeService {
   async merge(path: string): Promise<{ branch: string; into: string }> {
     const review = await this.review(path)
     if (!review.merge.ok) throw new Error(review.merge.reason)
-    const { repoRoot } = this.known(path)
+    const { repoRoot } = await this.known(path)
     try {
       await this.git.output(repoRoot, ["merge", "--no-edit", review.branch])
     } catch (error) {
@@ -2259,16 +2269,17 @@ export class ThreadWorktreeService {
       if (!receipt) continue
       const members = membersOf(receipt)
       if (receipt.state === "ready") for (const member of members) made.set(member.path, { receipt, member })
-      if (members.some((member) => !known.has(member.path) && existsSync(member.path))) await this.attach(id)
+      const unknown = members.filter((member) => !known.has(member.path))
+      if ((await Promise.all(unknown.map((member) => present(member.path)))).includes(true)) await this.attach(id)
     }
     const worktrees: ThreadWorktree[] = []
     const rows = this.threads.worktrees()
     // Looked for all at once, off the host's thread: a list is asked for every few seconds, of a hundred worktrees.
-    const present = await Promise.all(rows.map((worktree) => stat(worktree.path).then(() => true, () => false)))
+    const there = await Promise.all(rows.map((worktree) => present(worktree.path)))
     for (const [index, worktree] of rows.entries()) {
-      if (!present[index]) {
+      if (!there[index]) {
         // A reversible move temporarily hides the checkout, even from another host.
-        if (await retirementPending(worktreeCheckout(worktree)) || existsSync(worktree.path)) continue
+        if (await retirementPending(worktreeCheckout(worktree)) || await present(worktree.path)) continue
         this.threads.detachWorktree(worktree.path)
         continue
       }
@@ -2358,7 +2369,7 @@ export class ThreadWorktreeService {
     if (users.length) return inUseBy(checkout, users)
     for (const { path } of worktrees) {
       // What a removal would meet is read as of now, shared with whoever else asks that at this moment; the removal reads its own.
-      const blocked = existsSync(path) ? await removalBlocker(this.git, path, preview ? this.shared.read(path, { fresh: true }) : undefined) : undefined
+      const blocked = await present(path) ? await removalBlocker(this.git, path, preview ? this.shared.read(path, { fresh: true }) : undefined) : undefined
       if (blocked) return blocked
     }
     return null
@@ -2409,12 +2420,12 @@ export class ThreadWorktreeService {
     if (held) throw new Error(held)
     const dependency = this.sources.dependency(checkout, together)
     if (dependency) throw new Error(dependency)
-    for (const member of together) if (retirement || existsSync(member.path)) await verifySource(this.git, member)
+    for (const member of together) if (retirement || await present(member.path)) await verifySource(this.git, member)
     // Retirement without a checkpoint keeps nothing but commits, so an ignored file that isn't on the rebuildable list
     // (an .env, a local database, notes) keeps the checkout, however the retention pass judged it.
     if (retirement && !checkpoints) {
       for (const member of together) {
-        if (existsSync(member.path) && keptIgnored(await this.ignoredEntries(member.path)).length)
+        if (await present(member.path) && keptIgnored(await this.ignoredEntries(member.path)).length)
           throw new Error("Ignored files only this worktree holds keep it.")
       }
     }
@@ -2479,10 +2490,10 @@ export class ThreadWorktreeService {
     }
     if (attached && !retirement) {
       await this.environment?.stop(attached.thread)
-      if (existsSync(checkout)) await this.environment?.cleanup?.(attached.thread, checkout)
+      if (await present(checkout)) await this.environment?.cleanup?.(attached.thread, checkout)
     }
     for (const worktree of together) {
-      if (existsSync(worktree.path)) await this.spares.setAside(worktree.repoRoot, worktree.path)
+      if (await present(worktree.path)) await this.spares.setAside(worktree.repoRoot, worktree.path)
       else await this.git.output(worktree.repoRoot, ["worktree", "prune"]).catch(() => {})
     }
     if (checkout !== path) await this.trashFolder(checkout)
@@ -2590,7 +2601,7 @@ export class ThreadWorktreeService {
     const receipt = (await this.receipts.list()).find(({ receipt }) => receipt.state === "ready" && (inside(receipt.path) || membersOf(receipt).some((member) => inside(member.path))))?.receipt
     if (!receipt) return undefined
     const path = receipt.path
-    if (receipt.members ? existsSync(join(path, PROJECT_CHECKOUT_FILE)) : await workingCheckout(this.git, path)) return undefined
+    if (receipt.members ? await present(join(path, PROJECT_CHECKOUT_FILE)) : await workingCheckout(this.git, path)) return undefined
     const thread = this.threads.journalPlacement(receipt.conversation)?.thread
     if (!thread) return undefined
     const members = membersOf(receipt)
@@ -2624,7 +2635,7 @@ export class ThreadWorktreeService {
     const op = traceOp("worktree-retirement", "restore worktree", { thread: retired.thread })
     if (await retirementPending(path)) return { kind: "failed", path, why: `Check the saved files at ${coldHolding(path)} and ${path} before continuing. This checkout's retirement did not finish.` }
     // There already (another host made it again, or it was never gone), or its Thread is gone: nothing to make.
-    const there = retired.repositories ? existsSync(join(path, PROJECT_CHECKOUT_FILE)) : await workingCheckout(this.git, path)
+    const there = retired.repositories ? await present(join(path, PROJECT_CHECKOUT_FILE)) : await workingCheckout(this.git, path)
     // A failed fill can leave a readable checkout without a restored Thread. Its record still protects the checkpoint.
     if (there && this.retiredAt(path)?.path === path) {
       const attached = this.threads.worktrees().some((row) => row.thread === retired.thread && row.path === (retired.repositories?.[0]?.path ?? path))
@@ -2639,7 +2650,7 @@ export class ThreadWorktreeService {
       op.failed({ error: new Error(why) })
       return { kind: "failed", path, why, ...(project && { project }) }
     }
-    if (existsSync(path) && (await readdir(path)).length) return failed(`${path} holds other files now, which Mako won't write over.`)
+    if (await present(path) && (await readdir(path)).length) return failed(`${path} holds other files now, which Mako won't write over.`)
     const members = retired.repositories ?? [retired]
     const made: RestoreAdd[] = []
     for (const member of members) {
@@ -2713,7 +2724,7 @@ export class ThreadWorktreeService {
       if (parent) return { why: `Restore the parent checkout at ${parent.path} first, then try again.` }
       return { why: localWords(`its project, ${repoRoot}, isn't a repository on this Mac anymore: it was moved or deleted.`), project: repoRoot }
     }
-    if (existsSync(path) && (await readdir(path)).length) return { why: `${path} holds other files now, which Mako won't write over.` }
+    if (await present(path) && (await readdir(path)).length) return { why: `${path} holds other files now, which Mako won't write over.` }
     if (!await this.git.succeeds(repoRoot, ["cat-file", "-e", `${head}^{commit}`]))
       return { why: `The commit it was at (${head.slice(0, 8)}) is no longer in ${repoRoot}. Restore the original project and try again.` }
     if (member.pinned && await this.git.readOutput(repoRoot, ["rev-parse", "--verify", member.pinned]).catch(() => "") !== head)
@@ -2830,11 +2841,11 @@ export class ThreadWorktreeService {
     let moved = 0
     for (const [checkout, members] of groups) {
       const [first] = members
-      if (!first || !existsSync(checkout) || this.sources.retiredAt(checkout)) continue
+      if (!first || !(await present(checkout)) || this.sources.retiredAt(checkout)) continue
       const sources = new Map<string, string>()
       for (const member of members) {
         if (await sourcePresent(this.git, member.repoRoot)) continue
-        const source = existsSync(member.path) && !named(member.repoRoot, checkout) && !named(member.project, checkout) ? await liveSource(this.git, member.path) : undefined
+        const source = await present(member.path) && !named(member.repoRoot, checkout) && !named(member.project, checkout) ? await liveSource(this.git, member.path) : undefined
         const head = source && await this.git.readOutput(member.path, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]).catch(() => "")
         if (!source || !head || !await this.git.succeeds(source, ["cat-file", "-e", `${head}^{commit}`])) {
           sources.clear()
@@ -2903,7 +2914,7 @@ export class ThreadWorktreeService {
 
   /** A project checkout's own folder, once its worktrees are set aside: what the recipe carried into it, deleted in the background. */
   private async trashFolder(folder: string): Promise<void> {
-    if (!existsSync(folder)) return
+    if (!(await present(folder))) return
     await mkdir(this.trash(), { recursive: true, mode: 0o700 })
     const aside = join(this.trash(), randomUUID())
     if (await rename(folder, aside).then(() => true, () => false)) void removeBelowAgents(aside)
@@ -2976,7 +2987,7 @@ export class ThreadWorktreeService {
       return
     }
     for (const { path } of members) {
-      if (!existsSync(path)) continue
+      if (!(await present(path))) continue
       if ((await this.inUse(path)).length) return
       if (unfinished) continue
       const on = await this.git.output(path, ["symbolic-ref", "-q", "--short", "HEAD"]).catch(() => "")
@@ -2984,7 +2995,7 @@ export class ThreadWorktreeService {
     }
     const left: { repoRoot: string; error: string }[] = []
     for (const { repoRoot, path, base, adopted } of members) {
-      if (existsSync(path)) await this.spares.setAside(repoRoot, path)
+      if (await present(path)) await this.spares.setAside(repoRoot, path)
       const error = receipt.adopted || adopted ? undefined : await this.dropIfEmpty(repoRoot, base, receipt.branch)
       if (error) left.push({ repoRoot, error })
     }
@@ -3055,7 +3066,7 @@ export class ThreadWorktreeService {
     const source = await realpath(cwd)
     let receipt = await this.receipts.get(conversationId)
     if (receipt && receipt.source !== source) throw new Error("This conversation's worktree was made from another folder")
-    if (receipt?.state === "ready" && existsSync(receipt.path)) return receipt
+    if (receipt?.state === "ready" && await present(receipt.path)) return receipt
     if (receipt?.members) return this.createProject(conversationId, source, name, from, began, onStep, receipt, branch)
     /** The receipt's branch is known to be there: this start made it, or found it. */
     let branched = false
@@ -3118,7 +3129,7 @@ export class ThreadWorktreeService {
     if (!branched && !(await this.git.succeeds(receipt.repoRoot, ["show-ref", "--verify", "--quiet", `refs/heads/${receipt.branch}`])))
       await this.git.output(receipt.repoRoot, ["branch", "--no-track", receipt.branch, receipt.base])
     // `.git` rather than asking Git, which would answer for a repository around an empty folder.
-    const existed = existsSync(join(receipt.path, ".git"))
+    const existed = await present(join(receipt.path, ".git"))
     if (!existed) {
       spare = await this.fromSpare(receipt)
       if (!spare) {
@@ -3216,13 +3227,13 @@ export class ThreadWorktreeService {
       if (!(await this.git.succeeds(member.repoRoot, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`])))
         await this.git.output(member.repoRoot, ["branch", "--no-track", branch, member.base])
     })
-    const spare = existsSync(receipt.path) ? undefined : await this.fromSpare(receipt)
+    const spare = await present(receipt.path) ? undefined : await this.fromSpare(receipt)
     await mkdir(receipt.path, { recursive: true, mode: 0o700 })
     // Names the project, as a spare of it does: started from another Thread's checkout (a Fin from its Apex's), `source`
     // is that checkout, which the repositories' worktrees are still made from, and the project is the one it's of.
     await writeFile(join(receipt.path, PROJECT_CHECKOUT_FILE), projectCheckoutText(this.homeOf(source)), { mode: 0o600 })
     await mapLimit(membersOf(receipt), 4, async (member) => {
-      if (existsSync(join(member.path, ".git"))) {
+      if (await present(join(member.path, ".git"))) {
         // A start cut short while placing a spare: its repository may still have the worktree where the spare was, and kept.
         if (!spare) {
           await this.git.output(member.repoRoot, ["worktree", "repair", member.path]).catch(() => {})
@@ -3289,7 +3300,7 @@ export class ThreadWorktreeService {
       await this.spares.place(spare, receipt.path, receipt.branch, members.map(({ repoRoot, base }) => ({ repoRoot: atHome(repoRoot), base })))
     } catch {
       await this.spares.discard(spare)
-      if (!existsSync(receipt.path)) return undefined
+      if (!(await present(receipt.path))) return undefined
       // Moved but not done: each repository told where its worktree is, no longer kept, and on its branch rather than detached.
       for (const member of members) {
         await this.git.output(member.repoRoot, ["worktree", "repair", member.path]).catch(() => {})
@@ -3418,6 +3429,7 @@ export class ThreadWorktreeService {
   private freeFolder(parent: string, slug: string): string {
     for (let index = 1; index <= 50; index += 1) {
       const candidate = index === 1 ? slug : `${slug}-${index}`
+      // Sync because arrivalFolder's callers in conversations take a path, not a promise; a start makes one folder.
       if (!existsSync(join(parent, candidate))) return candidate
     }
     return `${slug}-${randomUUID().slice(0, 6)}`
@@ -3433,7 +3445,7 @@ export class ThreadWorktreeService {
     // packed away is found by the attempt itself, as a name another start takes at the same moment is.
     const branches = join(commonDirOf(repoRoot), "refs", "heads")
     for (const candidate of slugCandidates(slug)) {
-      if (existsSync(join(branches, `${BRANCH_PREFIX}${candidate}`)) || existsSync(join(parent, candidate))) continue
+      if (await present(join(branches, `${BRANCH_PREFIX}${candidate}`)) || await present(join(parent, candidate))) continue
       try {
         await this.git.output(repoRoot, ["branch", "--no-track", `${BRANCH_PREFIX}${candidate}`, base])
         return candidate
@@ -3451,7 +3463,7 @@ export class ThreadWorktreeService {
       for (const branch of (await this.git.output(repoRoot, ["for-each-ref", "--format=%(refname:short)", `refs/heads/${BRANCH_PREFIX}`])).split("\n")) taken.add(branch)
     for (const candidate of slugCandidates(slug)) {
       const branch = `${BRANCH_PREFIX}${candidate}`
-      if (taken.has(branch) || existsSync(join(parent, candidate))) continue
+      if (taken.has(branch) || await present(join(parent, candidate))) continue
       const made: string[] = []
       try {
         for (const { repoRoot, base } of members) {

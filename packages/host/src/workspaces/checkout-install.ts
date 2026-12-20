@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto"
 import { mkdir, rename } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { inputsDigest, projectRoot, type PrepareStep, type Recipe } from "./thread-recipe.js"
-import { CARRYING, linkedEntries, matchedEntries, removeBelowAgents, virtualEnvironment } from "./worktree-carry.js"
+import { CARRYING, linkedEntries, matchedEntries, removeBelowAgents, virtualEnvironments } from "./worktree-carry.js"
 
 /** One of a recipe's install steps that runs, with the digest of its inputs it records once it passes. */
 export interface DueInstall {
@@ -70,7 +70,7 @@ export async function movableInstalls(git: Git, checkout: string, steps: readonl
   const kept: Record<string, string> = {}
   for (const step of steps) {
     if (pending[step.command] === undefined) continue
-    const environments = (await matchedEntries(git, checkout, step.outputs ?? []).catch(() => [])).filter((entry) => virtualEnvironment(join(checkout, entry)))
+    const environments = await virtualEnvironments(checkout, await matchedEntries(git, checkout, step.outputs ?? []).catch(() => []))
     if (environments.length) {
       const staging = join(dirname(checkout), CARRYING)
       await mkdir(staging, { recursive: true, mode: 0o700 })

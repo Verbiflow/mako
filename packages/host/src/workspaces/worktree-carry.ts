@@ -1,6 +1,7 @@
 import { hostCommand } from "../base/host-command.js"
 import { randomUUID } from "node:crypto"
-import { constants, existsSync } from "node:fs"
+import { constants } from "node:fs"
+import { present, presentOnly } from "../base/present.js"
 import { copyFile, cp, link, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve, sep } from "node:path"
 import { z } from "zod"
@@ -164,7 +165,7 @@ export async function matchedEntries(git: Git, repoRoot: string, patterns: reado
       continue
     }
     if (found.has(pattern)) continue
-    if (ignored.some((entry) => pattern.startsWith(`${entry}/`)) && existsSync(join(repoRoot, pattern))) found.add(pattern)
+    if (ignored.some((entry) => pattern.startsWith(`${entry}/`)) && await present(join(repoRoot, pattern))) found.add(pattern)
   }
   return [...found].sort()
 }
@@ -174,8 +175,13 @@ export async function matchedEntries(git: Git, repoRoot: string, patterns: reado
  * copy runs the main checkout's interpreter and packages without a word.
  * `pyvenv.cfg` marks one (PEP 405).
  */
-export function virtualEnvironment(path: string): boolean {
-  return existsSync(join(path, "pyvenv.cfg"))
+export function virtualEnvironment(path: string): Promise<boolean> {
+  return present(join(path, "pyvenv.cfg"))
+}
+
+/** The entries under `root` that are Python virtual environments (`virtualEnvironment`), asked all at once. */
+export function virtualEnvironments(root: string, entries: readonly string[]): Promise<string[]> {
+  return presentOnly(entries, (entry) => join(root, entry, "pyvenv.cfg"))
 }
 
 async function cloneTrees(pairs: Array<[string, string]>, background: boolean): Promise<boolean[]> {
@@ -334,11 +340,11 @@ async function localPackageLinks(clone: string, from: string, root: string, scop
 /** A clone of another checkout's links would still write through them after the install took ownership. */
 async function prepareClone(clone: string, from: string, entry: string, stale: readonly string[]): Promise<void> {
   const info = await lstat(clone)
-  if (info.isSymbolicLink() || existsSync(join(clone, LINKED_MARK))) throw new Error(`${entry} is linked and needs a fresh install.`)
+  if (info.isSymbolicLink() || await present(join(clone, LINKED_MARK))) throw new Error(`${entry} is linked and needs a fresh install.`)
   if (!info.isDirectory()) return
   if (stale.length) await pruneClone(clone, entry, stale)
   if (!packageFolder(entry)) return
-  for (const name of TOOL_STATE) if (existsSync(join(clone, name))) await removeBelowAgents(join(clone, name))
+  for (const name of TOOL_STATE) if (await present(join(clone, name))) await removeBelowAgents(join(clone, name))
   const root = resolve(from, ...entry.split("/").map(() => ".."))
   await localPackageLinks(clone, from, root)
 }
@@ -443,11 +449,11 @@ export async function ownPackages(git: Git, checkout: string, steps: readonly Pr
     const from = (await linkedTo(checkout, entry))!
     return { entry, from, to, clone: join(staging, randomUUID()), links: join(staging, randomUUID()) }
   }))
-  const present = staged.filter(({ from }) => existsSync(from))
-  const cloned = await cloneTrees(present.map(({ from, clone }) => [from, clone]), false)
+  const found = await presentOnly(staged, ({ from }) => from)
+  const cloned = await cloneTrees(found.map(({ from, clone }) => [from, clone]), false)
   const owned: Array<{ entry: string; cloned: boolean }> = []
   for (const item of staged) {
-    const index = present.indexOf(item)
+    const index = found.indexOf(item)
     const made = index >= 0 && cloned[index] === true && await prepareClone(item.clone, item.from, item.entry, []).then(() => true, () => false)
     await rename(item.to, item.links)
     if (made) await rename(item.clone, item.to)
@@ -485,8 +491,9 @@ export async function ownLinked(checkout: string, entry: string, told?: Staged):
     await collect("", 0)
   }
   // A link whose main checkout entry is gone leads nowhere; it goes.
-  for (const { source, link } of links) if (!existsSync(source)) await rm(link, { force: true })
-  const staged = links.filter(({ source }) => existsSync(source)).map((item) => ({ ...item, clone: join(staging, randomUUID()) }))
+  const live = await presentOnly(links, ({ source }) => source)
+  for (const item of links) if (!live.includes(item)) await rm(item.link, { force: true })
+  const staged = live.map((item) => ({ ...item, clone: join(staging, randomUUID()) }))
   const cloned = staged.length ? await cloneTrees(staged.map(({ source, clone }) => [source, clone]), false) : []
   for (const [index, { source, link, clone }] of staged.entries()) {
     if (!cloned[index]) await cp(source, clone, { recursive: true, verbatimSymlinks: true })
@@ -621,7 +628,7 @@ export async function carryFiles(git: Git, repoRoot: string, checkout: string, e
     const to = join(checkout, entry)
     if (await lstat(to).catch(() => undefined)) continue
     const info = await lstat(from).catch(() => undefined)
-    if (!info || (info.isDirectory() && virtualEnvironment(from))) continue
+    if (!info || (info.isDirectory() && await virtualEnvironment(from))) continue
     if (!info.isFile() && !info.isDirectory() && !info.isSymbolicLink()) continue
     const landed = link
       ? await placeLink(repoRoot, checkout, entry, staged)
@@ -666,7 +673,7 @@ export async function bringFiles(git: Git, repoRoot: string, checkout: string, e
   for (const path of selected.keys()) {
     const source = await realpath(join(repoRoot, path))
     if (!inside(source, repoRoot)) throw new Error(`${path} points outside the main checkout, so it wasn't brought.`)
-    if (virtualEnvironment(source)) throw new Error(`${path} is a Python virtual environment. Run its install step in this worktree instead.`)
+    if (await virtualEnvironment(source)) throw new Error(`${path} is a Python virtual environment. Run its install step in this worktree instead.`)
     await checkDestination(checkout, path)
   }
   for (const [path, link] of selected) {
@@ -750,9 +757,10 @@ export async function carryOutputs(git: Git, repoRoot: string, checkout: string,
     }
     if (!fits) result.skipped.push(`${step.command}: ${step.inputs.join(", ")} ${step.inputs.length === 1 ? "differs" : "differ"} from the main checkout's, so it installs here, over a clone of what they agree on.`)
     const matched = await matchedEntries(git, repoRoot, step.outputs ?? [])
-    const unsafe = matched.filter((entry) => virtualEnvironment(join(repoRoot, entry)))
+    const unsafe = await virtualEnvironments(repoRoot, matched)
     for (const entry of unsafe) result.skipped.push(`${entry} is a Python virtual environment, which names its own folder; it's made here instead.`)
-    const wanted = matched.filter((entry) => !unsafe.includes(entry) && !existsSync(join(checkout, entry)))
+    const already = await presentOnly(matched, (entry) => join(checkout, entry))
+    const wanted = matched.filter((entry) => !unsafe.includes(entry) && !already.includes(entry))
     for (const entry of wanted) await checkDestination(checkout, entry)
     const entries: string[] = []
     // Links would be the main checkout's own outputs, which don't fit these inputs; a clone is this checkout's to change.
@@ -786,7 +794,7 @@ export async function carryOutputs(git: Git, repoRoot: string, checkout: string,
     // Outputs of other inputs are a head start, not a result: the step still runs, and fills in what goes here.
     if (!fits) continue
     if (entries.length) result.carried.push({ command: step.command, inputs: step.inputs, digest: here, entries })
-    const whole = matched.length > 0 && !unsafe.length && entries.length === wanted.length && matched.every((entry) => existsSync(join(checkout, entry)))
+    const whole = matched.length > 0 && !unsafe.length && entries.length === wanted.length && (await presentOnly(matched, (entry) => join(checkout, entry))).length === matched.length
     if (records && whole && main.done[step.command] === there) {
       const current = await records.prepared(checkout)
       // A run under way records its own outcome; claiming it done beneath it would outlive a failure.
@@ -829,9 +837,13 @@ export async function missingEntries(git: Git, main: string, recipe: Pick<Recipe
   const ignored = await ignoredEntries(git, main).catch((): string[] => [])
   const patterns = [...(recipe?.leave ?? []), ...(checkout ? [] : [...(recipe?.carry ?? []).map((entry) => entry.path), ...(recipe?.prepare ?? []).flatMap((step) => step.outputs ?? [])])]
   const covered = (entry: string) => patterns.some((pattern) => entry === pattern || entry.startsWith(`${pattern}/`) || matchesGlob(entry, pattern))
-  const missing = (entry: string) => !covered(entry) && !(checkout && existsSync(join(checkout, entry)))
-  const credentials = ignored.filter((entry) => holdsCredentials(entry) && missing(entry))
-  const dependencies = ignored.filter((entry) => DEPENDENCY_FOLDERS.has(basename(entry)) && !virtualEnvironment(join(main, entry)) && missing(entry))
+  const dependency = (entry: string) => DEPENDENCY_FOLDERS.has(basename(entry))
+  const asked = ignored.filter((entry) => !covered(entry) && (holdsCredentials(entry) || dependency(entry)))
+  const found = checkout ? await presentOnly(asked, (entry) => join(checkout, entry)) : []
+  const missing = asked.filter((entry) => !found.includes(entry))
+  const environments = await virtualEnvironments(main, missing.filter(dependency))
+  const credentials = missing.filter((entry) => holdsCredentials(entry))
+  const dependencies = missing.filter((entry) => dependency(entry) && !environments.includes(entry))
   // A dependency folder inside another names the same install once.
   return { credentials, dependencies: dependencies.filter((entry) => !dependencies.some((outer) => entry.startsWith(`${outer}/`))) }
 }
@@ -919,8 +931,8 @@ async function tracked(git: Git, repoRoot: string, pattern: string): Promise<boo
 export async function carryReport(git: Git, recipe: Recipe, repoRoot: string): Promise<string[]> {
   const listed = (entries: string[]) => entries.length > 6 ? `${entries.slice(0, 6).join(", ")} and ${entries.length - 6} more` : entries.join(", ")
   const isAre = (entries: readonly unknown[]) => (entries.length === 1 ? "is" : "are")
-  const refuse = (entries: string[]) => {
-    const unsafe = entries.filter((entry) => virtualEnvironment(join(repoRoot, entry)))
+  const refuse = async (entries: string[]) => {
+    const unsafe = await virtualEnvironments(repoRoot, entries)
     if (unsafe.length)
       throw new Error(`Not saved: ${listed(unsafe)} ${unsafe.length === 1 ? "is a Python virtual environment, which names its own folder" : "are Python virtual environments, which name their own folders"}, so a copy would run the main checkout's packages. Leave it out of carry and outputs; the install step (such as uv sync) makes one in each checkout.`)
   }
@@ -928,7 +940,7 @@ export async function carryReport(git: Git, recipe: Recipe, repoRoot: string): P
   const wanted = recipe.carry ?? []
   if (wanted.length) {
     const entries = await carriedEntries(git, repoRoot, recipe.carry ?? [])
-    refuse([...entries.keys()])
+    await refuse([...entries.keys()])
     for (const { path } of wanted.filter((entry) => entry.link)) {
       if ([...entries.keys()].some((entry) => entry === path || matchesGlob(entry, path))) continue
       if (await tracked(git, repoRoot, path))
@@ -954,7 +966,7 @@ export async function carryReport(git: Git, recipe: Recipe, repoRoot: string): P
   for (const step of recipe.prepare) {
     if (!step.outputs?.length) continue
     const entries = await matchedEntries(git, repoRoot, step.outputs)
-    refuse(entries)
+    await refuse(entries)
     const when = `when ${step.inputs.join(", ")} ${isAre(step.inputs)} the same there`
     if (!entries.length) lines.push(`${step.command}: nothing Git ignores in the main checkout matches ${step.outputs.join(", ")} yet; once the step has run there, new worktrees get them.`)
     else if (step.link)
@@ -984,7 +996,7 @@ export async function linkReach(git: Git, repoRoot: string, recipe: Recipe): Pro
   ]
   const entries = await Promise.all((await matchedEntries(git, repoRoot, patterns)).map(async (entry) => {
     const info = await lstat(join(root, entry)).catch(() => undefined)
-    return info && !virtualEnvironment(join(root, entry)) ? [{ entry, folder: info.isDirectory() }] : []
+    return info && !(await virtualEnvironment(join(root, entry))) ? [{ entry, folder: info.isDirectory() }] : []
   }))
   return { root, entries: entries.flat() }
 }
