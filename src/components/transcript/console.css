@@ -578,6 +578,40 @@
 [data-chat-style="console"] .mako-prose :is(button, [role="button"]) svg {
   display: none;
 }
+
+/* A to-do list as Markdown writes one: [x] done, [~] under way, [ ] still to do. */
+[data-chat-style="console"] [data-plan-summary] {
+  padding: 0;
+  background: none;
+}
+[data-chat-style="console"] [data-plan-summary] svg {
+  display: none;
+}
+[data-chat-style="console"] [data-plan-summary] > :first-child {
+  margin: 0;
+  color: var(--cn-ink-2);
+}
+[data-chat-style="console"] [data-plan-summary] ol > * {
+  margin-block: 0;
+  gap: 1ch;
+}
+[data-chat-style="console"] [data-plan-entry]::before {
+  flex: none;
+  color: var(--cn-ink-3);
+}
+[data-chat-style="console"] [data-plan-entry="done"]::before {
+  content: "[x]";
+}
+[data-chat-style="console"] [data-plan-entry="active"]::before {
+  content: "[~]";
+  color: var(--cn-ink);
+}
+[data-chat-style="console"] [data-plan-entry="open"]::before {
+  content: "[ ]";
+}
+[data-chat-style="console"] [data-plan-entry="done"] {
+  color: var(--cn-ink-2);
+}
 [data-chat-style="console"] .mako-prose table {
   font-size: inherit;
 }
