@@ -1052,6 +1052,14 @@ most however slow one gets, and the waiting report goes on the rest's own
 deadline. A loaded conversation's listing line is kept until what it is read
 from changes (`LiveRecords.summaryOf`), and a few rows' report looks its
 conversations up by ID (`listingOf`).
+The report's list is the one list of this Mac's Sessions every reader shares
+(`SessionPublisher.inventory`): cloud checkpoints and the Apex a Thread
+belongs to read it rather than making their own. A reader between changes
+gets the list as it stands; after a change to one Thread, that Thread's rows
+alone are worked out again (`rowsOf`), and the whole list only once anything
+else moved. What a reader works out, the next report sends as it is. Each
+reader once made its own: 21 s of the host's thread in 425 s of a Mac's
+profiles on 2026-12-20.
 `scripts/test-session-report-deadlines.ts` and
 `scripts/test-live-conversations.ts` (`listingIsKept`) hold these.
 A Thread renamed or a Session archived here goes the same way: no batch says
