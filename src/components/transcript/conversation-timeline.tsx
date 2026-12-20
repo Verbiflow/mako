@@ -25,6 +25,8 @@ import {
   useState,
 } from "react"
 import { Exchange } from "@/components/transcript/exchange"
+import { usePrefs, type ChatStyle } from "@/state/prefs"
+import { ChatStyleContext } from "./chat-style"
 import { ReportRun } from "@/components/transcript/report-run"
 import { FailedRequestsContext } from "@/components/transcript/failed-requests"
 import { foldReportRuns } from "@/lib/report-runs"
@@ -194,6 +196,11 @@ function rowFacts(exchange: ExchangeData): RowFacts {
 }
 
 let savingRows: ReturnType<typeof setTimeout> | undefined
+
+/** The key a conversation's rows are kept under in a look: Mako's own keeps the plain source, so its rows carry over. */
+function heightsKey(source: string, style: ChatStyle): string {
+  return style === "reader" ? source : `${style}:${source}`
+}
 
 function keepMeasured(source: string, sizes: RowSizes, exchanges: readonly ExchangeData[], keyOf: (index: number) => RowKey): void {
   const rows = new Map<string, KeptRow>()
@@ -610,11 +617,33 @@ function ReleasedExchange({ id, label, height, viewport, load }: {
 }
 
 /**
- * The provider-neutral conversation scroller. It follows a stream only while
+ * The provider-neutral conversation scroller, in the person's chat style (`Prefs.chatStyle`). Console is a skin over
+ * this one renderer (`console.css`), so a change of style draws the same rows again from scratch: keyed by the style,
+ * the virtualizer forgets every row it measured in the other look, and the rows it keeps are kept apart by style
+ * (`heightsSource`), or rows placed at the other look's heights would jump as they were measured. The reader's place
+ * is the pane's bookmark (`transcriptReaders`), kept under a key that outlives the remount, so the turn being read is
+ * the one shown after the change. A phone or a touch sheet keeps Mako's own look.
+ */
+export function ConversationTimeline(props: TimelineProps) {
+  const chosen = usePrefs((prefs) => prefs.chatStyle)
+  const compact = useContext(CompactPresentationContext)
+  const chatStyle = compact ? "reader" : chosen
+  // A pane the stage doesn't name is keyed here, not in the timeline the style remounts.
+  const [readerPane] = useState(() => Symbol("transcript pane"))
+  useEffect(() => () => transcriptReaders.forgetPane(readerPane), [readerPane])
+  return <Timeline key={chatStyle} {...props} chatStyle={chatStyle} readerPane={readerPane} />
+}
+
+type TimelineProps = Omit<Parameters<typeof Timeline>[0], "chatStyle" | "readerPane">
+
+/**
+ * The scroller itself. It follows a stream only while
  * the reader is already at the bottom, loads earlier history as the reader
  * nears the top, and preserves their place when those turns are prepended.
  */
-export function ConversationTimeline({
+function Timeline({
+  chatStyle,
+  readerPane,
   source = {},
   identity,
   exchanges: turns,
@@ -636,6 +665,9 @@ export function ConversationTimeline({
   onLoadEarlier,
   entrance = true,
 }: {
+  chatStyle: ChatStyle
+  /** Where the pane's place is kept when the stage names no pane: the same across a change of style. */
+  readerPane: symbol
   source?: TranscriptSource
   identity: string
   exchanges: ExchangeData[]
@@ -878,9 +910,8 @@ export function ConversationTimeline({
 
   const restoringReader = useRef<ScrollAnchor | null>(null)
   const pendingJump = useRef<string | null>(null)
-  const readerPane = useRef(Symbol("transcript pane"))
   const persistentPane = useContext(TranscriptPaneContext)
-  const paneKey = persistentPane ?? readerPane.current
+  const paneKey = persistentPane ?? readerPane
   const bookmarkRestore = useRef<TranscriptReading["anchor"]>(undefined)
   const reportReading = useRef<() => void>(() => {})
   /** The same report for what the transcript did itself (the end followed as an answer grows): said at most once a second. */
@@ -889,6 +920,8 @@ export function ConversationTimeline({
   const direction = useRef<"up" | "down">("down")
   const readingSource = source.liveId ? liveReadingSource(source.liveId)
     : source.threadPath ? nativeReadingSource(source.threadPath) : `timeline:${identity}`
+  /** Where this look's measured rows are kept: Console's rows are another height than the same turns read in Mako's look. */
+  const heightsSource = heightsKey(readingSource, chatStyle)
   const historyBlocks = source.historyFrom?.blocks
   const historyBase = source.historyFrom?.base
   /**
@@ -1044,7 +1077,7 @@ export function ConversationTimeline({
    * most of its height, and corrected it a row at a time as a reader scrolled.
    */
   const pxPerChar = useRef({ identity: "", value: 0, made: new Map<RowKey, number>() })
-  if (pxPerChar.current.identity !== identity) pxPerChar.current = { identity, value: rowHeights.pxPerChar(windowWidth()), made: new Map() }
+  if (pxPerChar.current.identity !== identity) pxPerChar.current = { identity, value: rowHeights.pxPerChar(windowWidth(), chatStyle === "reader" ? undefined : chatStyle), made: new Map() }
   // A row keeps the estimate it was first given: a turn released from memory holds nothing to estimate from, and
   // given another, every unmeasured row above a reader moved at once as memory was trimmed.
   const estimateTurn = (index: number) => {
@@ -1149,7 +1182,7 @@ export function ConversationTimeline({
     crossingRect.current.width = crossingRect.current.height = crossingOffset.current = 0
   } else if (seeded.current !== identity) {
     seeded.current = identity
-    seedMeasured(readingSource, rows.itemSizeCache, exchanges, rowKey)
+    seedMeasured(heightsSource, rows.itemSizeCache, exchanges, rowKey)
     carryIntoWindow()
   }
   const mountedRows = useRef<(only?: ReadonlySet<Element>) => boolean>(() => false)
@@ -1726,7 +1759,7 @@ export function ConversationTimeline({
       if (!node.clientHeight || !node.clientWidth || !node.isConnected) return
       if (windowed && performance.now() - keptRowsAt >= KEEP_ROWS_MS) {
         keptRowsAt = performance.now()
-        keepMeasured(readingSource, rows.itemSizeCache, exchanges, reported.current.rowKey)
+        keepMeasured(heightsSource, rows.itemSizeCache, exchanges, reported.current.rowKey)
       }
       const elements = Array.from(node.querySelectorAll<HTMLElement>("[data-exchange]"))
       const visible = elements.filter(element => {
@@ -1812,7 +1845,7 @@ export function ConversationTimeline({
       node.removeEventListener("focusout", schedule)
     }
     // `identity` and `isEmpty`: the column observed is that conversation's, once it has turns.
-  }, [readingSource, paneKey, windowed, rows, identity, isEmpty])
+  }, [readingSource, heightsSource, paneKey, windowed, rows, identity, isEmpty])
 
   // The answers of the turns about to mount are parsed ahead, in the prose worker: the ones waiting for an idle moment
   // after an open, nearest the end first, and the few either side of a window's mounted rows, nearest first.
@@ -1834,11 +1867,6 @@ export function ConversationTimeline({
   useLayoutEffect(() => {
     reportReading.current()
   }, [turnCount, streamingId, mountedKeys, undrawn, hidden, historyBlocks, historyBase])
-
-  useEffect(() => {
-    const pane = readerPane.current
-    return () => transcriptReaders.forgetPane(pane)
-  }, [])
 
   useLayoutEffect(() => {
     forgetWheel()
@@ -2452,6 +2480,7 @@ export function ConversationTimeline({
   )
 
   return (
+    <ChatStyleContext value={chatStyle}>
     <TranscriptSourceContext value={sourceValue}>
     <ShownVersionsContext value={versions}>
     <BackgroundLinksContext value={links}>
@@ -2543,6 +2572,8 @@ export function ConversationTimeline({
           ) : (
             <div
               key={identity}
+              data-transcript-column
+              data-chat-style={chatStyle === "reader" ? undefined : chatStyle}
               className={cn(
                 entrance && "animate-thread",
                 "mx-auto flex w-full max-w-content flex-col gap-7 px-6 py-6"
@@ -2623,6 +2654,7 @@ export function ConversationTimeline({
     </BackgroundLinksContext>
     </ShownVersionsContext>
     </TranscriptSourceContext>
+    </ChatStyleContext>
   )
 }
 
