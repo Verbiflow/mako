@@ -153,6 +153,16 @@ export class FinCapacity {
     return base.builds + (idle ? 1 : 0)
   }
 
+  /**
+   * What the build lane reads of this machine besides its free memory (`BuildRoom`): one build's peak as it was measured
+   * here, the builds capacity keeps room for, its memory, and whether a reading in the last half minute found memory
+   * short.
+   */
+  buildReading(): { peakBytes: number; slots: number; totalBytes: number; pressed: boolean } {
+    const pressed = this.#memoryPressedAt !== undefined && this.#now() - this.#memoryPressedAt < SAMPLE_FRESH_MS
+    return { peakBytes: this.#base().cost.buildMemoryBytes, slots: this.builds(), totalBytes: this.#hardware().memoryBytes, pressed }
+  }
+
   /** Hears each time this device may take more than before: what waits for it goes then, not at the next look. */
   subscribe(listener: () => void): () => void {
     this.#listeners.add(listener)

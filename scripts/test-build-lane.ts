@@ -1,6 +1,10 @@
 import assert from "node:assert/strict"
 import { BUILD_HOLD_MOST_MS, BUILD_LOOK_MS, BUILD_WAIT_MOST_MS, BuildLane, buildFits, buildLeave, type BuildHolding, type BuildPass, type BuildRoom, type BuildWait } from "@mako/host/conversations/build-lane"
+import { PRIOR_COST } from "@mako/host/conversations/fin-capacity"
+import { FinCapacity } from "@mako/host/conversations/fin-capacity-host"
+import { FinCostModel } from "@mako/host/conversations/fin-cost"
 import { buildCommand } from "@mako/host/conversations/fin-cost-sampler"
+import type { MacReading } from "@mako/host/conversations/mac-capacity"
 
 /**
  * The build lane (`npm run test:build-lane`), with fake memory readings and a fake clock:
@@ -206,6 +210,19 @@ const typecheck = (conversation: string) => ({ conversation, command: "npm run t
   await clock.advance(BUILD_HOLD_MOST_MS)
   assert.ok(order.includes("c"), "past its bound c ran")
   assert.equal(lane.holding().filter((held) => held.conversation === "a").length, 0, "a slot whose end was never heard frees after the longest hold")
+}
+
+// ── What capacity tells the lane: a build's measured peak, its builds, and memory read short in the last half minute.
+{
+  let now = 1_000_000
+  let reading: MacReading = { cores: 14, memoryBytes: 36 * GB }
+  const capacity = new FinCapacity({ read: async () => reading, costs: new FinCostModel(), own: () => undefined, hardware: () => ({ cores: 14, memoryBytes: 36 * GB }), now: () => now })
+  assert.deepEqual(capacity.buildReading(), { peakBytes: PRIOR_COST.buildMemoryBytes, slots: 1, totalBytes: 36 * GB, pressed: false }, "before anything is measured: the prior peak")
+  reading = { ...reading, memoryPressure: true }
+  await capacity.look()
+  assert.equal(capacity.buildReading().pressed, true, "a reading short of memory holds the next build")
+  now += 30_000
+  assert.equal(capacity.buildReading().pressed, false, "half a minute on, that reading says nothing of now")
 }
 
 console.log("build lane: builds classified, the rule by table, room, waits, bounds, nesting and cancels")
