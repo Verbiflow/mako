@@ -1,7 +1,7 @@
 import { useEffect, useRef, type RefObject } from "react"
 import { catchElement, EASE_SWIFT, reducedMotion, ROW, rubberband, SLOP_PX, springTo, Velocity } from "./motion"
 
-/** The width of a row's swipe action, Archive. */
+/** The width of each of a row's swipe actions: Archive, and Done before it on a finished Thread not yet read. */
 export const ACTION_PX = 88
 /** Let go past this share of the action's width, the row stays open on it. */
 const OPEN_SHARE = 0.42
@@ -50,11 +50,13 @@ export interface RowGestureHandlers {
   onHold(): void
   /** Swiped all the way, or its action tapped: called once the row has slid out and closed its gap. */
   onArchive(): void
+  /** Its Done tapped: the row shuts and the Thread is read, kept in the list. Absent, the row offers Archive alone. */
+  onDone?: (() => void) | undefined
 }
 
 /**
  * A list row under a finger: a tap opens it as the finger lifts, a hold offers its menu, and a swipe left reveals
- * Archive, following the finger with resistance past the row's edge. Let go, it springs open on the action or shut
+ * Archive (with Done before it when the row offers it, as Mail's Read sits beside its Trash), following the finger with resistance past the row's edge. Let go, it springs open on the action or shut
  * (`ROW`: stiffness 330, damping 26, mass 0.7) at the finger's speed, or past the full swipe slides out in 220 ms and
  * closes its gap in 180 ms before it's archived. A drag that's mostly vertical is the list's scroll, and is left to it.
  *
@@ -76,9 +78,11 @@ export function useRowGestures(container: RefObject<HTMLElement | null>, row: Re
     let leaving = false
     const velocity = new Velocity()
     const width = () => box.clientWidth
+    // How wide its actions are, read as each swipe ends: a row becomes read, and offers Done no more, while it's mounted.
+    const actions = () => (latest.current.onDone ? 2 : 1) * ACTION_PX
     const show = (offset: number) => {
       box.toggleAttribute("data-swiping", offset < 0)
-      box.toggleAttribute("data-armed", -offset >= commitDistance(width()))
+      box.toggleAttribute("data-armed", -offset >= commitDistance(width(), actions()))
       box.style.setProperty("--pulled", `${Math.max(0, -offset)}px`)
     }
     const follow = (offset: number, at: number) => {
@@ -164,9 +168,9 @@ export function useRowGestures(container: RefObject<HTMLElement | null>, row: Re
       if (mode === "swipe") {
         const at = catchElement(front).x
         const speed = velocity.get()
-        const release = swipeRelease({ offset: at, velocity: speed, width: width() })
+        const release = swipeRelease({ offset: at, velocity: speed, width: width(), actions: actions() })
         if (release === "commit") void archive()
-        else settle(release === "open" ? -ACTION_PX : 0, speed)
+        else settle(release === "open" ? -actions() : 0, speed)
         return
       }
       if (mode === "scroll" || event.timeStamp - began.at > TAP_MS) return
@@ -186,7 +190,11 @@ export function useRowGestures(container: RefObject<HTMLElement | null>, row: Re
       latest.current.onHold()
     }
     const action = (event: Event) => {
-      if (event.target instanceof Element && event.target.closest("[data-swipe-action]")) void archive()
+      const pressed = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-swipe-action]") : null
+      if (!pressed) return
+      if (pressed.dataset.swipeAction !== "done") return void archive()
+      settle(0)
+      latest.current.onDone?.()
     }
     box.addEventListener("touchstart", start, { passive: true })
     box.addEventListener("touchmove", move, { passive: false })

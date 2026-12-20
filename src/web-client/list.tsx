@@ -5,7 +5,7 @@ import { listedPromptedAt } from "@mako/host/contracts/listed-conversations"
 import { useExit } from "@/components/ui/exit-motion"
 import { observeVisibleAnimation } from "@/lib/visible-animation"
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
-import { ArchiveIcon, ArrowDownIcon, ArrowUpIcon, ChevronRightIcon, CloudIcon, InboxIcon, MessagesSquareIcon, MoonIcon, SearchIcon, ServerIcon, SquarePenIcon } from "lucide-react"
+import { ArchiveIcon, ArrowDownIcon, ArrowUpIcon, CheckIcon, ChevronRightIcon, CloudIcon, InboxIcon, MessagesSquareIcon, MoonIcon, SearchIcon, ServerIcon, SquarePenIcon } from "lucide-react"
 import { loadWebSettings, paletteThreads, useThreadOpener } from "./palette-threads"
 import type { PaletteItem } from "@/components/palette/palette-search"
 import { childStateOf, childWord, finLine, finsAsChildren, rollup, rollupLabel, type Rollup } from "@mako/host/contracts/children"
@@ -60,7 +60,7 @@ import { hungFins, listSections, type HungAsk, type HungFins } from "./hung-fins
 import { checkList, useListDiagnosis, useTryAgain } from "./trouble-state"
 import { CHATS_KEY, railGroups, type RailGroup } from "./rail-groups"
 import { SetupCard } from "./setup-card"
-import { settleAskedMarks, shownMarks, useAskedMarks, type ShownMarks } from "./thread-marks"
+import { markRead, settleAskedMarks, shownMarks, useAskedMarks, type ShownMarks } from "./thread-marks"
 
 /**
  * What the person folded and unfolded in the list this visit: a project's rows put away, an Apex's Fins all shown, a
@@ -140,18 +140,21 @@ export function ThreadList({ selected, onOpen, onNew, onSettings, onInbox, wide,
   const rowProps = (thread: WebThread) => {
     const context = rowContext(thread, read, now, ways[thread.id])
     const marks = shownMarks(thread, asked)
+    // News: a run that finished since it was last opened here, or a Mark as unread, here or on any device.
+    const unread = Boolean(read.unread[thread.id]) || context.done === true || marks.markedUnread
     return {
       thread,
       selected: thread.id === selected,
       named,
       context,
       marks,
-      // News: a run that finished since it was last opened here, or a Mark as unread, here or on any device.
-      unread: Boolean(read.unread[thread.id]) || context.done === true || marks.markedUnread,
+      unread,
       swipe: !thread.archived && !thread.quietSince,
       onOpen: () => onOpen(thread),
       onHold: (anchor: HTMLElement | null) => setMenu((last) => ({ thread, anchor, open: true, serial: (last?.serial ?? 0) + 1 })),
       onArchive: () => archiveWithUndo(client, thread),
+      // A finished or failed turn not yet read is Done with a swipe: read, out of Finished, and kept, not archived.
+      onDone: unread && (thread.standing === "idle" || thread.standing === "failed") ? () => void markRead(client, thread) : undefined,
     }
   }
   // A phone's list starts with what waits on the person, answered in place, and the finished turns not yet read.
@@ -641,10 +644,10 @@ function titleTone(selected: boolean, thread: WebThread, unread: boolean, marks:
  * One Thread in the list, in the desk's rail's anatomy at touch size: its live mark (an Apex's fin, which folds and
  * unfolds its Fins), its title, what it waits on the person for beside it, then at its end its Fins at work, where it
  * runs when that's not a Mac, its Status and its time. Under a finger it opens as the finger lifts, offers its menu
- * when held, and swipes left to Archive (`row-gestures.ts`). News (a run that finished since it was last opened here, a
+ * when held, and swipes left to Archive (`row-gestures.ts`), with Done before it when it's given `onDone`. News (a run that finished since it was last opened here, a
  * Mark as unread from any device) wears the unread sphere and a full-tone title; a Done one fades.
  */
-export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks, unread = false, swipe = false, onHold, onArchive, apex, flat = false, projectShown = false }: { thread: WebThread; selected: boolean; named: boolean; onOpen: () => void; context?: RowContext; marks?: ShownMarks; unread?: boolean; swipe?: boolean; onHold?: (anchor: HTMLElement | null) => void; onArchive?: () => void; apex?: ApexFold; flat?: boolean; projectShown?: boolean }) {
+export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks, unread = false, swipe = false, onHold, onArchive, onDone, apex, flat = false, projectShown = false }: { thread: WebThread; selected: boolean; named: boolean; onOpen: () => void; context?: RowContext; marks?: ShownMarks; unread?: boolean; swipe?: boolean; onHold?: (anchor: HTMLElement | null) => void; onArchive?: () => void; onDone?: (() => void) | undefined; apex?: ApexFold; flat?: boolean; projectShown?: boolean }) {
   const detail = rowDetail(thread, named, context)
   // An Apex's project: its face takes the project's hue, and in a list of every project its row names it.
   const projectName = thread.projectFolder ? projectOf(thread.projectFolder) : undefined
@@ -652,7 +655,7 @@ export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks
   const shown = marks ?? { markedUnread: thread.markedUnread === true, ...(thread.workStatus && { workStatus: thread.workStatus }) }
   const box = useRef<HTMLDivElement>(null)
   const front = useRef<HTMLDivElement>(null)
-  useRowGestures(box, front, swipe, { onTap: onOpen, onHold: () => onHold?.(box.current), onArchive: () => onArchive?.() })
+  useRowGestures(box, front, swipe, { onTap: onOpen, onHold: () => onHold?.(box.current), onArchive: () => onArchive?.(), onDone })
   // A Mac that's off says so on its own rows, dimmed with a moon; the cloud and a machine of the person's own are marked,
   // as the places apart from their Macs; a move under way wears its blinking arrow.
   const Place = detail.move ? (detail.move === "cloud" ? ArrowUpIcon : ArrowDownIcon) : thread.quietSince ? MoonIcon : detail.place === "cloud" ? CloudIcon : detail.place === "machine" ? ServerIcon : undefined
@@ -675,7 +678,13 @@ export function ThreadRow({ thread, selected, named, onOpen, context = {}, marks
     <div ref={box} className="web-swipe">
       {swipe ? (
         <div className="web-swipe-actions" aria-hidden>
-          <button type="button" tabIndex={-1} data-swipe-action className="web-swipe-archive">
+          {onDone ? (
+            <button type="button" tabIndex={-1} data-swipe-action="done" className="web-swipe-archive web-swipe-done">
+              <CheckIcon className="size-5" />
+              <span>Done</span>
+            </button>
+          ) : null}
+          <button type="button" tabIndex={-1} data-swipe-action="archive" className="web-swipe-archive">
             <ArchiveIcon className="size-5" />
             <span>Archive</span>
           </button>

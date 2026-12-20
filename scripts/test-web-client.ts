@@ -871,6 +871,18 @@ test("a row swiped left opens on Archive past 42% of it, and archives past the f
   assert.ok(springPath(-ACTION_PX, 0, 0, ROW).length / 120 < 0.4)
 })
 
+test("a finished row not yet read opens on Done and Archive together, and a full swipe still archives", () => {
+  const width = 393
+  const both = 2 * ACTION_PX
+  const release = (offset: number, velocity = 0) => swipeRelease({ offset, velocity, width, actions: both })
+  assert.equal(release(-both * 0.41), "close", "short of 42% of both: shut")
+  assert.equal(release(-both * 0.43), "open", "past it: open on Done and Archive")
+  assert.equal(release(-ACTION_PX - 10, -0.8), "open", "thrown left with Archive alone out isn't a full swipe here: Done is still to see")
+  assert.equal(release(-both - 10, -0.8), "commit", "thrown left once both are out: archived")
+  assert.equal(commitDistance(width, both), Math.max(both + 44, width * 0.58), "the full swipe sits past both actions")
+  assert.equal(release(-commitDistance(width, both)), "commit")
+})
+
 /** A page's `localStorage`, for the drafts a composer keeps. */
 async function withStorage(run: (storage: Map<string, string>) => void | Promise<void>): Promise<void> {
   const storage = new Map<string, string>()

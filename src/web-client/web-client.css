@@ -393,8 +393,12 @@
   .web-swipe-archive > svg {
     transition: scale 180ms var(--ease-out);
   }
-  .web-swipe[data-armed] .web-swipe-archive > svg {
+  .web-swipe[data-armed] [data-swipe-action="archive"] > svg {
     scale: 1.18;
+  }
+  /* Done, before Archive on a finished Thread not yet read: the hue of news, as the unread sphere wears it. */
+  .web-swipe-done {
+    @apply bg-attention text-background;
   }
 
   [data-list="rail"] .web-rows {
@@ -1735,7 +1739,7 @@
     transform: none !important;
   }
   .web-swipe[data-held],
-  .web-swipe[data-armed] .web-swipe-archive > svg {
+  .web-swipe[data-armed] [data-swipe-action="archive"] > svg {
     scale: none !important;
   }
   /* Pressed, New dims instead of shrinking. */
