@@ -16,7 +16,7 @@ import type { DesktopDriveFrame, ScreenDrive } from "../contracts/desktop-channe
  * Reads never ask: the person taking over doesn't stop an agent from looking.
  */
 
-export interface NativeDrivesOptions {
+interface NativeDrivesOptions {
   /** The desktop app's overlay on the person's screen, where one is attached: answers whether it showed the drive. */
   screen?(drive: ScreenDrive): Promise<boolean>
   now?: () => number

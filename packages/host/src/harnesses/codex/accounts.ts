@@ -392,25 +392,21 @@ async function prepareAccountLogin(root: AccountRoot, { name, renew }: AccountLo
     return { kind: "command", executable, args: ["login"], statusArgs: ["login", "status"], env }
   }
   if (renew) {
-    const dir = root.dir("codex", name)
-    if (!existsSync(dir)) throw new Error("That Codex account is gone. Refresh to see your accounts.")
+    const dir = await root.renewal("codex", name, "Codex")
     return command(await stageLogin(root, name, await managedAccountHome(dir, join(homedir(), HOME), "sessions"), true))
   }
-  const dir = root.dir("codex", cleanAccountName(name))
   const home = join(homedir(), HOME)
-  await mkdir(root.provider("codex"), { recursive: true, mode: 0o700 })
-  await mkdir(dir, { mode: 0o700 })
-  try {
-    await markLoginPending(dir)
-    await recordAccountHome(dir, home)
-    await managedCodexConfig(home, dir, true)
-    await shareHome(home, dir)
-    return command(await stageLogin(root, name, home, true))
-  } catch (error) {
-    await rm(dir, { recursive: true, force: true })
-    await rm(loginHome(root, name), { recursive: true, force: true })
-    throw error
-  }
+  return root.started("codex", name, async (dir) => {
+    try {
+      await recordAccountHome(dir, home)
+      await managedCodexConfig(home, dir, true)
+      await shareHome(home, dir)
+      return command(await stageLogin(root, name, home, true))
+    } catch (error) {
+      await rm(loginHome(root, name), { recursive: true, force: true })
+      throw error
+    }
+  })
 }
 
 async function removeAccount(root: AccountRoot, name: string): Promise<AccountRemoval> {

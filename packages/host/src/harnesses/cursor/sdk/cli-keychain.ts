@@ -26,7 +26,7 @@ export const CURSOR_CLI_KEYCHAIN_ACCOUNT = "cursor-user"
 const NOT_FOUND_EXIT = 44
 const CLI_KEY_PATTERN = /^[\x21-\x7e]{16,4096}$/
 
-export interface CliKeychainOptions {
+interface CliKeychainOptions {
   platform?: NodeJS.Platform
   /** Test hook: the `security` invocation. */
   run?(args: readonly string[]): Promise<{ stdout: string; code: number }>

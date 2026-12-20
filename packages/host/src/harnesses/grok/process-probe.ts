@@ -22,18 +22,6 @@ const GrokActiveSessionSchema = z.lazy(() => z.object({
 }))
 const GrokActiveSessionsSchema = z.lazy(() => z.array(GrokActiveSessionSchema).max(4_096))
 
-export function parseGrokActiveSessions<Value>(
-  value: Value,
-  isAlive: (pid: number) => boolean
-): ProviderActivitySession[] {
-  return GrokActiveSessionsSchema.parse(value).flatMap((session) => {
-    const nativeId = session.session_id ?? session.sessionId ?? session.id
-    return nativeId && isAlive(session.pid)
-      ? [{ nativeId, status: "open" } satisfies ProviderActivitySession]
-      : []
-  })
-}
-
 async function validatedSessions<Value>(
   value: Value,
   signal: AbortSignal

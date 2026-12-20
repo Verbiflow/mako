@@ -2,19 +2,19 @@ import { z } from "zod"
 import { SessionDescriptorSchema } from "./control-session-protocol.js"
 
 /** The host's driver broker and a task's grant on it (`DriverBroker.grant`). */
-export const NativeDriverSchema = z.lazy(() => z.object({ broker: z.string().min(1), token: z.string().min(1), proof: z.string().optional() }).strict())
+const NativeDriverSchema = z.lazy(() => z.object({ broker: z.string().min(1), token: z.string().min(1), proof: z.string().optional() }).strict())
 
 /**
  * What the host answers a session that had no driver when its agent first used the computer (`nativeOnDemand`): its
  * grant, with one line for the transcript when a desktop started for it (`note`), or why there's none, in one line.
  */
-export const NativeAnswerSchema = z.lazy(() => z.union([
+const NativeAnswerSchema = z.lazy(() => z.union([
   z.object({ native: NativeDriverSchema, note: z.string().min(1).max(300).optional() }).strict(),
   z.object({ refused: z.string().min(1).max(600) }).strict(),
 ]))
 export type NativeAnswer = z.infer<typeof NativeAnswerSchema>
 
-export const DesktopSessionConfigSchema = z.lazy(() => z
+const DesktopSessionConfigSchema = z.lazy(() => z
   .object({
     taskId: z.string().min(1),
     /** The host's driver broker and this task's grant on it (`DriverBroker.grant`). */

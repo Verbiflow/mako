@@ -8,7 +8,7 @@ import { isPreferenceName, PREFERENCE_NAMES, readPreference, UNSAID_PREFERENCES,
 import type { JsonValue } from "../contracts/json.js"
 import type { MethodTable } from "../base/methods.js"
 
-export interface PreferenceDeps {
+interface PreferenceDeps {
   /** The original local file, shared across profiles that can sign in separately. */
   file: string
   /** The signed-in account's end, or undefined while signed out, or on a host that acts for no person. */

@@ -36,13 +36,13 @@ type SdkMetadata = NonNullable<LocalAgentDocument["sdkMetadata"]>
  */
 
 /** A run as the fork reads it: how it ended and the roots it started from and last checkpointed. */
-export interface CursorForkRun {
+interface CursorForkRun {
   status: string
   start?: string
   latest?: string
 }
 
-export type CursorForkPoint = { kind: "root"; rootBlobId: string } | { kind: "declined"; reason: string }
+type CursorForkPoint = { kind: "root"; rootBlobId: string } | { kind: "declined"; reason: string }
 
 const TERMINAL = new Set(["finished", "error", "cancelled", "expired"])
 

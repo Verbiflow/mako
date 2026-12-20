@@ -22,13 +22,13 @@ export interface WarmPiece {
   load(): Promise<void>
 }
 
-export interface WarmOutcome {
+interface WarmOutcome {
   name: string
   state: "loaded" | "failed" | "left"
   ms: number
 }
 
-export interface HostWarmupDependencies {
+interface HostWarmupDependencies {
   /** Whether a person waits on a start now (`Foreground.busy`), and when none does (`Foreground.idle`). */
   busy(): boolean
   idle(): Promise<void>
@@ -64,7 +64,7 @@ export async function warmHost(pieces: readonly WarmPiece[], dependencies: HostW
   return outcomes
 }
 
-export interface WarmableDriver {
+interface WarmableDriver {
   provider: string
   available(cwd: string): boolean
   hostWarmup?: HostWarmup

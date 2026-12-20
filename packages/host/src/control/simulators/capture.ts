@@ -28,7 +28,7 @@ const RETRY_MAX_MS = 8_000
 /** With no picture a viewer decoded this long after its first unit, a capture falls back to JPEGs: H.264 nobody can show paints nothing. */
 export const FIRST_KEY_MS = 5_000
 /** An AVCC route silent this long falls back too; a simulator's capture can take seconds to start on a busy Mac. */
-export const FIRST_UNIT_MS = 15_000
+const FIRST_UNIT_MS = 15_000
 /**
  * Where a capture's sequences start, at random below this: a capture made after another stopped counts the old one's
  * pictures as its own only by a chance of about one in ten million, and a 32-bit sequence has two billion frames to go.

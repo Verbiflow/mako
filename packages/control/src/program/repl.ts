@@ -81,7 +81,7 @@ function boundNames(pattern: Pattern): string[] {
  * Source the parser rejects is left for V8 to report. `lexical` names the
  * cell's top-level let and const bindings.
  */
-export function replCell(source: string): ReplCell {
+function replCell(source: string): ReplCell {
   let program: Program
   try {
     program = parse(source, {
@@ -106,7 +106,7 @@ export function replCell(source: string): ReplCell {
   }
   return { expression, lexical: [...lexical] }
 }
-export type ReplCell = { expression: string; lexical: string[] }
+type ReplCell = { expression: string; lexical: string[] }
 
 const PRESENT_VALUE = "mako.control.presentValue"
 const shownSchema = z.lazy(() => z.union([

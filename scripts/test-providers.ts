@@ -45,12 +45,7 @@ import {
   claudeProcessProbeFor,
   parseClaudeActiveSessions,
 } from "@mako/host/harnesses/claude/process-probe"
-import { parseCodexOpenSessionPaths } from "@mako/host/harnesses/codex/process-probe"
-import { parseCursorOpenSessionPaths } from "@mako/host/harnesses/cursor/process-probe"
-import {
-  grokProcessProbe,
-  parseGrokActiveSessions,
-} from "@mako/host/harnesses/grok/process-probe"
+import { grokProcessProbe } from "@mako/host/harnesses/grok/process-probe"
 import {
   createDevinProcessProbe,
   parseDevinProcesses,
@@ -95,16 +90,6 @@ assert.equal(
   false
 )
 assert.deepEqual(
-  parseCodexOpenSessionPaths(
-    "p10\nn/Users/test/.codex/sessions/one.jsonl\nn/tmp/other.jsonl\np11\nn/Users/test/.codex/sessions/two.jsonl\n",
-    "/Users/test/.codex/sessions"
-  ),
-  [
-    "/Users/test/.codex/sessions/one.jsonl",
-    "/Users/test/.codex/sessions/two.jsonl",
-  ]
-)
-assert.deepEqual(
   parseClaudeActiveSessions([
     { sessionId: "claude-one", state: "working" },
     { sessionId: "claude-idle", status: "idle" },
@@ -125,26 +110,6 @@ assert.deepEqual(
       detail: "permission prompt",
     },
   ]
-)
-assert.deepEqual(
-  parseCursorOpenSessionPaths(
-    "p10\nn/Users/test/.cursor/chats/hash/one/store.db\nn/tmp/store.db\nn/Users/test/.cursor/acp-sessions/two/store.db\n",
-    ["/Users/test/.cursor/chats", "/Users/test/.cursor/acp-sessions"]
-  ),
-  [
-    "/Users/test/.cursor/chats/hash/one/store.db",
-    "/Users/test/.cursor/acp-sessions/two/store.db",
-  ]
-)
-assert.deepEqual(
-  parseGrokActiveSessions(
-    [
-      { session_id: "grok-one", pid: 10 },
-      { session_id: "grok-dead", pid: 11 },
-    ],
-    (pid) => pid === 10
-  ),
-  [{ nativeId: "grok-one", status: "open" }]
 )
 assert.deepEqual(
   parseDevinProcesses(

@@ -17,7 +17,7 @@ import { legacyNamesIn, SecretLocked, type LegacyFiles, type SecretRecord, type 
  */
 
 /** How a key came to be stored: minted by a browser sign-in, or pasted from the dashboard. */
-export const CURSOR_CREDENTIAL_METHODS = ["browser", "pasted"] as const
+const CURSOR_CREDENTIAL_METHODS = ["browser", "pasted"] as const
 export type CursorCredentialMethod = (typeof CURSOR_CREDENTIAL_METHODS)[number]
 
 const ApiKeySchema = z
@@ -27,7 +27,7 @@ const ApiKeySchema = z
   .max(4_096)
   .regex(/^[\x21-\x7e]+$/, "An API key is one line of printable characters")
 
-export const StoredCursorCredentialSchema = z.lazy(() => z.object({
+const StoredCursorCredentialSchema = z.lazy(() => z.object({
   version: z.literal(1),
   apiKey: ApiKeySchema,
   method: z.enum(CURSOR_CREDENTIAL_METHODS),
@@ -80,7 +80,7 @@ export class CursorCredentialStoreError extends Error {
 }
 
 /** The record Cursor's own sign-in is kept under; an added account's is `cursor/<account>`. */
-export const CURSOR_SECRET = "cursor"
+const CURSOR_SECRET = "cursor"
 
 export class CursorCredentialStore {
   private readonly secrets: Secrets

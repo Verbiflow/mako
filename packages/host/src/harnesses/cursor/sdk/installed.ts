@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs"
+import { readFileSync } from "node:fs"
+import { access, mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { homedir } from "node:os"
 import { dirname, join } from "node:path"
@@ -75,7 +76,7 @@ export function cursorSdkAvailable(): boolean {
 /** A tarball or a patched file that isn't the one Mako pins: nothing of it is used. */
 export class CursorSdkMismatch extends Error {}
 
-export interface CursorSdkInstall {
+interface CursorSdkInstall {
   /** Where the copy goes (`cursorSdkInstallRoot`). */
   readonly root: string
   /** The app's files, whose `scripts/patch-cursor-sdk.mjs` patches the copy. */
@@ -105,11 +106,11 @@ async function unpackPinned(name: string, install: CursorSdkInstall, downloads: 
   const pin = Object.entries(CURSOR_SDK_PINS.tarballs).find(([pinned]) => pinned === name)?.[1]
   if (!pin) throw new Error(`This Mako pins no ${name}: Cursor's SDK has no build for this machine`)
   const tarball = await (install.fetch ?? ((packageName, version, folder) => npmTarball(packageName, version, folder, install.env)))(name, CURSOR_SDK_PINS.version, downloads)
-  const found = `sha512-${createHash("sha512").update(readFileSync(tarball)).digest("base64")}`
+  const found = `sha512-${createHash("sha512").update(await readFile(tarball)).digest("base64")}`
   if (found !== pin)
     throw new CursorSdkMismatch(`${name} ${CURSOR_SDK_PINS.version} as npm served it isn't the build this Mako pins (its hash is ${found.slice(0, 22)}…, not ${pin.slice(0, 22)}…). Mako didn't install it.`)
   const folder = join(install.root, "node_modules", ...name.split("/"))
-  mkdirSync(folder, { recursive: true })
+  await mkdir(folder, { recursive: true })
   // An npm tarball holds one folder, `package/`.
   await hostCommand("tar", ["-xzf", tarball, "-C", folder, "--strip-components=1"], { env: install.env, timeout: 5 * 60_000 })
 }
@@ -120,29 +121,29 @@ async function unpackPinned(name: string, install: CursorSdkInstall, downloads: 
  */
 export async function installCursorSdkAt(install: CursorSdkInstall): Promise<void> {
   const script = join(install.appRoot, "scripts", "patch-cursor-sdk.mjs")
-  if (!existsSync(script)) throw new Error(`Mako can't install Cursor's SDK here: its patches (${script}) aren't with this app`)
+  if (!(await access(script).then(() => true, () => false))) throw new Error(`Mako can't install Cursor's SDK here: its patches (${script}) aren't with this app`)
   // The script runs only as the program Node was given, which it tells by its own real path.
-  const patch = realpathSync(script)
+  const patch = await realpath(script)
   // Whatever an earlier try left is not built on: the mark first, so nothing half-made is usable.
-  rmSync(join(install.root, PATCHED_MARK), { force: true })
-  rmSync(join(install.root, "node_modules"), { recursive: true, force: true })
-  mkdirSync(install.root, { recursive: true })
-  const downloads = mkdtempSync(join(install.root, "download-"))
+  await rm(join(install.root, PATCHED_MARK), { force: true })
+  await rm(join(install.root, "node_modules"), { recursive: true, force: true })
+  await mkdir(install.root, { recursive: true })
+  const downloads = await mkdtemp(join(install.root, "download-"))
   try {
     for (const name of sdkPackages()) await unpackPinned(name, install, downloads)
     const folder = join(install.root, "node_modules", "@cursor", "sdk")
     for (const mode of [[], ["--check"]])
       await hostCommand(process.execPath, [patch, ...mode, `--root=${folder}`], { env: { ...install.env, ELECTRON_RUN_AS_NODE: "1" }, cwd: dirname(patch), timeout: 5 * 60_000, maxBuffer: 8 * 1024 * 1024 })
     for (const [file, pin] of Object.entries(CURSOR_SDK_PINS.patched)) {
-      const found = createHash("sha256").update(readFileSync(join(folder, file))).digest("hex")
+      const found = createHash("sha256").update(await readFile(join(folder, file))).digest("hex")
       if (found !== pin) throw new CursorSdkMismatch(`Cursor's SDK as patched here isn't the build this Mako pins: ${file} hashes to ${found.slice(0, 16)}…, not ${pin.slice(0, 16)}…. Mako didn't install it.`)
     }
     await publishFile(join(install.root, PATCHED_MARK), `${pinsMark()}\n`)
   } catch (error) {
-    rmSync(join(install.root, "node_modules"), { recursive: true, force: true })
+    await rm(join(install.root, "node_modules"), { recursive: true, force: true })
     throw error
   } finally {
-    rmSync(downloads, { recursive: true, force: true })
+    await rm(downloads, { recursive: true, force: true })
   }
 }
 

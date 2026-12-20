@@ -46,7 +46,7 @@ export const lacks = (reason: string): Absent => ({ absent: "harness", reason })
 export const notBuilt = (reason: string): Absent => ({ absent: "mako", reason })
 
 /** What `npm run harness:doctor` reads about a harness beyond its capabilities. */
-export interface HarnessDiagnostics {
+interface HarnessDiagnostics {
   /** The npm package Mako drives the harness through; the doctor compares its version with the fixtures'. */
   sdk?: string
   /** Sessions run inside `sdk`, so its version is the runtime's; otherwise the doctor asks the updates family's binary. */
@@ -150,7 +150,7 @@ export interface HarnessRecord {
 }
 
 /** The artifact preview family as the window reads it: the files it covers, or why there are none. */
-export function artifactCapability(preview: ProviderArtifactPreview | Absent): ArtifactCapability {
+function artifactCapability(preview: ProviderArtifactPreview | Absent): ArtifactCapability {
   return isAbsent(preview)
     ? { state: "absent", by: preview.absent, reason: preview.reason }
     : { state: "implemented", via: preview.via, name: preview.name, files: [...preview.files] }
@@ -244,7 +244,7 @@ function uniqueProblem(harness: HarnessDefinition): string | undefined {
  * breakdown is the live driver's, and spend outside Mako is the usage
  * history's, each in its own words.
  */
-export function harnessUsage(harness: Pick<HarnessDefinition, "usage" | "usageHistory">, capabilities: LiveCapabilities): HarnessUsage {
+function harnessUsage(harness: Pick<HarnessDefinition, "usage" | "usageHistory">, capabilities: LiveCapabilities): HarnessUsage {
   const history = harness.usageHistory
   return {
     ...harness.usage,
@@ -308,7 +308,7 @@ function cloudProblem(cloud: CloudPlacement | undefined, { accounts, updates }: 
   return undefined
 }
 
-export function isAbsent<T extends ProviderCapability>(value: T | Absent): value is Absent {
+function isAbsent<T extends ProviderCapability>(value: T | Absent): value is Absent {
   return "absent" in value && "reason" in value
 }
 

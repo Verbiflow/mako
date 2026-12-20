@@ -5,7 +5,7 @@ import { OPENCODE_CALL_PLUGIN_ID } from "./call-plugin.js"
 import type { JsonValue } from "../../contracts/json.js"
 
 /** What OpenCode's server says for the launch's folder, read here as it's parsed; a request it fails throws. */
-export interface OpenCodeAsk {
+interface OpenCodeAsk {
   /** `plugin.list`: every plugin it loaded, built-ins and Mako's own included. */
   plugins(): Promise<object>
   /** `mcp.list`: every MCP server it runs for the folder. */
@@ -37,7 +37,7 @@ const ConfigEntries = z.lazy(() => z.array(z.union([
 ])))
 
 /** What Mako itself gave this launch: its plugin folder, and the MCP servers it added, by name, each a process or not. */
-export interface OpenCodeLaunch {
+interface OpenCodeLaunch {
   pluginFolder: string
   servers: readonly { name: string; process: boolean }[]
 }

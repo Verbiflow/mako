@@ -30,7 +30,7 @@ export interface AccessChoicesAccount {
   write(choices: AccessChoices, fill: boolean): Promise<AccountAccessChoices | undefined>
 }
 
-export interface AccessChoiceDeps {
+interface AccessChoiceDeps {
   /** `<user root>/access-choices.json`: every host of this user (the app, its profiles) reads the same. */
   file: string
   /** The harness's ladder, as its live driver declares it; undefined for a harness this host doesn't drive. */

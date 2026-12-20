@@ -9,7 +9,7 @@ export const NativePermission = z.lazy(() => z.object({
   source: z.object({ type: z.literal("tool"), id: z.string() }).optional(),
 }))
 export type NativePermission = z.infer<typeof NativePermission>
-export type NativeFormRequest = z.infer<typeof NativeForm>
+type NativeFormRequest = z.infer<typeof NativeForm>
 
 /** A permission or form OpenCode asked in a session, or how one ended. */
 export type OpenCodeRequest =

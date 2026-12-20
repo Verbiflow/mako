@@ -5,7 +5,7 @@ import type { LiveUpdate } from "@mako/sessions/live-content"
 import { z } from "zod"
 
 /** How often a running command's file is read. */
-export const SHELL_OUTPUT_MS = 1_000
+const SHELL_OUTPUT_MS = 1_000
 /** The most of one call's output streamed before its end; its call's result carries the whole of it. */
 export const SHELL_OUTPUT_LIMIT = 256 * 1024
 /** The most read from one file at a time. */

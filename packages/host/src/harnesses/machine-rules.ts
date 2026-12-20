@@ -13,7 +13,7 @@ type MachineLink = { gatewayUrl: string; machine: string; credential: string }
  */
 export const machineRulesPath = (machine: string, project: ProjectKey) => `/v1/machines/${encodeURIComponent(machine)}/rules?${new URLSearchParams({ project })}`
 /** Where it keeps the person's trust in its repository for a harness, given on its card (`trust:<harness>:<repository>`). */
-export const machineTrustPath = (machine: string, harness: string, project: ProjectKey) => `/v1/machines/${encodeURIComponent(machine)}/rules/trust/${encodeURIComponent(harness)}?${new URLSearchParams({ project })}`
+const machineTrustPath = (machine: string, harness: string, project: ProjectKey) => `/v1/machines/${encodeURIComponent(machine)}/rules/trust/${encodeURIComponent(harness)}?${new URLSearchParams({ project })}`
 
 const ProjectRulesAnswerSchema = z.lazy(() => z.object({
   you: z.string().optional(),
@@ -29,7 +29,7 @@ const ProjectRulesAnswerSchema = z.lazy(() => z.object({
 const FRESH_MS = 60_000
 const READ_MS = 20_000
 
-export interface MachineRulesDeps {
+interface MachineRulesDeps {
   link(): MachineLink | null
   /** The project a folder is, by its GitHub repository and the folder inside it (`projectKey`); none for one with no GitHub origin. */
   projectOf(folder: string): Promise<ProjectKey | undefined>

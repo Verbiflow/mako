@@ -12,11 +12,9 @@ import type {
   UsageWindow,
 } from "../../contracts/accounts.js"
 import {
-  cleanAccountName,
   credentialFileFingerprint,
   jsonFields,
   loginPending,
-  markLoginPending,
   numberValue,
   parseUsageReset,
   stringValue,
@@ -288,18 +286,12 @@ async function prepareAccountLogin(root: AccountRoot, { name, renew }: AccountLo
   if (!executable) throw new Error("Devin isn't installed. Install it, then sign in.")
   let folder: string
   if (renew) {
-    if (!existsSync(accountRoot(root, name))) throw new Error("That Devin account is gone. Refresh to see your accounts.")
+    await root.renewal("devin", name, "Devin")
     folder = renewalRoot(root, name)
     await rm(folder, { recursive: true, force: true })
     await mkdir(folder, { mode: 0o700 })
   } else {
-    folder = accountRoot(root, cleanAccountName(name))
-    await mkdir(root.provider("devin"), { recursive: true, mode: 0o700 })
-    await mkdir(folder, { mode: 0o700 })
-    await markLoginPending(folder).catch(async (error) => {
-      await rm(folder, { recursive: true, force: true })
-      throw error
-    })
+    folder = await root.started("devin", name, async (made) => made)
   }
   const env: NodeJS.ProcessEnv = {
     ...base,

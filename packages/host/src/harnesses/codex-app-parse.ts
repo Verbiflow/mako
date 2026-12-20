@@ -84,7 +84,7 @@ export type ToolOutputNotification = {
   delta: string
 }
 
-export type PatchNotification = {
+type PatchNotification = {
   method: "item/fileChange/patchUpdated"
   threadId: string
   turnId: string

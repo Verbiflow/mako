@@ -69,12 +69,12 @@ export type CodexEffect =
 export type CodexDecoded = Decoded<CodexEffect>
 
 /** The session the decoder reads; the transport's context is one. */
-export interface CodexDecoderView {
+interface CodexDecoderView {
   readonly threadId: string | null
   readonly state: Pick<LiveSessionState, "title" | "usage">
 }
 
-export interface CodexNotification {
+interface CodexNotification {
   method: string
   params: JsonObject
 }

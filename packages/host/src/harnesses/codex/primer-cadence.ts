@@ -3,7 +3,7 @@ import { open } from "node:fs/promises"
 import { z } from "zod"
 
 /** The prefix of the keys Mako's instructions go under in `turn/start`'s `additionalContext`; Codex renders each `<mako_01>…</mako_01>`. */
-export const PRIMER_KEY = "mako"
+const PRIMER_KEY = "mako"
 
 /** A developer entry's full tag and its stable key. A fresh suffix makes Codex deliver a repeated entry. */
 export const PRIMER_ENTRY = /^<((mako_\d+)(?:_\d+)?)>/

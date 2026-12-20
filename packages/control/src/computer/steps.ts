@@ -58,7 +58,7 @@ const RESULT_KEYS = [
   "fronted",
 ]
 
-export interface ViewOptions extends LineOptions {
+interface ViewOptions extends LineOptions {
   /** Elements to request from the driver; default 400. */
   max?: number
 }
@@ -82,14 +82,14 @@ export interface ActOptions {
    */
   postcondition?: Predicate
 }
-export interface UntilOptions {
+interface UntilOptions {
   /** Milliseconds before giving up; default 5000. */
   timeout?: number
   /** Milliseconds between reads; default 250. */
   every?: number
   target?: Target
 }
-export interface FillOptions {
+interface FillOptions {
   /**
    * Milliseconds to keep reading the control back, exactly. Without it
    * fill reads back for up to 1500 ms, and stops sooner once the window
@@ -98,7 +98,7 @@ export interface FillOptions {
   wait?: number
   target?: Target
 }
-export type Predicate = (lines: string[]) => boolean
+type Predicate = (lines: string[]) => boolean
 export type Expectation = boolean | Predicate
 
 const DEFAULT_MAX = 400

@@ -2,7 +2,7 @@ import type { LayerAdapter } from "../../contracts/mako-layer.js"
 import { OPENCODE_VOCABULARY } from "@mako/sessions/harnesses"
 import { bearerServers } from "../mako-layer.js"
 
-export interface OpenCodeLayerFragment {
+interface OpenCodeLayerFragment {
   /** Mako's servers as `mcp.add` takes them, beside the person's own. */
   servers: Array<{ name: string; config: { type: "remote"; url: string; headers: Record<string, string>; oauth: false } }>
 }

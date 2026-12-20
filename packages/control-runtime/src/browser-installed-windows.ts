@@ -67,7 +67,7 @@ export function windowsRegistryTool(env: NodeJS.ProcessEnv = process.env): strin
  * prints each key with its default value, which names the executable (quoted, or with variables, as some installers
  * write it). Three short reads instead of one per browser and view.
  */
-export async function windowsAppPaths(env: NodeJS.ProcessEnv = process.env): Promise<Map<string, string[]>> {
+async function windowsAppPaths(env: NodeJS.ProcessEnv = process.env): Promise<Map<string, string[]>> {
   const keys = [`HKLM\\${APP_PATHS}`, `HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\App Paths`, `HKCU\\${APP_PATHS}`]
   const outputs = await Promise.all(
     keys.map((key) =>
@@ -118,7 +118,7 @@ export function windowsBrowserFor(path: string): WindowsChromium | undefined {
 }
 
 /** A browser's user-data folder: under `%LOCALAPPDATA%`, or for Arc's package, under its package folder there. */
-export async function windowsUserData(browser: WindowsChromium, env: NodeJS.ProcessEnv = process.env): Promise<string | undefined> {
+async function windowsUserData(browser: WindowsChromium, env: NodeJS.ProcessEnv = process.env): Promise<string | undefined> {
   const local = variable(env, "LOCALAPPDATA")
   if (!local) return undefined
   const candidates = [join(local, browser.userData)]

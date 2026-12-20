@@ -27,9 +27,9 @@ export const DaemonReplySchema = z.lazy(() => z.looseObject({
   error: z.string().optional(),
   exit_code: z.number().optional(),
 }))
-export type DaemonReply = z.infer<typeof DaemonReplySchema>
+type DaemonReply = z.infer<typeof DaemonReplySchema>
 
-export interface DaemonRequest {
+interface DaemonRequest {
   method: "call" | "list" | "metadata" | "session_begin" | "prove"
   name?: string
   args?: JsonObject
@@ -56,7 +56,7 @@ export class DaemonClosedError extends Error {
 }
 
 /** The proxy's per-call deadline (`send_request`): past it the daemon is taken as stuck. */
-export const DAEMON_CALL_DEADLINE_MS = 120_000
+const DAEMON_CALL_DEADLINE_MS = 120_000
 /** A reply larger than this is not a reply; the widest observed (a 4000-element tree with its picture) is under 8 MB. */
 const REPLY_LIMIT = 64 * 1024 * 1024
 
@@ -220,7 +220,7 @@ const InputSchemaSchema = z.looseObject({ type: z.literal("object") })
  * and minor): this line protocol, `session_begin` leases and the reply's shape.
  * A daemon of another contract is refused before anything is dispatched.
  */
-export const DAEMON_CONTRACT = "0.8"
+const DAEMON_CONTRACT = "0.8"
 
 /**
  * Who owns a window's element snapshot at the daemon. `lease`: each lease

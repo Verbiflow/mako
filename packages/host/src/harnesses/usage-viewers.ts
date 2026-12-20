@@ -2,7 +2,7 @@ import { GATEWAY_CLIENT } from "../base/host-client.js"
 import type { JobDemand } from "../base/host-jobs.js"
 
 /** How long a window's word that it shows a usage surface holds without being said again: two of its minutes and a half. */
-export const USAGE_SHOWN_LEASE_MS = 150_000
+const USAGE_SHOWN_LEASE_MS = 150_000
 /** A bound on the windows held, so callers naming new clients can't grow it without end. */
 const MAX_VIEWERS = 128
 

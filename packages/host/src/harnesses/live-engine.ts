@@ -217,7 +217,7 @@ export const liveToolEffects = topic<LiveToolEffects>("mako:tool-effects")
 export const mcpSetupFailures = topic<{ harness: string; server: string; reason: string }>("mako:mcp-setup")
 
 /** What an engine hands on besides the session's events. */
-export interface LiveEngineHooks<Live extends EngineLive> {
+interface LiveEngineHooks<Live extends EngineLive> {
   /** Each finished call's effects; the default publishes them on `liveToolEffects`. */
   effects?(live: Live, call: ToolEffects): void
 }

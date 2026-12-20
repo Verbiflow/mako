@@ -47,7 +47,7 @@ const SECRET_VARIABLE = /KEY|TOKEN|SECRET/
  * token's by whether it is set. An account Mako keeps a key for has a config folder of its own. The whole environment
  * was hashed before, so every host start, with variables of its own, listed the same account under a new key.
  */
-export function claudeAccountKey(env: NodeJS.ProcessEnv): string {
+function claudeAccountKey(env: NodeJS.ProcessEnv): string {
   const selecting = Object.entries(env)
     .filter((entry): entry is [string, string] => entry[1] !== undefined && entry[1] !== "" && ACCOUNT_VARIABLE.test(entry[0]))
     .map(([name, value]): [string, string] => [name, SECRET_VARIABLE.test(name) ? "set" : value])

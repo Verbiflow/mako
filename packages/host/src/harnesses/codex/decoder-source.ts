@@ -38,8 +38,8 @@ const SessionSchema = z.lazy(() => z.object({
 
 const StartedSchema = z.lazy(() => z.object({ thread: z.object({ id: z.string() }) }))
 
-export const REPLAY_KIND = "(thread/resume replay)"
-export const ANSWER_KIND = "(server request answer)"
+const REPLAY_KIND = "(thread/resume replay)"
+const ANSWER_KIND = "(server request answer)"
 
 export const codexDecoderSource: ProviderDecoderSource = {
   provider: "codex",

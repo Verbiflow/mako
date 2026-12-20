@@ -79,7 +79,7 @@ interface SelectableAccounts extends AccountCapabilityBase {
 }
 
 /** What the person can paste back into a running sign-in. */
-export type AccountLoginPaste = "code" | "address"
+type AccountLoginPaste = "code" | "address"
 
 /**
  * Host-only: the native command that signs one profile in. The host runs it,

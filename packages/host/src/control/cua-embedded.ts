@@ -152,7 +152,7 @@ const RESTARTS_PER_WINDOW = 3
  * with the build it was released with: where it really is, and only if no other account could have put it there
  * (`trustedProgram`). Undefined elsewhere, and in a checkout.
  */
-export function shippedDriver(env: NodeJS.ProcessEnv = process.env): string | undefined {
+function shippedDriver(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const host = env.MAKO_HOST_EXECUTABLE ?? process.env.MAKO_HOST_EXECUTABLE
   if (!onWindows() || !host) return undefined
   const beside = join(dirname(host), "cua-driver.exe")

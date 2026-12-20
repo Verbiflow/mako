@@ -31,7 +31,7 @@ const levelRank = (value: string) => {
 }
 
 /** One model's thinking levels as its session reports them once it runs that model, and the one it starts on. */
-export interface AntigravityLevels {
+interface AntigravityLevels {
   values: readonly { value: string; label: string }[]
   current?: string
 }
@@ -79,7 +79,7 @@ const ReasoningOption = z.lazy(() => z.object({ id: z.string(), category: z.lite
   options: z.array(z.object({ value: z.string(), name: z.string() })) }))
 
 /** The thinking option of a session's options, as `antigravityCatalog` keeps it per model. */
-export function antigravityLevels(configOptions: readonly unknown[] | null | undefined): AntigravityLevels | undefined {
+function antigravityLevels(configOptions: readonly unknown[] | null | undefined): AntigravityLevels | undefined {
   const option = (configOptions ?? []).map((entry) => ReasoningOption.safeParse(entry).data).find(Boolean)
   return option && { values: option.options.map(({ value, name }) => ({ value, label: name })), ...option.currentValue && { current: option.currentValue } }
 }

@@ -50,7 +50,7 @@ export function desktopGrantContext(driver: () => Promise<string | null>, env: N
   }
 }
 
-export function kwinCaptureEntry(driver: string): string {
+function kwinCaptureEntry(driver: string): string {
   return [
     "[Desktop Entry]",
     "Type=Application",
