@@ -36,12 +36,11 @@ export const CURSOR_SDK_AUTH_RETRY_MS = 30_000
  * keychain; `sdk` the SDK's own `~/.cursor/sdk/auth.json`, which the SDK
  * reads itself and so decides only when nobody else holds a key.
  */
-export const CURSOR_KEY_SOURCES = ["account", "env", "mako", "cli", "sdk"] as const
+type CursorKeySource = "account" | "env" | "mako" | "cli" | "sdk"
 /** Marks a launch environment whose `CURSOR_API_KEY` is a selected account's, naming it. */
 export const CURSOR_ACCOUNT_ENV = "MAKO_CURSOR_ACCOUNT"
-export type CursorKeySource = (typeof CURSOR_KEY_SOURCES)[number]
 
-export type CursorSdkAuthState =
+type CursorSdkAuthState =
   | {
       status: "signed-in"
       source: CursorKeySource
@@ -65,7 +64,7 @@ export interface CursorSdkAuthSnapshot {
   checkedAt: number
 }
 
-export interface CursorSdkAuthOptions {
+interface CursorSdkAuthOptions {
   /** The host environment a child inherits; `CURSOR_API_KEY` there is the first source. */
   env(): Promise<NodeJS.ProcessEnv>
   /** Opens the sign-in page the SDK mints; the user finishes there. */
