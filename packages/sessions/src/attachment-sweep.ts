@@ -13,6 +13,7 @@ import { levelDbEntries, levelDbFolder, snappyDecompress } from "./leveldb-text.
 import { openReadOnly } from "./read-only-sqlite.js"
 import { JsonValueSchema, jsonStoreAccess, unknownFields, type JsonValue } from "./store-format.js"
 import { sendToChild } from "./child-input.js"
+import { quoted } from "./record-rows.js"
 
 /**
  * Attachment files Mako keeps, given back once nothing can name them. Three
@@ -1148,10 +1149,6 @@ async function stampOf(path: string, kind: SourceKind): Promise<string | null> {
   const own = await part(path)
   if (own === null) return null
   return kind === "text" ? own : `${own}|${(await part(`${path}-wal`)) ?? "-"}`
-}
-
-function quoted(name: string): string {
-  return `"${name.replaceAll('"', '""')}"`
 }
 
 function zero(): FilesAndBytes {

@@ -9,9 +9,10 @@ import { SqliteBusy } from "./providers/sqlite-busy.js"
 import { deadEntry, ENTRY_HEADER_BYTES, HASH_BYTES, PACK_LIMIT, packEntry, packName, type ChunkCodec, type Packs } from "./record-chunks.js"
 import { droppable, OWNERS, ownerLockPath } from "./record-intents.js"
 import { probeLock, takeLock } from "./record-locks.js"
-import { DROPPED_VERDICTS, GRACE_MS, hasTable, intentStandings, judgeUnnamed, listUnnamed, newestTail, SWEEP_MS, SWEPT, TRIM_RECORD, trimBlocker, type OrphanVerdict, type TrimRecord } from "./record-orphans.js"
+import { DROPPED_VERDICTS, GRACE_MS, intentStandings, judgeUnnamed, listUnnamed, newestTail, SWEEP_MS, SWEPT, TRIM_RECORD, trimBlocker, type OrphanVerdict, type TrimRecord } from "./record-orphans.js"
 import { onMac } from "./platform.js"
 import { declareStoreFormat } from "./store-format.js"
+import { hasTable } from "./record-rows.js"
 
 /**
  * The record store's packs, compacted and laid out by session.

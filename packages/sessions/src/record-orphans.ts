@@ -4,6 +4,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
 import { ENTRY_HEADER_BYTES, HASH_BYTES } from "./record-chunks.js"
 import { droppable, intentStanding, IntentRowSchema, type IntentRow, type IntentStanding } from "./record-intents.js"
+import { hasTable } from "./record-rows.js"
 
 /**
  * Chunks no version names, found and judged. Three things leave them:
@@ -75,10 +76,6 @@ const CandidateSchema = z.lazy(() => z.object({
 }))
 const ChunksSchema = z.lazy(() => z.object({ chunks: z.instanceof(Uint8Array) }))
 const CountSchema = z.lazy(() => z.object({ n: z.number() }))
-
-export function hasTable(db: DatabaseSync, name: string): boolean {
-  return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name))
-}
 
 /** Each intent with its standing, as this process can prove it. */
 export async function intentStandings(db: DatabaseSync, folder: string, now = Date.now()): Promise<Map<number, { row: IntentRow; standing: IntentStanding }>> {

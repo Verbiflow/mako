@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
 import { EntrySchema, type Entry } from "./entries.js"
 import type { ThreadRef } from "./format.js"
+import { hasTable } from "./record-rows.js"
 
 /**
  * A Mako Thread's journal as a reading copy's source (`ReadingCopies`), for a journal-backed Session whose harness
@@ -51,10 +52,6 @@ const CountRowSchema = z.lazy(() => z.object({ n: z.int().nonnegative() }))
 const IdRowSchema = z.lazy(() => z.object({ id: z.int() }))
 /** A text's growth is kept as the JSON string streamed after it; a tool's as an object, which a copy leaves out. */
 const TextGrowthSchema = z.lazy(() => z.string())
-
-function hasTable(db: DatabaseSync, name: string): boolean {
-  return Boolean(db.prepare("SELECT 1 AS found FROM sqlite_master WHERE type = 'table' AND name = ?").get(name))
-}
 
 function entryOf(text: string): Entry {
   return EntrySchema.parse(JSON.parse(text))

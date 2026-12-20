@@ -36,6 +36,7 @@ import { EntrySink } from "../entry-sink.js"
 import { isReplyEntry, type Entry, type EntryOf, type RecordRef } from "../entries.js"
 import { openCodeFork } from "./opencode-fork.js"
 import { booleanValue, isJsonObject, isStringValue, numberValue, objectValue, stringValue, type JsonObject, type JsonValue } from "../json-value.js"
+import { hasTable } from "../record-rows.js"
 
 type SqliteFields = Record<string, SQLOutputValue>
 type StoreKind = "current" | "legacy"
@@ -484,14 +485,6 @@ export class OpenCodeProvider implements SessionProvider {
       return null
     }
   }
-}
-
-function hasTable(database: DatabaseSync, table: string): boolean {
-  return Boolean(
-    database
-      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
-      .get(table)
-  )
 }
 
 function hasColumn(database: DatabaseSync, table: string, column: string): boolean {

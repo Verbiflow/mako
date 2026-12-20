@@ -1,8 +1,9 @@
 import type { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
 import { ENTRY_HEADER_BYTES, HASH_BYTES } from "./record-chunks.js"
-import { hasTable, packFiles } from "./record-orphans.js"
+import { packFiles } from "./record-orphans.js"
 import { LIVE_RATIO } from "./record-repack.js"
+import { hasTable } from "./record-rows.js"
 
 /**
  * What a newest-only store (`RecordStoreOptions.newestOnly`, a device's reading copies) keeps of each unit: its
