@@ -159,3 +159,57 @@
 [data-chat-style="console"] [data-exchange] > .mt-4 {
   margin-top: var(--cn-gap);
 }
+
+/* ---------- glyphs in the gutter: the lead slot leaves its row for the gutter and draws a character */
+
+[data-chat-style="console"] :is([data-transcript-tool], [data-work-summary], [data-thinking], [data-live-step]) [data-lead] {
+  position: absolute;
+  left: calc(0px - var(--cn-gut));
+  top: 0;
+  width: 2ch;
+  height: var(--cn-lh);
+  text-align: center;
+}
+[data-chat-style="console"] :is([data-transcript-tool], [data-work-summary], [data-thinking], [data-live-step]) [data-lead] > * {
+  display: none;
+}
+[data-chat-style="console"] :is([data-transcript-tool], [data-work-summary], [data-thinking], [data-live-step]) [data-lead]::before {
+  line-height: var(--cn-lh);
+  color: var(--cn-ink-3);
+  user-select: none;
+}
+
+/* ---------- a call: ● in the gutter, its colour how it stands; words · leader · facts */
+
+[data-chat-style="console"] [data-transcript-tool] > .group\/row {
+  margin: 0;
+}
+[data-chat-style="console"] [data-transcript-tool] > .group\/row:hover {
+  background: none;
+}
+[data-chat-style="console"] [data-transcript-tool] :is(button, [data-tool-plain]) {
+  gap: 1ch;
+  padding: 0;
+}
+[data-chat-style="console"] [data-transcript-tool] [data-lead]::before {
+  content: "●";
+}
+[data-chat-style="console"] [data-transcript-tool][data-tool-state="done"] [data-lead]::before {
+  color: var(--positive);
+}
+[data-chat-style="console"] [data-transcript-tool][data-tool-state="failed"] [data-lead]::before {
+  color: var(--negative);
+}
+/* Opened, or under the pointer where it opens, the gutter says so. */
+[data-chat-style="console"] [data-transcript-tool] button[aria-expanded="true"] [data-lead]::before {
+  content: "▾";
+  color: var(--cn-ink-2);
+}
+[data-chat-style="console"] [data-transcript-tool] button:hover [data-lead]::before {
+  color: var(--cn-ink);
+}
+[data-chat-style="console"] [data-transcript-tool] button:hover > .min-w-0 {
+  text-decoration: underline;
+  text-decoration-color: var(--hairline);
+  text-underline-offset: 3px;
+}

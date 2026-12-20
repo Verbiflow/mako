@@ -69,6 +69,7 @@ export const ToolRow = memo(function ToolRow({ call }: { call: ToolCall }) {
   const dense = usePrefs((prefs) => prefs.denseTools)
   const source = useTranscriptSource()
   const view = useToolView(call)
+  const links = useBackgroundLinks()
 
   const openPath = view?.openPath?.(call)
   // A pull request a Mako tool opened, read or reported opens from its row, as a file a call touched does.
@@ -107,7 +108,7 @@ export const ToolRow = memo(function ToolRow({ call }: { call: ToolCall }) {
     </>
   )
   return (
-    <div data-transcript-tool={call.id}>
+    <div data-transcript-tool={call.id} data-tool-state={toolState(call, links)}>
       <div className="group/row -mx-1.5 flex min-w-0 items-center transition-colors duration-100 hover:bg-fill-hover">
         {opens ? (
           <button
@@ -314,7 +315,7 @@ function useTranscriptCwd(): string | undefined {
 export function LeadSlot({ glyph, open = false, opens = true }: { glyph: ReactNode; open?: boolean; opens?: boolean }) {
   const layer = "absolute inset-0 m-auto flex size-3.5 items-center justify-center [transition:opacity_150ms_var(--ease-out),transform_150ms_var(--ease-out)]"
   return (
-    <span className="relative size-3.5 shrink-0">
+    <span data-lead className="relative size-3.5 shrink-0">
       <span className={cn(layer, opens && (open ? "opacity-0" : "group-hover/row:opacity-0"))}>{glyph}</span>
       {opens ? (
         <ChevronRightIcon aria-hidden className={cn(layer, "text-faint", open ? "rotate-90 opacity-100" : "opacity-0 group-hover/row:opacity-100")} />
@@ -330,10 +331,20 @@ export function LeadSlot({ glyph, open = false, opens = true }: { glyph: ReactNo
  */
 export function CallGlyph({ call, icon }: { call: ToolCall; icon?: ComponentType<{ className?: string }> }) {
   const links = useBackgroundLinks()
-  const tone = call.isError && !makoCallRefusal(call) && !personHold(call) && !links.refused.has(call.id) && !stoppedByAct(links, call) && !links.over.has(call.id) ? "text-negative" : call.pending ? "text-foreground/80" : "text-faint"
+  const state = toolState(call, links)
+  const tone = state === "failed" ? "text-negative" : call.pending ? "text-foreground/80" : "text-faint"
   if (call.tool.kind === "agent" && !icon) return <AgentMark callId={call.id} className={cn("size-3.5", tone)} />
   const mako = call.tool.server === "mako" && call.tool.tool ? makoToolGroup(call.tool.tool) : undefined
   return <ToolGlyph kind={call.tool.kind} override={icon} mako={mako} className={cn("size-3.5", tone)} />
+}
+
+/**
+ * How a call stands, as its glyph's tone says it and the console style's gutter mark (`data-tool-state`): an error is
+ * a failure only when nothing made it a calm end (a refusal, the person's hold, a stop asked for, work handed on).
+ */
+function toolState(call: ToolCall, links: BackgroundLinks): "running" | "failed" | "done" {
+  if (call.isError && !makoCallRefusal(call) && !personHold(call) && !links.refused.has(call.id) && !stoppedByAct(links, call) && !links.over.has(call.id)) return "failed"
+  return call.pending ? "running" : "done"
 }
 
 /**
