@@ -291,6 +291,9 @@
   content: "▾";
   color: var(--cn-ink-2);
 }
+[data-chat-style="console"] [data-transcript-tool][data-tool-state="failed"] button[aria-expanded="true"] [data-lead]::before {
+  color: var(--negative);
+}
 [data-chat-style="console"] [data-transcript-tool] button:hover [data-lead]::before {
   color: var(--cn-ink);
 }
@@ -383,6 +386,40 @@
   width: 1.5ch;
   height: 1px;
   background: var(--hairline);
+}
+
+/*
+ * A call that failed opens into a red frame: what it printed in the text's own colour, readable, and its last line
+ * the verdict (✗ Failed · exit 1 · 7s). The row above keeps its words in the work's colour; the red is the dot's and
+ * the frame's. The tree that hangs a body off its call would only cross the frame, so a failed body has none.
+ */
+[data-chat-style="console"] [data-transcript-tool][data-tool-state="failed"] > [data-tool-body] {
+  margin: 2px 0 6px 3ch;
+  padding: 4px 1ch;
+  outline: 1px solid color-mix(in oklab, var(--negative) 55%, transparent);
+  outline-offset: -1px;
+}
+[data-chat-style="console"] [data-transcript-tool][data-tool-state="failed"] > [data-tool-body]::before,
+[data-chat-style="console"] [data-transcript-tool][data-tool-state="failed"] > [data-tool-body]::after,
+[data-chat-style="console"] [data-transcript-tool][data-tool-state="failed"] > [data-tool-body] [data-tree-row]::before {
+  content: none;
+}
+[data-chat-style="console"] [data-transcript-tool][data-tool-state="failed"] > [data-tool-body] pre:has(> [data-tree-row]) {
+  margin-left: 0;
+  padding-left: 0;
+}
+[data-chat-style="console"] [data-transcript-tool][data-tool-state="failed"] :is(button, [data-tool-plain]) > .text-negative:not(.text-label) {
+  color: var(--cn-ink);
+}
+/* Open, the frame's foot says it failed; the row's end would only say it twice. */
+[data-chat-style="console"] [data-transcript-tool][data-tool-state="failed"] button[aria-expanded="true"] > .text-negative.text-label {
+  display: none;
+}
+[data-chat-style="console"] [data-tool-failed] {
+  color: var(--negative);
+}
+[data-chat-style="console"] [data-tool-failed-took] {
+  color: var(--cn-ink-3);
 }
 
 /* An input in words, when a call's own row doesn't say it: each argument's name, then its value, four lines at most. */

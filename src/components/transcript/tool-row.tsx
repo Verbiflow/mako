@@ -74,6 +74,7 @@ export const ToolRow = memo(function ToolRow({ call }: { call: ToolCall }) {
   const view = useToolView(call)
   const links = useBackgroundLinks()
   const consoleLook = useContext(ChatStyleContext) === "console"
+  const state = toolState(call, links)
 
   const openPath = view?.openPath?.(call)
   // A pull request a Mako tool opened, read or reported opens from its row, as a file a call touched does.
@@ -115,7 +116,7 @@ export const ToolRow = memo(function ToolRow({ call }: { call: ToolCall }) {
     </>
   )
   return (
-    <div data-transcript-tool={call.id} data-tool-state={toolState(call, links)}>
+    <div data-transcript-tool={call.id} data-tool-state={state}>
       <div className="group/row -mx-1.5 flex min-w-0 items-center transition-colors duration-100 hover:bg-fill-hover">
         {opens ? (
           <button
@@ -184,6 +185,7 @@ export const ToolRow = memo(function ToolRow({ call }: { call: ToolCall }) {
               ))}
             </div>
           ) : null}
+          {consoleLook && state === "failed" && !rest ? <FailedFoot call={call} /> : null}
           {rest ? (
             <p className="text-label">
               {readError ? <><span role="alert">{readError}</span>{" "}<button type="button" className="pressable underline" onClick={() => { setReadError(null); setReadAttempt(value => value + 1) }}>Try again</button></>
@@ -200,6 +202,17 @@ export const ToolRow = memo(function ToolRow({ call }: { call: ToolCall }) {
 function CallTook({ call }: { call: ToolCall }) {
   if (call.pending || call.startedAt === undefined || call.endedAt === undefined || call.endedAt < call.startedAt) return null
   return <span data-tool-took className="shrink-0 tabular">{formatDuration(call.endedAt - call.startedAt)}</span>
+}
+
+/** Console's last line under a failed call, inside its frame: that it failed, its exit code and how long it ran. */
+function FailedFoot({ call }: { call: ToolCall }) {
+  const exit = failedExitCode(call, useContext(HarnessContext))
+  const took = call.startedAt !== undefined && call.endedAt !== undefined && call.endedAt >= call.startedAt ? formatDuration(call.endedAt - call.startedAt) : undefined
+  return (
+    <p data-tool-failed>
+      <span aria-hidden>✗ </span>Failed{exit === undefined ? null : ` · exit ${exit}`}{took ? <span data-tool-failed-took>{` · ${took}`}</span> : null}
+    </p>
+  )
 }
 
 /** The server an MCP call came from, at the row's end; Mako's own tools speak as Mako, so theirs isn't named. */
@@ -494,7 +507,8 @@ export function Output({
         className={cn(
           "font-mono text-label leading-[1.6] break-words whitespace-pre-wrap",
           dense ? "max-h-40 overflow-y-auto" : "max-h-[26rem] overflow-y-auto",
-          isError ? "text-negative/90" : "text-muted-foreground"
+          // Console frames a failed call in red instead: its output reads in the text's own colour.
+          isError ? (consoleLook ? "text-foreground" : "text-negative/90") : "text-muted-foreground"
         )}
       >
         {consoleLook ? <TreeRows text={shown} /> : shown}
