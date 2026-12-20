@@ -796,12 +796,12 @@ function Prompt({ message }: { message: ChatMessage }) {
   }
 
   return (
-    <div className="group/prompt relative flex flex-col items-end">
+    <div data-prompt className="group/prompt relative flex flex-col items-end">
       {/* The user's words are a bubble, not a slab: right-aligned and capped
           at a reading measure, unmistakably theirs without a ring. The
           assistant's reply below stays full-width and chrome-free. */}
       <div className="flex w-full items-end justify-end gap-2.5">
-      <div onCopy={event => copyPromptSelection(event, reused.records)} className="max-w-[min(82%,64ch)] bg-raised px-3.5 py-2.5">
+      <div data-prompt-bubble onCopy={event => copyPromptSelection(event, reused.records)} className="max-w-[min(82%,64ch)] bg-raised px-3.5 py-2.5">
         <Prose text={sent.body} sent={prose} className="prompt-prose whitespace-normal" />
         <PlanContextChips plans={reused.plans} />
         <TranscriptAttachments attachments={media.filter((block) => beside.has(block) || /^(?:image|audio|video)\//i.test(block.mimeType))} />
@@ -823,7 +823,7 @@ function Prompt({ message }: { message: ChatMessage }) {
         * session from this point, the later turns kept on a branch); Rewind,
         * the files back to before it.
         */}
-      <div className="mt-1 mr-[34px] flex min-h-7 items-center justify-end gap-0.5 px-0.5 text-label text-muted-foreground">
+      <div data-prompt-meta className="mt-1 mr-[34px] flex min-h-7 items-center justify-end gap-0.5 px-0.5 text-label text-muted-foreground">
         {note?.(message.requestId)}
         {liveId && message.requestId ? <PromptVersionSwitcher conversation={liveId} requestId={message.requestId} /> : null}
         {message.timestamp ? (

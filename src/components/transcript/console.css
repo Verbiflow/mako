@@ -86,3 +86,53 @@
 [data-chat-style="console"] :is([data-prompt], [data-fold-line], [data-work-summary], [data-transcript-tool], [data-thinking], [data-fin-report], [data-report-line], [data-byline], [data-live-step] > div, [data-live-thought], [data-proposed-plan]) {
   position: relative;
 }
+
+/* ---------- the person: ❯ in the gutter, a faint strip between hairlines, no bubble and no face */
+
+[data-chat-style="console"] [data-prompt] {
+  align-items: stretch;
+}
+[data-chat-style="console"] [data-prompt] > :first-child {
+  justify-content: flex-start;
+  gap: 0;
+}
+[data-chat-style="console"] [data-prompt] [data-message-avatar] {
+  display: none;
+}
+[data-chat-style="console"] [data-prompt-bubble] {
+  max-width: none;
+  width: calc(100% + 12px);
+  margin-left: -12px;
+  /* Its time and actions sit at the strip's right end, on its first line: no line of their own. */
+  padding: 4px 22ch 4px 12px;
+  background: linear-gradient(90deg, var(--fill-hover), transparent 72%);
+  box-shadow:
+    inset 0 1px 0 var(--hairline),
+    inset 0 -1px 0 var(--hairline);
+}
+[data-chat-style="console"] [data-prompt-bubble]::before {
+  content: "❯";
+  position: absolute;
+  left: calc(0px - var(--cn-gut));
+  top: 4px;
+  width: 2ch;
+  text-align: center;
+  color: var(--cn-ink-2);
+  user-select: none;
+}
+[data-chat-style="console"] [data-prompt-bubble] .prompt-prose {
+  color: var(--cn-ink);
+  font-weight: var(--font-weight-medium);
+}
+[data-chat-style="console"] [data-prompt-meta] {
+  position: absolute;
+  top: 4px;
+  right: 0;
+  margin: 0;
+  padding: 0;
+  min-height: var(--cn-lh);
+  color: var(--cn-ink-3);
+}
+[data-chat-style="console"] [data-prompt-meta] .tabular {
+  padding: 0;
+}
