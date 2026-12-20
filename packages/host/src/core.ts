@@ -11,7 +11,6 @@ import { githubRepositoryUrl } from "./contracts/cloud-threads.js"
 import { existsSync } from "node:fs"
 import { stat, writeFile } from "node:fs/promises"
 import { homedir, userInfo } from "node:os"
-import { VOCABULARIES } from "@mako/sessions/harnesses"
 import type { GlobalInstructionFile } from "./contracts/cloud-global-instructions.js"
 import { join, resolve } from "node:path"
 import { hostLabel } from "./host-config.js"
@@ -35,7 +34,7 @@ import { StreamMismatches } from "./base/stream-mismatches.js"
 import type { HostChannel } from "./contracts/host-call-inputs.js"
 import { detachedSecrets } from "./base/host-secrets.js"
 import { declareAttributionMethods, harnessStores, openAttribution, writtenPaths } from "./attribution/index.js"
-import { childProcessReader, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, ViewHints, declareViewHints, BuildSlots, RecipeAccounts, CloudCarriedFiles, declareCarriedFilesMethods, CloudGlobalInstructions, declareGlobalInstructionsMethods, placeGlobalInstructions, declareEnvironmentSetupMethods, EnvironmentSetups, declareCheckoutRefreshMethods, CheckoutRefreshes, ProjectVariables, declareProjectVariablesMethods, readProjectRecipe, projectRecipe, recipePath, runBaseSetup, RecipeApprovals, declareRecipeApprovalMethods, failedWords, type HostPool, type AgentHost } from "./workspaces/index.js"
+import { childProcessReader, MediaRenditions, OwnedFiles, readSignedFile, readWindowFile, WorkspaceClients, WatchedTrees, childBackend, probeDelivery, administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd, WatchReadings, watchTree, watchOutsideGitDir, ConversationFiles, ArtifactPreviews, checkoutConversations, openWorkspaces, ViewHints, declareViewHints, BuildSlots, RecipeAccounts, placeGlobalInstructions, ProjectVariables, runBaseSetup, RecipeApprovals, failedWords, type HostPool, type AgentHost } from "./workspaces/index.js"
 import { LiveHistory } from "./workspaces/index.js"
 import { hostClient, withHostClient } from "./base/host-client.js"
 import { ProviderChildren, readMakoProcesses } from "./base/provider-children.js"
@@ -96,6 +95,7 @@ import { openAgentTools } from "./core-agent-tools.js"
 import { openCloudMoves } from "./core-cloud-moves.js"
 import { openCoreConversations } from "./core-conversations.js"
 import { openCloudConversations } from "./core-cloud-conversations.js"
+import { openCarried } from "./core-carried.js"
 
 /** How long after start the held messages the last host left are first looked at for their time. */
 const HELD_WAKES_AFTER_START_MS = 2_000
@@ -1630,77 +1630,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   void preferences.sync()
   // A machine hears no account stream: it reads the account's preferences again now and then, and as its link comes up.
   if (config.machineAgentFd !== undefined) shell.jobs.every("read the account's preferences", 5 * 60_000, () => preferences.sync(), { firstAfterMs: 5 * 60_000 })
-  // A project's carried files (its recipe's `carry`) kept in the account's secret store, with its person's word, for its
-  // cloud Threads: brought up to date before one is made or a Thread moves there. Only a person's own Mac sends them.
-  const carriedFiles = fixtureDesk || config.machineAgentFd !== undefined
-    ? undefined
-    : new CloudCarriedFiles({
-        file: join(environment.dataRoot, "cloud", "carried-files.json"),
-        git,
-        account: async () => {
-          const cloud = late.cloud
-          const id = await cloud?.id().catch(() => undefined)
-          if (!cloud?.carriedFiles || !id || (await cloud.cloudBlocked?.().catch(() => "signed-out" as const))) return undefined
-          return { id, store: cloud.carriedFiles }
-        },
-        repositoryOf: async (folder) => (await folderRepository(git, folder)).url,
-        recipe: (checkout) => readProjectRecipe(git, checkout, workspaces.recipes, recipeApprovals),
-      })
-  declareCarriedFilesMethods(methods, carriedFiles)
-  declareRecipeApprovalMethods(methods, recipeApprovals)
-  // The person's own instruction files (each harness's for every project), for cloud machines: off until they say so,
-  // once. Only a person's own Mac sends them; a machine writes what comes under its home.
-  const globalInstructions = fixtureDesk || config.machineAgentFd !== undefined
-    ? undefined
-    : new CloudGlobalInstructions({
-        file: join(environment.dataRoot, "cloud", "global-instructions.json"),
-        home: homedir(),
-        userPaths: () => VOCABULARIES.flatMap((vocabulary) => vocabulary.concepts.instructions.user),
-        // The account's copy, for Threads started in the cloud: kept while the person has them on and this Mac is signed in.
-        account: async () => {
-          const cloud = late.cloud
-          if (!cloud?.homeInstructions || (await cloud.cloudBlocked?.().catch(() => "signed-out" as const))) return undefined
-          return cloud.homeInstructions
-        },
-        watch: watchChild,
-      })
-  declareGlobalInstructionsMethods(methods, globalInstructions)
-  globalInstructions?.start()
-  const carryHome = config.machineAgentFd === undefined ? undefined : (files: readonly GlobalInstructionFile[]) => placeHome(files, Date.now())
-  declareProjectVariablesMethods(methods, projectVariables)
-  // A checkout's recipe refresh, run and read the one way: as a cloud machine opens its checkout or wakes, and from the
-  // machine's controls. The account's newest version first, as a start here reads it.
-  const checkoutRefreshes = new CheckoutRefreshes({
-    recipe: async (checkout) => {
-      const root = workspaces.recipes
-      if (root) await recipes.forRead(await recipePath(git, root, checkout), checkout).catch(() => undefined)
-      return projectRecipe(git, checkout, root, recipeApprovals)
-    },
-    refresh: workspaces.refresh,
-  })
-  declareCheckoutRefreshMethods(methods, fixtureDesk ? undefined : checkoutRefreshes)
-  // Settings › Projects & Git › Environment: the recipe's setup and refresh, and the project's cloud snapshot builds.
-  declareEnvironmentSetupMethods(methods, fixtureDesk || config.machineAgentFd !== undefined ? undefined : new EnvironmentSetups({
-    app: async (folder) => {
-      const desk = late.movers?.appTools?.desk
-      if (!desk) throw new Error("This Mako can't run apps.")
-      return desk.setup(folder)
-    },
-    rollbackTarget: async (folder) => late.movers?.appTools?.desk.rollbackTarget(folder),
-    rollback: async (folder) => {
-      const desk = late.movers?.appTools?.desk
-      if (!desk) throw new Error("This Mako can't run apps.")
-      return desk.rollback(folder)
-    },
-    repository: async (folder) => folderRepository(git, folder).catch(() => undefined),
-    cloud: async () => {
-      const cloud = late.cloud
-      const blocked = cloud ? await cloud.cloudBlocked?.().catch(() => "signed-out" as const) : "signed-out"
-      if (blocked) return { kind: "off", why: blocked }
-      return cloud?.setupBuilds ? { kind: "on", store: cloud.setupBuilds } : { kind: "off", why: "no-cloud" }
-    },
-    lastRefresh: (checkout) => workspaces.refresh.last(checkout),
-  }))
+  const { carriedFiles, globalInstructions, carryHome, checkoutRefreshes } = openCarried({ fixtureDesk, config, environment, git, late, workspaces, recipeApprovals, methods, watchChild, placeHome, projectVariables, recipes })
   const { cloudConversations, checkpointsFile, cloudBoards } = openCloudConversations({ git, late, environment, fixtureDesk, config, emit, variableValues, deviceTrust, staged, providerHost, syncReadings, telemetry, shell, web, conversationsOpened, carriedFiles, globalInstructions, workspaceClients, threads, catalog, reportWindow, methods, harnesses, uploads })
   const { opened, oneShotRoutes, helperOrigin } = await openCoreConversations({ late, workspaces, controlSessions, control, environment, providerHost, preferences, harnesses, preferenceListeners, config, checkoutRepositories, children, deviceInventory, publicationOwner, enrollment, threads, reportWindow, reportedRows, shell, rulesRoot, rulesEdited, rulesAccount, variableValues, sessions, owner, streams, writeHolds, fixtureDesk, machinePeers, machineLink, machineRunner, deviceTrust, finDefaults, machineRules, globalInstructions, carryHome, finCapacity, lent, buildSlots, methods, cloudConversations, cloudMachine, git, telemetry, emit, tools, linkMentionedIssues, movesUnderWay, admission, trace, conversationsOpen, recipes, followedChanged })
   const { live, runs, native } = opened
