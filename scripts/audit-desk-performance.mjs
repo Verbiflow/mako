@@ -1152,7 +1152,7 @@ const PHASES = {
     readings.openedWindow = { ...(await appFootprint()), sharesRenderer: opened.webContents.getOSProcessId() === first.page.getOSProcessId() }
     opened.destroy()
     await first.close()
-    const cost = (from, to) => Object.fromEntries(Object.keys(to).filter((key) => typeof to[key] === "number").map((key) => [key, round(to[key] - (from[key] ?? 0))]))
+    const cost = (from, to) => Object.fromEntries(["gpuMB", "rendererMB", "renderers", "totalMB"].map((key) => [key, round(to[key] - from[key])]))
     return { agentViewCost: cost(readings.alone, readings.agentView), secondWindowCost: cost(readings.secondWindowClosed, readings.secondWindow), openedWindowCost: cost(readings.secondWindowClosed, readings.openedWindow), app: app.getVersion(), ...readings }
   },
 
