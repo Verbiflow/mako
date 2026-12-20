@@ -969,7 +969,10 @@ scratch checkout at once: `alone` measures one check, `room` lets the lane
 read this machine, and `short` a stand-in with a given room to spare. On a
 36 GB Mac with room, all three started at once and held 10.4 GB together; with
 room for two, the third waited 37 s for a slot and the three held 8.6 GB at
-most.
+most. `scripts/prove-antigravity-hooks-live.ts` holds a build on real agy
+through Mako's conversation server while the lane finds no room: its hook
+waited 16 s, past the 8 s agy's hooks once had, and the build ran once room
+freed.
 
 A wait armed by a Fin records the request that armed it (`originRequest`).
 When that turn completes without a report, Mako keeps the wait's description
