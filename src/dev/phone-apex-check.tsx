@@ -10,6 +10,7 @@ import { threadsStore } from "@/state/thread-store"
 import { setVariablesWriter } from "@/state/project-variables"
 import { QuietWhySchema, type ListedSession } from "@mako/protocol/thread-listing"
 import { WebClient, WebClientContext } from "@/web-client/client"
+import { RemoteAppViews } from "@/web-client/app-views"
 import { accountListStore } from "@/web-client/account-list"
 import { syncingStore } from "@/web-client/syncing"
 import { copyMissingStore } from "@/web-client/copies"
@@ -143,6 +144,8 @@ const client: WebClient = Object.assign(Object.create(WebClient.prototype), {
     },
   }),
 })
+// The started client's app follower, as its constructor makes it.
+Object.assign(client, { appViews: new RemoteAppViews(client) })
 
 // The scene's deliberate Apex, as its Mac's `mako:apexes` and plan read answer: the digest under its bar and the Inbox.
 // Read before anything is drawn, as the phone's list reads each Mac's Apexes before one is opened. A page that opened
