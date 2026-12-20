@@ -17,6 +17,7 @@ import { finsAsChildren } from "@mako/host/contracts/children"
 import { CopyHistory } from "@mako/host/contracts/copy-history"
 import { readHistoryParts, type LiveHistoryPage } from "@mako/host/contracts/live-history"
 import { PAGE_CHARS } from "@mako/host/contracts/history-pages"
+import { opensQuestion, PROMPT_HEAD, type PromptIndex, type PromptWords } from "@mako/host/contracts/prompt-index"
 import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
 import { fromHostOperation, hostFailure, hostSuccess } from "@mako/host/contracts/host-operations"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
@@ -831,7 +832,7 @@ for (const edit of [false, true]) test("complete history refresh " + (edit ? "hi
 
 // Read through the offline desktop and the same cursor interface as the window.
 // Compare each page in place so the test never builds a second full transcript.
-async function verifyOffline(desktop: DesktopPeerReading, source: LiveSnapshot) {
+async function verifyOffline(t: TestContext, desktop: DesktopPeerReading, source: LiveSnapshot) {
   const id = source.session.id
   const row = desktop.current(id)!
   assert.equal(row.online, false)
@@ -864,9 +865,29 @@ async function verifyOffline(desktop: DesktopPeerReading, source: LiveSnapshot) 
     cursor = older.history.before
   }
   assert.equal(before, 0)
+  // Every question of the copy, as the navigator of a window reading it while its device is off draws them.
+  const read = (input: Parameters<typeof history.read>[1]) => history.read(id, input, call)
+  // The index yields the loop between the copy's pages with a timer, which this test's clock moves.
+  const index = await ticked(t, readHistoryParts<PromptIndex>({ kind: "prompts", token: head.history!.token }, read))
+  const asked = [...base, ...source.blocks.slice(covered)].filter(opensQuestion)
+  assert.equal(index.complete, true)
+  assert.deepEqual(index.prompts.map(prompt => prompt.text), asked.map(entry => entry.text.slice(0, PROMPT_HEAD)))
+  const last = index.prompts.at(-1)
+  if (last) assert.equal((await readHistoryParts<PromptWords>({ kind: "prompt", token: head.history!.token, at: last.place }, read)).text, asked.at(-1)!.text)
   history.released(id)
   desktop.release(id)
   return { headMs, allMs: Math.round(performance.now() - began) }
+}
+
+/** `promise`, with the mocked clock moved on until it settles. */
+async function ticked<T>(t: TestContext, promise: Promise<T>): Promise<T> {
+  let settled = false
+  void promise.then(() => { settled = true }, () => { settled = true })
+  while (!settled) {
+    t.mock.timers.tick(1)
+    await turn()
+  }
+  return promise
 }
 
 const stress = process.env.MAKO_PEER_STRESS === "1"
@@ -965,9 +986,9 @@ test("full offline history across upgrade and restart", async t => {
   const reopenMs = Math.round((performance.now() - coldStart) * 10) / 10
   t.mock.timers.tick(1000)
   await turn()
-  const cold = await verifyOffline(local.desktop, run.parent)
-  const warm = await verifyOffline(local.desktop, run.parent)
-  for (const fin of run.fins) await verifyOffline(local.desktop, fin)
+  const cold = await verifyOffline(t, local.desktop, run.parent)
+  const warm = await verifyOffline(t, local.desktop, run.parent)
+  for (const fin of run.fins) await verifyOffline(t, local.desktop, fin)
   assert.equal(local.offlineAttempts, 0)
   assert.equal(local.traffic.calls, 0)
   local.finish()
@@ -1076,7 +1097,7 @@ for (const change of ["tail", "append", "complete", "live edit", "base edit", "l
   assert.equal(asked, retain ? 3 : 1)
   using reopened = new DisposableStack()
   const local = replay(t, reopened, run.parent, undefined, load, offline)
-  await verifyOffline(local.desktop, { ...run.parent, base: { ...source.base, entries, start: 0, hasEarlier: false } })
+  await verifyOffline(t, local.desktop, { ...run.parent, base: { ...source.base, entries, start: 0, hasEarlier: false } })
   assert.equal(local.offlineAttempts, 0)
   console.log(`verified ${change} proofs=${proved}/${asked} reset=${resetCause} loads=${loads} ms=${Math.round(performance.now() - began)}`)
 })
