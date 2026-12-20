@@ -84,7 +84,7 @@ try {
     assert.deepEqual(prompts(w, thread.conversation), ["claude"], `${choice}: nothing moves by itself`)
     assert.ok(!w.continued.some((move) => move.by === "service"), `${choice}: Mako made no move`)
     // The places the person can click to: the other account first, then the next harnesses.
-    const places = await w.agents.limitPlaces(thread.conversation)
+    const places = await w.agents.limitMoves.limitPlaces(thread.conversation)
     assert.deepEqual(places?.places.map((place) => place.place), ["claude:work", "codex", "grok"], JSON.stringify(places))
     assert.deepEqual(places?.places[0], { place: "claude:work", label: "work", why: "account", harness: "claude", account: "work" })
     assert.equal(places?.from, "personal")
@@ -103,7 +103,7 @@ try {
     assert.equal(w.live.snapshot(thread.conversation)!.requests.find((request) => request.id === waiting.id)?.retry?.at, later)
     assert.deepEqual(prompts(w, thread.conversation), ["claude"], `${choice}: nothing went before it`)
     // "Continue on work": the same harness, the other account, the message that waited goes now.
-    assert.ok(await w.agents.continueAt(thread.conversation, id(), "claude:work"), "the person continues on work")
+    assert.ok(await w.agents.limitMoves.continueAt(thread.conversation, id(), "claude:work"), "the person continues on work")
     await until("its turn on work", () => prompts(w, thread.conversation).length === 2)
     assert.equal(harnessOf(w, thread.conversation), "claude")
     assert.equal(accountOf(w, thread.conversation), "work", "it runs on work")
@@ -113,15 +113,15 @@ try {
     if (window) assert.equal(why, `you chose it when personal hit its ${window}`, `${choice}: the transcript names the window`)
     else assert.match(why ?? "", /^you chose it when personal ran out, until /, `${choice}: with no window named, when it's back`)
     // The way back: offered once personal has room, never taken by itself.
-    assert.deepEqual(await w.agents.backPlace(thread.conversation), { label: "personal", at: reset }, "offered at the reset, which is ahead")
+    assert.deepEqual(await w.agents.limitMoves.backPlace(thread.conversation), { label: "personal", at: reset }, "offered at the reset, which is ahead")
     delete accounts.claude[0]!.spentUntil
     await pause(1_200)
     assert.equal(accountOf(w, thread.conversation), "work", `${choice}: Mako doesn't take it back by itself`)
-    assert.deepEqual(await w.agents.backPlace(thread.conversation), { label: "personal", at: reset })
-    assert.ok(await w.agents.goBackNow(thread.conversation), "Back to personal")
+    assert.deepEqual(await w.agents.limitMoves.backPlace(thread.conversation), { label: "personal", at: reset })
+    assert.ok(await w.agents.limitMoves.goBackNow(thread.conversation), "Back to personal")
     assert.ok(events(w, thread.conversation).includes("Back on personal"), JSON.stringify(events(w, thread.conversation)))
     assert.equal(w.live.pinnedAccount(thread.conversation, "claude"), "personal")
-    assert.equal(await w.agents.backPlace(thread.conversation), undefined, "nothing more to offer")
+    assert.equal(await w.agents.limitMoves.backPlace(thread.conversation), undefined, "nothing more to offer")
     w.say(thread.conversation, "And the other one")
     await until("its next turn", () => prompts(w, thread.conversation).length === 3)
     assert.equal(accountOf(w, thread.conversation), "personal", "the next turn runs on personal again")
@@ -186,7 +186,7 @@ try {
     const thread = await w.apex("claude")
     w.say(thread.conversation, "Tidy the imports")
     await until("its wait", () => held(w, thread.conversation))
-    assert.ok(await w.agents.continueAt(thread.conversation, id(), "claude:work"))
+    assert.ok(await w.agents.limitMoves.continueAt(thread.conversation, id(), "claude:work"))
     await until("the new session's turn", () => prompts(w, thread.conversation).length === 3, 20_000)
     const launches = w.launches.filter((launch) => launch.conversation === thread.conversation)
     assert.equal(launches.at(-1)?.account, "work", "still on work")
@@ -210,11 +210,11 @@ try {
     const thread = await w.apex("claude")
     w.say(thread.conversation, "Count the warnings")
     await until("its wait", () => held(w, thread.conversation))
-    assert.ok(await w.agents.continueAt(thread.conversation, id(), "claude:work"))
+    assert.ok(await w.agents.limitMoves.continueAt(thread.conversation, id(), "claude:work"))
     await until("work", () => prompts(w, thread.conversation).length === 2)
-    assert.equal(await w.agents.backPlace(thread.conversation), undefined, "personal names no reset and has no room: nothing yet")
+    assert.equal(await w.agents.limitMoves.backPlace(thread.conversation), undefined, "personal names no reset and has no room: nothing yet")
     delete accounts.claude[0]!.spentUntil
-    assert.equal((await w.agents.backPlace(thread.conversation))?.label, "personal", "a reading with room offers it")
+    assert.equal((await w.agents.limitMoves.backPlace(thread.conversation))?.label, "personal", "a reading with room offers it")
     await w.close()
   }
   console.log("no reset known: Back to personal comes with the first reading that has room")
@@ -240,14 +240,14 @@ try {
     const thread = await w.apex("claude")
     w.say(thread.conversation, "Refactor the parser")
     await until("its wait", () => held(w, thread.conversation, reset))
-    assert.ok(await w.agents.continueAt(thread.conversation, id(), "claude:work"))
+    assert.ok(await w.agents.limitMoves.continueAt(thread.conversation, id(), "claude:work"))
     await until("its turn on work", () => prompts(w, thread.conversation).length === 2)
     delete accounts.claude[0]!.spentUntil
     await pause(800)
-    assert.equal(await w.agents.goBackNow(thread.conversation), false, "never mid-turn")
+    assert.equal(await w.agents.limitMoves.goBackNow(thread.conversation), false, "never mid-turn")
     release()
-    await until("the turn's end", async () => (await w.agents.backPlace(thread.conversation)) !== undefined)
-    assert.ok(await w.agents.goBackNow(thread.conversation))
+    await until("the turn's end", async () => (await w.agents.limitMoves.backPlace(thread.conversation)) !== undefined)
+    assert.ok(await w.agents.limitMoves.goBackNow(thread.conversation))
     await w.close()
   }
   console.log("a reset during a turn: Back to personal waits for that turn's end")
@@ -266,20 +266,20 @@ try {
     const thread = await w.apex("claude")
     w.say(thread.conversation, "Look at the logs")
     await until("its wait", () => held(w, thread.conversation, reset))
-    assert.ok(await w.agents.continueAt(thread.conversation, id(), "codex"), "the person continues on Codex")
+    assert.ok(await w.agents.limitMoves.continueAt(thread.conversation, id(), "codex"), "the person continues on Codex")
     await until("Codex", () => harnessOf(w, thread.conversation) === "codex" && prompts(w, thread.conversation).length === 2)
     assert.ok(events(w, thread.conversation).includes("Continued on Codex"), JSON.stringify(events(w, thread.conversation)))
     const later = Date.now() + 60_000
     accounts.claude[0]!.spentUntil = later
     await pause(500)
     const placed = w.store.journalPlacement(thread.conversation)!.thread
-    assert.equal(await w.agents.backPlace(thread.conversation), undefined, "at its limit again: nothing offered")
+    assert.equal(await w.agents.limitMoves.backPlace(thread.conversation), undefined, "at its limit again: nothing offered")
     assert.equal(w.store.finTurn(placed)?.back?.until, later, "it waits for that plan's next reset")
     await w.continueOn(thread.conversation, { kind: "move", move: { id: id(), to: { harness: "grok" } } })
     await until("the person's move", () => harnessOf(w, thread.conversation) === "grok")
     delete accounts.claude[0]!.spentUntil
     w.store.setFinBack(placed, { ...w.store.finTurn(placed)!.back!, until: Date.now() - 1 })
-    assert.equal(await w.agents.backPlace(thread.conversation), undefined)
+    assert.equal(await w.agents.limitMoves.backPlace(thread.conversation), undefined)
     assert.equal(w.store.finTurn(placed)?.back, undefined, "the person's own move stands: the way back goes")
     await w.close()
   }
@@ -316,7 +316,7 @@ try {
     const shown = w.agents.roster(apex.conversation).find((agent) => agent.child?.limitNotice?.waiting)?.child?.limitNotice
     assert.ok(shown, `${choice}: the notice stands, waiting, for its card`)
     assert.equal(shown.quiet, choice === "wait" ? true : undefined, `${choice}: quiet only under wait`)
-    const places = await w.agents.limitPlaces(apex.conversation, notice.id)
+    const places = await w.agents.limitMoves.limitPlaces(apex.conversation, notice.id)
     assert.equal(places?.places[0]?.place, "claude:work")
     assert.deepEqual(places?.waits?.map((wait) => wait.name), ["labels"], "each Fin waiting, by name, for its own click")
     // The Wait menu for this Fin: its own time, then the reset again.
@@ -324,15 +324,15 @@ try {
     const finWait = () => w.live.snapshot(fin)!.requests.find((request) => request.status === "held" && request.retry?.cause === "rate-limited")!.retry!
     const inAnHour = Date.now() + 60 * 60_000
     const press = id()
-    assert.equal(w.agents.waitUntil(apex.conversation, press, { kind: "at", at: inAnHour }, { notice: notice.id, waits: exact }), true, `${choice}: in 1 hour`)
+    assert.equal(w.agents.limitMoves.waitUntil(apex.conversation, press, { kind: "at", at: inAnHour }, { notice: notice.id, waits: exact }), true, `${choice}: in 1 hour`)
     assert.deepEqual([finWait().at, finWait().chosen], [inAnHour, inAnHour])
-    assert.equal(w.agents.waitUntil(apex.conversation, press, { kind: "at", at: inAnHour + 1 }, { notice: notice.id, waits: exact }), true, "the same press again answers as before")
+    assert.equal(w.agents.limitMoves.waitUntil(apex.conversation, press, { kind: "at", at: inAnHour + 1 }, { notice: notice.id, waits: exact }), true, "the same press again answers as before")
     assert.equal(finWait().at, inAnHour, "and changes nothing")
-    assert.equal(w.agents.waitUntil(apex.conversation, id(), { kind: "at", at: inAnHour }, { notice: notice.id, waits: [{ thread: exact[0]!.thread, request: "c0c0c0c0-0000-4000-8000-000000000000" }] }), false, "a wait it didn't show is never retimed")
-    assert.equal(w.agents.waitUntil(apex.conversation, id(), { kind: "reset" }, { notice: notice.id, waits: exact }), true)
+    assert.equal(w.agents.limitMoves.waitUntil(apex.conversation, id(), { kind: "at", at: inAnHour }, { notice: notice.id, waits: [{ thread: exact[0]!.thread, request: "c0c0c0c0-0000-4000-8000-000000000000" }] }), false, "a wait it didn't show is never retimed")
+    assert.equal(w.agents.limitMoves.waitUntil(apex.conversation, id(), { kind: "reset" }, { notice: notice.id, waits: exact }), true)
     assert.equal(finWait().at, reset + 30_000, "back to the reset")
     // One Fin's "Continue on work".
-    assert.ok(await w.agents.continueNext(apex.conversation, id(), { notice: notice.id, place: "claude:work", waits: places!.waits!.map(({ thread, request }) => ({ thread, request })) }))
+    assert.ok(await w.agents.limitMoves.continueNext(apex.conversation, id(), { notice: notice.id, place: "claude:work", waits: places!.waits!.map(({ thread, request }) => ({ thread, request })) }))
     await until("the Fin's turn on work", () => prompts(w, fin).length === 2)
     assert.equal(accountOf(w, fin), "work")
     assert.ok(events(w, fin).includes("Continued on work"), JSON.stringify(events(w, fin)))
@@ -379,8 +379,8 @@ try {
     const tree = w.store.journalPlacement(apex.conversation)!.thread
     await until("the notice", () => w.store.limitNotice(tree) !== undefined, 10_000)
     const notice = w.store.limitNotice(tree)!
-    const places = await w.agents.limitPlaces(apex.conversation, notice.id)
-    assert.ok(await w.agents.continueNext(apex.conversation, id(), { notice: notice.id, place: "codex", waits: places!.waits!.map(({ thread, request }) => ({ thread, request })) }))
+    const places = await w.agents.limitMoves.limitPlaces(apex.conversation, notice.id)
+    assert.ok(await w.agents.limitMoves.continueNext(apex.conversation, id(), { notice: notice.id, place: "codex", waits: places!.waits!.map(({ thread, request }) => ({ thread, request })) }))
     await until("it to finish on Codex", () => prompts(w, fin).length === 2 && w.agents.roster(apex.conversation)[0]?.child?.state?.kind === "ended")
     const child = ThreadIdSchema.parse(w.agents.roster(apex.conversation)[0]!.child!.thread)
     assert.equal(w.store.finTurn(child)?.back?.harness, "claude")
@@ -388,7 +388,7 @@ try {
     await until("it closed", () => w.store.edges().of(child)?.closedAt !== undefined)
     delete accounts.claude[0]!.spentUntil
     w.store.setFinBack(child, { ...w.store.finTurn(child)!.back!, until: Date.now() - 1 })
-    assert.equal(await w.agents.backPlace(fin), undefined)
+    assert.equal(await w.agents.limitMoves.backPlace(fin), undefined)
     assert.equal(w.store.finTurn(child)?.back, undefined, "a finished Fin's way back goes")
     assert.equal(harnessOf(w, fin), "codex", "a finished Fin stays where it ended")
     await w.close()

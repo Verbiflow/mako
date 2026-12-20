@@ -137,10 +137,10 @@ async function press(run: Run, apex: string): Promise<void> {
     const notice = tree ? run.world.store.limitNotice(tree) : undefined
     if (notice && !done) {
       done = true
-      void run.world.agents.limitPlaces(apex, notice.id).then((places) => {
+      void run.world.agents.limitMoves.limitPlaces(apex, notice.id).then((places) => {
         const place = places?.places[0]?.place
         if (!place || !places.waits?.length) { done = false; return }
-        return run.world.agents.continueNext(apex, randomUUID(), { notice: notice.id, place, waits: places.waits.map(({ thread, request }) => ({ thread, request })) }).then((went) => { if (!went) done = false })
+        return run.world.agents.limitMoves.continueNext(apex, randomUUID(), { notice: notice.id, place, waits: places.waits.map(({ thread, request }) => ({ thread, request })) }).then((went) => { if (!went) done = false })
       }, () => { done = false })
     }
     return elsewhere(run, run.harness).length > 0

@@ -1817,22 +1817,22 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     conversations.agents?.direct(conversation, input) ?? FINS_UNAVAILABLE)
   /** The person answering what one of an Apex's Fins asks them, from the Apex's Thread on any device (`Agents.respond`). */
   methods.handle("mako:agents-next-place", async (conversation: string, notice?: string) => {
-    const next = await conversations.agents?.nextPlace(conversation, notice)
+    const next = await conversations.agents?.limitMoves.nextPlace(conversation, notice)
     return next ? { label: next.label, harness: next.harness, ...(next.choice && { choice: next.choice }) } : null
   })
-  methods.handle("mako:agents-continue-next", async (conversation: string, id: string, choice?: LimitNoticeChoice) => await conversations.agents?.continueNext(conversation, id, choice) ?? false)
-  methods.handle("mako:agents-wait-until", (conversation: string, id: string, until: LimitWaitUntil, choice: LimitWaitChoice) => conversations.agents?.waitUntil(conversation, id, until, choice) ?? false)
+  methods.handle("mako:agents-continue-next", async (conversation: string, id: string, choice?: LimitNoticeChoice) => await conversations.agents?.limitMoves.continueNext(conversation, id, choice) ?? false)
+  methods.handle("mako:agents-wait-until", (conversation: string, id: string, until: LimitWaitUntil, choice: LimitWaitChoice) => conversations.agents?.limitMoves.waitUntil(conversation, id, until, choice) ?? false)
   /** Where a Thread a limit moved goes back to at the reset, when the person chose wait or ask (`Agents.backPlace`). */
-  methods.handle("mako:agents-back-place", async (conversation: string) => await conversations.agents?.backPlace(conversation) ?? null)
-  methods.handle("mako:agents-go-back", async (conversation: string) => await conversations.agents?.goBackNow(conversation) ?? false)
+  methods.handle("mako:agents-back-place", async (conversation: string) => await conversations.agents?.limitMoves.backPlace(conversation) ?? null)
+  methods.handle("mako:agents-go-back", async (conversation: string) => await conversations.agents?.limitMoves.goBackNow(conversation) ?? false)
   /** Every place the person can click to from a limit, for a Thread or a tree's notice (`Agents.limitPlaces`). */
-  methods.handle("mako:agents-limit-places", async (conversation: string, notice?: string) => await conversations.agents?.limitPlaces(conversation, notice) ?? null)
+  methods.handle("mako:agents-limit-places", async (conversation: string, notice?: string) => await conversations.agents?.limitMoves.limitPlaces(conversation, notice) ?? null)
   /** The person's click on a Thread held by a limit, to one of those places (`Agents.continueAt`). */
-  methods.handle("mako:agents-continue-at", async (conversation: string, id: string, place?: string) => await conversations.agents?.continueAt(conversation, id, place) ?? false)
+  methods.handle("mako:agents-continue-at", async (conversation: string, id: string, place?: string) => await conversations.agents?.limitMoves.continueAt(conversation, id, place) ?? false)
   /** The person moving a Thread to another of its harness's accounts, limit or not (`Agents.switchAccount`). */
-  methods.handle("mako:agents-switch-account", async (conversation: string, id: string, account: string) => await conversations.agents?.switchAccount(conversation, id, account) ?? false)
+  methods.handle("mako:agents-switch-account", async (conversation: string, id: string, account: string) => await conversations.agents?.limitMoves.switchAccount(conversation, id, account) ?? false)
   /** Before a message goes: whether its account is out, until when, and one with room (`Agents.accountRoom`). */
-  methods.handle("mako:agents-account-room", async (harness: string, account?: string) => await conversations.agents?.accountRoom(harness, account) ?? null)
+  methods.handle("mako:agents-account-room", async (harness: string, account?: string) => await conversations.agents?.limitMoves.accountRoom(harness, account) ?? null)
   methods.handle("mako:agents-respond", (conversation: string, input: AgentsRespondInput) =>
     conversations.agents?.respond(conversation, input) ?? FINS_UNAVAILABLE)
   methods.handle("mako:native-routing", () => conversations.nativeRouting())

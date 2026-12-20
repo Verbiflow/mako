@@ -165,12 +165,12 @@ function presser(world: AgentsWorld, apex: string): () => void {
         const tree = world.store.journalPlacement(apex)?.thread
         const notice = tree ? world.store.limitNotice(tree) : undefined
         if (!notice) continue
-        const places = await world.agents.limitPlaces(apex, notice.id)
+        const places = await world.agents.limitMoves.limitPlaces(apex, notice.id)
         const waits = places?.waits?.filter((wait) => !pressed.has(wait.request)) ?? []
         const place = places?.places[0]?.place
         if (!on || !place || !waits.length) continue
         for (const wait of waits) pressed.add(wait.request)
-        await world.agents.continueNext(apex, randomUUID(), { notice: notice.id, place, waits: waits.map(({ thread, request }) => ({ thread, request })) })
+        await world.agents.limitMoves.continueNext(apex, randomUUID(), { notice: notice.id, place, waits: waits.map(({ thread, request }) => ({ thread, request })) })
       } catch {
         // A world closing or restarting under the press: the next look reads it again.
       }
@@ -246,7 +246,7 @@ try {
     assert.match(edgeOf(r).tuned?.note ?? "", /waits for the reset/, "its start says it waits")
     const tree = r.world.store.journalPlacement(r.apex.conversation)!.thread
     await until("its tree's notice", () => r.world.store.limitNotice(tree) !== undefined, 10_000)
-    assert.equal((await r.world.agents.limitPlaces(r.apex.conversation, r.world.store.limitNotice(tree)!.id))?.places[0]?.place, "claude:work", "work is a click away")
+    assert.equal((await r.world.agents.limitMoves.limitPlaces(r.apex.conversation, r.world.store.limitNotice(tree)!.id))?.places[0]?.place, "claude:work", "work is a click away")
     await r.world.close()
   }
   console.log("at its start: an account at its limit holds the Fin where it was asked, its notice offering work")
@@ -491,7 +491,7 @@ try {
     await until("the Fin's move, said", () => r.world.live.session(r.fin())?.harness === "codex" && ran() === 1, 12_000)
     r.world.release(apex)
     await until("the Apex's own wait", () => r.world.live.snapshot(apex)?.requests.some((request) => request.status === "held" && request.retry?.cause === "rate-limited") === true, 12_000)
-    assert.ok(await r.world.agents.continueAt(apex, randomUUID(), "codex"), "the person moves the Apex too")
+    assert.ok(await r.world.agents.limitMoves.continueAt(apex, randomUUID(), "codex"), "the person moves the Apex too")
     await until("the Apex's own move", () => r.world.live.session(apex)?.harness === "codex", 12_000)
     await pause(3_500)
     assert.equal(ran(), 1, "the episode is said once, though the Apex read its reset to the millisecond")
@@ -529,9 +529,9 @@ try {
     assert.ok(!("refused" in r))
     const notice = () => r.world.agents.roster(r.apex.conversation).find((agent) => agent.child?.limitNotice)?.child?.limitNotice
     await until("the Fin held on the tree's notice", () => notice()?.waiting?.count === 1, 15_000)
-    const next = await r.world.agents.nextPlace(r.apex.conversation, notice()!.id)
+    const next = await r.world.agents.limitMoves.nextPlace(r.apex.conversation, notice()!.id)
     assert.equal(next?.label, "Codex", "the next place, a press away")
-    assert.equal(await r.world.agents.continueNext(r.apex.conversation, randomUUID(), next!.choice), true, "the press lands though Claude won't let go")
+    assert.equal(await r.world.agents.limitMoves.continueNext(r.apex.conversation, randomUUID(), next!.choice), true, "the press lands though Claude won't let go")
     await until("it moved", () => r.world.live.session(r.fin())?.harness === "codex", 12_000)
     await until("the notice gone", () => notice() === undefined)
     // Its process exits later, as the stuck one did, so the world's own close finds nothing left to wait for.
@@ -568,14 +568,14 @@ try {
     await until("the Fin held on the tree's notice", () => notice()?.waiting?.count === 1, 15_000)
     assert.deepEqual([notice()!.waiting!.at, notice()!.waiting!.resets], [RESET, true], "the notice names its reset, and that it goes on by itself then")
     assert.equal(r.world.agents.personAsk(r.apex.conversation), undefined, "nothing asks the person")
-    const next = await r.world.agents.nextPlace(r.apex.conversation, notice()!.id)
+    const next = await r.world.agents.limitMoves.nextPlace(r.apex.conversation, notice()!.id)
     assert.equal(next?.label, "Codex", "the next place, a press away")
-    assert.equal(await r.world.agents.continueNext(r.apex.conversation, randomUUID(), next!.choice), false, "a press that didn't land")
+    assert.equal(await r.world.agents.limitMoves.continueNext(r.apex.conversation, randomUUID(), next!.choice), false, "a press that didn't land")
     assert.equal(r.world.live.session(r.fin())?.harness, "claude", "it's where it was")
     await until("the Fin still held on the tree's notice", () => notice()?.waiting?.count === 1, 15_000)
     stuck = false
-    const again = await r.world.agents.nextPlace(r.apex.conversation, notice()!.id)
-    assert.equal(await r.world.agents.continueNext(r.apex.conversation, randomUUID(), again!.choice), true, "the press is the answer")
+    const again = await r.world.agents.limitMoves.nextPlace(r.apex.conversation, notice()!.id)
+    assert.equal(await r.world.agents.limitMoves.continueNext(r.apex.conversation, randomUUID(), again!.choice), true, "the press is the answer")
     await until("it moved", () => r.world.live.session(r.fin())?.harness === "codex", 12_000)
     await until("the notice gone", () => notice() === undefined)
     await r.world.close()
@@ -650,9 +650,9 @@ try {
     assert.equal(r.world.agents.personAsk(r.apex.conversation), undefined, "no question in the row's line")
     const notice = r.world.store.limitNotice(tree)!
     assert.equal(notice.line, said, "the line the digest, Needs you, the phone and the Inbox read is the same")
-    const places = await r.world.agents.limitPlaces(r.apex.conversation, notice.id)
+    const places = await r.world.agents.limitMoves.limitPlaces(r.apex.conversation, notice.id)
     assert.equal(places?.waits?.length, 2, "both Fins wait on it: the count its line says")
-    assert.ok(await r.world.agents.continueNext(r.apex.conversation, randomUUID(), { notice: notice.id, place: "codex", waits: places!.waits!.map(({ thread, request }) => ({ thread, request })) }), "Switch all")
+    assert.ok(await r.world.agents.limitMoves.continueNext(r.apex.conversation, randomUUID(), { notice: notice.id, place: "codex", waits: places!.waits!.map(({ thread, request }) => ({ thread, request })) }), "Switch all")
     await until("both on Codex", () => r.world.agents.roster(r.apex.conversation).every((agent) => (agent.child?.moved ?? "").startsWith("Continued on Codex")), 12_000)
     for (const agent of r.world.agents.roster(r.apex.conversation))
       assert.notEqual(agent.child?.state?.kind === "ended" ? agent.child.state.outcome : undefined, "failed", "never failed")
