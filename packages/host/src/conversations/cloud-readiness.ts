@@ -179,6 +179,11 @@ export type CloudReadinessOptions = {
   workingOf?(conversationId: string): WorkingThread | undefined
   /** Where a conversation stands (its live revision), or undefined when unknown: a round runs whenever it moved. */
   revision?(conversationId: string): number | undefined
+  /**
+   * This device's worktrees as they stand, a number that changes whenever one does (`ThreadStore.worktreesRevision`):
+   * a Thread's plan is worked out again when it or its conversation's revision moved, and reused otherwise.
+   */
+  places?(): number | undefined
   /** Whether a move of the Thread runs now: one on its way isn't kept ready (`CloudMoves.leaving`). */
   leaving(thread: string): boolean
   /** What a move of the Thread of `conversationId` would carry; throws, saying why, when it couldn't move. */
@@ -223,6 +228,11 @@ export class CloudReadiness {
   readonly #taken = new Map<string, number>()
   /** By local Thread: the conversation and its revision its last round brought up, and when. */
   readonly #broughtUp = new Map<string, { conversationId: string; revision: number; at: number }>()
+  /**
+   * By local Thread: the plan its last round worked out, with the revision and worktrees it was worked out from. A plan
+   * checks every worktree of this device (`assertMovePlace`), once every round of every Thread at work.
+   */
+  readonly #planned = new Map<string, { conversationId: string; revision: number; places: number; plan: ReadyPlan }>()
   /** By local Thread: a round asked for while one ran, run once it ends (the strongest cause asked). */
   readonly #again = new Map<string, { working: WorkingThread; cause: RoundCause }>()
   /** By conversation: a Thread whose turn wrote, until its turn's end takes its last checkpoint. */
@@ -470,6 +480,17 @@ export class CloudReadiness {
       Date.now() - last.at >= STILL_KEPT_MS
   }
 
+  /** What a move of `working` would carry: its last plan while its conversation and this device's worktrees stand. */
+  async #planOf(working: WorkingThread, revision: number | undefined): Promise<ReadyPlan> {
+    const places = this.#options.places?.()
+    const last = this.#planned.get(working.thread)
+    if (last && last.conversationId === working.conversationId && last.revision === revision && last.places === places) return last.plan
+    this.#planned.delete(working.thread)
+    const plan = await this.#options.plan(working.conversationId)
+    if (revision !== undefined && places !== undefined) this.#planned.set(working.thread, { conversationId: working.conversationId, revision, places, plan })
+    return plan
+  }
+
   #round(working: WorkingThread, cause: RoundCause): Promise<void> {
     const running = this.#rounds.get(working.thread)
     if (running) {
@@ -497,7 +518,7 @@ export class CloudReadiness {
     const revision = this.#options.revision?.(working.conversationId)
     let plan: ReadyPlan
     try {
-      plan = await this.#options.plan(working.conversationId)
+      plan = await this.#planOf(working, revision)
     } catch (error) {
       // A Thread that couldn't move (a tab outside its worktree, say) isn't kept ready; said once.
       this.#sayOnce(working.thread, "a Thread at work isn't kept ready to move", errorMessage({ error }))
