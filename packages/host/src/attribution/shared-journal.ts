@@ -1051,5 +1051,3 @@ function parseLine<T>(schema: z.ZodType<T>, text: string): z.ZodSafeParseResult<
   return schema.safeParse(json)
 }
 
-/** A write id unique across hosts. */
-export const writeId = (): string => randomUUID()

@@ -53,7 +53,7 @@ const apex: ApexEntry = { thread: "0b9c7f1e-4a3d-4c55-9a51-7d2f3e8c1a20", name: 
     const composer = personAsks(agents)
     const ids = Array.from({ length: after ? 20 : 60 }, (_, i) => String(i + (after ? 41 : 1))).sort()
     assert.equal(inboxCount(desk, []), ids.length)
-    assert.equal(webInboxCount([], phone, [], []), ids.length)
+    assert.equal(webInboxCount([], phone, [], [], {}, 1_000), ids.length)
     const latest = { ...parent, key: "latest", order: 2, elsewhere: "Studio", hydrated: true }
     const both = { ...acp, conversations: { review: parent, latest } }
     assert.equal(inboxModel(both).asks.find(row => row.kind === "fin")?.apex.conversation, "latest")

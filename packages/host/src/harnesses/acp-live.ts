@@ -1,5 +1,6 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process"
 import type { CommandGroupLedger } from "../base/command-groups.js"
+import type { BuildGate } from "../contracts/build-gate.js"
 import type { DiscoveryProcesses } from "./discovery-process.js"
 import type { ProjectTrust } from "./host.js"
 import type { ToolDelivery } from "./tool-delivery.js"
@@ -41,6 +42,8 @@ export interface AcpEngineDependencies {
   streams?: string
   /** Where calls that may write wait for their turn's checkpoint (`HarnessContext.writeHolds`). */
   writeHolds?: WriteHolds
+  /** Where a build the agent starts waits for room on the machine (`HarnessContext.builds`). */
+  builds?: BuildGate
   /** Where the groups an agent's commands lead are kept for the next host (`HarnessContext.commandGroups`). */
   commandGroups?: CommandGroupLedger
   /** Hears, once a session's agent answered `initialize`, whether its system prompt holds Mako's blocks (`ProviderAcpSource.systemPrompt`). */

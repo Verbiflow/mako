@@ -1,3 +1,4 @@
+import { BUILD_HOOK_SECONDS, type BuildGate } from "../../contracts/build-gate.js"
 import { HARNESS_TURN } from "../../contracts/live-actions.js"
 import type { ProviderFailureEvidence } from "../../contracts/provider-failure-evidence.js"
 import { providerCall, providerTextEvidence, providerExitEvidence, failureEvidenceOf, HostFailureError, ProviderFailureError } from "../../contracts/provider-failure.js"
@@ -220,6 +221,8 @@ export interface ClaudeSdkDependencies {
   outputs?: KeptOutputs
   /** Where each tool asks whether its turn's checkpoint holds the workspace yet (`HarnessContext.writeHolds`). */
   writeHolds?: WriteHolds
+  /** Where a build the agent starts waits for room on the machine (`HarnessContext.builds`). */
+  builds?: BuildGate
   /** Whether the person's own code runs in a session started with these options (`ClaudeSettingsReader.personCodeRuns`). */
   personCodeRuns?: (config: Options) => Promise<boolean>
 }
@@ -892,7 +895,7 @@ export function createClaudeSdkDriver(
         conversation: conversationId,
         notes: callNotes,
       }
-      const callHooks = claudeCallHooks(new CallBounds(conversationId), routing, dependencies.writeHolds && ((signal, mayWrite) => mayWrite ? dependencies.writeHolds!.beforeWrite(conversationId, signal) : dependencies.writeHolds!.beforeTool(conversationId, signal)))
+      const callHooks = claudeCallHooks(new CallBounds(conversationId), routing, dependencies.writeHolds && ((signal, mayWrite) => mayWrite ? dependencies.writeHolds!.beforeWrite(conversationId, signal) : dependencies.writeHolds!.beforeTool(conversationId, signal)), dependencies.builds && { gate: dependencies.builds, conversation: conversationId })
       let query: ClaudeQuery
       // The Agent SDK's package, which the first query of a host loads: traced apart from the query, which spawns.
       if (dependencies.loadSdk) await trace.step("sdk-load", () => dependencies.loadSdk!())
@@ -912,9 +915,10 @@ export function createClaudeSdkDriver(
             Stop: [...(config.hooks?.Stop ?? []), { hooks: [transcript.hook, ...options.finStop ? [claudeFinStop(options.finStop)] : []] }],
             PostCompact: [...(config.hooks?.PostCompact ?? []), { hooks: [decoder.hook] }],
             // Each call's exact bounds and the files it wrote, for attribution (`CallBounds`). A call that may write waits
-            // here for its turn's checkpoint, at most `BEFORE_CHECKPOINT_WAIT_MS`; the timeout, in seconds, stays well past
-            // that, so Claude Code never lets the call go on its own while it waits.
-            PreToolUse: [...(config.hooks?.PreToolUse ?? []), { hooks: [callHooks.pre], timeout: 30 }],
+            // here for its turn's checkpoint, at most `BEFORE_CHECKPOINT_WAIT_MS`, and a build for its slot, at most
+            // `BUILD_WAIT_MOST_MS`; the timeout, in seconds, stays past both, so Claude Code never lets the call go on its
+            // own while it waits.
+            PreToolUse: [...(config.hooks?.PreToolUse ?? []), { hooks: [callHooks.pre], timeout: BUILD_HOOK_SECONDS }],
             PostToolUse: [...(config.hooks?.PostToolUse ?? []), { hooks: [callHooks.post] }],
             PostToolUseFailure: [...(config.hooks?.PostToolUseFailure ?? []), { hooks: [callHooks.post] }],
             ...routing?.spawns && { SubagentStart: [...(config.hooks?.SubagentStart ?? []), { hooks: [claudeSubagentStart] }] },

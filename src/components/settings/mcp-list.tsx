@@ -63,6 +63,7 @@ function MakoServerRow({ server, busy }: { server: McpServerRecord; busy: boolea
       </div>
       {secrets.filter((secret) => !(server.signIn && secret === "Authorization")).map((secret) => <SecretLine key={secret} server={server.name} secret={secret} saved={!server.missing?.includes(secret)} busy={busy} />)}
       {server.signIn ? <SignInLine server={server.name} signedIn={server.signIn === "signed-in"} busy={busy} /> : null}
+      {listed?.shared !== undefined ? <SharedLine server={server.name} shared={listed.shared} busy={busy} /> : null}
     </div>
   )
 }
@@ -96,10 +97,26 @@ function SecretLine({ server, secret, saved, busy }: { server: string; secret: s
   )
 }
 
-/** The list's own entry for a record: its switch is the list's origin. */
-function listServer(server: McpServerRecord): { enabled: boolean; everyDevice: boolean } | undefined {
+/**
+ * A server Mako starts: one process on this device for every Thread, or one for each agent session. On by default for a
+ * server of every Thread; off for a project's, which starts in a Thread's checkout and may expect a single client.
+ */
+function SharedLine({ server, shared, busy }: { server: string; shared: boolean; busy: boolean }) {
+  return (
+    <div data-mcp-shared={server} className="mt-1.5 flex items-center gap-2">
+      <span className="min-w-0 flex-1">
+        <span className="block text-label text-muted-foreground">One copy for every Thread</span>
+        <span className="block text-label text-faint">{shared ? "One process on this device serves every agent." : "Each agent session starts its own."}</span>
+      </span>
+      <Toggle label={`One copy of ${server} for every Thread`} on={shared} disabled={busy} onChange={() => void mcp.changeList({ action: "share", name: server, shared: !shared })} />
+    </div>
+  )
+}
+
+/** The list's own entry for a record: its switches are the list's origin. `shared` only for a server Mako starts. */
+function listServer(server: McpServerRecord): { enabled: boolean; everyDevice: boolean; shared?: boolean } | undefined {
   const origin = server.origins.find((each) => each.provider === "mako")
-  return origin ? { enabled: origin.enabled !== false, everyDevice: origin.everyDevice === true } : undefined
+  return origin ? { enabled: origin.enabled !== false, everyDevice: origin.everyDevice === true, ...(origin.shared !== undefined && { shared: origin.shared }) } : undefined
 }
 
 type Kind = "command" | "url"

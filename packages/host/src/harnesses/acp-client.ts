@@ -1,9 +1,11 @@
 import type { Client, CreateElicitationRequest, CreateElicitationResponse, RequestPermissionRequest, SessionNotification } from "@agentclientprotocol/sdk"
 import { manualCompaction } from "@mako/sessions/events"
+import { z } from "zod"
 import { heavy } from "../base/heavy-packages.js"
 import { hostLog } from "../base/host-log.js"
 import { objectValue } from "../base/json-values.js"
 import { accessTierOfModeId, type AccessTier } from "../contracts/access.js"
+import { BUILD_WAIT_MOST_MS } from "../contracts/build-gate.js"
 import type { NativeApprovalIdentity } from "../contracts/approval-response.js"
 import type { JsonObject } from "../contracts/json.js"
 import type { NativeNotice } from "../contracts/native-activity.js"
@@ -38,7 +40,7 @@ export interface AcpClientContext {
   live: AcpLive
   source: ProviderAcpSource
   options: Pick<AdmittedStartOptions, "nativeCalls" | "conversationTools">
-  dependencies: Pick<AcpEngineDependencies, "writeHolds" | "attachments" | "trustedLate" | "projectTrust">
+  dependencies: Pick<AcpEngineDependencies, "writeHolds" | "builds" | "attachments" | "trustedLate" | "projectTrust">
   engine: AcpLiveEngine
   decoder: AcpDecoder
   /** Records a message on the launch's stream (`NativeStream.record`). */
@@ -61,6 +63,15 @@ export function acpClient(context: AcpClientContext) {
   const harness = live.harness
   // A state patch goes through `update`, which settles waiters once the turn ends.
   const sink = { ...engine.sink<never>(live, { effect: () => undefined }), patch: (patch: Partial<LiveSessionState>) => update(live, patch) }
+  /**
+   * An allowed command the agent asked about waits for a build slot before the answer lets it run: the ACP path for
+   * an agent whose hooks don't reach Mako. One whose hooks did took the slot there, and passes here at once.
+   */
+  const allowed = async (params: RequestPermissionRequest, optionId: string) => {
+    const line = acpShellLine(params.toolCall)
+    if (line && params.options.find((option) => option.optionId === optionId)?.kind.startsWith("allow")) await dependencies.builds?.enter(id, line, BUILD_WAIT_MOST_MS)
+    return { outcome: { outcome: "selected" as const, optionId } }
+  }
   const client: Client = {
     async requestPermission(params: RequestPermissionRequest) {
       record({ request: "session/request_permission", params })
@@ -87,18 +98,22 @@ export function acpClient(context: AcpClientContext) {
       const approved = acpAnsweredRequest(source.access, live.state.currentMode, request, params.toolCall.toolCallId)
       if (approved !== undefined) {
         hostLog("acp", "approved a call the access level covers", { harness, conversation: id, mode: live.state.currentMode, tool: params.toolCall.kind ?? params.toolCall.title ?? null })
-        return { outcome: { outcome: "selected" as const, optionId: approved } }
+        return allowed(params, approved)
       }
       const response = await engine.ask(live, request)
       const chosen = response.kind === "choice" ? response.optionId : null
       if (chosen === null) return { outcome: { outcome: "cancelled" as const } }
-      return { outcome: { outcome: "selected" as const, optionId: chosen } }
+      return allowed(params, chosen)
     },
     async extMethod(method: string, params: JsonObject) {
       // A call hook records nothing: it's Mako's, not the transcript's. It answers at once, but for a call that may
       // write, which waits for its turn's checkpoint where the turn holds writes.
       if (source.callHooks?.method === method && options.nativeCalls) {
         const answer = source.callHooks.answer(params, options.nativeCalls())
+        // A build waits for its slot before the checkpoint, so the checkpoint holds the workspace as it runs.
+        const shell = dependencies.builds && source.callHooks.shell?.(params)
+        if (shell && !shell.before) dependencies.builds?.ended(id, shell.command)
+        else if (shell && answer.decision !== "deny") await dependencies.builds?.enter(id, shell.command, BUILD_WAIT_MOST_MS)
         if (source.callHooks.writes?.holds(params, answer)) await dependencies.writeHolds?.beforeWrite(id, undefined, CALL_GATE_HOLD_MS)
         return answer
       }
@@ -439,4 +454,14 @@ async function askUser(
     questions,
   }
   return engine.ask(live, request)
+}
+
+/** What an `execute` call's input carries by ACP's convention: its command, as one line or its words. */
+const ExecuteInput = z.lazy(() => z.object({ command: z.union([z.string(), z.array(z.string())]) }).loose())
+
+/** The command an agent asks to run (`kind: "execute"`), as one line; undefined for any other call. */
+function acpShellLine(toolCall: RequestPermissionRequest["toolCall"]): string | undefined {
+  if (toolCall.kind !== "execute") return undefined
+  const command = ExecuteInput.safeParse(toolCall.rawInput).data?.command
+  return Array.isArray(command) ? command.join(" ") : command
 }

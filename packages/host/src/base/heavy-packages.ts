@@ -23,8 +23,11 @@ const own = {
   mcpStdio: lazyPackage("@modelcontextprotocol/sdk stdio server (mako mcp)", () =>
     Promise.all([import("@modelcontextprotocol/sdk/server/mcp.js"), import("@modelcontextprotocol/sdk/server/stdio.js")])
       .then(([{ McpServer }, { StdioServerTransport }]) => ({ McpServer, StdioServerTransport }))),
-  /** MCP's client SDK on stdio, for a server on Mako's list that the host starts (`tools/mcp-proxy.ts`). */
-  mcpStdioClient: lazyPackage("@modelcontextprotocol/sdk stdio client", () => import("@modelcontextprotocol/sdk/client/stdio.js")),
+  /** MCP's stdio client and low-level HTTP server, for a stdio server the host runs once for every grant (`tools/mcp-shared.ts`). */
+  mcpShared: lazyPackage("@modelcontextprotocol/sdk shared stdio server", () => Promise.all([
+    import("@modelcontextprotocol/sdk/client/index.js"), import("@modelcontextprotocol/sdk/client/stdio.js"), import("@modelcontextprotocol/sdk/server/index.js"),
+    import("@modelcontextprotocol/sdk/server/streamableHttp.js"), import("@modelcontextprotocol/sdk/types.js"),
+  ]).then(([client, stdio, server, http, types]) => ({ ...client, ...stdio, ...server, ...http, ...types }))),
   /** MCP's OAuth client steps, for the person's sign-in to a server Mako serves (`tools/mcp-oauth.ts`). */
   mcpAuth: lazyPackage("@modelcontextprotocol/sdk OAuth client", () => import("@modelcontextprotocol/sdk/client/auth.js")),
   /** MCP's client SDK on every transport, for the person's servers Mako lists and calls for a harness with a tool budget (`tools/tool-overflow.ts`). */

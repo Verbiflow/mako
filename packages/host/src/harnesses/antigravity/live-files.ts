@@ -190,8 +190,9 @@ export class AgyLiveFiles implements AcpLiveFiles {
   }
 
   /**
-   * The log of the process that runs the session: with `--process-per-session` a worker's
-   * (`acp-worker-<time>-<pid>.log`), else the server's, the one written since the launch that names the session.
+   * The log of the process that runs the session: the server's, the one written since the launch that names the
+   * session, or a worker's (`acp-worker-<time>-<pid>.log`) where agy ran with `--process-per-session`, as Mako did
+   * before 2026-12-20.
    */
   private async findLog(): Promise<{ path: string; offset: number } | undefined> {
     const folder = join(this.root, "log")

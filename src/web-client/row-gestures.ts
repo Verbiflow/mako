@@ -44,10 +44,10 @@ export function swipeRelease({ offset, velocity, width, actions = ACTION_PX }: {
 let openRow: { row: HTMLElement; close: () => void } | undefined
 
 export interface RowGestureHandlers {
-  /** A tap: the finger lifted where it came down, soon. */
-  onTap(): void
-  /** Held still for half a second: the row's menu. */
-  onHold(): void
+  /** A tap: the finger lifted where it came down, soon. Absent, a tap is left to what's under the finger (a card's buttons). */
+  onTap?: (() => void) | undefined
+  /** Held still for half a second: the row's menu. Absent, holding does nothing. */
+  onHold?: (() => void) | undefined
   /** Swiped all the way, or its action tapped: called once the row has slid out and closed its gap. */
   onArchive(): void
   /** Its Done tapped: the row shuts and the Thread is read, kept in the list. Absent, the row offers Archive alone. */
@@ -130,13 +130,13 @@ export function useRowGestures(container: RefObject<HTMLElement | null>, row: Re
       velocity.add(touch.from, event.timeStamp)
       // Another row left open shuts as this one is touched; touching this one while open only shuts it.
       if (openRow && openRow.row !== front) openRow.close()
-      if (touch.from !== 0) return
+      if (touch.from !== 0 || !latest.current.onHold) return
       box.setAttribute("data-held", "")
       holdTimer = setTimeout(() => {
         held = true
         box.removeAttribute("data-held")
         holdTimer = undefined
-        latest.current.onHold()
+        latest.current.onHold?.()
       }, HOLD_MS)
     }
     const move = (event: TouchEvent) => {
@@ -174,10 +174,13 @@ export function useRowGestures(container: RefObject<HTMLElement | null>, row: Re
         return
       }
       if (mode === "scroll" || event.timeStamp - began.at > TAP_MS) return
+      const tap = latest.current.onTap
+      // A row open on its action shuts on a tap; a card with buttons of its own takes its taps itself.
+      if (began.from === 0 && !tap) return
       // A tap: its click is the lift's, so a row redrawn under the finger (a timer, a status) still opens.
       if (event.cancelable) event.preventDefault()
       if (began.from !== 0) settle(0)
-      else latest.current.onTap()
+      else tap?.()
     }
     const cancel = () => {
       stopHold()
@@ -185,6 +188,7 @@ export function useRowGestures(container: RefObject<HTMLElement | null>, row: Re
       touch = undefined
     }
     const menu = (event: Event) => {
+      if (!latest.current.onHold) return
       event.preventDefault()
       stopHold()
       latest.current.onHold()

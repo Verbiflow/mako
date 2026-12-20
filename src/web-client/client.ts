@@ -7,6 +7,7 @@ import type { WebConversations } from "./conversations"
 import { ARCHIVE_PLANS, Gateway, type WebAccount, type WebConnection } from "./gateway"
 import { WebPush } from "./push"
 import { loadReadState } from "./read-state"
+import { loadDismissed } from "./dismissed-asks"
 import { LONG_RETURN_ANSWER_MS, RETURNED_EVENT, watchReturns, type Returned, type ReturnKind } from "./resume"
 import { setWakeDriver } from "@/lib/wake-device"
 import { setShareBridge } from "@/state/thread-shares"
@@ -65,6 +66,7 @@ export class WebClient {
     this.#stops.push(gateway.onSignedOut(() => this.preferences.stop()))
     this.list.followPreferences(this.preferences)
     loadReadState(who.account.id)
+    loadDismissed(who.account.id)
     this.push = new WebPush(gateway)
   }
 

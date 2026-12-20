@@ -32,9 +32,15 @@ const AGY_HOOKS_VERIFIED = { version: "1.5.22", how: "`npm run harness:layer -- 
  * later keep a Google sign-in's conversations in `antigravity-cli` without it, where Mako read `antigravity-acp`, so a
  * Google sign-in's conversation wasn't found to reopen. It's the account's folder (`agyDataDirectory`), or the folder
  * beside it a launch runs in while another agy runs there (`claimAgyRunDirectory`).
+ *
+ * No `--process-per-session`: Mako already runs one `agy acp` per conversation, and the flag made agy start an `acp
+ * --worker` for each session beside it, two per conversation. Without it agy runs the session in its own process: 8
+ * conversations against the scripted model on agy 1.5.32 (2026-12-20) held 880 MB at rest instead of 2,350 MB, in 8
+ * processes instead of 24, and took a third of the CPU to open (`scripts/bench-harness-sessions.ts antigravity 8`;
+ * `docs/providers.md`, "Processes a conversation runs").
  */
 export function agyArgs(env: NodeJS.ProcessEnv = {}, directory = agyDataDirectory(env)): string[] {
-  return ["acp", "--process-per-session", "--app-data-dir", directory]
+  return ["acp", "--app-data-dir", directory]
 }
 /**
  * agy on Agent Platform (Application Default Credentials) stops reaching its model 60 minutes into a process: from then
@@ -131,7 +137,7 @@ export const antigravityAcp: ProviderAcpSource = {
   layer: {
     instructions: { kind: "native", via: "system-append", how: "`_meta.antigravity.systemPrompt.append` on each session request, where the agent's `initialize` offers it; Mako's note otherwise", inUse: true, verified: { version: "1.5.16", how: "its `initialize` advertised `systemPrompt.append`, in a scratch home" } },
     toolServing: { kind: "native", via: "http-mcp", how: "HTTP MCP servers on each ACP session request, the grant as a bearer header, each named in `_meta.antigravity.eagerMcpServers` so agy 1.5.26 and later offer their tools in full; agy names a server's tools `mcp_<server>_<tool>`", inUse: true, verified: { version: "1.5.30", how: "`npm run harness:layer` and `npx tsx scripts/probe-mako-tools-seen.ts antigravity`, 2026-12-12: its model was offered all 56 of Mako's tools with their descriptions and its call reached Mako's server; on 1.5.28, 2026-12-10, all 55; on 1.5.26, 2026-12-08, all 53; on 1.5.22, 2026-12-02, both servers' tools" } },
-    environment: { kind: "native", via: "process-env", how: "the `agy acp` process's environment, which its per-session workers and their commands inherit", inUse: true },
+    environment: { kind: "native", via: "process-env", how: "the `agy acp` process's environment, which its sessions' commands inherit", inUse: true },
     removal: { kind: "fallback", via: "words", loses: "Native tools stay available." },
     interception: { kind: "native", via: "pre-tool-hook", how: "the PreToolUse command hook of Mako's `hooks.json`, posting each shell, MCP and other writing call to Mako: a refusal is the call's error; a note goes to the model's next request through PostInvocation", inUse: true, verified: AGY_HOOKS_VERIFIED },
     subagents: { kind: "fallback", via: "words", loses: "Mako declares no agy subagent of its own: its Fins are named in its instructions, and its `invoke_subagent`, `swarm` `add` and `run_workflow` are refused by Mako's hook pointing at them (`nativeRouting`)." },

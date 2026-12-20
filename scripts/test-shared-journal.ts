@@ -16,6 +16,8 @@ import { HostJobs } from "@mako/host/base/host-jobs"
 import type { LiveBatch } from "@mako/host/contracts/live-conversations"
 import { openAttribution, type Attribution, type TreeWatcher } from "@mako/host/attribution/index"
 import { SHARED_FORMAT, SharedJournal, ownerAddress, sharedJournalFolder, type JournalWrites, type OwnedJournal } from "@mako/host/attribution/shared-journal"
+import { JournalStore } from "@mako/host/attribution/journal-store"
+import { hunks, storedView } from "@mako/host/attribution/queries"
 import { ranOut } from "./lib/ran-out.ts"
 import { removeScratch } from "./lib/remove-scratch.mjs"
 
@@ -87,8 +89,27 @@ async function until(what: string, check: () => boolean, ms = 10_000): Promise<v
   }
 }
 
+function readHunks(journal: Attribution, repo: string) {
+  const store = JournalStore.open(journal.sharing().path, { device: "test", readOnly: true })
+  try {
+    return hunks(storedView(store), repo)
+  } finally {
+    store.close()
+  }
+}
+
+function certainties(journal: Attribution) {
+  const store = JournalStore.open(journal.sharing().path, { device: "test", readOnly: true })
+  try {
+    return store.certaintyMix()
+  } finally {
+    store.close()
+  }
+}
+
+// Read from the journal's file, as a host that follows it does.
 const authorOf = (journal: Attribution, repo: string, path: string) =>
-  journal.hunks(repo).find((hunk) => hunk.path === path)?.writers.map((writer) => `${writer.certainty}${"thread" in writer && writer.thread ? `:${writer.thread}` : ""}`)
+  readHunks(journal, repo).find((hunk) => hunk.path === path)?.writers.map((writer) => `${writer.certainty}${"thread" in writer && writer.thread ? `:${writer.thread}` : ""}`)
 
 // On Windows an owner listens on a pipe it draws and proves itself on, published under its family's name
 // (`@mako/lazy/private-pipe`): a bare socket on the address itself, as this case's stand-in makes or opens, is nothing a
@@ -99,7 +120,7 @@ if (process.argv[2] === "owner-child") {
   // A host in its own process, to be killed outright.
   const [, , , userRoot, repo] = process.argv
   const journal = await host(userRoot!, repo!, "TC", handWatcher().watch, "child")
-  process.stdout.write(`role:${journal.status().sharing.role}\n`)
+  process.stdout.write(`role:${journal.sharing().role}\n`)
   setInterval(() => undefined, 60_000)
 } else {
   test("two hosts on one device keep one journal: a follower's agent is heard as its own, its Mako writes as Mako's, and the next owner keeps its running turn", async () => {
@@ -109,10 +130,10 @@ if (process.argv[2] === "owner-child") {
     const owner = await host(userRoot, repo, "TA", watcher.watch, "installed")
     const follower = await host(userRoot, repo, "TB", watcher.watch, "dev")
     try {
-      assert.equal(owner.status().sharing.role, "owner")
-      assert.equal(follower.status().sharing.role, "follower")
-      assert.equal(follower.status().sharing.owner?.label, "installed")
-      await until("the owner hears its follower", () => owner.status().sharing.followers.some((one) => one.label === "dev"))
+      assert.equal(owner.sharing().role, "owner")
+      assert.equal(follower.sharing().role, "follower")
+      assert.equal(follower.sharing().owner?.label, "installed")
+      await until("the owner hears its follower", () => owner.sharing().followers.some((one) => one.label === "dev"))
 
       // The follower's Thread edits a file; only the owner watches, so only the follower's word makes it TB's.
       const path = join(repo, "a.ts")
@@ -125,7 +146,7 @@ if (process.argv[2] === "owner-child") {
       await follower.settled()
       assert.deepEqual(authorOf(owner, repo, "a.ts"), ["exact:TB"], "the owner's journal has TB's edit as TB's")
       assert.deepEqual(authorOf(follower, repo, "a.ts"), ["exact:TB"], "the follower reads the same from the file")
-      assert.deepEqual(follower.partition(repo, "TB").files.map((file) => file.path), ["a.ts"], "a move of TB takes it")
+      assert.deepEqual((await follower.partitionOffLoop(repo, "TB")).files.map((file) => file.path), ["a.ts"], "a move of TB takes it")
 
       // A write of the follower's own Mako (a worktree move) is Mako's, not an agent's.
       const moved = join(repo, "b.ts")
@@ -135,11 +156,11 @@ if (process.argv[2] === "owner-child") {
       await follower.settled()
       writing.end()
       await follower.settled()
-      assert.equal(owner.status().entries.byCertainty.mako, 1, "the follower's own write is Mako's")
+      assert.equal(certainties(owner).get("mako"), 1, "the follower's own write is Mako's")
 
       // The owner quits; the follower takes over, and TB's turn, still running, still counts.
       await owner.close()
-      await until("the follower owns the journal", () => follower.status().sharing.role === "owner")
+      await until("the follower owns the journal", () => follower.sharing().role === "owner")
       const later = join(repo, "c.ts")
       writeFileSync(later, "export const c = 2\n")
       watcher.emit(later)
@@ -166,7 +187,7 @@ if (process.argv[2] === "owner-child") {
       child.stdout.on("data", (chunk: string) => { output += chunk })
       await until("the child owns the journal", () => output.includes("role:owner"), 20_000)
       follower = await host(userRoot, repo, "TB", watcher.watch, "dev")
-      assert.equal(follower.status().sharing.role, "follower")
+      assert.equal(follower.sharing().role, "follower")
       follower.live(batch("TB", { sessionChanges: { status: "running" } }))
       await follower.track(repo)
       await follower.settled()
@@ -175,9 +196,9 @@ if (process.argv[2] === "owner-child") {
       const journal = follower
       // A lock the kernel didn't free is waited on for 30 s (`unansweredMs`) and then left, the follower keeping a
       // journal of its own; so the follower owning it shows the lock went with the process.
-      const { waits } = await ranOut(() => until("the follower owning the journal or keeping its own", () => ["owner", "private"].includes(journal.status().sharing.role), 40_000))
+      const { waits } = await ranOut(() => until("the follower owning the journal or keeping its own", () => ["owner", "private"].includes(journal.sharing().role), 40_000))
       assert.deepEqual(waits.filter((ms) => ms >= 1_000), [], "it looks again at once and again, with no long wait between")
-      assert.equal(journal.status().sharing.role, "owner", "the follower took the lock the kernel freed, not its own journal after waiting out the dead owner's")
+      assert.equal(journal.sharing().role, "owner", "the follower took the lock the kernel freed, not its own journal after waiting out the dead owner's")
 
       const path = join(repo, "a.ts")
       writeFileSync(path, "export const a = 3\n")
@@ -259,7 +280,7 @@ if (process.argv[2] === "owner-child") {
       removeScratch(isolatedRoot)
     }
     try {
-      assert.equal(journal.status().sharing.role, "owner")
+      assert.equal(journal.sharing().role, "owner")
       // The journal opens before its roots catch up.
       await journal.settled()
       assert.deepEqual(authorOf(journal, repo, "a.ts"), ["exact:TA"], "what the old journal knew is kept")

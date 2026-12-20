@@ -341,6 +341,8 @@ const client: WebClient = Object.assign(Object.create(WebClient.prototype), {
         if (acpStore.get().activeKey === session.row.conversation) acp.deactivate()
       }
     },
+    // A waiting card reads its Session in place (`WebConversations.peek`); the fixture reads one only when it's opened.
+    peek: () => () => undefined,
     followSteps: () => () => undefined,
     followMac: () => () => undefined,
     wake: () => undefined,

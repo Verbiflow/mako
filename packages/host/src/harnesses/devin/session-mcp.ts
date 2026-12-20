@@ -1,3 +1,4 @@
+import { BUILD_HOOK_SECONDS, buildWaitUrl } from "../../contracts/build-gate.js"
 import { z } from "zod"
 import {
   mkdir,
@@ -172,9 +173,14 @@ const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`
  */
 function withDevinGate(hooks: z.infer<typeof DevinSettings>[string] | undefined, gate: { url: string; authorization: string }, holdsWrites: boolean) {
   const own = z.record(z.string(), z.array(z.json())).catch({}).parse(hooks ?? {})
-  const hook = (event: "pre" | "post") => ({
-    matcher: event === "post" ? `^${DEVIN_SHELL}$` : holdsWrites ? DEVIN_WRITE_MATCHER : DEVIN_ROUTED_MATCHER,
-    hooks: [{ type: "command", command: `curl -s -m 8 -X POST --data-binary @- -H ${quote(`Authorization: ${gate.authorization}`)} ${quote(`${gate.url}/${event}`)}`, timeout: 10 }],
-  })
+  // The hook before a call may be held while a build waits for room (`BuildGate`), so it says how long and waits that long.
+  const hook = (event: "pre" | "post") => {
+    const seconds = event === "pre" ? BUILD_HOOK_SECONDS : 8
+    const url = event === "pre" ? buildWaitUrl(`${gate.url}/pre`) : `${gate.url}/post`
+    return {
+      matcher: event === "post" ? `^${DEVIN_SHELL}$` : holdsWrites ? DEVIN_WRITE_MATCHER : DEVIN_ROUTED_MATCHER,
+      hooks: [{ type: "command", command: `curl -s -m ${seconds} -X POST --data-binary @- -H ${quote(`Authorization: ${gate.authorization}`)} ${quote(url)}`, timeout: seconds + 2 }],
+    }
+  }
   return { ...own, PreToolUse: [...own.PreToolUse ?? [], hook("pre")], PostToolUse: [...own.PostToolUse ?? [], hook("post")] }
 }
