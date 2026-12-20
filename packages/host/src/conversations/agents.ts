@@ -1402,7 +1402,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       rootOf: (thread) => this.rootOf(thread),
       harnessOf: (edge) => this.harnessOf(edge),
       harnessLabel: (harness) => this.deps.harnessLabel(harness),
-      notice: (conversation, apex, notice) => this.wakes.notice(conversation, apex, notice),
+      notice: (conversation, notice) => this.wakes.notice(conversation, notice),
       ...(deps.changedFiles && { changedFiles: (child, cwd) => deps.changedFiles!(child, cwd) }),
       generation: this.generation,
       now: () => this.now(),
@@ -3813,7 +3813,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       ownerGeneration: this.generation,
       at: this.now(),
     }
-    this.wakes.notice(conversation, this.rootOf(start.lead.thread), { id: `notice:${report.id}`, report, ...(start.wake && { wake: start.wake }), label: `"${start.name}" (${this.deps.harnessLabel(start.harness)})`, fin: { name: start.name, harness: start.harness }, from })
+    this.wakes.notice(conversation, { id: `notice:${report.id}`, report, ...(start.wake && { wake: start.wake }), label: `"${start.name}" (${this.deps.harnessLabel(start.harness)})`, fin: { name: start.name, harness: start.harness }, from })
   }
 
   async link(caller: AgentCaller, input: AgentsLinkInput): Promise<AgentsLinkResult> {
@@ -5000,7 +5000,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
     if (mail.kind === "answer") {
       const kept = store.keepApexMessage({ ...record, notification: true, mail: { ...meta, kind: "answer" }, reply: { status: "done", summary: mail.text, from: from.session, at: now } })
-      this.wakes.notice(front, this.rootOf(thread), { id: `notice:${REPLY_PREFIX}mail:${mail.id}`, report: { id: `${REPLY_PREFIX}mail:${mail.id}`, child: from.thread, status: "done", summary: mail.text, ownerGeneration: this.generation, at: now }, label: kept.message.label, fin: { name: mail.from.name }, from: from.session, reply: true })
+      this.wakes.notice(front, { id: `notice:${REPLY_PREFIX}mail:${mail.id}`, report: { id: `${REPLY_PREFIX}mail:${mail.id}`, child: from.thread, status: "done", summary: mail.text, ownerGeneration: this.generation, at: now }, label: kept.message.label, fin: { name: mail.from.name }, from: from.session, reply: true })
       store.settleApexMessage(request, now)
       hostLog("apex-mail", "answer heard", { id: mail.id, re: mail.re, conversation: front })
       return { heard: true }
@@ -7597,7 +7597,7 @@ export class Agents implements AgentOperations, ConversationChildren {
         ownerGeneration: this.generation,
         at: this.now(),
       }
-      this.wakes.notice(apex, this.rootOf(edge.parent), {
+      this.wakes.notice(apex, {
         id: `notice:owed:${owed.request.id}`, report, label: `"${edge.name}" (${this.deps.harnessLabel(this.harnessOf(edge))})`,
         fin: { name: edge.name, harness: this.harnessOf(edge) }, from: this.store()!.thread(edge.child)?.sessions[0] ?? edge.parentSession,
         unanswered: { request: owed.request.id, at: owed.at, turns: owed.turns, line },
@@ -8579,12 +8579,12 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
     const route = report.retainsQuestion && this.askOn(edge, report) === "lead" ? this.decisionRoute(edge) : edge
     const conversation = this.frontOf(route.parent, route.parentSession)
-    if (conversation && (read === "in-order" || this.deps.live.held(conversation))) return this.wakes.notice(conversation, this.rootOf(edge.parent), notice)
+    if (conversation && (read === "in-order" || this.deps.live.held(conversation))) return this.wakes.notice(conversation, notice)
     // A report (`off-the-call`) whose Apex's conversation isn't in memory: it's read in off this call, on a reader, and
     // the notice follows. Read in here, a report read the Apex's whole journal on the loop. Kept unheard in the store
     // meanwhile, so a host that stops first sends it on its start. A starting host's notices (`resume`) go in order
     // with the rest of what it resumes: one that came after its Apex's wakes resumed was never heard.
-    if (conversation) return this.wakes.noticeWhen(this.deps.live.readIn([conversation]), conversation, this.rootOf(edge.parent), notice)
+    if (conversation) return this.wakes.noticeWhen(this.deps.live.readIn([conversation]), conversation, notice)
     // An Apex whose turns a process Mako didn't start runs: the report waits unheard in the store until that process ends.
     const apex = this.store()!.edges().of(edge.parent)
     if (!apex?.run) return
@@ -8685,7 +8685,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     try {
       await this.deps.startLive(run.harness, ref.cwd, { conversationId, resume: run.nativeId, threadPath: path })
       hostLog("agents", "held message released", { child: edge.child, notices: notices.length, conversation: conversationId })
-      for (const notice of notices) this.wakes.notice(conversationId, this.rootOf(edge.child), notice)
+      for (const notice of notices) this.wakes.notice(conversationId, notice)
     } catch (error) {
       hostWarn("agents", "a held message could not start its turn; it waits for the next start", { child: edge.child, error: errorMessage({ error }) })
     } finally {
@@ -9438,7 +9438,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       ownerGeneration: this.generation,
       at: this.now(),
     }
-    this.wakes.notice(front, this.rootOf(edge.parent), {
+    this.wakes.notice(front, {
       id: `notice:${report.id}`,
       report,
       label: `"${edge.name}" (${this.deps.harnessLabel(harness)})`,
@@ -9533,7 +9533,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       ownerGeneration: this.generation,
       at: this.now(),
     }
-    this.wakes.notice(front, this.rootOf(apex), {
+    this.wakes.notice(front, {
       id: `notice:${report.id}`,
       report,
       label: label(fin),
@@ -11731,8 +11731,8 @@ export class Agents implements AgentOperations, ConversationChildren {
       from: reply.from,
       reply: true,
     }
-    if (read === "in-order" || this.deps.live.held(front)) return this.wakes.notice(front, this.rootOf(ask.sender.thread), notice)
-    this.wakes.noticeWhen(this.deps.live.readIn([front]), front, this.rootOf(ask.sender.thread), notice)
+    if (read === "in-order" || this.deps.live.held(front)) return this.wakes.notice(front, notice)
+    this.wakes.noticeWhen(this.deps.live.readIn([front]), front, notice)
   }
 
   /** A message to another Apex is settled: its reply is in its sender's queue, or it's owed none. */

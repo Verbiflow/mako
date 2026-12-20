@@ -149,7 +149,7 @@ function pacedFins(run: { holds: boolean; turnMs: number; finishes: number[]; ho
       // A cap that scales with the Fins still at work is read as each result comes.
       if (run.holdFor) wakes = new AgentWakes({ ...deps, holdMs: run.holdFor(working()) })
       reported.set(fins[at]!.id, clock)
-      wakes.notice("apex", "", fins[at]!)
+      wakes.notice("apex", fins[at]!)
       // Its own turn ends with its report, so its Fin's state moves: the host reads its Apex's unsent digests again.
       wakes.refresh("apex")
     }
@@ -210,7 +210,7 @@ try {
     const wakes = new AgentWakes(f.deps)
     // The first report to an idle Apex goes at once, not after the two seconds of a burst that may never come.
     const alone = notice()
-    wakes.notice("apex", "", alone)
+    wakes.notice("apex", alone)
     assert.equal(f.entries.length, 1)
     assert.equal(f.entries[0]!.hold, undefined, "an idle Apex's first digest goes at once")
     assert.deepEqual(f.delivered, [alone.report.id], "heard once it's in the queue")
@@ -219,7 +219,7 @@ try {
     ready = "queue"
     clock += 100
     const during = [notice(), notice()]
-    for (const each of during) wakes.notice("apex", "", each)
+    for (const each of during) wakes.notice("apex", each)
     assert.equal(f.entries.length, 2, "the rest of a burst is one digest, not one a report")
     assert.equal(f.entries[1]!.hold, undefined, "a busy Apex's digest waits for its turn's end, unheld")
     assert.deepEqual(f.entries[1]!.notices.map((each) => each.id), during.map((each) => each.id))
@@ -231,15 +231,15 @@ try {
     const went = clock
     clock += 300
     const first = notice()
-    wakes.notice("apex", "", first)
+    wakes.notice("apex", first)
     assert.equal(f.entries.length, 3)
     assert.deepEqual(f.entries[2]!.hold, { at: went + WAKE_COALESCE_MS }, "right after a digest went, the next is held until the window after it")
     const second = notice("blocked")
-    wakes.notice("apex", "", second)
+    wakes.notice("apex", second)
     assert.equal(f.entries.length, 3, "a burst is one digest")
     assert.deepEqual(f.entries[2]!.notices.map((each) => each.id), [first.id, second.id])
     assert.match(f.entries[2]!.text, /1 needs a decision:[\s\S]*1 finished:/, "decisions first")
-    wakes.notice("apex", "", second)
+    wakes.notice("apex", second)
     assert.equal(f.entries[2]!.notices.length, 2, "a notice heard twice is one")
     // Every report is in exactly one digest: none lost, none twice.
     assert.deepEqual(f.entries.flatMap((entry) => entry.notices.map((each) => each.id)).sort(), [alone, ...during, first, second].map((each) => each.id).sort())
@@ -248,7 +248,7 @@ try {
     // A notice a digest carries already, sent or not, is its own receipt: a new host's re-notice of it queues nothing.
     f.entries[0]!.sent = clock
     const again = new AgentWakes(f.deps)
-    again.notice("apex", "", second)
+    again.notice("apex", second)
     assert.equal(f.entries.length, 1, "a carried notice is heard, not queued again")
     f.entries[0]!.sent = undefined
     assert.equal(wakes.withdraw("apex", second.id), true)
@@ -257,16 +257,16 @@ try {
     assert.equal(f.entries[0]!.canceled, true, "the last one takes it back")
     // A result the Apex waited for waits only its own short window after the last digest went.
     f.entries[0]!.sent = clock
-    wakes.notice("apex", "", notice("done", { settledOnly: true }))
+    wakes.notice("apex", notice("done", { settledOnly: true }))
     assert.deepEqual(f.open()!.hold, { at: clock + RESULT_COALESCE_MS }, "a result waits only its own short window")
     f.open()!.sent = clock + RESULT_COALESCE_MS
     clock += 2 * RESULT_COALESCE_MS + 100
     // Past the window after the last digest, an idle Apex hears the next at once again, a result or not.
-    wakes.notice("apex", "", notice("done", { settledOnly: true }))
+    wakes.notice("apex", notice("done", { settledOnly: true }))
     assert.equal(f.open()!.hold, undefined, "a result past its window after the last digest goes at once")
     f.open()!.sent = clock
     clock += WAKE_COALESCE_MS
-    wakes.notice("apex", "", notice())
+    wakes.notice("apex", notice())
     assert.equal(f.open()!.hold, undefined, "past the window, the next report is a first again")
     f.open()!.sent = clock
     // A report a previous host left unheard waits the window even as an idle Apex's first: a receipt this host reads
@@ -274,24 +274,24 @@ try {
     clock += WAKE_COALESCE_MS
     const left = notice()
     wakes.leftOver([left.id])
-    wakes.notice("apex", "", left)
+    wakes.notice("apex", left)
     assert.deepEqual(f.open()!.hold, { at: clock + WAKE_COALESCE_MS }, "a left-over report waits the window")
     f.open()!.sent = clock + WAKE_COALESCE_MS
     clock += 2 * WAKE_COALESCE_MS
     // A last digest that reads as sent in the future (the clock set back since) holds the next no longer than its window.
     f.entries.push({ id: "future", text: "", notices: [], hold: undefined, sent: clock + 3_600_000 })
-    wakes.notice("apex", "", notice())
+    wakes.notice("apex", notice())
     assert.deepEqual(f.open()!.hold, { at: clock + WAKE_COALESCE_MS }, "held no longer than the window from now")
     f.open()!.sent = clock
     f.entries.splice(f.entries.findIndex((entry) => entry.id === "future"), 1)
     clock += 2 * WAKE_COALESCE_MS
     // A busy Apex's digest waits for its turn's end, unheld; a stopped Fin's is paused for its resume.
     ready = "queue"
-    wakes.notice("apex", "", notice())
+    wakes.notice("apex", notice())
     assert.equal(f.open()!.hold, undefined)
     f.open()!.sent = clock
     ready = "paused"
-    wakes.notice("apex", "", notice())
+    wakes.notice("apex", notice())
     assert.equal(f.open()!.hold, "paused")
   }
   {
@@ -301,8 +301,8 @@ try {
     const wakes = new AgentWakes(f.deps)
     const old = notice("done", { settledOnly: true })
     const stale = notice()
-    wakes.notice("apex", "", old)
-    wakes.notice("apex", "", stale)
+    wakes.notice("apex", old)
+    wakes.notice("apex", stale)
     f.entries.push({ id: randomUUID(), text: "", notices: [notice()], hold: undefined })
     assert.equal(f.entries.filter((entry) => entry.sent === undefined).length, 2, "two digests wait unsent")
     assert.equal(wakes.withdraw("apex", old.id), true, "a notice in the older digest is found")
@@ -318,17 +318,17 @@ try {
     const steered: string[] = []
     const f = fakes(() => "steer", () => 5_000_000, (text) => { steered.push(text); return Promise.resolve(answer) })
     const wakes = new AgentWakes({ ...f.deps, focusMs: 60_000 })
-    wakes.notice("apex", "", notice("blocked"))
+    wakes.notice("apex", notice("blocked"))
     await pause(0)
     assert.equal(steered.length, 1)
     assert.equal(f.entries.length, 0, "taken by the running turn, nothing queued")
     answer = false
-    wakes.notice("apex", "", notice("blocked"))
+    wakes.notice("apex", notice("blocked"))
     await pause(0)
     assert.equal(f.entries.length, 1, "a refused steer goes as a digest of its own")
-    wakes.notice("apex", "", notice())
+    wakes.notice("apex", notice())
     assert.equal(steered.length, 2, "a finished Fin's result isn't steered into the turn")
-    wakes.notice("apex", "", notice("done", { settledOnly: true }))
+    wakes.notice("apex", notice("done", { settledOnly: true }))
     assert.equal(steered.length, 2, "nor is a waited-for result")
     assert.equal(f.open()!.notices.length, 3)
     wakes.dispose()
@@ -349,8 +349,8 @@ try {
       },
     })
     const first = notice()
-    wakes.notice("apex", "", first)
-    wakes.notice("apex", "", notice())
+    wakes.notice("apex", first)
+    wakes.notice("apex", notice())
     assert.equal(steered.length, 0, "nothing steered as the results come")
     const digest = f.open()!
     assert.equal(digest.notices.length, 2, "they wait as one digest")
@@ -359,7 +359,7 @@ try {
     assert.equal(steered[0]!.request, digest.id, "the queued digest itself, not a copy of its words")
     assert.match(steered[0]!.text, /2 finished:/)
     const late = notice()
-    wakes.notice("apex", "", late)
+    wakes.notice("apex", late)
     assert.equal(digest.notices.length, 2, "a notice arriving while the steer is out doesn't join the digest on its way")
     assert.ok(f.entries.some((entry) => entry.id !== digest.id && entry.notices.some((each) => each.id === late.id)), "it starts a digest of its own")
     settle(true)
@@ -383,7 +383,7 @@ try {
         return Promise.resolve(true)
       },
     })
-    wakes.notice("apex", "", notice())
+    wakes.notice("apex", notice())
     f.counted.line = "0 working, 1 ended."
     await pause(120)
     assert.equal(steered.length, 1, "the digest is steered, not refused for words the tree's change made stale")
@@ -405,10 +405,10 @@ try {
     const said = () => f.open()?.text.split("labels moved").length ?? 1
     waiting = ["labels moved to Codex"]
     const first = notice()
-    wakes.notice("apex", "", first)
+    wakes.notice("apex", first)
     assert.equal(said(), 2, "the first digest carries it")
     const second = notice()
-    wakes.notice("apex", "", second)
+    wakes.notice("apex", second)
     assert.equal(said(), 2, "a report joining keeps it, once")
     assert.equal(wakes.withdraw("apex", first.id), true)
     assert.equal(said(), 2, "a withdrawal keeps it")
@@ -417,23 +417,23 @@ try {
     assert.equal(f.open(), undefined, "its last report gone, the digest goes")
     assert.deepEqual(waiting, ["labels moved to Codex"], "and what it carried waits for the next")
     live.clear()
-    wakes.notice("apex", "", notice())
+    wakes.notice("apex", notice())
     assert.equal(said(), 2, "which says it")
     assert.deepEqual(waiting, [])
     waiting = ["share moved to Codex"]
     const open = f.open()!
     open.sent = 1
-    wakes.notice("apex", "", notice())
+    wakes.notice("apex", notice())
     assert.ok(f.open()!.text.includes("share moved"), "a digest that went meanwhile leaves it to the next one")
     f.open()!.sent = 2
     // Refused and not taken, it isn't lost.
     waiting = ["grok moved to Codex"]
     const refused = new AgentWakes({ ...f.deps, admit: () => { throw new Error("a switch is under way") }, takeLines: () => { const lines = waiting; waiting = []; return lines }, giveLines: (_conversation, lines) => { waiting = [...lines, ...waiting] } })
-    refused.notice("apex", "", notice())
+    refused.notice("apex", notice())
     assert.deepEqual(waiting, ["grok moved to Codex"], "a digest the queue refused gives it back")
     ready = "steer"
     answer = Promise.resolve(false)
-    wakes.notice("apex", "", notice())
+    wakes.notice("apex", notice())
     await pause(0)
     assert.ok(f.open()!.text.includes("grok moved"), "a steer not taken: it goes in the digest instead")
   }
@@ -454,16 +454,16 @@ try {
       f.open()!.sent = clock
       clock += 30_000
     }
-    wakes.notice("apex", "", notice())
+    wakes.notice("apex", notice())
     assert.equal(heldUntil(), undefined, "the first result of a run goes at once, whoever still works")
     goes()
     const since = clock
     const second = notice()
-    wakes.notice("apex", "", second)
+    wakes.notice("apex", second)
     assert.deepEqual(heldUntil(), { at: since + HOLD_RESULTS_MS, since }, "the next is held for the Fins still at work")
     assert.ok(f.delivered.includes(second.report.id), "heard by the store once it's in the queue, as any digest's report")
     clock += 60_000
-    wakes.notice("apex", "", notice())
+    wakes.notice("apex", notice())
     assert.equal(f.entries.filter((entry) => entry.sent === undefined).length, 1, "and the one after joins it")
     assert.deepEqual(heldUntil(), { at: since + HOLD_RESULTS_MS, since }, "its time still counted from the first held")
     wakes.refresh("apex")
@@ -475,8 +475,8 @@ try {
       if (f.open()) goes()
       working = true
       ready = "idle"
-      wakes.notice("apex", "", notice())
-      wakes.notice("apex", "", notice())
+      wakes.notice("apex", notice())
+      wakes.notice("apex", notice())
       assert.equal(f.open()!.notices.length, 2)
       assert.notEqual(heldSince(f.open()!.hold), undefined, "two results held")
     }
@@ -500,7 +500,7 @@ try {
     ]
     for (const [what, each] of asking) {
       again()
-      wakes.notice("apex", "", each)
+      wakes.notice("apex", each)
       freed(what, 3)
     }
     // None of those is ever held itself, the Apex woken a moment ago and Fins still at work or not.
@@ -508,7 +508,7 @@ try {
       goes()
       clock -= 29_000
       const fresh = { ...each, id: `${each.id}:again`, report: { ...each.report, id: `${each.report.id}:again` } }
-      wakes.notice("apex", "", fresh)
+      wakes.notice("apex", fresh)
       const hold = f.open()!.hold
       assert.ok(hold === undefined || (hold !== "paused" && hold.since === undefined && hold.at <= clock + WAKE_COALESCE_MS), `${what} is never held past its window: ${JSON.stringify(hold)}`)
       clock += 29_000
@@ -519,7 +519,7 @@ try {
       goes()
       const alone = notice()
       needed.set(alone.id, why)
-      wakes.notice("apex", "", alone)
+      wakes.notice("apex", alone)
       const hold = heldUntil()
       assert.equal(heldSince(hold), undefined, `a result ${why} with isn't held for the others`)
       // The wait's note is queued in the same step as the report: the result waits a moment for it to take it along.
@@ -528,7 +528,7 @@ try {
       again()
       const freeing = notice()
       needed.set(freeing.id, why)
-      wakes.notice("apex", "", freeing)
+      wakes.notice("apex", freeing)
       freed(`a result ${why} with`, 3)
     }
     // Someone begins watching the Apex's Thread: what was held goes at once, before any new result.
@@ -538,7 +538,7 @@ try {
     // The tree goes quiet: the last Fin's own result, or the last one stopping however it did.
     again()
     working = false
-    wakes.notice("apex", "", notice())
+    wakes.notice("apex", notice())
     freed("the last Fin's result", 3)
     again()
     working = false
@@ -552,7 +552,7 @@ try {
     again()
     ready = "steer"
     const steering = new AgentWakes({ ...deps, steer: () => Promise.resolve(true) })
-    steering.notice("apex", "", notice("blocked"))
+    steering.notice("apex", notice("blocked"))
     await pause(0)
     freed("a question its running turn took", 2)
     steering.dispose()
@@ -561,7 +561,7 @@ try {
     ready = "idle"
     working = true
     clock += HOLD_RESULTS_MS
-    wakes.notice("apex", "", notice())
+    wakes.notice("apex", notice())
     assert.equal(heldUntil(), undefined, "a result long after the last digest goes at once")
     // During a turn its Fins' news started, a result is held as while idle; during a turn of its own it waits for that
     // turn's end, unheld, as before.
@@ -569,7 +569,7 @@ try {
     clock -= 20_000
     ready = "queue"
     onNews = true
-    wakes.notice("apex", "", notice())
+    wakes.notice("apex", notice())
     assert.deepEqual(heldUntil(), { at: clock + HOLD_RESULTS_MS, since: clock }, "held through a turn its Fins' news started")
     wakes.settled("apex", false)
     assert.ok(heldUntil(), "and past its end")
@@ -577,13 +577,13 @@ try {
     goes()
     clock -= 20_000
     onNews = false
-    wakes.notice("apex", "", notice())
+    wakes.notice("apex", notice())
     assert.equal(heldUntil(), undefined, "a turn of its own: its end takes it")
     // A held digest that is full: the next result starts one behind it, held until the same time.
     goes()
     ready = "idle"
     const from = clock
-    for (let count = 0; count <= FIN_REPORTS_MAX; count += 1) wakes.notice("apex", "", notice())
+    for (let count = 0; count <= FIN_REPORTS_MAX; count += 1) wakes.notice("apex", notice())
     const waiting = f.entries.filter((entry) => entry.sent === undefined && !entry.canceled)
     assert.deepEqual(waiting.map((entry) => entry.notices.length), [FIN_REPORTS_MAX, 1])
     assert.deepEqual(waiting.map((entry) => entry.hold), [{ at: from + HOLD_RESULTS_MS, since: from }, { at: from + HOLD_RESULTS_MS, since: from }], "both go at the first one's time")
@@ -597,7 +597,7 @@ try {
       const g = fakes(() => "steer", () => 5_000_000)
       g.entries.push({ id: "sent", text: "", notices: [], hold: undefined, sent: 5_000_000 - 1_000 })
       const focused = new AgentWakes({ ...g.deps, working: () => true, onNews: () => true, focusMs: 30, steerQueued: (_conversation, _id, request) => { steered.push(request); return Promise.resolve(true) } })
-      focused.notice("apex", "", notice())
+      focused.notice("apex", notice())
       assert.notEqual(heldSince(g.open()!.hold), undefined, "held in a turn its Fins' news started")
       await pause(90)
       assert.deepEqual(steered, [], "a held digest isn't steered into the turn")
@@ -607,10 +607,10 @@ try {
     {
       const g = fakes(() => "idle", () => clock)
       const plain = new AgentWakes(g.deps)
-      plain.notice("apex", "", notice())
+      plain.notice("apex", notice())
       g.open()!.sent = clock
       clock += 30_000
-      plain.notice("apex", "", notice())
+      plain.notice("apex", notice())
       assert.equal(g.open()!.hold, undefined)
     }
     // Twelve Fins finishing over ten minutes, fifty seconds apart: a digest and a turn each before, three now, the

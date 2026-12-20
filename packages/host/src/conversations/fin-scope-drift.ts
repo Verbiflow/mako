@@ -21,7 +21,7 @@ interface FinScopeDriftDeps {
   rootOf(thread: string): string
   harnessOf(edge: ThreadParent): string
   harnessLabel(harness: string): string
-  notice(conversation: string, apex: string, notice: Notice): void
+  notice(conversation: string, notice: Notice): void
   changedFiles?(child: string, cwd: string): Promise<readonly string[] | undefined>
   /** This host's generation as a writer of reports (`Agents.generation`). */
   generation: number
@@ -151,7 +151,7 @@ export class FinScopeDrift {
       }
       hostLog("agents", "fin scope drift into active fin touches", { fin: edge.name, other: other.name, files: hit.length })
       const harness = this.deps.harnessOf(edge)
-      this.deps.notice(front, this.deps.rootOf(edge.parent), {
+      this.deps.notice(front, {
         id: `notice:${report.id}`,
         report,
         label: `"${edge.name}" (${this.deps.harnessLabel(harness)})`,

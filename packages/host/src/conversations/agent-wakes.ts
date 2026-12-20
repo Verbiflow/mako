@@ -164,8 +164,8 @@ export class AgentWakes {
     this.deps = deps
   }
 
-  /** A notice for `conversation`, the Apex's, under Apex `apex`; one already heard, waiting or carried changes nothing. */
-  notice(conversation: string, _apex: string, notice: Notice): void {
+  /** A notice for `conversation`, the Apex's; one already heard, waiting or carried changes nothing. */
+  notice(conversation: string, notice: Notice): void {
     if (this.stopped || this.heard.has(notice.id) || this.steering.has(notice.id)) return
     // Its receipt: a digest in the queue carries it already (a host that died between the digest and the store's
     // receipt wrote the one and not the other), so it's heard, never sent twice.
@@ -322,10 +322,10 @@ export class AgentWakes {
    * settles, and is noticed then if it says the conversation was read. Counted as pending meanwhile, so nothing that
    * waits for the wakes to settle (a stop, Diagnostics, a test's `settle`) takes the wait for none.
    */
-  noticeWhen(ready: Promise<boolean>, conversation: string, apex: string, notice: Notice): void {
+  noticeWhen(ready: Promise<boolean>, conversation: string, notice: Notice): void {
     this.reading += 1
     void ready.then((read) => {
-      if (read && !this.stopped) this.notice(conversation, apex, notice)
+      if (read && !this.stopped) this.notice(conversation, notice)
     }, (error: Error) => hostWarn("agents", "an Apex's conversation couldn't be read in for a notice; it waits unheard", { notice: notice.id, error: errorMessage({ error }) }))
       .finally(() => { this.reading -= 1 })
   }
@@ -426,7 +426,7 @@ export class AgentWakes {
       // The Apex's conversation refused it for now (a switch or a move under way): asked again after the window.
       hostWarn("agents", "a digest could not be queued yet; it's asked again", { conversation, error: errorMessage({ error }) })
       if (lines.length) this.deps.giveLines?.(conversation, lines)
-      const timer = setTimeout(() => { for (const notice of notices) this.notice(conversation, "", notice) }, WAKE_COALESCE_MS)
+      const timer = setTimeout(() => { for (const notice of notices) this.notice(conversation, notice) }, WAKE_COALESCE_MS)
       timer.unref?.()
       return
     }
