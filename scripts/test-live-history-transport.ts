@@ -15,6 +15,8 @@ import { SessionMemory } from "@mako/host/threads/session-memory"
 import { withHostClient } from "@mako/host/base/host-client"
 import { webHostProxy } from "../electron/web-dev-proxy.mjs"
 import { auditSnapshot } from "./performance-audit-fixtures"
+import { arrayBlocks } from "@mako/host/contracts/history-pages"
+import { promptWords, snapshotPromptIndex, type PromptIndex, type PromptWords } from "@mako/host/contracts/prompt-index"
 import { testScratch } from "./lib/test-scratch.mjs"
 
 /** The retained-history window a history-aware client reads from a snapshot or an earlier page. */
@@ -82,6 +84,21 @@ try {
     const page = HistoryViewSchema.parse(JSON.parse(frame.data))
     assert.equal(page.history.blockEnd, snapshot.history.blockStart)
     assert.equal(page.requests, undefined, "Earlier content does not resend stale controls")
+    // The prompt index of a conversation another host owns, read through the forwarding a peer or the cloud relays:
+    // every prompt before the window, as the owner itself would build it, and one of them whole.
+    const start = { blocks: snapshot.history.blockStart, base: 0 }
+    const indexFrame = z.object({ data: z.string(), next: z.null() }).parse(await invokeRuntime(target, client, "mako:live-read",
+      [id, { kind: "prompts", token: snapshot.history.token, before: start }], 1, { history: true }))
+    const index = JSON.parse(indexFrame.data) as PromptIndex
+    const expected = snapshotPromptIndex(snapshot.history.token, source, arrayBlocks(source.blocks ?? []), start)
+    assert.ok(expected.prompts.length > 100, "The fixture has prompts on pages the window hasn't loaded")
+    assert.deepEqual(index.prompts, expected.prompts)
+    assert.equal(index.complete, true)
+    const first = index.prompts[0]!
+    const wordsFrame = z.object({ data: z.string() }).parse(await invokeRuntime(target, client, "mako:live-read",
+      [id, { kind: "prompt", token: snapshot.history.token, at: first.place }], 1, { history: true }))
+    const words = JSON.parse(wordsFrame.data) as PromptWords
+    assert.deepEqual(words, promptWords(first.place.side === "live" ? source.blocks?.[first.place.index] : undefined))
   }
   const events: string[] = []
   const oldEvents: string[] = []
@@ -95,7 +112,7 @@ try {
   assert.ok(events.at(-1)?.includes('"historyChanged":true'))
   assert.ok((events.at(-1)?.length ?? Infinity) < 512)
   assert.ok((oldEvents.at(-1)?.length ?? 0) > 700_000, "Legacy subscribers retain ordinary events")
-  console.log("PASS: actual desktop socket, existing shared-owner forwarding, opt-in compatibility and bounded event invalidation")
+  console.log("PASS: actual desktop socket, existing shared-owner forwarding, opt-in compatibility, the prompt index through both, and bounded event invalidation")
 
   if (process.argv.includes("--ui")) {
     vite = await createServer({ cacheDir: join(root, "vite"), plugins: [webHostProxy(peerSocket)], server: { host: "127.0.0.1", port: 0, hmr: false, watch: { ignored: ["**"] } } })
