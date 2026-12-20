@@ -106,7 +106,7 @@ function stepDestructive(step: CheckedStep, index: number): boolean {
   return false
 }
 
-export interface BatchStepReport {
+interface BatchStepReport {
   step: number
   did: string
   receipt: ExecutionReceipt
