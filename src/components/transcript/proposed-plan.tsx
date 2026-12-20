@@ -24,10 +24,10 @@ export function ProposedPlanCard({ plan, streaming }: { plan: ProposedPlan; stre
   const [opened, setOpened] = useState<boolean | null>(null)
   const folded = !(opened ?? !state.superseded)
   return (
-    <section aria-label={`Plan: ${state.title}`} className="group/plan flex flex-col gap-1.5">
+    <section aria-label={`Plan: ${state.title}`} data-proposed-plan className="group/plan flex flex-col gap-1.5">
       <PlanLead state={state} folded={folded} onFold={state.superseded ? () => setOpened(folded) : undefined} />
       {folded ? null : (
-        <div className="relative bg-raised">
+        <div data-plan-body className="relative bg-raised">
           <div
             className={cn(
               "raised-panel absolute top-2 right-2 z-10 flex items-center gap-0.5 p-0.5",
@@ -74,7 +74,7 @@ function PlanLead({ state, folded, onFold }: { state: PlanState; folded: boolean
     </>
   )
   return (
-    <div className="flex min-h-5 items-center gap-1.5 text-label text-muted-foreground">
+    <div data-plan-lead className="flex min-h-5 items-center gap-1.5 text-label text-muted-foreground">
       {onFold ? (
         <button
           type="button"
