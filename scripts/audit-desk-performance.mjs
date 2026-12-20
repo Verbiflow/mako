@@ -35,6 +35,8 @@ import { parseArgs } from "node:util"
  *   footprint, Chromium's memory dump (the GPU process's shared images, the display compositor's buffers and render
  *   passes, the renderer's tiles by layer and those freed but held), the layers with the reason each was promoted, and
  *   what the page paints each second and where.
+ * - windows (not run unless named): what one more desk window costs each process: a hidden 1600×1000 agent view, a
+ *   second window with a renderer of its own, and a second window `window.open` made, which shares the first's.
  * - motion (not run unless named): a working Apex's animations, what they cost the GPU process and the renderer in a
  *   window shown on screen without focus, then with every animation paused; and what else woke the page meanwhile.
  * - appearance (not run unless named): a change of palette on the working Apex's long transcript, as Settings or an
@@ -1055,10 +1057,26 @@ const PHASES = {
     }
     const shown = []
     for (let each = 0; each < 3; each += 1) shown.push(await read())
+    // With the Apex's answer streaming, a batch every 50 ms, the way a working agent's marks and rows are seen: the
+    // same reading, and what the page painted meanwhile, by element.
+    await desk.evaluate(`(async () => {
+      const { acpStore, applyLiveBatch } = await window.__deskPerf()
+      const state = acpStore.get()
+      const conversation = state.conversations[state.activeKey]
+      if (!conversation || conversation.kind !== 'live') return false
+      const id = conversation.session.id
+      const revision = () => acpStore.get().conversations[id].revision ?? 0
+      applyLiveBatch({ id, revision: revision() + 1, updates: [], session: { ...conversation.session, status: 'running' } })
+      let n = 0
+      window.__streaming = setInterval(() => applyLiveBatch({ id, revision: revision() + 1, updates: [{ kind: 'text', text: 'Word ' + (n++) + ' of the answer runs on in plain words. ' }] }), 50)
+      return true
+    })()`)
+    const streaming = { ...(await read()), paints: await paintsOver(desk) }
+    await desk.evaluate("clearInterval(window.__streaming), true")
     await desk.evaluate("(() => { const style = document.createElement('style'); style.id = 'motion-paused'; style.textContent = '*, *::before, *::after { animation-play-state: paused !important }'; document.head.append(style); return true })()")
     const paused = await read()
     desk.close()
-    return { ...medians(shown), shown, paused }
+    return { ...medians(shown), shown, streaming, paused }
   },
 
   /**
@@ -1091,6 +1109,45 @@ const PHASES = {
       await desk.close()
     }
     return readings
+  },
+
+  /**
+   * What one more desk window costs, by process: the person's window alone, then with a hidden 1600×1000 window like
+   * the one an agent drives (`openWindow({ agentView })`), then with a second window of its own renderer as the desk
+   * opens one today, then with a second window `window.open` made from the first, which shares its renderer.
+   */
+  async windows() {
+    const { app } = await import("electron")
+    const first = await open("", { shown: true })
+    first.window.showInactive()
+    const readings = { alone: await appFootprint() }
+    const agent = new BrowserWindowClass({ width: 1600, height: 1000, show: false, enableLargerThanScreen: true, webPreferences: { backgroundThrottling: false } })
+    agent.setContentSize(1600, 1000)
+    await agent.webContents.loadURL(settings.url)
+    await waitFor(() => agent.webContents.executeJavaScript("Boolean(document.querySelector('[data-exchange]'))"), "the agent view's turn")
+    readings.agentView = await appFootprint()
+    agent.destroy()
+    await wait(3_000)
+    readings.agentViewClosed = await appFootprint()
+    const own = new BrowserWindowClass({ width: 1440, height: 900, show: false })
+    own.showInactive()
+    await own.webContents.loadURL(settings.url)
+    await waitFor(() => own.webContents.executeJavaScript("Boolean(document.querySelector('[data-exchange]'))"), "the second window's turn")
+    readings.secondWindow = await appFootprint()
+    own.destroy()
+    await wait(3_000)
+    readings.secondWindowClosed = await appFootprint()
+    first.page.setWindowOpenHandler(() => ({ action: "allow", overrideBrowserWindowOptions: { width: 1440, height: 900, show: false } }))
+    const made = new Promise((done) => first.page.once("did-create-window", done))
+    await first.evaluate(`Boolean(window.open(${JSON.stringify(settings.url)}, "_blank"))`)
+    const opened = await made
+    opened.showInactive()
+    await waitFor(() => opened.webContents.executeJavaScript("Boolean(document.querySelector('[data-exchange]'))"), "the opened window's turn")
+    readings.openedWindow = { ...(await appFootprint()), sharesRenderer: opened.webContents.getOSProcessId() === first.page.getOSProcessId() }
+    opened.destroy()
+    await first.close()
+    const cost = (from, to) => Object.fromEntries(Object.keys(to).filter((key) => typeof to[key] === "number").map((key) => [key, round(to[key] - (from[key] ?? 0))]))
+    return { agentViewCost: cost(readings.alone, readings.agentView), secondWindowCost: cost(readings.secondWindowClosed, readings.secondWindow), openedWindowCost: cost(readings.secondWindowClosed, readings.openedWindow), app: app.getVersion(), ...readings }
   },
 
   /** Idle with a 300-turn transcript open, which windows its rows (`conversation-timeline.tsx`). */
@@ -1135,6 +1192,35 @@ async function gpuFootprint() {
   const categories = out.split("\n").map((line) => /^\s*(\d+) B\s+\d+ B\s+\d+ B\s+\d+\s+(.+)$/.exec(line)).filter(Boolean)
   const largest = Object.fromEntries(categories.sort((a, b) => Number(b[1]) - Number(a[1])).slice(0, 6).map((match) => [match[2].trim(), round(Number(match[1]) / MB)]))
   return { gpuFootprintMB: round(Number(total[1]) / MB), gpuIOSurfaceMB: category(/IOSurface/), gpuGraphicsMB: category(/IOAccelerator|IOKit/), gpuLargestMB: largest }
+}
+
+/** Polls `check` until it's true. */
+async function waitFor(check, what, ms = 60_000) {
+  const deadline = Date.now() + ms
+  while (!(await check())) {
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`)
+    await wait(50)
+  }
+}
+
+/**
+ * Every process's physical footprint in MB, four seconds after a change: the GPU process (the median of five, as in
+ * `gpuFootprint`), the renderers together and how many, and the total with the browser process and the rest.
+ */
+async function appFootprint() {
+  const { app } = await import("electron")
+  if (process.platform !== "darwin") return {}
+  await wait(4_000)
+  const { execFile } = await import("node:child_process")
+  const of = (pid) => new Promise((done) => execFile("footprint", ["-p", String(pid), "-f", "bytes"], (error, stdout) => done(error ? 0 : Number(/Footprint:\s+(\d+) B/.exec(stdout)?.[1] ?? 0) / (1024 * 1024))))
+  const metrics = app.getAppMetrics()
+  const renderers = metrics.filter((each) => each.type === "Tab")
+  let rendererMB = 0
+  for (const each of renderers) rendererMB += await of(each.pid)
+  let otherMB = 0
+  for (const each of metrics.filter((one) => one.type !== "Tab" && one.type !== "GPU")) otherMB += await of(each.pid)
+  const gpuMB = (await gpuFootprint())?.gpuFootprintMB ?? 0
+  return { gpuMB: round(gpuMB), rendererMB: round(rendererMB), renderers: renderers.length, totalMB: round(gpuMB + rendererMB + otherMB) }
 }
 
 /**
@@ -1191,8 +1277,16 @@ async function memoryDump(desk) {
       layers[layer] = (layers[layer] ?? 0) + size(value)
     }
   }
+  // The GPU process's own allocators by their first two path segments (Skia's caches, Dawn's, the shared images), to
+  // see where what the OS counts for it and the shared images don't name lives.
+  const allocators = {}
+  for (const [name, value] of Object.entries(gpu ?? {})) {
+    if (name.split("/").length !== 2) continue
+    allocators[name] = size(value)
+  }
   return {
     gpuSharedImagesMB: round(size(gpu?.["gpu/shared_images"])),
+    gpuAllocatorsMB: top(allocators, 10),
     displayMB: top(display, 8),
     rendererTilesMB: round(tiles),
     rendererTilesFreeMB: round(free),
