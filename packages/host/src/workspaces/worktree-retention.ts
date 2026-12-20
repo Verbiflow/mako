@@ -244,12 +244,14 @@ export class WorktreeRetention {
   // Discard unrelated handles once for the whole plan. Each removal still gets a fresh, complete snapshot.
   async #previewFiles(): Promise<string[]> {
     const relevant: string[] = []
+    // A prefix test first: `strictlyInside` resolves both paths, and lsof lists tens of thousands.
+    const inside = `${this.#deps.root}${sep}`
     for (const [index, file] of (await this.#deps.openFiles()).entries()) {
       if (index && index % 512 === 0) {
         await setImmediate()
         this.#checkOpen()
       }
-      if (strictlyInside(this.#deps.root, file)) relevant.push(file)
+      if (file.startsWith(inside) && strictlyInside(this.#deps.root, file)) relevant.push(file)
     }
     return relevant
   }
