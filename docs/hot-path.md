@@ -337,6 +337,20 @@ variable for its own store, and `catalog-growth.mjs` once listed the
 developer's real sessions among its fixtures and failed on one of their
 titles (`test/catalog-growth.mjs` covers both readings).
 
+## Reading history while it streams
+
+A window or a peer reads a conversation's history through a view, a capture of one revision
+(`conversations/live-history-reader.ts`). Views keep alive what memory no longer holds of their conversation, so the
+host lets them go past `VIEW_BYTES` (128 MB) and past `VIEWS_PER_CONVERSATION` of one conversation. Weighing every
+view exactly walks every block of every held conversation and view into one set, 20 to 30 ms at the median and
+seconds at worst on a busy host; done after each capture and in reads, it was the largest cost inside the host's
+loop holds. So a read never weighs the views. A capture weighs only its own view and its conversation's older ones, by
+what each shares with memory at the same index (`ContentWeights.beyond`, pointer comparisons), and keeps a running
+total. Every view is weighed exactly only when that total goes over budget, on a turn of its own, and every
+`PRUNE_MS` (30 s) for what the estimate misses: views gone idle, and an older view keeping more as its conversation
+moves on. `scripts/bench-live-history-reads.ts` measures it: reads of 24 streaming conversations went from
+20–39 s of weighing to about 60 ms.
+
 ## A message and its checkpoint
 
 A message never waits for its turn's "before" checkpoint. Once it leaves the
