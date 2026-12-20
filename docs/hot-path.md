@@ -263,16 +263,14 @@ Four rules hold this together, and each has a specific failure it prevents:
   every answer sat on its first character until the turn ended ("I", then the
   tool rows). `test-streaming-markdown.ts` holds `StreamFrames` to both, and
   `test-workspace-ui.mjs` streams a reply and requires the prose to catch up
-  while the turn is still running. What a paint brings is revealed at a
-  steady pace and fades in (`useStreamReveal`, `RevealPace`): each lump over
-  about the gap the lumps come at, whole words at a time, never more than
-  120 ms behind the page (`REVEAL_MAX_MS`, past the longest gap between two
-  paints) and all of it within 160 ms of the stream's end; at once
-  in a hidden tab or with reduced motion. It adds nothing to the page: the
-  text is there as it's painted, and CSS custom highlights (`mako-reveal-*`)
-  draw what isn't revealed yet transparent and what just was part-way to
-  the text colour, so the parse runs no more often and a row is as tall as
-  it would be without it. `test-reveal-pace.ts` holds the pace.
+  while the turn is still running. What a paint brings is drawn as it lands,
+  in full colour, the way a terminal prints it. Until 2026-12-20 it was
+  revealed at a steady pace and faded in through CSS custom highlights moved
+  on every display frame: a streaming answer asked for every frame (121 main
+  frames a second on a 120 Hz display), repainted its region 62 times a
+  second, and that alone was about a third of the app's CPU while an answer
+  streamed at 50 words a second (`docs/public-audits/2026-12-20/streaming-cpu`).
+  Drawn as it lands, a paint is the only frame a word costs.
 - **Heavy content is made once, off the page.** A code block's tokens come
   from a worker and are kept by language and source (`codeHighlights`), so a
   block mounting again draws its colours in its first render and an answer's
