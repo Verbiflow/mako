@@ -3408,7 +3408,7 @@ export class ThreadStore {
   }
 
   private worktreesMoved(): void {
-    this.worktreesSeen = undefined
+    this.forgetWorktrees()
     for (const listener of this.worktreeListeners) listener()
   }
 
@@ -5525,7 +5525,7 @@ export class ThreadStore {
    * as a worktree Mako didn't make.
    */
   private keepOneWorktreePerThread(): void {
-    this.worktreesSeen = undefined
+    this.forgetWorktrees()
     const seen = new Set<string>()
     for (const found of this.db.prepare("SELECT path, thread_id, device_id FROM thread_worktrees ORDER BY created_at").all()) {
       const row = z.object({ path: z.string(), thread_id: z.string(), device_id: z.string() }).parse(found)
@@ -5913,7 +5913,12 @@ export class ThreadStore {
     this.childAsidesSeen.clear()
     this.forksSeen.clear()
     this.groupsSeen = undefined
-    if (external) this.worktreesSeen = undefined
+    if (external) this.forgetWorktrees()
+  }
+
+  /** This device's worktrees may have changed: read again at the next ask. */
+  private forgetWorktrees(): void {
+    this.worktreesSeen = undefined
   }
 
   private remember(key: string, placed: ThreadPlacement): void {
