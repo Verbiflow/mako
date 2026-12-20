@@ -182,3 +182,48 @@ test("two routes to one runtime keep separate checks and a closed session can co
   assert.deepEqual(direct.closes, [])
   first.close()
 })
+
+test("a call made while its socket is being asked whether it's alive waits: it's never written to a socket that stays silent, and is said never sent", async (t) => {
+  const tick = clock(t)
+  class Recording extends Socket {
+    calls = 0
+    send(data) {
+      super.send(data)
+      if (data !== PING) this.calls++
+    }
+  }
+  const call = (id = crypto.randomUUID()) => ({
+    v: PROTOCOL_VERSION, id, op: "host.live-prompt", input: Payload.of({}),
+    target: { kind: "runtime", runtimeId: "device" }, actor: { kind: "client", client: "web", deviceId: "phone" },
+    correlationId: crypto.randomUUID(), attempt: 1,
+  })
+  const silent = new Recording()
+  const session = clientSessionOverSockets(() => silent)
+  session.subscribe({ stream, after: 0 })
+  await tick(1)
+  session.wake(undefined, 700)
+  const reply = session.call(call())
+  await tick(699)
+  assert.equal(silent.calls, 1, "only the subscription went out while the socket was asked")
+  await tick(1)
+  assert.deepEqual(silent.closes, [4000])
+  assert.equal((await reply).problem.outcome, "not-applied")
+  assert.equal(silent.calls, 1)
+
+  const answering = new Recording()
+  const again = clientSessionOverSockets(() => answering)
+  again.subscribe({ stream, after: 0 })
+  await tick(1)
+  again.wake(undefined, 700)
+  const id = crypto.randomUUID()
+  const answered = again.call(call(id))
+  await tick(100)
+  assert.equal(answering.calls, 1)
+  answering.hear(PONG)
+  await tick(0)
+  assert.equal(answering.calls, 2, "written once the socket answered")
+  answering.hear(encodeGatewayClientFrame({ type: "reply", reply: { v: PROTOCOL_VERSION, id, ok: true, value: Payload.of({}) } }))
+  assert.equal((await answered).ok, true)
+  await tick(1000)
+  assert.deepEqual(answering.closes, [])
+})

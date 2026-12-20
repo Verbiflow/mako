@@ -204,8 +204,14 @@ type Connection = {
   heartbeat: ReturnType<typeof setInterval> | undefined
   /** Looks every `quietCheckMs` for a connection gone quiet, and probes it (`quietProbeMs`). */
   quiet: ReturnType<typeof setInterval> | undefined
-  /** Every follower on this socket waits for the same sign of life. */
-  check?: { deadline: number; timer: ReturnType<typeof setTimeout>; sent?: number; onPong?: (ms: number) => void }
+  /**
+   * Every follower on this socket waits for the same sign of life. A call made meanwhile waits with them (`held`): sent
+   * once the socket is heard, or answered as never sent if it's dropped, so a write is never left uncertain in a socket
+   * already under suspicion.
+   */
+  check?: { deadline: number; timer: ReturnType<typeof setTimeout>; sent?: number; onPong?: (ms: number) => void; held?: Array<() => void> }
+  /** The calls held by a check and not yet written: a drop answers them `not-applied`, for their caller to repeat. */
+  unsent: Set<string>
   discoveryRtt?: number
   stopping: boolean
   renewal: Renewal | undefined
@@ -331,6 +337,7 @@ export function clientSessionOverSockets(
       },
       calls: new Map(),
       correlations: new Map(),
+      unsent: new Set(),
       streams: new Map(),
       media: new Map(),
       sshes: new Map(),
@@ -345,15 +352,16 @@ export function clientSessionOverSockets(
       connections.delete(key)
       stopChecks(connection)
       for (const [id, waiting] of connection.calls) {
+        const unsent = connection.unsent.has(id)
         const reply: Reply = {
           v: PROTOCOL_VERSION,
           id,
           ok: false,
           problem: problem(
             "unavailable",
-            "The connection to the gateway closed before the reply",
+            unsent ? "The connection to the gateway closed before the call was sent" : "The connection to the gateway closed before the reply",
             connection.correlations.get(id) ?? crypto.randomUUID(),
-            "unknown",
+            unsent ? "not-applied" : "unknown",
             { status: 503 }
           ),
         }
@@ -383,6 +391,7 @@ export function clientSessionOverSockets(
           const check = connection.check
           clearCheck(connection)
           if (check?.sent !== undefined && event.data === PONG) check.onPong?.(connection.heard - check.sent)
+          for (const send of check?.held ?? []) send()
           const text = TextMessageSchema.safeParse(event.data)
           if (!text.success) {
             const bytes = BinaryMessageSchema.safeParse(event.data)
@@ -497,9 +506,16 @@ export function clientSessionOverSockets(
         void connection.socket.then((socket) => {
           if (signal?.aborted || connection.stopping) return
           const frame = encodeClientFrame({ type: "call", operation })
-          // Exclude opening and shared credential refresh even on the first lookup.
-          if (operation.passive && operation.op === "host.direct-routes") sent = Date.now()
-          socket.send(frame)
+          const send = () => {
+            connection.unsent.delete(id)
+            if (signal?.aborted) return
+            // Exclude opening and shared credential refresh even on the first lookup.
+            if (operation.passive && operation.op === "host.direct-routes") sent = Date.now()
+            socket.send(frame)
+          }
+          if (!connection.check) return send()
+          connection.unsent.add(id)
+          ;(connection.check.held ??= []).push(send)
         }).catch(stop)
       })
     },
