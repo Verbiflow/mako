@@ -16,7 +16,8 @@ import type { AcpLiveFiles, AcpLiveReading } from "../acp-source.js"
  *   `RetryInfo` asks or backing off, with nothing on the wire: 5 refusals with `retryDelay: 37s` were 195 s of silence
  *   (agy 1.5.22, scripted endpoint, 2026-12-02), 8 refusals of 503 were 141 s before it gave up. Each retry is one
  *   line of the session's process log (`<data>/log/acp-*-<pid>.log`): `run.go:308] Run: attempt 2 failed (Error 429,
- *   Message: …, Status: RESOURCE_EXHAUSTED, Details: […]), retrying in 39.08s`.
+ *   Message: …, Status: RESOURCE_EXHAUSTED, Details: […]), retrying in 39.08s`. agy 1.5.32 logs the same words from
+ *   `machine_generate.go:598`, so the source file and line it names aren't read.
  * - The output of a command or a workflow still running. `run_command` and `run_workflow` wait `WaitMsBeforeAsync`
  *   and then leave their work running in the background, and the call says nothing until it ends: its output so far is
  *   the file `<data>/brain/<session>/.system_generated/tasks/task-<n>.log`, made when it goes to the background and
@@ -35,7 +36,7 @@ import type { AcpLiveFiles, AcpLiveReading } from "../acp-source.js"
 const TAIL_BYTES = 8 * 1024
 /** The most a read takes of a log's new lines; agy writes a few hundred bytes a step. */
 const LOG_READ_BYTES = 256 * 1024
-const RETRY = /\brun\.go:\d+\] Run: attempt (\d+) failed \((.*)\), retrying in ([\d.]+)(ms|s|m|h)\s*$/
+const RETRY = /\b\w+\.go:\d+\] Run: attempt (\d+) failed \((.*)\), retrying in ([\d.]+)(ms|s|m|h)\s*$/
 /** A Go duration's unit in ms, as agy's log writes the wait ("39.08s", "500ms", "2m"). */
 const unitMs = (unit: string) => unit === "ms" ? 1 : unit === "s" ? 1_000 : unit === "m" ? 60_000 : 3_600_000
 const TASK = /^task-(\d+)\.log$/

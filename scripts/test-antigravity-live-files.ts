@@ -17,6 +17,9 @@ const overloaded = "I1202 02:42:41.968649     261 run.go:308] Run: attempt 2 fai
 
 assert.deepEqual(agyRetry(quota), { attempt: 2, reason: "You exceeded your current quota. (429 RESOURCE_EXHAUSTED)", delayMs: 39_084, status: 429 })
 assert.deepEqual(agyRetry(overloaded), { attempt: 2, reason: "The model is overloaded. Please try again later. (503 UNAVAILABLE)", delayMs: 7_597, status: 503 })
+// agy 1.5.32's words, from the scripted endpoint on 2026-12-20: the same line, logged from another source file.
+const moved = "I1220 06:21:07.285249      62 machine_generate.go:598] Run: attempt 1 failed (Error 429, Message: You exceeded your current quota., Status: RESOURCE_EXHAUSTED, Details: [map[@type:type.googleapis.com/google.rpc.RetryInfo retryDelay:6s]]), retrying in 6.470267213s"
+assert.deepEqual(agyRetry(moved), { attempt: 1, reason: "You exceeded your current quota. (429 RESOURCE_EXHAUSTED)", delayMs: 6_470, status: 429 })
 assert.equal(agyRetry("I1202 02:44:30.101270      41 server.go:1255] Created conversation " + SESSION), undefined)
 console.log("PASS: a retry line of agy's log reads as its attempt, Gemini's status and words, and agy's wait")
 
