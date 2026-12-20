@@ -21,7 +21,7 @@ import { Gateway, GatewayError, SignedOutError, type WebConnection } from "../sr
 import { webGitHubAuthorships } from "../src/web-client/github-authorship"
 import { renewAtMs } from "@mako/protocol"
 import { deviceOf, errorReading, note, openingThread, readingsStore, readingWords } from "../src/web-client/probe"
-import { rowDetail } from "../src/web-client/rows"
+import { endedUnread, rowDetail } from "../src/web-client/rows"
 import { awakeMacs, CLOUD_PLACE, defaultPlace, draftProject, macOfFolder, macProjects, orderedHarnesses, placeKey, places, projectPlace, readStartMemory, rememberStart, startable } from "../src/web-client/places"
 import { DeviceProjects, projectLocations, setUpChoice, setUpOf } from "../src/web-client/device-projects"
 import { placeLine } from "@mako/host/contracts/run-places"
@@ -917,6 +917,15 @@ test("a working row counts its run, and a finished one says Done until it's open
   assert.deepEqual(rowDetail(working, false, { now: 75 * 60_000, workingSince: 0 }).elapsed, "1h 15m")
   assert.deepEqual(rowDetail(working, false), { text: "Working", tone: "working" }, "a run whose start isn't known says only that it works")
   assert.deepEqual(rowDetail(idle, false, { done: true }), { text: "api", tone: "faint", place: "cloud", lead: "Done" })
+
+  // A failed turn is news to read as a finished one is, so it reaches Finished; one never seen here, or archived, isn't.
+  const ended = (standing: "idle" | "failed" | "working", extra: { archived?: { move: string; archivedAt: string } } = {}) => ({ standing, activityAt: 20, ...extra })
+  assert.equal(endedUnread(ended("idle"), 10), true)
+  assert.equal(endedUnread(ended("failed"), 10), true, "a failed turn not yet read stands under Finished")
+  assert.equal(endedUnread(ended("working"), 10), false)
+  assert.equal(endedUnread(ended("failed"), undefined), false, "a Thread never on screen here isn't news")
+  assert.equal(endedUnread(ended("failed"), 20), false)
+  assert.equal(endedUnread(ended("failed", { archived: { move: "m", archivedAt: at(1) } }), 10), false)
 
   // Read state: first listed reads as seen; a run that finishes after is news until the Thread is opened.
   const listed = { id: uuid(151), activityAt: Date.parse(at(20)) }

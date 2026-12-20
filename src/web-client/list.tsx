@@ -45,7 +45,7 @@ import { archiveWithUndo, useArchiving } from "./archive-thread"
 import { isUnread, noteListed, useReadState, type ReadState } from "./read-state"
 import { useRowGestures } from "./row-gestures"
 import { shownTitle } from "./renames"
-import { rowDetail, type RowContext } from "./rows"
+import { endedUnread, rowDetail, type RowContext } from "./rows"
 import { foldThreads, projectOf, type ThreadStanding, type WebThread } from "./threads"
 import { webHarnessLabel } from "./labels"
 import { computerCount } from "./places"
@@ -603,8 +603,7 @@ function rowContext(thread: WebThread, read: ReadState, now: number, followed: M
   if (way) return { move: way }
   if (thread.standing !== "working") {
     seenWorking.delete(thread.id)
-    const seen = read.seen[thread.id]
-    return { done: thread.standing === "idle" && !thread.archived && seen !== undefined && thread.activityAt > seen }
+    return { done: endedUnread(thread, read.seen[thread.id]) }
   }
   let since = thread.workingSince
   if (since === undefined) {
