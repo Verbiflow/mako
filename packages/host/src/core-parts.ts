@@ -37,6 +37,7 @@ import type { declareConversationMethods } from "./conversations/index.js"
 import type { CloudSignInInstall } from "./contracts/cloud-sign-ins.js"
 import type { CarriedFile } from "./contracts/machine-agent.js"
 import type { ArchivedThread } from "@mako/protocol/thread-listing"
+import type { ProjectTrust } from "./harnesses/index.js"
 
 export type WebHost = Awaited<ReturnType<typeof startWebHost>>
 
@@ -85,6 +86,10 @@ export interface CoreShell {
 
 /** Parts of the core built further down `openCore`; reached before then only through `?.`, by a caller that came early. */
 export interface LateParts {
+  /** The person's trust in a project for a harness as the account's rules keep it, once those are read here. */
+  projectTrust?: Omit<ProjectTrust, "cloud">
+  /** The shared sign-ins' refresh a launch waits for after a wake, once there are shared sign-ins. */
+  signInsInStep?: () => Promise<void>
   /** The account's archived cloud Threads, as its list last said them; undefined until a list is read this run. */
   accountArchived?: { account: string; archived: ReadonlyMap<string, ArchivedThread> }
   /** On a cloud machine: the account's sign-ins as last installed here; undefined until the agent gave a set. */
