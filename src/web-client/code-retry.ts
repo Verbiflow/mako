@@ -5,7 +5,7 @@ import { CODE_PATIENCE_MS } from "@/lib/code-patience"
 const ONLINE_RETRIES_MS = [0, 1_000, 3_000]
 
 /**
- * Trying a chunk of code again (`chunk`, `lazyCode`): by hand, and by itself when the browser is back online. A read that
+ * Trying a chunk of code again (`chunk`): by hand, and by itself when the browser is back online. A read that
  * fails, or never settles, while the browser says it's online is one this page won't fetch again (Electron's Chromium
  * keeps a dynamic import it failed once; Safari can leave it pending), so it's `stuck`: only a reload brings it.
  */

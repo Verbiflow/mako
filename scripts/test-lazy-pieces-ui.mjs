@@ -322,7 +322,7 @@ async function check() {
     await release(FILES, "continue")
     await until("Boolean(document.querySelector('.rv-layer [data-side-rail]')) && !document.querySelector('.rv-layer [data-code-loading]')", "Files drawn from its new load")
     await letGo()
-    // Changes (`lazyCode`): offline when its patience runs out is a failure, and back online its code is asked for anew.
+    // Changes (`chunk`, as `deskReviewCode`): offline when its patience runs out is a failure, and back online its code is asked for anew.
     const CHANGES = "src/web-client/desk-review.tsx"
     await hold(CHANGES)
     await load(desk)

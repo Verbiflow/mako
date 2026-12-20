@@ -16,11 +16,11 @@ import { useDeskSideLeaving } from "./desk-side-leaving"
 export function ReviewLayer({ form, place }: { form: WebForm; place: string | undefined }) {
   const open = useReviewOpen((state) => state.open)
   const reader = form === "desk" ? deskReviewCode : touchReviewCode
-  const code = reader.useCode()
+  const code = reader.use()
   const readReviewCode = reader.read
   const failed = reader.useFailed()
   const slow = reader.useSlow()
-  const retry = useCallback(() => readReviewCode(), [readReviewCode])
+  const retry = useCallback(() => readReviewCode().then(() => undefined), [readReviewCode])
   useEffect(() => followReviewHistory(), [])
   useEffect(
     () =>
