@@ -29,7 +29,12 @@ import { parseArgs } from "node:util"
  *   is): timers, frames, observer callbacks and React commits that ran, task time, running animations. With `--dev`
  *   the timers are named by the module that set them.
  * - gpu (not run unless named): a settled desk's cost to Chromium's GPU process and its renderer, in a window shown on
- *   screen for about three minutes, then unattended, covered by another app's window, hidden and minimized.
+ *   screen for about three minutes, then unattended, covered by another app's window, hidden and minimized; with the
+ *   quiet desk's and the working Apex's layers, as `layers` reads them.
+ * - layers (not run unless named): what the GPU process holds and why, for a plain Thread and for the working Apex: its
+ *   footprint, Chromium's memory dump (the GPU process's shared images, the display compositor's buffers and render
+ *   passes, the renderer's tiles by layer and those freed but held), the layers with the reason each was promoted, and
+ *   what the page paints each second and where.
  * - motion (not run unless named): a working Apex's animations, what they cost the GPU process and the renderer in a
  *   window shown on screen without focus, then with every animation paused; and what else woke the page meanwhile.
  * - appearance (not run unless named): a change of palette on the working Apex's long transcript, as Settings or an
@@ -359,7 +364,7 @@ async function audit() {
  * and painting as if it were (no background throttling), unless `shown`: then it is a desk window as the app makes one,
  * throttled when hidden, and the caller shows it.
  */
-async function open(query = "", { ready = true, shown = false, profile = "", walk = false, url = settings.url } = {}) {
+async function open(query = "", { ready = true, shown = false, profile = "", walk = false, url = settings.url, css = "" } = {}) {
   const window = new BrowserWindowClass({ width: 1440, height: 900, show: false, ...(!shown && { webPreferences: { backgroundThrottling: false } }) })
   const page = window.webContents
   // Commands to a window that has loaded nothing yet wait for it: load a blank page first.
@@ -370,6 +375,8 @@ async function open(query = "", { ready = true, shown = false, profile = "", wal
   await send("Page.addScriptToEvaluateOnNewDocument", { source: INSTRUMENT })
   // Counting what renders from the page's first commit: the start's own components, in a load that isn't timed.
   if (walk) await send("Page.addScriptToEvaluateOnNewDocument", { source: "window.__perf.walk = true" })
+  // A stylesheet in force from the first frame, for a phase that compares the desk with and without some of its CSS.
+  if (css) await send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => { const sheet = new CSSStyleSheet(); sheet.replaceSync(${JSON.stringify(css)}); document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet] })()` })
   await send("Performance.enable", { timeDomain: "threadTicks" })
   // A Mac set to Reduce transparency wears solid chrome where no look was chosen (`sidebarInEffect`):
   // `MAKO_DESK_AUDIT_TRANSPARENCY=allow` reads the page as one on a Mac that isn't, so the default glass is measured.
@@ -442,8 +449,8 @@ async function open(query = "", { ready = true, shown = false, profile = "", wal
 const ROWS = ".thread-jump-scope [data-flip-key]"
 
 /** The mock desk's Apex open at the end of `turns` earlier turns (300: a long, windowed transcript), its Fins working. */
-async function openLong(turns = 300, { shown = false, query = "" } = {}) {
-  const desk = await open(`&app=apex&turns=${turns}${query}`, { ready: false, shown })
+async function openLong(turns = 300, { shown = false, query = "", css = "" } = {}) {
+  const desk = await open(`&app=apex&turns=${turns}${query}`, { ready: false, shown, css })
   await desk.until(`[...document.querySelectorAll('${ROWS}')].some((row) => row.innerText.includes('Mobile polish'))`, "the Apex's row")
   await wait(800)
   await desk.evaluate(`[...document.querySelectorAll('${ROWS}')].find((row) => row.innerText.includes('Mobile polish')).click(), true`)
@@ -965,6 +972,7 @@ const PHASES = {
     const quiet = await open("", { shown: true })
     show(quiet)
     await sample(quiet, "quietShown")
+    readings.quietLayers = await layerReading(quiet)
     quiet.close()
     const desk = await openLong(20, { shown: true, query: "&events" })
     const opened = Date.now()
@@ -982,6 +990,7 @@ const PHASES = {
     covers?.track(desk.window)
     readings.coverHelper = Boolean(covers)
     await sample(desk, "workingShown")
+    readings.workingLayers = await layerReading(desk)
     await desk.evaluate("(() => { const style = document.createElement('style'); style.id = 'audit-paused'; style.textContent = '*, *::before, *::after { animation-play-state: paused !important }'; document.head.append(style); return true })()")
     await sample(desk, "workingShownPaused")
     await desk.evaluate("document.getElementById('audit-paused').remove(), true")
@@ -1050,10 +1059,235 @@ const PHASES = {
     return { ...medians(shown), shown, paused }
   },
 
+  /**
+   * What the GPU process holds, and why, for a plain Thread and for the working Apex, each in a window shown on screen
+   * (`layerReading`), with the footprint once the window has closed. `MAKO_DESK_AUDIT_LAYER_VARIANTS='{"name":"css"}'`
+   * reads the Apex once for each named stylesheet instead (`""` for none), in force from its first frame, to tell what
+   * a style costs: `'{"before":"","noMarks":".live-mark * { animation: none !important }"}'`.
+   */
+  async layers() {
+    const readings = {}
+    const show = (desk) => {
+      desk.window.setAlwaysOnTop(true, "floating")
+      desk.window.showInactive()
+    }
+    const quiet = await open("", { shown: true })
+    show(quiet)
+    readings.thread = await layerReading(quiet)
+    await quiet.close()
+    const variants = JSON.parse(process.env.MAKO_DESK_AUDIT_LAYER_VARIANTS || '{"apex":""}')
+    for (const [name, css] of Object.entries(variants)) {
+      await wait(3_000)
+      readings[`before${name[0].toUpperCase()}${name.slice(1)}ClosedMB`] = (await gpuFootprint())?.gpuFootprintMB
+      const desk = await openLong(20, { shown: true, css })
+      show(desk)
+      readings[name] = await layerReading(desk)
+      await desk.close()
+    }
+    return readings
+  },
+
   /** Idle with a 300-turn transcript open, which windows its rows (`conversation-timeline.tsx`). */
   async idleLong() {
     return idleOf(await openLong())
   },
+}
+
+/**
+ * The GPU process's physical footprint (`footprint`, what Activity Monitor's Memory column shows), in MB, with the
+ * IOSurface and graphics share of it and its largest categories, where the Mac's tool is there.
+ */
+async function gpuFootprint() {
+  const { app } = await import("electron")
+  const pid = app.getAppMetrics().find((each) => each.type === "GPU")?.pid
+  if (!pid || process.platform !== "darwin") return null
+  const { execFile } = await import("node:child_process")
+  const once = () => new Promise((done) => execFile("footprint", ["-p", String(pid), "-f", "bytes"], (error, stdout) => done(error ? "" : stdout)))
+  // The display's render passes come and go a frame at a time, by tens of MB: the median of five readings a second apart.
+  const outs = []
+  for (let each = 0; each < 5; each += 1) {
+    if (each) await wait(1_000)
+    outs.push(await once())
+  }
+  const totalOf = (text) => Number(/Footprint:\s+(\d+) B/.exec(text)?.[1] ?? NaN)
+  const out = outs.sort((a, b) => totalOf(a) - totalOf(b))[2]
+  const total = /Footprint:\s+(\d+) B/.exec(out)
+  if (!total) return null
+  const MB = 1024 * 1024
+  const category = (pattern) => {
+    let bytes = 0
+    for (const line of out.split("\n")) {
+      const match = /^\s*(\d+) B\s+\d+ B\s+\d+ B\s+\d+\s+(.+)$/.exec(line)
+      if (match && pattern.test(match[2])) bytes += Number(match[1])
+    }
+    return round(bytes / MB)
+  }
+  const categories = out.split("\n").map((line) => /^\s*(\d+) B\s+\d+ B\s+\d+ B\s+\d+\s+(.+)$/.exec(line)).filter(Boolean)
+  const largest = Object.fromEntries(categories.sort((a, b) => Number(b[1]) - Number(a[1])).slice(0, 6).map((match) => [match[2].trim(), round(Number(match[1]) / MB)]))
+  return { gpuFootprintMB: round(Number(total[1]) / MB), gpuIOSurfaceMB: category(/IOSurface/), gpuGraphicsMB: category(/IOAccelerator|IOKit/), gpuLargestMB: largest }
+}
+
+/**
+ * Why the GPU process holds what it does for `desk`, settled four seconds: its footprint, the page's layers and the
+ * reasons for them, Chromium's own memory dump, and what the page paints while it sits there.
+ */
+async function layerReading(desk) {
+  await wait(4_000)
+  return { ...(await gpuFootprint()), ...(await layerTree(desk)), memory: await memoryDump(desk), paints: await paintsOver(desk) }
+}
+
+/**
+ * Chromium's own account of its memory (the `memory-infra` tracing dump, what `chrome://tracing` shows), from one
+ * detailed dump: the GPU process's shared images (tiles, the window's buffers, render passes) and, of them, the display
+ * compositor's by what each is (`VizBufferQueue` is the window's swap chain, `RenderPass*` an element drawn to a
+ * surface of its own: an opacity, mask or filter over composited children); and the renderer's tiles, those in use by
+ * the layer they're for and those freed but held in its pool.
+ */
+async function memoryDump(desk) {
+  const { contentTracing, app } = await import("electron")
+  await contentTracing.startRecording({
+    included_categories: ["disabled-by-default-memory-infra"],
+    excluded_categories: ["*"],
+    memory_dump_config: { triggers: [{ mode: "detailed", periodic_interval_ms: 1_500 }] },
+  })
+  await wait(2_500)
+  const file = await contentTracing.stopRecording(join(settings.root, `memory-${Date.now()}.json`))
+  const { readFile, rm } = await import("node:fs/promises")
+  const trace = JSON.parse(await readFile(file, "utf8"))
+  await rm(file, { force: true })
+  const events = Array.isArray(trace) ? trace : trace.traceEvents
+  const MB = 1024 * 1024
+  const last = (pid) => events.filter((event) => event.ph === "v" && event.pid === pid && event.args?.dumps?.allocators).at(-1)?.args.dumps.allocators
+  const size = (value, key = "size") => parseInt(value?.attrs?.[key]?.value ?? "0", 16) / MB
+  const top = (table, n) => Object.fromEntries(Object.entries(table).sort((a, b) => b[1] - a[1]).slice(0, n).map(([key, value]) => [key, round(value)]))
+  const gpu = last(app.getAppMetrics().find((each) => each.type === "GPU")?.pid)
+  const display = {}
+  for (const [name, value] of Object.entries(gpu ?? {})) {
+    if (!/^gpu\/shared_images\/client_0x0\/mailbox_[^/]+\/element_0$/.test(name)) continue
+    const key = `${value.attrs?.["debug label"]?.value ?? "?"} ${value.attrs?.dimensions?.value ?? ""}`
+    display[key] = (display[key] ?? 0) + size(value)
+  }
+  const renderer = last(desk.page.getOSProcessId())
+  let tiles = 0
+  let free = 0
+  const layers = {}
+  for (const [name, value] of Object.entries(renderer ?? {})) {
+    const match = /^cc\/tile_memory\/provider_\d+\/(?:(.+?)\/)?resource_\d+$/.exec(name)
+    if (!match) continue
+    tiles += size(value)
+    free += size(value, "free_size")
+    if (match[1] && !size(value, "free_size")) {
+      const layer = match[1].replace(/ class='([^' ]+)[^']*'/, " .$1")
+      layers[layer] = (layers[layer] ?? 0) + size(value)
+    }
+  }
+  return {
+    gpuSharedImagesMB: round(size(gpu?.["gpu/shared_images"])),
+    displayMB: top(display, 8),
+    rendererTilesMB: round(tiles),
+    rendererTilesFreeMB: round(free),
+    tilesByLayerMB: top(layers, 8),
+  }
+}
+
+/**
+ * What the page paints over `ms` while it sits there: Chromium's Paint events (`devtools.timeline`) by the element each
+ * is for, per second, with the area of the last. A mark that moves on the compositor paints nothing; one that paints
+ * each step re-rasters the tiles of the layer under it.
+ */
+async function paintsOver(desk, ms = 3_000) {
+  const { contentTracing } = await import("electron")
+  await contentTracing.startRecording({ included_categories: ["devtools.timeline", "disabled-by-default-devtools.timeline.invalidationTracking"], excluded_categories: ["*"] })
+  await wait(ms)
+  const file = await contentTracing.stopRecording(join(settings.root, `paints-${Date.now()}.json`))
+  const { readFile, rm } = await import("node:fs/promises")
+  const trace = JSON.parse(await readFile(file, "utf8"))
+  await rm(file, { force: true })
+  const all = Array.isArray(trace) ? trace : trace.traceEvents
+  const events = all.filter((event) => event.name === "Paint" && event.args?.data)
+  // What asked for each paint: the element invalidated and why, by name.
+  const invalidated = {}
+  for (const event of all) {
+    if (event.name !== "PaintInvalidationTracking" || !event.args?.data) continue
+    const { nodeName, reason } = event.args.data
+    const key = `${String(nodeName ?? "?").slice(0, 90)} (${reason})`
+    invalidated[key] = (invalidated[key] ?? 0) + 1
+  }
+  const byNode = new Map()
+  for (const event of events) {
+    const { nodeId, clip } = event.args.data
+    const entry = byNode.get(nodeId) ?? { count: 0, area: 0 }
+    entry.count += 1
+    if (clip?.length === 8) entry.area = Math.round(Math.abs((clip[2] - clip[0]) * (clip[5] - clip[1])))
+    byNode.set(nodeId, entry)
+  }
+  const top = [...byNode].sort((a, b) => b[1].count - a[1].count).slice(0, 10)
+  const named = {}
+  for (const [nodeId, entry] of top) {
+    const { node } = await desk.send("DOM.describeNode", { backendNodeId: nodeId }).catch(() => ({ node: null }))
+    const attributes = node ? Object.fromEntries((node.attributes ?? []).reduce((pairs, value, index, all) => (index % 2 ? pairs : [...pairs, [value, all[index + 1]]]), [])) : {}
+    const name = node ? `${node.localName || node.nodeName}${attributes.class ? `.${attributes.class.trim().split(/\s+/).slice(0, 3).join(".")}` : ""}` : `node ${nodeId}`
+    named[name] ??= { perS: 0, px: 0 }
+    named[name].perS = round(named[name].perS + (entry.count * 1000) / ms)
+    named[name].px = Math.max(named[name].px, entry.area)
+  }
+  const invalidations = Object.fromEntries(Object.entries(invalidated).sort((a, b) => b[1] - a[1]).slice(0, 15).map(([key, count]) => [key, round((count * 1000) / ms)]))
+  return { paintsPerS: round((events.length * 1000) / ms), top: named, invalidationsPerS: invalidations }
+}
+
+/**
+ * The page's composited layers, from Chromium's own layer tree (`LayerTree`, what DevTools' Layers panel reads): how
+ * many, how many paint content of their own, the backing they ask for (width × height × 4 bytes, in device pixels as
+ * Chromium sizes them: an upper bound on their tiles), by the reason each was promoted, and the largest, each with the
+ * element it's for.
+ */
+async function layerTree(desk, top = 12) {
+  const layers = await new Promise((done, fail) => {
+    const timer = setTimeout(() => fail(new Error("No layer tree in 10 s")), 10_000)
+    const listen = (_event, method, params) => {
+      if (method !== "LayerTree.layerTreeDidChange" || !params.layers?.length) return
+      clearTimeout(timer)
+      desk.page.debugger.off("message", listen)
+      done(params.layers)
+    }
+    desk.page.debugger.on("message", listen)
+    // The tree comes with the next frame the compositor draws, and a settled desk may draw none: a pixel that comes
+    // and goes asks for one.
+    void desk.send("LayerTree.enable").then(() => desk.evaluate("(() => { const dot = Object.assign(document.createElement('div'), { style: 'position:fixed;left:0;top:0;width:1px;height:1px' }); document.body.append(dot); requestAnimationFrame(() => requestAnimationFrame(() => dot.remove())); return true })()"))
+  })
+  const MB = 1024 * 1024
+  const bytes = (layer) => layer.width * layer.height * 4
+  await desk.send("DOM.enable").catch(() => undefined)
+  await desk.send("DOM.getDocument", { depth: 0 }).catch(() => undefined)
+  const drawing = layers.filter((layer) => layer.drawsContent && !layer.invisible)
+  const reasonsOf = new Map()
+  for (const layer of layers) {
+    const reasons = await desk.send("LayerTree.compositingReasons", { layerId: layer.layerId }).catch(() => ({ compositingReasonIds: [] }))
+    reasonsOf.set(layer.layerId, reasons.compositingReasonIds ?? [])
+  }
+  const byReason = {}
+  for (const layer of drawing) {
+    const reason = reasonsOf.get(layer.layerId).join("+") || "(none)"
+    byReason[reason] ??= { layers: 0, MB: 0 }
+    byReason[reason].layers += 1
+    byReason[reason].MB = round(byReason[reason].MB + bytes(layer) / MB)
+  }
+  const largest = [...drawing].sort((a, b) => bytes(b) - bytes(a)).slice(0, top)
+  const animated = layers.filter((layer) => reasonsOf.get(layer.layerId).some((reason) => /Animation|WillChange|Transform/.test(reason)))
+  const described = []
+  for (const layer of [...largest, ...animated.filter((layer) => !largest.includes(layer)).slice(0, top)]) {
+    let node = ""
+    if (layer.backendNodeId) {
+      const { node: found } = await desk.send("DOM.describeNode", { backendNodeId: layer.backendNodeId }).catch(() => ({ node: null }))
+      if (found) {
+        const attributes = Object.fromEntries((found.attributes ?? []).reduce((pairs, value, index, all) => (index % 2 ? pairs : [...pairs, [value, all[index + 1]]]), []))
+        node = [found.localName || found.nodeName, attributes.class ? `.${attributes.class.trim().split(/\s+/).slice(0, 3).join(".")}` : "", attributes["data-slot"] ? `[${attributes["data-slot"]}]` : ""].join("")
+      }
+    }
+    described.push({ node, size: `${Math.round(layer.width)}x${Math.round(layer.height)}`, MB: round(bytes(layer) / MB), draws: layer.drawsContent, reasons: reasonsOf.get(layer.layerId) })
+  }
+  await desk.send("LayerTree.disable")
+  return { layers: layers.length, drawing: drawing.length, drawingMB: round(drawing.reduce((total, layer) => total + bytes(layer), 0) / MB), byReason, largest: described }
 }
 
 /** Ten seconds of `desk` settled and shown, then ten hidden. */
