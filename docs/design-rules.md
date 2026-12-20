@@ -159,7 +159,9 @@ This page holds tokens, chrome, motion and component rules (docs/design.md is th
 
   The web app's `Sheet` (`src/web-client/sheet.tsx`) follows the same rule: on a phone a sheet from the bottom, wide a
   popover at its chip (`anchor`) or at the control pressed to open it, and nothing behind it dims in either form; its
-  backdrop only catches a tap outside.
+  backdrop only catches a tap outside. Its layer sits on the rectangle iOS shows (`top: var(--app-top)`, as the app
+  does): iOS pans the page when a field takes the keyboard, and a layer at the layout viewport's top carried New's
+  field off the top of the screen.
 
   What takes the whole window is few, and listed with why in `scripts/check-centered-modals.mjs`, which `npm run lint`
   runs: a lightbox, drawing on an image, Expand table, a record's raw entries, the palettes, Settings' page, quitting
