@@ -97,7 +97,7 @@ export async function resolveLinkedFolder(path: string, windows: boolean, reader
   return resolved ? { refusal: resolved } : { folder }
 }
 
-export interface ProjectLinkSteps {
+interface ProjectLinkSteps {
   windows: boolean
   reader: FolderReader
   /** Asks the person, in the app's own dialog, whether to open this folder; true only for Open. */

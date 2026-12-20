@@ -15,7 +15,7 @@ import { DESK_SCHEME, DESK_HOST, DESK_ORIGIN, PAGE_SCHEME } from "@mako/host/con
  * pure so tests can run it under Node; `desk-protocol.ts` binds it to
  * Electron's protocol module.
  */
-export const DESK_DOCUMENT = `${DESK_ORIGIN}/index.html`
+const DESK_DOCUMENT = `${DESK_ORIGIN}/index.html`
 
 export function isDeskDocument(url: string): boolean {
   return url.split(/[?#]/, 1)[0] === DESK_DOCUMENT

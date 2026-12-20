@@ -2,7 +2,7 @@ import type { HostLogFields } from "@mako/host/base/host-log"
 import { HOST_START_WINDOW_MS, HostLaunchFailedError } from "@mako/host/transport/service"
 
 /** What a window's way back to its host needs: attach (start one if none), say there's no host, a timer, whether it still wants one. */
-export interface ReconnectDeps {
+interface ReconnectDeps {
   /** Attaches to the profile's host, starting one if none runs, and opens the window's stream; settles once that's done or failed. */
   attach(): Promise<void>
   /** No host could be had (`HostLaunchFailedError`): the window's notice offers a restart at once. */
@@ -103,7 +103,7 @@ export class HostReconnect {
 }
 
 /** What ending a host that answers nothing needs: its probe, the lock's holder, a process's command line, and signals. */
-export interface HungHostDeps {
+interface HungHostDeps {
   /** Whether the profile's host answers: `ready`, nothing there (`absent`), or neither within a short wait. */
   answers(): Promise<"ready" | "absent" | "silent">
   /** The live process holding the data root's host lock, read without taking it (`hostLockHolder`). */

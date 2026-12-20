@@ -29,7 +29,7 @@ const LEAVE_MS = 200
 /** A guide nobody acts on for this long closes itself: nothing polls forever. */
 const GIVE_UP_MS = 15 * 60_000
 
-export interface PermissionGuideOptions {
+interface PermissionGuideOptions {
   /** Where `permission-card.html`, its script and its preload were built. */
   directory: string
   /** The running app's executable, whose bundle the person drags. */

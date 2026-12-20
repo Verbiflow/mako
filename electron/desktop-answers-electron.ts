@@ -8,14 +8,14 @@ import type { DesktopHandlers } from "./desktop-link.js"
 import { electronWindowCapturer } from "./window-capture-electron.js"
 import type { PermissionGuide } from "./permission-card-electron.js"
 
-export interface DeskPageAnswersInput {
+interface DeskPageAnswersInput {
   /** A hidden window on the desk for agents to drive, already loading its preview. */
   agentView(previewId: string): Promise<BrowserWindow>
   /** A frame for the host about a window it drives. */
   frame(frame: DesktopFrame): void
 }
 
-export interface DeskPageAnswers {
+interface DeskPageAnswers {
   handlers: DesktopHandlers
   /** Close the windows made for a host that went away; it no longer drives them. */
   forget(): void
