@@ -10,7 +10,8 @@ import { WorkspaceClients, answeredElsewhere, ElsewhereBoards, openElsewhereWord
 import { GATEWAY_CLIENT, hostClient, hostSocketCall } from "./base/host-client.js"
 import type { KeepAwakeSettings } from "./contracts/keep-awake.js"
 import { CloudArchives, CloudContinues, CloudConversations, CloudHandOffs, CloudMoves, CloudReturns, KeepAwake, type Conversations } from "./conversations/index.js"
-import type { Core, LateParts, WebHost } from "./core.js"
+import type { Core } from "./core.js"
+import type { LateParts, WebHost } from "./core-parts.js"
 import type { ThreadLifecycle, Threads } from "./threads/index.js"
 
 /** The path `mako:open-in-editor` and `mako:reveal` open, first of their arguments. */
