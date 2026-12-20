@@ -235,6 +235,14 @@ export class ThreadOperationConflictError extends Error {
   }
 }
 
+/** A follow-up's disposition that doesn't match the action as it stands, saying how, so the caller can send the right one. */
+export class ReportActionMismatchError extends ThreadOperationConflictError {
+  constructor(id: string, why: string) {
+    super(id)
+    this.message = why
+  }
+}
+
 export class ThreadMoveConflictError extends Error {
   readonly move: MoveId
   constructor(move: MoveId) {
@@ -2556,19 +2564,25 @@ export class ThreadStore {
       const prior = this.sql("SELECT fingerprint, record FROM agent_report_action_ops WHERE op = ?").get(input.op)
       if (prior) {
         const kept = z.object({ fingerprint: z.string(), record: z.string() }).parse(prior)
-        if (kept.fingerprint !== fingerprint) throw new ThreadOperationConflictError(input.op)
+        if (kept.fingerprint !== fingerprint)
+          throw new ReportActionMismatchError(input.op, "this clientKey already settled a different disposition: use a new clientKey for this one.")
         return { action: ReportActionSchema.parse(JSON.parse(kept.record)), deduped: true as const }
       }
+      // Each way it doesn't match is said, with what to send: one message for all read as a clash of clientKeys.
       const current = this.reportAction(input.report)
       const edge = this.edges().of(input.child)
-      if (!current || current.parent !== input.parent || current.child !== input.child || edge?.parent !== input.parent ||
-          current.version !== input.version || !pendingReportAction(current) || current.target.ref !== target.ref || current.target.version !== target.version)
-        throw new ThreadOperationConflictError(input.op)
+      const mismatch = (why: string) => new ReportActionMismatchError(input.op, why)
+      if (!current || current.parent !== input.parent || current.child !== input.child || edge?.parent !== input.parent)
+        throw mismatch(`${input.report} isn't a follow-up this Fin left this Thread: take report and version from its report's followUp or agents_read view actions.`)
+      if (!pendingReportAction(current)) throw mismatch(`${input.report} is settled already (${current.disposition.kind}); nothing is left to do with it.`)
+      if (current.version !== input.version) throw mismatch(`${input.report} is at version ${current.version}, not ${input.version}: settle it again with version ${current.version}.`)
+      if (current.target.ref !== target.ref || current.target.version !== target.version)
+        throw mismatch(`${input.report}'s target is ref ${JSON.stringify(current.target.ref)} at version ${JSON.stringify(current.target.version)}; pass exactly that as target.`)
       if (disposition.kind === "supersede") {
         const next = this.reportAction(disposition.report)
         const position = this.sql("SELECT 1 AS newer FROM agent_report_actions a, agent_report_actions b WHERE a.report = ? AND b.report = ? AND b.rowid > a.rowid").get(input.report, disposition.report)
         if (!next || next.parent !== current.parent || next.child !== current.child || !pendingReportAction(next) || !position)
-          throw new ThreadOperationConflictError(input.op)
+          throw mismatch(`supersede names a newer follow-up of the same Fin that's still pending; ${disposition.report} isn't one. To close this one without a successor, use resolve or dismiss.`)
       }
       const action = ReportActionSchema.parse({ ...current, version: current.version + 1, updatedAt: input.at, disposition,
         ...((disposition.kind === "dispatch" || disposition.kind === "handoff") && { owner: disposition.to, custody: disposition }),
@@ -3355,6 +3369,21 @@ export class ThreadStore {
       this.sql("DELETE FROM thread_places WHERE thread_id = ? OR place_thread = ?").run(thread.id, thread.id)
     })
     if (added) this.worktreesMoved()
+  }
+
+  /**
+   * A Thread's worktree moved onto a new branch where it is (`ThreadWorktreeService.switchBranch`): its branch, and the
+   * commit each repository's new branch started at, keyed by the repository's worktree path (the checkout's own, alone).
+   */
+  rebranchWorktree(checkout: string, branch: string, bases: ReadonlyMap<string, string>): void {
+    let changed = false
+    this.write(() => {
+      changed = this.sql("UPDATE thread_worktrees SET branch = ?, base = COALESCE(?, base) WHERE path = ? AND device_id = ?")
+        .run(branch, bases.get(checkout) ?? null, checkout, this.deviceId).changes > 0
+      if (!changed) return
+      for (const [path, base] of bases) if (path !== checkout) this.sql("UPDATE thread_worktree_repositories SET base = ? WHERE path = ? AND checkout = ?").run(base, path, checkout)
+    })
+    if (changed) this.worktreesMoved()
   }
 
   /**

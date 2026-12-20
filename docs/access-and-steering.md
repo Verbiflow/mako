@@ -526,8 +526,24 @@ This works even when the latest changes push that action out of the reminder. Fo
 `agents_list` gives pending counts. For each Fin, `agents_read` returns questions and actions.
 Page with `pending.next` as `afterAsk` or `actions.next` as `afterAction`. Use the exact question ID as
 `ask` with `agents_answer`. A custodian reads its assignments with its own Thread ID as `child` and
-`view: actions`. Only the source can settle the exact report, version and target with `agents_settle`.
+`view: actions`; given a Fin's name there, the refusal names the caller's own ID and sends it to that Fin's report.
+Only the source can settle the exact report, version and target with `agents_settle`. A disposition that doesn't
+match says which part: a stale version names the current one, a settled action says how it was settled, a
+`supersede` whose successor isn't a newer pending follow-up of the same Fin says to resolve or dismiss, and a
+`dispatch` whose request isn't a message the Fin holds says to send it with `agents_send` first and pass the ID
+that returned (`ReportActionMismatchError`, `test-report-custody.ts`). Only a clientKey reused for a different
+disposition is refused as one. A `followUp` on a report that isn't done or failed, or without `action`, says which.
 Dispatch, handoff, deferral and a custodian's result all leave the action pending.
+
+`wait` leaves a Fin that isn't at work out of a wait on other things and waits on the rest, naming the Fin it left
+out (`notWaitedOn`); a wait on such Fins alone is refused, as one that could never end. Its `clientKey` is optional:
+without one, each start is a wait of its own (`test-turn-waits-engine.ts`).
+
+A start that names no place, on a device with no room, never goes to a place that would refuse it: another device
+works in its own checkout of the project's Git remote, so a project without one fits none, and a place chosen that
+refuses the project anyway becomes a fact of the "here is full" answer instead of the answer
+(`test-fins-device-notices.ts`). A message or read for a Fin placed elsewhere that its place no longer holds names
+the Fin and its place, not the Thread ID the place was asked about.
 
 ### When a question stops waiting
 

@@ -790,18 +790,51 @@ export class ThreadWorktreeService {
           throw new Error(`${wanted.branch} already exists in ${basename(repoRoot)}. worktree_move makes a new branch; name another, or start a Fin with agents_start and workspace.branch to work on that one.`)
     }
     if (wanted.base !== undefined) {
-      if (roots.length > 1) throw new Error("This project holds several repositories, so its worktree starts each at its own commit; leave base out.")
-      if (!(await this.git.succeeds(roots[0]!, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${wanted.base}^{commit}`])))
-        throw new Error(`${wanted.base} isn't a commit, branch or tag in ${basename(roots[0]!)}.`)
+      // A base names a ref: in a project of several repositories, one each resolves (origin/main), each its own commit.
+      for (const root of roots)
+        if (!(await this.git.succeeds(root, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${wanted.base}^{commit}`])))
+          throw new Error(`${wanted.base} isn't a commit, branch or tag in ${basename(root)}${roots.length > 1 ? `; a base names a ref every repository of this project has (${roots.map((each) => basename(each)).join(", ")}), or leave base out to start each where it is` : ""}.`)
       // In another Thread's worktree (a Fin started in its Apex's), what's uncommitted is that Thread's: the move
       // carries only this Thread's own, so only those hold it to the commit they were made on.
       const own = (await this.otherThreadWorktree(conversationId, source)) && this.ledger() ? await this.shares(conversationId, source).catch(() => undefined) : undefined
-      if (own ? own.thread.files + (own.likely?.files ?? 0) > 0 : await this.git.readOutput(source, ["status", "--porcelain", "--untracked-files=no"]))
+      const dirty = async () => (await Promise.all(roots.map((root) => this.git.readOutput(root, ["status", "--porcelain", "--untracked-files=no"])))).some(Boolean)
+      if (own ? own.thread.files + (own.likely?.files ?? 0) > 0 : await dirty())
         throw new Error(own
           ? "This Session has uncommitted changes of its own in this worktree, which a move carries onto the commit they were made on. Leave base out, or commit them first."
           : "This checkout has uncommitted changes, which a move carries onto the commit they were made on. Leave base out, or commit them first.")
     }
     this.wanted.set(conversationId, wanted)
+  }
+
+  /**
+   * Moves this conversation's Thread onto a new branch inside the worktree it already has, every repository of it at
+   * once, from `base` (a ref each one resolves) or where each is now: a Thread keeps one worktree per device, so a move
+   * out of it would make a second. Its repositories must have nothing uncommitted, which would otherwise ride onto the
+   * new branch. Answers what it did; throws, changing nothing, with what to do instead.
+   */
+  async switchBranch(conversationId: string, wanted: { branch: string; base?: string }): Promise<string> {
+    const current = this.threadCheckout(conversationId)
+    if (!current) throw new Error("This Thread has no worktree of its own here to switch.")
+    const { branch, base } = wanted
+    if (current.branch === branch) throw new Error(`This Thread's worktree is on ${branch} already: continue here.`)
+    const members = current.worktrees.map((worktree) => ({ path: worktree.path, repoRoot: worktree.repoRoot, name: relative(current.path, worktree.path) || basename(worktree.path) }))
+    await this.checkBranchName(members[0]!.path, branch)
+    for (const member of members) {
+      if (await this.hasBranch(member.repoRoot, branch))
+        throw new Error(`${branch} already exists in ${member.name}. worktree_move makes a new branch; name another, or start a Fin with agents_start and workspace.branch to work on that one.`)
+      if (base !== undefined && !(await this.git.succeeds(member.path, ["rev-parse", "--verify", "--quiet", "--end-of-options", `${base}^{commit}`])))
+        throw new Error(`${base} isn't a commit, branch or tag in ${member.name}${members.length > 1 ? `; a base names a ref every repository of this project has (${members.map((each) => each.name).join(", ")}), or leave base out to branch from where each is` : ""}.`)
+      if (await this.git.readOutput(member.path, ["status", "--porcelain", "--untracked-files=no"]))
+        throw new Error(`${member.name} has uncommitted changes, which would ride onto ${branch}. Commit them on ${current.branch} first, then move.`)
+    }
+    const bases = new Map<string, string>()
+    for (const member of members) {
+      await this.git.output(member.path, ["switch", "--no-track", "-c", branch, ...(base === undefined ? [] : [base])])
+      bases.set(member.path, await this.git.output(member.path, ["rev-parse", "HEAD"]))
+    }
+    this.threads.rebranchWorktree(current.path, branch, bases)
+    hostLog("worktrees", "a Thread's worktree moved onto a new branch where it is", { checkout: current.path, from: current.branch, to: branch, repositories: members.length })
+    return `This Thread's worktree, ${current.path}, is on ${branch} now${base === undefined ? `, from where ${current.branch} was` : `, from ${base}`}${members.length > 1 ? ` in ${members.map((each) => each.name).join(" and ")}` : ""}. Continue here; ${current.branch} keeps its commits.`
   }
 
   /**
@@ -3113,14 +3146,20 @@ export class ThreadWorktreeService {
     if (!receipt) {
       const found = await projectRepositories(this.git, source)
       if ("refusal" in found) throw new Error(found.refusal)
-      if (from.kind !== "newest" && from.kind !== "head" && from.kind !== "branch")
-        throw new Error(`${basename(source)} holds several repositories, so its Threads start each one on a new branch, or on one branch you name in all of them. Starting from another branch or a pull request is for a project of one repository.`)
+      if (from.kind !== "newest" && from.kind !== "head" && from.kind !== "branch" && from.kind !== "from")
+        throw new Error(`${basename(source)} holds several repositories, so its Threads start each one on a new branch, or on one branch you name in all of them. Starting from a pull request is for a project of one repository.`)
       if (from.kind === "branch") await this.checkBranchName(source, from.branch)
       // Resolve every new branch before adopting any. Adoption can create a local tracking branch.
       const started: { repoRoot: string; base: string; from: string; adopted?: true; track?: string }[] = await Promise.all(found.roots.map(async (repoRoot) => {
         const head = await this.git.output(repoRoot, ["rev-parse", "--verify", "HEAD^{commit}"]).catch(() => "")
         if (!head) throw new Error(`${relative(source, repoRoot)} has no commits yet, so its worktree has nothing to start from. Make a first commit there, or choose Project folder.`)
         if (from.kind === "head") return { repoRoot, base: head, from: await this.git.output(repoRoot, ["symbolic-ref", "-q", "--short", "HEAD"]).catch(() => head.slice(0, 7)) }
+        // A move's base (`wantBranch`): a ref every repository resolves, each to its own commit.
+        if (from.kind === "from") {
+          const commit = await this.git.output(repoRoot, ["rev-parse", "--verify", "--end-of-options", `${from.ref}^{commit}`]).catch(() => "")
+          if (!commit) throw new Error(`${from.ref} isn't a commit, branch or tag in ${relative(source, repoRoot)}.`)
+          return { repoRoot, base: commit, from: from.ref }
+        }
         if (from.kind === "branch" && await this.hasBranch(repoRoot, from.branch)) {
           const { branch, base, track } = await this.planAdoption(repoRoot, from)
           return { repoRoot, base, from: branch, adopted: true as const, track }

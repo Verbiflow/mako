@@ -74,12 +74,17 @@ try {
   const updatesOf = new Map<string, WorktreeUpdate | Error>()
   let mergeStops: string | undefined
   const wanted_: { conversationId: string; cwd: string; branch?: string; base?: string }[] = []
+  const switched: { conversationId: string; branch: string; base?: string }[] = []
   const worktrees = {
     threadCheckout: () => projectCheckout ?? (placed && { path: placed.path, project: placed.repoRoot, branch: placed.branch, worktrees: [placed] }),
     startedFrom: async () => "origin/main",
     review: async (path: string) => reviews.get(path) ?? assert.fail(`no review of ${path}`),
     ahead: async () => 0,
     shares: async () => undefined,
+    switchBranch: async (conversationId: string, wanted: { branch: string; base?: string }) => {
+      switched.push({ conversationId, ...wanted })
+      return `This Thread's worktree is on ${wanted.branch} now.`
+    },
     wantBranch: async (conversationId: string, cwd: string, wanted: { branch?: string; base?: string }) => {
       if (projectCheckout && projectCheckout.worktrees.length > 1 && wanted.base) throw new Error("With several repositories leave base out.")
       if (wanted.branch === "taken") throw new Error("taken already exists in the project. worktree_move makes a new branch")
@@ -615,10 +620,14 @@ try {
   const ofProject = parseYaml(text(await agent.callTool({ name: "worktree_status", arguments: {} })))
   assert.equal(ofProject.editsIn, "this Thread's worktree", "the folder mirroring the project is the Thread's worktree")
   const priorRequests = wanted_.length
-  const redundant = await agent.callTool({ name: "worktree_move", arguments: { branch: "new", base: "main" } })
-  assert.equal(redundant.isError, true)
-  assert.match(text(redundant), /continue here/i)
-  assert.ok(text(redundant).includes(checkoutPath) && text(redundant).includes("mako/thread"))
+  // From inside the Thread's own worktree, a new branch moves that worktree onto it there: no second worktree, no move.
+  const inPlace = await agent.callTool({ name: "worktree_move", arguments: { branch: "new", base: "main" } })
+  assert.equal(inPlace.isError, undefined, text(inPlace))
+  assert.equal(text(inPlace), "This Thread's worktree is on new now.")
+  assert.deepEqual(switched.map(({ branch, base }) => ({ branch, base })), [{ branch: "new", base: "main" }])
+  const baseAlone = await agent.callTool({ name: "worktree_move", arguments: { base: "main" } })
+  assert.equal(baseAlone.isError, true)
+  assert.ok(text(baseAlone).includes(checkoutPath) && text(baseAlone).includes("mako/thread") && /Name a new branch/.test(text(baseAlone)))
   assert.equal(wanted_.length, priorRequests, "an existing placement needs no new branch request")
   assert.deepEqual(ofProject.threadWorktree, {
     folder: checkoutPath, branch: "mako/thread", mainCheckout: root,
@@ -723,7 +732,8 @@ try {
   const noRepository = join(root, "no-repository")
   mkdirSync(noRepository)
   await assert.rejects(repositoryPlace(gitRunner, worktrees, "g", noRepository), /isn't in a Git repository, nor a project folder of a few/)
-  assert.match(listed.find((tool) => tool.name === "worktree_move")!.description!, /several repositories/)
+  assert.match(listed.find((tool) => tool.name === "worktree_move")!.description!, /In this Thread's worktree already, it moves that worktree onto the new branch at once, every repository of it/)
+  assert.match(JSON.stringify(listed.find((tool) => tool.name === "worktree_move")!.inputSchema), /with several repositories, a ref each one has, such as origin\/main/)
   assert.match(listed.find((tool) => tool.name === "worktree_move")!.description!, /the Thread's other Sessions in this checkout move together/)
 
   grants.revoke("binding", "g")

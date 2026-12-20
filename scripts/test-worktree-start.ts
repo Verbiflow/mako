@@ -331,8 +331,38 @@ for (const { name, repo, head } of repositories) {
 await service.settled()
 await assert.rejects(service.prepare(placed(), suite, "Taken", fin("fin/topic", "origin/main")), /checked out/)
 await assert.rejects(service.prepare(placed(), suite, "Bad name", fin("two..dots", "origin/main")), /isn't a name Git allows/)
-await assert.rejects(service.wantBranch(placed(), suite, { branch: "fin/move", base: "origin/main" }), /leave base out/)
-await assert.rejects(service.prepare(placed(), suite, "Base alone", { kind: "from", ref: "origin/main" }), /one repository/)
+// A move's base in a project of several repositories names a ref each one has (the refusal log's "leave base out").
+await assert.rejects(service.wantBranch(placed(), suite, { branch: "fin/move", base: "origin/main" }), /This checkout has uncommitted changes/, "each repository's uncommitted changes hold it")
+await assert.rejects(service.wantBranch(placed(), suite, { branch: "fin/move", base: "no-such-ref" }),
+  /no-such-ref isn't a commit, branch or tag in app; a base names a ref every repository of this project has \(app, api\)|no-such-ref isn't a commit, branch or tag in api; a base names a ref every repository of this project has \(api, app\)/)
+const baseAloneId = placed()
+const baseAlone = await service.prepare(baseAloneId, suite, "Base alone", { kind: "from", ref: "origin/main" })
+for (const { name, base } of repositories) assert.equal(git(join(baseAlone.path, name), "rev-parse", "HEAD"), base, "each repository starts at its own origin/main")
+await service.abandon(baseAloneId)
+await service.settled()
+
+// worktree_move from inside a Thread's own worktree moves it onto the new branch there, in every repository.
+const switchId = placed()
+const switching = await service.prepare(switchId, suite, "Switch", fin("fin/first", "origin/main"))
+await service.settled()
+await service.attach(switchId)
+commit(join(switching.path, "app"), "first-work")
+assert.equal(await service.switchBranch(switchId, { branch: "fin/second", base: "origin/main" }),
+  `This Thread's worktree, ${switching.path}, is on fin/second now, from origin/main in api and app. Continue here; fin/first keeps its commits.`)
+for (const { name, base } of repositories) {
+  assert.equal(git(join(switching.path, name), "branch", "--show-current"), "fin/second")
+  assert.equal(git(join(switching.path, name), "rev-parse", "HEAD"), base)
+}
+assert.equal(service.threadCheckout(switchId)?.branch, "fin/second", "the Thread's record follows")
+assert.ok(service.threadCheckout(switchId)?.worktrees.every((worktree) => repositories.some(({ base }) => worktree.base === base)), "each repository's base is where its new branch started")
+await assert.rejects(service.switchBranch(switchId, { branch: "fin/second" }), /on fin\/second already: continue here/)
+await assert.rejects(service.switchBranch(switchId, { branch: "fin/first" }), /fin\/first already exists in api/)
+await assert.rejects(service.switchBranch(switchId, { branch: "fin/third", base: "nope" }), /nope isn't a commit, branch or tag in api; a base names a ref every repository of this project has \(api, app\)/)
+writeFileSync(join(switching.path, "app", "app.txt"), "changed\n")
+await assert.rejects(service.switchBranch(switchId, { branch: "fin/third" }), /app has uncommitted changes, which would ride onto fin\/third\. Commit them on fin\/second first/)
+git(join(switching.path, "app"), "checkout", "--", "app.txt")
+await service.abandon(switchId)
+await service.settled()
 
 // The folder name collides with fin/topic. A different branch still gets its own checkout.
 const implicitId = placed()

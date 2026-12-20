@@ -391,7 +391,7 @@ export interface ConversationsDeps {
   /** This machine's build slots now, for a heavy suite's note (`build-slots-full`). */
   builds?(): { slots: number; holders: string[] }
   /** This device's Fins at once (`FinCapacity`); without it, `FIN_LIMIT`. */
-  finCapacity?: Pick<FinCapacity, "atOnce" | "observe" | "subscribe"> & Partial<Pick<FinCapacity, "warm" | "look" | "subscribeMemoryPressure">>
+  finCapacity?: Pick<FinCapacity, "atOnce" | "observe" | "subscribe"> & Partial<Pick<FinCapacity, "warm" | "look" | "subscribeMemoryPressure" | "lowered">>
   /** Operations this device runs for another place's Threads (`LentHere`): each takes a Fin's place here. */
   lent?: () => number
   /**
@@ -802,6 +802,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       ...(deps.lent && { lent: deps.lent }),
       ...(deps.finCapacity && {
         finLimit: () => deps.finCapacity!.atOnce(),
+        finLowered: () => deps.finCapacity!.lowered?.(),
         observeCapacity: (working: number, mix: Readonly<Record<string, number>>, fins?: readonly { conversation: string; harness: string }[]) => deps.finCapacity!.observe(working, mix, fins),
       }),
       cloudLimits: () => cloudFinLimits(deps.account?.()?.heldCloudFinLimits?.() ?? machineFins?.held()),

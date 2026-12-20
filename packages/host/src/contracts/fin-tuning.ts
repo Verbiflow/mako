@@ -219,7 +219,7 @@ export interface CloudFinLimits {
 }
 
 /** What a place's Fins at once are held to: a device's own count, or the cloud's plan and spend. */
-export type FinPlaceLimit = { place: "device"; atOnce: number } | ({ place: "cloud" } & CloudFinLimits)
+export type FinPlaceLimit = { place: "device"; atOnce: number; lowered?: { normal: number; why: string } } | ({ place: "cloud" } & CloudFinLimits)
 
 /** The cloud's bounds as Settings › Models says them: "8 at once · $20.00 a day", or "By your plan". */
 export function cloudWords(limits: CloudFinLimits): string {
@@ -230,7 +230,12 @@ export function cloudWords(limits: CloudFinLimits): string {
 
 /** Why a place takes no more Fins now, in the words a refused start or a queued one says; undefined while it has room. */
 export function placeFull(limit: FinPlaceLimit, working: number): string | undefined {
-  if (limit.place === "device") return working >= limit.atOnce ? `${working} of the ${limit.atOnce} Fins this device runs at once are at work` : undefined
+  if (limit.place === "device") {
+    if (working < limit.atOnce) return undefined
+    // A count lowered for now reads like a bug as "4 of the 1": say what it normally is, why it's lower and how it comes back.
+    if (limit.lowered) return `${working} Fin${working === 1 ? " is" : "s are"} at work here, and this device takes ${limit.atOnce} at once for now, not its usual ${limit.lowered.normal}: ${limit.lowered.why}`
+    return `${working} of the ${limit.atOnce} Fins this device runs at once are at work`
+  }
   if (limit.unavailable) return "the account's cloud limits could not be confirmed"
   if (limit.atOnce !== undefined && working >= limit.atOnce) return `${working} of the ${limit.atOnce} cloud Fins the person's plan runs at once are at work`
   if (limit.dailySpendCents !== undefined && (limit.spentTodayCents ?? 0) + (limit.reservedTodayCents ?? 0) >= limit.dailySpendCents)
