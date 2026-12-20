@@ -7,6 +7,11 @@
  * `?style=console|reader` picks the chat style, `?theme=light`, `?repeat=N` draws the Thread N times over (a long
  * Thread for timing a scroll), `?settled` leaves the last turn finished. `consoleCheck.setStyle("reader")` switches
  * the style in place, as the Settings row does, to check the reading position survives it.
+ *
+ * `?scene=look` draws instead the ten turns the side-by-side comparison with other terminal-style chat views opens
+ * (`docs/public-audits/2026-12-20/console-vs-tern`): each a prompt, a thought, a read, a search, a listing, to-dos, an
+ * edit, a failed test run, the fix and a passing run, a plan on the tenth, and an answer with a table and code. With
+ * `?live` its Thread ends in an answer still being written.
  */
 import { createRoot } from "react-dom/client"
 import { AcpPanel } from "@/components/viewer/acp-panel"
@@ -158,11 +163,54 @@ function thread(round: number): Block[] {
   ]
 }
 
+/** The comparison's Thread: the same ten turns, word for word, another app opened beside this one. */
+function lookThread(turns: number): Block[] {
+  const files = ["src/sync/send.ts", "src/sync/backoff.ts", "src/sync/queue.ts", "src/store/journal.ts", "src/ui/status-bar.tsx", "test/sync.test.ts"]
+  const code = (i: number) => `export function step${i}(batch: Batch, attempt: number): number {\n  const delay = Math.min(CAP_MS, 500 * 2 ** attempt)\n  if (batch.items.length === 0) return 0\n  return delay + jitter(delay, ${i % 7})\n}\n`
+  const oldText = "  if (!response.ok) throw new SyncError(response.status)\n}"
+  const newText = "  if (response.ok) return\n  if (!retryable(response.status) || attempt >= MAX_ATTEMPTS) throw new SyncError(response.status)\n  await wait(backoff(attempt, response.headers.get(\"retry-after\")), signal)\n}"
+  return Array.from({ length: turns }, (_, i): Block[] => {
+    const file = files[i % files.length]!
+    const path = `${cwd}/${file}`
+    const plan = "## Next\n\n1. Persist the attempt count with the batch so a restart keeps backing off\n2. Cap the total wait at five minutes\n3. Surface a stuck batch in the status bar"
+    return [
+      user(`Turn ${i + 1}: make ${file} retry failed sends with backoff, keep the queue order, and add a test for a 429 that carries Retry-After.`),
+      thought(`The sender gives up on the first failure. I need to read ${file} and the queue first, then decide whether the retry belongs in send() or in the queue's drain loop. A 429 with Retry-After should win over the computed backoff.`),
+      text("I'll start by reading the sender and how the queue drains it."),
+      tool("Read", { file_path: path }, code(i).split("\n").map((line, k) => `${String(k + 1).padStart(6)}→${line}`).join("\n"), 1),
+      tool("Grep", { pattern: "send\\(", path: `${cwd}/src`, output_mode: "content" }, "src/sync/queue.ts:41:    await send(batch)\nsrc/sync/queue.ts:88:  return send(next, signal)\nsrc/store/journal.ts:12:// send() is idempotent per batch id", 1),
+      tool("Glob", { pattern: "test/**/*.test.ts" }, "test/sync.test.ts\ntest/queue.test.ts\ntest/journal.test.ts", 1),
+      { type: "plan" as const, entries: [
+        { content: "Read the sender and queue", status: "completed" },
+        { content: "Add backoff with Retry-After", status: "in_progress" },
+        { content: "Test a 429 with Retry-After", status: "pending" },
+      ], at: after(1) },
+      tool("Edit", { file_path: path, old_string: oldText, new_string: newText }, `The file ${path} has been updated.`, 1, { details: [{ type: "diff", path, oldText, newText }] }),
+      tool("Bash", { command: "npm test -- test/sync.test.ts", description: "Run the sync tests" }, `FAIL test/sync.test.ts\n  ● send › waits for Retry-After on a 429\n    expect(received).toBe(expected)\n    Expected: 2000\n    Received: 500\n      at Object.<anonymous> (test/sync.test.ts:${40 + i}:27)\nTests: 1 failed, 11 passed, 12 total`, 7, { status: "failed" }),
+      thought("Retry-After is in seconds; I compared it against milliseconds. Multiply by 1000 before taking the larger."),
+      tool("Edit", { file_path: `${cwd}/src/sync/backoff.ts` }, "The file has been updated.", 1, { details: [{ type: "diff", path: `${cwd}/src/sync/backoff.ts`, oldText: "const asked = retryAfter ? Number(retryAfter) : 0", newText: "const asked = retryAfter ? Number(retryAfter) * 1000 : 0" }] }),
+      tool("Bash", { command: "npm test -- test/sync.test.ts", description: "Run the sync tests again" }, "PASS test/sync.test.ts\nTests: 12 passed, 12 total\nTime: 1.84 s", 2),
+      ...(i % 10 === 9 ? [
+        tool("ExitPlanMode", { plan }, "User has approved your plan.", 1, { id: `look-plan-${i}` }),
+        { type: "proposed-plan", id: `look-plan-${i}`, status: "proposed", text: plan, at: after(1) } satisfies Block,
+      ] : []),
+      text(`## What changed in \`${file}\`\n\nSends that fail with a retryable status now back off and try again, and a 429's **Retry-After** wins over the computed delay.\n\n- Doubling from 500 ms, capped at 30 s, with up to a fifth of jitter\n- The queue keeps its order: a batch is retried before the next one is sent\n- \`test/sync.test.ts\` covers a 429 with Retry-After: 2\n\n| Status | Retried | Wait |\n| --- | --- | --- |\n| 429 | yes | Retry-After or backoff |\n| 503 | yes | backoff |\n| 400 | no | — |\n\n\`\`\`ts\nconst asked = retryAfter ? Number(retryAfter) * 1000 : 0\nreturn Math.max(asked, doubled + Math.random() * doubled * 0.2)\n\`\`\`\n\nAll 12 sync tests pass.`),
+    ]
+  }).flat()
+}
+
+const look = search.get("scene") === "look"
 const request = "00000000-0000-4000-8000-0000000c0de1"
-const last = "Go. And add a short note to the changelog."
-const blocks: Block[] = Array.from({ length: repeat }, (_, round) => thread(round)).flat()
+const last = look ? "Summarize the retry change" : "Go. And add a short note to the changelog."
+const blocks: Block[] = look ? lookThread(10) : Array.from({ length: repeat }, (_, round) => thread(round)).flat()
 const requests: LiveRequest[] = []
-if (!settled) {
+if (look && search.has("live")) {
+  blocks.push(
+    user(last, request),
+    text("The retry now backs off from half a second, doubling to a thirty-second cap, and a 429 that carries Retry-After waits as long as the server asked before the queue sends that batch again in order. The retry now backs off from half a second, doubling to a thirty-second cap, and a 429 that carries Retry-After waits as long as the server asked before the queue sends that batch again in order. The retry"),
+  )
+  requests.push({ id: request, text: last, attachments: [], status: "dispatching" })
+} else if (!look && !settled) {
   blocks.push(
     user(last, request),
     thought("**Starting with the journal**\n\nThe journal already fsyncs on every write; an acknowledgement has to wait for that, not just for the append."),
@@ -174,8 +222,8 @@ if (!settled) {
 
 const snapshot: LiveSnapshot = {
   session: {
-    id: conversation, harness: "claude", nativeId: "native-console-check", cwd, title: "Retry the sync client with backoff",
-    connection: "connected", status: settled ? "ready" : "running",
+    id: conversation, harness: "claude", nativeId: "native-console-check", cwd, title: look ? "Look: make src/sync/send.ts retry" : "Retry the sync client with backoff",
+    connection: "connected", status: (look ? search.has("live") : !settled) ? "running" : "ready",
     modes: [{ id: "agent", name: "Agent", access: "ask" }], currentMode: "agent", configOptions: [],
     settings: { model: "claude-opus-5-5", options: {} },
   },
