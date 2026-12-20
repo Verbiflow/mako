@@ -20,7 +20,7 @@ import { OPENCODE_VERSIONS } from "./versions.js"
  */
 export const OPENCODE_RELEASE: string = OPENCODE_VERSIONS.tested
 
-export function openCodeUpdateBinary(
+function openCodeUpdateBinary(
   name: "opencode" | "opencode2",
   env: NodeJS.ProcessEnv
 ): string | null {

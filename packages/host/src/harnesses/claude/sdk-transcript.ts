@@ -20,7 +20,7 @@ const tailBytes = 16 * 1024 * 1024
 const recordBytes = 1024 * 1024
 
 /** What a start already knows of where its session's transcript is: the path its binding saved, and its working folder. */
-export interface ClaudeTranscriptHint {
+interface ClaudeTranscriptHint {
   path?: string
   cwd?: string
 }

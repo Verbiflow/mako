@@ -10,7 +10,7 @@ import {
   type ProfileLoadContext,
 } from "../profile-loader.js"
 
-export interface CursorProfileOptions {
+interface CursorProfileOptions {
   /** The SDK's model list for the account the host is signed in as. */
   sdkModels(env: NodeJS.ProcessEnv, cwd?: string, context?: ProfileLoadContext): Promise<SdkModelListItem[]>
   /** Names the account, so a sign-in change invalidates the catalog. */

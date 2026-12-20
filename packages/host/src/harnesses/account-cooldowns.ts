@@ -30,7 +30,7 @@ const CooldownSchema = z.lazy(() => z.object({
 const FileSchema = z.lazy(() => z.object({ version: z.literal(1), cooldowns: z.array(z.unknown()) }))
 
 /** What a refusal on a limit says, as the harness and its turn gave it. */
-export interface RefusalInput {
+interface RefusalInput {
   message?: string
   evidence?: ProviderFailureEvidence
   /** The harness's own reset for it (`UsageLimit.resetsAt`), stronger than its words. */

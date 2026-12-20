@@ -16,7 +16,7 @@ export function openCodeConnectionKeyVariable(connection: string): string {
 }
 
 /** A provider in OpenCode 2's config (`Config.Provider` in `@opencode/schema`), as much of it as a connection fills. */
-export interface OpenCodeProviderConfig {
+interface OpenCodeProviderConfig {
   name: string
   package: "@ai-sdk/openai-compatible"
   settings: { baseURL: string }
@@ -25,7 +25,7 @@ export interface OpenCodeProviderConfig {
 }
 
 /** One connection's routes as an OpenCode 2 provider (`providers` in its config): its endpoint and the models it serves. */
-export function openCodeProviderConfig(name: string, routes: readonly ModelRoute[], keyed: boolean): OpenCodeProviderConfig {
+function openCodeProviderConfig(name: string, routes: readonly ModelRoute[], keyed: boolean): OpenCodeProviderConfig {
   const [first] = routes
   return {
     name,

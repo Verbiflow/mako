@@ -37,12 +37,12 @@ export function movedShellCommand(deleted: string, now: string): string {
 }
 
 /** Said on stderr in place of a command routing denies, which fails; the agent reads it as the command's output. */
-export function deniedShellCommand(message: string): string {
+function deniedShellCommand(message: string): string {
   return `builtin printf '%s\\n' ${quote(message)} >&2; false`
 }
 
 /** A command routing warns of: the note on stderr, then the command as it was. */
-export function warnedShellCommand(message: string, command: string): string {
+function warnedShellCommand(message: string, command: string): string {
   return `builtin printf '%s\\n' ${quote(message)} >&2; ${command}`
 }
 
@@ -79,7 +79,7 @@ function routePipedCommand(child: ChildProcess, cwd: string, route: ShellRoute):
 }
 
 /** What a shell command's route says to do with it (`routeShellCall`). */
-export type ShellRoute = (command: string, cwd: string) => { kind: "allow" } | { kind: "warn" | "deny"; message: string; rule?: string } | undefined
+type ShellRoute = (command: string, cwd: string) => { kind: "allow" } | { kind: "warn" | "deny"; message: string; rule?: string } | undefined
 
 /** `spawn(command, args, options)` with a folder; other call shapes are not shells the SDK starts. */
 const ShellSpawnSchema = z.lazy(() => z.tuple([z.string(), z.array(z.string()), z.looseObject({ cwd: z.string() })]).rest(z.unknown()))

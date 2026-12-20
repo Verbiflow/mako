@@ -169,7 +169,7 @@ export async function listConnectionModels(
  * (no secret in it), and each key in the host's secrets under the name the
  * connection's credential names. Changes go one at a time.
  */
-export interface ModelConnectionsOptions {
+interface ModelConnectionsOptions {
   /** What each harness's driver declares it takes; Settings shows a connection under every harness that takes it. */
   harnesses?: () => HarnessModelRoutes[]
   request?: typeof fetch

@@ -75,7 +75,7 @@ export function cursorSdkAvailable(): boolean {
 /** A tarball or a patched file that isn't the one Mako pins: nothing of it is used. */
 export class CursorSdkMismatch extends Error {}
 
-export interface CursorSdkInstall {
+interface CursorSdkInstall {
   /** Where the copy goes (`cursorSdkInstallRoot`). */
   readonly root: string
   /** The app's files, whose `scripts/patch-cursor-sdk.mjs` patches the copy. */

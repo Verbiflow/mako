@@ -61,7 +61,7 @@ function readInWorker<T>(stores: NativeStores, read: WorkerRead, schema: z.ZodTy
   })
 }
 
-export async function readOpenCodeRecord(stores: NativeStores, binding: ProviderBinding): Promise<OpenCodeResumeRecord> {
+async function readOpenCodeRecord(stores: NativeStores, binding: ProviderBinding): Promise<OpenCodeResumeRecord> {
   const target = binding.path ? openCodeRecordLocator(binding.path) : null
   if (!binding.path || !target || target.nativeId !== binding.nativeId)
     return { kind: "unavailable", reason: "The saved OpenCode source does not match its native session ID." }

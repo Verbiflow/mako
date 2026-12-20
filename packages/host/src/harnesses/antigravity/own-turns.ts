@@ -27,7 +27,7 @@ export function antigravityOwnTurns(options: AgyOwnTurnsOptions = {}): AcpProvid
 }
 
 /** What a test shortens. */
-export interface AgyOwnTurnsOptions {
+interface AgyOwnTurnsOptions {
   /** How long output with no turn running waits for agy to write the run it came from. */
   causeWaitMs?: number
 }

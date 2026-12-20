@@ -1,12 +1,12 @@
 /** How often a running turn is checked for a stall, at most: a stall is minutes, so a few seconds late is nothing. */
-export const STALL_CHECK_MS = 5_000
+const STALL_CHECK_MS = 5_000
 /**
  * How late a check may come before the gap is read as the Mac asleep, not the model silent: a timer that fired this
  * much after it was due didn't run, and neither did the agent's process nor the model's stream it waits on.
  */
 export const SLEEP_GAP_MS = 10_000
 
-export interface AcpStallHooks {
+interface AcpStallHooks {
   /** The turn is open and Mako isn't already recovering it. */
   running(): boolean
   /** Something the turn waits on is under way: a call, a background task, a subagent, a question for the person. */

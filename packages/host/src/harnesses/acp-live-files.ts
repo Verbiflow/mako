@@ -1,7 +1,7 @@
 import type { AcpLiveFiles, AcpLiveReading } from "./acp-source.js"
 
 /** How often a running turn's files are read: a command's output and a retry show within a second of being written. */
-export const LIVE_FILES_MS = 1_000
+const LIVE_FILES_MS = 1_000
 
 /**
  * Reads a session's `AcpLiveFiles` while its turn runs: armed as the turn starts, once a second, one read at a time,

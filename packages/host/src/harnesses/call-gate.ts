@@ -204,7 +204,7 @@ export class PendingNotes {
   }
 }
 
-export interface NamedHookContext {
+interface NamedHookContext {
   thread: LaunchCalls
   conversation: string
   binding: string

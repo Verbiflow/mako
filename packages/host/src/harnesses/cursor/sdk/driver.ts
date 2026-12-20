@@ -150,7 +150,7 @@ export function connectionLost(result: SdkRunResult): boolean {
 }
 
 /** A run the SDK's retry loop gave up on after re-running it. */
-export function retriesExhausted(result: SdkRunResult): boolean {
+function retriesExhausted(result: SdkRunResult): boolean {
   return result.status === "error" && !!result.error &&
     (TRANSPORT_RETRIES_EXHAUSTED_MESSAGE.test(result.error.message) || RESUMES_MADE_NO_PROGRESS_MESSAGE.test(result.error.message))
 }
@@ -164,7 +164,7 @@ export function retriesExhausted(result: SdkRunResult): boolean {
  * on screen. A transport give-up stays a failure, because those retries
  * resend the action and re-run its tools.
  */
-export function resumesFailedAfterAnswer(result: SdkRunResult): boolean {
+function resumesFailedAfterAnswer(result: SdkRunResult): boolean {
   return result.status === "error" && result.turnEnded === true && RESUMES_MADE_NO_PROGRESS_MESSAGE.test(result.error?.message ?? "")
 }
 

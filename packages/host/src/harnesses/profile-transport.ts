@@ -160,7 +160,7 @@ const RpcResponseSchema = z.lazy(() => z.object({
   error: z.object({ code: z.number().optional() }).optional(),
 }))
 
-export interface DiscoveryRpc {
+interface DiscoveryRpc {
   request(method: string, params?: JsonObject): Promise<JsonValue>
 }
 

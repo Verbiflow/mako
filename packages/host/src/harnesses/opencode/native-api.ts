@@ -26,7 +26,7 @@ type Info = z.infer<typeof Info>
 const NotFound = z.lazy(() => z.object({ status: z.literal(404) }))
 
 /** Whether OpenCode answered that it has no such route, as servers before a route was added do. */
-export function openCodeLacksRoute(error: ClientError): boolean {
+function openCodeLacksRoute(error: ClientError): boolean {
   return error.reason === "UnexpectedStatus" && NotFound.safeParse(error.cause).success
 }
 
@@ -64,7 +64,7 @@ export interface OpenCodeApi {
  * The native server as a start runs it: on its own password, on the configured port or one the system picks. Its
  * first line names its endpoint, which ends a `startPrefetch`.
  */
-export function openCodeServe(command: string, env: NodeJS.ProcessEnv): PrefetchLaunch {
+function openCodeServe(command: string, env: NodeJS.ProcessEnv): PrefetchLaunch {
   const port = configuredListenPort("MAKO_OPENCODE_API_PORT", env)
   return { command, args: ["serve", "--stdio", "--port", String(port)], env: { ...env, OPENCODE_PASSWORD: randomBytes(32).toString("base64url") } }
 }

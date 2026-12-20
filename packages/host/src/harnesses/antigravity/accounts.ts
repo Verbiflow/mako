@@ -27,7 +27,7 @@ import { accountKind, agyKindSignIn, ANTIGRAVITY_KINDS, kindEnv, kindPlan, kindS
  * does a Gemini Enterprise one, whose refresh token agy renews in place (two copies would spend each other's), and an
  * Agent Platform one, whose credentials are the person's Google Cloud credentials on this Mac.
  */
-export const antigravityCloudSignIn: CloudSignInCapability = {
+const antigravityCloudSignIn: CloudSignInCapability = {
   async export(env) {
     const key = env.GEMINI_API_KEY?.trim()
     return key ? { label: null, expiresAt: null, payload: cloudKeyPayload(key) } : null

@@ -68,7 +68,7 @@ function settingsFiles(context: AuthoringContext, root: string): AuthoringSource
 
 const SDK_TRUST = "Claude Code's SDK, which Mako runs, reads this folder's settings without asking you to trust it."
 
-export const CLAUDE_HOOKS: HookDialect = {
+const CLAUDE_HOOKS: HookDialect = {
   layout: "grouped",
   root: ["hooks"],
   typeKey: "type",

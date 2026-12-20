@@ -81,7 +81,7 @@ function configuresFolder(folder: string, files: readonly string[]): boolean {
   }
 }
 
-export interface HarnessProfileEvent {
+interface HarnessProfileEvent {
   profile: HarnessProfile
   cwd?: string
 }

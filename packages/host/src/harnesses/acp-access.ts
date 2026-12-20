@@ -74,7 +74,7 @@ export function acpNativeModes(
   return { availableModes, currentModeId: option.currentValue }
 }
 
-export interface AcpAccessSelection {
+interface AcpAccessSelection {
   /** The mode id shown as current. */
   currentMode: string | null
 }
@@ -138,7 +138,7 @@ export function acpInitialSelection(
   return { currentMode: native?.currentModeId ?? null }
 }
 
-export type AcpModeChange =
+type AcpModeChange =
   | { kind: "native"; modeId: string; nativeModeId: string }
   | { kind: "unchanged"; modeId: string }
 

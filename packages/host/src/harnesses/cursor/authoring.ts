@@ -45,7 +45,7 @@ import {
 const EVENTS = "absent" in CURSOR_VOCABULARY.concepts.hooks ? [] : [...CURSOR_VOCABULARY.concepts.hooks.events]
 const CLAUDE = readOnly("Claude Code's settings, which Cursor also runs hooks from. Edit them under Claude Code.")
 
-export const CURSOR_HOOKS: HookDialect = {
+const CURSOR_HOOKS: HookDialect = {
   layout: "flat",
   root: ["hooks"],
   typeKey: "type",

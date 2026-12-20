@@ -24,7 +24,7 @@ import type { UsageObservation } from "./session-usage.js"
 
 export type AcpTuning = SessionSettings
 
-export interface AcpNativeMode {
+interface AcpNativeMode {
   id: string
   name: string
   description?: string
@@ -210,7 +210,7 @@ export interface AcpForkInput {
  * `open` makes the agent's copy of the session ending there and returns its
  * id, which the driver opens with `session/load`, as it resumes a session.
  */
-export type AcpFork =
+type AcpFork =
   | (Extract<NativeFork, { kind: "native" }> & {
       checkpoint(session: { nativeId: string; env: NodeJS.ProcessEnv; cwd: string }): string | undefined
       open(input: AcpForkInput): Promise<string>
@@ -485,7 +485,7 @@ export interface AcpTurnFacts {
 export type AcpTurnEnd = { kind: "resume" | "restart"; error: string } | ({ kind: "failed" } & AcpPromptFailure)
 
 /** What the store says of a turn that went silent (`stallRecovery`): its reply finished, or a failure ended it. */
-export type AcpStalledTurn = { kind: "replied" } | ({ kind: "failed" } & AcpPromptFailure)
+type AcpStalledTurn = { kind: "replied" } | ({ kind: "failed" } & AcpPromptFailure)
 
 /** A turn's store, watched from where the turn began (`ProviderAcpSource.watchTurn`). */
 export interface AcpTurnWatch {
@@ -518,7 +518,7 @@ export interface AcpBackgroundReport {
 }
 
 /** What Stop can use to end a session's background work once its turn is cancelled. */
-export interface AcpBackgroundControl {
+interface AcpBackgroundControl {
   sessionId: string
   /** The session's running count as last reported. */
   running: number
@@ -605,7 +605,7 @@ export interface AcpPlanDecoder extends AcpUpdatePlans {
 }
 
 /** What the agent is sent when the user picks `optionId`. */
-export interface AcpAnswer {
+interface AcpAnswer {
   optionId: string
   result: JsonObject
 }
@@ -764,7 +764,7 @@ export interface AcpAgentObserver {
 }
 
 /** What keeps a slash command inert: a word joiner after the slash, invisible and read as the same words. */
-export const INERT_COMMAND = "/\u2060"
+const INERT_COMMAND = "/\u2060"
 
 /**
  * `text` with each of `commands` (names without their slash) that isn't its first word made inert

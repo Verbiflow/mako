@@ -70,7 +70,7 @@ import { grokTrustsProject } from "./permission-policy.js"
 const EVENTS = "absent" in GROK_VOCABULARY.concepts.hooks ? [] : [...GROK_VOCABULARY.concepts.hooks.events]
 const IMPORTED = (owner: string) => readOnly(`${owner}'s file, which Grok also reads. Edit it under ${owner}.`)
 
-export const GROK_HOOKS: HookDialect = {
+const GROK_HOOKS: HookDialect = {
   layout: "grouped",
   root: ["hooks"],
   typeKey: "type",
@@ -104,7 +104,7 @@ async function hookFiles(folder: string, scope: "user" | "project", root: string
 }
 
 /** The name Grok gives a hook in `disabled-hooks`. */
-export function grokHookName(source: ReadSource, address: HookAddress): string {
+function grokHookName(source: ReadSource, address: HookAddress): string {
   const index = `${snake(address.event)}[${address.group}].hooks[${address.handler}]`
   if (source.spec.format === "toml") return `user:${index}`
   const project = source.spec.scope === "project" || source.spec.id.startsWith("imported:project:")

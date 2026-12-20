@@ -67,7 +67,7 @@ const EVENTS = "absent" in CODEX_VOCABULARY.concepts.hooks ? [] : [...CODEX_VOCA
 /** Events whose matcher Codex reads; the others' matchers are ignored, and left out of a hook's trust hash. */
 const MATCHED = new Set(["PreToolUse", "PermissionRequest", "PostToolUse", "SessionStart", "SessionEnd", "SubagentStart", "SubagentStop", "PreCompact", "PostCompact"])
 
-export const CODEX_HOOKS: HookDialect = {
+const CODEX_HOOKS: HookDialect = {
   layout: "grouped",
   root: ["hooks"],
   typeKey: "type",
