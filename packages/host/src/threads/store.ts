@@ -1218,6 +1218,8 @@ export class ThreadStore {
    * of 2.85 s, for every Thread at work every 30 s (2026-12-20).
    */
   private readonly worktreeFolders = new Map<string, string>()
+  /** Counts each time this device's worktrees may have changed (`worktreesRevision`). */
+  private worktreesSeq = 0
   /** Who hears this device's worktrees change here (`onWorktrees`). */
   private readonly worktreeListeners = new Set<() => void>()
   private changeSeq = 0
@@ -3388,6 +3390,15 @@ export class ThreadStore {
     this.forgetWorktrees()
     this.worktreeFolders.clear()
     for (const listener of this.worktreeListeners) listener()
+  }
+
+  /**
+   * A number that changes whenever this device's worktrees may have: one added, moved or forgotten here, or another
+   * process's commit. What's worked out from `worktrees()` and kept is worked out again once it moves.
+   */
+  worktreesRevision(): number {
+    this.syncVersion()
+    return this.worktreesSeq
   }
 
   /**
@@ -5909,6 +5920,7 @@ export class ThreadStore {
    * process's commit, which changes no folder on disk: only this store's own worktree writes let them go.
    */
   private forgetWorktrees(): void {
+    this.worktreesSeq += 1
     this.worktreesSeen = undefined
   }
 
