@@ -26,6 +26,20 @@ export function throughMako(server: McpListServer): boolean {
   return server.secrets.length > 0 || (server.transport !== "stdio" && server.auth === "oauth")
 }
 
+/**
+ * Whether a stdio server runs once for every Thread rather than once for each harness session (`McpProxy`): one of every
+ * Thread that names no folder of its own. A project's server starts in a Thread's checkout and may keep state for the
+ * one client it expects, and a relative command or argument is a path into that checkout.
+ */
+export function sharesByDefault(server: McpListServer): boolean {
+  return server.transport === "stdio" && server.project === undefined && ![server.command, ...server.args].some(namesFolder)
+}
+
+/** A path relative to where it starts: `./x` or `../x`. */
+function namesFolder(part: string): boolean {
+  return /^\.\.?[\\/]/.test(part)
+}
+
 /** Where a value is kept: one record of the `mcp-secret` kind per server and name. */
 function secretName(server: string, secret: string, prefix = ""): string {
   return `${prefix}${server}/${secret.toLowerCase()}`
@@ -225,6 +239,11 @@ export class McpList {
     }
     this.checkEnrollment(scope)
     return missing.length ? { missing } : { values }
+  }
+
+  /** Whether a stdio server on the list runs once for every Thread (`sharesByDefault`). */
+  shares(server: McpListServer): boolean {
+    return sharesByDefault(server)
   }
 
   /** Each server on the list that names secrets, with those whose values aren't saved. */
