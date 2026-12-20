@@ -205,7 +205,7 @@ async function shared(): Promise<void> {
   assert.match(text(await two.callTool({ name: "ask", arguments: { tag: "second" } })), /^two answered .*second/)
   assert.equal(text(await two.callTool({ name: "roots", arguments: {} })), "file:///two", "roots/list goes to the calling session")
   // Both Threads calling at once: stdio doesn't say which call asks, so neither Thread's harness is asked the other's.
-  const both = await Promise.all([one.callTool({ name: "ask", arguments: { tag: "first", wait: 300 } }), two.callTool({ name: "ask", arguments: { tag: "second", wait: 300 } })])
+  const both = await Promise.all([one.callTool({ name: "ask", arguments: { tag: "first", meet: 2 } }), two.callTool({ name: "ask", arguments: { tag: "second", meet: 2 } })])
   for (const answer of both) assert.ok(answer.isError && !text(answer).includes("answered"), "a request two Threads' calls could have made is refused, never guessed")
   console.log("ok  sampling and roots/list go to the Thread whose call is in flight, and are refused when two Threads' are")
 

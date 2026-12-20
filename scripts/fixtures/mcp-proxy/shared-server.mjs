@@ -10,8 +10,15 @@ let calls = 0
 server.registerTool("pid", { description: "Which process answers, and how many calls it has had." }, async () => ({
   content: [{ type: "text", text: JSON.stringify({ pid: process.pid, calls: ++calls, cwd: process.cwd() }) }],
 }))
-server.registerTool("ask", { description: "Asks the client to sample, then answers with what it said.", inputSchema: { tag: z.string(), wait: z.number().optional() } }, async ({ tag, wait = 0 }, extra) => {
-  await new Promise((resolve) => setTimeout(resolve, wait))
+/** Calls of `ask` held until `meet` of them reached this process, so they're all in flight at once. */
+let held = []
+server.registerTool("ask", { description: "Asks the client to sample, then answers with what it said.", inputSchema: { tag: z.string(), meet: z.number().optional() } }, async ({ tag, meet = 0 }, extra) => {
+  if (meet) await new Promise((resolve) => {
+    held.push(resolve)
+    if (held.length < meet) return
+    for (const release of held) release()
+    held = []
+  })
   const answer = await extra.sendRequest({ method: "sampling/createMessage", params: { messages: [{ role: "user", content: { type: "text", text: tag } }], maxTokens: 10 } }, CreateMessageResultSchema)
   return { content: [{ type: "text", text: answer.content.type === "text" ? answer.content.text : "" }] }
 })
