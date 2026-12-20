@@ -24,7 +24,10 @@ import { pagedOf, pagedWeight } from "./paged-entries.js"
 const NATIVE_CHANGED = "The native history changed since this capture. Open the current conversation before loading earlier messages."
 /** What views keep alive beyond what memory holds of their conversations anyway. */
 const VIEW_BYTES = 128 * 1024 * 1024
-/** How long a read may go without weighing the views again; a capture always does. */
+/**
+ * How often every view is weighed whole, for what weighing one at capture misses: views gone idle, and what an older
+ * view keeps alive as its conversation moves on. Reads never weigh the views.
+ */
 const PRUNE_MS = 30_000
 /** Views let go, remembered by token so a read naming one says why. */
 const GONE_KEPT = 256
@@ -199,11 +202,12 @@ export class LiveHistoryReader {
   /** The last cold view of conversation `id`'s journal file `key` was let go (`JournalReclaims.released`). */
   private readonly coldReleased?: (key: string, id: string) => void
   private readonly gone = new Map<string, LostView>()
-  private pruned = 0
   /** The sum of the views' `bytes`. */
   private viewBytes = 0
   /** A weighing of the views a capture asked for, still to run (`pruneSoon`). */
   private pruneDue?: ReturnType<typeof setImmediate>
+  /** The next weighing of every view, `PRUNE_MS` after the last (`pruneLater`). */
+  private pruneTimer?: ReturnType<typeof setTimeout>
 
   constructor(
     nativePage?: (path: string, before?: number) => Promise<ThreadPage | null>,
@@ -485,8 +489,6 @@ export class LiveHistoryReader {
   }
 
   private async readValue(id: string, input: HistoryRequest, snapshot: () => Promise<LiveSnapshot | null>, coldOpen: ColdOpener | undefined, published: SessionPublication | undefined, path: HistorySource): Promise<HistoryValue> {
-    if (this.pruneDue) this.prunePending()
-    else if (Date.now() - this.pruned > PRUNE_MS) this.pruneViews()
     let value: HistoryValue | undefined
     if (input.kind === "snapshot") {
       // One nothing holds in memory is read where its journal lies, and isn't read in for a window to look at it.
@@ -606,6 +608,7 @@ export class LiveHistoryReader {
     const held = this.held?.(view.id)
     for (const [, other] of same.slice(0, VIEWS_PER_CONVERSATION)) this.weigh(other, held)
     if (this.viewBytes > VIEW_BYTES) this.pruneSoon()
+    this.pruneLater()
   }
 
   private weigh(view: View, held: LiveSnapshot | undefined): void {
@@ -618,28 +621,30 @@ export class LiveHistoryReader {
    * The views weighed once what a capture serves has gone out, on a turn of
    * the loop of its own: weighing a conversation of 150MB and its views takes
    * 20ms, and in the same stretch as the capture's first chunks it held the
-   * loop past 50. A read before then weighs them first, as it would have.
+   * loop past 50.
    */
   private pruneSoon(): void {
-    this.pruneDue ??= setImmediate(() => this.prunePending())
+    this.pruneDue ??= setImmediate(() => this.pruneViews())
   }
 
-  private prunePending(): void {
-    if (!this.pruneDue) return
-    clearImmediate(this.pruneDue)
-    this.pruneDue = undefined
-    this.pruneViews()
+  private pruneLater(): void {
+    if (this.pruneTimer || !this.views.size) return
+    this.pruneTimer = setTimeout(() => this.pruneViews(), PRUNE_MS)
+    this.pruneTimer.unref()
   }
 
   /**
    * Views stay while they cost little. A conversation's newest view stays while memory holds the conversation: it
    * shares what memory holds, so it keeps only what changed since alive. The rest stay most recently used first while
    * what they keep alive beyond memory fits `VIEW_BYTES`, and none past `VIEWS_PER_CONVERSATION` of one conversation,
-   * so one conversation's stream never pushes out the view of another being read.
+   * so one conversation's stream never pushes out the view of another being read. Runs when a new view takes the
+   * total over budget and every `PRUNE_MS`, never in a read: it walks every block of every held conversation.
    */
   private pruneViews(): void {
+    clearImmediate(this.pruneDue)
+    clearTimeout(this.pruneTimer)
+    this.pruneDue = this.pruneTimer = undefined
     const now = Date.now()
-    this.pruned = now
     const shared = new Set<object>()
     const newer = new Map<string, number>()
     let bytes = 0
@@ -663,6 +668,7 @@ export class LiveHistoryReader {
       }
     }
     this.viewBytes = bytes
+    this.pruneLater()
   }
 
   private letGo(token: string, view: View, why: ViewLoss): void {

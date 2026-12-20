@@ -429,6 +429,8 @@ console.log("PASS: conditional refresh owner/epoch and eviction fences")
   small.epoch = "weights"
   const reader = new LiveHistoryReader(undefined, undefined, undefined, (id) => id === held.session.id ? held : undefined)
   const views = [held, first, second, small].map((snapshot) => reader.capture(snapshot).history!.token)
+  // The views are weighed on a turn of their own once a new one takes them over budget, never by a read.
+  await tick()
   const detail = (snapshot: LiveSnapshot, token: string) => reader.read(snapshot.session.id, { kind: "detail", token, at: { kind: "live", index: 0 } }, async () => snapshot)
   await detail(held, views[0]!)
   await assert.rejects(detail(first, views[1]!), /history view expired/, "an unheld view past the budget goes")
