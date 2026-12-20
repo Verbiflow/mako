@@ -2,11 +2,10 @@ import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises"
 import { createServer } from "node:http"
-import { homedir, tmpdir } from "node:os"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
-import { CreateMessageRequestSchema, ListRootsRequestSchema, ToolListChangedNotificationSchema } from "@modelcontextprotocol/sdk/types.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js"
@@ -45,13 +44,10 @@ const list = new McpList(join(root, "mcp-servers.json"), secrets)
 const checkout = join(root, "checkout")
 await mkdir(checkout)
 const conversation = "11111111-1111-4111-8111-111111111111"
-const other = "22222222-2222-4222-8222-222222222222"
-const otherCheckout = join(root, "other-checkout")
-await mkdir(otherCheckout)
 let forwarded = 0
 const proxy = new McpProxy({
   list,
-  cwd: (id) => (id === conversation ? checkout : id === other ? otherCheckout : undefined),
+  cwd: (id) => (id === conversation ? checkout : undefined),
   fetch: (url, init) => {
     forwarded++
     assert.equal(url, `http://127.0.0.1:${port}/mcp`)
@@ -94,9 +90,9 @@ try {
 
   const local = await client(grant.servers!.find((server) => server.name === "local")!.url, grant.token)
   const said = text(await local.callTool({ name: "whoami", arguments: {} }))
-  assert.equal(said, `KEYED:ok ${JSON.stringify({ cwd: homedir(), keys: [] })}`, "started in the person's home, a server of every Thread, with its own variable and none of Mako's")
+  assert.equal(said, `KEYED:ok ${JSON.stringify({ cwd: checkout, keys: [] })}`, "started in the Thread's checkout with its own variable and none of Mako's")
   await local.close()
-  console.log("ok  a stdio server is started by the host with only its own variables")
+  console.log("ok  a stdio server is started by the host in the Thread's checkout with only its own variables")
 
   // Each value went to the Thread under the device's grant: one lease per value for this grant, recorded by name.
   const leased = await secrets.broker.leases({ borrower: { thread: conversation } })
@@ -134,107 +130,8 @@ try {
   await list.change({ action: "remove", name: "remote" })
   assert.equal(await secrets.read("mcp-secret", "remote/x-api-key"), null, "a removed server's values are forgotten")
   console.log("ok  removing a server forgets its values")
-
-  await shared()
 } finally {
-  await proxy.stopAll()
   endpoint.close()
   upstream.close()
   await rm(root, { recursive: true, force: true })
-}
-
-/**
- * One process for every grant that would start the same one (`SharedStdioServers`): the same definition, values and
- * folder. Each session reaches it through a front of its own; what the server asks back goes to the session whose call
- * is in flight, and a changed list reaches every session.
- */
-async function shared(): Promise<void> {
-  const fixture = join(import.meta.dirname, "fixtures", "mcp-proxy", "shared-server.mjs")
-  await list.change({ action: "put", server: { name: "shared", enabled: true, secrets: ["SHARED_TOKEN"], transport: "stdio", command: process.execPath, args: [fixture] } })
-  await list.change({ action: "secret", name: "shared", secret: "SHARED_TOKEN", value: STDIO_VALUE })
-  // One that isn't shared runs once a grant, in each Thread's checkout.
-  await list.change({ action: "put", server: { name: "per-thread", enabled: true, secrets: ["SHARED_TOKEN"], transport: "stdio", command: process.execPath, args: [fixture] } })
-  await list.change({ action: "secret", name: "per-thread", secret: "SHARED_TOKEN", value: STDIO_VALUE })
-  assert.ok(list.shares((await list.server("shared"))!), "a server of every Thread is shared by default")
-  assert.ok(!list.shares({ name: "project", enabled: true, secrets: [], project: "github.com/example/project", transport: "stdio", command: "node", args: ["server.js"] }), "a project's server isn't")
-  assert.ok(!list.shares({ name: "relative", enabled: true, secrets: [], transport: "stdio", command: "node", args: ["./server.js"] }), "nor one that names a path in the checkout")
-  await list.change({ action: "share", name: "per-thread", shared: false })
-  // A server with no values that runs once for every Thread is served through Mako too, rather than handed to each harness.
-  await list.change({ action: "put", server: { name: "plain", enabled: true, secrets: [], transport: "stdio", command: process.execPath, args: [fixture] } })
-
-  const sessions: Client[] = []
-  const heard: string[] = []
-  const connect = async (grant: ReturnType<typeof endpoint.mint>, name: string, label: string) => {
-    const connected = new Client({ name: label, version: "1.0.0" }, { capabilities: { sampling: {}, roots: {} } })
-    connected.setRequestHandler(CreateMessageRequestSchema, (request) => ({ model: label, role: "assistant", content: { type: "text", text: `${label} answered ${JSON.stringify(request.params.messages[0]?.content)}` } }))
-    connected.setRequestHandler(ListRootsRequestSchema, () => ({ roots: [{ uri: `file:///${label}` }] }))
-    connected.setNotificationHandler(ToolListChangedNotificationSchema, () => void heard.push(label))
-    await connected.connect(new StreamableHTTPClientTransport(new URL(grant.servers!.find((server) => server.name === name)!.url), { requestInit: { headers: { Authorization: `Bearer ${grant.token}` } } }))
-    sessions.push(connected)
-    return connected
-  }
-  const Said = z.object({ pid: z.number(), calls: z.number(), cwd: z.string() })
-  const said = async (connected: Client) => Said.parse(JSON.parse(text(await connected.callTool({ name: "pid", arguments: {} }))))
-
-  const first = endpoint.mint("shared-1", conversation)
-  const second = endpoint.mint("shared-2", other)
-  assert.deepEqual(first.servers?.map((server) => server.name), ["local", "per-thread", "plain", "shared"])
-  const one = await connect(first, "shared", "one")
-  const two = await connect(second, "shared", "two")
-  const a = await said(one)
-  const b = await said(two)
-  assert.equal(a.pid, b.pid, "two Threads reach one process")
-  assert.equal(b.calls, a.calls + 1, "and it answers both, one call after the other")
-  assert.equal(a.cwd, homedir(), "a server of every Thread starts in the person's home, not one Thread's checkout")
-  const running = proxy.running().find((each) => each.name === "shared")
-  assert.deepEqual({ grants: running?.grants, sessions: running?.sessions }, { grants: 2, sessions: 2 })
-  const plain = await connect(first, "plain", "plain")
-  assert.notEqual((await said(plain)).pid, a.pid, "a server with other values is another process")
-  assert.equal(proxy.running().filter((each) => each.name === "plain").length, 1)
-  console.log("ok  two Threads' grants share one process of a server of every Thread, each through a session of its own")
-
-  const p1 = await connect(first, "per-thread", "p1")
-  const p2 = await connect(second, "per-thread", "p2")
-  const [c1, c2] = [await said(p1), await said(p2)]
-  assert.notEqual(c1.pid, c2.pid, "a server that isn't shared runs once a grant")
-  assert.deepEqual([c1.cwd, c2.cwd], [checkout, otherCheckout], "each in its own Thread's checkout")
-  console.log("ok  a server that isn't shared runs once a grant, in that Thread's checkout")
-
-  // Each sampling request goes back to the session whose call made it.
-  assert.match(text(await one.callTool({ name: "ask", arguments: { tag: "first" } })), /^one answered .*first/)
-  assert.match(text(await two.callTool({ name: "ask", arguments: { tag: "second" } })), /^two answered .*second/)
-  assert.equal(text(await two.callTool({ name: "roots", arguments: {} })), "file:///two", "roots/list goes to the calling session")
-  // Both Threads calling at once: stdio doesn't say which call asks, so neither Thread's harness is asked the other's.
-  const both = await Promise.all([one.callTool({ name: "ask", arguments: { tag: "first", meet: 2 } }), two.callTool({ name: "ask", arguments: { tag: "second", meet: 2 } })])
-  for (const answer of both) assert.ok(answer.isError && !text(answer).includes("answered"), "a request two Threads' calls could have made is refused, never guessed")
-  console.log("ok  sampling and roots/list go to the Thread whose call is in flight, and are refused when two Threads' are")
-
-  const progress: number[] = []
-  const slow = await one.callTool({ name: "slow", arguments: {} }, undefined, { onprogress: (each) => void progress.push(each.progress) })
-  assert.equal(text(slow), "slow done")
-  assert.deepEqual(progress, [1], "progress comes back under the session's own token")
-  console.log("ok  a call's progress reaches the session that made it")
-
-  await one.callTool({ name: "grow", arguments: {} })
-  const by = Date.now() + 5000
-  while (heard.length < 2 && Date.now() < by) await new Promise((resolve) => setTimeout(resolve, 20))
-  assert.deepEqual(heard.sort(), ["one", "two"], "every session hears the list changed")
-  assert.ok((await two.listTools()).tools.some((tool) => tool.name === "grown"))
-  console.log("ok  a changed tool list reaches every session")
-
-  // One Thread closes: the other keeps the same process. Its grant's own servers stop with it.
-  endpoint.revoke("shared-1", conversation)
-  assert.equal((await said(two)).pid, a.pid, "the process outlives a grant another still holds")
-  assert.equal(proxy.running().filter((each) => each.name === "per-thread").length, 1, "the closed grant's own copy stopped")
-  endpoint.revoke("shared-2", other)
-  assert.equal(proxy.running().find((each) => each.name === "shared")?.grants, 0, "nobody holds it, and it lingers")
-  // A Thread that opens within the linger joins the same process instead of starting it again.
-  const third = endpoint.mint("shared-3", conversation)
-  assert.equal((await said(await connect(third, "shared", "three"))).pid, a.pid, "a launch soon after joins the lingering process")
-  endpoint.revoke("shared-3", conversation)
-  console.log("ok  a shared process outlives one grant, lingers after the last, and a new launch joins it")
-  await Promise.all(sessions.map((each) => each.close().catch(() => undefined)))
-  await list.change({ action: "remove", name: "shared" })
-  await list.change({ action: "remove", name: "per-thread" })
-  await list.change({ action: "remove", name: "plain" })
 }
