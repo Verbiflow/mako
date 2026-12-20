@@ -189,7 +189,7 @@ view switch's "Recent". Mail puts compose in its bottom bar, and Messages puts i
 
 These strings are shared with the desk, so changing them is a wording pass of its own.
 
-### 11. Failed Threads don't reach Finished (reported to the list's owner)
+### 11. Failed Threads don't reach Finished (fixed by the list's owner)
 
 "Fail this turn", a turn the scripted model refused, showed "Failed" in its row but never stood under Finished. Nor did
 Studio's failed Thread. The first scan says Finished lists finished and failed turns not yet read. `needs-you.ts` and
@@ -197,6 +197,9 @@ Studio's failed Thread. The first scan says Finished lists finished and failed t
 
 The mock phone scene also logs `TypeError: conversations.peek is not a function` from `needs-you-section.tsx:436`,
 since the mock client has no `peek`.
+
+Both are fixed on the same branch: a failed turn not yet read now counts as ended unread (`endedUnread` in
+`rows.ts`), and the phone Apex and web desk stand-in clients have a `peek`.
 
 ### 12. Sign-in sits at the top of the screen (not built)
 
