@@ -708,6 +708,37 @@
 [data-chat-style="console"] .mako-prose pre {
   padding: 0;
 }
+/*
+ * A table is columns of text, as a terminal prints one: as wide as its cells, the header over a rule, a hairline under
+ * each row, no box and no fill. Expanding it is still a click away, at its corner while it's under the pointer.
+ */
+[data-chat-style="console"] .mako-table {
+  position: relative;
+}
+[data-chat-style="console"] .mako-prose table {
+  width: auto;
+  font-size: var(--cn-fs);
+  line-height: var(--cn-lh);
+}
+[data-chat-style="console"] .mako-prose :is(th, td) {
+  border: 0;
+  border-bottom: 1px solid var(--hairline);
+  padding: 2px 3ch 2px 0;
+}
+[data-chat-style="console"] .mako-prose th {
+  background: none;
+  font-weight: var(--font-weight-semibold);
+  border-bottom-color: var(--cn-ink-3);
+}
+[data-chat-style="console"] .mako-table > button {
+  position: absolute;
+  top: 0;
+  right: 0;
+  margin: 0;
+}
+[data-chat-style="console"] .mako-table:not(:hover, :focus-within) > button {
+  opacity: 0;
+}
 [data-chat-style="console"] .mako-prose :is(button, [role="button"]) svg {
   display: none;
 }
@@ -744,17 +775,6 @@
 }
 [data-chat-style="console"] [data-plan-entry="done"] {
   color: var(--cn-ink-2);
-}
-[data-chat-style="console"] .mako-prose table {
-  font-size: inherit;
-}
-[data-chat-style="console"] .mako-prose th {
-  background: none;
-  font-weight: var(--font-weight-semibold);
-}
-[data-chat-style="console"] .mako-prose :is(th, td) {
-  padding: 0 1ch;
-  border-color: var(--hairline);
 }
 [data-chat-style="console"] .mako-prose blockquote {
   border-inline-start: 1px solid var(--hairline);
