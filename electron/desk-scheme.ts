@@ -10,7 +10,7 @@ import { DESK_SCHEME, DESK_HOST, DESK_ORIGIN, PAGE_SCHEME } from "@mako/host/con
  * (drafts, preferences, review notes) lived in the opaque `file://` origin;
  * `renderer-storage.ts` moves it across once per profile. Bundle files stay under
  * `dist/`, and only the exact `index.html` counts as the desk
- * for the hidden agent windows (`desk-browser-policy.ts`). Authorized previews
+ * for the hidden agent windows (`@mako/host/control/desk-policy`). Authorized previews
  * use a reserved same-origin route through the existing file handler. This module is
  * pure so tests can run it under Node; `desk-protocol.ts` binds it to
  * Electron's protocol module.
