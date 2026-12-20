@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto"
-import { existsSync, mkdirSync } from "node:fs"
+import { existsSync } from "node:fs"
 import { open, stat } from "node:fs/promises"
 import { setImmediate as nextTurn } from "node:timers/promises"
 import { join } from "node:path"
 import { DatabaseSync as DatabaseSyncConstructor, type DatabaseSync, type StatementSync } from "node:sqlite"
 import { z } from "zod"
 import { ColdManifest } from "./cold-recovery.js"
-import { checkStoredChunk, Chunker, chunkHash, HASH_BYTES, Packs, type StoredChunk } from "./record-chunks.js"
+import { checkStoredChunk, Chunker, chunkHash, HASH_BYTES, type StoredChunk } from "./record-chunks.js"
 import { currentVersions, planRecordImport, recordChunks as versionChunks, versionChunks as orderedChunks, type HeldUnit, type RecordBundle, type RecordHoldings, type RecordUnit, type RecordVersion } from "@mako/protocol/records"
 import { plainRecordPath, recordChunks, statRecord } from "./record-files.js"
 import type { RecordDatabase, RecordLines, RecordRoot, RecordRow, RecordTable, RecordValue, SessionRecords } from "./harness-records.js"
@@ -15,11 +15,9 @@ import {
   decodeRow, encodeRow, rowIdentity, KEY_DIGESTS, type KeyDigests, KeyDigestsSchema, keyColumns, keyLiteralSql, lookupSql, positionColumns, quoted, registerKeyDigests, rowKeyOf, rowUnitKey, SqlValueSchema, tagged,
 } from "./record-rows.js"
 import { openReadOnly, NativeStores } from "./read-only-sqlite.js"
-import { declareStoreFormat, readStoreFormat, storeAccess } from "./store-format.js"
 import { onWindows } from "./platform.js"
 import { STREAMS_ROOT } from "./record-streams.js"
-import { DROPPED, repackStore, VERSIONS_ADDED, type RepackOptions, type RepackReport } from "./record-repack.js"
-import { IntentOwner } from "./record-intents.js"
+import { DROPPED, repackStore, type RepackOptions, type RepackReport } from "./record-repack.js"
 import { planSupersede, supersededPage, supersededTable, type SupersedePlan } from "./record-supersede.js"
 import { EVIDENCE_RULES, mergeWriters, STREAM_RUNTIME_SCAN, type RecordWriterRule, type SessionWriters, SessionWritersSchema, type WriterEvidence, type WriterScan, type WriterSource } from "./record-writers.js"
 import { namesBuild } from "./runtime-version.js"
@@ -27,14 +25,16 @@ import { beginWriting } from "./providers/sqlite-busy.js"
 import { atOnce, inSlices, SLICE_MS as TURN_MS, type Steps } from "./slices.js"
 import { HeldPrints, type HeldRedaction } from "./held-redaction.js"
 import { schemaInOrder, type SchemaSnapshot, SchemaSnapshotSchema, UserVersionSchema } from "./record-schema.js"
-import { appendsOnly, Blob, collect, FingerprintSchema, type Head, IdSchema, KeySchema, linesOf, linesUnitKey, makoFile, placements, SessionAtSchema, type SessionLayout, SessionLayoutSchema, SessionRowSchema, sha256, TableNameSchema, UnitHeadSchema, type UnitRole, UnitRoleSchema, type UnitRow, UnitRowSchema, type VersionKind, VersionKindSchema, WRITERS } from "./record-units.js"
+import { appendsOnly, Blob, collect, FingerprintSchema, type Head, KeySchema, linesOf, linesUnitKey, makoFile, placements, SessionAtSchema, type SessionLayout, SessionLayoutSchema, SessionRowSchema, sha256, TableNameSchema, UnitHeadSchema, type UnitRole, UnitRoleSchema, UnitRowSchema, type VersionKind, VersionKindSchema, WRITERS } from "./record-units.js"
 import { type RestoreInput, type RestoreReport, type RestoreSource, StoreRestore } from "./record-restore.js"
-import { MetaValueSchema, migrateStore, SCHEMA_VERSION } from "./record-format.js"
+import { SCHEMA_VERSION } from "./record-format.js"
+import { type CaptureIntent, type CaptureReport, ContentVersionSchema, DataVersionSchema, RecordStoreCore, type RecordStoreOptions, STORE_WRITE_WAIT_MS, type Writer } from "./record-store-core.js"
 
 export { decodeRow, encodeRow, taggedRow } from "./record-rows.js"
 // What `@mako/sessions/record-store` has always published, from the modules that now keep it.
 export { recordStoreStanding } from "./record-format.js"
 export { recordedPaths, recordWritersAt } from "./record-lookup.js"
+export type { CaptureReport, RecordStoreOptions } from "./record-store-core.js"
 
 /**
  * Mako's copy of every session's records, as the harness wrote them.
@@ -170,19 +170,12 @@ function exportedVersion(version: z.infer<typeof ExportVersionSchema>): RecordVe
     chunks: Buffer.from(version.chunks).toString("hex"), detail: version.detail, writer: version.writer, writerSource: version.writer_source,
   }
 }
-/**
- * How long a write waits for another process to release the store's write lock: a backfill pass's capture keeps it
- * until its next commit, and a repack while it drops chunks.
- */
-const STORE_WRITE_WAIT_MS = 60_000
 /** How far back from an append cursor a capture checks that nothing before it was rewritten. */
 const TAIL_BYTES = 64 * 1024
 /** A rewritten file is read this much at a time (`storeRewritten`): most of the time, the first chunk or two are all it cuts before it takes the rest as it was. */
 const REWRITE_PIECE = 64 * 1024
 /** A capture that found nothing new is logged only when it took this long. */
 const SLOW_CAPTURE_MS = 50
-/** A long capture lets waiting work go first at its next slice; with none waiting, it commits what it took about this often. */
-const SLICE_MS = 2_000
 /**
  * A read of a harness's database ends once it has held a snapshot this long, or read this many bytes of rows; those are
  * stored with the read ended. A read holds the loop too, so this stays inside a turn's budget.
@@ -258,32 +251,6 @@ export interface RewrittenFile {
   kept: { from: number; to: number; shift: number }
 }
 
-export interface CaptureReport {
-  /** The first `VERSIONS_LISTED` versions taken; `taken` counts them all. */
-  versions: { unit: string; kind: VersionKind; bytes: number }[]
-  taken: number
-  /** Units whose placement or content hash showed nothing new. */
-  unchanged: number
-  newChunks: number
-  /** Bytes of the new chunks, before and after compression. */
-  newBytes: number
-  storedBytes: number
-  /** The capture's own time, from when it got the store until it was done. */
-  ms: number
-  /** Time it handed the store to work that was waiting, between its slices. */
-  waitedMs: number
-  /** Read transactions on harness databases: more than one for a database read in pieces so its harness could checkpoint meanwhile. */
-  reads: number
-  /** Rows read whole; a row never rewritten under its key, already held, isn't. */
-  rowsRead: number
-  /** Rows of such tables known held by one digest of the session's keys, without listing them. */
-  rowsMatched: number
-  /** The longest any one of them was open, during which its harness couldn't checkpoint past it. */
-  longestReadMs: number
-  /** The harness versions the versions taken were stamped with, by where each is known from. */
-  writers: { record: string[]; observed: string[] }
-}
-
 /** What `importSession` took: versions added, versions it already held, and the chunks it stored. */
 interface ImportReport {
   versions: number
@@ -324,7 +291,6 @@ const VersionRowSchema = z.lazy(() => z.object({
   seq: z.number(), kind: VersionKindSchema, at: z.number(), size: z.number(), chunkBytes: z.number(), captured_at: z.number(), digest: Blob.nullable(),
   writer: z.string().nullable(), writer_source: z.enum(["record", "observed"]).nullable(),
 }))
-const ContentVersionSchema = z.object({ seq: z.number(), kind: VersionKindSchema, chunks: Blob })
 /** A unit's whole version a newest-only store keeps (`dropVersion`). */
 const WholeVersionSchema = z.lazy(() => z.object({ seq: z.number(), chunks: Blob }).optional())
 /** What a remote is known to hold of a unit (`remoteHeadOf`). */
@@ -343,8 +309,6 @@ const ChunkPlaceSchema = z.object({ pack: z.number(), offset: z.number(), stored
 const ChunkEntrySchema = ChunkPlaceSchema.extend({ hash: Blob })
 const CountSchema = z.lazy(() => z.object({ n: z.number() }))
 const NewestSeqSchema = z.lazy(() => z.object({ seq: z.number().nullable() }))
-const DataVersionSchema = z.lazy(() => z.object({ data_version: z.number() }))
-const HeldChunkSchema = z.lazy(() => z.object({ intent: z.number().nullable(), stored: z.number(), unnamed: z.number() }))
 const WriterRowSchema = z.lazy(() => z.object({ writer: z.string() }))
 const PathRowSchema = z.lazy(() => z.object({ path: z.string() }))
 /** A table's mark: the session's highest rowid and the digest of its keys, when the capture that set it took every row it listed. */
@@ -385,30 +349,6 @@ interface KnownUnit {
   digest: Buffer | null
   /** This capture listed it. */
   seen: boolean
-}
-
-/** One operation at a time, in the order they asked. */
-class Turns {
-  private busy = false
-  private readonly queue: (() => void)[] = []
-
-  take(): Promise<void> {
-    if (!this.busy) {
-      this.busy = true
-      return Promise.resolve()
-    }
-    return new Promise((resolve) => this.queue.push(resolve))
-  }
-
-  give(): void {
-    const next = this.queue.shift()
-    if (next) next()
-    else this.busy = false
-  }
-
-  get waiting(): boolean {
-    return this.queue.length > 0
-  }
 }
 
 /**
@@ -521,99 +461,19 @@ interface ReadRow {
   writer?: string | null
 }
 
-/** What a version is stamped with: the harness versions its bytes state, or the one observed, and which. */
-interface Writer {
-  versions: readonly string[]
-  source: WriterSource
-}
-
 /** What one capture knows of the versions it takes as it goes: the version observed running the session, once known, and what it stamped. */
 interface Taking {
   observed: string | null
   writers: CaptureReport["writers"]
 }
 
-/** A capture's intent (`record-intents.ts`): its session, as the readout names it, and the intent's id once registered. */
-interface CaptureIntent {
-  session: string
-  id: number | null
-}
-
-/**
- * Where a capture stands in its writes, for a test that kills its process
- * there (`RecordStoreOptions.step`): `written`, a new chunk's bytes staged
- * and indexed in the open transaction; `synced`, the transaction's pack
- * bytes on disk, the index not yet committed; `sliced`, a slice committed,
- * chunks a version doesn't name yet among it; `versioned`, a file's version
- * written in the open transaction; `stamped`, the last transaction holding
- * the stamp, not yet committed; `committed`, the capture done.
- */
-type CaptureStep = "written" | "synced" | "sliced" | "versioned" | "stamped" | "committed"
-
-export interface RecordStoreOptions {
-  /** How this build stamps a format it raises (`storeWriter`). */
-  writer?: string
-  /** Called at each step of a capture's writes; a test stops there to kill the process. */
-  step?: (step: CaptureStep) => void | Promise<void>
-  /**
-   * Keeps only what a reader reads of each unit: its versions from its newest whole one on, and the one each remote
-   * holds, whose chunks a push needn't carry again. A device's reading copies (`ReadingCopies`): each is rewritten
-   * whole every few seconds while its Session works, and kept every version before, 207,016 of them taking 5.7 GB for
-   * 1.5 GB of copies on one Mac. A version a capture supersedes goes in the same transaction, unless a remote holds
-   * it; one a remote held goes once it holds a newer whole one. A push sends each unit from its newest whole version
-   * only, numbered as the remote's next (`exportSteps`), so an offline week goes up as one version a copy. Versions
-   * superseded before (by a build that kept them) stay until `supersede` drops them.
-   */
-  newestOnly?: boolean
-  /**
-   * False: a file's whole versions carry no digest of the whole file (`RecordVersion.digest` null), and a capture
-   * finds one unchanged by its size and chunk list, which names its bytes as surely. A device's reading copies
-   * (`ReadingCopies`): no reader, push or account reads a copy's digest (a reader checks each chunk against its hash),
-   * and the store never restores one; while a copy's head, its first line, changes every write, so its digest hashed
-   * the whole copy again each time, most of a large copy's write (`writeCopy`). Only such a store takes a writer's
-   * word on what it kept (`RewrittenFile`). A restore finds no file such a store holds captured whole by its digest.
-   */
-  fileDigests?: boolean
-  /**
-   * The values held on this computer, hidden in what the store takes of a session (`held-redaction.ts`): read from the
-   * store's own `held` folder unless given; null hides nothing.
-   */
-  held?: HeldPrints | null
-}
-
 /** The units a newest-only store's export numbered past a gap, by `<remote>\n<session>\n<unit key>`: the remote's number for the first version it sent, and the shift from this store's numbers. */
 type Renumbered = { from: number; shift: number }
 
-export class RecordStore {
-  readonly folder: string
-  private readonly db: DatabaseSync
-  private readonly packs: Packs
-  private readonly statements = new Map<string, StatementSync>()
-  /**
-   * What a push reads (`exportSteps`, `readChunk`), on a connection of its own: only what's committed. Through `db` a
-   * push read the versions of a capture still in its transaction, which it then rolled back, failing or as the store
-   * closed under it; the account kept versions this store numbered again with other bytes (`committedRead`).
-   */
-  private committed: { db: DatabaseSync; statements: Map<string, StatementSync> } | null = null
-  private readonly turns = new Turns()
+export class RecordStore extends RecordStoreCore {
   private readonly preparedRetirements = new WeakMap<RetiredSession, string>()
-  /** Each session's capture in progress, so its next capture or a restore of it waits for it. */
-  private readonly capturing = new Map<string, Promise<unknown>>()
-  /** When the store's current write transaction began. */
-  private sliceAt = 0
-  private closed = false
-  /** The repack's drop generation (`DROPPED`) each capture in progress began under. */
-  private readonly generations = new WeakMap<CaptureReport, string>()
   /** What each capture in progress observed of its session's writers. */
   private readonly takings = new WeakMap<CaptureReport, Taking>()
-  /** This open store as the owner of its captures' intents (`record-intents.ts`). */
-  private readonly owner: IntentOwner
-  /** Each capture's session, and its intent once it has stored or claimed a chunk. */
-  private readonly intents = new WeakMap<CaptureReport, CaptureIntent>()
-  private intentsTaken = 0
-  private readonly step: RecordStoreOptions["step"]
-  /** `RecordStoreOptions.newestOnly`. */
-  private readonly newestOnly: boolean
   /** `RecordStoreOptions.fileDigests`. */
   private readonly fileDigests: boolean
   /** What `exportSteps` numbered past a gap, for `remoteHolds` to note once the remote took it. */
@@ -634,56 +494,11 @@ export class RecordStore {
     mark: (session, name) => this.mark(session, name),
     writers: (harness, nativeId) => this.writers(harness, nativeId),
   }
-  /**
-   * `read` for a store a newer Mako's format holds that this build can read
-   * but not write (`SCHEMA_VERSION`): it lists and restores what it holds,
-   * and refuses to capture, forget or repack, so nothing it doesn't know is
-   * written over. A store another build raises while this one has it open
-   * turns `read` at the first look after that build's commit
-   * (`PRAGMA data_version`, a look at shared memory).
-   */
-  get access(): "write" | "read" {
-    if (this.opened === "read" || this.closed) return this.opened
-    const version = DataVersionSchema.parse(this.prepared("PRAGMA data_version").get()).data_version
-    if (version !== this.formatVersion) {
-      this.formatVersion = version
-      this.raised = storeAccess(readStoreFormat(this.db, "meta"), SCHEMA_VERSION) !== "write"
-    }
-    return this.raised ? "read" : "write"
-  }
-  private readonly opened: "write" | "read"
-  private formatVersion = -1
-  private raised = false
-  /** How this build stamps a format it raises (`storeWriter`), so an older build can name it. */
-  private readonly formatWriter: string | undefined
 
   constructor(folder: string, private readonly stores: NativeStores, options: RecordStoreOptions = {}) {
-    this.formatWriter = options.writer
-    this.step = options.step
-    this.newestOnly = options.newestOnly ?? false
+    super(folder, options)
     this.fileDigests = options.fileDigests ?? true
     this.held = options.held === undefined ? new HeldPrints(folder) : options.held
-    this.folder = folder
-    this.owner = new IntentOwner(folder)
-    mkdirSync(folder, { recursive: true })
-    const { DatabaseSync } = process.getBuiltinModule("node:sqlite")
-    this.db = new DatabaseSync(join(folder, "records.sqlite"), { timeout: STORE_WRITE_WAIT_MS })
-    // Each commit synced, as the packs it names are: with `NORMAL` a commit waited in the page cache for the next
-    // checkpoint, and a forced restart took back versions a push had already sent (`durable`).
-    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL")
-    declareStoreFormat(this.db, SCHEMA_VERSION)
-    try {
-      this.opened = migrateStore(this.db, this.folder, this.formatWriter)
-    } catch (error) {
-      this.db.close()
-      throw error
-    }
-    this.packs = new Packs(join(folder, "packs"))
-  }
-
-  private writable(): void {
-    if (this.access === "read")
-      throw new Error(`The record store at ${this.folder} is in a newer Mako's format: this build reads it and writes nothing to it`)
   }
 
   /** Takes what's new in a session's records. A session's captures run one after another; other work runs between the slices of a long one. */
@@ -1503,22 +1318,6 @@ export class RecordStore {
     })
   }
 
-  private async serially<T>(work: () => Promise<T>): Promise<T> {
-    await this.turns.take()
-    try {
-      if (this.closed) throw new Error(`The record store at ${this.folder} is closed`)
-      return await work()
-    } finally {
-      this.turns.give()
-    }
-  }
-
-  private prepared(sql: string): StatementSync {
-    let statement = this.statements.get(sql)
-    if (!statement) this.statements.set(sql, statement = this.db.prepare(sql))
-    return statement
-  }
-
   /**
    * `sql` on a connection that sees only what's committed: for what another store will hold (`exportSteps`,
    * `readChunk`). `db` sees the writes of the transaction under way, a capture's between two of its awaits.
@@ -1528,15 +1327,6 @@ export class RecordStore {
     let statement = committed.statements.get(sql)
     if (!statement) committed.statements.set(sql, statement = committed.db.prepare(sql))
     return statement
-  }
-
-  private committedConnection(): { db: DatabaseSync; statements: Map<string, StatementSync> } {
-    if (this.closed) throw new Error(`The record store at ${this.folder} is closed`)
-    if (!this.committed) {
-      const { DatabaseSync } = process.getBuiltinModule("node:sqlite")
-      this.committed = { db: new DatabaseSync(join(this.folder, "records.sqlite"), { readOnly: true, timeout: STORE_WRITE_WAIT_MS }), statements: new Map() }
-    }
-    return this.committed
   }
 
   /**
@@ -1563,11 +1353,6 @@ export class RecordStore {
     }
   }
 
-  private unitByKey(harness: string, key: string): UnitRow | undefined {
-    const row = this.prepared("SELECT * FROM units WHERE harness = ? AND key = ?").get(harness, key)
-    return row && UnitRowSchema.parse(row)
-  }
-
   private head(unit: { id: number; head: number }): Head | null {
     if (unit.head < 0) return null
     const found = this.prepared("SELECT kind, size, digest, tail FROM versions WHERE unit = ? AND seq = ?").get(unit.id, unit.head)
@@ -1587,28 +1372,6 @@ export class RecordStore {
     return Boolean(found && Buffer.from(found.chunks).equals(chunks))
   }
 
-  private sessionId(harness: string, nativeId: string, create: boolean): number | null {
-    if (create) this.prepared("INSERT INTO sessions (harness, native_id) VALUES (?, ?) ON CONFLICT DO NOTHING").run(harness, nativeId)
-    return IdSchema.optional().parse(this.prepared("SELECT id FROM sessions WHERE harness = ? AND native_id = ?").get(harness, nativeId))?.id ?? null
-  }
-
-  private unit(harness: string, key: string, role: UnitRole, session: number): UnitRow {
-    this.prepared("INSERT INTO units (harness, key, role) VALUES (?, ?, ?) ON CONFLICT DO NOTHING").run(harness, key, role)
-    // SAFETY: the row was inserted just above, or already existed under the same unique key.
-    const unit = this.unitByKey(harness, key)!
-    this.prepared("INSERT INTO session_units (session, unit) VALUES (?, ?) ON CONFLICT DO NOTHING").run(session, unit.id)
-    return unit
-  }
-
-  private mark(session: number, name: string): string | undefined {
-    return FingerprintSchema.optional().parse(this.prepared("SELECT fingerprint FROM marks WHERE session = ? AND name = ?").get(session, name))?.fingerprint
-  }
-
-  private setMark(session: number, name: string, fingerprint: string): void {
-    this.prepared("INSERT INTO marks (session, name, fingerprint) VALUES (?, ?, ?) ON CONFLICT (session, name) DO UPDATE SET fingerprint = excluded.fingerprint")
-      .run(session, name, fingerprint)
-  }
-
   private clearMark(session: number, name: string): void {
     this.prepared("DELETE FROM marks WHERE session = ? AND name = ?").run(session, name)
   }
@@ -1624,68 +1387,6 @@ export class RecordStore {
     const sql = `SELECT ${KEY_DIGESTS}(${keyLiteralSql(keys)}, ${quoted(rowid)} <= ?) AS digests, max(${quoted(rowid)}) AS through FROM ${quoted(table.table)}${where}`
     const row = KeyDigestRowSchema.parse(source.statement(sql).get(through, ...(table.params ?? [])))
     return row.digests === null ? null : { keys: KeyDigestsSchema.parse(JSON.parse(row.digests)), through: row.through }
-  }
-
-  // The store's write transaction
-
-  private async begin(): Promise<void> {
-    await beginWriting(this.db, STORE_WRITE_WAIT_MS)
-    this.sliceAt = Date.now()
-    await this.packs.begin()
-  }
-
-  /** `work`'s writes in a transaction of their own. */
-  private async written<T>(work: () => T): Promise<T> {
-    await beginWriting(this.db, STORE_WRITE_WAIT_MS)
-    try {
-      const result = work()
-      this.db.exec("COMMIT")
-      return result
-    } catch (error) {
-      this.rollback()
-      throw error
-    }
-  }
-
-  /** Ends the write transaction under way, if any, without its changes: the index's, and the pack entries waiting for it. */
-  private rollback(): void {
-    if (this.db.isTransaction) this.db.exec("ROLLBACK")
-    this.packs.abandon()
-  }
-
-  private async commit(): Promise<void> {
-    await this.packs.sync()
-    if (this.step) await this.step("synced")
-    this.db.exec("COMMIT")
-  }
-
-  /**
-   * Between two slices of a long capture: what it took so far is committed
-   * once it has run a while, and anything waiting runs before it goes on. Never
-   * called while a harness's database is being read, so a capture that hands
-   * over never holds the harness back.
-   */
-  private async slice(report: CaptureReport): Promise<void> {
-    const waiting = this.turns.waiting
-    if (!waiting && Date.now() - this.sliceAt < SLICE_MS) return
-    await this.commit()
-    if (this.step) await this.step("sliced")
-    if (waiting) {
-      const handed = Date.now()
-      this.turns.give()
-      await this.turns.take()
-      report.waitedMs += Date.now() - handed
-      if (this.closed) throw new Error(`The record store at ${this.folder} closed during a capture`)
-    }
-    await this.begin()
-    // A chunk this capture found held in an earlier slice may have been dropped since by a repack, or found unnamed and soon to be: it starts over, and stores or claims it again.
-    if (this.generations.get(report) !== this.dropGeneration())
-      throw new Error("A repack dropped chunks, or found some unnamed, while this capture ran; it is taken again")
-  }
-
-  /** Raised by `forget` and by each repack that drops chunks or finds new unnamed ones (`record-repack.ts`), in the transaction that does it. */
-  private dropGeneration(): string {
-    return MetaValueSchema.optional().parse(this.prepared("SELECT value FROM meta WHERE key = ?").get(DROPPED))?.value ?? "0"
   }
 
   /**
@@ -2659,21 +2360,6 @@ export class RecordStore {
     }
   }
 
-  /**
-   * A capture that failed: what it stored and never named is the repack's
-   * to drop (`record-orphans.ts`). Still in its turn, right after the
-   * rollback, so no other capture's intent can have taken a rolled-back id.
-   */
-  private async endIntent(id: number | null): Promise<void> {
-    if (id === null || this.closed) return
-    try {
-      await this.written(() => this.prepared("UPDATE intents SET ended = ? WHERE id = ? AND owner = ? AND ended IS NULL").run(Date.now(), id, this.owner.id))
-    } catch (error) {
-      // Left open, it ends with this store's lock, when the store closes or the process does.
-      console.warn("A failed capture's intent could not be marked ended", this.folder, error instanceof Error ? error.message : error)
-    }
-  }
-
   private async captureFile(harness: string, session: number, records: SessionRecords, path: string, report: CaptureReport, rewritten?: RewrittenFile): Promise<number | null> {
     const seenPath = qualify(records.roots, path)
     const placed = records.place?.(plainRecordPath(seenPath)) ?? null
@@ -3092,46 +2778,6 @@ export class RecordStore {
     return { versions: [observed], source: "observed" }
   }
 
-  private addVersion(unit: { id: number; head: number }, kind: VersionKind, at: number, size: number, digest: Buffer | null, tail: Buffer | null, chunks: Buffer, detail: { path: string } | null, writer: Writer | null = null): void {
-    const seq = unit.head + 1
-    this.prepared("INSERT INTO versions (unit, seq, kind, at, size, digest, tail, chunks, captured_at, detail, writer, writer_source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(unit.id, seq, kind, at, size, digest, tail, chunks, Date.now(), detail ? JSON.stringify(detail) : null, writer?.versions.length ? writer.versions.join(" ") : null, writer?.versions.length ? writer.source : null)
-    this.prepared("UPDATE units SET head = ? WHERE id = ?").run(seq, unit.id)
-    this.prepared(`INSERT INTO meta (key, value) VALUES (?, '1') ON CONFLICT (key) DO UPDATE SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT)`).run(VERSIONS_ADDED)
-    unit.head = seq
-    // A whole version supersedes the one before it: kept only while a remote holds it (`newestOnly`).
-    if (this.newestOnly && kind !== "append" && seq > 0 && !this.remoteHeld(unit.id, seq - 1)) this.dropVersion(unit.id, seq - 1, chunks)
-  }
-
-  /** Whether any remote is known to hold the unit's version `seq` as its head there (`remoteHolds`). */
-  private remoteHeld(unit: number, seq: number): boolean {
-    return Boolean(this.prepared("SELECT 1 FROM remote_session_units WHERE unit = ? AND head = ? LIMIT 1").get(unit, seq))
-  }
-
-  /**
-   * Drops a superseded version of a newest-only store, in the transaction under way: its chunks that `staying` (a
-   * version kept) doesn't name become candidates for the repack, which drops each once no version names it, as it
-   * does a forgotten session's (`forget`). No drop generation is raised: a capture that names one again takes it out
-   * of the candidates (`namedAgain`), and the repack raises it when it drops. False when there was no such version.
-   */
-  private dropVersion(unit: number, seq: number, staying: Uint8Array, orphaned: Set<string> = new Set()): boolean {
-    const found = ContentVersionSchema.optional().parse(this.prepared("SELECT seq, kind, chunks FROM versions WHERE unit = ? AND seq = ?").get(unit, seq))
-    if (!found) return false
-    // `orphaned`: hashes made candidates already, by a version dropped before this one in the same transaction.
-    if (!orphaned.size) for (let at = 0; at < staying.length; at += HASH_BYTES) orphaned.add(Buffer.from(staying.buffer, staying.byteOffset + at, HASH_BYTES).toString("latin1"))
-    const orphan = this.prepared("INSERT OR IGNORE INTO orphans (hash) VALUES (?)")
-    const list = Buffer.from(found.chunks)
-    for (let at = 0; at < list.length; at += HASH_BYTES) {
-      const hash = list.subarray(at, at + HASH_BYTES)
-      const named = hash.toString("latin1")
-      if (orphaned.has(named)) continue
-      orphaned.add(named)
-      orphan.run(hash)
-    }
-    this.prepared("DELETE FROM versions WHERE unit = ? AND seq = ?").run(unit, seq)
-    return true
-  }
-
   /**
    * Chunks a stream of bytes, storing each chunk not yet stored; the chunk
    * list, the whole digest where it's `digested`, and the tail hash. A long
@@ -3245,51 +2891,6 @@ export class RecordStore {
     if (this.step) await this.step("written")
     // Committed before the version naming it, it carries this capture's intent: the repack drops it only once the capture failed or its process is gone.
     if (sliced) await this.slice(report)
-  }
-
-  /**
-   * Whether a chunk about to be named is held already, and if so names it again for this capture or import: no longer
-   * a candidate for the repack to drop, and claimed if another one's intent stored it or a sweep found it unnamed.
-   */
-  private async namedAgain(hash: Buffer, report: CaptureReport): Promise<boolean> {
-    const held = HeldChunkSchema.optional().parse(this.prepared(`
-      SELECT c.intent, EXISTS (SELECT 1 FROM intents i WHERE i.id = c.intent) AS stored, EXISTS (SELECT 1 FROM unnamed u WHERE u.hash = c.hash) AS unnamed
-      FROM chunks c WHERE c.hash = ?`).get(hash))
-    if (!held) return false
-    this.prepared("DELETE FROM orphans WHERE hash = ?").run(hash)
-    if ((held.stored && held.intent !== this.intents.get(report)?.id) || held.unnamed) await this.claim(hash, held.stored ? held.intent : null, report)
-    return true
-  }
-
-  /**
-   * This capture's intent (`record-intents.ts`), registered in the open
-   * transaction with the first chunk it stores or claims, and this owner's
-   * lock taken before it commits.
-   */
-  private async intentOf(report: CaptureReport): Promise<number> {
-    // SAFETY: set by `captureNow` before anything is stored, and every chunk is stored by a capture.
-    const intent = this.intents.get(report)!
-    if (intent.id !== null) return intent.id
-    const locked = await this.owner.locked()
-    intent.id = Number(this.prepared("INSERT INTO intents (owner, scope, pid, start, locked, session, began) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .run(this.owner.id, this.owner.scope, this.owner.pid, this.owner.start, locked ? 1 : 0, intent.session, Date.now()).lastInsertRowid)
-    this.intentsTaken += 1
-    return intent.id
-  }
-
-  /**
-   * A held chunk this capture is about to name that another capture stored
-   * or claimed (its intent is still there: running, failed or gone), or a
-   * sweep found unnamed. Claimed in the transaction that found it: the
-   * chunk's intent moves to this capture and the one before stays among its
-   * claims, so a repack that read the versions before this capture names
-   * the chunk finds it claimed when it judges it.
-   */
-  private async claim(hash: Buffer, from: number | null, report: CaptureReport): Promise<void> {
-    const mine = await this.intentOf(report)
-    if (from !== null && from !== mine) this.prepared("INSERT OR IGNORE INTO intent_claims (hash, intent) VALUES (?, ?)").run(hash, from)
-    this.prepared("UPDATE chunks SET intent = ? WHERE hash = ?").run(mine, hash)
-    this.prepared("DELETE FROM unnamed WHERE hash = ?").run(hash)
   }
 
   private async *unitContent(unit: number, upTo: number): AsyncGenerator<Buffer> {
