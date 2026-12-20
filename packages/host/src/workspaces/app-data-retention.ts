@@ -48,7 +48,7 @@ interface Deps {
    * name, when registering failed is the Thread's data like any other: nothing else would ever remove it, and on
    * 2026-11-30 one held 21 GB of build output. Without it, every `scratch` is taken as registered, as before.
    */
-  registered?(thread: ThreadId): boolean
+  registered?(thread: ThreadId): boolean | Promise<boolean>
   /** Where tree walks run: the host's one walk worker, or one of this store's own. */
   walks?: TreeWalks
   now?(): number
@@ -196,7 +196,8 @@ export class AppDataRetention {
   async #parts(folder: string, thread?: ThreadId): Promise<string[]> {
     const info = await lstat(folder)
     if (!info.isDirectory() || info.isSymbolicLink()) return []
-    const registered = (name: string) => REGISTERED.has(name) && (thread === undefined || this.#deps.registered?.(thread) !== false)
+    const scratchRegistered = thread === undefined || (await this.#deps.registered?.(thread)) !== false
+    const registered = (name: string) => REGISTERED.has(name) && scratchRegistered
     return (await readdir(folder)).filter((name) => !registered(name) && !RETIRING.test(name) && name !== ".keep" && name !== ".DS_Store").sort().map((name) => join(folder, name))
   }
 
