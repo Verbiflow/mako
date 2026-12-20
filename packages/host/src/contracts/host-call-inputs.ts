@@ -4337,11 +4337,6 @@ const inputs = {
           name: z.string(),
           enabled: z.boolean(),
         }),
-        z.object({
-          action: z.literal("share"),
-          name: z.string(),
-          shared: z.boolean(),
-        }),
         z.object({ action: z.literal("remove"), name: z.string() }),
         z.object({
           action: z.literal("secret"),

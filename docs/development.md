@@ -106,6 +106,15 @@ connection never writes it. With no writer it is read `immutable` and
 reopened once the file changes. A plain `--sandbox`
 or `dev` desk changes real conversations and settings.
 
+### Chromium-only APIs
+
+The desk runs in Chromium in the app and in any browser through the web client, Safari included. WebKit has no
+`requestIdleCallback` and no `scheduler.postTask`, and a bare call threw on the first frame: the desk drew "Something
+in the interface broke" in Safari and in a WKWebView. Schedule idle and visible-priority work through `whenIdle` and
+`postTask` in `src/lib/idle.ts`, which fall back to a short task; ESLint's `no-restricted-globals` and
+`no-restricted-properties` refuse the bare names everywhere else under `src/`. `npm run test:desk-webkit` (macOS)
+builds the mock desk and loads it in a WKWebView, and fails if it draws the error screen instead of a Thread.
+
 ### Trace a request across computers
 
 Find the same `correlationId` across the calling host, any relay and the host that

@@ -1,37 +1,34 @@
 import { createHash } from "node:crypto"
 import type { IncomingMessage, ServerResponse } from "node:http"
-import { homedir } from "node:os"
 import { Readable } from "node:stream"
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js"
+import type { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { errorMessage } from "../base/error-message.js"
+import { heavy } from "../base/heavy-packages.js"
 import { hostLog } from "../base/host-log.js"
 import { conversationServer, isMakoExternal } from "../contracts/mcp-reach.js"
 import type { McpListServer } from "../contracts/mcp-skills-integrations.js"
 import { throughMako, type McpList } from "./mcp-list.js"
 import { deviceTools } from "./device-mcp.js"
 import type { McpOAuth } from "./mcp-oauth.js"
-import { SharedStdioServers, type SharedServerStatus } from "./mcp-shared.js"
 
 /**
  * The servers on Mako's list that name secrets, served to every harness through the binding's own endpoint
  * (`conversation-mcp.ts`, `/servers/<name>`): the harness holds the endpoint's address and its grant's token, never the
  * server's command, URL or a value. An HTTP server's requests are forwarded with its headers filled; a stdio server is
- * started by the host as its grant is handed out, with only the default environment and its own variables. One the
- * list shares (`ServedList.shares`) runs once for every grant that would start the same process (`SharedStdioServers`):
- * the same definition, values and folder, which is the person's home for a server of every Thread and the Thread's
- * checkout for a project's. One it doesn't share runs for its grant alone, in the Thread's checkout, and stops with it.
- * Nothing here logs a value.
+ * started by the host as its grant is handed out, in the Thread's checkout, with only the default environment and its
+ * own variables, and stops with the grant. Nothing here logs a value.
  */
 
 /** The request headers an MCP client's request carries on to an HTTP server, and those its answer carries back. */
 const FORWARDED = ["accept", "content-type", "mcp-session-id", "mcp-protocol-version", "last-event-id"] as const
 const RETURNED = ["content-type", "mcp-session-id", "mcp-protocol-version"] as const
 
-/** How long a shared server outlives its last grant: a Thread that opens soon after joins it instead of starting it. */
-const SHARED_LINGER_MS = 60_000
+/** JSON-RPC's error for a request a stdio server is asked through Mako that it can't take (sampling, elicitation, roots). */
+const NOT_THROUGH_MAKO = -32601
 
 /** One list of servers a conversation reaches through Mako: Mako's own, or its Thread's (`ThreadServers`). */
-export type ServedList = Pick<McpList, "listed" | "served" | "values" | "signInKey"> & Partial<Pick<McpList, "enrollment" | "shares" | "servedByMako">>
+export type ServedList = Pick<McpList, "listed" | "served" | "values" | "signInKey"> & Partial<Pick<McpList, "enrollment">>
 
 export interface McpProxyDeps {
   list: ServedList
@@ -46,19 +43,26 @@ export interface McpProxyDeps {
   /** A cloud machine's host: what a server waits on (a value, a sign-in) lives on the person's device, and a client hears so. */
   onMachine?: boolean
   /**
-   * The `PATH` a stdio server starts with: the person's login shell's, as every harness's launch gets it. An app opened
-   * from the Finder has launchd's, where a server's `node` or `uvx` isn't found.
+   * The PATH a stdio server starts on: the login shell's, so it finds the `node` or `uvx` a harness's launch would. An
+   * app opened from the Finder has launchd's otherwise.
    */
   path?(): Promise<string | undefined>
+}
+
+/** One grant's running stdio server, and the requests it hasn't answered yet. */
+interface Running {
+  transport: StdioClientTransport
+  answers: Map<string | number, (message: JSONRPCMessage) => void>
+  /** It answered an `initialize`: another one is a client starting over. */
+  initialized: boolean
 }
 
 export class McpProxy {
   readonly #deps: McpProxyDeps
   /** A running grant cannot follow a server name into a different account. */
   readonly #enrollments = new Map<string, ServedList["enrollment"]>()
-  /** By grant, then server name: the key of the stdio server it holds (`SharedStdioServers`). */
-  readonly #held = new Map<string, Map<string, Promise<string>>>()
-  readonly #stdio = new SharedStdioServers()
+  /** By grant, then server name. */
+  readonly #running = new Map<string, Map<string, Promise<Running>>>()
 
   constructor(deps: McpProxyDeps) {
     this.#deps = deps
@@ -80,14 +84,14 @@ export class McpProxy {
     // Mako's remote server for outside agents never reaches a Thread, under any name (`isMakoExternal`).
     const served = [...(own?.now().filter((server) => server.enabled).map((server) => ({ server, list: own })) ?? []), ...this.#deps.list.served(this.#deps.cwd(conversationId)).map((server) => ({ server, list: this.#deps.list }))]
       .filter(({ server }) => !conversationServer(server.name) && !isMakoExternal({ name: server.name, url: server.transport === "stdio" ? undefined : server.url }))
-    for (const { server, list } of served) if (server.transport === "stdio") void this.#hold(grant, conversationId, server, list).catch(() => undefined)
+    for (const { server, list } of served) if (server.transport === "stdio") void this.#start(grant, conversationId, server, list).catch(() => undefined)
     return [...new Set(served.map(({ server }) => server.name))]
   }
 
   /** The server `name` a conversation reaches: its Thread's own first, then Mako's list's. */
   async #find(conversationId: string, name: string): Promise<{ server: McpListServer; list: ServedList } | undefined> {
     for (const list of [this.#deps.threadList?.(conversationId), this.#deps.list]) {
-      const server = list && (await list.listed()).find((each) => each.name === name && each.enabled && (list !== this.#deps.list || (list.servedByMako?.(each) ?? throughMako(each))))
+      const server = list && (await list.listed()).find((each) => each.name === name && each.enabled && (list !== this.#deps.list || throughMako(each)))
       if (list && server) return { server, list }
     }
     return undefined
@@ -106,9 +110,7 @@ export class McpProxy {
     }
     const { server, list } = found
     try {
-      if (server.transport === "stdio") await this.#serveStdio(grant, conversationId, server, list, request, response, message, signal)
-      // A stream of the server's own is a stdio server's front's to give; an HTTP server's requests are forwarded.
-      else if (request.method === "GET") response.writeHead(405).end()
+      if (server.transport === "stdio") await this.#stdio(grant, conversationId, server, list, response, message, signal)
       else await this.#http(grant, conversationId, server, list, request, response, body, message, signal)
     } catch (error) {
       hostLog("tools", "a server on Mako's list didn't answer", { server: name, problem: errorMessage({ error }).slice(0, 200) })
@@ -117,22 +119,13 @@ export class McpProxy {
     }
   }
 
-  /** Lets go of every stdio server a grant held: one no other grant holds stops. */
+  /** Stops every stdio server a grant started. */
   close(grant: string): void {
     this.#enrollments.delete(grant)
-    this.#held.delete(grant)
-    this.#stdio.release(grant)
-  }
-
-  /** Stops every stdio server, held or lingering: the endpoint that reached them closed. */
-  stopAll(): Promise<void> {
-    this.#held.clear()
-    return this.#stdio.close()
-  }
-
-  /** The stdio servers running now, each with how many grants hold it. */
-  running(): SharedServerStatus[] {
-    return this.#stdio.status()
+    const running = this.#running.get(grant)
+    if (!running) return
+    this.#running.delete(grant)
+    for (const started of running.values()) void started.then((each) => each.transport.close(), () => undefined)
   }
 
   async #http(grant: string, conversationId: string, server: Extract<McpListServer, { transport: "http" | "sse" }>, list: ServedList, request: IncomingMessage, response: ServerResponse, body: string, message: JSONRPCMessage | undefined, signal: AbortSignal): Promise<void> {
@@ -208,10 +201,18 @@ export class McpProxy {
     return (await this.#deps.oauth?.callback(url)) ?? { status: 404, body: "" }
   }
 
-  async #serveStdio(grant: string, conversationId: string, server: Extract<McpListServer, { transport: "stdio" }>, list: ServedList, request: IncomingMessage, response: ServerResponse, message: JSONRPCMessage | undefined, signal: AbortSignal): Promise<void> {
-    let key: string
+  async #stdio(grant: string, conversationId: string, server: Extract<McpListServer, { transport: "stdio" }>, list: ServedList, response: ServerResponse, message: JSONRPCMessage | undefined, signal: AbortSignal): Promise<void> {
+    if (!message) {
+      response.writeHead(405).end()
+      return
+    }
+    const initializing = "method" in message && message.method === "initialize"
+    // A client that starts over (a second `initialize`) gets a new process: a server answers `initialize` once.
+    if (initializing && (await this.#running.get(grant)?.get(server.name)?.catch(() => undefined))?.initialized) this.#stop(grant, server.name)
+    signal.throwIfAborted()
+    let running: Running
     try {
-      key = await this.#hold(grant, conversationId, server, list)
+      running = await this.#start(grant, conversationId, server, list)
     } catch (error) {
       if (error instanceof MissingValues) {
         answerMissing(response, message, server.name, error.missing, this.#deps.onMachine)
@@ -220,41 +221,65 @@ export class McpProxy {
       throw error
     }
     signal.throwIfAborted()
-    await this.#stdio.serve(key, grant, request, response, message)
+    if (!("method" in message) || !("id" in message)) {
+      await running.transport.send(message)
+      response.writeHead(202).end()
+      return
+    }
+    const id = message.id
+    const answered = new Promise<JSONRPCMessage>((resolve, reject) => {
+      running.answers.set(id, resolve)
+      signal.addEventListener("abort", () => {
+        running.answers.delete(id)
+        reject(signal.reason)
+      }, { once: true })
+    })
+    await running.transport.send(message)
+    const answer = await answered
+    if (initializing) running.initialized = true
+    response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(answer))
   }
 
-  /**
-   * The stdio server `grant` reaches as `server`, started if nothing runs it: its values are lent to the grant's Thread
-   * first, so every Thread that reaches a shared server took them under its own lease.
-   */
-  #hold(grant: string, conversationId: string, server: Extract<McpListServer, { transport: "stdio" }>, list: ServedList): Promise<string> {
-    const servers = this.#held.get(grant) ?? new Map<string, Promise<string>>()
-    this.#held.set(grant, servers)
+  #start(grant: string, conversationId: string, server: Extract<McpListServer, { transport: "stdio" }>, list: ServedList): Promise<Running> {
+    const servers = this.#running.get(grant) ?? new Map<string, Promise<Running>>()
+    this.#running.set(grant, servers)
     const known = servers.get(server.name)
     if (known) return known
-    const held = (async () => {
+    const started = (async (): Promise<Running> => {
       const values = await list.values(server, leaseOf(grant, conversationId, server))
       if ("missing" in values) throw new MissingValues(values.missing)
-      if (this.#held.get(grant) !== servers) throw new Error("This task grant is no longer active")
-      // A Thread's own server is its own: only Mako's list shares one between Threads.
-      const shared = list === this.#deps.list && list.shares?.(server) === true
-      // A server of every Thread starts in the person's home; a project's, and one a grant runs alone, in the checkout.
-      const cwd = (shared && server.project === undefined ? undefined : this.#deps.cwd(conversationId)) ?? homedir()
-      const key = createHash("sha256").update(JSON.stringify([server.command, server.args, Object.entries(values.values).sort(([left], [right]) => left.localeCompare(right)), cwd, shared ? null : grant])).digest("hex")
+      const { StdioClientTransport, getDefaultEnvironment } = await heavy.mcpStdioClient.load("a stdio server on Mako's list")
+      const cwd = this.#deps.cwd(conversationId)
       const path = await this.#deps.path?.()
-      await this.#stdio.hold(key, grant, { name: server.name, command: server.command, args: server.args, values: values.values, cwd, linger: shared ? SHARED_LINGER_MS : 0, ...(path && { path }) })
-      // Closed while it started: its hold goes with it.
-      if (this.#held.get(grant) !== servers) {
-        this.#stdio.release(grant)
-        throw new Error("This task grant is no longer active")
+      const transport = new StdioClientTransport({ command: server.command, args: server.args, env: { ...getDefaultEnvironment(), ...(path && { PATH: path }), ...values.values }, stderr: "ignore", ...(cwd && { cwd }) })
+      const running: Running = { transport, answers: new Map(), initialized: false }
+      transport.onmessage = (message) => {
+        if ("id" in message && message.id !== undefined && !("method" in message)) {
+          running.answers.get(message.id)?.(message)
+          running.answers.delete(message.id)
+        } else if ("id" in message && "method" in message) {
+          // A request of the server's own (sampling, elicitation, roots): an HTTP client here can't be asked it.
+          void transport.send({ jsonrpc: "2.0", id: message.id, error: { code: NOT_THROUGH_MAKO, message: "Not available through Mako's endpoint" } })
+        }
       }
-      return key
+      transport.onclose = () => {
+        if (servers.get(server.name) === started) servers.delete(server.name)
+      }
+      if (this.#running.get(grant) !== servers) throw new Error("This task grant is no longer active")
+      await transport.start()
+      hostLog("tools", "started a server on Mako's list", { server: server.name, conversation: conversationId })
+      return running
     })()
-    servers.set(server.name, held)
-    held.catch(() => {
-      if (servers.get(server.name) === held) servers.delete(server.name)
-    })
-    return held
+    servers.set(server.name, started)
+    started.catch(() => servers.delete(server.name))
+    return started
+  }
+
+  #stop(grant: string, name: string): void {
+    const started = this.#running.get(grant)?.get(name)
+    if (!started) return
+    this.#running.get(grant)?.delete(name)
+    void started.then((each) => each.transport.close(), () => undefined)
   }
 }
 

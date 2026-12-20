@@ -67,6 +67,7 @@ import { warmSettledProse } from "./settled-prose"
 import { wokeAfterRest, type WokeAfterRest } from "@/lib/woke-after-rest"
 import { keptEntries } from "@/lib/kept-entries"
 import { RowHeights, estimateRow, sameFacts, type KeptRow, type RowFacts } from "@/lib/row-heights"
+import { whenIdle } from "@/lib/idle"
 
 /** Room to show the jump button, independent of the pixel rounding at the actual end. */
 const JUMP_DISTANCE = 96
@@ -250,15 +251,6 @@ function pastWindowedItems(exchanges: readonly ExchangeData[]): boolean {
   return false
 }
 
-/** When the page next has nothing to do, or its next task where a browser has no idle callback (WebKit). */
-function whenIdle(work: () => void): () => void {
-  if ("requestIdleCallback" in globalThis) {
-    const idle = requestIdleCallback(work, { timeout: 200 })
-    return () => cancelIdleCallback(idle)
-  }
-  const timer = setTimeout(work, 32)
-  return () => clearTimeout(timer)
-}
 
 const NO_WOKE: ReadonlyMap<string, WokeAfterRest> = new Map()
 const NO_KEYS: ReadonlyMap<string, string> = new Map()
@@ -1933,7 +1925,7 @@ function Timeline({
       const { shown, undrawn } = staged.current
       const to = undrawn - IDLE_TURNS
       return { ...current, first: to > 0 ? shown[to]!.id : null }
-    }))
+    }), { timeout: 200 })
   }, [identity, staging, stage.first])
 
   // In the commit that draws them, the end is followed again, or the reader's place kept: the column and its offset
