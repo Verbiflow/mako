@@ -13,6 +13,9 @@ process table: `childProcessReader`) run in the same child
 their own, 30 to 60 MB on a Mac. A probe takes no part in parcel's lock, so
 sharing costs the watches nothing; a probe that runs out of time fails alone
 and leaves the child to the watches, whose canary restarts one that's stuck.
+Every watcher child starts with a 2 MB young generation
+(`HELPER_YOUNG_GENERATION`): a probe's output is a third of a megabyte of
+garbage, and at V8's own sizes the child kept 160 MB of it.
 Reads of history stay in children of their own (`childHistory`, one for
 history and one for turns' checkpoints): a read holds parcel's lock until the
 system has replayed it, which would hold every subscribe behind it, and a

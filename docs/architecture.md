@@ -377,6 +377,10 @@ conversations?.live`) rather than a domain importing another's files.
   `StoppableWorker` applies; the journal readers and the catalog ask for 32).
   A worker naming none would get V8's own, up to 128 MB.
   `test-worker-limits.ts` holds both. The same fourteen then held 385 MB.
+  The helpers the host forks (the watcher child, the git helper) start with
+  2 MB semi-spaces (`HELPER_YOUNG_GENERATION`, through `helperExecArgv`): at
+  V8's own sizes the watcher child, reading `ps`'s whole table for each probe,
+  grew to 240 MB of footprint holding next to nothing.
   `bench:host-load --memory` writes what the host's memory is made of
   (`regions-*.txt`, each thread's heap, a sample of the live heap by the
   function that allocated it).
