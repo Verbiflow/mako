@@ -3,7 +3,7 @@ import { spawn, execFileSync, type ChildProcess } from "node:child_process"
 import { once } from "node:events"
 import { onLinux, onMac } from "@mako/host/base/platform"
 import { macRecords, physicalFootprints, pssBytes } from "@mako/host/base/process-footprint"
-import { readProcessTable } from "@mako/host/usage/mako-footprint"
+import { makoPids, makoProcesses, readProcessTable, type ProcessRow } from "@mako/host/usage/mako-footprint"
 
 /**
  * A process tree's memory is its physical footprint, not its resident size: resident size counts a shared binary again
@@ -20,6 +20,23 @@ const parsed = macRecords(`12 ${record.toString("base64")}\nnot a line\n13 AAAA\
 assert.deepEqual([...parsed], [[12, { bytes: 35 * 1024 * 1024, peakBytes: 48 * 1024 * 1024 }]], "ri_phys_footprint and its lifetime peak; a short record is no reading")
 assert.equal(pssBytes("Rss:              104576 kB\nPss:               40210 kB\nPss_Dirty:  1 kB\n"), 40_210 * 1024)
 assert.equal(pssBytes(""), undefined)
+
+// Settings' readout of Mako's own processes counts each by its footprint, and the agents' tree the same way.
+{
+  const MB = 1024 * 1024
+  const row = (pid: number, ppid: number, rssMb: number, command: string): ProcessRow => ({ pid, ppid, rssKb: rssMb * 1024, cpuPercent: 1, cpuSeconds: 1, command })
+  const rows = [
+    row(1, 0, 300, "/Applications/Mako.app/Contents/MacOS/Mako"), row(2, 1, 200, "Mako Helper --type=renderer"),
+    row(3, 1, 400, "Mako Helper host"), row(4, 3, 50, "mako-syncd"), row(5, 3, 100, "claude"), row(6, 5, 40, "node mcp.js"),
+    row(9, 0, 999, "someone else's"),
+  ]
+  const host = { pid: 3, ppid: 1, inApp: true }
+  assert.deepEqual(makoPids(rows, host).sort(), [1, 2, 3, 4, 5, 6], "the app, its helpers, the host and all under it")
+  const footprints = new Map([1, 2, 3, 4, 5].map((pid) => [pid, { bytes: pid * MB, peakBytes: pid * MB }]))
+  const read = makoProcesses(rows, host, new Map(), footprints)
+  assert.deepEqual(read.processes.map((one) => [one.role, one.memoryBytes / MB]), [["app", 1], ["window", 2], ["host", 3], ["sync daemon", 4]])
+  assert.deepEqual(read.agents, { count: 2, cpuPercent: 2, memoryBytes: (5 + 40) * MB }, "an agent's process without a footprint counts its resident size")
+}
 
 /** A tree like a provider's: a parent holding 64 MB of its own, and two children that run the same binary as it. */
 async function tree(): Promise<ChildProcess> {
