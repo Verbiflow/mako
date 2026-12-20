@@ -134,9 +134,7 @@ value (inline env or headers, a secret-looking argument or URL: `parseMcpDefinit
 with which part. Thread scope adds the server to this Thread at once; you and project are config proposals. Once the
 definition is in place, a server that needs values raises a `variables` ask naming the server (person-only), the same
 card with one secure field per name, its values kept for that server alone, its cause `secrets:<server>`. The agent hears "Provided LINEAR_API_KEY for linear" through Mako's note and the server joins
-the next launch (Claude's running query gets it through `setMcpServers`). `move {name}` proposes a harness's own local
-server for every folder for the person's list, where it runs once for every Thread; it's always a proposal, and the
-harness's copy comes off only once the server's values are given ([MCP](mcp.md)).
+the next launch (Claude's running query gets it through `setMcpServers`).
 
 **Following the account.** Mako's list follows the account through its own preference, `mcp.list` (built:
 `McpListAccount`), definitions and value names only, by name with the later edit winning. The device's signed-out list stays local.
