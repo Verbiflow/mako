@@ -1,6 +1,6 @@
 import type { webcrypto } from "node:crypto"
 import { z } from "zod"
-import type { Json } from "./ids.js"
+import { canonicalJson, type Canonical } from "./ids.js"
 import { mlDsa65Key, mlDsa65SpkiOfRaw, mlDsa65Verify, newMlDsa65Pkcs8 } from "./ml-dsa.js"
 
 export { ML_DSA_65_PUBLIC_BYTES, ML_DSA_65_SIGNATURE_BYTES, ML_DSA_65_SPKI_BYTES } from "./ml-dsa.js"
@@ -411,17 +411,6 @@ export function fromBase64Url(text: string): Uint8Array<ArrayBuffer> {
   const bytes = new Uint8Array(plain.length)
   for (let index = 0; index < plain.length; index += 1) bytes[index] = plain.charCodeAt(index)
   return bytes
-}
-
-/** What's signed and digested: JSON, whose objects may leave a field out (`undefined`, never written). */
-export type Canonical = Json | undefined | readonly Canonical[] | { readonly [key: string]: Canonical }
-
-/** JSON with keys sorted at every depth and nothing absent written: the same text for the same value, everywhere. */
-export function canonicalJson(value: Canonical): string {
-  if (Array.isArray(value)) return `[${value.map((each: Canonical) => canonicalJson(each)).join(",")}]`
-  if (value instanceof Object)
-    return `{${Object.entries(value).filter(([, each]) => each !== undefined).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)).map(([key, each]: [string, Canonical]) => `${JSON.stringify(key)}:${canonicalJson(each)}`).join(",")}}`
-  return JSON.stringify(value)
 }
 
 /** SHA-256 of some bytes, base64url. */

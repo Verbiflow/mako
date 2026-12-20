@@ -2,7 +2,7 @@ import { z } from "zod"
 import { ApiRunBoundSchema } from "./device-runs.js"
 import type { Capability } from "./borrow.js"
 import type { Actor, Operation, Reply, Target } from "./envelope.js"
-import type { Json } from "./ids.js"
+import { canonicalJson } from "./ids.js"
 import { Payload } from "./payload.js"
 import { PROTOCOL_VERSION } from "./version.js"
 
@@ -274,15 +274,9 @@ export function admitApexMail(box: ApexMailbox, mail: ApexMail, now: number): Ap
 
 /** Whether two messages are the same message, whatever order their fields come in. */
 export function sameApexMail(left: ApexMail, right: ApexMail): boolean {
-  return canonical(JSON.parse(JSON.stringify(left))) === canonical(JSON.parse(JSON.stringify(right)))
+  return canonicalJson(left) === canonicalJson(right)
 }
 
-function canonical(value: Json | undefined): string {
-  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`
-  if (value instanceof Object)
-    return `{${Object.entries(value).filter(([, each]) => each !== undefined).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0)).map(([key, each]) => `${JSON.stringify(key)}:${canonical(each)}`).join(",")}}`
-  return JSON.stringify(value)
-}
 
 /**
  * The chain a message sent because of `cause` belongs to: its root, the hop after it for an ask or a handoff (an answer
