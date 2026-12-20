@@ -13,7 +13,7 @@ const AgyPermissionSchema = z.object({ options: z.array(z.object({ optionId: z.s
  * in a new session, or in the session `load` names. Its permission asks are allowed once, as an access mode would.
  */
 async function agyTurn(env: NodeJS.ProcessEnv, cwd: string, prompt: string, load?: string): Promise<{ id: string; out: string }> {
-  const child = spawn(join((env.PATH ?? "").split(delimiter)[0] ?? "", "agy"), ["acp", "--process-per-session", "--app-data-dir", AGY_KEY_DATA], { cwd, env, stdio: ["pipe", "pipe", "pipe"] })
+  const child = spawn(join((env.PATH ?? "").split(delimiter)[0] ?? "", "agy"), ["acp", "--app-data-dir", AGY_KEY_DATA], { cwd, env, stdio: ["pipe", "pipe", "pipe"] })
   let said = ""
   const peer = rpcPeer(child, {
     jsonrpc: true, timeoutMs: 120_000, refusal: "the scripted driver doesn't answer this",
