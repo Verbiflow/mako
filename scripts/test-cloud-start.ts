@@ -84,7 +84,11 @@ test("a folder's plan says what a cloud start clones and what stays here: its up
   if (away.kind === "away") assert.match(awayWords(away), /gitlab\.com, not GitHub/)
   sh(folder, "remote", "remove", "origin")
   assert.deepEqual(await plans.plan(folder), { kind: "away", why: "no-remote" })
-  assert.deepEqual(await plans.plan(scratch), { kind: "away", why: "not-git" })
+  // A folder with no repository at all: the scratch folder itself holds this file's repositories, so it reads as a
+  // project folder of them, which a cloud start can't clone either (`project-folder`).
+  const plain = join(scratch, "plain")
+  await mkdir(plain)
+  assert.deepEqual(await plans.plan(plain), { kind: "away", why: "not-git" })
 })
 
 test("a start that brings the folder's changes leaves here what a cloud checkpoint leaves, and brings nothing while an unpushed commit holds a secret", async () => {
