@@ -2942,6 +2942,12 @@ interface JournalSettlement {
   stamp: string
   /** The conversation's folder, resolved, before it's looked for on disk; absent when not even it could be read. */
   cwd?: string
+  /**
+   * The checkpoints' scope: `cwd` with its links resolved, as it stood when the journal was read, or `cwd` itself
+   * when it was gone. Kept with the reading: resolved at every pass, 2,343 journals' folders cost the host's thread
+   * a `realpathSync` and an `existsSync` each, every pass (2026-12-20).
+   */
+  scope?: string
   /** Its own work is unfinished: a request not settled, a question, a recovery, a transfer, or a status not at rest. */
   busy: boolean
   ids: string[]
@@ -3013,6 +3019,16 @@ function* journalSettlement(path: string, stamp: string): Steps<JournalSettlemen
   }
 }
 
+/** The checkpoints' scope of a conversation in `cwd`: its folder with links resolved, or as it was named once gone. */
+function settlementScope(cwd: string): string {
+  try {
+    return realpathSync(cwd)
+  } catch {
+    // A deleted cwd still holds its original scope; it is not a global evidence failure.
+    return cwd
+  }
+}
+
 function* snapshotSettlementSteps(root: string, elsewhere: (id: string) => boolean, known: Map<string, JournalSettlement>, atWork: (id: string) => boolean = () => false): Steps<SnapshotSettlement> {
   const result: SnapshotSettlement = { valid: true, settledIds: [], blockedScopes: [] }
   try {
@@ -3031,12 +3047,12 @@ function* snapshotSettlementSteps(root: string, elsewhere: (id: string) => boole
           journal = read
           if (journal?.stamp !== stamp) {
             known.delete(name)
-            journal = yield* journalSettlement(path, stamp)
+            const settlement = yield* journalSettlement(path, stamp)
+            journal = settlement.cwd === undefined ? settlement : { ...settlement, scope: settlementScope(settlement.cwd) }
             known.set(name, journal)
           }
         }
-        // A deleted cwd still holds its original scope; it is not a global evidence failure.
-        const scope = journal.cwd !== undefined && existsSync(journal.cwd) ? realpathSync(journal.cwd) : journal.cwd
+        const { scope } = journal
         if (journal.failed) { if (scope) result.blockedScopes.push(scope) }
         else if (journal.busy || elsewhere(id)) result.blockedScopes.push(scope!)
         else result.settledIds.push(...journal.ids)
