@@ -456,11 +456,13 @@ export function Output({
   running?: boolean
 }) {
   const [view, setView] = useState<"start" | "end" | "full">("start")
+  const consoleLook = useContext(ChatStyleContext) === "console"
   // Streamed output is plain text, and a running command's can grow without end.
   const normalized = running ? text : normalizeToolOutput(text)
   const long = normalized.length > CLAMP
   const clipped = view !== "full" && long
   const end = running || view === "end"
+  const shown = !clipped ? normalized : end ? `…\n${normalized.slice(-CLAMP).replace(/^[\uDC00-\uDFFF]/, "")}` : `${normalized.slice(0, CLAMP).replace(/[\uD800-\uDBFF]$/, "")}\n…`
 
   return (
     <CopyableBlock label="output" text={normalized}>
@@ -473,7 +475,7 @@ export function Output({
           isError ? "text-negative/90" : "text-muted-foreground"
         )}
       >
-        {!clipped ? normalized : end ? `…\n${normalized.slice(-CLAMP).replace(/^[\uDC00-\uDFFF]/, "")}` : `${normalized.slice(0, CLAMP).replace(/[\uD800-\uDBFF]$/, "")}\n…`}
+        {consoleLook ? <TreeRows text={shown} /> : shown}
       </pre>
       {long ? (
         <div className="mt-1 flex flex-wrap gap-x-3 text-label text-muted-foreground">
@@ -489,6 +491,16 @@ export function Output({
       ) : null}
     </CopyableBlock>
   )
+}
+
+/** Console's output: one row per line, hung on the call's tree (├─, └─ on the last), a long line wrapping under itself. */
+function TreeRows({ text }: { text: string }) {
+  const lines = text.replace(/\n$/, "").split("\n")
+  return lines.map((line, index) => (
+    <span key={index} data-tree-row>
+      {line || " "}
+    </span>
+  ))
 }
 
 /**

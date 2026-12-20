@@ -321,6 +321,65 @@
 [data-chat-style="console"] [data-tool-took] {
   color: var(--cn-ink-3);
 }
+/*
+ * What it returned hangs under it on a tree: a rule down from the call that turns into the last line (└─), each line
+ * of an output its own row off that rule (├─). Drawn with hairlines, not box-drawing glyphs, so the rule runs
+ * unbroken across the grid's line gaps whatever the font.
+ */
+[data-chat-style="console"] [data-tool-body] {
+  position: relative;
+  margin: 0 0 4px;
+  padding: 0 0 0 3ch;
+  border: 0;
+}
+[data-chat-style="console"] [data-tool-body] > *,
+[data-chat-style="console"] [data-tool-body] :is(.space-y-2, .space-y-1\.5) {
+  margin-block: 0;
+}
+[data-chat-style="console"] [data-tool-body]::before,
+[data-chat-style="console"] [data-tool-body]::after {
+  content: "";
+  position: absolute;
+  left: 0.5ch;
+  background: var(--hairline);
+  pointer-events: none;
+}
+[data-chat-style="console"] [data-tool-body]::before {
+  top: 0;
+  bottom: calc(var(--cn-lh) / 2);
+  width: 1px;
+}
+[data-chat-style="console"] [data-tool-body]::after {
+  bottom: calc(var(--cn-lh) / 2);
+  width: 1.5ch;
+  height: 1px;
+}
+[data-chat-style="console"] [data-tool-body] pre {
+  background: none;
+  padding: 0;
+  font-size: var(--cn-fs);
+  line-height: var(--cn-lh);
+}
+/* An output's lines: each its own row off the rule, a long one wrapping under its own first character. */
+[data-chat-style="console"] [data-tool-body] pre:has(> [data-tree-row]) {
+  margin-left: -3ch;
+  padding-left: 3ch;
+}
+[data-chat-style="console"] [data-tree-row] {
+  display: block;
+  position: relative;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+[data-chat-style="console"] [data-tree-row]::before {
+  content: "";
+  position: absolute;
+  left: -2.5ch;
+  top: calc(var(--cn-lh) / 2);
+  width: 1.5ch;
+  height: 1px;
+  background: var(--hairline);
+}
 
 /* ---------- a thought: ✻ in the gutter; opened, its words on the column a step down */
 
