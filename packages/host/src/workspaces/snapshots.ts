@@ -216,10 +216,6 @@ function partId(forkId: string, part: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${"89ab"[Number.parseInt(hex[16]!, 16) % 4]}${hex.slice(17, 20)}-${hex.slice(20, 32)}`
 }
 
-export function expandBudgetSnapshotIds(db: DatabaseSync, ids: readonly string[]): Set<string> {
-  return new SnapshotCatalog(db).expand(ids)
-}
-
 /** What rewinds under way hold: their target, the state they expect, and their backup. */
 function restoreHolds(db: DatabaseSync): string[] {
   const held: string[] = []
@@ -230,15 +226,9 @@ function restoreHolds(db: DatabaseSync): string[] {
   return held
 }
 
-/** The same durable holds used by the host and its read-only storage preview. */
-export function protectedBudgetSnapshots(db: DatabaseSync, activeScopes: readonly string[] = []): Set<string> {
-  return heldSnapshots(new SnapshotCatalog(db), db, activeScopes)
-}
+/** What no prune may take: snapshots of scopes still running, and those rewinds under way hold. */
 function heldSnapshots(catalog: SnapshotCatalog, db: DatabaseSync, activeScopes: readonly string[]): Set<string> {
   return catalog.held(overlapsScopes(activeScopes), restoreHolds(db))
-}
-export function budgetSnapshotRecords(db: DatabaseSync): SnapshotRecord[] {
-  return [...new SnapshotCatalog(db).records()]
 }
 
 /** Submodules nested this deep are taken; deeper ones are left to their own repository. */

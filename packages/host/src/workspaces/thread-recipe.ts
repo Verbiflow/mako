@@ -187,7 +187,6 @@ const refreshStepSchema = z.lazy(() => z.object({
   /** How long it may run; five minutes when left out. A refresh is meant to be fast. */
   timeoutSeconds: z.number().int().min(1).max(3_600).optional(),
 }).strict())
-export type RefreshStep = z.infer<typeof refreshStepSchema>
 /** How long a refresh step runs when its recipe doesn't say. */
 export const REFRESH_DEFAULT_SECONDS = 300
 
@@ -341,7 +340,6 @@ export function perThreadValues(recipe: Recipe): string[] {
   const values = [recipe.values, ...Object.values(recipe.processes).map((process) => process.values ?? {})].flatMap(Object.entries)
   return [...new Set(values.filter(([, text]) => text.includes("{thread}")).map(([name, text]) => `${name} (${text})`))]
 }
-export type RecipeTarget = z.infer<typeof targetSchema>
 export type RecipeProcess = z.infer<typeof processSchema>
 export type CheckTier = keyof Recipe["checks"]
 
