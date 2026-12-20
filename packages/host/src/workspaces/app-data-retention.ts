@@ -6,6 +6,7 @@ import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import type { ReclaimClass, ReclaimItem } from "../contracts/storage.js"
 import { localWords } from "@mako/protocol/computer-words"
 import { hostLog } from "../base/host-log.js"
+import { OpenFileIndex } from "./open-file-index.js"
 
 /** How many entries a look for recent writes reads in one folder before it judges by those it read. */
 const RECENT_WALK_LIMIT = 20_000
@@ -50,7 +51,7 @@ class Kept extends Error {}
  * `open` unknown; running apps are read the first time an item asks, and a failed read keeps each item that asked.
  */
 interface Look {
-  open: string[] | undefined
+  open: OpenFileIndex | undefined
   running(): Promise<ReadonlySet<AppKey>>
 }
 
@@ -73,7 +74,7 @@ export class AppDataRetention {
 
   /** What's open now, and what's running, read once for every item judged against it: each folder read every app's records. */
   async #look(): Promise<Look> {
-    const open = await this.#deps.openFiles().catch(() => undefined)
+    const open = await this.#deps.openFiles().then((paths) => new OpenFileIndex(paths), () => undefined)
     let running: Promise<ReadonlySet<AppKey>> | undefined
     return { open, running: () => running ??= this.#deps.runningApps().then((apps) => new Set(apps)) }
   }
@@ -208,7 +209,7 @@ export class AppDataRetention {
       if (await realpath(path) !== path) throw new Kept("The folder is a link.")
       if (await lstat(join(path, ".keep")).then(() => true, () => false)) throw new Kept("Explicitly kept.")
       if (!look.open) throw new Kept("Open-file inspection is unavailable.")
-      if (look.open.some((file) => file === path || file.startsWith(`${path}${sep}`)) || (await this.#deps.using(path)).length)
+      if (look.open.holds(path) || (await this.#deps.using(path)).length)
         throw new Kept("A provider, terminal or process has it open.")
       for (const part of parts) newest = Math.max(newest, await newestWrite(part))
       if (this.#now() - newest < RECENT_MS) throw new Kept("Written in the last two days.")
