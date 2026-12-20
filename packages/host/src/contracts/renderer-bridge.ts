@@ -307,7 +307,6 @@ export function createMakoBridge(transport: BridgeTransport) {
     worktreeUpdate: (path: string) => invokeTrustedHost<WorktreeUpdate>("mako:worktree-update", path),
     worktreeRemoval: (path: string) => invokeTrustedHost<WorktreeRemoval>("mako:worktree-removal", path),
     skipWorktree: (conversationId: string) => invokeTrustedHost<void>("mako:worktree-skip", conversationId),
-    worktreeAhead: (path: string) => invokeTrustedHost<number | null>("mako:worktree-ahead", path),
     snapshotBudget: () => invokeTrustedHost<SnapshotBudgetReport>("mako:snapshot-budget"),
     setSnapshotBudget: (settings: SnapshotBudgetSettings) => invokeTrustedHost<SnapshotBudgetReport>("mako:snapshot-budget-set", settings),
     threadScratch: () => invokeTrustedHost<ThreadScratchReport>("mako:thread-scratch"),
