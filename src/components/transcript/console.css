@@ -773,3 +773,13 @@
     content: "✽";
   }
 }
+/* Asked for less motion, it stands still: a running call is a plain dot, a thought its star. */
+@media (prefers-reduced-motion: reduce) {
+  [data-chat-style="console"] :is([data-transcript-tool][data-tool-state="running"], [data-thinking="live"]) [data-lead]::before,
+  [data-chat-style="console"] [data-live-step]:not([data-agent-activity="waiting"]) > div > [data-lead]::before {
+    animation: none;
+  }
+  [data-chat-style="console"] [data-transcript-tool][data-tool-state="running"] [data-lead]::before {
+    content: "●";
+  }
+}
