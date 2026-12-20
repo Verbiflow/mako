@@ -339,7 +339,6 @@ export class LiveHistoryReader {
     }
     this.touchView(token, view, passive)
     if (!held) this.added(view)
-    this.pruneSoon()
     return historyCapture(token, view.snapshot, this.versions, from, this.pageBlocks(view))
   }
 
@@ -598,13 +597,15 @@ export class LiveHistoryReader {
   /**
    * A new view, weighed by what it shares with memory by position (`ContentWeights.beyond`), with its conversation's
    * older views, which share less of it now. Past `VIEWS_PER_CONVERSATION`, the conversation's least recently used
-   * goes.
+   * goes. Every view is weighed again only when the total is over budget: weighing them all walks every block of every
+   * held conversation, which took 20ms at the median and seconds at worst when each capture and read did it.
    */
   private added(view: View): void {
     const same = [...this.views].reverse().filter(([, other]) => other.id === view.id).sort((left, right) => right[1].used - left[1].used)
     for (const [token, other] of same.slice(VIEWS_PER_CONVERSATION)) this.letGo(token, other, "replaced")
     const held = this.held?.(view.id)
     for (const [, other] of same.slice(0, VIEWS_PER_CONVERSATION)) this.weigh(other, held)
+    if (this.viewBytes > VIEW_BYTES) this.pruneSoon()
   }
 
   private weigh(view: View, held: LiveSnapshot | undefined): void {
