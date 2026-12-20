@@ -3,7 +3,7 @@ import { AppKeySchema, type AppKey } from "./thread-environments.js"
 
 /**
  * A folder's running app as the desk shows it: the strip's control and the
- * app's tabs in the terminal dock. The host builds it from the recipe and
+ * app's output in the Output dock. The host builds it from the recipe and
  * the app's records, so every host sharing the Thread store shows the same.
  */
 

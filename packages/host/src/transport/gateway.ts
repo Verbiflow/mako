@@ -90,7 +90,7 @@ export const CARRIED_KEEP_MS = 10 * 60_000
 const CARRIED_KEEP_MAX = 500
 
 /**
- * Who a remote caller is to the host: an owner key for its terminals, drafts and previews, apart
+ * Who a remote caller is to the host: an owner key for its drafts and previews, apart
  * from every local window's.
  */
 export function gatewayClientId(actor: Actor): string {
