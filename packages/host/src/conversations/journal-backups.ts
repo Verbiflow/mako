@@ -9,6 +9,7 @@ import { syncArea } from "../base/sync-areas.js"
 import { JournalBackupStateSchema, type JournalBackupState } from "./journal-backup-state.js"
 import { journalSignature } from "./journal-retirements.js"
 import { journalIds } from "./live-journal.js"
+import { workerLimits } from "../base/worker-stop.js"
 
 /** A journal last written this long ago is quiet enough to back up: one still being written waits for the next pass. */
 const QUIET_MS = 10 * 60_000
@@ -289,7 +290,7 @@ function lastWritten(path: string): number {
 
 function runInWorker(job: JournalBackupJob): Promise<JournalBackupOutcome> {
   return new Promise((resolve) => {
-    const worker = new Worker(new URL("./journal-backup-worker.js", import.meta.url), { workerData: job, resourceLimits: { maxOldGenerationSizeMb: 512 } })
+    const worker = new Worker(new URL("./journal-backup-worker.js", import.meta.url), { workerData: job, resourceLimits: workerLimits({ maxOldGenerationSizeMb: 512 }) })
     let settled = false
     const finish = (outcome: JournalBackupOutcome) => {
       if (settled) return

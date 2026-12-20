@@ -54,6 +54,9 @@ if (command === "inspect") {
   const { onWindows } = await import("./base/platform.js")
   if (onWindows()) process.env.NoDefaultCurrentDirectoryInExePath = "1"
   forgetStartingRepository()
+  // The host's young generation is its options' (`HOST_YOUNG_GENERATION`); each worker's is its own from here on.
+  const { releaseWorkerYoungGenerations } = await import("./base/worker-stop.js")
+  releaseWorkerYoungGenerations()
   // The cache is per data root, and must be on before the host's modules load.
   const { processHostEnvironment } = await import("./base/host-environment.js")
   const { dataRoot } = processHostEnvironment()

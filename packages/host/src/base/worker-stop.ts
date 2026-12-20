@@ -1,8 +1,9 @@
 // The grace is a wall-clock bound on a worker that may be stuck: taken from `node:timers` as this module loads, a test
 // that fakes its own timers still has the grace end.
 import { clearTimeout, setTimeout } from "node:timers"
-import { MessageChannel, MessagePort, Worker, workerData, type WorkerOptions } from "node:worker_threads"
+import { MessageChannel, MessagePort, Worker, workerData, type ResourceLimits, type WorkerOptions } from "node:worker_threads"
 import { z } from "zod"
+import { setFlagsFromString } from "node:v8"
 
 /**
  * How long a stopped worker has to end itself before it is terminated. It ends at its next turn of its loop, so only
@@ -15,6 +16,25 @@ export const STOP_PORT = "makoStopPort"
 const WorkerDataSchema = z.lazy(() => z.record(z.string(), z.unknown()))
 /** The stop port, as a worker finds it in its data. */
 const StopPortSchema = z.lazy(() => z.object({ [STOP_PORT]: z.instanceof(MessagePort) }))
+
+/**
+ * A worker's young generation unless it names one: the host's workers mostly answer a message, and at the host's
+ * 32 MB fourteen of them held 505 MB of heap with 225 MB in use (`docs/architecture.md`).
+ */
+export const WORKER_YOUNG_MB = 4
+
+export function workerLimits(limits: ResourceLimits = {}): ResourceLimits {
+  return { maxYoungGenerationSizeMb: WORKER_YOUNG_MB, ...limits }
+}
+
+/**
+ * V8 reads `HOST_YOUNG_GENERATION` as each isolate is made and takes it over a worker's own limit. Cleared once the
+ * host's heap is made, it leaves that heap as it is and each later worker its own size; one naming none gets V8's,
+ * up to 128 MB, so every worker the host starts takes `workerLimits`.
+ */
+export function releaseWorkerYoungGenerations(): void {
+  setFlagsFromString("--max-semi-space-size=0")
+}
 
 /**
  * A worker its host stops by asking it to end itself (`exitWhenStopped`), and terminates only if it hasn't by the
@@ -32,7 +52,7 @@ export class StoppableWorker extends Worker {
   constructor(entry: string | URL, options: WorkerOptions = {}) {
     const { port1, port2 } = new MessageChannel()
     const data = WorkerDataSchema.parse(options.workerData ?? {})
-    super(entry, { ...options, workerData: { ...data, [STOP_PORT]: port2 }, transferList: [...(options.transferList ?? []), port2] })
+    super(entry, { ...options, resourceLimits: workerLimits(options.resourceLimits), workerData: { ...data, [STOP_PORT]: port2 }, transferList: [...(options.transferList ?? []), port2] })
     this.stopPort = port1
     this.once("exit", (code) => {
       this.exited = code

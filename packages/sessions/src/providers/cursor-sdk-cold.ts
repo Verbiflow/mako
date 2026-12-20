@@ -257,7 +257,8 @@ function transact(input: Transaction, guards: Guards): Promise<void> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(new URL("./cursor-sdk-cold.js", import.meta.url), {
       workerData: { cursorIndexTransaction: input },
-      resourceLimits: { maxOldGenerationSizeMb: 96 },
+      // A young generation of its own size: in the host, a worker naming none gets V8's, up to 128 MB (`workerLimits`).
+      resourceLimits: { maxOldGenerationSizeMb: 96, maxYoungGenerationSizeMb: 4 },
     })
     let failure: Error | undefined
     let done = false

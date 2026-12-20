@@ -556,7 +556,8 @@ function vacuumAside(file: string): Promise<void> {
     }
   `
   return new Promise((resolve, reject) => {
-    const worker = new Worker(code, { eval: true, workerData: { file } })
+    // A young generation of its own size: in the host, a worker naming none gets V8's, up to 128 MB (`workerLimits`).
+    const worker = new Worker(code, { eval: true, workerData: { file }, resourceLimits: { maxYoungGenerationSizeMb: 4 } })
     let answered = false
     worker.once("message", (message: { ok: boolean; message?: string }) => {
       answered = true

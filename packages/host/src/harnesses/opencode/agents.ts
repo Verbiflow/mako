@@ -3,6 +3,7 @@ import { Worker } from "node:worker_threads"
 import { openCodeDatabasePaths } from "@mako/sessions"
 import { z } from "zod"
 import { NativeAgentObservationSchema, type NativeAgentObservation } from "../../contracts/native-agents.js"
+import { workerLimits } from "../../base/worker-stop.js"
 
 const reply = z.lazy(() => z.discriminatedUnion("kind", [z.object({ kind: z.literal("observed"), agents: z.array(NativeAgentObservationSchema) }), z.object({ kind: z.literal("unavailable") })]))
 const sessionId = z.string().regex(/^ses_[a-zA-Z0-9]+$/)
@@ -47,7 +48,7 @@ export class OpenCodeAgents {
     for (const agent of input.observedAgents ?? []) this.current.set(agent.nativeId, agent)
     this.worker = new Worker(new URL("./agent-worker.js", import.meta.url), {
       workerData: { paths: openCodeDatabasePaths(input.env), strictStores: input.stores.strict },
-      resourceLimits: { maxOldGenerationSizeMb: 64 },
+      resourceLimits: workerLimits({ maxOldGenerationSizeMb: 64 }),
     })
     this.ready = new Promise(resolve => { this.readyResolve = resolve })
     this.worker.on("message", value => {

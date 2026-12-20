@@ -1,5 +1,6 @@
 import { Worker } from "node:worker_threads"
 import { z } from "zod"
+import { workerLimits } from "../base/worker-stop.js"
 
 /** Free pages worth a compaction as the owner opens the journal: at least this many bytes, and this share of the file. */
 const VACUUM_MIN_FREE_BYTES = 256 * 1024 * 1024
@@ -22,7 +23,7 @@ export function vacuumIfSparse(path: string, least: { freeBytes: number; freeSha
   return new Promise((resolve) => {
     const worker = new Worker(new URL("./journal-vacuum-worker.js", import.meta.url), {
       workerData: { path, minFreeBytes: least.freeBytes, minFreeShare: least.freeShare },
-      resourceLimits: { maxOldGenerationSizeMb: 64 },
+      resourceLimits: workerLimits({ maxOldGenerationSizeMb: 64 }),
     })
     let done = false
     const finish = (outcome: z.infer<typeof VacuumedSchema>) => {
