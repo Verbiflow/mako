@@ -79,6 +79,15 @@ installs, and the settings that remove packages can reclaim them independently.
 The plan shares one open-file list when needed. Each removal checks open files again,
 and checkout removal repeats the Git and quiet-day checks.
 
+The passes keep the host's main thread free (`docs/hot-path.md`). On 2026-12-19 they took about 31 s of its CPU in
+425 s of profiles, each hourly app-data pass running 45–153 s. Every walk of a tree (a checkout's files, a folder's
+newest write, what a removal frees) runs on a worker (`workspaces/tree-walks.ts`), and the host only reads what it
+found; the Thread data pass asks it for all its folders' facts in one answer. That pass sorts one open-file list per look and asks it whether anything under a folder is open with
+two binary searches (`OpenFileIndex`), instead of scanning all 57,582 paths for each of 3,700 folders. It reads which
+apps run once per look, instead of every app's records for each folder. A pass reuses a folder's newest write while the
+folder's own entry is unchanged and the reading is under a day old. What it shows can be that late, but a removal reads
+the newest write again, and removals share an open-file list at most five seconds old.
+
 A retired worktree comes back by itself: the next message to its Thread makes it again at its path.
 It returns on its branch, or at its commit if the branch was deleted.
 A checkout of several repositories comes back all or nothing.
