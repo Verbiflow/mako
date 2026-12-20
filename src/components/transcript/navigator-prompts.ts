@@ -90,8 +90,14 @@ export interface NavigatorRow {
   last: number
 }
 
-/** The column's rows for `count` questions in `height` pixels, and how tall each is. */
-export function navigatorRows(count: number, height: number): { rows: NavigatorRow[]; pitch: number } {
+/** The navigator column's rows, and how tall each is. */
+export interface NavigatorRows {
+  rows: NavigatorRow[]
+  pitch: number
+}
+
+/** The column's rows for `count` questions in `height` pixels. */
+export function navigatorRows(count: number, height: number): NavigatorRows {
   if (count <= 0 || height <= 0) return { rows: [], pitch: ROW }
   const fit = Math.max(1, Math.floor(height / DENSE))
   if (count <= fit) return { rows: Array.from({ length: count }, (_, index) => ({ first: index, last: index })), pitch: Math.min(ROW, height / count) }

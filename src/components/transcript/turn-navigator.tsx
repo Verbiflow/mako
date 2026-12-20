@@ -143,10 +143,11 @@ export const TurnNavigator = memo(function TurnNavigator({
   }
   const onColumnKey = (event: KeyboardEvent<HTMLDivElement>) => {
     const at = focusRow ?? (active >= 0 ? active : rows.length - 1)
-    const keys: Record<string, number> = { ArrowUp: at - 1, ArrowDown: at + 1, Home: 0, End: rows.length - 1, PageUp: at - 10, PageDown: at + 10 }
-    if (event.key in keys) {
+    const keys = new Map([["ArrowUp", at - 1], ["ArrowDown", at + 1], ["Home", 0], ["End", rows.length - 1], ["PageUp", at - 10], ["PageDown", at + 10]])
+    const next = keys.get(event.key)
+    if (next !== undefined) {
       event.preventDefault()
-      focus(keys[event.key]!)
+      focus(next)
       return
     }
     if ((event.key === "c" && !event.metaKey && !event.ctrlKey && !event.altKey) || ((event.metaKey || event.ctrlKey) && event.key === "c")) {

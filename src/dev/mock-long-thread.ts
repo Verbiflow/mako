@@ -1,7 +1,7 @@
 import type { Entry } from "@mako/sessions/entries"
 import type { LiveHistoryRead } from "@mako/host/contracts/live-history"
 import type { LiveRequest, LiveSnapshot, LiveSummary } from "@mako/host/contracts/live-conversations"
-import { arrayBlocks, historyCapture, historyPage, historyRange, HistoryVersions } from "@mako/host/contracts/history-pages"
+import { arrayBlocks, historyCapture, historyPage, historyRange, HistoryVersions, type HistoryValue } from "@mako/host/contracts/history-pages"
 import { promptWords, snapshotPromptIndex } from "@mako/host/contracts/prompt-index"
 import { personPromptedAt } from "@mako/host/contracts/worked-at"
 import type { ThreadRef } from "@/lib/types"
@@ -119,7 +119,7 @@ export function longSummary(snapshot: LiveSnapshot): LiveSummary {
 export const LONG_TITLE = TITLE
 
 /** A paged reader of the scene's one conversation, answering each read as the host's reader would. */
-export function longReader(snapshot: LiveSnapshot): (input: LiveHistoryRead) => unknown {
+export function longReader(snapshot: LiveSnapshot): (input: LiveHistoryRead) => HistoryValue {
   const token = "10a90000-0000-4000-8000-00000000703e"
   const versions = new HistoryVersions()
   const live = arrayBlocks(snapshot.blocks)
@@ -142,7 +142,9 @@ export function longReader(snapshot: LiveSnapshot): (input: LiveHistoryRead) => 
     }
     if (input.kind === "detail") {
       const place = input.at
-      return place.kind === "live" ? live.at(place.index) : snapshot.base!.entries.find((entry) => entry.id === place.id)
+      const entry = place.kind === "live" ? live.at(place.index) : snapshot.base!.entries.find((each) => each.id === place.id)
+      if (!entry) throw new Error("That retained history item is unavailable.")
+      return entry
     }
     throw new Error("The mock keeps no originals.")
   }

@@ -2302,7 +2302,8 @@ function Timeline({
     if (flashNext.current && element.getAttribute("data-exchange") === flashNext.current) {
       flashNext.current = null
       element.removeAttribute("data-landed")
-      void (element as HTMLElement).offsetWidth
+      // Read its box so the animation starts again on a second landing on the same question.
+      void element.getBoundingClientRect()
       element.setAttribute("data-landed", "")
       setTimeout(() => element.removeAttribute("data-landed"), LANDED_MS)
     }

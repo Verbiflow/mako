@@ -16,7 +16,7 @@ import { withHostClient } from "@mako/host/base/host-client"
 import { webHostProxy } from "../electron/web-dev-proxy.mjs"
 import { auditSnapshot } from "./performance-audit-fixtures"
 import { arrayBlocks } from "@mako/host/contracts/history-pages"
-import { promptWords, snapshotPromptIndex, type PromptIndex, type PromptWords } from "@mako/host/contracts/prompt-index"
+import { promptWords, snapshotPromptIndex } from "@mako/host/contracts/prompt-index"
 import { testScratch } from "./lib/test-scratch.mjs"
 
 /** The retained-history window a history-aware client reads from a snapshot or an earlier page. */
@@ -89,16 +89,14 @@ try {
     const start = { blocks: snapshot.history.blockStart, base: 0 }
     const indexFrame = z.object({ data: z.string(), next: z.null() }).parse(await invokeRuntime(target, client, "mako:live-read",
       [id, { kind: "prompts", token: snapshot.history.token, before: start }], 1, { history: true }))
-    const index = JSON.parse(indexFrame.data) as PromptIndex
     const expected = snapshotPromptIndex(snapshot.history.token, source, arrayBlocks(source.blocks ?? []), start)
     assert.ok(expected.prompts.length > 100, "The fixture has prompts on pages the window hasn't loaded")
-    assert.deepEqual(index.prompts, expected.prompts)
-    assert.equal(index.complete, true)
-    const first = index.prompts[0]!
+    assert.ok(expected.complete)
+    assert.deepEqual(JSON.parse(indexFrame.data), expected)
+    const first = expected.prompts[0]!
     const wordsFrame = z.object({ data: z.string() }).parse(await invokeRuntime(target, client, "mako:live-read",
       [id, { kind: "prompt", token: snapshot.history.token, at: first.place }], 1, { history: true }))
-    const words = JSON.parse(wordsFrame.data) as PromptWords
-    assert.deepEqual(words, promptWords(first.place.side === "live" ? source.blocks?.[first.place.index] : undefined))
+    assert.deepEqual(JSON.parse(wordsFrame.data), promptWords(first.place.side === "live" ? source.blocks?.[first.place.index] : undefined))
   }
   const events: string[] = []
   const oldEvents: string[] = []
