@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
+import { readdir, readFile, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
@@ -101,13 +101,9 @@ const RunsFile = z.lazy(() => z.looseObject({
  * call or wording is no friction of theirs, and counted, it would make the week's key new with every run, so the run
  * after one that found something would look again at nothing new.
  */
-export function automationRunThreads(dataRoot: string): ReadonlySet<string> {
-  let text: string
-  try {
-    text = readFileSync(join(dataRoot, "automations", "state.json"), "utf8")
-  } catch {
-    return new Set()
-  }
+export async function automationRunThreads(dataRoot: string): Promise<ReadonlySet<string>> {
+  const text = await readFile(join(dataRoot, "automations", "state.json"), "utf8").catch(() => undefined)
+  if (text === undefined) return new Set()
   let parsed: z.infer<typeof RunsFile> | undefined
   try {
     parsed = RunsFile.safeParse(JSON.parse(text)).data
@@ -117,21 +113,20 @@ export function automationRunThreads(dataRoot: string): ReadonlySet<string> {
   return new Set(Object.values(parsed?.projects ?? {}).flatMap((project) => Object.values(project.automations).flatMap((entry) => entry.runs.flatMap((run) => (run.thread ? [run.thread.conversation] : [])))))
 }
 
-export function readCorrections(dataRoot: string, since: number, until: number): CorrectionsReading {
+/** `runs`: the automations' run conversations, when the caller has read them already. */
+export async function readCorrections(dataRoot: string, since: number, until: number, runs?: ReadonlySet<string>): Promise<CorrectionsReading> {
   const folder = join(dataRoot, "conversations")
   const corrections: Correction[] = []
-  const runs = automationRunThreads(dataRoot)
+  const skipped = runs ?? await automationRunThreads(dataRoot)
   const folders = new Map<string, string>()
-  const names = existsSync(folder) ? readdirSync(folder).filter((name) => /^[0-9a-f-]{36}\.sqlite$/.test(name) && !runs.has(name.slice(0, -7))) : []
-  for (const name of names) {
+  const listed = await readdir(folder).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return []; throw error })
+  const names = listed.filter((name) => /^[0-9a-f-]{36}\.sqlite$/.test(name) && !skipped.has(name.slice(0, -7)))
+  // Asked all at once: a device keeps thousands of journals, and only the week's are opened.
+  const written = await Promise.all(names.map((name) => stat(join(folder, name)).then((info) => info.mtimeMs, () => undefined)))
+  for (const [index, name] of names.entries()) {
     const path = join(folder, name)
-    let written: number
-    try {
-      written = statSync(path).mtimeMs
-    } catch {
-      continue
-    }
-    if (written < since) continue
+    const at = written[index]
+    if (at === undefined || at < since) continue
     let db: DatabaseSync
     try {
       db = new DatabaseSync(path, { readOnly: true })
@@ -178,9 +173,9 @@ export function readCorrections(dataRoot: string, since: number, until: number):
 
 /** The week's refusals and corrections, and whether they're past either threshold. */
 export async function readFriction(dataRoot: string, since: number, until: number): Promise<FrictionReading> {
-  const runs = automationRunThreads(dataRoot)
+  const runs = await automationRunThreads(dataRoot)
   const tallies = tallyToolRefusals((await readToolRefusals(logsRoot(dataRoot), since)).filter((line) => line.conversation === undefined || !runs.has(line.conversation)), since, until)
-  const corrections = readCorrections(dataRoot, since, until)
+  const corrections = await readCorrections(dataRoot, since, until, runs)
   const enough = tallies.refused >= FRICTION_REFUSALS || corrections.count >= FRICTION_CORRECTIONS
   const key = createHash("sha256").update(`${tallies.refused}\n${corrections.corrections.map((each) => `${each.conversation}:${each.at}`).join("\n")}`).digest("hex").slice(0, 16)
   return {

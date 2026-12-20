@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto"
-import { existsSync, readdirSync, statSync } from "node:fs"
-import { readFile } from "node:fs/promises"
+import { readdir, readFile, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
+import { present } from "../base/present.js"
 import { USER_AUTOMATIONS } from "../contracts/automations.js"
 import { readPullWaits, type LooseEndsGitHub, type PullWaitsReading } from "./loose-ends-github.js"
 
@@ -117,8 +117,8 @@ const StateFile = z.lazy(() => z.looseObject({
 }))
 
 /** Opens a SQLite file read-only, or undefined when it isn't there or can't be read. */
-function readOnly(path: string, unread: string[], what: string): DatabaseSync | undefined {
-  if (!existsSync(path)) return undefined
+async function readOnly(path: string, unread: string[], what: string): Promise<DatabaseSync | undefined> {
+  if (!(await present(path))) return undefined
   try {
     return new DatabaseSync(path, { readOnly: true })
   } catch (error) {
@@ -139,12 +139,8 @@ function rows<T>(db: DatabaseSync, schema: z.ZodType<T>, sql: string, ...args: A
   }
 }
 
-function mtime(path: string): number | undefined {
-  try {
-    return statSync(path).mtimeMs
-  } catch {
-    return undefined
-  }
+function mtime(path: string): Promise<number | undefined> {
+  return stat(path).then((info) => info.mtimeMs, () => undefined)
 }
 
 function firstLine(text: string, max = 160): string {
@@ -169,12 +165,12 @@ export async function readLooseEnds(input: LooseEndsInput): Promise<LooseEndsRea
   // Automations' own Threads are theirs to report on, never loose ends of the person's.
   const runThreads = new Set(Object.values(state?.projects ?? {}).flatMap((project) => Object.values(project.automations).flatMap((entry) => entry.runs.flatMap((run) => (run.thread ? [run.thread.conversation] : [])))))
 
-  const archives = readOnly(join(dataRoot, "thread-archives.sqlite"), unread, "the archive")
+  const archives = await readOnly(join(dataRoot, "thread-archives.sqlite"), unread, "the archive")
   const archived = archives ? rows(archives, KeyRow, "SELECT key FROM archives").map((row) => row.key) : []
   archives?.close()
   const isArchived = (ids: readonly string[]) => archived.some((key) => ids.some((id) => key === id || key.includes(id)))
 
-  const store = readOnly(join(userRoot, "threads.sqlite"), unread, "the Thread store")
+  const store = await readOnly(join(userRoot, "threads.sqlite"), unread, "the Thread store")
   const titles = new Map<string, string>()
   const byThread = new Map<string, string[]>()
   const threadOf = new Map<string, string>()
@@ -186,10 +182,10 @@ export async function readLooseEnds(input: LooseEndsInput): Promise<LooseEndsRea
     }
   }
   /** When a Thread was last written: its newest journal's time. */
-  const lastActive = (thread: string): number | undefined => {
+  const lastActive = async (thread: string): Promise<number | undefined> => {
     let newest: number | undefined
     for (const conversation of byThread.get(thread) ?? []) {
-      const at = mtime(join(conversations, `${conversation}.sqlite`))
+      const at = await mtime(join(conversations, `${conversation}.sqlite`))
       if (at !== undefined && (newest === undefined || at > newest)) newest = at
     }
     return newest
@@ -212,9 +208,9 @@ export async function readLooseEnds(input: LooseEndsInput): Promise<LooseEndsRea
   const threadPulls: Array<{ thread: string; worktree: string; branch: string; url: string; number: number }> = []
   if (store) {
     for (const worktree of rows(store, WorktreeRow, "SELECT path, thread_id, branch, created_at FROM thread_worktrees")) {
-      if (!existsSync(worktree.path) || skip(worktree.thread_id)) continue
+      if (skip(worktree.thread_id) || !(await present(worktree.path))) continue
       const held = HeldSummary.safeParse(summaries[worktree.path]).data?.summary
-      const active = lastActive(worktree.thread_id) ?? worktree.created_at
+      const active = await lastActive(worktree.thread_id) ?? worktree.created_at
       const idle = now - active
       const thread = about(worktree.thread_id)
       const pull = held?.pull ?? null
@@ -243,7 +239,7 @@ export async function readLooseEnds(input: LooseEndsInput): Promise<LooseEndsRea
       if (!names.has(child) || skip(child)) continue
       const record = ReportRecord.safeParse(JSON.parse(report.record)).data
       if (!record || (record.status !== "failed" && record.status !== "blocked")) continue
-      const active = lastActive(child) ?? report.at
+      const active = await lastActive(child) ?? report.at
       if (active > report.at + 5 * 60_000 || now - report.at < SETTLE_MS) continue
       items.push({ key: `fin-stopped:${child}:${report.at}`, kind: "fin-stopped", ...about(child), since: report.at, detail: `Fin ${names.get(child)} ended ${record.status}: ${firstLine(record.question ?? record.summary)}`, actions: ["continue", "archive"] })
     }
@@ -269,17 +265,17 @@ export async function readLooseEnds(input: LooseEndsInput): Promise<LooseEndsRea
   // Threads whose last turn ended failed, read from their journals' newest request.
   let names: string[] = []
   try {
-    names = existsSync(conversations) ? readdirSync(conversations).filter((name) => /^[0-9a-f-]{36}\.sqlite$/.test(name)) : []
+    names = (await readdir(conversations).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return []; throw error })).filter((name) => /^[0-9a-f-]{36}\.sqlite$/.test(name))
   } catch (error) {
     unread.push(`the journals: ${error instanceof Error ? error.message : String(error)}`)
   }
   for (const name of names) {
     const conversation = name.slice(0, -7)
-    const written = mtime(join(conversations, name))
+    const written = await mtime(join(conversations, name))
     if (written === undefined || now - written > RECENT_MS || now - written < SETTLE_MS || runThreads.has(conversation)) continue
     const thread = threadOf.get(conversation)
     if (thread ? skip(thread) : isArchived([conversation])) continue
-    const journal = readOnly(join(conversations, name), unread, `a journal`)
+    const journal = await readOnly(join(conversations, name), unread, `a journal`)
     if (!journal) continue
     const [last] = rows(journal, RequestRow, "SELECT json_extract(value, '$.status') AS status, COALESCE(json_extract(value, '$.dispatchedAt'), json_extract(value, '$.createdAt')) AS at FROM requests ORDER BY rowid DESC LIMIT 1")
     journal.close()
