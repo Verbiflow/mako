@@ -465,7 +465,6 @@
   "tsx --tsconfig tsconfig.app.json scripts/test-render-caches.ts": 1,
   "tsx --tsconfig tsconfig.app.json scripts/test-report-runs.ts": 1,
   "tsx --tsconfig tsconfig.app.json scripts/test-request-recovery.ts": 1,
-  "tsx --tsconfig tsconfig.app.json scripts/test-reveal-pace.ts": 0,
   "tsx --tsconfig tsconfig.app.json scripts/test-roster-canonical.mjs": 3,
   "tsx --tsconfig tsconfig.app.json scripts/test-roster-invariant.ts": 42,
   "tsx --tsconfig tsconfig.app.json scripts/test-roster-recovery.ts": 3,

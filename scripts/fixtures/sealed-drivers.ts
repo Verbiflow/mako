@@ -22,7 +22,7 @@ class SealedDrivers extends LiveDrivers {
  * The live drivers `installs` register, every harness Mako ships unless named, each sealed, by harness. `shared` is
  * what the host would hand its harnesses besides (its `writeHolds`).
  */
-export function sealedDrivers(installs: readonly ProviderModule[] = harnessModules, shared: Pick<HarnessContext, "writeHolds"> = {}): ReadonlyMap<string, ProviderLiveDriver> {
+export function sealedDrivers(installs: readonly ProviderModule[] = harnessModules, shared: Pick<HarnessContext, "writeHolds" | "builds"> = {}): ReadonlyMap<string, ProviderLiveDriver> {
   const context = { ...detachedHarnessContext(new NativeStores(false)), ...shared }
   const sealed = new SealedDrivers({
     resolve: () => Promise.reject(new Error("A sealed driver starts only on the launch it is given")),

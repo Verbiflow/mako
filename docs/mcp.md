@@ -60,11 +60,26 @@ values are all saved. `McpProxy` (`tools/mcp-proxy.ts`) forwards an HTTP
 server's requests with its headers filled, and starts a stdio server itself as
 the grant is handed out (a harness that doesn't wait for a slow server, Grok,
 would leave it unconnected for the turn), in the Thread's checkout, with the
-default environment and its own variables only, stopping it with the grant. A missing
+default environment on the login shell's PATH (an app opened from the Finder
+has launchd's, where `node` or `uvx` isn't found) and its own variables only,
+stopping it with the grant. A missing
 value is answered as an MCP error naming it. A harness connects to them as its
 session opens, before its first turn (Grok, OpenCode, agy): the handshake and the
 listings go on the grant alone, and a call needs the binding's turn, as on `mako`. `npm run test:mcp`
 (`test-mcp-list.ts`, `test-mcp-proxy.ts`) holds it.
+
+A stdio server runs once per Thread on purpose: each harness session, or each
+grant Mako starts one for, gets its own process in that Thread's checkout.
+Running one copy for every Thread was tried (#2769) and removed. It saved
+memory (one 39 MB Node server across 8 Claude Code sessions: 8 copies, 315 MB,
+became one), but it backfired for parallel Threads. A stateful server (a
+Playwright browser, a memory server) mixed one Thread's state into another's.
+A shared copy started in the home folder instead of the Thread's checkout. A
+server that answers one request at a time made Threads wait on each other. And
+what a server asks back (sampling, elicitation, `roots/list`) had to be refused
+while two Threads' calls were in flight, since stdio doesn't say which call
+asked. A list file from that build may still hold a `shared` map of the person's
+choices: it's passed over, and gone at the next write.
 
 An agent changes these servers with the `mcp` tool on the `mako` server
 (`tools/mcp-tool.ts`, `contracts/mcp-tool.ts`): `list` names every server its

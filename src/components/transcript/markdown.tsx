@@ -8,7 +8,6 @@ import { useMediaAnswers } from "@/state/turn-media"
 import type { AttachmentContent } from "@mako/sessions"
 import { Paragraph } from "./paragraph"
 import { useParsedProse, useSettledProse } from "./use-parsed-prose"
-import { useStreamReveal } from "./stream-reveal"
 import { useStreamedText } from "./use-live-answer"
 import { forgetWarmedProse, WARM_PROSE_CHARS, warmedProse } from "@/lib/prose-parser-client"
 import { rememberSettledProse, settledProse } from "./settled-prose"
@@ -41,7 +40,6 @@ import {
   memo,
   useContext,
   useEffect,
-  useRef,
   useState,
   type ComponentProps,
   type ReactElement,
@@ -244,13 +242,8 @@ export const Prose = memo(function Prose({
     forgetWarmedProse(throttled)
   }, [parts, pieceable, previewKey, throttled, assets])
 
-  // A streaming answer's newest words are revealed at a steady pace and fade in (`useStreamReveal`).
-  const root = useRef<HTMLDivElement>(null)
-  useStreamReveal(root, Boolean(streaming) && !sent, keptChars + source.length)
-
   return (
     <div
-      ref={root}
       className={cn("mako-prose", className)}
       data-answer={answerId}
       data-rendered-chars={keptChars + source.length}
