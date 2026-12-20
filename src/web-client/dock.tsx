@@ -52,7 +52,7 @@ import { ThreadChips } from "./thread-chips"
 import { continueOnHarness, useSwitchTo } from "./harness-switch"
 import { webHarnessLabel } from "./labels"
 import { useSwitching } from "@/state/live-mode"
-import { answeredWords, dockStatus, linkAction, linkWords, statusWords, workingWords, type DockStatus } from "./dock-status"
+import { answeredWords, awaitsLink, dockStatus, linkAction, linkWords, statusWords, workingWords, type DockStatus } from "./dock-status"
 import { useLinkStage } from "./link-loss"
 import { noteAnswered } from "./install"
 import { dropUnsent, keepUnsent, retryUnconfirmed, retryUnsent, sendMessage, useOutbox, type SendTarget } from "./outbox"
@@ -726,7 +726,7 @@ function StatusCapsule({ conversation, cloudThread, asking, away, jump, reconnec
     if (!current) return undefined
     const pending = current.pendingPrompts ?? []
     return {
-      unconfirmed: pending.some((prompt) => prompt.unconfirmed),
+      unconfirmed: awaitsLink(pending),
       canceling: current.canceling,
       running: current.session.status === "running",
       since: current.projection?.exchanges.at(-1)?.prompt?.timestamp,
