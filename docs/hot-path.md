@@ -244,7 +244,10 @@ Four rules hold this together, and each has a specific failure it prevents:
 - **Streamed prose is throttled, not debounced.** `useStreamedText`
   (`use-live-answer.ts`) paints through `StreamFrames`
   (`src/lib/stream-frames.ts`): the first token of a burst at once, then at
-  most every 32 ms for a paragraph, up to 90 ms for a long piece, by how much
+  most every 48 ms for a paragraph (`STREAM_FRAME_MIN_MS`, three of the frames text
+  is said ahead on: each paint is a commit, a layout, a paint and a frame the GPU
+  process presents, and every 32 ms cost about a fifth more of the app's CPU),
+  up to 90 ms for a long piece, by how much
   a paint parses (`streamFrameMs`, about 1.2 ms per 1,000 characters). A
   reply being written reads its words from its conversation itself, outside
   React, as each batch and each line said ahead lands: a paint renders that
