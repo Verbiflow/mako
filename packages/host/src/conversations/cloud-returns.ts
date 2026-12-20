@@ -1564,8 +1564,3 @@ function unsettledReason(waitsOn: ReturnWaitsOn, phase: ReturnPlan["phase"], mes
     ? `Mako couldn't hear the cloud: ${message}. Until it does, it can't tell whether the cloud let the Thread go, so it runs nowhere. ${again}`
     : localWords(`Mako couldn't hear the cloud: ${message}. The cloud let the Thread go and this Mac hasn't taken it, so it runs nowhere until Mako hears. ${again}`)
 }
-
-/** The Session ids a return's handoff names, for a test or a readout. */
-export function returnSessions(handoff: Handoff): SessionId[] {
-  return handoff.sessions.map((session) => SessionIdSchema.parse(session.id))
-}
