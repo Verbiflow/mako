@@ -36,7 +36,7 @@ import { AccessChoosingSchema, type AccessChoices } from "@mako/protocol/access-
 import { delayedStatusDeadline, stepDelayedStatus, type DelayedStatus } from "../src/web-client/delayed-status"
 import { returnKind } from "../src/web-client/resume"
 import { keptBottom, oldIcon } from "../src/web-client/old-icon"
-import { newerBuild, QUIET_AFTER_MS, quietMoment } from "../src/web-client/update"
+import { FRESH_RETURN_MS, newerBuild, QUIET_AFTER_MS, quietMoment, takeOnReturn } from "../src/web-client/update"
 import { AT_END_PX, DISMISS_DRAG_PX, dragPutsKeyboardAway, keyboardCovers, keyboardGoesAfterSend } from "../src/web-client/keyboard"
 import { newDraftKey, noteSending, openingText, readDraft, settleSending, threadDraftKey, writeDraft } from "../src/web-client/drafts"
 import { answeredWords, awaitsLink, dockStatus, linkAction, linkWords, statusWords, workingWords, type DockStatusInput } from "../src/web-client/dock-status"
@@ -844,6 +844,15 @@ test("an icon added under the old status bar style is found by its top inset, an
   assert.equal(keptBottom(0, false), 0, "an SE has no home indicator")
 })
 
+test("a newer build found as the app comes back is taken before the person starts, never under their thumb", () => {
+  const back = { sinceReturn: 400, touchedSinceReturn: false, sheetOpen: false, typing: false, busy: false }
+  assert.equal(takeOnReturn(back), true, "just back, nothing touched: reload now, not after eight quiet seconds")
+  assert.equal(takeOnReturn({ ...back, touchedSinceReturn: true }), false, "they've already started: wait for a quiet moment")
+  assert.equal(takeOnReturn({ ...back, sinceReturn: FRESH_RETURN_MS + 1 }), false, "the answer came late: the page is in use by now")
+  assert.equal(takeOnReturn({ ...back, typing: true }), false, "the composer has the keyboard")
+  assert.equal(takeOnReturn({ ...back, busy: true }), false, "a message is on its way")
+  assert.equal(takeOnReturn({ ...back, sheetOpen: true }), false, "a sheet is open")
+})
 
 test("a row speaks for its Thread by what needs the person most: an approval, a question, waiting, then work, a failure", () => {
   const rows = [
