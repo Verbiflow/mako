@@ -21,7 +21,6 @@ on:
       - packages/host/src/workspaces/chat-projects.ts
       - packages/host/src/workspaces/index.ts
       - packages/host/src/workspaces/project-folders.ts
-      - packages/host/src/workspaces/process-table.ts
       - packages/host/src/workspaces/watcher-child-main.ts
       - packages/host/src/stop.ts
       - packages/host/src/mako-host.ts
