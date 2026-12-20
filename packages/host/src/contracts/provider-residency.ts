@@ -10,8 +10,8 @@
  * start, wake, close, checkpoint, rewind, mode or account change, sign-in or arrival), `continuing` (an automatic
  * continue or goal), `waiting-on-person` (a permission, ask or question open), `approval-answer` (an answer on its way
  * to the harness), `action` (a pending action), `queued`, `watcher` (a watcher it armed, Claude's Monitor),
- * `composing` (the person is writing to it), `fins-at-work` (its Fins work, wait or ask), `watched` (a window shows it,
- * focused), `watched-elsewhere` (another device or reader follows it), `workspace-busy` (a move or checkout refresh), `owner-check`, `storage-fault`,
+ * `composing` (the person is writing to it), `watched` (a window shows it, focused), `watched-elsewhere` (another
+ * device or reader follows it), `workspace-busy` (a move or checkout refresh), `owner-check`, `storage-fault`,
  * `cannot-resume` (the session ledger can't take it back), `host-stopping`.
  *
  * A warm one: `idle`, until its idle window ends (`hibernatesAt`) or the warm limit lets it go.
@@ -19,7 +19,7 @@
 export type ProviderHold =
   | "turn" | "background-tasks" | "native-agents" | "goal" | "queued" | "changing"
   | "no-record" | "not-resumable" | "continuing" | "waiting-on-person" | "approval-answer" | "action" | "watcher"
-  | "composing" | "fins-at-work" | "watched" | "watched-elsewhere" | "workspace-busy" | "owner-check" | "storage-fault" | "cannot-resume"
+  | "composing" | "watched" | "watched-elsewhere" | "workspace-busy" | "owner-check" | "storage-fault" | "cannot-resume"
   | "host-stopping"
   | "idle"
 

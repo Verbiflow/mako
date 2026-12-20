@@ -1146,6 +1146,11 @@ export class LiveConversations {
   /**
    * Work that an automatic release must leave alone, and which, the first found (`ProviderHold`). A coordinated move or
    * account change has its own admission.
+   *
+   * Fins at work don't hold their Apex's provider: an Apex at rest waits for their results, which come as messages, and
+   * each message wakes it (`expect` while a digest waits out its window, or its own submit). Held for them, a lead's
+   * CLI sat idle for hours outside the warm limit, fifteen at once on one Mac. Its conversation stays in memory for
+   * them (`busy`), and a window that starts showing it wakes it ahead (`Agents.threadWatched`).
    */
   private idleHold(resident: Resident): ProviderHold | undefined {
     const { snapshot } = resident
@@ -1163,7 +1168,6 @@ export class LiveConversations {
     if (this.actions.blocks(resident)) return "action"
     if (latestPendingQuestion(conversationControl(resident), snapshot.requests)) return "waiting-on-person"
     if (snapshot.requests.some(request => request.status === "queued" || request.status === "uncertain" || holdOf(request)?.kind === "edit")) return "queued"
-    if (this.finsAtWork(id)) return "fins-at-work"
     if (this.dependencies.watchedElsewhere?.(id)) return "watched-elsewhere"
     return undefined
   }

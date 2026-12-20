@@ -377,7 +377,6 @@ const HOLD_WORDS = {
   "action": "an action is pending",
   "watcher": "a watcher it armed runs",
   "composing": "someone is writing to it",
-  "fins-at-work": "its Fins are at work",
   "watched": "a window shows it",
   "watched-elsewhere": "another device follows it",
   "workspace-busy": "its checkout is busy",

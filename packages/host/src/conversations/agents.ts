@@ -1332,7 +1332,12 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...(deps.processes && { processes: deps.processes }),
       now: deps.now,
     })
-    this.viewers = new ThreadViewers((conversation) => this.wakes.watched(conversation), deps.now)
+    this.viewers = new ThreadViewers((conversation) => {
+      this.wakes.watched(conversation)
+      // While someone watches it, an Apex hears its Fins' results at once: one asleep (its Fins don't hold its provider)
+      // wakes now, so the next result, or the person's own message, finds it up.
+      if (this.finsAtWork(conversation)) deps.live.expect?.(conversation)
+    }, deps.now)
     this.wakes = new AgentWakes({
       ready: (conversation) => this.ready(conversation),
       moving: (conversation) => [...this.moving].some((key) => key.startsWith(`${conversation}:`)),
