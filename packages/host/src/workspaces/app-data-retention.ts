@@ -21,6 +21,8 @@ const RETIRING = /^\.(?:scratch|data|app-data)-retiring-/
  * run lsof once for each: a person's OK for the 3,000 entries of one folder's app data was 3,000 runs.
  */
 const FRESH_LOOK_MS = 5_000
+/** A folder's newest write, saved by a pass, is read again after this long even when its own entry hasn't changed. */
+const RESTAMP_MS = 86_400_000
 
 interface Deps {
   /** `<shared>/thread-data`: one folder per app key, a Thread's or a folder's. */
@@ -72,6 +74,13 @@ interface Candidate {
   parts: string[]
 }
 
+/** A part's newest write as a pass read it, with the part's own entry then: a pass reuses it while that entry is unchanged. */
+interface Stamp {
+  entry: string
+  newest: number
+  readAt: number
+}
+
 /**
  * What Fins left in `thread-data/<app key>` before Thread scratch had a root of its own (#732, #759): the folder was
  * `MAKO_THREAD_DATA_DIR`, and Mako's own AGENTS.md sent scratch checkouts, benches and packaged builds there. Nothing
@@ -85,6 +94,7 @@ export class AppDataRetention {
   readonly #deps: Deps
   readonly #walks: TreeWalks
   #pass: Promise<AppDataPass> | undefined
+  readonly #stamps = new Map<string, Stamp>()
 
   constructor(deps: Deps) {
     this.#deps = deps
@@ -144,9 +154,12 @@ export class AppDataRetention {
         if (candidate) candidates.push(candidate)
       } else for (const part of await this.#parts(join(this.#deps.root, name))) candidates.push({ app: app.data, path: part, parts: [part] })
     }
-    const facts = await this.#facts(candidates)
+    const facts = await this.#facts(candidates, true)
     const items: ReclaimItem[] = []
     for (const [index, candidate] of candidates.entries()) items.push(await this.#item(candidate, facts?.[index], look))
+    // A part no longer listed has no stamp to keep.
+    const listed = new Set(candidates.flatMap((candidate) => candidate.parts))
+    for (const part of this.#stamps.keys()) if (!listed.has(part)) this.#stamps.delete(part)
     return items
   }
 
@@ -167,7 +180,7 @@ export class AppDataRetention {
     return outcome
   }
 
-  /** The item as it is now. */
+  /** The item as it is now, its newest write read again whatever a pass saved. */
   async #current(item: ReclaimItem, look: Look): Promise<ReclaimItem | undefined> {
     const relative = item.path.startsWith(`${this.#deps.root}${sep}`) ? item.path.slice(this.#deps.root.length + 1).split(sep) : []
     const app = AppKeySchema.safeParse(relative[0])
@@ -176,7 +189,7 @@ export class AppDataRetention {
     let candidate: Candidate | undefined
     if (thread.success && relative.length === 1) candidate = await this.#threadCandidate(app.data, thread.data)
     else if (!thread.success && relative.length === 2 && await lstat(item.path).then(() => true, () => false)) candidate = { app: app.data, path: item.path, parts: [item.path] }
-    return candidate && this.#item(candidate, (await this.#facts([candidate]))?.[0], look)
+    return candidate && this.#item(candidate, (await this.#facts([candidate], false))?.[0], look)
   }
 
   /** The folder's own entries, never its registered scratch or a retirement under way. */
@@ -193,11 +206,28 @@ export class AppDataRetention {
     return parts.length ? { app, thread, path, parts } : undefined
   }
 
-  /** Every candidate's facts in one answer from the walk worker, or none if it couldn't answer, which keeps them all. */
-  async #facts(candidates: readonly Candidate[]): Promise<FolderFacts[] | undefined> {
+  /**
+   * Every candidate's facts in one answer from the walk worker, or none if it couldn't answer, which keeps them all.
+   * `saved`, for a pass: a part's newest write is reused while its own entry is unchanged and the reading is under a
+   * day old. A write deep inside changes no entry above it, so what a pass shows can be that late, but nothing is
+   * removed on it: a removal (`#current`) reads every part again. Each pass read every entry of 3,700 folders.
+   */
+  async #facts(candidates: readonly Candidate[], saved: boolean): Promise<FolderFacts[] | undefined> {
     if (!candidates.length) return []
-    const asked = candidates.map((candidate) => ({ path: candidate.path, parts: candidate.parts.map((part) => ({ path: part })) }))
-    return this.#walks.folders(asked, RECENT_WALK_LIMIT).catch(() => undefined)
+    const now = this.#now()
+    const reused = (part: string) => {
+      const stamp = saved ? this.#stamps.get(part) : undefined
+      return stamp && now - stamp.readAt < RESTAMP_MS ? { entry: stamp.entry, newest: stamp.newest } : undefined
+    }
+    const asked = candidates.map((candidate) => ({ path: candidate.path, parts: candidate.parts.map((part) => ({ path: part, saved: reused(part) })) }))
+    const facts = await this.#walks.folders(asked, RECENT_WALK_LIMIT).catch(() => undefined)
+    if (saved && facts) for (const [index, candidate] of candidates.entries()) {
+      for (const [at, part] of candidate.parts.entries()) {
+        const read = facts[index]?.parts[at]
+        if (read && "walked" in read && read.walked) this.#stamps.set(part, { entry: read.entry, newest: read.newest, readAt: now })
+      }
+    }
+    return facts
   }
 
   #item(candidate: Candidate, facts: FolderFacts | undefined, look: Look): Promise<ReclaimItem> {
