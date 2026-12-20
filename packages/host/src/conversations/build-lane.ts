@@ -105,6 +105,8 @@ export class BuildLane implements BuildGate {
   readonly #held = new Map<string, BuildHolding>()
   readonly #line: Waiter[] = []
   #looking: Promise<void> | undefined
+  /** The last read of the room and what it let through: the next waits for it. */
+  #turns: Promise<void> = Promise.resolve()
   #again = false
   #ticker: BuildTimer | undefined
   /** The conversations last told they wait. */
@@ -132,10 +134,14 @@ export class BuildLane implements BuildGate {
       return { kind: "room", waitedMs: 0 }
     }
     const bound = Math.max(0, Math.min(budgetMs, BUILD_WAIT_MOST_MS))
-    if (!this.#line.length && buildFits(await this.#room())) {
+    // One at a time, as a look lets waiters through: builds asking together each read a room the others took a slot of.
+    const passed = await this.#inTurn(async (): Promise<BuildPass | undefined> => {
+      if (this.#held.has(call.conversation)) return { kind: "held" }
+      if (this.#line.length || !buildFits(await this.#room())) return undefined
       this.#take(call, now)
       return { kind: "room", waitedMs: 0 }
-    }
+    })
+    if (passed) return passed
     if (!bound || signal?.aborted) {
       if (!signal?.aborted) this.#take(call, now)
       return signal?.aborted ? { kind: "cancelled", waitedMs: 0 } : { kind: "bound", waitedMs: 0 }
@@ -193,7 +199,7 @@ export class BuildLane implements BuildGate {
       this.#again = true
       return this.#looking
     }
-    this.#looking = (async () => {
+    this.#looking = this.#inTurn(async () => {
       do {
         this.#again = false
         this.#expire()
@@ -212,7 +218,7 @@ export class BuildLane implements BuildGate {
           this.#through(waiter, "room")
         }
       } while (this.#again)
-    })().finally(() => {
+    }).finally(() => {
       this.#looking = undefined
     })
     return this.#looking
@@ -231,6 +237,13 @@ export class BuildLane implements BuildGate {
       }, BUILD_LOOK_MS)
     }
     next()
+  }
+
+  /** Runs `work` once every read of the room before it has let its calls through. */
+  #inTurn<T>(work: () => Promise<T>): Promise<T> {
+    const turn = this.#turns.then(work)
+    this.#turns = turn.then(() => {}, () => {})
+    return turn
   }
 
   #room(): Promise<BuildRoom> {

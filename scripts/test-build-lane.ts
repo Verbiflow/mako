@@ -95,9 +95,8 @@ function fakeClock() {
   }
 }
 
-const settle = async () => {
-  for (let turn = 0; turn < 10; turn += 1) await Promise.resolve()
-}
+/** Lets every promise the lane chained resolve: a macrotask runs only once the microtasks before it have. */
+const settle = () => new Promise<void>((resolve) => setImmediate(resolve))
 
 /** A lane over a fake machine: what's free, a build's peak, and the rows it tells. */
 function world(freeGb: number) {
@@ -127,6 +126,19 @@ function world(freeGb: number) {
   assert.ok(machine.looks <= 2, "the first build goes without a look")
   assert.deepEqual(await lane.enter("a", "ls", BUILD_WAIT_MOST_MS), { kind: "not-build" })
   console.log("build lane: with room, three builds start at once with no wait")
+}
+
+// ── Short of memory, three asking together: each reads the room after the one before took its slot.
+{
+  const { lane, rows } = world(12)
+  const passes: BuildPass[] = []
+  for (const id of ["a", "b", "c"]) void lane.enter(id, "npm run typecheck", BUILD_WAIT_MOST_MS).then((pass) => passes.push(pass))
+  await settle()
+  assert.deepEqual(passes.map((pass) => pass.kind), ["room", "room"], "two builds asking at once with a third fit; the third doesn't")
+  assert.deepEqual([...rows.keys()], ["c"], "the third says it waits")
+  lane.ended("a", "npm run typecheck")
+  await settle()
+  assert.equal(passes.length, 3, "a slot freed: the third runs")
 }
 
 // ── Short of memory: the third waits, says so, and runs the moment a slot frees.
