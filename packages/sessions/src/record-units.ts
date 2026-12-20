@@ -12,6 +12,7 @@ import { STREAMS_ROOT } from "./record-streams.js"
  * kinds, where its session's roots were, and what its key says of it (a harness's file, a file Mako carries, a
  * session's lines in a shared file).
  */
+
 export const UnitRoleSchema = z.enum(["file", "row", "schema", "lines"])
 export const VersionKindSchema = z.enum(["append", "replace", "delete"])
 export type UnitRole = z.infer<typeof UnitRoleSchema>
@@ -107,3 +108,12 @@ export async function collect(source: AsyncIterable<Buffer>): Promise<Buffer> {
 
 /** A transcript the harness only ever appends to, so a capture can take just the new bytes. */
 export const appendsOnly = (path: string) => /\.(?:jsonl|ndjson)$/.test(plainRecordPath(path))
+
+export interface Head {
+  unit: number
+  seq: number
+  kind: VersionKind
+  size: number
+  digest: Buffer | null
+  tail: Buffer | null
+}

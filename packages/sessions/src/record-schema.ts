@@ -6,6 +6,7 @@ import type { RecordRow } from "./harness-records.js"
  * A harness database's schema as the record store keeps it: one unit per database, its statements in the order
  * creating them writes them (`schemaInOrder`), and written back into a destination object by object (`applySchema`).
  */
+
 export const SchemaSnapshotSchema = z.lazy(() => z.object({ statements: z.array(z.string()), userVersion: z.number() }))
 
 /** A database's schema as one unit holds it. */
