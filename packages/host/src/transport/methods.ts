@@ -6,7 +6,6 @@ import { GATEWAY_CLIENT, hostClient, hostCorrelation, hostSocketCall, withHostCl
 import { hostCallSchema, hostChannels, isHostChannel, type HostArguments, type HostCallInput, type HostChannel } from "../contracts/host-call-inputs.js"
 import type { MethodTable } from "../base/methods.js"
 import type { HostWork } from "../base/event-loop.js"
-import type { InteractiveGate } from "../base/interactive-gate.js"
 import { FixtureDeskRefusedError, fixtureDeskRefusal } from "../contracts/fixture-desk-policy.js"
 import { CLIENT_CALL_ON_SOCKET, isClientCall } from "../contracts/client-calls.js"
 import { EncodedAnswer, decodeRuntimeValue, encodeRuntimeValue, type EncodedValue } from "../contracts/runtime-value.js"
@@ -48,8 +47,6 @@ export interface HostMethodsOptions {
   knownUnloaded?(channel: HostChannel, args: unknown[]): EncodedValue | undefined
   /** Each call is work by its channel while it runs, so a call that holds the event loop is named. */
   work: HostWork
-  /** Each call, from when it begins until it's answered, holds the host's background work back between its slices. */
-  interactive?: InteractiveGate
   /**
    * What a call of the gateway's waits for before it runs, if anything: on a machine whose agent is still placing what
    * its Thread borrows, a call that may start a turn (`MachineRuntime.held`).
@@ -84,7 +81,7 @@ export class HostMethods implements MethodTable {
     // Built at the call's first use rather than when the host starts.
     let schema: HostCallInput<Channel> | undefined
     // Each answer is delivered inside the call's work, so the event-loop monitor names a slow encode with its call.
-    const call = <Answer>(args: unknown[], local: (value: Awaited<Result>) => Answer, encoded: (value: EncodedValue) => Answer) => this.answering(() => this.lifetime.run(() => this.options.work.run(channel, async () => {
+    const call = <Answer>(args: unknown[], local: (value: Awaited<Result>) => Answer, encoded: (value: EncodedValue) => Answer) => this.lifetime.run(() => this.options.work.run(channel, async () => {
       this.refuseOutsideFixture(channel)
       // SAFETY: the schema is selected by this exact Channel and parses every argument; TypeScript loses that key/output correlation when indexing the heterogeneous table.
       const parsed = (schema ??= hostCallSchema(channel)).parse(args) as HostArguments<Channel>
@@ -119,7 +116,7 @@ export class HostMethods implements MethodTable {
       if (changes) noteCall(channel, caller, !(value instanceof EncodedAnswer) && RefusedAnswerSchema.safeParse(value).success ? "refused" : "done", hostCorrelation())
       if (value instanceof EncodedAnswer) return encoded(value.value)
       return local(hostHistoryPaging() ? this.options.presentHistory(value) : value)
-    }))).catch((error: Error) => {
+    })).catch((error: Error) => {
       throw stoppedCallError(error)
     })
     this.calls.set(channel, (args) => call(args, encodeRuntimeValue, (value) => value))
@@ -180,16 +177,6 @@ export class HostMethods implements MethodTable {
     const call = this.video
     if (!call) throw new Error("Preview video is unavailable")
     return withHostClient(client, () => call(args), false)
-  }
-
-  /** `answer` as a person's call: background work waits between its slices until it's answered (`InteractiveGate`). */
-  private async answering<Answer>(answer: () => Promise<Answer>): Promise<Answer> {
-    const leave = this.options.interactive?.enter()
-    try {
-      return await answer()
-    } finally {
-      leave?.()
-    }
   }
 
   /** A method's handler, once the domain declaring it has loaded. */

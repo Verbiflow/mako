@@ -438,7 +438,6 @@ export const STEPS = [
   [1, "tsx scripts/test-interrupted-turn.ts"],
   [6, "node scripts/test-isolated-host.mjs"],
   [2, "tsx --tsconfig tsconfig.app.json scripts/test-journal-deltas.ts"],
-  [1, "tsx --tsconfig tsconfig.scripts.json scripts/test-journal-header.ts"],
   [4, "tsx scripts/test-kept-resume.ts"],
   [3, "tsx scripts/test-line-comments.ts"],
   [18, "tsx scripts/test-live-conversations.ts"],

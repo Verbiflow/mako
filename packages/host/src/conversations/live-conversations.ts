@@ -20,7 +20,6 @@ import { AdmissionRefusedError, RuntimeDisconnectedError } from "../contracts/ho
 import { errorMessage, type FailureBoundary } from "../base/error-message.js"
 import { disconnectedContext } from "../base/execution-context.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import { asBackground } from "../base/interactive-gate.js"
 import type { AccountRemovalSession } from "../contracts/accounts.js"
 import type { LifecycleBackground, LifecycleWork } from "../contracts/app-lifecycle.js"
 import { backgroundProcesses, processLabel } from "../contracts/background-work.js"
@@ -550,8 +549,7 @@ export class LiveConversations {
   /** The sweep a minute after the host starts, then every `SETTLE_EVERY_MS`: a turn writes its conversation's copy back until its session holds the turn. */
   private scheduleSettle(delay: number): void {
     this.settleTimer = setTimeout(() => {
-      // Background work: between journals it lets a person's calls go first (`asBackground`).
-      void asBackground(() => this.sources.settleBases())
+      void this.sources.settleBases()
         .catch((error) => hostWarn("live", "journals' copies of their history stay for now", { error: errorMessage({ error }) }))
         .finally(() => { if (!this.admission.closed) this.scheduleSettle(SETTLE_EVERY_MS) })
     }, delay)

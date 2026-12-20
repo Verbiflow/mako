@@ -4,8 +4,6 @@ import { setTimeout as sleep } from "node:timers/promises"
 import { Foreground } from "@mako/host/base/foreground"
 import { HostJobs } from "@mako/host/base/host-jobs"
 import { HostStopping, hostStopping } from "@mako/host/base/host-stopping"
-import { InteractiveGate, asBackground } from "@mako/host/base/interactive-gate"
-import { inSlices, type Steps } from "@mako/sessions/slices"
 
 const timers = () => process.getActiveResourcesInfo().filter((kind) => kind === "Timeout").length
 
@@ -208,91 +206,4 @@ const timers = () => process.getActiveResourcesInfo().filter((kind) => kind === 
   assert.ok(ran.every((host) => host === stopping), "and every run of the job it resumed is the host's")
 }
 
-// A running job's slices let a person's call go first: while a call is open the job takes no more slices, and once it's
-// answered the job goes on. The call's own slices (a live read) never wait; neither does a call the job makes itself.
-{
-  const gate = new InteractiveGate()
-  const host = new HostStopping()
-  host.interactive = gate
-  {
-    const jobs = new HostJobs()
-    jobs.within((work) => host.run(work))
-    let steps = 0
-    let finished = false
-    // A job of 3,000 slices of 2 ms each: about six seconds when nothing yields to it.
-    function* work(): Steps<void> {
-      for (let index = 0; index < 3_000; index += 1) {
-        const until = performance.now() + 2
-        while (performance.now() < until) { /* a slice's work */ }
-        steps += 1
-        yield
-      }
-      finished = true
-    }
-    let callsByJob = 0
-    let stopped = false
-    jobs.every("a long sweep", 60_000, async () => {
-      // A call the job makes for itself is background work too, and holds nothing back.
-      const leave = gate.enter()
-      callsByJob += gate.busy ? 1 : 0
-      leave()
-      await inSlices(work(), 2, () => stopped).catch(() => {})
-    }, { firstAfterMs: 0 })
-    const hung = performance.now() + 10_000
-    while (steps < 5) {
-      assert.ok(performance.now() < hung, "the job starts")
-      await sleep(5)
-    }
-    assert.equal(callsByJob, 0, "a call the job makes holds back nothing")
-
-    const leave = gate.enter()
-    assert.equal(gate.busy, true)
-    // The slice under way when the call came ends; then the job waits.
-    await sleep(20)
-    const atCall = steps
-    // A live read: its slices run while the job waits.
-    let read = 0
-    function* liveRead(): Steps<number> {
-      for (let index = 0; index < 20; index += 1) {
-        read += 1
-        yield
-      }
-      return read
-    }
-    assert.equal(await host.run(() => inSlices(liveRead(), 0)), 20, "the call's own slices never wait")
-    await sleep(200)
-    assert.equal(steps, atCall, `the job takes no slice while the call is open (${steps - atCall} taken)`)
-    leave()
-    assert.equal(gate.busy, false)
-    const resumed = performance.now() + 5_000
-    while (steps === atCall) {
-      assert.ok(performance.now() < resumed, "the job goes on once the call is answered")
-      await sleep(5)
-    }
-    assert.equal(finished, false)
-    stopped = true
-    jobs.stop()
-  }
-}
-
-// A call open past its first second no longer holds background work back, and one wait is capped: a stream of calls
-// slows background work but never stops it.
-{
-  const gate = new InteractiveGate()
-  const leave = gate.enter()
-  const waited = asBackground(() => gate.turn())
-  assert.ok(waited, "background work waits while a call is young")
-  assert.equal(gate.turn(), undefined, "work that isn't background never waits")
-  const began = performance.now()
-  // The gate's timers keep nothing alive, as a host's own server does.
-  const alive = setInterval(() => {}, 100)
-  await waited
-  clearInterval(alive)
-  const ms = performance.now() - began
-  assert.ok(ms >= 900 && ms < 3_000, `the wait ends as the call grows old (${Math.round(ms)} ms)`)
-  assert.equal(gate.busy, false, "an old call holds nothing back")
-  assert.equal(asBackground(() => gate.turn()), undefined)
-  leave()
-}
-
-console.log("Host jobs: named, unreferenced, repeating; an overlapping run is skipped, a failure is counted and the job goes on, a name is used once, nothing runs after stop or cancel, the first run can come sooner, a job paused for want of a demand holds no timer until one is on, a job due while a start holds the foreground waits for it, and a running job's slices wait while a person's call is open")
+console.log("Host jobs: named, unreferenced, repeating; an overlapping run is skipped, a failure is counted and the job goes on, a name is used once, nothing runs after stop or cancel, the first run can come sooner, a job paused for want of a demand holds no timer until one is on, and a job due while a start holds the foreground waits for it")

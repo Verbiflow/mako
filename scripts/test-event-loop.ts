@@ -1,9 +1,7 @@
 import assert from "node:assert/strict"
 import { setTimeout as sleep } from "node:timers/promises"
-import { z } from "zod"
 import { EventLoopWatch, namedWork, type HostWork } from "@mako/host/base/event-loop"
 import { HostJobs } from "@mako/host/base/host-jobs"
-import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
 
 const hold = (ms: number) => {
   const until = performance.now() + ms
@@ -115,36 +113,6 @@ async function timersScheduledBy(run: () => Promise<void>): Promise<number> {
   assert.equal(stopped, 0, "A stopped watch watches nothing")
 }
 
-// A hold's line says how busy the loop was lately, which short tasks fill without a hold, and the holds the line's
-// throttle kept out of the lines before it: how many and how long, in the next line, or once the watch stops.
-{
-  const heard: HostLogLine[] = []
-  const unfollow = followHostLog((line) => { if (line.scope === "loop") heard.push(line) })
-  const loop = new EventLoopWatch({ resolutionMs: 10, heldMs: 60, lingerMs: 0 })
-  const done = loop.begin("a busy sweep")
-  for (let index = 0; index < 3; index += 1) {
-    hold(80)
-    await sleep(15)
-  }
-  done()
-  const quiet = performance.now() + 5_000
-  while (loop.snapshot().watching) {
-    assert.ok(performance.now() < quiet, "the watch stops once the work has ended")
-    await sleep(10)
-  }
-  unfollow()
-  loop.stop()
-  const [first, ...rest] = heard
-  assert.equal(first?.message, "event loop held")
-  const busy = z.number().parse(first?.fields?.utilization)
-  assert.ok(busy > 0.5 && busy <= 1, `the line says how busy the loop was (${busy})`)
-  assert.ok(z.number().parse(first?.fields?.utilizationOverMs) > 0, "and over how long")
-  const said = rest.find((line) => line.message === "more holds since the last line")
-  assert.equal(said?.fields?.holds, 2, "the two holds the throttle kept out are said once the watch stops")
-  const heldMs = z.number().parse(said?.fields?.heldMs)
-  assert.ok(heldMs >= 120, `with how long they held it (${heldMs} ms)`)
-}
-
 // Named work names what runs for it only while it runs. `AsyncLocalStorage` hands the name to every timer, socket and
 // child listener the work sets up, so a domain load's timers, or a process a call spawned, would otherwise go on naming
 // it for good, and a journal they read in later would be counted to work long done.
@@ -187,4 +155,4 @@ for (const [kind, work] of works) {
   if (work instanceof EventLoopWatch) work.stop()
 }
 
-console.log("Event loop: unwatched and timerless while idle; work and sent events are watched; a hold names the work running, longest first, and its line says how busy the loop was and the holds the throttle kept out; jobs are named; work is named only while it runs")
+console.log("Event loop: unwatched and timerless while idle; work and sent events are watched; a hold names the work running, longest first; jobs are named; work is named only while it runs")

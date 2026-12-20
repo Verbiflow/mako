@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks"
-import { createHistogram, performance, type EventLoopUtilization } from "node:perf_hooks"
+import { createHistogram, performance } from "node:perf_hooks"
 import type { EventLoop, LoopHold } from "../contracts/runtime.js"
 import { hostWarn } from "./host-log.js"
 import { topic } from "./topic.js"
@@ -95,12 +95,6 @@ export interface EventLoopWatchOptions {
   longMs?: number
 }
 
-/** Where a window of the loop's utilization begins: when, and the loop's counters then. */
-interface BusyMark {
-  at: number
-  elu: EventLoopUtilization
-}
-
 interface Span {
   label: string
   since: number
@@ -111,11 +105,6 @@ const RECENT_SPANS = 64
 const RECENT_HOLDS = 8
 const NAMED_PER_HOLD = 5
 const LOG_EVERY_MS = 1000
-/**
- * How far back a hold's line measures how busy the loop was (`utilization`): at least this, at most twice it. Most of a
- * busy host's time goes in tasks too short to be holds (about 80% on 2026-12-20), which only this shows.
- */
-const UTILIZATION_WINDOW_MS = 10_000
 
 /**
  * Watches the event loop while the host works, and only then: a timer checks
@@ -146,12 +135,7 @@ export class EventLoopWatch implements HostWork {
   private due = 0
   private lingerUntil = 0
   private loggedAt = -Infinity
-  /** Holds since the last line, and how long they held it together: said in the next line, or once the watch stops. */
   private unlogged = 0
-  private unloggedMs = 0
-  /** Where the window `utilization` is measured over begins, and the mark that becomes its start next. */
-  private busyFrom: BusyMark = { at: performance.now(), elu: performance.eventLoopUtilization() }
-  private busyNext = this.busyFrom
   private stopped = false
   private readonly heldLong: ((ms: number) => void) | undefined
   private readonly longMs: number
@@ -222,33 +206,12 @@ export class EventLoopWatch implements HostWork {
     this.stopped = true
     clearTimeout(this.timer)
     this.timer = undefined
-    this.sayUnlogged()
   }
 
   private watch(): void {
     if (this.timer) return
     this.lastCheck = performance.now()
-    // A window begun before the watch last stopped would measure the idle time since: it begins again now.
-    if (this.lastCheck - this.busyNext.at >= UTILIZATION_WINDOW_MS) this.busyFrom = this.busyNext = this.busyMark()
     this.schedule()
-  }
-
-  private busyMark(): BusyMark {
-    return { at: performance.now(), elu: performance.eventLoopUtilization() }
-  }
-
-  /** How busy the loop was over the last `UTILIZATION_WINDOW_MS` or so, and over how long, for a hold's line. */
-  private busy() {
-    const { utilization } = performance.eventLoopUtilization(this.busyFrom.elu)
-    return { utilization: Math.round(utilization * 100) / 100, utilizationOverMs: Math.round(performance.now() - this.busyFrom.at) }
-  }
-
-  /** Holds the throttle kept out of a line, said as one once the watch stops rather than lost. */
-  private sayUnlogged(): void {
-    if (!this.unlogged) return
-    hostWarn("loop", "more holds since the last line", { holds: this.unlogged, heldMs: Math.round(this.unloggedMs), ...this.busy() })
-    this.unlogged = 0
-    this.unloggedMs = 0
   }
 
   private schedule(): void {
@@ -261,17 +224,10 @@ export class EventLoopWatch implements HostWork {
     const now = performance.now()
     const late = Math.max(0, now - this.due)
     this.delay.record(Math.max(1, Math.round(late * 1000)))
-    if (now - this.busyNext.at >= UTILIZATION_WINDOW_MS) {
-      this.busyFrom = this.busyNext
-      this.busyNext = this.busyMark()
-    }
     if (late >= this.heldMs) this.held(this.lastCheck, now, late)
     this.lastCheck = now
     if (this.open.size > 0 || now < this.lingerUntil) this.schedule()
-    else {
-      this.timer = undefined
-      this.sayUnlogged()
-    }
+    else this.timer = undefined
   }
 
   /**
@@ -296,17 +252,14 @@ export class EventLoopWatch implements HostWork {
     if (this.holds.length > RECENT_HOLDS) this.holds.shift()
     if (to - this.loggedAt < LOG_EVERY_MS) {
       this.unlogged += 1
-      this.unloggedMs += ms
       return
     }
     hostWarn("loop", "event loop held", {
       ms: hold.ms,
       during: during.join(", ") || "no named work",
-      ...this.busy(),
-      ...(this.unlogged > 0 && { alsoHeldSinceLastLine: this.unlogged, alsoHeldMs: Math.round(this.unloggedMs) }),
+      ...(this.unlogged > 0 && { alsoHeldSinceLastLine: this.unlogged }),
     })
     this.loggedAt = to
     this.unlogged = 0
-    this.unloggedMs = 0
   }
 }

@@ -1,5 +1,3 @@
-import type { AsyncLocalStorage } from "node:async_hooks"
-
 /**
  * Work over a whole history (a merge, a journal read, a fold of a harness's
  * store) written once as `Steps`: it stops (`yield`) every few items, and its
@@ -13,29 +11,6 @@ export type Steps<Result> = Generator<void, Result, void>
 
 /** How long `inSlices` runs work before it lets other work run. */
 export const SLICE_MS = 8
-
-/** What a slice of background work waits for after its turn of the loop; undefined: go on now. */
-export type SliceGate = () => Promise<void> | undefined
-
-/**
- * The gate of the work running now (`withSliceGate`), carried by its async context rather than held by this module, so
- * two hosts in one process each gate their own work. Node's alone: a window that reads this module has none.
- */
-const sliceGates: AsyncLocalStorage<SliceGate> | undefined = "process" in globalThis
-  ? new (globalThis.process.getBuiltinModule("node:async_hooks").AsyncLocalStorage)()
-  : undefined
-
-/** Runs `work` with `gate` asked between every two of its slices (`inSlices`, `sliceTurn`), and of what it starts. */
-export function withSliceGate<Result>(gate: SliceGate, work: () => Result): Result {
-  return sliceGates ? sliceGates.run(gate, work) : work()
-}
-
-/** A turn of the loop between two slices, and whatever the running work's gate (`withSliceGate`) asks to wait for. */
-export async function sliceTurn(): Promise<void> {
-  await loopTurn()
-  const waiting = sliceGates?.getStore()?.()
-  if (waiting) await waiting
-}
 
 /** `steps` run to their end in one stretch, for a caller that can't wait. */
 export function atOnce<Result>(steps: Steps<Result>): Result {
@@ -58,7 +33,7 @@ export async function inSlices<Result>(steps: Steps<Result>, sliceMs = SLICE_MS,
     const next = steps.next()
     if (next.done) return next.value
     if (performance.now() >= until) {
-      await sliceTurn()
+      await loopTurn()
       if (stopping?.()) {
         steps.throw(new StepsStopped())
         // Steps that kept going past it stop all the same.
