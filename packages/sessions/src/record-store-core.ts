@@ -9,7 +9,7 @@ import { IntentOwner } from "./record-intents.js"
 import type { WriterSource } from "./record-writers.js"
 import { beginWriting } from "./providers/sqlite-busy.js"
 import { HeldPrints } from "./held-redaction.js"
-import { Blob, FingerprintSchema, IdSchema, type UnitRole, type UnitRow, UnitRowSchema, type VersionKind, VersionKindSchema } from "./record-units.js"
+import { Blob, collect, FingerprintSchema, type Head, IdSchema, type UnitRole, type UnitRow, UnitRowSchema, type VersionKind, VersionKindSchema } from "./record-units.js"
 import { MetaValueSchema, migrateStore, SCHEMA_VERSION } from "./record-format.js"
 
 /**
@@ -136,6 +136,11 @@ export interface RecordStoreOptions {
    */
   held?: HeldPrints | null
 }
+
+export const HeadRowSchema = z.lazy(() => z.object({ kind: VersionKindSchema, size: z.number(), digest: Blob.nullable(), tail: Blob.nullable() }))
+export const SizedVersionSchema = z.lazy(() => z.object({ kind: VersionKindSchema, size: z.number() }))
+export const NewestSeqSchema = z.lazy(() => z.object({ seq: z.number().nullable() }))
+export const ChunkPlaceSchema = z.object({ pack: z.number(), offset: z.number(), stored: z.number(), size: z.number(), codec: z.union([z.literal(0), z.literal(1)]) })
 
 export class RecordStoreCore {
   readonly folder: string
@@ -428,5 +433,80 @@ export class RecordStoreCore {
     if (from !== null && from !== mine) this.prepared("INSERT OR IGNORE INTO intent_claims (hash, intent) VALUES (?, ?)").run(hash, from)
     this.prepared("UPDATE chunks SET intent = ? WHERE hash = ?").run(mine, hash)
     this.prepared("DELETE FROM unnamed WHERE hash = ?").run(hash)
+  }
+
+  protected clearCold(harness: string, nativeId: string): void {
+    // A new local capture or an explicit deletion supersedes a verified stub. Its detached
+    // predecessor still needs collecting, including after the new capture claimed some units.
+    this.prepared(`UPDATE retired_cleanup SET replaced = 1 WHERE mark =
+      (SELECT mark FROM retired WHERE harness = ? AND native_id = ?)`).run(harness, nativeId)
+    this.prepared("DELETE FROM cold WHERE harness = ? AND native_id = ?").run(harness, nativeId)
+    this.prepared("DELETE FROM retired_paths WHERE harness = ? AND native_id = ?").run(harness, nativeId)
+    this.prepared("DELETE FROM retired WHERE harness = ? AND native_id = ?").run(harness, nativeId)
+  }
+
+  protected head(unit: { id: number; head: number }): Head | null {
+    if (unit.head < 0) return null
+    const found = this.prepared("SELECT kind, size, digest, tail FROM versions WHERE unit = ? AND seq = ?").get(unit.id, unit.head)
+    if (!found) return null
+    const row = HeadRowSchema.parse(found)
+    return {
+      unit: unit.id, seq: unit.head, kind: row.kind, size: row.size,
+      digest: row.digest ? Buffer.from(row.digest) : null,
+      tail: row.tail ? Buffer.from(row.tail) : null,
+    }
+  }
+
+  protected async *unitContent(unit: number, upTo: number): AsyncGenerator<Buffer> {
+    const versions = ContentVersionSchema.array().parse(this.prepared("SELECT seq, kind, chunks FROM versions WHERE unit = ? AND seq <= ? ORDER BY seq").all(unit, upTo))
+    let from = 0
+    versions.forEach((version, index) => {
+      if (version.kind === "replace") from = index
+    })
+    for (const version of versions.slice(from)) {
+      if (version.kind === "delete") continue
+      yield* this.chunksOf(Buffer.from(version.chunks))
+    }
+  }
+
+  /** One version's own bytes: a row, schema or lines version is whole in itself. */
+  protected versionBytes(unit: number, seq: number): Promise<Buffer> {
+    const version = ContentVersionSchema.parse(this.prepared("SELECT seq, kind, chunks FROM versions WHERE unit = ? AND seq = ?").get(unit, seq))
+    return collect(this.chunksOf(Buffer.from(version.chunks)))
+  }
+
+  protected async *chunksOf(list: Buffer): AsyncGenerator<Buffer> {
+    const placeOf = (hash: Buffer) => {
+      const place = this.prepared("SELECT pack, offset, stored, size, codec FROM chunks WHERE hash = ?").get(hash)
+      if (!place) throw new Error(`The chunk ${hash.toString("hex")} is missing from the record store`)
+      return ChunkPlaceSchema.parse(place)
+    }
+    for (let at = 0; at < list.length; at += HASH_BYTES) {
+      const hash = list.subarray(at, at + HASH_BYTES)
+      const place = placeOf(hash)
+      let bytes: Buffer
+      try {
+        bytes = await this.packs.read(place)
+      } catch (error) {
+        // A repack may have moved the chunk and removed its pack between the lookup and the read: its new place is in the index.
+        const moved = placeOf(hash)
+        if (moved.pack === place.pack && moved.offset === place.offset) throw error
+        await this.packs.drop(place.pack)
+        bytes = await this.packs.read(moved)
+      }
+      yield bytes
+    }
+  }
+
+  protected lastContentSeq(unit: number): number {
+    return NewestSeqSchema.parse(this.prepared("SELECT max(seq) AS seq FROM versions WHERE unit = ? AND kind != 'delete'").get(unit)).seq ?? -1
+  }
+
+  /** The size a file unit has as of its last version holding content. */
+  protected contentSize(unit: number): number {
+    const versions = SizedVersionSchema.array().parse(this.prepared("SELECT kind, size FROM versions WHERE unit = ? ORDER BY seq").all(unit))
+    let size = 0
+    for (const version of versions) if (version.kind !== "delete") size = version.size
+    return size
   }
 }

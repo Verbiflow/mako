@@ -27,8 +27,8 @@ import { schemaInOrder, type SchemaSnapshot, SchemaSnapshotSchema, UserVersionSc
 import { appendsOnly, Blob, collect, FingerprintSchema, type Head, KeySchema, linesOf, linesUnitKey, makoFile, placements, SessionAtSchema, type SessionLayout, SessionLayoutSchema, SessionRowSchema, sha256, TableNameSchema, UnitHeadSchema, type UnitRole, UnitRoleSchema, UnitRowSchema, type VersionKind, VersionKindSchema, WRITERS } from "./record-units.js"
 import { type RestoreInput, type RestoreReport, type RestoreSource, StoreRestore } from "./record-restore.js"
 import { SCHEMA_VERSION } from "./record-format.js"
-import { type CaptureIntent, type CaptureReport, ContentVersionSchema, DataVersionSchema, type RecordStoreOptions, STORE_WRITE_WAIT_MS, type Writer } from "./record-store-core.js"
-import { capturePages, ChangedUnitsSchema, ChunkPlaceSchema, EXPORT_VERSION_COLUMNS, exportedVersion, ExportUnitSchema, extendLayout, HELD_STAMP, LastCaptureSchema, RecordStoreCrossing, WholeVersionSchema } from "./record-store-crossing.js"
+import { type CaptureIntent, type CaptureReport, ChunkPlaceSchema, ContentVersionSchema, DataVersionSchema, type RecordStoreOptions, STORE_WRITE_WAIT_MS, type Writer } from "./record-store-core.js"
+import { capturePages, ChangedUnitsSchema, EXPORT_VERSION_COLUMNS, exportedVersion, ExportUnitSchema, extendLayout, HELD_STAMP, LastCaptureSchema, RecordStoreCrossing, WholeVersionSchema } from "./record-store-crossing.js"
 
 export { decodeRow, encodeRow, taggedRow } from "./record-rows.js"
 // What `@mako/sessions/record-store` has always published, from the modules that now keep it.
@@ -204,15 +204,12 @@ type CaptureSummary = z.infer<typeof CaptureSummarySchema>
 /** A unit's newest version, as far as capture and restore compare it. */
 const UnitKeySchema = z.lazy(() => z.object({ id: z.number(), key: z.string() }))
 const ChunkSizeSchema = z.lazy(() => z.object({ size: z.number() }))
-const HeadRowSchema = z.lazy(() => z.object({ kind: VersionKindSchema, size: z.number(), digest: Blob.nullable(), tail: Blob.nullable() }))
 const VersionRowSchema = z.lazy(() => z.object({
   seq: z.number(), kind: VersionKindSchema, at: z.number(), size: z.number(), chunkBytes: z.number(), captured_at: z.number(), digest: Blob.nullable(),
   writer: z.string().nullable(), writer_source: z.enum(["record", "observed"]).nullable(),
 }))
-const SizedVersionSchema = z.lazy(() => z.object({ kind: VersionKindSchema, size: z.number() }))
 const ChunkEntrySchema = ChunkPlaceSchema.extend({ hash: Blob })
 const CountSchema = z.lazy(() => z.object({ n: z.number() }))
-const NewestSeqSchema = z.lazy(() => z.object({ seq: z.number().nullable() }))
 const WriterRowSchema = z.lazy(() => z.object({ writer: z.string() }))
 const PathRowSchema = z.lazy(() => z.object({ path: z.string() }))
 /** A table's mark: the session's highest rowid and the digest of its keys, when the capture that set it took every row it listed. */
@@ -894,16 +891,6 @@ export class RecordStore extends RecordStoreCrossing {
     }))
   }
 
-  private clearCold(harness: string, nativeId: string): void {
-    // A new local capture or an explicit deletion supersedes a verified stub. Its detached
-    // predecessor still needs collecting, including after the new capture claimed some units.
-    this.prepared(`UPDATE retired_cleanup SET replaced = 1 WHERE mark =
-      (SELECT mark FROM retired WHERE harness = ? AND native_id = ?)`).run(harness, nativeId)
-    this.prepared("DELETE FROM cold WHERE harness = ? AND native_id = ?").run(harness, nativeId)
-    this.prepared("DELETE FROM retired_paths WHERE harness = ? AND native_id = ?").run(harness, nativeId)
-    this.prepared("DELETE FROM retired WHERE harness = ? AND native_id = ?").run(harness, nativeId)
-  }
-
   /** Read only the small index, never the version or capture tables, while building a sync scope. */
   retiredKeys(): Set<string> {
     const keys = new Set<string>()
@@ -1238,18 +1225,6 @@ export class RecordStore extends RecordStoreCrossing {
       await handle.sync()
     } finally {
       await handle.close()
-    }
-  }
-
-  private head(unit: { id: number; head: number }): Head | null {
-    if (unit.head < 0) return null
-    const found = this.prepared("SELECT kind, size, digest, tail FROM versions WHERE unit = ? AND seq = ?").get(unit.id, unit.head)
-    if (!found) return null
-    const row = HeadRowSchema.parse(found)
-    return {
-      unit: unit.id, seq: unit.head, kind: row.kind, size: row.size,
-      digest: row.digest ? Buffer.from(row.digest) : null,
-      tail: row.tail ? Buffer.from(row.tail) : null,
     }
   }
 
@@ -2029,59 +2004,6 @@ export class RecordStore extends RecordStoreCrossing {
     if (this.step) await this.step("written")
     // Committed before the version naming it, it carries this capture's intent: the repack drops it only once the capture failed or its process is gone.
     if (sliced) await this.slice(report)
-  }
-
-  private async *unitContent(unit: number, upTo: number): AsyncGenerator<Buffer> {
-    const versions = ContentVersionSchema.array().parse(this.prepared("SELECT seq, kind, chunks FROM versions WHERE unit = ? AND seq <= ? ORDER BY seq").all(unit, upTo))
-    let from = 0
-    versions.forEach((version, index) => {
-      if (version.kind === "replace") from = index
-    })
-    for (const version of versions.slice(from)) {
-      if (version.kind === "delete") continue
-      yield* this.chunksOf(Buffer.from(version.chunks))
-    }
-  }
-
-  /** One version's own bytes: a row, schema or lines version is whole in itself. */
-  private versionBytes(unit: number, seq: number): Promise<Buffer> {
-    const version = ContentVersionSchema.parse(this.prepared("SELECT seq, kind, chunks FROM versions WHERE unit = ? AND seq = ?").get(unit, seq))
-    return collect(this.chunksOf(Buffer.from(version.chunks)))
-  }
-
-  private async *chunksOf(list: Buffer): AsyncGenerator<Buffer> {
-    const placeOf = (hash: Buffer) => {
-      const place = this.prepared("SELECT pack, offset, stored, size, codec FROM chunks WHERE hash = ?").get(hash)
-      if (!place) throw new Error(`The chunk ${hash.toString("hex")} is missing from the record store`)
-      return ChunkPlaceSchema.parse(place)
-    }
-    for (let at = 0; at < list.length; at += HASH_BYTES) {
-      const hash = list.subarray(at, at + HASH_BYTES)
-      const place = placeOf(hash)
-      let bytes: Buffer
-      try {
-        bytes = await this.packs.read(place)
-      } catch (error) {
-        // A repack may have moved the chunk and removed its pack between the lookup and the read: its new place is in the index.
-        const moved = placeOf(hash)
-        if (moved.pack === place.pack && moved.offset === place.offset) throw error
-        await this.packs.drop(place.pack)
-        bytes = await this.packs.read(moved)
-      }
-      yield bytes
-    }
-  }
-
-  private lastContentSeq(unit: number): number {
-    return NewestSeqSchema.parse(this.prepared("SELECT max(seq) AS seq FROM versions WHERE unit = ? AND kind != 'delete'").get(unit)).seq ?? -1
-  }
-
-  /** The size a file unit has as of its last version holding content. */
-  private contentSize(unit: number): number {
-    const versions = SizedVersionSchema.array().parse(this.prepared("SELECT kind, size FROM versions WHERE unit = ? ORDER BY seq").all(unit))
-    let size = 0
-    for (const version of versions) if (version.kind !== "delete") size = version.size
-    return size
   }
 
 }

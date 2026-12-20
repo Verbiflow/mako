@@ -9,7 +9,7 @@ import { mergeWriters, SessionWritersSchema } from "./record-writers.js"
 import { beginWriting } from "./providers/sqlite-busy.js"
 import { atOnce, type Steps } from "./slices.js"
 import { Blob, type SessionLayout, SessionLayoutSchema, SessionRowSchema, VersionKindSchema, WRITERS } from "./record-units.js"
-import { type CaptureIntent, type CaptureReport, RecordStoreCore, STORE_WRITE_WAIT_MS } from "./record-store-core.js"
+import { type CaptureIntent, type CaptureReport, ChunkPlaceSchema, RecordStoreCore, STORE_WRITE_WAIT_MS } from "./record-store-core.js"
 
 /**
  * The record store's side of crossing between stores (`record-sync.ts` drives it): what it exports of a session and
@@ -140,7 +140,6 @@ const EMPTY_VERSION: Omit<z.infer<typeof ExportVersionSchema>, "at"> = { seq: 0,
 /** Units a remote numbers apart from this store (`rebased`, `setAside`): what it's known to hold, in this store's numbers, and the shift. */
 const ShiftedUnitSchema = z.lazy(() => z.object({ key: z.string(), head: z.number(), shift: z.number() }))
 const RemoteHeadSchema = z.lazy(() => z.object({ head: z.number() }).optional())
-export const ChunkPlaceSchema = z.object({ pack: z.number(), offset: z.number(), stored: z.number(), size: z.number(), codec: z.union([z.literal(0), z.literal(1)]) })
 
 /** The units a newest-only store's export numbered past a gap, by `<remote>\n<session>\n<unit key>`: the remote's number for the first version it sent, and the shift from this store's numbers. */
 type Renumbered = { from: number; shift: number }
