@@ -1,6 +1,6 @@
 import { StoppableWorker } from "../base/worker-stop.js"
 import { z } from "zod"
-import { ThreadFileHistorySchema, type ThreadFileHistory } from "@mako/protocol"
+import { ThreadFileHistorySchema, type ThreadFileHistory } from "@mako/protocol/attribution"
 import type { FileResolution, MovedPaths } from "../contracts/file-references.js"
 import type { ChangeUsage, ThreadChangeSummary } from "../contracts/thread-changes.js"
 import { TurnChangesSchema, type TurnChanges } from "../contracts/turn-changes.js"
