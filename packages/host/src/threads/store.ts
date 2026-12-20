@@ -5,7 +5,7 @@ import { ReportActionSchema, ReportActionTargetSchema, ReportDispositionSchema, 
 import { createHash, randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, renameSync } from "node:fs"
 import { FileLockBusyError, withFileLock, withFileLockSync } from "../base/file-lock.js"
-import { realPath, sameFolder } from "../base/real-folders.js"
+import { realPath } from "../base/real-folders.js"
 import { dirname, join } from "node:path"
 import { DatabaseSync, type SQLOutputValue, type StatementSync } from "node:sqlite"
 import { z } from "zod"
@@ -1212,6 +1212,12 @@ export class ThreadStore {
   private edgeOfRecord = new Map<string, ThreadParent | undefined>()
   /** Worktree inputs survive unrelated local commits; worktree/alias changes and foreign commits invalidate. */
   private worktreesSeen: ThreadWorktree[] | undefined
+  /**
+   * Each worktree row's folder as the file system names it (`realPath`), resolved once until this store writes a
+   * worktree: a move's check resolved every row again for each asked path, 75 to 254 ms a check of 300 rows, with holds
+   * of 2.85 s, for every Thread at work every 30 s (2026-12-20).
+   */
+  private readonly worktreeFolders = new Map<string, string>()
   /** Who hears this device's worktrees change here (`onWorktrees`). */
   private readonly worktreeListeners = new Set<() => void>()
   private changeSeq = 0
@@ -3380,6 +3386,7 @@ export class ThreadStore {
 
   private worktreesMoved(): void {
     this.forgetWorktrees()
+    this.worktreeFolders.clear()
     for (const listener of this.worktreeListeners) listener()
   }
 
@@ -3451,10 +3458,19 @@ export class ThreadStore {
     ) SELECT 1 FROM thread_places WHERE place_thread IN owners OR thread_id IN owners LIMIT 1`).get(owner)
     if (owner !== thread || shared) throw new SharedMovePlaceError()
     if (!paths.length) return
-    const rows = this.worktrees()
-    const own = rows.filter(row => row.thread === owner)
-    const changed = own.length > 0 && (own.length !== paths.length || own.some(row => !paths.some(path => sameFolder(path, row.path))))
-    if (changed || rows.some(row => row.thread !== owner && paths.some(path => sameFolder(path, row.path))))
+    // The asked folders are resolved once and each row's comes from `worktreeFolders`, so no row touches the disk.
+    const asked = new Set(paths.map(path => realPath(path)))
+    let own = 0
+    let changed = false
+    for (const row of this.worktrees()) {
+      const named = asked.has(this.worktreeFolder(row.path))
+      if (row.thread !== owner) changed ||= named
+      else {
+        own += 1
+        changed ||= !named
+      }
+    }
+    if (changed || (own > 0 && own !== paths.length))
       throw new Error("The Thread’s worktree changed. Continue on its current device and check its project before moving it.")
   }
 
@@ -5497,6 +5513,7 @@ export class ThreadStore {
    */
   private keepOneWorktreePerThread(): void {
     this.forgetWorktrees()
+    this.worktreeFolders.clear()
     const seen = new Set<string>()
     for (const found of this.db.prepare("SELECT path, thread_id, device_id FROM thread_worktrees ORDER BY created_at").all()) {
       const row = z.object({ path: z.string(), thread_id: z.string(), device_id: z.string() }).parse(found)
@@ -5887,9 +5904,18 @@ export class ThreadStore {
     if (external) this.forgetWorktrees()
   }
 
-  /** This device's worktrees may have changed: read again at the next ask. */
+  /**
+   * This device's worktrees may have changed: read again at the next ask. Their resolved folders stay through another
+   * process's commit, which changes no folder on disk: only this store's own worktree writes let them go.
+   */
   private forgetWorktrees(): void {
     this.worktreesSeen = undefined
+  }
+
+  private worktreeFolder(path: string): string {
+    let folder = this.worktreeFolders.get(path)
+    if (folder === undefined) this.worktreeFolders.set(path, folder = realPath(path))
+    return folder
   }
 
   private remember(key: string, placed: ThreadPlacement): void {
