@@ -28,7 +28,6 @@ import { z } from "zod"
 import { FinRequirementsSchema, type FinRequirement } from "../contracts/fin-requirements.js"
 import { bindGates, evidence, GateSchema, MergeChecks, sameRequirements, type Gate } from "./fin-requirements.js"
 import type { MoveTree, TreePlace } from "@mako/protocol/moves"
-import { homedir } from "node:os"
 import { ACCESS_TIER_NAMES, accessModeId, sessionAccessTier, type AccessTier } from "../contracts/access.js"
 import {
   asideWords,
@@ -198,7 +197,7 @@ import { isMakoNote, SessionIdSchema, ThreadIdSchema, type Actor, type SessionId
 import { threadHandle } from "../contracts/thread-handles.js"
 import { projectFolder } from "../contracts/worktree-paths.js"
 import { continuationsSpent, continueTurnPrompt, crashedChildTurn, CUT_BY, RESTART_CHAIN, STRANDED_AFTER_MS, strandedTurn } from "../contracts/turn-continuation.js"
-import { uniqueName, type KeptAnswer, type KeptMark, type KeptPullWake, type QueuedSpawn, type ThreadCatalog, type ThreadStore } from "../threads/index.js"
+import { uniqueName, type KeptAnswer, type KeptMark, type QueuedSpawn, type ThreadCatalog, type ThreadStore } from "../threads/index.js"
 import { AgentRuns, lastStep, type ProcessReads, type RunEnd } from "./agent-runs.js"
 import { holdOf, keepsLine, nextInLine } from "../contracts/request-hold.js"
 import { foldList, foldShiver } from "./agent-list-fold.js"
@@ -217,18 +216,19 @@ import type { ConversationChildren } from "./live-runtime.js"
 import { macLoad, type MacLoad, type MacReading } from "./mac-capacity.js"
 import { FinMoves } from "./fin-moves.js"
 import type { TurnReply } from "./live-goals.js"
-import { PULL_WATCH_EVERY_MS, PullWatch, type PullWait } from "./pull-watch.js"
+import { PULL_WATCH_EVERY_MS, PullWatch } from "./pull-watch.js"
+import { MET_WORDS_MAX, pullWaitReports, PullWaits, waitedPull } from "./agent-pull-waits.js"
 import { QuietWatch } from "./fin-quiet.js"
 import { UnwaitedWork, type LeftWork } from "./unwaited-work.js"
 import { statedWrites } from "@mako/sessions/tool-effects"
 import { FinCollisions, type Mate } from "./fin-collisions.js"
 import { FinScopeDrift } from "./fin-scope-drift.js"
-import { noteLine } from "./agent-tool-compact.js"
+import { clipped, noteLine } from "./agent-tool-compact.js"
 import { LimitMoves, waitsOnLimit } from "./limit-moves.js"
 import { APEX_PREFIX, APEX_SENDS_PER_HOUR, ApexMessages, HOUR_MS, REPLY_PREFIX, THREAD_PREFIX } from "./apex-messages.js"
 import type { ToolEffects } from "@mako/sessions/tool-effects"
 import { TurnWaits } from "./turn-waits.js"
-import { SHIVER_STEPS_MAX, SHIVER_WAIT, shiverWaitNote, shiverWaitSeconds, turnWaitItemKey, turnWaitItemWords, turnWaitDescription, turnWaitLine, turnWaitMet, turnWaitMovedNote, type ShiverFin, type TurnWait, type TurnWaitItem, type TurnWaitLine } from "../contracts/turn-waits.js"
+import { SHIVER_STEPS_MAX, SHIVER_WAIT, shiverWaitNote, shiverWaitSeconds, turnWaitItemKey, turnWaitItemWords, turnWaitDescription, turnWaitLine, turnWaitMovedNote, type ShiverFin, type TurnWait, type TurnWaitItem, type TurnWaitLine } from "../contracts/turn-waits.js"
 import { AFTER_WAIT, type TurnWaitInput, type TurnWaitResult } from "../contracts/thread-tools.js"
 import { AgentPlaces, placeName, type AwayRefused, type NoticePost, type OutboxNotice, type PlacedAsk, type PlaceLink, type ResolvedPlace, type TreeAccount } from "./agent-places.js"
 import { baseBranch, checkedFinSource, type FinSourceStart } from "./fin-source.js"
@@ -241,7 +241,7 @@ import { ApexCloudFinCallSchema, ApexFinCallSchema, type ApexFinCall } from "@ma
 import { apiRunUnreachable, ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
 import { boundTreeOf, turnKey } from "./api-runs.js"
 import { agoWords, placeWords, type AccountApex, type MailAccount } from "./apex-mail.js"
-import { pullStandingOutcome, pullWakeNote, type PullOutcome, type PullReading, type PullWaitUntil } from "../contracts/pull-waits.js"
+import { pullStandingOutcome, pullWakeNote, type PullReading } from "../contracts/pull-waits.js"
 import type { PullTarget as ReadTarget } from "../git/index.js"
 import { localWords } from "@mako/protocol/computer-words"
 import { PollAnswers, turnOf } from "../base/poll-answers.js"
@@ -286,11 +286,8 @@ function unfinishedSummary(words: string): string {
 }
 /** How long a message waits for a Fin's session to finish reopening before it's refused: half a door's wait. */
 const SWITCH_WAIT_MS = WAIT_LIMIT_MS / 2
-/** Who a pull request's outcome reaches its Fin as: Mako, never the person. */
-const PULL_WATCH_ACTOR: Actor = { kind: "service", name: "pull-watch" }
 /** Who tells a stacked Fin its base branch moved (`Agents.baseMoved`): Mako, as it tells an Apex of its Shiver, drawn as its line. */
 const BASE_WATCH_ACTOR: Actor = { kind: "service", name: "apex" }
-/** Whether a message is Mako's note of a pull request's outcome. */
 /** What a turn took: the request that began it and those steered into it, unless they were refused. */
 function inputsOf(request: string, actions: readonly LiveAction[] | undefined): string[] {
   const steered = (actions ?? []).flatMap(({ input, state }) => {
@@ -301,19 +298,6 @@ function inputsOf(request: string, actions: readonly LiveAction[] | undefined): 
 }
 
 const TURN_WAIT_ACTOR: Actor = { kind: "service", name: "turn-wait" }
-/** A pull request's key in PullWatch for a turn wait's item, so its outcome goes to the wait (`pullOutcome`). */
-const TURN_WAIT_PULL = "turn-wait:"
-/** The client key of the wait Mako arms after a wait on checks fired on a failure mid-run (`armSettles`). */
-const SETTLES_KEY = "mako settles"
-/** What a wait's note adds when Mako waits on for the rest of the run: GitHub reruns a failed job only once it's over. */
-const SETTLES_WORDS = "Mako wakes you again once they finish; a wait of your own replaces that."
-/** The longest an item's words are kept (`TurnWaitSchema.met`). */
-const MET_WORDS_MAX = 400
-
-/** `text` cut to `max` characters, an ellipsis saying so. */
-function clipped(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text
-}
 
 function firstLine(text: string): string {
   const line = text.trim().split("\n", 1)[0] ?? ""
@@ -329,6 +313,7 @@ function isTurnWaitNote(request: Pick<LiveRequest, "actor">): boolean {
   return request.actor?.kind === "service" && request.actor.name === "turn-wait"
 }
 
+/** Whether a message is Mako's note of a pull request's outcome. */
 function isPullNote(request: Pick<LiveRequest, "actor">): boolean {
   return request.actor?.kind === "service" && request.actor.name === "pull-watch"
 }
@@ -777,7 +762,7 @@ const PLACED_CEILING: AccessTier = "auto"
 type LeadTuning = NonNullable<AgentsPlaceInput["lead"]>
 
 /** What a spawn the running budget holds keeps, so the host that drains it starts what was asked. */
-interface QueuedStart {
+export interface QueuedStart {
   /** Its Apex, under the key queued spawns were stored with. */
   lead: Apex
   input: AgentsStartInput
@@ -1163,6 +1148,8 @@ export class Agents implements AgentOperations, ConversationChildren {
   private readonly roomDemand: JobDemand
   /** The pull requests Fins' latest reports say they wait on, read until each outcome wakes its Fin. */
   private readonly merges = new MergeChecks()
+  /** The pull requests Fins and turns wait on, and what each outcome does (`PullWaits`). */
+  private readonly pullWaits: PullWaits
   readonly pulls: PullWatch
   private readonly stopPullWatch: () => void
   /** Fins that read as working and do nothing, each tree on one deadline (`QuietWatch`). */
@@ -1401,10 +1388,28 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.stopFinishedSweep = deps.jobs.every(FINISHED_SWEEP_JOB, FINISHED_SWEEP_MS, async () => { await this.closeFinished() }, { needs: [this.finishedDemand] })
     const read = deps.readPull
     const watching = deps.jobs.demand("pull requests Fins wait on")
+    this.pullWaits = new PullWaits({
+      store: () => this.store(),
+      live: deps.live,
+      now: () => this.now(),
+      archived: deps.archived,
+      readPull: deps.readPull,
+      gatedStarts: () => this.gatedStarts(),
+      latestOf: (child) => this.latestOf(child),
+      latest: () => this.latest,
+      merges: this.merges,
+      drain: () => this.drain(),
+      sync: () => this.sync(),
+      stateOf: (edge) => this.stateOf(edge),
+      conversationOf: (thread) => this.conversationOf(thread),
+      deliver: (edge, request, text, attachments, actor, want, automatic) => this.deliver(edge, request, text, attachments, actor, want, automatic),
+      turnWaits: () => this.turnWaits,
+      refresh: () => this.pulls.refresh(),
+    })
     this.pulls = new PullWatch({
-      waits: () => (read ? this.pullWaits() : []),
+      waits: () => (read ? this.pullWaits.waits() : []),
       read: (target) => read!(target),
-      fire: (wait, outcome, note, head) => this.pullOutcome(wait, outcome, note, head),
+      fire: (wait, outcome, note, head) => this.pullWaits.outcome(wait, outcome, note, head),
       watching: (on) => watching.set(on),
       now: () => this.now(),
     })
@@ -1612,7 +1617,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     // So is a pull request's outcome, claimed once, under the request it was kept with, if its wait still holds.
     for (const kept of store.undeliveredPullWakes()) {
       const edge = edges.of(kept.child)
-      if (edge) void this.sendPullWake(edge, kept)
+      if (edge) void this.pullWaits.sendWake(edge, kept)
     }
     // So is another Apex's reply to a message, kept and not yet in its sender's queue.
     this.messages.resumeApexMessages(store)
@@ -4465,7 +4470,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       const pull = waitedPull(wait)
       if (!pull) return { wait, state: "unsupported", why: "No valid PR target; use its URL or owner/repo#number. No automatic wake was registered." }
       if (!this.deps.readPull) return { wait, state: "unavailable", why: "This host has no PR reader; no automatic wake was registered. Keep an explicit outcome owner or arrange a verified external notification." }
-      if (!this.pullWaitHolds(edge.child, report.id, pull.key)) return { wait, state: "inactive", why: "This is no longer the Fin's current open wait; no new wake was registered." }
+      if (!this.pullWaits.holds(edge.child, report.id, pull.key)) return { wait, state: "inactive", why: "This is no longer the Fin's current open wait; no new wake was registered." }
       const retained = pullWaitReports(this.store()!.reportsOf(edge.child), pull.key)
       const prefix = `pull-wake:${edge.child}:${retained[0].id}:${pull.key}:observation:`
       if (claimed.some(({ wait: key }) => key.startsWith(prefix) || retained.some((entry) => key === `pull-wake:${edge.child}:${entry.id}:${pull.key}`))) return { wait, state: "claimed", why: "An observed outcome has a durable delivery claim; this does not prove the Fin has heard it. Equivalent narration retains the dependency. New observations have separate claims; legacy claims without a cursor require withdrawing and re-registering the wait to re-arm it." }
@@ -5216,203 +5221,6 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /**
-   * What the pull request watch reads: each open Fin's retained dependencies (`waitingOn`). Equivalent narration
-   * keeps their first registration; claims deduplicate head/check observations. Failed, stopped and archived Fins wait on nothing.
-   */
-  private pullWaits(): PullWait[] {
-    const entries = this.gatedStarts().flatMap(queued => {
-      return (queued.after ?? []).flatMap(({ gate }) => {
-        if (!gate || gate.need.kind !== "merge") return []
-        const { url } = gate.need
-        const latest = this.latestOf(gate.child)
-        if (latest?.status !== "done" || latest.implicit || !latest.artifacts?.some(item => item.kind === "pull-request" && item.ref === url)) return []
-        const conversation = this.conversationOf(gate.child)
-        return [{ gate, latest, cwd: (conversation && this.deps.live.session(conversation)?.cwd) || homedir() }]
-      })
-    })
-    return [...this.finPullWaits(), ...this.turnPullWaits(), ...this.merges.waits(entries, () => void this.drain())]
-  }
-
-  /**
-   * The pull requests turns' armed waits name, keyed apart from Fins' (`TURN_WAIT_PULL`) so an outcome meets the wait,
-   * never a Fin's report: read with the same cadence and the same outcomes (`pullOutcome`). A bare `#412` is read in the
-   * waiting conversation's folder.
-   */
-  private turnPullWaits(): PullWait[] {
-    const store = this.store()
-    if (!store) return []
-    return store.armedTurnWaits().flatMap((wait) => wait.items.flatMap((item): PullWait[] => {
-      if (item.kind !== "pull" || wait.met[turnWaitItemKey(item)] !== undefined) return []
-      const ref = pullRef(item.pull)
-      if (!ref) return []
-      const cwd = this.deps.live.session(wait.conversation)?.cwd || homedir()
-      return [{
-        key: `${TURN_WAIT_PULL}${wait.id}:${item.pull}:${item.until ?? ""}`,
-        child: wait.thread,
-        report: wait.id,
-        pullKey: item.pull,
-        since: wait.createdAt,
-        pull: item.pull,
-        target: { key: ref.repository ? item.pull : `${item.pull}@${cwd}`, ...(ref.repository && { repository: ref.repository }), number: ref.number, cwd },
-        ...(item.until && { until: item.until }),
-        ...(wait.failedOn !== undefined && { failedOn: wait.failedOn }),
-      }]
-    }))
-  }
-
-  private finPullWaits(): PullWait[] {
-    const store = this.store()
-    if (!store) return []
-    this.sync()
-    const edges = store.edges()
-    const open = [...this.latest.values()].flatMap((report) => {
-      if (report.status === "failed" || !report.waitingOn?.some((item) => item.kind === "pull-request")) return []
-      const edge = edges.of(report.child)
-      if (!edge || edgeStopped(edge)) return []
-      const conversation = this.conversationOf(edge.child)
-      if (conversation && this.deps.archived?.(conversation)) return []
-      return [{ edge, report, conversation }]
-    })
-    if (!open.length) return []
-    return open.flatMap(({ edge, report, conversation }) => {
-      const reports = store.reportsOf(edge.child)
-      const claimed = store.pullWakesFor(edge.child)
-      const stopped = new Set((conversation ? this.deps.live.held(conversation)?.requests ?? [] : []).filter((request) => request.pause === "stop").map((request) => request.id))
-      return report.waitingOn!.flatMap((item): PullWait[] => {
-        const pull = waitedPull(item)
-        if (!pull) return []
-        const retained = pullWaitReports(reports, pull.key)
-        const anchor = retained[0]
-        if (!anchor) return []
-        // A direct Stop can hold a journal note without closing the delegation. Its latch also pauses this watch.
-        if (claimed.some((wake) => stopped.has(wake.request) && wake.pull === pull.key && retained.some((entry) => entry.id === wake.report))) return []
-        // Older builds kept no observation cursor. Preserve their still-live claim rather than replaying an unknown outcome.
-        if (claimed.some((wake) => wake.obsolete === undefined && retained.some((entry) => wake.wait === `pull-wake:${edge.child}:${entry.id}:${pull.key}`))) return []
-        const key = `pull-wake:${edge.child}:${anchor.id}:${pull.key}`
-        const cwd = (conversation && this.deps.live.session(conversation)?.cwd) || homedir()
-        return [{
-          key,
-          child: edge.child,
-          report: anchor.id,
-          pullKey: pull.key,
-          since: anchor.at,
-          pull: pull.repository ? `${pull.repository}#${pull.number}` : `#${pull.number}`,
-          target: { key: pull.repository ? pull.key : `${pull.key}@${cwd}`, ...(pull.repository && { repository: pull.repository }), number: pull.number, cwd },
-          ...(pull.until && { until: pull.until }),
-        }]
-      })
-    })
-  }
-
-  /**
-   * Whether a Fin still waits on a pull request as one report named it: its delegation open, its Thread not archived
-   * nor stopped, and every report since the original still names the same pull request and condition. Read before a claim, before
-   * it's handed to delivery, and at its handoff (`admits`), since a report or a stop can come between any two.
-   */
-  private pullWaitHolds(child: string, report: string, pull: string): boolean {
-    const store = this.store()
-    const edge = store?.edges().of(child)
-    // A Fin closed as finished still waits on what it named: only a stop, an archive or its own later word ends a wait.
-    if (!store || !edge || edgeStopped(edge)) return false
-    const conversation = this.conversationOf(child)
-    if (conversation && this.deps.archived?.(conversation)) return false
-    const state = this.stateOf(edge)
-    if (state.kind === "ended" && state.outcome === "stopped") return false
-    return pullWaitReports(store.reportsOf(child), pull).some((entry) => entry.id === report)
-  }
-
-  /** A pull request's outcome: claimed once per retained dependency and observation, then sent as Mako's note. */
-  private async pullOutcome(wait: PullWait, outcome: PullOutcome, note: string, head?: string): Promise<void> {
-    if (wait.key.startsWith(TURN_WAIT_PULL)) return this.turnPullMet(wait, outcome, note, head)
-    const store = this.store()
-    const edge = store?.edges().of(wait.child)
-    if (!store || !edge || !this.pullWaitHolds(wait.child, wait.report, wait.pullKey)) return
-    const key = wait.observation ? `${wait.key}:observation:${wait.observation}` : wait.key
-    const { wake, claimed } = store.claimPullWake({
-      wait: key,
-      child: ThreadIdSchema.parse(wait.child),
-      report: wait.report,
-      pull: wait.pullKey,
-      // Informational wakes keep the existing storage tag for older hosts; their notes and cursors say what happened. A
-      // merge queue's removal, or its block, is kept as a failure: the land failed, and the note says why.
-      outcome: outcome.kind === "no-checks" || outcome.kind === "incomplete" || outcome.kind === "unreadable" ? "settled" : outcome.kind === "dequeued" || outcome.kind === "blocked" ? "failed" : outcome.kind,
-      request: namedUuid(`${key}:${outcome.kind}`),
-      text: note,
-      at: this.now(),
-    })
-    if (claimed) {
-      hostLog("agents", "pull request outcome", { wait: wait.key, child: wait.child, outcome: outcome.kind })
-      await this.sendPullWake(edge, wake)
-    }
-  }
-
-  /**
-   * A turn wait's pull request had an outcome: its item is met with what happened. A wait on checks that a failure
-   * fires while others still run says which, and Mako waits on for the rest of that run (`armSettles`).
-   */
-  private turnPullMet(wait: PullWait, outcome: PullOutcome, note: string, head: string | undefined): void {
-    const armed = this.store()?.turnWait(wait.report)
-    const item = armed?.state === "armed" ? armed.items.find((each): each is Extract<TurnWaitItem, { kind: "pull" }> => each.kind === "pull" && each.pull === wait.pullKey && each.until === wait.until) : undefined
-    if (!armed || !item) return
-    // The note says "Mako: PR acme/app#371 checks settled: …"; the wait's line names the pull request already.
-    const said = note.startsWith("Mako: PR ") ? note.slice("Mako: PR ".length) : note
-    const words = said.startsWith(`${wait.pull} `) ? said.slice(wait.pull.length + 1) : said
-    const key = turnWaitItemKey(item)
-    const midRun = outcome.kind === "failed" && outcome.running > 0 && item.until === "checks"
-    const settles = midRun && turnWaitMet({ ...armed, met: { ...armed.met, [key]: { at: this.now(), words } } })
-    this.turnWaits.met(armed.id, item, clipped(settles ? `${words} ${SETTLES_WORDS}` : words, MET_WORDS_MAX))
-    if (settles && this.store()?.turnWait(armed.id)?.state === "fired") this.armSettles(armed, item, head)
-  }
-
-  /**
-   * After a wait on a pull request's checks fired on a failure while others still ran, Mako waits on for the rest of
-   * that run: GitHub reruns a failed job only once the whole run has finished, and agents woken mid-run armed a timer,
-   * or the same wait, which the same failure woke at once (37 of 49 such wakes in one person's waits, 2026-12-10). On the head
-   * that failed only every check finishing meets it (`failedOn`); a push starts over. The agent's own next wait
-   * replaces it, as any wait does.
-   */
-  private armSettles(fired: TurnWait, item: Extract<TurnWaitItem, { kind: "pull" }>, head: string | undefined): void {
-    const armed = this.turnWaits.arm({
-      conversation: fired.conversation,
-      thread: fired.thread,
-      clientKey: `${SETTLES_KEY}\0${fired.id}`,
-      description: `Waiting for the rest of ${item.pull}'s checks`,
-      items: [{ kind: "pull", pull: item.pull, until: "checks" }],
-      failedOn: head ?? "",
-    })
-    if ("wait" in armed) hostLog("waits", "waiting on for the rest of a run", { wait: armed.wait.id, after: fired.id, pull: item.pull })
-  }
-
-  /**
-   * Mako's note of a pull request's outcome into the Fin that waits on it, never its Apex: a finished Fin takes it as
-   * its next turn, a working one after its turn. It never reopens, resumes or takes over a stopped Fin, and its handoff
-   * reads the wait again (`admits`); one whose wait no longer holds is retired, never sent. One the Fin's
-   * conversation couldn't take waits in the store for the next start (`undeliveredPullWakes`).
-   */
-  private async sendPullWake(edge: ThreadParent, kept: KeptPullWake): Promise<void> {
-    const store = this.store()!
-    if (!this.pullWaitHolds(kept.child, kept.report, kept.pull)) return this.retirePullWake(kept)
-    let sent: Delivered | AgentRefused
-    try {
-      sent = await this.deliver(edge, kept.request, kept.text, [], PULL_WATCH_ACTOR, "queue", true)
-    } catch (error) {
-      sent = { refused: "unavailable", why: errorMessage({ error }) }
-    }
-    if ("refused" in sent) {
-      hostWarn("agents", "a pull request's outcome didn't reach its Fin; the next start sends it", { op: edge.op, wait: kept.wait, refused: sent.refused })
-      return
-    }
-    store.markPullWakeDelivered(kept.wait, { at: this.now(), delivery: sent.delivery })
-    hostLog("agents", "pull request wake", { op: edge.op, wait: kept.wait, outcome: kept.outcome, delivery: sent.delivery, ...(sent.deduped && { deduped: true }) })
-    this.pulls.refresh()
-  }
-
-  private retirePullWake(kept: KeptPullWake): void {
-    this.store()?.retirePullWake(kept.wait, this.now())
-    hostLog("agents", "pull request wake retired", { child: kept.child, wait: kept.wait, outcome: kept.outcome })
-  }
-
-  /**
    * A Fin's turn ended, and with it maybe its branch moved: each open Fin stacked on that branch (`workspace.base`) whose
    * branch no longer holds the branch's tip hears it once a tip, queued after its turn, with what moved and whether the
    * base was rewritten. Read from Git's refs alone: a worktree's branches are every checkout's, so nothing is fetched.
@@ -5445,8 +5253,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     const child = this.childOfConversation(conversation)
     const kept = child ? this.store()?.pullWakeOfRequest(child, request.id) : undefined
     if (!kept || kept.obsolete !== undefined) return false
-    if (this.pullWaitHolds(kept.child, kept.report, kept.pull)) return true
-    this.retirePullWake(kept)
+    if (this.pullWaits.holds(kept.child, kept.report, kept.pull)) return true
+    this.pullWaits.retireWake(kept)
     return false
   }
 
@@ -5584,7 +5392,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       const ref = pullRef(on.pull)
       if (!ref) return { refused: "invalid", why: `${on.pull} isn't a pull request: name it as owner/name#412, #412 or its URL.` }
       const item: Extract<TurnWaitItem, { kind: "pull" }> = { kind: "pull", pull: pullKey(ref), ...(on.until && { until: on.until }) }
-      const reading = await this.readPullOnce(item, conversation)
+      const reading = await this.pullWaits.readOnce(item, conversation)
       if (reading?.state === "closed") return { refused: "never", why: `${item.pull} was closed without merging, so nothing more will happen on it.` }
       if (reading?.state === "merged") {
         if (item.until !== "merge") return { refused: "never", why: `${item.pull} is merged already: its checks and reviews won't change now.` }
@@ -5710,19 +5518,6 @@ export class Agents implements AgentOperations, ConversationChildren {
           if (!watching) this.turnWaits.met(wait.id, item, `the ${item.tier} check ended while this Thread was moving; app_check with tier "${item.tier}" reads how`)
         })
       }
-  }
-
-  /** A pull request's state as a wait arms on it; nothing when it can't be read now, which refuses nothing. */
-  private async readPullOnce(item: Extract<TurnWaitItem, { kind: "pull" }>, conversation: string): Promise<PullReading | null | undefined> {
-    const read = this.deps.readPull
-    const ref = pullRef(item.pull)
-    if (!read || !ref) return undefined
-    const cwd = this.deps.live.session(conversation)?.cwd || homedir()
-    try {
-      return await read({ ...(ref.repository && { repository: ref.repository }), number: ref.number, cwd })
-    } catch {
-      return undefined
-    }
   }
 
   /**
@@ -10976,25 +10771,6 @@ function queuedLead(record: string): z.infer<typeof QueuedLeadSchema> | undefine
   }
 }
 
-/** Consecutive reports retaining the same dependency and condition share its first registration, in durable store order. */
-function pullWaitReports(reports: Report[], key: string): Report[] {
-  const latest = reports.at(-1)
-  const current = latest?.status !== "failed" && latest?.waitingOn?.flatMap((item) => waitedPull(item) ?? []).find((pull) => pull.key === key)
-  if (!current) return []
-  let first = reports.length - 1
-  while (first >= 0) {
-    const report = reports[first]
-    const retained = report.status !== "failed" && report.waitingOn?.some((item) => {
-      const pull = waitedPull(item)
-      return pull?.key === key && pull.until === current.until
-    })
-    if (!retained) break
-    first -= 1
-  }
-  return reports.slice(first + 1)
-}
-
-/** A pull request a report waits on, by repository and number; undefined for another kind or an invalid reference. */
 /** A listed Fin waiting on its Apex: a question or action open, blocked, or ended with a decision. */
 function needsApex(strip: AgentStrip): boolean {
   const { state } = strip
@@ -11052,15 +10828,6 @@ function unconfirmedDelivery(name: string): Delivered {
 /** The message a request ID went as: the one it was folded into when it went (`LiveRequest.joined`), else its own. */
 function sentAs(requests: readonly LiveRequest[], id: string): LiveRequest | undefined {
   return requests.find((request) => request.joined?.some((joined) => joined.id === id)) ?? requests.find((request) => request.id === id)
-}
-
-function waitedPull(item: WaitingOn): { key: string; repository?: string; number: number; until?: PullWaitUntil } | undefined {
-  if (item.kind !== "pull-request") return undefined
-  const ref = pullRef(item.ref)
-  const repository = item.repository ?? ref?.repository
-  const number = item.number ?? ref?.number
-  if (number === undefined) return undefined
-  return { key: pullKey({ number, ...(repository && { repository }) }), ...(repository && { repository }), number, ...(item.until && { until: item.until }) }
 }
 
 function waitingItem(item: WaitingOn): WaitingOn {

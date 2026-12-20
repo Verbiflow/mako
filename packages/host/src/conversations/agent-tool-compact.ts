@@ -173,3 +173,8 @@ export function noteLine(text: string, max: number): string {
   const sentence = /^(.+?[.!?])(?:\s|$)/.exec(flat)?.[1] ?? flat
   return sentence.length > max ? `${sentence.slice(0, max - 1).trimEnd()}…` : sentence
 }
+
+/** `text` cut to `max` characters, an ellipsis saying so. */
+export function clipped(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text
+}
