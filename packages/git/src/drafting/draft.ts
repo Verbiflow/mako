@@ -144,7 +144,7 @@ export async function commitDraft(repository: Repository, draft: CommitDraft, me
   const { snapshot } = draft
   return repository.write(async () => {
     try {
-      if (repository.operation()) throw new GitError({ message: "Finish the current merge, rebase, or cherry-pick before committing a draft." })
+      if (await repository.operation()) throw new GitError({ message: "Finish the current merge, rebase, or cherry-pick before committing a draft." })
       await verifyRefs(repository, snapshot)
       if (snapshot.scope === "working-tree") {
         await verifyFiles(repository, snapshot)
