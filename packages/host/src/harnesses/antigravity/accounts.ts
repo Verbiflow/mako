@@ -1,11 +1,11 @@
 import { existsSync } from "node:fs"
-import { mkdir, readdir, readFile, rm, stat } from "node:fs/promises"
+import { readdir, readFile, rm, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, join } from "node:path"
 import { z } from "zod"
 import { AGY_CLI_DATA, AGY_RUNS, agyDataDirectory, agySignInDirectory } from "@mako/sessions"
 import { cloudKeyPayload, isApiKeyAccount, withApiKeyAccounts } from "../api-key-accounts.js"
-import { cleanAccountName, credentialFingerprint, KeyTokens, loginPending, markLoginPending, type AccountRoot } from "../accounts-common.js"
+import { cleanAccountName, credentialFingerprint, KeyTokens, loginPending, type AccountRoot } from "../accounts-common.js"
 import type { AccountLoginLaunch, AccountLoginTarget } from "../account-capability.js"
 import type { Secrets } from "../../base/secrets.js"
 import type { CloudSignInCapability } from "../cloud-sign-in.js"
@@ -137,16 +137,12 @@ async function prepareAccountLogin(root: AccountRoot, { name, renew, kind: asked
   const dir = root.dir("antigravity", account)
   let kind: AgyAccountKind | undefined
   if (renew) {
-    if (!existsSync(dir)) throw new Error("That Antigravity account is gone. Refresh to see your accounts.")
-    kind = await readAccountKind(dir)
+    kind = await readAccountKind(await root.renewal("antigravity", account, "Antigravity"))
   } else {
     // What the person typed is checked before anything is made.
     kind = asked && await accountKind(asked.id, asked.fields)
-    await mkdir(root.provider("antigravity"), { recursive: true, mode: 0o700 })
-    await mkdir(dir, { mode: 0o700 })
-    await markLoginPending(dir).then(() => kind && writeAccountKind(dir, kind)).catch(async (error) => {
-      await rm(dir, { recursive: true, force: true })
-      throw error
+    await root.started("antigravity", account, async (made) => {
+      if (kind) await writeAccountKind(made, kind)
     })
   }
   const env = { ...kindEnv(kind, await signInEnv(account, base), base), AGY_CLI_DISABLE_AUTO_UPDATE: "true" }

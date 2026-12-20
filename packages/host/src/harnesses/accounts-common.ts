@@ -161,6 +161,30 @@ export class AccountRoot {
     return join(this.provider(provider), name)
   }
 
+  /** The folder of an account being signed in again; refused when it was removed since the list was read. */
+  async renewal(provider: string, name: string, label: string): Promise<string> {
+    const dir = this.dir(provider, name)
+    if (!(await stat(dir).then(() => true, () => false))) throw new Error(`That ${label} account is gone. Refresh to see your accounts.`)
+    return dir
+  }
+
+  /**
+   * A new account's folder, made for its sign-in, marked pending until that finishes (`markLoginPending`), then
+   * `prepare`d. A failure on the way removes it, so a sign-in that never started leaves no account behind.
+   */
+  async started<T>(provider: string, name: string, prepare: (dir: string) => Promise<T>): Promise<T> {
+    const dir = this.dir(provider, cleanAccountName(name))
+    await mkdir(this.provider(provider), { recursive: true, mode: 0o700 })
+    await mkdir(dir, { mode: 0o700 })
+    try {
+      await markLoginPending(dir)
+      return await prepare(dir)
+    } catch (error) {
+      await rm(dir, { recursive: true, force: true })
+      throw error
+    }
+  }
+
   /** Where running work's leases are, one file per host. */
   get holds(): string {
     return join(this.path, "holds")
