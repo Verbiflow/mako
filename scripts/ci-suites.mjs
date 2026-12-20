@@ -90,6 +90,9 @@ const SUITES = [
   // alone on a Mac in the seconds here.
   [45, "test:storage-settings-ui", MAC],
   [15, "test:saved-worktree-ui", MAC],
+  // A diagram renders, remounts and recovers from invalid source, with and without intersection notifications. It
+  // needed a dev URL passed in until it served its page itself (2026-12-20).
+  [12, "test:diagram-ui", MAC],
   // Quarantined on main until 2026-12-09, and each failure there was the product's. page-fit-ui (13 main commits, 6
   // pull requests): a frame that chased its own page (#1465), took a height from a page not laid out yet (#1670), or
   // listened for its page only after paint (#1811). checkpoints-ui (red on main from #1754 to #1802): the composer's

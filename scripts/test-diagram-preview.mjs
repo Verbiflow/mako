@@ -1,10 +1,11 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { writeFile } from "node:fs/promises"
+import { realpath, writeFile } from "node:fs/promises"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { testScratch } from "./lib/test-scratch.mjs"
 import { capturedPage } from "./lib/test-window.mjs"
+import { uiVite } from "./lib/ui-vite.mjs"
 
 if (process.versions.electron) {
   void check().then(async () => {
@@ -16,14 +17,25 @@ if (process.versions.electron) {
     app.exit(1)
   })
 } else {
-  const url = process.argv[2]
-  assert.ok(url && ["127.0.0.1", "localhost"].includes(new URL(url).hostname), "Pass the local dev URL")
+  // A dev URL passed in is used as is; otherwise the check serves the fixture page from a Vite server of its own.
+  const given = process.argv[2]
+  assert.ok(!given || ["127.0.0.1", "localhost"].includes(new URL(given).hostname), "Pass a local dev URL, or none")
   const root = testScratch("mako-diagram-check-")
-  await writeFile(join(root, "package.json"), JSON.stringify({ main: fileURLToPath(import.meta.url) }))
-  const env = { ...process.env, MAKO_DIAGRAM_TEST_ROOT: root, MAKO_DIAGRAM_TEST_URL: url }
-  delete env.ELECTRON_RUN_AS_NODE
-  const child = spawn(resolve("node_modules/.bin/electron"), [root], { env, stdio: "inherit" })
-  process.exitCode = await new Promise((resolve, reject) => { child.once("error", reject); child.once("exit", (code) => resolve(code ?? 1)) })
+  const server = given ? undefined : await uiVite({
+    cacheDir: join(root, "cache"),
+    server: { host: "127.0.0.1", port: 0, fs: { allow: [process.cwd(), await realpath("node_modules/@fontsource-variable/geist")] } },
+  })
+  try {
+    await server?.listen()
+    const url = given ?? server.resolvedUrls.local[0]
+    await writeFile(join(root, "package.json"), JSON.stringify({ main: fileURLToPath(import.meta.url) }))
+    const env = { ...process.env, MAKO_DIAGRAM_TEST_ROOT: root, MAKO_DIAGRAM_TEST_URL: url }
+    delete env.ELECTRON_RUN_AS_NODE
+    const child = spawn(resolve("node_modules/.bin/electron"), [root], { env, stdio: "inherit" })
+    process.exitCode = await new Promise((resolve, reject) => { child.once("error", reject); child.once("exit", (code) => resolve(code ?? 1)) })
+  } finally {
+    await server?.close()
+  }
 }
 
 async function check() {
