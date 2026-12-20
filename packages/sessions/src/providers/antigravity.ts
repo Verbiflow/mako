@@ -363,6 +363,15 @@ export function agyStepError(payload: Uint8Array | null): string | undefined {
 }
 
 /**
+ * Why a step failed, said on the step itself (31, 2). agy 1.5.32 ends a model reply (15) a Stop cut short this way,
+ * failed with `context canceled by user` and the words it had, where earlier builds wrote an error step after it.
+ */
+export function agyStepFailedWith(payload: Uint8Array | null): string | undefined {
+  if (!payload) return undefined
+  try { return wordsAt(messageAt(messageFields(payload), 31), 2) || undefined } catch { return undefined }
+}
+
+/**
  * Whether a model reply step (15) is a finished answer: its status (4) completed and no call made (20, 7), so nothing
  * runs after it and the turn it ends is over. undefined where the payload doesn't read.
  */
