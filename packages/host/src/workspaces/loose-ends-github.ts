@@ -22,7 +22,7 @@ import { ghAnswer, type GitHubAnswer } from "../git/index.js"
  */
 
 /** Requests a day that count against the login's limit: REST answers other than 304, and GraphQL queries. */
-export const READS_A_DAY = 60
+const READS_A_DAY = 60
 /** Pull requests read in one run; the rest are answered from what was kept, least recently read first next time. */
 const PULLS_A_RUN = 30
 /** Pull requests in the one GraphQL query a run makes. */

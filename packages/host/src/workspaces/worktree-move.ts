@@ -80,7 +80,7 @@ const MovePathSchema = z.lazy(() => z.object({
   /** Of "Bring these": it came, by itself; `MovePlan.brought` once every one has. */
   brought: z.literal(true).optional(),
 }))
-export type MovePath = z.infer<typeof MovePathSchema>
+type MovePath = z.infer<typeof MovePathSchema>
 
 /** An index entry of the main checkout the move changes, as `<mode> <oid>`; null for none. */
 const IndexChangeSchema = z.lazy(() => z.object({
@@ -210,7 +210,7 @@ function lineCounts(into: Map<string, number>, bytes: Buffer | undefined, sign: 
  * a divided file's lines, with the base's, are the same lines as the two
  * sides', each kept once.
  */
-export function accountsFor(path: MovePath, bytes: ReadonlyMap<string, Buffer>): string | undefined {
+function accountsFor(path: MovePath, bytes: ReadonlyMap<string, Buffer>): string | undefined {
   const oid = (version: Version | null) => version?.oid ?? null
   if (path.how === "whole") {
     const same = oid(path.thread) === oid(path.before) && oid(path.remaining) === oid(path.base)

@@ -50,7 +50,7 @@ export const FIXING_MS = 60 * 60_000
 /** A pull request nobody read for this long, its checks still running or unknown, is read here. */
 export const STALE_MS = 10 * 60_000
 /** One whose checks passed, for this long: a push nobody reported would otherwise go unseen. */
-export const SETTLED_STALE_MS = 60 * 60_000
+const SETTLED_STALE_MS = 60 * 60_000
 /** Reads of pull requests this device doesn't hold, at most, in an hour. */
 export const REMOTE_READS_AN_HOUR = 30
 /** This device's own pull requests are reported again this often while nothing about them changes. */

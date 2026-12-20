@@ -1936,7 +1936,7 @@ function runText(definition: AutomationDefinition, run: AutomationRun): string {
  * How every run ends, in its message: the `automation` tool's result, silent unless something needs the person, and
  * its memory for the next run. A quiet run gives no notice and leaves its Thread archived.
  */
-export const RESULT_GUIDE = [
+const RESULT_GUIDE = [
   "Read its memory first; don't report again what it says was reported or dropped.",
   "Before you finish, call automation_run twice. result: decision silent if nothing needs the person, else notify; outcome findings, no-findings, changed or needs-you; title, 4-8 words; summary, the next step in 6-14 words. memory: text, what the next run needs, replacing what was there (8 KB at most).",
   "Both change only Mako's record of this run, never a file: make them in any mode, plan mode too, without waiting for approval.",

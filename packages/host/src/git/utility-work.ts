@@ -17,7 +17,7 @@ import type { UtilityModelStore } from "./utility-model-store.js"
 import { utilityTokenCounter, type UtilityTokenCounter } from "./utility-token-count.js"
 import type { TokenCounts } from "../contracts/providers-acp.js"
 
-export interface UtilityRequest {
+interface UtilityRequest {
   instructions: string
   prompt: string
   /** A JSON Schema the reply must match; the reply is then that JSON's text. */

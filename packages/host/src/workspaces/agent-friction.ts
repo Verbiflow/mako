@@ -101,7 +101,7 @@ const RunsFile = z.lazy(() => z.looseObject({
  * call or wording is no friction of theirs, and counted, it would make the week's key new with every run, so the run
  * after one that found something would look again at nothing new.
  */
-export async function automationRunThreads(dataRoot: string): Promise<ReadonlySet<string>> {
+async function automationRunThreads(dataRoot: string): Promise<ReadonlySet<string>> {
   const text = await readFile(join(dataRoot, "automations", "state.json"), "utf8").catch(() => undefined)
   if (text === undefined) return new Set()
   let parsed: z.infer<typeof RunsFile> | undefined

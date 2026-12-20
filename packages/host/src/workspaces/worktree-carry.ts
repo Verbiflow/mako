@@ -175,7 +175,7 @@ export async function matchedEntries(git: Git, repoRoot: string, patterns: reado
  * copy runs the main checkout's interpreter and packages without a word.
  * `pyvenv.cfg` marks one (PEP 405).
  */
-export function virtualEnvironment(path: string): Promise<boolean> {
+function virtualEnvironment(path: string): Promise<boolean> {
   return present(join(path, "pyvenv.cfg"))
 }
 

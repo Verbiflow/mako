@@ -767,7 +767,7 @@ export class WorktreeSpares {
  * worktree is. `around` wraps the move, for an install that goes on
  * running through it.
  */
-export async function placeSpare(git: Git, spare: Spare, path: string, branch: string, targets: readonly SpareTarget[], around?: (move: () => Promise<void>) => Promise<void>): Promise<void> {
+async function placeSpare(git: Git, spare: Spare, path: string, branch: string, targets: readonly SpareTarget[], around?: (move: () => Promise<void>) => Promise<void>): Promise<void> {
   await Promise.all(worktreesOf(spare).map(async (worktree) => {
     const base = targets.find((target) => target.repoRoot === worktree.repoRoot)?.base
     if (!base) throw new Error(`${basename(worktree.repoRoot)} isn't one of the repositories this checkout starts`)

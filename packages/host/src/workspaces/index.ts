@@ -196,7 +196,7 @@ export interface Workspaces {
   close(): Promise<void>
 }
 
-export interface WorkspacesDeps {
+interface WorkspacesDeps {
   git: Git
   dataRoot: string
   /** Where recipes run here: this computer or a cloud machine, and what it is (`recipeIn`). */

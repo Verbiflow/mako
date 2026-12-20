@@ -26,7 +26,7 @@ export type ElsewhereFolder = {
 }
 
 /** What a window reads and changes in its folder, answered by the host that has it. */
-export const ELSEWHERE_CALLS: ReadonlySet<string> = new Set([
+const ELSEWHERE_CALLS: ReadonlySet<string> = new Set([
   ...MACHINE_WORKSPACE_CALLS,
   // Its pull requests, from its machine's own GitHub access. A commit message is drafted here, by this Mac's model, from
   // what the machine reads of its changes (`GitDrafting.commitMessageFrom`).
