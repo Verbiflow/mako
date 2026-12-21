@@ -498,6 +498,10 @@ try {
       },
       onDecision: async (world, caller, text) => {
         assert.match(text, /options: main · release-6 \(recommended\)/, "the digest lists the options and the recommendation")
+        // A lead that copied the question's ID a letter wrong is told the one that waits, not that nothing does.
+        const waiting = /"report":"([^"]+)"/.exec(text)![1]!
+        const wrong = await world.agents.answer(caller, { to: "tests", ask: `${waiting}x`, answer: "release-6", clientKey: "wrong" })
+        assert.ok("refused" in wrong && wrong.refused === "conflict" && wrong.why.includes(`waits on ${waiting}:`), JSON.stringify(wrong))
         answers.push(await world.agents.answer(caller, { to: "tests", answer: "release-6", clientKey: "branch" }))
       },
     })
