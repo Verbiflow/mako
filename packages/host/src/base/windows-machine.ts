@@ -74,8 +74,11 @@ const RETRY_MS = 60_000
 /** One list serves the readings a look takes together: its rows, then what each holds. */
 const PROCESSES_KEPT_MS = 1_000
 
-/** The helper goes this long after its last answer, as the host's other helpers do: an idle host keeps none. */
-const IDLE_MS = 30_000
+/**
+ * The helper goes this long after its last answer: an idle host keeps none. Past the half minute between two looks at
+ * harnesses with nothing open, which would otherwise start one each.
+ */
+const IDLE_MS = 45_000
 
 /** The one helper a host keeps while it reads the machine, and its questions in turn (`HostStopping.machine`). */
 export class WindowsMachine {
