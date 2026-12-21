@@ -36,6 +36,8 @@ const env = { ...process.env, MAKO_PROD: "1", MAKO_TELEMETRY: "off", MAKO_DATA_R
 for (const key of ["ELECTRON_RUN_AS_NODE", "NODE_OPTIONS", "VITE_DEV_SERVER_URL", "MAKO_WEB_SOCKET"]) delete env[key]
 const starts = startsFile(scratch)
 Object.assign(env, recordProcessStarts(starts))
+// The person's own sessions, open while this runs, are looked at for as long as they are: a host in their home isn't idle.
+if (windows) env.USERPROFILE = scratch
 // Windows draws a pipe for each start and publishes it; elsewhere the socket is named here, in a folder of its own.
 if (!windows) Object.assign(env, { HOME: scratch, MAKO_WEB_SOCKET: join(scratch, "run", "h.sock") })
 /** The harnesses the host finds, which it must leave alone while idle. */
