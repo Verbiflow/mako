@@ -15,6 +15,16 @@ export const WAIT_HORIZON_MAX_S = 7 * 24 * 60 * 60
 export const WAIT_ITEMS_MAX = 16
 /** The most characters of a wait's description the person reads; a longer one is cut to it (`TurnWaits.arm`). */
 export const WAIT_DESCRIPTION_MAX = 120
+/** The longest command or script one item runs. */
+export const WAIT_COMMAND_MAX = 4_000
+/** How often a condition is tried at first when it doesn't say, and the bounds of what it may say, in seconds. */
+export const WAIT_EVERY_S = { least: 1, usual: 2, most: 60 * 60 } as const
+/** The longest a condition with no time of its own is tried: a day, so one that never comes true still wakes its agent. */
+export const WAIT_CONDITION_LIFE_S = 24 * 60 * 60
+/** The most of a command's or a condition's output one item keeps for the note. */
+export const WAIT_OUTPUT_MAX = 1_500
+/** The longest note a wait fires with (`TurnWaitSchema.fired`). */
+const WAIT_NOTE_MAX = 4_000
 /** How late a wait's time may fire and still read as on time; past it the note says the host was asleep or off. */
 export const WAIT_LATE_MS = 60_000
 /**
@@ -46,6 +56,17 @@ const TurnWaitItemSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("check"), tier: z.enum(["quick", "full"]), target: z.string().min(1).max(32).optional() }),
   /** The person's answer, on one of their devices, to a call of this Thread's that waits for it (`RemoteControl.watchAsk`). */
   z.object({ kind: z.literal("device"), device: z.string().min(1).max(200), ask: z.string().min(1).max(200) }),
+  /**
+   * A command that runs on past the turn, until it ends: Mako's own run here (`WaitRuns`), or on `device` the job its
+   * commands there are (`DeviceJobs`). `command` is as the person reads it, its secrets masked.
+   */
+  z.object({ kind: z.literal("process"), job: z.string().min(1).max(64), command: z.string().min(1).max(WAIT_COMMAND_MAX), device: z.string().min(1).max(200).optional() }),
+  /**
+   * A script tried in `cwd` from every `every` seconds, less often as it goes on, until it exits 0. `allowed`: the person
+   * allowed it, for a Thread whose access asks before a command. `said` is the script as the person reads it, its
+   * secrets masked.
+   */
+  z.object({ kind: z.literal("condition"), script: z.string().min(1).max(WAIT_COMMAND_MAX), said: z.string().min(1).max(WAIT_COMMAND_MAX), cwd: z.string().max(4096).optional(), every: z.number().min(WAIT_EVERY_S.least).max(WAIT_EVERY_S.most), allowed: z.literal(true).optional(), device: z.string().min(1).max(200).optional() }),
 ]))
 export type TurnWaitItem = z.infer<typeof TurnWaitItemSchema>
 
@@ -54,7 +75,18 @@ export function turnWaitItemKey(item: TurnWaitItem): string {
   if (item.kind === "fin") return `fin:${item.fin}`
   if (item.kind === "pull") return `pull:${item.pull}`
   if (item.kind === "device") return `device:${item.device}:${item.ask}`
+  if (item.kind === "process") return `process:${item.job}`
+  if (item.kind === "condition") return `condition:${item.device ?? ""}:${item.script}`
   return `check:${item.tier}${item.target ? `:${item.target}` : ""}`
+}
+
+/** The longest a command reads in a line before it's cut. */
+const COMMAND_WORDS_MAX = 100
+
+/** A command as one line names it: its lines joined, cut to fit. */
+export function commandWords(command: string): string {
+  const line = command.trim().replace(/\s*\n\s*/g, "; ")
+  return line.length > COMMAND_WORDS_MAX ? `${line.slice(0, COMMAND_WORDS_MAX - 1).trimEnd()}…` : line
 }
 
 /** How an item reads in a note and on the person's waiting line. */
@@ -62,6 +94,8 @@ export function turnWaitItemWords(item: TurnWaitItem): string {
   if (item.kind === "fin") return `fin:${item.name}`
   if (item.kind === "pull") return item.until ? `${item.pull} ${item.until}` : item.pull
   if (item.kind === "device") return `the person's answer on ${item.device}`
+  if (item.kind === "process") return `${commandWords(item.command)}${item.device ? ` on ${item.device}` : ""}`
+  if (item.kind === "condition") return `until “${commandWords(item.said)}” passes${item.device ? ` on ${item.device}` : ""}`
   return `the ${item.tier} check${item.target ? ` of ${item.target}` : ""}`
 }
 
@@ -82,6 +116,10 @@ const TurnWaitCancelSchema = z.enum([
 ])
 export type TurnWaitCancel = z.infer<typeof TurnWaitCancelSchema>
 
+/** One item met: when, what happened in a line, and for a command or a condition the end of what it printed. */
+const TurnWaitMetSchema = z.object({ at: z.number(), words: z.string().max(400), output: z.string().max(WAIT_OUTPUT_MAX).optional() })
+export type TurnWaitMet = z.infer<typeof TurnWaitMetSchema>
+
 export const TurnWaitSchema = z.lazy(() => z.object({
   /** `namedUuid(conversation, clientKey)`: the same call again finds it. */
   id: z.string().min(1).max(200),
@@ -97,7 +135,7 @@ export const TurnWaitSchema = z.lazy(() => z.object({
   endsBy: z.number().optional(),
   createdAt: z.number(),
   /** The items met so far, by key, each with when and what happened, kept as each is so `all` survives a restart. */
-  met: z.record(z.string(), z.object({ at: z.number(), words: z.string().max(400) })),
+  met: z.record(z.string(), TurnWaitMetSchema),
   state: z.enum(["armed", "fired", "cancelled"]),
   /** Once fired: when, why, the note and the request it goes as. */
   fired: z.object({
@@ -106,7 +144,7 @@ export const TurnWaitSchema = z.lazy(() => z.object({
     /** It fired this long after its time, the host asleep or off meanwhile. */
     lateMs: z.number().optional(),
     request: z.string().min(1).max(200),
-    text: z.string().max(4_000),
+    text: z.string().max(WAIT_NOTE_MAX),
   }).optional(),
   /** When the note reached the conversation's queue. */
   delivered: z.object({ at: z.number() }).optional(),
@@ -173,9 +211,10 @@ function clock(at: number): string {
 /**
  * The note a wait fires with, as Mako's words: what it waited for, what happened to each thing it named, what's
  * still pending, and, when it fired late, that its time came while the host was asleep or off. Said to the agent
- * only: the person's line just clears.
+ * only: the person's line just clears. `standing` says more of a pending item: a command still running, a condition's
+ * last try.
  */
-export function turnWaitNote(wait: TurnWait, why: "met" | "time", at: number): string {
+export function turnWaitNote(wait: TurnWait, why: "met" | "time", at: number, standing: (item: TurnWaitItem) => string | undefined = () => undefined): string {
   const lines: string[] = []
   const done = wait.items.filter((item) => wait.met[turnWaitItemKey(item)] !== undefined)
   const pending = wait.items.filter((item) => wait.met[turnWaitItemKey(item)] === undefined)
@@ -183,11 +222,29 @@ export function turnWaitNote(wait: TurnWait, why: "met" | "time", at: number): s
   if (why === "met") lines.push(`${NOTE_HEAD}the wait "${description}" is over.`)
   else if (wait.items.length) lines.push(`${NOTE_HEAD}stopped waiting for "${description}": its time ran out at ${clock(wait.endsBy ?? at)}.`)
   else lines.push(`${NOTE_HEAD}the time you waited for has come: "${description}" (${clock(wait.endsBy ?? at)}).`)
-  for (const item of done) lines.push(`- ${turnWaitItemWords(item)}: ${wait.met[turnWaitItemKey(item)]!.words}`)
-  if (pending.length) lines.push(`Still pending: ${pending.map(turnWaitItemWords).join(", ")}.`)
+  lines.push(...metLines(done.map((item) => [item, wait.met[turnWaitItemKey(item)]!])))
+  if (pending.length) lines.push(`Still pending: ${pending.map((item) => {
+    const more = standing(item)
+    return `${turnWaitItemWords(item)}${more ? ` (${more})` : ""}`
+  }).join(", ")}.`)
   const late = wait.endsBy !== undefined && why === "time" ? at - wait.endsBy : 0
   if (late > WAIT_LATE_MS) lines.push(`It was due at ${clock(wait.endsBy!)}; this host was asleep or off until ${clock(at)}, so this comes late.`)
-  return lines.join("\n")
+  const note = lines.join("\n")
+  return note.length > WAIT_NOTE_MAX ? `${note.slice(0, WAIT_NOTE_MAX - 1)}…` : note
+}
+
+/** Room in a note for every item's output together, shared evenly, so several commands can't push each other out. */
+const NOTE_OUTPUT_MAX = 2_600
+
+/** Each met item as a note or an answer says it: what it was, what happened, and the end of its output set in under it. */
+export function metLines(met: readonly (readonly [TurnWaitItem, TurnWaitMet])[]): string[] {
+  const room = Math.floor(NOTE_OUTPUT_MAX / Math.max(1, met.filter(([, each]) => each.output).length))
+  return met.map(([item, { words, output }]) => {
+    const line = `- ${turnWaitItemWords(item)}: ${words}`
+    if (!output) return line
+    const kept = output.length > room ? `…${output.slice(output.length - room + 1)}` : output
+    return `${line}\n${kept.split("\n").map((each) => `    ${each}`).join("\n")}`
+  })
 }
 
 const NOTE_STARTS = ["the wait \"", "stopped waiting for \"", "the time you waited for has come", "your wait \"", "an hour passed with ", "2 hours passed with ", "4 hours passed with ", "8 hours passed with "]
