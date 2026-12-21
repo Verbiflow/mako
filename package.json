@@ -374,6 +374,7 @@
     "bench:control-actions": "npm run -s build:control-runtime && tsx scripts/bench-control-actions.ts",
     "benchmark:snapshots": "node --max-old-space-size=256 --import tsx scripts/benchmark-snapshots.ts",
     "bench:snapshot-budget": "tsx scripts/bench-snapshot-budget.ts",
+    "bench:rewind-eviction": "tsx scripts/bench-rewind-eviction.ts",
     "test:rewind-e2e": "npm run build:electron && node scripts/test-rewind-e2e.mjs",
     "generate:codex-inputs": "node scripts/generate-codex-inputs.mjs",
     "test:action-recovery": "tsx scripts/test-operation-recovery.ts && esbuild scripts/test-action-recovery.ts --bundle --platform=node --format=esm --packages=external --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-action-recovery.mjs && node node_modules/.tmp/test-action-recovery.mjs",
