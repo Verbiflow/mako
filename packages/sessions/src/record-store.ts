@@ -1,4 +1,3 @@
-import { open } from "node:fs/promises"
 import { setImmediate as nextTurn } from "node:timers/promises"
 import { join } from "node:path"
 import { DatabaseSync as DatabaseSyncConstructor } from "node:sqlite"
@@ -8,7 +7,6 @@ import { chunkHash, HASH_BYTES } from "./record-chunks.js"
 import type { RecordRoot, RecordRow } from "./harness-records.js"
 import { decodeRow, rowKeyOf } from "./record-rows.js"
 import { NativeStores } from "./read-only-sqlite.js"
-import { onWindows } from "./platform.js"
 import { STREAMS_ROOT } from "./record-streams.js"
 import { DROPPED, repackStore, type RepackOptions, type RepackReport } from "./record-repack.js"
 import { planSupersede, supersededPage, supersededTable, type SupersedePlan } from "./record-supersede.js"
@@ -228,6 +226,7 @@ export class RecordStore extends RecordStoreCapture {
           console.warn("The record store's open captures could not be marked ended", this.folder, error instanceof Error ? error.message : error)
         }
       }
+      await this.settleLast()
       await this.packs.close()
       this.committed?.db.close()
       this.committed = null
@@ -958,30 +957,6 @@ export class RecordStore extends RecordStoreCapture {
       }
       return failures
     })
-  }
-
-  /**
-   * Puts every commit so far on the disk itself, past the drive's cache, as the packs' syncs do (`Packs.sync`): a
-   * push calls it between reading what it sends and sending it, so another store never holds a version this one can
-   * lose. A forced restart of the Mac on 2026-11-18 took back three versions the sync daemon had sent seconds before;
-   * the account kept them, this store numbered the next captures in their place, and the two Sessions never synced
-   * again. Syncing the log syncs every commit in it; one a checkpoint moved out was synced there.
-   */
-  async durable(): Promise<void> {
-    let handle: Awaited<ReturnType<typeof open>>
-    try {
-      // Windows needs write access to flush the log. Open only an existing log, without writing or truncating it.
-      handle = await open(join(this.folder, "records.sqlite-wal"), onWindows() ? "r+" : "r")
-    } catch (error) {
-      // No log: every commit is in the database file, synced by the checkpoint that emptied it.
-      if (error instanceof Error && "code" in error && error.code === "ENOENT") return
-      throw error
-    }
-    try {
-      await handle.sync()
-    } finally {
-      await handle.close()
-    }
   }
 
   /**
