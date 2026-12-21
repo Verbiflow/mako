@@ -304,10 +304,29 @@ try {
     assert.equal(await pruneSnapshotRecords(options), 64)
     assert.equal(await pruneSnapshotRecords(options), 11)
     assert.equal(await pruneSnapshotRecords(options), 0)
+
+    // The worktree was made again at the same path: its Git folder is another one now.
+    const record: SnapshotRecord = {
+      id: randomUUID(),
+      scope: cwd,
+      gitDir: join(root, "removed", ".git"),
+      createdAt: 0,
+      files: 0,
+      head,
+      tree: head,
+      storage: { kind: "private", bytes: 0 },
+      indexDigest: "absent",
+    }
+    await options.catalog.insert(record)
+    assert.equal(await pruneSnapshotRecords(options), 1)
+    const { storage: _, ...inRefs } = record
+    await options.catalog.insert({ ...inRefs, id: randomUUID() })
+    await assert.rejects(pruneSnapshotRecords(options), /location changed/)
   } finally {
     backlog.close()
   }
   console.log("PASS: large cleanup backlogs are bounded to 64 records per pass")
+  console.log("PASS: a checkpoint that holds its own objects expires after its worktree was made again, and one kept as refs is refused")
 } finally {
   mock.timers.reset()
   store.close()
