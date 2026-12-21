@@ -2,6 +2,7 @@ import type { DispatchHost } from "./dispatch-origin.js"
 import type { Git } from "@mako/git"
 import type { HeldRedaction } from "@mako/sessions/held-redaction"
 import type { Admission } from "../base/admission.js"
+import { onWindows } from "../base/platform.js"
 import type { Foreground } from "../base/foreground.js"
 import type { HostWork } from "../base/event-loop.js"
 import { errorMessage, type FailureBoundary } from "../base/error-message.js"
@@ -319,6 +320,7 @@ export function callThreadOf(store: Pick<ThreadStore, "journalPlacement" | "work
     // A committed recipe waiting for approval isn't "no recipe": setting up another would only stand in its place.
     ...recipe?.kind === "none" && !recipe.unapproved && { recipe: { kind: "none" as const } },
     computer: true,
+    ...onWindows() && { shell: "unknown" as const },
     ...builds && { builds },
     ...startRetries?.length && { startRetries },
   }

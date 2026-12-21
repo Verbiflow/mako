@@ -243,11 +243,20 @@ readiness loop of short sleeps (a warn), and a backgrounded sleep (`sleep 300
 &`, or Claude's Bash with `run_in_background`, a timer its harness wakes the
 agent on) go ahead; one-off `gh pr checks`, `gh run view` and `gh api` reads,
 background work and the rest stay warns. A deny but `git-worktree-add` and
-the waits lets a command starting with `MAKO_NATIVE=1` run, after the Mako
+the waits lets a command starting with `MAKO_NATIVE=1` run
+(`$env:MAKO_NATIVE=1;` in PowerShell, which has no such prefix), after the Mako
 tool failed or when the person asked for that very command; an agent CLI's says
 only once `agents_start` itself refused the work, since an OpenCode agent asked
 to run one took the plainer offer at once (2026-11-26). A wait has no failure
 that sleeping or watching gets round.
+
+A line is read as the shell it runs in reads it, and a refusal gives the
+override as that shell writes it (`CallThread.shell`). Codex runs its lines in
+PowerShell on Windows (its driver's `windowsShell`) and Claude's Bash is Git
+Bash there. The others don't say: a line only PowerShell could run is read as
+PowerShell (`looksPowershell`), and their refusals give both forms. Read as
+Bash, a here-string's own lines are commands and `& $python` leaves one in the
+background (`contracts/powershell-words.ts`; `test-powershell-calls.ts`).
 
 Mako's steering is a preference, never a reason to refuse the person
 (2026-12-04, after another app's agent refused `gh` for a pull request because

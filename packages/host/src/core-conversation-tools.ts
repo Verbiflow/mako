@@ -318,7 +318,9 @@ export async function openConversationTools({ methods, deviceInventory, publicat
     const thread = callThreadOf(threads.store ?? undefined, conversationId, cwd, workspaces.environments?.launchedWith(conversationId), buildSlots.reading(), late.conversations?.agents?.startRetries(conversationId))
     // The harness's tools that start agents, where it decides each call: refused on this Thread, whatever its role.
     const harness = live.session(conversationId)?.harness
-    const declared = harness === undefined ? undefined : harnesses.host.liveDrivers.get(harness)?.nativeRouting
+    const driver = harness === undefined ? undefined : harnesses.host.liveDrivers.get(harness)
+    const declared = driver?.nativeRouting
+    if (thread.shell && driver?.windowsShell) thread.shell = driver.windowsShell
     const spawns = declared?.kind === "per-call" ? declared.spawns : undefined
     // A call that goes and may write waits for its turn's checkpoint to hold the workspace, where the turn holds writes.
     // A hook that names its event (agy's) also gets a note for the model's next request, and a Fin's turn about to end

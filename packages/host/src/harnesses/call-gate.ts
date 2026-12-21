@@ -105,7 +105,8 @@ function hookRoute(call: HookCall, thread: CallThread): CallRoute {
   const command = hookShellLine(call)
   if (command) {
     const cwd = call.tool_input?.workdir ?? call.cwd ?? thread.folder
-    return routeShellCall(thread, { command, ...cwd && { cwd } })
+    // Words given apart were joined here, quoted for `sh`; a line is the harness's own shell's.
+    return routeShellCall(thread, { command, ...cwd && { cwd }, ...Array.isArray(call.tool_input?.command) && { shell: "posix" as const } })
   }
   const mcp = mcpToolName(call.tool_name ?? "")
   return mcp ? routeNativeTool(thread, { tool: call.tool_name!, server: mcp.server }) : { kind: "allow" }

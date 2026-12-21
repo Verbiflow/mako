@@ -982,9 +982,9 @@ test run an agent starts from its shell takes a slot at the call's gate,
 before it runs (`BuildLane`, `conversations/build-lane.ts`). A shell line is a
 build when any of its commands is one `buildProcess` reads as a build, or a
 package's build tool run through its runner (`npx tsc`, `pnpm exec vitest`):
-`buildCommand`. On Windows the line is first put in words that rule can split
-(`windowsShellLine`): `cargo.exe`, a backslashed path, a PowerShell block, or
-the `powershell.exe -Command …` Codex reports each command inside.
+`buildCommand`. On Windows the line may be PowerShell's (`shellLine`):
+`cargo.exe`, a backslashed path, a PowerShell block, or the
+`powershell.exe -Command …` Codex reports each command inside.
 
 - **With room nothing waits.** The only build goes without a look at the
   machine. Past it, a build goes at once while free memory (`freeMemory`:

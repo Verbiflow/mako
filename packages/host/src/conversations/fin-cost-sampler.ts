@@ -1,7 +1,6 @@
-import { basename } from "node:path"
 import { onWindows } from "../base/platform.js"
 import type { ProcessFootprint } from "../base/process-footprint.js"
-import { shellLine } from "../contracts/native-calls.js"
+import { basename, shellLine } from "../contracts/native-calls.js"
 import type { ProcessRow } from "../usage/index.js"
 
 /** A Fin at work on this device: the conversation whose provider processes are its own, and its harness. */
@@ -174,11 +173,8 @@ function windowsWords(command: string): string[] {
   return [...command.matchAll(/(?:"[^"]*"|[^\s"])+/g)].map(([word]) => word.replaceAll('"', "").replaceAll("\\", "/"))
 }
 
-/** A program by its name alone: Windows' own end of it (`cargo.exe`, `npm.cmd`) says nothing more. */
-const programName = (word: string | undefined) => basename(word ?? "").replace(/\.(exe|cmd|bat)$/i, "")
-
 function buildWords(words: readonly string[]): boolean {
-  const executable = programName(words[0])
+  const executable = basename(words[0] ?? "")
   if (NATIVE_BUILDS.has(executable)) return true
   // Whatever the interpreter is called: a virtual environment's, or one a script kept in a variable.
   if (words.some((word, index) => word === "-m" && words[index + 1] === "pytest")) return true
@@ -201,26 +197,11 @@ const RUNNER_EXEC = new Set(["exec", "dlx", "x"])
  * build tool run through its runner (`npx tsc`, `pnpm exec vitest`), which `ps` shows as the tool itself.
  */
 export function buildCommand(line: string, windows = onWindows()): boolean {
-  return shellLine(windows ? windowsShellLine(line) : line).segments.some(({ argv }) => {
+  return shellLine(line, undefined, windows ? "unknown" : "posix").segments.some(({ argv }) => {
     if (buildWords(argv)) return true
-    const program = programName(argv[0])
+    const program = basename(argv[0] ?? "")
     const rest = argv.slice(1).filter((word) => !word.startsWith("-"))
     const tool = TOOL_RUNNERS.has(program) ? rest[0] : RUNNERS.has(program) && RUNNER_EXEC.has(rest[0] ?? "") ? rest[1] : undefined
     return tool !== undefined && (SCRIPT_BUILDS.has(basename(tool)) || NATIVE_BUILDS.has(basename(tool)))
   })
-}
-
-/** A shell started to run one line, as Codex reports every command on Windows: `powershell.exe -NoProfile -Command …`. */
-const WINDOWS_SHELL = /^\s*(?:"[^"]*?(?:powershell|pwsh|cmd)(?:\.exe)?"|\S*?(?:powershell|pwsh|cmd)(?:\.exe)?)\s+(?:[-/]\w+\s+(?:(?:Bypass|Unrestricted|RemoteSigned|Hidden)\s+)?)*?(?:-c|-command|\/c)\s+/i
-
-/**
- * A line an agent runs on Windows, in Bash, PowerShell or cmd.exe, in words `shellLine` can split to say which
- * programs it starts: a shell's own line read inside, a path's `\` as `/` (a Bash escape elsewhere), and PowerShell's
- * blocks (`if (…) { cargo build }`) each a command.
- */
-export function windowsShellLine(line: string): string {
-  const shell = WINDOWS_SHELL.exec(line)?.[0]
-  const inner = shell ? line.slice(shell.length).trim() : line
-  const said = shell && /^(["']).*\1$/s.test(inner) ? inner.slice(1, -1) : inner
-  return said.replace(/\\(?=[\w.-])/g, "/").replace(/(^|[\s;)])[{(]|[)}](?=\s|;|$)/g, "$1;").replace(/^\s*;/, "")
 }

@@ -1,7 +1,7 @@
-import { basename } from "node:path"
+import { onWindows } from "../base/platform.js"
 import type { BuildGate, BuildPass, BuildWait } from "../contracts/build-gate.js"
 import { BUILD_WAIT_MOST_MS } from "../contracts/build-gate.js"
-import { NATIVE_OVERRIDE, shellLine } from "../contracts/native-calls.js"
+import { basename, overrideStart, setsOverride, shellLine } from "../contracts/native-calls.js"
 import { readOnlyCommand } from "../attribution/index.js"
 
 /**
@@ -47,13 +47,13 @@ const LIGHT = new Set(["git", "gh", "mkdir", "rmdir", "rm", "cp", "mv", "ln", "t
 const LIGHT_CMDLET = /^(get|select|where|sort|measure|test|stop|remove|copy|move|rename|new|set|add|clear|out|write|format|convertto|convertfrom|wait|join|split|resolve)-[a-z]+$/i
 
 /** Whether a command starts nothing that could take the memory left: it only reads, tidies, or stops something. */
-export function lightCommand(command: string): boolean {
+export function lightCommand(command: string, windows = onWindows()): boolean {
   if (readOnlyCommand(command)) return true
   // What a line runs inside another (`$(…)`, a script block) isn't among its commands here.
   if (/\$\(|`|[{}]/.test(command)) return false
-  const { segments } = shellLine(command)
+  const { segments } = shellLine(command, undefined, windows ? "unknown" : "posix")
   return segments.length > 0 && segments.every(({ argv }) => {
-    const program = basename((argv[0] ?? "").replaceAll("\\", "/")).replace(/\.exe$/i, "")
+    const program = basename(argv[0] ?? "")
     return LIGHT.has(program) || LIGHT_CMDLET.test(program) || readOnlyCommand(argv.join(" "))
   })
 }
@@ -75,7 +75,7 @@ export class MemoryHold implements BuildGate {
    * refused if memory is still short then.
    */
   async enter(conversation: string, command: string, budgetMs: number, signal?: AbortSignal): Promise<BuildPass> {
-    const exempt = command.includes(NATIVE_OVERRIDE) || lightCommand(command)
+    const exempt = setsOverride(command) || lightCommand(command)
     if (exempt || (!this.#line.length && !short(await this.#look()))) return this.#deps.lane.enter(conversation, command, budgetMs, signal)
     const since = this.#now()
     const budget = Math.max(0, Math.min(budgetMs, BUILD_WAIT_MOST_MS))
@@ -160,5 +160,5 @@ function refusal(look: MemoryHoldLook, conversation: string, waitedMs: number): 
   ].join(", and ")
   const waited = waitedMs >= 1_000 ? ` It waited ${Math.round(waitedMs / 1000)} s for some to free.` : ""
   const on = own >= MEMORY_HOLDER_BYTES ? "Let what you started finish, or stop some of it, then run this again." : "Go on with work that needs little memory, and run this again in a few minutes."
-  return `Mako didn't run this command: the computer is out of memory, and ${holds}.${waited} ${on} Start heavy work one at a time. If this command needs little memory itself, run it now with ${NATIVE_OVERRIDE} in its environment (${NATIVE_OVERRIDE} before it in Bash, $env:${NATIVE_OVERRIDE}; before it in PowerShell).`
+  return `Mako didn't run this command: the computer is out of memory, and ${holds}.${waited} ${on} Start heavy work one at a time. If this command needs little memory itself, run it now ${overrideStart(onWindows() ? "unknown" : "posix")}.`
 }
