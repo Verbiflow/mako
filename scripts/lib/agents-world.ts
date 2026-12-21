@@ -273,6 +273,8 @@ export interface WorldOptions {
   readingAccounts?: (harness: string, all: boolean) => Promise<void> | void
   /** A pull request as GitHub would say it stands (`AgentsDeps.readPull`): a stub, never the network. */
   readPull?: AgentsDeps["readPull"]
+  /** Merges and leaves merge queues for a lead's `land` (`AgentsDeps.landing`): a stub, never GitHub. */
+  landing?: AgentsDeps["landing"]
   /** A conversation's app check under way, heard as it ends (`AgentsDeps.watchCheck`): a stub, never a real check. */
   watchCheck?: AgentsDeps["watchCheck"]
   /** The person's answer on a device to a call that waits for it (`AgentsDeps.watchDeviceAsk`): a stub. */
@@ -527,6 +529,7 @@ export class AgentsWorld {
         return cwd === undefined || existsSync(cwd) ? undefined : this.options.restoreWorktree?.(conversation, cwd)
       } }),
       ...(this.options.readPull && { readPull: this.options.readPull }),
+      ...(this.options.landing && { landing: this.options.landing }),
       ...(this.options.watchCheck && { watchCheck: this.options.watchCheck }),
       ...(this.options.watchDeviceAsk && { watchDeviceAsk: this.options.watchDeviceAsk }),
       ...(this.options.checksUnderWay && { checksUnderWay: this.options.checksUnderWay }),
