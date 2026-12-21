@@ -5,6 +5,7 @@ import { homedir, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { parseArgs } from "node:util"
+import type { AgentsSendInput, AgentsStartInput } from "@mako/host/contracts/agent-tools"
 import { errorMessage } from "@mako/host/contracts/error-message"
 import { mapLimit } from "@mako/protocol/map-limit"
 import { z } from "zod"
@@ -39,10 +40,13 @@ function* numbers(seed: number): Generator<number, never> {
   }
 }
 
+/** Texts by path in the project. */
+interface ProjectFiles { [path: string]: string }
+interface Shop { files: ProjectFiles; faults: Rule[]; check: string }
 interface Rule { file: string; name: string; right: string; wrong: string; calls: string }
 
 /** A shop's rules, each a function beneath a comment that says what it does: six do something else, and only reading shows it. */
-function shop(): { files: Record<string, string>; faults: Rule[]; check: string } {
+function shop(): Shop {
   const random = numbers(23)
   const between = (low: number, high: number) => low + Math.floor(random.next().value * (high - low))
   const areas = ["tea", "cups", "gifts", "books", "tins", "maps", "lamps", "pens", "soap", "rugs", "bags", "hats", "jam", "oil", "salt", "yarn", "wax", "ink", "bells", "kites", "toys", "seeds", "pots", "trays"]
@@ -72,7 +76,7 @@ function shop(): { files: Record<string, string>; faults: Rule[]; check: string 
   }))
   const faulty = new Set<number>()
   while (faulty.size < 6) faulty.add(between(0, rules.length))
-  const files: Record<string, string> = { "package.json": '{ "name": "acme", "private": true, "type": "module" }\n', "README.md": "# Acme\n\nA shop's rules, one file for each kind of thing it sells, in src/.\n" }
+  const files: ProjectFiles = { "package.json": '{ "name": "acme", "private": true, "type": "module" }\n', "README.md": "# Acme\n\nA shop's rules, one file for each kind of thing it sells, in src/.\n" }
   for (const [index, rule] of rules.entries()) files[rule.file] = [files[rule.file], faulty.has(index) ? rule.wrong : rule.right].filter(Boolean).join("\n")
   const truth = rules.map(({ file, name, right, calls }) => `  [${JSON.stringify(file)}, ${JSON.stringify(name)}, ${right.replace(/\/\*\*[\s\S]*?\*\/\nexport /, "").trimEnd()}, ${calls}],`).join("\n")
   const check = `const rules = [\n${truth}\n]\nconst wrong = []\nfor (const [file, name, right, inputs] of rules) {\n  const said = await import("./" + file).catch(() => ({}))\n  for (const input of inputs) if (said[name]?.(input) !== right(input)) { wrong.push(name); break }\n}\nconsole.log(JSON.stringify(wrong))\n`
@@ -142,18 +146,19 @@ try {
 console.log(JSON.stringify(wrong))
 `
 
-type Task = keyof typeof SECOND
+const TaskName = z.enum(["other", "long", "found"])
+type Task = z.infer<typeof TaskName>
 interface Result { arm: string; task: Task; harness: string; sample: number; right: boolean; wrong: string[]; firstUsed?: number; used?: number; tokens: Tokens; usd?: number; calls: number; seconds: number }
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "mako-fresh-")))
-const runs = Array.from({ length: Number(values.samples) }, (_, sample) => sample).flatMap((sample) => values.task.split(",").flatMap((task) => values.arm.split(",").map((arm) => ({ sample, arm, task: task as Task, project: join(root, "projects", `${task}-${arm}-${sample}`) }))))
+const runs = Array.from({ length: Number(values.samples) }, (_, sample) => sample).flatMap((sample) => values.task.split(",").flatMap((task) => values.arm.split(",").map((arm) => ({ sample, arm, task: TaskName.parse(task), project: join(root, "projects", `${task}-${arm}-${sample}`) }))))
 const world = await CoordinationWorld.open({ root, mode: "live", harnesses: [harness], builds: resolve(values.builds ?? process.env.MAKO_HARNESS_BUILDS ?? join(homedir(), ".mako", "harness-builds")), trusted: runs.map(({ project }) => project) })
 let closing: Promise<void> | undefined
 const close = () => closing ??= world.close().then(() => removeScratchSync(root))
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => void close().finally(() => process.exit(130)))
 
 const resting = (snapshot: Snapshot) => snapshot.session.status !== "running" && snapshot.session.status !== "starting" && snapshot.requests.every(({ status }) => !["queued", "dispatching", "running", "sending"].includes(status))
-const only = (tool: string, input: object) => `Call Mako's ${tool} once with exactly this input and no other field (no forward), then end your turn. Its report needs nothing from you: when it comes, end your turn with "ok".\n${JSON.stringify(input)}`
+const only = (tool: "agents_start" | "agents_send", input: Omit<AgentsStartInput, "clientKey"> | Omit<AgentsSendInput, "clientKey">) => `Call Mako's ${tool} once with exactly this input and no other field (no forward), then end your turn. Its report needs nothing from you: when it comes, end your turn with "ok".\n${JSON.stringify(input)}`
 /** The Fin of this name once it has reported and rests, `turns` requests in. */
 async function finished(lead: string, name: string, turns: number, reports: number): Promise<{ conversation: string; snapshot: Snapshot }> {
   for (const deadline = Date.now() + LIMIT_MS; Date.now() < deadline; await delay(1_000)) {
@@ -165,7 +170,8 @@ async function finished(lead: string, name: string, turns: number, reports: numb
 }
 /** What a session spent since it began: Mako counts from when it last opened, the harness from the start. */
 const Native = z.object({ native: z.object({ tokens: Tokens, cost: z.number().optional() }) })
-function spent({ session: { usage } }: Snapshot): { tokens: Tokens; usd: number } {
+interface Spent { tokens: Tokens; usd: number }
+function spent({ session: { usage } }: Snapshot): Spent {
   const native = Native.safeParse(usage).data?.native
   return { tokens: native?.tokens ?? usage?.tokens ?? NONE, usd: native?.cost ?? usage?.cost?.amount ?? 0 }
 }

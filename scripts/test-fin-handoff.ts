@@ -3,7 +3,9 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { AgentsReportInput, AgentsStartInput } from "@mako/host/contracts/agent-tools"
+import type { Report } from "@mako/host/contracts/agents"
 import { fullFinNote, goesOnFrom, handoffLines, type HandoffFacts } from "@mako/host/conversations/fin-handoff"
+import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { AgentsWorld, type Script } from "./lib/agents-world.ts"
 
 /*
@@ -12,9 +14,10 @@ import { AgentsWorld, type Script } from "./lib/agents-world.ts"
  */
 
 const now = Date.parse("2026-12-20T10:00:00Z")
-const report = (id: string, status: "done" | "progress", summary: string, more: object = {}) => ({ id, child: "t", status, summary, at: now - 3_600_000, ownerGeneration: 1, ...more }) as HandoffFacts["reports"][number]
+const FIN = ThreadIdSchema.parse("6f1c2b1e-0d3a-4c55-9a51-2b7f7c1f0a11")
+const report = (id: string, status: "done" | "progress", summary: string, more: Partial<Report> = {}): Report => ({ id, child: FIN, status, summary, at: now - 3_600_000, ownerGeneration: 1, ...more })
 const facts = (more: Partial<HandoffFacts> = {}): HandoffFacts => ({
-  name: "parser", asked: { brief: { objective: "Port the parser" } } as HandoffFacts["asked"], working: false,
+  name: "parser", asked: { brief: { objective: "Port the parser" } }, working: false,
   reports: [report("r1", "done", "Ported.")], answerOf: () => undefined, pulls: [], onIt: false, readable: true, ...more,
 })
 
@@ -26,7 +29,7 @@ assert.deepEqual(handoffLines(facts(), now), [
 ])
 // Its answered questions, its brief's decisions and what it noted are settled; the change that hasn't landed is named.
 const whole = handoffLines(facts({
-  asked: { brief: { objective: "Port the parser", packet: { decisions: ["Keep the old names"], rejected: ["A generated parser"] } } } as HandoffFacts["asked"],
+  asked: { brief: { objective: "Port the parser", packet: { decisions: ["Keep the old names"], rejected: ["A generated parser"] } } },
   reports: [report("r0", "done", "Read the grammar."), report("r1", "done", "Ported.", { question: "Drop tabs?", note: "Tabs are two columns wide" })],
   answerOf: (id) => (id === "r1" ? { answer: "Keep them" } : undefined),
   branch: "parser", pulls: [{ url: "https://github.com/acme/app/pull/12", state: "open" }], files: ["src/parse.ts", "src/lex.ts"],
@@ -48,7 +51,7 @@ assert.match(handoffLines(facts({ reports: [report("r1", "done", "word ".repeat(
 // However much it said and settled, a new Fin reads about 900 tokens at most.
 const long = "word ".repeat(4_000)
 const many = Array.from({ length: 40 }, (_, i) => report(`r${i}`, "done", long, { question: long, note: "n".repeat(400) }))
-assert.ok(handoffLines(facts({ asked: { brief: { objective: long } } as HandoffFacts["asked"], reports: many, answerOf: () => ({ answer: long }), branch: "b", files: Array.from({ length: 90 }, (_, i) => `src/file-${i}.ts`) }), now).join("\n").length < 4_800)
+assert.ok(handoffLines(facts({ asked: { brief: { objective: long } }, reports: many, answerOf: () => ({ answer: long }), branch: "b", files: Array.from({ length: 90 }, (_, i) => `src/file-${i}.ts`) }), now).join("\n").length < 4_800)
 assert.equal(fullFinNote("parser", undefined), "")
 assert.equal(fullFinNote("parser", 60_000), "")
 assert.match(fullFinNote("parser", 171_900), /172k tokens.*agents_start with context fin:parser/)

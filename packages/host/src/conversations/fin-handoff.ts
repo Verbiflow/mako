@@ -132,6 +132,9 @@ export interface FinHandoffsParts {
   callers: FinCallers
 }
 
+/** A start's `context`, its own Fins apart from the Threads it attaches. */
+interface HandedOn { fins: ThreadParent[]; threads: AgentContextInput[] }
+
 /** What this host holds of a lead's Fins, gathered for `handoffLines` and `fullFinNote`. */
 export class FinHandoffs {
   private readonly parts: FinHandoffsParts
@@ -143,7 +146,7 @@ export class FinHandoffs {
   }
 
   /** A start's `context`: the caller's own Fins, whose work Mako sums up for the new one, and the other Threads, attached. */
-  handedOn(apex: Apex, { context = [] }: Pick<AgentsStartInput, "context">): { fins: ThreadParent[]; threads: AgentContextInput[] } {
+  handedOn(apex: Apex, { context = [] }: Pick<AgentsStartInput, "context">): HandedOn {
     const fins = new Map<string, ThreadParent>()
     const threads = context.filter(({ thread }) => {
       const edge = this.parts.callers.resolve(apex, thread.trim().replace(/^@/, ""), false)

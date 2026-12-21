@@ -124,6 +124,8 @@ export const STEPS = [
   [1, "npm run test:fin-row-time"],
   [0, "npm run test:steer-notices"],
   [1, "npm run test:fin-decisions"],
+  // What a Fin started from another is told of it, and which one a start goes on from.
+  [2, "npm run test:fin-handoff"],
   // An Apex's rail row: its ring and words, its folded ask, its open Fins needs-you first and six at most, the phone's
   // hung Fins with a placed one once, and folder paging.
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-apex-row-fins.ts"],
