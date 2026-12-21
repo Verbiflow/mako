@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { SHIVER_WORD } from "./agents.js"
+import { commandWords, WAIT_COMMAND_MAX, WAIT_DESCRIPTION_MAX, WAIT_ITEMS_MAX } from "./wait-commands.js"
 
 /**
  * A turn's wait: what a Thread's agent asked Mako to wake it with when its turn ends (`wait` on the `mako` server).
@@ -11,12 +12,6 @@ import { SHIVER_WORD } from "./agents.js"
 
 /** The longest a wait waits: seven days, the horizon a timer or a clock time may name. */
 export const WAIT_HORIZON_MAX_S = 7 * 24 * 60 * 60
-/** The most things one wait names. */
-export const WAIT_ITEMS_MAX = 16
-/** The most characters of a wait's description the person reads; a longer one is cut to it (`TurnWaits.arm`). */
-export const WAIT_DESCRIPTION_MAX = 120
-/** The longest command or script one item runs. */
-export const WAIT_COMMAND_MAX = 4_000
 /** How often a condition is tried at first when it doesn't say, and the bounds of what it may say, in seconds. */
 export const WAIT_EVERY_S = { least: 1, usual: 2, most: 60 * 60 } as const
 /** The longest a condition with no time of its own is tried: a day, so one that never comes true still wakes its agent. */
@@ -78,15 +73,6 @@ export function turnWaitItemKey(item: TurnWaitItem): string {
   if (item.kind === "process") return `process:${item.job}`
   if (item.kind === "condition") return `condition:${item.device ?? ""}:${item.script}`
   return `check:${item.tier}${item.target ? `:${item.target}` : ""}`
-}
-
-/** The longest a command reads in a line before it's cut. */
-const COMMAND_WORDS_MAX = 100
-
-/** A command as one line names it: its lines joined, cut to fit. */
-export function commandWords(command: string): string {
-  const line = command.trim().replace(/\s*\n\s*/g, "; ")
-  return line.length > COMMAND_WORDS_MAX ? `${line.slice(0, COMMAND_WORDS_MAX - 1).trimEnd()}…` : line
 }
 
 /** How an item reads in a note and on the person's waiting line. */

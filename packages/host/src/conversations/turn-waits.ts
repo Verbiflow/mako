@@ -5,14 +5,13 @@ import {
   turnWaitMet,
   turnWaitNote,
   WAIT_HORIZON_MAX_S,
-  WAIT_DESCRIPTION_MAX,
-  WAIT_ITEMS_MAX,
   WAIT_LATE_MS,
   type TurnWait,
   type TurnWaitCancel,
   type TurnWaitItem,
   type TurnWaitMet,
 } from "../contracts/turn-waits.js"
+import { WAIT_DESCRIPTION_MAX, WAIT_ITEMS_MAX } from "../contracts/wait-commands.js"
 import { namedUuid } from "./cloud-moves.js"
 
 /** What `TurnWaits` keeps its waits in: the Thread store's `turn_waits` (`ThreadStore`). */

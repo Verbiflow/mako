@@ -7,7 +7,8 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import type { AccessTier } from "../contracts/access.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
 import type { TurnWaitOn, TurnWaitResult, TurnWaitScript } from "../contracts/thread-tools.js"
-import { commandWords, turnWaitItemKey, WAIT_COMMAND_MAX, WAIT_EVERY_S, type TurnWait, type TurnWaitCancel, type TurnWaitItem, type TurnWaitMet } from "../contracts/turn-waits.js"
+import { commandWords, WAIT_COMMAND_MAX } from "../contracts/wait-commands.js"
+import { turnWaitItemKey, WAIT_EVERY_S, type TurnWait, type TurnWaitCancel, type TurnWaitItem, type TurnWaitMet } from "../contracts/turn-waits.js"
 import { pause, tail, type WaitRuns, type WaitTry } from "../workspaces/index.js"
 import { clipped } from "./agent-tool-compact.js"
 import type { LeftWork } from "./unwaited-work.js"
@@ -326,6 +327,8 @@ export class WaitScripts {
       if (signal.aborted) return
       // Its Thread's access may have changed since: a script never runs with more than a command would now.
       const tier = this.#deps.tier(wait.conversation)
+      // Open, and its access not said yet: a session still starting says it soon.
+      if (tier === undefined && !item.allowed && this.#deps.cwd(wait.conversation) !== undefined) continue
       if (tier !== undefined && (RUNS_NOTHING.has(tier) || (tier !== "full" && !item.allowed)))
         return this.#giveUp(wait.id, item, `this Thread's access changed to ${tier}, which doesn't let it run, so Mako stopped trying`)
       const tried = await this.#attempt(wait.conversation, item, signal)

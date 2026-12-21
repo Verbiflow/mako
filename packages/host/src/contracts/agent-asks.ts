@@ -2,7 +2,7 @@ import { z } from "zod"
 import { localWords } from "@mako/protocol/computer-words"
 import { needsYouWaiting, type Waiting } from "@mako/protocol/attention"
 import { RunOutSchema } from "./fin-tuning.js"
-import { commandWords, WAIT_COMMAND_MAX, WAIT_DESCRIPTION_MAX, WAIT_ITEMS_MAX } from "./turn-waits.js"
+import { commandWords, WAIT_COMMAND_MAX, WAIT_DESCRIPTION_MAX, WAIT_ITEMS_MAX } from "./wait-commands.js"
 import { MODEL_ORDER_MAX } from "./model-order.js"
 import { ProposalChangeSchema, ProposalKindSchema, type ProposalKind } from "./config-proposals.js"
 
