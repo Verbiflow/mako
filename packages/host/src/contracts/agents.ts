@@ -170,7 +170,7 @@ export const PlacedSchema = z.lazy(() => z.object({
   routed: z.literal(true).optional(),
   /**
    * When this device last took a report of it, by this device's own clock: what its closing and its record's idle
-   * time count from (`Agents.placedIdle`), never the report's own time, which is its device's clock.
+   * time count from (`PlacedFins.placedIdle`), never the report's own time, which is its device's clock.
    */
   heardAt: z.number().int().nonnegative().optional(),
   /** The model it runs on there and its words, as its start answered them (`AgentsPlaced.model`, `words`). */
