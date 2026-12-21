@@ -65,7 +65,7 @@ const args = (block: Block): ToolArgs => {
 
 const tools = (snapshot: Snapshot): Block[] => snapshot.blocks.filter((block) => block.type === "tool")
 /** The harness's tool, by the name its own prompt gives it: Codex and OpenCode call Mako's from code, which names them in its input. */
-function toolName(harness: string, block: Block): string {
+export function toolName(harness: string, block: Block): string {
   const bare = bareName(harness, block.name ?? block.title ?? "tool")
   if (bare.startsWith("agents_") || bare === "wait") return bare
   // Looking a tool up by its name is no call of it.
@@ -94,7 +94,7 @@ function refusedOf(who: string, harness: string, snapshot: Snapshot): string[] {
 
 const startedBy = (request: Request): string => request.actor?.kind ?? "person"
 const NONE: Tokens = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 }
-const total = (snapshots: readonly Snapshot[]): Tokens => snapshots.reduce((sum, { session }) => {
+export const total = (snapshots: readonly Snapshot[]): Tokens => snapshots.reduce((sum, { session }) => {
   const spent = session.usage?.tokens ?? NONE
   return { input: sum.input + spent.input, cacheRead: sum.cacheRead + spent.cacheRead, cacheWrite: sum.cacheWrite + spent.cacheWrite, output: sum.output + spent.output }
 }, NONE)
