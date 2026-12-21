@@ -733,8 +733,21 @@ try {
       await until("b's result fired the wait", () => world.store.turnWait(both)?.state === "fired")
       assert.equal(need("b", reported), "its wait ends", "a wait this result fired still counts it")
       assert.equal(need("b", Date.now() + 60_000), undefined, "a later result of the same Fin doesn't")
+      // A message the Apex sent the Fin: a quick reply is what it may sit idle for, and so is one it said it expects,
+      // however long it takes. More work given in a message is a brief like the first, and its result waits as that did.
+      const send = async (name: string, part: string, expects?: "answer") => {
+        const sent = await world.agents.send(apex.caller, { to: `fin:${name}`, text: `Part ${part}: check it too.`, clientKey: part, ...(expects && { expects }) })
+        assert.ok(!("refused" in sent), JSON.stringify(sent))
+        await until(`${name} at work on ${part}`, () => gates.has(part))
+      }
+      await send("a", "more")
+      assert.equal(need("a"), "it answers the Apex", "a reply within the hold's length")
+      assert.equal(need("a", Date.now() + HOLD_RESULTS_MS + 1_000), undefined, "the result of work given in a message long before is held as any other")
+      assert.equal(need("a", Date.now() + HOLD_RESULTS_MS + 1_000, { answers: ["request-1"] }), "it answers the Apex", "unless it says what it answers")
+      await send("b", "asked", "answer")
+      assert.equal(need("b", Date.now() + HOLD_RESULTS_MS + 1_000), "it answers the Apex", "or the Apex said it expects an answer")
       for (const open of gates.values()) open()
-      console.log("wakes: the engine needs a result now when a wait ends with it (armed, the last of an all, or fired by it), while someone watches, or when it answers the Apex")
+      console.log("wakes: the engine needs a result now when a wait ends with it (armed, the last of an all, or fired by it), while someone watches, or when it answers the Apex: soon after its message, or as either said")
     } finally {
       await world.close()
     }

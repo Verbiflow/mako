@@ -1015,8 +1015,12 @@ a reply's words, when a turn wait it armed ends with it (one naming the Fin
 with nothing else still to come: `returnWhen` any, or the last of an all; or
 one this very result met and fired, as when the Apex's conversation had to be
 read in before the notice, `noticeOf`), when it answers a message the Apex
-sent that Fin (one its harness took since its last result, or one its report
-names in `answers`; its brief is none), or while the person watches the
+sent that Fin (one its report names in `answers`, or one its harness took
+since its last result that said it expects an answer or that it answered
+within `HOLD_RESULTS_MS`; its brief is none, and neither is more work given
+in a message, whose result comes later than that: any message counted once,
+so 736 of 1,033 waking reports in the week to 2026-12-20 were exempt and the
+hold rarely held), or while the person watches the
 Apex's Thread on any client (`ThreadViewers`: a desk window visible and
 focused on it, `bindThreadWatched`, or its screen open in a focused browser
 or phone, `useThreadWatched`, each saying so through `mako:thread-watched`

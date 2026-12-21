@@ -177,7 +177,7 @@ import {
   LEGACY_SHIVER_SCOPE,
 } from "../contracts/agent-tools.js"
 import { variablesCause } from "../contracts/ask-causes.js"
-import { agentWords, answerText, capitalized, COLLIDE_FILES, collisionLine, mergeDecisionPacket, sharingWords, FOCUS_MS, isBrief, apexAsk, briefText, askWords, CHILD_GROUPS, childGroup, childLine, childStateOf, finName, FIN_REPORT_ASK, FIN_STOP_ASK, HANDED_OVER_NOTE, membershipLine, openAsk, type OpenAsk, PASSED_ON_NOTE, passedOn, personsApproval, personsOwn, QUIET_MS, quietLine, rollup, stoodFor, YOUR_LEAD, type InstructionEdits } from "../contracts/children.js"
+import { agentWords, answerText, capitalized, COLLIDE_FILES, collisionLine, mergeDecisionPacket, sharingWords, FOCUS_MS, HOLD_RESULTS_MS, isBrief, apexAsk, briefText, askWords, CHILD_GROUPS, childGroup, childLine, childStateOf, finName, FIN_REPORT_ASK, FIN_STOP_ASK, HANDED_OVER_NOTE, membershipLine, openAsk, type OpenAsk, PASSED_ON_NOTE, passedOn, personsApproval, personsOwn, QUIET_MS, quietLine, rollup, stoodFor, YOUR_LEAD, type InstructionEdits } from "../contracts/children.js"
 import { KeyedAdmission } from "../base/keyed-admission.js"
 import { FinRestarts } from "./fin-restarts.js"
 import type { FinAtWork } from "./fin-cost-sampler.js"
@@ -9759,7 +9759,8 @@ export class Agents implements AgentOperations, ConversationChildren {
       if (request.actor?.kind !== "agent" || request.digest || request.continues || request.goal || isBrief(request.text)) return false
       if (store.sessionPlacement(request.actor.session)?.thread !== edge.parent) return false
       const taken = takenAs(request, snapshot.requests, actions)
-      return taken !== undefined && taken.at > since && taken.at <= report.at
+      if (taken === undefined || taken.at <= since || taken.at > report.at) return false
+      return request.expects === "answer" || report.at - taken.at <= HOLD_RESULTS_MS
     })
   }
 
