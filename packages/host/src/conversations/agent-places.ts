@@ -638,7 +638,7 @@ export class AgentPlaces {
    * A Fin's notice goes to its Apex's device itself, since the account has no record of the Fin (its Apex's device
    * never kept one, or it lapsed while that device was away): it reaches its Apex only while that device is on. Said
    * as a warning the first time for each Fin, and in the log after. The Apex's device, hearing a Fin it had on record
-   * from the Fin's device, asks the account to keep the record again (`Agents.recordLost`), so it mends itself.
+   * from the Fin's device, asks the account to keep the record again (`PlacedFins.recordLost`), so it mends itself.
    */
   private unrecorded(child: string, notice: string, device: string, why: string): void {
     const fields = { notice, child, device, why, so: "it reaches its Apex only while its Apex's device is on" }
