@@ -150,7 +150,7 @@ async function main(): Promise<void> {
       if (!found || kept(found.root) !== kept(root)) return null
       const own = gitRepository(git, root)
       return {
-        head: own.head, inventory: own.inventory, ignored: own.ignored, read: own.read, changed: own.changed,
+        head: own.head, inventory: own.inventory, ignored: own.ignored, read: own.read, changed: own.changed, unsure: own.unsure,
         ...(own.ignoredEntries && { ignoredEntries: own.ignoredEntries }),
         ...(heads.on && { watchHead: (moved: () => void) => ownOrHost(
           (lost) => state.watcher?.head(root, moved, lost),

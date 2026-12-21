@@ -37,6 +37,10 @@ function lastWritten(path: string): number {
   return newest
 }
 
+/** The journal's rows go into their smaller layout this long after its owner opens it, and what is left or new since every six hours. */
+const COMPACT_AFTER_MS = 60_000
+const COMPACT_EVERY_MS = 6 * 60 * 60_000
+
 /**
  * Start the device's shared journal from the newest journal this device
  * already keeps: another format's shared one, or a host's own from before
@@ -230,11 +234,19 @@ export async function openWriter(settings: WriterSettings, ports: WriterPorts) {
       },
     }
     local = { tracker, readBack }
+    const compact = () => void tracker.compact().catch((error: Error) => {
+      hostWarn("attribution", "the record of changes could not be laid out smaller; trying again later", { error: error.message })
+    })
+    // After the start's own work; whatever is left when this owner ends, the next goes on with.
+    const compactFirst = setTimeout(compact, COMPACT_AFTER_MS)
+    const compacting = setInterval(compact, COMPACT_EVERY_MS)
     // The file stays readable until the tracker has it, so a view never goes missing while the owner changes.
     return {
       writes,
       async close() {
         children?.close()
+        clearTimeout(compactFirst)
+        clearInterval(compacting)
         if (local?.tracker === tracker) local = undefined
         await tracker.close()
       },
