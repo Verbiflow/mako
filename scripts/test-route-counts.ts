@@ -66,6 +66,7 @@ test("time goes to the route each device was on, and to none while either end is
   session.close()
   time.pass(5)
   assert.equal(minutes(counts)["b gateway none"], 20)
+  await counts.close()
 })
 
 test("two sessions to one device are one pair, on the most direct route either has", async (t) => {
@@ -83,6 +84,7 @@ test("two sessions to one device are one pair, on the most direct route either h
   second.route("d-a", { via: "direct", kind: "lan", since: time.now() })
   time.pass(5)
   assert.deepEqual(minutes(counts), { "a tailnet": 8, "a lan": 4 })
+  await counts.close()
 })
 
 test("bytes are counted by kind, background reads apart, and hold nothing the messages said", async (t) => {
@@ -145,6 +147,7 @@ test("a running host writes every few minutes, and holds no timer while it reach
   await counts.save()
   assert.equal(RouteCountsSchema.parse(JSON.parse(await readFile(routeCountsPath(dataRoot), "utf8"))).times[0]?.ms, 5 * MINUTE)
   assert.equal(timers.mock.callCount(), 1)
+  await counts.close()
 })
 
 test("the command's words show each device's time and what carried the most", () => {
