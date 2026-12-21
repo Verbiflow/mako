@@ -5,6 +5,10 @@ import { join } from "node:path"
 import { LOSS_HEAD, notesAfterLoss, parseSharedNotes, withSharedNotes } from "@mako/host/contracts/shared-notes"
 import { CONTEXT_COMPACTED } from "@mako/sessions/events"
 import { conversationGateAnswer, PendingNotes } from "@mako/host/harnesses/call-gate"
+import type { LiveRequest } from "@mako/host/contracts/live-conversations"
+import type { PrincipalId } from "@mako/host/contracts/thread-identity"
+import { KeptNotes } from "@mako/host/conversations/kept-notes"
+import { LeadNotes } from "@mako/host/conversations/lead-notes"
 import { CallNotes } from "@mako/host/harnesses/call-notes"
 import { GROK_CALL_HOOKS } from "@mako/host/harnesses/grok/call-hooks"
 import { WriteHolds } from "@mako/host/harnesses/write-holds"
@@ -110,6 +114,15 @@ try {
   assert.equal(said, 0, "a subagent's own context lost nothing")
   await conversationGateAnswer("hook", { hookEventName: "PostToolUse", ...named }, context)
   assert.deepEqual(await conversationGateAnswer("hook", { hookEventName: "PostInvocation", ...named }, context), { injectSteps: [{ systemMessage: { systemMessage: "kept" } }] })
+  // Going on in another harness, it hears all of them with its first message there, but not that message itself.
+  const requests = ["Keep the old exports until the spring.", "Go on over there with the exports."].map((text, index): LiveRequest => ({ id: `r${index}`, text, attachments: [], status: index ? "dispatching" : "completed", createdAt: index, actor: { kind: "person", principal: "p" as PrincipalId } }))
+  const moving = new KeptNotes({ notes: new LeadNotes(join(root, "moved")), threadOf: () => "6c6a04b2-8dc7-4fb5-b206-9f8383cbdd1c", snapshot: () => ({ requests }), ledBy: () => false, pullsOf: () => [], now: () => 1 })
+  moving.prompted("c", "claude")
+  assert.equal(moving.take("c"), undefined)
+  moving.prompted("c", "codex")
+  const there = moving.take("c")
+  assert.match(there!, /person: Keep the old exports until the spring\./)
+  assert.ok(!there!.includes("over there"))
   assert.deepEqual(GROK_CALL_HOOKS.withWords!({}, "kept"), { additionalContext: "kept" })
   assert.deepEqual(GROK_CALL_HOOKS.withWords!({ additionalContext: "a route" }, "kept"), { additionalContext: "a route\n\nkept" })
   await world.close()
