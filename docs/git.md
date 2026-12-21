@@ -450,6 +450,51 @@ head other than the one named. The base's lease then asks whether that head,
 not the checkout's branch, holds what landed before it. `unqueuePull` leaves a
 merge queue, and reads the pull request afterwards to say what came of it.
 
+### Keeping Fins' pull requests current
+
+With several Fins landing in one repository, each land moves the base under the others. Mako takes that up itself
+(`PullUpkeep`, `conversations/pull-upkeep.ts`), so no Thread has to tell its Fins to update. Reading 43 such
+messages showed what was needed: about a third were real conflicts, a fifth were branches stacked on one that had been
+squashed, and hardly any were clean updates. So most of this is about telling the right Fin of a conflict.
+
+**Which pull requests.** The open ones a Fin of this device opened or pushed with `pull_request_open`, and those it
+reported or waits on whose branch is the one its checkout has out. A person's own, a fork's, and a closed or merged one
+are never kept. A draft is kept but left alone. The set is in the Thread store (`fin_pulls`).
+
+**A base that merges cleanly** is merged in by Mako, as an ordinary merge commit and a plain push, only when the pull
+request can't merge without it: GitHub says it's `BEHIND`, which it says only where the repository requires branches to
+be up to date, or it's landing. Where nobody asks for that, a moving base costs no commit and no CI run. Before
+anyone has said to land it, it must also be green with nothing asked of it, its Fin at rest with nothing left to
+push, and the base unmoved for three minutes (15 at most, if it never rests). Further updates in a row are 15 minutes
+apart and then twice as far each time, since each is a CI run.
+
+**A conflict** goes to the Fin whose branch it is, once its turn is over: the files, the last six commits or pull
+requests that changed them on the base, and what to do. It's said once however often the base moves, until the branch
+has merged cleanly again; a later conflict is said at least four hours after the last one unless somebody waits on the
+pull request. The Thread that started the Fin isn't woken, not even by its own `wait` on that pull request, which goes
+on. It hears instead, once, when the Fin was stopped, closed or archived, may not push, or has no room on its harness.
+Mako never settles a conflict and never rebases. A stacked branch whose base was squashed shows up as a conflict, with
+the squash named.
+
+**Git does it on commits** (`PullBases`, `git/pull-base.ts`): `merge-tree` says whether the base merges and what
+conflicts, `commit-tree` makes the merge. No checkout is read or written, so uncommitted work, a Fin mid-turn and a
+deleted worktree make no difference. A repository's merge drivers run as they do in a checkout. The Fin's checkout is
+then moved on by a fast-forward while the Fin rests; Git refuses one that would touch an uncommitted change, and the
+Fin's next turn says to pull before it pushes. Both branches are fetched before every push, so a host that takes over
+from one that stopped as it pushed finds the merge on GitHub and pushes nothing.
+
+**GitHub is read no more often.** A watched pull request's reading carries whether it conflicts or is behind in the
+same request, and that doesn't make it be read sooner. The rest goes by the refs that other work fetches, read from
+Git's files each minute. GitHub is read once more, and the two branches fetched, only right before something is pushed
+or said. In two hours with the base moving six times, a Fin's watched pull request is read 17 times, as one Mako
+doesn't keep.
+
+**Where it works.** The device a Fin runs on keeps that Fin's pull requests, whichever device started it: this
+computer, the person's other device, or a cloud machine while it's awake (a sleeping one takes up what moved when it
+next wakes). When a Fin that can't take a conflict was started from another device, nobody there is told, and the log
+says so; that Thread still sees the conflict in `pull_request_status` and its waits. A Git too old for `merge-tree
+--write-tree` (before 2.38) keeps nothing current. `npm run test:pull-landings` runs all of it on real repositories.
+
 ### Rate limits
 
 GitHub keeps a login's budget in separate pools, named in each answer's

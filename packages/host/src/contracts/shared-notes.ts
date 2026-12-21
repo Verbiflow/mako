@@ -2,18 +2,19 @@ import { FIN_WORD } from "./agents.js"
 import type { PromptAttachment } from "./providers-acp.js"
 
 /*
- * What a lead and its Fins know between them, kept by Mako and never by an agent's discipline: one NOTES.md per Thread
- * that leads Fins, written from what already passes through the host (a brief's decisions, a question's answer, a
- * report's files, and the one line `note` adds in a call an agent makes anyway). A new Fin reads the few lines that
- * bear on its work in its brief, with the file's path for the rest, so nobody has to remember to hand them on.
+ * What a Thread and its Fins know between them, kept by Mako and never by an agent's discipline: one NOTES.md per Thread
+ * with something worth keeping, written from what already passes through the host (a brief's decisions, a question's
+ * answer, a report's files, the one line `note` adds in a call an agent makes anyway, and what the Thread was told, once
+ * its harness compacts). A new Fin reads the few lines that bear on its work in its brief, and a Thread whose context was
+ * compacted reads what its summary has likely lost (`notesAfterLoss`), each with the file's path for the rest.
  */
 
 /** The file, beside an Apex's PLAN.md and RULES.md, or alone in the folder of a Thread that isn't an Apex. */
 export const SHARED_NOTES_FILE = "NOTES.md"
 
-const SECTIONS = { everyone: `For every ${FIN_WORD}`, decided: "Decided", learned: "Learned", files: "Files" } as const satisfies Record<string, string>
+const SECTIONS = { asked: "Asked", everyone: `For every ${FIN_WORD}`, decided: "Decided", learned: "Learned", pulls: "Pull requests", files: "Files" } as const satisfies Record<string, string>
 export type SharedNoteKind = keyof typeof SECTIONS
-const KINDS = ["everyone", "decided", "learned", "files"] as const satisfies readonly SharedNoteKind[]
+const KINDS = ["asked", "everyone", "decided", "learned", "pulls", "files"] as const satisfies readonly SharedNoteKind[]
 
 export interface SharedNote {
   kind: SharedNoteKind
@@ -26,15 +27,20 @@ export interface SharedNote {
 
 /** The most one line holds, and the most lines a section keeps: the oldest go first. */
 export const SHARED_NOTE_CHARS = 400
-const KEPT = { everyone: 30, decided: 60, learned: 60, files: 40 } as const satisfies Record<SharedNoteKind, number>
+const KEPT = { asked: 60, everyone: 30, decided: 60, learned: 60, pulls: 40, files: 40 } as const satisfies Record<SharedNoteKind, number>
 /** The most a brief carries of the notes, and a message to a Fin at work carries of what's new in them. */
 const BRIEF_CHARS = 1_200
 const NEWS_CHARS = 500
 const NEWS_LINES = 3
+/** The kinds that are for the Thread itself and never for a Fin's brief: what it was told, which `personLines` quotes, and its pull requests. */
+const OWN: ReadonlySet<SharedNoteKind> = new Set(["asked", "pulls"])
+/** The most a Thread hears of its own notes after a compaction, and of its pull requests among them. */
+const LOSS_CHARS = 1_500
+const LOSS_PULLS = 8
 /** The most a placed start may bring of its lead's notes and siblings, from whatever build. */
 export const SHARED_CHARS = 6_000
 
-const INTRO = `Mako keeps this file for the ${FIN_WORD}s of one Thread, from its briefs, its answers and their reports. A line you write stays.`
+const INTRO = `Mako keeps this file for one Thread and its ${FIN_WORD}s, from what they are told, answer and report. A line you write stays.`
 const LINE = /^- (?:(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ) (\S+): )?(.+)$/
 
 export function parseSharedNotes(file: string): SharedNote[] {
@@ -143,7 +149,7 @@ export function sharedBlock(lines: readonly string[]): string {
  * within a fixed size; never one the brief says itself. `path` closes them when there's more, where it can read it.
  */
 export function notesForBrief(file: string | undefined, brief: string, path?: string): string[] {
-  const notes = file ? parseSharedNotes(file).reverse() : []
+  const notes = file ? parseSharedNotes(file).filter((note) => !OWN.has(note.kind)).reverse() : []
   if (!notes.length) return []
   const said = sameKey(brief)
   const about = wordsOf(brief)
@@ -163,8 +169,41 @@ export function notesSince(file: string | undefined, since: number, brief: strin
   if (!notes.length) return []
   const about = wordsOf(brief)
   const said = sameKey(`${brief}\n${message}`)
-  const fresh = notes.filter((note) => note.at !== undefined && note.at > since && note.by !== from && note.kind !== "files" && !said.includes(sameKey(note.text)) && (note.kind === "everyone" || bearing(note.text, about) >= BEARS))
+  const fresh = notes.filter((note) => note.at !== undefined && note.at > since && note.by !== from && note.kind !== "files" && !OWN.has(note.kind) && !said.includes(sameKey(note.text)) && (note.kind === "everyone" || bearing(note.text, about) >= BEARS))
   return within(fresh.slice(-NEWS_LINES), NEWS_CHARS)
+}
+
+/** Heads what a Thread hears of its notes once its context was compacted. */
+export const LOSS_HEAD = "From Mako: your context was compacted, and its summary may lack these from earlier in this Thread. Where two differ, the later one holds:"
+
+/**
+ * What a Thread whose context was compacted hears of its notes, oldest first, or nothing. `before` is the file as the
+ * compaction found it, so what was said since the last one is left out: a summary keeps that (in 204 of Claude's, 93%),
+ * and loses what the one before it held (a third by the second). `after` holds its pull requests, each said with how it
+ * stands now (`stateOf`), which no summary knows.
+ */
+export function notesAfterLoss(before: string | undefined, after: string | undefined, path: string, stateOf: (ref: string) => string | undefined): string {
+  const pulls = after ? parseSharedNotes(after).filter((note) => note.kind === "pulls").slice(-LOSS_PULLS) : []
+  const said = before ? parseSharedNotes(before).filter((note) => note.kind !== "pulls" && note.kind !== "files") : []
+  const pullLines = pulls.map((note) => {
+    const state = stateOf(note.text.split(" ")[0]!)
+    return `- ${note.text}${state ? ` · ${state} now` : ""}`
+  })
+  let left = LOSS_CHARS - pullLines.reduce((sum, line) => sum + line.length + 1, 0)
+  const kept: SharedNote[] = []
+  for (const note of [...said].sort((a, b) => (b.at ?? Infinity) - (a.at ?? Infinity))) {
+    const length = datedLine(note).length + 1
+    if (length > left) continue
+    kept.push(note)
+    left -= length
+  }
+  if (!kept.length && !pullLines.length) return ""
+  return [LOSS_HEAD, ...kept.reverse().map(datedLine), ...pullLines, `All of it: ${path}`].join("\n")
+}
+
+function datedLine(note: SharedNote): string {
+  const day = note.at === undefined ? "" : `${new Date(note.at).toISOString().slice(0, 10)} `
+  return `- ${day}${note.by ?? "written by hand"}: ${note.text}`
 }
 
 function within(notes: readonly SharedNote[], limit: number): string[] {

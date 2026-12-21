@@ -176,7 +176,11 @@ export async function openConversationTools({ methods, deviceInventory, publicat
     pullRequestsAs: config.machineAgentFd === undefined ? undefined : () => machinePullRequestsAs(),
     // Each pull request a Thread opens is reported to the person's account, from wherever it runs, so Fix failing checks
     // watches it on every device and in the cloud: this device's watch reports it, a cloud machine with its credential.
-    pullOpened: (conversationId, pull, root) => void reportOpenedPull(conversationId, pull, root).catch((error: Error) => hostWarn("automations", "an opened pull request couldn't be reported to the account", { error: error.message })),
+    // A Fin's is kept current with its base by this host, which has the Fin's checkout.
+    pullOpened: (conversationId, pull, root) => {
+      void reportOpenedPull(conversationId, pull, root).catch((error: Error) => hostWarn("automations", "an opened pull request couldn't be reported to the account", { error: error.message }))
+      void late.conversations?.agents?.upkeep.opened(conversationId, pull, root).catch((error: Error) => hostWarn("agents", "a Fin's pull request couldn't be kept current", { error: error.message }))
+    },
     variables: { projects: projectVariables, asks: variableAsks, onMachine: config.machineAgentFd !== undefined },
     // One lander at a time on a base across the account, on a machine's credential or this device's sign-in; this
     // host's own lease where the account holds none.
@@ -320,7 +324,7 @@ export async function openConversationTools({ methods, deviceInventory, publicat
     // A hook that names its event (agy's) also gets a note for the model's next request, and a Fin's turn about to end
     // with no report is sent back once to make one.
     const delivery = providerHost.liveDrivers.toolDelivery.get(binding)
-    return conversationGateAnswer(event, body, { thread: delivery?.calls(thread) ?? thread, conversation: conversationId, binding, notes: callNotes, pending: pendingNotes, holds: writeHolds, finStop: () => late.conversations?.agents?.finStop(conversationId), ...spawns && { spawns }, builds: { gate: buildLane, waitMs } })
+    return conversationGateAnswer(event, body, { thread: delivery?.calls(thread) ?? thread, conversation: conversationId, binding, notes: callNotes, pending: pendingNotes, holds: writeHolds, finStop: () => late.conversations?.agents?.finStop(conversationId), keptNotes: () => late.conversations?.agents?.keptNotes(conversationId), ...spawns && { spawns }, builds: { gate: buildLane, waitMs } })
   }, (conversationId, steps) => emit({ type: "tool-steps", conversationId, steps }), (conversationId) => workspaces.environments?.launchedWith(conversationId)?.scratchDir,
   mcpProxy, { heard: (call) => toolRefusals.heard(call), harnessOf: (conversationId) => live.session(conversationId)?.harness })
   return { mcpProxy, workspaceMovers, turnMedia, lifecycle, archiveInCloud, machineArtifacts }

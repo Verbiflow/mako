@@ -3,9 +3,10 @@ import { readFile } from "node:fs/promises"
 import { basename, join, relative, resolve, sep } from "node:path"
 import { z } from "zod"
 import { MERGE_METHODS, PULL_REQUEST_WRITING, type MergeMethod } from "../contracts/git-actions.js"
-import { landPullRequest, mergePullRequest, namedStatus, openedSentence, openPullRequest, plural, pullRequestReport, rerunFailedChecks, type Landing, type PersonOf, type PullRequestDraft, type PullRequestReport } from "./pull-requests.js"
+import { landPullRequest, mergePullRequest, namedStatus, openedSentence, openPullRequest, plural, pullRequestReport, pushCommit, rerunFailedChecks, type Landing, type PersonOf, type PullRequestDraft, type PullRequestReport } from "./pull-requests.js"
 import { mergeQueueRequired, unqueuePull } from "./github.js"
 import { githubRepository } from "../contracts/projects.js"
+import { PullBases } from "./pull-base.js"
 import { landing, LandLeases, type LandBook } from "./land-lease.js"
 import { authorWords, MAKO_GITHUB_APP } from "../contracts/github-person.js"
 import { PULL_REQUESTS_AS, PULL_REQUESTS_FALLBACK_SENTENCE, type PullRequestsAs } from "../contracts/github-authorship.js"
@@ -115,6 +116,10 @@ export interface PullRequestTools {
   rerun(conversationId: string, options?: { repository?: string }): Promise<string>
   /** Lands a pull request by its repository and number, only at `head`, as `lander`'s merge: queued, or merged. */
   land(pull: LandedPull, head: string, method?: MergeMethod): Promise<{ queued: boolean }>
+  /** Its branch against its base in Git: whether the base merges cleanly, and the merge Mako pushes when it does. */
+  readonly bases: PullBases
+  /** A checkout of its repository among the folders the conversations near it edit in; throws when none is open here. */
+  checkoutOf(pull: Pick<LandedPull, "repository" | "near">): Promise<string>
   /** Takes one out of its base's merge queue; what came of it, as GitHub says after. */
   unqueue(pull: LandedPull): Promise<"out" | "queued" | "merged" | "unknown">
 }
@@ -220,7 +225,7 @@ export function pullRequestTools(deps: Deps): PullRequestTools {
       : `None of this project's repositories has an open pull request:\n${lines}`)
   }
   /** A checkout of `repository` among the folders the conversations near it edit in. */
-  const checkoutOf = async ({ repository, near }: LandedPull): Promise<string> => {
+  const checkoutOf = async ({ repository, near }: Pick<LandedPull, "repository" | "near">): Promise<string> => {
     for (const conversation of near) {
       const place = await deps.place(conversation).catch(() => undefined)
       for (const { root } of place?.repositories ?? []) {
@@ -233,7 +238,13 @@ export function pullRequestTools(deps: Deps): PullRequestTools {
   const leases = deps.land ?? new LandLeases(deps.now)
   const landingFor = (conversationId: string, root: string): Landing =>
     landing({ git: deps.git, leases, conversation: conversationId, label: deps.title?.(conversationId) ?? "another Thread", root, queue: mergeQueueRequired })
+  const bases = new PullBases(deps.git, async (cwd, commit, branch, repository) => {
+    await pushCommit(deps.git, cwd, commit, branch, repository, deps.person)
+    deps.changed()
+  })
   return {
+    bases,
+    checkoutOf,
     async status(conversationId, options = {}) {
       const { logs = false, repository, checks, number, job, run } = options
       const place = await deps.place(conversationId)

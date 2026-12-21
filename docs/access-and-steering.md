@@ -412,7 +412,7 @@ A plain Thread is one conversation and owns the Fins it started: asking it for i
 its digests and waits, and every `agents_*` call reach only its own (`docs/one-conversation.md`, "Who owns Fins"). An
 Apex is one identity over its conversations: any of them sees the whole tree, but only its newest is live
 (`ThreadStore.liveSession`). Starting it afresh (`+`) hands it the tree (`handTree` rewrites each edge's
-`parentSession`), and the earlier ones are history, never woken. `Agents.frontOf` routes by this rule: a plain Thread's
+`parentSession`), and the earlier ones are history, never woken. `FinIndex.frontOf` routes by this rule: a plain Thread's
 Fin to the Session that started it, an Apex's to its live one. A fork is a plain Thread with no Fins. A Thread made an
 Apex keeps its Fins where they are; an Apex made a plain Thread keeps them in its live conversation, and its earlier
 ones become Threads beside it (`splitApex`). A Thread that leads Fins of its own files under an Apex as a lead Fin, its
@@ -457,8 +457,8 @@ Mako supplies what it already knows, and asks the lead only for what it can't:
   was right 1 time in 7 without the line and 6 in 9 with it. Devin's SWE-2 Flash sees none either and measures them
   unasked. Codex and OpenCode were right each time either way, with no step more.
 
-**Shared notes.** Each lead has one `NOTES.md` in `<user root>/apexes/<thread>/`, an Apex's beside its plan and rules,
-and Mako alone writes it (`LeadNotes`), from what passes through it anyway: a brief's `packet` decisions, a boundary
+**Shared notes.** A Thread with something worth keeping has one `NOTES.md` in `<user root>/apexes/<thread>/`, an Apex's
+beside its plan and rules, and Mako alone writes it (`LeadNotes`), from what passes through it anyway: a brief's `packet` decisions, a boundary
 three briefs repeated word for word, a question's answer, a finished report's files, and the one line `note` on
 `agents_report` or `agents_send`. No agent is asked to maintain it, and one with nothing to say isn't written. It keeps
 each fact once and drops the oldest. A Fin at work reads what's new and bears on it beneath the next message it gets
@@ -467,7 +467,7 @@ Thread the keeper of a plan (`Apexes.keeperOf`).
 
 **Fin to Fin.** Fins of one lead write to each other by name on any device. Only the lead's device knows them all, so a
 Fin elsewhere sends its words up as a progress report that hands them on, and that device passes them to the sibling
-(`Agents.passPeerOn`) without waking the lead, or wakes it when it can't. A place that can't tell a peer's words from
+(`FinMessages.passPeerOn`) without waking the lead, or wakes it when it can't. A place that can't tell a peer's words from
 the lead's (`AgentsCapabilities.peers`) is sent none. The message says who wrote it and that it instructs nobody; it
 closes none of the Fin's questions. Three new messages an hour go from one Fin to another; an answer to the other's
 message isn't counted (`newPeerSends`) and opens nothing to answer in turn. The lead reads who said what in its next note (`PeersSaid`). A Fin reads a sibling's
@@ -521,6 +521,36 @@ The first two rows are the gain; the samples are too small to call the next two 
 than the lean where it applies: alone on the older build it took the lead near compaction from 0 to 4 of 4 on Haiku.
 Two wordings changed nothing and were left out: to answer a question and change nothing, and to say in a brief whether
 findings or a finished change is wanted.
+
+### What a Thread keeps through a compaction
+
+A harness's summary keeps what was just said and loses what the summary before it held. In 204 compactions on Claude Code
+(two weeks to December 21, 2026), a message of the person's was still there after the next one 93% of the time and after
+two 65%; a pull request 96%, then 43% after three and 8% after five. Answers to questions stayed. 201 of the 204 came in
+the middle of a turn, and the agent then worked on for a median of 52 records before the next prompt.
+
+So a compaction makes the Thread's notes (`KeptNotes`, `conversations/kept-notes.ts`), and nothing is written before one:
+
+- **Kept**: what the person or its lead told it since the last one (secrets out, 400 characters each, none under 24),
+  and its branches' pull requests. A Fin's report adds the ones it names to its lead's.
+- **Given back** (`notesAfterLoss`): what the notes held before this compaction, newest first within 1,500 characters
+  and read oldest first, then the last eight pull requests with how each stands now, and the file's path. A first
+  compaction gives back only pull requests, since its summary still holds the rest. A Thread that goes on in another
+  harness gets them all with its first message there.
+- **When**: once, with its next tool call that Mako's hook hears, any on Claude Code and mostly shell commands elsewhere;
+  otherwise, as on Cursor, with its next message (`Agents.frontDoor`). Claude Code's hook reads `ProviderStartOptions.keptNotes`, Grok's
+  goes over ACP, and the others post to the call gate.
+- **Known by** the harness's own word for it, "Context compacted". One that never says so is known by its context
+  suddenly holding much less (`ContextRoom`), which misses a compaction that left a lot and a model with no known window.
+
+**What it's worth.** `npm run eval:compacted` ([eval-orch-tools.md](eval-orch-tools.md)) settles twelve things in passing,
+then has the Thread read on until its harness has compacted it several times. In December 2026, on one build with the
+notes given back and with them held back, five runs each on Haiku 4.5: 21 of 60 right without them (0, 0, 0, 9 and 12 of
+12) and 60 of 60 with them, after seven or eight compactions, in about the same time and tokens. Where it had lost them,
+it said nothing had been settled. On gpt-5.6-luna, three runs each, all were right either way after three or four:
+Codex keeps the person's own messages beside its summary.
+
+`test:kept-notes` holds it.
 
 ### No Fin stops without word
 
@@ -662,9 +692,23 @@ landed, and until then its reminders count the landing instead of listing the ac
 
 It goes back to the source at once, with why, whenever it won't land by itself: a check that failed, was cancelled or
 never ran, a requested change, GitHub's refusal, a closed pull request, the merge queue taking it out (with the
-queue's reason and its failed checks), or GitHub unreadable for 15 minutes. **A newer commit always goes back**: it isn't the
+queue's reason and its failed checks), or GitHub unreadable for 15 minutes. **A newer commit goes back**: it isn't the
 one that was read. So does a new report from the Fin. A base another Thread is landing into isn't a refusal: Mako
 takes its turn when it's free.
+
+The one newer head that still lands is the named one with nothing but clean merges of its base since. That's proven
+from the commits, never from who wrote them (`PullBases.onlyBaseSince`): each has two parents, the second one is in the
+base, and its tree is exactly the one Git makes of the two. The landing keeps that head (`Landing.taken`), and what it
+says when it's done names both.
+
+A base that has to go in first doesn't send it back either ([git.md](git.md#keeping-fins-pull-requests-current)).
+Where the repository requires the base's latest, or GitHub refused the merge for lacking it, Mako merges the base in
+and waits for the checks again. One landing at a time does that for a base, for 45 minutes at most, so that several don't
+restart each other's checks; after five merges for one landing it goes back. A conflict goes to the Fin, and the
+landing waits for what the Fin pushes, which is a newer commit for the source to read. A Fin at rest that hasn't settled
+it two hours after hearing, or a base Mako couldn't merge in for 30 minutes, sends the landing back. Mako pushes nothing to a branch in a merge
+queue. When the queue takes one out for a conflict, the landing waits up to 30 minutes for that conflict to reach the
+base, then tells the Fin; if it never does, it goes back.
 
 GitHub is asked once. `merging` is written before the request, and after it what the pull request then is decides,
 never a second request: merged at that head is landed whatever the answer said, and one still open five minutes later
@@ -764,7 +808,7 @@ these settles it, and each is the host's, so every surface follows the same reco
 
 - **Answered**: `agents_answer`, the person's tap on a card, the Inbox or a phone (`respond`), or the person's own
   message to a Fin blocked on an older-style question. The answer is kept by the ask's ID (`agent_answers`).
-- **Set aside**: the Fin went on past it without an answer (`AskAside`, `agent_asks_aside`, `Agents.setAside`):
+- **Set aside**: the Fin went on past it without an answer (`AskAside`, `agent_asks_aside`, `FinReports.setAside`):
   - `message`: its Apex or the person sent it something else and its harness took it (`asideByMessage`). Its Apex
     acting by message instead of `agents_answer` is the usual case. An `agents_send` names the questions it closes in
     its receipt (`closes`) and in a line the Fin reads with it, so a Fin whose question still holds asks again. An Apex's
@@ -1041,7 +1085,7 @@ session never keeps and a move or a harness switch leaves behind, so a Thread
 named only there was listed as "Codex session" on the phone while its Mac said
 its name. The store's name goes with the Thread when it moves. A Fin keeps the
 title its Apex started it under (`agents_start`'s `title`) the same way, and its
-row reads its Thread's name first (`Agents.childReading`), whether or not its
+row reads its Thread's name first (`FinStates.childReading`), whether or not its
 conversation is loaded: on 2026-12-10 a Fin started as "Preview images for
 environments + actors" read "previews", its name, after its host restarted. A
 Fin given no title starts under its name, which names nothing, so a generated
@@ -1546,7 +1590,7 @@ window all the same is marked (`kept-here`'s `tree`) and said once, with no
 notice and no Retry, since asking again changes nothing. The release reads a
 Thread's Fins from their engine, never the roster a conversation holds, which
 only its newest Session hears move; and the engine tells an Apex's
-conversations of a Fin's entry by what they last heard (`Agents.told`), not
+conversations of a Fin's entry by what they last heard (`FinRows.told`), not
 by what a reader since made of it. An Apex isn't at work for the Fins open in its roster
 (`workingThreads`), and a Mac going away leaves a Thread its tree keeps as it
 is, unpaused and out of its note. A continue made of an Apex all the same is

@@ -8,7 +8,8 @@ import { ThreadIdSchema, type Actor } from "../contracts/thread-identity.js"
 import { turnWaitItemKey, turnWaitMet, type TurnWait, type TurnWaitItem } from "../contracts/turn-waits.js"
 import type { KeptPullWake, ThreadStore } from "../threads/index.js"
 import { clipped } from "./agent-tool-compact.js"
-import type { AgentsDeps, Delivered, QueuedStart } from "./agents.js"
+import type { QueuedStart } from "./queued-starts.js"
+import type { AgentsDeps, Delivered } from "./agent-deps.js"
 import { namedUuid } from "./cloud-moves.js"
 import type { MergeChecks } from "./fin-requirements.js"
 import type { PullWait } from "./pull-watch.js"
@@ -63,7 +64,7 @@ interface PullWaitsDeps {
   now: () => number
   archived: AgentsDeps["archived"]
   readPull: AgentsDeps["readPull"]
-  /** Starts queued behind a gate (`Agents.gatedStarts`): those behind a merge wait on its pull request. */
+  /** Starts queued behind a gate (`StartQueue.gatedStarts`): those behind a merge wait on its pull request. */
   gatedStarts: () => QueuedStart[]
   latestOf: (child: string) => Report | undefined
   /** Every Fin's latest report, read again as the store changes. */

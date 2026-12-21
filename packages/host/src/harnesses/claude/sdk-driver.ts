@@ -235,7 +235,7 @@ type Engine = LiveEngineApi<Live>
 /**
  * How long a task the level dropped waits for the notification that says how it ended, between turns: a level or a
  * result settles it in a turn, and nothing may come between them. A notification follows its level within a second
- * as a rule; a slow one past this still reaches the Fin, whose result then stands alone (`Agents.current`).
+ * as a rule; a slow one past this still reaches the Fin, whose result then stands alone (`FinStates.current`).
  */
 const DROPPED_GRACE_MS = 30_000
 
@@ -898,7 +898,7 @@ export function createClaudeSdkDriver(
         conversation: conversationId,
         notes: callNotes,
       }
-      const callHooks = claudeCallHooks(new CallBounds(conversationId), routing, dependencies.writeHolds && ((signal, mayWrite) => mayWrite ? dependencies.writeHolds!.beforeWrite(conversationId, signal) : dependencies.writeHolds!.beforeTool(conversationId, signal)), dependencies.builds && { gate: dependencies.builds, conversation: conversationId })
+      const callHooks = claudeCallHooks(new CallBounds(conversationId), routing, dependencies.writeHolds && ((signal, mayWrite) => mayWrite ? dependencies.writeHolds!.beforeWrite(conversationId, signal) : dependencies.writeHolds!.beforeTool(conversationId, signal)), dependencies.builds && { gate: dependencies.builds, conversation: conversationId }, options.keptNotes)
       let query: ClaudeQuery
       // The Agent SDK's package, which the first query of a host loads: traced apart from the query, which spawns.
       if (dependencies.loadSdk) await trace.step("sdk-load", () => dependencies.loadSdk!())

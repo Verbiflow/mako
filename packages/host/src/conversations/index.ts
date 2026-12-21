@@ -103,7 +103,8 @@ import { LeadNotes } from "./lead-notes.js"
 import { captureFinSource, instructionEdits, verifyFinSource } from "./fin-source.js"
 import type { AgentCaller, AgentRefused, AgentsDirectInput, AgentsRespondInput, AgentsRedirectInput } from "../contracts/agents.js"
 import type { ToolCallTold, ToolRefusals } from "../base/tool-refusals.js"
-import { Agents, type AgentsDeps, type CloudFins } from "./agents.js"
+import { Agents } from "./agents.js"
+import type { AgentsDeps, CloudFins } from "./agent-deps.js"
 import { continueOn as continuing, type ContinueOn } from "./continue-on.js"
 import type { HostJobs } from "../base/host-jobs.js"
 import { resumingUnder } from "./live-ledger.js"
@@ -317,6 +318,8 @@ export interface ConversationsDeps {
   workspaces: Workspaces
   /** Lands a pull request, or takes one out of its queue, as a lead's `land` does (`PullLandings`; built after the conversations). */
   landing?: PullLander
+  /** Git for Fins' pull requests beside their bases (built after the conversations). */
+  pullBases?: AgentsDeps["pullBases"]
   /** A conversation's app check under way, heard as it ends (`EnvironmentTools.watchCheck`, built after the conversations). */
   watchCheck?(conversation: string, tier: "quick" | "full", onEnd: (words: string) => void): Promise<boolean>
   /** The person's answer on a device to a conversation's call that waits for it (`RemoteControl.watchAsk`, built after the conversations). */
@@ -838,6 +841,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       },
       readPull: (target) => readPull(target, undefined, requiredChecks),
       ...(deps.landing && { landing: deps.landing }),
+      ...(deps.pullBases && { pullBases: deps.pullBases }),
       watchCheck: (conversation, tier, onEnd) => deps.watchCheck?.(conversation, tier, onEnd) ?? Promise.resolve(false),
       watchDeviceAsk: (conversation, device, ask, onEnd) => deps.watchDeviceAsk?.(conversation, device, ask, onEnd) ?? Promise.resolve(false),
       checksUnderWay: (conversation) => deps.checksUnderWay?.(conversation) ?? Promise.resolve([]),

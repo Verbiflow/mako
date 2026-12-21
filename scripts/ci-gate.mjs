@@ -220,7 +220,8 @@ export const STEPS = [
   // How much a wake and its reminders say with 28 actions pending, and that agents_read finds every one.
   [6, "npx tsx scripts/test-fin-reminders.ts"],
   // A lead's `land`: merged once at the head it read, or handed back with why, from every harness and across a restart.
-  [16, "npm run test:pull-landings"],
+  // Then Fins' pull requests kept current with their bases, on real repositories.
+  [42, "npm run test:pull-landings"],
   // The mako server's instructions fit Claude's 4,096-character cut, every rule inside it.
   [1, "npm run test:mako-instructions"],
   // A turn's wait: armed, met, timed and fired once through restarts, a cancel racing it and a sleep.
@@ -667,6 +668,7 @@ export const STEPS = [
   [1, "tsx scripts/test-host-warmup.ts"],
   [3, "tsx scripts/test-led-notes.ts"],
   [3, "tsx scripts/test-shared-notes.ts"],
+  [3, "tsx scripts/test-kept-notes.ts"],
   [2, "tsx scripts/test-sent-files.ts"],
   [7, "tsx scripts/test-multi-harness-views.ts"],
   [1, "tsx scripts/test-opencode-installation.ts"],

@@ -415,6 +415,12 @@ export interface ProviderStartOptions extends LiveStartOptions {
    */
   finStop?: () => string | undefined
   /**
+   * Read after each tool call where the harness lets a hook of Mako's own process answer one (Claude Code's
+   * PostToolUse): what a Thread whose context was just compacted hears of its notes, once. The other harnesses' hooks
+   * post to the call gate, which reads the same.
+   */
+  keptNotes?: () => string | undefined
+  /**
    * Nobody is at this host to sign a harness in (a cloud machine, whose sign-ins come from the account): a start that
    * would ask a person to sign in fails at once, saying the harness isn't signed in, instead of waiting for an answer.
    */

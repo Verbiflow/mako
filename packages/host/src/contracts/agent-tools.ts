@@ -1000,8 +1000,8 @@ export function ago(at: number, now: number): string {
 const START = [
   `Start a ${FIN_WORD}, an agent the person can steer, for long, independent or reading-heavy work, or a requested agent, subagent, harness or model.`,
   `Use the requested place ("cloud agent" → cloud, or here or device:<name>), harness, model and reasoning ("on high" → high). For a model alone choose its maker's harness. Leave other choices open.`,
-  `Give a self-contained brief and list paths to edit in touches. Give parallel writers separate workspace branches. To choose a local ${FIN_WORD}'s starting point, pair workspace.base with workspace.branch. Existing branches keep their tips. Quick questions and small changes are yours unless asked to delegate.`,
-  `End your turn after background starts: reports wake you. Use mode wait only when your next step can't go on without its result. If still pending after ${WAIT_WORDS}, end your turn. Never poll.`,
+  `Give a self-contained brief, paths to edit in touches, and parallel writers separate workspace branches. To choose a local ${FIN_WORD}'s starting point, pair workspace.base with workspace.branch. Existing branches keep their tips. Quick questions and small changes are yours unless asked to delegate.`,
+  `End your turn after background starts: reports wake you. Use mode wait only when your next step can't go on without its result. Still pending after ${WAIT_WORDS}: end your turn. Never poll.`,
   `Start pieces worth 15+ minutes each in one turn. Link dependencies with after, merge in order and check the whole. One feature or shared file gets one ${FIN_WORD}; other work, even on top of it, a new one.`,
   `Never duplicate its work or run an agent CLI instead. Use agents_move to change its harness, thread_move for this Thread.`,
   APEX_QUIET,
@@ -1190,7 +1190,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     mcp: {
       name: "agents_settle",
       description: "Settle one exact follow-up from agents_read. For verified work use disposition {kind:\"resolve\",evidence}. Silent: no reply to the Fin, no wake. Nothing else settles it, not even a later report or success. You keep the final say even after a Fin you dispatched it to fails or stops. Questions and approvals use agents_answer.",
-      fields: { to: "Your Fin's name or Thread ID.", report: "Exact follow-up report ID from agents_read.", version: "The action's current version, not its target's; a stale one is refused.", target: "The exact {ref,version} returned for this action; it can't be retargeted.", disposition: "A kind and that kind's fields only. Done and verified: {kind:\"resolve\",evidence} (resolve, not done or completed). {kind:\"dismiss\",reason}. {kind:\"reclaim\",reason}: pending under you again. {kind:\"defer\",reason,resume}: still pending. {kind:\"supersede\",report,reason}: the exact newer report of the same Fin whose own follow-up is still pending; otherwise resolve or dismiss. {kind:\"dispatch\"|\"handoff\",to,request}: request is the ID agents_send returned for the work you sent that Fin; pending under it. {kind:\"land\",method?}: on full access, Mako merges this action's pull request at exactly its head once its checks pass, then resolves it; otherwise it comes back to you with why. Dispatch and handoff grant no permission or merge.", clientKey: "Your key for this: an exact retry returns the first result; changed inputs are refused." },
+      fields: { to: "Your Fin's name or Thread ID.", report: "Exact follow-up report ID from agents_read.", version: "The action's current version, not its target's; a stale one is refused.", target: "The exact {ref,version} returned for this action; it can't be retargeted.", disposition: "A kind and that kind's fields only. Done and verified: {kind:\"resolve\",evidence} (resolve, not done or completed). {kind:\"dismiss\",reason}. {kind:\"reclaim\",reason}: pending under you again. {kind:\"defer\",reason,resume}: still pending. {kind:\"supersede\",report,reason}: the exact newer report of the same Fin whose own follow-up is still pending; otherwise resolve or dismiss. {kind:\"dispatch\"|\"handoff\",to,request}: request is the ID agents_send returned for the work you sent that Fin; pending under it. {kind:\"land\",method?}: on full access, Mako merges this action's pull request at exactly its head once its checks pass, with its base merged in first where that's needed, then resolves it; otherwise it comes back to you with why. Dispatch and handoff grant no permission or merge.", clientKey: "Your key for this: an exact retry returns the first result; changed inputs are refused." },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
   },
@@ -1227,8 +1227,9 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
       description: [
         `Message a ${FIN_WORD} (fin:<name>), ${APEX_WORD} (apex:<name>) or named Thread (thread:<handle>).`,
         `For your ${FIN_WORD} pass text or forward: true for the person's message. A finished one takes only corrections, reviews and checks of its change. Use deliver to redirect current work. Another ${FIN_WORD} of your lead takes it as information, on any device.`,
-        "For others choose kind. Send everything once and never resend: delivery can wait for the device or turn.",
-        `No status checks, thanks, acknowledgments or replies to answers. Limit 3 per hour and 12 per day per ${APEX_WORD}, 3 ${APEX_WORD}es per task.`,
+        "Never ask it to rebase: Mako takes its base in when it must and sends it conflicts.",
+        "For others choose kind. Send everything once, never again: it can wait for the device or turn.",
+        `No status checks, thanks or replies to answers. Limit 3 per hour and 12 per day per ${APEX_WORD}, 3 ${APEX_WORD}es per task.`,
       ].join(" "),
       fields: {
         to: `fin:<name> or its Thread ID, apex:<name or handle>, thread:<handle>.`,

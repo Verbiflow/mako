@@ -344,7 +344,7 @@ export class AgentWakes {
   }
 
   /**
-   * A notice for an Apex whose conversation is being read in first (`Agents.noticeOf`): it's under way until `ready`
+   * A notice for an Apex whose conversation is being read in first (`FinReports.noticeOf`): it's under way until `ready`
    * settles, and is noticed then if it says the conversation was read. Counted as pending meanwhile, so nothing that
    * waits for the wakes to settle (a stop, Diagnostics, a test's `settle`) takes the wait for none.
    */

@@ -62,7 +62,7 @@ export function boundTreeOf(store: { apiRun(thread: string): ApiRunBound | undef
 
 /**
  * Where a turn a key asked of one of the person's own Threads keeps its binding (`mako:api-run-continue`): by its
- * request, so that turn alone, while it runs, is held to the key (`Agents.bindingOf`), never the Thread's other turns.
+ * request, so that turn alone, while it runs, is held to the key (`FinCallers.bindingOf`), never the Thread's other turns.
  */
 export const turnKey = (request: string): string => `turn:${request}`
 

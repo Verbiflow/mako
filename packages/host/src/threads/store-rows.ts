@@ -268,6 +268,32 @@ export function keptPullWake(row: Record<string, SQLOutputValue>): KeptPullWake 
 }
 
 /**
+ * An open pull request a Fin of this host works on, as Mako keeps it current with its base (`PullUpkeep`): the last base
+ * merge Mako pushed to it, and the conflict it last told someone of. Written before the note is sent, under the request
+ * it goes as, so a host that stopped between the two sends that same note once.
+ */
+export const FinPullSchema = z.lazy(() => z.object({
+  /** Its `pullKey`: `owner/name#12`. */
+  pull: z.string().min(1).max(300),
+  child: ThreadIdSchema,
+  /** The folder its repository's checkouts share here: it outlives the Fin's own worktree. */
+  repo: z.string().min(1),
+  branch: z.string().min(1).max(300),
+  base: z.string().min(1).max(300),
+  draft: z.literal(true).optional(),
+  /** When it was last read or pushed here. */
+  heardAt: z.number(),
+  /** Mako's last clean merge of the base: `times` counts those in a row, `followed` once the Fin's checkout has it. */
+  taken: z.object({ head: z.string(), at: z.number(), times: z.number(), followed: z.literal(true).optional(), said: z.literal(true).optional() }).optional(),
+  /** The last conflict said, and to whom. `open` until the branch merges cleanly again: said once meanwhile. */
+  told: z.object({
+    head: z.string(), at: z.number(), times: z.number(), to: z.enum(["fin", "lead"]), request: z.string(), text: z.string().max(4_000),
+    open: z.literal(true).optional(), sent: z.literal(true).optional(),
+  }).optional(),
+}))
+export type FinPull = z.infer<typeof FinPullSchema>
+
+/**
  * A message one Apex sent another (`agents_send` `to: apex:`), kept before it's sent, under the request it goes as:
  * who sent it and to whom, for the hour's count of the pair, and how the sender's digest names the other, for the reply
  * it's owed. `steered`: the running turn it joined, whose end answers it. `reply`: what the answering turn said, kept
@@ -288,7 +314,7 @@ export const ApexMessageSchema = z.lazy(() => z.object({
   reply: z.object({ status: z.enum(["done", "failed"]), summary: z.string().max(16_000), from: SessionIdSchema, at: z.number() }).optional(),
   /** A handoff the person sent back to the Apex it came from (`Agents.sendBack`): when, and the message it went back as. */
   sentBack: z.object({ at: z.number(), id: z.string().min(1).max(200) }).optional(),
-  /** Sent by a public API run's tree: the turn that answers it is held to that run's key (`Agents.bindingOf`). */
+  /** Sent by a public API run's tree: the turn that answers it is held to that run's key (`FinCallers.bindingOf`). */
   bound: ApiRunBoundSchema.optional(),
   /**
    * What it is when it isn't a plain message between this host's Threads: mail from another host's Apex, held and

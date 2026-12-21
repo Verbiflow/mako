@@ -197,6 +197,11 @@ export class LandWaitError extends Error {
   override readonly name = "LandWaitError"
 }
 
+/** The branch lacks a land another Thread made on its base since: nothing was merged, and the base goes in first. */
+export class BaseMovedError extends Error {
+  override readonly name = "BaseMovedError"
+}
+
 /** What one merge's turn at its base reads. */
 interface LandingInput {
   git: Git
@@ -226,7 +231,7 @@ export function landing(input: LandingInput): Landing {
       const before = took.landed
       if (before?.commit && !(await holds(git, root, before.commit, pull.number, input.tip))) {
         await leases.free(key, conversation)
-        throw new Error(`#${pull.number} doesn't have #${before.pull}, which ${before.label} landed into ${pull.base} since: its checks passed against a ${pull.base} that's gone. Bring ${pull.base} in (worktree_update), push, let its checks pass, then merge.`)
+        throw new BaseMovedError(`#${pull.number} doesn't have #${before.pull}, which ${before.label} landed into ${pull.base} since: its checks passed against a ${pull.base} that's gone. Bring ${pull.base} in (worktree_update), push, let its checks pass, then merge.`)
       }
       return { queue: false }
     },

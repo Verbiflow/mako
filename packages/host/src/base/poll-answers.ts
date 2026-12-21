@@ -13,7 +13,7 @@
 const POLL_WINDOW_MS = 10 * 60_000
 
 /** How a read stands against the caller's last read of the same call. */
-interface PollReading {
+export interface PollReading {
   /** The same answer this many times in a row before this one: 0 for a first read, a changed one or a new turn. */
   repeats: number
   /** Seconds since the last same answer, when it repeats one. */

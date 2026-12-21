@@ -16,7 +16,7 @@ interface FinScopeDriftDeps {
   /** The folder the Fin's conversation works in, while it has one here. */
   cwdOf(child: string): string | undefined
   stateOf(edge: ThreadParent): ChildState
-  /** The conversation of `thread` that hears its Fins (`Agents.frontOf`). */
+  /** The conversation of `thread` that hears its Fins (`FinIndex.frontOf`). */
   frontOf(thread: string, started: string): string | undefined
   rootOf(thread: string): string
   harnessOf(edge: ThreadParent): string

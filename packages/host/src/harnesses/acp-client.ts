@@ -39,7 +39,7 @@ type AcpLiveEngine = LiveEngineApi<AcpLive>
 export interface AcpClientContext {
   live: AcpLive
   source: ProviderAcpSource
-  options: Pick<AdmittedStartOptions, "nativeCalls" | "conversationTools">
+  options: Pick<AdmittedStartOptions, "nativeCalls" | "conversationTools" | "keptNotes">
   dependencies: Pick<AcpEngineDependencies, "writeHolds" | "builds" | "attachments" | "trustedLate" | "projectTrust">
   engine: AcpLiveEngine
   decoder: AcpDecoder
@@ -111,11 +111,12 @@ export function acpClient(context: AcpClientContext) {
       if (source.callHooks?.method === method && options.nativeCalls) {
         const answer = source.callHooks.answer(params, options.nativeCalls())
         // A build waits for its slot before the checkpoint, so the checkpoint holds the workspace as it runs.
-        const shell = dependencies.builds && source.callHooks.shell?.(params)
+        const shell = source.callHooks.shell?.(params)
         if (shell && !shell.before) dependencies.builds?.ended(id, shell.command)
         else if (shell && answer.decision !== "deny") await dependencies.builds?.enter(id, shell.command, BUILD_WAIT_MOST_MS)
         if (source.callHooks.writes?.holds(params, answer)) await dependencies.writeHolds?.beforeWrite(id, undefined, CALL_GATE_HOLD_MS)
-        return answer
+        const kept = shell && !shell.before ? options.keptNotes?.() : undefined
+        return kept ? source.callHooks.withWords?.(answer, kept) ?? answer : answer
       }
       const frame = record({ request: method, params })
       const vendor = decoder.request(method, params)

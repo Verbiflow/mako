@@ -86,6 +86,20 @@ the checkout first. `--note` puts a line of Mako's own above a case's last messa
 stops its Fins once the lead has chosen. `--out` writes a line for each run to `choices.jsonl`, with tokens, time, the
 length of each brief and report, and the whole conversations under `runs`.
 
+# What a Thread still knows after several compactions
+
+`npm run eval:compacted` has a real model read 24 logs, one a message, in a scratch home whose harness compacts early, so
+its context is compacted several times in the middle of its turns. The first twelve messages each settle one thing in
+passing, and the last of them changes one. It is then asked to write down all twelve; the score is how many are right.
+
+```sh
+npm run eval:compacted -- --harness claude --model claude-haiku-4-5 --samples 4 --label after --out <folder>
+npm run eval:compacted -- --harness codex --model gpt-5.6-luna --host <another build>/mako-host.js --label before
+```
+
+It says how often the harness compacted and how often the Thread heard its notes, and `--out` keeps each run's line in
+`compacted.jsonl`, with the conversation under `runs`. A run takes six to nine minutes.
+
 # A lead and its Fins, on every harness
 
 `npm run eval:coordination` runs a lead and its Fins through a real host of this checkout's build, in a scratch home,

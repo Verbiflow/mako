@@ -26,7 +26,9 @@ import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import type { LivePermissionRequest, LivePermissionResponse, LiveSessionMode, LiveSessionState, LiveSessionUsage, TokenCounts } from "@mako/host/contracts/providers-acp"
 import { NO_NATIVE_PROMPT_IDENTITY } from "@mako/host/contracts/native-prompt-identity"
 import type { ProcessReads } from "@mako/host/conversations/agent-runs"
-import { Agents, ROOM_WATCH_JOB, type AgentsDeps } from "@mako/host/conversations/agents"
+import { Agents } from "@mako/host/conversations/agents"
+import { ROOM_WATCH_JOB } from "@mako/host/conversations/fin-room"
+import type { AgentsDeps } from "@mako/host/conversations/agent-deps"
 import { Apexes } from "@mako/host/conversations/apexes"
 import { ContextRoom } from "@mako/host/conversations/context-room"
 import { LeadNotes } from "@mako/host/conversations/lead-notes"
@@ -282,6 +284,8 @@ export interface WorldOptions {
   readPull?: AgentsDeps["readPull"]
   /** Merges and leaves merge queues for a lead's `land` (`AgentsDeps.landing`): a stub, never GitHub. */
   landing?: AgentsDeps["landing"]
+  /** Git for Fins' pull requests beside their bases (`AgentsDeps.pullBases`), on a script's own repositories. */
+  pullBases?: AgentsDeps["pullBases"]
   /** A conversation's app check under way, heard as it ends (`AgentsDeps.watchCheck`): a stub, never a real check. */
   watchCheck?: AgentsDeps["watchCheck"]
   /** The person's answer on a device to a call that waits for it (`AgentsDeps.watchDeviceAsk`): a stub. */
@@ -549,6 +553,7 @@ export class AgentsWorld {
       } }),
       ...(this.options.readPull && { readPull: this.options.readPull }),
       ...(this.options.landing && { landing: this.options.landing }),
+      ...(this.options.pullBases && { pullBases: this.options.pullBases }),
       ...(this.options.watchCheck && { watchCheck: this.options.watchCheck }),
       ...(this.options.watchDeviceAsk && { watchDeviceAsk: this.options.watchDeviceAsk }),
       ...(this.options.waitRuns && { waitRuns: this.options.waitRuns }),

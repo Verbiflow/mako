@@ -25,7 +25,9 @@ import { END_CONFIRM_MS, lastStep, PROCESS_READS, type ProcessReads } from "@mak
 import { FROM_AGENTS } from "@mako/host/conversations/agent-wakes"
 import { namedUuid } from "@mako/host/conversations/cloud-moves"
 import type { LiveRequest } from "@mako/host/contracts/live-conversations"
-import { Agents, ROOM_WATCH_JOB, settingsIn } from "@mako/host/conversations/agents"
+import { Agents } from "@mako/host/conversations/agents"
+import { ROOM_WATCH_JOB } from "@mako/host/conversations/fin-room"
+import { settingsIn } from "@mako/host/conversations/fin-requests"
 import { macLoad } from "@mako/host/conversations/mac-capacity"
 import { uploadScope } from "@mako/host/conversations/session-uploads"
 import { CLAUDE_MODES } from "@mako/host/harnesses/claude/live-declared"
@@ -1434,14 +1436,14 @@ async function progressGoesWhereItsRead(): Promise<void> {
     })
     const told: [string, boolean][] = []
     mock.method(w.live, "childrenChanged", (id: string, progressOnly?: boolean) => void told.push([id, progressOnly ?? false]))
-    const entries = w.agents["entries"]
+    const entries = w.agents["rows"]["entries"]
     const now = entries.get(edge.child) ?? w.agents.roster(apex.conversation).find((entry) => entry.child?.thread === edge.child)!
     const moveFrom = (before: typeof now) => {
       entries.set(edge.child, before)
       // What its Apex's conversations last heard is what a move is weighed against (`told`).
-      w.agents["told"].set(edge.child, before)
+      w.agents["rows"]["told"].set(edge.child, before)
       told.length = 0
-      w.agents["childMoved"](edge, true)
+      w.agents["rows"]["childMoved"](edge, true)
       return told
     }
     assert.deepEqual(moveFrom({ ...now, title: `${now.title} before`, observedAt: now.observedAt - 1 }).map(([id]) => id), [apex.conversation], "a step goes to the newest Session alone, not one running before it")
@@ -1760,7 +1762,7 @@ async function finReadingsLoadNothing(): Promise<void> {
     const listed = await next.agents.list(apex.caller, {})
     assert.ok("tree" in listed && listed.children.length === 1, JSON.stringify(listed))
     assert.equal(next.live.loaded(fin), false, "listing it leaves it there")
-    await next.agents["observe"](true)
+    await next.agents["room"]["observe"](true)
     assert.equal(next.live.loaded(fin), false, "and so does a look at this device's capacity")
     next.live.summaries()
     assert.equal(next.live.loaded(fin), false, "and a roster")

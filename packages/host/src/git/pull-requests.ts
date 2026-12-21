@@ -191,6 +191,19 @@ async function push(git: Git, cwd: string, branch: string, acting: Acting, repos
 }
 
 /**
+ * Pushes one commit to a branch of `origin`, never forcing, as whoever this host's pull requests go as. The
+ * repository's push hooks aren't run: they look at the checkout, and what's pushed isn't in one.
+ */
+export async function pushCommit(git: Git, cwd: string, commit: string, branch: string, repository: string, personOf?: PersonOf): Promise<void> {
+  const acting = await actingAs(personOf, false, repository)
+  try {
+    await git.run({ cwd, args: ["push", "--quiet", "--no-verify", "origin", `${commit}:refs/heads/${branch}`], ...acting?.env && { env: acting.env } })
+  } catch (raw) {
+    throw (raw instanceof Error ? personProblemOf(raw, acting, repository) : undefined) ?? raw
+  }
+}
+
+/**
  * Push the branch and open its pull request, or bring the open one up to
  * date: push its new commits and, given a title or body, edit them. The base
  * is `draft.base`, else the shared rule. `credit`: an agent's body as it goes, a new pull request's even when it gave

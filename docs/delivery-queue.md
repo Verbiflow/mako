@@ -304,7 +304,7 @@ still needs its own receipt after recovery. A status check never sends a message
     A turn of the Fin's that ends still owing it hears one reminder on its next
     turn, naming the request; a second that ends owing it tells the Apex once, in
     its digest, under the request's own notice ID, which the queue's receipt keeps
-    once across a restart (`Agents.owedOf`, worked out from the journal and the
+    once across a restart (`FinOwed.owedOf`, worked out from the journal and the
     store, never kept). The person's own messages to a Fin owe it nothing here.
 
 18. **A message whose folder is gone waits for it, unsent.** A start that finds

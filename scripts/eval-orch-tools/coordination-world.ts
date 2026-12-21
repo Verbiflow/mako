@@ -134,14 +134,16 @@ export class CoordinationWorld {
     this.#dataRoot = join(root, "data")
   }
 
-  static async open(options: { root: string; mode: "scripted" | "live"; harnesses: readonly string[]; builds: string; trusted: readonly string[]; host?: string }): Promise<CoordinationWorld> {
+  static async open(options: { root: string; mode: "scripted" | "live"; harnesses: readonly string[]; builds: string; trusted: readonly string[]; host?: string; env?: NodeJS.ProcessEnv; seeded?: (home: string) => void }): Promise<CoordinationWorld> {
     const { root, mode, harnesses, builds, trusted } = options
     mkdirSync(join(root, "tmp"), { recursive: true })
     const home = seedScratchHome(root, mode === "live" ? readPersonSignIns() : {}, { trusted })
     scratchKeychain(home.home)
+    options.seeded?.(home.home)
     const env: NodeJS.ProcessEnv = {
       ...home.env, TMPDIR: join(root, "tmp"), PATH: await pinnedProofPath(root), MAKO_HARNESS_BUILDS: builds, MAKO_FIN_SLOTS: "32", MAKO_SCREENLESS: "1",
       GIT_AUTHOR_NAME: "Coordination", GIT_AUTHOR_EMAIL: "coordination@example.invalid", GIT_COMMITTER_NAME: "Coordination", GIT_COMMITTER_EMAIL: "coordination@example.invalid",
+      ...options.env,
     }
     for (const name of ["NVM_BIN", "NVM_DIR", "NVM_INC", "CLAUDE_CODE_OAUTH_TOKEN"]) delete env[name]
     const world = new CoordinationWorld(root, home, env, options.host)

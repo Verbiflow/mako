@@ -643,6 +643,8 @@ export interface AcpCallHooks {
    * wait (`BUILD_HOOK_SECONDS`).
    */
   shell?(params: JsonObject): { command: string; before: boolean } | undefined
+  /** The answer to a hook after a shell call, with words the model reads beneath its output (`ProviderStartOptions.keptNotes`). */
+  withWords?(answer: JsonObject, words: string): JsonObject
   /**
    * Where the hooks cover the agent's tools that may write and the agent waits for their answer: a turn's message
    * goes at once and such a call waits for its checkpoint (`ProviderLiveDriver.firstWrite`, `WriteHolds`).
