@@ -11,7 +11,7 @@ export interface ChangeFacts {
   pulls?: readonly FinPullRequest[]
   questions?: number
   actions?: number
-  /** Questions of its Apex it still owes an answer, past their reminder (`Agents.owedOf`). */
+  /** Questions of its Apex it still owes an answer, past their reminder (`FinOwed.owedOf`). */
   owes?: number
 }
 

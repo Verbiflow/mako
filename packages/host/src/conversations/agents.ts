@@ -1,10 +1,9 @@
-import { pendingReportAction, type ReportAction, type ReportActionsPage } from "../contracts/report-actions.js"
+import { pendingReportAction } from "../contracts/report-actions.js"
 import { isTurnStart, liveToolFinished } from "@mako/sessions/live-content"
 import { identifyTool } from "@mako/sessions/tool-identity"
 import type { JobDemand } from "../base/host-jobs.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { cutAccount } from "./cut-account.js"
-import { noteLineMark } from "../base/control-launch.js"
 import type { ReminderCadence } from "./control-cadence.js"
 import { agentMessageOrder } from "./agent-message-order.js"
 import { type AgentToolRole, APEX_DIGEST_FINS, WAIT_LIMIT_MS, LIST_ENDED_FOR_MS, type AgentOperations, type AgentsApexes, type AgentsShiver, type OtherApex, type AgentStrip, type ShiverMate, type AgentsLinkInput, type AgentsLinkResult, type AgentsListInput, type AgentsListed, type AgentsListResult, type AgentsStatus, type AgentsStatusInput, type AgentsStatusResult, type AgentsReadInput, type AgentsReadResult, type AgentsReportInput, type AgentsSettleInput, type AgentsSettleResult, type AgentsReportResult, type AgentsAnswered, type AgentsAnswerInput, type AgentsAnswerResult, type AgentMoved, type AgentNotMoved, type AgentsMoved, type AgentsMoveInput, type AgentsMoveResult, type AgentsSendInput, type AgentsSendResult, type AgentsSent, type AgentsStartInput, type AgentsStartResult, type AgentsStopInput, type AgentsStopResult, type AgentsWaitInput, type AgentsWaitResult, type ThreadSpend, type FrontDoorChild, contextLine, frontDoorNote, LEGACY_SHIVER_SCOPE } from "../contracts/agent-tools.js"
@@ -14,7 +13,7 @@ import type { PriorityClass } from "../contracts/leases.js"
 import { MergeChecks } from "./fin-requirements.js"
 import type { MoveTree, TreePlace } from "@mako/protocol/moves"
 import { childAccess, ruleWords, childMode, decisionOn, decisionWords, pullKey, pullRef, waitingStateWords, waitingWords, type ChildRole, type AgentsCancelInput, type AgentsCancelled, type AgentsCapabilities, type AgentsNoticed, type AgentsNoticeCall, type ApexMailAcked, type ApexMailCall, type AgentsPlaced, type AgentsPlaceInput, type PlacedRules, type ApexFinRelayed, type ApexCloudFinRelayed, reportPhase, STARTED_IT, FIN_WORD, type AgentCaller, type AgentRefused, type AgentsDiagnostics, type AgentsDirected, type AgentsDirectInput, type AgentsRedirected, type AgentsRedirectInput, type ApexSentBack, type AgentsRespondInput, type FinDelivery, type ChildState, queuedWords, othersOnly, type Report, type FinDeparture, type ThreadParent, closedFinished, edgeStopped, FINISHED_CLOSE } from "../contracts/agents.js"
-import { agentWords, capitalized, COLLIDE_FILES, collisionLine, isBrief, CHILD_GROUPS, childGroup, childLine, childStateOf, finName, FIN_REPORT_ASK, FIN_STOP_ASK, membershipLine, QUIET_MS, quietLine, rollup, stoodFor, YOUR_LEAD } from "../contracts/children.js"
+import { capitalized, COLLIDE_FILES, collisionLine, isBrief, CHILD_GROUPS, childGroup, childLine, childStateOf, finName, FIN_REPORT_ASK, FIN_STOP_ASK, membershipLine, QUIET_MS, quietLine, rollup, stoodFor, YOUR_LEAD } from "../contracts/children.js"
 import { KeyedAdmission } from "../base/keyed-admission.js"
 import { FinRestarts } from "./fin-restarts.js"
 import { hostCallSchema } from "../contracts/host-call-inputs.js"
@@ -73,7 +72,7 @@ import type { Apexes } from "./apexes.js"
 import { apexDescription, descriptionParts, type ApexStandingLines, type ApexStart } from "../contracts/apexes.js"
 import type { AgentsDeps, OtherApexRef } from "./agent-deps.js"
 import { type Apex, parseQueued, placeOf, type StartRecord } from "./queued-starts.js"
-import { answeredBy, answeredTurns, cutBrief, isTurnWaitNote, madePaused, pausedForFin, settingsIn, type SteerDelivered, takenAs, TURN_WAIT_ACTOR } from "./fin-requests.js"
+import { cutBrief, isTurnWaitNote, madePaused, pausedForFin, settingsIn, type SteerDelivered, takenAs, TURN_WAIT_ACTOR } from "./fin-requests.js"
 import { type Answerer, CUT_CONTINUE, CUT_OPTIONS, CUT_STOP, cutOf, cutReportId, sameWords } from "./fin-asks.js"
 import { firstLine, offered, refuse, stopReason, unknownFin } from "./fin-words.js"
 import { FinIndex } from "./fin-index.js"
@@ -95,6 +94,7 @@ import { FinDeliveries } from "./fin-deliveries.js"
 import { FinMessages } from "./fin-messages.js"
 import { FinReports } from "./fin-reports.js"
 import { FinQuestions } from "./fin-questions.js"
+import { FinOwed } from "./fin-owed.js"
 
 /** The standing line of the person's rules for where each Fin runs (`finPolicyNote`), among Mako's note's. */
 export const FIN_ROUTING_LINE = "fin-routing"
@@ -288,6 +288,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   private readonly finMessages: FinMessages
   private readonly reports: FinReports
   private readonly questions: FinQuestions
+  private readonly owed: FinOwed
 
   constructor(deps: AgentsDeps) {
     this.deps = deps
@@ -884,6 +885,13 @@ export class Agents implements AgentOperations, ConversationChildren {
         answerCut: (by, edge, op, cut, words) => this.answerCut(by, edge, op, cut, words),
       },
     })
+    this.owed = new FinOwed({
+      ...shared,
+      wakes: this.wakes,
+      index: this.index,
+      reports: this.reports,
+      questions: this.questions,
+    })
   }
 
   /** A Fin no longer waits on what its turn ended on: its entry goes, and the timer that would look at it again. */
@@ -1253,7 +1261,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const rules = request.actor && request.actor.kind !== "person" ? order : []
     const open = store.edges().children(thread).filter((edge) => !edge.closedAt)
     this.index.sync()
-    const pending = this.reportReminders(thread, open, reminders)
+    const pending = this.owed.reportReminders(thread, open, reminders)
     const person = !request.actor || request.actor.kind === "person"
     const now = this.now()
     // The roster goes before the person's words, and once before anything else after its harness compacted or rewound
@@ -1271,7 +1279,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const harness = this.deps.live.session(conversation)?.harness
     if (harness) this.kept?.prompted(conversation, harness)
     const kept = this.kept?.take(conversation)
-    const lines = [...rules, ...(kept ? kept.split("\n") : []), ...apex, ...door, ...this.landings.news(conversation), ...(roster ? this.finMessages.peersSaid.take(thread) : []), ...pending, ...this.owedReminder(conversation), ...this.messages.fyiNote(conversation), ...(unwaited ? [unwaited] : []), ...(room ? [room] : [])]
+    const lines = [...rules, ...(kept ? kept.split("\n") : []), ...apex, ...door, ...this.landings.news(conversation), ...(roster ? this.finMessages.peersSaid.take(thread) : []), ...pending, ...this.owed.owedReminder(conversation), ...this.messages.fyiNote(conversation), ...(unwaited ? [unwaited] : []), ...(room ? [room] : [])]
     hostLog("agents", "front door", { conversation, children: open.length, chars: lines.reduce((sum, line) => sum + line.length + 1, 0) })
     return lines
   }
@@ -1381,7 +1389,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     // A stopped Fin's cut turn reports nothing; one closed as finished whose turn ran reports, and opens again (`keepReport`).
     if (edge && !edgeStopped(edge)) {
       this.turnEnded(edge, conversation, request)
-      this.owedAfterTurn(edge, conversation)
+      this.owed.owedAfterTurn(edge, conversation)
     }
     if (edge) void this.deliveries.baseMoved(edge)
     if (!edge) this.limitMoves.apexLimit(conversation, request)
@@ -1917,7 +1925,7 @@ export class Agents implements AgentOperations, ConversationChildren {
         const actions = this.store()!.reportCustody(apex.thread, input.afterAction)
         const own = this.store()!.edges().of(apex.thread)
         return { child: apex.thread, name: own?.name ?? "self", state: own ? this.states.stateOf(own) : { kind: "idle" }, actions,
-          text: actions.items.map(action => this.actionLine(action)).join("\n") }
+          text: actions.items.map(action => this.owed.actionLine(action)).join("\n") }
       } catch { return { refused: "conflict", why: "afterAction must name a report in your exact custody view." } }
     }
     const saved = input.view === "saved"
@@ -1964,7 +1972,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       if (!cursor || cursor.parent !== edge.parent || cursor.child !== edge.child)
         return { refused: "conflict", why: "afterAction must name an action-only report of this Fin." }
     }
-    const actions = this.pendingActions(edge.parent, edge.child, input.afterAction)
+    const actions = this.owed.pendingActions(edge.parent, edge.child, input.afterAction)
     const state = this.states.stateOf(edge)
     let away: string | undefined
     let unconfirmed: string | undefined
@@ -2077,84 +2085,6 @@ export class Agents implements AgentOperations, ConversationChildren {
   /** Mako tells an Apex something once, in its next turn, waking nobody (`ApexMessages.tellApex`). */
   tellApex(thread: string, text: string): void {
     this.messages.tellApex(thread, text)
-  }
-
-  private reportReminders(thread: string, open: readonly ThreadParent[], reminders?: ReminderCadence): string[] {
-    // Compare only the bounded rows of this prompt. A failed send, restart or new transcript loses these marks.
-    const fresh = (line: string) => {
-      if (!reminders) return true
-      const mark = noteLineMark(line)
-      reminders.next.add(mark)
-      return !reminders.heard?.has(mark)
-    }
-    const pending = open.flatMap(edge => this.questions.pendingReports(edge).map(report => ({ edge, report })))
-    const visit = (parent: string, depth: number) => {
-      if (depth > 64) return
-      for (const edge of this.store()!.edges().children(parent)) {
-        if (this.questions.decisionRoute(edge).parent !== thread) continue
-        for (const report of this.questions.leadQuestions(edge)) pending.push({ edge, report })
-        visit(edge.child, depth + 1)
-      }
-    }
-    for (const child of this.store()!.edges().children(thread)) visit(child.child, 1)
-    if (pending.length > 8) pending.reverse().sort((a, b) => b.report.at - a.report.at)
-    const questions = pending.slice(0, 8).map(({ edge, report }) => {
-      const who = this.reports.askOn(edge, report) === "lead" ? "you" : "person"
-      const target = edge.parent === thread ? `fin:${edge.name}` : `fin:${edge.name} · to ${edge.child}`
-      const line = `${target} · ask ${report.id} · ${who}: ${report.question!.replace(/\s+/g, " ").slice(0, 240)}`
-      return fresh(line) ? line : `fin:${edge.name} · ${who}: ${noteLine(report.question!, 64)}`
-    })
-    const note = questions.length ? [
-      `${pending.length} open question${pending.length === 1 ? "" : "s"}${pending.length > questions.length ? " (latest shown, agents_list finds all Fins)" : ""}. Use agents_read with child for exact IDs, page with afterAsk, then agents_answer with to and ask.`,
-      ...questions,
-    ] : []
-    const actions = this.store()!.reportActionReminders(thread)
-    const landing = `Mako is landing ${actions.landing} pull request${actions.landing === 1 ? "" : "s"} for you; you hear only if one can't land.`
-    if (actions.landing && fresh(landing)) note.push(landing)
-    if (!actions.total) return note
-    const custody = new Set<string>()
-    const changed = actions.items.flatMap(action => {
-      const state = this.custodyLine(action)
-      if (fresh(JSON.stringify([action.report, action.version, action.owner, state]))) return [{ action, state }]
-      if (state) custody.add(`fin:${this.store()!.edges().of(action.child)?.name ?? action.child} · owner ${action.owner}${state}`)
-      return []
-    })
-    const first = changed[0]?.action
-    const common = first && changed.length > 1 && changed.every(({ action }) =>
-      action.parent === first.parent && action.owner === first.parent && !action.custody)
-    const actionLines = changed.map(({ action, state }) => this.actionLine(action, common, state))
-    if (common) actionLines.unshift(`For all ${changed.length} actions below · source lead ${first.parent} · owner ${first.owner}`)
-    return [
-      ...note,
-      `${actions.total} pending action${actions.total === 1 ? "" : "s"}${actions.deferred ? ` (${actions.deferred} deferred)` : ""}. ${changed.length ? `Latest shown below. ` : ""}Only the source lead uses agents_settle.`,
-      ...actionLines, ...custody,
-      ...(actions.total > actions.delegated ? ["For the oldest, call agents_status and pass actions.oldest.agents_read to agents_read. agents_list shows pendingActions by Fin. Page agents_read with afterAction."] : []),
-      ...(actions.delegated ? [`${actions.delegated} in your custody. agents_read ${JSON.stringify({ child: thread, view: "actions" })} pages with afterAction.`] : []),
-    ]
-  }
-
-  private actionLine(action: ReportAction, common = false, custody: string = this.custodyLine(action)): string {
-    const store = this.store()!
-    const source = store.edges().of(action.child)
-    const sourceLead = common ? "" : ` · source lead ${action.parent}`
-    const owner = common ? "" : ` · owner ${action.owner}`
-    return `fin:${source?.name ?? action.child}${sourceLead} · action ${JSON.stringify(action.report)} · v${action.version}${owner} · ${action.disposition.kind}${action.disposition.kind === "defer" ? ` until ${noteLine(action.disposition.resume, 120)}` : ""}${custody}: ${noteLine(action.action, 180)} · target ${actionReference(action.target.ref)} @ ${actionReference(action.target.version)}`
-  }
-
-  private custodyLine(action: ReportAction): string {
-    if (!action.custody) return ""
-    const store = this.store()!
-    const receiver = this.index.conversationOf(action.owner)
-    const receiverEdge = store.edges().of(action.owner)
-    const request = receiver ? this.deps.live.snapshot(receiver)?.requests.find(item => item.id === action.custody!.request) : undefined
-    const state = receiverEdge?.closedAt !== undefined ? "stopped" : receiver && this.deps.archived?.(receiver) ? "archived" : "present"
-    return ` · custodian ${state} · request ${request?.status ?? "unavailable"}`
-  }
-
-  private pendingActions(parent: string, child?: string, after?: string): ReportActionsPage {
-    // Action decisions are silent and outlive native work. Stop/archive never sends or cancels a disposition.
-    const children = this.store()!.edges().children(parent).filter(edge => child === undefined || edge.child === child)
-    return this.store()!.reportActions(parent, children.map(edge => edge.child), after)
   }
 
   /**
@@ -2955,99 +2885,6 @@ export class Agents implements AgentOperations, ConversationChildren {
     return !this.store()!.armedTurnWaits().some((wait) => wait.conversation === conversation)
   }
 
-  /**
-   * The questions from its Apex (`agents_send`'s `expects: "answer"`) this Fin's harness took that it still owes an answer (`docs/delivery-queue.md`, rule 17),
-   * oldest first, each with when it was taken and how many of the Fin's turns have ended since without answering it. A
-   * reply owed opens only once its harness takes the message, as a turn or a steer, so a report from before can't
-   * answer it; its brief, a `reply: none` message, an answer to the Fin's own question, and Mako's own words owe none. Any report
-   * after it settles it but progress: progress only when it hands work on, waits on someone else, or names it in
-   * `answers`. Only turns its model answered count (`completed`), so a turn a limit or a failure cut draws no reminder.
-   * Read from the journal and the store, never kept, so a restart reads it the same.
-   */
-  private owedOf(edge: ThreadParent, conversation: string): { request: LiveRequest; at: number; turns: number }[] {
-    const snapshot = this.deps.live.held(conversation) ?? this.deps.live.snapshot(conversation)
-    const store = this.store()
-    if (!snapshot || !store) return []
-    const { requests } = snapshot
-    const actions = snapshot.control?.actions ?? []
-    const answers = store.answerRequests(edge.child)
-    const reports = store.reportsOf(edge.child)
-    const owed: { request: LiveRequest; at: number; turns: number }[] = []
-    for (const request of requests) {
-      // Only a question its Apex said it expects an answer to: a task's answer is its result, which has its own route.
-      if (request.expects !== "answer" || request.actor?.kind !== "agent" || request.digest || request.continues || request.goal || answers.has(request.id) || isBrief(request.text)) continue
-      if (store.sessionPlacement(request.actor.session)?.thread !== edge.parent) continue
-      const taken = takenAs(request, requests, actions)
-      if (!taken) continue
-      if (answeredBy(reports, request.id, taken.at)) continue
-      const turns = answeredTurns(requests, taken)
-      owed.push({ request, at: taken.at, turns })
-    }
-    return owed
-  }
-
-  /**
-   * How many of its Apex's questions a Fin still owes an answer past their reminder: its Apex was told, so its list
-   * shows the Fin whatever changed (`needsApex`). Read from what its Apex was told, the digests in the Apex's own queue
-   * (`Notice.unanswered`), and the Fin's reports in the store, so a Fin unloaded or hibernated since, as one that owes an
-   * answer usually is, still counts, and no journal is read in.
-   */
-  private owesApex(edge: ThreadParent): number {
-    const apex = this.index.frontOf(edge.parent, edge.parentSession)
-    const requests = (apex ? this.deps.live.held(apex) : undefined)?.requests ?? []
-    const told = new Map<string, number>()
-    for (const request of requests)
-      for (const notice of request.digest?.notices ?? [])
-        if (notice.unanswered && notice.report.child === edge.child) told.set(notice.unanswered.request, notice.unanswered.at)
-    if (!told.size) return 0
-    const reports = this.index.reportsOf(edge.child).marks
-    return [...told].filter(([request, at]) => !answeredBy(reports, request, at)).length
-  }
-
-  /**
-   * A Fin's reminder, once, on the turn after the first of its turns that ended without answering a message its Apex
-   * sent: by the request's ID, which `agents_report`'s `answers` takes when progress is its answer.
-   */
-  private owedReminder(conversation: string): string[] {
-    const child = this.index.childOfConversation(conversation)
-    const edge = child ? this.store()?.edges().of(child) : undefined
-    if (!edge || edge.closedAt) return []
-    return this.owedOf(edge, conversation).filter((owed) => owed.turns === 1).map((owed) => {
-      const line = noteLine(agentWords(owed.request.text)?.body ?? owed.request.text, 160)
-      return `You haven't answered your lead's message of ${new Date(owed.at).toISOString().slice(11, 16)} UTC (request ${owed.request.id}): "${line}". Answer it in this turn's report; when progress is your answer, agents_report with answers: ["${owed.request.id}"].`
-    })
-  }
-
-  /**
-   * After a Fin's turn ends: a message it still owes a reply after two of its turns (the second carried the reminder,
-   * `frontDoor`) is said once to its Apex, in its digest, under its request's own notice ID, so the queue's receipt
-   * (`carried`) keeps it once across a restart.
-   */
-  private owedAfterTurn(edge: ThreadParent, conversation: string): void {
-    const apex = this.index.frontOf(edge.parent, edge.parentSession)
-    if (!apex) return
-    for (const owed of this.owedOf(edge, conversation)) {
-      if (owed.turns !== 2) continue
-      const words = agentWords(owed.request.text)
-      const line = noteLine(words?.body ?? owed.request.text, 160)
-      const report: Report = {
-        id: `owed:${owed.request.id}`,
-        child: ThreadIdSchema.parse(edge.child),
-        status: "progress",
-        summary: `It hasn't answered your message: "${line}"`,
-        implicit: true,
-        ownerGeneration: this.generation,
-        at: this.now(),
-      }
-      this.wakes.notice(apex, {
-        id: `notice:owed:${owed.request.id}`, report, label: `"${edge.name}" (${this.deps.harnessLabel(this.index.harnessOf(edge))})`,
-        fin: { name: edge.name, harness: this.index.harnessOf(edge) }, from: this.store()!.thread(edge.child)?.sessions[0] ?? edge.parentSession,
-        unanswered: { request: owed.request.id, at: owed.at, turns: owed.turns, line },
-      })
-      hostLog("agents", "a reply owed went unanswered", { op: edge.op, request: owed.request.id, turns: owed.turns })
-    }
-  }
-
   // ── Back at the reset ──
 
   /** Whether a Fin's end waits on work of its own that goes on. */
@@ -3640,7 +3477,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (answer && !answer.delivered) return "an answer on its way"
     if (store.finTurn(child)) return "a move under way"
     if (store.limitNotice(this.index.rootOf(child))?.fin === child) return "a limit's notice stands on it"
-    if (this.owesApex(edge)) return "owes its lead an answer"
+    if (this.owed.owesApex(edge)) return "owes its lead an answer"
     // Its result in a digest its Apex hasn't taken, or a steer unanswered: heard by the store, not yet by the Apex.
     if (this.wakes.steered(`notice:${child}:${latest.id}`)) return "its lead hasn't taken its result"
     const apex = this.index.frontOf(edge.parent, edge.parentSession)
@@ -3677,7 +3514,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       if (store?.armedTurnWaitOf(conversation)) return "an armed wait"
       if (this.deps.movePending?.(conversation)) return "a move into its worktree"
       // A question its Apex asked that no report of its has answered, whether or not its Apex was told yet (`owedOf`).
-      if (held.requests.some((request) => request.expects === "answer") && this.owedOf(edge, conversation).length) return "a question its lead asked, unanswered"
+      if (held.requests.some((request) => request.expects === "answer") && this.owed.owedOf(edge, conversation).length) return "a question its lead asked, unanswered"
     }
     return undefined
   }
@@ -3871,7 +3708,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       if (now - moved <= LIST_ENDED_FOR_MS) return undefined
     }
     const pulls = this.index.openPRsOf(edge)
-    return { state, ...(latest && { report: { status: latest.status, at: latest.at } }), ...(pulls.length && { pulls }), questions: 0, actions: 0, owes: this.owesApex(edge) }
+    return { state, ...(latest && { report: { status: latest.status, at: latest.at } }), ...(pulls.length && { pulls }), questions: 0, actions: 0, owes: this.owed.owesApex(edge) }
   }
 
   private strip(edge: ThreadParent, under?: string, actions?: ReadonlySet<string>): AgentStrip {
@@ -3886,9 +3723,9 @@ export class Agents implements AgentOperations, ConversationChildren {
     const pendingQuestions = this.questions.pendingReports(edge).length
     // Only a Fin a pending action names, as its reporter or its owner, has any to count.
     const acts = (actions ?? this.store()!.pendingActionThreads()).has(edge.child)
-    const pendingActions = acts ? this.pendingActions(edge.parent, edge.child).total : 0
+    const pendingActions = acts ? this.owed.pendingActions(edge.parent, edge.child).total : 0
     const custodyActions = acts ? this.store()!.reportCustody(edge.child).total : 0
-    const owes = this.owesApex(edge)
+    const owes = this.owed.owesApex(edge)
     return {
       child: edge.child,
       name: edge.name,
@@ -4305,7 +4142,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       state, ...(state.kind === "working" && { awaiting: this.states.childReading(edge).awaiting }),
       ...(latest && { report: { status: latest.status, at: latest.at } }), ...(held.length && { pulls: held }),
       // Only a Fin a pending action names has any to count (`strip`).
-      questions: this.questions.pendingReports(edge).length, actions: (acting ?? this.store()!.pendingActionThreads()).has(edge.child) ? this.pendingActions(edge.parent, edge.child).total : 0, owes: this.owesApex(edge),
+      questions: this.questions.pendingReports(edge).length, actions: (acting ?? this.store()!.pendingActionThreads()).has(edge.child) ? this.owed.pendingActions(edge.parent, edge.child).total : 0, owes: this.owed.owesApex(edge),
     }, this.changes.tick(this.now()))
     return {
       name: edge.name,
@@ -4574,11 +4411,6 @@ function idleWords(names: readonly string[]): string {
 /** A Fin as another Fin of its Apex reads it: the person's words to it directly stay its own. */
 function shiverMate(fin: FrontDoorChild): ShiverMate {
   return { name: fin.name, harness: fin.harness, state: fin.state, topic: fin.topic, ...(fin.branch && { branch: fin.branch }), ...(fin.report && { report: fin.report }), ...(fin.idleFor !== undefined && { idleFor: fin.idleFor }), ...(fin.openPRs && { openPRs: fin.openPRs }) }
-}
-
-/** A target is already bounded by the report schema. Shortening it could point at a different revision. */
-function actionReference(value: string): string {
-  return /\s/.test(value) ? JSON.stringify(value) : value
 }
 
 /**

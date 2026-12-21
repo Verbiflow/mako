@@ -424,7 +424,7 @@ export interface LiveRequest {
    * archived instead.
    */
   quiet?: true
-  /** A question its Apex asked that the Fin owes an answer, not only a result (`Agents.owedOf`, delivery rule 17). */
+  /** A question its Apex asked that the Fin owes an answer, not only a result (`FinOwed.owedOf`, delivery rule 17). */
   expects?: "answer"
   /**
    * The messages from the same sender queued right behind this one that went with it as its one turn (`foldQueued`), in
