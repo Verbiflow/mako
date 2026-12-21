@@ -9,7 +9,7 @@ import { closedFinished, FINISHED_CLOSE, INTERNAL_RUN_CLOSE, type AgentCaller, t
 import { SessionIdSchema, ThreadIdSchema, type ThreadId } from "@mako/host/contracts/thread-identity"
 import type { PullReading } from "@mako/host/contracts/pull-waits"
 import { FROM_AGENTS } from "@mako/host/conversations/agent-wakes"
-import { FINISHED_SWEEP_JOB } from "@mako/host/conversations/agents"
+import { FINISHED_SWEEP_JOB } from "@mako/host/conversations/fin-closing"
 import { FINISHED_CLOSE_MS } from "@mako/host/conversations/fin-states"
 import { ThreadStore } from "@mako/host/threads/store"
 import { AgentsWorld, type ScriptedTurn, type WorldOptions } from "./lib/agents-world.ts"
