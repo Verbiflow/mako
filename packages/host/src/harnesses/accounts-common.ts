@@ -25,7 +25,8 @@ import { securityKeychain, type KeychainRead } from "../base/keychain.js"
 import { HostFailureError } from "../contracts/provider-failure.js"
 import { FileLocks } from "../base/file-lock.js"
 import { publishFile } from "../base/published-files.js"
-import { onMac } from "../base/platform.js"
+import { linkDirectory } from "../base/links.js"
+import { onMac, onWindows } from "../base/platform.js"
 import { localWords } from "@mako/protocol/computer-words"
 const run = hostCommand
 
@@ -374,13 +375,13 @@ async function shareEntry(realHome: string, dir: string, entry: SharedEntry, dec
     const shared = await stat(target).catch(() => null)
     if (!shared) return
     const own = await lstat(at).catch(() => null)
-    if (!own) return void await symlink(target, at)
+    if (!own) return void await linkShared(target, at, shared.isDirectory())
     if (own.isSymbolicLink()) {
       const resolved = await realpath(at).catch(() => null)
       if (resolved !== null && resolved === (await realpath(target))) return
       // A link to an old home that still exists stays for a name alone; a declared entry follows the recorded home.
       if (resolved !== null && !declared) return
-      await relink(target, at)
+      await relink(target, at, shared.isDirectory())
       hostLog("accounts", "an account's shared entry pointed elsewhere and was linked again", { entry: entry.name, dangling: resolved === null })
       return
     }
@@ -390,8 +391,16 @@ async function shareEntry(realHome: string, dir: string, entry: SharedEntry, dec
   }
 }
 
+/** A folder by a junction on Windows. A file only by a symbolic link: a hard link parts from the home's at its next save. */
+async function linkShared(target: string, at: string, directory: boolean): Promise<void> {
+  if (directory) await linkDirectory(target, at)
+  else await symlink(target, at)
+}
+
 /** Puts a link to `target` at `at` in one step, whatever link was there. */
-async function relink(target: string, at: string): Promise<void> {
+async function relink(target: string, at: string, directory: boolean): Promise<void> {
+  // Windows won't rename over a junction.
+  if (directory && onWindows()) return linkDirectory(target, at)
   const next = `${at}.mako-link-${randomUUID()}`
   await symlink(target, next)
   try {
@@ -413,7 +422,7 @@ async function adoptDirectory(target: string, at: string): Promise<void> {
   const aside = `${at}.mako-merging-${randomUUID()}`
   await rename(at, aside)
   try {
-    await symlink(target, at)
+    await linkDirectory(target, at)
   } catch (error) {
     // Something made the entry again in between: it's merged at the next launch.
     hostWarn("accounts", "an account's own directory was set aside but couldn't be linked yet", { entry: basename(at), account, error: error instanceof Error ? error.message : String(error) })

@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, readdir, readlink, realpath, rm, symlink, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises"
+import { linkDirectory } from "@mako/host/base/links"
+import { workspaceBases } from "@mako/host/tools/skill-registry"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { SKILLS_BLOCK_CHARS, skillsBlock, unloadedSkills } from "@mako/host/contracts/skill-reach"
@@ -63,13 +65,34 @@ try {
   await skill(join(project, ".claude", "skills"), "both")
   await skill(join(data, "skills"), "notes")
   const plugin = await claudeThreadPlugin(data, project)
-  const linked = async () => Object.fromEntries(await Promise.all((await readdir(join(plugin, "skills"))).sort().map(async (name) => [name, await readlink(join(plugin, "skills", name))])))
+  const linked = async () => Object.fromEntries(await Promise.all((await readdir(join(plugin, "skills"))).sort().map(async (name) => [name, await realpath(join(plugin, "skills", name))])))
   assert.deepEqual(await linked(), { deploy: join(project, ".agents", "skills", "deploy"), notes: join(data, "skills", "notes") }, "one Claude reads from .claude/skills itself isn't linked again")
   await rm(join(project, ".agents", "skills", "deploy"), { recursive: true })
   await skill(join(data, "skills"), "later")
-  await symlink("/nowhere", join(plugin, "skills", "stray"))
+  await linkDirectory(join(root, "nowhere"), join(plugin, "skills", "stray"))
   await claudeThreadPlugin(data, project)
   assert.deepEqual(Object.keys(await linked()), ["later", "notes"], "a removed skill's link goes, a new one's comes, a stray goes")
+
+  // A folder in no repository, below the person's home (2026-12-21, Windows): the walk up reached the home and linked
+  // every skill of the person's as the project's, and no message could be sent there, as Windows refused the links.
+  const home = join(root, "home")
+  const folder = join(home, "work", "notes-only")
+  await mkdir(folder, { recursive: true })
+  await skill(join(home, ".agents", "skills"), "mine")
+  await skill(join(home, "work", ".agents", "skills"), "shared")
+  const homeVariable = process.platform === "win32" ? "USERPROFILE" : "HOME"
+  const before = process.env[homeVariable]
+  process.env[homeVariable] = home
+  try {
+    assert.deepEqual(workspaceBases(folder), [folder, join(home, "work")], "up to the home and never it")
+    assert.deepEqual(workspaceBases(home), [], "the home's own skills are the person's, not a project's")
+    if (process.platform === "win32") assert.deepEqual(workspaceBases(folder.toLowerCase()), [folder, join(home, "work")].map((path) => path.toLowerCase()), "a path in another case stops at the home too")
+    await claudeThreadPlugin(data, folder)
+    assert.deepEqual(Object.keys(await linked()), ["later", "notes", "shared"], "the person's own skills aren't linked as a project's")
+  } finally {
+    if (before === undefined) delete process.env[homeVariable]
+    else process.env[homeVariable] = before
+  }
 } finally {
   await rm(root, { recursive: true, force: true })
 }

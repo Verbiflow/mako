@@ -1,7 +1,7 @@
 import { HostFailureError } from "../../contracts/provider-failure.js"
 import { hostFetch } from "../../base/host-stopping.js"
 import { existsSync } from "node:fs"
-import { chmod, mkdir, readdir, readFile, readlink, rename, rm, symlink } from "node:fs/promises"
+import { chmod, mkdir, readdir, readFile, readlink, rename, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { devinDataHome } from "@mako/sessions"
 import { z } from "zod"
@@ -22,6 +22,7 @@ import {
   type AccountRoot,
 } from "../accounts-common.js"
 import { childProcessEnv } from "../../base/child-environment.js"
+import { linkEntry, pointsTo } from "../../base/links.js"
 import { publishFile } from "../../base/published-files.js"
 import type { JsonValue } from "../../contracts/json.js"
 import type { AccountLoginLaunch, AccountLoginTarget, SelectableAccountCapability } from "../account-capability.js"
@@ -264,12 +265,12 @@ async function linkEntries(target: string, source: string, own: string, replace:
     if (name === own) continue
     const entry = join(target, name)
     const link = await readlink(entry).catch(() => undefined)
-    if (link === join(source, name) && wanted.has(name)) wanted.delete(name)
+    if (link !== undefined && wanted.has(name) && (link === join(source, name) || await pointsTo(entry, join(source, name)))) wanted.delete(name)
     else if (link !== undefined || (replace && wanted.has(name))) await rm(entry, { recursive: true, force: true })
     else wanted.delete(name)
   }
   for (const name of wanted)
-    await symlink(join(source, name), join(target, name)).catch((error: NodeJS.ErrnoException) => {
+    await linkEntry(join(source, name), join(target, name)).catch((error: NodeJS.ErrnoException) => {
       if (error.code !== "EEXIST") throw error
     })
 }

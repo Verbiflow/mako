@@ -946,7 +946,7 @@ const CASE_SPLITS = {
   // orch-comms took 63 s, plainThreads nearly half of it.
   "tsx scripts/test-orch-comms.ts": ["CASES=compactAnswers,finishedLines,wholeReports,replyDigest,doors,digestTwins,manyReports,shiver,apexes,apexesKept", "CASES=plainThreads"],
   // cut-question took 69 s, an ending a host and a world of its own.
-  "tsx scripts/test-cut-question.ts": ["MAKO_CUT_ENDINGS=continued,unverified", "MAKO_CUT_ENDINGS=asked,verified"],
+  "tsx scripts/test-cut-question.ts": ["MAKO_CUT_ENDINGS=continued,unverified", "MAKO_CUT_ENDINGS=asked,verified", "MAKO_CUT_ENDINGS=closing,stranded"],
 }
 
 /**

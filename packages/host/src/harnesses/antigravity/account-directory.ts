@@ -1,7 +1,8 @@
 import { mkdir, readdir, rename, rmdir } from "node:fs/promises"
 import { join } from "node:path"
 import { AGY_CLI_DATA } from "@mako/sessions"
-import { entryAt, linkDirectory, preparing, privateDirectory } from "./links.js"
+import { entryAt, linkDirectory } from "../../base/links.js"
+import { preparing, privateDirectory } from "./links.js"
 import { hostLog, hostWarn } from "../../base/host-log.js"
 import { errorMessage } from "../../base/error-message.js"
 
