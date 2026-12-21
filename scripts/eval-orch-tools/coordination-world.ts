@@ -60,6 +60,7 @@ export const Snapshot = z.object({
   nativeAgents: z.object({ agents: z.array(z.object({ child: z.object({ name: z.string().optional(), conversation: z.string().optional(), state: z.object({ kind: z.string() }).loose().optional() }).loose().optional() }).loose()) }).loose().optional(),
 }).loose()
 export type Snapshot = z.infer<typeof Snapshot>
+const AccountsAnswer = z.object({ accounts: z.array(z.object({ harness: z.string(), name: z.string() }).loose()) }).loose()
 
 /** Harnesses with no stand-in for their model: they run only `live`. */
 export const LIVE_ONLY: ReadonlySet<string> = new Set(["cursor"])
@@ -147,7 +148,7 @@ export class CoordinationWorld {
     // account of this host's own, as a person adds one.
     if (mode === "scripted" && harnesses.includes("grok")) {
       await world.call("mako:account-add-key", "grok", "xai-coordination-stand-in")
-      const { accounts } = z.object({ accounts: z.array(z.object({ harness: z.string(), name: z.string() }).loose()) }).loose().parse(await world.call("mako:accounts"))
+      const { accounts } = AccountsAnswer.parse(await world.call("mako:accounts"))
       const key = accounts.find(({ harness, name }) => harness === "grok" && name.startsWith("key."))
       if (!key) throw new Error("the host kept no key account for Grok's stand-in")
       await world.call("mako:account-select", "grok", key.name)
