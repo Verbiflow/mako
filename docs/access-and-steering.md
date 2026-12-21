@@ -469,7 +469,8 @@ Thread the keeper of a plan (`Apexes.keeperOf`).
 Fin elsewhere sends its words up as a progress report that hands them on, and that device passes them to the sibling
 (`Agents.passPeerOn`) without waking the lead, or wakes it when it can't. A place that can't tell a peer's words from
 the lead's (`AgentsCapabilities.peers`) is sent none. The message says who wrote it and that it instructs nobody; it
-closes none of the Fin's questions. The lead reads who said what in its next note (`PeersSaid`). A Fin reads a sibling's
+closes none of the Fin's questions. Three new messages an hour go from one Fin to another; an answer to the other's
+message isn't counted (`newPeerSends`) and opens nothing to answer in turn. The lead reads who said what in its next note (`PeersSaid`). A Fin reads a sibling's
 last result with `agents_read`, never its transcript, questions or follow-ups. `test:shared-notes`, `test:sent-files`
 and `test:fins-placed` hold all of this.
 

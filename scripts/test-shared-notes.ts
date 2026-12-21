@@ -5,6 +5,7 @@ import { join } from "node:path"
 import type { AgentsReportInput, AgentsStartInput } from "@mako/host/contracts/agent-tools"
 import { agentWords, fromAgent, YOUR_LEAD } from "@mako/host/contracts/children"
 import { noteLine, notesForBrief, notesSince, parseSharedNotes, personLines, pictureNote, SHARED_HEAD, SHARED_NOTE_CHARS, sharedBlock, siblingLines, withoutShared, withSharedNotes, type SharedNote } from "@mako/host/contracts/shared-notes"
+import { newPeerSends } from "@mako/host/threads"
 import { briefGaps } from "@mako/host/conversations/brief-gaps"
 import { AgentsWorld, type Script } from "./lib/agents-world.ts"
 
@@ -147,6 +148,18 @@ try {
   assert.ok(!("refused" in await world.agents.send(lead.caller, { to: "fin:fourth", text: "Use red.", clientKey: "s3" })))
   await heardTimes(fourth.conversation, 3)
   assert.ok(!heard(fourth.conversation).at(-1)!.includes(said), "and not again")
+
+  // Three new messages an hour go from one Fin to another; what answers the other's question isn't one of them.
+  assert.deepEqual(newPeerSends([{ mine: true, at: 1 }, { mine: false, at: 2 }, { mine: false, at: 3 }, { mine: true, at: 4 }], 0), { recent: [1], answers: false }, "an answer opens nothing to answer")
+  assert.deepEqual(newPeerSends([{ mine: true, at: 1 }, { mine: true, at: 5 }, { mine: false, at: 6 }, { mine: false, at: 7 }, { mine: false, at: 8 }], 5), { recent: [5], answers: true })
+  const tell = (from: string, to: string, key: string) => world.agents.send(world.caller(from), { to: `fin:${to}`, text: `Message ${key}.`, clientKey: key })
+  for (const key of ["p1", "p2", "p3"]) assert.ok(!("refused" in await tell(first.conversation, "fourth", key)))
+  const limited = await tell(first.conversation, "fourth", "p4")
+  assert.ok("refused" in limited && limited.refused === "rate-limited", JSON.stringify(limited))
+  for (const key of ["q1", "q2", "q3", "q4"]) assert.ok(!("refused" in await tell(fourth.conversation, "first", key)), "three answers, then one of its own")
+  assert.ok(!("refused" in await tell(first.conversation, "fourth", "p5")), "its answer goes past the limit")
+  const more = await tell(first.conversation, "fourth", "p6")
+  assert.ok("refused" in more && more.refused === "rate-limited", "and only its answer")
 
   // The person's words reach a Fin whose lead only paraphrased them, and the start names what the brief lacks.
   world.say(lead.conversation, "Port the icons, but keep the old names.")

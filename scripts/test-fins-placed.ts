@@ -1487,6 +1487,11 @@ async function finsOnTwoDevicesTalk(): Promise<void> {
     mac.world.say(apex.conversation, "How is it going?")
     await until("the lead's note to tell of them", () => mac.world.prompts.some((prompt) => prompt.conversation === apex.conversation && /- fin:api → fin:docs: The route table moved to routes\.ts\.\n- fin:docs → fin:api: Which router version/.test(prompt.text)))
 
+    // What docs said first answered api, so three new ones still go within the hour, and no fourth.
+    const say = (key: string) => studio.world.agents.send(studio.world.caller(there), { to: "fin:api", text: `More ${key}.`, clientKey: key })
+    for (const key of ["n1", "n2", "n3"]) assert.ok(!("refused" in await say(key)), key)
+    assert.equal(refused(await say("n4")).refused, "rate-limited")
+
     const offers = studio.world.agents.capabilities.bind(studio.world.agents)
     studio.world.agents.capabilities = () => ({ ...offers(), peers: undefined })
     const old = refused(await mac.world.agents.send(mac.world.caller(api.conversation!), { to: "fin:docs", text: "And the tests?", clientKey: "old" }))
