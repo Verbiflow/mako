@@ -54,7 +54,7 @@ export interface OtherApexRef {
 export type Live = Pick<
   LiveConversations,
   "session" | "held" | "nativeIds" | "atWork" | "resumeHeld" | "stopHolds" | "rewriteWaiting" | "rewordWaiting" | "retimeLimitWait" | "adoptPin" | "wakeDue" | "snapshot" | "editQueued" | "switchSettled" | "stopMark" | "pinnedAccount" | "submit" | "act" | "cancel" | "continueTurn" | "leftUnsettled" | "leftSignInHold" | "turnCut" | "tookWorkAt" | "strandedRequest" | "waitingOn" | "workOf" | "pendingAsk" | "permission" | "steersAtStep" | "steering" | "interrupt" | "turnReply" | "childrenChanged" | "connectedSession" | "recordDirect" | "recordNote" | "switching" | "readIn" | "listed"
-> & Partial<Pick<LiveConversations, "holdAttachments" | "waitChanged" | "expect" | "idleChanged">>
+> & Partial<Pick<LiveConversations, "holdAttachments" | "keepUploads" | "waitChanged" | "expect" | "idleChanged">>
 
 /** What starting a Fin in the cloud asks of the account and this device (`AgentsDeps.cloudFins`). */
 export interface CloudFins {
