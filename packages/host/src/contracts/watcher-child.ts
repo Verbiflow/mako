@@ -19,10 +19,10 @@ export type HistoryMark = z.infer<typeof HistoryMarkSchema>
  */
 export const HISTORY_EVENTS_MAX = 20_000_000n
 
-/** Whether the history since `mark` is too long to read, or not this history at all: its ids start over with its logs. */
-export function tooFarBack(mark: HistoryMark, now: Pick<HistoryMark, "id">): boolean {
+/** Whether the history since `mark` holds more than `most` changes, or isn't this history at all: its ids start over with its logs. */
+export function tooFarBack(mark: Pick<HistoryMark, "id">, now: Pick<HistoryMark, "id">, most = HISTORY_EVENTS_MAX): boolean {
   const events = BigInt(now.id) - BigInt(mark.id)
-  return events < 0n || events > HISTORY_EVENTS_MAX
+  return events < 0n || events > most
 }
 
 /** Native handles whose synchronous creation and close must stay off the host thread. */

@@ -5,6 +5,7 @@ import { physicalFileSystem } from "../base/physical-files.js"
 import { join, resolve } from "node:path"
 import { z } from "zod"
 import { absolutePath, kept, windowsStyle } from "../base/path-style.js"
+import { tooFarBack } from "../contracts/watcher-child.js"
 import type { RootPath, TrackerChangeListener, TrackerEventSource, TrackerFileStat, TrackerFileSystem } from "@mako/protocol"
 import type { TrackerRepository } from "./tracker.js"
 
@@ -105,6 +106,13 @@ export interface SystemHistory {
   ): Promise<{ paths: string[]; lost: string[] }>
 }
 
+/**
+ * How far back the journal reads the system's history: about half a second of fseventsd, where looking at a checkout's
+ * files takes 0.4 s (the median of 346 on one Mac). Past it the files are looked at. Half the checkouts that wake have
+ * slept a minute or two, which the history answers in 50 ms.
+ */
+const ROOT_EVENTS_MAX = 3_000_000n
+
 const Mark = z.string().regex(/^\d+:\d+$/)
 
 /**
@@ -138,6 +146,7 @@ export function watcherEvents(watch: TreeWatcher, history: SystemHistory | undef
       if (!history || !Mark.safeParse(mark).success) return null
       const [id = "", at = ""] = mark.split(":")
       try {
+        if (tooFarBack({ id }, await history.mark(), ROOT_EVENTS_MAX)) return null
         const found = await history.since({ id, at }, [root], { exclude: own() })
         return { paths: found.paths, complete: found.lost.length === 0 }
       } catch {
