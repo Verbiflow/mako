@@ -65,7 +65,7 @@ try {
   await sandboxed("mako-codex-gate", "codex", async (sandbox) => {
     project = sandbox.project
     const heard: string[] = []
-    writeFileSync(join(project, windows ? "gh.cmd" : "gh"), windows ? "@echo merged %MAKO_NATIVE%> merged.txt\r\n" : "#!/bin/sh\necho merged $MAKO_NATIVE > merged.txt\n")
+    writeFileSync(join(project, windows ? "gh.cmd" : "gh"), windows ? "@>merged.txt echo merged %MAKO_NATIVE%\r\n" : "#!/bin/sh\necho merged $MAKO_NATIVE > merged.txt\n")
     if (!windows) chmodSync(join(project, "gh"), 0o755)
     // The last starts as the refusal the model just read said to.
     const start = () => /starting with (?:`([^`]+)`|(\S+?)\.? )/.exec(`${routed[0]?.refused} `)?.slice(1).find(Boolean) ?? "no form was given;"
