@@ -9,7 +9,7 @@ import { join, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { z } from "zod"
 import { CommandGroupLedger, ProviderGroups } from "@mako/host/base/command-groups"
-import { endProviderPart } from "@mako/host/base/followed-child"
+import { endProviderPart, shareProvider } from "@mako/host/base/followed-child"
 import { PROVIDER_MARK } from "@mako/host/base/host-environment"
 import { HostStopping } from "@mako/host/base/host-stopping"
 import type { Row } from "@mako/host/base/process-table"
@@ -138,7 +138,8 @@ try {
       console.log("PASS: a harness that crashes leaves its agent's server too, which ends with its Thread")
     })(),
     (async () => {
-      const servers = kept("stopped")
+      // Its last agents go after its Thread store has closed, which then answers nothing.
+      const servers = kept("stopped", { archived: () => { throw new Error("statement has been finalized") } })
       const running = await open("stopped", servers)
       await running.host.run(async () => {
         await running.host.stop()
@@ -199,35 +200,71 @@ try {
   {
     // One OpenCode server for two conversations: each leaves its server running, and the shared one's end spares both.
     const shared = join(root, "shared.mjs")
-    const ports = [await freePort(), await freePort()]
     writeFileSync(shared, `
 import { spawn } from "node:child_process"
-for (const [part, port] of [["one", ${ports[0]}], ["two", ${ports[1]}]])
-  spawn("/bin/sh", ["-c", "nohup " + [process.execPath, ${JSON.stringify(SERVER)}, ${JSON.stringify(log)}, "shared-" + part + "-mild", "command", port].map((word) => JSON.stringify(String(word))).join(" ") + " >/dev/null 2>&1 &"], { detached: true, stdio: "ignore", env: { ...process.env, ${PROVIDER_MARK}: process.env.${PROVIDER_MARK} + "." + part } })
+const [name, ...ports] = process.argv.slice(2)
+for (const [part, port] of [["one", ports[0]], ["two", ports[1]]])
+  spawn("/bin/sh", ["-c", "nohup " + [process.execPath, ${JSON.stringify(SERVER)}, ${JSON.stringify(log)}, name + "-" + part + "-mild", "command", port].map((word) => JSON.stringify(String(word))).join(" ") + " >/dev/null 2>&1 &"], { detached: true, stdio: "ignore", env: { ...process.env, ${PROVIDER_MARK}: process.env.${PROVIDER_MARK} + "." + part } })
 process.stdin.resume().on("end", () => process.exit(0))
 `)
+    const share = async (name: string, servers: KeptServers, groups: ProviderGroups) => {
+      const host = new HostStopping()
+      host.groups = groups
+      groups.servers = servers
+      const ports = [String(await freePort()), String(await freePort())]
+      const child = host.run(() => spawnProviderProcess(process.execPath, [shared, name, ...ports], { cwd: root, env: { ...process.env, MAKO_THREAD_ID: undefined } }, { kind: "test", owner: name }))
+      spawned.push(child)
+      for (const part of ["one", "two"]) shareProvider(child, part, { thread: `thread-${part}`, session: part, since: Date.now() })
+      await until(`${name}: both start`, () => all().filter((each) => each.tag.startsWith(`${name}-`)).length === 2)
+      await groups.read()
+      return { host, groups, child }
+    }
     const servers = kept("shared")
-    const host = new HostStopping()
-    host.groups = new ProviderGroups({ leftMs: 50 })
-    host.groups.servers = servers
-    const child = host.run(() => spawnProviderProcess(process.execPath, [shared], { cwd: root, env: process.env }, { kind: "test", owner: "shared" }))
-    spawned.push(child)
-    await until("shared: both start", () => all().filter((each) => each.tag.startsWith("shared-")).length === 2)
-    await host.groups.read()
+    const { host, groups, child } = await share("shared", servers, new ProviderGroups({ leftMs: 50 }))
     const leave = async (part: string) => {
-      await host.run(() => endProviderPart(child, part, async () => {}, { thread: `thread-${part}`, session: part, since: Date.now() }))
+      await host.run(() => endProviderPart(child, part, async () => {}))
       for (const deadline = Date.now() + 10_000; !(await servers.kept()).has([...await servers.kept()].find((id) => id.startsWith(`${pidOf(`shared-${part}-mild`)}:`)) ?? ""); await delay(50)) assert.ok(Date.now() < deadline, `${part}'s server is kept`)
     }
     await leave("one")
     await leave("two")
     await host.run(() => closeProviderProcess(child, "input"))
-    await host.groups.settled()
+    await groups.settled()
     await delay(300)
     assert.ok(alive(pidOf("shared-one-mild")) && alive(pidOf("shared-two-mild")), "neither ends with the server they shared")
     await servers.end({ thread: "thread-one" }, "test")
     assert.ok(!alive(pidOf("shared-one-mild")) && alive(pidOf("shared-two-mild")), "each ends with its own Thread")
     await servers.end({ thread: "thread-two" }, "test")
     console.log("PASS: conversations of one shared harness each leave their own server")
+
+    const byThread = async (servers: KeptServers) => (await servers.running()).map((server) => server.thread).sort()
+    const crashed = kept("split")
+    const split = await share("split", crashed, new ProviderGroups())
+    split.child.kill("SIGKILL")
+    await once(split.child, "close")
+    await split.groups.settled()
+    assert.deepEqual(await byThread(crashed), ["thread-one", "thread-two"])
+    await Promise.all(["one", "two"].map((part) => crashed.end({ thread: `thread-${part}` }, "test")))
+    assert.ok(!alive(pidOf("split-one-mild")) && !alive(pidOf("split-two-mild")))
+    console.log("PASS: a shared harness that crashes under them leaves each its own too")
+
+    // Its host dies with it, signalling nothing: the next one reads whose each is from the record.
+    const dataRoot = join(root, "orphan-data")
+    const later = kept("orphan")
+    const orphan = await share("orphan", later, new ProviderGroups({ ledger: new CommandGroupLedger(dataRoot, { host: 9_999_999 }), kill: () => {} }))
+    orphan.groups.servers = undefined
+    const folder = join(dataRoot, "runtime", "command-groups")
+    await until("orphan: whose each is is kept", () => { try { return readdirSync(folder).some((name) => name.endsWith(".json") && readFileSync(join(folder, name), "utf8").includes("thread-two")) } catch { return false } })
+    cpSync(folder, join(root, "orphan-copy"), { recursive: true })
+    orphan.child.kill("SIGKILL")
+    await once(orphan.child, "close")
+    await orphan.groups.settled()
+    cpSync(join(root, "orphan-copy"), folder, { recursive: true })
+    const sweep = new CommandGroupLedger(dataRoot)
+    sweep.servers = later
+    await sweep.sweep()
+    assert.deepEqual(await byThread(later), ["thread-one", "thread-two"])
+    await Promise.all(["one", "two"].map((part) => later.end({ thread: `thread-${part}` }, "test")))
+    console.log("PASS: and so does one whose host died with it")
   }
 
   {

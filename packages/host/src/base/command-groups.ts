@@ -103,6 +103,9 @@ export class CommandGroups {
   private kept: KeptGroups | undefined
   private ended = false
 
+  /** Who each conversation of a shared provider is, by its part of the mark (`endPart`). */
+  private readonly parts = new Map<string, StartedFor>()
+
   private readonly leader: number
   private readonly options: CommandGroupsOptions
 
@@ -114,6 +117,12 @@ export class CommandGroups {
   /** How many groups are noted now. */
   get size(): number {
     return this.groups.size
+  }
+
+  /** A conversation joins a provider it shares with others: what its shells start carries `part` of the mark. */
+  share(part: string, owner: StartedFor): void {
+    this.parts.set(part, owner)
+    this.keep()
   }
 
   /** Reads the provider's descendants now, adding each group one of them leads apart from the provider's own. */
@@ -154,7 +163,7 @@ export class CommandGroups {
     const ledger = this.options.ledger
     if (!ledger || this.leaderStarted === undefined) return
     this.kept ??= ledger.keep({ pid: this.leader, startedMs: this.leaderStarted }, this.options.mark, this.options.owner)
-    this.kept.set(this.own.size ? new Map([...this.groups, [this.leader, this.own]]) : this.groups, this.detached)
+    this.kept.set(this.own.size ? new Map([...this.groups, [this.leader, this.own]]) : this.groups, this.detached, this.parts)
   }
 
   /**
@@ -169,7 +178,8 @@ export class CommandGroups {
     const attached = attachedOf(this.groups, this.detached)
     if (rows) await addMarked(this.groups, rows, this.options.mark, this.leaderStarted ?? this.since, this.options.marked)
     // One that was never read says nothing of what it had let go of.
-    const spared = await sparedServers(this.options.servers?.(), this.groups, rows, this.leader, attached, this.leaderStarted === undefined ? undefined : this.options.owner)
+    const { mark, marked, owner } = this.options
+    const spared = await sparedServers(this.options.servers?.(), this.groups, rows, this.leader, attached, this.leaderStarted === undefined ? [] : await startedBy({ rows, groups: this.groups, since: this.leaderStarted, mark, marked, owner, parts: this.parts }))
     const groups = this.groups.size ? await this.terminate((now) => {
       const index = new TableIndex(now, process.pid)
       spread(this.groups, now, index, this.leader)
@@ -214,10 +224,10 @@ export class CommandGroups {
    * One of several conversations leaves a provider that runs on for the others (OpenCode's shared server). `leave` has
    * the provider let go of what it runs for it. Then this ends what that conversation's shells left running, by its part
    * of the mark (`<mark>.<part>`), and a while later what the servers `leave` ended had started and left: held by the
-   * provider before, by init now, and carrying the mark with no other conversation's part. A server the agent of
-   * `owner`, the Thread that conversation is, had let go of before is kept.
+   * provider before, by init now, and carrying the mark with no other conversation's part. A server that conversation's
+   * agent had let go of before is kept (`share` says whose it is).
    */
-  async endPart(part: string, leave: () => Promise<void>, owner?: StartedFor): Promise<number[]> {
+  async endPart(part: string, leave: () => Promise<void>): Promise<number[]> {
     const { mark, marked = carrying } = this.options
     const held = (rows: readonly Row[]) => {
       this.observe(rows)
@@ -232,13 +242,16 @@ export class CommandGroups {
       const rows = await this.table().catch(() => [])
       for (const row of await find(rows)) noteMember(groups, row)
       if (!groups.size) return []
-      const spared = await sparedServers(this.options.servers?.(), groups, rows, this.leader, before, startedFor)
+      const spared = await sparedServers(this.options.servers?.(), groups, rows, this.leader, before, startedFor ? [{ owner: startedFor, groups }] : [])
       return this.terminate((now) => heldTargets(groups, now, new TableIndex(now, process.pid), spared))
     }
     const shells = await end((rows) => {
       const known = new Set(held(rows).map((row) => row.pid))
       return marked(rows.filter((row) => row.startedMs >= (this.leaderStarted ?? this.since) && row.pgid !== this.leader && (onLinux() || row.ppid === 1 || known.has(row.pid))), `${mark}.${part}`)
-    }, owner)
+    }, this.parts.get(part))
+    // A host that dies from here leaves nothing of it.
+    this.parts.delete(part)
+    this.keep()
     await delay(this.options.leftMs ?? LEFT_BY_SERVERS_MS)
     // The provider ended meanwhile, and everything it started with it.
     if (this.ended) return shells.map(Math.abs)
@@ -340,15 +353,36 @@ function attachedOf(groups: NotedGroups, detached: ReadonlySet<string>): Set<str
   return new Set([...groups.values()].flatMap((ids) => [...ids].filter((id) => !detached.has(id))))
 }
 
+/** The groups that hold what one Thread's agent started. */
+interface OwnedGroups {
+  owner: StartedFor
+  groups: NotedGroups
+}
+
 /**
- * Has `servers` keep what is a server among what the provider's agent had let go of, and answers everything kept, which
- * nothing here ends: `groups` can hold a server kept from an earlier conversation of a shared provider. `attached` is
- * what the provider held itself until it went.
+ * Whose the noted groups are: `owner`'s, all of them, or, where conversations share the provider, each one's that hold
+ * what carries its part of the mark. Asking that reads every process's environment, so only what a shared provider
+ * still has parts of asks.
  */
-async function sparedServers(servers: LeftServers | undefined, groups: NotedGroups, rows: readonly Row[] | undefined, leader: number, attached: ReadonlySet<string>, owner: StartedFor | undefined): Promise<ReadonlySet<string>> {
+async function startedBy({ rows, groups, since, mark, marked, owner, parts }: { rows: readonly Row[] | undefined; groups: NotedGroups; since: number; mark?: string; marked?: typeof carrying; owner?: StartedFor; parts: ReadonlyMap<string, StartedFor> }): Promise<OwnedGroups[]> {
+  const whole = owner ? [{ owner, groups }] : []
+  if (!rows || !mark || !groups.size) return whole
+  return [...whole, ...await Promise.all([...parts].map(async ([part, each]) => {
+    const own: NotedGroups = new Map()
+    await addMarked(own, rows, `${mark}.${part}`, since, marked)
+    return { owner: each, groups: own }
+  }))]
+}
+
+/**
+ * Has `servers` keep what is a server among what the provider's agents had let go of (`owned`), and answers everything
+ * kept, which nothing here ends: `groups` can hold a server kept from an earlier conversation of a shared provider.
+ * `attached` is what the provider held itself until it went.
+ */
+async function sparedServers(servers: LeftServers | undefined, groups: NotedGroups, rows: readonly Row[] | undefined, leader: number, attached: ReadonlySet<string>, owned: readonly OwnedGroups[]): Promise<ReadonlySet<string>> {
   if (!servers || !rows || !groups.size) return NONE_KEPT
   try {
-    if (owner) {
+    for (const { owner, groups } of owned) {
       spread(groups, rows, new TableIndex(rows, process.pid), leader)
       // All of a held group ends, so one in it that was never noted itself may be the server.
       const held = new Set(heldGroups(groups, rows).map(Math.abs))
@@ -357,7 +391,7 @@ async function sparedServers(servers: LeftServers | undefined, groups: NotedGrou
     }
     return await servers.kept()
   } catch (error) {
-    hostWarn("provider", "couldn't see whether an agent left a server running", { thread: owner?.thread, error: errorMessage({ error }) })
+    hostWarn("provider", "couldn't see whether an agent left a server running", { threads: owned.map(({ owner }) => owner.thread).join(","), error: errorMessage({ error }) })
     return NONE_KEPT
   }
 }
@@ -509,6 +543,8 @@ export class ProviderGroups {
   }
 }
 
+const StartedForSchema = z.object({ thread: z.string(), session: z.string(), since: z.number() }) satisfies z.ZodType<StartedFor>
+
 const KeptRecord = z.lazy(() => z.object({
   /** The host that noted them, which never ends its own providers' groups from here. */
   host: z.number().int(),
@@ -516,15 +552,17 @@ const KeptRecord = z.lazy(() => z.object({
   /** What everything the provider started carries (`PROVIDER_MARK`). */
   mark: z.string().optional(),
   /** The Thread it was started for, and what its agent had let go of: a server among that is kept. */
-  owner: z.object({ thread: z.string(), session: z.string(), since: z.number() }).optional(),
+  owner: StartedForSchema.optional(),
   detached: z.array(z.string()).optional(),
+  /** The conversations that shared it, by their part of the mark. */
+  parts: z.record(z.string(), StartedForSchema).optional(),
   groups: z.array(z.object({ pgid: z.number().int().positive(), members: z.array(z.string()) })),
 }))
 type KeptRecord = z.infer<typeof KeptRecord>
 
 /** One provider's noted groups as the ledger keeps them: written as they change, removed once ended or gone. */
 interface KeptGroups {
-  set(groups: ReadonlyMap<number, ReadonlySet<string>>, detached: ReadonlySet<string>): void
+  set(groups: ReadonlyMap<number, ReadonlySet<string>>, detached: ReadonlySet<string>, parts: ReadonlyMap<string, StartedFor>): void
   remove(): Promise<void>
 }
 
@@ -569,9 +607,9 @@ export class CommandGroupLedger {
       return writing
     }
     return {
-      set: (groups, detached) => {
+      set: (groups, detached, parts) => {
         if (removed) return
-        const record: KeptRecord = { host, leader, ...mark && { mark }, ...owner && { owner }, ...detached.size && { detached: [...detached].sort() }, groups: [...groups].map(([pgid, members]) => ({ pgid, members: [...members].sort() })) }
+        const record: KeptRecord = { host, leader, ...mark && { mark }, ...owner && { owner }, ...detached.size && { detached: [...detached].sort() }, ...parts.size && { parts: Object.fromEntries(parts) }, groups: [...groups].map(([pgid, members]) => ({ pgid, members: [...members].sort() })) }
         // Its mark alone says what to look for, once a host has died with it.
         const text = groups.size || mark ? JSON.stringify(record) : ""
         if (text === last) return
@@ -622,7 +660,8 @@ export class CommandGroupLedger {
       const groups = new Map(record.groups.map(({ pgid, members }) => [pgid, new Set(members)]))
       const attached = attachedOf(groups, new Set(record.detached))
       await addMarked(groups, rows, record.mark, record.leader.startedMs, this.options.marked)
-      const spared = await sparedServers(this.servers, groups, rows, 0, attached, record.owner)
+      const owned = await startedBy({ rows, groups, since: record.leader.startedMs, mark: record.mark, marked: this.options.marked, owner: record.owner, parts: new Map(Object.entries(record.parts ?? {})) })
+      const spared = await sparedServers(this.servers, groups, rows, 0, attached, owned)
       const groupsEnded = await terminate(table, (now) => {
         const index = new TableIndex(now, process.pid)
         spread(groups, now, index, 0)

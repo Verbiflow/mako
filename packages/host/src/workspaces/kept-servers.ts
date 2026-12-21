@@ -201,7 +201,7 @@ export class KeptServers implements LeftServers {
     await this.#stopEach((server) => inside(server.folder, folder), "its folder is removed")
   }
 
-  /** Ends each server nobody has used for `quietMs`: no connection to its port, and its Thread's agents not at work. */
+  /** Ends each server nobody has used for `quietMs` (no connection to its port, and its Thread's agents not at work), and any whose Thread is archived. */
   async stopIdle(quietMs: number): Promise<string[]> {
     const servers = await this.running()
     if (!servers.length) return []
@@ -210,10 +210,10 @@ export class KeptServers implements LeftServers {
     const idle: string[] = []
     for (const server of servers) {
       const usedAt = server.pids.some((pid) => used.has(pid)) ? now : Math.max(server.usedAt, this.#touched.get(server.thread) ?? 0)
-      if (now - usedAt >= quietMs) idle.push(server.id)
-      else if (usedAt > server.usedAt) await this.#save({ ...recordOf(server), usedAt })
+      if (this.#archived(server.thread) || now - usedAt >= quietMs) idle.push(server.id)
+      else if (usedAt > server.usedAt) await this.#save(ServerSchema.parse({ ...server, usedAt }))
     }
-    for (const id of idle) await this.stop(id, "unused for hours")
+    for (const id of idle) await this.stop(id, "unused for hours, or its Thread is archived")
     return idle
   }
 
@@ -224,7 +224,16 @@ export class KeptServers implements LeftServers {
   }
 
   #done({ thread, session, since }: StartedFor): boolean {
-    return Math.max(this.#over.get(thread) ?? 0, this.#over.get(session) ?? 0) >= since || this.#deps.archived?.(thread) === true
+    return Math.max(this.#over.get(thread) ?? 0, this.#over.get(session) ?? 0) >= since || this.#archived(thread)
+  }
+
+  /** A stopping host has closed its Thread store before its last agents are gone: kept then, and asked again by the next (`stopIdle`). */
+  #archived(thread: string): boolean {
+    try {
+      return this.#deps.archived?.(thread) === true
+    } catch {
+      return false
+    }
   }
 
   async #read(): Promise<RunningServer[]> {
@@ -268,10 +277,6 @@ export class KeptServers implements LeftServers {
     this.#look = undefined
     for (const listener of this.#changes) listener()
   }
-}
-
-function recordOf({ memoryBytes: _memory, pids: _pids, ...server }: RunningServer): KeptServer {
-  return server
 }
 
 function parsed(text: string): KeptServer | undefined {

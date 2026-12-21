@@ -355,6 +355,7 @@ export class OpenCodePool {
     void api.exited.then(end)
     let left: Promise<void> | undefined
     const owner = startedFor(input.conversation.env)
+    if (owner) api.share(part, owner)
     const leave = (reason?: string) => left ??= (async () => {
       // From here its plugin answers nothing for the folder: a turn still running can't call a tool or reach its model.
       host.release(folder)
@@ -366,7 +367,7 @@ export class OpenCodePool {
           await Promise.all([...added].map((name) => api.client.mcp.remove({ server: name, location }, { signal }).catch(() => {})))
           // The folder's own MCP servers would stay for as long as the server runs for others.
           await api.client.debug.location.evict({ location }, { signal }).catch(() => {})
-        }, owner)
+        })
       }
       watch.dispose()
       ended.abort(new Error("The conversation left its OpenCode server"))

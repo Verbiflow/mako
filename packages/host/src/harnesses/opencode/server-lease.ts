@@ -13,7 +13,7 @@ export interface OpenCodeLeaseEnd {
  * A conversation's hold on an OpenCode server: one of its own, or its folder's place on a server several conversations
  * share (`OpenCodePool`). The driver speaks to either the same way.
  */
-export interface OpenCodeLease extends Omit<OpenCodeApi, "close" | "exited" | "endPart"> {
+export interface OpenCodeLease extends Omit<OpenCodeApi, "close" | "exited" | "share" | "endPart"> {
   /** When the server stopped being this conversation's: it exited, or the conversation left it. */
   exited: Promise<OpenCodeLeaseEnd>
   /** The folder Mako's plugin loads from, which the person-code check accepts as Mako's own. */

@@ -60,20 +60,25 @@ export async function endStoppedTurn(child: ChildProcess): Promise<number[]> {
   return await groupsOf(child)?.endOrphans() ?? []
 }
 
+/** A conversation, `owner`'s, joins a provider it shares with others, as `part` of its mark. */
+export function shareProvider(child: ChildProcess, part: string, owner: StartedFor): void {
+  groupsOf(child)?.share(part, owner)
+}
+
 /**
  * Has a provider that runs on for other conversations let go of one (`leave`), and ends what that one started there
  * (`CommandGroups.endPart`). Resolves once `leave` has: ending the rest can take seconds.
  */
-export async function endProviderPart(child: ChildProcess, part: string, leave: () => Promise<void>, owner?: StartedFor): Promise<void> {
+export async function endProviderPart(child: ChildProcess, part: string, leave: () => Promise<void>): Promise<void> {
   const groups = groupsOf(child)
   if (!groups) return leave()
   let left = () => {}
   const leaving = new Promise<void>((resolve) => { left = resolve })
-  void endPart(child, groups, part, () => leave().finally(left), owner).catch(() => {}).finally(left)
+  void endPart(child, groups, part, () => leave().finally(left)).catch(() => {}).finally(left)
   await leaving
 }
 
-async function endPart(child: ChildProcess, provider: CommandGroups, part: string, leave: () => Promise<void>, owner: StartedFor | undefined): Promise<void> {
-  const groups = await provider.endPart(part, leave, owner)
+async function endPart(child: ChildProcess, provider: CommandGroups, part: string, leave: () => Promise<void>): Promise<void> {
+  const groups = await provider.endPart(part, leave)
   if (groups.length) hostLog("provider", "ended what a conversation left running on a shared provider", { pid: child.pid, groups: groups.join(",") })
 }
