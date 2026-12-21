@@ -982,11 +982,14 @@ test run an agent starts from its shell takes a slot at the call's gate,
 before it runs (`BuildLane`, `conversations/build-lane.ts`). A shell line is a
 build when any of its commands is one `buildProcess` reads as a build, or a
 package's build tool run through its runner (`npx tsc`, `pnpm exec vitest`):
-`buildCommand`.
+`buildCommand`. On Windows the line is first put in words that rule can split
+(`windowsShellLine`): `cargo.exe`, a backslashed path, a PowerShell block, or
+the `powershell.exe -Command …` Codex reports each command inside.
 
 - **With room nothing waits.** The only build goes without a look at the
   machine. Past it, a build goes at once while free memory (`freeMemory`:
-  macOS's `kern.memorystatus_level`, Linux's `MemAvailable`), less what each
+  macOS's `kern.memorystatus_level`, Linux's `MemAvailable`, on Windows the
+  lesser of free memory and free commit), less what each
   running build may still take before its measured peak
   (`FinCost.buildMemoryBytes`, less what its processes hold now,
   `buildBytes`), less a margin of a sixteenth of memory, still holds one more
@@ -1006,6 +1009,35 @@ package's build tool run through its runner (`npx tsc`, `pnpm exec vitest`):
   is never heard frees after 15 minutes. A build sent to the background frees
   its slot when its call returns, and the memory it holds is what the next
   look reads.
+
+The lane knows a build by its name, and a build waits only for other builds.
+What once froze a 32 GB Windows PC for minutes was neither: one Thread's
+Python script started nine renders of about 3 GB each, and 86 s later
+another's started six more. So in front of the lane, `MemoryHold`
+(`conversations/memory-hold.ts`) judges by the machine and not the command.
+While memory reads critically short (`memoryPressure`) and one conversation's
+process tree holds 2 GB or more (`treeBytes`), a shell call of any Thread
+waits at its gate, its row saying "Waiting to run python stills.py · until
+memory frees".
+
+- **What it doesn't hold.** A command that only reads, tidies or stops
+  something (`lightCommand`: `git`, `rg`, `kill`, `Stop-Process`), or that
+  carries `MAKO_NATIVE=1`. Nothing is held for the person's own programs:
+  waiting on agents would free none of what those hold.
+- **It ends in a refusal, not a start.** A call still waiting after 3 minutes
+  is refused, with what holds the memory and what to do instead. Those renders
+  ran for eight and a half minutes: let through at the bound, as a build is,
+  the second script would have joined them.
+- **It lets go one at a time**, 10 s apart, so each command's memory shows
+  before the next goes.
+- **It never touches what runs.** A running command isn't stopped, suspended
+  or slowed; it's what gives the memory back.
+
+It can't hold back one command that starts more than the machine has by
+itself, heavy work that starts in the moments before memory reads short, what
+an agent types into a program already running, or Cursor's shell. The host log
+says each call held, let go or refused. `npm run test:memory-hold` replays that
+freeze: the scripts want 48 GB at once without the hold and 29 GB with it.
 
 Each harness's way in says how long its hook may be held, so a wait always
 ends before the harness gives up on Mako: Claude's in-process PreToolUse
