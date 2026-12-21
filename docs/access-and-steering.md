@@ -439,7 +439,7 @@ Mako supplies what it already knows, and asks the lead only for what it can't:
   own words, and `doneWhen`) and what to add when it applies, and to name files, commits and Threads rather than paste
   them.
 - **Beneath the brief** (`sharedBlock` in `contracts/shared-notes.ts`), one bounded block: the person's message the
-  start came from unless the brief quotes it (`personLines`), what the Fins it waited for (`after`) found, up to five
+  start came from unless the brief quotes it (`personLines`), what the Fins it waited for (`after`) found and up to two others whose recent result bears on it, up to five
   Fins at work beside it with their branches and paths, nearest first (`siblingLines`), and the shared notes that share
   its subject (`notesForBrief`). It says it's information and that the brief wins. The brief's card leaves it out
   (`withoutShared`). A Fin on another device gets the same block with its start (`AgentsPlaceInput.shared`).

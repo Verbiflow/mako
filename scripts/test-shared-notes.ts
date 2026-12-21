@@ -61,6 +61,12 @@ const block = sharedBlock(["- one", "", "- two\nlines"])
 assert.equal(block, `${SHARED_HEAD}\n- one\n- two lines`)
 assert.equal(withoutShared(`Do it.\n\n${block}\n\nDone when:\n- green`), "Do it.\n\nDone when:\n- green")
 
+// A finished Fin the start didn't wait for is told of only when its result bears on the brief.
+const renamed = { name: "rename", about: "Rename the calls", branch: "rename", result: "The client's fetchUser is now getUser, not merged yet." }
+const unrelated = { name: "icons", about: "Draw icons", result: "Icons are drawn." }
+assert.deepEqual(siblingLines([renamed, unrelated], "Load the user with fetchUser from the API client"), [`- fin:rename finished before you (branch rename): ${renamed.result}`])
+assert.deepEqual(siblingLines([renamed, { ...unrelated, waited: true }], "Write the changelog"), ["- fin:icons finished before you: Icons are drawn."])
+
 const root = mkdtempSync(join(tmpdir(), "mako-shared-notes-"))
 try {
   const reports = new Map<string, AgentsReportInput[]>()

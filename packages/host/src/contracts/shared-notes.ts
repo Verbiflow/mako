@@ -95,9 +95,12 @@ function wordsOf(text: string): Set<string> {
   return new Set((text.toLowerCase().match(/[\p{L}\p{N}][\p{L}\p{N}_-]{3,}/gu) ?? []).filter((word) => !COMMON.has(word)))
 }
 
-function bearing(note: SharedNote, about: ReadonlySet<string>): number {
+/** How many words two texts share: at least this many say that one bears on the other. */
+const BEARS = 2
+
+function bearing(text: string, about: ReadonlySet<string>): number {
   let shared = 0
-  for (const word of wordsOf(note.text)) if (about.has(word)) shared += 1
+  for (const word of wordsOf(text)) if (about.has(word)) shared += 1
   return shared
 }
 
@@ -132,7 +135,7 @@ export function notesForBrief(file: string | undefined, brief: string, path?: st
   const unsaid = notes.filter((note) => !said.includes(sameKey(note.text)))
   const chosen = [
     ...unsaid.filter((note) => note.kind === "everyone"),
-    ...unsaid.filter((note) => note.kind !== "everyone").map((note) => ({ note, score: bearing(note, about) })).filter(({ score }) => score >= 2).sort((a, b) => b.score - a.score).map(({ note }) => note),
+    ...unsaid.filter((note) => note.kind !== "everyone").map((note) => ({ note, score: bearing(note.text, about) })).filter(({ score }) => score >= BEARS).sort((a, b) => b.score - a.score).map(({ note }) => note),
   ]
   const lines = within(chosen, BRIEF_CHARS)
   if (path && lines.length < unsaid.length) lines.push(`${unsaid.length - lines.length} more in ${path}`)
@@ -145,7 +148,7 @@ export function notesSince(file: string | undefined, since: number, brief: strin
   if (!notes.length) return []
   const about = wordsOf(brief)
   const said = sameKey(`${brief}\n${message}`)
-  const fresh = notes.filter((note) => note.at !== undefined && note.at > since && note.by !== from && note.kind !== "files" && !said.includes(sameKey(note.text)) && (note.kind === "everyone" || bearing(note, about) >= 2))
+  const fresh = notes.filter((note) => note.at !== undefined && note.at > since && note.by !== from && note.kind !== "files" && !said.includes(sameKey(note.text)) && (note.kind === "everyone" || bearing(note.text, about) >= BEARS))
   return within(fresh.slice(-NEWS_LINES), NEWS_CHARS)
 }
 
@@ -177,13 +180,17 @@ export interface SiblingFacts {
   about: string
   branch?: string
   touches?: readonly string[]
-  /** Its last result, when it finished and this Fin was started after it. */
+  /** Its last result, when it finished. */
   result?: string
+  /** The new Fin's start waited for it (`after`), so its result is said whatever it's about. */
+  waited?: boolean
 }
 
 const SIBLINGS = 5
 const ABOUT_CHARS = 100
 const RESULT_CHARS = 400
+/** The most finished Fins told of that the start didn't wait for: the lead may not know that one bears on this work. */
+const FINISHED = 2
 
 function shorter(text: string, limit: number): string {
   const line = text.replace(/\s+/g, " ").trim()
@@ -191,14 +198,18 @@ function shorter(text: string, limit: number): string {
 }
 
 /**
- * The Fins a new one works beside: those it waited for, with what they found, then those at work, the ones that share
+ * The Fins a new one works beside: those it waited for, with what they found, and the finished ones whose result bears
+ * on its brief (a call one renamed on a branch that isn't merged is in no checkout yet), then those at work, the ones that share
  * its files or that its brief names first. A lead writes `after` before the result exists, and most corrections to a
  * running Fin were about who owns what (docs/access-and-steering.md, "What a Fin starts with").
  */
 export function siblingLines(siblings: readonly SiblingFacts[], brief: string, touches: readonly string[] = []): string[] {
   const words = brief.toLowerCase()
   const near = (each: SiblingFacts) => (words.includes(each.name.toLowerCase()) ? 2 : 0) + (each.touches?.some((path) => touches.some((own) => own === path || own.startsWith(`${path}/`) || path.startsWith(`${own}/`))) ? 1 : 0)
-  const finished = siblings.filter((each) => each.result)
+  const about = wordsOf(brief)
+  const nearest = siblings.filter((each) => each.result && !each.waited).map((each) => ({ each, score: bearing(each.result!, about) }))
+    .filter(({ score }) => score >= BEARS).sort((a, b) => b.score - a.score).slice(0, FINISHED).map(({ each }) => each)
+  const finished = [...siblings.filter((each) => each.result && each.waited), ...nearest]
   const working = siblings.filter((each) => !each.result).map((each) => ({ each, score: near(each) })).sort((a, b) => b.score - a.score)
   const named = working.slice(0, SIBLINGS)
   return [

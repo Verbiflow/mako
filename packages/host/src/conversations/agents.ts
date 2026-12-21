@@ -404,6 +404,9 @@ export interface Delivered extends Pick<AgentsSent, "continuity"> {
   deduped?: true
 }
 
+/** How long a finished Fin's result is news to the ones started after it: by then its branch has landed or gone stale. */
+const RECENT_RESULT_MS = 3 * 24 * 60 * 60_000
+
 /** How long a steer waits for its child's turn to start, and then for its harness's answer, before the call answers without it. */
 const STEER_WAIT_MS = 3_000
 const STEER_ANSWER_MS = 2_000
@@ -2295,10 +2298,13 @@ export class Agents implements AgentOperations, ConversationChildren {
     const notes = this.deps.notes
     const after = new Set((input.after ?? []).flatMap((ref) => this.resolve(apex, ref, false)?.child ?? []))
     const siblings = this.store()!.edges().children(apex.thread).flatMap((edge): SiblingFacts[] => {
-      const report = after.has(edge.child) ? this.resultOf(edge.child) : undefined
-      if (!report && this.stateOf(edge).kind === "ended") return []
+      const waited = after.has(edge.child)
+      const ended = this.stateOf(edge).kind === "ended"
+      const result = waited || ended ? this.resultOf(edge.child) : undefined
+      const report = result && (waited || this.now() - result.at < RECENT_RESULT_MS) ? result : undefined
+      if (!report && ended) return []
       const branch = edge.asked.workspace?.branch
-      return [{ name: edge.name, about: firstLine(edge.asked.brief.objective), ...(branch && { branch }), ...(edge.asked.touches && { touches: edge.asked.touches }), ...(report && { result: resultLine(report) }) }]
+      return [{ name: edge.name, about: firstLine(edge.asked.brief.objective), ...(branch && { branch }), ...(edge.asked.touches && { touches: edge.asked.touches }), ...(report && { result: resultLine(report) }), ...(waited && { waited }) }]
     })
     return sharedBlock([
       ...personLines(apex.said, about),
@@ -4732,7 +4738,8 @@ export class Agents implements AgentOperations, ConversationChildren {
       if (!own) return this.refuse(op, "conflict", "A message needs text, or forward: true to pass on the person's.")
       text = `${fromAgent(YOUR_LEAD)}\n${own}`
     }
-    const files = apex.away ? arrivedFiles(input.carried) : await this.filesFrom(apex, input.files)
+    // Nothing is awaited for a message with no files: a sleeping Fin starts waking as it's sent, before a Stop can cross it.
+    const files = apex.away ? arrivedFiles(input.carried) : input.files?.length ? await this.filesFrom(apex, input.files) : []
     if ("refused" in files) return this.refuse(op, "conflict", files.refused)
     attachments = [...attachments, ...files]
     const deliver = input.deliver ?? "queue"
