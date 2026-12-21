@@ -3,7 +3,6 @@ import { GlobalInstructionFilesSchema, type GlobalInstructionFile } from "../con
 import { harnessCloudRefusal, cloudUnavailableLine, nearestCloudHarness, runsInCloud, type CloudPlacement } from "../contracts/cloud-placement.js"
 import { mapLimit } from "@mako/protocol/map-limit"
 import type { ThreadRef } from "@mako/sessions"
-import type { Entry } from "@mako/sessions/entries"
 import { isTurnStart, liveToolFinished } from "@mako/sessions/live-content"
 import { identifyTool } from "@mako/sessions/tool-identity"
 import { SessionSettingsSchema, type SessionModel, type SessionSettings } from "@mako/sessions/settings"
@@ -208,6 +207,7 @@ import { foldList, foldShiver } from "./agent-list-fold.js"
 import { FinChanges, type ChangeFacts } from "./fin-changes.js"
 import type { ThreadHistoryTools } from "./thread-history.js"
 import { readWithArtifacts, reportedArtifacts } from "./report-artifacts.js"
+import { finTranscript } from "./fin-transcript.js"
 import { AgentWakes, DIGEST_WAITS, firstParagraph, FROM_AGENTS, fromAgent, type Notice, type ParentReady, type ResultNeed } from "./agent-wakes.js"
 import { ThreadViewers } from "./thread-viewers.js"
 import { cloudRuntimeOf, namedUuid } from "./cloud-moves.js"
@@ -465,8 +465,8 @@ function makoSent(request: Pick<LiveRequest, "actor">): boolean {
   return request.actor?.kind === "service"
 }
 
-/** Entries `agents_read` shows of a transcript, and the characters it returns at most. */
-const READ_ENTRIES = 40
+/** Entries `agents_read` reads of a transcript, whose calls it folds (`finTranscript`), and the characters it returns at most. */
+const READ_ENTRIES = 120
 const READ_CHARS = 8_000
 
 /**
@@ -4753,7 +4753,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...reports.slice(-8).map(item => item.id),
       ...(selected ? [] : [reports.length ? local : "No report has reached this device."]),
     ].join("\n") : unconfirmed && !reports.length ? "No report has reached this device." : away ? `${away}\n${local}` : local
-    const bounded = readWithArtifacts(text, unconfirmed && !reports.length ? [] : artifacts ?? [], limit, saved)
+    const bounded = readWithArtifacts(text, unconfirmed && !reports.length ? [] : artifacts ?? [], limit, input.view === "transcript" && !away ? "end" : "start")
     const atWork = state.kind === "working" || state.kind === "starting" || state.kind === "queued"
     let next: string | undefined
     if (!unconfirmed && atWork && !asks.length && !actions.items.length && input.report === undefined && input.view !== "pulls") {
@@ -9334,12 +9334,6 @@ export class Agents implements AgentOperations, ConversationChildren {
     // Reserve the hashes until we know how much of the report the caller can see.
     const artifacts = latest.artifacts?.some(item => item.sha256) ? latest.artifacts : undefined
     if (!artifacts) lines.push(...reportedArtifacts(latest.artifacts ?? []))
-    const pending = this.pendingReports(edge)
-    if (pending.length) {
-      lines.push("Pending report questions (reading does not resolve them):")
-      for (const report of pending.slice(0, 8)) lines.push(`ask ${report.id} · ${decisionOn(edge.asked, report) === "lead" ? "you" : "person"}: ${report.question!.replace(/\s+/g, " ").slice(0, 400)}`)
-      if (pending.length > 8) lines.push(`${pending.length - 8} more; agents_read afterAsk: ${pending[7].id} pages their exact IDs.`)
-    }
     return { text: lines.join("\n"), artifacts }
   }
 
@@ -9349,7 +9343,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       ? await this.runs.tail(edge.child, READ_ENTRIES)
       : reading.path ? (await this.deps.catalog.page(reading.path, undefined, READ_ENTRIES).catch(() => null))?.entries ?? [] : []
     if (!entries.length) return "Its transcript has nothing this device can read yet."
-    return entries.map(entryLine).filter(Boolean).join("\n")
+    return finTranscript(entries, reading.harness ?? this.harnessOf(edge)) || "Its transcript has nothing said yet."
   }
 
   // ── Who and where ──
@@ -11924,14 +11918,6 @@ function closesNote(reports: readonly Report[]): string {
 /** A target is already bounded by the report schema. Shortening it could point at a different revision. */
 function actionReference(value: string): string {
   return /\s/.test(value) ? JSON.stringify(value) : value
-}
-
-
-function entryLine(entry: Entry): string {
-  if (entry.type === "user") return `user: ${entry.text}`
-  if (entry.type === "text") return `agent: ${entry.text}`
-  if (entry.type === "tool") return `tool: ${entry.title ?? entry.name}`
-  return ""
 }
 
 

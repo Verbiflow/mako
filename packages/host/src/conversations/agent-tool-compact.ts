@@ -112,6 +112,57 @@ function compactList(answer: AgentAnswer, now: number): AgentAnswer {
   return { ...answer, ...(children && { children: compactRows(children, now) }), ...(shiver && { shiver: compactRows(shiver, now) }) }
 }
 
+/** What compaction reads of `agents_read`'s answer: its follow-ups' identities, and the decision its report leaves. */
+const ActionRowSchema = z.lazy(() => z.looseObject({
+  report: z.string(), child: z.string(), parent: z.string(), owner: z.string(),
+  at: z.number(), updatedAt: z.number(), disposition: z.looseObject({ kind: z.string() }),
+}))
+type ActionRow = z.infer<typeof ActionRowSchema>
+const AskedSchema = z.lazy(() => z.looseObject({ question: z.string() }))
+const ReadSchema = z.lazy(() => z.looseObject({
+  child: z.string(),
+  text: z.string().optional(),
+  state: z.looseObject({ kind: z.string(), question: z.string().optional(), decision: AskedSchema.optional() }).optional(),
+  actions: z.looseObject({ items: z.array(ActionRowSchema) }).optional(),
+  followUp: ActionRowSchema.optional(),
+  pending: z.looseObject({ asks: z.array(z.looseObject({ id: z.string(), question: z.string() })) }).optional(),
+}))
+
+/** A follow-up as its reader settles it: which report, what to do, on what target, at which version. Who and when only where they say something. */
+function compactAction(action: ActionRow, child: string, now: number) {
+  const { child: of, parent, owner, at, updatedAt, disposition, ...rest } = action
+  return {
+    ...rest,
+    ...(of !== child && { child: of }),
+    ...(owner !== parent && { owner }),
+    ...(disposition.kind !== "pending" && { disposition }),
+    ago: age(now - Math.max(at, updatedAt)),
+  }
+}
+
+/** Enough of a question the text gives whole to tell which one its ID names. */
+const ASK_NAMED_CHARS = 80
+
+/**
+ * `agents_read` as a model reads it: a follow-up said once, without the IDs the reader asked by, and a question the
+ * report's text gives whole not said again beside its ID and in the state.
+ */
+function compactRead(answer: AgentAnswer, now: number): AgentAnswer {
+  const parsed = ReadSchema.safeParse(answer)
+  if (!parsed.success) return answer
+  const { child, text = "", state, actions, followUp, pending } = parsed.data
+  const flat = text.replace(/\s+/g, " ")
+  const inText = (question: string) => flat.includes(question.replace(/\s+/g, " ").trim())
+  const listed = actions?.items.some((action) => action.report === followUp?.report)
+  const read: AgentAnswer = { ...answer }
+  if (state?.decision && inText(state.decision.question)) read["state"] = { ...state, decision: { ...state.decision, question: clipped(state.decision.question, ASK_NAMED_CHARS) } }
+  if (actions) read["actions"] = { ...actions, items: actions.items.map((action) => compactAction(action, child, now)) }
+  if (followUp && listed) delete read["followUp"]
+  else if (followUp) read["followUp"] = compactAction(followUp, child, now)
+  if (pending) read["pending"] = { ...pending, asks: pending.asks.map((ask) => inText(ask.question) ? { ...ask, question: clipped(ask.question, ASK_NAMED_CHARS) } : ask) }
+  return read
+}
+
 /** A moved Fin's row without its ID, the sentence it hears said of "Each" when it begins with its name. */
 function movedRow(row: MovedRow): MovedRow {
   const rest = { ...row }
@@ -145,6 +196,7 @@ function compactMove(answer: AgentAnswer): AgentAnswer {
 export function compactAnswer(tool: string | undefined, answer: AgentAnswer, now = Date.now()): AgentAnswer {
   if (answer.refused !== undefined) return answer
   if (tool === "agents_list") return compactList(answer, now)
+  if (tool === "agents_read") return compactRead(answer, now)
   if (tool === "agents_move") return compactMove(answer)
   return answer
 }
