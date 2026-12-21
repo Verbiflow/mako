@@ -692,9 +692,22 @@ landed, and until then its reminders count the landing instead of listing the ac
 
 It goes back to the source at once, with why, whenever it won't land by itself: a check that failed, was cancelled or
 never ran, a requested change, GitHub's refusal, a closed pull request, the merge queue taking it out (with the
-queue's reason and its failed checks), or GitHub unreadable for 15 minutes. **A newer commit always goes back**: it isn't the
+queue's reason and its failed checks), or GitHub unreadable for 15 minutes. **A newer commit goes back**: it isn't the
 one that was read. So does a new report from the Fin. A base another Thread is landing into isn't a refusal: Mako
 takes its turn when it's free.
+
+The one newer head that still lands is the named one with nothing but clean merges of its base since. That's proven
+from the commits, never from who wrote them (`PullBases.onlyBaseSince`): each has two parents, the second one is in the
+base, and its tree is exactly the one Git makes of the two. The landing keeps that head (`Landing.taken`), and what it
+says when it's done names both.
+
+A base that has to go in first doesn't send it back either ([git.md](git.md#keeping-fins-pull-requests-current)).
+Where the repository requires the base's latest, or GitHub refused the merge for lacking it, Mako merges the base in
+and waits for the checks again. One landing at a time does that for a base, for 45 minutes at most, so that several don't
+restart each other's checks; after five merges for one landing it goes back. A conflict goes to the Fin, and the
+landing waits for what the Fin pushes, which is a newer commit for the source to read. Mako pushes nothing to a branch in a merge
+queue. When the queue takes one out for a conflict, the landing waits up to 30 minutes for that conflict to reach the
+base, then tells the Fin; if it never does, it goes back.
 
 GitHub is asked once. `merging` is written before the request, and after it what the pull request then is decides,
 never a second request: merged at that head is landed whatever the answer said, and one still open five minutes later
