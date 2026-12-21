@@ -19,6 +19,8 @@ export interface WorkspaceConversations {
   loaded(id: string): boolean
   snapshot(id: string): LiveSnapshot | null
   relocation(id: string): Relocation
+  /** Whether its last turn was cut short and hasn't gone on, read without opening its transcript. */
+  turnCut(id: string): boolean
   relocationWithin(id: string, ms: number): Promise<Relocation>
   /** Moves it to `cwd` under its own session; undefined when it couldn't. */
   relocate(id: string, cwd: string): Promise<string | undefined>

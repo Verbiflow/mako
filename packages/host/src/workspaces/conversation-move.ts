@@ -33,6 +33,8 @@ export interface MovedConversation {
   /** What came and what stayed, when the move made the worktree. */
   outcome?: MoveOutcome
   relocated: boolean
+  /** Why the checkout's changes stayed behind, when the move went on without them (`partly`). */
+  unmoved?: string
   /** Why the harness didn't resume the same session there, when it was tried and the move forked instead. */
   refused?: string
 }
@@ -45,9 +47,9 @@ export interface MovedConversation {
  * nothing back, a worktree made for it is taken back and nothing moves.
  * `alongside` runs with what `enter` gave once the worktree is the Thread's,
  * at the same time as the changes move: this returns once both have settled,
- * with the changes' failure first, so neither is left running.
+ * so neither is left running. When the changes couldn't come, `unmoved` says why.
  */
-async function intoWorktree<T, A = undefined>(deps: ConversationMoveDeps, id: string, owner: string, project: string | undefined, bring: boolean, enter: (cwd: string) => T | undefined | Promise<T | undefined>, haste?: MoveHaste, alongside?: (entered: T) => Promise<A>): Promise<{ entered: T; moved: number; outcome?: MoveOutcome; beside?: A } | undefined> {
+async function intoWorktree<T, A = undefined>(deps: ConversationMoveDeps, id: string, owner: string, project: string | undefined, bring: boolean, enter: (cwd: string) => T | undefined | Promise<T | undefined>, haste?: MoveHaste, alongside?: (entered: T) => Promise<A>): Promise<{ entered: T; moved: number; outcome?: MoveOutcome; unmoved?: Error; beside?: A } | undefined> {
   const source = deps.conversations.snapshot(id)
   if (!source) throw new Error("Open the conversation before moving it into a worktree.")
   // A Thread has one worktree: a Session moving in once it exists joins it, and nothing moves with it.
@@ -82,8 +84,9 @@ async function intoWorktree<T, A = undefined>(deps: ConversationMoveDeps, id: st
     deps.worktrees.moveChanges(owner, { ...thread && { thread }, bring, ...haste && { haste } }),
     (async () => alongside?.(there))(),
   ])
-  if (moving.status === "rejected") throw moving.reason
-  if (beside.status === "rejected") throw beside.reason
+  const unmoved = moving.status === "rejected" ? moving.reason instanceof Error ? moving.reason : new Error(String(moving.reason)) : undefined
+  if (beside.status === "rejected") throw unmoved ?? beside.reason
+  if (moving.status === "rejected") return { entered: there, moved: 0, unmoved, ...beside.value !== undefined && { beside: beside.value } }
   return { entered: there, moved: moving.value.came.files, outcome: moving.value, ...beside.value !== undefined && { beside: beside.value } }
 }
 
@@ -113,6 +116,9 @@ async function relocateOnceIdle(deps: ConversationMoveDeps, id: string, cwd: str
   }
 }
 
+/** What a move says of changes that couldn't come. */
+const left = ({ unmoved }: { unmoved?: Error }): Pick<MovedConversation, "unmoved"> => unmoved ? { unmoved: unmoved.message } : {}
+
 /**
  * Move a conversation into its Thread's worktree. As it is, when its harness
  * goes on in another folder (`resume.elsewhere`) and the move goes on from
@@ -128,15 +134,18 @@ async function relocateOnceIdle(deps: ConversationMoveDeps, id: string, cwd: str
  * `waitTurn`: Mako carries the move out once the conversation is idle (the
  * agent's, or the person's queued while it was busy), so what it is still
  * finishing, or a turn it began while its worktree was made, is waited out
- * rather than refused or forked around.
+ * rather than refused or forked around. `partly`: the conversation goes on in
+ * the worktree even when the changes couldn't come, which `unmoved` says, for
+ * an agent that is told and can bring them; otherwise that fails the move.
  */
-export async function moveIntoWorktree(deps: ConversationMoveDeps, id: string, input: ForkInput | undefined, project?: string, bring = false, haste?: MoveHaste, waitTurn = false): Promise<MovedConversation> {
+export async function moveIntoWorktree(deps: ConversationMoveDeps, id: string, input: ForkInput | undefined, project?: string, bring = false, haste?: MoveHaste, waitTurn = false, partly = false): Promise<MovedConversation> {
   /** Fork it into the worktree instead, since it couldn't go as itself because it `why`. */
   const fork = async (why: string, project?: string) => {
     if (!input) throw new Error(`It has no answer of its own to fork from, and it ${why}.`)
     await deps.conversations.historyReady(id)
     const forked = await intoWorktree(deps, id, input.id, project, bring, (cwd) => deps.conversations.fork(id, input, cwd), haste)
     if (!forked) throw new Error("The conversation couldn't be forked into the worktree.")
+    if (forked.unmoved && !partly) throw forked.unmoved
     return forked
   }
   const last = deps.conversations.snapshot(id)?.requests.filter((request) => request.status === "completed").at(-1)
@@ -147,7 +156,7 @@ export async function moveIntoWorktree(deps: ConversationMoveDeps, id: string, i
   if (relocation?.kind !== "now") {
     if (relocation) deps.warn("the conversation can't go on in another folder, so it was forked into the worktree", { conversation: id, reason: relocation.reason })
     const forked = await fork(relocation?.reason ?? "was asked to fork", project)
-    return { conversation: forked.entered, moved: forked.moved, outcome: forked.outcome, relocated: false }
+    return { conversation: forked.entered, moved: forked.moved, outcome: forked.outcome, ...left(forked), relocated: false }
   }
   // Only a move Mako carries out once the conversation is idle waits out a turn begun meanwhile (`relocateOnceIdle`); the
   // person's move, chosen while nothing held it, forks at once, as it always did. Made in haste as the Mac goes off, it isn't resumed here to prove it: the cloud resumes it where it goes, and if
@@ -161,14 +170,15 @@ export async function moveIntoWorktree(deps: ConversationMoveDeps, id: string, i
   if (!placed) {
     deps.warn("the conversation couldn't go on in its worktree as itself, so it was forked there", { conversation: id, reason: "busy before it moved" })
     const forked = await fork("got busy while its worktree was made", project)
-    return { conversation: forked.entered, moved: forked.moved, outcome: forked.outcome, relocated: false }
+    return { conversation: forked.entered, moved: forked.moved, outcome: forked.outcome, ...left(forked), relocated: false }
   }
+  if (placed.unmoved && !partly) throw placed.unmoved
   const refused = placed.beside
   const conversation = deps.conversations.snapshot(id)
-  if (!refused && conversation) return { conversation, moved: placed.moved, outcome: placed.outcome, relocated: true }
+  if (!refused && conversation) return { conversation, moved: placed.moved, outcome: placed.outcome, ...left(placed), relocated: true }
   const reason = refused ?? "The conversation closed during the move."
   deps.warn("the moved conversation didn't resume in the worktree, so it was forked there", { conversation: id, reason })
   // The worktree is the Thread's now, so the fork joins it; the changes arrived before the refusal was read.
   const forked = await fork("didn't resume there")
-  return { conversation: forked.entered, moved: placed.moved, outcome: placed.outcome, relocated: false, refused: reason }
+  return { conversation: forked.entered, moved: placed.moved, outcome: placed.outcome, ...left(placed), relocated: false, refused: reason }
 }

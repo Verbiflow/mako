@@ -10,7 +10,7 @@ import { declareThreadScratchMethods } from "./thread-scratch-methods.js"
 import { AppOutputHints } from "./app-output-hints.js"
 import type { BuildSlots } from "./build-slots.js"
 import { sessionAccessTier } from "../contracts/access.js"
-import { closedFinished } from "../contracts/agents.js"
+import { closedFinished, edgeStopped } from "../contracts/agents.js"
 import type { GitHubPerson } from "../contracts/github-person.js"
 import type { PullRequestsAs } from "../contracts/github-authorship.js"
 import type { Git } from "@mako/git"
@@ -644,6 +644,11 @@ export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers 
     worktrees,
     threadOf: (id) => store?.journalPlacement(id)?.thread,
     archived: (id) => deps.lifecycle.controls({ kind: "live", id }).archived,
+    stopped: (id) => {
+      const thread = store?.journalPlacement(id)?.thread
+      const edge = thread ? store?.edges().of(thread) : undefined
+      return edge !== undefined && edgeStopped(edge)
+    },
     archive: (id) => emit({ type: "thread-archives", snapshot: deps.lifecycle.archive({ id: crypto.randomUUID(), target: { kind: "live", id }, archived: true }) }),
     moved: (event) => emit(event),
     launch: deps.launch,
@@ -656,6 +661,7 @@ export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers 
   }
   const moves = new WorkspaceMoves({
     file: join(deps.dataRoot, "workspace-moves.json"),
+    asked: join(deps.dataRoot, "workspace-moves-asked.json"),
     source: (id) => moveSource(live, id),
     companions: (id) => worktreeMoves?.companions(id) ?? [],
     place: (id, cwd) => moveablePlace(git, worktrees, id, worktreeMoves?.project(id) ?? cwd),
@@ -665,8 +671,11 @@ export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers 
     follow: async (id, told, lead, haste) => { await worktreeMove().carry(id, { lead: false, tell: told, after: lead, ...haste && { haste } }) },
     announce: (state) => emit({ type: "workspace-moves", moves: state }),
     tier: (id) => sessionAccessTier(live.session(id)),
-    failed: (id, message) => {
-      hostWarn("moves", "a workspace move failed", { conversation: id, error: message })
+    takeUp: (id, at) => worktreeMove().takeUp(id, at),
+    failed: (id, message, asked) => {
+      hostWarn("moves", "a workspace move failed", { conversation: id, error: message, asked })
+      // Its agent goes on from what it hears; the person's own move is theirs to try again.
+      if (asked) return worktreeMove().stays(id, message).catch((error: Error) => hostWarn("moves", "an agent couldn't be told its move failed", { conversation: id, error: error.message }))
       emit({ type: "notice", level: "error", message: "The Thread didn't move to its own branch; it goes on where it was." })
     },
   })
