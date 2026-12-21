@@ -167,6 +167,15 @@ try {
   assert.equal(sent.filter((each) => each.id === "m2").length, 1)
   answer = () => undefined
 
+  // Out of reach for a moment, and never listed as off: nothing says it's back, so it's asked again within seconds.
+  let blip = 1
+  meet = (command) => { if (command.kind === "part" && blip-- > 0) throw new OwnerUnavailableError(true) }
+  const brief = video(3 * PROMPT_CHUNK)
+  const briefId = (await files.holdFile(brief.file, "draft")).id
+  files.sendFiles([briefId], mac)
+  await until(() => standing(briefId)?.kind === "there", "it carries on without the list's word")
+  meet = () => undefined
+
   // A full disk is said as itself, and that file alone is tried again.
   const [full, fine] = [video(3 * PROMPT_CHUNK, "big.mov"), video(3 * PROMPT_CHUNK, "ok.mov")]
   const [fullId, fineId] = [(await files.holdFile(full.file, "draft")).id, (await files.holdFile(fine.file, "draft")).id]

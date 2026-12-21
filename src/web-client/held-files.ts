@@ -376,7 +376,9 @@ async function carry(id: string, job: Job): Promise<void> {
         // The computer lost its place (its Mako restarted): asked again, it says what it has.
         if (++refusals >= REFUSALS) return fail(/was interrupted/.test(why) ? `${held.name} kept being interrupted. Try again.` : why, true)
       } else set(id, { standing: { kind: "waiting", why: off ? "off" : "unreached" } })
-      await change(off ? OFF_AGAIN_MS : BACKOFF_MS[Math.min(tries++, BACKOFF_MS.length - 1)]!, signal)
+      // Out of reach, but not off by the list (its Mako restarting, a network's blip): back in seconds, and the list may
+      // never say it went.
+      await change(link?.off(owner) ? OFF_AGAIN_MS : BACKOFF_MS[Math.min(tries++, BACKOFF_MS.length - 1)]!, signal)
     }
   }
 }
