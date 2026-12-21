@@ -286,6 +286,18 @@ export class SnapshotCatalog {
     })
   }
 
+  /** These records are no turn's and never will be, and `id`, when it's a group of them, is gone: one transaction. */
+  unname(id: string, parts: readonly string[]): Promise<void> {
+    const group = this.group(id), records = parts.flatMap((part) => this.record(part) ?? [])
+    return this.#write([
+      ...records.map((record) => ({ sql: "UPDATE snapshots SET value=json_set(value, '$.unnamed', json('true')) WHERE id=?", values: [record.id] })),
+      ...group ? [deleteGroups([id])] : [],
+    ], () => {
+      if (group) this.#forgetGroups([id])
+      for (const record of records) this.#set(JSON.stringify({ ...record, unnamed: true }))
+    })
+  }
+
   /** A record goes, and in the same transaction each group it was the last part of: nothing else would remove those. */
   delete(id: string): Promise<void> {
     const emptied = this.groupsOf(id).filter((group) => group.parts.every((part) => part.id === id || !this.record(part.id))).map((group) => group.id)

@@ -331,7 +331,7 @@ export class LiveEvents {
             }
           recordCutOff(resident, settling.id, dependencies.root)
           if (resident.snapshot.requests.find((request) => request.id === settling.id)?.status === "held")
-            dependencies.workspaceSnapshots?.abandonRun(settling.id)
+            checkpoints.unsent(resident, settling.id)
           else checkpoints.settle(resident, settling.id)
           this.access.scheduleAutoContinue(resident, settling.id)
           this.access.goalSettled(resident, settling.id)

@@ -201,7 +201,7 @@ export class LiveCheckpoints {
    * (queued, held or canceled, its run abandoned) keeps none: its next send takes its own.
    */
   private setBefore(resident: Resident, request: string, before: RunSnapshots["before"], unset = false): void {
-    const status = resident.snapshot.requests.find((item) => item.id === request)?.status
+    const { status, snapshots } = resident.snapshot.requests.find((item) => item.id === request) ?? {}
     if (status === undefined || status === "queued" || status === "held" || status === "canceled") return
     resident.snapshot = {
       ...resident.snapshot,
@@ -210,6 +210,25 @@ export class LiveCheckpoints {
       ),
     }
     this.host.flush(resident)
+    // Sent again, it starts from its new checkpoint: the one its first send kept is no turn's now.
+    if (snapshots?.before?.kind === "ready") this.refused(resident, snapshots.before.snapshot.id)
+  }
+
+  /**
+   * A checkpoint taken for a turn of the conversation, once the turn has or hasn't taken it: one that no request names
+   * can never be rewound to, and `WorkspaceSnapshots.unname` says so while it's known.
+   */
+  private refused(resident: Resident, point: string): void {
+    const names = (boundary: RunSnapshots["before"] | undefined) => boundary?.kind === "ready" && boundary.snapshot.id === point
+    if (resident.snapshot.requests.some(({ snapshots }) => names(snapshots?.before) || names(snapshots?.after))) return
+    void this.host.dependencies.workspaceSnapshots?.unname(point).catch((error) =>
+      hostWarn("checkpoints", "a checkpoint no turn took couldn't be marked", { conversation: resident.snapshot.session.id, error: errorMessage({ error }) }))
+  }
+
+  /** A message whose turn never ran waits again: its run closes, and the checkpoint before it goes with it. */
+  unsent(resident: Resident, requestId: string): void {
+    const point = this.host.dependencies.workspaceSnapshots?.abandonRun(requestId)
+    if (point) this.refused(resident, point)
   }
 
   /**
@@ -326,8 +345,10 @@ export class LiveCheckpoints {
     saved = (async () => {
       try {
         let before: RunSnapshots["before"]
+        let captured: string | undefined
         try {
           const snapshot = await snapshots.beginRun(request.id, cwd, frozen)
+          captured = snapshot.id
           // A tool reported just after the capture held the workspace may have started before it.
           if (kind === "watched" && !went && heldAt !== undefined) await pause(heldAt + FIRST_TOOL_GRACE_MS - Date.now())
           before = went ? { kind: "unavailable", timedOut: true, reason: firstReason(went.by) } : { kind: "ready", snapshot }
@@ -342,6 +363,7 @@ export class LiveCheckpoints {
         // The immutable boundary belongs to this request even if Stop/wake advanced its session generation while
         // packing; a request removed by rewind keeps no late boundary, and a later send of it takes its own.
         if (this.saving.get(request.id) === saved) this.setBefore(resident, request.id, before)
+        if (captured) this.refused(resident, captured)
       } catch (error) {
         this.host.storageFailed(resident, { error })
         throw error
@@ -400,6 +422,7 @@ export class LiveCheckpoints {
     }
     const cwd = resident.snapshot.session.cwd
     const began = Date.now()
+    let captured: string | undefined
     void snapshots
       .endRun(requestId, () => {
         read()
@@ -412,6 +435,7 @@ export class LiveCheckpoints {
       })
       .then(
         async (snapshot): Promise<NonNullable<RunSnapshots["after"]>> => {
+          captured = snapshot.id
           // A next turn whose writes aren't held is known to write only by its harness's report, which may come late.
           const next = this.starting.get(resident)
           if (ending.state === "fixed" && next && !next.held) await pause((ending.at ?? 0) + FIRST_TOOL_GRACE_MS - Date.now())
@@ -446,6 +470,7 @@ export class LiveCheckpoints {
         // Release after the journal commits but before the last batch reports the turn at rest.
         // On failure the storage fault must block departure before the capture lets go.
         this.host.flush(resident, release)
+        if (captured) this.refused(resident, captured)
       })
       .catch((error) => this.host.storageFailed(resident, { error }))
       .finally(() => {

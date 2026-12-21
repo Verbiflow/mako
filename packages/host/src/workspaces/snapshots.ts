@@ -487,7 +487,8 @@ export class WorkspaceSnapshots {
     }
   }
 
-  abandonRun(id: string): void {
+  /** The turn's run is over with nothing captured after it; the checkpoint taken before it, when one was. */
+  abandonRun(id: string): string | undefined {
     this.opening.delete(id)
     const run = this.runs.get(id)
     if (run) {
@@ -495,6 +496,17 @@ export class WorkspaceSnapshots {
       this.unpin(run.checkpoints)
     }
     this.runs.delete(id)
+    return run?.snapshotId
+  }
+
+  /**
+   * The turn a checkpoint was taken for won't name it: its agent wrote first, the next turn's may have, or its message
+   * went back to wait. Said here, as it's known, since nothing can tell later from its record; the budget's next look
+   * removes it. One another turn took again, or another group holds, may be named still and is left as it is.
+   */
+  async unname(id: string): Promise<void> {
+    const parts = this.group(id)?.parts.map((part) => part.id) ?? [id]
+    await this.catalog.unname(id, parts.filter((part) => !this.reused.has(part) && this.catalog.groupsOf(part).every((group) => group.id === id)))
   }
 
   private assertIdle(scope: string): void {
@@ -530,24 +542,33 @@ export class WorkspaceSnapshots {
       if (workspace.repositories.length === 1 && workspace.repositories[0] === workspace.scope) return await this.captureRepository(workspace.scope, shared, unshared, frozen, lease, follows)
       // Each repository is its own lock: they're taken side by side, and the workspace is held once all of them are.
       let held = 0
-      // mapLimit waits for all started parts on failure, so no sibling still reads or publishes
-      // when the workspace hold and the group's leases are released.
-      const captured = await mapLimit(workspace.repositories, workspace.repositories.length, (repository) => {
-        let once = false
-        return this.captureRepository(repository, undefined, unshared, () => {
-          if (once) return
-          once = true
-          if (++held === workspace.repositories.length) frozen?.()
-        }, lease, follows)
-      })
-      const parts: GroupRecord["parts"] = []
-      let files = 0
-      for (const [index, repository] of workspace.repositories.entries()) {
-        const part = captured[index]!
-        parts.push({ path: relative(workspace.scope, repository) || ".", id: part.id })
-        files += part.files
+      const saved: string[] = []
+      try {
+        // mapLimit waits for all started parts on failure, so no sibling still reads or publishes
+        // when the workspace hold and the group's leases are released.
+        const captured = await mapLimit(workspace.repositories, workspace.repositories.length, async (repository) => {
+          let once = false
+          const part = await this.captureRepository(repository, undefined, unshared, () => {
+            if (once) return
+            once = true
+            if (++held === workspace.repositories.length) frozen?.()
+          }, lease, follows)
+          saved.push(part.id)
+          return part
+        })
+        const parts: GroupRecord["parts"] = []
+        let files = 0
+        for (const [index, repository] of workspace.repositories.entries()) {
+          const part = captured[index]!
+          parts.push({ path: relative(workspace.scope, repository) || ".", id: part.id })
+          files += part.files
+        }
+        return await this.saveGroup({ id: randomUUID(), scope: workspace.scope, createdAt: Math.min(...captured.map((part) => part.createdAt)), files, parts, ...(shared?.size && { shared: [...shared].slice(0, 64) }) })
+      } catch (error) {
+        // One repository couldn't be taken, so the project has no checkpoint: those the others saved are of no turn.
+        for (const id of saved) await this.unname(id).catch((failure: Error) => hostWarn("checkpoints", "a project's unfinished checkpoint couldn't be marked", { error: failure.message }))
+        throw error
       }
-      return await this.saveGroup({ id: randomUUID(), scope: workspace.scope, createdAt: Math.min(...captured.map((part) => part.createdAt)), files, parts, ...(shared?.size && { shared: [...shared].slice(0, 64) }) })
     } finally {
       if (owned && !owned.released)
         for (const id of lease.checkpoints) this.pin(owned.checkpoints, id)
@@ -599,8 +620,8 @@ export class WorkspaceSnapshots {
           })
           : undefined
         // Reused whole only when it names no other run: one that does is followed on from with nothing to add, so the
-        // new checkpoint names this turn's runs alone.
-        if (last && !last.there.length && !last.gone.length && reuse && !last.prev.shared?.length) {
+        // new checkpoint names this turn's runs alone. Nor one its own turn gave up meanwhile (`unname`).
+        if (last && !last.there.length && !last.gone.length && reuse && !last.prev.shared?.length && !this.catalog.record(last.prev.id)?.unnamed) {
           this.reused.set(last.prev.id, Date.now())
           if (owned && !owned.released) this.pin(owned.checkpoints, last.prev.id)
           await rm(taken.directory, { recursive: true, force: true })
@@ -889,7 +910,8 @@ export class WorkspaceSnapshots {
         const paths = await this.restorable(current, target, scratch)
           .then(({ record, stores }) => this.changedPaths(current, record, stores))
           .finally(() => rm(scratch, { recursive: true, force: true }))
-        this.retain(current)
+        // For this preview and the rewind that may follow it, which holds it; no turn is ever rewound to it.
+        this.retain({ ...current, unnamed: true })
         await this.maintainLocked(current)
         return {
           target: this.summary(target),

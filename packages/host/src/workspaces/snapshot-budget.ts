@@ -172,10 +172,11 @@ export class SnapshotBudget {
     if (any(needed)) return "A running turn, rewind, preview or retirement is using this checkpoint."
     if (any(proof.held)) return "A conversation's unfinished turn can still be rewound to this checkpoint."
     if (point.parts.some((part) => unread(part.scope))) return "A conversation in this workspace couldn't be read."
-    if (proof.named.has(point.id) || point.spent) return undefined
-    // Named by no turn. Only once every conversation says so, and never one this host took: its turn may be about to.
+    if (proof.named.has(point.id)) return undefined
+    // Named by no turn. Only once every conversation says so, and never one this host took unless its turn gave it up:
+    // it may be about to name it.
     if (!proof.complete) return "No turn is known to use this checkpoint, and not every conversation could be read."
-    if (point.parts.some((part) => this.#deps.takenHere(part.id))) return "No turn is known to use this checkpoint yet."
+    if (!point.spent && point.parts.some((part) => this.#deps.takenHere(part.id))) return "No turn is known to use this checkpoint yet."
     return undefined
   }
   /** Every rewind point there is, the ones nothing will use first, then oldest first; `uses` counts each record's points. */
@@ -290,10 +291,12 @@ export class SnapshotBudget {
     // Oldest point first, past any that's kept or was refused within the hour, so one that can't go never holds back the
     // rest: a pass that tried only the first selected ones retried the same failing ones every hour while the store grew
     // to 2.6 times its budget.
-    let attempts = 0, slice = performance.now()
+    let attempts = 0, slice = performance.now(), full = false
     const removed: SnapshotBudgetEntry[] = []
     for (const point of points) {
-      if (removed.length >= PASS_REMOVALS || attempts >= PASS_ATTEMPTS || this.#closed || this.#configuring || (!point.spent && !over())) break
+      if (this.#closed || this.#configuring || (!point.spent && !over())) break
+      full = removed.length >= PASS_REMOVALS || attempts >= PASS_ATTEMPTS
+      if (full) break
       // Immediate refusals can otherwise keep the host in one chain of promises for the entire pass.
       if (performance.now() - slice >= 4) {
         await setImmediate()
@@ -330,8 +333,8 @@ export class SnapshotBudget {
     }
     while (!this.#closed && await this.#deps.sweepGroups());
     report.remainingBytes = this.#bytes()
-    // Still over with some gone: the next pass soon, until it's under or nothing more can go.
-    const draining = removed.length > 0 && over()
+    // It stopped at what one pass may do: the next soon, until the store is under and nothing more can go.
+    const draining = removed.length > 0 && (full || over())
     // Over its budget with nothing to free: what's kept settles in its own time, so no turn asks again for a while.
     this.#restUntil = !removed.length && report.remainingBytes > this.#settings.maxBytes ? Date.now() + REST_MS : 0
     if (draining) this.#schedule(DRAIN_PASS_MS)
