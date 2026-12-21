@@ -1250,8 +1250,22 @@ export async function editPull(cwd: string, number: number, edit: { title?: stri
   }
 }
 
-export async function mergePull(cwd: string, number: number, method: MergeMethod, env?: Readonly<Record<string, string>>): Promise<void> {
-  await gh(cwd, ["pr", "merge", String(number), `--${method}`], env).catch((cause) => { throw ghFailure(cause) })
+/** A whole commit id, as a merge is pinned to. */
+const HeadSchema = z.lazy(() => z.string().regex(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/))
+
+/**
+ * Merges the pull request at `head`, the commit its checks were read on, and no other: GitHub refuses it when someone
+ * pushed in between, so a commit nobody checked never merges.
+ */
+export async function mergePull(cwd: string, number: number, method: MergeMethod, head: string | undefined, env?: Readonly<Record<string, string>>): Promise<void> {
+  const pinned = HeadSchema.safeParse(head)
+  if (!pinned.success) throw new Error(`GitHub didn't return a valid head commit for #${number}, so it wasn't merged. Use pull_request_status to read it again.`)
+  await gh(cwd, ["pr", "merge", String(number), `--${method}`, "--match-head-commit", pinned.data], env).catch((cause) => {
+    const said = ghFailure(cause)
+    throw /head branch was modified|head (?:sha|commit).*(?:match|modified)/i.test(said.message)
+      ? new Error(`#${number} has a newer commit than ${pinned.data}, whose checks were read, so it wasn't merged. Use pull_request_status to read the new one.`, { cause })
+      : said
+  })
 }
 
 /**
@@ -1270,7 +1284,7 @@ const ENQUEUE_MUTATION = "mutation($id: ID!, $head: GitObjectID!) { enqueuePullR
 
 const EnqueuedSchema = z.lazy(() => z.object({ data: z.object({ enqueuePullRequest: z.object({ mergeQueueEntry: z.looseObject({ position: z.number().int().positive().optional() }).nullable() }) }) }))
 /** The pull request `queuePull` pins: its node id and the head its checks passed on. */
-const QueueTargetSchema = z.lazy(() => z.object({ id: z.string().regex(/^\S+$/), headRefOid: z.string().regex(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/) }))
+const QueueTargetSchema = z.lazy(() => z.object({ id: z.string().regex(/^\S+$/), headRefOid: HeadSchema }))
 
 interface QueueTarget {
   repository: string

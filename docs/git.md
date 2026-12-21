@@ -427,6 +427,10 @@ confirmed refusal Mako names the blockers it can read. Check
 checks. A lost reply leaves the outcome uncertain. An open pull request
 alone cannot resolve it, and Mako never repeats the write.
 
+Without a merge queue a merge is pinned the same way (`gh pr merge
+--match-head-commit`), so a commit pushed after the checks were read, while the
+merge waits its turn at the base, is refused and named, never merged unread.
+
 ### Rate limits
 
 GitHub keeps a login's budget in separate pools, named in each answer's
