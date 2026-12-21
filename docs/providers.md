@@ -1639,14 +1639,11 @@ its last step, what it was asked when it is a Fin too, and each other Fin as
 the front door's note names it (name, harness, state, what it was asked, its
 branch and last report). The person's direct words to a Fin stay out. It
 reads typed state, never a transcript, and its brief's first line says it's
-there. Reading the Shiver grants no sibling-send authority. A sibling send is
-refused as `relayed`: nothing reaches the sibling, and its words go to the
-Apex instead as a handoff (`Report.handoff`, a progress report that wakes it),
-which the digest lists under "hands work to another Fin" for the Apex to pass
-on with one `agents_send`. A progress report that says it hands work to
+there. A sibling send reaches the sibling as information
+(`docs/access-and-steering.md`, "Fin to Fin"). A progress report that says it hands work to
 another Fin of its Apex (`agents_report`'s `handoff: {to}`, or `fin:<name>` in
 its summary) is a handoff too and wakes the Apex; a Fin merely mentioned by
-its name or Thread is progress, and stays quiet. So is progress whose
+its name or Thread, or as `fin:<name>` it waits for, is progress, and stays quiet. So is progress whose
 `waitingOn` first names a pull request's review or the person
 (`awaitedAnew`, `Report.awaits`): it wakes the Apex once, under "waits on
 someone else to act", since only the Apex or the person can bring that

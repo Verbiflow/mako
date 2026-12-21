@@ -9422,14 +9422,15 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   /**
    * Another Fin of `edge`'s Apex a report hands work to in its words: only as `fin:<name>`, the explicit form. A bare
-   * name or a Thread is a mention ("waiting on loop-holds' PR"), not a handoff.
+   * name or a Thread is a mention ("waiting on loop-holds' PR"), not a handoff, and so is one it says it waits for:
+   * "waiting for fin:giver to message me" woke the lead, who told giver to do again what it was doing.
    */
   private siblingNamed(edge: ThreadParent, text: string): ThreadParent | undefined {
     const words = text.toLowerCase()
     return this.store()!.edges().children(edge.parent).find((other) => {
       if (other.child === edge.child || edgeStopped(other)) return false
       const said = `fin:${other.name.toLowerCase()}`.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-      return new RegExp(`(^|[^a-z0-9_-])${said}($|[^a-z0-9_-])`).test(words)
+      return new RegExp(`(^|[^a-z0-9_-])${said}($|[^a-z0-9_-])`).test(words.replace(new RegExp(`\\b(?:wait(?:s|ing)?|blocked) (?:for|on) [^.,;\\n]*?${said}(?![a-z0-9_-])`, "g"), ""))
     })
   }
 
