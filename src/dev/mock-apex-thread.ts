@@ -423,7 +423,7 @@ const WAKE_TEXT = appendFinReports(
     `  • "swipe" (Codex) done: Swipe to archive now springs back below the threshold; PR on your branch.`,
     "    pull-request: https://github.com/acme/phone/pull/214",
     "5 working, 2 queued, 1 idle, 2 ended.",
-    "agents_read gives a report in full. Reply to the person, start more work, or end your turn.",
+    "Each report is whole here. Reply to the person, start more work, or end your turn.",
   ].join("\n"),
   [
     { report: "report:push-wording:tone", fin: childThread(0), name: "Quiet-hours push wording", harness: "codex", status: "needs-input", line: "Which tone for the quiet-hours notice? Plain or friendly?", options: [{ label: "Plain", detail: "Pushes are held until 7:00." }, { label: "Friendly", detail: "Quiet hours: we'll tell you at 7:00." }], recommended: 0, forPerson: true },
