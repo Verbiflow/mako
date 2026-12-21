@@ -68,7 +68,10 @@ const tools = (snapshot: Snapshot): Block[] => snapshot.blocks.filter((block) =>
 function toolName(harness: string, block: Block): string {
   const bare = bareName(harness, block.name ?? block.title ?? "tool")
   if (bare.startsWith("agents_") || bare === "wait") return bare
-  return /\b(agents_[a-z]+)\b/.exec(`${block.title ?? ""} ${isShell(harness, bare) ? "" : block.input ?? ""}`)?.[1] ?? bare
+  // Looking a tool up by its name is no call of it.
+  if (/^search|_search$|^grep/i.test(bare) || /^search/i.test(block.title ?? "")) return bare
+  // Grok names it `mako__agents_report`; in code, a call is what opens its arguments.
+  return /(?:\b|__)(agents_[a-z]+)\b/.exec(block.title ?? "")?.[1] ?? (isShell(harness, bare) ? undefined : /(?:\b|__)(agents_[a-z]+)\(/.exec(block.input ?? "")?.[1]) ?? bare
 }
 
 function detoursOf(who: string, harness: string, snapshot: Snapshot): string[] {
@@ -113,7 +116,8 @@ export function measured(input: {
   const heard = reported === undefined ? undefined : wakes.filter((request) => request.dispatchedAt! >= reported - 1_500).at(0)
   const after = (block: Block) => heard?.dispatchedAt !== undefined && (block.at ?? 0) >= heard.dispatchedAt && block.type !== "user"
   const first = leadSnapshot.blocks.find(after)
-  const acted = plan.acted ? leadSnapshot.blocks.findLast((block) => block.type === "tool" && (block.input ?? "").includes(plan.acted!) && (block.input ?? "").includes("act-")) : undefined
+  // The brief the lead sent and the evidence it settles with name the same line: only its own write is the action.
+  const acted = plan.acted && reported !== undefined ? tools(leadSnapshot).find((block) => (block.at ?? 0) >= reported - 1_500 && !toolName(lead, block).startsWith("agents_") && (block.input ?? "").includes(plan.acted!) && (block.input ?? "").includes("act-")) : undefined
   const sent = tools(leadSnapshot).findLast((block) => toolName(lead, block) === "agents_send")
   const sentAt = plan.later ? sent?.endedAt ?? sent?.at : undefined
   const turned = sentAt === undefined ? undefined : fins.flatMap(({ snapshot }) => tools(snapshot)).find((block) => (block.at ?? 0) >= sentAt - 250)
