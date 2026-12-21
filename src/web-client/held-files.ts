@@ -309,13 +309,20 @@ export function interrupted(cause: unknown): boolean {
 /** What a Mako from before phones sent files answers: it doesn't know the question, or takes it from desktops alone. */
 const OLDER = /invalid_union|Invalid input|no such call|own windows make this call/
 
+/** A place's name where a sentence begins: "that computer", "the cloud machine". */
+const opening = (name: string) => name.charAt(0).toUpperCase() + name.slice(1)
+/** A person updates a computer's Mako; a cloud machine's isn't theirs to update. */
+const olderWords = ({ owner, name }: FilesTo) =>
+  owner.kind === "cloud" ? "The cloud machine's Mako is too old to take a file this large. Use a computer for this one." : `${opening(name)} runs an older Mako that can't take a file this large. Update Mako there, then try again.`
+
 /** How often a file's progress is told: a piece can arrive every few milliseconds, and each telling draws. */
 const PROGRESS_MS = 200
 
 /** Carries one file to its computer, through every interruption, until it's there, it can't be, or it's let go. */
 async function carry(id: string, job: Job): Promise<void> {
   const { signal } = job.stop
-  const { owner, name: where } = job.to
+  const { owner } = job.to
+  const where = opening(job.to.name)
   let tries = 0
   let refusals = 0
   let furthest = 0
@@ -350,7 +357,7 @@ async function carry(id: string, job: Job): Promise<void> {
         } catch (error) {
           if (interrupted(error) || signal.aborted) throw error
           const why = errorMessage({ error })
-          return fail(OLDER.test(why) ? `${where} runs an older Mako that can't take a file this large. Update Mako there, then try again.` : why, true)
+          return fail(OLDER.test(why) ? olderWords(job.to) : why, true)
         }
         limits.set(ownerKey(owner), most)
       }

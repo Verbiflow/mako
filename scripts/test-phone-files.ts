@@ -5,10 +5,11 @@ import { mkdtemp, readFile, readdir, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { withHostClient } from "@mako/host/base/host-client"
-import { AdmissionRefusedError, OwnerUnavailableError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
+import { AdmissionRefusedError, HostCallTimeoutError, OwnerUnavailableError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { PROMPT_CHUNK, PROMPT_FILE_BYTES, type PromptUpload } from "@mako/host/contracts/prompt-attachments"
 import type { PromptAttachment } from "@mako/host/contracts/providers-acp"
 import { LiveAssets } from "@mako/host/conversations/live-assets"
+import type { FilesTo } from "../src/web-client/held-files"
 
 /**
  * The phone's half of a large file, against the host's own store: what a person picks is sent from the pick, a message
@@ -44,10 +45,11 @@ const messages = await import("../src/web-client/held-messages")
 const root = await mkdtemp(join(tmpdir(), "phone-files-"))
 const phone = "gateway:web:phone"
 const mac = { owner: { kind: "mac" as const, deviceId: "studio" }, name: "Studio" }
+const machine = { owner: { kind: "cloud" as const, threadId: "t-1" }, name: "the cloud machine" }
 const laptop = { owner: { kind: "mac" as const, deviceId: "laptop" }, name: "Laptop" }
 const sha = (bytes: Uint8Array) => createHash("sha256").update(bytes).digest("hex")
 
-const stores = new Map([mac, laptop].map((each) => [each.owner.deviceId, new LiveAssets(join(root, each.owner.deviceId))]))
+const stores = new Map(["studio", "laptop", "t-1"].map((place) => [place, new LiveAssets(join(root, place))]))
 const calls: { device: string; command: PromptUpload }[] = []
 /** What stands between the phone and its computers, per call: throws what the connection or the host would. */
 let meet: (command: PromptUpload, device: string) => void = () => undefined
@@ -57,8 +59,7 @@ const changed = () => { for (const listener of listeners) listener() }
 files.connectFiles({
   account: "a",
   async send(owner, command) {
-    assert.equal(owner.kind, "mac")
-    const device = owner.kind === "mac" ? owner.deviceId : ""
+    const device = owner.kind === "mac" ? owner.deviceId : owner.threadId
     await new Promise((resolve) => setTimeout(resolve, 1))
     meet(command, device)
     calls.push({ device, command })
@@ -110,7 +111,7 @@ async function received(device: string, attachment: PromptAttachment): Promise<s
     return sha(await readFile(kept!.path!))
   })
 }
-const hold = (id: string, text: string, ids: string[]) => messages.holdMessage({ id, conversation: "c", owner: mac.owner, name: mac.name, text, files: ids, how: { kind: "message" } })
+const hold = (id: string, text: string, ids: string[], to: FilesTo = mac) => messages.holdMessage({ id, conversation: "c", ...to, text, files: ids, how: { kind: "message" } })
 const heldIds = () => { const state: string[] = []; for (const key of kept.keys()) if (key.startsWith("mako:web:held:")) for (const each of JSON.parse(kept.get(key)!)) state.push(each.id); return state }
 
 try {
@@ -244,6 +245,24 @@ try {
   await until(() => standing(oldId)?.kind === "failed", "the older one refuses")
   assert.deepEqual(standing(oldId), { kind: "failed", why: "Old iMac runs an older Mako that can't take a file this large. Update Mako there, then try again.", again: true })
   meet = () => undefined
+
+  // A cloud machine asleep: the first calls wake it and are lost, and the file goes once it answers. Its Mako isn't the
+  // person's to update.
+  let waking = 2
+  meet = (_command, device) => { if (device === "t-1" && waking-- > 0) throw new HostCallTimeoutError(true) }
+  const up = video(3 * PROMPT_CHUNK)
+  const upId = (await files.holdFile(up.file, "draft")).id
+  files.sendFiles([upId], machine)
+  hold("m6", "Up there", [upId], machine)
+  await until(() => sent.some((each) => each.id === "m6"), "the message goes once the machine is awake")
+  assert.equal(await received("t-1", { name: "clip.mov", mimeType: "video/quicktime", size: up.file.size, upload: up.digest }), up.digest)
+  meet = (_command, device) => { if (device === "t-old") throw new Error("Only the person's own windows make this call") }
+  const olderId = (await files.holdFile(video(3 * PROMPT_CHUNK).file, "draft")).id
+  files.sendFiles([olderId], { ...machine, owner: { kind: "cloud", threadId: "t-old" } })
+  await until(() => standing(olderId)?.kind === "failed", "the older machine refuses")
+  assert.deepEqual(standing(olderId), { kind: "failed", why: "The cloud machine's Mako is too old to take a file this large. Use a computer for this one.", again: true })
+  meet = () => undefined
+
   const huge = new File([], "film.mov", { type: "video/quicktime" })
   Object.defineProperty(huge, "size", { value: PROMPT_FILE_BYTES + 1024 ** 3 })
   await assert.rejects(files.holdFile(huge, "draft"), { message: "film.mov is 3 GB. A file can be up to 2 GB." })
