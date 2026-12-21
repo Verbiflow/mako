@@ -98,3 +98,7 @@ the harness's own subagent, polling or sleeping, and the computer's load. `compa
 pair. With `--against` it lists each cell that passed less often, needs more of the lead's model steps, or acts half as
 long again and two seconds later, and exits with 1. Every pair takes a scenario before any takes the next, so a busy
 minute falls on all of them; still compare runs taken at a similar load, with several samples.
+
+Run Codex live with `--at 1`. OpenAI answers 429 once several Codex sessions run on one account in the same minute, and
+Codex waits that minute out: with eight sessions at once a turn's first call came after 45 s instead of 6. A turn that
+sits still for most of a minute and then goes on with all the others is that, not a late wake.
