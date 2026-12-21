@@ -259,7 +259,7 @@ export async function makeWorld(root: string, scale: WorldScale): Promise<World>
   pastSessions(home, project, scale.sessions, scale.olderSessions)
   // Finished Fins weigh from tens of kilobytes to a few megabytes, most of them little.
   const trees = scale.trees?.length
-    ? await seedTrees(dataRoot, { trees: scale.trees, kilobytes: (index) => index % 40 === 7 ? 4_000 : index % 10 === 3 ? 900 : index % 3 === 1 ? 200 : 40, reports: 15, agedMs: 3 * 86_400_000 })
+    ? await seedTrees(dataRoot, project, { trees: scale.trees, kilobytes: (index) => index % 40 === 7 ? 4_000 : index % 10 === 3 ? 900 : index % 3 === 1 ? 200 : 40, reports: 15, agedMs: 3 * 86_400_000 })
     : []
   if (scale.scratch) {
     const seeded = new ThreadStore(join(dataRoot, "threads.sqlite"))
