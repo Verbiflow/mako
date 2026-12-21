@@ -382,7 +382,7 @@ Landed on 2026-12-09, with the ownership rule above:
 - The split leaves Apexes whole and hands each one's tree to its newest conversation; `createSession` on an Apex adds
   a conversation that takes the tree; `dropApex` splits an Apex of several conversations by `splitApex`; a move's
   fork takes the Fins its parent started.
-- `Agents.frontOf` wakes a plain Thread's Fin's starting Session and an Apex's live one, never the Session the person
+- `FinIndex.frontOf` wakes a plain Thread's Fin's starting Session and an Apex's live one, never the Session the person
   last wrote in.
 - `mako:thread-origin` (`contracts/thread-origins.ts`) says where a Thread came from, for its header; an Apex's group
   names its live conversation (`ThreadGroup.live`).

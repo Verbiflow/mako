@@ -412,7 +412,7 @@ A plain Thread is one conversation and owns the Fins it started: asking it for i
 its digests and waits, and every `agents_*` call reach only its own (`docs/one-conversation.md`, "Who owns Fins"). An
 Apex is one identity over its conversations: any of them sees the whole tree, but only its newest is live
 (`ThreadStore.liveSession`). Starting it afresh (`+`) hands it the tree (`handTree` rewrites each edge's
-`parentSession`), and the earlier ones are history, never woken. `Agents.frontOf` routes by this rule: a plain Thread's
+`parentSession`), and the earlier ones are history, never woken. `FinIndex.frontOf` routes by this rule: a plain Thread's
 Fin to the Session that started it, an Apex's to its live one. A fork is a plain Thread with no Fins. A Thread made an
 Apex keeps its Fins where they are; an Apex made a plain Thread keeps them in its live conversation, and its earlier
 ones become Threads beside it (`splitApex`). A Thread that leads Fins of its own files under an Apex as a lead Fin, its

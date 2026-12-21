@@ -1280,7 +1280,7 @@ export class ThreadStore {
    * Every parent edge this store knows (`contracts/agents.ts`): read in one query, then answered from memory until any
    * commit (`revision`), so the catalog asks it of every row it serves. A commit that changed no edge (a title, a
    * report, another Mako's write to any table) answers the same object it did, read again but not parsed again, so
-   * what's built on it (`Agents.sync`) is kept: rebuilt on every commit, every Fin's roster entry was, all day.
+   * what's built on it (`FinIndex.sync`) is kept: rebuilt on every commit, every Fin's roster entry was, all day.
    */
   edges(): ThreadEdges {
     this.syncVersion()

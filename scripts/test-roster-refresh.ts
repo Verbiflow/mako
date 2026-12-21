@@ -8,7 +8,7 @@ import { ActorSchema, SessionIdSchema, ThreadIdSchema } from "@mako/host/contrac
 import { AgentsWorld } from "./lib/agents-world.ts"
 
 /**
- * A Fin's roster entry is kept until something it shows moves (`Agents.sync`, `npm run test:roster-refresh`): a commit
+ * A Fin's roster entry is kept until something it shows moves (`FinIndex.sync`, `npm run test:roster-refresh`): a commit
  * that changed nothing of it keeps the entry, a rename of its Thread or a journal added to its Session reads it again at
  * once, with no batch of its own, so the roster and the Inbox never show an idle Fin's old title. A title log pruned
  * past what was read rebuilds every entry.
