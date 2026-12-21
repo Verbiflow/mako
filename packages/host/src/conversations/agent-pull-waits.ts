@@ -64,7 +64,7 @@ interface PullWaitsDeps {
   now: () => number
   archived: AgentsDeps["archived"]
   readPull: AgentsDeps["readPull"]
-  /** Starts queued behind a gate (`Agents.gatedStarts`): those behind a merge wait on its pull request. */
+  /** Starts queued behind a gate (`StartQueue.gatedStarts`): those behind a merge wait on its pull request. */
   gatedStarts: () => QueuedStart[]
   latestOf: (child: string) => Report | undefined
   /** Every Fin's latest report, read again as the store changes. */

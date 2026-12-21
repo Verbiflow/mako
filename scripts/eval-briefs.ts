@@ -196,7 +196,7 @@ async function brief(task: Task, words: Words, earlier: string, cwd: string): Pr
   return { start, spent }
 }
 
-/** What Mako adds beneath the brief, put together as `Agents.sharedFor` does. */
+/** What Mako adds beneath the brief, put together as `FinNotes.sharedFor` does. */
 function shared(task: Task, start: Start): string {
   const { objective, packet, boundaries = [], doneWhen = [] } = start.brief
   const about = [objective, ...(packet?.decisions ?? []), ...(packet?.rejected ?? []), ...boundaries, ...doneWhen, ...(start.touches ?? [])].join("\n")
