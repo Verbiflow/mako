@@ -36,7 +36,7 @@ interface LimitMovesDeps {
   continueOn: AgentsDeps["continueOn"]
   modes: AgentsDeps["modes"]
   harnessLabel: AgentsDeps["harnessLabel"]
-  /** One more line for an Apex's next digest, said once (`Agents.movedNote`). */
+  /** One more line for an Apex's next digest, said once (`LeadNews.movedNote`). */
   movedNote(apex: string, line: string): void
   /** A Fin's entry is read again (`FinRows.entryStale`): its limit notice changed. */
   entryStale(child: string): void

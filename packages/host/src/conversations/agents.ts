@@ -4,12 +4,11 @@ import type { ReminderCadence } from "./control-cadence.js"
 import { agentMessageOrder } from "./agent-message-order.js"
 import { type AgentToolRole, APEX_DIGEST_FINS, LIST_ENDED_FOR_MS, type AgentOperations, type AgentsApexes, type AgentsShiver, type OtherApex, type AgentStrip, type ShiverMate, type AgentsLinkInput, type AgentsLinkResult, type AgentsListInput, type AgentsListed, type AgentsListResult, type AgentsStatus, type AgentsStatusInput, type AgentsStatusResult, type AgentsReadInput, type AgentsReadResult, type AgentsReportInput, type AgentsSettleInput, type AgentsSettleResult, type AgentsReportResult, type AgentsAnswerInput, type AgentsAnswerResult, type AgentsMoveInput, type AgentsMoveResult, type AgentsSendInput, type AgentsSendResult, type AgentsSent, type AgentsStartInput, type AgentsStartResult, type AgentsStopInput, type AgentsStopResult, type AgentsWaitInput, type AgentsWaitResult, type ThreadSpend, type FrontDoorChild, contextLine, frontDoorNote, LEGACY_SHIVER_SCOPE } from "../contracts/agent-tools.js"
 import { errorMessage } from "../base/error-message.js"
-import { insideOf, within } from "../base/path-style.js"
 import type { PriorityClass } from "../contracts/leases.js"
 import { MergeChecks } from "./fin-requirements.js"
 import type { MoveTree, TreePlace } from "@mako/protocol/moves"
 import { ruleWords, childMode, decisionOn, decisionWords, waitingStateWords, waitingWords, type ChildRole, type AgentsCancelInput, type AgentsCancelled, type AgentsCapabilities, type AgentsNoticed, type AgentsNoticeCall, type ApexMailAcked, type ApexMailCall, type AgentsPlaced, type AgentsPlaceInput, type PlacedRules, type ApexFinRelayed, type ApexCloudFinRelayed, reportPhase, FIN_WORD, type AgentCaller, type AgentRefused, type AgentsDiagnostics, type AgentsDirected, type AgentsDirectInput, type AgentsRedirected, type AgentsRedirectInput, type ApexSentBack, type AgentsRespondInput, type FinDelivery, type ChildState, queuedWords, type Report, type FinDeparture, type ThreadParent, closedFinished, edgeStopped } from "../contracts/agents.js"
-import { COLLIDE_FILES, collisionLine, CHILD_GROUPS, childGroup, childLine, quietLine, rollup } from "../contracts/children.js"
+import { CHILD_GROUPS, childGroup, childLine, rollup } from "../contracts/children.js"
 import { KeyedAdmission } from "../base/keyed-admission.js"
 import { FinRestarts } from "./fin-restarts.js"
 import type { BillingRoute, HarnessStanding } from "../contracts/account-usage.js"
@@ -40,7 +39,7 @@ import { PullWaits } from "./agent-pull-waits.js"
 import { QuietWatch } from "./fin-quiet.js"
 import { UnwaitedWork, type LeftWork } from "./unwaited-work.js"
 import { statedWrites, type ToolEffects } from "@mako/sessions/tool-effects"
-import { FinCollisions, type Mate } from "./fin-collisions.js"
+import { FinCollisions } from "./fin-collisions.js"
 import { FinScopeDrift } from "./fin-scope-drift.js"
 import { noteLine } from "./agent-tool-compact.js"
 import { LimitMoves } from "./limit-moves.js"
@@ -87,6 +86,7 @@ import { FinWaits } from "./fin-waits.js"
 import { FinEnds } from "./fin-ends.js"
 import { FinClosing } from "./fin-closing.js"
 import { AgentMoves } from "./agent-moves.js"
+import { COLLIDE_PREFIX, LeadNews, QUIET_PREFIX } from "./lead-news.js"
 
 /** The standing line of the person's rules for where each Fin runs (`finPolicyNote`), among Mako's note's. */
 export const FIN_ROUTING_LINE = "fin-routing"
@@ -102,10 +102,6 @@ export const PROGRESS_MS = 250
 const READ_ENTRIES = 120
 const READ_CHARS = 8_000
 
-/** A quiet Fin's notice (`QuietWatch`): no report row holds it, and it goes once heard. */
-const QUIET_PREFIX = "quiet:"
-/** A collision's notice (`FinCollisions`): `collide:<thread>:<thread>`, one a pair, which no report row holds. */
-const COLLIDE_PREFIX = "collide:"
 const stored = (id: string) => !id.startsWith(HELD_PREFIX) && !id.startsWith(QUIET_PREFIX) && !id.startsWith(REPLY_PREFIX) && !id.startsWith(COLLIDE_PREFIX)
 
 /**
@@ -167,8 +163,6 @@ export class Agents implements AgentOperations, ConversationChildren {
   readonly quiet: QuietWatch
   /** What each conversation's last turn left running with no wait, said once at its next turn's start. */
   private readonly unwaited = new UnwaitedWork()
-  /** What each quiet Fin's notice read of it: its last step then, and whether that ran. */
-  private readonly quietSteps = new Map<string, { since: number; step?: string; running?: true }>()
   /** Threads of one Shiver that changed the same file in one folder, from the writes their calls state (`FinCollisions`). */
   readonly collisions: FinCollisions
   /** Fins that write outside the touches they named (`FinScopeDrift`). */
@@ -185,8 +179,6 @@ export class Agents implements AgentOperations, ConversationChildren {
   private readonly waitScripts: WaitScripts
   /** Fins and top-level Threads at their account's usage limit, the person's click elsewhere, and going back (`LimitMoves`). */
   readonly limitMoves: LimitMoves
-  /** By Apex, the moves of its Fins its next digest says, once. */
-  private readonly movedNotes = new Map<string, string[]>()
   /** The person's other places, as far as the wire goes; absent on a host that reaches none (`AgentsDeps.away`). */
   private readonly places: AgentPlaces | undefined
   // The engine's parts, in the order they're built: each knows the ones above it, and asks those below through a few
@@ -217,6 +209,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   private readonly ends: FinEnds
   private readonly closing: FinClosing
   private readonly moves: AgentMoves
+  private readonly news: LeadNews
 
   constructor(deps: AgentsDeps) {
     this.deps = deps
@@ -275,7 +268,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       continueOn: deps.continueOn,
       modes: deps.modes,
       harnessLabel: deps.harnessLabel,
-      movedNote: (apex, line) => this.movedNote(apex, line),
+      movedNote: (apex, line) => this.news.movedNote(apex, line),
       entryStale: (child) => this.rows.entryStale(child),
       inTurn: (conversation) => this.states.inTurn(conversation),
       conversationOf: (thread) => this.index.conversationOf(thread),
@@ -371,8 +364,8 @@ export class Agents implements AgentOperations, ConversationChildren {
         const action = report.followUp && this.store()?.reportAction(report.id)
         return { pulls: this.pullFacts.lines(report), ...(action && pendingReportAction(action) && { settles: { version: action.version, target: action.target } }) }
       },
-      takeLines: (conversation) => this.takeMoved(conversation),
-      giveLines: (conversation, lines) => this.giveMoved(conversation, lines),
+      takeLines: (conversation) => this.news.takeMoved(conversation),
+      giveLines: (conversation, lines) => this.news.giveMoved(conversation, lines),
       current: (notice) => this.states.current(notice),
       now: deps.now,
     })
@@ -387,8 +380,8 @@ export class Agents implements AgentOperations, ConversationChildren {
       },
       working: (child) => this.states.quietWorking(child),
       tree: (child) => this.index.rootOf(child),
-      quiet: (child, since) => this.tellQuiet(child, since),
-      heard: (child) => this.quietChanged(child),
+      quiet: (child, since) => this.news.tellQuiet(child, since),
+      heard: (child) => this.news.quietChanged(child),
       ...(deps.quietMs !== undefined && { quietMs: deps.quietMs }),
     })
     this.scopeDrift = new FinScopeDrift({
@@ -415,8 +408,8 @@ export class Agents implements AgentOperations, ConversationChildren {
         timer.unref()
         return () => clearTimeout(timer)
       },
-      mates: (thread) => this.mates(thread),
-      collided: (a, b, files, first) => this.tellCollision(a, b, files, first),
+      mates: (thread) => this.news.mates(thread),
+      collided: (a, b, files, first) => this.news.tellCollision(a, b, files, first),
       ...(deps.collideMs !== undefined && { burstMs: deps.collideMs }),
     })
     const read = deps.readPull && readingFor(this.pullFacts.keeping(deps.readPull), () => this.upkeep)
@@ -545,7 +538,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       engine: {
         isLaunching: (op) => this.finStarts.isLaunching(op),
         escalatedAsk: (child) => this.questions.escalatedAsk(child),
-        quietStepOf: (child) => this.quietStepOf(child),
+        quietStepOf: (child) => this.news.quietStepOf(child),
       },
     })
     this.rows = new FinRows({
@@ -914,6 +907,13 @@ export class Agents implements AgentOperations, ConversationChildren {
       placed: this.placed,
       deliveries: this.deliveries,
       reports: this.reports,
+    })
+    this.news = new LeadNews({
+      ...shared,
+      wakes: this.wakes,
+      index: this.index,
+      states: this.states,
+      rows: this.rows,
     })
   }
 
@@ -1930,64 +1930,6 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /**
-   * A working Fin was quiet `QUIET_MS` since `since`: its Apex hears it once, in its digest, with its last step and
-   * whether that still runs, so it decides (read it, ask it, stop it, or leave a long command be). Not a report: kept
-   * nowhere, it changes how the Fin reads in nothing. A Fin whose spawn asked to be heard only on results, or never,
-   * isn't named.
-   */
-  private tellQuiet(child: string, since: number): void {
-    const edge = this.store()?.edges().of(child)
-    if (!edge || edge.closedAt !== undefined || edge.remote) return
-    const wake = edge.asked.wake ?? "decisions"
-    const conversation = this.states.askingConversation(child)
-    const held = conversation ? this.deps.live.held(conversation) : undefined
-    const blocks = held?.blocks.slice(-24) ?? []
-    const harness = this.index.harnessOf(edge)
-    const step = lastStep(blocks, harness)
-    const tool = [...blocks].reverse().find((block) => block.type === "tool")
-    const running = tool?.type === "tool" && (tool.status === "pending" || tool.status === "running") && blocks.at(-1) === tool
-    const forMs = this.now() - since
-    this.quietSteps.set(child, { since, ...(step && { step: step.slice(0, 400) }), ...(running && { running: true as const }) })
-    // Its row reads quiet now, whoever its notice goes to.
-    this.rows.childMoved(edge, true)
-    hostLog("agents", "fin quiet", { op: edge.op, forMs, ...(step && { step }), ...(running && { running }), told: wake === "decisions" })
-    if (wake !== "decisions") return
-    const front = this.index.frontOf(edge.parent, edge.parentSession)
-    if (!front) return
-    const quiet = { since, forMs, ...(step && { step: step.slice(0, 400) }), ...(running && { running: true as const }) }
-    const report: Report = {
-      id: `${QUIET_PREFIX}${child}:${since}`,
-      child: ThreadIdSchema.parse(child),
-      status: "progress",
-      summary: quietLine(quiet),
-      implicit: true,
-      ownerGeneration: this.generation,
-      at: this.now(),
-    }
-    this.wakes.notice(front, {
-      id: `notice:${report.id}`,
-      report,
-      label: `"${edge.name}" (${this.deps.harnessLabel(harness)})`,
-      fin: { name: edge.name, harness },
-      from: this.store()?.thread(edge.child)?.sessions[0] ?? edge.parentSession,
-      quiet,
-    })
-  }
-
-  /** What a quiet Fin's notice read of it, while it's quiet. */
-  private quietStepOf(child: string): { since: number; step?: string; running?: true } | undefined {
-    return this.quietSteps.get(child)
-  }
-
-  /** A quiet stretch ended: the Fin did something, or left work. Its row reads as it is again. */
-  private quietChanged(child: string): void {
-    this.quietSteps.delete(child)
-    if (this.stopped) return
-    const edge = this.store()?.edges().of(child)
-    if (edge) this.rows.childMoved(edge, true)
-  }
-
-  /**
    * A finished call said what it did (`mako:tool-effects`, what attribution's journal takes as that call's evidence): the
    * files it states it wrote are stamped for its Thread (`FinCollisions`). Called for every finished call of every
    * conversation, so one that wrote nothing costs a walk of its effects, and one in no Shiver two lookups more.
@@ -2001,70 +1943,6 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.collisions.wrote(thread, paths)
     const edge = this.store()?.edges().of(thread)
     if (edge && edge.closedAt === undefined) this.scopeDrift.wrote(edge, paths)
-  }
-
-  /**
-   * Who a Thread may collide with: its open Fins, and as a Fin its Apex and that Apex's other open Fins, here. A change
-   * counts from the later of the two starts, so what an Apex wrote before it started a Fin, or a Fin before its
-   * sibling was started, is the base the other began from. A Fin placed elsewhere writes in another checkout.
-   */
-  private mates(thread: string): Mate[] {
-    const edges = this.store()?.edges()
-    if (!edges) return []
-    const here = (edge: ThreadParent) => edge.closedAt === undefined && !edge.placed && !edge.remote
-    const mates = edges.children(thread).filter(here).map((edge): Mate => ({ thread: edge.child, since: edge.createdAt }))
-    const own = edges.of(thread)
-    if (!own || !here(own)) return mates
-    mates.push({ thread: own.parent, since: own.createdAt })
-    for (const edge of edges.children(own.parent)) if (edge.child !== thread && here(edge)) mates.push({ thread: edge.child, since: Math.max(own.createdAt, edge.createdAt) })
-    return mates
-  }
-
-  /**
-   * Two Threads of one Shiver each changed `files` in one folder: both rows say so, and their Apex hears it once a pair,
-   * as Mako's own notice (never held, `asksNothing`) under the pair's ID, so the receipt its queue keeps (`carried`) says
-   * it once across a restart. Files the pair shares after that ride the Apex's next digest and wake nobody. Neither Fin
-   * is told: each would stop for the other. A pair whose spawns asked to be heard only on results, or never, isn't said.
-   */
-  private tellCollision(a: string, b: string, files: readonly string[], first: boolean): void {
-    const shared = this.states.sharedApex(a, b)
-    if (!shared || this.stopped) return
-    const { apex, fin, other } = shared
-    this.rows.childMoved(fin, true)
-    if (other) this.rows.childMoved(other, true)
-    hostLog("agents", "fins collided", { op: fin.op, ...(other && { with: other.op }), files: files.length, first })
-    if ((fin.asked.wake ?? "decisions") !== "decisions" && (other?.asked.wake ?? "decisions") !== "decisions") return
-    const front = this.index.frontOf(apex, fin.parentSession)
-    if (!front) return
-    const label = (edge: ThreadParent) => `"${edge.name}" (${this.deps.harnessLabel(this.index.harnessOf(edge))})`
-    const collision = { mate: other?.child ?? apex, ...(other && { with: label(other) }), ...this.collidedIn(files, this.deps.live.session(front)?.cwd) }
-    if (!first) {
-      this.movedNote(apex, `${label(fin)} ${collisionLine(collision, true)}`)
-      return
-    }
-    const report: Report = {
-      id: `${COLLIDE_PREFIX}${a}:${b}`,
-      child: ThreadIdSchema.parse(fin.child),
-      status: "progress",
-      summary: collisionLine(collision),
-      implicit: true,
-      ownerGeneration: this.generation,
-      at: this.now(),
-    }
-    this.wakes.notice(front, {
-      id: `notice:${report.id}`,
-      report,
-      label: label(fin),
-      fin: { name: fin.name, harness: this.index.harnessOf(fin) },
-      from: this.store()?.thread(fin.child)?.sessions[0] ?? fin.parentSession,
-      collision,
-    })
-  }
-
-  /** A collision's first files as its Apex's folder holds them, and how many more there are. */
-  private collidedIn(files: readonly string[], folder: string | undefined) {
-    const shown = files.slice(0, COLLIDE_FILES).map((file) => (folder && file !== folder && within(folder, file) ? insideOf(folder, file) : file))
-    return { files: shown, more: files.length - shown.length }
   }
 
   private later(ms: number, run: () => void): () => void {
@@ -2187,24 +2065,6 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   watchedUntil(conversation: string): number | undefined {
     return this.viewers.until(conversation)
-  }
-
-  /** One more line for an Apex's next digest. */
-  private movedNote(apex: string, line: string): void {
-    this.movedNotes.set(apex, [...(this.movedNotes.get(apex) ?? []), line])
-  }
-
-  /** A Fin's move rides the next digest, said once: it never wakes its Apex by itself. From here it's that digest's. */
-  private takeMoved(conversation: string): string[] {
-    const thread = this.store()?.journalPlacement(conversation)?.thread
-    const moved = (thread && this.movedNotes.get(thread)) || []
-    if (thread) this.movedNotes.delete(thread)
-    return moved
-  }
-
-  private giveMoved(conversation: string, lines: readonly string[]): void {
-    const thread = this.store()?.journalPlacement(conversation)?.thread
-    if (thread) this.movedNotes.set(thread, [...lines, ...this.movedNotes.get(thread) ?? []])
   }
 
   /** A Fin's Apex as it stands, and the other open Fins it started, as its front-door note names them: no transcript is read. */
