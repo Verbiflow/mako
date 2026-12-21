@@ -112,8 +112,9 @@ physical memory stands in.
 **Codex's gate.** Codex runs a session's hook in the session's shell, which is
 PowerShell here, and trusts it by a path that starts at `C:\`. The hook's line
 and its trust are written for both (`codexCallsConfig`).
-`npm run test:codex-gate:live` runs a real Codex against a scripted model and
-holds one call and refuses another. Until 2026-12-21 no Codex call on Windows
+`npm run test:codex-gate:live` runs a real Codex against a scripted model,
+holds one call and refuses two, one of which then runs with the override the
+refusal gave. Until 2026-12-21 no Codex call on Windows
 reached Mako's gate.
 
 `npm run test:windows-machine` and `npm run test:windows-priority` ask the real
