@@ -1071,7 +1071,7 @@ session never keeps and a move or a harness switch leaves behind, so a Thread
 named only there was listed as "Codex session" on the phone while its Mac said
 its name. The store's name goes with the Thread when it moves. A Fin keeps the
 title its Apex started it under (`agents_start`'s `title`) the same way, and its
-row reads its Thread's name first (`Agents.childReading`), whether or not its
+row reads its Thread's name first (`FinStates.childReading`), whether or not its
 conversation is loaded: on 2026-12-10 a Fin started as "Preview images for
 environments + actors" read "previews", its name, after its host restarted. A
 Fin given no title starts under its name, which names nothing, so a generated

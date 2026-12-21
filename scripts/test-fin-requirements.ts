@@ -6,7 +6,7 @@ import type { AgentRefused } from "@mako/host/contracts/agents"
 import type { FinRequirement } from "@mako/host/contracts/fin-requirements"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { PULL_READ_FAILED_MS, type PullReading } from "@mako/host/contracts/pull-waits"
-import { FINISHED_CLOSE_MS } from "@mako/host/conversations/agents"
+import { FINISHED_CLOSE_MS } from "@mako/host/conversations/fin-states"
 import { agentToolSchema } from "@mako/host/conversations/agent-tools"
 import { AgentsWorld, STARTABLE } from "./lib/agents-world.ts"
 
