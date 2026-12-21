@@ -272,11 +272,20 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
   const copy = disk.prepare("SELECT pages,total,blocks,version,bounded,base,complete,bytes FROM copies WHERE id=? AND retired=0")
   const bodies = disk.prepare("SELECT sum(json_array_length(body)) AS entries FROM pages WHERE id=?")
   const children = disk.prepare("SELECT count(*) AS n,sum(pages) AS pages FROM copies WHERE id<>? AND retired=0")
+  function savedVersion(target: string) {
+    const current = desktop.current(target)
+    return Number(current && copy.get(readingId(current))?.version)
+  }
+  // A saved Fin can go the entire replay without another snapshot. Count its
+  // first page at reopen, before the clock advances or the first reply arrives.
+  if (restart && !restart.offline) {
+    for (const fin of fins) if (savedVersion(fin.session.id)) firstFin.set(fin.session.id, 0)
+  }
+  const missingAtStart = fins.filter(fin => !firstFin.has(fin.session.id))
   // Every working Fin starts at version one and advances once per pulse.
   // A foreground save can cover several pulses without a passive response.
   function measureFin(target: string) {
-    const current = desktop.current(target)
-    const version = Number(current && copy.get(readingId(current))?.version)
+    const version = savedVersion(target)
     if (!version) return 0
     if (!firstFin.has(target)) firstFin.set(target, Date.now() - listedAt)
     const previous = coveredPulse.get(target) ?? 0
@@ -296,8 +305,11 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
         const version = measureFin(fin.session.id)
         if (i >= quiet) for (const pulse of pulses.slice(Math.max(0, version - 1))) unfinished.push(Date.now() - pulse)
       }
-      const ages = fins.map(fin => firstFin.get(fin.session.id) ?? (Date.now() - listedAt))
-      return { firstFinP95: p95(ages), firstFinPending: fins.length - firstFin.size,
+      const elapsed = Date.now() - listedAt
+      const age = (fin: LiveSnapshot) => firstFin.get(fin.session.id) ?? elapsed
+      const missing = missingAtStart.map(age)
+      return { firstFinP95: p95(fins.map(age)), firstFinPending: fins.length - firstFin.size,
+        restoredFins: fins.length - missing.length, missingFinP95: p95(missing), missingFinMax: Math.max(0, ...missing),
         expiredSamples: expiredQueue.length, expiredQueueP95: p95(expiredQueue), duringRecheck,
         recheckSamples: recheckWait.length, recheckP95: p95(recheckWait), recheckPendingMs: rechecking ? Date.now() - rechecking.at : 0,
         finInclusiveP95: p95([...waits, ...unfinished]), pulsesPending: unfinished.length, oldestFin: Math.max(0, ...unfinished) }
@@ -920,6 +932,8 @@ test("full offline history across upgrade and restart", async t => {
   using second = new DisposableStack()
   const run = replay(t, second, source, undefined, load, original)
   const { key, copy } = run
+  const restoredFins = Number(run.children.get(key)!.n)
+  if (stress) assert.ok(restoredFins > 0 && restoredFins < run.fins.length, "exercise both restored and missing Fins")
   const held = copy.get(key)!
   console.log(`upgrade pages=${held.pages} entries=${held.total} bytes=${held.bytes} left=${held.blocks} base=${held.base} bounded=${held.bounded}`)
   assert.equal(held.total, prior.total)
@@ -970,6 +984,9 @@ test("full offline history across upgrade and restart", async t => {
   assert.ok(dbBytes > Number(saved.bytes) && dbBytes <= 512 * 1024 * 1024)
   assert.equal(delays.pulsesPending, 0)
   assert.equal(delays.firstFinPending, 0)
+  assert.equal(delays.restoredFins, restoredFins, "only existing Fin copies count at reopen")
+  assert.ok(delays.missingFinMax >= delays.missingFinP95 && delays.missingFinP95 >= delays.firstFinP95)
+  if (stress) assert.ok(delays.missingFinP95 > 0, "missing Fins have to cross the simulated link")
   assert.equal(saved.complete, 1)
   assert.equal(saved.bounded, 0)
   assert.equal(saved.blocks, 0)

@@ -726,7 +726,7 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     return found
   }
   /** Where the file system's history stood as each app came up, and what its checkout's links reach in the main checkout. */
-  const linkMarks = new Map<AppKey, { mark: HistoryMark; reach: LinkReach }>()
+  const linkMarks = new Map<AppKey, { mark: HistoryMark; reach: LinkReach; paths: Set<string>; lost: boolean }>()
   const markLinks = async (current: Ready) => {
     const { app } = current.environment
     linkMarks.delete(app)
@@ -734,19 +734,25 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     const reach = await linkReach(git, await projectRoot(git, current.checkout), current.recipe).catch(() => undefined)
     if (!reach?.entries.length) return
     const mark = await deps.history.mark().catch(() => undefined)
-    if (mark) linkMarks.set(app, { mark, reach })
+    if (mark) linkMarks.set(app, { mark, reach, paths: new Set(), lost: false })
   }
   /**
    * What changed in the main checkout inside what links reach since the app
    * came up; nothing when there's nothing linked to watch. `lost` is set when
-   * the history dropped events there, or fseventsd started over since, so
-   * `paths` may be missing some.
+   * the history dropped events there, fseventsd started over since, or the
+   * last look was too long ago to read from (`HISTORY_EVENTS_MAX`), so
+   * `paths` may be missing some. Each look reads on from the one before.
    */
   const linkWrites = async (app: AppKey): Promise<{ root: string; paths: string[]; lost: boolean } | undefined> => {
     const marked = linkMarks.get(app)
     if (!marked || !deps.history) return undefined
+    const now = await deps.history.mark().catch(() => undefined)
     const found = await deps.history.since(marked.mark, reachRoots(marked.reach)).catch(() => undefined)
-    return found && { root: marked.reach.root, paths: throughLinks(marked.reach, found.paths), lost: found.lost.length > 0 }
+    if (!found) return undefined
+    for (const path of throughLinks(marked.reach, found.paths)) marked.paths.add(path)
+    marked.lost ||= found.lost.length > 0
+    if (now) marked.mark = now
+    return { root: marked.reach.root, paths: [...marked.paths], lost: marked.lost }
   }
   const writtenText = (paths: string[]) => (paths.length > 8 ? `${paths.slice(0, 8).join(", ")} and ${paths.length - 8} more` : paths.join(", "))
   const linkWritesSummary = async (app: AppKey, read: Read, checkout: string) => {

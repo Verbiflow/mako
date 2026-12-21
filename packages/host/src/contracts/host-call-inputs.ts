@@ -846,6 +846,7 @@ const inputs = {
           question: z.string().optional(),
           retainsQuestion: z.literal(true).optional(),
           supersedes: z.array(z.string()).optional(),
+          note: z.string().optional(),
           answers: z.array(z.string()).optional(),
           decides: z.union([z.literal("person"), z.literal("apex")]).optional(),
           waitingOn: z
@@ -1228,6 +1229,17 @@ const inputs = {
               .optional(),
           })
           .optional(),
+        shared: z.string().optional(),
+        files: z
+          .array(
+            z.object({
+              name: z.string(),
+              mimeType: z.string(),
+              size: z.number(),
+              data: z.string(),
+            })
+          )
+          .optional(),
         home: z
           .array(z.object({ path: z.string(), text: z.string() }))
           .optional(),
@@ -1333,6 +1345,7 @@ const inputs = {
           .optional(),
         handoff: z.object({ to: z.string() }).optional(),
         answers: z.array(z.string()).optional(),
+        note: z.string().optional(),
         clientKey: z.string(),
       }),
     ]),
@@ -1373,6 +1386,19 @@ const inputs = {
         reply: z.literal("none").optional(),
         expects: z.literal("answer").optional(),
         context: z.array(z.object({ thread: z.string() })).optional(),
+        note: z.string().optional(),
+        peer: z.string().optional(),
+        files: z.array(z.string()).optional(),
+        carried: z
+          .array(
+            z.object({
+              name: z.string(),
+              mimeType: z.string(),
+              size: z.number(),
+              data: z.string(),
+            })
+          )
+          .optional(),
         clientKey: z.string(),
       }),
     ]),
@@ -1485,6 +1511,7 @@ const inputs = {
           .optional(),
         timeoutMs: z.number().optional(),
         after: z.array(z.string()).optional(),
+        files: z.array(z.string()).optional(),
         requires: z
           .array(
             z.union([

@@ -73,7 +73,7 @@ test("a turn's shell reconciliation costs one Git process: HEAD from its files, 
   }
   // A watch that hears nothing: the silence a held-back delivery leaves, which the reconciliation is for.
   const history = new FakeEventSource()
-  const events: TrackerEventSource = { watch: async () => ({ close() {} }), mark: () => history.mark(), since: (mark, root, options) => history.since(mark, root, options) }
+  const events: TrackerEventSource = { watch: async () => ({ close() {} }), mark: () => history.mark(), since: (mark, root) => history.since(mark, root) }
   const tracker = await LaptopTracker.open({ storage, fs: nodeFileSystem(), clock: { now: () => Date.now() }, events, device: "test" }, { repository: async (path) => gitRepository(git, path) })
   try {
     await tracker.track({ id: "repo", path: w.repo, kind: "workspace" })

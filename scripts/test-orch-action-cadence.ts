@@ -83,7 +83,9 @@ try {
   const receiverPrompt = await emit(receiver.conversation!, "service", "JOINT no-child receiver", false)
   assert.ok(receiverPrompt.includes(`source lead ${parent}`) && receiverPrompt.includes("request failed"))
   assert.ok(!receiverPrompt.includes(`ask ${nextQuestion.id}`), "custody projection grants no sibling question access")
-  assert.ok("refused" in await world.agents.read(world.caller(receiver.conversation!), { child: source.child! }), "routing cadence grants no sibling transcript access")
+  const mate = kept(await world.agents.read(world.caller(receiver.conversation!), { child: source.child! }))
+  assert.ok(!mate.pending && !mate.actions && !mate.text.includes(nextQuestion.id), "a sibling reads its last result, never its questions or follow-ups")
+  assert.ok("refused" in await world.agents.read(world.caller(receiver.conversation!), { child: source.child!, view: "transcript" }), "routing cadence grants no sibling transcript access")
   rule = "Replacement rule applies; all exact obligations still persist."
   const changedRule = await emit(apex.conversation, "person", "JOINT person changed rule", false, false)
   assert.ok(changedRule.includes(rule) && changedRule.includes("fin:source · you: Authentication outcome unknown") && changedRule.includes("request failed"))

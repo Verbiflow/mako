@@ -145,7 +145,6 @@ export class LiveHistory implements FileHistory {
     await this.caughtUp()
     const paths: string[] = []
     const lost: string[] = []
-    const ignored = (options?.ignore ?? []).map(() => 0)
     for (const root of roots) {
       const entry = this.roots.get(root)
       if (!entry || entry.liveSince === undefined || entry.liveSince > from || entry.muted || entry.brokenAt > from || this.brokenAt > from || entry.trimmedThrough > from) {
@@ -158,13 +157,11 @@ export class LiveHistory implements FileHistory {
         if (at <= from) continue
         const named = entry.real === root ? path : root + path.slice(entry.real.length)
         if (options?.exclude?.some((folder) => inside(named, folder))) continue
-        const ignoring = options?.ignore?.findIndex((folder) => inside(named, folder)) ?? -1
-        if (ignoring >= 0) ignored[ignoring]! += 1
-        else paths.push(named)
+        paths.push(named)
       }
     }
     this.readings?.historyRead(performance.now() - asked, paths.length, {})
-    return { paths, lost, ignored }
+    return { paths, lost }
   }
 
   async close(): Promise<void> {

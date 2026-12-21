@@ -175,7 +175,7 @@ async function ownBurstWatchesAgain(): Promise<void> {
   assert.ok(rewatched[0]!.ignore.includes(join(cwd, "vendor")), "the new ignored folder isn't watched")
   const after = await history.mark()
   rewatched[0]!.listener.events([event(join(cwd, "a.txt"))])
-  assert.deepEqual(await history.since(after, [cwd]), { paths: [join(cwd, "a.txt")], lost: [], ignored: [] })
+  assert.deepEqual(await history.since(after, [cwd]), { paths: [join(cwd, "a.txt")], lost: [] })
   await history.close()
 }
 

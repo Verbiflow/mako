@@ -237,7 +237,7 @@ try {
       marks.push("mark")
       return { id: "100", at: String(BigInt(Date.now()) * 1_000_000n) }
     },
-    since: async (_mark, roots) => ({ paths: roots.map((folder) => join(folder, "before")), lost: [...roots], ignored: [] }),
+    since: async (_mark, roots) => ({ paths: roots.map((folder) => join(folder, "before")), lost: [...roots] }),
   }
   let restarted!: World
   restarted = world({

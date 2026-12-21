@@ -1,7 +1,7 @@
 import { REPORT_FOLLOW_UP_INSTRUCTIONS } from "./report-actions.js"
 import type { ReportAction, ReportActionTarget, ReportActionsPage, ReportDisposition } from "./report-actions.js"
 import type { AccessTier } from "./access.js"
-import { type AgentsCancelInput, type AgentsCancelled, type AgentsCapabilities, type AgentsNoticed, type AgentsNoticeCall, type ApexFinRelayed, type ApexCloudFinRelayed, type ApexMailAcked, type ApexMailCall, type AgentsPlaced, type AgentsPlaceInput, APEX_WORD, decisionWords, UNFINISHED_WORDS, FIN_WORD, SHIVER_WORD, waitingStateWords, waitingWords, type FinPullRequest, type WaitingOn, type AgentCaller, type AgentRefused, type Artifact, type Brief, type ChildOrigin, type ChildRole, type ChildState, type FinDeliver, type FinDelivery, type ReportStatus, type StartMode, type WakeOn } from "./agents.js"
+import { type CarriedFile, type AgentsCancelInput, type AgentsCancelled, type AgentsCapabilities, type AgentsNoticed, type AgentsNoticeCall, type ApexFinRelayed, type ApexCloudFinRelayed, type ApexMailAcked, type ApexMailCall, type AgentsPlaced, type AgentsPlaceInput, APEX_WORD, decisionWords, UNFINISHED_WORDS, FIN_WORD, SHIVER_WORD, waitingStateWords, waitingWords, type FinPullRequest, type WaitingOn, type AgentCaller, type AgentRefused, type Artifact, type Brief, type ChildOrigin, type ChildRole, type ChildState, type FinDeliver, type FinDelivery, type ReportStatus, type StartMode, type WakeOn } from "./agents.js"
 import { APEX_QUIET, type ChildGroup, type Rollup } from "./children.js"
 import type { BillingRoute } from "./account-usage.js"
 import type { BilledUnits } from "./usage-ledger.js"
@@ -56,6 +56,8 @@ export interface AgentsStartInput extends DoorFilled {
   timeoutMs?: number
   /** The caller's own Fins, by name or Thread, queued ones too, that it starts after: once each has finished. */
   after?: string[]
+  /** Files on this computer that go with the brief, by path: a picture as one, any other for the Fin to open. */
+  files?: string[]
   /** All must hold, in addition to ordinary completion. */
   requires?: FinRequirement[]
   /**
@@ -128,6 +130,8 @@ export interface AgentsStarted {
   /** What it runs on, in words, and the choice passed over for one its harness no longer lists, or its harness at its limit. */
   runsOn?: string
   note?: string
+  /** What its brief lacks that has cost work before (`briefGaps`): it started all the same. */
+  gaps?: string
   /** Its Apex's harness was at its limit (until `until`), so it started on the person's next harness; `instead` is another account of that harness with room. */
   limited?: { harness: string; until?: number; instead?: string }
   /** Where it went instead, and why, as its row says it (`movedLine`). */
@@ -415,6 +419,8 @@ export interface AgentsReportInput {
   handoff?: { to: string }
   /** Your Apex's messages this report answers, by the request ID its reminder names: a progress report with it wakes your Apex. */
   answers?: string[]
+  /** One line the lead's other Fins need, kept in its shared notes. */
+  note?: string
   /** A repeat with the same key is the same report. */
   clientKey: string
 }
@@ -464,6 +470,14 @@ export interface AgentsSendInput {
   expects?: "answer"
   /** Threads this message refers to, each attached as a person's chip attaches one. */
   context?: AgentContextInput[]
+  /** To a Fin: one line every Fin of the same lead should have, kept in its shared notes. */
+  note?: string
+  /** From a lead's device alone: the Fin of its whose words these are (`Agents.reachPeer`). */
+  peer?: string
+  /** Files on this computer that go with the message, by path. */
+  files?: string[]
+  /** From a lead's device alone: those files' bytes, for a Fin that has none of its paths. */
+  carried?: CarriedFile[]
   /** A repeat with the same key is the same message. */
   clientKey: string
 }
@@ -797,7 +811,7 @@ export interface AgentToolDefinition {
   /** Inputs the door fills in; the MCP schema leaves them out. */
   filled: readonly (keyof AgentToolFilled)[]
   mcp: AgentToolProjection
-  /** Values a field still takes from older builds' agents, each to the value it means: accepted, never advertised. */
+  /** Values a field still takes, as from older builds' agents, each to the value it means: accepted, never advertised. */
   aliases?: Readonly<Record<string, Readonly<Record<string, string>>>>
 }
 
@@ -811,6 +825,10 @@ export const LEGACY_SHIVER_SCOPE = "crew"
 export interface AgentToolFilled {
   /** The folder the caller works in: a start's, unless it names one. */
   cwd?: string
+  /** Whose words a message passed between devices is: no door knows one either. */
+  peer?: string
+  /** Files between devices: Mako reads them from the paths an agent names. */
+  carried?: CarriedFile[]
   /** Mako's own reason for a place it chose (`DoorFilled.placedBecause`): no door knows one, so the model's schema leaves it out. */
   placedBecause?: string
 }
@@ -1014,11 +1032,13 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     channel: "mako:agents-start",
     replay: "replay",
     filled: ["cwd", "placedBecause"],
+    // Models read finish as "wake me when it finishes": their Fins' questions went to the person, and they never heard.
+    aliases: { wake: { finish: "finish" } },
     mcp: {
       name: "agents_start",
       description: START,
       fields: {
-        brief: "objective (what and why, with all it needs), doneWhen (the checks that say it's done), boundaries (what not to touch), output (what its report carries), packet (goal, decisions, rejected alternatives, patterns, sourceRef: inherited by its own Fins).",
+        brief: `objective (what and why, where things stand, inputs by path and lines, which ${FIN_WORD} owns what it meets), doneWhen (the checks that say it's done), boundaries (what not to touch, the person's standing rules), output (what its report carries), packet (goal, decisions, rejected alternatives, patterns, sourceRef: inherited by its own ${FIN_WORD}s). Name files, commits and Threads, don't paste them. Mako adds the person's message, your other ${FIN_WORD}s and the shared notes.`,
         name: `Short, unique among your ${FIN_WORD}s.`,
         harness: "A harness id: claude, codex, cursor, grok, opencode, devin or antigravity. Absent: yours. One at its limit is refused, naming what has room.",
         model: "Only from the person's words or a rule, by id or name (\"opus 5.5\"). Absent: their default there.",
@@ -1031,15 +1051,16 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         title: "A few words the person sees for it.",
         role: `worker (default), reviewer, verifier, researcher, or lead: a ${FIN_WORD} that starts its own.`,
         mode: "background (default): returns at once. wait: only when your next step needs its result. Never wait on work that can run while you do other things.",
-        wake: "decisions (default): its result, a block or a question wakes you. finish: only its result. never: nothing. With finish or never, its questions go to the person.",
+        wake: "decisions (default): its result, a block or a question wakes you. never: nothing, and its questions go to the person.",
         timeoutMs: `For wait: at most ${WAIT_LIMIT_MS} (the default).`,
         requires: "Optional, all required. Each fin must be your existing local Fin and finish. decision uses an exact report ID, option label and by person (desk selection) or apex (agents_answer with ask and exact label). file matches ref and lowercase sha256 on one final file artifact. commit requires a full lowercase SHA in its final commit artifact. merge requires a github.com PR URL in its final artifacts and GitHub verification of the exact merged head. A mismatch stops this start. Use a new clientKey to retry.",
         after: `${FIN_WORD}s (at most ${AFTER_LIMIT}) that must finish first; if one fails, this doesn't start and you're woken.`,
         touches: `Repo-relative paths it will edit (at most ${TOUCHES_LIMIT}); a start that overlaps your working ${FIN_WORD}s' is refused with options.`,
         proceed: "Only after an overlap refusal: why these don't collide.",
         context: `Threads it refers to, as [{ thread }]: a thread:<harness>:<id> ref, a Thread ID or a ${FIN_WORD}'s name.`,
+        files: "Paths on this computer that go with the brief: screenshots, logs, a spec. A picture is seen as one. Not to the cloud: commit those.",
         queue: "With no room it waits its turn and starts by itself. false: refuse instead, naming where else.",
-        clientKey: `Your key for this start. After a lost reply use agents_read with child start:<clientKey> before deciding what to do.`,
+        clientKey: `Your key for this start. After a lost reply, agents_read with child start:<clientKey> before deciding.`,
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
@@ -1113,7 +1134,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         model: "Only when the person named one: a model the harness lists. Absent: what the person uses there.",
         reasoning: "Only when the person said one: a level the model takes.",
         fast: "Only when the person asked for it: true for the fast lane, false for the standard one.",
-        clientKey: "Your own key for this move: a repeat with it is the same move.",
+        clientKey: "Your key for this move: a repeat is the same move.",
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
@@ -1151,7 +1172,8 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         recommended: "The option you recommend, by its place in options, from 0.",
         followUp: "With a local done/failed action-only result: {ref,version} of the action's exact immutable target. It stays pending whatever is delivered, read or reported later; not for questions or progress.",
         action: "The exact next action; a local done/failed action-only result pairs it with followUp.",
-        clientKey: "Your own key for this report: a repeat with it is the same report.",
+        note: `One line your lead's other ${FIN_WORD}s need (a trap, a fact, where something is). Mako passes it on.`,
+        clientKey: "Your key for this report: a repeat is the same report.",
         supersedes: "Exact IDs of your own report questions this withdraws or replaces, with why in summary. Nothing else settles them; progress stays quiet.",
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -1187,7 +1209,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         answer: "One of its options by its label, or your own words. For an approval you refuse, why.",
         allow: "For an approval: true allows it once, false refuses it.",
         person: "true: leave it to the person instead of answering.",
-        clientKey: "Your own key for this answer: a repeat with it is the same answer.",
+        clientKey: "Your key for this answer: a repeat is the same answer.",
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -1196,12 +1218,12 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     verb: "send",
     channel: "mako:agents-send",
     replay: "replay",
-    filled: [],
+    filled: ["peer", "carried"],
     mcp: {
       name: "agents_send",
       description: [
         `Message a ${FIN_WORD} (fin:<name>), ${APEX_WORD} (apex:<name>) or named Thread (thread:<handle>).`,
-        `For a ${FIN_WORD} pass text or forward: true for the person's message. Use deliver to redirect current work.`,
+        `For your ${FIN_WORD} pass text or forward: true for the person's message. Use deliver to redirect current work. Another ${FIN_WORD} of your lead takes it as information, on any device.`,
         "For others choose kind. Delivery can wait for the device or turn. Never resend.",
         `Send everything once. No status checks, thanks, acknowledgments or replies to answers. Limit 3 per hour and 12 per day per ${APEX_WORD}, 3 ${APEX_WORD}es per task.`,
       ].join(" "),
@@ -1216,8 +1238,10 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         by: "ask: when you need the answer, an ISO time or a span such as 2h. Absent: within 4 hours.",
         why: `For steer to an ${APEX_WORD} or named Thread, say what in its current work breaks yours.`,
         reply: "none: needs no reply; failures and questions still reach you.",
-        expects: `answer: you need the ${FIN_WORD}'s answer, not only a result; it's reminded once if it doesn't.`,
+        expects: `answer: you're waiting on the ${FIN_WORD}'s reply itself, not only a result; it's reminded once if it doesn't.`,
         context: "Threads this message refers to, as [{ thread }]: refs, Thread IDs or Fins' names.",
+        files: "Paths on this computer that go with the message.",
+        note: `One line for every ${FIN_WORD} of this work, later ones too: a rule or a decision. Mako tells them.`,
         clientKey: "Your key for this message: a repeat sends it once.",
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },

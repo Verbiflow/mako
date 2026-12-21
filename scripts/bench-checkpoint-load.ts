@@ -158,7 +158,7 @@ try {
       while (!stopping) {
         for (const workspace of workspaces) for (const repo of workspace.repos) {
           if (stopping) break
-          await shared.since(old, [repo], { ignore: [join(repo, "node_modules")] }).catch(() => undefined)
+          await shared.since(old, [repo], { exclude: [join(repo, "node_modules")] }).catch(() => undefined)
         }
         await delay(1500)
       }

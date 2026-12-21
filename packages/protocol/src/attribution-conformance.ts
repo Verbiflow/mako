@@ -132,15 +132,12 @@ const below = (folder: string, path: string) => path.startsWith(`${folder}/`) ||
 export class FakeEventSource implements TrackerEventSource {
   private readonly watchers = new Map<string, Set<TrackerChangeListener>>()
   private readonly history: string[] = []
-  /** The processes that wrote a path, for a source standing in for one that names writers. */
-  private readonly writers = new Map<string, number[]>()
   /** Positions in `history` where events were dropped. */
   private readonly lost: number[] = []
   private dropping = false
 
-  changed(path: string, writer?: number): void {
+  changed(path: string): void {
     this.history.push(path)
-    if (writer !== undefined) this.writers.set(path, [...(this.writers.get(path) ?? []), writer])
     if (this.dropping) {
       this.lost.push(this.history.length)
       return
@@ -171,20 +168,9 @@ export class FakeEventSource implements TrackerEventSource {
     return String(this.history.length)
   }
 
-  async since(mark: string, root: string, options?: { ignore?: readonly string[] }): Promise<HistorySince | null> {
+  async since(mark: string, root: string): Promise<HistorySince | null> {
     const from = Number(mark)
-    const ignore = options?.ignore ?? []
-    const ignored = ignore.map(() => 0)
-    const paths: string[] = []
-    for (const path of new Set(this.history.slice(from).filter((path) => below(root, path)))) {
-      const at = ignore.findIndex((folder) => path === folder || below(folder, path))
-      if (at < 0) paths.push(path)
-      else ignored[at]! += 1
-    }
-    const writers = new Map(paths.flatMap((path) => (this.writers.has(path) ? [[path, this.writers.get(path)!] as const] : [])))
-    const found: HistorySince = { paths, complete: !this.lost.some((at) => at > from), ignored }
-    if (writers.size) found.writers = writers
-    return found
+    return { paths: [...new Set(this.history.slice(from).filter((path) => below(root, path)))], complete: !this.lost.some((at) => at > from) }
   }
 }
 

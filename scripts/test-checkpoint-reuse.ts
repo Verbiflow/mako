@@ -7,7 +7,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { performance } from "node:perf_hooks"
 import { Git, type RunOptions } from "@mako/git"
-import type { HistoryMark } from "@mako/host/contracts/watcher-child"
+import { HISTORY_EVENTS_MAX, type HistoryMark } from "@mako/host/contracts/watcher-child"
 import type { FileHistory, HistoryOptions } from "@mako/host/workspaces/watch-backend"
 import { WorkspaceSnapshots } from "@mako/host/workspaces/snapshots"
 import { DatabaseSync } from "node:sqlite"
@@ -41,7 +41,7 @@ const history: FileHistory = {
     reads++
     const inside = (path: string, folder: string) => path === folder || path.startsWith(`${folder}/`)
     const paths = heard.filter((change) => change.at > Number(mark.id) && roots.some((root) => inside(change.path, root)) && !options?.exclude?.some((folder) => inside(change.path, folder))).map((change) => change.path)
-    return { paths, lost: lost ? [...roots] : [], ignored: [] }
+    return { paths, lost: lost ? [...roots] : [] }
   },
 }
 const edit = (path: string, content: string, told = true) => {
@@ -298,7 +298,7 @@ try {
       assert.equal(asks, 1, "a timed-out native reader is not piled up with more history asks")
       const beforeLate = treeOf(join(root, "store"), captured.id)
       edit("a.txt", `changed after the ${phase} fallback\n`)
-      readPending.resolve({ paths: [], lost: [], ignored: [] })
+      readPending.resolve({ paths: [], lost: [] })
       markPending.resolve({ id: String(count), at: String(BigInt(Date.now()) * 1_000_000n) })
       await Promise.all([readPending.promise, markPending.promise])
       history.mark = originalMark
@@ -311,7 +311,7 @@ try {
       clearTimeout(timer)
       history.mark = originalMark
       history.since = originalRead
-      readPending.resolve({ paths: [], lost: [], ignored: [] })
+      readPending.resolve({ paths: [], lost: [] })
       markPending.resolve({ id: String(count), at: String(BigInt(Date.now()) * 1_000_000n) })
       await Promise.allSettled([taking, queued])
       store.abandonRun(id)
@@ -466,7 +466,7 @@ try {
       const wholeCost = spent("a whole capture", 15)
       costs.followHistory({
         mark: async () => ({ id: String(changes), at: "0" }),
-        since: async (mark) => ({ paths: changed.filter((change) => change.at > Number(mark.id)).map((change) => change.path), lost: [], ignored: [] }),
+        since: async (mark) => ({ paths: changed.filter((change) => change.at > Number(mark.id)).map((change) => change.path), lost: [] }),
       })
       // Sparse off is the checkout's own configuration changing: its facts are read again, once.
       at("sparse-checkout", "disable")
@@ -612,6 +612,14 @@ try {
       assert.equal(before[2].id, last.get(three), "and so does one read alone")
       assert.notEqual(before[1].id, last.get(two), "the path the older mark names is read again")
       assert.equal(treeOf(storeRoot, before[1].id), treeOf(wholeRoot, (await whole.capture(two)).id), "and that checkpoint holds the workspace as it is")
+
+      // The disk's history went on past what's worth reading: nothing is read, and the workspace is captured.
+      for (const id of ids) await together.endRun(id)
+      count += Number(HISTORY_EVENTS_MAX) + 1
+      asked.length = 0
+      const captured = await together.beginRun(ids[0]!, one)
+      assert.equal(asked.length, 0, "a mark too far back is never read from, so it can't make a shared read long")
+      assert.equal(treeOf(storeRoot, captured.id), treeOf(wholeRoot, (await whole.capture(one)).id))
     } finally {
       for (const id of ids) together.abandonRun(id)
       together.close()

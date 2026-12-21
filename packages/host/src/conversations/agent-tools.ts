@@ -31,6 +31,7 @@ import { hostCallSchema } from "../contracts/host-call-inputs.js"
 import type { TurnWaitInput, TurnWaitResult } from "../contracts/thread-tools.js"
 import { AgentListResults } from "./agent-list-results.js"
 import { compactAnswer, statusForModel } from "./agent-tool-compact.js"
+import { KeylessCalls } from "./keyless-calls.js"
 
 const UNAVAILABLE: AgentRefused = { refused: "unavailable", why: "Children need the Thread store, which didn't open on this host." }
 
@@ -122,7 +123,7 @@ interface TurnWaitOperations {
 /**
  * The MCP input schema of an operation: its host call's generated schema for
  * the input, as JSON Schema, less what the door fills in, each field
- * described for the model.
+ * described for the model. A key is never required: the door makes one (`KeylessCalls`).
  */
 export function agentToolSchema(tool: AgentToolDefinition): z.ZodType {
   const input = hostCallSchema(tool.channel).def.items[1]
@@ -139,7 +140,7 @@ export function agentToolSchema(tool: AgentToolDefinition): z.ZodType {
     const advertised: z.core.JSONSchema._JSONSchema = values ? { type: "string", enum: values } : schema
     return [[field, description && advertised !== true && advertised !== false ? { ...advertised, description } : advertised]]
   })
-  const schema = z.fromJSONSchema({ ...generated, properties: Object.fromEntries(properties), required: generated.required?.filter(asked) })
+  const schema = z.fromJSONSchema({ ...generated, properties: Object.fromEntries(properties), required: generated.required?.filter((field) => asked(field) && field !== "clientKey") })
   if (!advertisedValues.size) return schema
   if (!(schema instanceof z.ZodObject)) throw new Error(`${tool.channel}'s MCP schema isn't an object`)
   // An aliased field is advertised as its own values alone and still takes its aliases (`AgentToolDefinition.aliases`).
@@ -184,6 +185,8 @@ export interface AgentToolDoor {
   caller(): AgentCaller
   /** What the door fills in (`AgentToolDefinition.filled`), such as the folder the caller works in. */
   filled(): AgentToolFilled
+  /** The host's keys for calls that name none; absent, this server's own. */
+  keys?: KeylessCalls
 }
 
 /**
@@ -193,6 +196,7 @@ export interface AgentToolDoor {
  */
 export function registerAgentTools(server: McpServer, door: AgentToolDoor, role?: AgentToolRole): void {
   const hidden = new Set<AgentVerb>(role ? ROLE_HIDES[role] : [])
+  const keys = door.keys ?? new KeylessCalls()
   for (const tool of AGENT_TOOLS) {
     if (hidden.has(tool.verb)) continue
     server.registerTool(
@@ -204,6 +208,7 @@ export function registerAgentTools(server: McpServer, door: AgentToolDoor, role?
           const filled = Object.fromEntries(tool.filled.map((field) => [field, known[field]]))
           const args = ToolArgumentsSchema.parse(input)
           if (tool.verb === "start" && args.requires !== undefined) args.place = REQUIRED_PLACE + (args.place ?? "here")
+          if (tool.mcp.fields.clientKey && args.clientKey === undefined) args.clientKey = keys.keyFor(JSON.stringify([door.caller(), tool.channel, args]))
           const answer = await door.invoke(tool.channel, [door.caller(), { ...filled, ...args }])
           const text = tool.verb === "status" ? JSON.stringify(statusForModel(answer, args["detail"] === true)) : agentToolText(answer, tool.mcp.name)
           return { ...(answer.refused !== undefined && { isError: true }), content: [{ type: "text" as const, text }] }

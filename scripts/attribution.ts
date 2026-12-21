@@ -286,7 +286,7 @@ switch (command) {
     for (const turn of store.footprintTurns(thread, Number(turnsOption ?? 5))) {
       const own = entries.filter((entry) => entry.session === turn.session && (entry.turn ?? undefined) === turn.turn)
       console.log(`turn ${turn.turn ?? "?"} of session ${turn.session}, ${time(turn.start)} to ${time(turn.end)}${turn.complete ? "" : " (the history may be incomplete)"}`)
-      console.log(`  the history read ${turn.read} paths under the turn's claims and left ${turn.ignored} out under checkouts and stores in ${turn.ms.read} ms; the rules took ${turn.ms.classify} ms`)
+      console.log(`  ${turn.read} paths changed under the turn's claims, ${turn.ignored} checkouts and stores in them left out in ${turn.ms.read} ms; the rules took ${turn.ms.classify} ms`)
       console.log(`  kept ${turn.kept.strong} strong, ${turn.kept.weak} weak; left out ${Object.entries(turn.excluded).map(([rule, count]) => `${rule} ${count}`).join(", ") || "nothing"}`)
       for (const group of turn.groups.slice(0, 12)) console.log(`    left out ${String(group.count).padStart(6)}  ${group.rule.padEnd(13)} ${short(group.folder)}${group.why ? `  (${group.why})` : ""}`)
       for (const entry of own.filter((item) => item.evidence === "strong")) console.log(`    kept ${entry.access.padEnd(5)} ${short(entry.path)}  (${FOOTPRINT_BASES[entry.basis ?? "named"]}${entry.secret ? "; looks like a secret, never carried" : ""})`)

@@ -153,7 +153,7 @@ export const LooseRecordSchema = z.lazy(() => z.record(z.string(), z.unknown()))
 export const SplitOriginRowSchema = z.lazy(() => z.object({ from_thread: z.string(), from_title: z.string().nullable() }))
 export const DerivedRowSchema = z.lazy(() => z.object({ thread: z.string(), conversation: z.string().nullable() }))
 export const PlaceOriginRowSchema = z.lazy(() => z.object({ why: z.string(), place_thread: z.string(), from_thread: z.string().nullable() }))
-export const AtRowSchema = z.lazy(() => z.object({ at: z.number() }))
+export const PeerSendRowSchema = z.lazy(() => z.object({ mine: z.number(), at: z.number() }))
 export const MarkRowSchema = z.lazy(() => z.object({
   thread_id: z.string(),
   status: z.string().nullable(),

@@ -98,6 +98,7 @@ import { PlacedCheckouts } from "./placed-checkouts.js"
 import { cloneableRemote, PlaceCheckoutInputSchema, type FolderSource, type PlaceCheckout, type PlaceCheckoutInput } from "../contracts/place-checkout.js"
 import { folderSource } from "./folder-source.js"
 import { PlaceReachInputSchema, type DeviceMoveCheck, type PlaceReach, type PlaceReachInput } from "../contracts/device-move-check.js"
+import { LeadNotes } from "./lead-notes.js"
 import { captureFinSource, instructionEdits, verifyFinSource } from "./fin-source.js"
 import type { AgentCaller, AgentRefused, AgentsDirectInput, AgentsRespondInput, AgentsRedirectInput } from "../contracts/agents.js"
 import type { ToolCallTold, ToolRefusals } from "../base/tool-refusals.js"
@@ -197,6 +198,7 @@ import { restoreBeforeUse } from "./journal-backups.js"
 export { Agents } from "./agents.js"
 export type { AccountApex } from "./apex-mail.js"
 export { AgentAnswerSchema, declareAgentMethods, registerAgentTools } from "./agent-tools.js"
+export { KeylessCalls } from "./keyless-calls.js"
 export { AgentAskGate, declareAgentAskMethods } from "./agent-ask-gate.js"
 export { ThreadActTool, declareThreadActMethods } from "./thread-act-tool.js"
 export { SettingsTool, declareSettingsMethods } from "./settings-tool.js"
@@ -897,6 +899,8 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       // A device takes a Thread moved from another (`DeviceArrivals`); a cloud machine takes them from its cloud Thread alone.
       ...(deps.account && !deps.machineNotices && { deviceMoves: DEVICE_MOVES_VERSION }),
       instructionEdits: (folder) => instructionEdits(deps.git, folder),
+      notes: new LeadNotes(environment.userRoot),
+      threadData: (thread) => ThreadIdSchema.safeParse(thread).success ? workspaces.threadData?.path(ThreadIdSchema.parse(thread)) : undefined,
       // Cloud Fins, through the account a device is signed in to (a proof host's own account first), or on a cloud
       // machine through the account on the machine's credential: a Fin there with no room for it goes to a machine of
       // its own, held by the account to the Thread's key where it's an API run's.

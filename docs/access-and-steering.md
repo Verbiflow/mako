@@ -425,6 +425,63 @@ the transcript then rather than at its hour. Each Fin's result woke its Apex alr
 Shiver finished while no host ran. On 2026-12-10 "Waiting for the Shiver · until 7:28 PM" stood under a Shiver whose
 one Fin was done. `test-shiver-wait.ts` (in `test:turn-waits`) holds it.
 
+### What a Fin starts with
+
+A Fin reads its brief and nothing of its lead's conversation, so what the brief leaves out is lost until someone
+notices. In December 2026 we read 594 starts and the 5,079 messages that followed them. 328 Fins were written to again
+by their lead. Of 60 early corrections sorted by hand, 18 were about who owned what between Fins or the interface
+between them, 11 about main or a dependency moving, 9 a standing rule of the person's the brief hadn't said, 6 a fact
+the lead already held (an input's path, the wrong base, a trap of the environment), and 16 new work or a resume. 55 of
+403 briefs for Fins that edit had no `doneWhen`; 28% of all boundary lines were an earlier brief's, word for word. So
+Mako supplies what it already knows, and asks the lead only for what it can't:
+
+- **The brief's field** (`agents_start`, `brief`) names what belongs in each part, and to name files, commits and
+  Threads rather than paste them. It stays short: longer guidance changed no result when measured (below).
+- **Beneath the brief** (`sharedBlock` in `contracts/shared-notes.ts`), one bounded block: the person's message the
+  start came from unless the brief quotes it (`personLines`), what the Fins it waited for (`after`) found and up to two others whose recent result bears on it, up to five
+  Fins at work beside it with their branches and paths, nearest first (`siblingLines`), and the shared notes that share
+  its subject (`notesForBrief`). It says it's information and that the brief wins. The brief's card leaves it out
+  (`withoutShared`). A Fin on another device gets the same block with its start (`AgentsPlaceInput.shared`).
+- **The start's answer** names what the brief lacks in `gaps` (`briefGaps`) and refuses nothing: a Fin that edits with no
+  `doneWhen`, one with no `touches` beside others at work, or a path of this computer in a brief for another device.
+- **Files** go with a brief or a message by path (`files`), as a person's attachments do on every harness: a PNG, JPEG,
+  GIF or WebP is seen as a picture, any other is opened by its path. Mako reads them for the agent with no approval
+  asked, so `filesToSend` holds them to what the sender may read: with full access any file, below it the Thread's own
+  folder and its Threads' data, and never a file of keys. At most ten, 50 MB each and 20 MB a picture, copied as they
+  were. To another device they go inside the call, about 500 KB in all, to a host that says `files` in its
+  capabilities. The cloud, an older host, an Apex on another device and a Fin writing to a sibling by way of another
+  device refuse them, saying to commit and push instead.
+- **A picture some models never see** has one line beneath the words (`pictureNote`), about 60 tokens and only where a
+  picture went: some models get none, so measure its pixels or say so. Mako can't tell which models see pictures. Grok
+  4.5 sees none, sent inline or read by its path, and named colours it never saw: asked for a picture's two colours it
+  was right 1 time in 7 without the line and 6 in 9 with it. Devin's SWE-2 Flash sees none either and measures them
+  unasked. Codex and OpenCode were right each time either way, with no step more.
+
+**Shared notes.** Each lead has one `NOTES.md` in `<user root>/apexes/<thread>/`, an Apex's beside its plan and rules,
+and Mako alone writes it (`LeadNotes`), from what passes through it anyway: a brief's `packet` decisions, a boundary
+three briefs repeated word for word, a question's answer, a finished report's files, and the one line `note` on
+`agents_report` or `agents_send`. No agent is asked to maintain it, and one with nothing to say isn't written. It keeps
+each fact once and drops the oldest. A Fin at work reads what's new and bears on it beneath the next message it gets
+(`notesSince`); a note alone wakes nobody. The file moves with its Thread (`move-carry.ts`). It doesn't make a plain
+Thread the keeper of a plan (`Apexes.keeperOf`).
+
+**Fin to Fin.** Fins of one lead write to each other by name on any device. Only the lead's device knows them all, so a
+Fin elsewhere sends its words up as a progress report that hands them on, and that device passes them to the sibling
+(`Agents.passPeerOn`) without waking the lead, or wakes it when it can't. A place that can't tell a peer's words from
+the lead's (`AgentsCapabilities.peers`) is sent none. The message says who wrote it and that it instructs nobody; it
+closes none of the Fin's questions. Three new messages an hour go from one Fin to another; an answer to the other's
+message isn't counted (`newPeerSends`) and opens nothing to answer in turn. The lead reads who said what in its next note (`PeersSaid`). A Fin reads a sibling's
+last result with `agents_read`, never its transcript, questions or follow-ups. `test:shared-notes`, `test:sent-files`
+and `test:fins-placed` hold all of this.
+
+**What it's worth.** `npm run eval:briefs -- --baseline <checkout>` has a cheap model write a brief as the lead and do
+the work as the Fin, in a scratch project whose seven tasks each turn on one fact. In December 2026, on Haiku with
+ten Fins a task: when the lead no longer had the facts, 34 of 70 Fins did the work right from the brief alone and 58 of
+70 with the block beneath it. When the lead still had its whole conversation the block made no difference (65 and 67 of
+70), and cost about 3,600 more input tokens over a Fin's ten steps. A fact nobody reported or answered is still lost:
+the one task that needed such a fact stayed lost. The words on the brief's field made no difference either way, so they
+stay short. A listing of the Fins at work changed nothing until it said to leave them their files.
+
 ### No Fin stops without word
 
 A Fin's turn ends in one of three ways: it reported, something Mako knows of will wake it (its own Fins, a wait, its
@@ -499,6 +556,9 @@ That acknowledgement leaves dependent Fins queued. Once the last blocking questi
 remains, the turn can finish normally. An explicit result still counts.
 
 ### Recovering a start or a decision
+
+A call with no `clientKey` isn't refused: Mako makes one (`KeylessCalls`), the same for the same words within two
+minutes, so a retry is one call and a message repeated later is a new one. Devin's models left it out of 21 of 81 calls.
 
 If a start's reply is lost, call `agents_read` with `child: "start:<clientKey>"` from the Session
 that asked. This checks the queue and the recorded start without launching work. A missing receipt

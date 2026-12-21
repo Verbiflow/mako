@@ -58,7 +58,7 @@ import {
 } from "./snapshot-git.js"
 import { copyGitIndex } from "./index-copy.js"
 import type { FileHistory, HistoryRead } from "./watch-backend.js"
-import type { HistoryMark } from "../contracts/watcher-child.js"
+import { tooFarBack, type HistoryMark } from "../contracts/watcher-child.js"
 import { gitRoot } from "../tools/index.js"
 const OperationSchema = z.lazy(() => z.object({
   plan: RewindPlanSchema,
@@ -565,7 +565,7 @@ export class WorkspaceSnapshots {
         const mark = await marking
         const taken = await this.take(scope, gitDir, true)
         const last = reuse || follows
-          ? await this.sinceLast(scope, pins, taken).catch(async (error: Error) => {
+          ? await this.sinceLast(scope, pins, taken, mark).catch(async (error: Error) => {
             await rm(taken.directory, { recursive: true, force: true })
             throw error
           })
@@ -666,7 +666,6 @@ export class WorkspaceSnapshots {
     return batch.read.then((read) => read && {
       paths: read.paths.filter((path) => path === scope || path.startsWith(scope + sep)),
       lost: read.lost.filter((root) => root === scope),
-      ignored: [],
     })
   }
 
@@ -677,10 +676,13 @@ export class WorkspaceSnapshots {
    * working tree did; undefined, for a whole capture, when anything is unread or uncertain. A refresh of the index's
    * stat cache (any `git status`) changes none of these.
    */
-  private async sinceLast(scope: string, pins: Set<string>, now: Taken): Promise<Increment | undefined> {
+  private async sinceLast(scope: string, pins: Set<string>, now: Taken, mark: HistoryMark | undefined): Promise<Increment | undefined> {
     const last = this.lastTaken.get(scope), history = this.history
     if (!last || !history) return undefined
     this.lastTaken.delete(scope)
+    // Left out of the shared read too, which goes back to the oldest mark in it: one repository quiet for days made
+    // every other's read as long.
+    if (mark && tooFarBack(last.mark, mark)) return undefined
     let record: SnapshotRecord
     try {
       record = await this.publishing(scope, async () => {

@@ -196,7 +196,9 @@ never "lead" as a noun. Three things follow, each its own:
   Overview's header, the avatar and the Apexes section. A leading Thread that
   kept notes when every lead did keeps reading and writing them
   (`Apexes.keeperOf`, `ledRole`), and Make this an Apex adopts them where they
-  are; a Thread that starts leading now keeps none.
+  are; a Thread that starts leading now keeps none. Every lead has the NOTES.md
+  Mako writes for its Fins (`docs/access-and-steering.md`, "What a Fin starts
+  with").
 Every Thread's harness has its own subagent and workflow tools refused and
 pointed at `agents_start` (#1588), Apex, leading Thread, Fin or neither.
 Data structures still say parent and child (`thread_parents`, `ChildState`),
@@ -1146,7 +1148,7 @@ question, then answers `pending`; a timeout never stops the Fin, and the
 result it waited for starts the Apex's next turn, never steered
 (`settledOnly`, after `RESULT_COALESCE_MS`), in full. `wake: decisions` (the
 default) wakes the Apex for results and questions, `finish` for results
-only, `never` for none unless it waited; a question its Apex doesn't hear is
+only (taken, but not offered to models, which read it as "wake me when it finishes" and lost their Fins' questions), `never` for none unless it waited; a question its Apex doesn't hear is
 the person's, never dropped. A Fin's turn an exit or an update cut short
 always continues in the next host (`LeftTurn.always`), and its messages the
 exit paused go on: its Apex's, and Mako's own notes (a wait that fired, an ask
@@ -1648,14 +1650,11 @@ its last step, what it was asked when it is a Fin too, and each other Fin as
 the front door's note names it (name, harness, state, what it was asked, its
 branch and last report). The person's direct words to a Fin stay out. It
 reads typed state, never a transcript, and its brief's first line says it's
-there. Reading the Shiver grants no sibling-send authority. A sibling send is
-refused as `relayed`: nothing reaches the sibling, and its words go to the
-Apex instead as a handoff (`Report.handoff`, a progress report that wakes it),
-which the digest lists under "hands work to another Fin" for the Apex to pass
-on with one `agents_send`. A progress report that says it hands work to
+there. A sibling send reaches the sibling as information
+(`docs/access-and-steering.md`, "Fin to Fin"). A progress report that says it hands work to
 another Fin of its Apex (`agents_report`'s `handoff: {to}`, or `fin:<name>` in
 its summary) is a handoff too and wakes the Apex; a Fin merely mentioned by
-its name or Thread is progress, and stays quiet. So is progress whose
+its name or Thread, or as `fin:<name>` it waits for, is progress, and stays quiet. So is progress whose
 `waitingOn` first names a pull request's review or the person
 (`awaitedAnew`, `Report.awaits`): it wakes the Apex once, under "waits on
 someone else to act", since only the Apex or the person can bring that
@@ -1745,7 +1744,7 @@ whole as JSON over what a newer build added, a field this build knows and left o
 description of what it handles (a first line of at most 140 characters, then at most 600 of what it covers and
 doesn't, `descriptionParts`), its first line again as `purpose` for builds before descriptions (one that changed it
 wins, `apexDescription`), `from: new|thread`, `seenAt`, and `needsSaid`) and its files in
-`<user root>/apexes/<thread>/` (`PLAN.md`, `RULES.md`, `FIN-RULES.md`), which every window and the phone read through
+`<user root>/apexes/<thread>/` (`PLAN.md`, `RULES.md`, `FIN-RULES.md`, and the `NOTES.md` Mako writes), which every window and the phone read through
 this host (`mako:apex-*`). A profile from before descriptions takes its line as its description once, as the host
 opens (`Apexes.migrate`). There are no kinds: what it's for is its description, read whole in its role line, and every
 device's list carries it (`ListedApex.description`, link version 34; before it, the line alone). The profile holds no

@@ -18,6 +18,7 @@ import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
 import { hostCallReplay } from "@mako/host/contracts/host-call-policy"
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import { AgentAnswerSchema, declareAgentMethods, registerAgentTools, type AgentAnswer } from "@mako/host/conversations/agent-tools"
+import { KeylessCalls } from "@mako/host/conversations/keyless-calls"
 import { compactAnswer } from "@mako/host/conversations/agent-tool-compact"
 import { HostMethods } from "@mako/host/transport/methods"
 import { startWebHost } from "@mako/host/transport/server"
@@ -129,7 +130,7 @@ try {
       const schema = listed[door]!.find((listedTool) => listedTool.name === tool.mcp.name)!.inputSchema
       const fields = generatedFields(tool)
       assert.deepEqual(Object.keys(schema.properties ?? {}).sort(), fields.names, `${door}'s ${tool.mcp.name} takes its host call's fields`)
-      assert.deepEqual([...(schema.required ?? [])].sort(), fields.required, `${door}'s ${tool.mcp.name} requires what its host call requires`)
+      assert.deepEqual([...(schema.required ?? [])].sort(), fields.required.filter((field) => field !== "clientKey"), `${door}'s ${tool.mcp.name} requires what its host call requires, but a key, which Mako makes`)
     }
   }
   // The in-memory door keeps the undefined fields the wire drops.
@@ -275,6 +276,18 @@ try {
   assert.ok("children" in unchanged)
   assert.deepEqual(unchanged.children.find(child => child.child === first.child)!.openPRs, originalPulls, "the UI/engine still has full facts")
   console.log("agents doors: ok")
+
+  // A call with no key, as Devin's models often make, isn't refused: Mako makes one, the same for a retry at once.
+  const now = Date.now()
+  const keys = new KeylessCalls()
+  assert.equal(keys.keyFor("a", now), keys.keyFor("a", now + 60_000), "the same call again at once is its retry")
+  assert.notEqual(keys.keyFor("a", now), keys.keyFor("b", now))
+  assert.notEqual(keys.keyFor("a", now), keys.keyFor("a", now + 180_000), "later it's said again on purpose")
+  const words = { to: "sidebar", text: "Check the footer too." }
+  const wordsSent = await call(thread, "agents_send", words)
+  assert.equal(wordsSent.refused, undefined, JSON.stringify(wordsSent))
+  assert.equal((await call(thread, "agents_send", words)).request, wordsSent.request, "a keyless retry is one message")
+  assert.notEqual((await call(thread, "agents_send", { ...words, text: "And the header." })).request, wordsSent.request)
 } finally {
   for (const client of clients) await client.close().catch(() => undefined)
   await host.close()

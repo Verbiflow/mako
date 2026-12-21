@@ -562,26 +562,14 @@ export interface TrackerEventSource {
   mark(): Promise<string | null>
   /**
    * Paths under `root` changed after `mark`; null when the history can't say.
-   * `complete` false: some were lost. Paths in or under an `ignore` folder
-   * are left out where the history is read and counted in `ignored`, one
-   * count per folder, so a busy machine's churn never crosses to the
-   * tracker. `writers` names the processes that wrote a path, where the
-   * platform reports them (fanotify); FSEvents names none.
+   * `complete` false: some were lost.
    */
-  since(mark: string, root: string, options?: { ignore?: readonly string[] }): Promise<HistorySince | null>
+  since(mark: string, root: string): Promise<HistorySince | null>
 }
 
 export interface HistorySince {
   paths: string[]
   complete: boolean
-  /** Per `ignore` folder, in its order: the paths left out under it. */
-  ignored?: number[]
-  writers?: ReadonlyMap<string, readonly number[]>
-}
-
-/** Which Session's process tree a process is in, where the platform names a change's writer. */
-export interface TrackerProcesses {
-  session(pid: number): string | undefined
 }
 
 export interface TrackerClock {
@@ -597,8 +585,6 @@ export interface TrackerPorts {
   storage: string
   /** The device's id, recorded in the journal. */
   device: string
-  /** The process trees of the Sessions, where `since` names writers. */
-  processes?: TrackerProcesses
 }
 
 /** A write Mako is making; `end` once it has. */

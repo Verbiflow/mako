@@ -16,7 +16,7 @@ export const PortRequestSchema = z.lazy(() => z.discriminatedUnion("t", [
   z.object({ t: z.literal("head"), id: z.number().int(), root: z.string() }),
   z.object({ t: z.literal("close"), id: z.number().int() }),
   z.object({ t: z.literal("mark"), id: z.number().int() }),
-  z.object({ t: z.literal("since"), id: z.number().int(), mark: HistoryMarkSchema, roots: z.array(z.string()), ignore: z.array(z.string()), exclude: z.array(z.string()) }),
+  z.object({ t: z.literal("since"), id: z.number().int(), mark: HistoryMarkSchema, roots: z.array(z.string()), exclude: z.array(z.string()) }),
 ]))
 export type PortRequest = z.infer<typeof PortRequestSchema>
 
