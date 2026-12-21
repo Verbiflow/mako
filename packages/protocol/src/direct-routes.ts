@@ -5,6 +5,7 @@ import { LinkClosedError, type Subscription } from "./gateway.js"
 import { PING, PONG } from "./heartbeat.js"
 import { encodeClientFrame } from "./wire.js"
 import {
+  type CarriedFrame,
   type ClientEndpoint,
   type ClientSessionOptions,
   type ClientSessionOverSockets,
@@ -119,6 +120,8 @@ export type DirectRoutingOptions = {
   session?: Pick<ClientSessionOptions, "heartbeatMs" | "credential" | "silentMs" | "quietMs" | "quietCheckMs" | "quietProbeMs">
   /** Told each time a runtime's route changes, for the log and Diagnostics. */
   changed?(runtimeId: string, state: DirectRouteState): void
+  /** Told of each frame a direct connection carries (`ClientSessionOptions.carried`). The gateway's session says its own. */
+  carried?(runtimeId: string, kind: DirectRouteKind, frame: CarriedFrame): void
   now?: () => number
   probeMs?: number
   retryMs?: readonly number[]
@@ -344,6 +347,7 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
       return first
     }, {
       ...options.session,
+      ...(options.carried && { carried: (_endpoint, frame) => options.carried?.(device.runtimeId, route.kind, frame) }),
       onDrop: lost,
       // A credential refusal must go back through the gateway even if an older route is still busy.
       onClosing: () => {
