@@ -1,4 +1,5 @@
 import { basename } from "node:path"
+import { onWindows } from "../base/platform.js"
 import type { ProcessFootprint } from "../base/process-footprint.js"
 import { shellLine } from "../contracts/native-calls.js"
 import type { ProcessRow } from "../usage/index.js"
@@ -65,13 +66,7 @@ export class FinCostSampler {
     this.#last = { at, cpu: new Map(rows.map((row) => [row.pid, row.cpuSeconds])) }
     if (!last) return undefined
     const byPid = new Map(rows.map((row) => [row.pid, row]))
-    const children = new Map<number, ProcessRow[]>()
-    // Each list grows in place: copied at every row, launchd's thousand children were half a million copies a sample.
-    for (const row of rows) {
-      const siblings = children.get(row.ppid)
-      if (siblings) siblings.push(row)
-      else children.set(row.ppid, [row])
-    }
+    const children = childrenOf(rows)
     const roots = new Map<string, number[]>()
     for (const owned of this.#deps.owned()) {
       const pids = roots.get(owned.owner)
@@ -111,20 +106,35 @@ export class FinCostSampler {
  * process (`buildProcess`) and all it started, each counted once. A conversation with no build running reads 0.
  */
 export function buildBytes(rows: readonly ProcessRow[], owned: readonly OwnedProcess[], conversations: readonly string[]): Map<string, number> {
+  const children = childrenOf(rows)
+  return new Map([...treesOf(rows, children, owned, conversations)].map(([conversation, tree]) =>
+    [conversation, residentBytes(subtree(tree.filter((row) => buildProcess(row.command)), children))]))
+}
+
+/** What each conversation's provider and everything it started hold in memory now, by conversation. */
+export function treeBytes(rows: readonly ProcessRow[], owned: readonly OwnedProcess[]): Map<string, number> {
+  const trees = treesOf(rows, childrenOf(rows), owned, new Set(owned.map((process) => process.owner)))
+  return new Map([...trees].map(([conversation, tree]) => [conversation, residentBytes(tree)]))
+}
+
+const residentBytes = (rows: readonly ProcessRow[]) => rows.reduce((sum, row) => sum + row.rssKb * 1024, 0)
+
+/** Each of `conversations`' process trees: its providers' processes and all they started. */
+function treesOf(rows: readonly ProcessRow[], children: ReadonlyMap<number, readonly ProcessRow[]>, owned: readonly OwnedProcess[], conversations: Iterable<string>): Map<string, ProcessRow[]> {
   const byPid = new Map(rows.map((row) => [row.pid, row]))
+  return new Map([...conversations].map((conversation) =>
+    [conversation, subtree(owned.flatMap((process) => process.owner === conversation ? byPid.get(process.pid) ?? [] : []), children)]))
+}
+
+function childrenOf(rows: readonly ProcessRow[]): Map<number, ProcessRow[]> {
   const children = new Map<number, ProcessRow[]>()
+  // Each list grows in place: copied at every row, launchd's thousand children were half a million copies a sample.
   for (const row of rows) {
     const siblings = children.get(row.ppid)
     if (siblings) siblings.push(row)
     else children.set(row.ppid, [row])
   }
-  const found = new Map<string, number>()
-  for (const conversation of conversations) {
-    const roots = owned.flatMap((process) => process.owner === conversation ? byPid.get(process.pid) ?? [] : [])
-    const builds = subtree(roots, children).filter((row) => buildProcess(row.command))
-    found.set(conversation, subtree(builds, children).reduce((sum, row) => sum + row.rssKb * 1024, 0))
-  }
-  return found
+  return children
 }
 
 /** `roots` and every process under them, each once. */
@@ -154,17 +164,29 @@ const RUNNERS = new Set(["npm", "pnpm", "yarn", "bun", "npx", "cargo", "go", "sw
 const BUILD_VERBS = /^(build|test|check|lint|typecheck|compile|bench)(\W|$)/
 const RUNTIMES = new Set(["node", "bun", "deno", "tsx", "python", "python3"])
 
-/** Whether a process (its `ps` command line) is a build or test run. */
-export function buildProcess(command: string): boolean {
-  const words = command.trim().split(/\s+/)
-  const executable = basename(words[0] ?? "")
+/** Whether a process (its command line, as the process table gives it) is a build or test run. */
+export function buildProcess(command: string, windows = onWindows()): boolean {
+  return buildWords(windows ? windowsWords(command) : command.trim().split(/\s+/))
+}
+
+/** A Windows command line's words, as the rules here read a name: no quotes, `/` between folders. */
+function windowsWords(command: string): string[] {
+  return [...command.matchAll(/(?:"[^"]*"|[^\s"])+/g)].map(([word]) => word.replaceAll('"', "").replaceAll("\\", "/"))
+}
+
+/** A program by its name alone: Windows' own end of it (`cargo.exe`, `npm.cmd`) says nothing more. */
+const programName = (word: string | undefined) => basename(word ?? "").replace(/\.(exe|cmd|bat)$/i, "")
+
+function buildWords(words: readonly string[]): boolean {
+  const executable = programName(words[0])
   if (NATIVE_BUILDS.has(executable)) return true
+  // Whatever the interpreter is called: a virtual environment's, or one a script kept in a variable.
+  if (words.some((word, index) => word === "-m" && words[index + 1] === "pytest")) return true
   const args = words.slice(1).filter((word) => !word.startsWith("-"))
   if (RUNNERS.has(executable) && args.slice(0, 2).some((word) => BUILD_VERBS.test(word))) return true
   if (!RUNTIMES.has(executable)) return false
   const script = args[0]
   if (!script) return false
-  if (executable.startsWith("python") && script === "pytest") return true
   const name = basename(script).replace(/\.(c|m)?js$/, "")
   return SCRIPT_BUILDS.has(name) || (RUNNERS.has(name) && args.slice(1, 3).some((word) => BUILD_VERBS.test(word)))
 }
@@ -178,12 +200,27 @@ const RUNNER_EXEC = new Set(["exec", "dlx", "x"])
  * (`cd app && npm run typecheck | tail`, `bash -lc 'cargo test'`) that `buildProcess` reads as one, or a package's
  * build tool run through its runner (`npx tsc`, `pnpm exec vitest`), which `ps` shows as the tool itself.
  */
-export function buildCommand(line: string): boolean {
-  return shellLine(line).segments.some(({ argv }) => {
-    if (buildProcess(argv.join(" "))) return true
-    const program = basename(argv[0] ?? "")
+export function buildCommand(line: string, windows = onWindows()): boolean {
+  return shellLine(windows ? windowsShellLine(line) : line).segments.some(({ argv }) => {
+    if (buildWords(argv)) return true
+    const program = programName(argv[0])
     const rest = argv.slice(1).filter((word) => !word.startsWith("-"))
     const tool = TOOL_RUNNERS.has(program) ? rest[0] : RUNNERS.has(program) && RUNNER_EXEC.has(rest[0] ?? "") ? rest[1] : undefined
     return tool !== undefined && (SCRIPT_BUILDS.has(basename(tool)) || NATIVE_BUILDS.has(basename(tool)))
   })
+}
+
+/** A shell started to run one line, as Codex reports every command on Windows: `powershell.exe -NoProfile -Command …`. */
+const WINDOWS_SHELL = /^\s*(?:"[^"]*?(?:powershell|pwsh|cmd)(?:\.exe)?"|\S*?(?:powershell|pwsh|cmd)(?:\.exe)?)\s+(?:[-/]\w+\s+(?:(?:Bypass|Unrestricted|RemoteSigned|Hidden)\s+)?)*?(?:-c|-command|\/c)\s+/i
+
+/**
+ * A line an agent runs on Windows, in Bash, PowerShell or cmd.exe, in words `shellLine` can split to say which
+ * programs it starts: a shell's own line read inside, a path's `\` as `/` (a Bash escape elsewhere), and PowerShell's
+ * blocks (`if (…) { cargo build }`) each a command.
+ */
+export function windowsShellLine(line: string): string {
+  const shell = WINDOWS_SHELL.exec(line)?.[0]
+  const inner = shell ? line.slice(shell.length).trim() : line
+  const said = shell && /^(["']).*\1$/s.test(inner) ? inner.slice(1, -1) : inner
+  return said.replace(/\\(?=[\w.-])/g, "/").replace(/(^|[\s;)])[{(]|[)}](?=\s|;|$)/g, "$1;").replace(/^\s*;/, "")
 }

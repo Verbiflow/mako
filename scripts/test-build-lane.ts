@@ -4,7 +4,7 @@ import { BUILD_HOLD_MOST_MS, BUILD_LOOK_MS, BuildLane, buildFits, type BuildHold
 import { memoryKept, PRIOR_COST } from "@mako/host/conversations/fin-capacity"
 import { FinCapacity } from "@mako/host/conversations/fin-capacity-host"
 import { FinCostModel } from "@mako/host/conversations/fin-cost"
-import { buildCommand } from "@mako/host/conversations/fin-cost-sampler"
+import { buildCommand, buildProcess } from "@mako/host/conversations/fin-cost-sampler"
 import { CallBounds } from "@mako/host/harnesses/call-bounds"
 import { conversationGateAnswer, PendingNotes } from "@mako/host/harnesses/call-gate"
 import { CallNotes } from "@mako/host/harnesses/call-notes"
@@ -43,7 +43,31 @@ for (const [line, expected] of [
   ["npm install", false],
   ["rg buildCommand packages", false],
   ["npm run dev", false],
-] as const) assert.equal(buildCommand(line), expected, line)
+  ["python3 -B -m pytest tests", true],
+  ["'C:\\tools\\cargo.exe' build", false],
+] as const) assert.equal(buildCommand(line, false), expected, line)
+
+// ── On Windows an agent writes them for PowerShell, cmd.exe or Bash, and Codex reports each inside its shell.
+for (const [line, expected] of [
+  ["cargo build --release *> build.log", true],
+  ["npm.cmd run build", true],
+  ["& $py23 -B -m pytest -q tests", true],
+  ['"$PYO3_PYTHON" -B -m pytest', true],
+  ["if (Test-Path Cargo.toml) {cargo build --release}", true],
+  ['& "C:\\Program Files\\Rust\\cargo.exe" build', true],
+  ["C:\\tools\\cmake\\bin\\cmake.exe --build out", true],
+  ['powershell -NoProfile -Command "cargo test"', true],
+  ["C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe -Command cargo build", true],
+  ['"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -NoLogo -ExecutionPolicy Bypass -Command npm test', true],
+  ["cmd /c npm run build", true],
+  ["cd /c/work && npx tsc --noEmit", true],
+  ["Get-Content .\\cargo.log | Select-String test", false],
+  ['rg "cargo test" src\\build', false],
+  ["python render.py --out C:\\renders\\build", false],
+  ["git status; Get-ChildItem", false],
+] as const) assert.equal(buildCommand(line, true), expected, line)
+assert.equal(buildProcess('"C:\\Program Files\\nodejs\\node.exe" "C:\\work\\node_modules\\typescript\\bin\\tsc" --noEmit', true), true, "a compiler as Windows lists it")
+assert.equal(buildProcess('"C:\\Program Files\\nodejs\\node.exe" server.js', true), false)
 
 // ── The rule, by table.
 {
