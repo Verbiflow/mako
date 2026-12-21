@@ -11,7 +11,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { cn } from "@/lib/utils"
 import { activeLiveAcp, useAcp } from "@/state/acp"
 import { chooseComposerModel, chooseComposerOption, resolveComposerSettings, settingsTargetKey } from "@/state/composer-settings"
-import { prefsStore, setPref, usePrefs } from "@/state/prefs"
+import { prefsStore, setPref } from "@/state/prefs"
 import { accessInEffect, chooseAccess, orderedModes, readAccessChoices, type AccessChoices } from "./access"
 import { switchedWords, type RecordedSwitch } from "./answered"
 import { useWebClient } from "./client"
@@ -276,9 +276,8 @@ function HarnessRow({ harnesses, harness, own }: { harnesses: readonly PlaceHarn
 
 function ModelRows({ view, query }: { view: ComposerSettingsView; query: string }) {
   const harness = view.target.harness
-  const favorites = usePrefs((prefs) => prefs.favoriteModels)
   const catalog = view.profile?.models
-  const models = useMemo(() => rankModels(catalog ?? [], query, favorites, harness), [catalog, query, favorites, harness])
+  const models = useMemo(() => rankModels(catalog ?? [], query), [catalog, query])
   const reading = !view.profile || view.profile.pending
   if (reading && !models.length)
     return (
