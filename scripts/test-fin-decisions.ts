@@ -150,7 +150,9 @@ console.log("rollup: a done Fin whose decision is the person's needs them; one i
   const escalated = digest([notice("done", "person", { for: "person", told: true })], "0 working, 1 ended.")
   assert.match(escalated, /Mako asked the person too, since you didn't answer it in time: they can answer it from their Inbox\. You may still answer it with agents_answer/)
   const plain = digest([notice("done", undefined, { question: undefined, options: undefined, recommended: undefined })], "0 working, 1 ended.")
-  assert.match(plain, /1 finished:\n {2}• "merge" \(Codex\) done: PR #371 is green: every check passed\./, "a done report without a question is a result, as before")
+  assert.match(plain, /\n1 finished:\n {2}• "merge" \(Codex\) done\n {4}pull-request: https:\/\/git\.example\.com\/acme\/app\/pull\/371\n0 working, 1 ended\.\n/, "a done report without a question is a result, named with its artifacts and no decision")
+  assert.deepEqual(cardOf(plain) && { status: cardOf(plain)!.status, decides: cardOf(plain)!.decides, line: cardOf(plain)!.line, options: cardOf(plain)!.options }, { status: "done", decides: undefined, line: "PR #371 is green: every check passed.", options: undefined }, "what it said is its card's line, which the wake carries")
+  assert.equal(plain.split("PR #371 is green: every check passed.").length, 2, "said once, not in the words and the card both")
   const waited = digest([{ ...notice("done", "lead"), settledOnly: true }], "0 working, 1 ended.")
   assert.match(waited, /The result you waited for:[\s\S]*\n {4}done; decide: Merge #371\?/, "a result waited for carries its decision beneath it")
 
