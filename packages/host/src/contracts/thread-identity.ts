@@ -14,6 +14,8 @@ export const ThreadIdSchema = z.string().uuid().brand<"ThreadId">()
 export type ThreadId = z.infer<typeof ThreadIdSchema>
 export const SessionIdSchema = z.string().uuid().brand<"SessionId">()
 export type SessionId = z.infer<typeof SessionIdSchema>
+/** The environment variable naming the Session whose agent started a process (`applyThreadEnvironment`): discovery's key, and a command's caller. */
+export const SESSION_VARIABLE = "MAKO_SESSION_ID"
 export const PrincipalIdSchema = z.string().uuid().brand<"PrincipalId">()
 export type PrincipalId = z.infer<typeof PrincipalIdSchema>
 

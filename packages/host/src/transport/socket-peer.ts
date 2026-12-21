@@ -5,7 +5,8 @@ import { lineageOf, processTable, type ProcessRow as Row } from "../base/process
 import { hostWarn } from "../base/host-log.js"
 import { onMac } from "../base/platform.js"
 import type { AccessTier } from "../contracts/access.js"
-import { AGENT_TOOLS, SESSION_VARIABLE } from "../contracts/agent-tools.js"
+import { AGENT_TOOLS } from "../contracts/agent-tools.js"
+import { SESSION_VARIABLE } from "../contracts/thread-identity.js"
 import { hostCallReplay } from "../contracts/host-call-policy.js"
 import { THREAD_TOOLS } from "../contracts/thread-tools.js"
 

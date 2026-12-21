@@ -28,7 +28,6 @@ import { runsInCloud } from "../contracts/cloud-placement.js"
 import { GATEWAY_CLIENT, hostClient, hostHistoryPaging, hostSocketCall, machineCall, NOT_THE_PERSON } from "../base/host-client.js"
 import type { Foreground } from "../base/foreground.js"
 import { markedOrOwned, markedProcesses } from "../base/marked-processes.js"
-import { SESSION_VARIABLE } from "../contracts/agent-tools.js"
 import { PROCESS_READS } from "./agent-runs.js"
 import type { NativeRoutingReading } from "../contracts/native-routing.js"
 import { routeAccepted } from "../contracts/model-routes.js"
@@ -79,7 +78,7 @@ import { ApexBelonging, type BelongingThread } from "./apex-belonging.js"
 import { threadHandle } from "../contracts/thread-handles.js"
 import { threadName } from "../contracts/thread-names.js"
 import { RoutingRecords } from "./routing-records.js"
-import { ThreadIdSchema } from "../contracts/thread-identity.js"
+import { SESSION_VARIABLE, ThreadIdSchema } from "../contracts/thread-identity.js"
 import { AutomationRoutes } from "./automation-routes.js"
 import { Apexes } from "./apexes.js"
 import type { RuleProposals } from "./rule-proposals.js"
@@ -844,6 +843,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       checksUnderWay: (conversation) => deps.checksUnderWay?.(conversation) ?? Promise.resolve([]),
       deviceWork: (conversation) => deps.deviceWork?.(conversation) ?? [],
       waitRuns: () => workspaces.waitRuns ?? undefined,
+      ...(workspaces.keptServers && { leftServers: workspaces.keptServers }),
       ...(deps.deviceCall && { deviceCall: deps.deviceCall }),
       ...(deps.commandAsk && { commandAsk: deps.commandAsk }),
       changedFiles: async (child, cwd) => {
@@ -1608,7 +1608,10 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     const selected = tuning && await profiles.resolveLaunch(session.harness, session.cwd, tuning)
     return live.review(id, ReviewTargetSchema.parse(target), selected)
   })
-  methods.handle("mako:live-close", (id: string) => live.close(id))
+  methods.handle("mako:live-close", (id: string) => {
+    conversations.agents?.closed(id)
+    return live.close(id)
+  })
   methods.handle("mako:live-prewarm", (id: string) => live.prewarm(id))
   /**
    * Where no person's Mac starts cloud conversations (a cloud machine, the fixture desk): nothing is made ahead. On a

@@ -732,6 +732,8 @@ export interface AgentsDeps {
   watchDeviceAsk?(conversation: string, device: string, ask: string, onEnd: (words: string) => void): Promise<boolean>
   /** The commands and scripts this host runs for waits (`WaitRuns`); without it a wait runs none here. */
   waitRuns?: WaitScriptsDeps["runs"]
+  /** The servers agents left running by hand (`KeptServers`), which end with their Thread. */
+  leftServers?: { end(of: { thread: string } | { session: string }, why: string): Promise<void> }
   /** One operation of the conversation's Thread on another of the person's devices (`RemoteControl.call`). */
   deviceCall?: WaitScriptsDeps["device"]
   /**
@@ -2682,10 +2684,12 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.endWaits(conversation, "archive")
     this.unwaited.forget(conversation)
     this.apexArchived(conversation)
+    const thread = this.store()?.journalPlacement(conversation)?.thread
+    if (thread && !this.goesOnBeside(conversation, thread)) void this.deps.leftServers?.end({ thread }, "its Thread was archived")
     const child = this.childOfConversation(conversation)
     const edge = child ? this.store()?.edges().of(child) : undefined
     if (!edge) return false
-    const goesOn = this.conversationsOfThread(edge.child).find((other) => other !== conversation && !this.deps.archived?.(other))
+    const goesOn = this.goesOnBeside(conversation, edge.child)
     if (goesOn) {
       hostLog("agents", "a Session of a Fin's Thread was archived; another goes on", { op: edge.op, child: edge.child, archived: conversation, goesOn })
       return false
@@ -2693,11 +2697,22 @@ export class Agents implements AgentOperations, ConversationChildren {
     return this.end(edge, "the person archived it")
   }
 
+  /** Another conversation of the Thread that isn't archived. */
+  private goesOnBeside(conversation: string, thread: string): string | undefined {
+    return this.conversationsOfThread(thread).find((other) => other !== conversation && !this.deps.archived?.(other))
+  }
+
+  /** The person closed a conversation: the servers its agent left running end with it. */
+  closed(conversation: string): void {
+    const session = this.store()?.journalPlacement(conversation)?.session
+    if (session) void this.deps.leftServers?.end({ session }, "its Thread was closed")
+  }
+
   /** The person archived a Thread, every Session of it: what it sent other Apexes and what they sent it is owed no reply. */
   private apexArchived(conversation: string): void {
     const store = this.store()
     const thread = store?.journalPlacement(conversation)?.thread
-    if (!store?.writable || !thread || this.conversationsOfThread(thread).some((other) => other !== conversation && !this.deps.archived?.(other))) return
+    if (!store?.writable || !thread || this.goesOnBeside(conversation, thread)) return
     store.dropApexMessagesOf(thread)
   }
 
@@ -6223,6 +6238,8 @@ export class Agents implements AgentOperations, ConversationChildren {
   waitsDeparting(conversation: string, since: number): string[] {
     const ended = this.turnWaits.departing(conversation, since)
     this.endWaits(conversation, "move")
+    const thread = this.store()?.journalPlacement(conversation)?.thread
+    if (thread) void this.deps.leftServers?.end({ thread }, "its Thread moved")
     return ended.map(turnWaitMovedNote)
   }
 
@@ -7831,6 +7848,10 @@ export class Agents implements AgentOperations, ConversationChildren {
    * wait counts from when that continuation settled without going on. Counted from the cut, the question was once
    * written while a verification still ran past the wait, and the turn then went on: the question was dropped as
    * stale (`AgentWakes.notice`), a stored report its Apex never heard.
+   *
+   * Nor while this host closes to quit or update (`AgentsDeps.exiting`): it cut the turn itself and left it for the next
+   * host to continue. A close that outlasted the wait once had it ask, and the next host went on with the turn. An exit
+   * that's called off continues it here, so the wait counts from then.
    */
   private watchCut(conversation: string): void {
     // Read from memory, or from its journal's summary: a host starting with a hundred Fins on disk read each in to learn it,
@@ -7839,7 +7860,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const snapshot = this.deps.live.snapshot(conversation)
     const last = snapshot?.requests.filter((request) => request.status !== "queued" && request.status !== "held" && request.status !== "canceled").at(-1)
     if (!snapshot || (last?.status !== "interrupted" && last?.status !== "uncertain") || !last.interruption || last.interruption.reason === "stopped" || last.interruption.reason === "steered") return
-    const continuing = continuationUnsettled(snapshot, last.id)
+    const continuing = continuationUnsettled(snapshot, last.id) || this.deps.exiting?.() === true
     const armed = this.cutChecks.get(conversation)
     // Armed as things stand: its wait goes on. A continuation that settled since the look was set starts the wait anew,
     // from now (a snapshot moves as it settles, `moved`); one that set out since makes the look wait for it.
@@ -7848,7 +7869,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const timer = setTimeout(() => {
       this.cutChecks.delete(conversation)
       // Still on its way: looked at again, so a continuation that settled without a snapshot moving is still noticed.
-      if (continuing) this.watchCut(conversation)
+      if (continuing || this.deps.exiting?.()) this.watchCut(conversation)
       else this.checkCut(conversation)
     }, STRANDED_AFTER_MS)
     timer.unref()
@@ -8263,6 +8284,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.finMet(edge.child, `stopped: ${why}`)
     // The Fin's own wait ends with its work.
     if (conversation) this.endWaits(conversation, why === "the person archived it" ? "archive" : "stop")
+    void this.deps.leftServers?.end({ thread: edge.child }, "its Fin was stopped")
     this.childMoved(closed, false)
     // Its own queued Fins now wait for it to resume.
     this.queueRefresh()

@@ -30,6 +30,8 @@ import type { ThreadStore, ThreadLifecycle } from "../threads/index.js"
 import { portListening, ThreadEnvironments } from "./thread-environment.js"
 import { ThreadProcesses } from "./thread-processes.js"
 import { WaitRuns } from "./wait-runs.js"
+import type { KeptServers } from "./kept-servers.js"
+export { KeptServers } from "./kept-servers.js"
 export { pause, tail, type WaitRuns, type WaitTry } from "./wait-runs.js"
 import { SAMPLER_TICK_MS, SAMPLER_UNWATCHED_MS, ThreadAppSampler } from "./app-sampler.js"
 import type { MoveLedger } from "./worktree-move.js"
@@ -158,6 +160,8 @@ export interface Workspaces {
   processes: ThreadProcesses | null
   /** The commands and conditions Threads wait on, beside the Thread store as their waits are. */
   waitRuns: WaitRuns | null
+  /** The servers agents left running by hand, kept while their Threads are open. */
+  keptServers: KeptServers | undefined
   /** Beside the Thread store, so every profile sharing the store shares its worktrees. */
   worktrees: ThreadWorktreeService | null
   /** What the person set for each project in Settings › Projects & Git (the branch its new Threads start from). */
@@ -196,6 +200,8 @@ interface WorkspacesDeps {
   recipes?: RecipeAccounts
   /** The person's approvals of committed recipes: a committed recipe runs only as they approved it. */
   approvals?: RecipeApprovals
+  /** The servers agents left running by hand, kept while their Threads are open. */
+  keptServers?: KeptServers
   /** A fixture desk stops no one's apps. */
   readOnly: boolean
   store: ThreadStore | null
@@ -313,6 +319,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       deps.jobs.every("stop thread apps unused for six hours", 10 * 60_000, async () => {
         const stopped = await processes.stopIdle(THREAD_APP_IDLE_MS)
         if (stopped.length) hostLog("threads", "stopped apps unused for six hours", { threads: stopped.join(", ") })
+        await deps.keptServers?.stopIdle(THREAD_APP_IDLE_MS)
       })
   }
   const waitRuns = environments && shared && !deps.readOnly
@@ -325,7 +332,9 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
   const projectSettings = shared ? new ProjectSettingsStore(join(shared, "project-settings.json")) : null
   const worktrees = store && shared
     ? new ThreadWorktreeService({ git, root: join(shared, "worktrees"), threads: store, inUse: deps.inUse, working: deps.working, environment: processes && environments ? {
-        stop: async (thread) => { await processes.stop(AppKeySchema.parse(thread)) },
+        stop: async (thread, path) => {
+          await Promise.all([processes.stop(AppKeySchema.parse(thread)), deps.keptServers?.endIn(path)])
+        },
         cleanup: async (thread, path) => {
           const done = await deps.cleanup(path)?.catch((error: Error) => `cleanup couldn't run: ${error.message}`)
           if (done) hostLog("threads", "worktree cleanup", { thread, path, result: done })
@@ -392,6 +401,8 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
         const checkout = processes.checkoutOf(app.app)
         if (!checkout || pathInside(path, checkout)) users.push("a running app")
       }
+      for (const server of await deps.keptServers?.running() ?? [])
+        if (!server.folder || pathInside(path, server.folder)) users.push("a server an agent left running")
       return users
     },
     repository: (worktree, refresh) => worktrees.retirementRepository(worktree, refresh),
@@ -522,6 +533,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     environments,
     processes,
     waitRuns,
+    keptServers: deps.keptServers,
     worktrees,
     projectSettings: worktrees && projectSettings ? {
       git,
@@ -710,6 +722,7 @@ export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers 
     whose: workspaces.whoseApp,
     ...(onMac() && deps.watch && { linkWrites: new LinkWrites(deps.watch) }),
     owner: workspaces.appOwner,
+    ...(workspaces.keptServers && { servers: workspaces.keptServers }),
   }) : undefined
   // One look at every app for every window, pushed when it changes, with the trace and each running copy's memory peak
   // (toward its project's "about N at once") on the same looks.
@@ -743,6 +756,7 @@ export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers 
   if (sampler) sampling.sampler = sampler
   if (sampler && processes) {
     processes.onChange(() => sampler.changed())
+    workspaces.keptServers?.onChange(() => sampler.changed())
     const tick = async () => { outputHints?.reconcile(); await sampler.tick() }
     deps.jobs.every("sample thread apps", SAMPLER_TICK_MS, tick, { needs: [appsWatched] })
     deps.jobs.every("trace and measure running thread apps", SAMPLER_UNWATCHED_MS, tick, { needs: [appsRunning] })

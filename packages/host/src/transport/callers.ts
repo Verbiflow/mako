@@ -1,7 +1,8 @@
 import { z } from "zod"
 import { GATEWAY_CLIENT, MACHINE_CLIENT, accountCall, type SocketCall } from "../base/host-client.js"
 import { hostLog } from "../base/host-log.js"
-import { SESSION_PROOF_VARIABLE, SESSION_VARIABLE } from "../contracts/agent-tools.js"
+import { SESSION_PROOF_VARIABLE } from "../contracts/agent-tools.js"
+import { SESSION_VARIABLE } from "../contracts/thread-identity.js"
 import { hostCallReplay } from "../contracts/host-call-policy.js"
 
 /**

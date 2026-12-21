@@ -2,7 +2,7 @@ import { useHarnessIdentity } from "@/lib/harness-label"
 import { everyWhileShown } from "@/lib/window-shown"
 import { Fragment, useEffect, useState, type ReactNode } from "react"
 import { toast } from "sonner"
-import { CheckIcon, ChevronDownIcon, HourglassIcon, MoonIcon, PauseIcon, PlayIcon, TriangleAlertIcon, WifiOffIcon, XIcon } from "lucide-react"
+import { CheckIcon, ChevronDownIcon, HourglassIcon, MoonIcon, PauseIcon, PlayIcon, ServerIcon, TriangleAlertIcon, WifiOffIcon, XIcon } from "lucide-react"
 import { Spinner } from "@/components/ui/spinner"
 import type { SetupStep } from "@mako/host/contracts/thread-app"
 import { environmentRepairPrompt } from "@mako/host/contracts/thread-environments"
@@ -65,6 +65,7 @@ import {
   type AppCheckView,
   type AppFailure,
   type AppProcessView,
+  type KeptServerView,
   type Mark,
   type ThreadAppView,
 } from "@/state/thread-app"
@@ -121,6 +122,67 @@ function AppMenu({ cwd, children }: { cwd: string; children: ReactNode }) {
  * checked, and each row opens that output in the terminal dock.
  */
 export function AppControl({ cwd, focused }: { cwd: string | undefined; focused: boolean }) {
+  return (
+    <>
+      {cwd ? <ServersControl cwd={cwd} /> : null}
+      <OwnAppControl cwd={cwd} focused={focused} />
+    </>
+  )
+}
+
+/**
+ * The servers agents left running by hand in this checkout, beside its app however that stands: a project with no
+ * recipe can have one. It's here only while one runs.
+ */
+function ServersControl({ cwd }: { cwd: string }) {
+  const servers = useThreadApp((state) => appViewOf(state, cwd)?.servers)
+  const now = useNow()
+  if (!servers?.length) return null
+  const [first, ...more] = servers
+  return (
+    <AppMenu cwd={cwd}>
+      <MenuTrigger asChild>
+        <button type="button" data-app-servers={servers.length} aria-label={more.length ? `${servers.length} servers left running` : `Server left running on port ${first!.ports[0]}`} className={cn(trigger, "mr-0.5 gap-1.5 text-muted-foreground hover:text-foreground")}>
+          <ServerIcon className="size-3.5 shrink-0" />
+          <span className="tabular-nums">{more.length ? `${servers.length} servers` : `:${first!.ports[0]}`}</span>
+        </button>
+      </MenuTrigger>
+      <MenuContent align="end" className="w-80" onCloseAutoFocus={(event) => event.preventDefault()}>
+        {servers.map((server, index) => (
+          <Fragment key={server.id}>
+            {index ? <MenuSeparator /> : null}
+            <ServerItems cwd={cwd} server={server} now={now} />
+          </Fragment>
+        ))}
+      </MenuContent>
+    </AppMenu>
+  )
+}
+
+function ServerItems({ cwd, server, now }: { cwd: string; server: KeptServerView; now: number }) {
+  const at = server.address
+  const facts = [`Port ${server.ports.join(", ")}`, formatBytes(server.memoryBytes), `started ${formatAgo(server.startedAt, now)}`].join(" · ")
+  return (
+    <>
+      <Head title={server.command}>
+        <span className="block tabular-nums">{facts}</span>
+        <span className="mt-1 block">
+          {server.thread ? `The agent in “${server.thread}” left it running.` : "An agent left it running."} It stops when that Thread is archived, or after six hours unused.
+        </span>
+      </Head>
+      {at ? (
+        <Action data-app-action="open-server" onSelect={() => void desktop.openUrl(address(at))}>
+          Open in browser
+        </Action>
+      ) : null}
+      <Action data-app-action="stop-server" onSelect={() => threadAppDriver()?.stopServer(cwd, server.id)}>
+        Stop
+      </Action>
+    </>
+  )
+}
+
+function OwnAppControl({ cwd, focused }: { cwd: string | undefined; focused: boolean }) {
   const view = useThreadApp((state) => (cwd ? appViewOf(state, cwd) : undefined))
   const mark = useThreadApp((state) => (cwd ? appMarkOf(state, cwd)?.state : undefined))
   const hidden = useThreadApp((state) => view?.kind === "none" && state.hidden.includes(view.root))

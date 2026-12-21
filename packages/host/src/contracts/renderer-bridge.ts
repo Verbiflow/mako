@@ -255,7 +255,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     checkoutHeads: (folders: string[]) => invokeTrustedHost<CheckoutHeads>("mako:checkout-heads", folders),
     threadApp: (cwd: string, target?: string) => invokeTrustedHost<ThreadAppView>("mako:thread-app", cwd, target),
     startThreadApp: (cwd: string, target?: string) => invokeTrustedHost<AppActionOutcome>("mako:thread-app-start", cwd, target),
-    stopThreadApp: (cwd: string) => invokeTrustedHost<void>("mako:thread-app-stop", cwd),
+    /** Without `server`, the app; with one, that server an agent left running (`KeptServerView`). */
+    stopThreadApp: (cwd: string, server?: string) => invokeTrustedHost<void>("mako:thread-app-stop", cwd, ...(server === undefined ? [] : [server])),
     restartThreadApp: (cwd: string, target?: string) => invokeTrustedHost<AppActionOutcome>("mako:thread-app-restart", cwd, target),
     checkThreadApp: (cwd: string, tier: "quick" | "full", target?: string, steps?: string[]) =>
       invokeTrustedHost<AppActionOutcome>("mako:thread-app-check", cwd, tier, target, steps),
