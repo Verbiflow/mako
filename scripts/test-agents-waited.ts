@@ -214,7 +214,7 @@ async function onHarness(harness: string): Promise<string> {
       const heard = f.turns().filter((turn) => turn.text.includes(`${fin} is ready to land.`))
       assert.equal(heard.length, 1, `${harness}: ${fin} heard once`)
       assert.match(heard[0]!.text, /\n {4}Its last paragraph\.\n/, `${harness}: its whole report`)
-      assert.ok(heard[0]!.text.includes(`"version":1,"target":{"ref":"acme/app#7","version":"${fin}"}}`), `${harness}: and what settles its action`)
+      assert.ok(heard[0]!.text.includes(`"version":1,"target":{"ref":"acme/app#7","version":"${fin}"},"disposition":{"kind":"resolve",`), `${harness}: and what settles its action`)
     }
     assert.ok(idle < 1_000 && after < 1_000, `${harness}: idle ${idle} ms, after its turn ${after} ms`)
     return `${harness} ${idle}/${after} ms`

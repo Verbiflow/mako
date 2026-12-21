@@ -5,7 +5,7 @@ import { pullKey, pullRef } from "../contracts/agents.js"
 import type { MergeMethod } from "../contracts/git-actions.js"
 import { droppedFromQueue, outcomeWords, pullOutcome, type PullReading } from "../contracts/pull-waits.js"
 import type { ChildLanding } from "../contracts/native-agents.js"
-import type { Landing, ReportAction, ReportActionTarget } from "../contracts/report-actions.js"
+import { settleCall, type Landing, type ReportAction, type ReportActionTarget } from "../contracts/report-actions.js"
 import { LandWaitError, type LandedPull } from "../git/index.js"
 import type { ThreadStore } from "../threads/index.js"
 import type { PullTarget, PullWait } from "./pull-watch.js"
@@ -287,8 +287,8 @@ export class PullLandings {
     try {
       const sentence = (words: string) => words.replace(/[.\s]+$/, "")
       const why = sentence(action.landing.why ?? "it couldn't land")
-      const settle = JSON.stringify({ to: this.deps.store()?.edges().of(action.child)?.name ?? action.child, report: action.report, version: action.version, target: action.target })
-      await this.deps.tell(action, `landing:${action.report}:${action.landing.since}`, `Mako: ${action.target.ref} didn't land: ${why}. Its action is pending with you again: ${sentence(action.action)}. Settle it with agents_settle ${settle}, your disposition and a clientKey.`)
+      const settle = settleCall({ to: this.deps.store()?.edges().of(action.child)?.name ?? action.child, report: action.report, version: action.version, target: action.target })
+      await this.deps.tell(action, `landing:${action.report}:${action.landing.since}`, `Mako: ${action.target.ref} didn't land: ${why}. Its action is pending with you again: ${sentence(action.action)}. Settle it with ${settle}.`)
       this.move(action, null)
     } catch (error) {
       hostLog("agents", "a landing's outcome hasn't reached its lead yet", { report: action.report, why: errorMessage({ error }) })
