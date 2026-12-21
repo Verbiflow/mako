@@ -103,7 +103,7 @@ const TurnWaitCancelSchema = z.enum([
 export type TurnWaitCancel = z.infer<typeof TurnWaitCancelSchema>
 
 /** One item met: when, what happened in a line, and for a command or a condition the end of what it printed. */
-const TurnWaitMetSchema = z.object({ at: z.number(), words: z.string().max(400), output: z.string().max(WAIT_OUTPUT_MAX).optional() })
+const TurnWaitMetSchema = z.lazy(() => z.object({ at: z.number(), words: z.string().max(400), output: z.string().max(WAIT_OUTPUT_MAX).optional() }))
 export type TurnWaitMet = z.infer<typeof TurnWaitMetSchema>
 
 export const TurnWaitSchema = z.lazy(() => z.object({
