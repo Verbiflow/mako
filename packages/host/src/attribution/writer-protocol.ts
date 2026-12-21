@@ -59,7 +59,7 @@ export function applyContextChange(held: HeldContext, change: WriterContextChang
 export const WriterBooleanSchema = z.boolean()
 export const WriterVoidSchema = z.undefined()
 export const WriterHistoryMarkSchema = z.lazy(() => z.object({ id: z.string(), at: z.string() }))
-export const WriterHistorySchema = z.lazy(() => z.object({ paths: z.array(z.string()), lost: z.array(z.string()), ignored: z.array(z.number()) }))
+export const WriterHistorySchema = z.lazy(() => z.object({ paths: z.array(z.string()), lost: z.array(z.string()) }))
 export const WriterChildrenSchema = ChildTranscriptsSchema.nullable()
 export const WriterThreadSchema = ThreadSchema.nullable()
 export type WriterHostResult = WriterContextChange | null | boolean | undefined | z.infer<typeof WriterHistoryMarkSchema> | z.infer<typeof WriterHistorySchema> | Awaited<ReturnType<ChildSource["children"]>> | Awaited<ReturnType<ChildSource["open"]>>
@@ -138,7 +138,7 @@ export const WriterHostRequestSchema = z.lazy(() => z.discriminatedUnion("kind",
   z.object({ kind: z.literal("watcher-port"), at: z.object({ address: z.string(), token: z.string() }) }),
   z.object({ kind: z.literal("unwatch"), subscription: z.number().int() }),
   z.object({ kind: z.literal("history-mark") }),
-  z.object({ kind: z.literal("history-since"), mark: z.object({ id: z.string(), at: z.string() }), roots: z.array(z.string()), options: z.object({ ignore: z.array(z.string()).optional(), exclude: z.array(z.string()).optional() }).optional() }),
+  z.object({ kind: z.literal("history-since"), mark: z.object({ id: z.string(), at: z.string() }), roots: z.array(z.string()), options: z.object({ exclude: z.array(z.string()).optional() }).optional() }),
   z.object({ kind: z.literal("children"), path: z.string() }),
   z.object({ kind: z.literal("open"), path: z.string() }),
 ]))

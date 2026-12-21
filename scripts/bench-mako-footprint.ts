@@ -185,7 +185,7 @@ for (const endAt = startedAt + minutes * 60_000; Date.now() < endAt; turns++) {
   tracker.activity({ kind: "turn", id: `turn-${turns}`, edge: "end", at: Date.now(), thread, session: `${thread}-session`, checkout: repo, cwd: repo })
   if (history && !mark) historyFailed++
   if (history && mark) {
-    const found = await history.since(mark, [scratch], { ignore: checkouts, exclude: [own] }).catch(() => undefined)
+    const found = await history.since(mark, [scratch], { exclude: [own] }).catch(() => undefined)
     if (found) historyPaths += found.paths.length
     else historyFailed++
   }

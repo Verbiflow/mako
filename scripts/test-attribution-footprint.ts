@@ -18,7 +18,7 @@ import { removeScratch } from "./lib/remove-scratch.mjs"
  * The footprint outside the checkouts: each rule in its order, and turns
  * read end to end through the tracker on fakes: files looked for only under
  * what a turn named or ran in, and never anywhere else. On
- * macOS, the watcher child's history read leaves folders out and counts them.
+ * macOS, the watcher child's history read leaves out Mako's own folders and other apps' data.
  */
 
 const HOME = "/h"
@@ -134,7 +134,7 @@ async function footprintWorld() {
 
 test("a turn with no claims outside its checkout walks no folder, whatever else the machine changes", async () => {
   const world = await footprintWorld()
-  const { clock, fs, events, tracker, reader, verdicts, mark } = world
+  const { clock, fs, tracker, reader, verdicts, mark } = world
   try {
     fs.write("/h/work/app/a.ts", "one")
     await tracker.track({ id: "app", path: "/h/work/app", kind: "attached" })
@@ -168,7 +168,7 @@ test("a turn with no claims outside its checkout walks no folder, whatever else 
 
 test("a named file changed during the turn is kept as written and one it only read as read, with nothing walked", async () => {
   const world = await footprintWorld()
-  const { clock, fs, events, tracker, reader, mark } = world
+  const { clock, fs, tracker, reader, mark } = world
   try {
     fs.write("/h/docs/read.md", "notes")
     fs.write("/h/docs/beside.md", "never named")
@@ -197,7 +197,7 @@ test("a named file changed during the turn is kept as written and one it only re
 
 test("a folder the turn ran in, outside every checkout, has its changed files kept, and only that folder is walked", async () => {
   const world = await footprintWorld()
-  const { clock, fs, events, tracker, reader, verdicts, mark } = world
+  const { clock, fs, tracker, reader, verdicts, mark } = world
   try {
     fs.write("/h/scratch/seed.txt", "x")
     fs.write("/h/scratch/untouched.txt", "x")
@@ -521,27 +521,6 @@ test("a path a call names through a link is kept by the one name it has", async 
   }
 })
 
-test("the watcher child's history read leaves folders out and counts them (macOS)", { skip: process.platform !== "darwin" }, async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "mako-footprint-history-")))
-  const history = childHistory()
-  try {
-    const mark = await history.mark()
-    mkdirSync(join(root, "churn/deep"), { recursive: true })
-    mkdirSync(join(root, "kept"))
-    for (let index = 0; index < 5; index++) writeFileSync(join(root, "churn/deep", `f${index}`), "x")
-    writeFileSync(join(root, "kept/a.txt"), "x")
-    await new Promise((done) => setTimeout(done, 1_000))
-    const found = await history.since(mark, [root], { ignore: [join(root, "churn"), join(root, "nothing-here")] })
-    assert.ok(found.paths.includes(join(root, "kept/a.txt")), "a path outside every ignore folder crosses")
-    assert.ok(!found.paths.some((path) => path.startsWith(join(root, "churn"))), "nothing under an ignore folder crosses")
-    assert.ok(found.ignored[0]! >= 5, `the ignore folder counts its paths (${found.ignored[0]})`)
-    assert.equal(found.ignored[1], 0)
-    assert.deepEqual(found.lost, [])
-  } finally {
-    removeScratch(root)
-  }
-})
-
 test("Mako's own folders are left out of a history read before they're replayed, unless the read is of one of them (macOS)", { skip: process.platform !== "darwin" }, async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "mako-footprint-exclude-")))
   const own = join(root, "own")
@@ -554,10 +533,9 @@ test("Mako's own folders are left out of a history read before they're replayed,
     for (let index = 0; index < 5; index++) writeFileSync(join(own, "deep", `f${index}`), "x")
     writeFileSync(join(root, "kept/a.txt"), "x")
     await new Promise((done) => setTimeout(done, 1_000))
-    const found = await history.since(mark, [root], { ignore: [own], exclude: [own] })
+    const found = await history.since(mark, [root], { exclude: [own] })
     assert.ok(found.paths.includes(join(root, "kept/a.txt")))
     assert.ok(!found.paths.some((path) => path.startsWith(own)), "nothing under an excluded folder crosses")
-    assert.equal(found.ignored[0], 0, "nor is it counted: fseventsd never sent it")
     const inside = await history.since(mark, [own], { exclude: [own, root] })
     assert.ok(inside.paths.includes(join(own, "deep/f0")), "a read of the folder itself, or inside one that holds it, reads it")
     assert.equal(readings.reading().history.readsLastHour, 2)

@@ -56,7 +56,7 @@ function keptTo(paths: string[], perFolder: number): HistoryRead {
       kept.push(path)
     }
   }
-  return { paths: kept, lost: [], ignored: [], capped: [...capped] }
+  return { paths: kept, lost: [], capped: [...capped] }
 }
 
 /**
@@ -71,7 +71,7 @@ function history(honours: boolean, asked: HistoryOptions[]): FileHistory {
     mark: async () => ({ id: "1", at: "1" }),
     since: async (_mark, _roots, options) => {
       asked.push(options ?? {})
-      if (!honours || options?.perFolder === undefined) return { paths: every, lost: [], ignored: [] }
+      if (!honours || options?.perFolder === undefined) return { paths: every, lost: [] }
       assert.equal(options.perFolder, KEPT, "the trace asks for as many paths of a folder as it keeps")
       return keptRead
     },

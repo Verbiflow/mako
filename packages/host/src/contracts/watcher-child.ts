@@ -50,14 +50,12 @@ export const WatcherRequestSchema = z.lazy(() => z.discriminatedUnion("t", [
   z.object({ t: z.literal("mark"), id: z.number().int() }),
   /**
    * Every path under each root changed after `mark`, one root at a time.
-   * Paths in or under an `ignore` folder are counted per folder and left
-   * out, so a busy machine's churn stays in the child. `exclude` folders
-   * inside a root are left out by fseventsd itself, before they're sent,
-   * stat-ed or counted: at most `MAX_EXCLUDED` of them per root. With
+   * `exclude` folders inside a root are left out by fseventsd itself, before
+   * they're sent or stat-ed: at most `MAX_EXCLUDED` of them per root. With
    * `perFolder`, each folder one level into a root sends at most that many
    * paths, and one that had more is named in the reply's `capped`.
    */
-  z.object({ t: z.literal("since"), id: z.number().int(), mark: HistoryMarkSchema, roots: z.array(z.string()), ignore: z.array(z.string()), exclude: z.array(z.string()).optional(), perFolder: z.number().int().positive().optional() }),
+  z.object({ t: z.literal("since"), id: z.number().int(), mark: HistoryMarkSchema, roots: z.array(z.string()), exclude: z.array(z.string()).optional(), perFolder: z.number().int().positive().optional() }),
   /**
    * Every process on the machine as `ps` prints it (`pid ppid pgid rss lstart command`), read here so the spawn and
    * its wait leave the host's loop: the apps' marks and traces ask for it every few seconds while an app runs.
@@ -109,12 +107,11 @@ export type DropReason = z.infer<typeof DropReasonSchema>
 
 /**
  * A read of history. `lost` roots had events dropped by the system, so their
- * paths may be incomplete. `ignored` counts paths per `ignore` folder, in its
- * order. `caughtUpMs` is the wait for the history to hold the read's own
+ * paths may be incomplete. `caughtUpMs` is the wait for the history to hold the read's own
  * sentinel, `readMs` the replays themselves.
  */
 export const HistoryReadSchema = z.object({
-  paths: z.array(z.string()), lost: z.array(z.string()), ignored: z.array(z.number().int()),
+  paths: z.array(z.string()), lost: z.array(z.string()),
   /** Folders past `perFolder`, and how many paths they left unsent. */
   capped: z.array(z.string()).optional(), unsent: z.number().int().nonnegative().optional(),
   caughtUpMs: z.number().nonnegative().optional(), readMs: z.number().nonnegative().optional(),

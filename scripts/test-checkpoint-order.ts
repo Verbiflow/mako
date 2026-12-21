@@ -420,7 +420,7 @@ try {
     let asks = 0
     store.followHistory({
       mark: () => { asks++; return mark.promise },
-      since: async (_mark, roots) => ({ paths: [], lost: [...roots], ignored: [] }),
+      since: async (_mark, roots) => ({ paths: [], lost: [...roots] }),
     })
     try {
       const captures = await Promise.all(Array.from({ length: 20 }, () => store.capture(f.cwd)))
@@ -442,7 +442,7 @@ try {
     const store = new WorkspaceSnapshots(git, storage)
     store.followHistory({
       mark: async () => ({ id: "0", at: "0" }),
-      since: async () => ({ paths: [join(cwd, "file")], lost: [], ignored: [] }),
+      since: async () => ({ paths: [join(cwd, "file")], lost: [] }),
     })
     const id = randomUUID()
     try {

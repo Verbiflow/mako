@@ -101,8 +101,8 @@ export type TreeWatcher = (
 export interface SystemHistory {
   mark(): Promise<{ id: string; at: string }>
   since(
-    mark: { id: string; at: string }, roots: readonly string[], options?: { ignore?: readonly string[]; exclude?: readonly string[] },
-  ): Promise<{ paths: string[]; lost: string[]; ignored: number[] }>
+    mark: { id: string; at: string }, roots: readonly string[], options?: { exclude?: readonly string[] },
+  ): Promise<{ paths: string[]; lost: string[] }>
 }
 
 const Mark = z.string().regex(/^\d+:\d+$/)
@@ -134,12 +134,12 @@ export function watcherEvents(watch: TreeWatcher, history: SystemHistory | undef
         return null
       }
     },
-    async since(mark, root, options) {
+    async since(mark, root) {
       if (!history || !Mark.safeParse(mark).success) return null
       const [id = "", at = ""] = mark.split(":")
       try {
-        const found = await history.since({ id, at }, [root], { ...options, exclude: own() })
-        return { paths: found.paths, complete: found.lost.length === 0, ignored: found.ignored }
+        const found = await history.since({ id, at }, [root], { exclude: own() })
+        return { paths: found.paths, complete: found.lost.length === 0 }
       } catch {
         return null
       }

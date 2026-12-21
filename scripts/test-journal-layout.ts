@@ -323,7 +323,7 @@ for (const known of [true, false])
       // Rewritten as it was, and as Git checks it out with Windows line ends: neither is a change.
       writeFileSync(join(repo, "src", "f4.ts"), body("f4_"))
       if (known) writeFileSync(join(repo, "windows.txt"), "one\r\ntwo\r\n")
-      events.found = known ? { paths: ["src/f1.ts", "src/made.ts", "src/f2.ts", "src/f3.ts", "src/moved.ts", "src/f4.ts", "held.ts", "windows.txt"].map((path) => join(repo, path)), complete: true, ignored: [] } : null
+      events.found = known ? { paths: ["src/f1.ts", "src/made.ts", "src/f2.ts", "src/f3.ts", "src/moved.ts", "src/f4.ts", "held.ts", "windows.txt"].map((path) => join(repo, path)), complete: true } : null
       await tracker.close()
 
       // Asleep across a restart too.

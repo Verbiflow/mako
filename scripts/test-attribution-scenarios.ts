@@ -274,6 +274,9 @@ test("a commit moves the base and records who wrote what it took", async () => {
 
 test("a turn's footprint outside the checkout: what it named is kept, what it didn't is never read, stores and churn left out", async () => {
   const home = realpathSync(mkdtempSync(join(tmpdir(), "mako-attribution-home-")))
+  // A file's own times say whether it changed in the turn, so the one the turn only reads is there before it begins.
+  writeFileSync(join(home, "read-me.md"), "read\n")
+  await new Promise((done) => setTimeout(done, 50))
   const footClock = new FakeClock(Date.now())
   const footEvents = new FakeEventSource()
   const footStorage = mkdtempSync(join(tmpdir(), "mako-attribution-footprint-"))
@@ -287,9 +290,6 @@ test("a turn's footprint outside the checkout: what it named is kept, what it di
       writeFileSync(path, text)
       footEvents.changed(path)
     }
-    // A named file's own times say whether it changed in the turn, so the file it only reads is there a second before.
-    writeFileSync(join(home, "read-me.md"), "read\n")
-    footClock.advance(1_000)
     const turn = { thread: "T1", session: "S1", checkout: root }
     footprinted.activity({ ...turn, kind: "turn", id: "f1", edge: "start", at: footClock.now() })
     footprinted.activity({ ...turn, kind: "call", id: "fc1", edge: "start", at: footClock.now(), turn: "f1", named: [join(home, ".config/tool")] })

@@ -77,7 +77,7 @@ export type Classified =
   | { path: string; kept: false; rule: ExclusionRule; group: string; why?: string }
 
 /** Under the home folder: churn no turn means, unless one of its calls named the path. */
-export const HOME_NOISE = [
+const HOME_NOISE = [
   "Library",
   ".cache",
   ".npm",
