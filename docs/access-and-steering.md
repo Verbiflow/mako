@@ -554,6 +554,11 @@ eight live starts that called for it, gpt-5.6-luna and Haiku 4.5 in none, though
 branch. A Fin on another device or in the cloud gets the same block, and asks its lead for more, since the history is on
 the lead's device.
 
+What a finished Fin never committed is on no branch, so merging its branch doesn't bring it. The handoff names those files
+apart (`conversations/fin-unlanded.ts`, read from Git without changing anything there), with the worktree to read or copy
+them from, and says never to commit, move or clean them there. When the worktree is gone, on another device or in the
+cloud, it says that instead and gives no path.
+
 **What it's worth.** `npm run eval:choices` and `npm run eval:fresh-fins` ([eval-orch-tools.md](eval-orch-tools.md)) in
 December 2026. New work after a finished Fin went to a new one in 0 of 8 runs before and 6 of 9 after on gpt-5.6-luna,
 and in every run both times on Haiku 4.5. A correction went to its Fin in all 4 runs before and after on luna, and in
