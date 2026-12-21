@@ -295,6 +295,30 @@ const cases = {
     assert.equal(await armedAfterOwnTurn({ description: "Until tomorrow morning", seconds: 300 }), true, "a time that names no work")
     assert.equal(await armedAfterOwnTurn({ description: "Waiting for the tests", on: [{ passes: step([`until ${at("own-never")}`]) }] }), true, "something of its own to wait on")
   },
+  "a command its agent's own shell runs already isn't started again": async () => {
+    const command = step([`touch ${at("twice")}`])
+    const running = await threadAt("full")
+    const block = async (status: "running" | "completed") => {
+      world.live.observe({ type: "live-update", id: running.conversation, update: { kind: "tool", id: "own-shell", title: "Run it", name: "Bash", status, input: JSON.stringify({ command }) } })
+      await until("its call shows", () => world.live.snapshot(running.conversation)?.blocks.some((each) => each.type === "tool" && each.id === "own-shell" && each.status === status))
+    }
+    await block("running")
+    assert.match(refused(await wait(running, { description: "Twice", on: [{ run: command }] })).why, /is running already, started in your shell/)
+    await block("completed")
+    const kept = await threadAt("full")
+    world.live.observe({ type: "live-agent", id: kept.conversation, agent: { nativeId: "kept", title: "Run it", detail: command, work: "command", background: true, stoppable: true, state: { kind: "working" } } })
+    assert.match(refused(await wait(kept, { description: "Twice", on: [{ run: command }] })).why, /is running already/)
+    assert.equal(count("twice"), 0)
+    // Over, it may run again.
+    assert.ok("outcome" in await wait(running, { description: "Again", on: [{ run: command }] }))
+    // One a wait of its own runs is waited on, never run beside itself.
+    const slow = step(["sleep 3000", `touch ${at("beside")}`])
+    const [first, second] = [outcome(await wait(running, { description: "First", on: [{ run: slow }] }), "armed"), outcome(await wait(running, { description: "Second", on: [{ run: slow }] }), "armed")]
+    const jobOf = (id: string) => world.store.turnWait(id)?.items.map((item) => (item.kind === "process" ? item.job : undefined))
+    assert.deepEqual(jobOf(second.wait), jobOf(first.wait))
+    await note(running, "Second")
+    assert.equal(count("beside"), 1)
+  },
   "a command and a condition on another device": async () => {
     if (windows) return
     const thread = await threadAt("full")

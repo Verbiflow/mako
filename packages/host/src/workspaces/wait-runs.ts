@@ -42,8 +42,13 @@ const SWEEP_MS = 6 * 60 * 60_000
 const lookAgain = (elapsedMs: number) => Math.min(1_000, 100 + elapsedMs / 50)
 /** How often a running command's process is checked against the process table, for a pid the system gave to another. */
 const VERIFY_MS = 60_000
-/** Exit codes a shell gives a program it couldn't start, `cmd.exe`'s among them. */
-const NOT_RUN = new Set(onWindows() ? [9009] : [126, 127])
+/**
+ * Whether a script failed because its shell found no such program, which no later try mends. `sh` exits 126 or 127 for
+ * it. `cmd /c` exits 1, as for any "no", and only a batch file answers 9009, so there its own words are read too: a
+ * Windows in another language tries such a script until its wait ends.
+ */
+const neverRan = (code: number, printed: string) =>
+  onWindows() ? code === 9009 || (code === 1 && printed.includes("is not recognized as an internal or external command")) : code === 126 || code === 127
 const RUN = runKey("process", "command")
 
 const JobSchema = z.lazy(() => z.object({
@@ -91,6 +96,8 @@ export class WaitRuns {
   readonly #now: () => number
   /** Commands this host knows to be running, by job: what a turn's end reads at once (`left`). */
   readonly #running = new Map<string, Job>()
+  /** What each command this host started is, word for word, by job: the same one asked for again is waited on, not run beside itself. */
+  readonly #started = new Map<string, string>()
   /** The one look at each running command's end, shared by whoever waits on it. */
   readonly #following = new Map<string, Promise<WaitRunEnd | undefined>>()
   readonly #closing = new AbortController()
@@ -127,12 +134,16 @@ export class WaitRuns {
   }
 
   async start(input: { conversation: string; thread: string; command: string; cwd: string }): Promise<{ job: string } | { why: string }> {
+    const asked = JSON.stringify([input.conversation, input.cwd, input.command])
+    const same = [...this.#started].find(([, each]) => each === asked)
+    if (same) return { job: same[0] }
     const held = [...this.#running.values()].filter((job) => job.conversation === input.conversation)
     if (held.length >= WAIT_RUNS_AT_ONCE) return { why: `${WAIT_RUNS_AT_ONCE} commands of this Thread are running already: wait on those first.` }
     const app = AppKeySchema.parse(randomUUID())
     const job: Job = { conversation: input.conversation, thread: input.thread, command: scrubRun(input.command), at: this.#now() }
     // Counted at once, so several started together are held to the same number.
     this.#running.set(app, job)
+    this.#started.set(app, asked)
     try {
       const environment = await this.#deps.environment(input.conversation, input.cwd)
       const variables = environment?.variables
@@ -148,6 +159,7 @@ export class WaitRuns {
       }])
     } catch (error) {
       this.#running.delete(app)
+      this.#started.delete(app)
       return { why: `It couldn't be started: ${errorMessage({ error })}` }
     }
     hostLog("waits", "command started", { job: app, conversation: input.conversation })
@@ -219,6 +231,7 @@ export class WaitRuns {
     await this.#save(app, { ...known, stopped: why })
     await this.#processes.stop(app)
     this.#running.delete(app)
+    this.#started.delete(app)
     hostLog("waits", "command stopped", { job, conversation: known.conversation, why })
   }
 
@@ -264,7 +277,7 @@ export class WaitRuns {
         if (late) return answer("broken", `no answer in ${Math.round(limit / 1000)}s, the longest one try may take`)
         if (code === 0) return answer("passed", "exit 0")
         if (code === null) return answer("broken", `killed by ${killed}`)
-        answer(NOT_RUN.has(code) ? "broken" : "not-yet", `exit ${code}`)
+        answer(neverRan(code, printed) ? "broken" : "not-yet", `exit ${code}`)
       }))
     })
   }
@@ -288,6 +301,7 @@ export class WaitRuns {
 
   async #end(app: AppKey, known: Job, end: { code?: number; at: number }): Promise<WaitRunEnd> {
     this.#running.delete(app)
+    this.#started.delete(app)
     // Read again: a stop that ended it said why there.
     const stopped = (await this.#job(app))?.stopped
     const log = this.#processes.logOf(app, RUN)

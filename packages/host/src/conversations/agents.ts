@@ -4,6 +4,8 @@ import { harnessCloudRefusal, cloudUnavailableLine, nearestCloudHarness, runsInC
 import { mapLimit } from "@mako/protocol/map-limit"
 import type { ThreadRef } from "@mako/sessions"
 import type { Entry } from "@mako/sessions/entries"
+import { isTurnStart, liveToolFinished } from "@mako/sessions/live-content"
+import { identifyTool } from "@mako/sessions/tool-identity"
 import { SessionSettingsSchema, type SessionModel, type SessionSettings } from "@mako/sessions/settings"
 import { writeMessage } from "@mako/sessions/context-wire"
 import { findThreadReference, parseThreadToken, referenceItems, threadReferenceId, threadToken } from "@mako/sessions/thread-references"
@@ -188,7 +190,7 @@ import { signInPause, signInResuming } from "../contracts/sign-in-hold.js"
 import { deviceRoomWhy, FIN_LIMIT, finPolicyNote, placeFull, roleRule, roleRuleLines, type RoleRuleLines, type CloudFinLimits, type DeviceParts, type DeviceRoom, type FinPlaceLimit, FinTuningSourceSchema, finTuningLine, finTuningWords, resolveFinTuning, type FinTuningWords, type FinPolicy, type FinRule, type FinTarget, type FinTuningSource, type RunOut } from "../contracts/fin-tuning.js"
 import { cloneableMembers, cloneableRemote, PlaceProjectSchema, unclonableLine, type FolderSource, type PlaceProject } from "../contracts/place-checkout.js"
 import { AFTER_LIMIT, ASK_OPTIONS, ChildStateSchema, isBackgroundProcess, SET_ASIDE_LIMIT, type FinAsk, type NativeAgent, type SetAsideAsk } from "../contracts/native-agents.js"
-import { backgroundWorkText, HELD_WORK_CEILING_MS, pendingWake, providerHolds, staleWork, WAKE_GRACE_MS } from "../contracts/background-work.js"
+import { backgroundWorkText, heldWork, HELD_WORK_CEILING_MS, pendingWake, providerHolds, staleWork, WAKE_GRACE_MS } from "../contracts/background-work.js"
 import type { PendingAsk } from "../contracts/live-questions.js"
 import { RESTART_RETIRED_MOVE, type ContextTransfer } from "../contracts/conversation-control.js"
 import type { LiveRequest, LiveSnapshot, LiveStartOptions } from "../contracts/live-conversations.js"
@@ -5530,6 +5532,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (scripts.length) {
       const refused = this.turnWaits.refusal({ description, ...(seconds !== undefined && { seconds }), ...(at !== undefined && { at }) }, asked.length)
       if (refused) return refused
+      const twice = scripts.find(([, on]) => "run" in on && on.device === undefined && this.runsInShell(conversation, on.run))?.[1]
+      if (twice && "run" in twice) return { refused: "invalid", why: `“${commandWords(twice.run)}” is running already, started in your shell, so it wasn't started again. Stop that one first and call this again, or wait with {passes: "<script>"} on what it leaves.` }
       const held = await this.waitScripts.check(conversation, scripts, allowed)
       if (held && "refused" in held) return held
       if (held) {
@@ -5637,6 +5641,25 @@ export class Agents implements AgentOperations, ConversationChildren {
     return await this.deps.watchDeviceAsk(conversation, item.device, item.ask, (words) => {
       this.turnWaits.metWhere((each, wait) => wait.conversation === conversation && each.kind === "device" && each.device === item.device && each.ask === item.ask, words)
     }).catch(() => false)
+  }
+
+  /**
+   * Whether the conversation's agent has this very command running in its own shell: a call of this turn that hasn't
+   * ended, or one its harness keeps in the background. Codex's models start a long command there first and name it to
+   * `wait` as it goes on, which ran a build, or a deploy, twice.
+   */
+  private runsInShell(conversation: string, command: string): boolean {
+    const held = this.deps.live.held(conversation)
+    if (!held) return false
+    const wanted = command.trim()
+    if (heldWork(held.nativeAgents, this.now()).some((agent) => agent.detail?.trim() === wanted)) return true
+    for (let index = held.blocks.length - 1; index >= 0; index -= 1) {
+      const block = held.blocks[index]
+      if (block?.type === "tool" && !liveToolFinished(block.status) &&
+        identifyTool({ harness: held.session.harness, name: block.name, input: block.input, acpKind: block.toolKind, title: block.title }).command?.trim() === wanted) return true
+      if (isTurnStart(block)) return false
+    }
+    return false
   }
 
   /**

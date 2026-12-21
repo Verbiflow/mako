@@ -73,7 +73,8 @@ try {
     assert.ok(end.code === undefined || end.code === 137, `killed: ${end.code}`)
   }
   {
-    const held = await Promise.all(Array.from({ length: WAIT_RUNS_AT_ONCE }, () => start(step(["sleep 20000"]), "many")))
+    const held = await Promise.all(Array.from({ length: WAIT_RUNS_AT_ONCE }, (_, nth) => start(step([`sleep ${20_000 + nth}`]), "many")))
+    assert.equal(await start(step(["sleep 20000"]), "many"), held[0], "the same command is waited on, not run beside itself")
     const over = await runs.start({ conversation: "many", thread: "t1", command: step([]), cwd: root })
     assert.ok("why" in over && /running already/.test(over.why), "a Thread's commands are held to a number")
     await runs.stopOf("many", "its Thread was stopped")
