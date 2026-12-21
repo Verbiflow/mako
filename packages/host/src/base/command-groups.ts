@@ -4,7 +4,6 @@ import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { z } from "zod"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
-import { SESSION_VARIABLE } from "../contracts/agent-tools.js"
 import { hostProbe } from "./host-command.js"
 import { errorMessage } from "./error-message.js"
 import type { ProbeOptions } from "./host-stopping.js"
@@ -22,13 +21,6 @@ export interface StartedFor {
   thread: string
   session: string
   since: number
-}
-
-/** Who a launch with `env` is for: nobody's when it isn't a Thread's. */
-export function startedFor(env: NodeJS.ProcessEnv | undefined): StartedFor | undefined {
-  const thread = env?.MAKO_THREAD_ID
-  const session = env?.[SESSION_VARIABLE]
-  return thread && session ? { thread, session, since: Date.now() } : undefined
 }
 
 /**
@@ -380,7 +372,7 @@ async function startedBy({ rows, groups, since, mark, marked, owner, parts }: { 
  * `attached` is what the provider held itself until it went.
  */
 async function sparedServers(servers: LeftServers | undefined, groups: NotedGroups, rows: readonly Row[] | undefined, leader: number, attached: ReadonlySet<string>, owned: readonly OwnedGroups[]): Promise<ReadonlySet<string>> {
-  if (!servers || !rows || !groups.size) return NONE_KEPT
+  if (!servers || !rows || !groups.size) return new Set()
   try {
     for (const { owner, groups } of owned) {
       spread(groups, rows, new TableIndex(rows, process.pid), leader)
@@ -392,11 +384,9 @@ async function sparedServers(servers: LeftServers | undefined, groups: NotedGrou
     return await servers.kept()
   } catch (error) {
     hostWarn("provider", "couldn't see whether an agent left a server running", { threads: owned.map(({ owner }) => owner.thread).join(","), error: errorMessage({ error }) })
-    return NONE_KEPT
+    return new Set()
   }
 }
-
-const NONE_KEPT: ReadonlySet<string> = new Set()
 
 /**
  * What to signal of the noted groups: each group still held (`heldGroups`), or, for one a kept server is in, only its

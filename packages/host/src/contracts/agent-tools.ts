@@ -833,9 +833,6 @@ export interface AgentToolFilled {
   placedBecause?: string
 }
 
-/** The environment variable naming the Session whose agent started a process (`applyThreadEnvironment`): discovery's key, and a command's caller. */
-export const SESSION_VARIABLE = "MAKO_SESSION_ID"
-
 /**
  * Beside it, the proof that the process was started for that Session (`SessionProofs`): a command sends it in
  * `SESSION_PROOF_HEADER`, and a call that names a Session without it is unverified. Never logged, never shown.
