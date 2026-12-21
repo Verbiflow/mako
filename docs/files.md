@@ -27,6 +27,20 @@ process table: `childProcessReader`) run in the same child
 their own, 30 to 60 MB on a Mac. A probe takes no part in parcel's lock, so
 sharing costs the watches nothing; a probe that runs out of time fails alone
 and leaves the child to the watches, whose canary restarts one that's stuck.
+On a Mac the child also answers the attribution writer itself
+(`workspaces/writer-port-server.ts`, `attribution/watcher-port.ts`). The
+writer runs off the host's thread, but its watches and its reads of FSEvents
+history were relayed over it, and a busy host answered a read after up to
+29 s. The writer now listens on a socket in a private temporary folder; the
+host passes the child its address and a token (`ChildWatchBackend.serve`), once,
+and the child connects. The host is told only which trees are watched there
+(`WatchedTrees` still covers them) and never hears their events. A child that
+ends is started again by the host, connects again, and the writer catches up on
+what it missed from history. If none connects in 30 s, the watches go through
+the host as before. With the host's thread held 2 s at a time, a read of history
+takes 0.15 s instead of 2 s, and an edit is heard in 14 ms
+(`scripts/bench-writer-port.ts`). Elsewhere there is no such history, only what
+the host's own watches heard (`LiveHistory`), so everything stays with the host.
 Every watcher child starts with a 2 MB young generation
 (`HELPER_YOUNG_GENERATION`): a probe's output is a third of a megabyte of
 garbage, and at V8's own sizes the child kept 160 MB of it.

@@ -6,11 +6,12 @@ import { homedir, tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { watchGitMarkersHere } from "./git-marker-native.js"
 import { fileEventsHelper, MacFileEvents, quietOf, type FolderListener } from "./mac-file-events.js"
+import { WriterPortServer } from "./writer-port-server.js"
 import { OTHER_APPS_DATA } from "../base/other-apps-data.js"
 import { onLinux, onWindows } from "../base/platform.js"
 import { membersOnly, parseTable, PS_ARGS, type RunLeader } from "../base/process-table.js"
 import { isProbe } from "../base/probe-programs.js"
-import { CanaryTestSchema, HISTORY_SCRATCH, HistoryMarkSchema, MAX_EXCLUDED, WatcherRequestSchema, type CanaryTest, type DropReason, type HistoryMark, type WatcherReply, type WatcherRequest } from "../contracts/watcher-child.js"
+import { CanaryTestSchema, HISTORY_SCRATCH, HistoryMarkSchema, MAX_EXCLUDED, WatcherRequestSchema, type CanaryTest, type DropReason, type HistoryMark, type HistoryRead, type WatcherReply, type WatcherRequest } from "../contracts/watcher-child.js"
 
 /*
  * A Mac's folders are heard through Mako's own helper (`MacFileEvents`), which this child runs, and everything else
@@ -69,13 +70,30 @@ const subscriptions = new Map<number, Promise<AsyncSubscription | undefined>>()
 const settling = new Set<number>()
 
 function reply(message: WatcherReply): void {
+  if (writer.took(message)) return
   if (process.connected) process.send?.(message)
 }
+
+/** What the attribution writer watches and reads through its own port, in this process (`WriterPortServer`). */
+const writer = new WriterPortServer({
+  ask: (request) => perform(request),
+  tell: (message) => reply(message),
+  ...(fileEventsHelper() && { history: { mark: markNow, since } }),
+  processes: readTable,
+})
 
 process.on("message", (raw) => {
   const request = WatcherRequestSchema.safeParse(raw)
   if (!request.success) return
   const { id } = request.data
+  if (request.data.t === "serve") {
+    writer.serve(id, request.data.at, request.data.daemon)
+    return
+  }
+  if (request.data.t === "unserve") {
+    writer.unserve(id)
+    return
+  }
   if (request.data.t === "run") {
     runProbe(request.data)
     return
@@ -92,11 +110,17 @@ process.on("message", (raw) => {
   }
   if (request.data.t === "mark" || request.data.t === "since" || request.data.t === "probe") {
     const asked = request.data
-    void (asked.t === "mark" ? mark(id) : asked.t === "probe" ? probe(id, asked.beats) : since(id, asked.mark, asked.roots, asked.ignore, asked.exclude ?? [], asked.perFolder)).catch((error) =>
+    void (asked.t === "mark" ? mark(id) : asked.t === "probe" ? probe(id, asked.beats) : since(asked.mark, asked.roots, asked.ignore, asked.exclude ?? [], asked.perFolder).then((found) => reply({ t: "history", id, ...found }))).catch((error) =>
       reply({ t: "failed", id, message: error instanceof Error ? error.message : String(error) }))
     return
   }
-  if (request.data.t === "unsub") {
+  perform(request.data)
+})
+
+/** A watch begun or ended: the host's, or one the writer's port asked for, whose ids are below zero (`LocalWatches`). */
+function perform(asked: Extract<WatcherRequest, { t: "sub" | "unsub" }>): void {
+  const { id } = asked
+  if (asked.t === "unsub") {
     const subscription = subscriptions.get(id)
     subscriptions.delete(id)
     settling.delete(id)
@@ -105,7 +129,6 @@ process.on("message", (raw) => {
     return
   }
   settling.add(id)
-  const asked = request.data
   const native = asked.native
   const opening = native ? Promise.resolve().then(async () => {
     if (!subscriptions.has(id)) return undefined
@@ -166,7 +189,7 @@ process.on("message", (raw) => {
       return undefined
     })
   subscriptions.set(id, subscription)
-})
+}
 
 /** Who dropped events, from parcel's messages for FSEvents' rescan flags; other backends' errors say nothing. */
 function dropReason(error: Error): DropReason | undefined {
@@ -269,7 +292,7 @@ async function caughtUp(): Promise<boolean> {
   }
 }
 
-async function since(id: number, from: HistoryMark, roots: string[], ignore: readonly string[], exclude: readonly string[], perFolder?: number): Promise<void> {
+async function since(from: HistoryMark, roots: readonly string[], ignore: readonly string[], exclude: readonly string[], perFolder?: number): Promise<HistoryRead> {
   if (process.platform !== "darwin") throw new Error("The file system's history is read through FSEvents, on macOS only.")
   const started = performance.now()
   const complete = await caughtUp()
@@ -316,7 +339,7 @@ async function since(id: number, from: HistoryMark, roots: string[], ignore: rea
       lost.push(root)
     }
   }
-  reply({ t: "history", id, paths: [...paths], lost, ignored, caughtUpMs, readMs: performance.now() - started - caughtUpMs, ...(perFolder !== undefined && { capped: [...capped], unsent }) })
+  return { paths: [...paths], lost, ignored, caughtUpMs, readMs: performance.now() - started - caughtUpMs, ...(perFolder !== undefined && { capped: [...capped], unsent }) }
 }
 
 /** The folder one level into `root` that holds `path`; undefined for the root itself or a path outside it. */

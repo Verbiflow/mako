@@ -1,6 +1,6 @@
 import { realpath } from "node:fs/promises"
 import { join, sep } from "node:path"
-import { childBackend, type WatchBackend, type WatchSubscription } from "./watch-backend.js"
+import type { WatchBackend, WatchSubscription } from "./watch-backend.js"
 import { locateGitDir } from "../base/checkout-location.js"
 
 /** What moves on every commit, add, reset or checkout, and nothing else does. */
@@ -36,7 +36,7 @@ export interface GitDirWatch {
  * read schedule the next one, forever, so an event that leaves the file's
  * inode, size, mtime and ctime as they were is not a change.
  */
-export function watchOutsideGitDir(folder: string, changed: () => void, backend: WatchBackend = childBackend()): GitDirWatch {
+export function watchOutsideGitDir(folder: string, changed: () => void, backend: WatchBackend): GitDirWatch {
   let markers: GitDirWatch | undefined
   let closed = false
   let closing: Promise<void> | undefined
@@ -60,7 +60,7 @@ export function watchOutsideGitDir(folder: string, changed: () => void, backend:
 }
 
 /** Git markers use the same child as tree watches; dropped events invalidate the whole marker set. */
-export function watchGitMarkers(gitDir: string, changed: () => void, markers: readonly string[] = MARKERS, backend: WatchBackend = childBackend(), gone: () => void = changed): GitDirWatch {
+export function watchGitMarkers(gitDir: string, changed: () => void, markers: readonly string[], backend: WatchBackend, gone: () => void = changed): GitDirWatch {
   let closed = false
   let release: Promise<void> | undefined
   let closing: Promise<void> | undefined

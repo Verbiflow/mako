@@ -1,5 +1,6 @@
 import type { PeerAgent } from "./transport/index.js"
 import { untilStopped } from "./base/host-stopping.js"
+import type { PortAddress } from "./contracts/watcher-child.js"
 import type { EncodedValue } from "./contracts/runtime-value.js"
 import { join } from "node:path"
 import type { RoutedCall, startWebHost } from "./transport/index.js"
@@ -251,12 +252,15 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     history: workspaces.fileHistory,
     deliveryLagMs: () => watchReadings.lagMs(),
     watchGitDir: (folder, moved) => watchOutsideGitDir(folder, moved, watchBackend),
+    // Where the live watches are the only history (no FSEvents), every one passes through here (`LiveHistory`).
+    ...(!liveHistory && { watcherPort: (at: PortAddress) => watchBackend.serve(at, () => fileEvents.daemonSeen()) }),
     jobs,
     stores: () => {
       const held = cataloguedRows()
       return held.stores ??= harnessStores(held.rows.map((ref) => ref.path))
     },
     children: catalog.childSource,
+    reader: () => catalog.reader(),
     catalogued: () => cataloguedRows().rows,
     running: () => catalog.activity(),
     placement: (conversation) => store?.journalPlacement(conversation),

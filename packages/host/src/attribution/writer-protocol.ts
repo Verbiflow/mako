@@ -13,7 +13,10 @@ import type { Collected } from "./journal-store.js"
 export const WriterSettingsSchema = z.lazy(() => z.object({
   dataRoot: z.string(), userRoot: z.string(), defaultDataRoot: z.string().optional(), label: z.string(), hostPid: z.number().int().positive(),
   home: z.string(), temporary: z.array(z.string()), own: z.array(z.string()),
-  history: z.boolean(), children: z.boolean(), catalogued: z.boolean(), running: z.boolean(), privateReason: z.string().optional(),
+  history: z.boolean(), children: z.boolean(), catalogued: z.boolean(), running: z.boolean(),
+  /** Whether a linked worktree's Git folder can be watched, and whether the watcher child answers the writer itself (`WatcherPort`). */
+  heads: z.boolean(), watcherPort: z.boolean(),
+  privateReason: z.string().optional(),
 }))
 export type WriterSettings = z.infer<typeof WriterSettingsSchema>
 
@@ -21,6 +24,8 @@ export interface WriterContext {
   sessions: readonly CataloguedSession[]
   running: ReturnType<NonNullable<AttributionDeps["running"]>>
   stores: readonly string[]
+  /** Where the catalog's reader listens, while it's a process of its own (`CatalogPort`). */
+  reader?: string
 }
 
 const SessionSchema = z.lazy(() => z.object({ harness: z.string(), nativeId: z.string(), path: z.string(), cwd: z.string().optional(), currentCwd: z.string().optional(), worktrees: z.array(z.object({ path: z.string() })).optional(), updatedAt: z.string().optional(), threadId: z.string().optional(), sessionId: z.string().optional() }))
@@ -32,7 +37,7 @@ const SessionSchema = z.lazy(() => z.object({ harness: z.string(), nativeId: z.s
  */
 export const WriterContextChangeSchema = z.lazy(() => z.union([
   z.object({ same: z.literal(true) }),
-  z.object({ version: z.number().int().positive(), whole: z.boolean(), sessions: z.array(SessionSchema), removed: z.array(z.string()), running: z.record(z.string(), z.object({ status: z.string() })), stores: z.array(z.string()) }),
+  z.object({ version: z.number().int().positive(), whole: z.boolean(), sessions: z.array(SessionSchema), removed: z.array(z.string()), running: z.record(z.string(), z.object({ status: z.string() })), stores: z.array(z.string()), reader: z.string().optional() }),
 ]))
 export type WriterContextChange = z.infer<typeof WriterContextChangeSchema>
 
@@ -49,20 +54,19 @@ export function applyContextChange(held: HeldContext, change: WriterContextChang
   const sessions = change.whole ? new Map<string, WriterContext["sessions"][number]>() : new Map(held.sessions)
   for (const path of change.removed) sessions.delete(path)
   for (const session of change.sessions) sessions.set(session.path, session)
-  return { version: change.version, sessions, context: { sessions: [...sessions.values()], running: change.running, stores: change.stores } }
+  return { version: change.version, sessions, context: { sessions: [...sessions.values()], running: change.running, stores: change.stores, ...(change.reader !== undefined && { reader: change.reader }) } }
 }
-/** Whether a root is a repository, and its Git folder watched by the host: Git itself runs in the writer. */
-export const WriterRepositorySchema = z.lazy(() => z.object({ watchHead: z.boolean() }).nullable())
 export const WriterBooleanSchema = z.boolean()
 export const WriterVoidSchema = z.undefined()
 export const WriterHistoryMarkSchema = z.lazy(() => z.object({ id: z.string(), at: z.string() }))
 export const WriterHistorySchema = z.lazy(() => z.object({ paths: z.array(z.string()), lost: z.array(z.string()), ignored: z.array(z.number()) }))
 export const WriterChildrenSchema = ChildTranscriptsSchema.nullable()
 export const WriterThreadSchema = ThreadSchema.nullable()
-export type WriterHostResult = WriterContextChange | z.infer<typeof WriterRepositorySchema> | null | boolean | undefined | z.infer<typeof WriterHistoryMarkSchema> | z.infer<typeof WriterHistorySchema> | Awaited<ReturnType<ChildSource["children"]>> | Awaited<ReturnType<ChildSource["open"]>>
+export type WriterHostResult = WriterContextChange | null | boolean | undefined | z.infer<typeof WriterHistoryMarkSchema> | z.infer<typeof WriterHistorySchema> | Awaited<ReturnType<ChildSource["children"]>> | Awaited<ReturnType<ChildSource["open"]>>
 
 export interface WriterPorts {
-  context(): Promise<WriterContext>
+  /** The host's context as held here, asked again behind it; `latest` waits for the host's own, for work nothing waits on. */
+  context(latest?: boolean): Promise<WriterContext>
   repository(root: string): Promise<TrackerRepository | null>
   watch: TreeWatcher
   history?: SystemHistory
@@ -126,9 +130,10 @@ export const WriterCommandResults = {
 const Root = z.object({ root: z.string() })
 export const WriterHostRequestSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("context"), have: z.number().int().nonnegative() }),
-  Root.extend({ kind: z.literal("repository") }),
   Root.extend({ kind: z.literal("watch"), subscription: z.number().int() }),
   Root.extend({ kind: z.literal("watch-head"), subscription: z.number().int() }),
+  /** Have the watcher child connect to the writer at `at`, for as long as this writer runs. */
+  z.object({ kind: z.literal("watcher-port"), at: z.object({ address: z.string(), token: z.string() }) }),
   z.object({ kind: z.literal("unwatch"), subscription: z.number().int() }),
   z.object({ kind: z.literal("history-mark") }),
   z.object({ kind: z.literal("history-since"), mark: z.object({ id: z.string(), at: z.string() }), roots: z.array(z.string()), options: z.object({ ignore: z.array(z.string()).optional(), exclude: z.array(z.string()).optional() }).optional() }),
