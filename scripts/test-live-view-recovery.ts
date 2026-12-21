@@ -534,7 +534,7 @@ const window = (id: string) => {
   owner.session = running
   owner.activityAt = Date.now()
   applyLiveBatch({ id, epoch: owner.epoch, revision: ++owner.revision, session: running, requests: owner.requests, activityAt: owner.activityAt,
-    updates: [{ kind: "user", requestId: first.id, text: first.text }] } as never)
+    updates: [{ kind: "user", requestId: first.id, text: first.text }] })
   assert.equal(window(id).session.status, "running")
   assert.equal(window(id).pendingPrompts?.length, 0)
   assert.equal(window(id).activityAt, owner.activityAt, "the new turn isn't quiet since the last one")
