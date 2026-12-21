@@ -207,10 +207,13 @@ export function sendFiles(ids: readonly string[], to: FilesTo): void {
     jobs.set(id, next)
     void inOneTab(id, next.stop.signal, () => carry(held.id, next)).catch((error: Error) => {
       if (!next.stop.signal.aborted) set(id, { standing: { kind: "failed", why: errorMessage({ error }), again: true } })
-    }).finally(() => {
-      if (![...jobs].some(([other, { stop: { signal } }]) => !signal.aborted && isGoing(heldFile(other)))) link?.idle()
-    })
+    }).finally(rest)
   }
+}
+
+/** Once nothing is being sent, what sending held open can close: a file's last call may have opened it again. */
+function rest(): void {
+  if (![...jobs].some(([other, { stop: { signal } }]) => !signal.aborted && isGoing(heldFile(other)))) link?.idle()
 }
 
 const isGoing = (file: HeldFile | undefined) => file?.standing.kind === "preparing" || file?.standing.kind === "sending" || file?.standing.kind === "waiting"
@@ -236,7 +239,7 @@ function stop(id: string): void {
   jobs.delete(id)
   job.stop.abort()
   const known = hashes.get(id)
-  if (known && job.begun && heldFile(id)?.standing.kind !== "there") void link?.send(job.to.owner, { kind: "drop", digest: known.digest }).catch(() => undefined)
+  if (known && job.begun && heldFile(id)?.standing.kind !== "there") void link?.send(job.to.owner, { kind: "drop", digest: known.digest }).catch(() => undefined).finally(rest)
 }
 
 /** The files stop where they are, still attached: what a place change does until the new one is known. */

@@ -56,10 +56,13 @@ let meet: (command: PromptUpload, device: string) => void = () => undefined
 const off = new Set<string>()
 const listeners = new Set<() => void>()
 const changed = () => { for (const listener of listeners) listener() }
+/** Whether the files' own connection is open: each call opens it, as `Gateway.uploads` does, and `idle` lets it rest. */
+let open = false
 files.connectFiles({
   account: "a",
   async send(owner, command) {
     const device = owner.kind === "mac" ? owner.deviceId : owner.threadId
+    open = true
     await new Promise((resolve) => setTimeout(resolve, 1))
     meet(command, device)
     calls.push({ device, command })
@@ -72,7 +75,7 @@ files.connectFiles({
     listeners.add(listener)
     return () => listeners.delete(listener)
   },
-  idle: () => undefined,
+  idle: () => { open = false },
 })
 
 const sent: { conversation: string; id: string; text: string; attachments: PromptAttachment[] }[] = []
@@ -191,6 +194,17 @@ try {
   files.retryFile(fullId)
   await until(() => sent.some((each) => each.id === "m3"), "tried again, the message goes")
   assert.equal(parts(fine.digest).length, before, "the other wasn't sent again")
+
+  // Failed, then taken out once nothing else is going: its computer is told, and the connection rests again after.
+  const stuck = video(3 * PROMPT_CHUNK, "stuck.mov")
+  const stuckId = (await files.holdFile(stuck.file, "draft")).id
+  meet = (command) => { if (command.kind === "plan" && command.digest === stuck.digest) throw new AdmissionRefusedError("This computer needs more space for that file.") }
+  files.sendFiles([stuckId], mac)
+  await until(() => standing(stuckId)?.kind === "failed" && !open, "it fails, and nothing is going")
+  meet = () => undefined
+  files.releaseFiles([stuckId])
+  await until(() => calls.some(({ command }) => command.kind === "drop" && command.digest === stuck.digest), "its computer is told")
+  await until(() => !open, "the connection rests after the drop")
 
   // Taken out part way: its pieces go from the computer now, and the message goes without it.
   const [gone, stays] = [video(9 * PROMPT_CHUNK, "gone.mov"), video(2 * PROMPT_CHUNK, "stays.mov")]
