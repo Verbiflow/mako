@@ -91,7 +91,7 @@ export class FinCollisions {
 
   /**
    * The files `thread` wrote at or after `since`, as held: only while it had a mate, and at most the newest
-   * `FILES_KEPT` files of every writer. What a Fin's start checks its `touches` against (`Agents.startOverlap`).
+   * `FILES_KEPT` files of every writer. What a Fin's start checks its `touches` against (`FinStarts.startOverlap`).
    */
   writtenBy(thread: string, since: number): string[] {
     const files: string[] = []
