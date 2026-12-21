@@ -36,9 +36,10 @@ function outputBytes(file: z.infer<typeof Output>) {
   if (file.previewUrl?.startsWith(prefix)) return Buffer.from(file.previewUrl.slice(prefix.length), "base64")
 }
 
-/** Counts from the existing write transaction. No extra reads to measure depth. */
+/** A file a page proves, resolved before the write that saves both. */
 interface Incoming { account: string; sha: string; name: string; bytes: Uint8Array; mime: string | null; show: boolean }
 
+/** Counts from the existing write transaction. No extra reads to measure depth. */
 export interface SaveStats {
   nativeDecision?: "nativeRetained" | "nativeClipped"
   previousPages?: number
