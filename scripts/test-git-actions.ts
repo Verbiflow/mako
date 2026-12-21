@@ -85,7 +85,7 @@ else if (a === "pr" && b === "view" && /^\\d+$/.test(args[2])) {
   if (!pushed) fail("aborted: you must first push the current branch to a remote")
   const number = 100 + db.pulls.length
   db.pulls.push({ number, repo: repo(), title: flag("--title"), body: flag("--body"), state: "OPEN", isDraft: args.includes("--draft"), url: "https://github.com/o/r/pull/" + number,
-    headRefName: head, baseRefName: flag("--base"), mergeable: "MERGEABLE", reviewDecision: "", statusCheckRollup: [], latestReviews: [] })
+    headRefName: head, headRefOid: pushed.split(/\\s/)[0], baseRefName: flag("--base"), mergeable: "MERGEABLE", reviewDecision: "", statusCheckRollup: [], latestReviews: [] })
   save()
   out("https://github.com/o/r/pull/" + number + "\\n")
 } else if (a === "pr" && b === "edit") {
@@ -102,6 +102,9 @@ else if (a === "pr" && b === "view" && /^\\d+$/.test(args[2])) {
   out(pull)
 } else if (a === "pr" && b === "merge") {
   const pull = db.pulls.find((entry) => entry.number === Number(args[2]))
+  // As GitHub answers a merge pinned to a head the branch has moved past; one that isn't pinned is a bug here.
+  if (!flag("--match-head-commit")) fail("not pinned to a head")
+  if (flag("--match-head-commit") !== pull.headRefOid) fail("GraphQL: Head branch was modified. Review and try the merge again. (mergePullRequest)")
   pull.state = "MERGED"
   db.merged.push(args[3])
   save()
@@ -116,6 +119,7 @@ else fail("unknown command: " + args.join(" "))
 `)
 chmodSync(ghPath, 0o755)
 interface FakePull {
+  headRefOid?: string
   number: number
   repo: string
   title: string
@@ -361,6 +365,21 @@ try {
     const writes = github().calls.filter(call => call.includes("id=PR_fixture"))
     assert.equal(writes.length, 1)
     assert.ok(writes[0]!.includes(`head=${pushed}`))
+    // Without a merge queue, the same: a push while it waits its turn is never merged unread.
+    const checked = github().pulls[0]!.headRefOid
+    let ended: boolean | undefined
+    await assert.rejects(host.run(() => mergePullRequest(project, undefined, undefined, false, {
+      async begin() {
+        setGithub(db => Object.assign(db.pulls[0]!, { headRefOid: "c".repeat(40) }))
+        forgetGitHubReads()
+        return { queue: false }
+      },
+      async end(_pull, _repository, done) { ended = done },
+    })), new RegExp(`^Error: #100 has a newer commit than ${checked}, whose checks were read, so it wasn't merged\\.`))
+    assert.deepEqual([github().merged, github().pulls[0]!.state, ended], [[], "OPEN", false], "nothing merged, and its turn is let go")
+    setGithub(db => Object.assign(db.pulls[0]!, { headRefOid: "" }))
+    await assert.rejects(mergePullRequest(project), /didn't return a valid head commit for #100, so it wasn't merged/)
+    setGithub(db => Object.assign(db.pulls[0]!, { headRefOid: pushed }))
   } finally { await host.stop() }
   const merged = await mergePullRequest(project)
   assert.deepEqual([merged.method, merged.pull.state, github().merged], ["merge", "merged", ["--merge"]])

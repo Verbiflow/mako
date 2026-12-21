@@ -25,7 +25,7 @@ await writeFile(gh, `#!/bin/sh
 case "$1 $2" in
   "--version "*) echo "gh version 2.103.3" ;;
   "api repos/{owner}/{repo}") echo '{"full_name":"acme/shop","html_url":"https://github.com/acme/shop","default_branch":"main"}' ;;
-  "pr view") [ -f "${opened}" ] && echo '{"number":12,"title":"Add the cart","state":"OPEN","isDraft":false,"url":"https://github.com/acme/shop/pull/12","headRefName":"cart","baseRefName":"main","statusCheckRollup":[],"latestReviews":[]}' || exit 1 ;;
+  "pr view") [ -f "${opened}" ] && echo '{"number":12,"title":"Add the cart","state":"OPEN","isDraft":false,"url":"https://github.com/acme/shop/pull/12","headRefName":"cart","headRefOid":"${"a".repeat(40)}","baseRefName":"main","statusCheckRollup":[],"latestReviews":[]}' || exit 1 ;;
   "pr create"|"pr merge"|"pr edit")
     echo "$1 $2 as=\${MAKO_GITHUB_AS:-default}" >> "${calls}"
     case "$(cat "${answer}" 2>/dev/null)" in
