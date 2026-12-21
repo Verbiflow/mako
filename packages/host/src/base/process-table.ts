@@ -91,15 +91,23 @@ export class TableIndex {
   members(record: RunLeader): Row[] {
     const leader = this.byPid.get(record.pid)
     if (leader && leader.startedMs !== record.startedMs) return []
-    const later = (row: Row) => row.startedMs >= record.startedMs
-    const found = new Map((this.byGroup.get(record.pid) ?? []).filter(later).map((row) => [row.pid, row]))
+    return this.under((this.byGroup.get(record.pid) ?? []).filter((row) => row.startedMs >= record.startedMs))
+  }
+
+  /** Every process `row` started, and theirs, as far as their parents still run. */
+  descendants(row: Row): Row[] {
+    return this.under([row]).slice(1)
+  }
+
+  private under(from: readonly Row[]): Row[] {
+    const found = new Map(from.map((row) => [row.pid, row]))
     const queue = [...found.values()]
     for (let at = 0; at < queue.length; at += 1)
       for (const child of this.byParent.get(queue[at]!.pid) ?? [])
         // A child starts after its parent. One that started before the process now under its parent's pid is an
         // orphan of that pid's last holder (Windows keeps a dead parent's pid on its children, and reuses pids), not
         // this run's.
-        if (later(child) && child.startedMs >= queue[at]!.startedMs && !found.has(child.pid)) {
+        if (child.startedMs >= queue[at]!.startedMs && !found.has(child.pid)) {
           found.set(child.pid, child)
           queue.push(child)
         }

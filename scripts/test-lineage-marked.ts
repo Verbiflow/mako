@@ -5,8 +5,8 @@ import { processTable } from "@mako/host/base/process-lineage"
 
 /*
  * Runs an agent's shell started, found by lineage from the harness process the host started (`lineageMarked`), with
- * real processes: on macOS 26 `ps -E` shows no process's environment, its user's own included, so the
- * `MAKO_SESSION_ID` marker alone found nothing and `AgentRuns` never saw a run a Thread's shell started. A "harness"
+ * real processes: on macOS 26 `ps -E` hides the environment of Apple's own programs (`/bin/sh`, `/bin/sleep`), so the
+ * `MAKO_SESSION_ID` marker alone misses a run whose processes are theirs and `AgentRuns` never saw it. A "harness"
  * leads its own group and starts an "agent CLI" child and an orphan its shell left behind that keeps
  * the group; each is marked with the harness's Session, and a process outside it isn't.
  */
