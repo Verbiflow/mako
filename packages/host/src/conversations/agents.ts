@@ -100,7 +100,6 @@ import { createHash, randomUUID } from "node:crypto"
 import { TreeEvidenceAskSchema, sameTreeEdge, noticeIdOf, treeNoticeIdentity, TreeEdgeSchema, TreeNoticeDeliverySchema, treeEdgeRefusalText, type TreeEdgeAsk } from "@mako/protocol/tree-notices"
 import { ApexCloudFinCallSchema, ApexFinCallSchema } from "@mako/protocol/apex-cloud"
 import { apiRunUnreachable, ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
-import { boundTreeOf, turnKey } from "./api-runs.js"
 import { agoWords, placeWords, type AccountApex } from "./apex-mail.js"
 import { pullStandingOutcome, pullWakeNote } from "../contracts/pull-waits.js"
 import { localWords } from "@mako/protocol/computer-words"
@@ -109,23 +108,19 @@ import { AFTER_LIST, AFTER_READ, AFTER_WAIT_TIMEOUT, FINS_WAKE, unchangedNext } 
 import type { Apexes } from "./apexes.js"
 import { apexDescription, descriptionParts, type ApexStandingLines, type ApexStart } from "../contracts/apexes.js"
 import type { AgentsDeps, Delivered, FinChoices, OtherApexRef } from "./agent-deps.js"
-import { type AfterRef, type Apex, type CloudAway, HERE, type LeadTuning, parseQueued, placeOf, queuedLead, type QueuedStart, startRecord, type StartRecord, type Tuned } from "./queued-starts.js"
+import { type AfterRef, type Apex, type CloudAway, HERE, parseQueued, placeOf, queuedLead, type QueuedStart, startRecord, type StartRecord, type Tuned } from "./queued-starts.js"
 import { answeredBy, answeredTurns, cutBrief, handedOver, isTurnWaitNote, madePaused, makoSent, pausedForFin, sentAs, settingsIn, type SteerDelivered, takenAs, TURN_WAIT_ACTOR } from "./fin-requests.js"
 import { type Answerer, APEX_ANSWER_MS, CUT_CONTINUE, CUT_OPTIONS, CUT_STOP, cutOf, cutReportId, nativeAsk, passedId, permissionAnswer, personOnly, personsId, sameWords } from "./fin-asks.js"
 import { cloudWords, firstLine, offered, refuse, stopReason, unknownFin, waitingAhead } from "./fin-words.js"
 import { FinIndex } from "./fin-index.js"
 import { FINISHED_CLOSE_MS, FinStates } from "./fin-states.js"
 import { FinRows } from "./fin-rows.js"
+import { ACCEPT_HINT, FinCallers, NOT_ACCEPTING_HERE, placingKey } from "./fin-callers.js"
 
 /** The standing line of the person's rules for where each Fin runs (`finPolicyNote`), among Mako's note's. */
 export const FIN_ROUTING_LINE = "fin-routing"
 const NO_FIN_ROUTING = "The person has no rules now for where each Fin runs: any you read before no longer apply."
 
-/** Why a device takes no Fin of an API run's tree when its switch is off, and the one action that changes it. */
-const NOT_ACCEPTING_HERE = "this device doesn't accept API runs"
-/** Where a start placed here keeps the API run binding it carried until its Fin is launched (`ThreadStore.keepApiRun`). */
-const placingKey = (op: string) => `placing:${op}`
-const ACCEPT_HINT = " The person turns Accept API runs on for it in Settings › Devices."
 /** How long `agents_move` holds its answer for the switch to settle: within the door's window, and a failure later reports. */
 const MOVE_WAIT_MS = 20_000
 /** The Shiver check-in's wait ID seed (`turn_waits.id`), as stored since before the Shiver was named: kept for its stored IDs. */
@@ -274,17 +269,6 @@ const OWN_CHANGES_MS = 30 * 60_000
 const OVERLAP_RETRY_MS = 15 * 60_000
 /** Keys held for that per conversation: past it the oldest goes. */
 const OVERLAP_RETRIES_KEPT = 32
-
-/**
- * The most access a Fin started from another device runs at on a device: the person's decision of 2026-11-06 (B2, "Auto
- * edits, Full by choice"). Full by choice comes with the per-device ceiling's Settings, a later slice, which replaces
- * this constant; until then no placed Fin of the person's own Threads runs on full on a device, so an Apex on another
- * device never grants a Fin's approvals there: the person does, in the Fin's own Thread. Two Fins are not held to it
- * (decided 2026-12-08): one on a cloud machine the account made for it alone, which nothing else of the person's shares,
- * runs at its lead's access; and an API run's, on a device that accepts API runs, at the run's own access as the
- * account says it (`AgentsDeps.apiRunBound`), at most its lead's.
- */
-const PLACED_CEILING: AccessTier = "auto"
 
 /** The most one Fin's message to a sibling may hold when it goes by their lead's device, in a report. */
 const PEER_CHARS = 8_000
@@ -478,18 +462,6 @@ export class Agents implements AgentOperations, ConversationChildren {
   private readonly inflight = new Map<string, Promise<AgentsAnswered | AgentRefused>>()
   /** What each `agents_send` key delivered, so a retry answers the same. */
   private readonly sent = new Map<string, AgentsSent>()
-  /**
-   * The callers of the calls the account relayed for an Apex in the cloud (`relayed`), made here, never read from a
-   * call: only these resolve their Fins by their Apex's Thread and Session alone, whatever device the Fin's edge names.
-   */
-  private readonly relayedCallers = new WeakSet<ApexCaller>()
-  /**
-   * A placed start's lead of an API run's tree, at the run's own access as the account says it (`checkedBound`): it
-   * places its Fin at that access, in place of this device's ceiling for the person's own leads.
-   */
-  private readonly boundCallers = new WeakMap<ApexCaller, AccessTier>()
-  /** A placed start's lead's harness and model where it runs (`AgentsPlaceInput.lead`), for its Fin's model here. */
-  private readonly leadTunings = new WeakMap<ApexCaller, LeadTuning>()
   /** By child: records of a moved Apex's Fins that came with it, waiting for its Thread to be in this store (`adoptTree`). */
   private readonly treeArriving = new Map<string, { edge: ThreadParent; questions: Report[] }>()
   /** Messages between the person's top-level Threads, here and through the account (`ApexMessages`). */
@@ -613,6 +585,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   private readonly index: FinIndex
   private readonly states: FinStates
   private readonly rows: FinRows
+  private readonly callers: FinCallers
 
   constructor(deps: AgentsDeps) {
     this.deps = deps
@@ -644,9 +617,9 @@ export class Agents implements AgentOperations, ConversationChildren {
       queuedDelivery: (conversation, name, ready, why) => this.queuedDelivery(conversation, name, ready, why),
       filesFrom: (sender, paths) => this.filesFrom(sender, paths),
       steerInto: (conversation, name, request, text, attachments) => this.steerInto(conversation, name, request, text, attachments),
-      bindingOf: (apex) => this.bindingOf(apex),
-      apiRunRefusalFor: (bound, target) => this.apiRunRefusalFor(bound, target),
-      apiRunHandRefusal: (bound, name) => this.apiRunHandRefusal(bound, name),
+      bindingOf: (apex) => this.callers.bindingOf(apex),
+      apiRunRefusalFor: (bound, target) => this.callers.apiRunRefusalFor(bound, target),
+      apiRunHandRefusal: (bound, name) => this.callers.apiRunHandRefusal(bound, name),
       otherApexNamed: (caller, ref) => this.otherApexNamed(caller, ref),
       continueCrashed: (conversation, who) => this.continueCrashed(conversation, who),
     })
@@ -971,6 +944,15 @@ export class Agents implements AgentOperations, ConversationChildren {
         restate: (edge) => this.restate(edge),
         watchRoom: () => this.watchRoom(),
         queuedOf: (thread) => this.queuedOf(thread),
+      },
+    })
+    this.callers = new FinCallers({
+      ...shared,
+      places: this.places,
+      index: this.index,
+      states: this.states,
+      engine: {
+        adoptArriving: (claiming) => this.adoptArriving(claiming),
       },
     })
   }
@@ -1416,13 +1398,13 @@ export class Agents implements AgentOperations, ConversationChildren {
         const allowed = ceiling && childAccess(ceiling, edge.asked.access)
         for (const id of this.index.conversationsOfThread(child)) {
           const tier = this.states.tierOfConversation(id)
-          if (!allowed || !tier || !childAccess(allowed, tier) || !childAccess(this.placedCeiling(), tier))
+          if (!allowed || !tier || !childAccess(allowed, tier) || !childAccess(this.callers.placedCeiling(), tier))
             throw new Error("Check the access granted to " + edge.name + " before moving it.")
         }
       }
       if (following) {
         if (edge.remote?.source?.account !== source || edge.remote.device !== device || store.execution(edge.parentSession)?.state !== "elsewhere" ||
-            !childAccess(this.placedCeiling(), edge.remote.access)) throw new Error(changed)
+            !childAccess(this.callers.placedCeiling(), edge.remote.access)) throw new Error(changed)
       } else if (!this.canRoute(edge)) throw new Error(changed)
       if (edges.children(child).some((entry) => entry.closedAt === undefined) || this.queuedOf(child).length || starts.has(child))
         throw new Error(`${edge.name} leads other Fins. Move only the parent while they work.`)
@@ -1470,14 +1452,14 @@ export class Agents implements AgentOperations, ConversationChildren {
     const local = this.localFins(thread)
     const tree = this.deps.tree
     const account = tree?.source?.()
-    const ceiling = this.placedCeiling()
+    const ceiling = this.callers.placedCeiling()
     const tiers = new Map(local.map((edge) => [edge.op, this.states.tierOf(this.index.apexOfEdge(edge))]))
     const changed = "The Thread’s Fins changed during the move. Try moving it again."
     const valid = () => {
       if (this.stopped || this.queuedOf(thread).length || [...this.starts.values()].some((start) => start.thread === thread)) throw new Error(changed)
       const current = this.localFins(thread)
       if (current.length !== local.length || current.some((edge, index) => edge.op !== local[index]?.op || edge.child !== local[index]?.child || !this.canRoute(edge))) throw new Error(changed)
-      if (current.length && (tree?.source?.() !== account || this.placedCeiling() !== ceiling ||
+      if (current.length && (tree?.source?.() !== account || this.callers.placedCeiling() !== ceiling ||
         current.some((edge) => tiers.get(edge.op) !== this.states.tierOf(this.index.apexOfEdge(edge))))) throw new Error(changed)
       const pending = current.length ? this.store()?.pendingActionThreads() : undefined
       if (pending && (pending.has(thread) || current.some((fin) => pending.has(fin.child)))) throw new Error("Resolve this Thread’s pending Fin actions before moving it.")
@@ -1684,7 +1666,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   private sharedFor(apex: Apex, input: AgentsStartInput, here: boolean): string {
     const about = [input.brief.objective, ...(input.brief.packet?.decisions ?? []), ...(input.brief.packet?.rejected ?? []), ...(input.brief.boundaries ?? []), ...(input.brief.doneWhen ?? []), ...(input.touches ?? [])].join("\n")
     const notes = this.deps.notes
-    const after = new Set((input.after ?? []).flatMap((ref) => this.resolve(apex, ref, false)?.child ?? []))
+    const after = new Set((input.after ?? []).flatMap((ref) => this.callers.resolve(apex, ref, false)?.child ?? []))
     const siblings = this.store()!.edges().children(apex.thread).flatMap((edge): SiblingFacts[] => {
       const waited = after.has(edge.child)
       const ended = this.states.stateOf(edge).kind === "ended"
@@ -1827,8 +1809,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     const placed = store?.journalPlacement(conversation)
     if (!store || !placed) return { refused: "unavailable", why: "That conversation isn't a Thread here." }
     const apex: Apex = { session: placed.session, thread: placed.thread, conversation }
-    const from = this.resolve(apex, input.from, false)
-    const to = this.resolve(apex, input.to, false)
+    const from = this.callers.resolve(apex, input.from, false)
+    const to = this.callers.resolve(apex, input.to, false)
     if (!from) return unknownFin(input.from)
     if (!to) return unknownFin(input.to)
     const was = this.index.conversationOf(from.child)
@@ -1876,7 +1858,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!store || !placed) return { refused: "unavailable", why: "That conversation isn't a Thread here." }
     const owner = store.execution(placed.session)
     if (owner?.state !== "here") return { refused: "conflict", why: "Write where this Thread now runs." }
-    const edge = this.resolve({ session: placed.session, thread: placed.thread, conversation }, input.to, false)
+    const edge = this.callers.resolve({ session: placed.session, thread: placed.thread, conversation }, input.to, false)
     if (!edge) return unknownFin(input.to)
     if (!input.text.trim() && !input.attachments?.length) return { refused: "conflict", why: "A message needs words or an attachment." }
     // A reviewed note names a direct child by ID. Never fall back to a reused name or another level.
@@ -2183,7 +2165,7 @@ export class Agents implements AgentOperations, ConversationChildren {
    * same key, while the first is still deciding or launching, joins its answer rather than starting again.
    */
   private admitOnce(caller: AgentCaller, input: AgentsStartInput, prepared?: { source: CommittedFinSource; root: string }, placed?: { rules?: PlacedRules; shared?: string; files?: CarriedFile[] }): Promise<AgentsStartResult> {
-    const apex = this.apexOf(caller)
+    const apex = this.callers.apexOf(caller)
     if ("refused" in apex) return Promise.resolve(apex)
     if (prepared) { apex.source = prepared.source; apex.sourceRoot = prepared.root }
     if (placed?.rules && apex.away) apex.away.rules = placed.rules
@@ -2495,7 +2477,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const op = `start:${apex.session}:${input.clientKey}`
     // Asked by a turn answering an API run's message: the start keeps that binding, so it launches bound even after the
     // turn ends.
-    const turnBound = this.apiRunOf(apex.thread) ? undefined : this.bindingOf(apex)
+    const turnBound = this.callers.apiRunOf(apex.thread) ? undefined : this.callers.bindingOf(apex)
     if (turnBound) store.keepApiRun(placingKey(op), turnBound)
     const bounds = touchesRefusal(input)
     if (bounds) return refuse(op, "conflict", bounds)
@@ -2679,7 +2661,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
     const { target, where } = resolved
     // An API run's tree goes only where its key allows, and to a device only while it accepts API runs.
-    const unreachable = await this.apiRunRefusalFor(store.apiRun(placingKey(op)) ?? this.bindingOf(apex), target)
+    const unreachable = await this.callers.apiRunRefusalFor(store.apiRun(placingKey(op)) ?? this.callers.bindingOf(apex), target)
     if (unreachable) return refuse(op, "place-unavailable", `${unreachable} Leave place out to start it here.`)
     const name = placeName(target)
     const offers = cloud ? { harnesses: await cloud.harnesses() } : await places.capabilities(target, where)
@@ -2892,9 +2874,9 @@ export class Agents implements AgentOperations, ConversationChildren {
       // The person's own instruction files go only to a cloud Fin's machine, and only once they said so.
       ...cloudAway && await this.homeToPlace(),
       // An API run's tree stays bound wherever its Fins run: the place keeps it for this Fin and every Fin under it.
-      ...this.boundToPlace(apex, op),
+      ...this.callers.boundToPlace(apex, op),
       // Its lead's model, which a Fin on its harness that names none runs on there as it would here.
-      ...this.leadToPlace(apex),
+      ...this.callers.leadToPlace(apex),
     })
     if ("lost" in placed) {
       // Asked again only once that device answers what it offers: until then nothing is known of it.
@@ -3442,7 +3424,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   private afterOf(apex: Apex, refs: readonly string[], needs?: FinRequirement[]): AfterRef[] | AgentRefused {
     const found = new Map<string, AfterRef>()
     for (const ref of refs) {
-      const edge = this.resolve(apex, ref, false)
+      const edge = this.callers.resolve(apex, ref, false)
       if (edge) {
         const state = this.states.stateOf(edge)
         if (state.kind === "ended" && state.outcome !== "done")
@@ -3456,7 +3438,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       found.set(spawn.spawn.op, { name: spawn.queued.input.name ?? spawn.queued.input.title ?? name, op: spawn.spawn.op })
     }
     if (!needs) return [...found.values()]
-    const gates = bindGates(needs, name => this.resolve(apex, name, false), this.store()!, Boolean(this.deps.readPull))
+    const gates = bindGates(needs, name => this.callers.resolve(apex, name, false), this.store()!, Boolean(this.deps.readPull))
     if ("refused" in gates) return gates
     for (const ref of gates) found.delete(ref.gate.child)
     return [...gates, ...found.values()]
@@ -3555,7 +3537,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   async link(caller: AgentCaller, input: AgentsLinkInput): Promise<AgentsLinkResult> {
-    const apex = this.apexOf(caller)
+    const apex = this.callers.apexOf(caller)
     if ("refused" in apex) return apex
     let process: Awaited<ReturnType<AgentRuns["processOf"]>>
     if (input.pid !== undefined) {
@@ -3589,7 +3571,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   async list(caller: AgentCaller, input: AgentsListInput): Promise<AgentsListResult> {
-    const apex = this.apexOf(caller)
+    const apex = this.callers.apexOf(caller)
     if ("refused" in apex) return apex
     if (input.scope === "threads") return this.threadsMatching(apex, input.query)
     if (input.scope === "shiver" || input.scope === LEGACY_SHIVER_SCOPE) return this.shiverOf(apex, input.ended === true)
@@ -3605,7 +3587,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const began = this.now()
     const visit = (parent: string, under?: string) => {
       for (const edge of store.edges().children(parent)) {
-        if (apex.away && !this.visibleToParent(apex, edge)) continue
+        if (apex.away && !this.callers.visibleToParent(apex, edge)) continue
         const facts = input.scope === "all" || input.ended ? undefined : this.unlisted(edge, began, actions)
         if (facts) dropped.push({ child: edge.child, facts })
         else strips.push(this.strip(edge, under, actions))
@@ -3714,7 +3696,7 @@ export class Agents implements AgentOperations, ConversationChildren {
    * transcript read and no provider asked: a conversation memory doesn't hold is counted in `spend.unread`.
    */
   async status(caller: AgentCaller, input: AgentsStatusInput): Promise<AgentsStatusResult> {
-    const apex = this.apexOf(caller)
+    const apex = this.callers.apexOf(caller)
     if ("refused" in apex) return apex
     const store = this.store()!
     const now = this.now()
@@ -3946,7 +3928,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   async read(caller: AgentCaller, input: AgentsReadInput): Promise<AgentsReadResult> {
-    const apex = this.apexOf(caller)
+    const apex = this.callers.apexOf(caller)
     if ("refused" in apex) return apex
     if (input.child.startsWith("start:")) {
       if (apex.away || Object.keys(input).some(key => key !== "child"))
@@ -3977,7 +3959,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (saved && (apex.away || input.search !== undefined || input.snapshot !== undefined || input.offset !== undefined || input.limit !== undefined))
       return { refused: "conflict", why: "Saved records require the original parent Session and exact cloud Fin ID." }
     const store = this.store()!
-    let edge = saved ? store.edges().of(input.child) : this.resolve(apex, input.child, true)
+    let edge = saved ? store.edges().of(input.child) : this.callers.resolve(apex, input.child, true)
     let evidence: string | undefined
     if (saved) {
       if (!edge || edge.parent !== apex.thread || edge.parentSession !== apex.session || edge.placed?.target.kind !== "cloud")
@@ -4082,7 +4064,7 @@ export class Agents implements AgentOperations, ConversationChildren {
    * never its transcript, its questions or its follow-ups, which are its lead's.
    */
   private readSibling(apex: Apex, input: AgentsReadInput): AgentsReadResult | undefined {
-    const mate = this.siblingIn(apex, input.child)?.edge
+    const mate = this.callers.siblingIn(apex, input.child)?.edge
     if (!mate) return undefined
     if (input.view === "transcript" || input.search !== undefined || input.report !== undefined || input.afterAsk !== undefined || input.afterAction !== undefined)
       return { refused: "access", why: `fin:${mate.name} is another ${FIN_WORD} of your lead: you read its last result (agents_read with child alone). Ask it for the rest with agents_send, for what only it has.` }
@@ -4118,7 +4100,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   async report(caller: AgentCaller, input: AgentsReportInput): Promise<AgentsReportResult> {
-    const apex = this.apexOf(caller)
+    const apex = this.callers.apexOf(caller)
     if ("refused" in apex) return apex
     const edge = this.store()!.edges().of(apex.thread)
     if (!edge) return { refused: "no-parent", why: `This Thread has no lead: agents_report is for a ${FIN_WORD}, a Thread another one started.` }
@@ -4174,11 +4156,11 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
     // Progress that hands work to another Fin of its Apex, said so (`handoff`, or `fin:<name>`), is a handoff: the Apex
     // has to act on it, so it wakes. A Fin merely mentioned ("waiting on loop-holds' PR") is progress.
-    const handedTo = input.handoff ? this.siblingOf(edge, input.handoff.to) : undefined
+    const handedTo = input.handoff ? this.callers.siblingOf(edge, input.handoff.to) : undefined
     // Its siblings are on its lead's device, which alone knows them.
     if (input.handoff && !handedTo && edge.remote && input.status === "progress") report.handoff = { to: finName(input.handoff.to) }
     else if (input.handoff && !handedTo) return { refused: "unknown-child", why: `No other ${FIN_WORD} of your lead is ${input.handoff.to}: handoff names one by its name or Thread. agents_list with scope shiver lists them.` }
-    const handed = handedTo ?? (input.status === "progress" ? this.siblingNamed(edge, `${input.summary}\n${input.action ?? ""}`, input.waitingOn) : undefined)
+    const handed = handedTo ?? (input.status === "progress" ? this.callers.siblingNamed(edge, `${input.summary}\n${input.action ?? ""}`, input.waitingOn) : undefined)
     if (handed && input.status === "progress") report.handoff = { to: handed.name, child: ThreadIdSchema.parse(handed.child) }
     // Progress that first waits on a review or on the person waits on what its Apex arranges or passes on: it wakes
     // the Apex once. Every wait named since its last result or question counts as said, so narrating one again,
@@ -4199,9 +4181,9 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   /** Silent disposition of ordinary follow-through; native questions/approvals remain in answer(). */
   async settle(caller: AgentCaller, input: AgentsSettleInput): Promise<AgentsSettleResult> {
-    const apex = this.apexOf(caller)
+    const apex = this.callers.apexOf(caller)
     if ("refused" in apex) return apex
-    const edge = this.resolve(apex, input.to, false)
+    const edge = this.callers.resolve(apex, input.to, false)
     if (!edge) return unknownFin(input.to)
     if (apex.away || edge.placed || edge.remote) return { refused: "unsupported", why: "Exact action disposition across devices needs negotiated ownership; resolve on its local owning host." }
     const target = ReportActionTargetSchema.safeParse(input.target)
@@ -4224,7 +4206,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       if ("late" in ended) return { refused: "conflict", why: `${ended.late} Nothing changed.` }
     }
     if (disposition.kind === "dispatch" || disposition.kind === "handoff") {
-      const next = this.resolve(apex, disposition.to, false)
+      const next = this.callers.resolve(apex, disposition.to, false)
       const there = next && this.index.conversationOf(next.child)
       const requestId = disposition.request
       const request = there ? sentAs(this.deps.live.snapshot(there)?.requests ?? [], requestId) : undefined
@@ -4280,12 +4262,12 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   async send(caller: AgentCaller, input: AgentsSendInput): Promise<AgentsSendResult> {
     const began = performance.now()
-    const apex = this.apexOf(caller)
+    const apex = this.callers.apexOf(caller)
     if ("refused" in apex) return apex
     if (input.to.startsWith(APEX_PREFIX) || input.to.startsWith(THREAD_PREFIX)) return this.messages.sendToApex(apex, input, began)
-    const edge = this.resolve(apex, input.to, false)
+    const edge = this.callers.resolve(apex, input.to, false)
     if (!edge) {
-      const sibling = this.siblingIn(apex, input.to)
+      const sibling = this.callers.siblingIn(apex, input.to)
       if (sibling) return this.sendToSibling(apex, sibling.own, sibling.edge, input, began)
       const own = this.store()!.edges().of(apex.thread)
       return own?.remote && input.to.startsWith("fin:") ? this.sendPeerUp(own, input) : unknownFin(input.to)
@@ -4476,7 +4458,7 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   /** A relayed call's operation, read by its own schema, as its caller's on this host's own socket. */
   private relayedOperation(channel: ApexFinRelayed["channel"], caller: ApexCaller, asked: AgentsListInput | AgentsReadInput | AgentsSendInput | AgentsAnswerInput | AgentsStopInput): Promise<object> {
-    this.fromAccount(caller)
+    this.callers.fromAccount(caller)
     switch (channel) {
       case "mako:agents-list":
         // SAFETY: read by `mako:agents-list`'s own schema just above.
@@ -4504,11 +4486,11 @@ export class Agents implements AgentOperations, ConversationChildren {
    */
   async answer(caller: AgentCaller, input: AgentsAnswerInput): Promise<AgentsAnswerResult> {
     const began = performance.now()
-    const apex = this.apexOf(caller)
+    const apex = this.callers.apexOf(caller)
     if ("refused" in apex) return apex
     // A surviving supervisor may answer only the retained, public decision it inherited. It cannot
     // approve a tool, address a helper by a possibly repeated name, or redirect its work.
-    const direct = this.resolve(apex, input.to, false)
+    const direct = this.callers.resolve(apex, input.to, false)
     const edge = direct ?? this.store()!.edges().of(input.to)
     if (!edge) return unknownFin(input.to)
     const op = `answer:${apex.session}:${input.clientKey}`
@@ -4573,7 +4555,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       this.limitMoves.noticeChanged(edge)
       return { answered: "person", child: input.fin, name: edge?.name ?? "Usage" }
     }
-    const edge = this.resolve({ session: placed.session, thread: placed.thread, conversation }, input.fin, true)
+    const edge = this.callers.resolve({ session: placed.session, thread: placed.thread, conversation }, input.fin, true)
     if (!edge) return unknownFin(input.fin)
     const op = `respond:${input.request}`
     const repeat = this.repeatOf(edge, op, input.ask)
@@ -5131,11 +5113,11 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   async stop(caller: AgentCaller, input: AgentsStopInput): Promise<AgentsStopResult> {
-    const apex = this.apexOf(caller)
+    const apex = this.callers.apexOf(caller)
     if ("refused" in apex) return apex
     const store = this.store()!
     const why = input.reason ?? `${STARTED_IT} stopped it`
-    const one = input.child === "all" ? undefined : this.resolve(apex, input.child, false)
+    const one = input.child === "all" ? undefined : this.callers.resolve(apex, input.child, false)
     if (input.child !== "all" && !one) {
       const name = finName(input.child)
       const under = [...this.starts.values()].find((start) => start.thread === apex.thread && (start.name === name || (!start.name && start.asked === name) || namedUuid(start.op) === input.child))
@@ -5193,7 +5175,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   async turnWait(caller: AgentCaller, input: TurnWaitInput): Promise<TurnWaitResult> {
     const store = this.store()
     if (!store) return { refused: "unavailable", why: "Waits need the Thread store, which didn't open on this host." }
-    const apex = caller.kind === "person" ? undefined : this.apexOf(caller)
+    const apex = caller.kind === "person" ? undefined : this.callers.apexOf(caller)
     if (apex && "refused" in apex) return { refused: "no-thread", why: apex.why }
     if (apex?.conversation && input.conversation && input.conversation !== apex.conversation) return { refused: "not-yours", why: "An agent waits in its own Thread: leave conversation out." }
     const conversation = apex?.conversation ?? input.conversation
@@ -5234,7 +5216,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!placed) throw new Error("Mako doesn't know that conversation here.")
     const caller: AgentCaller = { kind: "agent", session: placed.session }
     const [, wait] = hostCallSchema("mako:turn-wait").parse([caller, JSON.parse(call)])
-    const apex = this.apexOf(caller)
+    const apex = this.callers.apexOf(caller)
     const answer = "refused" in apex ? { refused: apex.refused, why: apex.why } : await this.startWait(caller, apex, { conversation, thread: placed.thread }, wait, true)
     const said = `"${wait.description ?? "your wait"}"`
     if ("refused" in answer) await this.noteFromMako(conversation, namedUuid(`mako wait asked\0${ask}\0refused`), `Mako: the person allowed ${said}, and it couldn't start: ${answer.why}`)
@@ -5384,7 +5366,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       if (item) items.push(item)
       if (!("fin" in on)) continue
       if (!apex) return { refused: "invalid", why: `Wait on a ${FIN_WORD} from its lead's own Thread.` }
-      const edge = this.resolve(apex, on.fin, false)
+      const edge = this.callers.resolve(apex, on.fin, false)
       if (!edge) return { refused: "unknown-fin", why: `${on.fin} isn't a ${FIN_WORD} of this Thread: agents_list names them.` }
       if (edge.closedAt !== undefined || this.states.stateOf(edge).kind === "ended") idle.push(edge.name)
       else items.push({ kind: "fin", fin: edge.child, name: edge.name })
@@ -5583,10 +5565,10 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   async wait(caller: AgentCaller, input: AgentsWaitInput): Promise<AgentsWaitResult> {
-    const apex = this.apexOf(caller)
+    const apex = this.callers.apexOf(caller)
     if ("refused" in apex) return apex
     const store = this.store()!
-    const named = (input.children ?? []).map((child) => ({ child, edge: this.resolve(apex, child, true) }))
+    const named = (input.children ?? []).map((child) => ({ child, edge: this.callers.resolve(apex, child, true) }))
     const missing = named.find(({ edge }) => !edge)
     if (missing) return unknownFin(missing.child)
     const edges = named.length ? named.flatMap(({ edge }) => edge ?? []) : store.edges().children(apex.thread)
@@ -5696,8 +5678,8 @@ export class Agents implements AgentOperations, ConversationChildren {
       return { refused: "unsupported", why: `This device speaks version ${ORCHESTRATION_VERSION} of placing ${FIN_WORD}s and the caller version ${input.version}. Update Mako on ${input.version > ORCHESTRATION_VERSION ? "this device" : "the caller's"}.` }
     const caller: ApexCaller = { kind: "apex", device: input.parent.device, thread: input.parent.thread, session: input.parent.session, ...(input.parent.conversation && { conversation: input.parent.conversation }), access: input.parent.access, ...(input.parent.records === true && { records: true as const }) }
     // A cloud Apex's start, relayed by the account (`relayedCloud`): its device is the account's word.
-    if (relayed) this.fromAccount(caller)
-    const apex = this.apexOf(caller)
+    if (relayed) this.callers.fromAccount(caller)
+    const apex = this.callers.apexOf(caller)
     if ("refused" in apex) return apex
     if (input.op !== `start:${apex.session}:${input.clientKey}`) return { refused: "conflict", why: "A placed start's op is start:{its lead's Session}:{its clientKey}." }
     let source: CommittedFinSource | undefined
@@ -5710,7 +5692,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const kept = store.edges().byOp(input.op)
     if (kept) {
       if (kept.parent !== apex.thread || kept.parentSession !== apex.session || kept.remote?.device !== caller.device ||
-          !this.visibleToParent(apex, kept))
+          !this.callers.visibleToParent(apex, kept))
         return refuse(input.op, "conflict", "That placement belongs to another parent.")
       return kept.source?.sha256 === source?.sha256 ? this.placedAnswer(kept, true) : refuse(input.op, "conflict", "That placement already has a different source.")
     }
@@ -5724,15 +5706,15 @@ export class Agents implements AgentOperations, ConversationChildren {
     // A Fin of an API run's tree: this device must be one its key names that accepts API runs, and the Fin is bound
     // before its harness runs (`launch`), so it and every Fin under it go only where the key allows. Its lead is the
     // person's own Thread on its device, which only that turn's work was bound for, so nothing is kept for it here.
-    let ceiling = this.placedCeiling()
+    let ceiling = this.callers.placedCeiling()
     let runAccess: { key: string } | undefined
     if (input.bound !== undefined) {
       const claimed = ApiRunBoundSchema.safeParse(input.bound).data
       if (!claimed) return refuse(input.op, "conflict", "The API run's binding that came with this start can't be read, so it doesn't start here.")
-      const checked = await this.checkedBound(input.parent, claimed)
+      const checked = await this.callers.checkedBound(input.parent, claimed)
       if ("refused" in checked) return refuse(input.op, "place-unavailable", `${checked.refused}, so a ${FIN_WORD} of the API run (key "${claimed.name}") doesn't start here.`)
       const bound = checked.bound
-      const here = await this.apiRunRefusedHere(bound)
+      const here = await this.callers.apiRunRefusedHere(bound)
       if (here) return refuse(input.op, "place-unavailable", `${capitalized(here)}, so a ${FIN_WORD} of the API run (key "${bound.name}") doesn't start here.${here === NOT_ACCEPTING_HERE ? ACCEPT_HINT : ""}`)
       // Kept by the start's op, so a start that waits for room here, even past a restart, launches bound.
       store.keepApiRun(placingKey(input.op), bound)
@@ -5741,12 +5723,12 @@ export class Agents implements AgentOperations, ConversationChildren {
         ceiling = checked.access
         runAccess = { key: bound.name }
         // Its lead places it at that access: `admitOnce` resolves the lead again (`apexAway`).
-        this.runsAt(caller, checked.access)
+        this.callers.runsAt(caller, checked.access)
       }
     }
     // Its lead's model, held to this device's catalog when its model is decided (`tuningOf`).
     const lead = input.lead && SessionSettingsSchema.safeParse(input.lead.settings).data
-    if (input.lead && lead?.model) this.ledWith(caller, { harness: input.lead.harness, settings: lead })
+    if (input.lead && lead?.model) this.callers.ledWith(caller, { harness: input.lead.harness, settings: lead })
     const asked = childAccess(input.parent.access, input.access)
     if (!asked) return refuse(input.op, "access", `A ${FIN_WORD} runs at most at its lead's access: its lead is on ${input.parent.access}, so ${input.access} is refused.`)
     const access = childAccess(ceiling, asked) ?? ceiling
@@ -5838,8 +5820,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (input.version !== ORCHESTRATION_VERSION)
       return { refused: "unsupported", why: `This device speaks version ${ORCHESTRATION_VERSION} of placing ${FIN_WORD}s and the caller version ${input.version}. Update Mako on ${input.version > ORCHESTRATION_VERSION ? "this device" : "the caller's"}.` }
     const caller: ApexCaller = { kind: "apex", device: input.parent.device, thread: input.parent.thread, session: input.parent.session, ...(input.parent.conversation && { conversation: input.parent.conversation }), access: input.parent.access }
-    if (relayed) this.fromAccount(caller)
-    const apex = this.apexOf(caller)
+    if (relayed) this.callers.fromAccount(caller)
+    const apex = this.callers.apexOf(caller)
     if ("refused" in apex) return apex
     if (!input.op.startsWith(`start:${apex.session}:`)) return { refused: "conflict", why: "A stop names its lead's own start: start:{its lead's Session}:{its clientKey}." }
     store.cancelStart(input.op, this.now())
@@ -6108,7 +6090,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const files = apex.away ? arrivedFiles(apex.away.files) : await this.filesFrom(apex, input.files)
     if ("refused" in files) return refuse(op, "conflict", files.refused)
     // An API run's work is bound before its harness runs: the binding a placed start carried, or its lead's.
-    const bound = store.apiRun(placingKey(op)) ?? this.bindingOf(apex)
+    const bound = store.apiRun(placingKey(op)) ?? this.callers.bindingOf(apex)
     const options: LiveStartOptions = {
       conversationId,
       ...(bound && { apiRun: bound }),
@@ -6178,7 +6160,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       return undefined
     })) || { models: [] }
     // An Apex elsewhere counts as one here does: by its harness and model there, as its placed start said them.
-    const lead = this.leadTuning(apex)
+    const lead = this.callers.leadTuning(apex)
     const apexSettings = lead?.harness === harness ? lead.settings : undefined
     const decided = resolveFinTuning({
       label: this.deps.harnessLabel(harness),
@@ -8339,98 +8321,6 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   // ── Who and where ──
 
-  /** A routed Fin still belongs to the same Session, under the same device grant. */
-  private visibleToParent(apex: Apex, edge: ThreadParent): boolean {
-    if (!apex.away) return true
-    if (edge.remote?.source) {
-      const store = this.store()
-      if (!store?.thread(edge.child)?.sessions.every((session) => store.execution(session)?.state === "here")) return false
-      const execution = store.execution(edge.parentSession)
-      if (this.deps.tree?.source?.() !== edge.remote.source.account || edge.parentSession !== apex.session || execution?.state !== "elsewhere") return false
-      // A direct move names the account device separately from its store. After a cloud take, movedOn
-      // records the account device itself, at a newer generation than the machine that ran the parent.
-      if (edge.remote.device.startsWith("t-") && execution.owner.kind === "device")
-        return !apex.away.relayed && execution.owner.device === apex.away.device
-      return edge.remote.device === apex.away.device
-    }
-    return apex.away.relayed ? edge.parentSession === apex.session : edge.remote?.device === apex.away.device
-  }
-
-  private apexOf(caller: AgentCaller): Apex | AgentRefused {
-    const store = this.store()
-    if (!store) return { refused: "unavailable", why: `${FIN_WORD}s need the Thread store, which didn't open.` }
-    // A moved Apex's Fins whose records came before its Thread did: kept now it's here, before its first call finds none.
-    this.adoptArriving()
-    if (caller.kind === "apex") return this.apexAway(caller)
-    if (caller.kind !== "agent")
-      return { refused: "no-parent", why: `Only a Thread's agent leads ${FIN_WORD}s: call it from a Thread's mako tools, or from its shell, where MAKO_SESSION_ID names it.` }
-    const session = SessionIdSchema.safeParse(caller.session)
-    const placed = session.success ? store.sessionPlacement(session.data) : undefined
-    if (!placed) return { refused: "no-parent", why: "No Thread has that Session." }
-    if (store.execution(placed.session)?.state !== "here")
-      return { refused: "conflict", why: "This Thread is moving. Manage its Fins where the Thread arrives." }
-    const conversation = this.index.conversationOfSession(placed.session)
-    return { session: placed.session, thread: placed.thread, ...(conversation && { conversation }) }
-  }
-
-  /** The account relayed this caller's call: its word says where the lead runs. */
-  private fromAccount(caller: ApexCaller): void {
-    this.relayedCallers.add(caller)
-  }
-
-  /** This caller's Fins run at an API run's own access. */
-  private runsAt(caller: ApexCaller, access: AccessTier): void {
-    this.boundCallers.set(caller, access)
-  }
-
-  /** What this caller's lead runs on where it is. */
-  private ledWith(caller: ApexCaller, tuning: LeadTuning): void {
-    this.leadTunings.set(caller, tuning)
-  }
-
-  /**
-   * An Apex on another device, calling for the Fins it placed here: its access is at most this device's ceiling for
-   * such Fins, and hearing from it says its device is back, so the notices that waited for it go now.
-   */
-  private apexAway(caller: ApexCaller): Apex | AgentRefused {
-    const thread = ThreadIdSchema.safeParse(caller.thread)
-    const session = SessionIdSchema.safeParse(caller.session)
-    // Relayed by the account for an Apex in the cloud: its device is where the account says it called from, not one of
-    // the account's devices, and its notices go through the account already.
-    const relayed = this.relayedCallers.has(caller)
-    if (!thread.success || !session.success || (!relayed && !z.string().uuid().safeParse(caller.device).success))
-      return { refused: "no-parent", why: `A lead on another device names its device, Thread and Session by their IDs.` }
-    const ceiling = this.boundCallers.get(caller) ?? this.placedCeiling()
-    const lead = this.leadTunings.get(caller)
-    if (!relayed) this.places?.heard(caller.device)
-    return {
-      session: session.data,
-      thread: thread.data,
-      away: { device: caller.device, access: childAccess(ceiling, caller.access) ?? ceiling, ...(caller.conversation && { conversation: caller.conversation }), ...(caller.forwards !== undefined && { forwards: caller.forwards }), ...(caller.epoch !== undefined && { epoch: caller.epoch }), ...(caller.records && { records: true as const }), ...(relayed && { relayed: true as const }), ...(lead && { lead }) },
-    }
-  }
-
-  private leadToPlace(apex: Apex): Pick<AgentsPlaceInput, "lead"> {
-    const lead = this.leadTuning(apex)
-    return lead ? { lead } : {}
-  }
-
-  /** An Apex's harness and model now: its live conversation's here, or what its placed start said of it elsewhere. */
-  private leadTuning(apex: Apex): LeadTuning | undefined {
-    if (apex.away) return apex.away.lead
-    const harness = apex.conversation ? this.deps.live.session(apex.conversation)?.harness : undefined
-    const settings = harness && apex.conversation ? this.states.settingsOf(apex.conversation) : undefined
-    return harness && settings?.model ? { harness, settings } : undefined
-  }
-
-  /** This Apex as another place hears it call for a Fin it placed there (`ApexCaller`). */
-  private async callerOf(apex: Apex, forwards?: string, epoch?: number): Promise<ApexCaller | AgentRefused> {
-    // A cloud machine has no device of its own: the account relays its calls, and says where they came from itself.
-    const device = this.places?.relays() ? "" : await this.places?.self()
-    if (device === undefined) return { refused: "unavailable", why: `This device isn't signed in to Mako now, so it can't reach the ${FIN_WORD}s it placed elsewhere.` }
-    return { kind: "apex", device, thread: apex.thread, session: apex.session, ...(apex.conversation && { conversation: apex.conversation }), access: this.states.tierOf(apex), ...(forwards !== undefined && { forwards }), ...(epoch !== undefined && { epoch }) }
-  }
-
   /** How a Fin here whose Apex is elsewhere stood when its device last said so. */
   private standingLastSaid(child: string): boolean | undefined {
     return this.standingSaid.get(child)
@@ -8475,7 +8365,7 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   /** One of this Apex's operations on a Fin it placed, answered by the Fin's device (`AgentPlaces.ask`). */
   private async askPlace<Answer extends object>(apex: Apex, edge: ThreadParent, channel: string, input: PlacedAsk, what: string, forwards?: string, epoch?: number): Promise<Answer | AwayRefused> {
-    const caller = await this.callerOf(edge.placed?.routed ? { ...apex, session: edge.parentSession } : apex, forwards, epoch)
+    const caller = await this.callers.callerOf(edge.placed?.routed ? { ...apex, session: edge.parentSession } : apex, forwards, epoch)
     if ("refused" in caller) return caller
     if (!this.places || !edge.placed) return { refused: "unavailable", why: `${edge.name} isn't placed anywhere this device can reach.` }
     let target = edge.placed.target
@@ -8493,15 +8383,6 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
     const passive = target.kind === "cloud" && (channel === "mako:agents-list" || channel === "mako:agents-read")
     return this.places.ask<Answer>(target, channel, caller, input, what, passive, edge.child)
-  }
-
-  /** Another Fin of the caller's Apex: Fins of one Shiver message each other directly. */
-  private siblingIn(caller: Apex, to: string): { own: ThreadParent; edge: ThreadParent } | undefined {
-    const store = this.store()!
-    const own = store.edges().of(caller.thread)
-    if (!own) return undefined
-    const edge = store.edges().children(own.parent).find((each) => each.child !== caller.thread && (each.child === to || each.name === finName(to)))
-    return edge ? { own, edge } : undefined
   }
 
   /**
@@ -8593,7 +8474,7 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   /** On the lead's device: hands a placed Fin's words to the sibling they're for. False when it couldn't, and the lead is told instead. */
   private async passPeerOn(from: ThreadParent, report: Report): Promise<boolean> {
-    const sibling = this.siblingOf(from, report.handoff!.to)
+    const sibling = this.callers.siblingOf(from, report.handoff!.to)
     if (!sibling || (sibling.placed && !await this.takesPeers(sibling))) return false
     const op = `peer:${report.id}`
     const now = this.now()
@@ -8601,48 +8482,6 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!counted.existed && !counted.answers && counted.recent.length >= APEX_SENDS_PER_HOUR) return false
     this.store()!.addFinMessage({ request: namedUuid(op), sender: from.child, thread: sibling.child, at: now })
     return !("refused" in await this.reachPeer(from, sibling, op, report.handoff!.text!, {}, [], performance.now()))
-  }
-
-  /** Another open Fin of `edge`'s Apex, by its name, `fin:<name>` or its Thread. */
-  private siblingOf(edge: ThreadParent, ref: string): ThreadParent | undefined {
-    const name = finName(ref)
-    return this.store()!.edges().children(edge.parent).find((other) => other.child !== edge.child && !edgeStopped(other) && (other.child === ref || other.name === name))
-  }
-
-  /**
-   * Another Fin of `edge`'s Apex a report hands work to in its words: only as `fin:<name>`, the explicit form. A bare
-   * name or a Thread is a mention ("waiting on loop-holds' PR"), not a handoff, and so is one it says it waits for:
-   * "waiting for fin:giver to message me" woke the lead, who told giver to do again what it was doing.
-   */
-  private siblingNamed(edge: ThreadParent, text: string, waitingOn: AgentsReportInput["waitingOn"]): ThreadParent | undefined {
-    const words = text.toLowerCase()
-    const waits = (waitingOn ?? []).flatMap((item) => item.kind === "other" ? [item.text.toLowerCase()] : [])
-    return this.store()!.edges().children(edge.parent).find((other) => {
-      if (other.child === edge.child || edgeStopped(other)) return false
-      const name = `${other.name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9_-])`
-      if (!new RegExp(`(^|[^a-z0-9_-])fin:${name}`).test(words)) return false
-      const awaited = new RegExp(`(^|[^a-z0-9_-])${name}`)
-      return !waits.some((said) => awaited.test(said)) && !new RegExp(`\\b(?:wait(?:s|ing)?|blocked) (?:for|on) (?:[^.,;\\n]*[^a-z0-9_.,;\\n-])?${name}`).test(words)
-    })
-  }
-
-  /** A Fin by its name, `fin:<name>` (`child:<name>` before the names) or its Thread: the Apex's own, or with `deep` a descendant's. */
-  private resolve(apex: Apex, ref: string, deep: boolean): ThreadParent | undefined {
-    const store = this.store()!
-    const name = finName(ref)
-    const look = (parent: string, depth: number): ThreadParent | undefined => {
-      // An Apex on another device has only the Fins that device placed here; one in the cloud, relayed by the account,
-      // those its Session placed, wherever it ran then.
-      const children = store.edges().children(parent).filter((edge) => depth > 0 || this.visibleToParent(apex, edge))
-      const found = children.find((edge) => edge.child === ref || edge.name === name)
-      if (found || !deep || depth > 64) return found
-      for (const edge of children) {
-        const below = look(edge.child, depth + 1)
-        if (below) return below
-      }
-      return undefined
-    }
-    return look(apex.thread, 0)
   }
 
   /**
@@ -8780,7 +8619,7 @@ export class Agents implements AgentOperations, ConversationChildren {
    * for its harness, if one does; a Stop's holds stay, so a stopped Fin stays stopped and goes on there when resumed.
    */
   async move(caller: AgentCaller, input: AgentsMoveInput): Promise<AgentsMoveResult> {
-    const apex = this.apexOf(caller)
+    const apex = this.callers.apexOf(caller)
     if ("refused" in apex) return apex
     if (Boolean(input.all) === Boolean(input.child)) return { refused: "conflict", why: `Name one ${FIN_WORD} with child, or pass all: true.` }
     const op = `move:${apex.session}:${input.clientKey}`
@@ -8798,7 +8637,7 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   private async moveAll(apex: Apex, input: AgentsMoveInput, op: string): Promise<AgentsMoveResult> {
     // A Fin placed elsewhere moves there, by that device's harnesses, accounts and rules (`moveAway`).
-    const named = input.all ? undefined : this.resolve(apex, input.child!, true)
+    const named = input.all ? undefined : this.callers.resolve(apex, input.child!, true)
     // A Fin in the cloud, or every Fin of a host that is a cloud machine, moves only to a harness that runs there.
     const keeps = this.cloudKept(input.harness)
     if (keeps && (named?.placed?.target.kind === "cloud" || !this.deps.harnesses().includes(input.harness))) {
@@ -8852,7 +8691,7 @@ export class Agents implements AgentOperations, ConversationChildren {
    */
   private async moveAway(apex: Apex, edge: ThreadParent, input: AgentsMoveInput): Promise<AgentMoved | AgentRefused> {
     // An API run's tree moves a Fin only where a start of it could go now: a place its key names that accepts API runs.
-    const unreachable = edge.placed ? await this.apiRunRefusal(edge.child, edge.placed.target) : undefined
+    const unreachable = edge.placed ? await this.callers.apiRunRefusal(edge.child, edge.placed.target) : undefined
     if (unreachable) return { refused: "place-unavailable", why: `${edge.name} doesn't move: ${unreachable} It stays as it is; agents_stop stops it.` }
     const one = { ...input }
     delete one.all
@@ -8873,8 +8712,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     const { name } = edge
     if (edge.placed) return this.moveAway(apex, edge, input)
     // A Fin of an API run's tree here, asked by its lead here or on another device: its key must still reach this device.
-    const bound = this.apiRunOf(edge.child)
-    const here = bound && (await this.apiRunRefusedHere(bound))
+    const bound = this.callers.apiRunOf(edge.child)
+    const here = bound && (await this.callers.apiRunRefusedHere(bound))
     if (bound && here) return { refused: "place-unavailable", why: `${name} doesn't move: ${here} now, so a ${FIN_WORD} of the API run (key "${bound.name}") goes on nowhere here.${here === NOT_ACCEPTING_HERE ? ACCEPT_HINT : ""} agents_stop stops it.` }
     if (edge.run && !edge.run.ended) return { refused: "conflict", why: `${name} runs in a process your shell started: agents_stop stops it, and then it can move.` }
     const taken = edge.run && !this.index.conversationOf(edge.child) ? await this.takeOver(edge) : undefined
@@ -8969,108 +8808,6 @@ export class Agents implements AgentOperations, ConversationChildren {
   private spentWords(harness: string, limit: HarnessLimit): string {
     const until = limit.until ?? undefined
     return `${this.deps.harnessLabel(harness)} is at its limit on ${limit.account}${until === undefined ? "" : ` until ${resetWords(until, this.now())}`}`
-  }
-
-  /**
-   * What binds a Thread's tree to a public API run's key (`@mako/protocol/device-runs`): the binding of the Thread or of
-   * the nearest of its leads, here or the Apex on another device a Fin placed here came from (`ThreadStore.apiRun`).
-   * Undefined for a tree that's the person's own, which their own consent on each place governs.
-   */
-  private apiRunOf(thread: string): ApiRunBound | undefined {
-    const store = this.store()
-    return store ? boundTreeOf(store, thread) : undefined
-  }
-
-  /**
-   * Why an API run's tree may not put a Fin at `target`, in words; undefined where it may, or for any other tree. A
-   * device's word on "Accept API runs" is read fresh from the account's list: one it can't read is refused.
-   */
-  private async apiRunRefusal(thread: string, target: PlaceTarget): Promise<string | undefined> {
-    return this.apiRunRefusalFor(this.apiRunOf(thread), target)
-  }
-
-  private async apiRunRefusalFor(bound: ApiRunBound | undefined, target: PlaceTarget | { kind: "device"; device: string; name: string } | { kind: "cloud" }): Promise<string | undefined> {
-    if (!bound) return undefined
-    if (target.kind === "cloud") return apiRunUnreachable(bound, { kind: "cloud" })
-    const device = (await this.deps.away?.devices().catch(() => undefined))?.find((each) => each.id === target.device)
-    // Named as the account lists the device: an Apex elsewhere comes with its own name, not its device's.
-    return apiRunUnreachable(bound, { kind: "device", id: target.device, name: device?.name ?? target.name, ...(device?.apiRuns !== undefined && { apiRuns: device.apiRuns }) })
-  }
-
-  /**
-   * The most access a Fin started here from elsewhere may have: on a cloud machine (whose calls for its Fins the account
-   * relays), its lead's, for the account made the machine for that Fin alone; on a device, its ceiling (`PLACED_CEILING`).
-   */
-  private placedCeiling(): AccessTier {
-    return this.deps.placedCeiling?.() ?? (this.places?.relays() ? "full" : PLACED_CEILING)
-  }
-
-  /**
-   * The binding a placed Fin's start brought, as this host holds it to: on a device, what the account's runs say binds
-   * its lead's tree, with the run's own access, whatever the start claimed; elsewhere (a cloud machine, which only the
-   * account reaches), the binding as it came, with no access of its own. A clause where it can't be held to one.
-   */
-  private async checkedBound(lead: { device: string; thread: string }, claimed: ApiRunBound): Promise<{ bound: ApiRunBound; access?: AccessTier } | { refused: string }> {
-    if (!this.deps.apiRunBound) return { bound: claimed }
-    let held: { bound: ApiRunBound; access: AccessTier } | null | undefined
-    try {
-      // A lead outside any run's tree whose turn answers work a run handed it (the person's Apex) names that run.
-      held = await this.deps.apiRunBound({ device: lead.device, thread: lead.thread, ...(claimed.handed && { handed: { key: claimed.key, mail: claimed.handed } }) })
-    } catch (error) {
-      hostWarn("agents", "a placed Fin's API run binding couldn't be checked with the account", { error: errorMessage({ error }) })
-      return { refused: "This device couldn't check the API run with the account" }
-    }
-    if (held === null) return { refused: "The account has no API run with that lead" }
-    // A gateway from before the check raises nothing: the binding as it came, at this device's ceiling.
-    return held ?? { bound: claimed }
-  }
-
-  /**
-   * Why work an API run's tree hands to another Thread on this device doesn't go: the key doesn't name this device, or
-   * it doesn't accept API runs now. Undefined where it goes.
-   */
-  async apiRunHandRefusal(bound: ApiRunBound, name: string): Promise<string | undefined> {
-    const here = await this.apiRunRefusedHere(bound)
-    return here && `${name} runs on this device, and ${here}.${here === NOT_ACCEPTING_HERE ? ACCEPT_HINT : ""}`
-  }
-
-  /** Why this device takes no Fin of `bound`'s tree, as a clause; undefined where it does, or where this host isn't a device. */
-  private async apiRunRefusedHere(bound: ApiRunBound): Promise<string | undefined> {
-    if (!this.deps.apiRunHere) return undefined
-    const here = await this.deps.apiRunHere().catch(() => undefined)
-    if (!here) return "this device couldn't read its own record in the account"
-    if (!bound.places.includes(`device:${here.id}`)) return "this device isn't one the API run's key names"
-    return here.apiRuns === true ? undefined : NOT_ACCEPTING_HERE
-  }
-
-  /** What an API run's tree carries with a Fin it places elsewhere (`AgentsPlaceInput.bound`): its own binding. */
-  private boundToPlace(apex: Apex, op: string): { bound?: ApiRunBound } {
-    const bound = this.store()?.apiRun(placingKey(op)) ?? this.bindingOf(apex)
-    return bound ? { bound } : {}
-  }
-
-  /**
-   * The binding a lead's starts are held to: its tree's (`apiRunOf`); else, while its turn answers a message an API
-   * run's tree sent it (`ApexMessage.bound`), that run's, so the work it hands on lands only where the key allows and
-   * carries the binding; else, for a start another device placed here for such a tree, the binding that came with it.
-   * Undefined for the person's own work.
-   */
-  private bindingOf(apex: Apex): ApiRunBound | undefined {
-    const own = this.apiRunOf(apex.thread)
-    if (own || apex.away || !apex.conversation) return own
-    const store = this.store()
-    if (!store) return undefined
-    for (const request of this.deps.live.held(apex.conversation)?.requests ?? []) {
-      if (request.status !== "dispatching") continue
-      // A turn a key asked of this Thread (`mako:api-run-continue`): held to the key by its own request.
-      const asked = store.apiRun(turnKey(request.id))
-      if (asked) return { ...asked, handed: request.id }
-      const ask = store.apexMessagesAnsweredBy(request.id).find((each) => each.bound)
-      // Marked handed by its message: a device asked to start one of its Fins asks the account by the run's key and that
-      // message (`checkedBound`), which the account ties to this turn alone.
-      if (ask?.bound) return { ...ask.bound, handed: ask.mail?.id ?? ask.request }
-    }
-    return undefined
   }
 
   /** This Mac's load now, every tree's working Fins counted; undefined without a reading of it. */
@@ -9262,7 +8999,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       facts.push(`other devices: ${line ? line.charAt(0).toLowerCase() + line.slice(1, -1) : "this project has no Git remote (origin) for them to check out"}`)
     }
     // An API run's tree weighs only the places its key allows that accept API runs: it's never put anywhere else.
-    const bound = this.bindingOf(apex)
+    const bound = this.callers.bindingOf(apex)
     await Promise.all(devices.filter((device) => device.id !== self).map(async (device) => {
       const where = `device:${device.name}`
       if (bound && apiRunUnreachable(bound, { kind: "device", id: device.id, name: device.name, ...(device.apiRuns !== undefined && { apiRuns: device.apiRuns }) })) return void facts.push(`${device.name}: not one of this API run's places`)
@@ -10375,6 +10112,12 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   leadsFins(conversation: string): boolean {
     return this.rows.leadsFins(conversation)
+  }
+
+  // ── Who calls (`FinCallers`) ──
+
+  apiRunHandRefusal(bound: ApiRunBound, name: string): Promise<string | undefined> {
+    return this.callers.apiRunHandRefusal(bound, name)
   }
 }
 

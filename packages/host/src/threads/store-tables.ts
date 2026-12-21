@@ -255,7 +255,7 @@ CREATE INDEX IF NOT EXISTS fin_messages_pair ON fin_messages(sender_thread, thre
 /**
  * What binds a public API run's tree (`@mako/protocol/device-runs`), by the Thread it binds: a run's own Thread started
  * here, or the Apex's Thread on another device of a Fin placed here from a bound tree. Every Thread under one is bound
- * by it (`Agents.apiRunOf`), so its Fins reach only the places its key allows. No reference to `threads`: a placed
+ * by it (`FinCallers.apiRunOf`), so its Fins reach only the places its key allows. No reference to `threads`: a placed
  * Fin's Apex has no row here until its edge is written, and the binding comes first. The first binding said stands, so
  * nothing widens one. Added without a number.
  */
