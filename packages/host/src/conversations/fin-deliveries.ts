@@ -25,7 +25,7 @@ import type { StartQueue } from "./start-queue.js"
 /** How long a message waits for a Fin's session to finish reopening before it's refused: half a door's wait. */
 const SWITCH_WAIT_MS = WAIT_LIMIT_MS / 2
 
-/** Who tells a stacked Fin its base branch moved (`Agents.baseMoved`): Mako, as it tells an Apex of its Shiver, drawn as its line. */
+/** Who tells a stacked Fin its base branch moved (`FinDeliveries.baseMoved`): Mako, as it tells an Apex of its Shiver, drawn as its line. */
 const BASE_WATCH_ACTOR: Actor = { kind: "service", name: "apex" }
 
 /** What a message into a Fin's Thread attaches: what `reachOf` passed, or with `passedOn` what the person's own message granted. */
