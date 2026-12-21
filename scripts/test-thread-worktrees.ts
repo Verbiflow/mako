@@ -599,11 +599,15 @@ git(shop, "checkout", "--", "notes.md")
 git(clash.path, "checkout", "--", "notes.md")
 const driftId = randomUUID()
 await worktrees.prepare(driftId, shop, "Drifted")
-git(shop, "commit", "-q", "--allow-empty", "-m", "moved on")
+// Not a newer commit of the branch it started on, which it would follow (`test:worktree-attribution-moves`).
+const beforeDrift = git(shop, "rev-parse", "HEAD")
+git(shop, "update-ref", "HEAD", git(shop, "commit-tree", "HEAD^{tree}", "-m", "elsewhere"))
 writeFileSync(join(shop, "web", "draft.ts"), "stays\n")
 await assert.rejects(worktrees.moveChanges(driftId, { bring: true }), /moved to another commit/)
 assert.equal(readFileSync(join(shop, "web", "draft.ts"), "utf8"), "stays\n")
 git(shop, "checkout", "--", "web/draft.ts")
+git(shop, "update-ref", "HEAD", beforeDrift)
+git(shop, "commit", "-q", "--allow-empty", "-m", "moved on")
 
 // A Thread has one worktree per device, so a fork that would give it a second is refused.
 await assert.rejects(worktrees.prepareFork(cartId, randomUUID(), shop, "Second tree"), /already works in its own worktree, on mako\/review-cart/)
