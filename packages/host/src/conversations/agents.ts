@@ -7828,6 +7828,10 @@ export class Agents implements AgentOperations, ConversationChildren {
    * wait counts from when that continuation settled without going on. Counted from the cut, the question was once
    * written while a verification still ran past the wait, and the turn then went on: the question was dropped as
    * stale (`AgentWakes.notice`), a stored report its Apex never heard.
+   *
+   * Nor while this host closes to quit or update (`AgentsDeps.exiting`): it cut the turn itself and left it for the next
+   * host to continue. A close that outlasted the wait once had it ask, and the next host went on with the turn. An exit
+   * that's called off continues it here, so the wait counts from then.
    */
   private watchCut(conversation: string): void {
     // Read from memory, or from its journal's summary: a host starting with a hundred Fins on disk read each in to learn it,
@@ -7836,7 +7840,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const snapshot = this.deps.live.snapshot(conversation)
     const last = snapshot?.requests.filter((request) => request.status !== "queued" && request.status !== "held" && request.status !== "canceled").at(-1)
     if (!snapshot || (last?.status !== "interrupted" && last?.status !== "uncertain") || !last.interruption || last.interruption.reason === "stopped" || last.interruption.reason === "steered") return
-    const continuing = continuationUnsettled(snapshot, last.id)
+    const continuing = continuationUnsettled(snapshot, last.id) || this.deps.exiting?.() === true
     const armed = this.cutChecks.get(conversation)
     // Armed as things stand: its wait goes on. A continuation that settled since the look was set starts the wait anew,
     // from now (a snapshot moves as it settles, `moved`); one that set out since makes the look wait for it.
@@ -7845,7 +7849,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const timer = setTimeout(() => {
       this.cutChecks.delete(conversation)
       // Still on its way: looked at again, so a continuation that settled without a snapshot moving is still noticed.
-      if (continuing) this.watchCut(conversation)
+      if (continuing || this.deps.exiting?.()) this.watchCut(conversation)
       else this.checkCut(conversation)
     }, STRANDED_AFTER_MS)
     timer.unref()
