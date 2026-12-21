@@ -132,6 +132,11 @@ export function installHostThreadApp(): void {
   installThreadAppDriver({
     start: (cwd) => act(cwd, "starting", () => mako.startThreadApp(cwd, aim(cwd))),
     stop: (cwd) => act(cwd, "stopped", () => mako.stopThreadApp(cwd)),
+    stopServer: (cwd, server) => {
+      const view = threadAppStore.get().byCwd[cwd]
+      if (view) putThreadApp(cwd, { ...view, servers: view.servers?.filter((each) => each.id !== server) })
+      act(cwd, undefined, () => mako.stopThreadApp(cwd, server))
+    },
     restart: (cwd) => act(cwd, "starting", () => mako.restartThreadApp(cwd, aim(cwd))),
     makeRoom: (cwd) => act(cwd, "starting", () => mako.makeRoomForThreadApp(cwd, aim(cwd))),
     takeTurn: (cwd) => act(cwd, "starting", () => mako.takeTurnForThreadApp(cwd, aim(cwd))),
