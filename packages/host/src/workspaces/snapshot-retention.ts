@@ -25,6 +25,8 @@ export const SnapshotRecordSchema = WorkspaceSnapshotSchema.extend({
   unreadable: z.array(z.string()).max(32).optional(),
   retainUntil: z.number().finite().optional(),
   retiring: z.boolean().optional(),
+  /** No turn names it and none will: it was refused by the turn it was taken for, or shown in a rewind's preview. */
+  unnamed: z.boolean().optional(),
 })
 export type SnapshotRecord = z.infer<typeof SnapshotRecordSchema>
 export const SnapshotRetentionPolicySchema = z.lazy(() => z.object({
@@ -120,11 +122,9 @@ export async function pruneSnapshotRecords({
       continue
     }
     // Only a checkpoint kept as refs needs the repository it was taken in; one that holds its own objects goes with its
-    // folder. A worktree made again at the same path has a new Git folder, and one old record there stopped all cleanup.
-    if (!record.storage && record.gitDir !== gitDir)
-      throw new Error(
-        "The checkpoint repository location changed. Cleanup was refused."
-      )
+    // folder. A worktree made again at the same path has a new Git folder, which can't say what such a ref holds: it
+    // stays, and the others go on. Refusing the whole cleanup for it kept every other checkpoint of that folder too.
+    if (!record.storage && record.gitDir !== gitDir) continue
     expired.push(record)
     if (expired.length === 64) break
   }

@@ -791,6 +791,11 @@ export class LiveConversations {
     return resumed
   }
 
+  /** The requests of a conversation this host holds in memory; undefined for one only its journal has. */
+  requests(id: string): readonly LiveRequest[] | undefined {
+    return this.records.get(id)?.snapshot.requests
+  }
+
   /**
    * Whether this host runs a turn of `id` or is sending it one: its harness runs a turn, a message is being sent, the
    * message next in line goes once its harness is up (`nextQueued`), or Mako continues a turn cut short. A message

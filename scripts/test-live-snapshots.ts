@@ -13,6 +13,7 @@ import {
 } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
+import { DatabaseSync } from "node:sqlite"
 import { mock } from "node:test"
 import { setTimeout as delay } from "node:timers/promises"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
@@ -119,6 +120,15 @@ const dependencies = {
   emit: () => {},
 }
 let owner = new LiveConversations(dependencies)
+/** Whether a checkpoint says no turn will name it. */
+function unnamed(id: string | undefined): boolean {
+  const db = new DatabaseSync(join(root, "snapshots", "snapshots.sqlite"), { readOnly: true })
+  try {
+    return db.prepare("SELECT json_extract(value, '$.unnamed') AS unnamed FROM snapshots WHERE id = ?").get(id ?? "")?.["unnamed"] === 1
+  } finally {
+    db.close()
+  }
+}
 async function until(predicate: () => boolean) {
   const deadline = Date.now() + 15_000
   while (!predicate()) {
@@ -502,13 +512,14 @@ try {
     const unlog = followHostLog((line) => {
       if (line.scope === "checkpoints" && line.message === "a turn's agent used a tool before its checkpoint surely held the workspace" && line.fields?.conversation === lateId) warned.push(line.fields.afterMs)
     })
-    let capturing = false
+    let capturing = false, captured: ReturnType<typeof snapshots.beginRun> | undefined
     const original = snapshots.beginRun.bind(snapshots)
     const beginRun = mock.method(snapshots, "beginRun", async (id: string, folder: string, frozen?: () => void) => {
       capturing = true
       await holding
       if (failure) throw new Error("late checkpoint failed")
-      return original(id, folder, frozen)
+      captured = original(id, folder, frozen)
+      return captured
     })
     try {
       const sentBefore: number = sent.length
@@ -532,6 +543,13 @@ try {
       assert.equal(late.timedOut, failure ? undefined : true, "a real capture failure keeps its own reason, while an unsafe late point retains the notice")
       finish(lateId, "late answer")
       await until(() => owner.snapshot(lateId)?.requests[0].snapshots?.after?.kind === (failure ? "unavailable" : "ready"))
+      if (!failure) {
+        // What was captured for it is no turn's, and says so: nothing could tell later that none will name it.
+        const run = (await captured)?.id
+        await until(() => unnamed(run))
+        const after = owner.snapshot(lateId)?.requests[0].snapshots?.after
+        assert.ok(after?.kind === "ready" && !unnamed(after.snapshot.id), "the checkpoint the turn did take is its own")
+      }
       await assert.rejects(owner.previewRewind(lateId, lateRequest, "before"), failure ? /late checkpoint failed/ : /no workspace checkpoint at that point: The agent started a tool before the checkpoint/, "a rewind to before it refuses, and says why")
     } finally {
       unlog()

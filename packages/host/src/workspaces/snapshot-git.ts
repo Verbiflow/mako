@@ -281,7 +281,12 @@ export async function sealSnapshotObjects(
  * per folder and per small file is the file system's grain, not the
  * checkpoint's, and it made one checkpoint of 27 KB of files 98 KB on ext4 and 59 KB on APFS.
  */
-export async function snapshotPayloadBytes(directory: string): Promise<number> {
+export async function snapshotPayloadBytes(directory: string, moving = false): Promise<number> {
+  // `moving`: a capture may be writing it, so a file or folder gone since it was listed counts nothing.
+  const gone = (error: NodeJS.ErrnoException) => {
+    if (moving && error.code === "ENOENT") return undefined
+    throw error
+  }
   let bytes = 0
   const pending = [directory]
   let visited = 0
@@ -290,10 +295,10 @@ export async function snapshotPayloadBytes(directory: string): Promise<number> {
     if (!path) break
     if (++visited > 100_000)
       throw new Error("Checkpoint storage contains too many files")
-    const info = await lstat(path)
-    if (info.isDirectory())
-      pending.push(...(await readdir(path)).map((name) => join(path, name)))
-    else bytes += info.size
+    const info = await lstat(path).catch(gone)
+    if (info?.isDirectory())
+      pending.push(...(await readdir(path).catch(gone) ?? []).map((name) => join(path, name)))
+    else bytes += info?.size ?? 0
   }
   return bytes
 }

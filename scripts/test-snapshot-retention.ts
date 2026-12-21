@@ -275,7 +275,7 @@ try {
   const backlog = new DatabaseSync(":memory:")
   try {
     backlog.exec(
-      "CREATE TABLE snapshots (id TEXT PRIMARY KEY, value TEXT NOT NULL)"
+      "CREATE TABLE snapshots (id TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE groups (id TEXT PRIMARY KEY, value TEXT NOT NULL)"
     )
     for (let i = 0; i < 75; i++) {
       const record: SnapshotRecord = {
@@ -320,13 +320,17 @@ try {
     await options.catalog.insert(record)
     assert.equal(await pruneSnapshotRecords(options), 1)
     const { storage: _, ...inRefs } = record
-    await options.catalog.insert({ ...inRefs, id: randomUUID() })
-    await assert.rejects(pruneSnapshotRecords(options), /location changed/)
+    const kept = { ...inRefs, id: randomUUID() }, beside = { ...record, id: randomUUID() }
+    await options.catalog.insert(kept)
+    await options.catalog.insert(beside)
+    assert.equal(await pruneSnapshotRecords(options), 1)
+    assert.ok(options.catalog.record(kept.id), "one kept as refs of a repository that isn't there stays")
+    assert.equal(options.catalog.record(beside.id), undefined, "and holds back none of the others")
   } finally {
     backlog.close()
   }
   console.log("PASS: large cleanup backlogs are bounded to 64 records per pass")
-  console.log("PASS: a checkpoint that holds its own objects expires after its worktree was made again, and one kept as refs is refused")
+  console.log("PASS: a checkpoint that holds its own objects expires after its worktree was made again, and one kept as refs stays without holding back the rest")
 } finally {
   mock.timers.reset()
   store.close()

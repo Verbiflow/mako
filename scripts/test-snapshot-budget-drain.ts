@@ -8,6 +8,7 @@ import { mock } from "node:test"
 import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
 import { SnapshotBudget } from "@mako/host/workspaces/snapshot-budget"
 import { SnapshotCatalog } from "@mako/host/workspaces/snapshot-catalog"
+import { settledEvidence } from "./lib/rewind-world"
 import type { SnapshotRecord } from "@mako/host/workspaces/snapshot-retention"
 
 /*
@@ -47,11 +48,15 @@ const budget = new SnapshotBudget({
   root: storage,
   records: () => { asked++; return catalog.records() },
   record: (id) => catalog.record(id),
-  protectedIds: () => new Set(),
-  settlement: () => ({ valid: true, settledIds: catalog.records().map((row) => row.id), blockedScopes: [] }),
-  expand: (ids) => catalog.expand(ids),
-  remove: async (record, authorised, enabled) => {
-    if (!enabled() || !await authorised()) return false
+  groups: () => catalog.groups(),
+  forgetGroup: (id) => catalog.deleteGroup(id),
+  sweepGroups: () => catalog.sweepGroups(),
+  needed: () => new Set(),
+  neededNow: () => false,
+  takenHere: () => false,
+  settlement: async () => settledEvidence(catalog.records().map((row) => row.id)),
+  remove: async (record, allowed) => {
+    if (!allowed()) return false
     await rm(join(storage, record.id), { recursive: true })
     catalog.delete(record.id)
     return true

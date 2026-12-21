@@ -764,7 +764,7 @@ export class LiveDispatch {
           resident.snapshot = { ...resident.snapshot, requests: resident.snapshot.requests.map((candidate) =>
             // Refolded, it goes again as never sent: no delivery of its own was attempted, and it drew nothing.
             candidate === target ? { ...candidate, status, error: undefined, snapshots: undefined, ...status === "queued" && { nativeDelivery: undefined, nativePrompt: undefined } } : candidate) }
-          dependencies.workspaceSnapshots?.abandonRun(request.id)
+          checkpoints.unsent(resident, request.id)
           hostWarn("live", "a message went no further than its handoff", { conversation: resident.snapshot.session.id, request: request.id, why: error.why })
           try {
             this.access.flush(resident)
@@ -786,7 +786,7 @@ export class LiveDispatch {
             candidate === target ? { ...candidate, status: "queued", error: undefined, snapshots: undefined } : candidate) }
           if (this.access.canHibernate(resident, false, true)) {
             resident.accountRefreshRequest = request.id
-            dependencies.workspaceSnapshots?.abandonRun(request.id)
+            checkpoints.unsent(resident, request.id)
             this.access.flush(resident)
             await this.access.hibernate(resident, "account-change")
             if (resident.snapshot.session.connection === "hibernated" && !resident.closing &&
@@ -803,7 +803,7 @@ export class LiveDispatch {
             // end, so changing accounts never strands a session on the old one.
             const waitingFor = this.access.accountSwitchWait(resident)
             if (waitingFor) {
-              dependencies.workspaceSnapshots?.abandonRun(request.id)
+              checkpoints.unsent(resident, request.id)
               resident.snapshot = { ...resident.snapshot, requests: resident.snapshot.requests.map(candidate =>
                 candidate.id === request.id ? { ...candidate, accountSwitch: { reason: error.reason, waitingFor } } : candidate) }
               this.access.flush(resident)
@@ -853,7 +853,7 @@ export class LiveDispatch {
                     : candidate
               ),
             }
-            dependencies.workspaceSnapshots?.abandonRun(request.id)
+            checkpoints.unsent(resident, request.id)
             this.access.flush(resident)
             // Its turn already over, nothing else drains: send again now, a few times at most, since the status
             // read here can trail the harness's by a flush; past that, the end of its turn drains as usual.
@@ -884,7 +884,7 @@ export class LiveDispatch {
             requests: resident.snapshot.requests.map((candidate) =>
               candidate === target ? { ...waits, error: undefined, snapshots: undefined } : candidate),
           }
-          dependencies.workspaceSnapshots?.abandonRun(request.id)
+          checkpoints.unsent(resident, request.id)
           this.access.flush(resident)
           hostWarn("live", "a message its harness refused for now goes again by itself", { conversation: session.id, request: request.id, ...(cause && { cause }), ...(retry && { attempt: retry.attempt, at: new Date(retry.at).toISOString() }) })
           return
@@ -916,7 +916,7 @@ export class LiveDispatch {
             requests: holdForSignIn(resident.snapshot.requests, this.access.signInHold(resident), request.id),
           }
         if (resident.snapshot.requests.find((candidate) => candidate.id === request.id)?.status === "held")
-          dependencies.workspaceSnapshots?.abandonRun(request.id)
+          checkpoints.unsent(resident, request.id)
         else checkpoints.settle(resident, request.id)
         this.access.flush(resident)
       })

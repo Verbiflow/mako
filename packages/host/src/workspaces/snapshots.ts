@@ -1,7 +1,7 @@
 import { mapLimit } from "@mako/protocol/map-limit"
 import { hostWarn } from "../base/host-log.js"
-import { overlapsScopes, SnapshotBudget } from "./snapshot-budget.js"
-import { SnapshotCatalog, SnapshotGroupSchema as GroupSchema, type SnapshotGroup as GroupRecord } from "./snapshot-catalog.js"
+import { SnapshotBudget } from "./snapshot-budget.js"
+import { SnapshotCatalog, type SnapshotGroup as GroupRecord } from "./snapshot-catalog.js"
 import { SnapshotCatalogWriter } from "./snapshot-catalog-writer.js"
 import type { SnapshotSettlement } from "../contracts/snapshot-budget.js"
 import { createHash, randomUUID } from "node:crypto"
@@ -25,6 +25,7 @@ import { z } from "zod"
 import { fileStamp, GitError, TreeComparison, type Git } from "@mako/git"
 import { projectRepositories } from "../git/index.js"
 import {
+  REWIND_POINT_GONE,
   RewindPlanSchema,
   WorkspaceSnapshotSchema,
   type RewindPlan,
@@ -206,20 +207,21 @@ function partId(forkId: string, part: string): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-4${hex.slice(13, 16)}-${"89ab"[Number.parseInt(hex[16]!, 16) % 4]}${hex.slice(17, 20)}-${hex.slice(20, 32)}`
 }
 
-/** What rewinds under way hold: their target, the state they expect, and their backup. */
+/** What rewinds under way hold: their target, the state they expect, and their backup; across several repositories, the whole's. */
 function restoreHolds(db: DatabaseSync): string[] {
   const held: string[] = []
   for (const row of db.prepare("SELECT value FROM restores").iterate()) {
     const operation = OperationSchema.parse(JSON.parse(RowSchema.parse(row).value))
-    if (operation.state === "applying") held.push(operation.plan.targetId, operation.plan.expectedId, operation.backupId)
+    if (operation.state === "applying") {
+      const { targetId, expectedId, whole } = operation.plan
+      held.push(targetId, expectedId, operation.backupId, ...whole ? [whole.targetId, whole.expectedId] : [])
+    }
   }
   return held
 }
 
-/** What no prune may take: snapshots of scopes still running, and those rewinds under way hold. */
-function heldSnapshots(catalog: SnapshotCatalog, db: DatabaseSync, activeScopes: readonly string[]): Set<string> {
-  return catalog.held(overlapsScopes(activeScopes), restoreHolds(db))
-}
+/** Before the conversations are followed, nothing is known of what they name. */
+const NO_SETTLEMENT: SnapshotSettlement = { valid: false, named: new Map(), held: new Set(), unread: [], read: new Map(), complete: false }
 
 /** Submodules nested this deep are taken; deeper ones are left to their own repository. */
 const SUBMODULE_DEPTH = 3
@@ -251,7 +253,9 @@ export class WorkspaceSnapshots {
   private readonly git: Git
   private readonly root: string
   readonly budget: SnapshotBudget
-  private settlement: () => SnapshotSettlement | Promise<SnapshotSettlement> = () => ({ valid: false, settledIds: [], blockedScopes: [] })
+  private settlement: () => SnapshotSettlement | Promise<SnapshotSettlement> = () => NO_SETTLEMENT
+  /** The conversations whose turns named a checkpoint here (`witnesses`), once read. */
+  private witnesses: Set<string> | undefined
   private readonly retention: SnapshotRetentionPolicy
   /** Runs whose workspace is still being resolved, by id (`open`). */
   private readonly opening = new Map<string, Promise<ActiveRun | undefined>>()
@@ -263,6 +267,10 @@ export class WorkspaceSnapshots {
    * checkpoint again (`sinceLast`), and goes to its agent without a capture.
    */
   private readonly lastTaken = new Map<string, { id: string; mark: HistoryMark; head: string; staged: string; excludes: string }>()
+  /** The checkpoints this host took. */
+  private readonly taken = new Set<string>()
+  /** Checkpoints another turn took again (`sinceLast`), with when: named by more than the turn each was taken for. */
+  private readonly reused = new Map<string, number>()
   /** Captures with nothing a later one from them can't follow: no sparse checkout, no flagged entries, no repository inside. */
   private readonly plain = new Set<string>()
   /** Each checkout's `CheckoutFacts`, by its working tree, with the stamp of the configuration they were read under. */
@@ -283,18 +291,23 @@ export class WorkspaceSnapshots {
       CREATE INDEX IF NOT EXISTS snapshots_scope_created
         ON snapshots (json_extract(value, '$.scope'), json_extract(value, '$.createdAt') DESC, id DESC);
       CREATE TABLE IF NOT EXISTS restores (id TEXT PRIMARY KEY, value TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS groups (id TEXT PRIMARY KEY, value TEXT NOT NULL);`)
+      CREATE TABLE IF NOT EXISTS groups (id TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS witnesses (id TEXT PRIMARY KEY);`)
     // Its writes go to a writer of their own, off the host's thread, as durable (`SnapshotCatalogWriter`).
     this.writer = new SnapshotCatalogWriter(join(root, "snapshots.sqlite"))
     this.catalog = new SnapshotCatalog(this.db, this.writer)
     this.budget = new SnapshotBudget({
       root,
-      records: () => this.budgetRecords(),
+      records: () => this.catalog.records(),
       record: id => this.catalog.record(id),
-      protectedIds: () => this.budgetProtectedIds(),
-      settlement: () => this.settlement(),
-      expand: ids => this.budgetIds(ids),
-      remove: (record, authorised, enabled) => this.removeBudgetRecord(record, authorised, enabled),
+      groups: () => this.catalog.groups(),
+      forgetGroup: id => this.catalog.deleteGroup(id),
+      sweepGroups: () => this.catalog.sweepGroups(),
+      needed: () => this.needed(),
+      neededNow: (id, at) => this.neededNow(id, at),
+      settlement: () => this.evidence(),
+      takenHere: id => this.taken.has(id),
+      remove: (record, allowed) => this.publishing(record.scope, () => this.retire(record, allowed)),
     })
   }
 
@@ -306,37 +319,53 @@ export class WorkspaceSnapshots {
 
   followSettlement(reader: () => SnapshotSettlement | Promise<SnapshotSettlement>): void { this.settlement = reader }
 
-  private budgetRecords(): readonly SnapshotRecord[] {
-    return this.catalog.records()
-  }
-  private budgetIds(ids: readonly string[]): Set<string> { return this.catalog.expand(ids) }
-  private budgetProtectedIds(): Set<string> {
-    return heldSnapshots(this.catalog, this.db, [...[...this.runs.values()].map(run => run.scope), ...this.restoring])
-  }
   /**
-   * Eviction removes only the checkpoint's own folder, so it needs neither its workspace nor a rewind to it to be
-   * possible: a workspace that's gone, or whose branch moved on, can't be rewound to anyway. It took the workspace's
-   * index lock and checked its HEAD, so on 2026-11-30 one Mac kept 12.4 GB of its 20.8 GB of checkpoints for worktrees
-   * removed since, over the 8 GiB budget, and every pass retried the same oldest ones. It waits its turn in the
-   * workspace's queue, after any capture there, and takes the index lock where the repository is still there.
+   * What the conversations say of their checkpoints. A conversation that named one here and has no journal now is one
+   * nobody asked: its journal may be back tomorrow, so until then no checkpoint counts as one that no turn names.
    */
-  private removeBudgetRecord(expected: SnapshotRecord, authorised: () => Promise<boolean>, enabled: () => boolean): Promise<boolean> {
-    return this.queued(expected.scope, async () => {
-      await Promise.allSettled(this.captures.get(expected.scope) ?? [])
-      const repository = await this.git.openRepository(expected.scope).catch(() => null)
-      const retire = () => this.retireBudgetRecord(expected, authorised, enabled)
-      return repository ? repository.withLockedIndex(retire) : retire()
-    })
+  private async evidence(): Promise<SnapshotSettlement> {
+    const settlement = await this.settlement()
+    this.witnesses ??= new Set(this.db.prepare("SELECT id FROM witnesses").all().map((row) => String(row["id"])))
+    const unseen = [...settlement.read].flatMap(([id, names]) => (names && !this.witnesses!.has(id) ? [id] : []))
+    if (unseen.length) {
+      await this.catalog.other("INSERT OR IGNORE INTO witnesses SELECT value FROM json_each(?)", JSON.stringify(unseen))
+      for (const id of unseen) this.witnesses.add(id)
+    }
+    const missing = [...this.witnesses].some((id) => !settlement.read.has(id))
+    return missing ? { ...settlement, complete: false } : settlement
   }
 
-  private async retireBudgetRecord(expected: SnapshotRecord, authorised: () => Promise<boolean>, enabled: () => boolean): Promise<boolean> {
+  /**
+   * What this host is using, by checkpoint: what its running turns and captures hold (`pins`), what a rewind or its
+   * preview needs, and the last checkpoint of a workspace that only the next capture will read. Everything else of a
+   * workspace a turn runs in is as free to go as any other: each checkpoint holds its own objects once it's sealed.
+   */
+  private needed(): Set<string> {
+    const runs = [...this.runs.values()].flatMap((run) => run.snapshotId ?? [])
+    return this.catalog.held([...this.pins.keys(), ...runs, ...restoreHolds(this.db), ...this.followed()])
+  }
+  private neededNow(id: string, at: number): boolean {
+    const record = this.catalog.record(id)
+    return !record || Boolean(record.retiring) || (record.retainUntil ?? 0) > Date.now() || this.pins.has(id) || (this.reused.get(id) ?? Number.NEGATIVE_INFINITY) >= at ||
+      this.catalog.expand([...restoreHolds(this.db), ...this.followed()]).has(id)
+  }
+  /** Unnamed checkpoints the next capture of their workspace goes on from (`lastTaken`): they go once it has. */
+  private followed(): string[] {
+    return [...this.lastTaken.values()].flatMap(({ id }) => (this.catalog.record(id)?.unnamed ? [id] : []))
+  }
+
+  /**
+   * Removes one checkpoint's own folder and its record: neither its workspace nor a rewind to it needs to be possible,
+   * and no lock of the repository's is taken, which an agent's own Git may want. It runs in its workspace's order of
+   * publications, as pruning does; once it's marked, `get` refuses it, and whatever took it before that has it pinned.
+   */
+  private async retire(expected: SnapshotRecord, allowed: () => boolean): Promise<boolean> {
     const record = this.get(expected.id)
-    if (JSON.stringify(record) !== JSON.stringify(expected) || !record.storage || this.budgetProtectedIds().has(record.id)) return false
+    if (JSON.stringify(record) !== JSON.stringify(expected) || !record.storage) return false
     const path = join(this.root, record.id), info = await lstat(path, { bigint: true })
     if (!info.isDirectory() || info.isSymbolicLink() || await realpath(path) !== join(await realpath(this.root), record.id)) throw new Error("Checkpoint ownership changed; eviction was refused.")
-    if (!await authorised()) return false
-    // No await between current settings/record/holds and durable retirement admission.
-    if (!enabled() || JSON.stringify(this.get(record.id)) !== JSON.stringify(record) || this.budgetProtectedIds().has(record.id)) return false
+    // No await between the current settings, record and holds and durable retirement admission.
+    if (!allowed() || JSON.stringify(this.get(record.id)) !== JSON.stringify(record)) return false
     // In the copy at once, so nothing here admits it again meanwhile; on the disk before its folder moves.
     await this.catalog.update({ ...record, retiring: true })
     const retired = join(this.root, `.budget-retiring-${record.id}`)
@@ -345,8 +374,21 @@ export class WorkspaceSnapshots {
     if (current.dev !== info.dev || current.ino !== info.ino || !current.isDirectory() || current.isSymbolicLink()) throw new Error("Checkpoint retirement is unconfirmed; it is retained for review.")
     await rm(retired, { recursive: true, force: false })
     await this.catalog.delete(record.id)
+    this.reused.delete(record.id)
+    this.taken.delete(record.id)
     for (const [scope, last] of this.lastTaken) if (last.id === record.id) this.lastTaken.delete(scope)
     return true
+  }
+
+  /** `work` with the points it reads kept whole, from now: nothing it has yet to reach goes meanwhile. */
+  private async holding<T>(ids: readonly string[], work: () => Promise<T>): Promise<T> {
+    const pins = new Set<string>()
+    for (const id of this.catalog.expand(ids)) this.pin(pins, id)
+    try {
+      return await work()
+    } finally {
+      this.unpin(pins)
+    }
   }
 
   /** Follows the watcher's history, so a turn whose workspace nothing changed in since the last checkpoint takes that one. */
@@ -446,7 +488,8 @@ export class WorkspaceSnapshots {
     }
   }
 
-  abandonRun(id: string): void {
+  /** The turn's run is over with nothing captured after it; the checkpoint taken before it, when one was. */
+  abandonRun(id: string): string | undefined {
     this.opening.delete(id)
     const run = this.runs.get(id)
     if (run) {
@@ -454,6 +497,17 @@ export class WorkspaceSnapshots {
       this.unpin(run.checkpoints)
     }
     this.runs.delete(id)
+    return run?.snapshotId
+  }
+
+  /**
+   * The turn a checkpoint was taken for won't name it: its agent wrote first, the next turn's may have, or its message
+   * went back to wait. Said here, as it's known, since nothing can tell later from its record; the budget's next look
+   * removes it. One another turn took again, or another group holds, may be named still and is left as it is.
+   */
+  async unname(id: string): Promise<void> {
+    const parts = this.group(id)?.parts.map((part) => part.id) ?? [id]
+    await this.catalog.unname(id, parts.filter((part) => !this.reused.has(part) && this.catalog.groupsOf(part).every((group) => group.id === id)))
   }
 
   private assertIdle(scope: string): void {
@@ -489,24 +543,33 @@ export class WorkspaceSnapshots {
       if (workspace.repositories.length === 1 && workspace.repositories[0] === workspace.scope) return await this.captureRepository(workspace.scope, shared, unshared, frozen, lease, follows)
       // Each repository is its own lock: they're taken side by side, and the workspace is held once all of them are.
       let held = 0
-      // mapLimit waits for all started parts on failure, so no sibling still reads or publishes
-      // when the workspace hold and the group's leases are released.
-      const captured = await mapLimit(workspace.repositories, workspace.repositories.length, (repository) => {
-        let once = false
-        return this.captureRepository(repository, undefined, unshared, () => {
-          if (once) return
-          once = true
-          if (++held === workspace.repositories.length) frozen?.()
-        }, lease, follows)
-      })
-      const parts: GroupRecord["parts"] = []
-      let files = 0
-      for (const [index, repository] of workspace.repositories.entries()) {
-        const part = captured[index]!
-        parts.push({ path: relative(workspace.scope, repository) || ".", id: part.id })
-        files += part.files
+      const saved: string[] = []
+      try {
+        // mapLimit waits for all started parts on failure, so no sibling still reads or publishes
+        // when the workspace hold and the group's leases are released.
+        const captured = await mapLimit(workspace.repositories, workspace.repositories.length, async (repository) => {
+          let once = false
+          const part = await this.captureRepository(repository, undefined, unshared, () => {
+            if (once) return
+            once = true
+            if (++held === workspace.repositories.length) frozen?.()
+          }, lease, follows)
+          saved.push(part.id)
+          return part
+        })
+        const parts: GroupRecord["parts"] = []
+        let files = 0
+        for (const [index, repository] of workspace.repositories.entries()) {
+          const part = captured[index]!
+          parts.push({ path: relative(workspace.scope, repository) || ".", id: part.id })
+          files += part.files
+        }
+        return await this.saveGroup({ id: randomUUID(), scope: workspace.scope, createdAt: Math.min(...captured.map((part) => part.createdAt)), files, parts, ...(shared?.size && { shared: [...shared].slice(0, 64) }) })
+      } catch (error) {
+        // One repository couldn't be taken, so the project has no checkpoint: those the others saved are of no turn.
+        for (const id of saved) await this.unname(id).catch((failure: Error) => hostWarn("checkpoints", "a project's unfinished checkpoint couldn't be marked", { error: failure.message }))
+        throw error
       }
-      return await this.saveGroup({ id: randomUUID(), scope: workspace.scope, createdAt: Math.min(...captured.map((part) => part.createdAt)), files, parts, ...(shared?.size && { shared: [...shared].slice(0, 64) }) })
     } finally {
       if (owned && !owned.released)
         for (const id of lease.checkpoints) this.pin(owned.checkpoints, id)
@@ -558,10 +621,11 @@ export class WorkspaceSnapshots {
           })
           : undefined
         // Reused whole only when it names no other run: one that does is followed on from with nothing to add, so the
-        // new checkpoint names this turn's runs alone.
-        if (last && !last.there.length && !last.gone.length && reuse && !last.prev.shared?.length) {
-          await rm(taken.directory, { recursive: true, force: true })
+        // new checkpoint names this turn's runs alone. Nor one its own turn gave up meanwhile (`unname`).
+        if (last && !last.there.length && !last.gone.length && reuse && !last.prev.shared?.length && !this.catalog.record(last.prev.id)?.unnamed) {
+          this.reused.set(last.prev.id, Date.now())
           if (owned && !owned.released) this.pin(owned.checkpoints, last.prev.id)
+          await rm(taken.directory, { recursive: true, force: true })
           return this.summary(last.prev)
         }
         const increment = frozen ? last : undefined
@@ -767,19 +831,13 @@ export class WorkspaceSnapshots {
     currentId?: string,
     additionalBytes = 0
   ): Promise<number> {
-    const protectedIds = new Set([...this.pins.keys(), ...(currentId ? [currentId] : [])])
-    for (const run of this.runs.values()) {
-      if (run.snapshotId) protectedIds.add(run.snapshotId)
-    }
-    for (const row of this.db.prepare("SELECT value FROM restores").iterate()) {
-      const operation = OperationSchema.parse(
-        JSON.parse(RowSchema.parse(row).value)
-      )
-      if (operation.state !== "applying") continue
-      protectedIds.add(operation.plan.targetId)
-      protectedIds.add(operation.plan.expectedId)
-      protectedIds.add(operation.backupId)
-    }
+    // A rewind across several repositories holds every one of them, not only the part it has reached.
+    const protectedIds = this.catalog.expand([
+      ...this.pins.keys(),
+      ...currentId ? [currentId] : [],
+      ...[...this.runs.values()].flatMap((run) => run.snapshotId ?? []),
+      ...restoreHolds(this.db),
+    ])
     return pruneSnapshotRecords({
       catalog: this.catalog,
       root: this.root,
@@ -834,6 +892,11 @@ export class WorkspaceSnapshots {
 
   async preview(targetId: string): Promise<RewindPreview> {
     await this.budget.settings()
+    if (!this.whole(targetId)) throw new Error(REWIND_POINT_GONE)
+    return this.holding([targetId], () => this.previewed(targetId))
+  }
+
+  private async previewed(targetId: string): Promise<RewindPreview> {
     const group = this.group(targetId)
     if (group) return this.previewGroup(group)
     const target = this.get(targetId)
@@ -849,7 +912,8 @@ export class WorkspaceSnapshots {
         const paths = await this.restorable(current, target, scratch)
           .then(({ record, stores }) => this.changedPaths(current, record, stores))
           .finally(() => rm(scratch, { recursive: true, force: true }))
-        this.retain(current)
+        // For this preview and the rewind that may follow it, which holds it; no turn is ever rewound to it.
+        this.retain({ ...current, unnamed: true })
         await this.maintainLocked(current)
         return {
           target: this.summary(target),
@@ -930,8 +994,25 @@ export class WorkspaceSnapshots {
     }
   }
 
+  /** Whether the point can still be gone back to: its checkpoint, or every one of a project's, is there. */
+  private whole(id: string): boolean {
+    return (this.group(id)?.parts ?? [{ id }]).every((part) => {
+      const record = this.catalog.record(part.id)
+      return record && !record.retiring
+    })
+  }
+
   private async restoreRun(plan: RewindPlan, complete: () => void): Promise<void> {
     await this.budget.settings()
+    // Before any repository is touched. One already begun is finished from what it holds (`restoreHolds`).
+    if (!this.operation(plan)) {
+      if (!this.whole(plan.targetId)) throw new Error(REWIND_POINT_GONE)
+      if (!this.whole(plan.expectedId)) throw new Error("The workspace changed after the preview. Review a new preview before rewinding.")
+    }
+    return this.holding([plan.targetId, plan.expectedId], () => this.restoreHeld(plan, complete))
+  }
+
+  private async restoreHeld(plan: RewindPlan, complete: () => void): Promise<void> {
     const group = this.group(plan.targetId)
     if (group) return this.restoreGroup(plan, group, complete)
     if (this.operation(plan)?.state === "completed") {
@@ -1067,17 +1148,11 @@ export class WorkspaceSnapshots {
   }
 
   private group(id: string): GroupRecord | undefined {
-    const row = this.db.prepare("SELECT value FROM groups WHERE id=?").get(id)
-    return row ? GroupSchema.parse(JSON.parse(RowSchema.parse(row).value)) : undefined
+    return this.catalog.group(id)
   }
 
   private async saveGroup(group: GroupRecord): Promise<WorkspaceSnapshot> {
     await this.catalog.saveGroup(group)
-    // A group whose repositories' checkpoints are all gone is forgotten with them.
-    for (const row of this.db.prepare("SELECT id, value FROM groups WHERE json_extract(value, '$.scope')=?").all(group.scope)) {
-      const kept = GroupSchema.parse(JSON.parse(RowSchema.parse(row).value))
-      if (kept.parts.every((part) => !this.catalog.record(part.id))) await this.catalog.deleteGroup(kept.id)
-    }
     return this.groupSummary(group)
   }
 
@@ -1152,7 +1227,7 @@ export class WorkspaceSnapshots {
     SnapshotIdSchema.parse(id)
     const record = this.catalog.record(id)
     if (!record)
-      throw new Error("This workspace checkpoint is no longer available")
+      throw new Error(REWIND_POINT_GONE)
     if (record.retiring) throw new Error("This checkpoint retirement is unconfirmed; it is retained for review.")
     return record
   }
@@ -1571,7 +1646,7 @@ export class WorkspaceSnapshots {
       const objects = await privateSnapshotObjects(this.git, scope, directory, facts, this.waiting.has(scope))
       if (!since && !head.endsWith(":unborn")) {
         const previous = await this.publishing(scope, async () => {
-          const previous = this.catalog.scope(scope)[0]
+          const previous = this.catalog.scope(scope).find((record) => !record.retiring)
           if (previous) this.pin(pins, previous.id)
           return previous
         })
@@ -1714,7 +1789,8 @@ export class WorkspaceSnapshots {
         } catch {
           hostWarn("checkpoints", "Workspace rewind eviction failed; retaining the new checkpoint over budget.")
         }
-        if (!this.budget.withinTarget(payloadBytes, id)) hostWarn("checkpoints", "Total rewind storage is over budget or unknown; retaining the new checkpoint.")
+        this.budget.saving(payloadBytes, id)
+        this.taken.add(id)
         await this.catalog.insert(record)
       })
     } catch (error) {

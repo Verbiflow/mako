@@ -69,7 +69,7 @@ Each pass checks eligibility again and leaves anything needing approval alone.
 | Installed packages | A finished Fin's checkout that uncommitted work keeps loses its `node_modules`/`.venv` after the quiet days. | |
 | Scratch | Registered scratch three quiet days after its Thread finishes, or once it's archived. | An agent-made `scratch` nothing registered, with its Thread's other data. |
 | Thread data | A Thread's folder from before scratch had a place of its own, once the Thread is archived, or is a Fin that finished under closed Apexes and stayed quiet. Looked at hourly. | A finished personal Thread's, a Thread this Mac no longer lists, and a folder's shared app data. |
-| Rewind checkpoints | The oldest settled ones past the 8 GiB budget. This includes checkpoints of removed worktrees and moved branches, and those a worktree took before it was made again at the same path. Looked at ten minutes after Mako starts, hourly, after turns settle and before each checkpoint; a store over its budget is brought under it in passes seconds apart. | |
+| Rewind checkpoints | The oldest past the 8 GiB budget, whatever folder or conversation they're in, except what something still needs (*What a rewind point waits for*, below). This includes checkpoints of removed worktrees and moved branches, and those a worktree took before it was made again at the same path. Those no turn will ever name go within the budget too. Looked at ten minutes after Mako starts, hourly, after turns settle and before each checkpoint; a store over its budget is brought a sixteenth under it in passes seconds apart. | |
 | Update builds | A private build copy no build used for two weeks. | |
 
 The worktree plan checks the quiet days before asking Git. A recent Thread, checkout or file
@@ -124,9 +124,46 @@ A running turn reserves space for its checkpoint while capturing the files.
 Reading other journals and retiring old checkpoints can proceed independently,
 so a handoff waits only for its own saves. Even after Stop, the journal must record
 both checkpoint results before departure. A failed write keeps the Thread here
-until the journal retry succeeds. The budget still checks the current
-workspace holds and settlement evidence before each retirement. An active
-workspace protects its parents and children on every platform.
+until the journal retry succeeds. A checkpoint about to
+go is checked again for work that has taken it since the pass read what the
+conversations need.
+
+### What a rewind point waits for
+
+A rewind point is a checkpoint, or for a project of several repositories a group of one checkpoint of each. Once saved,
+a checkpoint holds every object it adds to its commit, so no point needs another and any can go alone. Its age is that
+of the newest turn that uses it. The oldest goes first, and it stays only while one of these is true:
+
+| Kept | Why |
+|---|---|
+| A running turn's own checkpoint | Its end is compared with it, and no journal may name it yet. |
+| What a rewind goes to and from, in every repository, until it finishes, a crash included | Recovery reads both. |
+| What a preview shows, for half an hour | The person is deciding. |
+| The checkpoint a capture reads objects from, until the capture is sealed | Until then the new one isn't whole. |
+| Those of a request that runs, or that nobody can say arrived | Its files may still have to be put back. |
+| The last turn's of a conversation that is open here, asks something, recovers, or goes on elsewhere | It goes on from there. |
+| Every one in the folder of a conversation whose journal can't be read | Which are its own isn't known. |
+| One no turn names, unless every conversation was read and it's from before this host started or its turn gave it up | A turn may be about to name it. |
+| Old ones kept by a ref in the repository itself | Only its folder's own pruning removes those. |
+
+So an open question, a request of unknown end or a conversation in the home folder holds its own points and no others:
+until 2026-12-21 each held every point of its conversation or of every folder under it, and one Mac's store stood at
+twice its budget with nothing it could free.
+
+A group goes whole or stays whole, and its row goes with its last checkpoint. A checkpoint two points share stays while
+either does.
+
+A checkpoint that no turn will name says so as it's known (`WorkspaceSnapshots.unname`): the agent wrote before it held
+the workspace, the next turn may have, its message went back to wait, one repository of its project couldn't be taken,
+or it was the current state a preview compared with. The next hourly look removes it.
+A conversation's journal never leaves this device, so the journals here speak for conversations that go on elsewhere
+too. The store remembers which conversations named a point in it (`witnesses`), and one whose journal is missing keeps
+every point that no other names.
+
+A pass that finds nothing to free isn't tried again by turns or captures for an hour. The log says when the store goes
+over its budget and when it's back within it, not at each checkpoint. Rewinding to a point that is gone says so and
+offers nothing to retry; Changes draws that turn from its journal. `npm run test:workspace-snapshots` covers each row
+above, and `npm run bench:rewind-eviction` times a pass.
 
 ## Cold
 
@@ -536,7 +573,7 @@ captures, which the next start takes again from the harnesses' own files; a cras
 
 - `workspaces/worktree-retention.ts`, `thread-worktrees.ts`, `worktree-rebuildable.ts`: worktrees.
 - `workspaces/thread-scratch.ts`, `app-data-retention.ts`: scratch and Thread data.
-- `workspaces/snapshot-budget.ts`: rewind checkpoints.
+- `workspaces/snapshot-budget.ts`: rewind checkpoints; `conversations/live-journal.ts` (`SnapshotSettlementReader`): what the conversations say of them.
 - `application/local-updates.ts` (`pruneIdleCopies`): update builds.
 - `usage/storage.ts`: Settings › Maintenance, the low-disk pass, and the collectors.
 - `usage/cold-records.ts`, `SessionCatalog.evictCold`: cold Threads' records.

@@ -11,6 +11,7 @@ import { Git, type RunOptions } from "@mako/git"
 import { z } from "zod"
 import { WorkspaceSnapshots } from "@mako/host/workspaces/snapshots"
 import type { RewindPlan } from "@mako/host/contracts/workspace-snapshots"
+import { settledEvidence } from "./lib/rewind-world"
 
 class CaptureGit extends Git {
   gate?: { command: string; cwd?: string; entered: ReturnType<typeof Promise.withResolvers<string>>; resume: ReturnType<typeof Promise.withResolvers<void>> }
@@ -152,7 +153,7 @@ try {
     store.followSettlement(async () => {
       entered.resolve()
       await release.promise
-      return { valid: true, blockedScopes: [], settledIds: [] }
+      return settledEvidence([])
     })
     const pass = store.budget.run()
     await entered.promise

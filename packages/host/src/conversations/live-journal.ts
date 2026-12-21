@@ -46,7 +46,7 @@ import { DecodedEntrySchema, ThreadRefSchema } from "@mako/sessions/thread-schem
 import { entriesFromMessages } from "@mako/sessions/entry-sink"
 import type { DecodedEntry, ThreadPage } from "@mako/sessions"
 import { ToolGrowthSchema, changedEntryStart, continues, growTool, type ToolGrowth } from "@mako/sessions/live-content"
-import { RunSnapshotsSchema } from "../contracts/workspace-snapshots.js"
+import { RunSnapshotsSchema, type RunSnapshots } from "../contracts/workspace-snapshots.js"
 import { RequestChangesSchema } from "../contracts/turn-changes.js"
 import { TurnUndoneSchema } from "../contracts/turn-review.js"
 import { ACCOUNT_SWITCH_WAITS, INTERRUPTION_REASONS, JOINED_MAX, MAX_INTERRUPTED_CALLS, savedReason, type LiveRequest, type LiveSnapshot, type LiveSummary } from "../contracts/live-conversations.js"
@@ -2949,7 +2949,7 @@ export class ColdJournal {
   }
 }
 
-const SnapshotRequestRowSchema = z.lazy(() => z.object({ status: z.string(), snapshots: z.string().nullable() }))
+const SnapshotRequestRowSchema = z.lazy(() => z.object({ status: z.string(), at: z.number().nullable(), snapshots: z.string().nullable() }))
 /** The parts of a journal's metadata its settlement reads, taken out by SQLite (`settlementFacts`). */
 const SettlementFactsSchema = z.lazy(() => z.object({ cwd: z.string(), status: z.string(), questions: z.number().nullable(), recovery: z.string().nullable(), transfers: z.string().nullable() }))
 /** What `transferDue` reads of a transfer: whether one waits to go again. */
@@ -2981,21 +2981,57 @@ export function readSnapshotSettlement(root: string, elsewhere: (id: string) => 
   return inSlices(snapshotSettlementSteps(root, elsewhere, new Map()))
 }
 
+/** The rewind points one conversation's turns name. */
+interface TurnPoints {
+  /** Each point, with when the turn naming it went. */
+  named: [id: string, at: number][]
+  /** Those of requests not settled: one running, or one nobody can say arrived, is still rewound to its start. */
+  open: string[]
+  /** Those of the newest turn that has any: what an open question, a recovery or a transfer due goes on from. */
+  last: string[]
+}
+
 /** What one journal says of its checkpoints, as its files stood (`stamp`). */
-interface JournalSettlement {
+interface JournalSettlement extends TurnPoints {
   stamp: string
   /** The conversation's folder, resolved, before it's looked for on disk; absent when not even it could be read. */
   cwd?: string
-  /**
-   * The checkpoints' scope: `cwd` with its links resolved, as it stood when the journal was read, or `cwd` itself
-   * when it was gone. Kept with the reading: resolved at every pass, 2,343 journals' folders cost the host's thread
-   * a `realpathSync` and an `existsSync` each, every pass (2026-12-20).
-   */
-  scope?: string
-  /** Its own work is unfinished: a request not settled, a question, a recovery, a transfer, or a status not at rest. */
+  /** Its own work is unfinished: a question, a recovery, a transfer, or a status not at rest. */
   busy: boolean
-  ids: string[]
   failed: boolean
+}
+
+const SETTLED_REQUESTS = new Set(["completed", "failed", "interrupted", "canceled"])
+
+function turnPoints() {
+  const points: TurnPoints = { named: [], open: [], last: [] }
+  let newest = Number.NEGATIVE_INFINITY
+  return {
+    points,
+    add(status: string, at: number, snapshots: RunSnapshots | undefined) {
+      const ids = [snapshots?.before, snapshots?.after].flatMap((boundary) => boundary?.kind === "ready" ? [boundary.snapshot.id] : [])
+      if (!ids.length) return
+      for (const id of ids) points.named.push([id, at])
+      if (!SETTLED_REQUESTS.has(status)) points.open.push(...ids)
+      if (at >= newest) {
+        newest = at
+        points.last = ids
+      }
+    },
+  }
+}
+
+/** The points of a conversation held in memory, read once for each state of its requests (never changed in place). */
+const residentPoints = new WeakMap<readonly LiveRequest[], TurnPoints>()
+function pointsOf(requests: readonly LiveRequest[]): TurnPoints {
+  let known = residentPoints.get(requests)
+  if (!known) {
+    const turns = turnPoints()
+    for (const request of requests) turns.add(request.status, request.dispatchedAt ?? request.createdAt ?? 0, request.snapshots)
+    known = turns.points
+    residentPoints.set(requests, known)
+  }
+  return known
 }
 
 /**
@@ -3006,22 +3042,22 @@ interface JournalSettlement {
 export class SnapshotSettlementReader {
   readonly #root: string
   readonly #elsewhere: (id: string) => boolean
-  readonly #atWork: (id: string) => boolean
+  readonly #resident: (id: string) => readonly LiveRequest[] | undefined
   readonly #known = new Map<string, JournalSettlement>()
   /**
-   * `atWork`: a conversation this host holds at work, whose journal says busy whatever it holds now. It isn't opened
-   * while so: its scope, read before, holds its checkpoints. Read again at every pass as its turns wrote, 30 Fins at
-   * work kept 3.8 s of a 245 s bench's thread opening their journals (2026-12-03).
+   * `resident`: the requests of a conversation this host holds in memory. It's asked there, never its journal: memory
+   * is what the journal is written from, and read again at every pass as its turns wrote, 30 Fins at work kept 3.8 s
+   * of a 245 s bench's thread opening their journals (2026-12-03).
    */
-  constructor(root: string, elsewhere: (id: string) => boolean = () => false, atWork: (id: string) => boolean = () => false) {
+  constructor(root: string, elsewhere: (id: string) => boolean = () => false, resident: (id: string) => readonly LiveRequest[] | undefined = () => undefined) {
     this.#root = root
     this.#elsewhere = elsewhere
-    this.#atWork = atWork
+    this.#resident = resident
   }
   /** Each journal's files are stamped off the host's thread first (`journalStamps`), then read a slice at a time. */
   async read(): Promise<SnapshotSettlement> {
     const listed = await journalStamps(this.#root)
-    return inSlices(snapshotSettlementSteps(this.#root, this.#elsewhere, this.#known, this.#atWork, listed))
+    return inSlices(snapshotSettlementSteps(this.#root, this.#elsewhere, this.#known, this.#resident, listed))
   }
 }
 
@@ -3069,28 +3105,24 @@ function* journalSettlement(path: string, stamp: string): Steps<JournalSettlemen
   let cwd: string | undefined
   try {
     const db = new DatabaseSync(path, { readOnly: true })
+    const turns = turnPoints()
     let busy: boolean
-    const ids: string[] = []
     try {
       const facts = settlementFacts(db)
       cwd = resolve(facts.cwd)
       busy = facts.busy
-      for (const row of db.prepare("SELECT json_extract(value, '$.status') AS status, json_extract(value, '$.snapshots') AS snapshots FROM requests").all()) {
+      for (const row of db.prepare(`SELECT json_extract(value, '$.status') AS status, coalesce(json_extract(value, '$.dispatchedAt'), json_extract(value, '$.createdAt')) AS at,
+        json_extract(value, '$.snapshots') AS snapshots FROM requests`).all()) {
         yield
-        const projected = SnapshotRequestRowSchema.parse(row)
-        const settled = ["completed", "failed", "interrupted", "canceled"].includes(projected.status)
-        if (!settled) busy = true
-        if (!projected.snapshots || !settled) continue
-        const snapshots = RunSnapshotsSchema.parse(JSON.parse(projected.snapshots))
-        if (snapshots.before.kind === "ready") ids.push(snapshots.before.snapshot.id)
-        if (snapshots.after?.kind === "ready") ids.push(snapshots.after.snapshot.id)
+        const { status, at, snapshots } = SnapshotRequestRowSchema.parse(row)
+        if (snapshots) turns.add(status, at ?? 0, RunSnapshotsSchema.parse(JSON.parse(snapshots)))
       }
     } finally { db.close() }
-    return { stamp, ...(cwd !== undefined && { cwd }), busy, ids, failed: false }
+    return { stamp, cwd, busy, ...turns.points, failed: false }
   } catch {
     // No partial IDs from a failed journal become settlement evidence.
     hostWarn("checkpoints", "A conversation's rewind evidence is unavailable; retaining its unproven checkpoints.")
-    return { stamp, ...(cwd !== undefined && { cwd }), busy: true, ids: [], failed: true }
+    return { stamp, ...(cwd !== undefined && { cwd }), busy: true, named: [], open: [], last: [], failed: true }
   }
 }
 
@@ -3105,43 +3137,50 @@ function settlementScope(cwd: string): string {
 }
 
 /** `listed`: the journals and their stamps as `journalStamps` read them; read here, on the thread, when absent. */
-function* snapshotSettlementSteps(root: string, elsewhere: (id: string) => boolean, known: Map<string, JournalSettlement>, atWork: (id: string) => boolean = () => false,
+function* snapshotSettlementSteps(root: string, elsewhere: (id: string) => boolean, known: Map<string, JournalSettlement>, resident: (id: string) => readonly LiveRequest[] | undefined = () => undefined,
   listed?: { names: string[]; stamps: Map<string, string> }): Steps<SnapshotSettlement> {
-  const result: SnapshotSettlement = { valid: true, settledIds: [], blockedScopes: [] }
+  const named = new Map<string, number>(), held = new Set<string>(), unread: string[] = [], read = new Map<string, boolean>()
+  const taken = (id: string, points: TurnPoints, busy: boolean) => {
+    read.set(id, points.named.length > 0)
+    for (const [point, at] of points.named) if (at >= (named.get(point) ?? 0)) named.set(point, at)
+    for (const point of points.open) held.add(point)
+    // One that goes on elsewhere may come back to its last turn here.
+    if (busy || elsewhere(id)) for (const point of points.last) held.add(point)
+  }
+  let valid = true, failed = false
   try {
-    if (listed === undefined && !existsSync(root)) { known.clear(); return result }
-    const names = listed?.names ?? readdirSync(root).filter((name) => name.endsWith(".sqlite"))
+    const names = listed?.names ?? (existsSync(root) ? readdirSync(root).filter((name) => name.endsWith(".sqlite")) : [])
     const present = new Set(names)
     for (const name of known.keys()) if (!present.has(name)) known.delete(name)
     for (const name of names) {
       const id = name.slice(0, -7), path = join(root, name)
-      let journal: JournalSettlement | undefined
-      try {
-        const read = known.get(name)
-        // At work: busy, as its journal would say once read, in the scope it was read in before.
-        if (read?.cwd !== undefined && !read.failed && atWork(id)) journal = { ...read, busy: true }
-        else {
+      const requests = resident(id)
+      if (requests) taken(id, pointsOf(requests), true)
+      else {
+        let journal = known.get(name)
+        try {
           const stamp = listed?.stamps.get(name) ?? journalStamp(path)
-          journal = read
           if (journal?.stamp !== stamp) {
             known.delete(name)
-            const settlement = yield* journalSettlement(path, stamp)
-            journal = settlement.cwd === undefined ? settlement : { ...settlement, scope: settlementScope(settlement.cwd) }
+            const before = journal?.cwd
+            journal = yield* journalSettlement(path, stamp)
+            if (journal.failed && before !== undefined) journal.cwd ??= before
             known.set(name, journal)
           }
+        } catch {
+          known.delete(name)
+          journal = { ...(journal?.cwd !== undefined && { cwd: journal.cwd }), stamp: "", busy: true, named: [], open: [], last: [], failed: true }
+          hostWarn("checkpoints", "A conversation's rewind evidence is unavailable; retaining its unproven checkpoints.")
         }
-        const { scope } = journal
-        if (journal.failed) { if (scope) result.blockedScopes.push(scope) }
-        else if (journal.busy || elsewhere(id)) result.blockedScopes.push(scope!)
-        else result.settledIds.push(...journal.ids)
-      } catch {
-        known.delete(name)
-        const scope = journal?.cwd
-        if (scope) result.blockedScopes.push(scope)
-        hostWarn("checkpoints", "A conversation's rewind evidence is unavailable; retaining its unproven checkpoints.")
+        if (!journal.failed) taken(id, journal, journal.busy)
+        else {
+          failed = true
+          if (journal.cwd !== undefined) unread.push(settlementScope(journal.cwd))
+        }
       }
       yield
     }
-  } catch { result.valid = false }
-  return result
+  } catch { valid = false }
+  // A store of rewind points beside no journal at all is one whose journals aren't where they were.
+  return { valid, named, held, unread, read, complete: valid && !failed && read.size > 0 }
 }

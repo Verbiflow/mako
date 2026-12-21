@@ -2,7 +2,7 @@ import { useRef, useState } from "react"
 import { toast } from "sonner"
 import { Undo2Icon } from "lucide-react"
 import { cn } from "@/lib/utils"
-import type { RewindWriter } from "@mako/host/contracts/workspace-snapshots"
+import { REWIND_POINT_GONE, type RewindWriter } from "@mako/host/contracts/workspace-snapshots"
 import { AnchoredPopover, AnchoredTitle } from "@/components/ui/anchored"
 import { acp, useAcp } from "@/state/acp"
 import { requestOf } from "@/state/acp-state"
@@ -20,6 +20,12 @@ type PreviewState =
       operationId: string
     }
   | { kind: "error"; message: string }
+  /** Its saved files were removed: nothing to try again. */
+  | { kind: "gone" }
+
+function failed(message: string): PreviewState {
+  return message.includes(REWIND_POINT_GONE) ? { kind: "gone" } : { kind: "error", message }
+}
 
 export function RewindButton({
   requestId,
@@ -43,18 +49,16 @@ export function RewindButton({
   const boundary = snapshots[position]
   const pointLabel =
     position === "before" ? "before this prompt" : "after this answer"
-  // A checkpoint that couldn't be taken still opens, to say why; one being written can't yet.
-  const refused = boundary?.kind === "unavailable" ? boundary.reason : undefined
+  // A checkpoint that couldn't be taken, or is gone, still opens, to say why; one being written can't yet.
+  const refused = boundary?.kind === "unavailable" ? boundary.reason
+    : state.kind === "gone" ? `The files saved ${pointLabel} are gone. Mako keeps the newest ones within its storage limit and removes the oldest.` : undefined
   async function load() {
     setState({ kind: "loading" })
     try {
       const result = await acp.previewRewind(requestId, position)
       setState({ kind: "ready", ...result, operationId: crypto.randomUUID() })
     } catch (error) {
-      setState({
-        kind: "error",
-        message: error instanceof Error ? error.message : String(error),
-      })
+      setState(failed(error instanceof Error ? error.message : String(error)))
     }
   }
   async function restore() {
@@ -71,10 +75,7 @@ export function RewindButton({
       const kept = state.preview.keptAsIs
       if (kept?.length) toast(keptAsIsWords(kept, true))
     } catch (error) {
-      setState({
-        kind: "error",
-        message: error instanceof Error ? error.message : String(error),
-      })
+      setState(failed(error instanceof Error ? error.message : String(error)))
     } finally {
       setBusy(false)
     }
@@ -85,10 +86,7 @@ export function RewindButton({
       await acp.recoverRewinds()
       await load()
     } catch (error) {
-      setState({
-        kind: "error",
-        message: error instanceof Error ? error.message : String(error),
-      })
+      setState(failed(error instanceof Error ? error.message : String(error)))
     } finally {
       setBusy(false)
     }
@@ -137,9 +135,9 @@ export function RewindButton({
           <div className="space-y-3 text-ui">
             <p>{refused}</p>
             <p className="text-muted-foreground">
-              Rewind needs the workspace saved {pointLabel}. Mako still
-              records who changed each line, so Changes and file links work
-              as usual.
+              {state.kind === "gone" ? "" : `Rewind needs the workspace saved ${pointLabel}. `}
+              Mako still records who changed each line, so Changes and file
+              links work as usual.
             </p>
           </div>
         )}
