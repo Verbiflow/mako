@@ -457,7 +457,7 @@ const WAIT_TOOL: ThreadToolDefinition = {
     name: "wait",
     description: [
       "Wait for Fins, pull requests, app checks, device answers, a command, a condition or a time. Only start requires a description. Supply events in on, a deadline or both.",
-      "Never guess how long a test, build or job takes: {run} starts it and wakes you with its exit code and output, and {passes} wakes you once a script exits 0 (a URL answers, a file appears, a remote job is done).",
+      "Never guess how long a test, build or job takes: {run} starts it and wakes you as it ends (don't start it in your shell too), and {passes} wakes you once a script exits 0.",
       "Set seconds or at (ISO time) for a deadline within 7 days. Replaces any prior wait. Defaults to the first event unless returnWhen is all.",
       "If armed, end your turn. Mako wakes you. If already done, continue now. Never poll or sleep.",
       "A Fin not at work is left out of a wait on other things. For a finished Fin use agents_read. For a report due in seconds use agents_wait.",
@@ -465,7 +465,7 @@ const WAIT_TOOL: ThreadToolDefinition = {
     fields: {
       action: "start (the default), cancel or list.",
       description: "Required to start. Give 5 to 10 words the person reads while it waits, \"Waiting for CI on #412\".",
-      on: "start: what to wait on, up to 16: {fin: name}; {pull: \"owner/name#412\", until: checks|review|merge}; {check: quick|full} for an app_check left running; {device, ask} for the person's answer on a device; {run: \"npm test\"} runs a command past your turn, {job} follows one already running; {passes: \"curl -sf localhost:3000\", every?: seconds} tries a script until it exits 0. run and passes take cwd, and device for another of the person's devices. They run with this Thread's access, in sh (cmd on Windows).",
+      on: "start: what to wait on, up to 16: {fin: name}; {pull: \"owner/name#412\", until: checks|review|merge}; {check: quick|full} for an app_check left running; {device, ask} for the person's answer on a device; {run: \"npm test\"}, answered with its exit code and output; {job} for one already running; {passes: \"curl -sf localhost:3000\"}, tried every 2 s unless every says. run and passes take cwd and device, and run with this Thread's access, in sh (cmd on Windows).",
       seconds: "start: how long to wait, at most 604800 (7 days); with on, the longest. Or at, as an ISO time.",
       at: "start: an ISO time to wake at, within 7 days; not with seconds.",
       returnWhen: "start: any (the default) or all.",
@@ -624,7 +624,7 @@ export const AFTER_WAIT = {
   alreadyDone: "Everything it names is done already: go on in this turn.",
   asked: "Asked the person to allow it: nothing has run. End your turn: once they allow it, Mako runs it and wakes you when it's over, and it tells you if they don't.",
   /** A wait on a time alone, whose words name something that ends by itself: the guess it makes needless, next time. */
-  guessed: "End your turn now: Mako wakes this Thread at that time, or your harness does sooner if a command it runs in the background ends, which ends this wait too. If it's a command or something you could check, wait on that instead of a guessed time: on: [{run: \"npm test\"}] starts it and wakes you as it ends, and {passes: \"test -f done\"} once a script exits 0.",
+  guessed: "End your turn now: Mako wakes this Thread at that time. If your harness wakes you sooner for a background command that ended, this wait ends too. Next time wait on the work, not a guessed time: on: [{run: \"npm test\"}] wakes you as it ends, and {passes: \"test -f done\"} once a script exits 0.",
 } as const
 
 /** Words of a wait on a time alone that say it guesses when a command, a build or a job will be over. */

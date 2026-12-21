@@ -154,7 +154,7 @@ export class TurnWaits {
     if (input.at !== undefined && input.at <= now) return { refused: "never", why: "That time has passed already." }
     const endsBy = this.endsBy(input)
     if (endsBy !== undefined && endsBy - now > WAIT_HORIZON_MAX_S * 1000) return { refused: "too-long", why: "A wait ends within 7 days." }
-    if (!count && endsBy === undefined) return { refused: "never", why: "A wait names something to wait on, a time, or both." }
+    if (!count && endsBy === undefined) return { refused: "never", why: "A wait names something to wait on, a time, or both, such as on: [{passes: \"test -f done\"}] or seconds: 300." }
     return undefined
   }
 
