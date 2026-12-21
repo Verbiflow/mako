@@ -68,11 +68,16 @@ try {
       input: { id: randomUUID(), provider: "fixture", text: "", attachments: [] }, createdAt: Date.now(), state: { kind: "queued" },
       retry: { at: Date.now() + 60_000, since: Date.now(), attempt: 1, cause: "network", reason: "fixture" },
     }] }),
+    ConversationControlSchema.parse({ activeBindingId: bindingId, bindings: [], transfers: [], compactionRecovery: {
+      id: randomUUID(), bindingId, target: { provider: "fixture" }, createdAt: Date.now(), epoch: "fixture", origin: "native", requestId: randomUUID(),
+      state: { kind: "completed", bindingId, waiting: [randomUUID()] },
+    } }),
   ]
-  for (const control of waiting) {
-    const pending = { ...quiet.snapshot, revision: quiet.snapshot.revision + 1, control }
+  // Each reason a journal's own work is unfinished, as settlement reads it from the metadata's few fields.
+  for (const pending of [...waiting.map((control) => ({ ...quiet.snapshot, revision: quiet.snapshot.revision + 1, control })),
+    { ...quiet.snapshot, revision: quiet.snapshot.revision + 1, session: { ...quiet.snapshot.session, status: "running" as const } }]) {
     quiet.journal.commit(pending, quiet.snapshot)
-    assert.ok((await store.budget.preview()).entries.filter(row => row.scope === quiet.cwd).every(row => !row.eligible), "a persisted question or scheduled reconnect keeps its scope despite completed request rows")
+    assert.ok((await store.budget.preview()).entries.filter(row => row.scope === quiet.cwd).every(row => !row.eligible), "a persisted question, scheduled reconnect, waiting recovery or running session keeps its scope despite completed request rows")
     const settled = { ...quiet.snapshot, revision: pending.revision + 1 }
     quiet.journal.commit(settled, pending)
     quiet.snapshot = settled

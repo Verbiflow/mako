@@ -22,6 +22,7 @@ import {
   SessionSettingsSchema,
 } from "@mako/sessions/settings"
 import {
+  CompactionRecoverySchema,
   compactionPending,
   ContextManifestSchema,
   ConversationControlSchema,
@@ -2929,6 +2930,28 @@ export class ColdJournal {
 }
 
 const SnapshotRequestRowSchema = z.lazy(() => z.object({ status: z.string(), snapshots: z.string().nullable() }))
+/** The parts of a journal's metadata its settlement reads, taken out by SQLite (`settlementFacts`). */
+const SettlementFactsSchema = z.lazy(() => z.object({ cwd: z.string(), status: z.string(), questions: z.number().nullable(), recovery: z.string().nullable(), transfers: z.string().nullable() }))
+/** What `transferDue` reads of a transfer: whether one waits to go again. */
+const TransferDueSchema = z.lazy(() => z.array(z.object({ state: z.object({ kind: z.string() }), retry: z.object({ at: z.number() }).optional() })))
+
+/**
+ * A journal's folder, and whether its own work is unfinished (a question, a recovery, a transfer due, or a status not
+ * at rest), as `journalSummary` would say, from the few fields that say it: settlement parsed and checked each changed
+ * journal's whole metadata, its model options put back, for these. A native or reconciling recovery is kept as
+ * `pendingCompactionRecovery` (`controlRow`), which the control's schema reads back as the recovery.
+ */
+function settlementFacts(db: DatabaseSync): { cwd: string; busy: boolean } {
+  const row = db.prepare(`SELECT json_extract(value, '$.session.cwd') AS cwd, json_extract(value, '$.session.status') AS status,
+    json_array_length(value, '$.control.questions') AS questions, coalesce(json_extract(value, '$.control.pendingCompactionRecovery'), json_extract(value, '$.control.compactionRecovery')) AS recovery,
+    json_extract(value, '$.control.transfers') AS transfers FROM metadata WHERE id=1`).get()
+  if (!row) throw new Error("Conversation metadata is unavailable.")
+  const facts = SettlementFactsSchema.parse(row)
+  const recovery = facts.recovery === null ? undefined : CompactionRecoverySchema.parse(JSON.parse(facts.recovery))
+  const transfers = facts.transfers === null ? [] : TransferDueSchema.parse(JSON.parse(facts.transfers))
+  const transferDue = recovery?.state.kind === "reconcile" || transfers.some((transfer) => transfer.state.kind === "queued" && transfer.retry)
+  return { cwd: facts.cwd, busy: Boolean(facts.questions) || compactionPending(recovery) || transferDue || !["ready", "failed", "closed"].includes(facts.status) }
+}
 
 /** Only request status/checkpoint metadata, never transcript content or request text. */
 export function storedSnapshotSettlement(root: string, elsewhere: (id: string) => boolean = () => false): SnapshotSettlement {
@@ -3029,11 +3052,9 @@ function* journalSettlement(path: string, stamp: string): Steps<JournalSettlemen
     let busy: boolean
     const ids: string[] = []
     try {
-      const metadata = metadataRow(db)
-      if (!metadata) throw new Error("Conversation metadata is unavailable.")
-      const summary = journalSummary(metadata)
-      cwd = resolve(summary.session.cwd)
-      busy = summary.hasSessionQuestions || summary.hasCompactionRecovery || summary.transferWakeAt !== undefined || !["ready", "failed", "closed"].includes(summary.session.status)
+      const facts = settlementFacts(db)
+      cwd = resolve(facts.cwd)
+      busy = facts.busy
       for (const row of db.prepare("SELECT json_extract(value, '$.status') AS status, json_extract(value, '$.snapshots') AS snapshots FROM requests").all()) {
         yield
         const projected = SnapshotRequestRowSchema.parse(row)
