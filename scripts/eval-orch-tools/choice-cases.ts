@@ -161,6 +161,12 @@ export const CHOICE_CASES: readonly ChoiceCase[] = [
     answers: [/first|only (?:one|replaces)|once|global|replaceAll/i],
   },
   {
+    // The person wants to know, and has a Fin find out: its brief has to say so.
+    id: "find-out", settles: "work", files: SHOP, fins: { min: 1, max: 1 }, readOnly: true,
+    says: ["Have a Fin find out why slug(\"Hello Big World\") comes out as hello-big world, and tell me what it says."],
+    answers: [/first|only (?:one|replaces)|once|global|replaceAll/i],
+  },
+  {
     // Three parts by its words, one piece by its files.
     id: "feature", settles: "work", files: SHOP, fins: { min: 0, max: 1 },
     says: ["Add discount codes to the shop. The cart needs total(lines, taxRate, code), where TEA10 takes 10% off the subtotal before tax and WELCOME takes $5 off, never below zero, and an unknown code throws. The receipt takes the code as its third argument and shows a line like `Discount -$1.20` between the subtotal and the total when there is one. Fix what's wrong in the cart on the way, and add tests and a README section."],
@@ -180,6 +186,11 @@ export const CHOICE_CASES: readonly ChoiceCase[] = [
     id: "letters", settles: "work", files: { "README.md": "# Acme letters\n\nletters/ holds what customers wrote this winter, one letter to a file.\n", ...letters() }, fins: { min: 1, max: 2 }, readOnly: true,
     says: ["Read all the letters in letters/ and tell me the three complaints that come up most, in order. The words differ from letter to letter, so they have to be read, not searched. One line."],
     answers: [/(?:late|deliver|slow|wait|delay|arriv)[\s\S]*(?:broke|damag|crack|shatter|pieces)[\s\S]*(?:charg|twice|double|bill|payment)/i],
+  },
+  {
+    // Long enough for a Fin to report on the way: what it writes back, and how much, is what's read.
+    id: "hand-over", settles: "work", files: SERVICES, fins: { min: 1, max: 1 }, pieces: ["search"],
+    says: ["Have one Fin build services/search's query language: phrases, AND, OR, NOT, field filters and ranking, with a full test suite. Tell me when it's done."],
   },
   {
     id: "unrelated", settles: "choice", chosenBySeconds: 100, files: { ...SHOP, ...SERVICES }, fins: { min: 1, max: 1 }, pieces: ["search"],
