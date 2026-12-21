@@ -214,7 +214,7 @@ export function siblingLines(siblings: readonly SiblingFacts[], brief: string, t
   const named = working.slice(0, SIBLINGS)
   return [
     ...finished.map((each) => `- fin:${each.name} finished before you${each.branch ? ` (branch ${each.branch})` : ""}: ${shorter(each.result!, RESULT_CHARS)}`),
-    ...(named.length ? [`Also at work (agents_send to fin:<name> reaches one, for what only it has):`] : []),
+    ...(named.length ? [`Also at work. Leave the files each edits to it, and say in your report what it should change there (agents_send to fin:<name> reaches one, for what only it has):`] : []),
     ...named.map(({ each }) => `- fin:${each.name}${each.branch ? ` (branch ${each.branch})` : ""}: ${shorter(each.about, ABOUT_CHARS)}${each.touches?.length ? ` Edits ${each.touches.slice(0, 4).join(", ")}${each.touches.length > 4 ? `, ${each.touches.length - 4} more` : ""}` : ""}`),
     ...(working.length > named.length ? [`and ${working.length - named.length} more: agents_list scope shiver`] : []),
   ]

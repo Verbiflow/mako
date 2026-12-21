@@ -10,6 +10,7 @@
 // (`--memory`): what Mako adds is for facts the lead no longer has, and the last says whether a Fin uses them.
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
+import { randomUUID } from "node:crypto"
 import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
@@ -240,17 +241,18 @@ for (const [path, text] of Object.entries(FILES)) {
 }
 const rows: Row[] = []
 const errors: string[] = []
-const jobs = TASKS.filter((task) => !only || only.includes(task.id)).flatMap((task) => memories.flatMap((memory) => Array.from({ length: samples }, (_, n) => async () => {
+const jobs = TASKS.filter((task) => !only || only.includes(task.id)).flatMap((task) => memories.flatMap((memory) => Array.from({ length: samples }, () => async () => {
   // One memory for both words, so that what a summary dropped is the same for each.
   const earlier = await remembered(memory, root)
   await Promise.all(WORDS.map(async ([words, definition]) => {
-    const folder = join(root, `${task.id}-${memory}-${words}-${n}`)
-    await mkdir(folder)
+    // Each in a folder of its own, as a lead and its Fins have worktrees: one that holds another's copy confuses both.
+    const folder = join(root, randomUUID().slice(0, 8), "acme-app")
+    await mkdir(folder, { recursive: true })
     const { start, spent } = await brief(task, definition, earlier, folder)
     const added = shared(task, start)
     // One brief, done twice: what Mako adds is all that differs.
     await Promise.all([false, true].map(async (block) => {
-      const cwd = join(folder, block ? "with" : "without")
+      const cwd = join(root, randomUUID().slice(0, 8), "acme-app")
       await cp(seed, cwd, { recursive: true })
       const done = await work(task, start, block ? added : "", cwd)
       rows.push({ task: task.id, memory, words, block, passed: done.passed, graded: done.graded, brief: JSON.stringify(start), added: block ? added.length : 0, lead: spent, fin: done.spent })
