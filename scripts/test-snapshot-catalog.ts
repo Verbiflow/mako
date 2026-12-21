@@ -4,7 +4,6 @@ import { chmod, mkdtemp, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import { subscribe, unsubscribe, type ChannelListener } from "node:diagnostics_channel"
 import { SnapshotCatalog } from "@mako/host/workspaces/snapshot-catalog"
 import { SnapshotCatalogWriter } from "@mako/host/workspaces/snapshot-catalog-writer"
 import type { SnapshotRecord } from "@mako/host/workspaces/snapshot-retention"
@@ -63,18 +62,18 @@ try {
   catalog.insert(f)
   assert.deepEqual(ids(catalog.scope("/work/c")), [f.id, e.id])
 
-  // Holds: a record's own fields, until its preview lease runs out; a workspace in use; groups pull in their parts.
+  // Holds: a record's own fields, until its preview lease runs out; a group asked for with its parts.
   const now = Date.now()
   const leased = record("/work/d", 8, { retainUntil: now + 1_000 })
   catalog.insert(leased)
-  assert.ok(catalog.held(() => false, [], now).has(leased.id))
-  assert.ok(!catalog.held(() => false, [], now + 2_000).has(leased.id), "a lease that ran out no longer holds")
-  assert.ok(catalog.held(() => false, [], now).has(b.id), "a retiring record is held")
+  assert.ok(catalog.held([], now).has(leased.id))
+  assert.ok(!catalog.held([], now + 2_000).has(leased.id), "a lease that ran out no longer holds")
+  assert.ok(catalog.held([], now).has(b.id), "a retiring record is held")
   const group = { id: randomUUID(), scope: "/work", createdAt: 9, files: 2, parts: [{ path: "a", id: a.id }, { path: "c", id: e.id }] }
   catalog.saveGroup(group)
-  const inA = catalog.held((scope) => scope === "/work/a", [])
-  assert.ok(inA.has(a.id) && inA.has(e.id), "a held part holds its group's other parts")
-  assert.ok(catalog.held(() => false, [group.id]).has(e.id), "a held group holds its parts")
+  const whole = catalog.held([group.id])
+  assert.ok(whole.has(a.id) && whole.has(e.id), "a held group holds its parts")
+  assert.ok(!catalog.held([a.id]).has(e.id), "a part alone holds no other: another group of it is another point")
   assert.deepEqual([...catalog.expand([group.id])].sort(), [group.id, a.id, e.id].sort())
   // A group goes with the last of its parts, never before; one a store kept from before that is swept.
   const shared = { id: randomUUID(), scope: "/work", createdAt: 10, files: 2, parts: [{ path: "c", id: e.id }, { path: "d", id: leased.id }] }
@@ -95,7 +94,7 @@ try {
   assert.deepEqual([...catalog.groups()].map((row) => row.id).sort(), [group.id, shared.id].sort(), "and only those with nothing left")
   await catalog.deleteGroup(shared.id)
   catalog.deleteGroup(group.id)
-  assert.ok(!catalog.held((scope) => scope === "/work/a", []).has(e.id))
+  assert.ok(!catalog.held([group.id]).has(e.id))
   console.log("PASS: the checkpoint catalog is read once, follows its own writes, and reads again after anyone else's")
 
   // With a writer: its writes are in the copy at once and on the disk once they settle, its own never drop the copy, and
@@ -155,7 +154,7 @@ try {
     const reader = new SnapshotSettlementReader(conversations)
     return { reader, first: await reader.read() }
   }
-  const sorted = (value: Awaited<ReturnType<typeof readSnapshotSettlement>>) => ({ ...value, settledIds: [...value.settledIds].sort(), blockedScopes: [...value.blockedScopes].sort() })
+  const sorted = (value: Awaited<ReturnType<typeof readSnapshotSettlement>>) => ({ ...value, named: [...value.named].sort(), held: [...value.held].sort(), read: [...value.read].sort() })
   const residents: { journal: LiveJournal; snapshot: LiveSnapshot }[] = []
   for (let index = 0; index < 3; index++) {
     const id = randomUUID(), base = auditSnapshot(0, "fixture", 0, 0), before = randomUUID(), after = randomUUID()
@@ -171,43 +170,48 @@ try {
   }
   const { reader, first } = await settled()
   assert.deepEqual(sorted(first), sorted(await readSnapshotSettlement(conversations)))
-  assert.equal(first.settledIds.length, 6)
+  assert.equal(first.named.size, 6)
   const busy = residents[1]!
   const pending = { ...busy.snapshot, revision: busy.snapshot.revision + 1,
     requests: [...busy.snapshot.requests, { id: randomUUID(), createdAt: Date.now(), status: "queued" as const, text: "pending turn", attachments: [] }] }
   busy.journal.commit(pending, busy.snapshot)
   const second = await reader.read()
   assert.deepEqual(sorted(second), sorted(await readSnapshotSettlement(conversations)), "a journal that changed is read again")
-  assert.equal(second.settledIds.length, 4)
-  assert.ok(second.blockedScopes.includes(join(root, "repo-1")))
-  await rm(join(conversations, `${residents[2]!.snapshot.session.id}.sqlite`))
-  assert.equal((await reader.read()).settledIds.length, 2, "a journal that's gone settles nothing")
+  assert.equal(second.named.size, 6, "a message waiting its turn takes nothing from what the settled turns name")
+  const last = residents[2]!
+  await rm(join(conversations, `${last.snapshot.session.id}.sqlite`))
+  const third = await reader.read()
+  assert.equal(third.named.size, 4, "a journal that's gone names nothing")
+  assert.equal(third.read.has(last.snapshot.session.id), false, "and wasn't read")
   console.log("PASS: settlement read again only from changed journals answers as a whole read does")
 
-  // A conversation this host holds at work is busy whatever its journal says: it isn't opened while so, its scope held.
-  let working = true
-  const first0 = residents[0]!
-  const atWork = new SnapshotSettlementReader(conversations, () => false, (id) => working && id === first0.snapshot.session.id)
-  assert.equal((await atWork.read()).settledIds.length, 2, "read once, before it was known at work, as a whole read does")
+  // A conversation this host holds in memory is asked there: its journal isn't opened, and what it hasn't written yet counts.
+  const first0 = residents[0]!, memoryOnly = randomUUID(), settledIds = [...(await reader.read()).named.keys()]
+  let resident: LiveSnapshot["requests"] | undefined = [...first0.snapshot.requests, { id: randomUUID(), createdAt: Date.now(), status: "dispatching", text: "a turn at work", attachments: [],
+    snapshots: { before: { kind: "ready", snapshot: { id: memoryOnly, scope: join(root, "repo-0"), createdAt: 3, files: 1 } } } }]
+  const atWork = new SnapshotSettlementReader(conversations, () => false, (id) => id === first0.snapshot.session.id ? resident : undefined)
   const workPath = join(conversations, `${first0.snapshot.session.id}.sqlite`)
-  // Unreadable, a journal opened says its evidence is unavailable; one not opened says nothing.
-  const said: string[] = []
-  const hear: ChannelListener = (line) => { said.push(JSON.stringify(line)) }
-  subscribe("mako:host-log", hear)
+  // Closed first: SQLite takes a file this process has open again without asking for leave to read it.
+  await first0.journal.close()
   await chmod(workPath, 0o000)
   try {
     const held = await atWork.read()
-    assert.ok(held.blockedScopes.includes(join(root, "repo-0")), "its scope is held while it works")
-    assert.equal(held.settledIds.length, 0, "and none of its checkpoints settle")
-    assert.ok(!said.some((line) => line.includes("rewind evidence is unavailable")), `its journal isn't opened: ${said.join("; ")}`)
+    assert.deepEqual([...held.held], [memoryOnly], "its turn at work keeps its own checkpoint, and none of the settled ones")
+    assert.deepEqual([...held.named.keys()].sort(), [...settledIds, memoryOnly].sort())
+    assert.ok(held.complete, "its journal, unreadable now, isn't asked")
+    // Let go, its journal is all there is to ask, and it can't be read: which checkpoints are its own isn't known.
+    resident = undefined
+    const unread = await atWork.read()
+    assert.equal(unread.complete, false)
+    assert.ok(!unread.read.has(first0.snapshot.session.id))
   } finally {
     await chmod(workPath, 0o600)
-    unsubscribe("mako:host-log", hear)
   }
-  working = false
-  const rest = await atWork.read()
-  assert.deepEqual(sorted(rest), sorted(await readSnapshotSettlement(conversations)), "at rest again, it's read as a whole read does")
-  console.log("PASS: a conversation at work holds its scope without its journal being read")
+  assert.deepEqual(sorted(await atWork.read()), sorted(await readSnapshotSettlement(conversations)), "readable again, it's read as a whole read does")
+  // No journal at all beside a store of checkpoints is journals that went missing, never proof that nothing names them.
+  const nowhere = await new SnapshotSettlementReader(join(root, "not-there")).read()
+  assert.deepEqual([nowhere.valid, nowhere.complete], [true, false])
+  console.log("PASS: a conversation in memory is asked there, and one that can't be read leaves the evidence incomplete")
 } finally {
   for (const journal of journals) journal.close()
   other.close()

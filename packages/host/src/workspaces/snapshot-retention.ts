@@ -25,6 +25,8 @@ export const SnapshotRecordSchema = WorkspaceSnapshotSchema.extend({
   unreadable: z.array(z.string()).max(32).optional(),
   retainUntil: z.number().finite().optional(),
   retiring: z.boolean().optional(),
+  /** No turn names it and none will: it was refused by the turn it was taken for, or shown in a rewind's preview. */
+  unnamed: z.boolean().optional(),
 })
 export type SnapshotRecord = z.infer<typeof SnapshotRecordSchema>
 export const SnapshotRetentionPolicySchema = z.lazy(() => z.object({

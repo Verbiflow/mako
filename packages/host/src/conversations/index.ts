@@ -535,13 +535,11 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
   }
   const workspaceSnapshots = new WorkspaceSnapshots(deps.git, join(dataRoot, "workspace-snapshots"))
   if (workspaces.liveHistory) workspaceSnapshots.followHistory(workspaces.liveHistory)
-  const settlement = new SnapshotSettlementReader(join(dataRoot, "conversations"), id => deps.elsewhere?.(id) ?? false, (id) => live.atWork(id))
+  const settlement = new SnapshotSettlementReader(join(dataRoot, "conversations"), id => deps.elsewhere?.(id) ?? false, (id) => live.requests(id))
   workspaceSnapshots.followSettlement(() => settlement.read())
   // Hourly, and first a while after the host starts: a store over its budget is brought under it whether or not a turn
   // settles. The first pass came an hour in, so a store an update made evictable waited for work to start it.
-  deps.jobs.every("settled rewind snapshot budget", 60 * 60_000, async () => {
-    if ((await workspaceSnapshots.budget.settings()).mode === "evict") await workspaceSnapshots.budget.run()
-  }, { firstAfterMs: REWIND_BUDGET_FIRST_MS })
+  deps.jobs.every("settled rewind snapshot budget", 60 * 60_000, () => workspaceSnapshots.budget.maintain(), { firstAfterMs: REWIND_BUDGET_FIRST_MS })
   const listed = await listJournals(join(dataRoot, "conversations"), await deps.journals)
   // Idle providers stay warm by this machine's memory, where the host reads it; two of them where it doesn't.
   const capacity = deps.finCapacity

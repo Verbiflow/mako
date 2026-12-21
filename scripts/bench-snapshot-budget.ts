@@ -7,10 +7,8 @@
  *
  * It times, in CPU milliseconds: the capture-time check (`withinTarget`), a capture's `prepareCapture` (a whole pass
  * while the store is over budget), and passes after it, of the budget as `WorkspaceSnapshots` wires it (its catalog,
- * its holds). Eviction never touches a workspace: each attempt reads the holds as the host's does and is then refused,
- * as every attempt was on 2026-11-30 (the checkpoints' branches had moved on); with `--attempt authorised` it also asks
- * `authorised`, which reads the settlement again, as an attempt that passes the workspace's checks does. `--active <n>`
- * holds the n busiest workspaces as running turns would. Without `--store` it makes a synthetic store of `--records`
+ * its holds). Eviction never touches a workspace: each attempt is refused, so the store stands as it was copied.
+ * `--active <n>` holds the newest two checkpoints of the n busiest workspaces as running turns would. Without `--store` it makes a synthetic store of `--records`
  * records in `--scopes` workspaces, all settled.
  */
 import { randomUUID } from "node:crypto"
@@ -19,11 +17,12 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { parseArgs } from "node:util"
-import { overlapsScopes, SnapshotBudget } from "@mako/host/workspaces/snapshot-budget"
+import { SnapshotBudget } from "@mako/host/workspaces/snapshot-budget"
 import { SnapshotCatalog } from "@mako/host/workspaces/snapshot-catalog"
 import { SnapshotSettlementReader } from "@mako/host/conversations/live-journal"
 import type { SnapshotSettlement } from "@mako/host/contracts/snapshot-budget"
 import type { SnapshotRecord } from "@mako/host/workspaces/snapshot-retention"
+import { settledEvidence } from "./lib/rewind-world"
 
 const { values } = parseArgs({
   options: {
@@ -33,7 +32,6 @@ const { values } = parseArgs({
     scopes: { type: "string", default: "240" },
     passes: { type: "string", default: "3" },
     active: { type: "string", default: "2" },
-    attempt: { type: "string", default: "refused" },
   },
 })
 const scratch = mkdtempSync(join(process.env.MAKO_THREAD_SCRATCH_DIR || tmpdir(), "mako-bench-snapshot-budget-"))
@@ -87,30 +85,33 @@ try {
 
   const reader = values.conversations ? new SnapshotSettlementReader(values.conversations) : undefined
   const settlement = (): Promise<SnapshotSettlement> =>
-    reader ? reader.read() : Promise.resolve({ valid: true, settledIds: rows.map((row) => String(row.id)), blockedScopes: [] })
+    reader ? reader.read() : Promise.resolve(settledEvidence(rows.map((row) => String(row.id))))
   // What `WorkspaceSnapshots` hands its budget, over the copy.
   db = new DatabaseSync(copy)
   const catalog = new SnapshotCatalog(db)
   let attempts = 0
-  const protectedIds = () => catalog.held(overlapsScopes(busiest), [])
+  const running = busiest.flatMap((scope) => catalog.scope(scope).slice(0, 2).map((record) => record.id))
   budget = new SnapshotBudget({
     root,
     records: () => catalog.records(),
     record: (id) => catalog.record(id),
-    protectedIds,
+    groups: () => catalog.groups(),
+    forgetGroup: async () => {},
+    sweepGroups: async () => 0,
+    needed: () => catalog.held(running),
+    neededNow: (id) => running.includes(id),
+    takenHere: () => false,
     settlement,
-    expand: (ids) => catalog.expand(ids),
-    // Each attempt reads the holds as the host's does, and is refused without touching a workspace.
-    remove: async (_record, authorised) => {
+    // Each attempt is refused without touching a workspace.
+    remove: async (_record, allowed) => {
       attempts++
-      protectedIds()
-      if (values.attempt === "authorised") await authorised()
-      throw new Error("The Git branch or HEAD changed since this checkpoint.")
+      allowed()
+      throw new Error("The checkpoint's folder changed.")
     },
   })
   await budget.settings()
   const proof = await settlement()
-  console.log(`store: ${rows.length} records in ${new Set(rows.map((row) => row.scope)).size} workspaces; journals settle ${proof.settledIds.length} checkpoints, ${proof.blockedScopes.length} workspaces blocked; ${busiest.length} held by running turns`)
+  console.log(`store: ${rows.length} records in ${new Set(rows.map((row) => row.scope)).size} workspaces; journals name ${proof.named.size} points and still need ${proof.held.size}, ${proof.unread.length} unread; ${running.length} held by running turns`)
 
   const within = await cpu(() => budget!.withinTarget(512 * 1024 ** 2, randomUUID()))
   console.log(`withinTarget: ${within.ms} ms CPU (${within.value ? "within" : "over"} budget)`)

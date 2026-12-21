@@ -15,6 +15,7 @@ import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import type { WorkspaceSnapshot } from "@mako/host/contracts/workspace-snapshots"
 import { ConversationControlSchema } from "@mako/host/contracts/conversation-control"
 import { auditSnapshot } from "./performance-audit-fixtures"
+import { settledEvidence } from "./lib/rewind-world"
 
 const root = await realpath(await mkdtemp(join(tmpdir(), "mako-global-rewind-")))
 const storage = join(root, "workspace-snapshots"), journals = join(root, "conversations")
@@ -47,7 +48,7 @@ try {
     residents.push({ journal, snapshot, before, after, cwd })
   }
   assert.equal(proof().valid, true)
-  assert.equal(proof().settledIds.length, 6)
+  assert.equal(proof().named.size, 6)
   assert.equal((await store.budget.settings()).mode, "evict", "the newest 8 GiB are kept, older settled checkpoints go, by default")
   await store.budget.configure({ mode: "preview", maxBytes: 1024 ** 2 })
   const plan = await store.budget.preview()
@@ -77,17 +78,18 @@ try {
   for (const pending of [...waiting.map((control) => ({ ...quiet.snapshot, revision: quiet.snapshot.revision + 1, control })),
     { ...quiet.snapshot, revision: quiet.snapshot.revision + 1, session: { ...quiet.snapshot.session, status: "running" as const } }]) {
     quiet.journal.commit(pending, quiet.snapshot)
-    assert.ok((await store.budget.preview()).entries.filter(row => row.scope === quiet.cwd).every(row => !row.eligible), "a persisted question, scheduled reconnect, waiting recovery or running session keeps its scope despite completed request rows")
+    assert.ok((await store.budget.preview()).entries.filter(row => row.scope === quiet.cwd).every(row => !row.eligible), "a persisted question, scheduled reconnect, waiting recovery or running session keeps its last turn despite completed request rows")
     const settled = { ...quiet.snapshot, revision: pending.revision + 1 }
     quiet.journal.commit(settled, pending)
     quiet.snapshot = settled
-    assert.ok((await store.budget.preview()).entries.filter(row => row.scope === quiet.cwd).every(row => row.eligible), "only the current persisted hold protects that scope")
+    assert.ok((await store.budget.preview()).entries.filter(row => row.scope === quiet.cwd).every(row => row.eligible), "only the current persisted hold protects that turn")
   }
 
   const first = residents[0]!
-  const running = randomUUID()
-  await store.beginRun(running, first.cwd)
-  assert.ok((await store.budget.preview()).entries.filter(row => row.scope === first.cwd).every(row => !row.eligible), "the actual active-run map holds its whole scope before journal publication")
+  const running = randomUUID(), started = await store.beginRun(running, first.cwd)
+  const beside = (await store.budget.preview()).entries.filter(row => row.scope === first.cwd)
+  assert.equal(beside.find(row => row.id === started.id)?.eligible, false, "a running turn holds its own checkpoint before its journal names it")
+  assert.ok(beside.filter(row => row.id !== started.id).every(row => row.eligible), "and none of the settled turns before it")
   store.abandonRun(running)
   store.trees(first.before.id, first.before.id)
   assert.equal((await store.budget.preview()).entries.find(row => row.id === first.before.id)?.eligible, false, "an actual comparison lease wins over age and budget")
@@ -96,19 +98,28 @@ try {
     requests: [...first.snapshot.requests, { id: randomUUID(), createdAt: Date.now(), status: "queued", text: "synthetic pending turn", attachments: [] }],
   }
   first.journal.commit(first.snapshot, previous)
-  assert.ok((await store.budget.preview()).entries.filter(row => row.scope === first.cwd).every(row => !row.eligible), "pending real request rows protect the whole workspace even without checkpoint IDs")
+  assert.equal((await store.budget.preview()).entries.find(row => row.id === first.after.id)?.eligible, true, "a message waiting its turn needs none of the settled turns before it")
+  const uncertain = first.snapshot
+  first.snapshot = { ...uncertain, revision: uncertain.revision + 1, requests: uncertain.requests.map((row, index) => index ? row : { ...row, status: "uncertain" }) }
+  first.journal.commit(first.snapshot, uncertain)
+  assert.equal((await store.budget.preview()).entries.find(row => row.id === first.after.id)?.eligible, false, "a request nobody can say arrived keeps its own checkpoints")
+  const certain = first.snapshot
+  first.snapshot = { ...uncertain, revision: certain.revision + 1 }
+  first.journal.commit(first.snapshot, certain)
   const elsewhere = storedSnapshotSettlement(journals, id => id === residents[1]!.snapshot.session.id)
-  assert.ok(elsewhere.blockedScopes.includes(residents[1]!.cwd), "continued/cloud ownership is not settled locally")
+  assert.deepEqual([...elsewhere.held].sort(), [residents[1]!.before.id, residents[1]!.after.id].sort(), "a conversation that goes on elsewhere keeps its last turn here")
   const missingCwd = join(root, "deleted-busy-workspace"), missingId = randomUUID()
   await mkdir(missingCwd)
   const missingJournal = new LiveJournal(journals, missingId)
   missingJournal.commit({ ...first.snapshot, session: { ...first.snapshot.session, id: missingId, cwd: missingCwd, status: "running" }, requests: [] })
   missingJournal.close(); await rm(missingCwd, { recursive: true })
   assert.equal(proof().valid, true, "a busy conversation's deleted cwd must not invalidate unrelated scopes")
-  assert.ok(proof().blockedScopes.includes(missingCwd))
+  assert.deepEqual([...proof().held], [], "a running conversation with no checkpoint yet holds none")
   assert.ok((await store.budget.preview()).entries.filter(row => row.scope === residents[1]!.cwd).every(row => row.eligible))
+  assert.equal(proof().complete, true)
   const badId = randomUUID(), bad = new DatabaseSync(join(journals, `${badId}.sqlite`)); bad.close()
   assert.equal(proof().valid, true)
+  assert.equal(proof().complete, false, "an unreadable journal: what no other names may be its own")
   assert.ok((await store.budget.preview()).entries.filter(row => row.scope === residents[1]!.cwd).every(row => row.eligible), "a journal with no owning evidence cannot freeze proven turns in other workspaces")
   const damagedId = randomUUID(), damagedPath = join(journals, `${damagedId}.sqlite`)
   const damaged = new LiveJournal(journals, damagedId)
@@ -131,7 +142,7 @@ try {
   await store.budget.configure({ mode: "evict", maxBytes: 1024 ** 2 })
   let reads = 0, settingsWrite: Promise<void> | undefined
   store.followSettlement(async () => {
-    if (++reads === 2) settingsWrite = store.budget.configure({ mode: "preview", maxBytes: 1024 ** 2 })
+    if (++reads === 1) settingsWrite = store.budget.configure({ mode: "preview", maxBytes: 1024 ** 2 })
     return readSnapshotSettlement(journals)
   })
   const beforeToggle = rows().length
@@ -167,7 +178,7 @@ try {
   assert.equal((await store.budget.preview()).entries.find(row => row.id === failed.id)?.eligible, false)
   assert.throws(() => store.trees(failed.id, failed.id), /retirement is unconfirmed/)
   const otherStorage = join(root, "concurrent-store"), concurrent = new WorkspaceSnapshots(git, otherStorage, policy)
-  concurrent.followSettlement(() => ({ valid: true, settledIds: [], blockedScopes: [] }))
+  concurrent.followSettlement(() => settledEvidence([]))
   try {
     const orphan = join(otherStorage, "retained-unknown"); await mkdir(orphan); await writeFile(join(orphan, "payload"), randomBytes(100 * 1024))
     await writeFile(join(otherStorage, "unknown-payload"), randomBytes(100 * 1024))

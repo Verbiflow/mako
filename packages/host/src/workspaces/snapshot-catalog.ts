@@ -171,12 +171,6 @@ export class SnapshotCatalog {
     return this.#scopes.get(scope) ?? []
   }
 
-  /** The workspaces that have records. */
-  scopes(): Iterable<string> {
-    this.scope("")
-    return this.#scopes!.keys()
-  }
-
   #groupMap(): Map<string, SnapshotGroup> {
     this.#fresh()
     if (!this.#groups) {
@@ -223,10 +217,10 @@ export class SnapshotCatalog {
   }
 
   /**
-   * What the budget may not evict: records retiring or kept for a preview, every record of a workspace `active` says
-   * is in use, the `restoring` ids, and every checkpoint grouped with one of them.
+   * What nothing may remove: records retiring or kept for a preview, and `needed`, a group's parts with it. A record
+   * two groups share holds neither: only the point asked for is needed whole.
    */
-  held(active: (scope: string) => boolean, restoring: Iterable<string>, now = Date.now()): Set<string> {
+  held(needed: Iterable<string>, now = Date.now()): Set<string> {
     const records = this.#map()
     if (!this.#holds || this.#holds.until <= now) {
       const ids: string[] = []
@@ -238,16 +232,7 @@ export class SnapshotCatalog {
       }
       this.#holds = { ids, until }
     }
-    const held = new Set(this.#holds.ids)
-    for (const id of restoring) held.add(id)
-    for (const scope of this.scopes()) if (active(scope)) for (const record of this.scope(scope)) held.add(record.id)
-    const queue = [...held]
-    for (let index = 0; index < queue.length; index++) {
-      const id = queue[index]!, own = this.group(id)
-      for (const group of own ? [own] : this.groupsOf(id)) for (const part of group.parts)
-        if (!held.has(part.id)) { held.add(part.id); queue.push(part.id) }
-    }
-    return held
+    return this.expand([...this.#holds.ids, ...needed])
   }
 
   /**

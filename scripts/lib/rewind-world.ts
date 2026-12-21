@@ -5,8 +5,13 @@ import { DatabaseSync } from "node:sqlite"
 import { ConversationControlSchema } from "@mako/host/contracts/conversation-control"
 import type { LiveRequest, LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import type { RunSnapshots } from "@mako/host/contracts/workspace-snapshots"
+import type { SnapshotSettlement } from "@mako/host/contracts/snapshot-budget"
 import { LiveJournal } from "@mako/host/conversations/live-journal"
 import { auditSnapshot } from "../performance-audit-fixtures"
+
+/** Evidence that every conversation was read, and names these points (each as of its own age). */
+export const settledEvidence = (ids: Iterable<string>, more: Partial<SnapshotSettlement> = {}): SnapshotSettlement =>
+  ({ valid: true, named: new Map([...ids].map((id) => [id, 0])), held: new Set(), unread: [], read: new Map([["fixture", true]]), complete: true, ...more })
 
 /**
  * A rewind store and its conversations shaped like a heavy user's, made without Git: thousands of checkpoints of
@@ -92,8 +97,8 @@ export function makeRewindWorld(root: string, options: { records: number; journa
     world.conversations[asking ? "asking" : index % 24 === 5 ? "uncertain" : "settled"].push(id)
     journal(id, asking && options.above && index % 64 === 7 ? join(home, "project") : folder, requests, asking ? { control: question() } : {})
   }
-  const { n } = db.prepare("SELECT count(*) AS n FROM snapshots").get() as { n: number }
-  for (let index = 0, left = options.records - n; index < left; index++)
+  const taken = Number(db.prepare("SELECT count(*) AS n FROM snapshots").get()?.["n"])
+  for (let index = 0, left = options.records - taken; index < left; index++)
     world.unnamed.add(record(join(home, "project", `worktree-${index % 500}`), options.newest - Math.round(((index + 1) / left) * 60 * 24 * HOUR)).id)
   db.exec("COMMIT")
   db.close()
