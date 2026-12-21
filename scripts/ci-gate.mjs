@@ -579,6 +579,8 @@ export const STEPS = [
   [1, "tsx scripts/test-grok-retarget.ts"],
   [6, "tsx scripts/test-scratch-home.ts"],
   [1, "tsx scripts/test-session-usage.ts"],
+  // Where each harness compacts, learned from its own reports, for the room agents_status and a lead's note say.
+  [1, "tsx --tsconfig tsconfig.app.json scripts/test-context-room.ts"],
   [1, "tsx scripts/test-shared-continuation-upgrade.ts"],
   [7, "tsx scripts/test-shared-conversations.ts"],
   // The right rail's tabs: their order, which are offered, the readings' words and counts, the open tab named, the arrows.
