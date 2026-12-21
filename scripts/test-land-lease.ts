@@ -7,8 +7,8 @@ import { join } from "node:path"
 import { Git } from "@mako/git"
 import type { PullRequest } from "@mako/host/contracts/git-workspace-search"
 import { GitHubRateLimitError } from "@mako/host/git/github-reads"
-import { mergeQueueRequired, queuePull } from "@mako/host/git/github"
-import { AccountLandLeases, LAND_HOLD_MS, landing, LandLeases, type LandAccount } from "@mako/host/git/land-lease"
+import { mergeQueueRequired, queuePull, unqueuePull } from "@mako/host/git/github"
+import { AccountLandLeases, LAND_HOLD_MS, landing, LandLeases, LandWaitError, type LandAccount } from "@mako/host/git/land-lease"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
 import { LAND_RENEW_MS, LandLeaseAnswerSchema } from "@mako/protocol/land-lease"
 
@@ -80,6 +80,67 @@ try {
   await mobileLands.end(pull(88), "acme/app", false)
   assert.equal(leases.holder("acme/app#main"), undefined, "a merge that didn't happen lets go too")
   console.log("two landers: the second waits for the first, then brings its land in before it merges")
+
+  // Landed by its number from a checkout on another branch: the head to land answers for it, not what's checked out,
+  // and one this checkout never had is fetched from the pull request.
+  {
+    const web = join(root, "web-clone")
+    git(root, "clone", "-q", origin, web)
+    const from = git(web, "rev-parse", "HEAD")
+    const head = (name: string, base: string) => {
+      const at = join(root, name)
+      git(root, "clone", "-q", origin, at)
+      git(at, "checkout", "-q", "-b", name, base)
+      writeFileSync(join(at, `${name}.ts`), `${name}\n`)
+      git(at, "add", ".")
+      git(at, "commit", "-q", "-m", name)
+      return { at, oid: git(at, "rev-parse", "HEAD") }
+    }
+    const stale = head("stale", from)
+    git(stale.at, "push", "-q", "origin", "HEAD:refs/pull/501/head")
+    const own = new LandLeases()
+    const first = head("first", from)
+    git(first.at, "push", "-q", "origin", "HEAD:main")
+    const lander = (conversation: string, tip?: string) => landing({ git: gitRunner, leases: own, conversation, label: conversation, root: web, queue: noQueue, ...(tip && { tip }) })
+    await lander("first", first.oid).begin(pull(500), "acme/app")
+    const waits = await lander("later", stale.oid).begin(pull(501), "acme/app").catch((error: Error) => error)
+    assert.ok(waits instanceof LandWaitError, "one that only waits its turn says so by its kind, so Mako tries again by itself")
+    await lander("first", first.oid).end(pull(500), "acme/app", true)
+    git(web, "pull", "-q", "origin", "main")
+    const refusal = await lander("later", stale.oid).begin(pull(501), "acme/app").catch((error: Error) => error)
+    assert.ok(refusal instanceof Error && !(refusal instanceof LandWaitError))
+    assert.match(String(refusal), /#501 doesn't have #500/, "the checkout has what landed; the head to land doesn't")
+    const fresh = head("fresh", git(web, "rev-parse", "HEAD"))
+    git(fresh.at, "push", "-q", "origin", "HEAD:refs/pull/502/head")
+    assert.deepEqual(await lander("later", fresh.oid).begin(pull(502), "acme/app"), { queue: false })
+    console.log("landing by number: the named head answers for what landed before it")
+  }
+
+  // Out of the merge queue: asked once, and what GitHub then says is the answer, whatever the request came back with.
+  {
+    const leave = async ({ dequeue, after, state = ["OPEN", "OPEN"] }: { dequeue?: () => string; after?: { queued: boolean }; state?: [string, string] }) => {
+      let asked = 0
+      let views = 0
+      const said = await unqueuePull(root, "acme/app", 7, undefined, async (_cwd, args) => {
+        if (args[0] === "pr") return JSON.stringify({ id: "PR_1", state: state[Math.min(views++, 1)] })
+        if (args.some((arg) => arg.includes("dequeuePullRequest"))) {
+          asked += 1
+          assert.ok(args.includes("id=PR_1"))
+          return dequeue ? dequeue() : "{}"
+        }
+        if (!after) throw new Error("gh: HTTP 502")
+        return JSON.stringify({ data: { repository: { pullRequest: { headRefOid: "a".repeat(40), isInMergeQueue: after.queued, timelineItems: { nodes: [] } } } } })
+      })
+      return [said, asked]
+    }
+    assert.deepEqual(await leave({ after: { queued: false } }), ["out", 1])
+    assert.deepEqual(await leave({ dequeue: () => { throw new Error("gh: Pull request is being merged") }, after: { queued: true } }), ["queued", 1], "refused: still in, and it's too late")
+    assert.deepEqual(await leave({ dequeue: () => { throw new Error("gh: HTTP 502") }, after: { queued: false } }), ["out", 1], "an answer that was lost isn't a refusal")
+    assert.deepEqual(await leave({ state: ["MERGED", "MERGED"] }), ["merged", 0], "merged already: nothing is asked")
+    assert.deepEqual(await leave({ state: ["OPEN", "MERGED"] }), ["merged", 1], "merged while it was asked")
+    assert.deepEqual(await leave({}), ["unknown", 1], "unreadable is never called out")
+    console.log("leaving the merge queue: out, too late, merged meanwhile, or not known")
+  }
 
   // A base with GitHub's merge queue is the queue's: nothing is held, nothing is refused.
   const queued = landing({ git: gitRunner, leases, conversation: "web", label: "Web", root: mobile, queue: async () => true })

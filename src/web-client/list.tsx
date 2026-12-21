@@ -9,7 +9,7 @@ import { ArchiveIcon, ArrowDownIcon, ArrowUpIcon, CheckIcon, ChevronRightIcon, C
 import { loadWebSettings, paletteThreads, useThreadOpener } from "./palette-threads"
 import { rowMenuChunk } from "./chunks"
 import type { PaletteItem } from "@/components/palette/palette-search"
-import { childStateOf, childWord, finLine, finsAsChildren, rollup, rollupLabel, type Rollup } from "@mako/host/contracts/children"
+import { childStateOf, childWord, finLine, finsAsChildren, landingLine, rollup, rollupLabel, type Rollup } from "@mako/host/contracts/children"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { WORK_STATUS_WORDS } from "@mako/host/contracts/thread-marks"
 import { RailRow } from "@/components/rail/rail-row"
@@ -454,7 +454,8 @@ function ApexFins({ apex, hung, open, onOpen }: { apex: WebThread; hung: HungFin
 /** One Fin of an Apex: its mark, its title, and what it asks the person beside it. */
 function FinRow({ agent, ask, last, onOpen }: { agent: NativeAgent; ask: HungAsk | undefined; last: boolean; onOpen: () => void }) {
   const state = childStateOf(agent)
-  const line = ask?.words ?? finLine(state)
+  const landing = agent.child?.landing
+  const line = ask?.words ?? (landing ? landingLine(landing) : finLine(state))
   const exit = useExit<HTMLButtonElement>(`fin-row:${agent.nativeId}`, { motion: "shrink" })
   return (
     <button

@@ -141,7 +141,7 @@ export function pullOutcome(reading: PullReading, until: PullWaitUntil | undefin
  * back in. A removal GitHub writes as it merges one (`merged`) is no drop: the reading's state says merged a moment
  * later.
  */
-function droppedFromQueue(reading: PullReading): QueueRemoval | undefined {
+export function droppedFromQueue(reading: PullReading): QueueRemoval | undefined {
   const queue = reading.state === "open" ? reading.mergeQueue : undefined
   if (!queue?.removed || queue.queued || queue.removed.reason?.toLowerCase() === "merged") return undefined
   return queue.removed
@@ -165,7 +165,8 @@ function listed(names: readonly string[]): string {
   return `${names.slice(0, NAMED_CHECKS).join(", ")}${names.length > NAMED_CHECKS ? `, ${names.length - NAMED_CHECKS} more` : ""}`
 }
 
-function outcomeWords(outcome: PullOutcome): string {
+/** What happened, as a note says it after the pull request's name: "check failed: lint, 2 still running". */
+export function outcomeWords(outcome: PullOutcome): string {
   switch (outcome.kind) {
     case "settled": {
       const cancelled = outcome.cancelled?.length ? `, ${outcome.cancelled.length} cancelled (${listed(outcome.cancelled)})` : ""

@@ -436,7 +436,8 @@ export interface AgentsSettleInput {
   /** Stable across harness continuation/restart; reusing it with different inputs is a conflict. */
   clientKey: string
 }
-export type AgentsSettleResult = { action: ReportAction; deduped?: true } | AgentRefused
+/** `landing`: for `land`, what Mako does from here and when the lead hears. */
+export type AgentsSettleResult = { action: ReportAction; deduped?: true; landing?: string } | AgentRefused
 
 export interface AgentsSendInput {
   /** Your own Fin's name or Thread ID; another Fin of your lead by its name; an Apex as `apex:<name, handle or Thread ID>`; or another top-level Thread as `thread:<handle>` (`apex:` still takes one too). */
@@ -1164,7 +1165,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     mcp: {
       name: "agents_settle",
       description: "Settle one exact follow-up from agents_read. For verified work use disposition {kind:\"resolve\",evidence}. Silent: no reply to the Fin, no wake. Nothing else settles it, not even a later report or success. You keep the final say even after a Fin you dispatched it to fails or stops. Questions and approvals use agents_answer.",
-      fields: { to: "Your Fin's name or Thread ID.", report: "Exact follow-up report ID from agents_read.", version: "The action's current version, not its target's; a stale one is refused.", target: "The exact {ref,version} returned for this action; it can't be retargeted.", disposition: "A kind and that kind's fields only. Done and verified: {kind:\"resolve\",evidence} (resolve, not done or completed). {kind:\"dismiss\",reason}. {kind:\"reclaim\",reason}: pending under you again. {kind:\"defer\",reason,resume}: still pending. {kind:\"supersede\",report,reason}: the exact newer report of the same Fin whose own follow-up is still pending; otherwise resolve or dismiss. {kind:\"dispatch\"|\"handoff\",to,request}: request is the ID agents_send returned for the work you sent that Fin; pending under it. Grants no permission or merge.", clientKey: "Your key for this: an exact retry returns the first result; changed inputs are refused." },
+      fields: { to: "Your Fin's name or Thread ID.", report: "Exact follow-up report ID from agents_read.", version: "The action's current version, not its target's; a stale one is refused.", target: "The exact {ref,version} returned for this action; it can't be retargeted.", disposition: "A kind and that kind's fields only. Done and verified: {kind:\"resolve\",evidence} (resolve, not done or completed). {kind:\"dismiss\",reason}. {kind:\"reclaim\",reason}: pending under you again. {kind:\"defer\",reason,resume}: still pending. {kind:\"supersede\",report,reason}: the exact newer report of the same Fin whose own follow-up is still pending; otherwise resolve or dismiss. {kind:\"dispatch\"|\"handoff\",to,request}: request is the ID agents_send returned for the work you sent that Fin; pending under it. {kind:\"land\",method?}: on full access, Mako merges this action's pull request at exactly its head once its checks pass, then resolves it; otherwise it comes back to you with why. Dispatch and handoff grant no permission or merge.", clientKey: "Your key for this: an exact retry returns the first result; changed inputs are refused." },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
   },

@@ -539,6 +539,31 @@ that returned (`ReportActionMismatchError`, `test-report-custody.ts`). Only a cl
 disposition is refused as one. A `followUp` on a report that isn't done or failed, or without `action`, says which.
 Dispatch, handoff, deferral and a custodian's result all leave the action pending.
 
+#### Landing without a turn
+
+A source that has read a change and would merge it once GitHub is green says so once: `agents_settle` with
+`{kind: "land", method?}`, from any harness, on full access. The action's target must be a pull request
+(`owner/name#number` or its URL) at its whole head commit. Mako then watches it with every other pull request
+(`PullLandings`, `pull-landings.ts`), merges it by the rules `pull_request_merge` merges by ([git.md](git.md)) at
+exactly that head, and resolves the action. The source isn't woken: its next turn, whoever starts it, says what
+landed, and until then its reminders count the landing instead of listing the action as work.
+
+It goes back to the source at once, with why, whenever it won't land by itself: a check that failed, was cancelled or
+never ran, a requested change, GitHub's refusal, a closed pull request, the merge queue taking it out (with the
+queue's reason and its failed checks), or GitHub unreadable for 15 minutes. **A newer commit always goes back**: it isn't the
+one that was read. So does a new report from the Fin. A base another Thread is landing into isn't a refusal: Mako
+takes its turn when it's free.
+
+GitHub is asked once. `merging` is written before the request, and after it what the pull request then is decides,
+never a second request: merged at that head is landed whatever the answer said, and one still open five minutes later
+goes back as unknown. A host that restarts takes each landing up where it was. The landing is kept as a field beside
+a `pending` disposition (`LandingSchema`), so an older build reads the action as pending.
+
+The Fin's row says "Lands #12 when its checks pass", then "Merging #12" or "#12 is in the merge queue", with Cancel
+always shown, on the phone too. Cancel stops it at once while it waits, takes it out of the merge queue when GitHub
+still allows that, and otherwise says why it's too late. The source hears that the person stopped it. Settling the
+action any other way ends the landing the same way. Tests: `npm run test:pull-landings`, `test-shiver-card.tsx`.
+
 `wait` leaves a Fin that isn't at work out of a wait on other things and waits on the rest, naming the Fin it left
 out (`notWaitedOn`); a wait on such Fins alone is refused, as one that could never end. Its `clientKey` is optional:
 without one, each start is a wait of its own (`test-turn-waits-engine.ts`).

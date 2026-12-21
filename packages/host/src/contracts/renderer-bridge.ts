@@ -1,3 +1,4 @@
+import type { LandCancelled } from "./native-agents.js"
 import type { CloudHistoryAnswer, CloudHistoryRequest } from "./cloud-history.js"
 import type { ThreadIndexAnswer, ThreadIndexOlder, ThreadIndexOpen, ThreadIndexPage, ThreadIndexQuery } from "./thread-index.js"
 import type { ProjectHere, ProjectPreview, ProjectRequest, ProjectSyncScope, SavedWorktreeReply, SavedWorktreeRequest } from "./synced-project.js"
@@ -648,6 +649,8 @@ export function createMakoBridge(transport: BridgeTransport) {
     pauseAllState: () => invokeTrustedHost<{ at: number } | null>("mako:pause-all-state"),
     /** "Do this first" on a Fin's row: served as Now until its work ends. False when it's no Fin there. */
     agentsFirst: (conversation: string, nativeId: string) => invokeTrustedHost<boolean>("mako:agents-first", conversation, nativeId),
+    /** Cancel on a Fin's row while Mako lands its pull request: stopped, or why it's too late. */
+    agentsLandCancel: (conversation: string, nativeId: string) => invokeTrustedHost<LandCancelled>("mako:agents-land-cancel", conversation, nativeId),
     liveGoal: (id: string, command: GoalCommand, tuning?: SessionSettings) =>
       invokeTrustedHost<LiveSnapshot>("mako:live-goal", id, command, tuning),
     liveSideQuestion: (id: string, command: SideQuestionCommand) =>

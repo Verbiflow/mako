@@ -730,6 +730,7 @@ const inputs = {
     ]),
   "mako:agents-first": () => z.tuple([z.string(), z.string()]),
   "mako:agents-go-back": () => z.tuple([z.string()]),
+  "mako:agents-land-cancel": () => z.tuple([z.string(), z.string()]),
   "mako:agents-limit-places": () =>
     z.tuple([z.string(), z.string().optional()]),
   "mako:agents-link": () =>
@@ -1396,6 +1397,16 @@ const inputs = {
             kind: z.literal("supersede"),
             report: z.string(),
             reason: z.string(),
+          }),
+          z.object({
+            kind: z.literal("land"),
+            method: z
+              .union([
+                z.literal("merge"),
+                z.literal("squash"),
+                z.literal("rebase"),
+              ])
+              .optional(),
           }),
           z.object({
             kind: z.literal("dispatch"),
@@ -6348,6 +6359,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:agents-direct", "conversations"],
   ["mako:agents-first", "conversations"],
   ["mako:agents-go-back", "conversations"],
+  ["mako:agents-land-cancel", "conversations"],
   ["mako:agents-limit-places", "conversations"],
   ["mako:agents-link", "conversations"],
   ["mako:agents-list", "conversations"],

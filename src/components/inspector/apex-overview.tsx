@@ -6,7 +6,7 @@ import { ApexHeader, NewSection, PlanNeeds, PlanSection, BetweenSection, RulesSe
 import { openPromoteApex, useApex, useApexElsewhere, useApexNews, usePlanNeedsCount, usePromoteOffered } from "@/state/apexes"
 import { ChevronRightIcon, GitPullRequestDraftIcon, GitPullRequestIcon, ListTreeIcon } from "lucide-react"
 import { LEAD_ROLE, APEX_WORD, FIN_WORD, finsWord, placeDevice } from "@mako/host/contracts/agents"
-import { askWords, childStateOf, childWord, finGroup, finLine, personQuestions, rollup, rollupLabel, rollupLine, sameRollup, type OpenAsk } from "@mako/host/contracts/children"
+import { askWords, childStateOf, childWord, finGroup, finLine, landingLine, personQuestions, rollup, rollupLabel, rollupLine, sameRollup, type OpenAsk } from "@mako/host/contracts/children"
 import { finTuningLine } from "@mako/host/contracts/fin-tuning"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { WindowedFins } from "@/components/inspector/overview-window"
@@ -19,6 +19,7 @@ import { FinAnswerButtons } from "@/components/viewer/fin-answer-buttons"
 import { reviewProposal } from "@/components/composer/review-proposal"
 import { useFinAnswer } from "@/components/viewer/use-fin-answer"
 import { FinRowActions } from "@/components/viewer/fin-row-actions"
+import { LandCancel } from "@/components/viewer/land-cancel"
 import { HOVER_ROW, ROW_ON_SHELL } from "@/components/ui/row-actions"
 import { FinContextMenu } from "@/components/apexes/fin-menu"
 import { waitsOutside } from "@/lib/shiver-rows"
@@ -308,9 +309,10 @@ const FinRow = memo(function FinRow({
   const questions = needs ? personQuestions(agent) : []
   const quiet = state.kind === "working" && state.quiet !== undefined
   // "Waiting on acme/app#371 checks · 12m", "Quiet 18m · …": the same words for a whole minute, so the row draws once a minute.
-  const ticking = waitsOutside(state) || quiet
+  const landing = agent.child?.landing
+  const ticking = (waitsOutside(state) && !landing) || quiet
   const ticked = useTickingText(ticking, (now) => (ticking ? (finLine(state, now) ?? "") : ""))
-  const line = (ticking ? ticked : finLine(state)) || childWord(state)
+  const line = landing ? landingLine(landing) : (ticking ? ticked : finLine(state)) || childWord(state)
   const where = agent.child?.place === "cloud" ? "cloud" : placeDevice(agent.child?.place)
   const tip = [
     childWord(state),
@@ -344,7 +346,7 @@ const FinRow = memo(function FinRow({
             <span className="flex h-5 min-w-0 items-center gap-2">
               <span className={cn("min-w-0 flex-1 truncate text-ui", needs ? "font-medium text-foreground" : group === "done" ? "text-foreground/70" : "text-foreground")}>{agent.title}</span>
               {where ? <span data-fin-place={where} className="shrink-0 text-label text-faint">{where}</span> : null}
-              {ticking ? null : <ShiverElapsed agent={agent} end={!quiet} className="text-label text-faint" />}
+              {ticking || landing ? null : <ShiverElapsed agent={agent} end={!quiet} className="text-label text-faint" />}
             </span>
             {needs ? null : <span className={cn("text-label text-muted-foreground", state.kind === "queued" && state.evidence ? "wrap-anywhere" : "truncate")}>{line}</span>}
             <FinMovedLine agent={agent} />
@@ -358,6 +360,7 @@ const FinRow = memo(function FinRow({
         </button>
       </FinContextMenu>
       <FinRowActions agent={agent} conversation={conversation} always={quiet} />
+      {landing ? <LandCancel agent={agent} conversation={conversation} className="mt-0.5 self-start" /> : null}
       </div>
       {questions.map((question) => (
         <FinQuestion key={question.ask?.id ?? question.question} agent={agent} question={question} conversation={conversation} apexTitle={apexTitle} />

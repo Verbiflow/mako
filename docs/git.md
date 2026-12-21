@@ -437,6 +437,13 @@ Without a merge queue a merge is pinned the same way (`gh pr merge
 --match-head-commit`), so a commit pushed after the checks were read, while the
 merge waits its turn at the base, is refused and named, never merged unread.
 
+`landPullRequest` lands a pull request by its number for a Thread that said to
+([Landing without a turn](access-and-steering.md#landing-without-a-turn)). It
+runs in any open checkout of the repository, by the same rules, and refuses a
+head other than the one named. The base's lease then asks whether that head,
+not the checkout's branch, holds what landed before it. `unqueuePull` leaves a
+merge queue, and reads the pull request afterwards to say what came of it.
+
 ### Rate limits
 
 GitHub keeps a login's budget in separate pools, named in each answer's

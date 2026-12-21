@@ -1,4 +1,4 @@
-import { childStateOf, childWord, finLine } from "@mako/host/contracts/children"
+import { childStateOf, childWord, finLine, landingLine } from "@mako/host/contracts/children"
 import { placeDevice } from "@mako/host/contracts/agents"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { memo } from "react"
@@ -78,7 +78,8 @@ const FinRow = memo(function FinRow({ apex, apexTitle, agent, needs, last }: { a
   const where = agent.child?.place ? placeDevice(agent.child.place) : undefined
   // Beside the title there's room for a few words: the question itself, without the "Done · needs you" the fin already shows.
   const beside = finRowLine(agent)
-  const line = needs ? beside : finLine(state)
+  const landing = agent.child?.landing
+  const line = needs ? beside : landing ? landingLine(landing) : finLine(state)
   const asked = needs && Boolean(beside)
   return (
     <FinContextMenu agent={agent} apex={{ thread: apex }} apexTitle={apexTitle}>
