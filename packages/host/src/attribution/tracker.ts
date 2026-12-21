@@ -74,6 +74,8 @@ export interface TrackerOptions {
   retentionMs?: number
   /** How often the system's history position is taken while changes come in. Default a minute. */
   markEveryMs?: number
+  /** How long a root's wake waits for the system's history before it rescans. Default 5 seconds. */
+  wakeHistoryMs?: number
   /** How long a root nobody changed or worked around stays awake before it sleeps (`sleepIdle`). Default 6 hours. */
   sleepAfterMs?: number
   /** The most kept content may take, compressed. Default 2 GB. */
@@ -122,6 +124,12 @@ const MARK_EVERY_MS = 60_000
 /** A position this old and the lag file events come with has every event before it heard; one older than `MARK_STALE_MS` costs more history to read than a rescan. */
 const MARK_SETTLED_MS = 60_000
 const MARK_STALE_MS = 15 * 60_000
+/**
+ * How long a root's wake waits for the system's history before it rescans instead, about 2 s for a large checkout. On
+ * 2026-12-21 a busy fseventsd took a minute to answer, as long as whoever asked for the root waits (`PATIENCE.track`),
+ * so eight wakes failed as their rescans began.
+ */
+const WAKE_HISTORY_MS = 5_000
 /** Positions kept: enough that one is settled while file events come minutes late. */
 const MARKS_KEPT = 10
 /** A HEAD check waits for Git to finish writing. */
@@ -605,7 +613,7 @@ export class LaptopTracker implements AttributionTracker {
         this.store.closeGap(gap, this.now())
         return
       }
-      const paths = await this.changedSince(state, root.mark)
+      const paths = await this.changedSoon(state, root.mark)
       if (paths) await this.journalFound(state, "history", () => Promise.resolve(paths))
       else await this.rescan(state)
     })
@@ -845,6 +853,23 @@ export class LaptopTracker implements AttributionTracker {
     const history = await this.ports.events.since(mark, root).catch(() => null)
     if (!history?.complete) return undefined
     return history.paths.map(kept).filter((path) => within(root, path) && path !== root).map((path) => relative(root, path)).filter((path) => !isGitPath(path))
+  }
+
+  /** `changedSince`, or undefined once the history has taken `WAKE_HISTORY_MS`: its answer is dropped when it comes. */
+  private async changedSoon(state: RootState, mark: string | null | undefined): Promise<RootPath[] | undefined> {
+    const waitMs = this.options.wakeHistoryMs ?? WAKE_HISTORY_MS
+    let timer: NodeJS.Timeout | undefined
+    const late = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => {
+        this.log("rescanning a root: its history is slow", { root: state.root.path, waitedMs: waitMs })
+        resolve(undefined)
+      }, waitMs)
+    })
+    try {
+      return await Promise.race([this.changedSince(state, mark), late])
+    } finally {
+      clearTimeout(timer)
+    }
   }
 
   /** Every file under the root, compared against the stat cache: what lost events may have hidden. */

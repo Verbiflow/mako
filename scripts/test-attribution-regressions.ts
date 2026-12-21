@@ -51,6 +51,7 @@ async function world(
     log?: (message: string, facts: Readonly<Record<string, string | number | boolean>>) => void
     deliveryLagMs?: () => number
     sleepAfterMs?: number
+    wakeHistoryMs?: number
     storage?: string
   } = {},
 ) {
@@ -83,7 +84,7 @@ async function world(
   const storage = options.storage ?? mkdtempSync(join(tmpdir(), "mako-attribution-regression-journal-"))
   const open = () => LaptopTracker.open(
     { fs: options.fs ?? nodeFileSystem(), events, clock, storage, device: "regression" },
-    { repository: async (path) => gitRepository(runner, path), uncertain: options.uncertain, outsider: options.outsider, log: options.log, deliveryLagMs: options.deliveryLagMs, sleepAfterMs: options.sleepAfterMs },
+    { repository: async (path) => gitRepository(runner, path), uncertain: options.uncertain, outsider: options.outsider, log: options.log, deliveryLagMs: options.deliveryLagMs, sleepAfterMs: options.sleepAfterMs, wakeHistoryMs: options.wakeHistoryMs },
   )
   const tracker = await open()
   await tracker.track({ id: "repo", path: repo, kind: "workspace" })
@@ -932,6 +933,31 @@ test("a quiet root sleeps, and what changed while it slept is attributed when a 
   await reopened.settled()
   assert.deepEqual(new Map(reopened.changes(0).map((entry) => [entry.path, certainty(entry.author)])), woken)
   await reopened.close()
+})
+
+test("a root whose history doesn't answer wakes by a rescan, and finds what changed while it slept", async () => {
+  // On 2026-12-21 fseventsd took a minute to answer, as long as a wake's asker waits, so eight wakes failed.
+  const HOUR = 3_600_000
+  const logged: string[] = []
+  const w = await world({ "src/a.ts": "export const a = 1\n" }, { sleepAfterMs: HOUR, wakeHistoryMs: 20, log: (message) => logged.push(message) })
+  // Without a position to read from, no history is asked for.
+  w.tracker.rootStates().get("repo")!.root.mark = "1:1"
+  w.tracker.store.saveRoot(w.tracker.rootStates().get("repo")!.root)
+  let asked = 0
+  w.events.since = () => {
+    asked++
+    return new Promise(() => {})
+  }
+  w.clock.advance(2 * HOUR)
+  assert.deepEqual(await w.tracker.sleepIdle(), [w.repo])
+  w.clock.advance(1_000)
+  w.write("src/a.ts", "export const a = 2\n")
+  await w.tracker.track({ id: "repo", path: w.repo, kind: "workspace" })
+  await w.tracker.settled()
+  assert.equal(asked, 1)
+  assert.ok(logged.includes("rescanning a root: its history is slow"))
+  assert.deepEqual(w.tracker.changes(0).map((entry) => entry.path), ["src/a.ts"])
+  await w.tracker.close()
 })
 
 test("a turn that starts on a root while it's falling asleep keeps it awake, and what changed then is found", async () => {
