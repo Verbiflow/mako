@@ -33,6 +33,9 @@ const said = (child: { stdout: NodeJS.ReadableStream | null }, count: number) =>
 const TREE = "const os=require('node:os');console.log(os.getPriority());if(process.argv[1]!=='leaf')require('node:child_process').spawn(process.execPath,['-e',process.env.TREE,'leaf'],{stdio:['ignore','inherit','ignore']})"
 const env = { ...process.env, TREE }
 
+/** What each host reports, in order. */
+const Priorities = z.array(z.number())
+
 const report = process.env.MAKO_PRIORITY_REPORT
 if (report) {
   const successor = takePredecessor() !== undefined
@@ -55,7 +58,7 @@ if (report) {
     spawn(process.execPath, [...process.execArgv, fileURLToPath(import.meta.url)], { env: { ...process.env, MAKO_PRIORITY_REPORT: file }, stdio: "inherit" })
     const hosts = () => readFileSync(file, "utf8").split("\n").filter(Boolean)
     for (const until = Date.now() + 30_000; hosts().length < 2; await delay(100)) assert.ok(Date.now() < until, `both hosts said how they run: ${hosts().join(" ")}`)
-    const [first, next] = hosts().map((line) => z.array(z.number()).parse(JSON.parse(line)))
+    const [first, next] = hosts().map((line) => Priorities.parse(JSON.parse(line)))
     // Each host: as it was started, then itself, a provider and what that starts, a command and what that starts.
     assert.deepEqual(first, [BELOW, NORMAL, BELOW, BELOW, BELOW, BELOW], "a host started below normal comes up at normal, with what agents run below it")
     assert.deepEqual(next, [NORMAL, NORMAL, BELOW, BELOW, BELOW, BELOW], "and so does the host it starts in its place")

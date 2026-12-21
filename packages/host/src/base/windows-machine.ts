@@ -1,6 +1,9 @@
 import type { ChildProcess } from "node:child_process"
+import { Socket } from "node:net"
 import { createInterface } from "node:readline"
+import { childInput, endChildInput, writeChildInput } from "@mako/sessions/child-input"
 import { hostSpawn } from "./host-command.js"
+import { hostStopping } from "./host-stopping.js"
 import { windowsHelper } from "./windows-helper.js"
 
 /**
@@ -64,9 +67,13 @@ const RETRY_MS = 60_000
 /** One list serves the readings a look takes together: its rows, then what each holds. */
 const PROCESSES_KEPT_MS = 1_000
 
-/** The one helper this process keeps, and its questions in turn. */
-class WindowsMachine {
+/** The helper goes this long after its last answer, as the host's other helpers do: an idle host keeps none. */
+const IDLE_MS = 30_000
+
+/** The one helper a host keeps while it reads the machine, and its questions in turn (`HostStopping.machine`). */
+export class WindowsMachine {
   #child: ChildProcess | undefined
+  #idle: NodeJS.Timeout | undefined
   #failedAt: number | undefined
   #turn: Promise<unknown> = Promise.resolve()
   #heard: ((line: string | undefined) => void) | undefined
@@ -92,13 +99,15 @@ class WindowsMachine {
 
   #answer(question: string, last: (line: string) => boolean): Promise<string[] | undefined> {
     const child = this.#running()
-    if (!child?.stdin) return Promise.resolve(undefined)
+    if (!child) return Promise.resolve(undefined)
+    clearTimeout(this.#idle)
     return new Promise((resolve) => {
       const lines: string[] = []
       const finish = (answer: string[] | undefined) => {
         clearTimeout(timer)
         this.#heard = undefined
-        if (!answer) this.#fail(child)
+        if (answer) this.#idle = setTimeout(() => this.close(), IDLE_MS).unref()
+        else this.#fail(child)
         resolve(answer)
       }
       const timer = setTimeout(() => finish(undefined), ANSWER_MS)
@@ -107,7 +116,7 @@ class WindowsMachine {
         lines.push(line)
         if (last(line)) finish(lines)
       }
-      child.stdin!.write(`${question}\n`)
+      writeChildInput(child, `${question}\n`).catch(() => finish(undefined))
     })
   }
 
@@ -124,15 +133,23 @@ class WindowsMachine {
     }
     child.once("error", ended)
     child.once("exit", ended)
-    child.stdin.on("error", ended)
     createInterface({ input: child.stdout }).on("line", (line) => {
       if (this.#child === child) this.#heard?.(line)
     })
     // It answers for as long as something asks, and never keeps a script that read the machine once from ending.
     child.unref()
-    for (const stream of [child.stdin, child.stdout]) if ("unref" in stream && typeof stream.unref === "function") stream.unref()
+    for (const stream of [childInput(child), child.stdout]) if (stream instanceof Socket) stream.unref()
     this.#child = child
     return child
+  }
+
+  /** Lets the helper go; the next question starts another. */
+  close(): void {
+    const child = this.#child
+    this.#child = undefined
+    clearTimeout(this.#idle)
+    // It ends once nothing more can be asked.
+    if (child) endChildInput(child)
   }
 
   #fail(child: ChildProcess): void {
@@ -142,10 +159,8 @@ class WindowsMachine {
   }
 }
 
-const machine = new WindowsMachine()
+/** Windows' memory and commit now, by this host's helper; undefined where it's missing or can't say, and outside a host. */
+export const windowsMemory = async (): Promise<WindowsMemory | undefined> => hostStopping()?.machine?.memory()
 
-/** Windows' memory and commit now; undefined where the helper is missing or can't say. */
-export const windowsMemory = (): Promise<WindowsMemory | undefined> => machine.memory()
-
-/** Every process Windows runs now; undefined where the helper is missing or can't say. */
-export const windowsProcessRows = (): Promise<WindowsProcessRow[] | undefined> => machine.processes()
+/** Every process Windows runs now, as `windowsMemory` reads it. */
+export const windowsProcessRows = async (): Promise<WindowsProcessRow[] | undefined> => hostStopping()?.machine?.processes()

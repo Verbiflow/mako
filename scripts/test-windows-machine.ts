@@ -2,9 +2,10 @@ import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { totalmem } from "node:os"
 import { freeMemory, memoryPressure, windowsMemoryPressure } from "@mako/host/base/machine-load"
+import { HostStopping } from "@mako/host/base/host-stopping"
 import { onWindows } from "@mako/host/base/platform"
 import { physicalFootprints } from "@mako/host/base/process-footprint"
-import { parseWindowsMemory, parseWindowsProcesses, windowsMemory, windowsProcessRows, type WindowsMemory } from "@mako/host/base/windows-machine"
+import { parseWindowsMemory, parseWindowsProcesses, windowsMemory, WindowsMachine, windowsProcessRows, type WindowsMemory } from "@mako/host/base/windows-machine"
 import { FinCapacity } from "@mako/host/conversations/fin-capacity-host"
 import { buildFits } from "@mako/host/conversations/build-lane"
 import { FinCostModel } from "@mako/host/conversations/fin-cost"
@@ -68,6 +69,13 @@ const PC: WindowsMemory = { availableBytes: 14 * GB, physicalBytes: 32 * GB, com
 
 // ── The real helper, on Windows: one process answers every reading.
 if (onWindows()) {
+  assert.equal(await windowsMemory(), undefined, "outside a host there is no helper, and Node's own reading stands in")
+  const host = new HostStopping()
+  host.machine = new WindowsMachine()
+  await host.run(readMachine)
+  host.machine.close()
+}
+async function readMachine() {
   const first = await windowsMemory()
   assert.ok(first, "the helper reads memory")
   assert.ok(Math.abs(first.physicalBytes - totalmem()) < GB / 4, `${first.physicalBytes} is this machine's memory`)
@@ -83,7 +91,7 @@ if (onWindows()) {
   const listed = performance.now() - at
   assert.ok(rows, "the helper lists the processes")
   assert.ok(rows.some((row) => row.pid === process.pid && row.ppid === process.ppid), "it lists this process under its parent")
-  assert.equal(rows.filter((row) => row.ppid === process.pid && / machine$/.test(row.command)).length, 1, "one helper has answered every reading")
+  assert.equal(rows.filter((row) => row.ppid === process.pid && row.command.endsWith(" machine")).length, 1, "one helper has answered every reading")
   // A child holding 300 MB reads as holding it, by the table and by its footprint.
   const holder = spawn(process.execPath, ["-e", "const b = Buffer.alloc(300 * 1024 ** 2, 1); console.log('held'); setInterval(() => b[0]++, 1000)"], { stdio: ["ignore", "pipe", "ignore"] })
   try {

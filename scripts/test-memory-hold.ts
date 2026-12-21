@@ -160,12 +160,13 @@ for (const [command, light] of [
   assert.equal((await hold.enter("b", "MAKO_NATIVE=1 python small.py", BUILD_WAIT_MOST_MS)).kind, "not-build")
   assert.equal((await hold.enter("b", "$env:MAKO_NATIVE=1; python small.py", BUILD_WAIT_MOST_MS)).kind, "not-build")
   assert.deepEqual(entered, ["b", "b", "b"])
-  let pass: BuildPass | undefined
-  void hold.enter("b", "python stills.py 6", BUILD_WAIT_MOST_MS).then((answer) => (pass = answer))
+  const passes: BuildPass[] = []
+  void hold.enter("b", "python stills.py 6", BUILD_WAIT_MOST_MS).then((answer) => passes.push(answer))
   await advance(BUILD_WAIT_MOST_MS - 1)
-  assert.equal(pass, undefined)
+  assert.equal(passes.length, 0)
   assert.deepEqual(rows.get("b"), { conversation: "b", command: "python stills.py 6", since: 0, until: BUILD_WAIT_MOST_MS, running: 0, memory: true })
   await advance(1)
+  const pass = passes[0]
   assert.ok(pass?.kind === "refused")
   assert.equal(pass.waitedMs, BUILD_WAIT_MOST_MS)
   assert.match(pass.reason, /out of memory, and another Thread's commands hold 21 GB\. It waited 180 s .* run this again in a few minutes\..*MAKO_NATIVE=1/)
@@ -186,7 +187,7 @@ for (const [command, light] of [
   await advance(60_000)
   for (const id of ["b", "c", "d"]) enter(id)
   await advance(20_000)
-  assert.deepEqual(went, [])
+  assert.equal(went.length, 0)
   look = NONE
   await advance(MEMORY_LOOK_MS)
   assert.deepEqual(went.map(([id]) => id), ["b"], "one goes at the next look")

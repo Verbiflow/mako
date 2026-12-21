@@ -5,13 +5,13 @@ import { localWords } from "@mako/protocol/computer-words"
 export function BuildWaitWords({ wait }: { wait: BuildWait }) {
   const at = new Date(wait.until).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
   const why = wait.memory
-    ? `This Mac is out of memory, and what agents run holds much of it. This starts when some frees. If none has by ${at}, it doesn't run, and the agent is told why.`
-    : `This Mac has no memory to spare for another build beside the ${wait.running} running. It starts when one ends, and by ${at} at the latest.`
+    ? localWords(`This Mac is out of memory, and what agents run holds much of it. This starts when some frees. If none has by ${at}, it doesn't run, and the agent is told why.`)
+    : localWords(`This Mac has no memory to spare for another build beside the ${wait.running} running. It starts when one ends, and by ${at} at the latest.`)
   return (
     <span
       className="shrink-0 whitespace-pre text-faint"
       data-build-wait
-      title={localWords(why)}
+      title={why}
     >
       {wait.memory ? " · until memory frees" : ` · for a build slot · ${wait.running} running`}
     </span>

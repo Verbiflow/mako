@@ -100,8 +100,8 @@ measured there, a lower one for agents gained nothing
 
 **Memory.** Windows refuses an allocation once the commit charge (memory and
 page files together) reaches its limit, however much memory is free, so both
-are read. `mako-windows machine` stays up for as long as the host does and
-answers a line for a line: a memory reading takes under 0.1 ms and the whole
+are read. `mako-windows machine` stays up while the host reads the
+machine, and for 30 s after, and answers a line for a line: a memory reading takes under 0.1 ms and the whole
 process list about 15 ms (`base/windows-machine.ts`). Memory reads short with
 less than a sixth of either left and critically short with less than a twelfth
 (`windowsMemoryPressure`). With that, fewer Fins start, idle providers are let
