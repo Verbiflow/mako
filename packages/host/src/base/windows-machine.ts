@@ -35,6 +35,8 @@ export interface WindowsProcessRow {
   privateBytes: number
   cpuSeconds: number
   startedMs: number
+  /** Its program by its whole path; by its name alone where Windows won't say more (a protected process). */
+  executable: string
   command: string
 }
 
@@ -47,17 +49,22 @@ export function parseWindowsMemory(lines: readonly string[] | undefined): Window
 }
 
 /** 1601 to 1970, which Windows and JavaScript count time from, in milliseconds. */
-const FILETIME_EPOCH_MS = 11_644_473_600_000
+const FILETIME_EPOCH_MS = 11_644_473_600_000n
 
 /** The helper's `process` lines, ended by `done`; undefined for a list that isn't whole. */
 export function parseWindowsProcesses(lines: readonly string[] | undefined): WindowsProcessRow[] | undefined {
   if (lines?.at(-1) !== "done") return undefined
-  return lines.slice(0, -1).flatMap((line) => {
-    const match = /^process (\d+) (\d+) (\d+) (\d+) (\d+) (\d+) (.*)$/.exec(line)
-    if (!match) return []
-    const [pid, ppid, workingSetBytes, privateBytes, cpu, started] = match.slice(1, 7).map(Number)
-    return [{ pid: pid!, ppid: ppid!, workingSetBytes: workingSetBytes!, privateBytes: privateBytes!, cpuSeconds: cpu! / 1e7, startedMs: started! / 1e4 - FILETIME_EPOCH_MS, command: match[7]! }]
-  })
+  const rows: WindowsProcessRow[] = []
+  for (const line of lines.slice(0, -1)) {
+    const match = /^process (\d+) (\d+) (\d+) (\d+) (\d+) (\d+) ([^\t]*)\t(.*)$/.exec(line)
+    // Another build's helper: a list without this process would say it ended.
+    if (!match) return undefined
+    const [pid, ppid, workingSetBytes, privateBytes, cpu] = match.slice(1, 6).map(Number)
+    // Whole milliseconds, as a record of a start keeps them: a start's ticks are past what a number holds exactly.
+    const startedMs = Number(BigInt(match[6]!) / 10_000n - FILETIME_EPOCH_MS)
+    rows.push({ pid: pid!, ppid: ppid!, workingSetBytes: workingSetBytes!, privateBytes: privateBytes!, cpuSeconds: cpu! / 1e7, startedMs, executable: match[7]!, command: match[8]! })
+  }
+  return rows
 }
 
 /** An answer later than this is none: the machine is too short to wait on. */
@@ -83,9 +90,10 @@ export class WindowsMachine {
     return parseWindowsMemory(await this.#ask("memory", () => true))
   }
 
-  processes(): Promise<WindowsProcessRow[] | undefined> {
+  /** `fresh`: a list asked for now, for what may have started or ended since the last. */
+  processes(fresh = false): Promise<WindowsProcessRow[] | undefined> {
     const now = Date.now()
-    if (!this.#processes || now - this.#processes.at >= PROCESSES_KEPT_MS)
+    if (fresh || !this.#processes || now - this.#processes.at >= PROCESSES_KEPT_MS)
       this.#processes = { at: now, rows: this.#ask("processes", (line) => line === "done" || line.startsWith("failed ")).then(parseWindowsProcesses) }
     return this.#processes.rows
   }
@@ -163,4 +171,4 @@ export class WindowsMachine {
 export const windowsMemory = async (): Promise<WindowsMemory | undefined> => hostStopping()?.machine?.memory()
 
 /** Every process Windows runs now, as `windowsMemory` reads it. */
-export const windowsProcessRows = async (): Promise<WindowsProcessRow[] | undefined> => hostStopping()?.machine?.processes()
+export const windowsProcessRows = async (fresh = false): Promise<WindowsProcessRow[] | undefined> => hostStopping()?.machine?.processes(fresh)
