@@ -7,8 +7,10 @@ import { monitorEventLoopDelay } from "node:perf_hooks"
 import { Git } from "@mako/git"
 import type { TrackerPorts } from "@mako/protocol"
 import { FakeEventSource } from "@mako/protocol/attribution-conformance"
-import { gitRepository, nodeFileSystem } from "@mako/host/attribution/ports"
+import { gitRepository, nodeFileSystem, watcherEvents } from "@mako/host/attribution/ports"
 import { LaptopTracker } from "@mako/host/attribution/tracker"
+import { childHistory } from "@mako/host/workspaces/watch-backend"
+import { onMac } from "@mako/host/base/platform"
 
 /*
  * What the tracker spends finding changes after the watch lost events, on a
@@ -17,7 +19,9 @@ import { LaptopTracker } from "@mako/host/attribution/tracker"
  * `node_modules`. Measures one rescan (time, files stat-ed, the longest the
  * event loop was held), then losses heard every half second for fifteen
  * seconds, as an overloaded fseventsd sends them, and how many rescans they
- * cost; and 2,000 files written into the ignored folder, heard live.
+ * cost; and 2,000 files written into the ignored folder, heard live. On a Mac
+ * it then loses the events of twenty files and catches up on them from the
+ * system's own history, as the host does while it has a recent position.
  * `--ignored <n>` and `--tracked <n>` change the shape.
  */
 
@@ -57,19 +61,30 @@ await wait(2_500)
 
 const files = nodeFileSystem()
 let stats = 0
-const events = new FakeEventSource()
+const past = watcherEvents(() => undefined, onMac() ? childHistory() : undefined)
+/** Live events the bench writes, and the system's own history once `real` is set. */
+class Events extends FakeEventSource {
+  real = false
+  override mark() { return this.real ? past.mark() : super.mark() }
+  override since(mark: string, root: string) { return this.real ? past.since(mark, root) : super.since(mark, root) }
+}
+const events = new Events()
+let ahead = 0
 const ports: TrackerPorts = {
   fs: { ...files, stat: (path) => (stats++, files.stat(path)) },
   events,
-  clock: { now: () => Date.now() },
+  clock: { now: () => Date.now() + ahead },
   storage,
   device: "bench",
 }
 const rescans: { files: number; ms: number }[] = []
+const caughtUp: number[] = []
 const runner = new Git()
 const tracker = await LaptopTracker.open(ports, {
   repository: async (path) => gitRepository(runner, path),
+  markEveryMs: 500,
   log: (message, facts) => {
+    if (message === "caught up from history") caughtUp.push(Number(facts.files))
     if (message === "rescan") rescans.push({ files: Number(facts.files), ms: Number(facts.ms) })
   },
 })
@@ -116,6 +131,23 @@ try {
   }
   await tracker.settled()
   console.log(`2000 files written in the ignored folder, heard live: ${stats} stat-ed, ${Math.round(performance.now() - cloned)} ms`)
+
+  if (onMac()) {
+    // A position of the real history, old enough on the tracker's clock to have every event before it heard.
+    events.real = true
+    writeFileSync(join(repo, "src/d0/f0.ts"), "export const value = 2\n")
+    events.changed(join(repo, "src/d0/f0.ts"))
+    await tracker.settled()
+    await wait(2_000)
+    ahead = 61_000
+    for (let index = 1; index <= 20; index++) writeFileSync(join(repo, `src/d0/f${index}.ts`), "export const value = 3\n")
+    const [entries, walked] = [tracker.changes(0).length, rescans.length]
+    stats = 0
+    const lost = performance.now()
+    events.restore()
+    await tracker.settled()
+    console.log(`the events of 20 files lost, with a recent position: ${Math.round(performance.now() - lost)} ms, ${tracker.changes(0).length - entries} changes found, ${caughtUp.at(-1) ?? 0} paths read from history, ${stats} stat-ed, ${rescans.length - walked} rescans`)
+  }
 } finally {
   await tracker.close()
   rmSync(repo, { recursive: true, force: true })
