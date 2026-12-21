@@ -88,18 +88,22 @@ export class SnapshotBudget {
     this.#writes = write.catch(() => undefined)
     return write
   }
+  /**
+   * What the store's folder holds besides its records. A capture being taken is one of those: its files come and go as
+   * they're counted, which failed the whole pass ("Rewind eviction is unavailable") while turns were starting.
+   */
   async #inventory(): Promise<void> {
     try {
     const records = this.#deps.records(), known = new Set(records.map(row => row.id)), untracked = new Map<string, number>()
     for (const entry of await readdir(this.#deps.root, { withFileTypes: true })) {
       if (entry.isSymbolicLink()) throw new Error("Linked checkpoint storage needs review before budget enforcement.")
       if (entry.isFile()) {
-        if (!["snapshots.sqlite", "snapshots.sqlite-wal", "snapshots.sqlite-shm", "budget.json"].includes(entry.name) && !/^budget\.json\..+\.tmp$/.test(entry.name)) untracked.set(entry.name, await snapshotPayloadBytes(join(this.#deps.root, entry.name)))
+        if (!["snapshots.sqlite", "snapshots.sqlite-wal", "snapshots.sqlite-shm", "budget.json"].includes(entry.name) && !/^budget\.json\..+\.tmp$/.test(entry.name)) untracked.set(entry.name, await snapshotPayloadBytes(join(this.#deps.root, entry.name), true))
         continue
       }
       if (!entry.isDirectory()) throw new Error("Unknown checkpoint storage needs review before budget enforcement.")
       if (known.has(entry.name) || (entry.name.startsWith(".budget-retiring-") && known.has(entry.name.slice(17)))) continue
-      untracked.set(entry.name, await snapshotPayloadBytes(join(this.#deps.root, entry.name)))
+      untracked.set(entry.name, await snapshotPayloadBytes(join(this.#deps.root, entry.name), true))
     }
     const legacy = new Map<string, number>()
     for (const record of records) if (!record.storage) legacy.set(record.id, await snapshotPayloadBytes(join(this.#deps.root, record.id)).catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return 0; throw error }))
