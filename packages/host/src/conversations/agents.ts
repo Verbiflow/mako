@@ -93,6 +93,10 @@ const stored = (id: string) => !id.startsWith(HELD_PREFIX) && !id.startsWith(QUI
  * implicit report; and tells the parent through `AgentWakes`. A tree's
  * budgets are held here, by the top Apex's host. Nothing here is saved twice:
  * the edge and the reports are the store's, the state is computed.
+ *
+ * Each part of that is a class of its own, which holds the state it changes. This one builds them, takes in what
+ * conversations do, picks up what the last host left, and is the front callers use (`docs/architecture.md`, "The Fins
+ * engine").
  */
 export class Agents implements AgentOperations, ConversationChildren {
   readonly runs: AgentRuns
@@ -147,6 +151,8 @@ export class Agents implements AgentOperations, ConversationChildren {
   readonly limitMoves: LimitMoves
   /** The person's other places, as far as the wire goes; absent on a host that reaches none (`AgentsDeps.away`). */
   private readonly places: AgentPlaces | undefined
+  /** Deliberate Apexes (`Apexes`), set once both are built: their rules, plans and digests ride this engine's note. */
+  apexes?: Pick<Apexes, "standing" | "turnLines" | "made" | "healthMoved" | "tell" | "finRulesOf">
   // The engine's parts, in the order they're built: each knows the ones above it, and asks those below through a few
   // named calls (its `engine`).
   private readonly index: FinIndex
@@ -909,6 +915,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     })
   }
 
+  // ── What the last host left, and this one's end ──
+
   /** `resume`, every conversation it reads read in first a slice at a time (`LiveConversations.readIn`): what a host starting calls. */
   async resumeInSlices(): Promise<void> {
     const store = this.store()
@@ -1058,59 +1066,56 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.closing.sweepFinished()
   }
 
-  // ── ConversationChildren ──
-
-  /** Deliberate Apexes (`Apexes`), set once both are built: their rules, plans and digests ride this engine's note. */
-  apexes?: Pick<Apexes, "standing" | "turnLines" | "made" | "healthMoved" | "tell" | "finRulesOf">
-
-  /** A start made its Thread a deliberate Apex (`LiveStartOptions.apex`). */
-  apexMade(thread: string, apex: ApexStart): void {
-    this.apexes?.made(thread, apex)
+  dispose(): void {
+    for (const { timer } of this.progress.values()) clearTimeout(timer)
+    this.progress.clear()
+    this.places?.dispose()
+    this.messages.dispose()
+    this.limitMoves.dispose()
+    this.stopped = true
+    this.quiet.stop()
+    this.collisions.stop()
+    this.cuts.stopCutChecks()
+    this.room.stopRoomWatch()
+    this.closing.stopFinishedSweep()
+    this.awayStops.stopStopsWatch()
+    this.stopPullWatch()
+    this.finPulls.stop()
+    this.turnWaits.stop()
+    this.waitScripts.close()
+    this.questions.stopDeciding()
+    this.runs.dispose()
+    this.wakes.dispose()
+    this.finWaits.wakeWaiters()
+    this.finStarts.endHolds()
   }
 
-  /** A Thread came under an Apex or left one by a move (`Apexes.gather`): each Apex's roster reads its Fins again, at once. */
-  membersChanged(...parents: string[]): void {
-    this.index.sync()
-    for (const parent of new Set(parents)) {
-      this.rows.forget(parent)
-      for (const conversation of this.index.conversationsOfThread(parent)) this.deps.live.childrenChanged(conversation, false)
-    }
+  // ── What conversations do, and what it moves ──
+
+  /**
+   * The live engine stamped activity in a conversation: its output, a step, a turn beginning. A Fin's quiet starts again
+   * (`QuietWatch`); any other conversation's costs a set lookup. Called on every stamp, so it reads no store row twice.
+   */
+  active(conversation: string): void {
+    if (this.stopped) return
+    const child = this.index.childStamped(conversation)
+    if (child) this.quiet.activity(child)
   }
 
-  get upkeep(): PullUpkeep {
-    return this.finPulls.upkeep
-  }
-
-  settled(conversation: string, request: string): void {
-    // A turn that ended mid-wait left no one to answer: the Fin's result wakes it instead.
-    this.finStarts.endHoldsOf(conversation)
-    this.messages.apexReplied(conversation, request)
-    // A turn its Fins' news alone started isn't one of its own: what's held for the Fins still at work stays held through it.
-    const ended = this.deps.live.held(conversation)?.requests.find((asked) => asked.id === request)
-    this.wakes.settled(conversation, !ended?.digest)
-    // It can take input again: a turn wait's note it couldn't take goes now.
-    this.turnWaits.retry(conversation)
-    const child = this.index.childOfConversation(conversation)
-    const edge = child ? this.store()?.edges().of(child) : undefined
-    if (child && !this.deps.live.atWork(conversation)) this.quiet.forget(child)
-    // A Fin the person put first is Now until its work ends.
-    if (child && !this.deps.live.atWork(conversation)) this.queue.firstOver(child)
-    // A stopped Fin's cut turn reports nothing; one closed as finished whose turn ran reports, and opens again (`keepReport`).
-    if (edge && !edgeStopped(edge)) {
-      this.turns.turnEnded(edge, conversation, request)
-      this.owed.owedAfterTurn(edge, conversation)
-    }
-    if (edge) void this.deliveries.baseMoved(edge)
-    if (!edge) this.limitMoves.apexLimit(conversation, request)
-    // Read before Mako's own check-in is armed, which is no wait of the agent's.
-    void this.door.leftUnwaited(conversation)
-    // A handoff continues this turn. A new check-in here would block the move that paused it.
-    if (ended?.interruption?.reason !== "handed-off") this.finWaits.shiverCheckIn(conversation, request)
-    // What an Apex holds, owes and queues moves at a turn's end: its rail row counts it.
-    this.apexes?.healthMoved()
-    void this.queue.drain()
-    // Where the engine settles anyway: a Fin whose time came since the last pass closes without waiting for the job.
-    this.closing.sweepWatched()
+  /**
+   * A finished call said what it did (`mako:tool-effects`, what attribution's journal takes as that call's evidence): the
+   * files it states it wrote are stamped for its Thread (`FinCollisions`). Called for every finished call of every
+   * conversation, so one that wrote nothing costs a walk of its effects, and one in no Shiver two lookups more.
+   */
+  wrote(conversation: string, call: ToolEffects): void {
+    if (this.stopped || call.status !== "completed") return
+    const paths = statedWrites(call.effects)
+    if (!paths.length) return
+    const thread = this.index.childOfConversation(conversation) ?? this.store()?.journalPlacement(conversation)?.thread
+    if (!thread) return
+    this.collisions.wrote(thread, paths)
+    const edge = this.store()?.edges().of(thread)
+    if (edge && edge.closedAt === undefined) this.scopeDrift.wrote(edge, paths)
   }
 
   /** A conversation's snapshot moved: a Fin's entry follows it, and a decision it now waits on goes to its Apex. */
@@ -1176,35 +1181,36 @@ export class Agents implements AgentOperations, ConversationChildren {
     return false
   }
 
-  // ── AgentOperations ──
-
-  /**
-   * A Thread's Sessions changed: an Apex's `+` made its newest conversation the one that leads, so Mako's check-in
-   * ("Waiting for the Shiver") armed on an earlier one ends rather than wake history. The store's open does the same
-   * for a check-in a split or an earlier build left (`retireStaleCheckIns`).
-   */
-  sessionsChanged(thread: string): void {
-    const store = this.store()
-    if (!store) return
-    for (const conversation of this.index.conversationsOfThread(thread)) {
-      const armed = store.armedTurnWaitOf(conversation)
-      if (armed?.armedBy === "mako" && !this.index.showsFins(conversation)) this.turnWaits.cancel(armed.id, "replaced")
+  settled(conversation: string, request: string): void {
+    // A turn that ended mid-wait left no one to answer: the Fin's result wakes it instead.
+    this.finStarts.endHoldsOf(conversation)
+    this.messages.apexReplied(conversation, request)
+    // A turn its Fins' news alone started isn't one of its own: what's held for the Fins still at work stays held through it.
+    const ended = this.deps.live.held(conversation)?.requests.find((asked) => asked.id === request)
+    this.wakes.settled(conversation, !ended?.digest)
+    // It can take input again: a turn wait's note it couldn't take goes now.
+    this.turnWaits.retry(conversation)
+    const child = this.index.childOfConversation(conversation)
+    const edge = child ? this.store()?.edges().of(child) : undefined
+    if (child && !this.deps.live.atWork(conversation)) this.quiet.forget(child)
+    // A Fin the person put first is Now until its work ends.
+    if (child && !this.deps.live.atWork(conversation)) this.queue.firstOver(child)
+    // A stopped Fin's cut turn reports nothing; one closed as finished whose turn ran reports, and opens again (`keepReport`).
+    if (edge && !edgeStopped(edge)) {
+      this.turns.turnEnded(edge, conversation, request)
+      this.owed.owedAfterTurn(edge, conversation)
     }
-  }
-
-  /** `mako:apex-mail`: a message the account delivers from another host's Apex (`ApexMessages.mail`). */
-  mail(input: ApexMailCall, account?: string): Promise<ApexMailAcked> {
-    return this.messages.mail(input, account)
-  }
-
-  /** The person sends a task another Apex handed this one back to it (`ApexMessages.sendBack`). */
-  sendBack(conversation: string, request: string): Promise<ApexSentBack | AgentRefused> {
-    return this.messages.sendBack(conversation, request)
-  }
-
-  /** Mako tells an Apex something once, in its next turn, waking nobody (`ApexMessages.tellApex`). */
-  tellApex(thread: string, text: string): void {
-    this.messages.tellApex(thread, text)
+    if (edge) void this.deliveries.baseMoved(edge)
+    if (!edge) this.limitMoves.apexLimit(conversation, request)
+    // Read before Mako's own check-in is armed, which is no wait of the agent's.
+    void this.door.leftUnwaited(conversation)
+    // A handoff continues this turn. A new check-in here would block the move that paused it.
+    if (ended?.interruption?.reason !== "handed-off") this.finWaits.shiverCheckIn(conversation, request)
+    // What an Apex holds, owes and queues moves at a turn's end: its rail row counts it.
+    this.apexes?.healthMoved()
+    void this.queue.drain()
+    // Where the engine settles anyway: a Fin whose time came since the last pass closes without waiting for the job.
+    this.closing.sweepWatched()
   }
 
   /**
@@ -1233,9 +1239,79 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.questions.asideByMessage(edge, input)
   }
 
+  /**
+   * A Thread's Sessions changed: an Apex's `+` made its newest conversation the one that leads, so Mako's check-in
+   * ("Waiting for the Shiver") armed on an earlier one ends rather than wake history. The store's open does the same
+   * for a check-in a split or an earlier build left (`retireStaleCheckIns`).
+   */
+  sessionsChanged(thread: string): void {
+    const store = this.store()
+    if (!store) return
+    for (const conversation of this.index.conversationsOfThread(thread)) {
+      const armed = store.armedTurnWaitOf(conversation)
+      if (armed?.armedBy === "mako" && !this.index.showsFins(conversation)) this.turnWaits.cancel(armed.id, "replaced")
+    }
+  }
+
+  /** A Thread came under an Apex or left one by a move (`Apexes.gather`): each Apex's roster reads its Fins again, at once. */
+  membersChanged(...parents: string[]): void {
+    this.index.sync()
+    for (const parent of new Set(parents)) {
+      this.rows.forget(parent)
+      for (const conversation of this.index.conversationsOfThread(parent)) this.deps.live.childrenChanged(conversation, false)
+    }
+  }
+
   /** The person's Stop, or their archive, of a conversation's Thread ends the wait its turn armed. */
   threadStopped(conversation: string, by: "stop" | "archive"): void {
     this.finWaits.endWaits(conversation, by)
+  }
+
+  /**
+   * A window of `client` shows `conversation`, visible and focused, or no longer does (`mako:thread-watched`): while
+   * someone watches an Apex's Thread its Fins' results reach it within the burst's window (`ThreadViewers`).
+   */
+  threadWatched(client: string, conversation: string, watched: boolean): void {
+    this.viewers.set(client, conversation, watched)
+    this.deps.live.idleChanged?.(conversation)
+  }
+
+  watchedUntil(conversation: string): number | undefined {
+    return this.viewers.until(conversation)
+  }
+
+  // ── Apexes ──
+
+  /** A start made its Thread a deliberate Apex (`LiveStartOptions.apex`). */
+  apexMade(thread: string, apex: ApexStart): void {
+    this.apexes?.made(thread, apex)
+  }
+
+  /** `mako:apex-mail`: a message the account delivers from another host's Apex (`ApexMessages.mail`). */
+  mail(input: ApexMailCall, account?: string): Promise<ApexMailAcked> {
+    return this.messages.mail(input, account)
+  }
+
+  /** The person sends a task another Apex handed this one back to it (`ApexMessages.sendBack`). */
+  sendBack(conversation: string, request: string): Promise<ApexSentBack | AgentRefused> {
+    return this.messages.sendBack(conversation, request)
+  }
+
+  /** Mako tells an Apex something once, in its next turn, waking nobody (`ApexMessages.tellApex`). */
+  tellApex(thread: string, text: string): void {
+    this.messages.tellApex(thread, text)
+  }
+
+  // ── Across the parts ──
+
+  /**
+   * Cancel on the row of a Fin whose pull request Mako is landing: the person's, on any of their devices. Its lead
+   * hears; `late` says why it couldn't be stopped.
+   */
+  async cancelLanding(conversation: string, nativeId: string): Promise<{ stopped: true } | { late: string }> {
+    const child = this.rows.roster(conversation).find((each) => each.nativeId === nativeId)?.child
+    const report = child && this.landings.report(child.thread)
+    return report ? this.landings.withdraw(report, "person") : { late: "It isn't landing any more." }
   }
 
   /** The host's Fins and budgets, for Diagnostics. */
@@ -1258,68 +1334,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
   }
 
-  dispose(): void {
-    for (const { timer } of this.progress.values()) clearTimeout(timer)
-    this.progress.clear()
-    this.places?.dispose()
-    this.messages.dispose()
-    this.limitMoves.dispose()
-    this.stopped = true
-    this.quiet.stop()
-    this.collisions.stop()
-    this.cuts.stopCutChecks()
-    this.room.stopRoomWatch()
-    this.closing.stopFinishedSweep()
-    this.awayStops.stopStopsWatch()
-    this.stopPullWatch()
-    this.finPulls.stop()
-    this.turnWaits.stop()
-    this.waitScripts.close()
-    this.questions.stopDeciding()
-    this.runs.dispose()
-    this.wakes.dispose()
-    this.finWaits.wakeWaiters()
-    this.finStarts.endHolds()
-  }
-
-  // ── Starting ──
-
-  /**
-   * Cancel on the row of a Fin whose pull request Mako is landing: the person's, on any of their devices. Its lead
-   * hears; `late` says why it couldn't be stopped.
-   */
-  async cancelLanding(conversation: string, nativeId: string): Promise<{ stopped: true } | { late: string }> {
-    const child = this.rows.roster(conversation).find((each) => each.nativeId === nativeId)?.child
-    const report = child && this.landings.report(child.thread)
-    return report ? this.landings.withdraw(report, "person") : { late: "It isn't landing any more." }
-  }
-
-  // ── What a Fin shows ──
-
-  /**
-   * The live engine stamped activity in a conversation: its output, a step, a turn beginning. A Fin's quiet starts again
-   * (`QuietWatch`); any other conversation's costs a set lookup. Called on every stamp, so it reads no store row twice.
-   */
-  active(conversation: string): void {
-    if (this.stopped) return
-    const child = this.index.childStamped(conversation)
-    if (child) this.quiet.activity(child)
-  }
-
-  /**
-   * A finished call said what it did (`mako:tool-effects`, what attribution's journal takes as that call's evidence): the
-   * files it states it wrote are stamped for its Thread (`FinCollisions`). Called for every finished call of every
-   * conversation, so one that wrote nothing costs a walk of its effects, and one in no Shiver two lookups more.
-   */
-  wrote(conversation: string, call: ToolEffects): void {
-    if (this.stopped || call.status !== "completed") return
-    const paths = statedWrites(call.effects)
-    if (!paths.length) return
-    const thread = this.index.childOfConversation(conversation) ?? this.store()?.journalPlacement(conversation)?.thread
-    if (!thread) return
-    this.collisions.wrote(thread, paths)
-    const edge = this.store()?.edges().of(thread)
-    if (edge && edge.closedAt === undefined) this.scopeDrift.wrote(edge, paths)
+  get upkeep(): PullUpkeep {
+    return this.finPulls.upkeep
   }
 
   private later(ms: number, run: () => void): () => void {
@@ -1327,21 +1343,6 @@ export class Agents implements AgentOperations, ConversationChildren {
     const timer = setTimeout(run, ms)
     timer.unref()
     return () => clearTimeout(timer)
-  }
-
-  // ── Who and where ──
-
-  /**
-   * A window of `client` shows `conversation`, visible and focused, or no longer does (`mako:thread-watched`): while
-   * someone watches an Apex's Thread its Fins' results reach it within the burst's window (`ThreadViewers`).
-   */
-  threadWatched(client: string, conversation: string, watched: boolean): void {
-    this.viewers.set(client, conversation, watched)
-    this.deps.live.idleChanged?.(conversation)
-  }
-
-  watchedUntil(conversation: string): number | undefined {
-    return this.viewers.until(conversation)
   }
 
   private store(): ThreadStore | undefined {

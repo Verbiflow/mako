@@ -456,6 +456,53 @@ conversations?.live`) rather than a domain importing another's files.
   `ProviderChildren` from `start` to `stop`. Anything can watch one by name
   (`diagnostics_channel.subscribe("mako:host-log", …)`).
 
+### The Fins engine
+
+`Agents` (`packages/host/src/conversations/agents.ts`) is the one engine every Fin goes through, and what the rest of
+the host calls. It builds the parts below, takes in what conversations do (`moved`, `settled`, `inputDelivered`),
+picks up what the last host left (`resume`), and answers each public call through the part that owns it. It was one
+class of 12,000 lines whose methods all shared one object's fields, so any change could reach any state.
+
+Each part holds the state it changes; another part reads it or asks for a change by a method. A part takes what it
+needs by name: its own `Pick` of `AgentsDeps`, the parts above it in this table, and an `engine` of the few calls it
+makes to parts below it, which `Agents` fills in. So no part takes the engine itself, and none imports a part below
+it. A new behavior goes in the part whose state it changes.
+
+| File (`conversations/`) | Owns |
+| --- | --- |
+| `fin-index.ts` | What this host keeps of the store: each Fin's latest report and answer, and which conversation is whose |
+| `fin-states.ts` | How each Fin stands now, worked out and never saved |
+| `fin-rows.ts` | Each Fin's entry in its Apex's roster, and who hears it move (`childMoved`) |
+| `fin-callers.ts` | Who calls, for which Fin, and what bounds that caller |
+| `fin-notes.ts` | An Apex's shared notes, each told to its Fins once |
+| `thread-reach.ts` | The Threads and files a message brings, and finding other Apexes by name |
+| `fin-room.ts` | The places Fins hold here, on each device and in the cloud, and what's full |
+| `start-queue.ts` | Starts that wait, their order, and starting what can go (`drain`) |
+| `fin-models.ts` | The harness, model and access a Fin starts on |
+| `placed-fins.ts` | This device's record of its Fins on other devices and in the cloud |
+| `away-starts.ts` | A start sent to another place, kept until that place answers |
+| `away-stops.ts` | A stop sent to another place, sent again until it lands |
+| `fin-starts.ts` | Starting a Fin here: admission, launch, and a `wait` start's hold |
+| `fins-here.ts` | What other places ask of this host |
+| `tree-moves.ts` | An Apex moving to another device with its Fins |
+| `fin-deliveries.ts` | Getting words into a Fin's conversation, whatever state it's in |
+| `fin-messages.ts` | `agents_send`, and the person's redirects and direct messages |
+| `fin-reports.ts` | A Fin's reports: kept once, told, and settled |
+| `fin-questions.ts` | What a Fin asks, who answers and when, and each answer carried to it |
+| `fin-owed.ts` | What a Thread still owes its Fins and its Apex |
+| `fin-turns.ts` | What a Fin's turn ending means |
+| `cut-turns.ts` | Turns an exit, a crash or a lost process cut short |
+| `fin-waits.ts` | `wait` and `agents_wait`, and Mako's own check-in on a Shiver |
+| `fin-ends.ts` | Stopping a Fin, and archiving one |
+| `fin-closing.ts` | Closing Fins that finished long ago |
+| `agent-moves.ts` | `agents_move`: a Fin going on elsewhere |
+| `lead-news.ts` | Quiet and colliding Fins, and moves its Apex hears of |
+| `front-door.ts` | What an agent's turn starts with |
+| `fin-views.ts` | `agents_list`, `agents_status` and `agents_read` |
+
+What a part is built on is in files with no state: `agent-deps.ts` (`AgentsDeps`), `queued-starts.ts`,
+`fin-requests.ts`, `fin-asks.ts` and `fin-words.ts`.
+
 ## Following a host call across devices
 
 `npm run trace -- <correlationId>` gathers these lines from this device and the person's paired desktops
