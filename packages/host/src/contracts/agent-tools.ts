@@ -442,7 +442,8 @@ export interface AgentsSettleInput {
   /** Stable across harness continuation/restart; reusing it with different inputs is a conflict. */
   clientKey: string
 }
-export type AgentsSettleResult = { action: ReportAction; deduped?: true } | AgentRefused
+/** `landing`: for `land`, what Mako does from here and when the lead hears. */
+export type AgentsSettleResult = { action: ReportAction; deduped?: true; landing?: string } | AgentRefused
 
 export interface AgentsSendInput {
   /** Your own Fin's name or Thread ID; another Fin of your lead by its name; an Apex as `apex:<name, handle or Thread ID>`; or another top-level Thread as `thread:<handle>` (`apex:` still takes one too). */
@@ -1048,7 +1049,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         title: "A few words the person sees for it.",
         role: `worker (default), reviewer, verifier, researcher, or lead: a ${FIN_WORD} that starts its own.`,
         mode: "background (default): returns at once. wait: only when your next step needs its result. Never wait on work that can run while you do other things.",
-        wake: "Leave out: its result, a block or a question wakes you (decisions). finish: only its result, and never: nothing, so you never hear its questions: they go to the person.",
+        wake: "Leave out: its result, a block or a question wakes you (decisions). finish: only its result. never: nothing. With either, its questions go to the person, not to you.",
         timeoutMs: `For wait: at most ${WAIT_LIMIT_MS} (the default).`,
         requires: "Optional, all required. Each fin must be your existing local Fin and finish. decision uses an exact report ID, option label and by person (desk selection) or apex (agents_answer with ask and exact label). file matches ref and lowercase sha256 on one final file artifact. commit requires a full lowercase SHA in its final commit artifact. merge requires a github.com PR URL in its final artifacts and GitHub verification of the exact merged head. A mismatch stops this start. Use a new clientKey to retry.",
         after: `${FIN_WORD}s (at most ${AFTER_LIMIT}) that must finish first; if one fails, this doesn't start and you're woken.`,
@@ -1057,7 +1058,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         context: `Threads it refers to, as [{ thread }]: a thread:<harness>:<id> ref, a Thread ID or a ${FIN_WORD}'s name.`,
         files: "Paths on this computer that go with the brief: screenshots, logs, a spec. A picture is seen as one. Not to the cloud: commit those.",
         queue: "With no room it waits its turn and starts by itself. false: refuse instead, naming where else.",
-        clientKey: `Your key for this start. After a lost reply use agents_read with child start:<clientKey> before deciding what to do.`,
+        clientKey: `Your key for this start. After a lost reply, agents_read with child start:<clientKey> before deciding.`,
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
@@ -1131,7 +1132,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         model: "Only when the person named one: a model the harness lists. Absent: what the person uses there.",
         reasoning: "Only when the person said one: a level the model takes.",
         fast: "Only when the person asked for it: true for the fast lane, false for the standard one.",
-        clientKey: "Your own key for this move: a repeat with it is the same move.",
+        clientKey: "Your key for this move: a repeat is the same move.",
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
@@ -1169,8 +1170,8 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         recommended: "The option you recommend, by its place in options, from 0.",
         followUp: "With a local done/failed action-only result: {ref,version} of the action's exact immutable target. It stays pending whatever is delivered, read or reported later; not for questions or progress.",
         action: "The exact next action; a local done/failed action-only result pairs it with followUp.",
-        note: `One line your lead's other ${FIN_WORD}s need and couldn't know (a trap, a fact, where something is). Mako passes it on.`,
-        clientKey: "Your own key for this report: a repeat with it is the same report.",
+        note: `One line your lead's other ${FIN_WORD}s need (a trap, a fact, where something is). Mako passes it on.`,
+        clientKey: "Your key for this report: a repeat is the same report.",
         supersedes: "Exact IDs of your own report questions this withdraws or replaces, with why in summary. Nothing else settles them; progress stays quiet.",
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
@@ -1184,7 +1185,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     mcp: {
       name: "agents_settle",
       description: "Settle one exact follow-up from agents_read. For verified work use disposition {kind:\"resolve\",evidence}. Silent: no reply to the Fin, no wake. Nothing else settles it, not even a later report or success. You keep the final say even after a Fin you dispatched it to fails or stops. Questions and approvals use agents_answer.",
-      fields: { to: "Your Fin's name or Thread ID.", report: "Exact follow-up report ID from agents_read.", version: "The action's current version, not its target's; a stale one is refused.", target: "The exact {ref,version} returned for this action; it can't be retargeted.", disposition: "A kind and that kind's fields only. Done and verified: {kind:\"resolve\",evidence} (resolve, not done or completed). {kind:\"dismiss\",reason}. {kind:\"reclaim\",reason}: pending under you again. {kind:\"defer\",reason,resume}: still pending. {kind:\"supersede\",report,reason}: the exact newer report of the same Fin whose own follow-up is still pending; otherwise resolve or dismiss. {kind:\"dispatch\"|\"handoff\",to,request}: request is the ID agents_send returned for the work you sent that Fin; pending under it. Grants no permission or merge.", clientKey: "Your key for this: an exact retry returns the first result; changed inputs are refused." },
+      fields: { to: "Your Fin's name or Thread ID.", report: "Exact follow-up report ID from agents_read.", version: "The action's current version, not its target's; a stale one is refused.", target: "The exact {ref,version} returned for this action; it can't be retargeted.", disposition: "A kind and that kind's fields only. Done and verified: {kind:\"resolve\",evidence} (resolve, not done or completed). {kind:\"dismiss\",reason}. {kind:\"reclaim\",reason}: pending under you again. {kind:\"defer\",reason,resume}: still pending. {kind:\"supersede\",report,reason}: the exact newer report of the same Fin whose own follow-up is still pending; otherwise resolve or dismiss. {kind:\"dispatch\"|\"handoff\",to,request}: request is the ID agents_send returned for the work you sent that Fin; pending under it. {kind:\"land\",method?}: on full access, Mako merges this action's pull request at exactly its head once its checks pass, then resolves it; otherwise it comes back to you with why. Dispatch and handoff grant no permission or merge.", clientKey: "Your key for this: an exact retry returns the first result; changed inputs are refused." },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
   },
@@ -1206,7 +1207,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         answer: "One of its options by its label, or your own words. For an approval you refuse, why.",
         allow: "For an approval: true allows it once, false refuses it.",
         person: "true: leave it to the person instead of answering.",
-        clientKey: "Your own key for this answer: a repeat with it is the same answer.",
+        clientKey: "Your key for this answer: a repeat is the same answer.",
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -1238,7 +1239,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         expects: `answer: you're waiting on the ${FIN_WORD}'s reply itself, not only a result; it's reminded once if it doesn't.`,
         context: "Threads this message refers to, as [{ thread }]: refs, Thread IDs or Fins' names.",
         files: "Paths on this computer that go with the message.",
-        note: `One line that holds for every ${FIN_WORD} of this work, later ones too: a rule or a decision. Mako tells them.`,
+        note: `One line for every ${FIN_WORD} of this work, later ones too: a rule or a decision. Mako tells them.`,
         clientKey: "Your key for this message: a repeat sends it once.",
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },

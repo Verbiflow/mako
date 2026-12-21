@@ -697,6 +697,8 @@ const replays = [
   "mako:pause-all",
   "mako:pause-all-resume",
   "mako:agents-first",
+  /** Cancelling a landing twice finds it stopped the second time and changes nothing. */
+  "mako:agents-land-cancel",
   /** A routed send is kept by its key; a move to where the task is already changes nothing; a mute sets its time. */
   "mako:routing-sent",
   "mako:routing-move",

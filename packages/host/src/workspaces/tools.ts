@@ -11,12 +11,13 @@ import type { WorktreeLeaves } from "./worktree-leaves.js"
 import type { Git } from "@mako/git"
 import { checkoutPattern, projectRoot, projectRecipe, type RecipeApprovalCheck } from "./thread-recipe.js"
 import { ignoredEntries, missingEntries, type BringEntry } from "./worktree-carry.js"
+import { outcomeSentences } from "./worktree-move.js"
 import { CheckoutBorrowing } from "./checkout-borrowing.js"
 import { gitActionPrompt } from "../contracts/git-actions.js"
 import type { ThreadWorktree, WorktreeBranchPull, WorktreeUpdate } from "../contracts/thread-worktrees.js"
 import type { MoveOutcome, MoveShare, MoveShares } from "../contracts/workspace-moves.js"
 
-type Worktrees = Pick<ThreadWorktreeService, "threadCheckout" | "ahead" | "merge" | "removal" | "remove" | "review" | "update" | "summary" | "shares" | "wantBranch"> & Partial<Pick<ThreadWorktreeService, "setTarget" | "borrowing" | "moveOutcome" | "bringStayed" | "putBack" | "stayed" | "otherThreadWorktree" | "switchBranch">>
+type Worktrees = Pick<ThreadWorktreeService, "threadCheckout" | "ahead" | "merge" | "removal" | "remove" | "review" | "update" | "summary" | "shares" | "wantBranch"> & Partial<Pick<ThreadWorktreeService, "setTarget" | "borrowing" | "moveOutcome" | "finishMove" | "bringStayed" | "putBack" | "stayed" | "otherThreadWorktree" | "switchBranch">>
 
 interface Deps {
   git: Git
@@ -487,6 +488,12 @@ export function workspaceTools(deps: Deps): WorkspaceTools {
     },
     async bringStayed(conversationId) {
       const worktrees = await inOwnWorktree(conversationId, "bringing what its move left into it")
+      // A move that failed left everything: it's made now, dividing the changes as it would have.
+      const finished = await worktrees.finishMove?.(conversationId)
+      if (finished) {
+        deps.adjusted?.(conversationId, finished)
+        return toolText({ said: outcomeSentences(finished).join(" ") })
+      }
       const { uncertain, unattributed } = await worktrees.stayed!(conversationId)
       const result = uncertain.length ? await adjust(conversationId, uncertain) : { said: unattributed.length ? "Nothing that might be this Thread's is left in the main checkout." : "Nothing is left in the main checkout from this Thread's move." }
       return toolText(unattributed.length ? {

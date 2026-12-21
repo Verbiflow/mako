@@ -524,6 +524,72 @@ test("a move that brings everything uncertain at once, and a file changed under 
   await g.tracker.close()
 })
 
+/** The main checkout goes to another commit while a worktree is made from the one before: `commit` makes it, then the journal hears. */
+async function headMoves(f: Fixture, commit: () => void) {
+  commit()
+  for (const path of ["HEAD", "refs/heads/main", "index", "logs/HEAD"]) f.events.changed(join(f.repo, ".git", path))
+  await f.tracker.settled()
+  f.clock.advance(15_000)
+  f.tracker.sweep()
+  await f.tracker.settled()
+}
+
+test("the main checkout goes to a newer commit as the worktree is made: it follows, and T1's changes come", async () => {
+  const f = await fixture("follows")
+  await edits(f)
+  const { worktrees } = service(f)
+  const id = randomUUID()
+  const made = await worktrees.prepare(id, f.repo, "Follow", { kind: "head" })
+  await headMoves(f, () => f.git("commit", "-q", "-m", "the person's own", "--", "person.ts"))
+  const head = f.git("rev-parse", "HEAD")
+  const others = read(f.abs("new2.ts"))
+  const outcome = await worktrees.moveChanges(id, { thread: "T1" })
+  assert.equal(execFileSync("git", ["rev-parse", "HEAD"], { cwd: made.path, encoding: "utf8" }).trim(), head)
+  assert.equal(read(join(made.path, "person.ts")), "export const p = 2\n", "with the commit the checkout went to")
+  assert.equal(read(join(made.path, "src/new1.ts")), "export const one = 1\n")
+  assert.match(read(join(made.path, "shared.ts"))!, /line 3 by T1/)
+  assert.equal(read(f.abs("src/new1.ts")), null)
+  assert.equal(read(f.abs("new2.ts")), others, "another Thread's stay")
+  assert.ok(outcome.came.files > 0)
+  await f.tracker.close()
+})
+
+test("the main checkout goes to a branch the worktree can't follow: T1's changes stay and can be brought later, and a Thread with none goes on", async () => {
+  const f = await fixture("diverges")
+  await edits(f)
+  const { store, worktrees } = service(f)
+  const id = randomUUID()
+  const made = await worktrees.prepare(id, f.repo, "Diverged", { kind: "head" })
+  const base = f.git("rev-parse", "HEAD")
+  await headMoves(f, () => {
+    f.git("commit", "-q", "--amend", "-m", "written again", "--allow-empty")
+    f.git("update-ref", "refs/heads/main", f.git("commit-tree", "HEAD^{tree}", "-m", "unrelated"))
+  })
+  const status = f.git("status", "--porcelain")
+  await assert.rejects(worktrees.moveChanges(id, { thread: "T1" }), /moved to another commit/)
+  assert.equal(f.git("status", "--porcelain"), status, "nothing of anyone's moved")
+  assert.equal(execFileSync("git", ["status", "--porcelain"], { cwd: made.path, encoding: "utf8" }), "")
+  // The checkout is back where the worktree started: what the refused move left comes.
+  await headMoves(f, () => f.git("update-ref", "refs/heads/main", base))
+  // Its agent asks again by its conversation alone, whose Thread the journal here knows as T1.
+  store.registerJournal({ conversationId: id, createdAt: Date.now(), bindings: [], harness: "codex" }, { kind: "service", name: "migration" })
+  const asT1: MoveLedger = { ...f.ledger, partition: (checkout, _thread, options) => f.ledger.partition(checkout, "T1", options), shares: (checkout) => f.ledger.shares(checkout, "T1") }
+  const next = new ThreadWorktreeService({ git: runner, root: join(f.base, "worktrees"), threads: store, ledger: () => asT1 })
+  const finished = await next.finishMove(id)
+  assert.ok(finished && finished.came.files > 0, JSON.stringify(finished))
+  assert.equal(read(join(made.path, "src/new1.ts")), "export const one = 1\n")
+  assert.equal(await next.finishMove(id), undefined, "and only once")
+
+  const none = randomUUID()
+  const free = await worktrees.prepare(none, f.repo, "Nothing of its own", { kind: "head" })
+  await headMoves(f, () => f.git("update-ref", "refs/heads/main", f.git("commit-tree", "HEAD^{tree}", "-m", "unrelated")))
+  const before = f.git("status", "--porcelain")
+  assert.equal((await worktrees.moveChanges(none, { thread: "T3" })).came.files, 0)
+  assert.equal(execFileSync("git", ["rev-parse", "HEAD"], { cwd: free.path, encoding: "utf8" }).trim(), base, "its worktree stays at the commit it was made from")
+  assert.equal(f.git("status", "--porcelain"), before)
+  await f.tracker.close()
+})
+
 test("without the journal nothing is attributed: nothing moves unless brought, then everything does", async () => {
   const f = await fixture("unjournaled")
   await edits(f)

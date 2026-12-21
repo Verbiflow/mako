@@ -14,7 +14,8 @@ import { createHook, createStore } from "@/state/store"
 
 /**
  * The Overview's sections of Fins, in the order they're drawn. Every Fin is in exactly one, by `finGroup`: `waiting`
- * holds the idle and the queued, which both wait for something before their next turn.
+ * holds the idle and the queued, which both wait for something before their next turn, and a finished one whose pull
+ * request Mako is landing.
  */
 export const OVERVIEW_SECTIONS = ["needs", "working", "waiting", "failed", "done"] as const
 export type OverviewSection = (typeof OVERVIEW_SECTIONS)[number]
@@ -49,9 +50,10 @@ function stoodSince(agent: NativeAgent): number {
   return agent.since ?? agent.settledAt ?? agent.observedAt
 }
 
-/** Waiting on what its report named first, then the queued, then the idle: the roster's order within each. */
+/** Waiting on its pull request, or on what its report named, first, then the queued, then the idle: the roster's order within each. */
 function waitingRank(agent: NativeAgent): number {
   const state = childStateOf(agent)
+  if (agent.child?.landing) return 0
   if (state.kind === "idle") return state.waitingOn?.length ? 0 : 2
   return 1
 }
@@ -64,10 +66,10 @@ function divided(children: readonly NativeAgent[]): Sections {
   return { needs: kept(of("needs")), working: kept(of("working")), waiting: kept(waiting), failed: kept(of("failed")), done: kept(done) }
 }
 
-/** Where a Fin is listed: the queued and the idle both wait. */
+/** Where a Fin is listed: the queued and the idle both wait, and so does a finished one until its pull request has landed. */
 function sectionOf(agent: NativeAgent): OverviewSection {
   const group = finGroup(agent)
-  return group === "queued" || group === "idle" ? "waiting" : group
+  return group === "queued" || group === "idle" || (group === "done" && agent.child?.landing) ? "waiting" : group
 }
 
 function kept(agents: NativeAgent[]): readonly NativeAgent[] {

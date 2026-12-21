@@ -25,7 +25,7 @@ export const conversationCalls: ReadonlySet<string> = new Set([
   // A Thread's next-prompt suggestion is made where it runs, by the window that shows it.
   "mako:live-suggest",
   // An Apex's host holds its Fins: the person's messages to them go there.
-  "mako:agents-redirect", "mako:agents-direct", "mako:agents-respond",
+  "mako:agents-redirect", "mako:agents-direct", "mako:agents-respond", "mako:agents-land-cancel",
   // A task handed to an Apex is sent back from the host that holds it.
   "mako:apex-send-back",
   // What its agent asked the person is its host's to answer.

@@ -10,6 +10,7 @@ import { ProjectIdentities, type ProjectFolderBook } from "./project-identities.
 import { checkoutKey, pathInside, projectFolderOf, worktreeIn } from "../contracts/worktree-paths.js"
 import type { PromptUpload } from "../contracts/prompt-attachments.js"
 import type { JsonValue } from "../contracts/json.js"
+import type { LandCancelled } from "../contracts/native-agents.js"
 import { cloudFinLimits } from "./fin-capacity.js"
 import type { ProjectRules } from "@mako/protocol/account-rules"
 import type { GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
@@ -40,6 +41,7 @@ import { isFolder, localFolderPath } from "../base/folder-return.js"
 import { basename, join } from "node:path"
 import type { Admission } from "../base/admission.js"
 import { readPull, RequiredChecks } from "../git/index.js"
+import type { PullLander } from "./pull-landings.js"
 import type { SessionSettings } from "@mako/sessions/settings"
 import type { HostEnvironment } from "../base/host-environment.js"
 import type { HostMethods } from "../transport/index.js"
@@ -311,6 +313,8 @@ export interface ConversationsDeps {
   threads: Threads
   harnesses: Harnesses
   workspaces: Workspaces
+  /** Lands a pull request, or takes one out of its queue, as a lead's `land` does (`PullLandings`; built after the conversations). */
+  landing?: PullLander
   /** A conversation's app check under way, heard as it ends (`EnvironmentTools.watchCheck`, built after the conversations). */
   watchCheck?(conversation: string, tier: "quick" | "full", onEnd: (words: string) => void): Promise<boolean>
   /** The person's answer on a device to a conversation's call that waits for it (`RemoteControl.watchAsk`, built after the conversations). */
@@ -354,7 +358,7 @@ export interface ConversationsDeps {
   /** A conversation's work moved (running, waiting, finishing, none), with or without a batch (`LiveConversations.noteWork`). */
   workMoved?(conversationId: string): void
   /** Whether a conversation's agent asked to move into its worktree and the move hasn't happened yet. */
-  movePending?(conversationId: string): boolean
+  movePending?(conversationId: string): "agent" | "person" | undefined
   /** Whether the person archived a conversation's Thread, which ends a Fin's work for good. */
   archived?(conversationId: string): boolean
   /** The attribution journal, for counting each turn's changes; undefined until it opens. */
@@ -826,6 +830,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
         return cwd === undefined || existsSync(cwd) ? undefined : remakeWorktree(conversation, cwd)
       },
       readPull: (target) => readPull(target, undefined, requiredChecks),
+      ...(deps.landing && { landing: deps.landing }),
       watchCheck: (conversation, tier, onEnd) => deps.watchCheck?.(conversation, tier, onEnd) ?? Promise.resolve(false),
       watchDeviceAsk: (conversation, device, ask, onEnd) => deps.watchDeviceAsk?.(conversation, device, ask, onEnd) ?? Promise.resolve(false),
       checksUnderWay: (conversation) => deps.checksUnderWay?.(conversation) ?? Promise.resolve([]),
@@ -1575,6 +1580,11 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:pause-all-state", (): { at: number } | null => live.pauseAllState())
   // "Do this first" on a Fin's row, the person's alone: it's served as Now until its work ends.
   methods.handle("mako:agents-first", (conversation: string, nativeId: string): boolean => (machineCall() ? false : conversations.agents?.first(conversation, nativeId) ?? false))
+  // Cancel on the row of a Fin whose pull request Mako is landing, the person's from any of their devices.
+  methods.handle("mako:agents-land-cancel", async (conversation: string, nativeId: string): Promise<LandCancelled> => {
+    if (machineCall() || !conversations.agents) return { late: "This host can't stop it." }
+    return conversations.agents.cancelLanding(conversation, nativeId)
+  })
   methods.handle("mako:live-goal", async (id: string, command: GoalCommand, tuning?: SessionSettings) => {
     const session = live.session(id)
     if (!session) throw new Error("This conversation is no longer available")

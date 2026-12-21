@@ -5,7 +5,7 @@ import { LISTED_AFTER, LISTED_FINS, LISTED_WAITING_ON, type ListedFin, type List
 import { LEAD_ROLE, LEAD_WORD, APEX_WORD, ASKS_STARTED_IT, entryState, FIN_WORD, finsWord, SHIVER_WORD, STARTED_IT, UNFINISHED_WORDS, waitingStateWords, type Brief, type ChildRole, type ChildState, type DecisionPacket } from "./agents.js"
 import { withoutShared } from "./shared-notes.js"
 import type { Block } from "./conversation-session.js"
-import { CHILDREN_BINDING, isProviderWork, type FinAnswered, type FinAsk, type NativeAgent, type NativeAgentRoster, type WaitingOn } from "./native-agents.js"
+import { CHILDREN_BINDING, isProviderWork, type ChildLanding, type FinAnswered, type FinAsk, type NativeAgent, type NativeAgentRoster, type WaitingOn } from "./native-agents.js"
 import type { Waiting } from "@mako/protocol/attention"
 import { isLimitAsk } from "./fin-fallback.js"
 import { readFinReports, type FinReportCard } from "./fin-reports.js"
@@ -600,6 +600,12 @@ export function finLine(state: ChildState, now?: number): string | undefined {
   if (ask?.on === "lead") return `${ASKS_STARTED_IT}: ${ask.question}`
   if (ask) return askWords(ask)
   return childLine(state, now)
+}
+
+/** A Fin's row while Mako lands its pull request, in place of its state's line: "Lands #12 when its checks pass". */
+export function landingLine({ pull, phase }: ChildLanding): string {
+  if (phase === "waiting") return `Lands ${pull} when its checks pass`
+  return phase === "merging" ? `Merging ${pull}` : `${pull} is in the merge queue`
 }
 
 /**

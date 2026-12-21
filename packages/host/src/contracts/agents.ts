@@ -885,6 +885,8 @@ export interface ChildThread {
   workInputs?: readonly string[]
   /** An approval or question in it waits, on whom, and what answers it. */
   waiting?: { question: string; on: "lead" | "person" | "approval"; ask?: FinAsk }
+  /** When it last took up work, or was sent some that waits: a result from before that isn't how it stands. */
+  tookWorkAt?: number
   /** How its last turn or run ended; absent while one runs or before any ended. */
   ended?: { outcome: "done" | "failed" | "stopped" | "unknown"; reason?: string; at: number }
   toolUses?: number
@@ -1041,6 +1043,8 @@ export function childState(edge: ThreadParent, thread: ChildThread, journal: Chi
   if (ended?.outcome === "stopped") return { kind: "ended", outcome: "stopped", ...(ended.reason && { reason: ended.reason }) }
   if (latest?.status === "done") {
     const open = latest.question !== undefined && latest.question.trim() !== "" && !answered && !aside && !stopped
+    // Sent back to work since and not yet heard of: a turn that said nothing of how it went leaves it standing, not done.
+    if (!open && edge.closedAt === undefined && thread.tookWorkAt !== undefined && thread.tookWorkAt > latest.at) return { kind: "idle" }
     return {
       kind: "ended",
       outcome: "done",

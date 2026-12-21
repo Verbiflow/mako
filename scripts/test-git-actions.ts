@@ -14,7 +14,7 @@ import { forgetGitHubReads } from "@mako/host/git/github"
 import { gitActionPrompt, gitCommands, gitRepositoryName, PULL_REQUEST_WRITING, pullBaseFor, type GitCommandFacts } from "@mako/host/contracts/git-actions"
 import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
 import { pullRequestTools, registerPullRequestTools, type ReachableRepository, type RepositoryPlace } from "@mako/host/git/pull-request-tools"
-import { mergePullRequest, openedSentence, openPullRequest, pullRequestReport, pullTemplate, rerunFailedChecks } from "@mako/host/git/pull-requests"
+import { landPullRequest, mergePullRequest, openedSentence, openPullRequest, pullRequestReport, pullTemplate, rerunFailedChecks, type Landing } from "@mako/host/git/pull-requests"
 import checksFixture from "./fixtures/pull-request-checks.json" with { type: "json" }
 
 const gitRunner = new Git()
@@ -120,6 +120,7 @@ else fail("unknown command: " + args.join(" "))
 chmodSync(ghPath, 0o755)
 interface FakePull {
   headRefOid?: string
+  headRefName?: string
   number: number
   repo: string
   title: string
@@ -381,6 +382,30 @@ try {
     await assert.rejects(mergePullRequest(project), /didn't return a valid head commit for #100, so it wasn't merged/)
     setGithub(db => Object.assign(db.pulls[0]!, { headRefOid: pushed }))
   } finally { await host.stop() }
+
+  // Landed by its number for a lead (`PullLandings`), from a checkout on another branch: at the head that was read, or not at all.
+  {
+    const head = "d".repeat(40)
+    setGithub((db) => { db.pulls.push({ ...db.pulls[0]!, number: 150, headRefName: "mako/elsewhere", headRefOid: head }) })
+    const landed = () => github().pulls.find((each) => each.number === 150)!
+    const ends: boolean[] = []
+    const turn = (queue: boolean): Landing => ({ begin: async () => ({ queue }), end: async (_pull, _repository, done) => { ends.push(done) } })
+    await assert.rejects(landPullRequest(project, { number: 150, head: "e".repeat(40) }, turn(false)), /^Error: #150 has a newer commit than e{40}, the one to land\.$/)
+    assert.deepEqual([ends, github().merged], [[], []], "another head never even takes the base")
+    setGithub((db) => { db.pulls.at(-1)!.statusCheckRollup = [{ name: "test", conclusion: "FAILURE" }] })
+    await assert.rejects(landPullRequest(project, { number: 150, head }, turn(false)), /#150 can't merge yet\. Fix failing checks first/)
+    setGithub((db) => { db.pulls.at(-1)!.statusCheckRollup = [{ name: "test", conclusion: "SUCCESS" }] })
+    // Its id, which the queue needs, comes with the host's GraphQL projection.
+    const host = new HostStopping()
+    try {
+      assert.deepEqual(await host.run(() => landPullRequest(project, { number: 150, head }, turn(true))), { queued: true }, "a base with a merge queue is joined")
+    } finally { await host.stop() }
+    assert.equal(landed().state, "OPEN", "and nothing merges around it")
+    assert.deepEqual(await landPullRequest(project, { number: 150, head, method: "merge" }, turn(false)), { queued: false })
+    assert.deepEqual([landed().state, github().merged, ends], ["MERGED", ["--merge"], [false, true]])
+    setGithub((db) => { db.pulls.pop(); db.merged = [] })
+    forgetGitHubReads()
+  }
   const merged = await mergePullRequest(project)
   assert.deepEqual([merged.method, merged.pull.state, github().merged], ["merge", "merged", ["--merge"]])
   await assert.rejects(mergePullRequest(project), /no open pull request/)

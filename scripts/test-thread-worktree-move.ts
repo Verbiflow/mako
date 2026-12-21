@@ -147,7 +147,7 @@ function world(name: string) {
     move: async (id, { bring, tell, input }) => (await thread.carry(id, { lead: true, tell, bring, waitTurn: true, ...input && { input, queued: true } })).session.id,
     follow: async (id, told, lead) => { await thread.carry(id, { lead: false, tell: told, after: lead }) },
     announce: () => {},
-    failed: (_id, message) => failures.push(message),
+    failed: (_id, message) => void failures.push(message),
   })
   const workspace = moves
 

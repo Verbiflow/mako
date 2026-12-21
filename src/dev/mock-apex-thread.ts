@@ -6,7 +6,7 @@ import { harnessLabel } from "@/lib/harness-label"
 import type { FinTuningWords } from "@mako/host/contracts/fin-tuning"
 import { BRIEF_CLOSE, briefIntro, fromAgent, FROM_AGENTS, PASSED_ON_NOTE, passedOn, rollup, rosterChildren, YOUR_LEAD } from "@mako/host/contracts/children"
 import { appendFinReports } from "@mako/host/contracts/fin-reports"
-import type { NativeAgent } from "@mako/host/contracts/native-agents"
+import type { ChildLanding, NativeAgent } from "@mako/host/contracts/native-agents"
 import type { ThreadSpend } from "@mako/host/contracts/agent-tools"
 import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import type { ThreadRef } from "@/lib/types"
@@ -67,6 +67,12 @@ const OVERVIEW_STATES = new Map<string, ChildState>(OVERVIEW_SCENE ? [
 const PROPOSAL_SCENE = new URLSearchParams(globalThis.location?.search).get("fins") === "proposal"
 if (PROPOSAL_SCENE)
   OVERVIEW_STATES.set("sheet-motion", { kind: "blocked", on: "approval", question: "Wants to add the automation Fix drift on red harness bumps. Only you can approve this.", ask: { kind: "approval", id: "a7c0ffee-0000-4000-8000-0000000094a1", named: true, options: [{ label: "Decline" }], review: { of: "automation", target: "fix-drift", proposal: "proposal-fix-drift", project: "/Users/you/mako" } } })
+/** `&fins=landing`: three finished Fins whose pull requests Mako lands for the Apex, one in each phase the row says. */
+const LANDINGS = new Map<string, ChildLanding>(new URLSearchParams(globalThis.location?.search).get("fins") === "landing" ? [
+  ["swipe", { pull: "#371", phase: "waiting" }],
+  ["deep-links", { pull: "#368", phase: "queued" }],
+  ["pull-refresh", { pull: "#366", phase: "merging" }],
+] : [])
 /** `&fincount=200`: that many Fins under the Apex in place of the twelve, in every state, for a long Overview. */
 const FIN_COUNT = Number(new URLSearchParams(globalThis.location?.search).get("fincount") ?? 0)
 
@@ -252,6 +258,7 @@ export function apexFin(index: number, state: ChildState = CHILDREN[index]!.stat
       ask: { kind: "report", id: `report:swipe:${number}`, subject: `#${number}`, options: [{ label: "Include" }, { label: "Skip" }] },
     }))
   }
+  if (LANDINGS.has(fixture.name) && entry.child) entry.child.landing = LANDINGS.get(fixture.name)
   const limited = LIMIT_SCENE && entry.child ? LIMIT_FINS.get(fixture.name) : undefined
   // What it waits on comes from its report, which this fixture doesn't write: said on the entry as its host would say it.
   if (state.kind === "idle" && state.waitingOn && entry.child) return { ...entry, since: state.since, child: { ...entry.child, state } }

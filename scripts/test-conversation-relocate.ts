@@ -173,7 +173,7 @@ try {
     let moves = 0, finished = false
     pending = new WorkspaceMoves({
       file: join(root, "approved-move-policy.json"), source: (id) => moveSource(withFins.owner, id), companions: () => [],
-      place: async () => ({ project: main, changed: 0 }), announce() {}, failed: (_id, message) => failures.push(message),
+      place: async () => ({ project: main, changed: 0 }), announce() {}, failed: (_id, message) => void failures.push(message),
       move: async (id) => {
         moves++
         assert.equal(await withFins.owner.relocate(id, worktree), main)

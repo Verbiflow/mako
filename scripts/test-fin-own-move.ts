@@ -108,7 +108,7 @@ async function scenario(name: string, options: { elsewhere: boolean; busyWhileMa
     move: async (id) => (await threadMoves.carry(id, { lead: true, tell: true, waitTurn: true })).session.id,
     follow: async (id, told, lead) => { await threadMoves.carry(id, { lead: false, tell: told, after: lead }) },
     announce: () => {},
-    failed: (_id, message) => failures.push(message),
+    failed: (_id, message) => void failures.push(message),
   })
   // As the host's conversation changes reach `WorkspaceMoves.settled`.
   const settling = setInterval(() => { if (fin) workspace.settled(fin) }, 20)
@@ -207,7 +207,7 @@ async function leavesApexWorktree(harness: "claude" | "codex") {
     follow: async (id, told, lead) => { await threadMoves.carry(id, { lead: false, tell: told, after: lead }) },
     announce: () => {},
     tier: () => "full",
-    failed: (_id, message) => failures.push(message),
+    failed: (_id, message) => void failures.push(message),
   })
   const settling = setInterval(() => { if (fin) workspace.settled(fin) }, 20)
   try {

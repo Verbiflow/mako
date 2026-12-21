@@ -1129,7 +1129,7 @@ export class ThreadWorktreeService {
       }
       if (receipt.untold?.length) this.untold.set(id, receipt.untold)
       if (receipt.moving && "id" in receipt.moving) {
-        await this.changes.finishCutShort(receipt).catch((error: Error) => hostLog("worktree-move", "a move cut short couldn't be finished", { conversation: id, error: error.message }))
+        await this.changes.finishCutShort(id).catch((error: Error) => hostLog("worktree-move", "a move cut short couldn't be finished", { conversation: id, error: error.message }))
         continue
       }
       const plan = receipt.moved && "id" in receipt.moved && receipt.moved.id ? await this.changes.readPlan(receipt.moved.id).catch(() => undefined) : undefined
@@ -2981,6 +2981,11 @@ export class ThreadWorktreeService {
    */
   moveChanges(conversationId: string, options: { thread?: string; bring?: boolean; haste?: MoveHaste } = {}): Promise<MoveOutcome> {
     return this.changes.moveChanges(conversationId, options)
+  }
+
+  /** What a failed move left behind, brought now (`WorktreeChangeMoves.finishMove`); undefined when none did. */
+  finishMove(conversationId: string): Promise<MoveOutcome | undefined> {
+    return this.changes.finishMove(conversationId)
   }
 
   /** How the uncommitted changes of `folder`'s project divide for this conversation's Thread, as a move would take them. */
