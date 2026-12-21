@@ -36,6 +36,7 @@ import { WorkingSets } from "./working-set.js"
 import { StatCache } from "./stat-cache.js"
 import { collectPlanOffThread, JournalReader } from "./journal-reader.js"
 import { JournalStore, byActivityKey, wholeChange, type FileState, type Recency, type StatRow, type ActivityKey, type Collected, type CommitKey, type Pruned, type Row, type StoredActivity, type StoredEntry, type StoredRoot } from "./journal-store.js"
+import { NO_STAT } from "./journal-layout.js"
 import { diffLines, splitLines } from "./line-diff.js"
 import { applyHunks, BASE, baseMap, onlyBase, presentLines, presentRuns, rebase, UNKNOWN, withKnownWriters, withWriter, writers, type Run } from "./line-map.js"
 import { FootprintReader, type FootprintOptions } from "./footprint-reader.js"
@@ -59,6 +60,8 @@ export interface TrackerRepository {
   ignoredEntries?(): Promise<string[]>
   /** A file's content at a commit; null when it isn't there. */
   read(commit: string, path: string): Promise<Uint8Array | null>
+  /** Paths Git can't say hold HEAD's content: changed, or told not to look at. Without it every file is read. */
+  unsure?(): Promise<Set<string>>
   /** Paths that differ between two commits; every path at `to` when `from` is null. */
   changed(from: string | null, to: string): Promise<string[]>
   /** HEAD moving where the root's own watch can't hear it, such as a linked worktree's Git folder. */
@@ -69,6 +72,8 @@ export interface TrackerOptions {
   repository?(root: string): Promise<TrackerRepository | null>
   /** How long content no uncommitted line needs is kept. Default 14 days. */
   retentionMs?: number
+  /** How often the system's history position is taken while changes come in. Default a minute. */
+  markEveryMs?: number
   /** How long a root nobody changed or worked around stays awake before it sleeps (`sleepIdle`). Default 6 hours. */
   sleepAfterMs?: number
   /** The most kept content may take, compressed. Default 2 GB. */
@@ -106,8 +111,19 @@ const PARALLEL = 32
 export const SETTLE_MS = 10_000
 /** A stat cached within this of the file's own modification can't tell a later write in the same tick. */
 const RACY_NS = 2_000_000_000n
-/** The system's history position is saved this often while changes come in. */
+/** From this many clean files whose stat isn't held, Git says which still are HEAD's; fewer are read. */
+const VOUCHED_FROM = 64
+/** The lines a file that came and one that went share, at least, to be the same file moved, where its file ID isn't held: Git's own measure. */
+const MOVED_SHARE = 0.5
+/** Pairs of files that came and went compared by their lines in one flush, at most. */
+const MOVED_PAIRS = 1_024
+/** The system's history position is taken this often while changes come in. */
 const MARK_EVERY_MS = 60_000
+/** A position this old and the lag file events come with has every event before it heard; one older than `MARK_STALE_MS` costs more history to read than a rescan. */
+const MARK_SETTLED_MS = 60_000
+const MARK_STALE_MS = 15 * 60_000
+/** Positions kept: enough that one is settled while file events come minutes late. */
+const MARKS_KEPT = 10
 /** A HEAD check waits for Git to finish writing. */
 const HEAD_DEBOUNCE_MS = 150
 /** Files heard while Git writes wait at most this long for the HEAD check, however long Git keeps writing. */
@@ -265,9 +281,10 @@ interface RootState {
   recent: { seq: number; path: string; at: number }[]
   /** The last entry before the base last moved: a clean file brought back to a version after it gets that version's writers back. */
   headSeq: number
-  /** The history position taken last, saved once the next is taken: by then everything before it has been heard. */
-  markTaken?: { mark: string; at: number }
-  markTimer?: ReturnType<typeof setTimeout>
+  /** When it was last journaled, until a history position from after that is saved (`takeMark`). */
+  unmarkedSince?: number
+  /** The history position to read lost events from, taken as the first was lost; null when none was fresh enough, so only a rescan finds them. */
+  lostFrom?: string | null
 }
 
 /** Where each sweep of retention (`LaptopTracker.prune`) goes on from, and whether every Thread has been swept once. */
@@ -328,6 +345,31 @@ const sameContent = (row: StatRow, stat: TrackerFileStat) => row.dev === stat.de
 const sameStat = (row: StatRow, stat: TrackerFileStat) =>
   row.dev === stat.dev && row.ino === stat.ino && row.size === stat.size && row.mtimeNs === stat.mtimeNs && row.ctimeNs === stat.ctimeNs
 
+/** A clean file whose stat isn't held: nobody looked at it since its root woke. */
+const unlooked = (row: StatRow | undefined): boolean => row !== undefined && row.ref === null && row.dev === NO_STAT
+
+/** Whether Git checks `committed` out as these bytes though they differ: with Windows line ends, or a large file's pointer. */
+function checkedOutAs(committed: Uint8Array, item: Observed): boolean {
+  const held = Buffer.from(committed.buffer, committed.byteOffset, committed.byteLength)
+  if (held.length < 1024 && held.toString("latin1").startsWith("version https://git-lfs")) return held.includes(`oid ${item.ref}`)
+  return item.bytes !== undefined && item.bytes.length > held.length && isText(item.bytes) && isText(committed) && decodeText(item.bytes).replaceAll("\r\n", "\n") === decodeText(committed)
+}
+
+/** The share of the longer file's lines both have. */
+function sharedLines(one: Uint8Array, other: Uint8Array): number {
+  const [left, right] = [splitLines(decodeText(one)), splitLines(decodeText(other))]
+  const held = new Map<string, number>()
+  for (const line of left) held.set(line, (held.get(line) ?? 0) + 1)
+  let shared = 0
+  for (const line of right) {
+    const more = held.get(line) ?? 0
+    if (!more) continue
+    held.set(line, more - 1)
+    shared++
+  }
+  return shared / Math.max(left.length, right.length, 1)
+}
+
 const relative = insideOf
 /** The file a tool puts in a folder it owns as a cache (https://bford.info/cachedir/). */
 const CACHE_TAG = "CACHEDIR.TAG"
@@ -358,6 +400,7 @@ export class LaptopTracker implements AttributionTracker {
   private resuming: Promise<void> = Promise.resolve()
   /** Set by `close`: no root starts resuming after it. */
   private closing = false
+  private compacting: Promise<void> | undefined
   private closePromise: Promise<void> | undefined
   readonly evidence: Evidence
   private readonly pending = new Map<number, Pending>()
@@ -382,6 +425,9 @@ export class LaptopTracker implements AttributionTracker {
   private logged = 0
   private unlogged: Flush[] = []
   private closed = false
+  /** The history's positions taken lately, oldest first: one serves every root (`heardThrough`). */
+  private marks: { mark: string; at: number }[] = []
+  private markTimer?: ReturnType<typeof setTimeout>
   /** The rescans for lost events, each root's in turn (`rescanTurn`), and the rests between them that `settled` wakes. */
   private rescanTurns: Promise<void> = Promise.resolve()
   private readonly waking = new Set<() => void>()
@@ -539,6 +585,7 @@ export class LaptopTracker implements AttributionTracker {
     if ((await this.ports.fs.stat(root.path))?.kind !== "directory") throw new Error("The folder is gone.")
     const repo = root.repository ? ((await this.options.repository?.(root.path)) ?? null) : null
     const files = new Map(this.store.files().filter((file) => file.root === root.id).map((file) => [file.path, file]))
+    this.store.foldClean(root.id)
     const state = this.state(root, repo, this.store.stats(root.id), files)
     for (const path of state.stats.keys()) state.tracked.add(path)
     const from = root.seenAt
@@ -558,21 +605,9 @@ export class LaptopTracker implements AttributionTracker {
         this.store.closeGap(gap, this.now())
         return
       }
-      const history = root.mark ? await this.ports.events.since(root.mark, root.path).catch(() => null) : null
-      try {
-        // HEAD first, so what a checkout or pull wrote while no host ran is read as the base it is.
-        if (repo) state.moved = await this.headChecked(state)
-        await this.settleCommitted(state)
-        if (history?.complete) {
-          const paths = history.paths.map(kept).filter((path) => within(root.path, path) && path !== root.path).map((path) => relative(root.path, path))
-          for (const path of paths) if (!isGitPath(path)) state.pending.set(path, "history")
-          await this.flush(state)
-          this.store.closeGap(gap, this.now())
-          state.gap = undefined
-        } else await this.rescan(state)
-      } finally {
-        state.moved = undefined
-      }
+      const paths = await this.changedSince(state, root.mark)
+      if (paths) await this.journalFound(state, "history", () => Promise.resolve(paths))
+      else await this.rescan(state)
     })
     await listening
     await caughtUp
@@ -599,7 +634,6 @@ export class LaptopTracker implements AttributionTracker {
     state.headWatch?.close()
     clearTimeout(state.timer)
     clearTimeout(state.headTimer)
-    clearTimeout(state.markTimer)
     clearTimeout(state.rescanTimer)
     state.rescanTimer = undefined
   }
@@ -642,6 +676,8 @@ export class LaptopTracker implements AttributionTracker {
     }
     state.losses.add(1, this.now())
     if (reason === "muted") state.muted = true
+    // The oldest loss not yet caught up on decides: one more while it waits is after it.
+    state.lostFrom ??= this.heardThrough() ?? null
     if (!state.gap) {
       const from = state.root.seenAt
       state.gap = { id: this.store.openGap(state.root.id, from, reason), from, reason }
@@ -650,7 +686,7 @@ export class LaptopTracker implements AttributionTracker {
   }
 
   /**
-   * Rescan for lost events, one at a time: losses heard while one waits are
+   * Catch up on lost events (`catchUp`), one rescan at a time: losses heard while one waits are
    * its own, one heard while it runs gets one more after it. While losses
    * keep coming (a degraded fseventsd) each next rescan waits twice as
    * long after the last, up to ten minutes; a loss after a quiet while is
@@ -682,7 +718,7 @@ export class LaptopTracker implements AttributionTracker {
       }
       return this.queue(state, () => {
         state.rescanQueued = false
-        return this.rescan(state)
+        return this.catchUp(state)
       })
     })
   }
@@ -786,43 +822,87 @@ export class LaptopTracker implements AttributionTracker {
   }
 
   /**
-   * Every file under the root, compared against the stat cache: what lost
-   * events may have hidden. HEAD first, as on a restart: a commit made
-   * meanwhile leaves every file as its stat says, so only the check finds
-   * it. A caller that checked already holds what moved.
+   * What lost events hid, from the system's history since the last position everything before was heard: the paths
+   * that changed in a minute or two, where a rescan looks at every file of the checkout. A rescan where the history
+   * can't say, or the position is too old to be cheaper.
    */
-  private async rescan(state: RootState): Promise<void> {
-    const started = this.now()
-    const checking = Boolean(state.repo) && !state.moved
+  private catchUp(state: RootState): Promise<void> {
+    return this.whileRescanning(state, async () => {
+      const started = this.now()
+      const from = state.lostFrom
+      state.lostFrom = undefined
+      const paths = await this.changedSince(state, from)
+      if (!paths) return this.walkAll(state)
+      await this.journalFound(state, "history", () => Promise.resolve(paths))
+      this.log("caught up from history", { root: state.root.path, files: paths.length, ms: this.now() - started, everyMs: state.rescanEvery })
+    })
+  }
+
+  /** The paths under the root the system's history names since `mark`, Git's own files apart; undefined where it can't say. */
+  private async changedSince(state: RootState, mark: string | null | undefined): Promise<RootPath[] | undefined> {
+    if (!mark) return undefined
+    const root = state.root.path
+    const history = await this.ports.events.since(mark, root).catch(() => null)
+    if (!history?.complete) return undefined
+    return history.paths.map(kept).filter((path) => within(root, path) && path !== root).map((path) => relative(root, path)).filter((path) => !isGitPath(path))
+  }
+
+  /** Every file under the root, compared against the stat cache: what lost events may have hidden. */
+  private rescan(state: RootState): Promise<void> {
+    return this.whileRescanning(state, () => this.walkAll(state))
+  }
+
+  /** `run` as the root's rescan: what's lost meanwhile gets one more after it. */
+  private async whileRescanning(state: RootState, run: () => Promise<void>): Promise<void> {
     state.rescanning = true
-    if (checking) state.moved = await this.headChecked(state)
     try {
-      await this.settleCommitted(state)
-      // What Git ignores is never walked: a folder of reference clones or build output holds far more files than the checkout.
-      const ignored = await this.gitIgnored(state, true)
-      const carry = state.root.carry ?? []
-      const skip = (path: string) => (untrackable(path, false) && !state.tracked.has(path)) || Boolean(ignored && ignoredByGit(ignored, path) && !carry.some((glob) => mayReach(glob, path)))
-      const paths = await this.ports.fs.walk(state.root.path, skip)
-      for (const path of paths) if (!state.pending.has(path)) state.pending.set(path, "rescan")
-      for (const path of state.stats.keys()) if (!state.pending.has(path)) state.pending.set(path, "rescan")
-      await this.flush(state)
-      if (state.gap) {
-        this.store.closeGap(state.gap.id, this.now())
-        state.gap = undefined
-      }
-      const ms = this.now() - started
-      this.rescans.done.add(1, this.now())
-      this.rescans.files.add(paths.length, this.now())
-      this.rescans.ms.add(ms, this.now())
-      this.log("rescan", { root: state.root.path, files: paths.length, ms, everyMs: state.rescanEvery })
+      await run()
     } finally {
-      if (checking) state.moved = undefined
       state.rescanning = false
       state.rescannedAt = this.now()
       if (state.rescanAgain) {
         state.rescanAgain = false
         this.rescanSoon(state)
       }
+    }
+  }
+
+  private async walkAll(state: RootState): Promise<void> {
+    const started = this.now()
+    let files = 0
+    await this.journalFound(state, "rescan", async () => {
+      // What Git ignores is never walked: a folder of reference clones or build output holds far more files than the checkout.
+      const ignored = await this.gitIgnored(state, true)
+      const carry = state.root.carry ?? []
+      const skip = (path: string) => (untrackable(path, false) && !state.tracked.has(path)) || Boolean(ignored && ignoredByGit(ignored, path) && !carry.some((glob) => mayReach(glob, path)))
+      const paths = await this.ports.fs.walk(state.root.path, skip)
+      files = paths.length
+      return [...paths, ...state.stats.keys()]
+    })
+    const ms = this.now() - started
+    this.rescans.done.add(1, this.now())
+    this.rescans.files.add(files, this.now())
+    this.rescans.ms.add(ms, this.now())
+    this.log("rescan", { root: state.root.path, files, ms, everyMs: state.rescanEvery })
+  }
+
+  /**
+   * The paths `find` names journaled, and the root's gap closed. HEAD first,
+   * so what a checkout or pull wrote meanwhile is read as the base it is, and
+   * a commit, which leaves every file as its stat says, is found at all.
+   */
+  private async journalFound(state: RootState, source: "history" | "rescan", find: () => Promise<Iterable<RootPath>>): Promise<void> {
+    try {
+      if (state.repo) state.moved = await this.headChecked(state)
+      await this.settleCommitted(state)
+      // What changed before the root was watched again belongs to that gap, though the new watch says it too, late.
+      const over = source === "history" && state.gap?.reason === "restart"
+      for (const path of await find()) if (over || !state.pending.has(path)) state.pending.set(path, source)
+      await this.flush(state)
+      if (state.gap) this.store.closeGap(state.gap.id, this.now())
+      state.gap = undefined
+    } finally {
+      state.moved = undefined
     }
   }
 
@@ -962,7 +1042,7 @@ export class LaptopTracker implements AttributionTracker {
           if (item.kind === "gone" && !before.ref) continue
           this.record(state, item, "baseline", { certainty: "ambiguous", candidates: [], reason: "before-tracking" }, this.now(), before)
         }
-        for (const [path, row] of state.stats) this.store.saveStat(root.id, path, row)
+        this.store.saveClean(root.id, [...state.stats].flatMap(([path, row]) => (row.ref ? [] : [path])))
         this.store.saveRoot(root)
       })
     } else {
@@ -1018,6 +1098,45 @@ export class LaptopTracker implements AttributionTracker {
     if (stat?.kind !== "file" || stat.size !== bytes.byteLength || stat.size > READ_LIMIT) return undefined
     const disk = await this.ports.fs.read(absolute)
     return disk && contentRef(disk) === contentRef(bytes) ? stat : undefined
+  }
+
+  /**
+   * Take what Git says of the clean files whose stat isn't held, after their stats were taken: one it says still holds
+   * HEAD's content needn't be read. A root that woke where the system's history can't say looks at every file, and
+   * read each with its committed content to find most of them as they were.
+   */
+  private async vouchFor(state: RootState, paths: readonly string[], stats: ReadonlyMap<string, TrackerFileStat | null>): Promise<void> {
+    const { repo, root } = state
+    const asked = paths.filter((path) => unlooked(state.stats.get(path)) && stats.get(path)?.kind === "file")
+    if (!repo?.unsure || asked.length < VOUCHED_FROM) return
+    try {
+      const unsure = await repo.unsure()
+      // Git compares with HEAD as it is now: one that moved since is checked first, and says nothing of the base held here.
+      if ((await repo.head()) !== root.head) return
+      for (const path of asked) if (!unsure.has(path)) state.stats.set(path, this.row(stats.get(path)!, null))
+    } catch (error) {
+      this.log("Git couldn't say which files are as committed; reading them", { root: root.path, files: asked.length, error: error instanceof Error ? error.message : String(error) })
+    }
+  }
+
+  /** A file moved and edited in one burst whose file ID isn't held, found as Git finds it: the file that went it shares most of its lines with. */
+  private pairByLines(state: RootState, observed: readonly Observed[], previous: ReadonlyMap<string, { ref: ContentRef | null; bytes?: Uint8Array }>, renamed: Map<string, string>): void {
+    const paired = new Set(renamed.values())
+    const went = observed.filter((item) => item.kind === "gone" && unlooked(state.stats.get(item.path)) && !paired.has(item.path) && !state.moved?.has(item.path))
+    const came = observed.filter((item) => item.kind === "file" && item.text && item.bytes && !state.stats.has(item.path) && !renamed.has(item.path) && !state.moved?.has(item.path))
+    if (!went.length || !came.length || went.length * came.length > MOVED_PAIRS) return
+    for (const item of came) {
+      let best: { path: string; share: number } | undefined
+      for (const { path } of went) {
+        const bytes = paired.has(path) ? undefined : previous.get(path)?.bytes
+        if (!bytes || !isText(bytes)) continue
+        const share = sharedLines(bytes, item.bytes!)
+        if (share >= MOVED_SHARE && share > (best?.share ?? 0)) best = { path, share }
+      }
+      if (!best) continue
+      renamed.set(item.path, best.path)
+      paired.add(best.path)
+    }
   }
 
   /** The file's content before this change, as the journal knows it. */
@@ -1077,6 +1196,7 @@ export class LaptopTracker implements AttributionTracker {
     await mapLimit([...expanded.keys()].filter((path) => !stats.has(path)), PARALLEL, async (path) => {
       stats.set(path, await this.ports.fs.stat(under(state.root.path, path)))
     })
+    await this.vouchFor(state, [...expanded.keys()], stats)
     const candidates: string[] = []
     const unknown: string[] = []
     for (const path of expanded.keys()) {
@@ -1103,7 +1223,9 @@ export class LaptopTracker implements AttributionTracker {
     // What each path held before, as the journal knows it: a clean file's is its base commit's.
     const previous = new Map<string, { ref: ContentRef | null; bytes?: Uint8Array }>()
     await mapLimit(observed, PARALLEL, async (item) => {
-      previous.set(item.path, await this.previous(state, item.path))
+      const before = await this.previous(state, item.path)
+      const same = item.kind === "file" && before.bytes && before.ref !== item.ref && unlooked(state.stats.get(item.path)) && !state.files.has(item.path) && checkedOutAs(before.bytes, item)
+      previous.set(item.path, same ? { ref: item.ref!, bytes: item.bytes } : before)
     })
     // Same content gone from one path and come at another, in one burst: a rename.
     const gone = new Map<ContentRef, Observed>()
@@ -1123,7 +1245,7 @@ export class LaptopTracker implements AttributionTracker {
     const paired = new Set(renamed.values())
     for (const item of observed) {
       const row = state.stats.get(item.path)
-      if (item.kind === "gone" && row && !paired.has(item.path) && !state.moved?.has(item.path)) goneFiles.set(`${row.dev}:${row.ino}`, item)
+      if (item.kind === "gone" && row && !unlooked(row) && !paired.has(item.path) && !state.moved?.has(item.path)) goneFiles.set(`${row.dev}:${row.ino}`, item)
     }
     if (goneFiles.size)
       for (const item of observed) {
@@ -1134,6 +1256,7 @@ export class LaptopTracker implements AttributionTracker {
         renamed.set(item.path, from.path)
         goneFiles.delete(id)
       }
+    this.pairByLines(state, observed, previous, renamed)
     const consumed = new Set(renamed.values())
     started = performance.now()
     const prepared: { item: Observed; how: ObservationSource; before: { ref: ContentRef | null; bytes?: Uint8Array } }[] = []
@@ -1341,7 +1464,9 @@ export class LaptopTracker implements AttributionTracker {
       this.store.deleteStat(root.id, path)
     } else {
       const ref = item.ref!
-      state.stats.set(path, this.row(item.stat!, taken ? null : ref))
+      // Read, and still what HEAD has: it stays a clean file, which keeps no copy (`unpin`).
+      const unchanged = row?.ref === null && !file && !from && known?.ref === ref
+      state.stats.set(path, this.row(item.stat!, taken || unchanged ? null : ref))
       this.store.saveStat(root.id, path, state.stats.get(path)!)
       if (from) {
         state.stats.delete(from)
@@ -1651,23 +1776,54 @@ export class LaptopTracker implements AttributionTracker {
     }))
   }
 
+  /** The root was journaled: a position of the system's history from after that is wanted, for its next start and for events lost. */
   private scheduleMark(state: RootState): void {
-    if (state.markTimer || this.closed) return
-    state.markTimer = setTimeout(() => {
-      state.markTimer = undefined
-      void this.ports.events.mark().then((mark) => {
-        if (!mark || !this.states.has(state.root.id)) return
-        // Everything heard before the previous mark has been journaled by now; save that one.
-        const safe = state.markTaken
-        state.markTaken = { mark, at: this.now() }
-        const lag = lagSummary(this.flushes)
-        if (lag) this.store.setMeta("lag", JSON.stringify(lag))
-        if (!safe) return
-        state.root.mark = safe.mark
+    state.unmarkedSince = this.now()
+    this.takeMarkSoon()
+  }
+
+  private takeMarkSoon(): void {
+    if (this.markTimer || this.closed) return
+    this.markTimer = setTimeout(() => {
+      this.markTimer = undefined
+      void this.takeMark()
+    }, this.options.markEveryMs ?? MARK_EVERY_MS)
+    this.markTimer.unref?.()
+  }
+
+  /** Take the history's position now, and save the newest that everything before was heard for each root journaled since its own. */
+  private async takeMark(): Promise<void> {
+    const mark = await this.ports.events.mark().catch(() => null)
+    if (this.closed) return
+    if (mark) this.marks = [...this.marks, { mark, at: this.now() }].slice(-MARKS_KEPT)
+    const lag = lagSummary(this.flushes)
+    if (lag) this.store.setMeta("lag", JSON.stringify(lag))
+    const heard = this.settledMark()
+    let waiting = false
+    for (const state of this.states.values()) {
+      if (state.unmarkedSince === undefined || state.asleep) continue
+      // A root with lost events not found yet keeps its older position: a start before they are reads them from there.
+      if (heard && !state.gap && !state.pending.size && !state.rescanning && state.lostFrom === undefined) {
+        state.root.mark = heard.mark
         this.store.saveRoot(state.root)
-      }, () => {})
-    }, MARK_EVERY_MS)
-    state.markTimer.unref?.()
+        if (heard.at > state.unmarkedSince) state.unmarkedSince = undefined
+      }
+      waiting ||= state.unmarkedSince !== undefined
+    }
+    // A system without a history has no position to wait for.
+    if (waiting && mark) this.takeMarkSoon()
+  }
+
+  /** The newest position old enough that every event before it has been heard. */
+  private settledMark(): { mark: string; at: number } | undefined {
+    const before = this.now() - MARK_SETTLED_MS - this.lateMs()
+    return this.marks.filter((item) => item.at <= before).at(-1)
+  }
+
+  /** Where to read lost events from: `settledMark`, unless so much happened since that a rescan is less work. */
+  private heardThrough(): string | undefined {
+    const settled = this.settledMark()
+    return settled && this.now() - settled.at <= MARK_STALE_MS ? settled.mark : undefined
   }
 
   activity(input: ActivityMark): void {
@@ -1862,7 +2018,8 @@ export class LaptopTracker implements AttributionTracker {
     } else {
       const asked = relative(state.root.path, path)
       // A file system that ignores case finds `makefile` as `Makefile`: the cache keeps the name as written, and the same file by its inode.
-      const own = state.stats.has(asked) ? asked : [...state.stats.keys()].find((key) => key.toLowerCase() === asked.toLowerCase() && state.stats.get(key)?.ino === before.ino) ?? asked
+      const own = state.stats.has(asked) ? asked : [...state.stats.keys()].find((key) => key.toLowerCase() === asked.toLowerCase() && [before.ino, NO_STAT].includes(state.stats.get(key)?.ino ?? 0)) ?? asked
+      await this.lookAt(state, own, before)
       const row = state.stats.get(own)
       const last = this.store.last(state.root.id, own)
       const written = Math.max(modified, last?.changedAt ?? -Infinity)
@@ -1873,6 +2030,13 @@ export class LaptopTracker implements AttributionTracker {
     const after = await this.ports.fs.stat(path)
     if (!bytes || !after || !sameFile(before, after) || !isText(bytes)) return undefined
     return decodeText(bytes)
+  }
+
+  /** Hold a clean file's stat, `stat`, where none is held and it still has what HEAD has. */
+  private async lookAt(state: RootState, path: string, stat: TrackerFileStat): Promise<void> {
+    if (!unlooked(state.stats.get(path)) || !state.repo || !state.root.head) return
+    const [committed, disk] = await Promise.all([state.repo.read(state.root.head, path).catch(() => null), this.ports.fs.read(under(state.root.path, path))])
+    if (committed && disk && contentRef(committed) === contentRef(disk) && unlooked(state.stats.get(path)) && !state.pending.has(path)) state.stats.set(path, this.row(stat, null))
   }
 
   /** Whether `author` is a call of `session` heard to end by `start`. */
@@ -2539,14 +2703,69 @@ export class LaptopTracker implements AttributionTracker {
     }
     state.asleep = true
     state.root.seenAt = this.now()
+    // All it heard is journaled, so its wake reads the history from the newest position there is.
+    state.root.mark = this.settledMark()?.mark ?? state.root.mark
     this.store.saveRoot(state.root)
+    this.store.foldClean(state.root.id)
     state.stats = new StatCache()
     state.tracked = new Set()
     state.adopted = new Set()
     state.recent = []
     state.ignored = undefined
-    state.markTaken = undefined
+    state.unmarkedSince = undefined
     return true
+  }
+
+  /**
+   * Move the journal's rows into their smaller layout (`journal-layout.ts`), a step at a time at half this thread's
+   * time at most, then let go of what sleeping roots pin that Git keeps. Whatever ends it, the next owner goes on from
+   * there; with nothing left it costs a few lookups.
+   */
+  compact(): Promise<void> {
+    return this.compacting ??= this.compactAll().finally(() => {
+      this.compacting = undefined
+    })
+  }
+
+  private async compactAll(): Promise<void> {
+    const started = performance.now()
+    const stopping = () => this.closed || this.closing || this.store.closed
+    const rest = (since: number) => new Promise<void>((resolve) => setTimeout(resolve, Math.min(1_000, performance.now() - since)).unref?.())
+    let steps = 0
+    for (let at = performance.now(); !stopping() && !this.store.compactStep(); at = performance.now()) {
+      steps++
+      await rest(at)
+    }
+    let unpinned = 0
+    for (const state of this.states.values()) {
+      if (stopping()) return
+      if (!state.asleep || !state.root.repository) continue
+      const at = performance.now()
+      await this.queue(state, async () => {
+        unpinned += await this.unpinAsleep(state)
+      })
+      await rest(at)
+    }
+    if (steps || unpinned) this.log("the record of changes laid out smaller", { steps, unpinned, ms: Math.round(performance.now() - started) })
+  }
+
+  /** `unpinCommitted` for a root that sleeps, whose rows an earlier build left pinned: how many were HEAD's content. */
+  private async unpinAsleep(state: RootState): Promise<number> {
+    const { root } = state
+    const head = root.head
+    const pinned = this.store.pinned(root.id).filter(({ path }) => !state.files.has(path))
+    if (!pinned.length || !head) return 0
+    const repo = await this.options.repository?.(root.path).catch(() => null)
+    if (!repo) return 0
+    const committed = await mapLimit(pinned, PARALLEL, async ({ path, ref }) => {
+      const bytes = await repo.read(head, path).catch(() => null)
+      return bytes && contentRef(bytes) === ref ? [path] : []
+    })
+    // Woken meanwhile, its rows are in memory too, and its next sleep lets go of them.
+    if (this.closed || !state.asleep || root.head !== head || this.states.get(root.id) !== state) return 0
+    const paths = committed.flat()
+    this.store.unpin(root.id, paths)
+    return paths.length
   }
 
   /** Drop kept content past the retention window and over the budget. */
@@ -2656,12 +2875,11 @@ export class LaptopTracker implements AttributionTracker {
           at.statRoot = ""
           return true
         }
-        const dropped = this.store.dropStrayStats(root, PRUNE_STEP * 4)
-        out.stats += dropped
-        // A root with more than a step's rows is asked again.
-        if (dropped < PRUNE_STEP * 4) at.statRoot = root
+        out.stats += this.store.dropStrayStats(root)
+        at.statRoot = root
         return false
       })
+      await sweep(0.01, () => this.store.dropUnusedLists(PRUNE_STEP / 8) < PRUNE_STEP / 8)
       // Once, after every Thread's turn in the sweep: nothing else deletes from the table while its rows are copied.
       let compacted = false
       if (at.threadsSwept && !stopped() && this.store.beginCompactFootprint())
@@ -2719,6 +2937,7 @@ export class LaptopTracker implements AttributionTracker {
     try { await this.reader.close() } catch (error) { failed.push(error) }
     try {
       clearTimeout(this.settleTimer)
+      clearTimeout(this.markTimer)
       for (const state of this.states.values()) this.unlisten(state)
       await Promise.all([...this.states.values()].map((state) => state.chain))
       this.settle(true)

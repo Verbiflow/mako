@@ -19,11 +19,12 @@ import { windowsPowerShell } from "../base/system-tools.js"
 import { FIT_RUNS } from "../contracts/thread-app.js"
 import { AppKeySchema, type AppKey } from "../contracts/thread-environments.js"
 import { ContainerEngine, containersBy, type Container, type ContainerLook } from "./container-runtime.js"
-import { onLinux, onMac, onWindows } from "../base/platform.js"
+import { onLinux, onWindows } from "../base/platform.js"
 import { childInput } from "@mako/sessions/child-input"
 import { parseTable, parseWindowsTable, PS_ARGS, TableIndex, WINDOWS_TABLE_SCRIPT, type Row, type RunLeader } from "../base/process-table.js"
 import { physicalFootprints } from "../base/process-footprint.js"
 import { preferKilledForMemory } from "../base/memory-kills.js"
+import { freeMemory } from "../base/machine-load.js"
 
 
 /** Stop asks nicely this long before it kills. */
@@ -542,6 +543,27 @@ export class ThreadProcesses {
       if (held) status.memoryBytes = held
       return status
     }))
+  }
+
+  /**
+   * How a run ended, or nothing while its command goes on: its exit code, or none when something killed it before it
+   * could leave one. Read from the wrapper's exit file and its process alone, so it's cheap enough to ask often, and a
+   * child the command left behind doesn't hold its end back as `whenGone` does.
+   */
+  async endOf(app: AppKey, key: string): Promise<{ code?: number; at: number } | undefined> {
+    const run = (await this.runs(app))[key]
+    if (!run) return { at: this.now() }
+    // Its process first: it writes the exit before it goes, so one that's gone has left all it ever will.
+    const alive = processExists(run.pid)
+    const path = this.file(app, key, "exit")
+    const code = Number.parseInt(await readFile(path, "utf8").catch(() => ""), 10)
+    if (Number.isInteger(code)) return { code, at: (await stat(path).catch(() => undefined))?.mtimeMs ?? this.now() }
+    return alive ? undefined : { at: this.now() }
+  }
+
+  /** The file a run writes its output to. */
+  logOf(app: AppKey, key: string): string {
+    return this.file(app, key, "log")
   }
 
   /** Waits until every named run is up or over, or until `timeoutMs`; whichever comes first. */
@@ -1510,20 +1532,6 @@ function processExists(pid: number): boolean {
 /** Whether any process is left in a run's group: a signal to the group reaches its members after the leader has gone. */
 function groupAlive(pid: number): boolean {
   return processExists(-pid) || processExists(pid)
-}
-
-/** Memory the system could give apps now, and all it has. */
-export async function freeMemory(): Promise<{ freeBytes: number; totalBytes: number } | undefined> {
-  if (onMac()) {
-    const values = await hostProbe("sysctl", ["-n", "kern.memorystatus_level", "hw.memsize"]).then(({ stdout }) => stdout.trim().split("\n").map(Number), () => [])
-    const [level, total] = values
-    if (level === undefined || total === undefined || !Number.isFinite(level) || !Number.isFinite(total)) return undefined
-    return { freeBytes: Math.round((total * level) / 100), totalBytes: total }
-  }
-  const text = await readFile("/proc/meminfo", "utf8").catch(() => "")
-  const kb = (name: string) => Number(new RegExp(`^${name}:\\s+(\\d+) kB`, "m").exec(text)?.[1] ?? Number.NaN) * 1024
-  const [freeBytes, totalBytes] = [kb("MemAvailable"), kb("MemTotal")]
-  return Number.isFinite(freeBytes) && Number.isFinite(totalBytes) ? { freeBytes, totalBytes } : undefined
 }
 
 /** Every process on the machine, with when it started; `ps` is on macOS and Linux alike. */

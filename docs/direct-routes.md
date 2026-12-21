@@ -285,6 +285,44 @@ Fixture desks never listen. `MAKO_DIRECT_ADDRESSES` names the addresses to
 listen on instead of the device's own. Proofs use it to keep two hosts on
 loopback (`npm run bench:sync-latency -- --direct`).
 
+## Counting
+
+A host counts how it reached each of its account's other devices, so a claim
+about direct routes can be checked on the computers it's about:
+
+```sh
+mako-host routes              # the last 7 days, by device
+mako-host routes --days 14 --json
+npm run routes                # the same, from a checkout
+```
+
+- **Time** on the local network, the tailnet and the gateway. Gateway time says
+  why it wasn't direct. `unreachable` is a device that offers a route none of
+  which opened, as when the two are on different networks. `none` offers no
+  route, `preferred` had one the gateway beat, and `asking` is still finding out.
+- **Bytes and messages** each way, by route and kind. A kind is the operation
+  (`live-read`), or `live` for conversations' streams. Background reads are
+  apart from the ones someone waits for. Bytes are the messages themselves,
+  before compression and without TLS or WebSocket framing. Pings,
+  subscriptions and token renewals aren't counted.
+
+Time runs from the first call to a device until the session closes. Two things
+stop it: this device sleeping, and on the gateway, the account holding the other
+device quiet. Neither says anything about routes. Several sessions to one device
+count as one pair, on the most direct route any of them has.
+
+Each device counts only what it asks of the others, so a pair's whole traffic is
+both devices' counts together. A phone or browser counts nothing, and the
+device it reads doesn't count for it. Cloud machines have only the gateway and
+aren't counted.
+
+The counts are `direct/route-counts.json` in the data folder
+(`transport/route-counts.ts`): one row for each UTC day, device, route and kind,
+for 14 days. They're written every five minutes and when the host stops. They
+hold numbers, the account's random device IDs and Mako's operation names, never
+a device's name, an address or anything a message said. Nothing sends them:
+they're in no telemetry, and no host call returns them.
+
 ## Tests and proof
 
 - `packages/protocol/test/run.mjs` (in `npm run test:protocol`) uses paired
@@ -305,6 +343,8 @@ loopback (`npm run bench:sync-latency -- --direct`).
   - repeats staying on the gateway;
   - the browser's tailnet-only rule;
   - Tailscale's status and Serve parsing.
+- `scripts/test-route-counts.ts` covers time on each route through sleep and quiet
+  devices, bytes by kind, restarts, the days kept and that no content is held.
 - `npm run bench:sync-latency -- --direct` signs two real hosts into one
   account. Mac B follows Mac A's conversation over A's direct listener while
   the phone follows on the gateway. It checks that the listener carried B's

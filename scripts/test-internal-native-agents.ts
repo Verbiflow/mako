@@ -121,7 +121,7 @@ async function restart(root: string) {
   w.store.keepEdge({ ...old.edge, run: { ...old.edge.run!, nativeAgent: { kind: "unknown", role: "unclassified" } } })
   await w.close()
   const gate = deferred(), entered = deferred(); fake = fakeCatalog(); fake.write(stale(ref), [])
-  w = new AgentsWorld({ root, script: () => "ok", budget: { running: 2, started: 1 }, resumeInSlices: true, catalog: { ...fake.catalog, readRef: async () => { entered.resolve(); await gate.promise; return ref } } })
+  w = new AgentsWorld({ root, script: () => "ok", budget: { started: 1 }, resumeInSlices: true, catalog: { ...fake.catalog, readRef: async () => { entered.resolve(); await gate.promise; return ref } } })
   try {
     await reached(entered.promise); assert.equal(w.prompts.length, 0, "no legacy cut is replayed ahead of native classification")
     gate.resolve(); await w.resumed; await w.settle()
@@ -133,7 +133,7 @@ async function restart(root: string) {
     const caller = w.caller(apex.conversation)
     const listed = await w.agents.list(caller, {})
     assert.ok("tree" in listed)
-    assert.deepEqual(listed.tree, { running: 0, started: 0, startedHour: 0, of: { running: 2, started: 1, windowMs: 600_000, hourly: 120 } }, "an internal review consumes neither running room nor the start budget")
+    assert.deepEqual(listed.tree, { running: 0, started: 0, startedHour: 0, of: { started: 1, windowMs: 600_000, hourly: 120 } }, "an internal review consumes neither running room nor the start budget")
     const real = await w.agents.start(caller, { name: "real-after-review", clientKey: "real", cwd: root, brief: { objective: "Do actual delegated work" } })
     assert.ok(!("refused" in real), "the internal review did not spend the real Fin's admission")
     assert.equal(real.tree.started, 1)

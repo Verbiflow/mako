@@ -1,14 +1,21 @@
 import type { CloudFinStatus } from "@mako/protocol/cloud-fins"
 import type { CloudFinLimits } from "../contracts/fin-tuning.js"
 /**
- * How many Fins a machine runs at once, from what a Fin costs there. A thinking Fin waits on its model and costs
- * little; what costs is the builds and test suites it runs. So each Fin is charged its light cost (cores and memory
- * outside builds) and room is kept for a few builds at a time, after a reserve for the person's own work:
+ * How many Fins a machine runs at once: decided here for each machine, by itself, and never set by anyone.
  *
- *   capacity = floor(min((cores − reserve − builds·buildCores) / finCores, (memory − reserve − builds·buildMemory) / finMemory))
+ * Its usual number (`deviceCapacity`) comes from its hardware and what a Fin costs there. A thinking Fin waits on its
+ * model and costs little; what costs is the builds and test suites it runs. So each Fin is charged its light cost
+ * (cores and memory outside builds) beside room for a few builds at a time, and the cores its builds take on average,
+ * after a reserve for the person's own work:
  *
- * The hardware and a cost learned over days set the number (`FinCostModel`); pressure only lowers it, slowly and
- * within a floor (`CapacityGovernor`). Everything here is pure: the host feeds it readings and a clock.
+ *   usual = floor(min((cores − reserve − builds·buildCores) / finCores,
+ *                     (cores − reserve) / (finCores + buildShare·buildCores),
+ *                     (memory − reserve − builds·buildMemory) / finMemory))
+ *
+ * What the machine has left now lowers it (`roomNow`), whoever holds the rest: the Fins at work, the person's own
+ * Threads and apps, warm providers and builds all read the same in free memory. `CapacityGovernor` moves the number
+ * there a step at a time, so no one reading takes it down. Everything here is pure: the host feeds it readings and a
+ * clock.
  */
 
 const GB = 1024 ** 3
@@ -26,21 +33,24 @@ export interface FinCost {
   memoryBytes: number
   buildCores: number
   buildMemoryBytes: number
+  /** The share of its time at work a Fin has a build or a test run going. */
+  buildShare: number
 }
 
 /**
  * Before a machine has measured its own Fins: measured 2026-11-03 on a 14-core Mac, where the average Fin's processes
- * held 0.35 GB (the largest 1.8 GB) and one building Fin took 6 cores at its peak while idle ones took none.
+ * held 0.35 GB (the largest 1.8 GB) and one building Fin took 6 cores at its peak while idle ones took none. Its 0.35
+ * core is an average with builds in it, so it counts no share of them apart.
  */
-export const PRIOR_COST: FinCost = { cores: 0.35, memoryBytes: 0.8 * GB, buildCores: 6, buildMemoryBytes: 3 * GB }
+export const PRIOR_COST: FinCost = { cores: 0.35, memoryBytes: 0.8 * GB, buildCores: 6, buildMemoryBytes: 3 * GB, buildShare: 0 }
 
-/** The most Fins one machine is given, however large: past it the person sets a number of their own. */
+/** The most Fins one machine is given, however large: what one host has been run with. */
 export const DEVICE_CEILING = 64
 /** The most builds capacity keeps room for at once. */
 const BUILDS_MOST = 4
 
-/** A machine's capacity, with what it's based on. */
-interface DeviceCapacity {
+/** A machine's usual number, with what it's based on. */
+export interface DeviceCapacity {
   atOnce: number
   /** The bound each resource sets, before the ceiling. */
   cpu: number
@@ -68,7 +78,9 @@ export function deviceCapacity(hardware: FinHardware, cost: FinCost = PRIOR_COST
   const buildCores = Math.min(cost.buildCores, cores / 2)
   const buildMemory = Math.min(cost.buildMemoryBytes, memory / 2)
   const builds = Math.max(1, Math.min(BUILDS_MOST, Math.floor(cores / (2 * Math.max(buildCores, 0.01)))))
-  const cpu = (cores - builds * buildCores) / Math.max(cost.cores, 0.01)
+  // A build is charged a core at least: many short compiler processes read lower than they ran (`FinCostSampler`).
+  const average = cost.cores + cost.buildShare * Math.max(1, buildCores)
+  const cpu = Math.min((cores - builds * buildCores) / Math.max(cost.cores, 0.01), cores / Math.max(average, 0.01))
   const mem = (memory - builds * buildMemory) / Math.max(cost.memoryBytes, 1)
   const atOnce = Math.max(1, Math.min(ceiling, Math.floor(Math.min(cpu, mem))))
   const shown = { ...cost, buildCores, buildMemoryBytes: buildMemory }
@@ -81,87 +93,143 @@ function capacityWhy(hardware: FinHardware, cost: FinCost, builds: number): stri
 
 const trim = (value: number) => String(Math.round(value * 100) / 100)
 
-/** A machine's state now, as pressure reads it: each true while it holds. */
-export interface PressureReading {
-  /** The machine is short of memory: swap is nearly gone, or the system says memory is under pressure. */
-  memory?: boolean
+/** What one look at a machine says of its room. What can't be read there is absent, and lowers nothing. */
+export interface MachineLook {
+  /** Fins at work there as it was read. */
+  working: number
+  /** Memory the system could give apps now. */
+  freeBytes?: number
+  /** What the system itself says of its memory. */
+  memory?: "warning" | "critical"
+  /** Cores busy, whoever keeps them so. */
+  busyCores?: number
   /** The machine is hot enough to slow its CPU. */
-  thermal?: boolean
-  /** The person's own work, the load Fins don't account for, takes more than their reserve. */
-  person?: boolean
-  /** Less disk is free than worktrees need. */
-  disk?: boolean
+  hot?: boolean
+  /** Free space where worktrees are made. */
+  diskFreeBytes?: number
 }
 
-const MINUTE = 60_000
-/** A reading's weight halves over this: one busy minute moves the average a little. */
-const AVERAGE_MS = 5 * MINUTE
-/** Pressure must hold this long, as the average, before capacity goes down; relief this long before it comes back up. */
-const PRESSED_HOLD_MS = 3 * MINUTE
-const RELIEF_HOLD_MS = 5 * MINUTE
-/** How fast it moves once it does: one Fin a minute. */
-const STEP_MS = MINUTE
+/** What lowers a machine's number, in the words a refused or waiting start says. */
+const LOWERED_WORDS = {
+  memory: "little memory left",
+  pressure: "memory pressure",
+  cpu: "busy cores",
+  hot: "heat",
+  disk: "little disk space left",
+} as const
+type Lowers = keyof typeof LOWERED_WORDS
+
+/** Left free on the disk, and what one more Fin's worktree and builds may take of the rest. */
+const DISK_KEPT_BYTES = 5 * GB
+const DISK_FIN_BYTES = GB
+
+/** What's left free past the Fins and the builds, so the system never compresses or swaps to fit one more. */
+export function memoryKept(totalBytes: number): number {
+  return Math.max(GB, totalBytes / 16)
+}
+
+/** The Fins a machine has room for at one look, and what holds it under its usual number. */
+interface Room {
+  atOnce: number
+  by?: Lowers
+}
 
 /**
- * Lowers a machine's capacity under sustained pressure and brings it back, never by one busy minute: each signal is
- * a moving average that must hold before anything moves, then the number moves one a minute, down to a floor of half
- * (at least four where the machine takes eight or more) and back up after relief holds. It only bounds new starts.
+ * How many Fins a machine has room for at one look, at most its usual number, and what holds it there.
+ *
+ * Free memory and disk are counted: those at work, and as many more as what's left fits. A Fin that starts takes what
+ * it was counted for, so its own start doesn't move the number. A look that finds less left than is kept allows fewer
+ * than are at work, down to half of them, and those keep going. The rest are shares of the usual number: the system's
+ * own warning of memory halves it and its critical level quarters it, since what's free then is only free by
+ * compressing or swapping; cores with none of the reserve idle, or heat, take it to half, never lower, since a Fin that
+ * thinks needs next to no CPU.
+ */
+export function roomNow(base: DeviceCapacity, hardware: FinHardware, look: MachineLook): Room {
+  let room: Room = { atOnce: base.atOnce }
+  const bound = (by: Lowers, atOnce: number) => {
+    const held = Math.max(1, atOnce)
+    if (held < room.atOnce) room = { atOnce: held, by }
+  }
+  const beside = (free: number, each: number) => Math.max(Math.ceil(look.working / 2), look.working + Math.floor(free / each))
+  if (look.freeBytes !== undefined) bound("memory", beside(look.freeBytes - memoryKept(hardware.memoryBytes), Math.max(base.cost.memoryBytes, GB / 8)))
+  if (look.diskFreeBytes !== undefined) bound("disk", beside(look.diskFreeBytes - DISK_KEPT_BYTES, DISK_FIN_BYTES))
+  if (look.memory) bound("pressure", Math.ceil(base.atOnce / (look.memory === "critical" ? 4 : 2)))
+  if (look.busyCores !== undefined) {
+    const idle = Math.max(0, hardware.cores - look.busyCores)
+    bound("cpu", Math.ceil(base.atOnce * (1 - Math.max(0, 1 - idle / base.reserve.cores) / 2)))
+  }
+  if (look.hot) bound("hot", Math.ceil(base.atOnce / 2))
+  return room
+}
+
+/** The engine's time between looks while a Fin is at work, which every step below is counted in. */
+const LOOK_MS = 10_000
+/** In one look's time the number keeps this much at least: more than half, so one reading leaves a machine of two its two. */
+const FALL = 0.55
+/** And rises by a sixth of its usual at most, so it's back within a minute. */
+const RISE = 1 / 6
+/** Busy cores are averaged, a reading's weight halving over this: a type check that fills the CPU for a while moves little. */
+const CPU_HALF_MS = 60_000
+/** With no look for this long nothing was at work to look for, and what the last one said is no longer so. */
+const STALE_MS = 60_000
+/** A shortage this young may pass by itself: what a machine took within it is what it's expected to take again (`Allowed.lately`). */
+const PASSING_MS = 2 * 60_000
+
+/**
+ * Moves a machine's number toward what each look finds room for (`roomNow`): down fast and up a little slower, by the
+ * time that passed and never by how many starts looked, so a burst of them reading the machine together moves it no
+ * further than one. It bounds new starts only; Fins at work are never stopped.
  */
 export class CapacityGovernor {
-  #average = 0
-  #lastAt: number | undefined
-  #pressedSince: number | undefined
-  #relievedSince: number | undefined
-  #steppedAt: number | undefined
-  #cut = 0
-  #why: (keyof PressureReading)[] = []
+  #level: number | undefined
+  #at: number | undefined
+  #busy: number | undefined
+  /** What held the number at the last look, or before it began coming back. */
+  #by: Lowers | undefined
+  #easing = false
+  /** The number after each look of the last `PASSING_MS`, and what the last look found room for. */
+  #recent: Array<{ at: number; atOnce: number }> = []
+  #room = 0
 
-  /** One reading at `now`: the share of signals that hold feeds the average. */
-  read(now: number, pressure: PressureReading): void {
-    const held = (["memory", "thermal", "person", "disk"] as const).filter((signal) => pressure[signal])
-    const sample = held.length ? 1 : 0
-    const elapsed = this.#lastAt === undefined ? AVERAGE_MS : Math.max(0, now - this.#lastAt)
-    const keep = Math.pow(0.5, elapsed / AVERAGE_MS)
-    this.#average = this.#average * keep + sample * (1 - keep)
-    this.#lastAt = now
-    if (held.length) this.#why = held
-    const pressed = this.#average >= 0.5
-    if (pressed) {
-      this.#relievedSince = undefined
-      this.#pressedSince ??= now
-    } else {
-      this.#pressedSince = undefined
-      this.#relievedSince ??= now
+  look(now: number, base: DeviceCapacity, hardware: FinHardware, look: MachineLook): void {
+    const since = this.#at === undefined ? LOOK_MS : Math.max(0, now - this.#at)
+    const looks = since / LOOK_MS
+    if (look.busyCores !== undefined) {
+      const kept = this.#busy === undefined ? 0.5 : Math.pow(0.5, since / CPU_HALF_MS)
+      this.#busy = (this.#busy ?? 0) * kept + look.busyCores * (1 - kept)
     }
+    const room = roomNow(base, hardware, { ...look, ...(this.#busy !== undefined && { busyCores: this.#busy }) })
+    // After a long time without a look the first counts as one, not as all the looks there might have been.
+    if (this.#level === undefined || since >= STALE_MS) this.#recent = [{ at: now, atOnce: base.atOnce }]
+    const from = Math.min(base.atOnce, this.#level === undefined || since >= STALE_MS ? base.atOnce : this.#level)
+    this.#level = room.atOnce < from
+      ? Math.max(room.atOnce, from * Math.pow(FALL, Math.min(1, looks)))
+      : Math.min(room.atOnce, from + Math.max(1, base.atOnce * RISE) * looks)
+    this.#at = now
+    this.#by = room.by ?? this.#by
+    this.#easing = this.#level < room.atOnce
+    this.#room = room.atOnce
+    this.#recent = [...this.#recent.filter((each) => now - each.at < PASSING_MS), { at: now, atOnce: Math.ceil(this.#level - 1e-9) }]
   }
 
-  /** The capacity it allows now of `base`, the machine's own. */
-  allow(now: number, base: number): Allowed {
-    const floor = base >= 8 ? Math.max(4, Math.ceil(base / 2)) : Math.max(1, Math.ceil(base / 2))
-    const most = base - floor
-    const due = this.#steppedAt === undefined || now - this.#steppedAt >= STEP_MS
-    if (this.#pressedSince !== undefined && now - this.#pressedSince >= PRESSED_HOLD_MS && due && this.#cut < most) {
-      this.#cut += 1
-      this.#steppedAt = now
-    } else if (this.#relievedSince !== undefined && now - this.#relievedSince >= RELIEF_HOLD_MS && due && this.#cut > 0) {
-      this.#cut -= 1
-      this.#steppedAt = now
-    }
-    this.#cut = Math.min(this.#cut, most)
-    const atOnce = base - this.#cut
-    if (!this.#cut) return { atOnce }
-    const minutes = Math.round((now - (this.#pressedSince ?? this.#steppedAt ?? now)) / MINUTE)
-    return { atOnce, why: `${atOnce} now, not ${base}: ${this.#why.map((signal) => PRESSURE_WORDS[signal]).join(" and ")}${this.#pressedSince !== undefined ? ` for ${minutes} min` : ", easing"}` }
+  /** The number in force at `now`, and while it's under the machine's usual one, why. */
+  allow(now: number, base: DeviceCapacity): Allowed {
+    const fresh = this.#at !== undefined && now - this.#at < STALE_MS
+    const atOnce = fresh && this.#level !== undefined ? Math.max(1, Math.min(base.atOnce, Math.ceil(this.#level - 1e-9))) : base.atOnce
+    if (atOnce >= base.atOnce || !this.#by) return { atOnce }
+    const lately = Math.min(base.atOnce, Math.max(this.#room, ...this.#recent.filter((each) => now - each.at < PASSING_MS).map((each) => each.atOnce)))
+    return { atOnce, lowered: { why: this.#easing ? `recovering from ${LOWERED_WORDS[this.#by]}` : LOWERED_WORDS[this.#by], lately } }
   }
 }
 
-/** What the governor allows: the number, and while it's lower than the machine's own, why. */
-export interface Allowed {
+/**
+ * What the governor allows: the number, and while it's lower than the machine's own, why. `lately`: the most it took in
+ * the last two minutes, or has room for again while the number climbs back, so a dip reads apart from a shortage that lasts.
+ */
+interface Allowed {
   atOnce: number
-  why?: string
+  lowered?: { why: string; lately: number }
 }
-
-const PRESSURE_WORDS = { memory: "memory pressure", thermal: "it's running hot", person: "your own work is busy", disk: "disk is nearly full" } as const
 
 /**
  * The cloud's Fins at once: each runs in a sandbox of its own (or `finsPerSandbox` in a bigger one), so the bound is

@@ -7,6 +7,7 @@ import {
   DEGRADED_LAG_MS, DEGRADED_MEMORY_BYTES, DEGRADED_SILENCE_MS, EPISODE_GAP_MS, LAG_BEATS, LAG_BEATS_NEEDED, MEMORY_READINGS_NEEDED, SAMPLE_EVERY_MS, SETTLE_MS, WORSE_BY,
   FileEventsSampleSchema, type FileEventsContext, type FileEventsMeasure, type FileEventsRestart, type FileEventsRestartStep, type FileEventsSample, type FileEventsService, type FileEventsState,
 } from "../contracts/file-events-service.js"
+import type { DaemonSeen } from "../contracts/watcher-child.js"
 import type { MethodTable } from "../base/methods.js"
 import type { DaemonRestarts, FileHistory } from "./watch-backend.js"
 import type { DeliveryListener } from "./watch-readings.js"
@@ -252,6 +253,11 @@ export class FileEventsServiceWatch implements DeliveryListener, DaemonRestarts 
     await this.load()
     if (this.now() - this.pidAt >= PID_FRESH_MS) await this.look(false)
     return this.restarts.some((at) => at > ms)
+  }
+
+  /** What's known of the daemon now, for a child that reads its history itself (`WriterPortServer`). */
+  daemonSeen(): DaemonSeen {
+    return { ...(this.reading && { pid: this.reading.pid }), restarts: [...this.restarts] }
   }
 
   snapshot(): FileEventsService {

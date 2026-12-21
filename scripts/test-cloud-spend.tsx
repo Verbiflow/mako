@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { renderToStaticMarkup } from "react-dom/server"
 import { CLOUD_SPEND_DEFAULT_CENTS, CLOUD_SPEND_MAX_CENTS, type FinChoicesReading } from "@mako/host/contracts/fin-tuning"
-import { FinLimit } from "@/components/settings/fins-section"
+import { CloudFins } from "@/components/settings/fins-section"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { applyCloudSpend, setCloudSpend, spendCents, spendDollars, spendToSave } from "@/state/cloud-spend"
 import { finDefaultsStore, loadFinDefaults } from "@/state/fin-defaults"
@@ -13,8 +13,8 @@ import { finDefaultsStore, loadFinDefaults } from "@/state/fin-defaults"
  * Cloud row reads it back; a number that isn't one is marked and never kept, and Escape puts back what's kept.
  */
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim()
-const reading = (cloud: FinChoicesReading["cloud"]): FinChoicesReading => ({ chosen: {}, used: {}, policy: { rules: [] }, onRunOut: "ask", ceiling: 64, limit: 4, cloud })
-const limits = () => renderToStaticMarkup(<TooltipProvider><FinLimit /></TooltipProvider>)
+const reading = (cloud: FinChoicesReading["cloud"]): FinChoicesReading => ({ chosen: {}, used: {}, policy: { rules: [] }, onRunOut: "ask", cloud })
+const limits = () => renderToStaticMarkup(<TooltipProvider><CloudFins /></TooltipProvider>)
 const field = (html: string) => /<input[^>]*data-cloud-spend[^>]*>/.exec(html)?.[0] ?? ""
 
 // The field as it reads: $20 until the person sets one, what they kept in dollars, and the Cloud row from the account's plan.
@@ -23,7 +23,7 @@ let html = limits()
 assert.equal(CLOUD_SPEND_DEFAULT_CENTS, 2_000)
 assert.match(field(html), /value="20"/, "Mako's $20 until the person sets one")
 assert.match(text(html), /Cloud spend a day Your ceiling for Fins, automations and API runs there, each UTC day \$/)
-assert.match(text(html), /Cloud A machine per Fin, so your plan and daily spend ceiling set it 8 at once · \$20\.00 a day/)
+assert.match(text(html), /Your plan A machine per Fin, so your plan and daily spend ceiling set how many run .*8 at once · \$20\.00 a day/)
 applyCloudSpend(3_550)
 finDefaultsStore.set({ reading: reading({ atOnce: 8, dailySpendCents: 3_550 }) })
 html = limits()

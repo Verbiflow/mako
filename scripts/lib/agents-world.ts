@@ -140,7 +140,7 @@ export interface WorldOptions {
   capacity?: AgentsDeps["capacity"]
   /** What this device's capacity hears from the engine's looks (`AgentsDeps.observeCapacity`). */
   observeCapacity?: AgentsDeps["observeCapacity"]
-  /** The person's limit of Fins at once (`AgentsDeps.finLimit`); `FIN_LIMIT` without it. */
+  /** How many Fins this device runs at once (`AgentsDeps.finLimit`); `DEVICE_CEILING` without it. */
   finLimit?: () => number
   /** While that number is below its usual one, the usual one and why (`AgentsDeps.finLowered`). */
   finLowered?: AgentsDeps["finLowered"]
@@ -150,8 +150,6 @@ export interface WorldOptions {
   cancelling?: (conversation: string) => Promise<void> | void
   /** Runs as a Fin's start prepares its worktree and profile, before its edge is written (`mako:live-start`). */
   preparing?: (options: LiveStartOptions) => Promise<void> | void
-  /** The person's ceiling across every place (`AgentsDeps.finCeiling`). */
-  finCeiling?: () => number
   /** Operations this device lends another place's Threads (`AgentsDeps.lent`). */
   lent?: () => number
   /** Takes up what the last host left as the host does, each conversation read in a slice at a time first (`resumed`); at once without it. */
@@ -281,6 +279,12 @@ export interface WorldOptions {
   watchCheck?: AgentsDeps["watchCheck"]
   /** The person's answer on a device to a call that waits for it (`AgentsDeps.watchDeviceAsk`): a stub. */
   watchDeviceAsk?: AgentsDeps["watchDeviceAsk"]
+  /** What runs a wait's commands and scripts here, on another device, and asks the person first (`WaitScripts`). */
+  waitRuns?: AgentsDeps["waitRuns"]
+  deviceCall?: AgentsDeps["deviceCall"]
+  /** Each harness says the access its session runs on, as a real one's does, and takes a change of it. */
+  saysMode?: true
+  commandAsk?: AgentsDeps["commandAsk"]
   /** The conversation's app checks under way (`AgentsDeps.checksUnderWay`): a stub. */
   checksUnderWay?: AgentsDeps["checksUnderWay"]
   /** How this host reaches the person's other devices (`AgentsDeps.away`): with it, a Fin can be placed on one. */
@@ -399,6 +403,7 @@ export class AgentsWorld {
 
   /** Opens the host: the store, the conversations and the engine, and what the last host left. */
   open(): void {
+    this.exiting = false
     this.store = new ThreadStore(join(this.root, "threads.sqlite"), { now: () => Date.now(), ...(this.options.oneConversation && { oneConversation: true }) })
     this.jobs = this.options.noRoomWatch ? new WithoutRoomWatch() : new HostJobs()
     const admission = this.options.accounts ? this.admission() : undefined
@@ -432,6 +437,7 @@ export class AgentsWorld {
       threads: this.store,
       agents: () => this.agents,
       settled: (id) => this.agents?.moved(id),
+      turnStarted: (id) => this.agents?.turnStarted(id),
       ...(this.options.restoreWorktree && { restoreWorktree: (id: string, cwd: string) => (existsSync(cwd) ? undefined : this.options.restoreWorktree?.(id, cwd)?.then(() => undefined)) }),
       autoContinueDelayMs: this.options.autoContinueDelayMs ?? 10,
       ...(this.options.conversationMemory && { conversationMemory: this.options.conversationMemory }),
@@ -515,8 +521,8 @@ export class AgentsWorld {
       ...(this.options.observeCapacity && { observeCapacity: this.options.observeCapacity }),
       ...(this.options.finLimit && { finLimit: this.options.finLimit }),
       ...(this.options.finLowered && { finLowered: this.options.finLowered }),
-      ...(this.options.finCeiling && { finCeiling: this.options.finCeiling }),
       ...(this.options.lent && { lent: this.options.lent }),
+      exiting: () => this.exiting,
       ...(this.options.processes && { processes: this.options.processes }),
       ...(this.options.apexAnswerMs !== undefined && { apexAnswerMs: this.options.apexAnswerMs }),
       ...(this.options.wakeGraceMs !== undefined && { wakeGraceMs: this.options.wakeGraceMs }),
@@ -533,6 +539,9 @@ export class AgentsWorld {
       ...(this.options.readPull && { readPull: this.options.readPull }),
       ...(this.options.watchCheck && { watchCheck: this.options.watchCheck }),
       ...(this.options.watchDeviceAsk && { watchDeviceAsk: this.options.watchDeviceAsk }),
+      ...(this.options.waitRuns && { waitRuns: this.options.waitRuns }),
+      ...(this.options.deviceCall && { deviceCall: this.options.deviceCall }),
+      ...(this.options.commandAsk && { commandAsk: this.options.commandAsk }),
       ...(this.options.checksUnderWay && { checksUnderWay: this.options.checksUnderWay }),
       ...(this.options.now && { now: this.options.now }),
       ...(this.options.changedFiles && { changedFiles: this.options.changedFiles }),
@@ -621,6 +630,7 @@ export class AgentsWorld {
 
   /** Closes the host as Mako's exit does: running turns are cut short and left for the next host, their scripts never answering. */
   async close(): Promise<void> {
+    this.exiting = true
     this.holds.clear()
     this.running.clear()
     await this.live.closeForExit()
@@ -710,6 +720,8 @@ export class AgentsWorld {
   /** Holds a conversation's current turn until `release`: a script awaits this to stay running. */
   /** Whether a restart or crash came since the last settle, which then waits out what the new host's timers start. */
   private restartedSinceSettle = false
+  /** This host is closing its conversations, as one that quits does (`AgentsDeps.exiting`). */
+  private exiting = false
   /** The person's messages `say` sent that the host hasn't taken yet. */
   private readonly sending = new Set<Promise<unknown>>()
 
@@ -827,6 +839,7 @@ export class AgentsWorld {
         if (launched) started.executionContext = launchContext("scripted", { kind: "unavailable", reason: "Scripted model" }, { name: launched.account.name })
         // A harness that goes on in another folder says the folder it was started in.
         if (this.options.elsewhere || this.options.inStartedFolder) started.cwd = _cwd
+        if (this.options.saysMode && options.modeId) started.currentMode = options.modeId
         return state(options.conversationId, started)
       },
       prompt: async (binding, text, _attachments, settings, dispatch) => {
@@ -894,8 +907,10 @@ export class AgentsWorld {
       close: async (id) => {
         await this.options.closing?.(id, harness)
       },
-      setMode: async (id) => {
+      setMode: async (id, modeId) => {
         await this.options.launching?.(id)
+        const session = this.options.saysMode && this.live.snapshot(this.live.ownerOf(id))?.session
+        if (session) this.emits.get(id)?.({ type: "live-session", session: { ...session, id, currentMode: modeId } })
       },
     }
   }

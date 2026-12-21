@@ -15,7 +15,7 @@ const standing = z.lazy(() => z.discriminatedUnion("kind", [
 ]))
 export const FinStanding = z.lazy(() => z.object({ name: z.string().min(1).max(200), state: standing }))
 export const OverflowProof = z.lazy(() => z.object({
-  scope: z.string().length(64).optional(), listing: z.string().length(64).optional(), compact: z.string().length(64), total: z.int().positive().max(NATIVE_AGENT_LIMIT), display: FinStanding.optional(),
+  listing: z.string().length(64).optional(), compact: z.string().length(64), total: z.int().positive().max(NATIVE_AGENT_LIMIT), display: FinStanding.optional(),
 }))
 
 // Older owners can prove the route even when they have no name or no standing to display.
@@ -35,19 +35,6 @@ export function compactRoster(row: ListedSession): string {
     fingerprints.set(row, fingerprint)
   }
   return fingerprint
-}
-
-const scopes = new WeakMap<ListedSession, string>()
-
-/** Only for keeping inaccessible copies. A parent transcript revision says nothing about
- * its Fins. A complete owner roster must still confirm each one against the new listing. */
-export function overflowScope(row: ListedSession): string {
-  let scope = scopes.get(row)
-  if (!scope) {
-    scope = listingFingerprint({ ...row, displayRevision: undefined })
-    scopes.set(row, scope)
-  }
-  return scope
 }
 
 const listings = new WeakMap<ListedSession, string>()

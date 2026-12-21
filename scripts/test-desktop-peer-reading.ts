@@ -3626,6 +3626,36 @@ test("partial output evidence never revives a prior write at the same path", asy
   }
 })
 
+// The branch is a listed Fin of one parent and lies beyond the listed hundred of the other.
+for (const count of [1, 101]) test(`a working parent with ${count} ${count === 1 ? "Fin" : "Fins"} checks only its branches again, never the Fins beneath them`, async t => {
+  const d = await pair(t, count, { smallTree: true })
+  await d.filled(count + 5)
+  const branch = d.agents.at(-1)!.child
+  const middle = d.nested[0]!.child
+  const leaves = d.third.map(({ child }) => child.conversation)
+  const calls = d.ids.length
+  const list = (step: number) => {
+    const at = new Date().toISOString()
+    const row = { ...d.row, listedAt: at, activityAt: at, changedAt: at, title: "Step " + step, displayRevision: ++d.state.revision }
+    d.state.rows = [row, d.sibling]
+    d.change({ type: "sessions-listed", sessions: [row] })
+    return row
+  }
+  list(1)
+  // Nothing beneath the changed listing opens until each ancestor has answered.
+  assert.equal(d.router.has(middle.conversation), false)
+  for (const id of [middle.conversation, ...leaves]) assert.ok(d.saved().some(body => body.includes(id)))
+  const next = list(2)
+  await t.waitFor(() => assert.equal(new Set(d.ids.slice(calls)).size, 3), { timeout: 20_000 })
+  await t.waitFor(async () => assert.ok((await d.routes()).split(next.listedAt).length > leaves.length + 1), { timeout: 5000 })
+  assert.deepEqual(new Set(d.ids.slice(calls)), new Set([d.row.conversation, branch.conversation, middle.conversation]))
+  await d.offline()
+  assert.equal((await d.bridge.remoteFin(d.row.conversation, branch.thread))?.sessionId, branch.session)
+  assert.equal((await d.bridge.remoteFin(branch.conversation, middle.thread))?.sessionId, middle.session)
+  assert.equal((await d.bridge.remoteFin(middle.conversation, d.third[0]!.child.thread))?.sessionId, d.third[0]!.child.session)
+  assert.ok((await d.bridge.liveSnapshot(leaves[0]!))?.copy)
+})
+
 for (const change of ["clock", "display revision"]) test(`a new listing ${change} suspends open overflow Fins until one matching parent page returns`, async t => {
   const d = await pair(t, 102)
   await d.filled()

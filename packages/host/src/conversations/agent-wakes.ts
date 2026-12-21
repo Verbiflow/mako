@@ -2,30 +2,29 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { errorMessage } from "../base/error-message.js"
 import { decisionWords, FIN_WORD, reportAsk, reportPhase, reportWord, UNFINISHED_WORDS, waitingWords, type Notice, type Report } from "../contracts/agents.js"
 import { appendFinReports, FIN_REPORTS_MAX, type FinReportCard } from "../contracts/fin-reports.js"
+import type { ReportAction } from "../contracts/report-actions.js"
 import { FROM_AGENTS } from "../contracts/children.js"
 import { collisionLine, FOCUS_MS, HOLD_RESULTS_MS, quietLine, scopeDriftLine, WAKE_COALESCE_MS } from "../contracts/children.js"
 import { SessionIdSchema, type Actor } from "../contracts/thread-identity.js"
 import { reportedArtifacts } from "./report-artifacts.js"
 import { namedUuid } from "./cloud-moves.js"
-import { digestLine } from "@mako/protocol/digest-line"
 
 export { DIGEST_WAITS, FROM_AGENTS, fromAgent, HOLD_RESULTS_MS, WAKE_COALESCE_MS, WAKES_PER_MINUTE } from "../contracts/children.js"
 
 /** A result the Apex waited for goes after this: the Apex asked for it, so only what settles with it joins it. */
 export const RESULT_COALESCE_MS = 250
-/** The most of a waited-for result its wake carries; `agents_read` gives the rest. */
+/** The most of one report its wake carries, and of all of them together; `agents_read` gives the rest. */
 const RESULT_CHARS = 8_000
-/** What a decision's report says beside its question, at most: the rest is `agents_read`'s. */
-const DECISION_CHARS = 600
+const NOTE_CHARS = 24_000
 
 export type { Notice } from "../contracts/agents.js"
 
 /**
- * Why an Apex needs a result that asks it nothing now, rather than with its other Fins' results: a wait it armed ends
- * with it (`wait` on the Fin, or the last of an all-wait), it answers a message the Apex sent that Fin, or the person
- * is watching the Apex's Thread (`ThreadViewers`). Each is a structured fact, never the words of a reply.
+ * Why an Apex needs a result now though it waits for all of several and this one only informs: a wait it armed ends with
+ * it (`wait` on the Fin, or the last of an all-wait), a start is queued until its Fin is done, or the person is watching
+ * the Apex's Thread (`ThreadViewers`). Each is a structured fact, never the words of a reply.
  */
-export type ResultNeed = "its wait ends" | "it answers the Apex" | "the person is looking"
+export type ResultNeed = "its wait ends" | "a start waits for it" | "the person is looking"
 
 /** What an Apex's conversation can take now; `paused`: it's a Fin its Apex stopped, which hears its own Fins once resumed. */
 export type ParentReady = "steer" | "queue" | "idle" | "paused" | "gone"
@@ -36,8 +35,16 @@ interface OpenDigest {
   notices: readonly Notice[]
   /** What it carries beside them (`takeLines`), which every rewrite of it keeps. */
   lines?: readonly string[]
-  /** Held for the Fins still at work (`HOLD_RESULTS_MS`): when its first result was held (`RequestWake.since`). */
+  /** Held for the rest of an all-wait (`HOLD_RESULTS_MS`): when its first result was held (`RequestWake.since`). */
   held?: number
+}
+
+/** What a host knows of a report beside its words (`AgentWakesDeps.facts`). */
+export interface ReportFacts {
+  /** Each pull request it names, as last read. */
+  pulls: readonly string[]
+  /** What `agents_settle` takes for its follow-up, while that's still pending. */
+  settles?: Pick<ReportAction, "version" | "target">
 }
 
 export interface AgentWakesDeps {
@@ -49,18 +56,19 @@ export interface AgentWakesDeps {
   awaited?(notice: Notice): boolean
   /** Whether the Apex's conversation is moving to another harness or account for now (a usage limit's move). */
   moving?(conversation: string): boolean
-  /** Whether a Fin of the Apex other than `but` is working, starting or queued to start: a result that asks nothing waits for those. */
+  /** Whether a Fin of the Apex other than `but` is working, starting or queued to start: an all-wait's result waits for those. */
   working?(conversation: string, but?: string): boolean
-  /** Whether the turn the Apex runs is its Fins' news alone, a digest's own: a result is held through it as while it's idle. */
+  /** Whether the turn the Apex runs is its Fins' news alone, a digest's own: an all-wait's result is held through it as while it's idle. */
   onNews?(conversation: string): boolean
   /**
-   * Why the Apex needs this result now, if it does (`ResultNeed`): a result that asks nothing is then never held for
-   * the Fins still at work, and frees what was held for them. Asked only of a result that would otherwise be held.
+   * Why the Apex needs this result now, if it does (`ResultNeed`): it is then never held for the rest of an all-wait,
+   * and frees what was held for them.
    */
   needs?(conversation: string, notice: Notice): ResultNeed | undefined
   /**
    * Whether the Apex waits for this result together with others still to come (an armed `wait` on all of them): it said
-   * it goes on once they are all in, so even the first of a run is held for the rest, `HOLD_RESULTS_MS` at most.
+   * it goes on once they are all in, so one that only informs is held for the rest, `HOLD_RESULTS_MS` at most. The one
+   * reason a result is ever held.
    */
   together?(conversation: string, notice: Notice): boolean
   /** The digests waiting unsent in the Apex's queue, oldest first: the newest is the one a new notice joins. */
@@ -69,13 +77,13 @@ export interface AgentWakesDeps {
   carried(conversation: string, notice: string): boolean
   /**
    * Puts the digest in the Apex's queue under `request`, as the agent `actor`'s words: held until `at` when given (the
-   * burst's window, or with `since` the Fins still at work), paused when the Apex is a stopped Fin. The minute's budget
+   * burst's window, or with `since` the rest of an all-wait), paused when the Apex is a stopped Fin. The minute's budget
    * is the queue's, as it sends. A request taken once already is the same one.
    */
   admit(conversation: string, request: string, text: string, notices: readonly Notice[], actor: Extract<Actor, { kind: "agent" }>, hold: { at: number; since?: number } | "paused" | undefined, lines?: readonly string[]): void
   /**
    * The unsent digest `request` says `text` now, carrying `notices` and `lines`; false when it went meanwhile. `free`:
-   * one held for the Fins still at work is held no longer, and goes now.
+   * one held for the rest of an all-wait is held no longer, and goes now.
    */
   rewrite(conversation: string, request: string, text: string, notices: readonly Notice[], lines?: readonly string[], free?: boolean): boolean
   /** Joins the digest to the running turn at its next step, resolving whether the harness took it; false when no turn could take one. */
@@ -91,6 +99,8 @@ export interface AgentWakesDeps {
   delivered(reports: readonly string[], at: number): void
   /** The digest's last line: how the Apex's Fins stand now. */
   counts(conversation: string): string
+  /** What the host knows that acting on a report needs: its pull requests as last read, its follow-up's exact version. */
+  facts?(notice: Notice): ReportFacts
   /** What rides the next digest and wakes nobody by itself (a Fin's move): handed over once, to go in that digest. */
   takeLines?(conversation: string): string[]
   /** Lines no digest ended up carrying, for the next one. */
@@ -100,7 +110,7 @@ export interface AgentWakesDeps {
   now?(): number
   /** How long a working Apex's turn runs before what waits for its end is steered in once (`FOCUS_MS`); a test shortens it. */
   focusMs?: number
-  /** How long results that ask nothing wait for the Fins still at work (`HOLD_RESULTS_MS`); a test shortens it. */
+  /** How long an all-wait's results that only inform wait for the rest (`HOLD_RESULTS_MS`); a test shortens it. */
   holdMs?: number
 }
 
@@ -113,15 +123,20 @@ function asksApex(notice: Notice): boolean {
   return ((status === "blocked" || status === "needs-input") && owner !== "person") || notice.decision === "lead" || Boolean(handoff) || Boolean(awaits)
 }
 
+/** Whether a result leaves its Apex something to do: an action it names, or work to review, merge or build on (a pull request, a commit, a branch). */
+function givesWork({ action, followUp, artifacts }: Report): boolean {
+  return Boolean(action?.trim()) || followUp !== undefined || (artifacts?.some(({ kind }) => kind === "pull-request" || kind === "commit" || kind === "branch") ?? false)
+}
+
 /**
- * A result that asks its Apex nothing: a done report with no question and no decision, which no `wait` start waited
- * for (`settledOnly`). A failure, an end without a result, a question, a handoff, a wait on someone, another Apex's
- * reply and Mako's own notices (a quiet Fin, an unanswered message, two changing one file) are none of them. What
- * starts `after` it Mako starts itself.
+ * A result that only informs its Apex: a done report with no question, no decision and nothing to act on (`givesWork`),
+ * which no `wait` start waited for (`settledOnly`). A failure, an end without a result, a question, a handoff, a wait
+ * on someone, another Apex's reply and Mako's own notices (a quiet Fin, an unanswered message, two changing one file)
+ * are none of them.
  */
-function asksNothing(notice: Notice): boolean {
+function onlyInforms(notice: Notice): boolean {
   const { report } = notice
-  return report.status === "done" && !report.question?.trim() && !notice.decision && !notice.settledOnly && !notice.reply && !notice.quiet && !notice.unanswered && !notice.collision && !notice.scopeDrift
+  return report.status === "done" && !givesWork(report) && !report.question?.trim() && !notice.decision && !notice.settledOnly && !notice.reply && !notice.quiet && !notice.unanswered && !notice.collision && !notice.scopeDrift
 }
 
 /** A Fin's own result or question, which ends a turn wait on that Fin; never progress, a reply, or a notice Mako makes itself. */
@@ -141,10 +156,10 @@ function endsTurn(notice: Notice): boolean {
  * held until `WAKE_COALESCE_MS` after the last digest went (`RESULT_COALESCE_MS`
  * for a result the Apex waited for, `settledOnly`, which also goes first and in
  * full). So a burst is two wakes, the first report's and everything else's,
- * never one a report. Nor one a result when they come minutes apart: once the
- * Apex heard one, a result that asks nothing is held in the unsent digest for
- * the Fins still at work, `HOLD_RESULTS_MS` at most, and what ends the hold
- * sends them together (`waitsForOthers`, `release`). Queued for a busy
+ * never one a report. Nothing waits longer to save a turn: a result is held
+ * only for an Apex that armed a `wait` on all of several Fins, only when it
+ * gives the Apex nothing to act on, and `HOLD_RESULTS_MS` at most
+ * (`waitsForOthers`, `release`). Queued for a busy
  * Apex's turn end; steered into the running turn at its next step where the
  * harness takes that, and admitted when it doesn't; paused for a stopped Fin
  * until it's resumed. Past `WAKES_PER_MINUTE` a digest waits for the minute's
@@ -227,17 +242,19 @@ export class AgentWakes {
       this.narrow(conversation, open, rest)
       hostLog("agents", "stale end not reported", { conversation, reports: open.notices.filter((notice) => !rest.includes(notice)).map((notice) => notice.report.id).join(" ") })
     }
-    // Results held for the Fins still at work have none to wait for once the last of them stopped working, however it did.
+    // Results held for the rest of an all-wait have none to wait for once the last of them stopped working, however it did.
     if (held && !this.deps.working?.(conversation)) this.release(conversation, "none of its Fins is at work")
   }
 
   /**
-   * Whether a result waits for the others, to go with theirs as one digest: it asks nothing (`asksNothing`), a Fin of
-   * its Apex other than its own is still working, starting or queued, and its Apex doesn't need it now (`needs`). Its
-   * own Fin reads as working until the turn it reported from ends, so it isn't asked about.
+   * Whether a result waits for the others, to go with theirs as one digest: its Apex waits for all of them
+   * (`together`), it only informs (`onlyInforms`), a Fin of its Apex other than its own is still working, starting or
+   * queued, and its Apex doesn't need it now (`needs`). One to act on goes at once, never behind a slow sibling: the
+   * wait stays armed for the rest. Its own Fin reads as working until the turn it reported from ends, so it isn't asked
+   * about.
    */
   private waitsForOthers(conversation: string, notice: Notice): boolean {
-    return asksNothing(notice) && this.deps.working?.(conversation, notice.report.child) === true && this.need(conversation, notice) === undefined
+    return onlyInforms(notice) && this.deps.together?.(conversation, notice) === true && this.deps.working?.(conversation, notice.report.child) === true && this.need(conversation, notice) === undefined
   }
 
   /** Why the Apex needs a result now (`ResultNeed`), asked once a notice: logged where it frees or skips the hold. */
@@ -252,7 +269,7 @@ export class AgentWakes {
   }
 
   /**
-   * Someone began watching the Apex's Thread (`ThreadViewers`): what was held for its Fins still at work goes now, as
+   * Someone began watching the Apex's Thread (`ThreadViewers`): what was held for the rest of an all-wait goes now, as
    * one digest, and what comes while they watch goes within the burst's window.
    */
   watched(conversation: string): void {
@@ -261,7 +278,7 @@ export class AgentWakes {
   }
 
   /**
-   * The results held for the Fins still at work go now, as one digest said as the tree stands: a Fin asked or failed,
+   * The results held for the rest of an all-wait go now, as one digest said as the tree stands: a Fin asked or failed,
    * none is at work any more, or a turn of the Apex's own ended. The person's message takes them along in the queue
    * (`foldQueued`), and their time (`HOLD_RESULTS_MS` from the first held) is the queue's to keep, across a restart too.
    */
@@ -306,7 +323,7 @@ export class AgentWakes {
 
   /** The digest's words: its notices, then what rides with them, then how the Fins stand. */
   private words(conversation: string, notices: readonly Notice[], lines: readonly string[]): string {
-    return digest(notices, [...lines, this.deps.counts(conversation)].join("\n"))
+    return digest(notices, [...lines, this.deps.counts(conversation)].join("\n"), this.deps.facts)
   }
 
   /** `open` keeps only `rest`, and all it carried; with nothing left it's gone, and its lines wait for the next digest. */
@@ -366,8 +383,8 @@ export class AgentWakes {
    * digest, the store's claim, its receipt) are each idempotent and read again on recovery (`carried`).
    */
   private join(conversation: string, open: OpenDigest, notice: Notice): void {
-    // A digest held for the Fins still at work stays held only while what joins it waits for them too: a failure, a
-    // question, a waited-for result or the last Fin's result frees it, and they go together.
+    // A digest held for the rest of an all-wait stays held only while what joins it waits for them too: any other news
+    // frees it, and they go together.
     const free = open.held !== undefined && !this.waitsForOthers(conversation, notice)
     // A digest carries at most `FIN_REPORTS_MAX`; past that the notice starts the next one, held with it or going behind it.
     if (open.notices.length >= FIN_REPORTS_MAX) {
@@ -396,7 +413,7 @@ export class AgentWakes {
     hostLog("agents", "wake", { conversation, request: open.id, how: "joined", coalesced: notices.length })
   }
 
-  /** A digest of its own in the Apex's queue, held for its burst's window; `heldSince`: behind a full one held for the Fins still at work, until its time. */
+  /** A digest of its own in the Apex's queue, held for its burst's window; `heldSince`: behind a full one held for the rest of an all-wait, until its time. */
   private start(conversation: string, notices: Notice[], ready: ParentReady, heldSince?: number): void {
     const now = this.now()
     const request = notices[0].wake ?? namedUuid(`wake:${conversation}:${notices.map((notice) => notice.report.id).join("\n")}`)
@@ -419,14 +436,11 @@ export class AgentWakes {
     // Never past its window from now: a last digest that reads as sent later than now (a clock set back since) holds the
     // next no longer than the window, so a digest held for an idle Apex always goes.
     const due = Math.min(Math.max(last === undefined ? now : last + window, leftOver || moving ? now + WAKE_COALESCE_MS : 0, awaited ? now + RESULT_COALESCE_MS : 0), now + WAKE_COALESCE_MS)
-    // The first result of a run goes as above, so an Apex hears at once that its Fins began to finish. Once it was woken
-    // within `HOLD_RESULTS_MS`, a result that asks nothing is held for the Fins still at work, while it's idle or in a
-    // turn its Fins' news started: every one a digest and a turn was twelve of each for twelve Fins over ten minutes.
+    // What only informs an Apex that waits for all of several Fins is held for the rest, while it's idle or in a turn its
+    // Fins' news started. Every other result goes as above: holding what only informs 30 or 60 seconds for the Fins
+    // still at work saved 0 and 1 of 526 wakes over a week's 1,033 reports, and made the Apex later for it.
     const bound = this.deps.holdMs ?? HOLD_RESULTS_MS
-    // Asked in the order of what each costs: most reports are a first, or ask something, and read nothing more for this.
-    // One the Apex waits for with others is held from the first: it asked to go on once they are all in.
-    const since = heldSince ?? (notices.every(asksNothing) && ((last !== undefined && now - last < bound) || notices.every((notice) => this.deps.together?.(conversation, notice) === true)) &&
-      (ready === "idle" || ((ready === "steer" || ready === "queue") && this.deps.onNews?.(conversation) === true)) &&
+    const since = heldSince ?? ((ready === "idle" || ((ready === "steer" || ready === "queue") && this.deps.onNews?.(conversation) === true)) &&
       notices.every((notice) => this.waitsForOthers(conversation, notice)) ? now : undefined)
     const hold = ready === "paused" ? "paused" : since !== undefined ? { at: since + bound, since } : ready === "idle" && due > now ? { at: due } : undefined
     const lines = this.deps.takeLines?.(conversation) ?? []
@@ -459,7 +473,7 @@ export class AgentWakes {
       this.focus.delete(conversation)
       if (this.stopped || this.deps.ready(conversation) !== "steer" || !this.deps.steerQueued) return
       const open = this.open(conversation)
-      // One held for the Fins still at work isn't for this turn: what ends its hold sends it.
+      // One held for the rest of an all-wait isn't for this turn: what ends its hold sends it.
       if (!open?.notices.length || open.held !== undefined) return
       // The digest itself goes into the turn, taken from the queue in the journal's one write; what arrives meanwhile
       // starts a digest of its own, and one the harness refuses stays queued for the turn's end.
@@ -524,8 +538,50 @@ export class AgentWakes {
 
 const DECIDES = new Set<Report["status"]>(["blocked", "needs-input"])
 
-/** The digest in its fixed shape: the results waited for, in full; other Apexes' replies, in full; then decisions; then what finished; then how the rest stand. */
-export function digest(notices: readonly Notice[], counts: string): string {
+/** How much of each text goes when they share `NOTE_CHARS`: all of a short one, and the long ones an equal part of what those leave. */
+function roomEach(texts: readonly number[]): number {
+  let room = NOTE_CHARS
+  let left = texts.length
+  for (const length of [...texts].sort((a, b) => a - b)) {
+    if (length * left > room) return Math.min(RESULT_CHARS, Math.floor(room / left))
+    room -= length
+    left -= 1
+  }
+  return RESULT_CHARS
+}
+
+/**
+ * The digest in its fixed shape: the results waited for; other Apexes' replies; then decisions; then what finished;
+ * then how the rest stand. Each report whole, with what acting on it needs (`facts`), so its Apex acts on the wake
+ * alone: reading one back is a model call on its whole context, for less than the report's own words cost here.
+ */
+export function digest(notices: readonly Notice[], counts: string, facts?: (notice: Notice) => ReportFacts): string {
+  const room = roomEach(notices.map((notice) => notice.report.summary.trim().length))
+  let clipped = false
+  /** A report's words under its heading, whole when there's room; none when `shown` said all of them. */
+  const body = (text: string, shown?: string): string[] => {
+    const said = text.trim()
+    if (!said || (shown !== undefined && said.replace(/\s+/g, " ") === shown.replace(/\s+/g, " ").trim())) return []
+    const whole = said.length <= room
+    if (!whole) clipped = true
+    return (whole ? said : `${said.slice(0, room).trimEnd()}… (+${(said.length - room).toLocaleString("en-US")} chars: agents_read)`).split("\n").map((line) => (line.trim() ? `    ${line}` : ""))
+  }
+  /** An entry and its report's words: on its line when they are one line, else whole under it. */
+  const entry = (heading: string, text: string) => {
+    const [first, ...more] = body(text)
+    if (more.length) lines.push(`${heading}:`, first!, ...more)
+    else lines.push(`${heading}:${first ? ` ${first.trim()}` : ""}`)
+  }
+  /** What a report leaves to do and what the host knows of it: its artifacts, pull requests as last read, and its action with what settles it. */
+  const acting = (notice: Notice) => {
+    const { report } = notice
+    const known = facts?.(notice)
+    artifactLines(lines, report)
+    for (const pull of known?.pulls ?? []) lines.push(`    ${pull}`)
+    if (report.action && !report.question) lines.push(`    action: ${report.action}`)
+    if (known?.settles) lines.push(`    once done, agents_settle ${JSON.stringify({ to: notice.fin.name, report: report.id, ...known.settles })} with your disposition and clientKey`)
+    auditLines(lines, report)
+  }
   const results = notices.filter((notice) => notice.settledOnly)
   const replies = notices.filter((notice) => notice.reply)
   const fins = notices.filter((notice) => !notice.settledOnly && !notice.reply && !notice.quiet && !notice.unanswered && !notice.collision && !notice.scopeDrift)
@@ -553,12 +609,10 @@ export function digest(notices: readonly Notice[], counts: string): string {
     lines.push(results.length === 1 ? "The result you waited for:" : `The ${results.length} results you waited for:`)
     for (const notice of results) {
       const { label, report, decision } = notice
-      const summary = report.summary.trim() || (report.status === "done" ? "It finished." : "It failed.")
-      const text = summary.length > RESULT_CHARS ? `${summary.slice(0, RESULT_CHARS)}… (agents_read gives the rest)` : summary
-      lines.push(`  • ${label} ${reportWord(report)}:`, ...text.split("\n").map((line) => `    ${line}`))
-      cards.push(card(notice, opening(report.summary) || (report.status === "done" ? "It finished." : "It failed.")))
-      artifactLines(lines, report)
-      auditLines(lines, report)
+      const ended = report.status === "done" ? "It finished." : "It failed."
+      lines.push(`  • ${label} ${reportWord(report)}:`, ...body(report.summary.trim() || ended))
+      cards.push(card(notice, opening(report.summary) || ended))
+      acting(notice)
       if (decision && report.question) lines.push(`    ${decisionWords({ question: report.question, on: decision, ask: reportAsk(report) })}`)
     }
   }
@@ -567,9 +621,7 @@ export function digest(notices: readonly Notice[], counts: string): string {
     for (const notice of replies) {
       const { label, report } = notice
       cards.push(card(notice, opening(report.summary)))
-      const said = report.summary.trim()
-      const text = said.length > RESULT_CHARS ? `${said.slice(0, RESULT_CHARS)}… (+${(said.length - RESULT_CHARS).toLocaleString("en-US")} chars)` : said
-      lines.push(`  • ${label} ${report.status === "done" ? "replied" : "failed"}:`, ...text.split("\n").map((line) => `    ${line}`))
+      lines.push(`  • ${label} ${report.status === "done" ? "replied" : "failed"}:`, ...body(report.summary))
     }
     lines.push("  Don't reply to a reply unless it asks you something.")
   }
@@ -580,7 +632,8 @@ export function digest(notices: readonly Notice[], counts: string): string {
       if (notice.decision) {
         lines.push(`  • ${label} ${decidedLine(report, "lead")}`)
         cards.push(card(notice, report.question ?? reportPhase(report) ?? "it leaves a decision."))
-        artifactLines(lines, report)
+        lines.push(...body(report.summary, report.question))
+        acting(notice)
         continue
       }
       const asked = report.question ?? reportPhase(report) ?? "it asks for a decision."
@@ -588,13 +641,12 @@ export function digest(notices: readonly Notice[], counts: string): string {
       lines.push(`  • ${label} is ${report.status === "blocked" ? "blocked" : "asking"}: ${asked}${waiting ? ` · ${waiting}` : ""}`)
       cards.push(card(notice, asked))
       // What it said beside the question: why it asks, as a cut turn's what cut it and what it had in flight.
-      const said = report.summary.replace(/\s+/g, " ").trim()
-      if (report.question && said && said !== report.question.trim()) lines.push(`    ${said.length > DECISION_CHARS ? `${said.slice(0, DECISION_CHARS - 1)}…` : said}`)
-      if (report.artifacts?.some(item => item.sha256)) artifactLines(lines, report)
+      lines.push(...body(report.summary, asked))
+      acting(notice)
       if (report.options?.length)
         lines.push(`    options: ${report.options.map((option, index) => `${option.label}${index === report.recommended ? " (recommended)" : ""}`).join(" · ")}`)
     }
-    lines.push("  agents_answer answers each, or leaves it to the person with person: true.")
+    lines.push("  agents_answer {to, answer, clientKey} answers each (with ask, its report's ID, when a Fin asks several), or person: true leaves it to the person.")
     lines.push("  A message with agents_send closes it instead, and the Fin is told; left alone, it goes to the person.")
   }
   if (persons.length) {
@@ -605,7 +657,8 @@ export function digest(notices: readonly Notice[], counts: string): string {
         const asked = report.question ?? reportPhase(report) ?? "it waits on the person."
         lines.push(`  • ${label}: ${asked}`)
         cards.push(card(notice, asked))
-        if (report.artifacts?.some(item => item.sha256)) artifactLines(lines, report)
+        lines.push(...body(report.summary, asked))
+        acting(notice)
         continue
       }
       // An escalated decision is still the Apex's to answer; one the Fin left to the person, or its spawn hears only as a result, is theirs.
@@ -614,7 +667,8 @@ export function digest(notices: readonly Notice[], counts: string): string {
         : "It's the person's: they answer it from their Inbox. Don't answer it."
       lines.push(`  • ${label} ${decidedLine(report, "person")}. ${why}`)
       cards.push(card(notice, report.question ?? reportPhase(report) ?? "it leaves a decision."))
-      artifactLines(lines, report)
+      lines.push(...body(report.summary, report.question))
+      acting(notice)
     }
   }
   if (finished.length) {
@@ -623,25 +677,22 @@ export function digest(notices: readonly Notice[], counts: string): string {
       const { label, report } = notice
       const heading = `  • ${label} ${reportWord(report)}`
       const result = card(notice, opening(report.summary) || (report.status === "done" ? "It finished." : "It failed."))
-      // Host-inferred endings keep the explanation next to the status. An explicit report can have more paragraphs.
-      if (!report.implicit) {
-        const more = report.summary.trim().length > result.line.length
-        headings.set(lines.length, more ? `${heading} (more in agents_read)` : heading)
-      }
-      lines.push(`${heading}: ${finishedLine(report)}`)
+      const rest = body(report.summary, result.line)
+      // One paragraph stays on its heading's line, and is its card's alone once the cards fit, unless the host inferred it.
+      if (!rest.length && !report.implicit) headings.set(lines.length, heading)
+      lines.push(rest.length ? `${heading}:` : `${heading}: ${result.line}`, ...rest)
       cards.push(result)
-      artifactLines(lines, report)
-      auditLines(lines, report)
+      acting(notice)
     }
   }
   if (unfinished.length) {
     lines.push(`${unfinished.length} ${UNFINISHED_WORDS} (agents_send sends one on; or take its reply as its result):`)
     for (const notice of unfinished) {
       const { label, report } = notice
-      lines.push(`  • ${label}: ${finishedLine(report)}`)
+      entry(`  • ${label}`, report.summary.trim() || "Its turn ended without a result.")
       if (notice.holds?.length) lines.push(`    Still waiting to start after it: ${notice.holds.join(", ")} (they start once it reports done; agents_stop on it drops them).`)
       cards.push(card(notice, opening(report.summary) || "Its turn ended without a result."))
-      artifactLines(lines, report)
+      acting(notice)
     }
   }
   if (handoffs.length) {
@@ -649,11 +700,9 @@ export function digest(notices: readonly Notice[], counts: string): string {
     for (const notice of handoffs) {
       const { label, report } = notice
       const handoff = report.handoff!
-      const said = (handoff.text ?? report.summary).trim()
-      const text = said.length > RESULT_CHARS ? `${said.slice(0, RESULT_CHARS)}… (agents_read gives the rest)` : said
-      lines.push(`  • ${label} → ${handoff.to}${handoff.text ? " (a message it couldn't send)" : ""}:`, ...text.split("\n").map((line) => `    ${line}`))
+      entry(`  • ${label} → ${handoff.to}${handoff.text ? " (a message it couldn't send)" : ""}`, handoff.text ?? report.summary)
       cards.push(card(notice, opening(report.summary)))
-      if (report.artifacts?.some(item => item.sha256)) artifactLines(lines, report)
+      acting(notice)
     }
     lines.push(`  agents_send to each passes it on.`)
   }
@@ -662,9 +711,9 @@ export function digest(notices: readonly Notice[], counts: string): string {
     for (const notice of awaiting) {
       const { label, report } = notice
       const waiting = waitingWords(report.waitingOn)
-      lines.push(`  • ${label}: ${finishedLine(report)}${waiting ? ` · ${waiting}` : ""}`)
+      entry(`  • ${label}${waiting ? ` · ${waiting}` : ""}`, report.summary)
       cards.push(card(notice, opening(report.summary) || waiting || "it waits on someone else."))
-      artifactLines(lines, report)
+      acting(notice)
     }
     lines.push("  Nothing wakes it until that happens: ask for the review or tell the person, unless it's already under way.")
   }
@@ -672,9 +721,9 @@ export function digest(notices: readonly Notice[], counts: string): string {
     lines.push(`${answering.length} ${answering.length === 1 ? "answers" : "answer"} your message:`)
     for (const notice of answering) {
       const { label, report } = notice
-      lines.push(`  • ${label}: ${finishedLine(report)}`)
+      entry(`  • ${label}`, report.summary)
       cards.push(card(notice, opening(report.summary) || "It answered your message."))
-      artifactLines(lines, report)
+      acting(notice)
     }
   }
   if (unanswered.length) {
@@ -717,7 +766,7 @@ export function digest(notices: readonly Notice[], counts: string): string {
   lines.push(counts)
   lines.push((results.length || replies.length) && !decisions.length && !persons.length && !finished.length && !handoffs.length && !awaiting.length && !answering.length && !unanswered.length && !quiets.length && !collisions.length && !drifts.length
     ? "Go on with it: reply to the person, start more work, or end your turn."
-    : "agents_read gives a report in full. Reply to the person, start more work, or end your turn.")
+    : `${clipped ? "agents_read gives a clipped report in full. " : unfinished.length || quiets.length || unanswered.length ? "" : "Each report is whole here. "}Reply to the person, start more work, or end your turn.`)
   return appendFinReports(lines.join("\n"), cards, headings.size
     ? () => lines.map((line, index) => headings.get(index) ?? line).join("\n")
     : undefined)
@@ -766,26 +815,13 @@ function auditLines(lines: string[], report: Report): void {
   }
 }
 
-/**
- * A done report's decision as its digest line says it (`decisionWords`), with how much of its report
- * `agents_read` gives: "done; decide: Merge #371? (Merge · Leave open, recommends Merge) (+412 chars: agents_read)".
- */
+/** A done report's decision as its digest line says it (`decisionWords`): "done; decide: Merge #371? (Merge · Leave open, recommends Merge)". */
 export function decidedLine(report: Report, on: "lead" | "person"): string {
   const decided = decisionWords({ question: report.question ?? reportPhase(report) ?? "it leaves a decision.", on, ask: reportAsk(report) })
   const waiting = waitingWords(report.waitingOn)
-  const words = waiting ? `${decided} · ${waiting}` : decided
-  const more = report.summary.trim().length
-  return more ? `${words} (+${more.toLocaleString("en-US")} chars: agents_read)` : words
+  return waiting ? `${decided} · ${waiting}` : decided
 }
 
-/**
- * A finished report as its digest line says it: its first paragraph past any heading, on one line, at most
- * `DIGEST_LINE_CHARS`, and how much more `agents_read` gives when there is more.
- */
-export function finishedLine(report: Report): string {
-  return digestLine(report.summary, report.status)
-}
-
-/** Words as a line of a digest carries them, read the same in a run's public events (`@mako/protocol/digest-line`). */
+/** Words in one line, read the same in a run's public events (`@mako/protocol/digest-line`). */
 export { firstParagraph } from "@mako/protocol/digest-line"
 

@@ -166,19 +166,6 @@ export function roleRulesPreview(role: RoleRules, policy: FinPolicy, target: (ta
 }
 
 /**
- * How many of the person's Fins run at once on one device, every tree's: its capacity, from its hardware and what a
- * Fin costs there (`fin-capacity.ts`), unless they fix a number for it (Settings › Models), at most `FIN_LIMIT_MAX`.
- * The count protects that machine, so each device keeps its own. `FIN_LIMIT` is a host's without a capacity reading.
- * A start past it is refused unless its Apex asks it to wait (`agents_start` `queue`).
- */
-export const FIN_LIMIT = 16
-export const FIN_LIMIT_MAX = 64
-export const FinLimitSchema = z.number().int().min(1).max(FIN_LIMIT_MAX)
-/** The person's Fins at work across every place at once: a safety net over the places' own bounds, generous by default. */
-export const FIN_CEILING = 64
-export const FIN_CEILING_MAX = 500
-export const FinCeilingSchema = z.number().int().min(1).max(FIN_CEILING_MAX)
-/**
  * The person's ceiling on a day's cloud spend, in cents (`cloud.dailySpendCents`, Settings › Models): the daily spend of
  * the default plan the account holds every cloud Fin, automation and API run to until billing installs another
  * (mako-backend's `identity/default-plan.ts`, which reads the same key with the same bounds). Read by the account at
@@ -188,15 +175,15 @@ export const CLOUD_SPEND_DEFAULT_CENTS = 2_000
 export const CLOUD_SPEND_MAX_CENTS = 1_000_000
 export const CloudSpendCeilingSchema = z.number().int().min(0).max(CLOUD_SPEND_MAX_CENTS)
 
-/** A device's capacity as Settings › Models shows it: the number in force, the one it computed, and what it's based on. */
+/** A device's capacity as Settings › Fins shows it: the number in force, its usual one, and what it's based on. */
 export interface FinCapacityReading {
-  /** In force now: the person's own number, else the computed one as pressure allows. */
+  /** In force now: what the hardware and the cost of a Fin here give, or less while the machine has less left. */
   atOnce: number
-  /** What the hardware and the cost of a Fin here give. */
-  auto: number
+  /** While `atOnce` is lower for now: the number this device usually runs. */
+  usual?: number
   /** "14 cores, 36 GB · a Fin ≈ 0.35 core, 0.8 GB · room for 1 build". */
   why: string
-  /** Why it's lower than `auto` now: "14 now, not 17: memory pressure for 6 min". */
+  /** Why it's under `usual` now: "little memory left". */
   pressure?: string
   /** False while it's still on the measured defaults, before this machine read enough of its own Fins. */
   measured: boolean
@@ -218,8 +205,11 @@ export interface CloudFinLimits {
   reservedTodayCents?: number
 }
 
-/** What a place's Fins at once are held to: a device's own count, or the cloud's plan and spend. */
-export type FinPlaceLimit = { place: "device"; atOnce: number; lowered?: { normal: number; why: string } } | ({ place: "cloud" } & CloudFinLimits)
+/**
+ * What a place's Fins at once are held to: a device's own count, or the cloud's plan and spend. `lowered.lately`: the
+ * most a device lowered for now took within the last two minutes.
+ */
+export type FinPlaceLimit = { place: "device"; atOnce: number; lowered?: { normal: number; why: string; lately?: number } } | ({ place: "cloud" } & CloudFinLimits)
 
 /** The cloud's bounds as Settings › Models says them: "8 at once · $20.00 a day", or "By your plan". */
 export function cloudWords(limits: CloudFinLimits): string {
@@ -237,14 +227,14 @@ export function cloudWords(limits: CloudFinLimits): string {
  * (waiting on its own Fins, on a wait it armed, on a command it left running, on its move or a usage limit's reset)
  * holds none, or a lead's Fins would wait for the lead: it's counted as waiting, apart (`room.tree.waiting`).
  *
- * The number moves while Fins run: pressure lowers it a step at a time and the cost of the harnesses at work sets it.
+ * The number moves while Fins run: what the machine has left lowers it a step at a time.
  * Fins already at work keep going when it drops, and a Fin given new work goes on without waiting for room, so
  * `working` can pass `of`: `why` then says so.
  */
 export interface DeviceRoom {
   /** Fins at work on this device, every Thread's, with other places' work it runs in a Fin's place (`lent`). */
   working: number
-  /** How many it runs at once now: its capacity, or the person's own number. */
+  /** How many it runs at once now, by its capacity (`fin-capacity.ts`). */
   of: number
   /** Of `working`: Fins outside the asking Thread's tree. */
   others?: number
@@ -290,10 +280,20 @@ export function deviceRoomWhy(working: number, limit: Extract<FinPlaceLimit, { p
 export function placeFull(limit: FinPlaceLimit, working: number, parts: DeviceParts = {}): string | undefined {
   if (limit.place === "device") return working < limit.atOnce ? undefined : deviceRoomWords(working, limit, parts)
   if (limit.unavailable) return "the account's cloud limits could not be confirmed"
-  if (limit.atOnce !== undefined && working >= limit.atOnce) return `${working} of the ${limit.atOnce} cloud Fins the person's plan runs at once are at work`
-  if (limit.dailySpendCents !== undefined && (limit.spentTodayCents ?? 0) + (limit.reservedTodayCents ?? 0) >= limit.dailySpendCents)
-    return `today's cloud ${limit.reservedTodayCents ? "spend and reservations" : "spend"} reached the person's ceiling of $${(limit.dailySpendCents / 100).toFixed(2)}`
+  if (cloudSpent(limit)) return `today's cloud ${limit.reservedTodayCents ? "spend and reservations" : "spend"} reached the person's ceiling of $${((limit.dailySpendCents ?? 0) / 100).toFixed(2)}`
+  if (limit.atOnce === 0) return "what's left of the person's cloud ceiling today doesn't pay for another machine"
+  if (limit.atOnce !== undefined && working >= limit.atOnce) return `${working} of the ${limit.atOnce} machines the person's cloud plan runs at once are at work`
   return undefined
+}
+
+/** Whether today's cloud spend, with what's reserved of it, reached the person's ceiling. */
+function cloudSpent(limits: CloudFinLimits): boolean {
+  return limits.dailySpendCents !== undefined && (limits.spentTodayCents ?? 0) + (limits.reservedTodayCents ?? 0) >= limits.dailySpendCents
+}
+
+/** Whether a full place takes another Fin once one there ends: not a cloud whose limits can't be read, or whose spend for the day is reached. */
+export function freesAsOneEnds(limit: FinPlaceLimit): boolean {
+  return limit.place === "device" || (!limit.unavailable && limit.atOnce !== 0 && !cloudSpent(limit))
 }
 
 /** What the host keeps of the person's model choices for Fins (`mako:fin-defaults`). */
@@ -306,12 +306,8 @@ export interface FinChoicesReading {
   policy: FinPolicy
   /** When each role's standing rules were last written, where the account knows (Settings › Rules & skills says it). */
   roleRulesAt?: Partial<Record<RoleRules, number>>
-  /** The person's own number of Fins at once for this device; absent: its capacity (Auto). */
-  limit?: number
-  /** This device's capacity; absent from a host before it. */
+  /** How many Fins this device runs at once, which it decides itself; absent from a host before it did. */
   capacity?: FinCapacityReading
-  /** The person's Fins at once across every place (`FIN_CEILING` unless they set another); absent from a host before it. */
-  ceiling?: number
   /** The cloud's, once Fins start there: by the person's plan and spend ceiling, never this device's count. */
   cloud?: CloudFinLimits
   /** When a plan runs out mid-work (`RunOut`), for every Thread, Apex and Fin alike: `ask` or `wait`, never `continue`. */

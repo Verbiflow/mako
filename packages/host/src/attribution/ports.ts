@@ -232,6 +232,11 @@ export function gitRepository(git: Git, root: string, watchGitDir?: (folder: str
       const found = repository ? await repository.objects.contents(`${commit}:${path}`) : null
       return found?.type === "blob" ? found.data : null
     },
+    async unsure() {
+      // `status` passes over what the index says not to look at (`ls-files -v`: a small letter, or S).
+      const [status, held] = await Promise.all([list(["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=no"]), list(["ls-files", "-v", "-z"])])
+      return new Set([...status.map((entry) => entry.slice(3)), ...held.filter((entry) => /^[a-zS] /.test(entry)).map((entry) => entry.slice(2))])
+    },
     async changed(from, to) {
       if (!from) return list(["ls-tree", "-r", "-z", "--name-only", to])
       return list(["diff", "--name-only", "-z", "--no-renames", from, to, "--"])

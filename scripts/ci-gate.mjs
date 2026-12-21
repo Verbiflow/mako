@@ -178,6 +178,7 @@ export const STEPS = [
   [23, "npm run test:simulator-host"],
   // Orchestration with every harness a scripted model: starts, switches, held notices, limits, digests, hand-offs.
   [17, "npm run test:start-interleavings"],
+  [4, "npm run test:fin-queue"],
   [52, "npm run test:switch-interleavings"],
   [4, "npm run test:followed-stop-crash"],
   [19, "npm run test:held-notice-crash"],
@@ -219,7 +220,8 @@ export const STEPS = [
   // The mako server's instructions fit Claude's 4,096-character cut, every rule inside it.
   [1, "npm run test:mako-instructions"],
   // A turn's wait: armed, met, timed and fired once through restarts, a cancel racing it and a sleep.
-  [1, "npm run test:turn-waits"],
+  // What one runs, on real processes: a command to its end, a condition until it passes, under each access.
+  [45, "npm run test:turn-waits"],
   [12, "npm run test:fin-resume"],
   [31, "npm run test:git-helper"],
   [32, "npm run test:fin-reopen"],
@@ -931,7 +933,7 @@ const CASE_SPLITS = {
   // fin-move took 52 s for one harness: the moves and their reviews, then grants, pins, attaching, reading and the pairs.
   ...Object.fromEntries(["claude", "codex", "cursor", "grok", "opencode", "devin"].map((harness) => [`MAKO_TEST_HARNESSES=${harness} tsx scripts/test-fin-move.ts`, ["CASES=onePath,refusals,landing,reviewed", "CASES=grantsAndQuestions,pinsAndStops,callersShareIt,attaching,reading,everyPair"]])),
   // orch-comms took 63 s, plainThreads nearly half of it.
-  "tsx scripts/test-orch-comms.ts": ["CASES=compactAnswers,finishedLines,replyDigest,doors,digestTwins,manyReports,shiver,apexes,apexesKept", "CASES=plainThreads"],
+  "tsx scripts/test-orch-comms.ts": ["CASES=compactAnswers,finishedLines,wholeReports,replyDigest,doors,digestTwins,manyReports,shiver,apexes,apexesKept", "CASES=plainThreads"],
   // cut-question took 69 s, an ending a host and a world of its own.
   "tsx scripts/test-cut-question.ts": ["MAKO_CUT_ENDINGS=continued,unverified", "MAKO_CUT_ENDINGS=asked,verified"],
 }

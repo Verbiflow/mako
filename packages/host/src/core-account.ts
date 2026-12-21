@@ -19,7 +19,7 @@ import { onMac } from "./base/platform.js"
 import type { HostEvent } from "./contracts/host-events-boot.js"
 import type { Control } from "./control/index.js"
 import { controlVideoMedia } from "./control/load.js"
-import { FinCapacity, FinCostModel, FinCostSampler, BuildLane, buildBytes, buildLeave, MacCapacity, finSlots, sleepWatchHelper, SessionPublisher } from "./conversations/index.js"
+import { FinCapacity, FinCostModel, FinCostSampler, BuildLane, buildBytes, memoryKept, MacCapacity, finSlots, sleepWatchHelper, SessionPublisher } from "./conversations/index.js"
 import { retireLegacyMcpServers, type LegacyMcpOutcome, SkillAccount, RulesAccount, accountRulesRoot, McpListAccount, followedServers } from "./tools/index.js"
 import { localWords } from "@mako/protocol/computer-words"
 import type { CoreShell, LateParts } from "./core-parts.js"
@@ -262,14 +262,13 @@ export async function openAccount({ config, machineLink, accountProject, late, p
     shell.jobs.every("follow the account's rules", 10 * 60_000, async () => void (await rules.follow()), { firstAfterMs: 150_000 })
   }
   // What the person's Fins run on, by harness, and what they use there themselves: read by every window and the web
-  // app. What follows the account comes from it; this device's own number of Fins and last-used models stay here.
+  // app. What follows the account comes from it; this device's last-used models stay here.
   const finDefaults = new FinDefaultsStore(join(environment.userRoot, "fin-defaults.json"), preferences)
-  // How many Fins this device runs at once: from its hardware and what a Fin costs here, unless the person sets a number.
+  // How many Fins this device runs at once: from its hardware, what a Fin costs here and what's left now.
   const finCapacity = new FinCapacity({
     read: (() => { const mac = new MacCapacity(); return () => mac.read() })(),
     costs: new FinCostModel(join(environment.userRoot, "fin-cost.json")),
     sampler: new FinCostSampler({ table: readProcessTable, owned: () => children.processes().map(({ pid, owner }) => ({ pid, owner })), footprints: physicalFootprints }),
-    own: () => finDefaults.reading().limit,
     ...(finSlots() !== undefined && { fixed: finSlots()! }),
   })
   // What this Mac runs for another place's Threads under borrowing's leases: each holds one of its Fins' places.
@@ -317,9 +316,7 @@ export async function openAccount({ config, machineLink, accountProject, late, p
   declareFinDefaultMethods(methods, finDefaults, () => {
     const reading = finCapacity.reading()
     return lent.count() ? { ...reading, lent: lent.words() } : reading
-  }, () => finCapacity.changed(), {
-    reading: () => cloudFinLimits(late.cloud?.heldCloudFinLimits?.()),
-  })
+  }, () => cloudFinLimits(late.cloud?.heldCloudFinLimits?.()))
   // Every check run holds one of the builds capacity keeps room for, and the rest wait their turn.
   const buildSlots = new BuildSlots(() => finCapacity.builds())
   finCapacity.subscribe(() => buildSlots.changed())
@@ -334,7 +331,7 @@ export async function openAccount({ config, machineLink, accountProject, late, p
       return {
         ...memory && { freeBytes: memory.freeBytes },
         peakBytes: machine.peakBytes,
-        leaveBytes: buildLeave(memory?.totalBytes ?? machine.totalBytes),
+        leaveBytes: memoryKept(memory?.totalBytes ?? machine.totalBytes),
         pressed: machine.pressed,
         slots: machine.slots,
         running: [...holders.map((held) => ({ usedBytes: used.get(held.conversation) ?? 0 })), ...Array.from({ length: checks }, () => ({}))],
@@ -381,6 +378,7 @@ export async function openAccount({ config, machineLink, accountProject, late, p
     peerRemoved: (deviceId) => late.cloudConversations?.revoked(deviceId),
     removed: (deviceId) => void late.machineSetups?.uninstall(deviceId).catch(() => undefined),
     liveVersions: () => late.deviceFollow?.versions(),
+    deviceQuiet: (deviceId) => late.cloudConversations?.deviceQuietSince(deviceId) !== undefined,
     banners: () => readMacBanners(environment),
     watched: shell.subscribed,
     // A phone or another Mac watching a preview here gets live video of it, as a cloud machine's clients do.

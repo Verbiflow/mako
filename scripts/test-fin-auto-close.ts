@@ -275,24 +275,32 @@ try {
     await f.world.close()
   }
 
-  // Its result held in its Apex's queue for a Fin still at work (`HOLD_RESULTS_MS`, lengthened here past the sweep's
+  // Its result held in its Apex's queue for the rest of an all-wait (`HOLD_RESULTS_MS`, lengthened here past the sweep's
   // six hours and the day after): its Apex hasn't taken it, so it stays open, and closes once the digest went.
   {
     let release!: () => void
     const held = new Promise<void>((resolve) => { release = resolve })
+    let waited!: () => void
+    const armed = new Promise<void>((resolve) => { waited = resolve })
     const f = await fixture("held-digest", {
       finTurn: async (_turn, name, count) => {
         if (name === "busy" && count === 1) await held
+        if (name === "late" && count === 1) await armed
         return undefined
       },
       world: { holdMs: 3 * 24 * 60 * 60_000 },
     })
     await f.start("busy")
     const late = await f.start("late")
+    const wait = await f.world.agents.turnWait(f.apex.caller, { on: [{ fin: "busy" }, { fin: "late" }], returnWhen: "all", description: "Waiting for both", clientKey: "both" })
+    assert.ok("outcome" in wait && wait.outcome === "armed", JSON.stringify(wait))
+    waited()
     const waits = () => f.world.live.held(f.apex.conversation)?.requests.find((request) => (request.status === "queued" || request.status === "held") && request.digest?.notices.some((notice) => notice.report.child === late.child))
     await until("the late Fin's result to be held in its Apex's queue", () => waits()?.wake?.since !== undefined)
     assert.equal(waits()!.status, "held")
-    await staysOpen("a result held for the Fins still at work", f, "late")
+    await staysOpen("a result held for the rest of an all-wait", f, "late")
+    // The wait names it too: with that gone, its result still keeps it open.
+    f.world.agents.turnWaits.cancel(wait.wait, "agent")
     assert.equal(f.world.agents.keptOpenBy(late.child), "its lead hasn't taken its result")
     assert.deepEqual(f.state("late"), { kind: "ended", outcome: "done" }, "it reads as done meanwhile")
     release()

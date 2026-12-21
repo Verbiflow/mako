@@ -101,12 +101,10 @@ import type { AgentCaller, AgentRefused, AgentsDirectInput, AgentsRespondInput, 
 import type { ToolCallTold, ToolRefusals } from "../base/tool-refusals.js"
 import { Agents, type AgentsDeps, type CloudFins } from "./agents.js"
 import { continueOn as continuing, type ContinueOn } from "./continue-on.js"
-import { MacCapacity } from "./mac-capacity.js"
 import type { HostJobs } from "../base/host-jobs.js"
 import { resumingUnder } from "./live-ledger.js"
 import { restorePlan, restoringResume } from "./kept-resume.js"
 import type { RestorePlan } from "../contracts/restore-plan.js"
-import { FIN_CEILING } from "../contracts/fin-tuning.js"
 import type { FinCapacity } from "./fin-capacity-host.js"
 import { keepAccountsFresh, watchWarmProviders } from "./warm-watch.js"
 import { TransferInputSchema } from "../contracts/conversation-control.js"
@@ -141,7 +139,7 @@ import { archivedByKeys, liveArchiveKeys } from "../contracts/thread-lifecycle.j
 import { defaultHarness, harnessOrder } from "../contracts/harness-defaults.js"
 
 export { CloudConversations, folderRepository } from "./cloud-conversations.js"
-export { cloudFinLimits } from "./fin-capacity.js"
+export { cloudFinLimits, memoryKept } from "./fin-capacity.js"
 export { deviceCallArgs, placeLink } from "./place-link.js"
 export { RuleProposals } from "./rule-proposals.js"
 export { MemoryMerges } from "./memory-merges.js"
@@ -153,7 +151,7 @@ export { MachinePeers, machineLand } from "./apex-cloud.js"
 export { FinCapacity } from "./fin-capacity-host.js"
 export { FinCostModel } from "./fin-cost.js"
 export { buildBytes, FinCostSampler } from "./fin-cost-sampler.js"
-export { BuildLane, buildLeave } from "./build-lane.js"
+export { BuildLane } from "./build-lane.js"
 export { MacCapacity, finSlots } from "./mac-capacity.js"
 export { callThreadOf } from "./live-runtime.js"
 export { makoNote } from "./mako-note.js"
@@ -318,6 +316,10 @@ export interface ConversationsDeps {
   watchDeviceAsk?(conversation: string, device: string, ask: string, onEnd: (words: string) => void): Promise<boolean>
   /** The conversation's app checks under way now (`EnvironmentTools.checksUnderWay`, built after the conversations). */
   checksUnderWay?(conversation: string): Promise<readonly { tier: "quick" | "full"; since: number }[]>
+  /** One operation of a conversation's Thread on another of the person's devices (`RemoteControl.call`). */
+  deviceCall?: AgentsDeps["deviceCall"]
+  /** What a wait would run, asked of the person (`AgentAskGate`, built after the conversations). */
+  commandAsk?: AgentsDeps["commandAsk"]
   /** What the conversation's Thread left running on other devices (`RemoteControl.left`). */
   deviceWork?(conversation: string): readonly { key: string; words: string }[]
   telemetry: HostTelemetry
@@ -391,8 +393,8 @@ export interface ConversationsDeps {
   belongingThreads?(): readonly BelongingThread[]
   /** This machine's build slots now, for a heavy suite's note (`build-slots-full`). */
   builds?(): { slots: number; holders: string[] }
-  /** This device's Fins at once (`FinCapacity`); without it, `FIN_LIMIT`. */
-  finCapacity?: Pick<FinCapacity, "atOnce" | "observe" | "subscribe"> & Partial<Pick<FinCapacity, "warm" | "look" | "subscribeMemoryPressure" | "lowered">>
+  /** This device's Fins at once (`FinCapacity`); without it, `DEVICE_CEILING`. */
+  finCapacity?: Pick<FinCapacity, "atOnce" | "observe" | "subscribe" | "read"> & Partial<Pick<FinCapacity, "warm" | "look" | "subscribeMemoryPressure" | "lowered">>
   /** Operations this device runs for another place's Threads (`LentHere`): each takes a Fin's place here. */
   lent?: () => number
   /**
@@ -601,6 +603,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     turnStarted: (id) => {
       pullRequestCredit.turnStarted(id)
       deps.turnStarted?.(id)
+      agents?.turnStarted(id)
     },
     steered: (id, steer) => deps.steered?.(id, steer),
     turnEnded: (id, cwd) => {
@@ -807,15 +810,15 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       accountContinuation: (harness) => host.liveDrivers.get(harness)?.accountContinuation,
       runOut: () => deps.finDefaults?.reading().onRunOut ?? "ask",
       harnessOrder: personHarnessOrder,
+      exiting: () => deps.admission.closed || deps.stopping?.() === true,
       ...(deps.lent && { lent: deps.lent }),
       ...(deps.finCapacity && {
         finLimit: () => deps.finCapacity!.atOnce(),
         finLowered: () => deps.finCapacity!.lowered?.(),
+        capacity: { read: () => deps.finCapacity!.read() },
         observeCapacity: (working: number, mix: Readonly<Record<string, number>>, fins?: readonly { conversation: string; harness: string }[]) => deps.finCapacity!.observe(working, mix, fins),
       }),
       cloudLimits: () => cloudFinLimits(deps.account?.()?.heldCloudFinLimits?.() ?? machineFins?.held()),
-      finCeiling: () => deps.finDefaults?.reading().ceiling ?? FIN_CEILING,
-      capacity: new MacCapacity(),
       heldPulls: (repoRoot, branch) => workspaces.worktrees?.heldPulls(repoRoot, branch) ?? [],
       restoreWorktree: (conversation) => {
         const cwd = live.session(conversation)?.cwd
@@ -826,6 +829,9 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       watchDeviceAsk: (conversation, device, ask, onEnd) => deps.watchDeviceAsk?.(conversation, device, ask, onEnd) ?? Promise.resolve(false),
       checksUnderWay: (conversation) => deps.checksUnderWay?.(conversation) ?? Promise.resolve([]),
       deviceWork: (conversation) => deps.deviceWork?.(conversation) ?? [],
+      waitRuns: () => workspaces.waitRuns ?? undefined,
+      ...(deps.deviceCall && { deviceCall: deps.deviceCall }),
+      ...(deps.commandAsk && { commandAsk: deps.commandAsk }),
       changedFiles: async (child, cwd) => {
         const tree = threads.store?.worktrees().find((worktree) => worktree.thread === child)
         const edge = threads.store?.edges().of(child)

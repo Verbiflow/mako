@@ -37,7 +37,7 @@ const full = {
       idleFor: 120, openPRs, startedAt: 1_800_000_000_000 - (index + 1) * 60_000,
     }
   }),
-  tree: { running: 0, started: 57, of: { running: 4, started: 100 } },
+  tree: { running: 0, started: 57, of: { started: 100 } },
   extraOutcome: { earlyFailure: "First check failed", unknownMutation: "Never replay an unknown effect" },
 } satisfies AgentsListResult & { extraOutcome: { earlyFailure: string; unknownMutation: string } }
 const original = structuredClone(full)

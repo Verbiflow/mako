@@ -254,13 +254,26 @@ path. An independent listing, withdrawal, move, conflict or refusal retires depe
 routes and their open copies. A refusal during a nested read can concern any hop, so
 the viewer retires that direct branch.
 
-A change to the listing time or the parent’s display revision suspends Fins beyond the first
-hundred. The desktop immediately closes their views, cancels pending reads and withholds their
-history and outputs, even across restart. If only those fields changed, an unexpired copy can
-wait on disk. A fresh complete parent roster must confirm the same placement, membership and
-unchanged idle work before the desktop can reuse it. An older or incomplete answer cannot
-release it. A withdrawal, conflicting placement, changed work or lost grant retires the old
-copy. Reconfirmation never extends the original activity time.
+A listing holds at most a hundred Fins. Any change to a full one suspends the Fins beyond them:
+the listing time, the parent’s display revision, its activity or state, or a listed Fin that
+starts or settles. The desktop immediately closes their views, cancels pending reads and withholds
+their history and outputs, even across restart. An unexpired copy waits on disk. A fresh complete
+parent roster must confirm the same placement and unchanged idle work for that Fin before the
+desktop can reuse its copy. An older or incomplete answer cannot release it. A withdrawal,
+conflicting placement, changed work or lost grant retires the old copy. A listing with fewer than
+a hundred names every Fin, so one it omits is withdrawn at once. Reconfirmation never extends the
+original activity time.
+
+Before this, only a change to the listing time or display revision kept the copies. A working
+parent also sends a new activity time each minute, so every listing deleted them. One Thread with
+186 Fins had its 86 finished ones read again from the start each minute, about 26 MB a time.
+
+No listing names a nested Fin, and its route holds only for the exact root listing it was proven
+under. A new root listing suspends it the same way, along with everything beneath it, and so does
+suspending any Fin above it. The desktop then reads each parent in the chain once more, and that
+parent's complete roster confirms its own Fins with the same checks. A Fin that worked meanwhile
+starts a fresh copy, and one its parent no longer names is withdrawn. Losing an ancestor still
+retires everything beneath it. Before this, each root listing deleted every nested copy.
 
 While suspended, an idle Fin with no children can keep its next page cursor in memory, off
 the read queue. After confirmation it keeps its place in the rotation and can continue from
@@ -362,7 +375,7 @@ second change, a quiet device, a gap, a withdrawal or a replacement cancels the 
 A suspended Fin has to reacquire its newest page if live updates overtook its cursor.
 
 Within one revision the same epoch and newest display page let the viewer resume
-at its saved cursor. Across revisions a busy Thread can keep earlier live pages only
+at its saved cursor. Across revisions a Thread can keep earlier live pages only
 with fresh evidence from its owner. Each resident journal commit already identifies
 the first changed block. For up to four marked heads, the owner tracks the earliest
 change across every consecutive commit. This takes constant work without reading
@@ -397,6 +410,17 @@ seconds while it worked. Fins were most of that traffic: on one viewer they made
 88% of passive heads and 81% of resets. A nested Fin is still read through its
 parent with `via`, and the owner certifies no path, so it still starts again.
 
+The evidence outlasts the turn it was given in. A head that settles a turn asks for it
+beside the files its page may bring, and the owner answers both, so the next turn
+appends to the same copy. A listing that moved without new text keeps it as well.
+When only the Fins of a Thread change, the owner names its view anew and says which
+view it replaced: the history is the same, and the page itself brings the new roster.
+Before this, a copy went back to one page when a turn ended, when the next began, and
+whenever a Thread's Fins moved between two messages. A 146-page copy, about 28 MB, was
+read again each time. An owner from before this answers a settled head with the files
+alone, and the copy starts again as it did. Evidence still ends after ten idle minutes,
+with a new owner epoch and on restart.
+
 A Fin's listing also changes whenever its parent's roster is seen again, usually
 with the same transcript. Its head used to come back in full only to be reused.
 The viewer now remembers, in memory, the owner view its saved head came from. A
@@ -408,8 +432,8 @@ its saved cursor with that view's token. A different answer is an ordinary page.
 Older owners drop the field and send the page, as before.
 Threads and branches don't ask, because their head also carries the roster the
 index confirms on each listing, which `unchanged` omits. A busy head asking for
-prefix evidence doesn't either: an owner from before this change gives no evidence
-to a changed head whose request also names a current view. After a restart, or once
+prefix evidence doesn't either: an older owner gives no evidence to a changed head
+whose request also names a current view. An idle head, which seldom changed, asks both. After a restart, or once
 the owner lets the view go, the next head is read in full.
 
 A page can finish the visible live blocks and start the saved native history.

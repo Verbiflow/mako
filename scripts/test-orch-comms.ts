@@ -11,7 +11,8 @@ import { agentWords, LEAD_BRIEF, apexNote, FINAL_REPORT, FROM_AGENTS, fromAgent,
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { threadHandle } from "@mako/host/contracts/thread-handles"
 import { agentToolSchema, agentToolText } from "@mako/host/conversations/agent-tools"
-import { AgentWakes, digest, finishedLine, type Notice } from "@mako/host/conversations/agent-wakes"
+import { AgentWakes, digest, type Notice } from "@mako/host/conversations/agent-wakes"
+import { digestLine } from "@mako/protocol/digest-line"
 import { FIN_REPORTS_MAX, readFinReports } from "@mako/host/contracts/fin-reports"
 import { AgentsWorld } from "./lib/agents-world.ts"
 import { runCases } from "./lib/cases.ts"
@@ -19,8 +20,8 @@ import { runCases } from "./lib/cases.ts"
 /**
  * What an Apex and its Fins tell each other, and what each costs
  * (`npm run test:orch-comms`): every tool's answer is its JSON on one line,
- * every field kept; a finished Fin's digest line carries its first paragraph
- * and every artifact's ref, and says how much more `agents_read` gives; and
+ * every field kept; a finished Fin's digest entry carries its whole report, every
+ * artifact's ref, and what acting on it takes, and says when it was clipped; and
  * a Fin reads its Apex and the other Fins it started (`agents_list` with
  * `scope: shiver`), from typed state, as its brief tells it it can; and an Apex
  * reads the person's other Apexes (`scope: apexes`) without waking them, and
@@ -54,13 +55,13 @@ function compactAnswers(): void {
 }
 
 function finishedLines(): void {
-  assert.equal(finishedLine(report("Merged it into main.")), "Merged it into main.", "a short report goes whole")
-  assert.equal(finishedLine(report("")), "it finished.")
-  assert.equal(finishedLine(report("", { status: "failed" })), "it failed.")
+  assert.equal(digestLine("Merged it into main.", "done"), "Merged it into main.", "a short report goes whole")
+  assert.equal(digestLine("", "done"), "it finished.")
+  assert.equal(digestLine("", "failed"), "it failed.")
   const long = `## Summary\n\nThe parser now   reads\nquoted fields.\n\n## Test plan\n- ${"x".repeat(300)}`
-  assert.equal(finishedLine(report(long)), `The parser now reads quoted fields. (+${(long.length - "The parser now reads quoted fields.".length).toLocaleString("en-US")} chars)`, "its first paragraph past the heading, on one line, and how much more there is")
+  assert.equal(digestLine(long, "done"), `The parser now reads quoted fields. (+${(long.length - "The parser now reads quoted fields.".length).toLocaleString("en-US")} chars)`, "its first paragraph past the heading, on one line, and how much more there is")
   const wall = "word ".repeat(400).trim()
-  const line = finishedLine(report(wall))
+  const line = digestLine(wall, "done")
   assert.ok(line.startsWith("word word") && line.includes("…") && line.endsWith(" chars)") && line.length < 560, "a paragraph past the line's room is cut")
   const text = digest([notice("Opened the PR. Its CI is green.", {
     artifacts: [{ kind: "pull-request", ref: "https://example.com/acme/pull/7", label: "PR #7" }, { kind: "file", ref: "docs/report.md" }],
@@ -68,6 +69,34 @@ function finishedLines(): void {
   assert.equal(readFinReports(text).reports[0]?.line, "Opened the PR. Its CI is green.")
   assert.equal(text.split("Opened the PR.").length, 2)
   assert.match(text, /1 finished:\n {2}• "docs" \(Codex\) done\n {4}pull-request: https:\/\/example\.com\/acme\/pull\/7 \(PR #7\)\n {4}file: docs\/report\.md\n/, "every artifact by its ref, its label beside it")
+}
+
+/** A wake's words carry each report whole, with what acting on it takes, so its Apex reads nothing back first. */
+function wholeReports(): void {
+  const long = `Fixed the parser.\n\n${"Why it broke, at length. ".repeat(120).trim()}\n\nNot tested: Windows.`
+  const followUp = { ref: "acme/app#7", version: "a".repeat(40) }
+  const ready = notice(long, { id: "report:ready", action: "Merge it.", followUp, artifacts: [{ kind: "pull-request", ref: "https://github.com/acme/app/pull/7" }] })
+  const { text } = readFinReports(digest([ready], "0 working.", () => ({ pulls: [`#7 at 10:00:00 UTC: open, head ${followUp.version} · all 3 checks passed`], settles: { version: 2, target: followUp } })))
+  assert.match(text, /\n {4}Fixed the parser\.\n\n {4}Why it broke[^\n]+\n\n {4}Not tested: Windows\.\n/, "every paragraph, in its order")
+  assert.match(text, /\n {4}#7 at 10:00:00 UTC: open, head a{40} · all 3 checks passed\n {4}action: Merge it\.\n/, "its pull request as last read, then its action")
+  const settle = text.match(/agents_settle (\{.*\}) with your disposition and clientKey/)?.[1]
+  assert.deepEqual(JSON.parse(settle!), { to: "docs", report: "report:ready", version: 2, target: followUp }, "the exact action to settle")
+  assert.doesNotMatch(digest([ready], "0 working.", () => ({ pulls: [] })), /agents_settle/, "one settled already isn't offered again")
+  assert.match(text, /\nEach report is whole here\. Reply to the person/)
+  assert.doesNotMatch(text, /agents_read/, "nothing left to read")
+
+  // Long reports share one wake's room; a short one beside them still goes whole, and a cut one says by how much.
+  const many = Array.from({ length: 6 }, (_, index) => notice(`Part ${index}.\n\n${"x".repeat(7_000)}`, { id: `report:${index}` }))
+  const shared = readFinReports(digest([...many, notice("Short.\n\nWhole.", { id: "report:short" })], "0 working.")).text
+  assert.ok(shared.length < 27_000, `one wake's room holds: ${shared.length}`)
+  assert.equal(shared.match(/… \(\+[\d,]+ chars: agents_read\)/g)?.length, 6, "each cut one says how much more there is")
+  assert.match(shared, /\n {4}Short\.\n\n {4}Whole\.\n/, "the short one whole")
+  assert.match(shared, /\nagents_read gives a clipped report in full\. Reply to the person/)
+  // A paragraph longer than its card holds goes whole in the words.
+  const wall = "word ".repeat(1_000).trim()
+  assert.ok(readFinReports(digest([notice(wall)], "0 working.")).text.includes(wall), "nothing is lost to a card's cut")
+  // A question its Apex answers carries why it's asked.
+  assert.match(digest([notice("Two readers exist.\n\nThe old one is slower.", { status: "needs-input", question: "Which reader stays?" })], "1 blocked."), /is asking: Which reader stays\?\n {4}Two readers exist\.\n\n {4}The old one is slower\.\n/)
 }
 
 async function shiver(): Promise<void> {
@@ -303,7 +332,7 @@ async function apexes(): Promise<void> {
     assert.equal(message.length, 1, "it heard the message once")
     const replies = world.prompts.filter((prompt) => prompt.conversation === app.conversation && prompt.text.includes("reply to your message"))
     assert.equal(replies.length, 1, "its reply came back once")
-    assert.ok(replies[0]!.text.startsWith(FROM_AGENTS) && replies[0]!.text.includes(`• "Billing" (Claude) replied:\n    Yes: billing-db edits src/billing/rates.ts until PR #12 merges.\n    \n    Change it after that.`), replies[0]!.text)
+    assert.ok(replies[0]!.text.startsWith(FROM_AGENTS) && replies[0]!.text.includes(`• "Billing" (Claude) replied:\n    Yes: billing-db edits src/billing/rates.ts until PR #12 merges.\n\n    Change it after that.`), replies[0]!.text)
     assert.ok(replies[0]!.text.includes("Don't reply to a reply unless it asks you something."))
     assert.equal(prompted(billing.conversation), before.billing + 2, "the reply's wake sent nothing back: billing took its held turn and the message, no more")
     assert.equal(prompted(app.conversation), before.app + 1)
@@ -690,8 +719,8 @@ async function manyReports(): Promise<void> {
 
 try {
   // Each a case `CASES` can name, so CI spreads the file over shards (`ci-gate.mjs`).
-  await runCases([compactAnswers, finishedLines, replyDigest, doors, digestTwins, manyReports, shiver, apexes, apexesKept, plainThreads])
-  console.log("test:orch-comms: compact answers, finished lines, every digest entry's structured twin, bursts past one wake's cards, the Shiver view and its brief line, other Apexes read and messaged, their messages kept across hosts, and plain top-level Threads listed, messaged and continued pass")
+  await runCases([compactAnswers, finishedLines, wholeReports, replyDigest, doors, digestTwins, manyReports, shiver, apexes, apexesKept, plainThreads])
+  console.log("test:orch-comms: compact answers, finished lines, whole reports with what acting on them takes, every digest entry's structured twin, bursts past one wake's cards, the Shiver view and its brief line, other Apexes read and messaged, their messages kept across hosts, and plain top-level Threads listed, messaged and continued pass")
 } finally {
   rmSync(root, { recursive: true, force: true })
 }
