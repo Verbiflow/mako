@@ -5,7 +5,7 @@ import { githubRepositoryUrl } from "./contracts/cloud-threads.js"
 import { existsSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { heavy } from "./base/heavy-packages.js"
-import { CommandGroupLedger } from "./base/command-groups.js"
+import { CommandGroupLedger, ProviderGroups } from "./base/command-groups.js"
 import { stagedAttachmentsFolder } from "./base/host-environment.js"
 import { processKeychain } from "./base/keychain.js"
 import { Admission } from "./base/admission.js"
@@ -80,8 +80,10 @@ export function openCoreBase({ shell, machineLink, trace }: CoreBaseParts) {
   const streams = streamsRoot(records)
   // A turn's checkpoint holds its agent's writes, where the harness waits for Mako before each tool; one for the host.
   const writeHolds = new WriteHolds()
-  // The groups agents' commands lead, kept so the next host ends those an agent left when this one dies (`CommandGroups`).
+  // What providers start in groups of their own ends with them, and is kept so the next host ends what one left when
+  // this one dies (`ProviderGroups`).
   const commandGroups = fixtureDesk ? undefined : new CommandGroupLedger(environment.dataRoot)
+  shell.stopping.groups = new ProviderGroups(commandGroups && { ledger: commandGroups })
   const late: LateParts = {}
   // The person's trust in a project for a harness, kept in their account by repository (`ProjectTrust`): what keeps and
   // reads it is made below, with the account's rules (`late.projectTrust`).
@@ -105,7 +107,6 @@ export function openCoreBase({ shell, machineLink, trace }: CoreBaseParts) {
     streams,
     writeHolds,
     builds: buildGate,
-    ...commandGroups && { commandGroups },
     ...!fixtureDesk && { projectTrust },
   })
   // Agents' commands find what the person's terminal finds: every launch starts from the login shell's PATH, read

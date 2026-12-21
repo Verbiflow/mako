@@ -1,5 +1,4 @@
 import type { ChildProcessWithoutNullStreams } from "node:child_process"
-import type { CommandGroupLedger } from "../base/command-groups.js"
 import type { BuildGate } from "../contracts/build-gate.js"
 import type { DiscoveryProcesses } from "./discovery-process.js"
 import type { ProjectTrust } from "./host.js"
@@ -7,7 +6,6 @@ import type { ToolDelivery } from "./tool-delivery.js"
 import type { WriteHolds } from "./write-holds.js"
 import type { ClientSideConnection, McpServer, SessionConfigOption, SessionNotification } from "@agentclientprotocol/sdk"
 import type { ProviderTurnCause } from "@mako/sessions/provider-turn"
-import type { CommandGroups } from "../base/command-groups.js"
 import type { AccessTier } from "../contracts/access.js"
 import type { JsonObject } from "../contracts/json.js"
 import type { LiveDriverEvent } from "../contracts/live-conversations.js"
@@ -44,8 +42,6 @@ export interface AcpEngineDependencies {
   writeHolds?: WriteHolds
   /** Where a build the agent starts waits for room on the machine (`HarnessContext.builds`). */
   builds?: BuildGate
-  /** Where the groups an agent's commands lead are kept for the next host (`HarnessContext.commandGroups`). */
-  commandGroups?: CommandGroupLedger
   /** Hears, once a session's agent answered `initialize`, whether its system prompt holds Mako's blocks (`ProviderAcpSource.systemPrompt`). */
   instructionsHeld?(conversationId: string, held: boolean): void
   /** Hears that the agent's own trust card trusted a session's folder once it had opened without its files (`AcpFolderTrust`). */
@@ -90,8 +86,6 @@ export interface AcpLive {
   recovering?: boolean
   /** The session's calls the agent reported starting and hasn't ended: a command, a subagent, a search. */
   openCalls: Set<string>
-  /** The groups the agent's commands lead apart from its own, for a source whose commands outlive it (`commandGroups`). */
-  commandGroups?: { groups: CommandGroups; commands: Set<string> }
   /** The subagents the agent's evidence says are working. */
   workingAgents: Set<string>
   /** What the person sent into the running turn that the agent hasn't said anything after yet. */

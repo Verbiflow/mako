@@ -28,6 +28,7 @@ const hostApproved = [
   ["base/windows-helper.ts", "windowsHelperSync", "execFileSync", "the Windows helper's bounded synchronous answer (a folder's trust while a launch resolves its program)"],
   ["base/windows-helper.ts", "windowsHelperLines", "execFile", "the Windows helper's bounded answer, run by whole path; a stop never needs to wait on it"],
   ["base/windows-helper.ts", "windowsUserSid", "execFile", "Windows' whoami by whole path, bounded, where the helper is missing"],
+  ["base/command-groups.ts", "readAsStopping", "execFile", "a bounded ps for what stopped providers left; a stop is when it runs, so it can't be in the stop scope"],
   ["base/process-tree.ts", "taskkillTree", "execFile", "Windows' bounded taskkill of a tree being stopped; a stop is when it runs, so it can't be in the stop scope"],
   ["workspaces/watcher-child-main.ts", "readTable", "execFile", "the watcher child's bounded ps for the host's app looks; it ends with the child, which the host's hostFork owns"],
   ["workspaces/mac-file-events.ts", "startHelper", "spawn", "the watcher child's file events helper, which ends when its input closes with the child, which the host's hostFork owns"],

@@ -15,13 +15,14 @@ const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/
 /**
  * This user's processes whose environment sets `variable`, with its value: on
  * macOS from `ps -E`, which shows the environment of a process its user owns
- * and no other's, and on Linux from `/proc/<pid>/environ`, readable the same
- * way. Elsewhere none.
+ * and no other's, except one of Apple's own programs (`/bin/sleep`), and on
+ * Linux from `/proc/<pid>/environ`, readable the same way. Elsewhere none.
+ * `probe` runs `ps`, for a caller that asks as its host stops.
  */
-export async function markedProcesses(variable: string, signal: AbortSignal): Promise<MarkedProcess[]> {
+export async function markedProcesses(variable: string, signal: AbortSignal, probe: typeof hostProbe = hostProbe): Promise<MarkedProcess[]> {
   if (!NAME.test(variable)) throw new Error(`${variable} is not an environment variable's name`)
   if (onMac()) {
-    const { stdout } = await hostProbe("ps", ["-x", "-E", "-ww", "-o", "pid=,command="], { maxBuffer: 64 * 1024 * 1024, timeout: 5_000, signal })
+    const { stdout } = await probe("ps", ["-x", "-E", "-ww", "-o", "pid=,command="], { maxBuffer: 64 * 1024 * 1024, timeout: 5_000, signal })
     const marked = new RegExp(`(?:^|\\s)${variable}=(\\S+)`)
     const found: MarkedProcess[] = []
     for (const line of stdout.split("\n")) {
@@ -86,8 +87,7 @@ export interface OwnedProcess {
 /**
  * The processes descending from, or sharing a group with, a process the host started for a Session (`owned`), each
  * marked with that Session, as `MAKO_SESSION_ID` marks them: what an agent's shell started, read by lineage
- * (`lineageOf`). Where the environment can't be read (macOS 26 shows no other process's environment to `ps -E`, its
- * user's own included), this is how a run a Thread's shell started is found. The nearest owner wins.
+ * (`lineageOf`). Where the environment can't be read (macOS shows none of its own programs' to `ps -E`), this is how a run a Thread's shell started is found. The nearest owner wins.
  */
 export async function lineageMarked(owned: readonly OwnedProcess[], signal: AbortSignal): Promise<MarkedProcess[]> {
   if (!owned.length || !(onMac() || onLinux())) return []

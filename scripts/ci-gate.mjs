@@ -416,8 +416,10 @@ export const STEPS = [
   [1, "tsx scripts/test-codex-activity.ts"],
   [3, "tsx scripts/test-codex-agent-status.ts"],
   [2, "tsx scripts/test-codex-executable.ts"],
-  // An agent's commands that lead groups of their own (agy's) end when it dies without closing its session (CommandGroups).
+  // An agent's commands that lead groups of their own end when it dies without closing its session (CommandGroups).
   [2, "tsx scripts/test-command-groups.ts"],
+  // What a harness or an MCP server started ends with it: closed, killed, with its host, or at the next host's start.
+  [16, "tsx scripts/test-provider-tree.ts"],
   [2, "tsx scripts/test-command-utf8.ts"],
   [1, "tsx scripts/test-container-runtime.ts"],
   [1, "tsx scripts/test-context-kinds.ts"],

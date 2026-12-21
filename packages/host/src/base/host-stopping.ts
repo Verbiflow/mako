@@ -5,6 +5,7 @@ import { withSliceGate } from "@mako/sessions/slices"
 import { hostSpawn, hostFork, hostCommand } from "./host-command.js"
 import type { ExecutableTrust } from "./executable-trust.js"
 import type { InteractiveGate } from "./interactive-gate.js"
+import type { ProviderGroups } from "./command-groups.js"
 
 /** What a stop says of work it ended that has no words of its own for it. */
 export const HOST_STOPPING_WORDS = "Mako's host is stopping. This request was not completed."
@@ -73,6 +74,8 @@ export class HostStopping {
    * composition gives it one: a liveness check of the host's own child reads it here, with no process listing.
    */
   spawnedAt: ((pid: number) => number | undefined) | undefined
+  /** What this host's providers started, which ends with them. */
+  groups: ProviderGroups | undefined
   /** On Windows, the verdicts on programs this host's launches found (`executable-trust.ts`), once composition makes them. */
   trust: ExecutableTrust | undefined
   /**
@@ -98,13 +101,17 @@ export class HostStopping {
     return () => { this.owners.delete(cancel) }
   }
 
-  /** Starts every cancellation before waiting for any of them. Repeated stops join it. */
+  /** Starts every cancellation before waiting for any of them, what providers run noted first. Repeated stops join it. */
   stop(): Promise<void> {
     if (this.stopped) return this.stopped
     this.controller.abort(new HostStoppingError())
+    const noted = this.groups?.size ? this.groups.readBeforeEnd() : undefined
     const cancelling = [...this.owners].map(async ([cancel, name]) => {
       this.cancelling.add(name)
-      try { await cancel() } catch (cause) { throw new Error(`Could not stop ${name}`, { cause }) }
+      try {
+        if (noted) await noted
+        await cancel()
+      } catch (cause) { throw new Error(`Could not stop ${name}`, { cause }) }
       finally { this.cancelling.delete(name) }
     })
     this.owners.clear()
