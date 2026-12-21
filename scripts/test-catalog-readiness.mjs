@@ -140,6 +140,8 @@ const mocks = {
     export const defaultCatalog = () => s.catalog();
     export const PROTOCOL_VERSION = 31; export const threadIdentity = ref => ref.path;
     export const connectDaemon = () => s.connect();
+    export const daemonSocketPath = () => '/fixture/syncd.sock';
+    export const onDemandCatalogPaths = () => ({ socket: '/fixture/reader.sock' });
     export const daemonMemoryUnsafe = () => false;
     export const MAX_DAEMON_RSS = 1024 * 1024 * 1024;
     export { buildTranscript, transcriptNote, writeTranscript } from ${JSON.stringify(fileURLToPath(new URL("../packages/sessions/dist/transcript-builder.js", import.meta.url)))};

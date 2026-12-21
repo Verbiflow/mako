@@ -1,5 +1,5 @@
 import type { ChildSource } from "@mako/sessions"
-import { connectDaemon, type DaemonClient } from "@mako/sessions/daemon"
+import type { DaemonClient } from "@mako/sessions/daemon"
 import { pagedThread } from "@mako/sessions/paged-thread"
 
 /** A reader nobody asked for this long is let go: one started on demand ends once its last client has. */
@@ -7,6 +7,12 @@ const IDLE_MS = 60_000
 /** A long session's page can be decoded in the reader for seconds, and nothing waits on the writer's read of it; whether a reader is there at all is known sooner. */
 const READ_MS = 30_000
 const PROBE_MS = 3_000
+
+/** The daemon's client and its wire are loaded as a record is first read: most writers read none for hours. */
+async function connect(address: string): Promise<DaemonClient> {
+  const { connectDaemon } = await import("@mako/sessions/daemon")
+  return connectDaemon(address, READ_MS, { probeMs: PROBE_MS })
+}
 
 /**
  * The sessions' records read from the catalog's reader, a process of its own, over the writer's own connection. Through
@@ -61,7 +67,7 @@ export class CatalogPort implements ChildSource {
     if (this.link && this.link.address !== address) this.close()
     if (address === undefined) return Promise.resolve(undefined)
     if (this.link) return this.link.client
-    const link = { address, client: connectDaemon(address, READ_MS, { probeMs: PROBE_MS }) }
+    const link = { address, client: connect(address) }
     this.link = link
     const forget = () => { if (this.link === link) this.link = undefined }
     link.client.then((client) => client.onClose(forget), forget)
