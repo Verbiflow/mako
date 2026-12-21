@@ -176,7 +176,11 @@ export async function openConversationTools({ methods, deviceInventory, publicat
     pullRequestsAs: config.machineAgentFd === undefined ? undefined : () => machinePullRequestsAs(),
     // Each pull request a Thread opens is reported to the person's account, from wherever it runs, so Fix failing checks
     // watches it on every device and in the cloud: this device's watch reports it, a cloud machine with its credential.
-    pullOpened: (conversationId, pull, root) => void reportOpenedPull(conversationId, pull, root).catch((error: Error) => hostWarn("automations", "an opened pull request couldn't be reported to the account", { error: error.message })),
+    // A Fin's is kept current with its base by this host, which has the Fin's checkout.
+    pullOpened: (conversationId, pull, root) => {
+      void reportOpenedPull(conversationId, pull, root).catch((error: Error) => hostWarn("automations", "an opened pull request couldn't be reported to the account", { error: error.message }))
+      void late.conversations?.agents?.upkeep.opened(conversationId, pull, root).catch((error: Error) => hostWarn("agents", "a Fin's pull request couldn't be kept current", { error: error.message }))
+    },
     variables: { projects: projectVariables, asks: variableAsks, onMachine: config.machineAgentFd !== undefined },
     // One lander at a time on a base across the account, on a machine's credential or this device's sign-in; this
     // host's own lease where the account holds none.

@@ -306,7 +306,7 @@ export class FinReports {
       if (owner && closedFinished(owner)) this.deliveries.reopen(owner, "custody of an action")
       if (disposition.kind !== "land") return resolved
       if (!resolved.deduped) this.landings.begun(resolved.action)
-      return { ...resolved, landing: `Mako merges ${target.data.ref} at ${target.data.version} once its checks pass, then resolves this without waking you. You hear at once if it can't: a failed or missing check, a conflict, a requested change, a newer commit, or the merge queue taking it out. Go on with other work; don't wait on it.` }
+      return { ...resolved, landing: `Mako merges ${target.data.ref} at ${target.data.version} once its checks pass, then resolves this without waking you. It takes the base in first where that's needed, and its Fin settles a conflict. You hear at once if it can't: a failed or missing check, a requested change, any other new commit, or the merge queue taking it out. Go on with other work; don't wait on it.` }
     } catch (error) {
       return { refused: "conflict", why: `Disposition changed nothing: ${errorMessage({ error })}` }
     }

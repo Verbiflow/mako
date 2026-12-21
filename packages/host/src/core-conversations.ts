@@ -219,6 +219,16 @@ export async function openCoreConversations({ late, workspaces, controlSessions,
       },
       unqueue: async (pull) => late.movers?.pulls.unqueue(pull) ?? "unknown",
     },
+    pullBases: {
+      get bases() {
+        if (!late.movers) throw new Error("This host is still starting.")
+        return late.movers.pulls.bases
+      },
+      checkoutOf: async (pull) => {
+        if (!late.movers) throw new Error("This host is still starting.")
+        return late.movers.pulls.checkoutOf(pull)
+      },
+    },
     watchCheck: (conversation, tier, onEnd) => late.movers?.appTools?.watchCheck(conversation, tier, onEnd) ?? Promise.resolve(false),
     watchDeviceAsk: (conversation, device, ask, onEnd) => late.remoteControl?.watchAsk(conversation, device, ask, onEnd) ?? Promise.resolve(false),
     checksUnderWay: (conversation) => late.movers?.appTools?.checksUnderWay(conversation) ?? Promise.resolve([]),

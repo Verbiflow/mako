@@ -717,7 +717,8 @@ none after 15m" or "required checks missing after 15m: ci", so a wait on CI
 that never started ends; a review submitted since, by anyone but the author; merged or
 closed, which end any wait) is claimed once per Fin, retained dependency and observation
 (`ThreadStore.claimPullWake`, `agent_pull_wakes`) and delivered to the Fin,
-never its Apex, through `deliver` under a named request as Mako's words
+never its Apex (a conflict with the base goes to the Fin whose branch it is even when another Thread waits, see
+[git.md](git.md#keeping-fins-pull-requests-current)), through `deliver` under a named request as Mako's words
 (the `pull-watch` service actor): one line, "Mako: PR acme/app#371 checks
 settled: 2 failed (lint, e2e). <url>" (`pullWakeNote`). A check GitHub
 skipped (path filters, an `if:`, a draft) settles as its merge rules count
