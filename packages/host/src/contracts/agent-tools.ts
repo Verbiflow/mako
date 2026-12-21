@@ -1035,7 +1035,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
       name: "agents_start",
       description: START,
       fields: {
-        brief: `objective (what and why, where things stand, inputs by path, which ${FIN_WORD} owns what it meets), doneWhen (the checks that say it's done), boundaries (what not to touch, the person's standing rules), output (what its report carries), packet (goal, decisions, rejected alternatives, patterns, sourceRef: inherited by its own ${FIN_WORD}s). Name files, commits and Threads, don't paste them. Mako adds the person's message, your other ${FIN_WORD}s and the shared notes.`,
+        brief: `objective (what and why, where things stand, inputs by path and lines, which ${FIN_WORD} owns what it meets), doneWhen (the checks that say it's done), boundaries (what not to touch, the person's standing rules), output (what its report carries), packet (goal, decisions, rejected alternatives, patterns, sourceRef: inherited by its own ${FIN_WORD}s). Name files, commits and Threads, don't paste them. Mako adds the person's message, your other ${FIN_WORD}s and the shared notes.`,
         name: `Short, unique among your ${FIN_WORD}s.`,
         harness: "A harness id: claude, codex, cursor, grok, opencode, devin or antigravity. Absent: yours. One at its limit is refused, naming what has room.",
         model: "Only from the person's words or a rule, by id or name (\"opus 5.5\"). Absent: their default there.",
@@ -1235,7 +1235,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         by: "ask: when you need the answer, an ISO time or a span such as 2h. Absent: within 4 hours.",
         why: `For steer to an ${APEX_WORD} or named Thread, say what in its current work breaks yours.`,
         reply: "none: needs no reply; failures and questions still reach you.",
-        expects: `answer: you need the ${FIN_WORD}'s answer, not only a result; it's reminded once if it doesn't.`,
+        expects: `answer: you're waiting on the ${FIN_WORD}'s reply itself, not only a result; it's reminded once if it doesn't.`,
         context: "Threads this message refers to, as [{ thread }]: refs, Thread IDs or Fins' names.",
         files: "Paths on this computer that go with the message.",
         note: `One line that holds for every ${FIN_WORD} of this work, later ones too: a rule or a decision. Mako keeps it and tells them.`,
