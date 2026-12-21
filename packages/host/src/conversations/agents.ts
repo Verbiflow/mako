@@ -246,7 +246,7 @@ import { ownWords } from "../contracts/own-words.js"
 import { arrivedFiles, carriedFiles, filesToSend, tooMuchToCarry } from "./sent-files.js"
 import { hostCorrelation, withHostClient } from "../base/host-client.js"
 import { briefGaps } from "./brief-gaps.js"
-import { handoffLines } from "./fin-handoff.js"
+import { fullFinNote, handoffLines } from "./fin-handoff.js"
 import { PeersSaid } from "./peers-said.js"
 import type { ContextRoom } from "./context-room.js"
 import { LeadNotes, notesOfReport, notesOfStart, resultLine } from "./lead-notes.js"
@@ -1276,6 +1276,8 @@ export class Agents implements AgentOperations, ConversationChildren {
   private readonly scopeDrift: FinScopeDrift
   /** When each Fin was last given what its lead's shared notes gained (`notesNews`). */
   private readonly notesHeard = new Map<string, number>()
+  /** Finished Fins whose lead was told how much of their work they still hold (`fullNote`). */
+  private readonly fullTold = new Set<string>()
   /** Conversations told their context is near its harness's compaction, once each time it comes near (`contextNote`). */
   private readonly nearTold = new Set<string>()
   private readonly peersSaid = new PeersSaid()
@@ -2529,6 +2531,15 @@ export class Agents implements AgentOperations, ConversationChildren {
     const news = sharedBlock(notesSince(notes.read(edge.parent), this.notesHeard.get(edge.child) ?? edge.createdAt, `${edge.asked.brief.objective}\n${(edge.asked.touches ?? []).join("\n")}`, `fin:${edge.name}`, message))
     this.notesHeard.set(edge.child, this.now())
     return news
+  }
+
+  /** Said once a Fin, as a send gives one that finished more work of the lead's own choosing (`fullFinNote`): the person's word on who does it stands. */
+  private fullNote(edge: ThreadParent, input: AgentsSendInput): string {
+    if (input.forward || this.fullTold.has(edge.child)) return ""
+    const state = this.stateOf(edge)
+    const conversation = this.conversationOf(edge.child)
+    const note = state.kind === "ended" && state.outcome === "done" && !state.decision && conversation ? fullFinNote(edge.name, this.contextOf(conversation)?.used) : ""
+    return note
   }
 
   /** A question answered, as the shared notes keep it: what was asked and what was decided. */
@@ -5129,10 +5140,12 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (news) text = `${text}\n\n${news}`
     const pictures = pictureNote(attachments)
     if (pictures) text = `${text}\n\n${pictures}`
+    const full = this.fullNote(edge, input)
     const sent = await this.withFiles(request, files, () => this.deliver(edge, request, text, attachments, { kind: "agent", session: SessionIdSchema.parse(apex.session) }, deliver, false, { closes, ...(passedOnGrants ? { passedOn: passedOnGrants } : { refs: attached }), ...(input.reply === "none" && { notification: true }), ...(input.expects === "answer" && input.reply !== "none" && { expects: "answer" as const }) }))
     if ("refused" in sent) return this.refuse(op, sent.refused, sent.why)
     this.heardFrom(apex, edge)
-    const answer: AgentsSent = { child: edge.child, name: edge.name, request, ...sent, ...(closes.length && !sent.deduped && { closes }) }
+    if (full) this.fullTold.add(edge.child)
+    const answer: AgentsSent = { child: edge.child, name: edge.name, request, ...sent, hears: sent.hears + full, ...(closes.length && !sent.deduped && { closes }) }
     this.sent.set(op, answer)
     if (sent.delivery === "steer") this.steered.set(request, { text, attachments })
     if (input.forward) this.routes.forwarded += 1

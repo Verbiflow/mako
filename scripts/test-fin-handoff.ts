@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { AgentsReportInput, AgentsStartInput } from "@mako/host/contracts/agent-tools"
-import { handoffLines, type HandoffFacts } from "@mako/host/conversations/fin-handoff"
+import { fullFinNote, handoffLines, type HandoffFacts } from "@mako/host/conversations/fin-handoff"
 import { AgentsWorld, type Script } from "./lib/agents-world.ts"
 
 /*
@@ -41,6 +41,9 @@ assert.match(handoffLines(facts({ working: true, readable: false }), now).join("
 const long = "word ".repeat(4_000)
 const many = Array.from({ length: 40 }, (_, i) => report(`r${i}`, "done", long, { question: long, note: "n".repeat(400) }))
 assert.ok(handoffLines(facts({ asked: { brief: { objective: long } } as HandoffFacts["asked"], reports: many, answerOf: () => ({ answer: long }), branch: "b", files: Array.from({ length: 90 }, (_, i) => `src/file-${i}.ts`) }), now).join("\n").length < 4_800)
+assert.equal(fullFinNote("parser", undefined), "")
+assert.equal(fullFinNote("parser", 60_000), "")
+assert.match(fullFinNote("parser", 171_900), /172k tokens.*agents_start with context fin:parser/)
 
 const root = mkdtempSync(join(tmpdir(), "mako-fin-handoff-"))
 try {
@@ -73,6 +76,26 @@ try {
   assert.ok(!(await start("codex", "icons", { objective: "Draw the icons" })).includes("fin:measure did the work"))
   assert.ok("refused" in await world.agents.start(lead.caller, { brief: { objective: "Tune it" }, clientKey: "none", cwd: world.root, context: [{ thread: "nobody" }] }))
 
+  // A finished Fin that still holds a lot of its work takes what it's sent, and the answer says once that the next
+  // different task does better on a fresh one; never when the person's own words went to it, nor for one with room.
+  const holds = (name: string, used: number) => {
+    const edge = world.store.edges().children(world.store.journalPlacement(lead.conversation)!.thread).find((each) => each.name === name)!
+    const conversation = world.prompts.find((prompt) => prompt.text.includes(`You're fin:${name}`))!.conversation
+    world.live.observe({ type: "live-session", session: { ...world.live.session(conversation)!, usage: { used, size: 1_000_000 } } })
+    return edge
+  }
+  const send = async (name: string, clientKey: string) => {
+    const sent = await world.agents.send(lead.caller, { to: `fin:${name}`, text: "One more thing.", clientKey })
+    assert.ok(!("refused" in sent), JSON.stringify(sent))
+    await world.settle(300, 20_000, "ignore")
+    return sent.hears
+  }
+  holds("measure", 30_000)
+  assert.ok(!(await send("measure", "s1")).includes("fresh one"))
+  holds("measure", 172_000)
+  assert.match(await send("measure", "s2"), /172k tokens of the work it finished.*context fin:measure/)
+  holds("measure", 180_000)
+  assert.ok(!(await send("measure", "s3")).includes("fresh one"), "once")
   await world.close()
 } finally {
   rmSync(root, { recursive: true, force: true })

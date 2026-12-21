@@ -19,6 +19,9 @@ const EARLIER_RESULTS = 2
 const SETTLED_LINES = 6
 const FILES = 12
 
+/** A context this full, in tokens, costs more to go on with than a fresh Fin costs to start (`docs/access-and-steering.md`). */
+const FULL = 100_000
+
 export interface HandoffFacts {
   name: string
   asked: ThreadParent["asked"]
@@ -66,6 +69,11 @@ export function handoffLines(facts: HandoffFacts, now: number): string[] {
       ? `- For more, agents_read child ${name} gives its report, and thread_history with thread ${name} searches what it did: search for what you need, never read it whole.`
       : `- For more, ask your lead: its history is on another device.`,
   ]
+}
+
+/** What a send's answer adds for a Fin that finished and holds this much of it: the message went, and the next task may do better elsewhere. */
+export function fullFinNote(name: string, used: number | undefined): string {
+  return used === undefined || used < FULL ? "" : ` It still holds ${Math.round(used / 1000)}k tokens of the work it finished: give a different task to a fresh one, agents_start with context fin:${name}.`
 }
 
 function cut(text: string, limit: number): string {
