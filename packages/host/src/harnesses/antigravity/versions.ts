@@ -9,7 +9,7 @@ const MANIFESTS = "https://antigravity-cli-auto-updater-974169037036.us-central1
  * definitions check holds the two to each other. Cloud machines' images install exactly `tested`.
  */
 export const ANTIGRAVITY_VERSIONS: HarnessVersions = {
-  tested: "1.5.32",
+  tested: "1.6.1",
   oldest: "1.5.15",
   interchangeable: {
     from: "1.5.19",
