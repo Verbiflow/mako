@@ -78,15 +78,21 @@ try {
   assert.deepEqual(first.drops, [])
 
   // The history names the same paths, leaves out what it's told to, and says it's complete.
-  let past = await events.since(root, from, [join(root, "node_modules")])
+  let past = await events.since(root, from, [join(root, "node_modules")], 60_000)
   for (let waited = 0; !past.paths.includes(join(root, "src", "many-4999.ts")) && waited < 60_000; waited += 100) {
     await new Promise((resolve) => setTimeout(resolve, 100))
-    past = await events.since(root, from, [join(root, "node_modules")])
+    past = await events.since(root, from, [join(root, "node_modules")], 60_000)
   }
   assert.ok(past.complete)
   assert.ok(past.paths.includes(join(root, "src", "kept.ts")) && past.paths.includes(join(root, "src", "brief.ts")), "a file made and deleted since is named too")
   assert.equal(past.paths.some((path) => path.startsWith(join(root, "node_modules"))), false)
   assert.equal(new Set(past.paths).size, past.paths.length, "each path once")
+
+  // A read of everything the disk remembers is ended when it's told to be, and the next is read as usual.
+  const asked = performance.now()
+  assert.equal((await events.since(root, "1", [], 50)).complete, false, "a read cut short is no whole one")
+  assert.ok(performance.now() - asked < 5_000, "and answers then, not when the system is through")
+  assert.ok((await events.since(root, from, [], 60_000)).complete)
 
   // Replaced by another folder of its name, the root is heard from then on; what changed at the swap isn't known.
   mkdirSync(join(base, "next"))

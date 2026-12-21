@@ -11,7 +11,7 @@ import { OTHER_APPS_DATA } from "../base/other-apps-data.js"
 import { onLinux, onWindows } from "../base/platform.js"
 import { membersOnly, parseTable, PS_ARGS, type RunLeader } from "../base/process-table.js"
 import { isProbe } from "../base/probe-programs.js"
-import { CanaryTestSchema, HISTORY_SCRATCH, HistoryMarkSchema, MAX_EXCLUDED, WatcherRequestSchema, type CanaryTest, type DropReason, type HistoryMark, type HistoryRead, type WatcherReply, type WatcherRequest } from "../contracts/watcher-child.js"
+import { CanaryTestSchema, HISTORY_SCRATCH, HistoryMarkSchema, MAX_EXCLUDED, tooFarBack, WatcherRequestSchema, type CanaryTest, type DropReason, type HistoryMark, type HistoryRead, type WatcherReply, type WatcherRequest } from "../contracts/watcher-child.js"
 
 /*
  * A Mac's folders are heard through Mako's own helper (`MacFileEvents`), which this child runs, and everything else
@@ -221,12 +221,32 @@ async function markNow(): Promise<HistoryMark> {
   }
 }
 
-/** Every path under `folder` changed after `from`; throws when the system dropped events on the way. */
+/** A read of one root still going after this is ended, and the root is lost: whoever asked rescans it. */
+const HISTORY_READ_MS = 10_000
+
+/** Each read is a core of fseventsd's for as long as it lasts, so a start that wakes many checkouts takes turns. */
+const READS_AT_ONCE = 2
+let reads = 0
+const waitingReads: (() => void)[] = []
+async function readInTurn<Value>(read: () => Promise<Value>): Promise<Value> {
+  if (reads >= READS_AT_ONCE) await new Promise<void>((resolve) => waitingReads.push(resolve))
+  else reads += 1
+  try {
+    return await read()
+  } finally {
+    // The next in line takes this one's place; the count goes down only when nobody waits.
+    const next = waitingReads.shift()
+    if (next) next()
+    else reads -= 1
+  }
+}
+
+/** Every path under `folder` changed after `from`; throws when the system dropped events on the way, or took too long. */
 async function changedSince(folder: string, from: HistoryMark, excluded: string[]): Promise<string[]> {
   const mac = fileEvents()
   if (mac) {
-    const found = await mac.since(folder, from.id, excluded)
-    if (!found.complete) throw new Error("The system dropped events of its history")
+    const found = await mac.since(folder, from.id, excluded, HISTORY_READ_MS)
+    if (!found.complete) throw new Error("The system dropped events of its history, or took too long to read it")
     return found.paths
   }
   const file = snapshotFile()
@@ -295,6 +315,8 @@ async function caughtUp(): Promise<boolean> {
 async function since(from: HistoryMark, roots: readonly string[], ignore: readonly string[], exclude: readonly string[], perFolder?: number): Promise<HistoryRead> {
   if (process.platform !== "darwin") throw new Error("The file system's history is read through FSEvents, on macOS only.")
   const started = performance.now()
+  if (tooFarBack(from, await markNow()))
+    return { paths: [], lost: roots.filter((root) => existsSync(root)), ignored: ignore.map(() => 0), caughtUpMs: 0, readMs: 0, ...(perFolder !== undefined && { capped: [], unsent: 0 }) }
   const complete = await caughtUp()
   const caughtUpMs = performance.now() - started
   const paths = new Set<string>()
@@ -314,7 +336,7 @@ async function since(from: HistoryMark, roots: readonly string[], ignore: readon
     const sealed = OTHER_APPS_DATA.map((folder) => join(homedir(), folder)).filter((folder) => folder.startsWith(`${root}/`))
     const excluded = [...sealed, ...exclude.filter((folder) => folder.startsWith(`${root}/`) && !sealed.includes(folder))].slice(0, MAX_EXCLUDED)
     try {
-      for (const path of await changedSince(root, from, excluded)) {
+      for (const path of await readInTurn(() => changedSince(root, from, excluded))) {
         if (paths.has(path)) continue
         const at = folders.size ? ignoredBy(folders, path) : -1
         if (at >= 0) ignored[at]! += 1

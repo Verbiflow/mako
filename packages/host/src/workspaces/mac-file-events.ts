@@ -192,12 +192,17 @@ export class MacFileEvents {
     })
   }
 
-  /** Every path under `folder` changed after `event`; `complete` when the system dropped nothing on the way. */
-  since(folder: string, event: string, excluded: readonly string[]): Promise<{ paths: string[]; complete: boolean }> {
-    return this.ask((id, resolve, reject) => {
+  /**
+   * Every path under `folder` changed after `event`; `complete` when the system dropped nothing on the way. A read still
+   * going after `withinMs` is ended, incomplete: what the system spends on it ends with its stream.
+   */
+  since(folder: string, event: string, excluded: readonly string[], withinMs: number): Promise<{ paths: string[]; complete: boolean }> {
+    let timer: NodeJS.Timeout | undefined
+    return this.ask<{ paths: string[]; complete: boolean }>((id, resolve, reject) => {
       this.reads.set(id, { paths: [], resolve, reject })
+      timer = setTimeout(() => this.send(frame("X", id)), withinMs)
       return frame("H", id, { text: folder }, { text: event }, { texts: excluded })
-    })
+    }).finally(() => clearTimeout(timer))
   }
 
   /** A helper that's gone fails what waits on it by its exit, not by each write. */
