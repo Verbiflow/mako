@@ -95,8 +95,8 @@ A global `mako-control` shell alias is not installed automatically. Use a CLI
 from the same build as the session: mismatched engines refuse explicitly.
 
 On Mac, the task supervisor supplies `mako-control` and `MAKO_CONTROL_SESSION_FILE`
-automatically. Its absolute command path is also in the task instructions for
-shells that replace PATH. The permission-owning host stays in charge. On Linux, a trusted job
+automatically. Its absolute path is in `MAKO_CONTROL_COMMAND`, which the task
+instructions name for shells that replace PATH (on Windows they give the path). The permission-owning host stays in charge. On Linux, a trusted job
 configuration can start the existing non-Electron supervisor:
 
 ```sh

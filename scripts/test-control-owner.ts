@@ -46,13 +46,16 @@ try {
     MAKO_CONTROL_URL: "must-not-leak",
     MAKO_CONTROL_TOKEN: "must-not-leak",
     MAKO_CONTROL_SESSION_FILE: "old",
+    MAKO_CONTROL_COMMAND: "old",
   }
   applyControlEnvironment(env, launch)
   assert.equal(env.MAKO_CONTROL_TOKEN, undefined)
   assert.equal(env.MAKO_CONTROL_URL, undefined)
   assert.equal(env.MAKO_CONTROL_SESSION_FILE, launch.sessionFile)
   assert.ok(env.PATH?.startsWith(launch.bin))
-  assert.ok(controlLine(launch).includes(launch.command))
+  assert.equal(env.MAKO_CONTROL_COMMAND, launch.command)
+  if (process.platform === "win32") assert.ok(controlLine(launch).includes(launch.command))
+  else assert.equal(controlLine(launch), controlLine({ ...launch, command: "/another/start/mako-control" }), "the line stays the same from one start to the next")
   assert.deepEqual(await sessions.processes(), { bindings: { binding: undefined }, spare: undefined }, "a launch starts no worker")
   assert.equal(JSON.parse(await readFile(launch.sessionFile, "utf8")).pid, process.pid, "the session file names its owner, which listens until a worker takes over")
   // Warmed, as a machine's start run ahead warms it: building its servers serves nothing, and the first agent's
@@ -125,7 +128,7 @@ try {
   await sessions.close()
   await assert.rejects(sessions.start("late"), /closing/)
   applyControlEnvironment(env)
-  assert.equal(env.MAKO_CONTROL_SESSION_FILE, undefined)
+  assert.deepEqual([env.MAKO_CONTROL_SESSION_FILE, env.MAKO_CONTROL_COMMAND], [undefined, undefined])
   console.log(
     "Desktop owner: real HTTP MCP persistent bindings, routed cancellation, revoked/failed task refusal, shared worker cleanup and credential isolation"
   )
