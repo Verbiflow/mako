@@ -21,10 +21,19 @@ const GROK_READS = new Set([
   "ask_user_question", "enter_plan_mode", "exit_plan_mode", "get_command_or_subagent_output", "scheduler_list",
 ])
 
+/**
+ * A file Grok passes an MCP call's arguments through, by the names its own tool description teaches
+ * (`/tmp/mcp-call.json`): every Grok session on the computer writes the same ones, and a call reads whatever is there. A
+ * Fin once sent another Fin's report that way (1.0.112, 2026-12-21). The hook for the call itself sees only what was
+ * loaded, never the file, so the write is what's refused.
+ */
+const SHARED_CALL_FILE = /^(?:\/private)?\/tmp\/[^/\s]*mcp[^/\s]*\.json$/i
+const SHARED_CALL_WORDS = "Every Grok session on this computer uses this file name, so a call could send another session's arguments. Pass the arguments in `tool_input`, or write them to a file in $MAKO_THREAD_SCRATCH_DIR."
+
 const HookRun = z.lazy(() => z.object({
   hookEventName: z.string(),
   toolName: z.string().optional(),
-  toolInput: z.object({ command: z.string().optional() }).loose().optional(),
+  toolInput: z.object({ command: z.string().optional(), file_path: z.string().optional() }).loose().optional(),
   cwd: z.string().optional(),
   sessionId: z.string().optional(),
 }))
@@ -52,6 +61,10 @@ export const GROK_CALL_HOOKS: AcpCallHooks = {
   answer(params, thread): JsonObject {
     const run = HookRun.safeParse(params)
     const command = run.data?.toolInput?.command
+    if (run.data?.hookEventName === "pre_tool_use" && run.data.toolName !== "read_file" && SHARED_CALL_FILE.test(run.data.toolInput?.file_path ?? "")) {
+      hostLog("routing", "native call denied", { harness: "grok", tool: run.data.toolName, family: "files", rule: "shared-call-file", session: run.data.sessionId })
+      return { decision: "deny", reason: SHARED_CALL_WORDS }
+    }
     if (!run.success || run.data.toolName !== GROK_SHELL || !command) return {}
     const route = deliveredRoute(thread, routeShellCall(thread, { command, ...run.data.cwd && { cwd: run.data.cwd } }))
     const pre = run.data.hookEventName === "pre_tool_use"
