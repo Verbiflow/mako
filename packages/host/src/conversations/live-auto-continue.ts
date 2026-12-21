@@ -365,7 +365,7 @@ export class LiveAutoContinue {
  * session the Fin had moved to, which refused it on every turn after; its binding kept it, so the Fin's next message
  * met it too. Undefined when none fits: the session goes on as its harness has it.
  */
-export function runningTuning(resident: Resident, heldModels?: (harness: string) => readonly SessionModel[] | undefined): LiveRequest["tuning"] {
+function runningTuning(resident: Resident, heldModels?: (harness: string) => readonly SessionModel[] | undefined): LiveRequest["tuning"] {
   const binding = activeBinding(resident)
   if (!binding) return undefined
   const models = heldModels?.(binding.provider)

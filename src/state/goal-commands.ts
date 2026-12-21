@@ -16,7 +16,7 @@ import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { providers, providerStore } from "@/state/providers"
 
 /** Where the composer would send a message, which is where its `/goal` and `/review` go. */
-export type CommandRoute =
+type CommandRoute =
   | { kind: "conversation"; key: string }
   | { kind: "thread"; ref: ThreadRef }
   | { kind: "tab"; draft: SessionDraft; harness: string }

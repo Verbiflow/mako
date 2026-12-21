@@ -27,7 +27,7 @@ export const MAKO_PINS = [
   { package: "@cursor/sdk", version: "1.6.0", since: "2026-12-12T09:53:23Z", commit: "52b5889a" },
 ] as const satisfies readonly MakoPin[]
 
-export interface MakoPin {
+interface MakoPin {
   package: string
   version: string
   /** The pinning commit's time, as `git log` prints it. */

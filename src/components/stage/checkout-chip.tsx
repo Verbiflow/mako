@@ -3,7 +3,7 @@ import { toast } from "sonner"
 import { DropdownMenu } from "radix-ui"
 import { ArrowUpIcon, CopyIcon, DiffIcon, FolderGit2Icon, FolderOpenIcon, GitBranchIcon, SquareArrowOutUpRightIcon, Trash2Icon } from "lucide-react"
 import { useCurrentCheckout } from "./workspace-git"
-import { workspaceName } from "@/lib/format"
+import { workspaceName, plural } from "@/lib/format"
 import { homeRelative } from "@/lib/skill-matrix"
 import { checkoutSentence, followCheckouts, useCheckoutHead } from "@/state/checkout-heads"
 import { desktop } from "@/state/desktop"
@@ -12,10 +12,6 @@ import { prefsStore } from "@/state/prefs"
 import { removeWorktree } from "@/state/worktrees"
 
 const item = "flex cursor-default items-center gap-2 px-2 py-1.5 outline-none data-[highlighted]:bg-fill-hover"
-
-function plural(count: number, one: string, many: string): string {
-  return `${count} ${count === 1 ? one : many}`
-}
 
 function copy(text: string, what: string): void {
   void navigator.clipboard.writeText(text).then(

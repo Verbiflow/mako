@@ -175,7 +175,7 @@ function withWrap(file: CurrentKeyFile, entry: Wrap): CurrentKeyFile {
   return { ...file, wraps: [...others.slice(Math.max(0, others.length - (MAX_WRAPS - 1))), entry] }
 }
 
-export interface WrappedKeyInput {
+interface WrappedKeyInput {
   /** This process's wrapping keys: what format 2 opens with and is written under. */
   wrapping: WrappingKeys
   /** LEGACY: what opens format 1. */
@@ -194,7 +194,7 @@ export interface WrappedKeyInput {
 /** What a guarded change came to: done, or not run because the key it was given isn't the store's now. */
 export type Guarded<T> = { done: true; value: T } | { done: false }
 
-export interface WrappedKey extends SecretKey {
+interface WrappedKey extends SecretKey {
   /** Read only this binary's existing wrap of a fully migrated store. The caller clears the result. */
   openOwn(): Promise<Buffer | null>
   withLock<T>(work: () => Promise<T>, needsKey?: boolean): Promise<T>
@@ -514,7 +514,7 @@ export function wrappedKey(path: string, { wrapping, safeStorage, migrate, check
   }
 }
 
-export interface HandedKey extends SecretKey {
+interface HandedKey extends SecretKey {
   /** The key held now, checked against the key file; `undefined` when none is held or the held one went stale. */
   current(options?: { fresh?: boolean; id?: string | undefined }): Promise<Buffer | undefined>
   held(): Promise<boolean>

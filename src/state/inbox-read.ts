@@ -17,7 +17,7 @@ export interface ReadEntry {
 /** How many reads are kept: the newest. */
 const KEPT = 60
 
-export const inboxReadStore = createStore<{ entries: readonly ReadEntry[] }>({ entries: [] })
+const inboxReadStore = createStore<{ entries: readonly ReadEntry[] }>({ entries: [] })
 export const useInboxRead = createHook(inboxReadStore)
 
 export function noteRead(entry: Omit<ReadEntry, "readAt">, readAt = Date.now()): void {

@@ -90,7 +90,7 @@ export const STOP_MARKER: StreamDifference = {
  * `order` difference of a steered prompt covers the prompt and every item
  * that moved across it.
  */
-export interface EntryPattern {
+interface EntryPattern {
   type: Entry["type"]
   label?: RegExp
   /** A marker's detail; for a `changed` difference, as the record words it. */

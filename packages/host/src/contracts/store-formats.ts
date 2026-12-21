@@ -8,10 +8,10 @@ import { z } from "zod"
  * and only one older than both leaves it. Settings › Maintenance and the
  * rail say so in one line each, with Update.
  */
-export const SharedStoreSchema = z.enum(["threads", "session-memory", "records", "unread", "outputs", "archive"])
+const SharedStoreSchema = z.enum(["threads", "session-memory", "records", "unread", "outputs", "archive"])
 export type SharedStore = z.infer<typeof SharedStoreSchema>
 
-export const StoreStandingRowSchema = z.lazy(() => z.object({
+const StoreStandingRowSchema = z.lazy(() => z.object({
   store: SharedStoreSchema,
   /** `write`: this build reads and writes it; `read`: a newer Mako changed it and this build only reads it; `refused`: this build can't read it. */
   access: z.enum(["write", "read", "refused"]),

@@ -30,19 +30,19 @@ import { grokProjectDirs, grokTrustsProjectDirs } from "./folder-trust.js"
  * Grok with that import off (`GROK_OWN_PERMISSIONS`), so Grok runs at the tier
  * chosen under its own rules alone.
  */
-export type GrokRuleAction = "deny" | "ask" | "allow"
+type GrokRuleAction = "deny" | "ask" | "allow"
 
-export interface GrokRule {
+interface GrokRule {
   action: GrokRuleAction
   rule: string
   file: string
 }
 
-export interface GrokPermissionPolicy {
+interface GrokPermissionPolicy {
   rules: GrokRule[]
 }
 
-export interface GrokPermissionPaths {
+interface GrokPermissionPaths {
   cwd: string
   home: string
   /** Grok's own folder, `GROK_HOME` or `~/.grok`. */

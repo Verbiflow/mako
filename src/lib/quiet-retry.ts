@@ -4,7 +4,7 @@ import { hostInterruption, HostCallTimeoutError, RuntimeDisconnectedError, isHos
 import { errorMessage, type FailureBoundary } from "@mako/host/contracts/error-message"
 
 /** How long a read or a save waits before it's asked again, once. */
-export const QUIET_RETRY_MS = 1_500
+const QUIET_RETRY_MS = 1_500
 
 /** Electron keeps a timeout's words and sometimes the class name, but loses the prototype. A mutation's
  * unconfirmed answer must never be treated as a read the window can just ask for again. */
@@ -35,7 +35,7 @@ export async function quietly<T>(what: string, work: () => Promise<T>, waitMs = 
 }
 
 /** How a save that didn't go is said: what pressing Try again does, and whether the person's words stay where they typed them. */
-export interface NotSavedOptions {
+interface NotSavedOptions {
   /** The same save again, as the button's one action. */
   retry: () => Promise<void>
   /** The words stay in their field, marked unsaved, rather than going back to what was saved. */

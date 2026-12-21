@@ -103,7 +103,7 @@ const ObservationInfoSchema = z.lazy(() => z.object({
     url: z.string(),
   }),
 }))
-export interface ObservationViewport {
+interface ObservationViewport {
   pageX: number
   pageY: number
   clientWidth: number

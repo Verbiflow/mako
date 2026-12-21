@@ -4,7 +4,7 @@ import { isJsonObject } from "../../base/json-values.js"
 import type { JsonObject, JsonValue } from "../../contracts/json.js"
 
 /** One record Codex appended to a thread's rollout, and where it sits in the file. */
-export type RolloutRecord = {
+type RolloutRecord = {
   record: JsonObject
   /** The record's line, `[from, to)` in bytes, newline included. */
   from: number

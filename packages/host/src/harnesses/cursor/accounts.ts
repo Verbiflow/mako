@@ -44,7 +44,7 @@ function cents(value: JsonValue | undefined): number | undefined {
   return amount === undefined ? undefined : amount / 100
 }
 
-export interface CursorPeriodUsage {
+interface CursorPeriodUsage {
   window: UsageWindow | null
   onDemand: UsageBalance | null
 }

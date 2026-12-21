@@ -1,7 +1,8 @@
 import { z } from "zod"
 import type { PlanEntry, SessionUpdate } from "@agentclientprotocol/sdk"
 import type { AcpDecoderHooks } from "../acp-decoder.js"
-import type { AcpContentValue, AcpToolReading, AcpToolUpdate } from "../acp-tool-details.js"
+import type { AcpToolReading, AcpToolUpdate } from "../acp-tool-details.js"
+import type { JsonValue } from "../json-value.js"
 import type { LiveUpdate } from "../live-content.js"
 import { exclusiveTokens, type HarnessTokens } from "./tokens.js"
 import { defineVocabulary } from "./vocabulary.js"
@@ -138,7 +139,7 @@ const ArgumentsText = z.string().transform((text) => {
 const ProxiedCall = z.lazy(() => z.object({ rawInput: z.object({ ServerName: z.string().trim().min(1), ToolName: z.string().trim().min(1), Arguments: z.union([ArgumentsText, z.json()]).optional() }) }))
 
 /** The tool and input of a call: the MCP tool a `call_mcp_tool` reached, or `undefined` for any other. */
-export function agyProxiedCall(update: AgyCall): { name: string; input?: AcpContentValue } | undefined {
+export function agyProxiedCall(update: AgyCall): { name: string; input?: JsonValue } | undefined {
   if (agyToolName(update) !== "call_mcp_tool") return undefined
   const call = ProxiedCall.safeParse(update).data?.rawInput
   if (!call) return undefined

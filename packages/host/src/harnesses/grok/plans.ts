@@ -17,7 +17,7 @@ import { GROK_QUESTION_METHOD, questionRequest } from "./questions.js"
  * person's `feedback` when they typed some, keeps planning. With no answer
  * Grok cancels the turn.
  */
-export const GROK_EXIT_PLAN_METHOD = "_x.ai/exit_plan_mode"
+const GROK_EXIT_PLAN_METHOD = "_x.ai/exit_plan_mode"
 
 const ExitPlanRequestSchema = z.lazy(() => z.object({
   sessionId: z.string(),

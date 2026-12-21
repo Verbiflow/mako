@@ -4,7 +4,7 @@ import { apexNamedBy } from "@mako/host/contracts/apexes"
  * The automation editor's Goes to and Thread choices (`automation-editor.tsx`), apart from the component so
  * `test-routing-lines.ts` reads them without a window.
  */
-export interface GoesToChoice<T extends string = string> {
+interface GoesToChoice<T extends string = string> {
   value: T
   label: string
   detail: string

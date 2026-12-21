@@ -7,7 +7,7 @@ import { AFTER_MACHINE, type MachineActInput, type MachineActResult, type Machin
 import type { DeviceWake, MachineSetups } from "../usage/index.js"
 import { OnceByKey } from "./once-by-key.js"
 
-export interface MachineToolDeps {
+interface MachineToolDeps {
   /** The conversation a Session's agent runs in here. */
   conversationOf(session: string): string | undefined
   tier(conversationId: string): AccessTier | undefined

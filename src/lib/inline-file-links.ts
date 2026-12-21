@@ -62,7 +62,7 @@ export function inlineFileLinks(node: Element | undefined): string[] {
 }
 
 /** A page's path apart from what its link asks of it (`pageLink`). */
-export interface PageLink {
+interface PageLink {
   path: string
   query?: string
 }

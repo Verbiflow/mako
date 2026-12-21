@@ -13,7 +13,7 @@ export function harnessCloud(host: ProviderHost, provider: string): CloudPlaceme
 }
 
 /** What this Mac can do with the harnesses right now. */
-export interface HarnessAvailability {
+interface HarnessAvailability {
   /** Harnesses whose live driver can start here. */
   live: (provider: string) => boolean
   /** Harnesses whose sessions a headless run can continue here. */

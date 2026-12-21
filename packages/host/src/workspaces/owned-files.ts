@@ -15,7 +15,7 @@ const KEPT_BYTES = 512 * 1024 * 1024
 /** A file larger than this is passed on as its owner answers, never kept. */
 const LARGEST_KEPT = 128 * 1024 * 1024
 
-export interface OwnedFilesOptions {
+interface OwnedFilesOptions {
   /** Where the copies are kept. */
   folder: string
   /** The owner's answer to its own signed URL, as that host serves it to this one; `range` asks for part of it. */

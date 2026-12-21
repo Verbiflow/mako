@@ -9,7 +9,7 @@ import { build } from "esbuild"
 import { z } from "zod"
 import { CodexProvider, ThreadRefSchema, type ThreadRef } from "@mako/sessions"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
-import type { CodexJsonObject } from "@mako/sessions/codex-records"
+import type { JsonObject } from "@mako/sessions/json-value"
 import { ThreadParentSchema, type AgentCaller } from "@mako/host/contracts/agents"
 import { SessionIdSchema } from "@mako/host/contracts/thread-identity"
 import { HostJobs } from "@mako/host/base/host-jobs"
@@ -30,7 +30,7 @@ async function reached(promise: Promise<void>) {
   try { await Promise.race([promise, new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error("native fixture boundary was not reached")), 10_000) })]) }
   finally { clearTimeout(timer) }
 }
-async function fixture(root: string, metadata: CodexJsonObject = guardian): Promise<ThreadRef> {
+async function fixture(root: string, metadata: JsonObject = guardian): Promise<ThreadRef> {
   const id = randomUUID(), path = join(root, ".codex", "sessions", `rollout-2026-11-09T04-29-56-${id}.jsonl`)
   mkdirSync(join(root, ".codex", "sessions"), { recursive: true })
   writeFileSync(path, JSON.stringify({ type: "session_meta", payload: { id, cwd: root, timestamp: new Date().toISOString(), ...metadata } }) + "\n")

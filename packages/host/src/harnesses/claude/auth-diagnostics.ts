@@ -15,7 +15,7 @@ export const CLAUDE_AUTH_LOG = "claude-auth"
  * What the failing store's shape says. `unexplained` includes a provider refusing locally current credentials;
  * it does not establish a sign-out or a refresh-rotation fault.
  */
-export type ClaudeAuthCause =
+type ClaudeAuthCause =
   | "store-unreadable"
   | "signed-out"
   | "cleared"

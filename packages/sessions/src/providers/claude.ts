@@ -72,17 +72,11 @@ import { followCurrentCwd } from "./current-cwd.js"
 import type { Entry } from "../entries.js"
 import { EntrySink, type TurnState } from "../entry-sink.js"
 import { claudeFork } from "./claude-fork.js"
+import { isJsonObject, isStringValue, numberValue, stringValue, type JsonObject, type JsonValue } from "../json-value.js"
 
 const RECORD_TYPES = new Set(CLAUDE_RECORD_TYPES)
 const SYSTEM_SUBTYPES = new Set(CLAUDE_SYSTEM_SUBTYPES)
 const ATTACHMENT_TYPES = new Set(CLAUDE_ATTACHMENT_TYPES)
-
-type ClaudeJsonScalar = boolean | number | string | null
-type ClaudeJsonValue = ClaudeJsonScalar | ClaudeJsonObject | ClaudeJsonValue[]
-
-interface ClaudeJsonObject {
-  [key: string]: ClaudeJsonValue | undefined
-}
 
 interface ClaudeTextContent {
   type: "text"
@@ -147,17 +141,17 @@ interface ClaudeLine {
   isAbortedMidStream: boolean
   message?: ClaudeMessage
   /** The message as saved, which `savedMessage` screens for the shared decoder. */
-  saved?: ClaudeJsonObject
+  saved?: JsonObject
   subtype?: string
   requestId?: string
   /** The `error` of a message Claude Code composed to report an API failure. */
   apiError?: string
   /** A `system` record's own fields. */
-  system?: ClaudeJsonObject
+  system?: JsonObject
   /** An `attachment` record's attachment. */
-  attachment?: ClaudeJsonObject
+  attachment?: JsonObject
   /** The record as saved. */
-  record: ClaudeJsonObject
+  record: JsonObject
   /** The message a rewind continues from, which an explicit `last-prompt` names. */
   rewoundTo?: string
 }
@@ -213,7 +207,7 @@ const VOICE_CALL_HEADER = "[TALK FROM A VOICE CALL - NOT USER INPUT]"
  * build may also have written. Undefined when `holder`'s origin isn't a
  * voice call, or it says nothing.
  */
-function voiceCallNote(holder: ClaudeJsonObject, text: string | undefined): string | undefined {
+function voiceCallNote(holder: JsonObject, text: string | undefined): string | undefined {
   const origin = holder["origin"]
   if (!isJsonObject(origin) || origin["kind"] !== "voice-call") return undefined
   const lines = (text ?? "").split("\n")
@@ -221,26 +215,8 @@ function voiceCallNote(holder: ClaudeJsonObject, text: string | undefined): stri
   return words || undefined
 }
 
-function isString(value: ClaudeJsonValue | undefined): value is string {
-  return Object.prototype.toString.call(value) === "[object String]"
-}
-
-function isJsonObject(
-  value: ClaudeJsonValue | undefined
-): value is ClaudeJsonObject {
-  return Object.prototype.toString.call(value) === "[object Object]"
-}
-
-function stringValue(value: ClaudeJsonValue | undefined): string | undefined {
-  return isString(value) ? value : undefined
-}
-
-function numberValue(value: ClaudeJsonValue | undefined): number | undefined {
-  return Number.isFinite(value) ? Number(value) : undefined
-}
-
 /** Claude's own words on a refusal, then the API's explanation when it gave one. */
-function refusalText(record: ClaudeJsonObject): string | undefined {
+function refusalText(record: JsonObject): string | undefined {
   return (
     [
       stringValue(record["content"]),
@@ -283,11 +259,11 @@ const LEFT_OUT_BLOCKS = new Set(["redacted_thinking", "fallback"])
 interface ScreenedBlocks {
   /** The blocks history reads, as their screen left them. */
   read: { type: string; block: unknown }[]
-  unread: { kind: string; reason: UnreadRecord["reason"]; block: ClaudeJsonValue }[]
+  unread: { kind: string; reason: UnreadRecord["reason"]; block: JsonValue }[]
 }
 
 /** A message's content, each block read by its type's screen, left out, or kept as unread. */
-function screenedBlocks(role: "assistant" | "user", content: ClaudeJsonValue | undefined): ScreenedBlocks | undefined {
+function screenedBlocks(role: "assistant" | "user", content: JsonValue | undefined): ScreenedBlocks | undefined {
   if (!Array.isArray(content)) return undefined
   const screens: Record<string, z.ZodType> = READ_BLOCKS[role]
   const screened: ScreenedBlocks = { read: [], unread: [] }
@@ -325,7 +301,7 @@ function savedMessage(line: ClaudeLine, content: ScreenedBlocks | undefined): SD
   return message as SDKMessage
 }
 
-function parseContentBlock(value: ClaudeJsonValue): ClaudeContentBlock {
+function parseContentBlock(value: JsonValue): ClaudeContentBlock {
   if (!isJsonObject(value)) return { type: "other" }
   switch (stringValue(value["type"])) {
     case "image":
@@ -348,20 +324,20 @@ function parseContentBlock(value: ClaudeJsonValue): ClaudeContentBlock {
   }
 }
 
-function modelName(value: ClaudeJsonValue | undefined): string | undefined {
+function modelName(value: JsonValue | undefined): string | undefined {
   return isJsonObject(value) ? stringValue(value["model"]) : undefined
 }
 
 function parseContent(
-  value: ClaudeJsonValue | undefined
+  value: JsonValue | undefined
 ): ClaudeContent | undefined {
-  if (isString(value)) return value
+  if (isStringValue(value)) return value
   if (!Array.isArray(value)) return undefined
   return value.map(parseContentBlock)
 }
 
 function parseUsage(
-  value: ClaudeJsonValue | undefined
+  value: JsonValue | undefined
 ): SavedUsage | undefined {
   if (!isJsonObject(value)) return undefined
   const usage = ClaudeUsage.parse(value)
@@ -369,7 +345,7 @@ function parseUsage(
 }
 
 function parseMessage(
-  value: ClaudeJsonValue | undefined
+  value: JsonValue | undefined
 ): ClaudeMessage | undefined {
   if (!isJsonObject(value)) return undefined
   return {
@@ -420,13 +396,13 @@ function parseClaudeLine(raw: string): ClaudeLine | null {
   }
 }
 
-function leafOf(value: ClaudeJsonValue | undefined): string | undefined {
+function leafOf(value: JsonValue | undefined): string | undefined {
   const leaf = stringValue(value)
   return leaf && leaf !== NO_LEAF ? leaf : undefined
 }
 
 function forkedFromSession(
-  value: ClaudeJsonValue | undefined
+  value: JsonValue | undefined
 ): string | undefined {
   return isJsonObject(value) ? stringValue(value["sessionId"]) : undefined
 }
@@ -810,7 +786,7 @@ function translator(outputs: KeptOutputs | undefined, sidechain = false, after?:
     command = null
   }
 
-  const system = (line: ClaudeLine, record: ClaudeJsonObject): void => {
+  const system = (line: ClaudeLine, record: JsonObject): void => {
     switch (line.subtype) {
       case "compact_boundary": {
         const metadata = isJsonObject(record["compactMetadata"])
@@ -907,7 +883,7 @@ function translator(outputs: KeptOutputs | undefined, sidechain = false, after?:
   }
 
   /** A prompt or background result Claude took in while a turn ran, recorded only as a queued command. */
-  const queued = (line: ClaudeLine, attachment: ClaudeJsonObject): void => {
+  const queued = (line: ClaudeLine, attachment: JsonObject): void => {
     const type = stringValue(attachment["type"])
     if (type !== "queued_command") {
       if (!ATTACHMENT_TYPES.has(type ?? "")) sink.unread(`attachment ${type ?? "(no type)"}`, "unknown", line.record)

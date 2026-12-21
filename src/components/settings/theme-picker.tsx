@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils"
  * Self-contained: it reads nothing and writes nothing itself, so the desk and the web hand it their own preference, and
  * it sits wherever Settings puts it.
  */
-export interface ThemeProps {
+interface ThemeProps {
   appearance: Appearance | null
   saved: readonly Theme[]
   onChoose: (next: Appearance) => void
@@ -149,7 +149,7 @@ export function ThemePicker({ appearance, saved, onChoose, onSave, onUndo, sideb
 }
 
 /** What lies behind an empty Thread and the glass chrome: today's engraving, its recolourings, and backgrounds of their own. */
-export function BackgroundPicker({ appearance, onChoose }: Pick<ThemeProps, "appearance" | "onChoose">) {
+function BackgroundPicker({ appearance, onChoose }: Pick<ThemeProps, "appearance" | "onChoose">) {
   const current = appearanceBackground(appearance)
   const choose = (background: BackgroundId) => {
     endPreview()

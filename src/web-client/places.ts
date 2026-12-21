@@ -90,7 +90,7 @@ const StartMemorySchema = z.object({
   place: z.string().optional(),
   loadouts: z.record(z.string(), z.object({ project: z.string().optional(), harness: z.string().optional(), model: z.string().optional() })).default({}),
 })
-export type StartMemory = z.infer<typeof StartMemorySchema>
+type StartMemory = z.infer<typeof StartMemorySchema>
 // The old unscoped key may hold another account's project paths. Never adopt it.
 const startKey = (account: string) => `mako:web:start:${account}`
 

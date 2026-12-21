@@ -13,14 +13,14 @@ import { endChildInput, writeChildInput } from "@mako/sessions/child-input"
  * How long the helper holds a sleep for the host (`mako-sleep-watch --hold`). macOS waits at most 30 seconds for an
  * answer; this leaves it room.
  */
-export const SLEEP_HOLD_MS = 25_000
+const SLEEP_HOLD_MS = 25_000
 /** What the hold leaves after the handoff: the answer reaching the helper, and the helper letting the Mac sleep. */
 const ANSWER_MARGIN_MS = 1_500
 /** Restarts after the helper exits on its own: at most this many in `RESTART_WINDOW_MS`, then it's left down. */
 const RESTARTS = 3
 const RESTART_WINDOW_MS = 60_000
 
-export type SleepHandOffOptions = {
+type SleepHandOffOptions = {
   /** The helper's path; undefined where there is none (not a Mac, or a checkout that didn't build it). */
   helper(): Promise<string | undefined>
   /** Whether agents at work go to the cloud as this Mac sleeps: the person's choice, and a Mac able to. */

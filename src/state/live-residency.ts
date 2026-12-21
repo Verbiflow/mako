@@ -10,6 +10,7 @@ import { replaceAcpConversation } from "@/state/acp-state"
 import { subscribeThreadCache, sweepThreadResidency } from "@/state/thread-viewing"
 import { liveToolFinished } from "@mako/sessions/live-content"
 import { ContentWeights, residencyPlan, type ResidencyBudget } from "@mako/host/contracts/residency"
+import { whenIdle } from "@/lib/idle"
 
 /**
  * What this window holds of conversations off screen; see `ResidencyBudget`.
@@ -21,7 +22,7 @@ import { ContentWeights, residencyPlan, type ResidencyBudget } from "@mako/host/
  * The projection a shown conversation renders adds about as much again as its
  * blocks weigh, which this budget leaves room for.
  */
-export const WINDOW_MEMORY: ResidencyBudget = { bytes: 64 * 1024 * 1024, recent: 2 }
+const WINDOW_MEMORY: ResidencyBudget = { bytes: 64 * 1024 * 1024, recent: 2 }
 
 /**
  * What one conversation keeps of its finished turns, the one being read included. Past it, the turns read longest ago
@@ -53,11 +54,6 @@ function inUse(): Set<string> {
   return keys
 }
 
-/** Runs `work` when the window next has nothing to do, so a switch never pays for unloading. */
-function whenIdle(work: () => void): void {
-  if (globalThis.requestIdleCallback) globalThis.requestIdleCallback(work, { timeout: 2_000 })
-  else setTimeout(work, 0)
-}
 
 /** Reconsider residency when content, activity, or the visible panes change. */
 export function watchLiveResidency(budget = WINDOW_MEMORY, conversationBytes = CONVERSATION_MEMORY): () => void {
@@ -161,7 +157,8 @@ export function watchLiveResidency(budget = WINDOW_MEMORY, conversationBytes = C
     }
     if (scheduled) return
     scheduled = true
-    whenIdle(sweep)
+    // When the window next has nothing to do, so a switch never pays for unloading.
+    whenIdle(sweep, { timeout: 2_000 })
   }
   const unsubscribe = acpStore.subscribe(settle)
   const unsubscribePanes = viewerStore.subscribe(settle)

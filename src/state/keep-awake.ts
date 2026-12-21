@@ -8,7 +8,7 @@ import { localWords } from "@mako/protocol/computer-words"
  * (`KeepAwake`) and owns its truth; this keeps the person's choice and what's held, for Settings and the titlebar.
  * Null until read.
  */
-export const keepAwakeStore = createStore<{ state: KeepAwakeState | null }>({ state: null })
+const keepAwakeStore = createStore<{ state: KeepAwakeState | null }>({ state: null })
 export const useKeepAwake = createHook(keepAwakeStore)
 
 export function agentsWorking(agents: number): string {

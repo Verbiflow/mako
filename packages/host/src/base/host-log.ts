@@ -1,12 +1,9 @@
 import { join } from "node:path"
 import { format } from "node:util"
 import {
-  formatLogLine,
-  LOG_MAX_BYTES,
   openProcessLog,
   type ProcessLogOptions,
   type LogFields,
-  type LogFieldValue,
   type LogLevel,
 } from "@mako/sessions/process-log"
 import { hostCorrelation } from "./host-client.js"
@@ -43,25 +40,17 @@ export { scrubSecrets } from "@mako/sessions/process-log"
  * and the person's variables the host holds are masked in every kept line
  * (`maskWritten`).
  */
-export type HostLogLevel = LogLevel
-export type HostLogFieldValue = LogFieldValue
 export type HostLogFields = LogFields
 
-export interface HostLog {
+interface HostLog {
   readonly path: string
-  write(level: HostLogLevel, scope: string, message: string, fields?: HostLogFields): void
+  write(level: LogLevel, scope: string, message: string, fields?: HostLogFields): void
   /** Resolves once every line written so far is on disk. */
   flush(): Promise<void>
 }
 
-export const HOST_LOG_MAX_BYTES = LOG_MAX_BYTES
-
-export const formatHostLogLine = formatLogLine
-
-export type HostLogOptions = ProcessLogOptions
-
 /** Bounded by rotation and kept by days; writes are serialized and never throw: a logging failure must not fail the host. */
-export function openHostLog(path: string, options: HostLogOptions = {}): HostLog {
+export function openHostLog(path: string, options: ProcessLogOptions = {}): HostLog {
   return openProcessLog(path, options)
 }
 
@@ -71,7 +60,7 @@ export function logsRoot(dataRoot: string): string {
 }
 
 export interface HostLogLine {
-  level: HostLogLevel
+  level: LogLevel
   scope: string
   message: string
   fields?: HostLogFields
@@ -157,7 +146,7 @@ export function mirrorConsole(): () => void {
 }
 
 /** A process's log: opened at `path`, kept, and fed by the console. A process installs one. */
-export function installHostLog(path: string, options: HostLogOptions & { budget?: boolean } = {}): HostLog {
+export function installHostLog(path: string, options: ProcessLogOptions & { budget?: boolean } = {}): HostLog {
   const { budget, ...opening } = options
   const log = openHostLog(path, opening)
   keepHostLog(log, { ...budget !== undefined && { budget } })
@@ -179,7 +168,7 @@ function requestFields(fields?: HostLogFields): HostLogFields | undefined {
 }
 
 /** A line written while a call runs names that call, so one request's lines are found together. */
-function say(level: HostLogLevel, scope: string, message: string, fields?: HostLogFields): void {
+function say(level: LogLevel, scope: string, message: string, fields?: HostLogFields): void {
   if (!lines.heard) return
   lines.publish({ level, scope, message, fields: requestFields(fields) })
 }
@@ -213,7 +202,7 @@ export type TraceOutcome = "ok" | "skipped" | "pending" | "held" | "refused" | "
 /** The ids a line names, by their kind: what `mako-host trace` finds a Thread's or a device's lines by. */
 export type TraceIds = Partial<Record<"thread" | "conversation" | "session" | "device" | "project" | "move" | "apex" | "fin", string>>
 
-export interface TracedOutcome {
+interface TracedOutcome {
   /** The area, the line's scope: `settings-sync`, `cloud-history`, `quiet-sessions`. */
   area: string
   /** What it did, a short verb phrase that is the same every time: `publish inventory`. */
@@ -250,7 +239,7 @@ export function logOutcome(traced: TracedOutcome): void {
 }
 
 /** An operation being traced: started now, and ended once, by whichever of its outcomes comes. */
-export interface TraceOp {
+interface TraceOp {
   ok(fields?: HostLogFields): void
   skipped(reason: string, fields?: HostLogFields): void
   held(reason: string, fields?: HostLogFields): void

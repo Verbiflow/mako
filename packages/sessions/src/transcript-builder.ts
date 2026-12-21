@@ -33,6 +33,7 @@ import { describeToolDetails, type AttachmentContent, type ToolDetail } from "./
 import { isReplyEntry, type Entry, type EntryOf } from "./entries.js"
 import { TRANSCRIPT_NOTE_CLOSE, TRANSCRIPT_NOTE_OPEN, withoutMakoFraming } from "./format.js"
 import { localWords } from "@mako/protocol/computer-words"
+import { isJsonObject, stringValue } from "./json-value.js"
 
 export interface TranscriptInput {
   /** The conversation's entries in order, up to the point carried (whole entries, no caps). */
@@ -870,7 +871,7 @@ class Writer {
     const name = entry.name ?? entry.title ?? "call"
     const input = entry.input === undefined ? undefined : parseObject(entry.input)
     const summary = input
-      ? Object.entries(input).map(([key, value]) => `${key}: ${oneLine(textOf(value) ?? JSON.stringify(value)).trim()}`).join("; ")
+      ? Object.entries(input).map(([key, value]) => `${key}: ${oneLine(stringValue(value) ?? JSON.stringify(value)).trim()}`).join("; ")
       : (entry.input ?? "")
     const output = entry.output ? ` → ${plural(lineCount(entry.output), "line")} of output` : ""
     const args = summary ? `: ${clip(oneLine(summary), FOLDED_CALL)}` : ""
@@ -883,7 +884,7 @@ class Writer {
     for (const [key, item] of Object.entries(value)) {
       const label = BARE_KEY.test(key) && !RESERVED_KEYS.has(key) ? key : JSON.stringify(key)
       const file = `${stem}-${safeName(key, 40) || "value"}`
-      const text = textOf(item)
+      const text = stringValue(item)
       if (text !== undefined) {
         if (exceeds(text, PAYLOAD_LIMITS)) lines.push(...this.moved(`${file}.txt`, text, place, `${label}: `))
         else if (/[\r\n]/.test(text)) lines.push(`${label}:`, fence(text))
@@ -984,26 +985,17 @@ function parseObject(text: string): CallArguments | undefined {
   if (!text.trimStart().startsWith("{") || BIG_NUMBER.test(text)) return undefined
   try {
     const parsed = ParsedJson.safeParse(JSON.parse(text))
-    return parsed.success && isFields(parsed.data) ? parsed.data : undefined
+    return parsed.success && isJsonObject(parsed.data) ? parsed.data : undefined
   } catch {
     return undefined
   }
-}
-
-function isFields(value: JsonValue): value is CallArguments {
-  return Object.prototype.toString.call(value) === "[object Object]"
-}
-
-/** A value that is a string, as one. */
-function textOf(value: JsonValue): string | undefined {
-  return Object.prototype.toString.call(value) === "[object String]" ? String(value) : undefined
 }
 
 /** The strings a call's arguments hold, by name: what a diff or place it reported may repeat. */
 function argumentStrings(value: CallArguments): Set<string> {
   const strings = new Set<string>()
   for (const item of Object.values(value)) {
-    const text = textOf(item)
+    const text = stringValue(item)
     if (text !== undefined) strings.add(text)
   }
   return strings

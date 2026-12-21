@@ -19,7 +19,7 @@ export class MoveAccessError extends Error {
   }
 }
 
-export type MoveAccessDeps = {
+type MoveAccessDeps = {
   /** Whether anyone can clone it: GitHub's smart-HTTP refs, read with no credential. */
   isPublic?(url: string): Promise<boolean>
   /** The cloud's answer for a private one; undefined from a cloud that can't say, which then isn't asked. */

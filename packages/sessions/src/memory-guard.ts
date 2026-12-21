@@ -8,9 +8,9 @@ import type { UploadBudget } from "./upload-budget.js"
  * 2026-10-30 a Mac's daemon retired itself twice in six minutes at 512 MB resident with 52 to 106 MB of heap, each
  * time dropping every upload in flight.
  */
-export type MemoryLimits = { heldBytes: number; rssBytes: number }
+type MemoryLimits = { heldBytes: number; rssBytes: number }
 
-export const MEMORY_LIMITS: MemoryLimits = { heldBytes: 256 * 1024 * 1024, rssBytes: 768 * 1024 * 1024 }
+const MEMORY_LIMITS: MemoryLimits = { heldBytes: 256 * 1024 * 1024, rssBytes: 768 * 1024 * 1024 }
 
 /** Samples over a limit in a row, uploads drained, before the guard retires the process. */
 const RETIRE_SAMPLES = 3
@@ -21,8 +21,8 @@ const DRAIN_MOST_MS = 3 * 60_000
 /** At most one forced collection this often, before a sample over a limit is believed. */
 const COLLECT_EVERY_MS = 30_000
 
-export type MemorySample = { rss: number; heapUsed: number; external: number }
-export type MemoryGuardLog = (level: "info" | "warn", message: string, fields: Record<string, number>) => void
+type MemorySample = { rss: number; heapUsed: number; external: number }
+type MemoryGuardLog = (level: "info" | "warn", message: string, fields: Record<string, number>) => void
 
 /**
  * Keeps a process's memory under its limits by shedding load before it ever retires. Each `sample` (every 5 s) weighs

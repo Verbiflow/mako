@@ -1,7 +1,7 @@
 import { KeptResults } from "./kept-results"
 
 /** A piece of a highlighted line: its words and the colour they're drawn in. */
-export interface CodeToken {
+interface CodeToken {
   content: string
   color?: string
 }
@@ -9,7 +9,7 @@ export type CodeLines = CodeToken[][]
 export type HighlightReply = { ok: true; lines: CodeLines } | { ok: false }
 
 /** What tokenizes: a worker in the window, and whatever a test gives. */
-export type Tokenizer = (source: string, language: string) => Promise<CodeLines | null>
+type Tokenizer = (source: string, language: string) => Promise<CodeLines | null>
 
 const SEPARATOR = "\u0000"
 /** About what a long session's code blocks come to; a block's tokens are several times its source. */

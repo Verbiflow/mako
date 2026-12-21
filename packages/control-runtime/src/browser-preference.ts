@@ -12,7 +12,7 @@ const choice = z.lazy(() => z.object({
   name: z.string().min(1).max(100),
   transport: z.enum(["extension", "direct"]).optional(),
 }))
-export type BrowserPreference = z.infer<typeof choice>
+type BrowserPreference = z.infer<typeof choice>
 
 /** One host owns this profile file. Failed writes never publish a new choice. */
 export class BrowserPreferences {

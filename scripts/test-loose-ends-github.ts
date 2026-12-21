@@ -5,7 +5,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
-import { ghAnswer, ghLooseEndsGitHub, GRAPHQL_FLOOR, readPullWaits, type GitHubAnswer, type LooseEndsGitHub } from "@mako/host/workspaces/loose-ends-github"
+import { ghAnswer, type GitHubAnswer } from "@mako/host/git/github-reads"
+import { ghLooseEndsGitHub, GRAPHQL_FLOOR, readPullWaits, type LooseEndsGitHub } from "@mako/host/workspaces/loose-ends-github"
 import { printedLooseEnds, readLooseEnds } from "@mako/host/workspaces/loose-ends"
 
 /**

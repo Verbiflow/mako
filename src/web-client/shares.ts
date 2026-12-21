@@ -1,7 +1,7 @@
 import { SHARES_PATH, ShareAudienceSchema, ShareListSchema, ShareListingSchema, sharePath, type ShareListing } from "@mako/protocol/shares"
 import type { Gateway } from "./gateway"
 
-/** The share calls a desk asks of its host (`mako:shares`, `-share-thread`, `-share-stop`), which a browser asks of its account. */
+/** The share calls a desk asks of its host, which a browser asks of its account. */
 export const SHARE_CALLS: ReadonlySet<string> = new Set(["mako:shares", "mako:share-thread", "mako:share-change", "mako:share-stop"])
 
 /** One share call, answered by the account as the desk's host answers it (`@mako/protocol/shares`). */

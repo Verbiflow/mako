@@ -22,7 +22,7 @@ export function openBoardRow(row: BoardPull | BoardIssue, multi: ReadonlySet<str
 }
 
 /** GitHub's patches as the diff tab draws them; a file GitHub gives no patch for (binary, too large) says so. */
-export function pullDiffs(detail: BoardPullDetail, url: string): GitDiff[] {
+function pullDiffs(detail: BoardPullDetail, url: string): GitDiff[] {
   return detail.files.map((file) => file.patch !== undefined
     ? { path: file.path, binary: false, oldFile: null, newFile: null, preview: { kind: "patch", contents: patchOf(file.path, file.status, file.patch), limited: false, url: `${url}/files` } }
     : { path: file.path, binary: false, oldFile: null, newFile: null, preview: { kind: "unavailable", reason: "GitHub doesn't show this file's changes" } })
@@ -36,7 +36,7 @@ function patchOf(path: string, status: string, hunks: string): string {
 }
 
 /** The tab's one line about the pull request: its state, branch, checks and reviews. */
-export function pullTabNote(row: BoardPull, detail: BoardPullDetail): string {
+function pullTabNote(row: BoardPull, detail: BoardPullDetail): string {
   const failed = detail.checks.filter((check) => check.state === "failed").length
   const running = detail.checks.filter((check) => check.state === "running").length
   const counted = detail.checks.filter((check) => check.state !== "skipped").length

@@ -19,14 +19,14 @@ import type { TranscriptDepth, TranscriptSource } from "@mako/host/contracts/tra
  * while the workbench can retain pinned tabs and two independent panes.
  */
 
-export type ViewerSplit = "right" | "down"
+type ViewerSplit = "right" | "down"
 export type ViewerRenderMode = "source" | "preview"
 
 /**
  * The Session a transcript tab reads: its conversation while that is open
  * here, else its native record. Either can come or go while the tab is open.
  */
-export interface TranscriptOf {
+interface TranscriptOf {
   live?: string
   path?: string
   depth: TranscriptDepth
@@ -160,7 +160,7 @@ export function activeDocument(
  * is gone, so no split is ever left with a blank half under it (seen on 2026-11-11, the transcript squeezed into the
  * top of the window above an empty pane). The same panes when nothing had to go.
  */
-export function shownPanes(documents: Record<string, ViewerDocument>, panes: ViewerPane[]): ViewerPane[] {
+function shownPanes(documents: Record<string, ViewerDocument>, panes: ViewerPane[]): ViewerPane[] {
   let changed = false
   const kept = panes.flatMap((pane) => {
     const tabIds = pane.tabIds.filter((id) => id === AGENT_TAB_ID || id in documents)

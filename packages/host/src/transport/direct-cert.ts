@@ -12,8 +12,8 @@ import { generateKeyPairSync, sign, X509Certificate, randomBytes } from "node:cr
  */
 
 /** A certificate lasts a year, and is made again a month before it ends. */
-export const DIRECT_CERT_DAYS = 365
-export const DIRECT_CERT_RENEW_DAYS = 30
+const DIRECT_CERT_DAYS = 365
+const DIRECT_CERT_RENEW_DAYS = 30
 const DAY_MS = 86_400_000
 
 export type DirectCertificate = { key: string; cert: string; notAfter: number }

@@ -1,6 +1,6 @@
 import { createContext, useContext } from "react"
 
-export interface WorkspaceFocus {
+interface WorkspaceFocus {
   cwd?: string
   title?: string
   identity: string

@@ -23,7 +23,7 @@ import { sessionOf } from "./threads"
 /** What was last listed of each conversation, by its summary's text: a summary is said again only once it changed. */
 export type Listed = ReadonlyMap<string, { text: string; quietSince: number | undefined }>
 
-export interface ListingChanges {
+interface ListingChanges {
   listed: LiveSummary[]
   gone: string[]
   /** What is listed after these changes. */

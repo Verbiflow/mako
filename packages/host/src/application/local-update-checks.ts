@@ -21,16 +21,16 @@ export const UPDATE_CHECKS = {
 export const LEGACY_PERFORMANCE = "test:performance"
 
 /** The standalone suite skips comparisons untouched by the files listed here. */
-export const UPDATE_CHANGED_VARIABLE = "MAKO_UPDATE_CHANGED"
+const UPDATE_CHANGED_VARIABLE = "MAKO_UPDATE_CHANGED"
 
 /** The standalone performance suite allows for measurement noise on a busy machine. */
-export const PERFORMANCE_ALLOWED_VARIABLE = "MAKO_PERFORMANCE_ALLOWED"
+const PERFORMANCE_ALLOWED_VARIABLE = "MAKO_PERFORMANCE_ALLOWED"
 export const UPDATE_PERFORMANCE_ALLOWED = 1.5
 
 /** What an updater built from (`upstream`, `checkout`), for `package-mac.mjs` to stamp as `makoBuild.from`. */
-export const BUILD_FROM_VARIABLE = "MAKO_BUILD_FROM"
+const BUILD_FROM_VARIABLE = "MAKO_BUILD_FROM"
 /** Set to 1 when Mako built the update by itself, stamped as `makoBuild.automatic`. */
-export const BUILD_AUTOMATIC_VARIABLE = "MAKO_BUILD_AUTOMATIC"
+const BUILD_AUTOMATIC_VARIABLE = "MAKO_BUILD_AUTOMATIC"
 
 /** The only variables a build inherits from the host: none of the host's own, or a terminal's, reach the checks. */
 const INHERITED = ["HOME", "PATH", "TMPDIR", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL"]

@@ -117,4 +117,4 @@ export class UploadReservation {
  * and copied for their requests, come to about 110 MB at most. Against a gateway that answers slowly, this is also
  * what sets the pace: the bytes in flight over its answer's time.
  */
-export const UPLOAD_BUDGET_BYTES = 32 * 1024 * 1024
+const UPLOAD_BUDGET_BYTES = 32 * 1024 * 1024

@@ -19,7 +19,7 @@
 export const TIER = { exact: 1000, prefix: 800, word: 600, substring: 400, fuzzy: 200, typo: 100 } as const
 
 /** The most a row's own boost adds: less than the gap between two tiers. */
-export const BOOST_MAX = 90
+const BOOST_MAX = 90
 
 export interface Prepared {
   readonly text: string

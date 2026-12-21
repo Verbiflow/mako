@@ -17,7 +17,6 @@ const YOUR_APEX_THEN = `your ${APEX_WORD}`
 /** How the headers of earlier builds said the same two: read, never written. */
 const LEGACY_FROM: ReadonlyMap<string, string> = new Map([[YOUR_APEX_THEN, YOUR_LEAD], ["your agents", YOUR_FINS]])
 
-/** The header every delivery an agent wrote starts with: the model reads it as an agent's words, never the person's. */
 /** What a digest's hold for its burst's window names as the message it follows (`RequestWake.after`): none, it's Mako's. */
 export const DIGEST_WAITS = "digest"
 /** Digests an Apex takes in a minute, counted as they're sent; one past them waits for the next slot (`LiveDispatch`). */
@@ -74,7 +73,7 @@ export const COLLIDE_BURST_MS = 5_000
 export const COLLIDE_FILES = 3
 
 /** A collision as it's said: who else changed the files (another Fin by name; without one, the Apex), the first few, and how many more. */
-export interface CollisionSaid {
+interface CollisionSaid {
   with?: string
   files: readonly string[]
   more: number
@@ -217,7 +216,7 @@ const EARLIER_SPLIT_WORK = "Split only what's independent and big: pieces that d
  * Fin's brief (`LEAD_BRIEF`) and, shorter, `agents_start`'s description (`START`). Independent pieces in one turn,
  * dependent ones with after, same-file ones together or stacked; then merged in order and checked as a whole.
  */
-export const SPLIT_WORK = `Independent means different files, no decision one needs from another, and separately testable: start those in the same turn, each in its own worktree, naming each one's files in touches. A piece that needs another's output waits with after; one on the same files as another goes in that ${FIN_WORD}, or stacks on its branch (workspace base: its branch) and merges after it. Depth doesn't split: one feature, bug or refactor is one ${FIN_WORD} however long. Breadth does: separate repos, modules, questions, reviews, platforms. When results come back, merge them in after-order, one at a time, running the checks that cover what both touched; after the last, run the whole affected suite yourself or with a verifier ${FIN_WORD}, and only then tell the person it's done. When the person asks for ${FIN_WORD}s, start them as asked.`
+const SPLIT_WORK = `Independent means different files, no decision one needs from another, and separately testable: start those in the same turn, each in its own worktree, naming each one's files in touches. A piece that needs another's output waits with after; one on the same files as another goes in that ${FIN_WORD}, or stacks on its branch (workspace base: its branch) and merges after it. Depth doesn't split: one feature, bug or refactor is one ${FIN_WORD} however long. Breadth does: separate repos, modules, questions, reviews, platforms. When results come back, merge them in after-order, one at a time, running the checks that cover what both touched; after the last, run the whole affected suite yourself or with a verifier ${FIN_WORD}, and only then tell the person it's done. When the person asks for ${FIN_WORD}s, start them as asked.`
 
 /** A scope-drift warning as its Apex's digest says it: another active Fin's declared `touches` were edited outside this Fin's own `touches`. */
 export function scopeDriftLine(drift: { with: string; files: readonly string[]; more: number }): string {
@@ -897,7 +896,7 @@ export function childLine(state: ChildState, now?: number): string | undefined {
  * A quiet Fin's line on its row: how long nothing has come of it, and its last step then. "Quiet 18m · last step: Running
  * npm test, still running". Without `now`, the time is left out (a surface that doesn't tick).
  */
-export function quietRowWords(quiet: { since: number; step?: string; running?: true }, now?: number): string {
+function quietRowWords(quiet: { since: number; step?: string; running?: true }, now?: number): string {
   const time = now === undefined ? "" : stoodFor(now - quiet.since)
   const head = time ? `Quiet ${time}` : "Quiet"
   const step = readableStep(quiet.step)
@@ -918,7 +917,7 @@ export function stoodFor(ms: number): string {
 }
 
 /** A row's time, and the sentence that says what it means. */
-export interface TimeWords {
+interface TimeWords {
   time: string
   title: string
 }
@@ -987,7 +986,7 @@ export const DIGEST_RESTART_HINT = "Fin reports may have arrived around the rest
  * another account or harness ("Docs pass moved to Claude (work)", why under it), or stopped by the person ("Token sweep
  * stopped by you"). A Fin it started or stopped itself is already its own tool row.
  */
-export interface MembershipLine {
+interface MembershipLine {
   label: string
   detail: string
 }

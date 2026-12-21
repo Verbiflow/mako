@@ -1,7 +1,6 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { afterEach, beforeEach, mock, test } from "node:test"
 import { Git } from "@mako/git"
@@ -11,6 +10,7 @@ import type { CloudRepository } from "@mako/host/contracts/cloud-threads"
 import { CloudReadiness, type ReadinessAccount, type ReadinessLedger } from "@mako/host/conversations/cloud-readiness"
 import type { WorkingThread } from "@mako/host/conversations/cloud-handoffs"
 import type { ThreadCheckpoint, ThreadCheckpointInput } from "@mako/host/workspaces/thread-checkpoint"
+import { testScratch } from "./lib/test-scratch.mjs"
 
 /*
  * A Thread in the main checkout keeps its own changes in the cloud as it makes them (`CloudReadiness`): a capture
@@ -54,7 +54,7 @@ const repository: CloudRepository = { url: "https://github.com/octocat/Hello-Wor
 
 function world(options: { roots?: string[]; captureMs?: number; deaf?: boolean; sendMs?: number } = {}) {
   const roots = options.roots ?? ["/project/api"]
-  const dir = mkdtempSync(join(tmpdir(), "mako-checkpoint-trigger-"))
+  const dir = testScratch("mako-checkpoint-trigger-")
   /** What the record of changes holds of the Thread's files, by repository: the test edits it. */
   const journal = new Map<string, string>(roots.map((root) => [root, "v0"]))
   /** What's on disk, which a capture reads: ahead of the journal while a write isn't heard yet. */

@@ -206,12 +206,15 @@ test("a missing listing, missing placement and changed enrollment refuse at dist
   ])
 })
 
-test("another conversation can trigger idle pruning without replacing the selected revision", async t => {
+test("the views' timed weighing lets an idle view go without replacing the selected revision", async t => {
+  // Reads never weigh the views; a timer does, every 30 s after a capture (LiveHistoryReader.pruneLater).
+  t.mock.timers.enable({ apis: ["setTimeout"] })
   const f = fixture(t)
   const first = f.earlier()
   const later = Date.now() + 11 * 60_000
   t.mock.method(Date, "now", () => later)
   f.reader.capture({ ...f.view, session: { ...f.view.session, id: randomUUID() } })
+  t.mock.timers.tick(30_000)
   await assert.rejects(f.read(first), { message: HISTORY_VIEW_EXPIRED })
   assert.equal(f.lines[0]?.reason, "idle")
   assert.equal(f.lines[0]?.goneMs, 0)
@@ -276,6 +279,8 @@ for (const pressure of ["foreground", "memory"] as const)
       const entry = { type: "text" as const, text: "x".repeat(1024 * 1024) }
       f.reader.capture({ ...f.view, session: { ...f.view.session, id: randomUUID() },
         blocks: [...Array.from({ length: 65 }, () => entry), ...f.view.blocks] })
+      // A capture over budget weighs the views on a turn of its own, after what it serves has gone out.
+      await new Promise(resolve => setImmediate(resolve))
     }
     for (let i = 0; i < 12; i++) {
       const before = { ...f.view }

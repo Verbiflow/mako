@@ -33,7 +33,7 @@ export const ENROLLMENT_MARGIN_MS = 10 * 60_000
  * - `parent`: the Thread that started it as a Fin, or the Session it was forked from, isn't this account's.
  * - `shared`: its Thread holds a Session no launch speaks for, or its Session another journal that stays unowned.
  */
-export type KeptReason = "discovered" | "before-enrollment" | "not-here" | "merged" | "conflict" | "not-a-launch" | "parent" | "shared"
+type KeptReason = "discovered" | "before-enrollment" | "not-here" | "merged" | "conflict" | "not-a-launch" | "parent" | "shared"
 
 export interface OwnerProof {
   /** The account key every launch since the sign-in recorded (`journal_accounts.owner`). */
@@ -44,7 +44,7 @@ export interface OwnerProof {
   journalHere(conversation: string): boolean
 }
 
-export interface OwnedLaunch {
+interface OwnedLaunch {
   conversation: string
   session: string
   thread: string

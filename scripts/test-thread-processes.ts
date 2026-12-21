@@ -602,7 +602,7 @@ setInterval(() => {}, 1000)
   assert.match(failedPrepare, /^Preparing this checkout failed \(exit 1\) in [\d.]+ s, so nothing started; it runs again on the next start\. It ran: .+\n\nresolving\nnpm ERR! missing peer/)
   assert.equal(await portListening(toolBase), false)
 
-  // The desk: the same app by folder, for the strip and the terminal dock.
+  // The desk: the same app by folder, for the strip and the Output dock.
   const deskFolder = async (cwd: string, claim: boolean) => {
     const found = await environments.forFolder(cwd, claim)
     return found.environment ? { ...found, environment: { ...found.environment, port: toolBase } } : found

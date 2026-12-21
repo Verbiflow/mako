@@ -11,7 +11,7 @@
 import type { FileMatches } from "./git-workspace-search.js"
 
 /** A folder in a listing, folded through any chain of folders that each hold one folder and nothing else. */
-export interface FileFolderEntry {
+interface FileFolderEntry {
   /** What the row shows: `src` or, folded, `src/components/rail`. */
   name: string
   /** The innermost folder of the chain: the one whose listing opens under it. */

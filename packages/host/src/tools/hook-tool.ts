@@ -15,7 +15,7 @@ import { CREDENTIAL_TEXT } from "./skill-folder.js"
  * proposed with that preview's diff and the file's revision as its base. Approved, the same change is applied only while
  * the file is still that revision (`NativeAuthoring.apply`), so what the card showed is what's written.
  */
-export interface HookToolDeps {
+interface HookToolDeps {
   conversationOf(session: string): string | undefined
   cwdOf(conversation: string): string | undefined
   harnessOf(conversation: string): string | undefined

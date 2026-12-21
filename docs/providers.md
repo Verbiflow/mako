@@ -40,7 +40,8 @@ Every harness's launch, and so every command its agent runs, starts from the per
 agy, OpenCode and Claude Code ran their agents' commands on it: no Homebrew, no `~/.local/bin`, no nvm, and a model
 that found no python3 began every command with its own `export PATH=…`. So a host on a Mac or its own Linux asks
 `$SHELL -i -l -c` for its `PATH` as it starts, as VS Code does, and a launch waits for that reading, the first at most
-10 s; it's read again once a profile file changes. Only `PATH` is taken: a profile exports sign-ins too, and a
+10 s; it's read again once a profile file changes. Launches, sign-in checks and MCP server starts ask several times a
+second while agents work, so one look at the profiles' twenty-odd files answers for a second (`MARKS_MS`). Only `PATH` is taken: a profile exports sign-ins too, and a
 harness's key reaching it would change its account with nobody choosing. Folders the host has that the shell doesn't
 list come first, and Mako's own (a pinned build, Local Control's CLI) are put ahead of all by each launch. A shell that
 fails or runs out of time is logged with why, never with what it printed, and leaves `PATH` as it was. A cloud
@@ -373,8 +374,9 @@ load average, and the person's own work, the busy cores the Fins' own
 processes weren't measured to take, presses only while it leaves fewer idle
 cores than their reserve: on 2026-11-05 six short `git status` at a time
 held this 14-core Mac's load at 18 with 5 cores idle. Every Mako app check holds
-one of the builds capacity keeps room for (`BuildSlots`). A suite started
-directly by a harness shell runs outside those slots. What's shared (the
+one of the builds capacity keeps room for (`BuildSlots`). A build or test run
+an agent starts from its own shell goes through the build lane at its call's
+gate instead (below). What's shared (the
 device's room for Fins, its build slots, a base to land on) speaks one
 vocabulary (`contracts/leases.ts`): a holder, a hold limit, release when the
 work ends, and a line served by priority class, then round robin across
@@ -922,6 +924,62 @@ so a `wait` start and what waits `after` it hold
 (`test:fin-turn-ends`; `AgentsDeps.reportAsks`, which `AgentsWorld` leaves
 off unless a test passes `reportAsks`, so a script of one turn per Fin keeps
 its subject).
+
+### The build lane
+
+Builds several agents start at once are what push a Mac into compression,
+swap and jetsam, not the agents: three `tsgo` type checks held 12.3 GB on a
+36 GB Mac, and agent commands peaked at 8 GB within an hour. So a build or
+test run an agent starts from its shell takes a slot at the call's gate,
+before it runs (`BuildLane`, `conversations/build-lane.ts`). A shell line is a
+build when any of its commands is one `buildProcess` reads as a build, or a
+package's build tool run through its runner (`npx tsc`, `pnpm exec vitest`):
+`buildCommand`.
+
+- **With room nothing waits.** The only build goes without a look at the
+  machine. Past it, a build goes at once while free memory (`freeMemory`:
+  macOS's `kern.memorystatus_level`, Linux's `MemAvailable`), less what each
+  running build may still take before its measured peak
+  (`FinCost.buildMemoryBytes`, less what its processes hold now,
+  `buildBytes`), less a margin of a sixteenth of memory, still holds one more
+  peak (`buildFits`). Builds asking together go in one at a time, each reading
+  the room after the one before took its slot. A machine read short of memory in the last half minute
+  takes no second build. Where free memory can't be read, capacity's build
+  count is the bound. The app checks' slots count as running builds.
+- **Without room it waits, bounded.** It waits in line until a slot frees,
+  a look every 2 s finds room, or 3 minutes pass (`BUILD_WAIT_MOST_MS`), and
+  then runs anyway. Its row says so: "Waiting to run npm run typecheck · for a
+  build slot · 2 running" (`build-wait`).
+- **One slot per call tree.** A conversation that holds a slot passes again at
+  once, so a build that runs a build, a subagent's build or a second call of
+  the same turn takes no second slot and never waits on its own.
+- **Released when the call ends.** A post hook, or the stream's finished
+  command for a harness without one (Codex), frees the slot; a slot whose end
+  is never heard frees after 15 minutes. A build sent to the background frees
+  its slot when its call returns, and the memory it holds is what the next
+  look reads.
+
+Each harness's way in says how long its hook may be held, so a wait always
+ends before the harness gives up on Mako: Claude's in-process PreToolUse
+callback (timeout 200 s), Codex's, Devin's and agy's command hooks before a
+call (`curl -m 200`, posting to `/calls/<event>?wait=180000`; Codex gives a
+PreToolUse hook 600 s by default), OpenCode's plugin (OpenCode sets no timeout
+of its own), Grok's `pre_tool_use` client hook over ACP (200 s), and any ACP
+agent's permission ask before a command (`kind: "execute"`), whose allowed
+answer waits. Cursor's shell runs inside its SDK's child process, which has no
+hook that can wait, so its builds aren't gated.
+
+`npm run test:build-lane` holds the rule and the waits on a fake machine and
+clock. `scripts/prove-build-lane-live.ts` runs three real Claude Code CLIs
+through Mako's driver against the scripted model, each type checking its own
+scratch checkout at once: `alone` measures one check, `room` lets the lane
+read this machine, and `short` a stand-in with a given room to spare. On a
+36 GB Mac with room, all three started at once and held 10.4 GB together; with
+room for two, the third waited 37 s for a slot and the three held 8.6 GB at
+most. `scripts/prove-antigravity-hooks-live.ts` holds a build on real agy
+through Mako's conversation server while the lane finds no room: its hook
+waited 16 s, past the 8 s agy's hooks once had, and the build ran once room
+freed.
 
 A wait armed by a Fin records the request that armed it (`originRequest`).
 When that turn completes without a report, Mako keeps the wait's description
@@ -2956,8 +3014,7 @@ record will have until it lands; its notifications keep only what no record
 holds: status, errors, usage, notices, approvals and the driver's effects. A
 command its sandbox refused (no item in 0.159.3) and a code cell's MCP
 calls (no response item) draw from their records like any call
-(`refused-command.json`, `code-mode.json`,
-`docs/audits/2026-10-12/codex-one-decoder`).
+(`refused-command.json`, `code-mode.json`).
 
 A marker about the harness's setup rather than the current turn (an MCP
 server that didn't start, a configuration warning, an imported setting, a
@@ -3263,7 +3320,49 @@ the run-to-run spread larger than the difference. The work agy does is the same:
 `agy acp` instead of under a worker, and a process's life is still its conversation's, so the Agent Platform
 process-age limit (`AGENT_PLATFORM_LIFETIME`) is unchanged.
 
-**OpenCode** runs one `opencode serve --stdio` per conversation. OpenCode migrates its database as a server starts,
+**OpenCode** from 2.5.1 runs a person's conversations on shared `opencode serve --stdio` servers (`OpenCodePool`):
+one per build and account settings (the environment left once the conversation's own values are taken out), one
+conversation per folder on each, at most 8 folders. A second conversation in a folder a server already hosts, a resume
+moved into one, or another account or tier gets a server of its own, so two conversations never share a folder's
+plugin or MCP state. Everything that is one conversation's stays outside the server's environment: its grant, tier
+gate, primer, Thread values and shell environment live in the host's relay (`opencode/relay.ts`), a loopback listener
+the plugin each folder loads (`opencode/pool-plugin.ts`) asks before a turn's context is built (the folder's
+instruction files and the primer), before a shell starts (the server's environment is replaced by the
+conversation's) and before and after each tool (forwarded to that conversation's own gate with its own token, a
+shell's call held as long as a build may wait for room, as its own server's plugin lets it). The
+relay answers a plugin only with that server's token and only for the folder it registered, and only about the
+session the conversation opened there or one of its subagents, found through the session's parents; a session from
+another folder is refused. The token goes to the plugin through a file only the person's user can read, in a
+private temporary folder, which the plugin reads once and deletes; it is never in the server's arguments or
+environment. OpenCode's own server password is still in its environment, as it is with a server per conversation,
+because OpenCode reads it from nowhere else: any process of the same user can read it with `ps -E` either way, and
+it opens OpenCode's API, not the relay. The plugin fails closed: a tool call it can't check is refused, and a folder
+whose plugin doesn't report all three hooks within 30 s, or an older build, gets one server per conversation as
+before. One event stream per server is routed to each conversation by its session tree and folder
+(`OpenCodeEventRoute`). Leaving interrupts the conversation's turn, removes the MCP servers it added and frees the
+folder; a server nobody runs on stays 30 s for the next one, and ends with the host. A conversation whose stream or
+stop can't be trusted leaves, and its server takes nobody new and closes once the rest have left. A crash ends every
+conversation on it, and each resumes on a new server. `npx tsx scripts/prove-opencode-pool-live.ts --opencode
+<opencode>` proves this on the real build against the scripted model, with a person's stdio MCP server configured:
+an agent's shell, its subagent and a Code Mode call each read the server's environment and process list, look for the
+token file and call the relay as the other folder's conversation, and all of it fails; values, instructions and
+events stay each conversation's; a subagent is asked at the parent's tier; a resume into a hosted folder gets its own
+server; a crash resumes both conversations on one new server; and a plugin too slow to report falls back.
+
+`--one-home` runs the bench's conversations as one person's are, in one home and one folder each. On 2.5.1,
+2026-12-20, on a loaded machine (load average 12–24 on 14 cores):
+
+| Conversations | Footprint at rest | After 10 turns | RSS at rest | Processes | CPU seconds to open | Open, median | Resume |
+|---|---|---|---|---|---|---|---|
+| 4, a server each | 659 MB | 702 MB | 1,295 MB | 4 | 4.0 | 2.02 s | 1.11 s |
+| 4, shared | 233 MB | 264 MB | 410–423 MB | 1 | 1.5–1.6 | 1.64–2.09 s | 0.29–0.46 s |
+| 8, a server each | 1,359 MB | 1,488 MB | 1,895 MB | 8 | 8.6 | 3.44 s | 1.11 s |
+| 8, shared | 272–290 MB | 323–337 MB | 507–543 MB | 1 | 2.4–2.5 | 3.30–3.58 s | 0.42–0.55 s |
+
+Turn medians were 0.35 s against 0.29–0.41 s shared at 4, and 0.49 s against 0.53 s at 8. Opening isn't faster:
+each conversation still waits for its folder's plugin to load and report.
+
+OpenCode migrates its database as a server starts,
 without a lock, so servers started at once against a database that doesn't exist yet fail: 8 at once in a new home
 lost 2 to 6 of them in every run on 2.5.1 (2026-12-20), each exiting with code 1 on "table `account_state` already
 exists". Once one server had started there, 8 at once started every time. So the first start of a build against a

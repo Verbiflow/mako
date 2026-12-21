@@ -63,7 +63,7 @@ export async function diagnosticsMain(argv: string[]): Promise<void> {
       return
     }
     case "corrections": {
-      const reading = readCorrections(dataRoot, until - sinceSpan(values.since, WEEK), until)
+      const reading = await readCorrections(dataRoot, until - sinceSpan(values.since, WEEK), until)
       return print(reading, `${reading.count} correction${reading.count === 1 ? "" : "s"} since ${reading.since}${reading.threads.length ? `\n${reading.threads.map((each) => `${each.count}  ${each.conversation}`).join("\n")}` : ""}`)
     }
     case "friction": {

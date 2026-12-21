@@ -2,7 +2,7 @@ import type { OpenCode } from "@opencode/client"
 import type { SessionModel } from "@mako/sessions/settings"
 
 /** What the probe asks of a server's API: the sessions it has running. */
-export interface OpenCodeServerApi {
+interface OpenCodeServerApi {
   session: Pick<ReturnType<typeof OpenCode.make>["session"], "active">
 }
 
@@ -38,15 +38,16 @@ export class OpenCodeFirstStarts {
 }
 
 /** A server's place among this host's, from its spawn. */
-export interface OpenCodeServer {
+interface OpenCodeServer {
   /** Its API is up, so it can say what it runs. */
   answers(api: OpenCodeServerApi): void
   exited(): void
 }
 
 /**
- * The `opencode serve --stdio` processes this host runs: one per open
- * conversation, and one while it reads the model catalog. They publish no
+ * The `opencode serve --stdio` processes this host runs: shared ones
+ * (`OpenCodePool`), one per conversation that can't share, and one while it
+ * reads the model catalog. They publish no
  * service registration, so the activity probe asks each what it is running
  * instead of counting it as an executor it can't see into, which would hold
  * every other OpenCode session from waking while any one is open.

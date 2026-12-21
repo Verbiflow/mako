@@ -62,7 +62,7 @@ interface Desktop {
   update?: UpdateState
 }
 
-export interface DesktopChannelOptions {
+interface DesktopChannelOptions {
   /** The attached desktop's updater moved, or the desktop that had one left (nothing). */
   updated?(state: UpdateState | undefined): void
   /** The person took over a window an agent drives, or pressed Stop or Resume on its bar. */

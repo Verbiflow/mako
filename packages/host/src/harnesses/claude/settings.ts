@@ -53,13 +53,6 @@ export function claudeDiscoveryControl(stream: DiscoveryStream) {
   }
 }
 
-const SettingsResponseSchema = z.lazy(() => z.object({
-  type: z.literal("control_response"),
-  response: z.object({
-    subtype: z.literal("success"),
-    response: EffectiveSettingsSchema,
-  }),
-}))
 /**
  * Why Claude Code refused to switch to a model it listed, in the picker's
  * words, or undefined when only its check with Anthropic's API failed
@@ -84,8 +77,4 @@ export const ClaudeEffectiveSettingsSchema = EffectiveSettingsSchema.transform(
         settings.effective.fastModePerSessionOptIn !== true,
     }
   }
-)
-
-export const ClaudeSettingsResponseSchema = SettingsResponseSchema.transform(
-  (envelope) => ClaudeEffectiveSettingsSchema.parse(envelope.response.response)
 )

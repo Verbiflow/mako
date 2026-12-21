@@ -48,7 +48,7 @@ export function apexOnScreen(state: AcpState, conversation?: string): string | u
 export function useAgentsLabel(conversation?: string): string {
   return useRailAcp((state) => (apexOnScreen(state, conversation) ? OVERVIEW_LABEL : AGENTS_LABEL))
 }
-export const OVERVIEW_LABEL = "Overview"
+const OVERVIEW_LABEL = "Overview"
 export const AGENTS_LABEL = "Agents"
 
 /** Agents has its row while there is anyone to show: a quiet Session has no use for it, and the composer's chip says the same. */
@@ -107,4 +107,4 @@ export function agentsChipReading(state: AcpState) {
 }
 
 /** Harness marks the chip shows at most, overlapped. */
-export const SHOWN_MARKS = 3
+const SHOWN_MARKS = 3

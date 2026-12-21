@@ -4,6 +4,7 @@ import type { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
 import { ENTRY_HEADER_BYTES, HASH_BYTES } from "./record-chunks.js"
 import { droppable, intentStanding, IntentRowSchema, type IntentRow, type IntentStanding } from "./record-intents.js"
+import { hasTable } from "./record-rows.js"
 
 /**
  * Chunks no version names, found and judged. Three things leave them:
@@ -52,12 +53,12 @@ export type OrphanVerdict =
 export const DROPPED_VERDICTS: ReadonlySet<OrphanVerdict> = new Set(["forgotten", "abandoned", "unnamed"])
 
 /** A chunk's verdict, and why, in words for the readout. */
-export interface OrphanJudgement {
+interface OrphanJudgement {
   verdict: OrphanVerdict
   reason: string
 }
 
-export interface OrphanChunk extends OrphanJudgement {
+interface OrphanChunk extends OrphanJudgement {
   hash: Buffer
   pack: number
   offset: number
@@ -75,10 +76,6 @@ const CandidateSchema = z.lazy(() => z.object({
 }))
 const ChunksSchema = z.lazy(() => z.object({ chunks: z.instanceof(Uint8Array) }))
 const CountSchema = z.lazy(() => z.object({ n: z.number() }))
-
-export function hasTable(db: DatabaseSync, name: string): boolean {
-  return Boolean(db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name))
-}
 
 /** Each intent with its standing, as this process can prove it. */
 export async function intentStandings(db: DatabaseSync, folder: string, now = Date.now()): Promise<Map<number, { row: IntentRow; standing: IntentStanding }>> {
@@ -210,7 +207,7 @@ export function pendingTrim(folder: string): TrimRecord | null {
  * entries dropped at its end. Captures append only to the newest pack, so
  * that's the only tail compaction never reaches.
  */
-export interface PackTail {
+interface PackTail {
   pack: number
   size: number
   /** Where its last indexed entry ends: what it's trimmed to. */
@@ -240,7 +237,7 @@ export function trimBlocker(standings: ReadonlyMap<number, { row: IntentRow; sta
   return null
 }
 
-export interface PackSpace {
+interface PackSpace {
   pack: number
   bytes: number
   /** Bytes of the entries the index names. */
@@ -248,7 +245,7 @@ export interface PackSpace {
 }
 
 /** Each pack's size against what the index names in it: the rest is dropped entries awaiting compaction and tails a write cut short left. */
-export function packSpace(db: DatabaseSync, folder: string): PackSpace[] {
+function packSpace(db: DatabaseSync, folder: string): PackSpace[] {
   const live = new Map(z.object({ pack: z.number(), live: z.number() }).array().parse(db.prepare(`SELECT pack, sum(stored) + count(*) * ${ENTRY_HEADER_BYTES} AS live FROM chunks GROUP BY pack`).all()).map((row) => [row.pack, row.live]))
   return packFiles(folder).map((file) => ({ ...file, live: live.get(file.pack) ?? 0 }))
 }

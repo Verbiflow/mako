@@ -228,7 +228,7 @@ export class GrokChildren {
 }
 
 /** The folder Grok names a working directory by: its URL encoding, with `!'()*` escaped too. */
-export function grokFolderName(cwd: string): string {
+function grokFolderName(cwd: string): string {
   return encodeURIComponent(cwd).replace(/[!'()*]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`)
 }
 

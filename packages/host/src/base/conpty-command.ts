@@ -4,7 +4,7 @@ import { windowsLaunch } from "./windows-launch.js"
 
 /**
  * A program under a pseudo-terminal on Windows, where there is no `script`: Node runs a small bridge that starts it in
- * a ConPTY through node-pty, the terminal daemon's own, and passes its screen to stdout and stdin to its keyboard, so
+ * a ConPTY through node-pty and passes its screen to stdout and stdin to its keyboard, so
  * whoever spawned the bridge reads and writes it as it would `script`. A batch file is started as `windowsLaunch` says.
  */
 const BRIDGE = `
@@ -20,7 +20,7 @@ term.onExit(({ exitCode }) => process.exit(exitCode ?? 0))
 `
 
 /** A program to start, with its words and environment. */
-export interface ConptyCommand {
+interface ConptyCommand {
   executable: string
   args: string[]
   env: NodeJS.ProcessEnv

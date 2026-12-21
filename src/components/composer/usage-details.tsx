@@ -2,7 +2,7 @@ import { useHarnessIdentity } from "@/lib/harness-label"
 import { ChevronRightIcon } from "lucide-react"
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import { CompactionControl } from "./compaction-control"
-import { formatUsd, formatTokens } from "@/lib/format"
+import { formatUsd, formatTokens, upperFirst } from "@/lib/format"
 import { formatPercent } from "@mako/sessions/amount-shares"
 import { harnessLabel } from "@/lib/harness-label"
 import type { Capability, ContextBreakdown, ContextCategory, HarnessUsage, LiveRequest, LiveSessionUsage, TokenCounts } from "@/lib/types"
@@ -159,7 +159,7 @@ function AccountWindows({ harness }: { harness: string }) {
     <section className="flex flex-col gap-2 px-3 pt-1 pb-2.5" data-account-windows={account.name}>
       <div className="flex items-baseline justify-between gap-2">
         <span className="text-ui">{several ? accountLabel(account) : "Plan"}</span>
-        {usage.plan ? <span className="text-label text-faint">{usage.plan.charAt(0).toUpperCase() + usage.plan.slice(1)}</span> : null}
+        {usage.plan ? <span className="text-label text-faint">{upperFirst(usage.plan)}</span> : null}
       </div>
       {windows.map((window) => (
         <UsageMeter key={`${window.windowMinutes}:${window.scope ?? ""}`} window={window} now={now} layout="stack" />
@@ -408,7 +408,7 @@ const FINS_NAMED = 6
  * the whole by model. From what the host holding them has in memory: a Fin it holds no spend of is counted as not yet
  * counted, never read in for this.
  */
-export function WithFins({ conversationId, spend: given }: { conversationId: string; spend?: ThreadSpend }) {
+function WithFins({ conversationId, spend: given }: { conversationId: string; spend?: ThreadSpend }) {
   const read = useThreadSpend(conversationId, !given)
   const spend = given ?? read
   return spend ? <FinsSpend spend={spend} /> : null

@@ -279,7 +279,7 @@ async function attemptSend(
  * first in line while the session opens). The host holds a steer for a starting turn and gives it to the run once it
  * starts (`LiveActions.turnAt`), so a steer sent in that window is never turned into a later message.
  */
-export function steerableTurn(conversation: Pick<LiveAcpConversation, "session" | "requests">): string | undefined {
+function steerableTurn(conversation: Pick<LiveAcpConversation, "session" | "requests">): string | undefined {
   const { status } = conversation.session
   if (status === "failed" || status === "closed") return undefined
   const running = conversation.requests?.find((request) => request.status === "dispatching")

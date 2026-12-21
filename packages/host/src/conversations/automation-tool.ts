@@ -31,7 +31,7 @@ export interface AutomationToolApi {
   memory?(conversation: string, text?: string): Promise<{ text: string; at?: number; gate?: JsonValue } | { refused: string }>
 }
 
-export interface AutomationToolDeps {
+interface AutomationToolDeps {
   /** The conversation a Session's agent runs in here. */
   conversationOf(session: string): string | undefined
   tier(conversationId: string): AccessTier | undefined

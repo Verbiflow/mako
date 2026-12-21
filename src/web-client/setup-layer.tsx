@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useState } from "react"
 import { ThreadSetup } from "@/components/setup/setup-page"
 import { activeAcp, useAcp } from "@/state/acp"
 import { setSetupSource } from "@/state/setup"
@@ -12,6 +12,7 @@ import { closeSetup, setupOpenStore, useSetupOpen } from "./setup-open"
 import { useThreadSetupPlace } from "./setup-thread"
 import { WebSideRail } from "./side-rail"
 import { useDeskSideLeaving } from "./desk-side-leaving"
+import { useLeavesWithPlace } from "./side-layer"
 
 /**
  * Setup in the right rail of a laptop's browser, as the desktop's side panel draws it: the Thread on screen's place, its
@@ -39,11 +40,7 @@ export function SetupLayer({ place, onAll }: { place: string | undefined; onAll:
     const stops = [reviewOpenStore.subscribe(away), filesOpenStore.subscribe(away), agentsOpenStore.subscribe(away)]
     return () => stops.forEach((stop) => stop())
   }, [])
-  const was = useRef(place)
-  useEffect(() => {
-    if (was.current !== place) closeSetup()
-    was.current = place
-  }, [place])
+  useLeavesWithPlace(place, closeSetup)
   // Kept on screen while the right rail slides away with it (`desk-side.tsx`).
   const sideLeaving = useDeskSideLeaving()
   const [showing, setShowing] = useState(false)

@@ -14,7 +14,7 @@ export type BackgroundCall =
   | { starts: BackgroundWork; handle?: string }
   | { acts: BackgroundAct; on: BackgroundWork | "either"; handles: string[]; over?: true }
 
-export interface BackgroundSource {
+interface BackgroundSource {
   harness?: string
   /** The tool that ran: a wrapper's inner tool where there is one. */
   name: string

@@ -98,7 +98,7 @@ export const CodexReviewOutputSchema = z.lazy(() => z.object({
   overall_explanation: z.string().default(""),
 }))
 
-export type CodexReviewOutput = z.infer<typeof CodexReviewOutputSchema>
+type CodexReviewOutput = z.infer<typeof CodexReviewOutputSchema>
 
 export function codexReviewReport(output: CodexReviewOutput): ReviewReport {
   return report(output.overall_explanation, output.findings.map((entry) => finding({
@@ -112,7 +112,7 @@ export function codexReviewReport(output: CodexReviewOutput): ReviewReport {
 }
 
 /** Codex's `REVIEW_FALLBACK_MESSAGE`: the review ended with nothing to show. */
-export const CODEX_REVIEW_FALLBACK = "Reviewer failed to output a response."
+const CODEX_REVIEW_FALLBACK = "Reviewer failed to output a response."
 const CODEX_HEADERS = new Set(["Full review comments:", "Review comment:"])
 const CODEX_ITEM = /^- (.*) — (.+):(\d+)-(\d+)$/
 

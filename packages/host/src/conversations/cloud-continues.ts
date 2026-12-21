@@ -10,7 +10,7 @@ import { localWords } from "@mako/protocol/computer-words"
 /** How long a follow is held open at the account at most: within a request's own time here (`REQUEST_MS`, 15 s). */
 const HOLD_MS = 12_000
 
-export interface CloudContinuesOptions {
+interface CloudContinuesOptions {
   /** The account as this Mac's signed-in device asks it; undefined when signed out. */
   account(): Pick<CloudAccount, "askContinue"> | undefined
   /** The account's row for a conversation another device has, as its list says it now. */

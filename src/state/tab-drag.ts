@@ -16,7 +16,7 @@ import { viewerStore, type PaneSession, type PaneSide } from "@/state/viewer"
 export type DropSide = PaneSide | "center"
 
 /** Where a drag would land: a side of a pane, or the composer, for a sidebar row it can reference. */
-export type DropZone = { paneId: string; side: DropSide } | { composer: true } | { apex: string }
+type DropZone = { paneId: string; side: DropSide } | { composer: true } | { apex: string }
 
 interface TabDrag {
   /** Absent for a sidebar row: its Thread opens on press, and the drop takes the Session that opened. */
@@ -31,7 +31,7 @@ interface TabDrag {
   movable?: boolean
 }
 
-export const tabDragStore = createStore<{ drag: TabDrag | null; zone: DropZone | null }>({ drag: null, zone: null })
+const tabDragStore = createStore<{ drag: TabDrag | null; zone: DropZone | null }>({ drag: null, zone: null })
 export const useTabDrag = createHook(tabDragStore)
 
 /** Movement before a press becomes a drag, so a click stays a click. */

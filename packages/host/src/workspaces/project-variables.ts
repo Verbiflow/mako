@@ -23,7 +23,7 @@ import { recipeProjectKey } from "./recipe-approvals.js"
  */
 
 /** Which project's or Thread's variable a removal names, beside its scope. */
-export type VariableWhere = { repository?: string; thread?: string }
+type VariableWhere = { repository?: string; thread?: string }
 
 export interface VariablesStore {
   accountId?(): string | undefined
@@ -60,7 +60,7 @@ function discovery<T>() {
   }
 }
 
-export type ProjectVariablesOptions = {
+type ProjectVariablesOptions = {
   git: Git
   /** What this host holds of the values: each Thread's, for its processes and to hide them in what's recorded. */
   values: VariableValues
@@ -366,7 +366,7 @@ function isAsked(row: ProjectVariableRow, want: Pick<VariablesWant, "scope" | "t
   return row.scope === want.scope && (want.scope !== "thread" || row.thread === want.thread)
 }
 
-export interface VariableAsksDeps {
+interface VariableAsksDeps {
   variables: ProjectVariables
   /** Raises the person's ask (`AgentAskGate.ask`), once: `same` finds one already open. */
   ask(conversationId: string, want: VariablesWant, same: (open: AgentAsk["want"]) => boolean): AgentAsk
@@ -477,7 +477,7 @@ export class VariableAsks implements VariableAsking {
   }
 }
 
-export interface MachineVariableAsksDeps {
+interface MachineVariableAsksDeps {
   ask: VariableAsksDeps["ask"]
   tell: VariableAsksDeps["tell"]
   /** The project's GitHub repository, which the account keeps its variables by; throws for a folder it can't. */

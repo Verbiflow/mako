@@ -32,21 +32,13 @@ function estimateAt(priced: Priced, model: string | undefined, usage: UsageToken
 }
 
 /** What a call's tokens cost at list prices, by type, and what its cache reads saved against reading the same input uncached. */
-export interface PriceParts {
+interface PriceParts {
   input: number
   output: number
   cacheRead: number
   cacheWrite: number
   /** Its cache reads at the input rate, less what they cost: what the cache saved, at API prices. */
   saved: number
-}
-
-/**
- * `estimateUsageCost`'s amount by type, at the same rates (long context, a one-hour cache write, fast mode), for the
- * share of a cost each type of token is and what the cache saved; `null` for a model with no price.
- */
-export function priceParts(model: string | undefined, usage: UsageTokenCounts, at = Date.now(), prices?: OwnPrices): PriceParts | null {
-  return partsAt(priceOf(model, prices, at)?.price, model, usage)
 }
 
 function partsAt(price: ModelPrice | undefined, model: string | undefined, usage: UsageTokenCounts): PriceParts | null {
@@ -67,7 +59,7 @@ function partsAt(price: ModelPrice | undefined, model: string | undefined, usage
 }
 
 /**
- * Prices one read's calls, as `priceEstimate` and `priceParts` do: a summary prices every call in the ledger, tens of
+ * Prices one read's calls, as `priceEstimate` does: a summary prices every call in the ledger, tens of
  * thousands over 90 days, by a few dozen models, and working a model's table key out is a run of string tests, so
  * each model's is worked out once. Made for one read, at the person's own prices then, and kept by nothing after it.
  */

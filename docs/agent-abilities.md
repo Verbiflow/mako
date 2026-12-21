@@ -178,7 +178,7 @@ and paragraphs, a server's or a hook's settings), never a line diff.
   backups: native config already does (`<dataRoot>/backups/native-config`, `keepBackup`); skill-sync's backups move
   there too (`<dataRoot>/backups/skills`, not `.mako-skill-backups` beside a harness's root). Settings › Rules & skills lists
   them by kind and target, newest first, and Restore writes one back through the kind's `apply`, as its own change
-  with a fresh fingerprint. `newestBackup` and `readBackup`, test-only today, become the reader.
+  with a fresh fingerprint. `BackupHistory` (`tools/backup-history.ts`) is the reader.
 - **Mass deletions are held.** An agent's third removal within ten minutes, of any kind, is a proposal whatever the
   switch says, and the card lists all three.
 - **Stored words aren't the person's.** A lesson, a skill or an automation's prompt is prose that agents read and that

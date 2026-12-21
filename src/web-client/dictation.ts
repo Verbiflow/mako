@@ -17,7 +17,7 @@ interface RecognitionResults {
   resultIndex: number
   results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>
 }
-export type RecognitionClass = new () => Recognition
+type RecognitionClass = new () => Recognition
 
 declare global {
   interface Window {
@@ -32,7 +32,7 @@ function recognitionClass(): RecognitionClass | undefined {
 }
 
 /** Whether this browser recognizes speech itself: Chrome on Android, Safari on an iPhone (14.5 on). */
-export function dictationOffered(): boolean {
+function dictationOffered(): boolean {
   return recognitionClass() !== undefined
 }
 
@@ -43,7 +43,7 @@ export const METER_MS = 80
 const NOISE_FLOOR_DB = -60
 const NOISE_FLOOR = 10 ** (NOISE_FLOOR_DB / 20)
 /** The words still being heard that are drawn dimmed: the recognizer changes its last few most. */
-export const UNSURE_WORDS = 3
+const UNSURE_WORDS = 3
 /** Where this browser remembers that its microphone can't feed a meter while it recognizes speech. */
 const NO_METER_KEY = "mako.dictation.meter"
 /** Restarts after silence that come this close together, with nothing heard, are a recognizer that won't listen. */
@@ -80,7 +80,7 @@ export function frameDecibels(samples: ArrayLike<number>): number {
 }
 
 /** The words still being heard, split where the dimmed tail begins. */
-export interface UnsureSplit {
+interface UnsureSplit {
   sure: string
   unsure: string
 }
@@ -163,7 +163,7 @@ export type DictationStep =
   | { step: "stop-overdue"; ms: number }
 
 /** `stop`: listening ends now and the recognizer settles its last words. `settle`: they're taken as heard, now. `drop`: they're dropped. */
-export type DictationEnd = "stop" | "settle" | "drop"
+type DictationEnd = "stop" | "settle" | "drop"
 
 /**
  * Dictation into the composer by the platform's own recognizer, the one its keyboard's dictation uses: no sound goes
@@ -238,7 +238,7 @@ export function useDictation(onSettled: (words: string) => void): Dictation {
   return state
 }
 
-export interface SessionEvents {
+interface SessionEvents {
   settled: (words: string) => void
   hearing: (words: string) => void
   levels: (levels: readonly number[]) => void

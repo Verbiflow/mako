@@ -82,10 +82,11 @@ try {
     const fileOf = (harness: string) => files.get(harness) ?? assert.fail(`no file for ${harness}`)
     const changed: string[] = []
     const rechecked: string[] = []
+    let installedReads = 0
     const watch = new SignInWatch({
       loaders: () => host.profiles.list(),
       env: async (harness) => envOf(harness),
-      installed: () => true,
+      installed: () => { installedReads++; return new Set(envs.keys()) },
       profiles: {
         signInChanged: async (harness) => { changed.push(harness) },
         recheck: async (harness, everyMs) => { assert.equal(everyMs, SIGNED_OUT_RECHECK_MS); rechecked.push(harness) },
@@ -94,6 +95,7 @@ try {
     await watch.check()
     assert.deepEqual(changed, [], "the first look only notes each store")
     assert.equal(rechecked.length, 7, "and every harness is asked whether it reads signed out")
+    assert.equal(installedReads, 1, "what's installed is looked for once a check, not once per harness: each look searches PATH for every program")
     for (const file of files.values()) {
       await mkdir(dirname(file), { recursive: true })
       await writeFile(file, "{}")
@@ -118,7 +120,7 @@ try {
     const unreadable = new SignInWatch({
       loaders: () => [{ ...host.profiles.get("grok")!, signIn: { where: "", stamp: async () => { throw new Error("unreadable") } } }],
       env: async () => envOf("grok"),
-      installed: () => true,
+      installed: () => new Set(["grok"]),
       profiles: { signInChanged: async (harness) => { unread.push(harness) }, recheck: async () => {} },
     })
     await unreadable.check()
@@ -127,7 +129,7 @@ try {
     const absent = new SignInWatch({
       loaders: () => host.profiles.list(),
       env: async (harness) => envOf(harness),
-      installed: () => false,
+      installed: () => new Set(),
       profiles: { signInChanged: async () => assert.fail("not installed"), recheck: async () => assert.fail("not installed") },
     })
     await absent.check()

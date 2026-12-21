@@ -7,7 +7,7 @@ import { appearanceBackground, appearanceName, appearanceSidebar, BACKGROUNDS, L
 import { readPreference } from "../contracts/preferences.js"
 import type { AppearanceGetInput, AppearanceResult, AppearanceSetInput } from "../contracts/thread-tools.js"
 
-export interface AppearanceToolDeps {
+interface AppearanceToolDeps {
   /** The conversation a Session's agent runs in here. */
   conversationOf(session: string): string | undefined
   /** The Thread's title as the rail shows it, for "Theme set by …". */

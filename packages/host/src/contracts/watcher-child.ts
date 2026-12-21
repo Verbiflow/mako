@@ -1,18 +1,18 @@
 import { z } from "zod"
 
+/** The folder under the temporary folder where the watcher child keeps the history marks it reads with. */
+export const HISTORY_SCRATCH = "mako-history"
+
 /**
  * A point in the file system's history (FSEvents on macOS), as parcel's
  * snapshot file holds it: the event id, and the time in nanoseconds. Both
  * are past what a double holds exactly, so they stay digits.
  */
-/** The folder under the temporary folder where the watcher child keeps the history marks it reads with. */
-export const HISTORY_SCRATCH = "mako-history"
-
 export const HistoryMarkSchema = z.lazy(() => z.object({ id: z.string().regex(/^\d+$/), at: z.string().regex(/^\d+$/) }).strict())
 export type HistoryMark = z.infer<typeof HistoryMarkSchema>
 
 /** Native handles whose synchronous creation and close must stay off the host thread. */
-export const NativeWatchSchema = z.lazy(() => z.discriminatedUnion("kind", [
+const NativeWatchSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("directory") }),
   /** Recursive app output, filtered to logs in the child before IPC. */
   z.object({ kind: z.literal("app-output") }),
@@ -70,7 +70,7 @@ export const WatcherRequestSchema = z.lazy(() => z.discriminatedUnion("t", [
 export const MAX_EXCLUDED = 8
 export type WatcherRequest = z.infer<typeof WatcherRequestSchema>
 
-export const WatchEventSchema = z.lazy(() => z.object({ path: z.string(), type: z.enum(["create", "update", "delete"]) }))
+const WatchEventSchema = z.lazy(() => z.object({ path: z.string(), type: z.enum(["create", "update", "delete"]) }))
 export type WatchEvent = z.infer<typeof WatchEventSchema>
 
 /**
@@ -79,11 +79,11 @@ export type WatchEvent = z.infer<typeof WatchEventSchema>
  * fseventsd overflowed (`kernel`), or fseventsd coalesced a burst
  * (`coalesced`).
  */
-export const DropReasonSchema = z.enum(["client", "kernel", "coalesced"])
+const DropReasonSchema = z.enum(["client", "kernel", "coalesced"])
 export type DropReason = z.infer<typeof DropReasonSchema>
 
 /** A process as `ps` gives it: what a run's look reads of it. */
-export const ProcessRowSchema = z.lazy(() => z.object({ pid: z.number().int(), ppid: z.number().int(), pgid: z.number().int(), rssKb: z.number(), startedMs: z.number(), command: z.string() }))
+const ProcessRowSchema = z.lazy(() => z.object({ pid: z.number().int(), ppid: z.number().int(), pgid: z.number().int(), rssKb: z.number(), startedMs: z.number(), command: z.string() }))
 
 export const WatcherReplySchema = z.lazy(() => z.discriminatedUnion("t", [
   z.object({ t: z.literal("table"), id: z.number().int(), text: z.string() }),

@@ -274,7 +274,7 @@ mandatory and checked against the build image; each architecture has a separate
 Cargo target volume. Use `--arch=x64 --image=<x64-image>` for an x64 build. It does not
 install or change the running Mac driver. Linux x64 requires its own build and
 acceptance; ARM64 results do not establish x64 coverage. +mako.13 now has
-[translated x64 functional acceptance](../../docs/audits/2026-09-22/local-control-acceptance13/README.md), including the complete job and recording suites.
+translated x64 functional acceptance, including the complete job and recording suites.
 
 Run the suite with an empty evidence directory:
 

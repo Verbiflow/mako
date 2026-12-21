@@ -19,7 +19,7 @@ ORCA, Codex, Zed, Superset, OpenCode, macOS Harness, CUA, and Browser Use.
 Study material, never imported or edited.
 
 Prior art worth knowing: ORCA's sidebar flattens groups into a `header | item`
-row list with a user-selectable group-by, which is what `rail-rows.ts` follows.
+row list with a user-selectable group-by, which is what the rail's grouping follows (`railGrouping`).
 Codex's "backtrack" (Esc-Esc) navigates your past prompts to fork from one,
 which is what the turn navigator and each prompt's Edit and Fork controls are
 for. There is no separate History or Context sidebar: rewind and fork live on
@@ -64,7 +64,10 @@ Inside the package, `contracts/` is the wire and imports only itself;
 reports, the platform, secrets, the lifecycle, the scheduler, the lock, heavy
 packages) and imports only itself and the contracts. Each domain is a folder
 that reaches another domain only through its entry, `<domain>/index.ts`, and
-files directly in `src/` compose the host. A domain too large to read and
+files directly in `src/` compose the host. `openCore` in `core.ts` runs the core's steps in order; each step
+is a `core-*.ts` file that wires one domain or one path (the cloud's conversations, the event fan-out) and hands
+back what later steps take, and a value a step needs before the step that makes it is a field of `LateParts`
+(`core-parts.ts`), read with `?.`. A domain too large to read and
 run in one stretch of the host's thread has a second entry for those files
 alone, `<domain>/load.ts`: its modules in parts, the last its `index.ts`,
 which `create-host.ts` imports a part a turn of the loop before the core
@@ -138,9 +141,9 @@ of an older build) is waited out, `CLI_HOLD_MS` at most, unless something
 answers on the host's socket, which is a host and refuses at once; `status`
 itself takes no lock (`device-cli.ts`), since a reading must never turn a
 starting host away, as one polled with `status` inside a container did.
-`createHost(config, owner)` in `create-host.ts` is the host. Its `start()` opens
-each domain in `electron/domains/` in dependency order, declares every method,
-then listens on the socket; its `stop()` releases everything in one fixed
+`createHost(config, owner)` in `create-host.ts` is the host. Its `start()` listens
+on the socket, then loads the core's domains of `packages/host/src/` (`CORE`),
+their modules imported in dependency order (`CORE_IMPORTS`); its `stop()` releases everything in one fixed
 order. Before draining host calls, `HostStopping` cancels outside work: the
 owners registered together in `core.ts`, provider children, commands and
 HTTP requests (including response bodies). Keep local commits and stores
@@ -369,10 +372,18 @@ conversations?.live`) rather than a domain importing another's files.
   The host's young generation is held to 32 MB (`HOST_YOUNG_GENERATION`,
   `--max-semi-space-size=16`, in `HOST_NODE_OPTIONS` and `mako-host`'s first
   line): left to itself V8 grew it to 128 MB, which a host at rest kept with
-  4 MB in it. The flag holds every worker's too, and V8 takes it over a
-  worker's own `maxYoungGenerationSizeMb`, so in the host no worker's young
-  generation is set lower than 32 MB; the per-worker limits apply where the
-  host runs without the flag.
+  4 MB in it. V8 reads the flag for every isolate it makes and takes it over
+  a worker's own `maxYoungGenerationSizeMb`, so every worker had 32 MB too:
+  fourteen workers held 505 MB of heap with 225 MB in use. The host clears the
+  flag once its own heap is made (`releaseWorkerYoungGenerations`), and every
+  worker names its size: 4 MB unless it asks for more (`workerLimits`, which
+  `StoppableWorker` applies; the journal readers and the catalog ask for 32).
+  A worker naming none would get V8's own, up to 128 MB.
+  `test-worker-limits.ts` holds both. The same fourteen then held 385 MB.
+  The helpers the host forks (the watcher child, the git helper) start with
+  2 MB semi-spaces (`HELPER_YOUNG_GENERATION`, through `helperExecArgv`): at
+  V8's own sizes the watcher child, reading `ps`'s whole table for each probe,
+  grew to 240 MB of footprint holding next to nothing.
   `bench:host-load --memory` writes what the host's memory is made of
   (`regions-*.txt`, each thread's heap, a sample of the live heap by the
   function that allocated it).

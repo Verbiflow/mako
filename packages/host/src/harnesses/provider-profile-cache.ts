@@ -62,7 +62,7 @@ export const UNCONFIRMED_DROPPED_MS = 30 * 24 * 60 * 60_000
 export const CONFIRMED_EVERY_MS = 60 * 60_000
 
 /** A snapshot as it was kept: when it was last confirmed, and the runtime it was read from where the harness says. */
-export interface KeptProfile {
+interface KeptProfile {
   profile: HarnessProfile
   savedAt: number
   stamp?: string

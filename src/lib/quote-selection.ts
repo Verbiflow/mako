@@ -289,14 +289,14 @@ export function quoteText(root: QuoteNode, start?: QuoteBoundary, end?: QuoteBou
   return writer.blocks.join("\n\n")
 }
 
-export interface CappedQuote {
+interface CappedQuote {
   text: string
   /** The quote was longer than `QUOTE_LIMIT` and was cut. */
   truncated: boolean
 }
 
 /** Cut to `QUOTE_LIMIT` characters without splitting a surrogate pair. */
-export function capQuote(text: string): CappedQuote {
+function capQuote(text: string): CappedQuote {
   if (text.length <= QUOTE_LIMIT) return { text, truncated: false }
   const code = text.charCodeAt(QUOTE_LIMIT - 1)
   const cut = code >= 0xd800 && code <= 0xdbff ? QUOTE_LIMIT - 1 : QUOTE_LIMIT

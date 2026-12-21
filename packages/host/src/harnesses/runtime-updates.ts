@@ -122,13 +122,13 @@ interface CheckOptions {
   installedOnly?: boolean
 }
 
-export interface RuntimeChange {
+interface RuntimeChange {
   provider: string
   from?: string
   to?: string
 }
 
-export interface RuntimeUpdatesOptions {
+interface RuntimeUpdatesOptions {
   sources: () => ProviderUpdateSource[]
   /** Where version reads take their turn with the host's other discovery. */
   processes: DiscoveryProcesses
@@ -1380,13 +1380,13 @@ function commandText(plan: HarnessUpdateCommand): string {
 }
 
 /** The npm prefix a global npm install lives under, and the folder its own `npm` and `node` would be in. */
-export interface NpmRoot {
+interface NpmRoot {
   prefix: string
   bin: string
 }
 
 /** Where a binary came from (`resolveRuntimeChannel`): its channel, its owner or update, and for an npm global, its prefix. */
-export interface RuntimePlacement extends Pick<HarnessUpdateInfo, "channel" | "managedBy" | "update"> {
+interface RuntimePlacement extends Pick<HarnessUpdateInfo, "channel" | "managedBy" | "update"> {
   npmRoot?: NpmRoot
 }
 

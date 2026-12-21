@@ -96,7 +96,7 @@ export function DeviceGrantsPanel({ label }: { label: string }) {
             </p>
           </div>
           {listed || view.pairings.some((pairing) => pairing.role === "joining") ? null : (
-            <Action size="xs" tone="outline" disabled={busy !== undefined} onClick={() => void deviceTrust.act({ kind: "pair-start" })}>
+            <Action size="xs" tone="tonal" disabled={busy !== undefined} onClick={() => void deviceTrust.act({ kind: "pair-start" })}>
               {busy === "pair-start:" ? <Spinner /> : null}
               Add {label}
             </Action>
@@ -181,7 +181,7 @@ function Approving({ pairing, busy }: { pairing: Extract<DevicePairingView, { ro
         {pairing.answered ? null : (
           <>
             <Action size="xs" onClick={() => void deviceTrust.act({ kind: "pair-cancel", pairing: pairing.id })}>Deny</Action>
-            <Action size="xs" tone="outline" disabled={busy !== undefined} onClick={() => void deviceTrust.act({ kind: "pair-answer", pairing: pairing.id })}>Review</Action>
+            <Action size="xs" tone="tonal" disabled={busy !== undefined} onClick={() => void deviceTrust.act({ kind: "pair-answer", pairing: pairing.id })}>Review</Action>
           </>
         )}
       </div>
@@ -257,7 +257,7 @@ function Ask({ ask, label, busy }: { ask: DeviceGrantAskView; label: string; bus
       </div>
       <div className="flex flex-wrap justify-end gap-1">
         <Action size="xs" disabled={busy !== undefined} onClick={() => answer("deny")}>Don't allow</Action>
-        {ask.apex ? <Action size="xs" tone="outline" disabled={busy !== undefined} onClick={() => answer("apex")}>Allow for this Apex for 30 days</Action> : null}
+        {ask.apex ? <Action size="xs" tone="tonal" disabled={busy !== undefined} onClick={() => answer("apex")}>Allow for this Apex for 30 days</Action> : null}
         <Action size="xs" tone="solid" disabled={busy !== undefined} onClick={() => answer("thread")}>Allow for this Thread</Action>
       </div>
     </ListCardRow>

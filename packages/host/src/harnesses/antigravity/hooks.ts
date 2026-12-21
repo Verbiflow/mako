@@ -1,3 +1,4 @@
+import { BUILD_HOOK_SECONDS, buildWaitUrl } from "../../contracts/build-gate.js"
 import { existsSync } from "node:fs"
 import { readdir, readFile } from "node:fs/promises"
 import { homedir } from "node:os"
@@ -72,7 +73,12 @@ const AGY_ROUTED = "run_command|mcp_.*"
  * decides (agy through 1.5.24 denied a call whose PreToolUse failed, and 1.5.25 lets it go on): a Mako that can't be
  * reached, or a grant that no longer holds (`-f`), prints nothing.
  */
-const HOOK_COMMAND = `if [ -n "$${AGY_CALLS_VARIABLE}" ]; then curl -sf -m 8 -X POST --data-binary @- -H "Authorization: $${AGY_CALLS_AUTHORIZATION}" "$${AGY_CALLS_VARIABLE}"; else cat >/dev/null; fi; exit 0`
+const hookCommand = (seconds: number, query: string) => `if [ -n "$${AGY_CALLS_VARIABLE}" ]; then curl -sf -m ${seconds} -X POST --data-binary @- -H "Authorization: $${AGY_CALLS_AUTHORIZATION}" "$${AGY_CALLS_VARIABLE}${query}"; else cat >/dev/null; fi; exit 0`
+const HOOK_COMMAND = hookCommand(8, "")
+/** What the hook before a call adds to Mako's address: it may be held that long while a build waits for room (`BuildGate`). */
+const BUILD_QUERY = buildWaitUrl("")
+/** The same before a call, which says how long it may be held and waits that long. */
+const PRE_HOOK_COMMAND = hookCommand(BUILD_HOOK_SECONDS, BUILD_QUERY)
 
 /**
  * On Windows agy runs a hook's command with `cmd /c`, as written (1.5.8 on), in the folder that holds its
@@ -83,12 +89,19 @@ const HOOK_COMMAND = `if [ -n "$${AGY_CALLS_VARIABLE}" ]; then curl -sf -m 8 -X 
  */
 export const AGY_WINDOWS_HOOK = "mako-hook.cmd"
 const WINDOWS_HOOK_COMMAND = `.\\${AGY_WINDOWS_HOOK}`
+const WINDOWS_PRE_HOOK_COMMAND = `${WINDOWS_HOOK_COMMAND} build`
 export const AGY_WINDOWS_HOOK_SCRIPT = [
   "@echo off",
   "rem Mako's hook for agy, run by the hooks.json beside it. It posts the event on stdin to Mako where the launch's",
   "rem environment says, and prints Mako's answer, or nothing. It always succeeds, so only what Mako prints decides.",
+  "rem Run as `build` before a call, it may be held while a build waits for room, and says how long.",
+  "setlocal",
+  `set "seconds=8"`,
+  `set "query="`,
+  `if "%~1"=="build" set "seconds=${BUILD_HOOK_SECONDS}"`,
+  `if "%~1"=="build" set "query=${BUILD_QUERY}"`,
   `if not defined ${AGY_CALLS_VARIABLE} goto drain`,
-  `"%SystemRoot%\\System32\\curl.exe" -sf -m 8 -X POST --data-binary @- -H "Authorization: %${AGY_CALLS_AUTHORIZATION}%" "%${AGY_CALLS_VARIABLE}%"`,
+  `"%SystemRoot%\\System32\\curl.exe" -sf -m %seconds% -X POST --data-binary @- -H "Authorization: %${AGY_CALLS_AUTHORIZATION}%" "%${AGY_CALLS_VARIABLE}%%query%"`,
   "exit /b 0",
   ":drain",
   "more >nul",
@@ -99,8 +112,9 @@ export const AGY_WINDOWS_HOOK_SCRIPT = [
 /** Mako's `hooks.json`, named `mako` among the person's: the call bounds, the routing note after a call, and the Fin's stop ask. */
 export function agyHooks(windows = onWindows()) {
   const handler = [{ type: "command", command: windows ? WINDOWS_HOOK_COMMAND : HOOK_COMMAND, timeout: 10 }]
+  const pre = [{ type: "command", command: windows ? WINDOWS_PRE_HOOK_COMMAND : PRE_HOOK_COMMAND, timeout: BUILD_HOOK_SECONDS + 2 }]
   return { mako: {
-    PreToolUse: [{ matcher: AGY_WRITE_MATCHER, hooks: handler }],
+    PreToolUse: [{ matcher: AGY_WRITE_MATCHER, hooks: pre }],
     PostToolUse: [{ matcher: AGY_ROUTED, hooks: handler }],
     PostInvocation: handler,
     Stop: handler,

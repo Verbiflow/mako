@@ -6,7 +6,7 @@ import { discoverRepositories } from "../git/index.js"
 import type { GitDirWatch } from "./git-dir-watch.js"
 import type { TreeWatch } from "./tree-watcher.js"
 
-export type FolderWatch = (root: string, changed: (paths: string[]) => void, gone: () => void, dropped: () => void) => TreeWatch | undefined
+type FolderWatch = (root: string, changed: (paths: string[]) => void, gone: () => void, dropped: () => void) => TreeWatch | undefined
 export type GitDirWatcher = (folder: string, changed: () => void) => GitDirWatch
 
 type Listener = { changed: (paths: string[]) => void; gone: () => void; dropped: () => void }

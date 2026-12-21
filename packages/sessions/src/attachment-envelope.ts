@@ -8,7 +8,7 @@ import {
 const START = "\n<mako-attachments>\n"
 const END = "\n</mako-attachments>"
 /** Portable references used only when importing into a provider's text-only history. */
-export function attachmentEnvelope(attachments: AttachmentContent[]): string {
+function attachmentEnvelope(attachments: AttachmentContent[]): string {
   return attachments.length ? START + JSON.stringify(attachments) + END : ""
 }
 

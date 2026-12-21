@@ -9,7 +9,7 @@ import { z } from "zod"
 
 /** The machines a build is pinned for, as Node names them (`<platform>-<arch>`). */
 export const BUILD_TARGETS = ["darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64", "win32-x64", "win32-arm64"] as const
-export const BuildTargetSchema = z.enum(BUILD_TARGETS)
+const BuildTargetSchema = z.enum(BUILD_TARGETS)
 export type BuildTarget = z.infer<typeof BuildTargetSchema>
 
 /** The target of a machine on `platform` and `arch` (`nodePlatform()`, `process.arch`), or none where Mako pins no build. */
@@ -38,7 +38,7 @@ export const PinnedArtifactSchema = z.lazy(() => z.object({
 }).strict())
 export type PinnedArtifact = z.infer<typeof PinnedArtifactSchema>
 
-export const PinnedBuildSchema = z.lazy(() => z.object({
+const PinnedBuildSchema = z.lazy(() => z.object({
   /** The harness's `versions.tested`. */
   version: z.string().min(1),
   /** Each target the vendor builds for. */

@@ -39,7 +39,7 @@ export interface TitledConversation {
 }
 
 /** A conversation's first message as its journal keeps it, and the folder it ran in. */
-export interface StoredFirst {
+interface StoredFirst {
   request: Pick<LiveRequest, "id" | "status" | "text" | "displayText">
   cwd?: string
 }

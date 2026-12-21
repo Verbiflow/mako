@@ -49,7 +49,6 @@ function arrival(requests: readonly LiveRequest[], arrived: LiveRequest, ahead: 
   return at < 0 ? admittedInPlace(requests, arrived) : [...requests.slice(0, at), arrived, ...requests.slice(at)]
 }
 
-/** Why a reconnect could not go on from the saved session; the reason is the verdict's own. */
 /** The refusal a resume that can't go raises: `SessionBusyError` while a process has the session open. */
 export function reconnectError(verdict: ResumeVerdict | undefined): Error {
   return verdict?.kind === "held" ? new SessionBusyError(verdict.by)
@@ -57,6 +56,7 @@ export function reconnectError(verdict: ResumeVerdict | undefined): Error {
       : new HostFailureError("resume-failed", reconnectRefusal(verdict))
 }
 
+/** Why a reconnect could not go on from the saved session; the reason is the verdict's own. */
 export function reconnectRefusal(verdict: ResumeVerdict | undefined): string {
   if (verdict?.kind === "held") return heldReason(verdict.by)
   if (verdict?.kind === "closed") return `${verdict.reason} Send the message again to continue.`
@@ -65,14 +65,14 @@ export function reconnectRefusal(verdict: ResumeVerdict | undefined): string {
 }
 
 /** What a Stop did to the switches not yet committed: those it holds as messages, and the quiet ones it retired. */
-export interface HeldSwitches {
+interface HeldSwitches {
   snapshot: LiveSnapshot
   held: number
   retired: ContextTransfer[]
 }
 
 /** A quiet switch: a Thread moved with its queue as it stands (`LiveConversations.moveOn`). */
-export interface SwitchMove {
+interface SwitchMove {
   /** What it was decided on still holds: read last, with nothing awaited before its commit. */
   wanted: () => boolean
   first?: string
@@ -793,7 +793,7 @@ export class LiveTransfers {
       // for that process. Taken back instead, the conversation kept a process that takes no input and refused every
       // message, or prepared its destination again at every attempt (2026-12-10). Only one nothing closes again is.
       const kept = closes.find((result, index) => {
-        const [dormantId, dormant] = retiring[index]!
+        const [dormantId, dormant] = retiring[index]
         return result.status === "rejected" && !dormant.driver.lingering?.(dormantId)
       })
       const lingering = new Set(retiring.filter((_, index) => closes[index]?.status === "rejected").map(([dormantId]) => dormantId))

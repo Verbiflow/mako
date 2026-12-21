@@ -2,7 +2,7 @@ import { KeyedAdmission } from "../base/keyed-admission.js"
 import { inServiceOrder, type LeaseHolder, type PriorityClass } from "../contracts/leases.js"
 
 /** Who holds or waits for a build slot: a check run, by its app and tier, and how the person reads it. */
-export interface BuildHolder {
+interface BuildHolder {
   key: string
   /** "the full check of fin:deploy's Thread". */
   label: string
@@ -15,7 +15,7 @@ export interface BuildHolder {
 }
 
 /** How the slots stand, as a waiting check and a shell's note say it. */
-export interface BuildSlotsReading {
+interface BuildSlotsReading {
   slots: number
   holders: string[]
   /** The same holders, with when each took its slot: a waiting state names them (`waitWords`). */

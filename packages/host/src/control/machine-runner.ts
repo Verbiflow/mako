@@ -20,7 +20,7 @@ import { hostStopping, untilStopped } from "../base/host-stopping.js"
  */
 
 /** The machine's link to the account: where it is, the machine's name, and the credential it calls with. */
-export type RunnerLink = { gatewayUrl: string; machine: string; credential: string }
+type RunnerLink = { gatewayUrl: string; machine: string; credential: string }
 
 /** The grants are read again after this long, or at once when a call finds none for its device. */
 const GRANTS_FRESH_MS = 30_000

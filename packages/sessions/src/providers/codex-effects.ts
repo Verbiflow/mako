@@ -129,7 +129,7 @@ function patchEffects(facts: CodexCallFacts): ToolEffect[] | undefined {
  * lines are its content; an update's hunks carry no line numbers, so it
  * names the file without a patch.
  */
-export function patchChanges(patch: string): CodexPatchChange[] {
+function patchChanges(patch: string): CodexPatchChange[] {
   const changes: CodexPatchChange[] = []
   let current: CodexPatchChange | undefined
   for (const line of patch.split("\n")) {

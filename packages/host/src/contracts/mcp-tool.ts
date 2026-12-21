@@ -4,7 +4,7 @@
  * the person's on Mako's list (config proposals the person approves, unless they let agents add servers). A server
  * names the secrets it needs; their values are asked of the person on the secure card and never pass through here.
  */
-export type McpAction = "list" | "add" | "edit" | "remove"
+type McpAction = "list" | "add" | "edit" | "remove"
 export type McpToolScope = "thread" | "project" | "you"
 
 export interface McpActInput {

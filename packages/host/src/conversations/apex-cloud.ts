@@ -61,7 +61,7 @@ export function readAnswer<Answer>(schema: z.ZodType<Answer>, text: string): Ans
 }
 
 /** How old the account's list of Apexes may be before a read of it asks again. */
-export const PEERS_FRESH_MS = 30_000
+const PEERS_FRESH_MS = 30_000
 
 /**
  * The account's deliberate Apexes as a cloud machine reads them (`machineApexesPath`): kept from the last read, and

@@ -11,7 +11,7 @@ export const RemoteAppDemandSchema = z.lazy(() => z.object({
 }).strict())
 /** @wire z.object({ view: z.string().uuid(), generation: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), visible: z.boolean(), confirm: z.boolean() }).strict() */
 export type RemoteAppDemand = z.infer<typeof RemoteAppDemandSchema>
-export const AppHintPositionSchema = z.object({ epoch: z.string().uuid(), revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER) }).strict()
+const AppHintPositionSchema = z.object({ epoch: z.string().uuid(), revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER) }).strict()
 export const RemoteAppReplySchema = z.lazy(() => z.discriminatedUnion("kind", [
   AppHintPositionSchema.extend({ kind: z.literal("following") }).strict(),
   z.object({ kind: z.literal("unavailable") }).strict(),

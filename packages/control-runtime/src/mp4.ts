@@ -153,14 +153,14 @@ function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
   return left.byteLength === right.byteLength && left.every((value, index) => value === right[index])
 }
 
-export interface Mp4Packet {
+interface Mp4Packet {
   /** Presentation time, in seconds. */
   timestamp: number
   duration: number
   key: boolean
 }
 
-export interface Mp4Video {
+interface Mp4Video {
   codec: string | null
   width: number
   height: number
@@ -197,7 +197,7 @@ export async function readMp4(path: string, limit = 100_000): Promise<Mp4Video |
 }
 
 /** One unit of a file's video track: its presentation time in seconds, its bytes and, on a key unit, the avcC. */
-export interface Mp4Unit {
+interface Mp4Unit {
   timestamp: number
   key: boolean
   data: Uint8Array

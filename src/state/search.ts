@@ -19,7 +19,7 @@ import { indexedThreadMatches, searchThreadIndex } from "@/state/thread-index"
  * on screen, which is the failure people actually notice.
  */
 
-export interface SearchState {
+interface SearchState {
   open: boolean
   history?: boolean
   query: string

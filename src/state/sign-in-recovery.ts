@@ -2,10 +2,10 @@ import { getMako } from "@/lib/bridge"
 import { createHook, createStore } from "@/state/store"
 import type { SignInReadiness } from "@mako/host/contracts/live-conversations"
 
-export type SignInReading = SignInReadiness | "checking" | "resuming"
+type SignInReading = SignInReadiness | "checking" | "resuming"
 
 /** What the card knows about one pause, keyed by conversation and the pause's own moment. */
-export interface SignInRecoveryEntry {
+interface SignInRecoveryEntry {
   reading: SignInReading
   /** Resume found the account still signed out. */
   stillOut?: boolean

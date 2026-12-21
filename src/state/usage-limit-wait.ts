@@ -21,7 +21,7 @@ export function usageLimitWait(requests: readonly LiveRequest[]): UsageLimitWait
  * or a try with none known, and whether it's only a short throttle, which goes again by itself within minutes and says
  * nothing loud (`docs/multiple-accounts.md`, Cooldowns).
  */
-export interface UsageLimitWait {
+interface UsageLimitWait {
   request: LiveRequest
   at: number
   resets: boolean

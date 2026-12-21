@@ -51,7 +51,7 @@ export interface CapabilityItem {
   delivery?: SkillDelivery
 }
 
-export interface CapabilityMatch {
+interface CapabilityMatch {
   item: CapabilityItem
   /** Positions in `item.name` the query matched, for highlighting. */
   indices: number[]
@@ -65,13 +65,13 @@ export interface CapabilityGroup {
   total: number
 }
 
-export interface CapabilityCatalog {
+interface CapabilityCatalog {
   search: (query: string) => CapabilityGroup[]
   /** Skills another provider owns that this one would be handed; a hint towards installing them. */
   foreign: number
 }
 
-export interface SkillReach {
+interface SkillReach {
   items: CapabilityItem[]
   /** Skills another provider owns that this one would be handed. */
   foreign: number

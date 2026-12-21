@@ -1,5 +1,5 @@
 /** One filled outline of a mark, in its `viewBox`'s coordinates. */
-export interface MarkPath {
+interface MarkPath {
   d: string
   fillRule?: "evenodd"
 }

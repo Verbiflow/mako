@@ -1,5 +1,6 @@
 import type { ReactNode } from "react"
 import type { ComposerNotice } from "@/extend/notices"
+import { upperFirst } from "@/lib/format"
 
 /**
  * An ask waiting on the person, in the one shape every surface draws it: an agent's ask (#461's `agentAskWords`: its
@@ -50,7 +51,7 @@ export async function runChoice(choice: AskChoice, busy: (held: boolean) => void
 
 /** An ask's want as a line of its own: "Wants a copy of .env.local". */
 export function wantLine(card: Pick<AskCard, "want">): string {
-  return card.want.charAt(0).toUpperCase() + card.want.slice(1)
+  return upperFirst(card.want)
 }
 
 /**

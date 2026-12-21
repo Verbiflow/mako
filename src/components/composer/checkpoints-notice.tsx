@@ -4,6 +4,7 @@ import { checkpointsNoticeCode } from "@/desk/pieces"
 import { activeAcp, useAcp } from "@/state/acp"
 import { useDrafts } from "@/state/drafts"
 import { handOff, useHandOff } from "@/state/handoff"
+import { whenIdle } from "@/lib/idle"
 
 /**
  * Above the composer, never while the person is writing (its draft has text): what this Mac's cloud checkpoints mean
@@ -26,8 +27,7 @@ export function useCheckpointsNotice({ draftKey }: { draftKey: string }): Compos
     const load = () => {
       if (!handOff.loadedSettings()) void handOff.loadSettings()
     }
-    if (globalThis.requestIdleCallback) globalThis.requestIdleCallback(load, { timeout: 5_000 })
-    else setTimeout(load, 1_000)
+    whenIdle(load, { timeout: 5_000 })
   }, [])
   const held = thread ? settings?.checkpointsHeld?.find((each) => each.thread === thread) : undefined
   if (writing || (!held && !settings?.checkpointsNotice)) return null

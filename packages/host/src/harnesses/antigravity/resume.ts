@@ -34,6 +34,10 @@ export const antigravityProbe: ProviderProcessProbe = {
  * turn of agy's own; the second, after it, is one live (`antigravityOwnTurns`). The message that opens the session is
  * sent at once, and agy folds it into what it started: the model request in flight is dropped, and the person's turn
  * carries the notice and ends with their prompt's reply.
+ *
+ * agy 1.5.32 runs nothing as it loads (2026-12-20, same setup): it keeps the notice, now "All your subagents and
+ * background tasks have been stopped …", for the next message, whose run tells the model before it answers. That run
+ * is the person's turn, live and in saved history (`scripts/prove-antigravity-own-turns-live.ts restart`).
  */
 export const antigravityResume: AcpResume = {
   kind: "native", via: "ACP session/load reopens the conversation by its ID.",

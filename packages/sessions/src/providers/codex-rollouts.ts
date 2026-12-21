@@ -31,7 +31,7 @@ const MAX_LINEAGE = 64
 const LISTING_MS = 5_000
 
 /** The thread a rollout belongs to and the rollout's own id, from its file name. */
-export interface RolloutName {
+interface RolloutName {
   thread: string
   rollout: string
 }
@@ -82,10 +82,10 @@ const Meta = z.lazy(() => z.object({
     history_base: HistoryBase.nullish(),
   }),
 }))
-export type RolloutMeta = z.infer<typeof Meta>["payload"]
+type RolloutMeta = z.infer<typeof Meta>["payload"]
 
 /** A rollout's history, oldest first, and what of it this machine doesn't keep. */
-export interface RolloutLineage {
+interface RolloutLineage {
   spans: RecordSpan[]
   /** The rollout the earliest span continues, when Codex no longer keeps it here. */
   missing?: string

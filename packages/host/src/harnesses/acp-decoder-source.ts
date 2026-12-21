@@ -51,7 +51,7 @@ const PermissionSchema = z.lazy(() => z.looseObject({
 /** Undefined for a recording with no session, rather than a failed `safeParse`, which builds an `Error`. */
 const SessionSchema = z.lazy(() => z.object({ settings: z.object({ model: z.string().optional() }).optional() }).optional().catch(undefined))
 
-export interface AcpAskEffect extends DecoderEffect {
+interface AcpAskEffect extends DecoderEffect {
   type: "ask"
   ask: AcpAsk
 }

@@ -80,7 +80,7 @@ export function dataKeyPath(userRoot: string): string {
   return join(userRoot, "secrets", "data-key")
 }
 
-export interface HostEnvironmentInput {
+interface HostEnvironmentInput {
   env: NodeJS.ProcessEnv
   appRoot: string
   platform: NodeJS.Platform

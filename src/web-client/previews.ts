@@ -1,6 +1,4 @@
-import type { ViewRefetch } from "@/lib/view-refetch"
 import { useEffect } from "react"
-import { pageRefetch } from "@/state/view-refetch"
 import type { ThreadAppView } from "@mako/host/contracts/thread-app"
 import { createHook, createStore } from "@/state/store"
 import type { WebClient } from "./client"
@@ -152,21 +150,8 @@ export function useThreadApp(client: WebClient, conversation: string, owner: Own
     const conversations = new Map(appsStore.get().conversations)
     conversations.set(conversation, appKey(asked, folder))
     appsStore.set({ conversations })
-    if (client.appViews) return client.appViews.watch(conversation, asked, folder)
-    return followLegacyApp(client, asked, folder)
+    return client.appViews.watch(conversation, asked, folder)
   }, [client, conversation, ownerKind, ownerId, folder, on])
-}
-
-/** The pre-hint policy, retained for older owners and isolated fixture clients. */
-export function followLegacyApp(client: AppReader, owner: Owner, folder: string, reads: ViewRefetch = pageRefetch()): () => void {
-  const key = appKey(owner, folder)
-  const lease = reads.watch(JSON.stringify(["web:app", client.deviceId, owner.kind, key]), {
-    scope: `web:${client.deviceId}:${owner.kind}:${owner.kind === "cloud" ? owner.threadId : owner.deviceId}`, domain: "preview", key,
-    fields: ["state", "recipe"],
-    every: () => settling(appsStore.get().apps.get(key)) ? APP_STARTING_MS : APP_SETTLED_MS,
-    read: async (current) => { await readApp(client, owner, folder, { passive: true, current }) },
-  })
-  return () => lease.release()
 }
 
 /** A grant's address, kept until a few minutes before it ends: opening the app again doesn't ask for another. */
@@ -230,8 +215,8 @@ export function withPath(address: string, path: string): string {
  * What the Thread on screen asks to preview: its app (a server, or the first), or a link from its transcript. Opened
  * from the capsule, the cards or a link, and closed by the sheet.
  */
-export type PreviewAsk = { port?: number; path?: string; at: number }
-export const previewAskStore = createStore<{ conversation?: string; ask?: PreviewAsk }>({})
+type PreviewAsk = { port?: number; path?: string; at: number }
+const previewAskStore = createStore<{ conversation?: string; ask?: PreviewAsk }>({})
 export const usePreviewAsk = createHook(previewAskStore)
 
 /** Opens the preview of the conversation on screen, at a server or a path. */

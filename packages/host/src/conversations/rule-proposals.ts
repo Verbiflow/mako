@@ -11,7 +11,7 @@ import type { ConfigProposalView, ProposalChange } from "../contracts/config-pro
  * rules" (`agents.editRules`) lets it apply at once. Taking a rule out is the person's, in Settings › Rules & skills. Lessons
  * (`memory_save` without `rule`) stay the agent's to keep, as before.
  */
-export interface RuleProposalsDeps {
+interface RuleProposalsDeps {
   /** A layer's words now, and writing them, as the Overview and Settings › Rules & skills do (`Apexes.personLayers`, `saveRule`). */
   read(layer: ProposedLayer, folder: string | undefined): string
   write(layer: ProposedLayer, text: string, folder: string | undefined): { chars: number } | ApexRefused

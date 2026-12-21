@@ -4,8 +4,7 @@ This page holds @mako/control, browsers agents drive, computer use. It was a sec
 
 ## Browser and computer control
 
-For the Local Control API refactor, migration and validation progress, read
-[`docs/local-control-map.md`](local-control-map.md). It records accepted decisions, completion evidence and remaining limitations.
+[`docs/local-control-map.md`](local-control-map.md) lists the Local Control pages and the decisions to keep.
 The public API examples live in [`docs/local-control-api.md`](local-control-api.md).
 
 `@mako/control` (`packages/control`) is the pure layer under the control
@@ -35,8 +34,7 @@ Linux deployment recipe, not another package implementation. Build with
 public imports/types, relocation, workers, cleanup and release boundaries.
 `packages/control-runtime/src/browser-tools-main.ts` is a focused regression harness,
 not a managed or runtime-recognized server.
-`packages/control/test` covers the pure layer; `docs/audits/2026-09-14/`
-holds the measurements the design rests on.
+`packages/control/test` covers the pure layer.
 
 Every provider receives a task-owned `mako-control` CLI and private session file.
 `ControlSessions` starts the worker; provider environments receive PATH/session
@@ -739,9 +737,13 @@ refuse it because their debugger API has no browser-context capability.
 
 The browser with id `mako` (`desk-browser.ts`) is Mako itself: hidden 1600×1000
 windows of the desk exposed as page targets over a private loopback bridge,
-capped at four, reaped after thirty idle minutes, never counted as a client that
+capped at four, reaped after five idle minutes, never counted as a client that
 keeps a profile host alive, and navigating only to the exact desk document
-(`desk-browser-policy.ts`). It exists so an agent can inspect or capture Mako
+(`deskUrlPolicy` in `packages/host/src/control/desk-policy.ts`). Each such window costs about 400 MB, most of it the
+GPU process's picture of it, so a window every agent has detached from goes to
+the next agent that opens one: it loads a fresh desk under a preview of its own
+and comes under a new target id, so the agent that left can't reach the next
+one's window through its old id. It exists so an agent can inspect or capture Mako
 without touching the window the user is in. Scripts run there inside the
 trusted renderer with its host bridge; it is a convenience for the user's own
 agents, not an isolation boundary, which is why the URL policy is exact.
@@ -911,9 +913,7 @@ warmed once.
 flight, the last calls' timings and the processes on the driver's side,
 never their contents. `packages/control-runtime/test/driver-broker.mjs`
 covers it against a fake daemon, `scripts/benchmark-control-driver.mjs`
-measures the topology, and the audits are
-`docs/audits/2026-10-12/control-driver-broker.md` and
-`docs/audits/2026-10-12/driver-snapshots/README.md`.
+measures the topology.
 
 ## Granting computer use on a Mac: the permission card
 

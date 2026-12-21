@@ -124,5 +124,4 @@ window's video. Sharp installs only the current platform's optional native packa
 this package includes no browser, driver, encoder or Python cache.
 
 Licensed under Elastic License 2.0; see LICENSE. Publishing is a separate release
-step. Current physical-input, compositor and installed-browser acceptance limits
-remain in `docs/local-control-map.md`; package extraction does not establish parity.
+step.

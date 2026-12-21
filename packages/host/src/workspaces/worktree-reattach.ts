@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto"
-import { constants, existsSync } from "node:fs"
+import { constants } from "node:fs"
+import { present } from "../base/present.js"
 import { access, lstat, mkdir, opendir, readdir, readFile, readlink, rename, rm, writeFile } from "node:fs/promises"
 import { dirname, join, relative, resolve, sep } from "node:path"
 import { commonDirOf, fileStamp, PARALLEL_CHECKOUT, personalGitConfigFiles, type Git } from "@mako/git"
@@ -24,7 +25,7 @@ export class ProjectMissingError extends Error {
 /** Whether Git reads `folder` as a checkout of its own: its `.git` there, and the repository it names there too. */
 export async function workingCheckout(git: Git, folder: string): Promise<boolean> {
   // `.git` rather than asking Git alone, which would answer for a repository around a folder that lost its own.
-  return existsSync(join(folder, ".git")) && git.succeeds(folder, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
+  return await present(join(folder, ".git")) && git.succeeds(folder, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
 }
 
 /**
@@ -34,13 +35,13 @@ export async function workingCheckout(git: Git, folder: string): Promise<boolean
  * folder explicitly reconnected to a new clone can fall back to detached HEAD, keeping its files as changes.
  */
 export async function reattachWorktree(git: Git, repoRoot: string, folder: string, branch: string | undefined): Promise<void> {
-  if (existsSync(join(folder, ".git"))) {
+  if (await present(join(folder, ".git"))) {
     await git.output(repoRoot, ["worktree", "repair", folder]).catch(() => "")
     if (await workingCheckout(git, folder)) return
   }
   // A removed folder can still own an index. Reconnect that exact Git directory
   // without pruning this or any other worktree's registration.
-  if (!existsSync(folder)) {
+  if (!(await present(folder))) {
     if (!branch) throw new Error("Restore the original worktree branch first.")
     const common = await git.output(repoRoot, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
     const entries = join(common, "worktrees")
@@ -57,7 +58,7 @@ export async function reattachWorktree(git: Git, repoRoot: string, folder: strin
     const [dir] = matches
     if (dir) {
       if (matches.length !== 1 || !sameFolder(resolve(dir, (await readFile(join(dir, "commondir"), "utf8")).trimEnd()), common) ||
-          (await readFile(join(dir, "HEAD"), "utf8")).trimEnd() !== "ref: refs/heads/" + branch || !existsSync(join(dir, "index")))
+          (await readFile(join(dir, "HEAD"), "utf8")).trimEnd() !== "ref: refs/heads/" + branch || !(await present(join(dir, "index"))))
         throw new Error("Restore the original worktree registration before bringing the Thread back.")
     }
     await mkdir(dirname(folder), { recursive: true, mode: 0o700 })

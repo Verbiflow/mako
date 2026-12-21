@@ -106,9 +106,9 @@ async function switchAll(world: AgentsWorld, apex: string): Promise<void> {
     const notice = tree ? world.store.limitNotice(tree) : undefined
     if (notice && !pressing && !went) {
       pressing = true
-      void world.agents.limitPlaces(apex, notice.id).then(async (places) => {
+      void world.agents.limitMoves.limitPlaces(apex, notice.id).then(async (places) => {
         const place = places?.places[0]?.place
-        if (place && places.waits?.length) went = await world.agents.continueNext(apex, randomUUID(), { notice: notice.id, place, waits: places.waits.map(({ thread, request }) => ({ thread, request })) })
+        if (place && places.waits?.length) went = await world.agents.limitMoves.continueNext(apex, randomUUID(), { notice: notice.id, place, waits: places.waits.map(({ thread, request }) => ({ thread, request })) })
       }).catch(() => undefined).finally(() => { pressing = false })
     }
     return went
@@ -123,7 +123,7 @@ async function clickOn(world: AgentsWorld, conversation: string): Promise<void> 
   await until("the person's click", () => {
     if (!pressing && !went) {
       pressing = true
-      void world.agents.continueAt(conversation, randomUUID()).then((done) => { went = done }).catch(() => undefined).finally(() => { pressing = false })
+      void world.agents.limitMoves.continueAt(conversation, randomUUID()).then((done) => { went = done }).catch(() => undefined).finally(() => { pressing = false })
     }
     return went
   })
@@ -274,13 +274,13 @@ async function personFirst(harness: string): Promise<void> {
     await until(`${harness}: their message on the next place`, () => rows(world, apex.conversation).find((request) => request.id === said)?.status === "completed")
     assert.notEqual(world.live.session(apex.conversation)?.harness, harness, `${harness}: the person's click moved the Apex`)
     assert.equal(heardBy(world, apex.conversation).filter((prompt) => prompt.text.includes("The person's words.")).length, 1, `${harness}: their words, once and as they wrote them`)
-    assert.equal(await world.agents.nextPlace(apex.conversation), undefined, `${harness}: no card: nothing is waiting`)
+    assert.equal(await world.agents.limitMoves.nextPlace(apex.conversation), undefined, `${harness}: no card: nothing is waiting`)
     const alone = await world.apex(harness, "full")
     const words = world.say(alone.conversation, "No Fins here.")
     await clickOn(world, alone.conversation)
     await until(`${harness}: their message there`, () => rows(world, alone.conversation).find((request) => request.id === words)?.status === "completed")
     assert.notEqual(world.live.session(alone.conversation)?.harness, harness, `${harness}: a Thread with no Fins went on where the person clicked`)
-    assert.equal(await world.agents.nextPlace(alone.conversation), undefined, `${harness}: no card: nothing is waiting`)
+    assert.equal(await world.agents.limitMoves.nextPlace(alone.conversation), undefined, `${harness}: no card: nothing is waiting`)
     assert.notEqual(heardBy(world, alone.conversation).at(-1)!.harness, harness)
   } finally {
     world.release(fins.working!)
@@ -301,8 +301,8 @@ async function switchOff(harness: string): Promise<void> {
     await until(`${harness}: it to wait`, () => rows(world, apex.conversation).some((request) => request.id === said && request.retry?.cause === "rate-limited"))
     await new Promise((resolve) => setTimeout(resolve, 100))
     assert.equal(world.live.session(apex.conversation)?.harness, harness, `${harness}: the switch off, it stays`)
-    assert.ok(await world.agents.nextPlace(apex.conversation), `${harness}: and the card offers the next place`)
-    assert.equal(await world.agents.continueNext(apex.conversation, randomUUID()), true)
+    assert.ok(await world.agents.limitMoves.nextPlace(apex.conversation), `${harness}: and the card offers the next place`)
+    assert.equal(await world.agents.limitMoves.continueNext(apex.conversation, randomUUID()), true)
     await until(`${harness}: their message there`, () => rows(world, apex.conversation).find((request) => request.id === said)?.status === "completed")
     assert.notEqual(heardBy(world, apex.conversation).at(-1)!.harness, harness)
   } finally {
@@ -339,7 +339,7 @@ async function stopInTheRead(harness: string): Promise<void> {
     const row = single.say(alone.conversation, "Keep this.")
     await until(`${harness}: it to wait`, () => rows(single, alone.conversation).some((request) => request.id === row && request.retry))
     gating = true
-    const pressed = single.agents.continueAt(alone.conversation, randomUUID())
+    const pressed = single.agents.limitMoves.continueAt(alone.conversation, randomUUID())
     await until(`${harness}: the card at the accounts`, () => reachedCard)
     single.live.stopHolds(alone.conversation)
     releaseCard()

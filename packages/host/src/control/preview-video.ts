@@ -7,7 +7,7 @@ export interface VideoBox {
 }
 
 /** Why a remote viewer's video stopped: no turn drives the tab, the preview ended, or the video failed. */
-export type PreviewVideoEnd = { kind: "paused" | "gone" | "failed"; reason: string }
+type PreviewVideoEnd = { kind: "paused" | "gone" | "failed"; reason: string }
 
 /** One remote viewer's stream, on the Thread's link. */
 export interface PreviewVideoSender {
@@ -31,7 +31,7 @@ interface Viewer {
  * What a preview shows, as the video reads it: `key` names the tab or window and who drives it, so the same one isn't
  * joined twice. A tab has its screencast's frames and may have an encoded capture; a window has only the capture.
  */
-export interface PreviewVideoTab {
+interface PreviewVideoTab {
   key: string
   sources: BrowserVideoSources
 }

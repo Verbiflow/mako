@@ -19,7 +19,7 @@ interface ReviewPickerState {
   open: boolean
 }
 
-export const reviewPickerStore = createStore<ReviewPickerState>({ open: false })
+const reviewPickerStore = createStore<ReviewPickerState>({ open: false })
 export const useReviewPicker = createHook(reviewPickerStore)
 
 export function openReviewPicker(): void {
@@ -52,7 +52,7 @@ export async function startReview(target: ReviewTarget, cwd: string | undefined)
 }
 
 /** Whether the harness runs its own review, or answers Mako's review prompt. */
-export function reviewsNatively(harness: string): boolean {
+function reviewsNatively(harness: string): boolean {
   const review = descriptorFor(threadsStore.get(), harness)?.features.review.mako
   return review?.state === "implemented" && review.through === "harness"
 }

@@ -47,7 +47,7 @@ const LOOK_MS = 2_000
 const KEY_FILE = "key.json"
 
 /** One form of a held value, as text holds it. */
-export interface HeldPrint {
+interface HeldPrint {
   name: string
   /** Its length in bytes. */
   bytes: number
@@ -57,7 +57,7 @@ export interface HeldPrint {
   digest: string
 }
 
-export const HeldPrintSchema = z.object({
+const HeldPrintSchema = z.object({
   name: z.string().regex(VARIABLE_NAME),
   bytes: z.number().int().min(WINDOW),
   prefix: z.number().int().min(0).max(2 ** PREFIX_BITS - 1),
@@ -76,7 +76,7 @@ const PrintsFileSchema = z.lazy(() => z.object({ version: z.literal(1), prints: 
 const KeyFileSchema = z.lazy(() => z.object({ version: z.literal(1), salt: z.string().regex(/^[0-9a-f]{32}$/), base: z.number().int() }).strict())
 
 /** What the prints are keyed with: a salt for the digests, an odd base for the rolling hash. */
-export interface PrintKey {
+interface PrintKey {
   salt: Buffer
   base: number
 }
@@ -398,7 +398,7 @@ function sameKept(left: readonly KeptPrint[], right: readonly KeptPrint[]): bool
 }
 
 /** The values a cloud machine's agent placed for its processes (`/run/mako/secrets/borrow/vars`, one file a name). */
-export function placedVariablesFolder(): string {
+function placedVariablesFolder(): string {
   return join(process.env.MAKO_BORROW_DIR ?? "/run/mako/secrets/borrow", "vars")
 }
 

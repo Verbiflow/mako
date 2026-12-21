@@ -6,7 +6,8 @@ import "./lib/scratch-git.mjs"
 // person's that Codex starts as a process, whose launch once held nothing and made every message wait for its
 // checkpoint: it holds every tool instead.
 //
-//   npm run test:first-write-hold-codex-live [-- --evidence <dir>]
+//   npx tsx --tsconfig tsconfig.scripts.json scripts/test-first-write-hold-codex-live.ts [--evidence <dir>]
+//   npm run test:first-write-hold-live runs every harness's
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"

@@ -13,7 +13,7 @@ export const MEMORY_LESSON_CHARS = 600
 /** The person's words a lesson keeps as where it came from. */
 export const MEMORY_QUOTE_CHARS = 400
 /** What a kept item is: a lesson (how to work), or a decision (what was settled). */
-export const MEMORY_KINDS = ["lesson", "decision"] as const
+const MEMORY_KINDS = ["lesson", "decision"] as const
 export type MemoryKind = (typeof MEMORY_KINDS)[number]
 /**
  * Lessons kept in one scope (one folder's, for a folder's); a save past it drops the one confirmed longest ago. One a

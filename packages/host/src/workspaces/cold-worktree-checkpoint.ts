@@ -12,7 +12,7 @@ import { rebuildable, type Rebuildable } from "./worktree-rebuildable.js"
 
 type Repository = Pick<ThreadWorktree, "path" | "repoRoot">
 /** What a checkpoint left out, at most `LEFT_OUT_LISTED` of them by name, and how many in all. */
-export interface ColdLeftOut {
+interface ColdLeftOut {
   entries: Array<{ path: string; why: Rebuildable }>
   count: number
 }

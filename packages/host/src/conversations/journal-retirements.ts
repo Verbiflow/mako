@@ -32,7 +32,7 @@ export function journalSignature(path: string): string | undefined {
 
 /** A read's fields, as `readRetirement` returns them and the reader posts them, each with its batch. */
 const readFields = () => ({ path: z.string(), state: z.object({ finished: z.boolean(), at: z.number() }).optional(), signature: z.string().optional(), error: z.string().optional() })
-export type RetirementRead = z.infer<z.ZodObject<ReturnType<typeof readFields>>>
+type RetirementRead = z.infer<z.ZodObject<ReturnType<typeof readFields>>>
 const PostSchema = z.lazy(() => z.union([z.object({ batch: z.number(), ...readFields() }), z.object({ batch: z.number(), done: z.literal(true) })]))
 type ReaderPost = z.infer<typeof PostSchema>
 

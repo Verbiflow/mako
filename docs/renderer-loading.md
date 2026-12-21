@@ -140,6 +140,19 @@ row or pane's first layout effect forces the whole desk's first layout into
 that one task, so a measurement nothing uses until something moves waits for
 idle (`use-row-flip.ts`).
 
+Each of the person's windows has a renderer of its own (`openWindow` in
+`electron/client-main.ts`), and the preload reads the window's client id from
+that renderer's arguments (`--mako-client=`). A second window opened with
+`window.open` from the desk would share the first's renderer and cost less:
+113 MB against 191 MB for one with its own, on the mock desk
+(`npm run audit:desk -- --phases windows`). We keep them apart. Two windows on
+one renderer share one main thread, so an answer streaming in one would cost
+the other frames, and a renderer crash would close both. Second windows are
+rare (the palette's shared-host preview window, a second launch on Windows and
+Linux), so the 79 MB doesn't pay for either. Agents' hidden desk windows cost
+209 MB each the same way; they are reaped after five idle minutes and a left
+one goes to the next agent (`docs/browser-and-computer-control.md`).
+
 ### The last desk, drawn first
 
 A desk can't draw itself until the host answers its boot and the open

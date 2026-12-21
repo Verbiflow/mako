@@ -17,7 +17,7 @@ export interface MoveSource {
   waiting?: string
 }
 
-export type MovePlace = { project: string; joins?: string; changed: number; shares?: MoveShares } | { refused: string }
+type MovePlace = { project: string; joins?: string; changed: number; shares?: MoveShares } | { refused: string }
 
 interface Deps {
   /** Where "Always allow" is remembered. */

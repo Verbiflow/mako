@@ -81,7 +81,7 @@ export function deviceNamed(devices: readonly PlaceDevice[], self: string, name:
   const others = devices.filter((device) => device.id !== self).map((device) => device.name)
   if (!found.length) return { why: `No device of this account is named ${name}. ${others.length ? `Its other devices: ${others.join(", ")}.` : "It has no other device: add one with mako-host join."}` }
   if (found.length > 1) return { why: `${found.length} devices of this account are named ${name} (${found.map((device) => `${device.name}${device.platform ? `, ${device.platform}` : ""}`).join("; ")}), so the place is ambiguous. Rename one in Settings › Devices & sync › Devices, then name it.` }
-  const device = found[0]!
+  const device = found[0]
   return { here: device.id === self, device }
 }
 
@@ -119,10 +119,10 @@ const NoticedSchema = z.lazy(() => z.union([z.object({ heard: z.literal(true), d
 const NO_SUCH_CALL = "This host has no such call"
 
 /** A notice not taken is sent again after this long, doubling to `OUTBOX_RETRY_MAX_MS`. */
-export const OUTBOX_RETRY_MS = 5_000
+const OUTBOX_RETRY_MS = 5_000
 export const OUTBOX_RETRY_MAX_MS = 5 * 60_000
 /** How often the outbox looks at what's due, only while something waits. */
-export const OUTBOX_EVERY_MS = 5_000
+const OUTBOX_EVERY_MS = 5_000
 export const OUTBOX_JOB = "send Fins' notices to their Apexes' devices"
 
 /** A notice waiting in a Fin's device's outbox: its edge, its report, and what the Apex's device is sent. */
@@ -197,7 +197,7 @@ type Waits = { kind: "waits"; why: string; waitMs?: number; fin?: true }
  */
 type Sent = Direct | { kind: "unrecorded"; why: string }
 
-export interface AgentPlacesDeps {
+interface AgentPlacesDeps {
   link: PlaceLink
   jobs: HostJobs
   /** The notices no Apex's device has taken yet, oldest first, each on an edge whose Apex is on another device. */
@@ -390,7 +390,7 @@ export class AgentPlaces {
       return { lost: "The placed Fin's source receipt did not match; its outcome must be recovered under the same operation." }
     if (!placed.success) return { refused: "unavailable", why: `${name} answered the start with something this Mako can't read: ${z.prettifyError(placed.error)}` }
     // SAFETY: PlacedAnswerSchema holds every field of AgentsPlaced to its type; `state` is one of ChildState's kinds.
-    return placed.data as AgentsPlaced
+    return placed.data
   }
 
   /**
@@ -427,7 +427,7 @@ export class AgentPlaces {
       const cancelled = CancelledSchema.safeParse(answer)
       if (!cancelled.success) return { refused: "unavailable", why: `${name} answered the stop with something this Mako can't read: ${z.prettifyError(cancelled.error)}` }
       // SAFETY: PlacedAnswerSchema holds every field of AgentsPlaced to its type; `state` is one of ChildState's kinds.
-      return { cancelled: true, ...(cancelled.data.fin && { fin: cancelled.data.fin as AgentsPlaced }) }
+      return { cancelled: true, ...(cancelled.data.fin && { fin: cancelled.data.fin }) }
     } catch (error) {
       return awayRefusal({ error }, name, "be stopped")
     }

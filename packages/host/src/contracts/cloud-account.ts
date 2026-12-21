@@ -7,7 +7,7 @@ import { WakeFactsSchema } from "@mako/protocol/wake-facts"
  * the cloud. The host answers with public account facts and never the device
  * credential or a connection token.
  */
-export const CloudDeviceKindSchema = z.enum(["desktop", "runtime", "cli", "browser"])
+const CloudDeviceKindSchema = z.enum(["desktop", "runtime", "cli", "browser"])
 
 export const CloudDeviceSchema = z.lazy(() => z.object({
   id: z.string(),
@@ -80,14 +80,14 @@ export const CloudPersonSchema = z.object({
 export type CloudPerson = z.infer<typeof CloudPersonSchema>
 
 /** Why this Mac is signed out, when something other than the person did it. */
-export const CloudSignedOutNoticeSchema = z.lazy(() => z.object({
+const CloudSignedOutNoticeSchema = z.lazy(() => z.object({
   /** `reused`: the cloud saw this Mac's sign-in used from somewhere else, and signed it out to keep the account safe. */
   kind: z.enum(["removed", "reused", "timed-out", "failed"]),
   message: z.string(),
 }))
 export type CloudSignedOutNotice = z.infer<typeof CloudSignedOutNoticeSchema>
 
-export const CloudAccountStateSchema = z.lazy(() => z.discriminatedUnion("status", [
+const CloudAccountStateSchema = z.lazy(() => z.discriminatedUnion("status", [
   /** No cloud is configured for this build, or this host may not reach it. */
   z.object({ status: z.literal("unavailable"), message: z.string() }),
   /**
@@ -110,7 +110,6 @@ export const CloudAccountStateSchema = z.lazy(() => z.discriminatedUnion("status
      * doesn't include it or this host serves none. Absent from older hosts.
      */
     runtime: z.enum(["connecting", "connected", "offline", "off"]).optional(),
-    /** False when the system keychain was unavailable: the sign-in lasts until Mako quits. */
     /** Where the sign-in is kept: the keychain, or memory until Mako quits (no keychain, or a fixture desk that writes nothing). */
     kept: z.enum(["keychain", "memory", "fixture"]),
   }),

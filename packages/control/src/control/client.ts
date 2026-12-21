@@ -191,8 +191,8 @@ export const pageConditionSchema = z.lazy(() => z
   })
   .strict()
   .refine((condition) => [condition.text, condition.selector, condition.url, condition.title, condition.networkIdle].some((value) => value !== undefined && value !== false)))
-export type PageCondition = z.input<typeof pageConditionSchema>
-export type PageWaitResult = { satisfied: boolean; elapsedMs: number }
+type PageCondition = z.input<typeof pageConditionSchema>
+type PageWaitResult = { satisfied: boolean; elapsedMs: number }
 
 export interface ControlExpectationResult {
   status: "matched"
@@ -574,7 +574,7 @@ function appshotValue(value: JsonValue) {
     return `${text}\n\nimage ${mimeType} ${size}(${Math.round((data.length * 3) / 4 / 1024)} KB) view ${view} · emitImage(shot) shows it · its boxes and {x,y,view:shot.view} are image pixels`
   })
 }
-export type ObserveOptions = ControlReadScope & {
+type ObserveOptions = ControlReadScope & {
   query?: string
   interactive?: boolean
   max?: number
@@ -1277,7 +1277,7 @@ export class AppHandle {
   }
 }
 
-export type OpenTabOptions = {
+type OpenTabOptions = {
   browser?: string
   name?: string
   url?: string
@@ -1340,7 +1340,7 @@ export type CopySummary = z.infer<typeof CopySummarySchema>
 const ForwardListSchema = z.lazy(() => z.array(z.object({ local: z.string(), to: z.string(), connections: z.number(), up: z.number(), down: z.number() })))
 
 /** A command on another device: its shell line, folder (`~` is that device's home), extra environment and input. */
-export interface DeviceCallOptions {
+interface DeviceCallOptions {
   /** Wait up to this many milliseconds for this device. The calling program can cancel sooner. */
   waitFor?: number
   /** Use the same non-secret name for the same side effect only. */
@@ -1366,14 +1366,14 @@ export interface RunOptions extends DeviceCallOptions {
   reason?: string
 }
 export type RunResult = { exitCode: number | null; signal: string | null; output: string; skipped: number; ms: number }
-export type TransferOptions = DeviceCallOptions & { exclude?: string[]; replace?: boolean; reason?: string }
-export type TransferResult = z.infer<typeof TransferResultSchema>
+type TransferOptions = DeviceCallOptions & { exclude?: string[]; replace?: boolean; reason?: string }
+type TransferResult = z.infer<typeof TransferResultSchema>
 /** A transfer still under way when its call answered: wait on it with `transfer(id)` in a later cell. */
-export type TransferRunning = z.infer<typeof TransferRunningSchema>
-export type ForwardResult = z.infer<typeof ForwardResultSchema>
+type TransferRunning = z.infer<typeof TransferRunningSchema>
+type ForwardResult = z.infer<typeof ForwardResultSchema>
 
 /** A command left running on another device (`control.device(name).start`). */
-export interface DeviceJob {
+interface DeviceJob {
   readonly id: string
   /** Output from `after` (the last read's `next`), waiting up to `waitMs` (20 s at most) for some. */
   read(options?: { after?: number; waitMs?: number }): Promise<JobRead>
@@ -1448,7 +1448,7 @@ export const CONTROL_HELP_TOPICS = [
 ] as const
 
 /** One of the person's devices as `control.devices()` lists it. */
-export interface ControlDevice {
+interface ControlDevice {
   name: string
   kind: string
   online: boolean

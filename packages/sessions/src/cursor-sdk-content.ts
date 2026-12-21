@@ -9,6 +9,7 @@ import { liveTurnEntrySteps } from "./live-entries.js"
 import { atOnce, type Steps } from "./slices.js"
 import type { CursorToolResult } from "./providers/cursor-records.js"
 import { reportedEffects } from "./tool-effect-reading.js"
+import { isJsonObject } from "./json-value.js"
 
 /**
  * What Cursor's SDK says while a run streams, and how the transcript draws
@@ -195,7 +196,7 @@ export interface CursorSdkRunEvent {
 }
 
 /** The results a run's checkpoint kept for `callIds`, asked once, when the run ends with calls still open. */
-export type CursorSettled = (callIds: ReadonlySet<string>) => ReadonlyMap<string, CursorToolResult>
+type CursorSettled = (callIds: ReadonlySet<string>) => ReadonlyMap<string, CursorToolResult>
 
 /** A run message's native identity, the same live and saved: its run, and its place among what the run streamed. */
 export function cursorSdkMessageRecord(message: CursorSdkMessage, index: number): string {
@@ -251,7 +252,7 @@ export function cursorRunEntries(
 }
 
 /** Where a run's events are kept, and who hears each saved item's rows there. */
-export type CursorRunSource = { file: string; recorded: (item: DecodedEntry | DecodedBlock, record: RecordRef | undefined) => void }
+type CursorRunSource = { file: string; recorded: (item: DecodedEntry | DecodedBlock, record: RecordRef | undefined) => void }
 
 /** `cursorRunEntries` as `Steps`, an event at a time: a Fin's run is one exchange of thousands of events, replayed at each checkpoint. */
 export function* cursorRunEntrySteps(
@@ -463,7 +464,7 @@ export class CursorSdkProjection {
           if (proposal) updates.push(proposal)
           return updates
         }
-        if (cursorCallErrored(message.status, isObject(message.result) ? stringOf(message.result.status) : undefined))
+        if (cursorCallErrored(message.status, isJsonObject(message.result) ? stringOf(message.result.status) : undefined))
           this.reported.set(message.call_id, message.name)
         return this.toolEnded(message.call_id, message.name, message.status === "error", message.args, message.result)
       }
@@ -643,21 +644,12 @@ class Accumulated {
 const StringSchema = z.string().nullish().catch(undefined)
 const NumberSchema = z.number().nullish().catch(undefined)
 
-function isObject(value: JsonValue | undefined): value is { [key: string]: JsonValue } {
-  return (
-    value !== undefined &&
-    value !== null &&
-    !Array.isArray(value) &&
-    Object.prototype.toString.call(value) === "[object Object]"
-  )
-}
-
 /** Equal JSON, compared in place: no serialization, and it stops at the first difference. */
 function sameJson(left: JsonValue | undefined, right: JsonValue | undefined): boolean {
   if (left === right) return true
   if (Array.isArray(left))
     return Array.isArray(right) && left.length === right.length && left.every((item, index) => sameJson(item, right[index]))
-  if (!isObject(left) || !isObject(right)) return false
+  if (!isJsonObject(left) || !isJsonObject(right)) return false
   const keys = Object.keys(left)
   if (keys.length !== Object.keys(right).length) return false
   return keys.every((key) => Object.hasOwn(right, key) && sameJson(left[key], right[key]))
@@ -690,8 +682,8 @@ function numberOf(value: JsonValue | undefined): number | undefined {
 function subagentReply(value: { [key: string]: JsonValue }): string | undefined {
   const steps = Array.isArray(value.conversationSteps) ? value.conversationSteps : []
   const said = (step: JsonValue) =>
-    isObject(step) && isObject(step.assistantMessage) ? text(step.assistantMessage.text) : undefined
-  const calls = (step: JsonValue | undefined) => isObject(step) && step.toolCall !== undefined
+    isJsonObject(step) && isJsonObject(step.assistantMessage) ? text(step.assistantMessage.text) : undefined
+  const calls = (step: JsonValue | undefined) => isJsonObject(step) && step.toolCall !== undefined
   let lastCall = steps.length - 1
   while (lastCall >= 0 && !calls(steps[lastCall])) lastCall--
   let reply = steps.slice(lastCall + 1).flatMap((step) => said(step) ?? []).join("\n\n")
@@ -703,7 +695,7 @@ function subagentReply(value: { [key: string]: JsonValue }): string | undefined 
 
 /** The SDK's tool vocabulary as a transcript row title. */
 export function toolTitle(name: string, args: JsonValue | undefined): string {
-  const input = isObject(args) ? args : undefined
+  const input = isJsonObject(args) ? args : undefined
   const path = text(input?.path)
   switch (name) {
     case "shell":
@@ -765,18 +757,18 @@ export function cursorCallErrored(status: string, resultStatus: string | undefin
 }
 
 function resultFailed(result: JsonValue | undefined): boolean {
-  if (!isObject(result)) return false
-  return result.status === "error" || (isObject(result.value) && result.value.isError === true)
+  if (!isJsonObject(result)) return false
+  return result.status === "error" || (isJsonObject(result.value) && result.value.isError === true)
 }
 
 function toolOutput(name: string, result: JsonValue | undefined): string | undefined {
   if (result === undefined) return undefined
-  if (isObject(result)) {
+  if (isJsonObject(result)) {
     if (result.status === "error") {
       const error = result.error
       return stringOf(error) ?? JSON.stringify(error ?? "error", null, 2)
     }
-    const value = isObject(result.value) ? result.value : undefined
+    const value = isJsonObject(result.value) ? result.value : undefined
     if (value) {
       switch (name) {
         case "shell": {
@@ -834,14 +826,14 @@ function toolOutput(name: string, result: JsonValue | undefined): string | undef
  * files-only search), so it is written as its file alone.
  */
 function grepLines(results: JsonValue | undefined): string | undefined {
-  if (!isObject(results)) return undefined
+  if (!isJsonObject(results)) return undefined
   const lines: string[] = []
   for (const workspace of Object.values(results)) {
-    if (!isObject(workspace) || !isObject(workspace.output)) continue
+    if (!isJsonObject(workspace) || !isJsonObject(workspace.output)) continue
     const output = workspace.output
     if (Array.isArray(output.matches)) {
       for (const match of output.matches) {
-        if (!isObject(match)) continue
+        if (!isJsonObject(match)) continue
         const file = text(match.file)
         if (!file) continue
         const line = stringOf(match.line)
@@ -860,7 +852,7 @@ function grepLines(results: JsonValue | undefined): string | undefined {
       }
     } else if (Array.isArray(output.counts)) {
       for (const entry of output.counts) {
-        if (!isObject(entry)) continue
+        if (!isJsonObject(entry)) continue
         const file = text(entry.file)
         const count = numberOf(entry.count)
         if (file && count !== undefined) lines.push(`${file}: ${count}`)
@@ -874,13 +866,13 @@ function mcpTexts(content: JsonValue | undefined): string | undefined {
   if (!Array.isArray(content)) return undefined
   const texts: string[] = []
   for (const part of content) {
-    if (!isObject(part)) continue
+    if (!isJsonObject(part)) continue
     const direct = text(part.text)
     if (direct !== undefined) {
       texts.push(direct)
       continue
     }
-    const nested = isObject(part.text) ? text(part.text.text) : undefined
+    const nested = isJsonObject(part.text) ? text(part.text.text) : undefined
     if (nested !== undefined) texts.push(nested)
   }
   return texts.length > 0 ? texts.join("\n") : undefined
@@ -891,18 +883,18 @@ function toolDetails(
   args: JsonValue | undefined,
   result: JsonValue | undefined
 ): ToolDetail[] | undefined {
-  const input = isObject(args) ? args : undefined
+  const input = isJsonObject(args) ? args : undefined
   const path = text(input?.path)
   const fileText = stringOf(input?.fileText)
   if (name === "write" && path && fileText !== undefined)
     return [{ type: "diff", path, oldText: null, newText: fileText }]
   if (name === "edit" && path) {
-    const replace = isObject(input?.strReplace) ? input.strReplace : input
+    const replace = isJsonObject(input?.strReplace) ? input.strReplace : input
     const oldText = text(replace?.oldText)
     const newText = stringOf(replace?.newText)
     if (oldText !== undefined && newText !== undefined)
       return [{ type: "diff", path, oldText, newText }]
-    const value = isObject(result) && isObject(result.value) ? result.value : undefined
+    const value = isJsonObject(result) && isJsonObject(result.value) ? result.value : undefined
     if (value && text(value.diffString) === undefined) return undefined
   }
   const plan = planEntries(name, args)
@@ -921,7 +913,7 @@ function proposedPlan(
   status: "drafting" | "proposed"
 ): LiveUpdate | undefined {
   if (name !== "createPlan") return undefined
-  const input = isObject(args) ? args : undefined
+  const input = isJsonObject(args) ? args : undefined
   const plan = text(input?.plan)
   if (plan === undefined) return undefined
   return { kind: "proposed-plan", id, text: plan, status, replace: true }
@@ -940,11 +932,11 @@ export function planEntries(
   args: JsonValue | undefined
 ): { content: string; status: string }[] | undefined {
   if (name !== "updateTodos") return undefined
-  const input = isObject(args) ? args : undefined
+  const input = isJsonObject(args) ? args : undefined
   if (!Array.isArray(input?.todos)) return undefined
   const entries: { content: string; status: string }[] = []
   for (const todo of input.todos) {
-    if (!isObject(todo)) continue
+    if (!isJsonObject(todo)) continue
     const content = text(todo.content)
     if (!content) continue
     const status = text(todo.status) ?? "pending"

@@ -19,7 +19,7 @@ export interface WakeWatch {
   stop(): void
 }
 
-export interface WakeOptions {
+interface WakeOptions {
   tickMs?: number
   gapMs?: number
   quietMs?: number
@@ -32,7 +32,7 @@ export interface WakeOptions {
 /**
  * Watches for the host coming back. The clock needs nothing from the platform,
  * so a host with no desktop app, on the Mac or a paused cloud machine, still
- * reconnects its terminals and refreshes its sign-in. Wakes within `quietMs`
+ * reconnects to the account and refreshes its sign-ins. Wakes within `quietMs`
  * of the last are one wake, as a resume is usually followed by an unlock and
  * by the clock's own notice.
  *

@@ -5,7 +5,7 @@ import { basename, join } from "node:path"
 import { ExtensionRegistrationSchema } from "./browser-extension-protocol.js"
 import type { LocalBrowser } from "./browser-discovery.js"
 
-export function browserExtensionRoot(): string {
+function browserExtensionRoot(): string {
   return join(homedir(), ".mako", "browser-extension")
 }
 

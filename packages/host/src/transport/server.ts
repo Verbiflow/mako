@@ -34,7 +34,7 @@ import { CONTROL_VIDEO_BATCH_TYPE, PREVIEW_MEDIA_TYPE, encodePreviewMedia, type 
 export const hostCalls = topic<{ channel: string; args: readonly unknown[] }>("mako:host-call")
 
 /** Each call as its answer, or its refusal, is written back: when the host was done with it (`npm run bench:actions`). */
-export const hostAnswers = topic<{ channel: string; args: readonly unknown[]; refused?: true }>("mako:host-answer")
+const hostAnswers = topic<{ channel: string; args: readonly unknown[]; refused?: true }>("mako:host-answer")
 
 /** Each event line as it is written to a subscriber's stream: when a batch left the host for a window. */
 export const streamWrites = topic<{ client: string; type: string | undefined; conversation: string | undefined; line: string }>("mako:stream-write")

@@ -13,7 +13,7 @@ export const ISSUE_WATCH_EVERY_MS = 2 * 60_000
 /** The longest an issue that keeps not changing goes unread: each unchanged reading doubles its wait up to this. */
 export const ISSUE_WATCH_MAX_MS = 30 * 60_000
 /** Issues watched at once, the most recently linked first: each is one conditional request, free while unchanged. */
-export const ISSUE_WATCH_LIMIT = 100
+const ISSUE_WATCH_LIMIT = 100
 /** Requests of a conversation read for issue chips the first time it's seen: the ones a turn just started with. */
 const FIRST_LOOK = 4
 const MAX_CONVERSATIONS = 512
@@ -45,7 +45,7 @@ export function mentionedIssues(request: Pick<LiveRequest, "text" | "actor">): M
   return [...found.values()]
 }
 
-export interface IssueLinksDeps {
+interface IssueLinksDeps {
   store: Pick<ThreadStore, "writable" | "journalPlacement" | "linkIssue" | "unlinkIssue" | "issueLinks" | "issueRead" | "markEntry">
   /** What GitHub says of one issue now (`readIssue`, a conditional GET); `limited` when GitHub asks to wait. */
   read(repository: string, number: number): Promise<IssueReading | { limitedUntil: number } | null>

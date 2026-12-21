@@ -178,7 +178,7 @@ export async function replacePreparedApplication(
  * `mako-terminal-daemon` is an earlier build's terminal daemon: Mako has no
  * terminal now, and the next host removes its state, which ends it.
  */
-export const MAKO_DAEMON_TITLES: ReadonlySet<string> = new Set([
+const MAKO_DAEMON_TITLES: ReadonlySet<string> = new Set([
   "mako-terminal-daemon",
   "mako-syncd",
   "mako-cursor-sdk",
@@ -249,7 +249,7 @@ export async function runningBundleProcesses(
 }
 
 /** A Mako process that keeps the app from being replaced, as the person is told of it: what it is, and what ends it. */
-export interface InstallBlocker {
+interface InstallBlocker {
   pid: number
   what: string
   fix: string
@@ -310,7 +310,7 @@ async function stale(row: ProcessRow, installAgeMs: number, uid: number, run: Ru
   return locks !== null && locks.length === 0
 }
 
-export interface StaleProcessOptions {
+interface StaleProcessOptions {
   /** When this install began: only a process older than it can be left over from before it. */
   since: number
   run?: Run
@@ -326,7 +326,7 @@ export interface StaleProcessOptions {
  * and says what's still running once they're gone: those are in use, and the person is told which and how to end each.
  * A zombie goes with its parent, so it is neither ended nor counted.
  */
-export async function endStaleProcesses(
+async function endStaleProcesses(
   bundle: string,
   options: StaleProcessOptions
 ): Promise<{ ended: number[]; blockers: InstallBlocker[] }> {
@@ -364,7 +364,7 @@ export async function endStaleProcesses(
 }
 
 /** What still runs from the bundle and isn't a zombie, each said as the person can act on it. */
-export async function installBlockers(bundle: string, run: Run = defaultRun): Promise<InstallBlocker[]> {
+async function installBlockers(bundle: string, run: Run = defaultRun): Promise<InstallBlocker[]> {
   const rows = (await processRows(await runningBundleProcesses(bundle, run), run)).filter((row) => !row.zombie)
   const parents = await processRows([...new Set(rows.map((row) => row.ppid).filter((pid) => pid > 1))], run)
   // The root of what's running comes first, as the message names only the first: the app, then a host, then a session
@@ -386,7 +386,7 @@ export async function installBlockers(bundle: string, run: Run = defaultRun): Pr
 }
 
 /** The receipt's words for what's still running: the first one, what ends it, and how many more there are. */
-export function blockersMessage(blockers: readonly InstallBlocker[]): string {
+function blockersMessage(blockers: readonly InstallBlocker[]): string {
   const [first, ...rest] = blockers
   if (!first) return "The update wasn't installed: Mako is still running. Quit Mako, then update again."
   const others = rest.length ? ` ${rest.length} other Mako ${rest.length === 1 ? "process is" : "processes are"} running too (pid ${rest.map((blocker) => blocker.pid).join(", ")}).` : ""
@@ -610,7 +610,7 @@ export function parseDesignatedRequirement(output: string): string | null {
 }
 
 /** The app's designated requirement as codesign prints it, or null when unsigned. */
-export async function designatedRequirement(
+async function designatedRequirement(
   app: string,
   run: Run = defaultRun
 ): Promise<string | null> {
@@ -700,7 +700,7 @@ export async function completeLocalInstall(
   await input.prune?.(backup).catch(() => undefined)
 }
 
-export interface ApplicationClosedOptions {
+interface ApplicationClosedOptions {
   /** How long the app and the host that quit for the install get to go. */
   waitMs?: number
   run?: Run

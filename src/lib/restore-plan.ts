@@ -8,7 +8,7 @@ import { localWords } from "@mako/protocol/computer-words"
  * (`RestorePlan`); these are only the words. Kept React-free so the rules
  * can be checked without a renderer.
  */
-export interface RestoreNotice {
+interface RestoreNotice {
   /** One line: which version wrote it, or that Mako can't tell, and what's here. */
   line: string
   /** What each choice does: update to resume it, or reply to go on from its transcript. */
@@ -89,7 +89,7 @@ export function updateResolves(outdated: OutdatedRestore): boolean {
 export type RestoreAction = { kind: "update"; label: string } | { kind: "updates"; label: "Updates" } | { kind: "copy"; label: "Copy command"; command: string }
 
 /** The notice above the composer, as `restoreNoticeView` works it out. */
-export interface RestoreNoticeView {
+interface RestoreNoticeView {
   offer: OutdatedRestore["offer"]
   words: RestoreNotice
   line: string

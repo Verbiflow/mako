@@ -17,7 +17,7 @@ import { processStart } from "./record-locks.js"
  * `<harness>/<launch>.jsonl` and renames it once it has. Every harness's
  * streams share one folder, so watching them costs one watch per harness.
  */
-export const STREAMS = "streams"
+const STREAMS = "streams"
 /** The root the record store names stream paths by (`mako-streams:claude/…`). */
 export const STREAMS_ROOT = "mako-streams"
 /** Never in an encoded native id, so it ends one. */
@@ -101,7 +101,7 @@ export function withStreams(records: SessionRecords, root: string, files: readon
   return { ...records, roots: [...records.roots, { name: STREAMS_ROOT, path: root }], files: [...records.files, ...files] }
 }
 
-export interface StreamFiles {
+interface StreamFiles {
   /** Each bound file with the session it is of. */
   sessions: { harness: string; nativeId: string; path: string }[]
   /** Files of launches that never learned their native id: a launch that failed before the harness named its session. */
@@ -129,7 +129,7 @@ export async function streamFiles(root: string): Promise<StreamFiles> {
  * appends with a fresh open each time, so a file removed under a live
  * launch would come back holding only what followed, at the wrong offsets.
  */
-export const StreamWriterSchema = z.lazy(() => z.object({
+const StreamWriterSchema = z.lazy(() => z.object({
   id: z.string().regex(/^[\w-]{1,64}$/),
   pid: z.number().int().positive(),
   /** When the process started, where the platform says (Linux's /proc): with the pid, one process, not whoever the kernel gave the pid to since. */
@@ -141,7 +141,7 @@ export type StreamWriter = z.infer<typeof StreamWriterSchema>
 const O_EXLOCK = 0x20
 
 /** Where a writer of the streams under `root` holds its lock: beside the streams, not among them. */
-export function streamWriterLock(root: string, id: string): string {
+function streamWriterLock(root: string, id: string): string {
   return join(dirname(root), "stream-writers", `${id}.lock`)
 }
 

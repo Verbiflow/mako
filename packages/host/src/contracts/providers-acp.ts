@@ -305,7 +305,7 @@ export interface LivePermissionRequest {
  * What a person typed. A host call trims it and refuses it blank.
  * @wire z.string().trim().min(1)
  */
-export type NonBlankText = string
+type NonBlankText = string
 
 export type LivePermissionResponse =
   | { kind: "choice"; optionId: string | null; feedback?: NonBlankText }

@@ -30,7 +30,7 @@ import { ACTION_TOAST_MS } from "@/lib/toast-duration"
  * (`automations-changed`) and a run as it moves (`automation-run`), so the view, the rail's count and a Thread's line
  * all read from here.
  */
-export interface AutomationsState {
+interface AutomationsState {
   loaded: boolean
   /** Why the host couldn't read them, while it can't. */
   failed?: string
@@ -52,7 +52,7 @@ export interface AutomationsState {
  * What turning on, Run now or a save would approve, against what the person approved before (absent: never approved),
  * shown before it's approved: nothing runs a definition they haven't seen.
  */
-export interface AutomationReview {
+interface AutomationReview {
   project: string
   id: string
   name: string
@@ -84,10 +84,6 @@ export function runsKey(project: string, id: string): string {
 /** One automation's view, wherever it is. */
 export function automationView(state: AutomationsState, project: string, id: string): AutomationView | undefined {
   return state.projects.find((reading) => reading.project === project)?.automations.find((view) => view.definition.id === id)
-}
-
-export function projectReading(state: AutomationsState, project: string): AutomationProjectReading | undefined {
-  return state.projects.find((reading) => reading.project === project)
 }
 
 export function proposalById(state: AutomationsState, id: string): AutomationProposal | undefined {
@@ -209,7 +205,7 @@ function failure(error: Error | string): string {
 const JSON_VALUE = z.json()
 
 /** A definition as JSON, as a review shows it. */
-function definitionJson(definition: AutomationDefinition): JsonValue {
+export function definitionJson(definition: AutomationDefinition): JsonValue {
   return JSON_VALUE.parse(JSON.parse(JSON.stringify(definition)))
 }
 

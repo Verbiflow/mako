@@ -16,7 +16,7 @@ interface ThreadOriginsState {
   byThread: Readonly<Record<string, ThreadOrigin | null>>
 }
 
-export const threadOriginsStore = createStore<ThreadOriginsState>({ byThread: {} })
+const threadOriginsStore = createStore<ThreadOriginsState>({ byThread: {} })
 const useThreadOrigins = createHook(threadOriginsStore)
 
 /** Asked once a Thread: where a Thread came from never changes. A failed read is asked again when it next shows. */

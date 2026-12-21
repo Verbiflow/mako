@@ -7,7 +7,7 @@ import { agentAskLine, type AgentAskWant } from "./agent-asks.js"
  */
 
 /** How every surface says an ask: `name` is the harness's, as the person reads it. */
-export interface AgentAskWords {
+interface AgentAskWords {
   title: string
   description: string
   detail: string

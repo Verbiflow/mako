@@ -22,7 +22,7 @@ export function prosePlugins(
  * Marks a code block left open at the end of the text whose last line is still being written (`data-partial-line` on
  * its `code`), so a streaming answer doesn't draw that line as whole. A block whose closing fence was written is done.
  */
-export function remarkPartialCodeLines(): Transformer<MarkdownRoot> {
+function remarkPartialCodeLines(): Transformer<MarkdownRoot> {
   return (tree, file) => {
     const text = String(file)
     visit(tree, "code", (node: Code) => {

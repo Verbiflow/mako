@@ -22,10 +22,6 @@
  * point of its loop however late it mounted, re-sorted or came back into
  * view. Every loop the gate starts moves in steps, 30 a second, on one grid
  * (`motion-steps.ts`): the compositor draws nothing for the frames between.
- *
- * A sweep (the crest of light through a `.shimmer-text` label) moves on a
- * clock of its own (`motion-steps.ts`), started and stopped on the same
- * gate.
  */
 
 type Animated = HTMLElement | SVGElement
@@ -40,7 +36,7 @@ const observed = new Map<Element, Observed>()
 let observer: IntersectionObserver | null = null
 let reducedMotion: MediaQueryList | null = null
 
-/** The steps every gated animation moves on and the sweep's clock (`motion-steps.ts`), loaded with the first to move. */
+/** The steps every gated animation moves on (`motion-steps.ts`), loaded with the first to move. */
 let motionSteps: Promise<typeof import("./motion-steps")> | undefined
 
 function apply(entry: Observed, running: boolean) {
@@ -50,8 +46,7 @@ function apply(entry: Observed, running: boolean) {
   // Reading the animations flushes the style just set, so each is already playing when its start moves.
   if (running && entry.phaseLocked) for (const animation of element.getAnimations({ subtree: true })) animation.startTime = 0
   // In the order they're asked: every call waits on the one load.
-  if (running || element.classList.contains("shimmer-text"))
-    void (motionSteps ??= import("./motion-steps")).then((steps) => steps.moved(element, running, Boolean(entry.phaseLocked)))
+  if (running) void (motionSteps ??= import("./motion-steps")).then((steps) => steps.moved(element, Boolean(entry.phaseLocked)))
 }
 
 /**
@@ -63,7 +58,7 @@ function apply(entry: Observed, running: boolean) {
  * `setWindowCovered`), and then this stand-in steps aside: a covered window rests at once, and one in view keeps
  * moving however long it goes without focus, since frozen marks beside the person's editor would read as stopped work.
  */
-let unattendedMs = 120_000
+const unattendedMs = 120_000
 let attended = true
 let unattendedTimer: ReturnType<typeof setTimeout> | undefined
 /** Whether other windows wholly cover this one, where the desktop app says; `null` where nothing does. */
@@ -106,12 +101,6 @@ export function windowCovered(): boolean {
 export function onWindowCovered(listener: () => void): () => void {
   coverListeners.add(listener)
   return () => coverListeners.delete(listener)
-}
-
-/** How long an unattended window keeps moving, counted from now: a check's stand-in for two minutes of nobody. */
-export function setUnattendedAfter(ms: number): void {
-  unattendedMs = ms
-  attention()
 }
 
 /** Focus, or a pointer or key in the window: the person may be looking. */

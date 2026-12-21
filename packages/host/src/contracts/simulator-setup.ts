@@ -14,7 +14,7 @@ export type SetupStepId = (typeof SETUP_STEPS)[number]
  * The same words as turning the cloud on: `done`; `working`, going by itself; `yours`, waiting on the person;
  * `stuck`, held by a problem whose fix is said; `later`, not reached because a step before it isn't done.
  */
-export type SetupStepState = "done" | "working" | "yours" | "stuck" | "later"
+type SetupStepState = "done" | "working" | "yours" | "stuck" | "later"
 
 /** What the window offers beside a step: each is one press. */
 export type SetupFix =
@@ -55,7 +55,7 @@ export interface RuntimeFound {
 }
 
 /** The two forms the suite and agents use. */
-export type SetupForm = "phone" | "tablet"
+type SetupForm = "phone" | "tablet"
 
 /** One of Mako's own simulators: made by Mako, named for it, so the person's own are never changed. */
 export interface SetupSimulator {
@@ -128,7 +128,7 @@ export type CheckState = "done" | "needed" | "unknown"
  * driven; `broken` once it was ready and something it needs went (an Xcode update wanting its license again, a
  * runtime removed, a tool's folder gone), with the step that broke first saying how to repair it.
  */
-export type SimulatorSetupPhase = "unavailable" | "setting-up" | "ready" | "broken"
+type SimulatorSetupPhase = "unavailable" | "setting-up" | "ready" | "broken"
 
 export interface SimulatorSetup {
   phase: SimulatorSetupPhase
@@ -143,7 +143,7 @@ export interface SimulatorSetup {
   failure?: { fix: SetupFix; message: string; at: number }
 }
 
-export type SetupStepOf<Id extends SetupStepId> = Extract<SetupStep, { id: Id }>
+type SetupStepOf<Id extends SetupStepId> = Extract<SetupStep, { id: Id }>
 
 export function setupStep<Id extends SetupStepId>(setup: SimulatorSetup | undefined, id: Id): SetupStepOf<Id> | undefined {
   return setup?.steps.find((step): step is SetupStepOf<Id> => step.id === id)

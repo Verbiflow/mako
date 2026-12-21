@@ -24,12 +24,19 @@ import { parseArgs } from "node:util"
  * - stream: 240 batches of a long answer, one a frame, through the window's batch path (`applyLiveBatch`) into the
  *   open Thread: React commits and rendered components per batch, frame gaps, long tasks, script ms per batch.
  * - scroll: a wheel through a 300-turn transcript for four seconds: frame gaps and long tasks.
- * - surfaces: the terminal dock (⌘J), and the Changes surface, opened and painted.
+ * - surfaces: the Output dock (⌘J), and the Changes surface, opened and painted.
  * - idle: ten seconds of a settled desk shown, then ten hidden (`visibilityState` said hidden, as a minimized window's
  *   is): timers, frames, observer callbacks and React commits that ran, task time, running animations. With `--dev`
  *   the timers are named by the module that set them.
  * - gpu (not run unless named): a settled desk's cost to Chromium's GPU process and its renderer, in a window shown on
- *   screen for about three minutes, then unattended, covered by another app's window, hidden and minimized.
+ *   screen for about three minutes, then unattended, covered by another app's window, hidden and minimized; with the
+ *   quiet desk's and the working Apex's layers, as `layers` reads them.
+ * - layers (not run unless named): what the GPU process holds and why, for a plain Thread and for the working Apex: its
+ *   footprint, Chromium's memory dump (the GPU process's shared images, the display compositor's buffers and render
+ *   passes, the renderer's tiles by layer and those freed but held), the layers with the reason each was promoted, and
+ *   what the page paints each second and where.
+ * - windows (not run unless named): what one more desk window costs each process: a hidden 1600×1000 agent view, a
+ *   second window with a renderer of its own, and a second window `window.open` made, which shares the first's.
  * - motion (not run unless named): a working Apex's animations, what they cost the GPU process and the renderer in a
  *   window shown on screen without focus, then with every animation paused; and what else woke the page meanwhile.
  * - appearance (not run unless named): a change of palette on the working Apex's long transcript, as Settings or an
@@ -152,7 +159,9 @@ if (process.versions.electron && process.env.MAKO_DESK_AUDIT_COVER) {
   const env = { ...process.env, MAKO_DESK_AUDIT: JSON.stringify(settings) }
   delete env.ELECTRON_RUN_AS_NODE
   try {
-    const child = spawn(resolve("node_modules/.bin/electron"), ["--js-flags=--expose-gc", root], { stdio: "inherit", env })
+    // `MAKO_DESK_AUDIT_SWITCHES`: Chromium switches for the window's Electron, to measure one (`--disable-features=SkiaGraphite`).
+    const switches = (process.env.MAKO_DESK_AUDIT_SWITCHES ?? "").split(" ").filter(Boolean)
+    const child = spawn(resolve("node_modules/.bin/electron"), ["--js-flags=--expose-gc", ...switches, root], { stdio: "inherit", env })
     process.exitCode = await new Promise((done, fail) => {
       child.once("error", fail)
       child.once("exit", (code) => done(code ?? 1))
@@ -359,7 +368,7 @@ async function audit() {
  * and painting as if it were (no background throttling), unless `shown`: then it is a desk window as the app makes one,
  * throttled when hidden, and the caller shows it.
  */
-async function open(query = "", { ready = true, shown = false, profile = "", walk = false, url = settings.url } = {}) {
+async function open(query = "", { ready = true, shown = false, profile = "", walk = false, url = settings.url, css = "" } = {}) {
   const window = new BrowserWindowClass({ width: 1440, height: 900, show: false, ...(!shown && { webPreferences: { backgroundThrottling: false } }) })
   const page = window.webContents
   // Commands to a window that has loaded nothing yet wait for it: load a blank page first.
@@ -370,6 +379,8 @@ async function open(query = "", { ready = true, shown = false, profile = "", wal
   await send("Page.addScriptToEvaluateOnNewDocument", { source: INSTRUMENT })
   // Counting what renders from the page's first commit: the start's own components, in a load that isn't timed.
   if (walk) await send("Page.addScriptToEvaluateOnNewDocument", { source: "window.__perf.walk = true" })
+  // A stylesheet in force from the first frame, for a phase that compares the desk with and without some of its CSS.
+  if (css) await send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => { const sheet = new CSSStyleSheet(); sheet.replaceSync(${JSON.stringify(css)}); document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet] })()` })
   await send("Performance.enable", { timeDomain: "threadTicks" })
   // A Mac set to Reduce transparency wears solid chrome where no look was chosen (`sidebarInEffect`):
   // `MAKO_DESK_AUDIT_TRANSPARENCY=allow` reads the page as one on a Mac that isn't, so the default glass is measured.
@@ -442,8 +453,8 @@ async function open(query = "", { ready = true, shown = false, profile = "", wal
 const ROWS = ".thread-jump-scope [data-flip-key]"
 
 /** The mock desk's Apex open at the end of `turns` earlier turns (300: a long, windowed transcript), its Fins working. */
-async function openLong(turns = 300, { shown = false, query = "" } = {}) {
-  const desk = await open(`&app=apex&turns=${turns}${query}`, { ready: false, shown })
+async function openLong(turns = 300, { shown = false, query = "", css = "" } = {}) {
+  const desk = await open(`&app=apex&turns=${turns}${query}`, { ready: false, shown, css })
   await desk.until(`[...document.querySelectorAll('${ROWS}')].some((row) => row.innerText.includes('Mobile polish'))`, "the Apex's row")
   await wait(800)
   await desk.evaluate(`[...document.querySelectorAll('${ROWS}')].find((row) => row.innerText.includes('Mobile polish')).click(), true`)
@@ -772,7 +783,7 @@ const PHASES = {
         await act()
         return watching
       }
-      const terminal = await timeTo(".xterm-rows, .xterm-screen", async () => {
+      const output = await timeTo("[data-output-panel]", async () => {
         const params = { key: "j", code: "KeyJ", windowsVirtualKeyCode: 74, modifiers: 4 }
         await desk.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...params })
         await desk.send("Input.dispatchKeyEvent", { type: "keyUp", ...params })
@@ -780,7 +791,7 @@ const PHASES = {
       await wait(800)
       const changes = await timeTo("[data-changes-header]", () => desk.evaluate("window.__deskPerf().then(({ stage }) => (stage.open('changes'), true))"))
       desk.close()
-      runs.push({ terminalMs: terminal, changesMs: changes })
+      runs.push({ outputMs: output, changesMs: changes })
     }
     return medians(runs)
   },
@@ -965,6 +976,7 @@ const PHASES = {
     const quiet = await open("", { shown: true })
     show(quiet)
     await sample(quiet, "quietShown")
+    readings.quietLayers = await layerReading(quiet)
     quiet.close()
     const desk = await openLong(20, { shown: true, query: "&events" })
     const opened = Date.now()
@@ -982,6 +994,7 @@ const PHASES = {
     covers?.track(desk.window)
     readings.coverHelper = Boolean(covers)
     await sample(desk, "workingShown")
+    readings.workingLayers = await layerReading(desk)
     await desk.evaluate("(() => { const style = document.createElement('style'); style.id = 'audit-paused'; style.textContent = '*, *::before, *::after { animation-play-state: paused !important }'; document.head.append(style); return true })()")
     await sample(desk, "workingShownPaused")
     await desk.evaluate("document.getElementById('audit-paused').remove(), true")
@@ -1044,16 +1057,347 @@ const PHASES = {
     }
     const shown = []
     for (let each = 0; each < 3; each += 1) shown.push(await read())
+    // With the Apex's answer streaming, a batch every 50 ms, the way a working agent's marks and rows are seen: the
+    // same reading, and what the page painted meanwhile, by element.
+    await desk.evaluate(`(async () => {
+      const { acpStore, applyLiveBatch } = await window.__deskPerf()
+      const state = acpStore.get()
+      const conversation = state.conversations[state.activeKey]
+      if (!conversation || conversation.kind !== 'live') return false
+      const id = conversation.session.id
+      const revision = () => acpStore.get().conversations[id].revision ?? 0
+      applyLiveBatch({ id, revision: revision() + 1, updates: [], session: { ...conversation.session, status: 'running' } })
+      let n = 0
+      window.__streaming = setInterval(() => applyLiveBatch({ id, revision: revision() + 1, updates: [{ kind: 'text', text: 'Word ' + (n++) + ' of the answer runs on in plain words. ' }] }), 50)
+      return true
+    })()`)
+    // What changes in the rail's rows meanwhile, by the element changed: a row repainted for each batch is its words.
+    await desk.evaluate(`(() => { window.__railChanges = {}; window.__railWatch = new MutationObserver((list) => { for (const change of list) { const node = change.target.nodeType === 1 ? change.target : change.target.parentElement; if (!node?.closest('${ROWS}')) continue; const key = change.type + ' ' + node.tagName.toLowerCase() + (node.className && typeof node.className === 'string' ? '.' + node.className.split(' ').slice(0, 2).join('.') : '') + (change.attributeName ? ' @' + change.attributeName : ''); window.__railChanges[key] = (window.__railChanges[key] ?? 0) + 1 } }); window.__railWatch.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true }); return true })()`)
+    const streaming = { ...(await read()), paints: await paintsOver(desk) }
+    streaming.railChanges = await desk.evaluate("(() => { window.__railWatch.disconnect(); return Object.fromEntries(Object.entries(window.__railChanges).sort((a, b) => b[1] - a[1]).slice(0, 8)) })()")
+    // The same with the live marks still, to tell what their motion costs while an agent streams.
+    await desk.evaluate("(() => { const style = document.createElement('style'); style.id = 'marks-still'; style.textContent = '.live-mark, .live-mark * { animation: none !important; will-change: auto !important }'; document.head.append(style); return true })()")
+    const streamingMarksStill = { ...(await read()), paints: await paintsOver(desk) }
+    await desk.evaluate("(document.getElementById('marks-still').remove(), clearInterval(window.__streaming), true)")
     await desk.evaluate("(() => { const style = document.createElement('style'); style.id = 'motion-paused'; style.textContent = '*, *::before, *::after { animation-play-state: paused !important }'; document.head.append(style); return true })()")
     const paused = await read()
     desk.close()
-    return { ...medians(shown), shown, paused }
+    return { ...medians(shown), shown, streaming, streamingMarksStill, paused }
+  },
+
+  /**
+   * What the GPU process holds, and why, for a plain Thread and for the working Apex, each in a window shown on screen
+   * (`layerReading`), with the footprint once the window has closed. `MAKO_DESK_AUDIT_LAYER_VARIANTS='{"name":"css"}'`
+   * reads the Apex once for each named stylesheet instead (`""` for none), in force from its first frame, to tell what
+   * a style costs: `'{"before":"","noMarks":".live-mark * { animation: none !important }"}'`.
+   */
+  async layers() {
+    const readings = {}
+    const show = (desk) => {
+      desk.window.setAlwaysOnTop(true, "floating")
+      desk.window.showInactive()
+    }
+    const { app } = await import("electron")
+    const quiet = await open("", { shown: true })
+    show(quiet)
+    readings.thread = await layerReading(quiet)
+    // What Chromium draws with here (`chrome://gpu`'s feature status and the GPU's own words), once its GPU process is up.
+    const info = await app.getGPUInfo("complete").catch(() => ({}))
+    readings.features = { ...app.getGPUFeatureStatus(), skiaBackend: info.auxAttributes?.skiaBackendType ?? info.skiaBackendType ?? null, renderer: info.auxAttributes?.glRenderer ?? null, displayType: info.auxAttributes?.displayType ?? null }
+    await quiet.close()
+    const variants = JSON.parse(process.env.MAKO_DESK_AUDIT_LAYER_VARIANTS || '{"apex":""}')
+    for (const [name, css] of Object.entries(variants)) {
+      await wait(3_000)
+      readings[`before${name[0].toUpperCase()}${name.slice(1)}ClosedMB`] = (await gpuFootprint())?.gpuFootprintMB
+      const desk = await openLong(20, { shown: true, css })
+      show(desk)
+      readings[name] = await layerReading(desk)
+      await desk.close()
+    }
+    return readings
+  },
+
+  /**
+   * What one more desk window costs, by process: the person's window alone, then with a hidden 1600×1000 window like
+   * the one an agent drives (`openWindow({ agentView })`), then with a second window of its own renderer as the desk
+   * opens one today, then with a second window `window.open` made from the first, which shares its renderer.
+   */
+  async windows() {
+    const { app } = await import("electron")
+    const first = await open("", { shown: true })
+    first.window.showInactive()
+    const readings = { alone: await appFootprint() }
+    const agent = new BrowserWindowClass({ width: 1600, height: 1000, show: false, enableLargerThanScreen: true, webPreferences: { backgroundThrottling: false } })
+    agent.setContentSize(1600, 1000)
+    await agent.webContents.loadURL(settings.url)
+    await waitFor(() => agent.webContents.executeJavaScript("Boolean(document.querySelector('[data-exchange]'))"), "the agent view's turn")
+    readings.agentView = await appFootprint()
+    agent.destroy()
+    await wait(3_000)
+    readings.agentViewClosed = await appFootprint()
+    const own = new BrowserWindowClass({ width: 1440, height: 900, show: false })
+    own.showInactive()
+    await own.webContents.loadURL(settings.url)
+    await waitFor(() => own.webContents.executeJavaScript("Boolean(document.querySelector('[data-exchange]'))"), "the second window's turn")
+    readings.secondWindow = await appFootprint()
+    own.destroy()
+    await wait(3_000)
+    readings.secondWindowClosed = await appFootprint()
+    first.page.setWindowOpenHandler(() => ({ action: "allow", overrideBrowserWindowOptions: { width: 1440, height: 900, show: false } }))
+    const made = new Promise((done) => first.page.once("did-create-window", done))
+    await first.evaluate(`Boolean(window.open(${JSON.stringify(settings.url)}, "_blank"))`)
+    const opened = await made
+    opened.showInactive()
+    await waitFor(() => opened.webContents.executeJavaScript("Boolean(document.querySelector('[data-exchange]'))"), "the opened window's turn")
+    readings.openedWindow = { ...(await appFootprint()), sharesRenderer: opened.webContents.getOSProcessId() === first.page.getOSProcessId() }
+    opened.destroy()
+    await first.close()
+    const cost = (from, to) => Object.fromEntries(["gpuMB", "rendererMB", "renderers", "totalMB"].map((key) => [key, round(to[key] - from[key])]))
+    return { agentViewCost: cost(readings.alone, readings.agentView), secondWindowCost: cost(readings.secondWindowClosed, readings.secondWindow), openedWindowCost: cost(readings.secondWindowClosed, readings.openedWindow), app: app.getVersion(), ...readings }
   },
 
   /** Idle with a 300-turn transcript open, which windows its rows (`conversation-timeline.tsx`). */
   async idleLong() {
     return idleOf(await openLong())
   },
+}
+
+/**
+ * The GPU process's physical footprint (`footprint`, what Activity Monitor's Memory column shows), in MB, with the
+ * IOSurface and graphics share of it and its largest categories, where the Mac's tool is there.
+ */
+async function gpuFootprint() {
+  const { app } = await import("electron")
+  const pid = app.getAppMetrics().find((each) => each.type === "GPU")?.pid
+  if (!pid || process.platform !== "darwin") return null
+  const { execFile } = await import("node:child_process")
+  const once = () => new Promise((done) => execFile("footprint", ["-p", String(pid), "-f", "bytes"], (error, stdout) => done(error ? "" : stdout)))
+  // The display's render passes come and go a frame at a time, by tens of MB: the median of five readings a second apart.
+  const outs = []
+  for (let each = 0; each < 5; each += 1) {
+    if (each) await wait(1_000)
+    outs.push(await once())
+  }
+  const totalOf = (text) => Number(/Footprint:\s+(\d+) B/.exec(text)?.[1] ?? NaN)
+  const out = outs.sort((a, b) => totalOf(a) - totalOf(b))[2]
+  if (process.env.MAKO_DESK_AUDIT_TRACES) {
+    const verbose = await new Promise((done) => execFile("footprint", ["-p", String(pid), "-v", "-f", "bytes"], { maxBuffer: 64 * 1024 * 1024 }, (error, stdout) => done(error ? "" : stdout)))
+    await (await import("node:fs/promises")).writeFile(join(process.env.MAKO_DESK_AUDIT_TRACES, `footprint-${Date.now()}.txt`), verbose)
+  }
+  const total = /Footprint:\s+(\d+) B/.exec(out)
+  if (!total) return null
+  const MB = 1024 * 1024
+  const category = (pattern) => {
+    let bytes = 0
+    for (const line of out.split("\n")) {
+      const match = /^\s*(\d+) B\s+\d+ B\s+\d+ B\s+\d+\s+(.+)$/.exec(line)
+      if (match && pattern.test(match[2])) bytes += Number(match[1])
+    }
+    return round(bytes / MB)
+  }
+  const categories = out.split("\n").map((line) => /^\s*(\d+) B\s+\d+ B\s+\d+ B\s+\d+\s+(.+)$/.exec(line)).filter(Boolean)
+  const largest = Object.fromEntries(categories.sort((a, b) => Number(b[1]) - Number(a[1])).slice(0, 6).map((match) => [match[2].trim(), round(Number(match[1]) / MB)]))
+  return { gpuFootprintMB: round(Number(total[1]) / MB), gpuIOSurfaceMB: category(/IOSurface/), gpuGraphicsMB: category(/IOAccelerator|IOKit/), gpuLargestMB: largest }
+}
+
+/** Polls `check` until it's true. */
+async function waitFor(check, what, ms = 60_000) {
+  const deadline = Date.now() + ms
+  while (!(await check())) {
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}`)
+    await wait(50)
+  }
+}
+
+/**
+ * Every process's physical footprint in MB, four seconds after a change: the GPU process (the median of five, as in
+ * `gpuFootprint`), the renderers together and how many, and the total with the browser process and the rest.
+ */
+async function appFootprint() {
+  const { app } = await import("electron")
+  if (process.platform !== "darwin") return {}
+  await wait(4_000)
+  const { execFile } = await import("node:child_process")
+  const of = (pid) => new Promise((done) => execFile("footprint", ["-p", String(pid), "-f", "bytes"], (error, stdout) => done(error ? 0 : Number(/Footprint:\s+(\d+) B/.exec(stdout)?.[1] ?? 0) / (1024 * 1024))))
+  const metrics = app.getAppMetrics()
+  const renderers = metrics.filter((each) => each.type === "Tab")
+  let rendererMB = 0
+  for (const each of renderers) rendererMB += await of(each.pid)
+  let otherMB = 0
+  for (const each of metrics.filter((one) => one.type !== "Tab" && one.type !== "GPU")) otherMB += await of(each.pid)
+  const gpuMB = (await gpuFootprint())?.gpuFootprintMB ?? 0
+  return { gpuMB: round(gpuMB), rendererMB: round(rendererMB), renderers: renderers.length, totalMB: round(gpuMB + rendererMB + otherMB) }
+}
+
+/**
+ * Why the GPU process holds what it does for `desk`, settled four seconds: its footprint, the page's layers and the
+ * reasons for them, Chromium's own memory dump, and what the page paints while it sits there.
+ */
+async function layerReading(desk) {
+  await wait(4_000)
+  return { ...(await gpuFootprint()), ...(await layerTree(desk)), memory: await memoryDump(desk), paints: await paintsOver(desk) }
+}
+
+/**
+ * Chromium's own account of its memory (the `memory-infra` tracing dump, what `chrome://tracing` shows), from one
+ * detailed dump: the GPU process's shared images (tiles, the window's buffers, render passes) and, of them, the display
+ * compositor's by what each is (`VizBufferQueue` is the window's swap chain, `RenderPass*` an element drawn to a
+ * surface of its own: an opacity, mask or filter over composited children); and the renderer's tiles, those in use by
+ * the layer they're for and those freed but held in its pool.
+ */
+async function memoryDump(desk) {
+  const { contentTracing, app } = await import("electron")
+  await contentTracing.startRecording({
+    included_categories: ["disabled-by-default-memory-infra"],
+    excluded_categories: ["*"],
+    memory_dump_config: { triggers: [{ mode: "detailed", periodic_interval_ms: 1_500 }] },
+  })
+  await wait(2_500)
+  const file = await contentTracing.stopRecording(join(settings.root, `memory-${Date.now()}.json`))
+  const { readFile, rm } = await import("node:fs/promises")
+  const trace = JSON.parse(await readFile(file, "utf8"))
+  await rm(file, { force: true })
+  const events = Array.isArray(trace) ? trace : trace.traceEvents
+  const MB = 1024 * 1024
+  const last = (pid) => events.filter((event) => event.ph === "v" && event.pid === pid && event.args?.dumps?.allocators).at(-1)?.args.dumps.allocators
+  const size = (value, key = "size") => parseInt(value?.attrs?.[key]?.value ?? "0", 16) / MB
+  const top = (table, n) => Object.fromEntries(Object.entries(table).sort((a, b) => b[1] - a[1]).slice(0, n).map(([key, value]) => [key, round(value)]))
+  const gpu = last(app.getAppMetrics().find((each) => each.type === "GPU")?.pid)
+  const display = {}
+  for (const [name, value] of Object.entries(gpu ?? {})) {
+    if (!/^gpu\/shared_images\/client_0x0\/mailbox_[^/]+\/element_0$/.test(name)) continue
+    const key = `${value.attrs?.["debug label"]?.value ?? "?"} ${value.attrs?.dimensions?.value ?? ""}`
+    display[key] = (display[key] ?? 0) + size(value)
+  }
+  const renderer = last(desk.page.getOSProcessId())
+  let tiles = 0
+  let free = 0
+  const layers = {}
+  for (const [name, value] of Object.entries(renderer ?? {})) {
+    const match = /^cc\/tile_memory\/provider_\d+\/(?:(.+?)\/)?resource_\d+$/.exec(name)
+    if (!match) continue
+    tiles += size(value)
+    free += size(value, "free_size")
+    if (match[1] && !size(value, "free_size")) {
+      const layer = match[1].replace(/ class='([^' ]+)[^']*'/, " .$1")
+      layers[layer] = (layers[layer] ?? 0) + size(value)
+    }
+  }
+  // The GPU process's own allocators by their first two path segments (Skia's caches, Dawn's, the shared images), to
+  // see where what the OS counts for it and the shared images don't name lives.
+  const allocators = {}
+  for (const [name, value] of Object.entries(gpu ?? {})) {
+    if (name.split("/").length !== 2) continue
+    allocators[name] = size(value)
+  }
+  return {
+    gpuSharedImagesMB: round(size(gpu?.["gpu/shared_images"])),
+    gpuAllocatorsMB: top(allocators, 10),
+    displayMB: top(display, 8),
+    rendererTilesMB: round(tiles),
+    rendererTilesFreeMB: round(free),
+    tilesByLayerMB: top(layers, 8),
+  }
+}
+
+/**
+ * What the page paints over `ms` while it sits there: Chromium's Paint events (`devtools.timeline`) by the element each
+ * is for, per second, with the area of the last. A mark that moves on the compositor paints nothing; one that paints
+ * each step re-rasters the tiles of the layer under it.
+ */
+async function paintsOver(desk, ms = 3_000) {
+  const { contentTracing } = await import("electron")
+  await contentTracing.startRecording({ included_categories: ["devtools.timeline", "disabled-by-default-devtools.timeline.invalidationTracking"], excluded_categories: ["*"] })
+  await wait(ms)
+  const file = await contentTracing.stopRecording(join(settings.root, `paints-${Date.now()}.json`))
+  const { readFile, rm } = await import("node:fs/promises")
+  const trace = JSON.parse(await readFile(file, "utf8"))
+  await rm(file, { force: true })
+  const all = Array.isArray(trace) ? trace : trace.traceEvents
+  const events = all.filter((event) => event.name === "Paint" && event.args?.data)
+  // What asked for each paint: the element invalidated and why, by name.
+  const invalidated = {}
+  for (const event of all) {
+    if (event.name !== "PaintInvalidationTracking" || !event.args?.data) continue
+    const { nodeName, reason } = event.args.data
+    const key = `${String(nodeName ?? "?").slice(0, 90)} (${reason})`
+    invalidated[key] = (invalidated[key] ?? 0) + 1
+  }
+  const byNode = new Map()
+  for (const event of events) {
+    const { nodeId, clip } = event.args.data
+    const entry = byNode.get(nodeId) ?? { count: 0, area: 0 }
+    entry.count += 1
+    if (clip?.length === 8) entry.area = Math.round(Math.abs((clip[2] - clip[0]) * (clip[5] - clip[1])))
+    byNode.set(nodeId, entry)
+  }
+  const top = [...byNode].sort((a, b) => b[1].count - a[1].count).slice(0, 10)
+  const named = {}
+  for (const [nodeId, entry] of top) {
+    const { node } = await desk.send("DOM.describeNode", { backendNodeId: nodeId }).catch(() => ({ node: null }))
+    const attributes = node ? Object.fromEntries((node.attributes ?? []).reduce((pairs, value, index, all) => (index % 2 ? pairs : [...pairs, [value, all[index + 1]]]), [])) : {}
+    const name = node ? `${node.localName || node.nodeName}${attributes.class ? `.${attributes.class.trim().split(/\s+/).slice(0, 3).join(".")}` : ""}` : `node ${nodeId}`
+    named[name] ??= { perS: 0, px: 0 }
+    named[name].perS = round(named[name].perS + (entry.count * 1000) / ms)
+    named[name].px = Math.max(named[name].px, entry.area)
+  }
+  const invalidations = Object.fromEntries(Object.entries(invalidated).sort((a, b) => b[1] - a[1]).slice(0, 15).map(([key, count]) => [key, round((count * 1000) / ms)]))
+  return { paintsPerS: round((events.length * 1000) / ms), top: named, invalidationsPerS: invalidations }
+}
+
+/**
+ * The page's composited layers, from Chromium's own layer tree (`LayerTree`, what DevTools' Layers panel reads): how
+ * many, how many paint content of their own, the backing they ask for (width × height × 4 bytes, in device pixels as
+ * Chromium sizes them: an upper bound on their tiles), by the reason each was promoted, and the largest, each with the
+ * element it's for.
+ */
+async function layerTree(desk, top = 12) {
+  const layers = await new Promise((done, fail) => {
+    const timer = setTimeout(() => fail(new Error("No layer tree in 10 s")), 10_000)
+    const listen = (_event, method, params) => {
+      if (method !== "LayerTree.layerTreeDidChange" || !params.layers?.length) return
+      clearTimeout(timer)
+      desk.page.debugger.off("message", listen)
+      done(params.layers)
+    }
+    desk.page.debugger.on("message", listen)
+    // The tree comes with the next frame the compositor draws, and a settled desk may draw none: a pixel that comes
+    // and goes asks for one.
+    void desk.send("LayerTree.enable").then(() => desk.evaluate("(() => { const dot = Object.assign(document.createElement('div'), { style: 'position:fixed;left:0;top:0;width:1px;height:1px' }); document.body.append(dot); requestAnimationFrame(() => requestAnimationFrame(() => dot.remove())); return true })()"))
+  })
+  const MB = 1024 * 1024
+  const bytes = (layer) => layer.width * layer.height * 4
+  await desk.send("DOM.enable").catch(() => undefined)
+  await desk.send("DOM.getDocument", { depth: 0 }).catch(() => undefined)
+  const drawing = layers.filter((layer) => layer.drawsContent && !layer.invisible)
+  const reasonsOf = new Map()
+  for (const layer of layers) {
+    const reasons = await desk.send("LayerTree.compositingReasons", { layerId: layer.layerId }).catch(() => ({ compositingReasonIds: [] }))
+    reasonsOf.set(layer.layerId, reasons.compositingReasonIds ?? [])
+  }
+  const byReason = {}
+  for (const layer of drawing) {
+    const reason = reasonsOf.get(layer.layerId).join("+") || "(none)"
+    byReason[reason] ??= { layers: 0, MB: 0 }
+    byReason[reason].layers += 1
+    byReason[reason].MB = round(byReason[reason].MB + bytes(layer) / MB)
+  }
+  const largest = [...drawing].sort((a, b) => bytes(b) - bytes(a)).slice(0, top)
+  const animated = layers.filter((layer) => reasonsOf.get(layer.layerId).some((reason) => /Animation|WillChange|Transform/.test(reason)))
+  const described = []
+  for (const layer of [...largest, ...animated.filter((layer) => !largest.includes(layer)).slice(0, top)]) {
+    let node = ""
+    if (layer.backendNodeId) {
+      const { node: found } = await desk.send("DOM.describeNode", { backendNodeId: layer.backendNodeId }).catch(() => ({ node: null }))
+      if (found) {
+        const attributes = Object.fromEntries((found.attributes ?? []).reduce((pairs, value, index, all) => (index % 2 ? pairs : [...pairs, [value, all[index + 1]]]), []))
+        node = [found.localName || found.nodeName, attributes.class ? `.${attributes.class.trim().split(/\s+/).slice(0, 3).join(".")}` : "", attributes["data-slot"] ? `[${attributes["data-slot"]}]` : ""].join("")
+      }
+    }
+    described.push({ node, size: `${Math.round(layer.width)}x${Math.round(layer.height)}`, MB: round(bytes(layer) / MB), draws: layer.drawsContent, reasons: reasonsOf.get(layer.layerId) })
+  }
+  await desk.send("LayerTree.disable")
+  return { layers: layers.length, drawing: drawing.length, drawingMB: round(drawing.reduce((total, layer) => total + bytes(layer), 0) / MB), byReason, largest: described }
 }
 
 /** Ten seconds of `desk` settled and shown, then ten hidden. */

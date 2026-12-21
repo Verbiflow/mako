@@ -47,7 +47,7 @@ const PrintedSchema = z.lazy(() => z.object({ stdout: z.string() }))
 const READ_MS = 4_000
 const PROXY_LOOK_MS = 2_500
 
-export function hostWakeProbe(): WakeProbe {
+function hostWakeProbe(): WakeProbe {
   const platform = hostPlatform()
   return {
     platform: platform === "darwin" || platform === "linux" ? platform : "other",
@@ -93,14 +93,14 @@ export async function readLocalWake(probe: WakeProbe = hostWakeProbe()): Promise
 }
 
 /** One of this device's own links as its interfaces say it, before the network it's on is named. */
-export interface OwnLink extends Subnet {
+interface OwnLink extends Subnet {
   name: string
   address: string
   mac: string
 }
 
 /** An address's subnet: its network, its prefix length and its broadcast address. */
-export interface Subnet {
+interface Subnet {
   network: string
   prefix: number
   broadcast: string

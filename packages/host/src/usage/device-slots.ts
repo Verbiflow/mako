@@ -28,7 +28,7 @@ import type { Capability } from "@mako/protocol/borrow"
  */
 
 /** What a cloud machine's agent listens on (`AGENT_PORT` in the gateway's compute contract): the one port a slot serves. */
-export const SLOT_AGENT_PORT = 7070
+const SLOT_AGENT_PORT = 7070
 /** A device holds this many running slots at most: its person's machine runs their own work too (`DEVICE_CAPABILITIES`). */
 export const SLOTS_RUNNING_MAX = 4
 /** Closed slots whose logs are kept (`slot-logs/`). */
@@ -50,13 +50,13 @@ const FETCH_BYTES_MAX = 8 * 1024 * 1024
 const SizeSchema = z.lazy(() => z.object({ vcpu: z.number().positive().max(256), memoryMiB: z.number().int().positive().max(1_048_576) }).strict())
 const LabelsSchema = z.lazy(() => z.record(z.string().max(128), z.string().max(512)).refine((labels) => Object.keys(labels).length <= 64))
 
-export const SlotAgentSchema = z.lazy(() => z.object({
+const SlotAgentSchema = z.lazy(() => z.object({
   sha256: z.string().regex(SHA256),
   files: z.array(z.object({ name: z.string().regex(AGENT_FILE), base64: z.string().max(AGENT_BYTES_MAX * 2), executable: z.boolean().optional() }).strict()).min(1).max(AGENT_FILES_MAX),
 }).strict())
 export type SlotAgent = z.infer<typeof SlotAgentSchema>
 
-export const SlotOpenSchema = z.lazy(() => z.object({
+const SlotOpenSchema = z.lazy(() => z.object({
   deployment: z.string().regex(DEPLOYMENT),
   key: z.object({ machine: z.string().min(1).max(128), generation: z.number().int().nonnegative() }).strict(),
   image: z.string().min(1).max(128),
@@ -67,10 +67,10 @@ export const SlotOpenSchema = z.lazy(() => z.object({
 }).strict())
 export type SlotOpen = z.infer<typeof SlotOpenSchema>
 
-export const SlotRefSchema = z.object({ deployment: z.string().regex(DEPLOYMENT), id: z.string().regex(SLOT_ID) }).strict()
+const SlotRefSchema = z.object({ deployment: z.string().regex(DEPLOYMENT), id: z.string().regex(SLOT_ID) }).strict()
 export type SlotRef = z.infer<typeof SlotRefSchema>
 
-export const SlotFetchSchema = SlotRefSchema.extend({
+const SlotFetchSchema = SlotRefSchema.extend({
   port: z.number().int(),
   method: z.enum(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]),
   /** The path and query, as the agent reads them. */
@@ -124,7 +124,7 @@ const SettingSchema = z.lazy(() => z.object({ on: z.boolean() }).strict())
 export const SlotsSettingSchema = z.lazy(() => z.object({ on: z.boolean(), byDefault: z.boolean() }).strict())
 export type SlotsSetting = z.infer<typeof SlotsSettingSchema>
 
-export interface DeviceSlotsDeps {
+interface DeviceSlotsDeps {
   /** Whether this machine takes Threads until the person says otherwise: Mako set it up (`MAKO_DEVICE_SLOTS=1`). */
   byDefault?: boolean
   /** `~/.mako-host`: slots go under `slots/`, agents under `slot-agents/`. */

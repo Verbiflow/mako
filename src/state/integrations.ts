@@ -11,7 +11,7 @@ interface IntegrationsState {
   failure?: Mend
 }
 
-export const integrationsStore = createStore<IntegrationsState>({
+const integrationsStore = createStore<IntegrationsState>({
   status: "idle",
   snapshot: null,
   updatingDriver: false,

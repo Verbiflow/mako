@@ -24,7 +24,7 @@ const switchStore = createStore({ pending: new Map<string, { mode: string }>() }
 export const useSwitching = createHook(switchStore)
 
 /** How a change went: taken, or refused with why. */
-export type ModeSwitch = { kind: "taken" } | { kind: "refused"; mode: string; reason: string; narrowing: boolean }
+type ModeSwitch = { kind: "taken" } | { kind: "refused"; mode: string; reason: string; narrowing: boolean }
 
 /** Each conversation's changes, one after another, and how the last one asked went. */
 const chains = new Map<string, Promise<ModeSwitch>>()

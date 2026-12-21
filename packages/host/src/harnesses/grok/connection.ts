@@ -33,7 +33,7 @@ export function grokConnectionState(
   return { status: "signed-out" }
 }
 
-export async function readGrokConnection(
+async function readGrokConnection(
   processes: DiscoveryProcesses,
   env: NodeJS.ProcessEnv
 ): Promise<ProviderConnectionState> {

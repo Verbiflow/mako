@@ -105,7 +105,7 @@ interface AccountsState {
 const STALE_MS = 60_000
 
 /** One limit an account is held to (`HarnessAccounts.cooldowns`): the whole account's, or one model's. */
-export interface AccountCooldown {
+interface AccountCooldown {
   model?: string
   reading: CooldownReading
 }

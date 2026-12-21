@@ -1,4 +1,4 @@
-export type UtilityErrorKind =
+type UtilityErrorKind =
   "context" | "auth" | "rate-limit" | "timeout" | "output" | "request"
 
 /** A model's refusal or failure, with a message safe to show and log. */

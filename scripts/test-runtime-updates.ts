@@ -7,7 +7,7 @@ import { updateFailureWords, type HarnessUpdates } from "@mako/host/contracts/ha
 import { compareVersions, parseVersion, versionBehind } from "@mako/host/contracts/runtime-version"
 import { scriptInstall, type ProviderUpdateSource } from "@mako/host/harnesses/update-source"
 import { RuntimeUpdates, resolveRuntimeChannel } from "@mako/host/harnesses/runtime-updates"
-import { runtimeRowView, runtimeRows, runtimesBehind } from "../src/lib/runtime-updates.ts"
+import { runtimeRowView, runtimeRows } from "../src/lib/runtime-updates.ts"
 import { installPlanText, justInstalled, missingHarness } from "../src/lib/harness-install.ts"
 import { antigravityInstall } from "@mako/host/harnesses/antigravity/install"
 import { featureFloor, featureFloorText, sessionRuntime, tooOld, tooOldText } from "../src/lib/runtime-versions.ts"
@@ -800,10 +800,6 @@ assert.deepEqual(
   runtimeRows({ codex: { binary: "/x", installed: "1" }, devin: { checkedAt: now }, claude: { binary: "/y" } }).map(([id]) => id),
   ["claude", "codex"],
   "rows are the runtimes found, in a stable order"
-)
-assert.deepEqual(
-  runtimesBehind({ codex: { binary: "/x", installed: "0.147.0", latest: "0.154.0" }, claude: { binary: "/y", installed: "2.1.266", latest: "2.1.266" } }),
-  ["codex"]
 )
 
 // Harness versions: Mako runs what a person has from `oldest` up, installs

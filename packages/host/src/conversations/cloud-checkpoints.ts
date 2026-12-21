@@ -57,13 +57,13 @@ import type { ReadinessLedger, ReadyPlan } from "./cloud-readiness.js"
  */
 
 /** A Thread's capture after a tool call of its that wrote: a burst of edits makes one. */
-export const CHECKPOINT_AFTER_WRITE_MS = 5_000
+const CHECKPOINT_AFTER_WRITE_MS = 5_000
 /** At least this long between a Thread's uploads, but for its turn's end. */
-export const SPACING_MS = 30_000
+const SPACING_MS = 30_000
 /** And at least as long as its last upload would take at this rate. */
-export const SPACING_BYTES_PER_S = 32 * 1024
+const SPACING_BYTES_PER_S = 32 * 1024
 /** What this Mac uploads in an hour at most, but for turn ends and the flush. */
-export const HOURLY_BYTES = 200 * 1024 * 1024
+const HOURLY_BYTES = 200 * 1024 * 1024
 /** How often Threads are looked at for changes made outside a turn. */
 export const SWEEP_EVERY_MS = 15 * 60_000
 /** A sweep looks at Threads worked in this recently, newest first, this many at most. */
@@ -75,7 +75,7 @@ const LOW_BATTERY_PERCENT = 20
  * What started a capture: a write, its turn's start (its record sent again saying the turn runs, nothing captured), its
  * turn's end, a sweep for changes made outside a turn, or this Mac going off.
  */
-export type CheckpointCause = "write" | "start" | "end" | "sweep" | "flush"
+type CheckpointCause = "write" | "start" | "end" | "sweep" | "flush"
 
 /** One of this Mac's Threads that may keep a cloud checkpoint, as its rows say it. */
 export type CheckpointThread = {
@@ -117,7 +117,7 @@ export function checkpointAccount(cloud: Partial<CheckpointAccount> | undefined)
  * a commit goes whole or not at all, so nothing of the Thread goes until the commit drops it or the project is opted
  * out. Said to the person once, with the fix.
  */
-export type CheckpointHeld = { thread: string; project: string; path: string }
+type CheckpointHeld = { thread: string; project: string; path: string }
 
 /**
  * Whether a blob's text looks like it holds a secret (`looksSecret`), read once per blob: a file nobody changed since is
@@ -171,7 +171,7 @@ export function blobId(bytes: Buffer): string {
   return createHash("sha1").update(`blob ${bytes.byteLength}\0`).update(bytes).digest("hex")
 }
 
-export type CloudCheckpointsOptions = {
+type CloudCheckpointsOptions = {
   /** What was last kept of each Thread: `<data root>/cloud/checkpoints.json`. */
   file: string
   git: Git
@@ -727,7 +727,7 @@ export class CloudCheckpoints {
   }
 
   #hourly(now: number): number {
-    while (this.#sent.length && this.#sent[0]!.at < now - 60 * 60_000) this.#sent.shift()
+    while (this.#sent.length && this.#sent[0].at < now - 60 * 60_000) this.#sent.shift()
     return this.#sent.reduce((total, each) => total + each.bytes, 0)
   }
 
@@ -873,7 +873,7 @@ export async function checkoutWork(git: Git, checkout: string, required = false)
   }
   const sizes = await mapLimit(untracked, 32, (relative) => stat(join(checkout, relative)).then((each) => each.size, () => 0))
   for (const [i, relative] of untracked.entries()) {
-    if (sizes[i]! <= DEVICE_CHECKPOINT_FILE_MAX_BYTES) continue
+    if (sizes[i] <= DEVICE_CHECKPOINT_FILE_MAX_BYTES) continue
     if (required) throw new Error(`${relative} exceeds the ${DEVICE_CHECKPOINT_FILE_MAX_BYTES / 1024 ** 2} MiB file limit. Move it separately or ignore it if the Thread can run without it.`)
     left.push({ path: join(checkout, relative), relative, why: "too-large" })
   }
@@ -914,8 +914,8 @@ export async function unpushedSecret(git: Git, checkout: string, scan: SecretSca
   const fields = listed.stdout.toString("utf8").split("\0").filter(Boolean)
   const added: ScreenedBlob[] = []
   for (let i = 0; i + 1 < fields.length; i += 2) {
-    const [, mode, , blob] = fields[i]!.replace(/^\n+/, "").split(" ")
-    if (mode?.startsWith("100") && blob) added.push({ path: fields[i + 1]!, blob })
+    const [, mode, , blob] = fields[i].replace(/^\n+/, "").split(" ")
+    if (mode?.startsWith("100") && blob) added.push({ path: fields[i + 1], blob })
   }
   const named = added.find((each) => namedLikeSecret(each.path))
   if (named) return named.path
@@ -944,14 +944,14 @@ export function checkpointThreads(rows: readonly ReportedSession[], activeReques
   }
   return [...byThread].map(([thread, sessions]) => ({
     thread,
-    conversation: sessions[0]!.conversation,
+    conversation: sessions[0].conversation,
     sessions: sessions.map((row) => ({ session: row.session, generation: row.generation })),
     running: sessions.flatMap((row) => {
       const request = activeRequest(row.conversation)
       return request && UuidSchema.safeParse(request).success && UuidSchema.safeParse(row.conversation).success ? [{ conversation: row.conversation, request }] : []
     }),
     activityAt: Math.max(...sessions.map((row) => Date.parse(row.activityAt) || 0)),
-    project: sessions[0]!.project?.folder ?? sessions[0]!.folder!,
+    project: sessions[0].project?.folder ?? sessions[0].folder!,
   }))
 }
 

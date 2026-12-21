@@ -21,7 +21,7 @@ export interface CommentTarget {
 export const CommentTargetContext = createContext<CommentTarget | null>(null)
 
 /** Where a diff's comments go as its components read it: the conversation, if one, and the folder, read when asked. */
-export interface CommentRoute {
+interface CommentRoute {
   conversation: string | undefined
   cwd: () => string | undefined
 }

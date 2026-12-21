@@ -28,7 +28,7 @@ export function defaultOffersPostQuantumTls(openssl = process.versions.openssl):
  * What `preferPostQuantumTls` did: left a default that already offers the hybrid group, set the groups, kept a default
  * someone chose, or found a TLS library without them.
  */
-export type TlsGroupsOutcome = "default" | "set" | "kept" | "unsupported"
+type TlsGroupsOutcome = "default" | "set" | "kept" | "unsupported"
 
 /**
  * Makes this process's TLS connections (`fetch`, WebSockets, `https`) offer X25519MLKEM768, once, where a process

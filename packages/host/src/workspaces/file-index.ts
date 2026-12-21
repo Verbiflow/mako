@@ -49,7 +49,7 @@ const GREP_LOOSE_BYTES = 64 * 1024 * 1024
 const GREP_LINE_BYTES = 240
 
 /** Where a folder's Git changes come from: the tab's own repository when the folder is its workspace. */
-export type ChangedFiles = () => Promise<Pick<GitStatus, "root" | "files"> | null>
+type ChangedFiles = () => Promise<Pick<GitStatus, "root" | "files"> | null>
 
 export interface FolderIndexOptions {
   folder: string

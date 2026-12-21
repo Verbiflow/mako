@@ -9,6 +9,12 @@ export type MachineWorkspaceOutcome = { path: string; asked?: string } | { probl
 /** How long a move or a start waits for the agent to make the folder again: a clone that's tried again, with room. */
 export const WORKSPACE_RETRY_MS = 90_000
 
+/** A folder the agent said it made that holds no clone. */
+function notAClone(path: string): MachineWorkspaceOutcome {
+  hostWarn("machine", "the Thread's folder the agent made isn't a clone; it's asked for again", { path })
+  return { problem: `${path} isn't a clone of the Thread's repository`, reason: "The cloud machine's copy of the repository isn't there yet." }
+}
+
 /**
  * The Thread's folder on a cloud machine, which its agent makes as the machine boots (a clone of the Thread's
  * repository). A clone can fail on something that passes (the repository's host dropped a fetch, its person gave
@@ -16,12 +22,6 @@ export const WORKSPACE_RETRY_MS = 90_000
  * what failed is asked again when one needs it (`settled`, `unmade`): the agent clones afresh, and the move or start
  * goes on with the folder or the newest reason it wasn't made.
  */
-/** A folder the agent said it made that holds no clone. */
-function notAClone(path: string): MachineWorkspaceOutcome {
-  hostWarn("machine", "the Thread's folder the agent made isn't a clone; it's asked for again", { path })
-  return { problem: `${path} isn't a clone of the Thread's repository`, reason: "The cloud machine's copy of the repository isn't there yet." }
-}
-
 export class MachineWorkspace {
   #outcome: MachineWorkspaceOutcome | undefined
   readonly #waiters: Array<(outcome: MachineWorkspaceOutcome) => void> = []

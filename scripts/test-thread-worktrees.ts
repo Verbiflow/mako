@@ -10,7 +10,9 @@ import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { appendFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs"
-import { rm } from "node:fs/promises"
+import fs from "node:fs"
+import fsPromises, { rm } from "node:fs/promises"
+import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { DatabaseSync, StatementSync } from "node:sqlite"
@@ -114,12 +116,23 @@ async function unchangedSummaryPassBudget() {
     const sample = () => { const started = stack.at(-1); if (started) { const used = process.threadCpuUsage(started); maxCpuMs = Math.max(maxCpuMs, (used.user + used.system) / 1_000) } }
     const hook = createHook({ before: () => { stack.push(process.threadCpuUsage()) }, after: () => { sample(); stack.pop() } })
     hook.enable()
+    // Each worktree's own files the pass reads: its `.git`, its `HEAD`, and the `.git` a repository's shared folder is
+    // found from, which is read synchronously, on the host's thread.
+    const fileReads = mock.method(fsPromises, "readFile")
+    const sharedLookups = mock.method(fs, "statSync")
+    controls.push(fileReads, sharedLookups)
+    syncBuiltinESMExports()
     let after: WorktreeSummary[]
     try {
       after = await new Promise<WorktreeSummary[]>((resolve, reject) => setImmediate(() => { void service!.summaries().then(resolve, reject) }))
       sample()
     } finally { hook.disable() }
-    console.log(`unchanged summaries of ${count} worktrees: raw rows ${rawReads}, canonical DB reads ${canonicalReads}, statuses ${statuses}, max callback CPU ${maxCpuMs.toFixed(2)} ms`)
+    const reads = (calls: readonly { arguments: readonly unknown[] }[], end: string) => calls.filter((call) => String(call.arguments[0]).endsWith(end)).length
+    const dotGit = reads(fileReads.mock.calls, "/.git"), head = reads(fileReads.mock.calls, "/HEAD"), shared = reads(sharedLookups.mock.calls, "/.git")
+    console.log(`unchanged summaries of ${count} worktrees: raw rows ${rawReads}, canonical DB reads ${canonicalReads}, statuses ${statuses}, max callback CPU ${maxCpuMs.toFixed(2)} ms, .git reads ${dotGit}, HEAD reads ${head}, shared-folder lookups ${shared}`)
+    // The main checkout's own HEAD is read too, for where its worktrees land.
+    assert.ok(dotGit <= count && head <= count + 2, `a pass reads each worktree's .git and HEAD once (${dotGit} and ${head} of ${count} worktrees)`)
+    assert.ok(shared <= 2, `a pass finds each repository's shared folder once, not once a worktree (${shared})`)
     assert.deepEqual(after, before)
     assert.equal(rawReads, 0, "an unrelated commit does not reread unchanged worktree rows")
     assert.ok(canonicalReads <= count, "Thread resolution reuses its cache within the pass")
@@ -127,6 +140,7 @@ async function unchangedSummaryPassBudget() {
     assert.ok(maxCpuMs < 50, `an unchanged pass held its thread for ${maxCpuMs.toFixed(1)} ms CPU, not below 50 ms`)
   } finally {
     for (const control of controls.reverse()) control.mock.restore()
+    syncBuiltinESMExports()
     await service?.closeSummaries(); await runner.close(); store.close(); rmSync(folder, { recursive: true, force: true })
   }
 }

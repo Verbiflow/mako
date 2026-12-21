@@ -17,7 +17,7 @@ export type ProjectRowIcon = "folder" | "folder-git" | "folder-open" | "folder-p
  * What choosing a row does. `recent` opens its newest Thread under ⌘; `clone` and a named `make` choose another
  * folder under ⌥.
  */
-export type ProjectRowAction =
+type ProjectRowAction =
   | { kind: "open"; path: string }
   | { kind: "recent"; project: RecentProject }
   | { kind: "mode"; mode: OpenProjectMode }

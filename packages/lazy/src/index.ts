@@ -13,7 +13,7 @@ export interface LazyPackage<Module> {
   load(reason: string): Promise<Module>
 }
 
-export type PackageLoad =
+type PackageLoad =
   | { name: string; state: "unloaded" }
   | { name: string; state: "loading"; reason: string; startedAt: number }
   | { name: string; state: "ready"; reason: string; startedAt: number; ms: number }

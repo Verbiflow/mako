@@ -5,7 +5,7 @@ import type { NativeRoutingCapability } from "../contracts/native-routing.js"
 import { MAKO_THREAD_SERVER, withoutFieldWords } from "../contracts/mcp-reach.js"
 import { bearerServers, spawnsRemoved } from "./mako-layer.js"
 
-export interface AcpLayerFragment {
+interface AcpLayerFragment {
   /** Mako's servers for `session/new`, beside the person's own. */
   servers: McpServer[]
   /** The source's switch for its own spawning (`AcpLaunchOptions.nativeSpawnsOff`), read as the agent launches; never for one that decides each spawn (`per-call`). */

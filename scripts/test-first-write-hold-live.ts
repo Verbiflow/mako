@@ -5,7 +5,8 @@ import "./lib/scratch-git.mjs"
 // A `Read` asked for while the hold stands runs at once. The launch carries a stdio MCP server as the person's own
 // would be: its writes are held all the same, and its tool's call waits on the hold exactly as the `Write` did.
 //
-//   npm run test:first-write-hold-live [-- --evidence <dir>]
+//   npx tsx --tsconfig tsconfig.scripts.json scripts/test-first-write-hold-live.ts [--evidence <dir>]
+//   npm run test:first-write-hold-live runs every harness's
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { existsSync, readFileSync, writeFileSync } from "node:fs"

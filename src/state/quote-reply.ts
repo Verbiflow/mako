@@ -6,7 +6,7 @@ import { activeAcp, type AcpState } from "@/state/acp-state"
 import type { ThreadRef } from "@/lib/types"
 
 /** What the resolution reads of the threads store: the thread on screen and the catalogue. */
-export interface QuoteThreads {
+interface QuoteThreads {
   viewing: { ref: ThreadRef } | null
   threads: readonly ThreadRef[]
 }

@@ -11,7 +11,7 @@ import { folderOf, partsOf, windowsStyle, within } from "../base/path-style.js"
 const SECRET_FOLDERS = [".ssh", ".aws", ".gnupg"]
 
 /** A file opened for another device: its descriptor, and the path it was verified at. */
-export interface ConfinedFile {
+interface ConfinedFile {
   handle: FileHandle
   real: string
   bytes?: Buffer

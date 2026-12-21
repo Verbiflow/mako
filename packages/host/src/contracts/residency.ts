@@ -34,7 +34,7 @@ export interface ResidencyBudget {
   idleMs?: number
 }
 
-export interface ResidencyCandidate {
+interface ResidencyCandidate {
   id: string
   /** When anything last read or changed it; only the order matters. */
   usedAt: number
@@ -71,7 +71,7 @@ export function residencyPlan(candidates: readonly ResidencyCandidate[], budget:
 }
 
 /** What a conversation holds that grows with it. */
-export interface LiveContent {
+interface LiveContent {
   blocks: readonly Entry[]
   base?: ThreadPage | null
   requests?: readonly LiveRequest[]

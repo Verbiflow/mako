@@ -9,6 +9,7 @@ import { syncArea } from "../base/sync-areas.js"
 import { JournalBackupStateSchema, type JournalBackupState } from "./journal-backup-state.js"
 import { journalSignature } from "./journal-retirements.js"
 import { journalIds } from "./live-journal.js"
+import { workerLimits } from "../base/worker-limits.js"
 
 /** A journal last written this long ago is quiet enough to back up: one still being written waits for the next pass. */
 const QUIET_MS = 10 * 60_000
@@ -24,7 +25,7 @@ const area = syncArea("journal-backups", "Conversation journals backed up to the
 
 /** Where the account keeps this device's records: a link as `CloudAccounts.deviceOriginals` gives it. */
 const LinkSchema = z.lazy(() => z.object({ id: z.string(), base: z.string(), authorization: z.string() }))
-export type JournalBackupLink = z.infer<typeof LinkSchema>
+type JournalBackupLink = z.infer<typeof LinkSchema>
 
 const Cancellation = z.instanceof(SharedArrayBuffer).refine(buffer => buffer.byteLength === Int32Array.BYTES_PER_ELEMENT)
 export const JournalBackupJobSchema = z.lazy(() => z.discriminatedUnion("op", [
@@ -42,12 +43,12 @@ const OutcomeSchema = z.lazy(() => z.union([
 export type JournalBackupOutcome = z.infer<typeof OutcomeSchema>
 
 /** Runs one job and answers its outcome: in a worker unless a test gives its own. */
-export type JournalBackupRunner = (job: JournalBackupJob) => Promise<JournalBackupOutcome>
+type JournalBackupRunner = (job: JournalBackupJob) => Promise<JournalBackupOutcome>
 
 const StateFileSchema = z.lazy(() => z.object({ version: z.literal(1), journals: z.record(z.string(), JournalBackupStateSchema) }))
 
 /** How far this device's journals are backed up, as the last pass counted them. */
-export interface JournalBackupStatus {
+interface JournalBackupStatus {
   /** Journals here the account's person owns: what is backed up. */
   journals: number
   /** Backed up and verified as they are now. */
@@ -63,7 +64,7 @@ export interface JournalBackupStatus {
   off?: string
 }
 
-export interface JournalBackupsDeps {
+interface JournalBackupsDeps {
   /** The folder of this profile's journals. */
   root: string
   /** Where what is backed up is remembered across restarts. */
@@ -289,7 +290,7 @@ function lastWritten(path: string): number {
 
 function runInWorker(job: JournalBackupJob): Promise<JournalBackupOutcome> {
   return new Promise((resolve) => {
-    const worker = new Worker(new URL("./journal-backup-worker.js", import.meta.url), { workerData: job, resourceLimits: { maxOldGenerationSizeMb: 512 } })
+    const worker = new Worker(new URL("./journal-backup-worker.js", import.meta.url), { workerData: job, resourceLimits: workerLimits({ maxOldGenerationSizeMb: 512 }) })
     let settled = false
     const finish = (outcome: JournalBackupOutcome) => {
       if (settled) return

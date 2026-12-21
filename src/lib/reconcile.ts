@@ -1,4 +1,5 @@
 import type { Block, ChatMessage, MessageOrigin, OriginEntry } from "@/lib/types"
+import { sameSerialized } from "@/lib/kept-entries"
 
 /**
  * Keep message identity stable across host re-serializations.
@@ -76,7 +77,7 @@ function sameRest(a: Block, b: Block): boolean {
 
 /** The same value: the same object, or one that serializes the same. */
 function sameValue<Value>(a: Value, b: Value): boolean {
-  return a === b || JSON.stringify(a) === JSON.stringify(b)
+  return a === b || sameSerialized(a, b)
 }
 
 function sameMessage(a: ChatMessage, b: ChatMessage): boolean {

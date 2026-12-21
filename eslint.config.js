@@ -7,6 +7,8 @@ import { defineConfig, globalIgnores } from "eslint/config"
 
 // The renderer resolves only the contracts from source; any other host path
 // would resolve to the package's last build.
+const chromiumOnlyScheduling = ["requestIdleCallback", "cancelIdleCallback", "scheduler"]
+const chromiumOnlyMessage = "Chromium only: use whenIdle or postTask from @/lib/idle, which fall back where WebKit has none."
 const rendererHostImports = {
   regex: "^@mako/host(?!/contracts/)",
   message: "The renderer reaches the host only through @mako/host/contracts/*; move a shared pure helper into its contract.",
@@ -161,6 +163,21 @@ export default defineConfig([
   {
     files: ["src/**/*.{ts,tsx}"],
     rules: { "no-restricted-imports": ["error", { patterns: [rendererHostImports] }] },
+  },
+  {
+    // WebKit (Safari, a WKWebView shell) has neither: an unguarded call throws on the first frame and the desk shows its
+    // error screen. `@/lib/idle` holds the one fallback.
+    files: ["src/**/*.{ts,tsx}"],
+    ignores: ["src/lib/idle.ts"],
+    rules: {
+      "no-restricted-globals": ["error", ...chromiumOnlyScheduling.map((name) => ({ name, message: chromiumOnlyMessage }))],
+      "no-restricted-properties": [
+        "error",
+        ...["window", "globalThis", "self"].flatMap((object) =>
+          chromiumOnlyScheduling.map((property) => ({ object, property, message: chromiumOnlyMessage }))
+        ),
+      ],
+    },
   },
   {
     files: ["src/components/**/*.{ts,tsx}", "src/desk/**/*.{ts,tsx}"],

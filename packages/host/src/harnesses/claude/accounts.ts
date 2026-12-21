@@ -28,7 +28,6 @@ import type {
 } from "../../contracts/accounts.js"
 import {
   loginPending,
-  markLoginPending,
   managedAccountHome,
   recordAccountHome,
   credentialFingerprint,
@@ -569,22 +568,17 @@ async function prepareAccountLogin(root: AccountRoot, { name, renew }: AccountLo
     }
   }
   if (renew) {
-    const dir = root.dir("claude", name)
-    if (!existsSync(dir)) throw new Error("That Claude Code account is gone. Refresh to see your accounts.")
+    const dir = await root.renewal("claude", name, "Claude Code")
     await shareEntries(await managedAccountHome(dir, join(homedir(), HOME), "projects"), dir, CLAUDE_SHARED_ENTRIES)
     return command(dir)
   }
-  const dir = root.dir("claude", cleanAccountName(name))
   const home = join(homedir(), HOME)
   await assertProfileSettings(home)
-  await mkdir(root.provider("claude"), { recursive: true, mode: 0o700 })
-  await mkdir(dir, { mode: 0o700 })
-  try {
-    await markLoginPending(dir)
+  return root.started("claude", name, async (dir) => {
     await recordAccountHome(dir, home)
     await shareEntries(home, dir, CLAUDE_SHARED_ENTRIES)
     return command(dir)
-  } catch (error) { await rm(dir, { recursive: true, force: true }); throw error }
+  })
 }
 
 async function removeAccount(root: AccountRoot, name: string): Promise<AccountRemoval> {

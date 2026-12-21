@@ -5,7 +5,7 @@ import { nativeCheckpoint } from "./native-continuation.js"
 import type { z } from "zod"
 
 /** Read only after the native ownership probe proved no other executor holds the session. */
-export interface NativeTurnTarget {
+interface NativeTurnTarget {
   binding: ProviderBinding
   runId: string
 }

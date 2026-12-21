@@ -20,7 +20,7 @@ const PINNED = {
   "ac456a6c92e533af3c77c000984df56038a996084b5a61b15b4ec446e8e8f45d": [{ spki: "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEIgdORA_232eJlGLQvss712ff2jsQzFIJM_QFWfkdeuPPvHZo5lx2runvv5f_IvLDje9bV5wLjU-JaxEiTFWvpQ" }],
 } satisfies Record<string, readonly PlatformKey[]>
 
-export function originPin(env: string): string {
+function originPin(env: string): string {
   return createHash("sha256").update(env).digest("hex")
 }
 

@@ -290,7 +290,7 @@ const MINUTES_OF_HOUR = Array.from({ length: 12 }, (_, index) => index * 5)
 const DATES = Array.from({ length: 28 }, (_, index) => index + 1)
 
 /** "Every [weekday] at [9:00] in [Europe/London]", or a custom cron and its timezone. */
-export function ScheduleSentence({ cron, timezone, onChange }: { cron: string; timezone: string; onChange: (cron: string, timezone: string) => void }) {
+function ScheduleSentence({ cron, timezone, onChange }: { cron: string; timezone: string; onChange: (cron: string, timezone: string) => void }) {
   // Custom stays custom while its cron happens to read as a preset, until another is picked.
   const [custom, setCustom] = useState(() => presetOf(cron).kind === "custom")
   const preset: SchedulePreset = custom ? { kind: "custom", cron } : presetOf(cron)

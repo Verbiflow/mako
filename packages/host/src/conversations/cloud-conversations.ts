@@ -77,9 +77,9 @@ import type { CloudStartPlan } from "../contracts/cloud-start.js"
 import { errorMessage } from "../base/error-message.js"
 import { cloneableMembers, PlaceCheckoutSchema, unclonableLine, type FolderSource, type PlaceCheckoutInput } from "../contracts/place-checkout.js"
 
-/** The newest this many are kept, and followed while they're open. */
 /** A move's first argument: the conversation it moves. */
 const ConversationArgSchema = z.string()
+/** The newest this many are kept, and followed while they're open. */
 const KEPT = 50
 /** A device found off is read from the account's copy for this long before it's asked again. */
 const ASLEEP_MS = 15_000
@@ -391,7 +391,7 @@ export type CloudCopies = {
 }
 
 /** What a conversation begun in a moved Thread reads and records of this Mac's Thread store. */
-export type AwayThreads = {
+type AwayThreads = {
   execution(session: SessionId): SessionExecution | undefined
   /** `execution` for many Sessions in one read (`ThreadStore.executionsOf`). */
   executionsOf(sessions: Iterable<SessionId>): ReadonlyMap<SessionId, SessionExecution>
@@ -2995,8 +2995,10 @@ export class CloudConversations {
     return { conversations: [...conversations], folder }
   }
 
-  /** The cloud conversations of a cloud Thread: their harness and native session, as their machine last said. */
-  /** `mode`: the access mode it runs in there, as its last update said. */
+  /**
+   * The cloud conversations of a cloud Thread: their harness and native session, as their machine last said.
+   * `mode`: the access mode it runs in there, as its last update said.
+   */
   threadConversations(threadId: string): Array<{ conversationId: string; harness: string; nativeId: string | undefined; mode?: string }> {
     return [...this.#entries.values()].filter((entry) => entry.threadId === threadId && !entry.finOf)
       .map((entry) => {

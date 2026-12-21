@@ -127,7 +127,7 @@ export function ThreadChip({
  * prompt sent before Mako resolved skills, or prose that is not a prompt;
  * the chip says nothing it cannot know.
  */
-export type SkillChipSent = SkillAppendixEntry | null | undefined
+type SkillChipSent = SkillAppendixEntry | null | undefined
 
 function sentDelivery(sent: SkillChipSent): SkillDelivery | undefined {
   if (sent === undefined) return undefined

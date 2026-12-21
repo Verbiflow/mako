@@ -9,7 +9,8 @@ import { SessionIdSchema, type Actor } from "@mako/host/contracts/thread-identit
 import type { HelperRun } from "@mako/host/contracts/usage-ledger"
 import type { LiveRequest, LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { LiveJournal, storedFirstRequest } from "@mako/host/conversations/live-journal"
-import { ThreadStore, TITLE_LEASE_MS } from "@mako/host/threads/store"
+import { ThreadStore } from "@mako/host/threads/store"
+import { TITLE_LEASE_MS } from "@mako/host/threads/store-rows"
 import {
   firstExchange, generatedTitle, promptCut, repeatsTitle, sameTitle, standInTitle, ThreadTitler, TITLE_ANSWER_CHARS, TITLE_INSTRUCTIONS, TITLE_MAX_CHARS, TITLE_PROMPT_CHARS, titlePrompt,
   type ThreadTitlerOptions, type TitledConversation, type TitleModel,

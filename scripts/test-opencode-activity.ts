@@ -73,12 +73,19 @@ try {
       await new Promise<void>((resolve, reject) => { unregistered.once("spawn", resolve); unregistered.once("error", reject) })
       // This process stands in for an unregistered stdio server, as `processes` names it, and lsof says what it holds.
       const target = { nativeId: "ses_fixture", path: `${database}#ses_fixture` }
-      const stranger = openCodeProcessProbeFor(servers, { stateRoot: root, processes: async () => ({ kind: "available", paths: [], processFound: true, pids: [process.pid], groups: new Map() }) })
-      const held = await open(database, "r")
-      assert.deepEqual(await stranger.probe(AbortSignal.timeout(4000), target), { kind: "unavailable", reason: "incomplete" },
-        "a live unregistered server holding the session's database open, as OpenCode does while it runs, cannot be cleared by absent service registration")
-      await held.close()
-      assert.deepEqual(await stranger.probe(AbortSignal.timeout(4000), target), { kind: "available", sessions: [] },
+      const stranger = (pid: number) => openCodeProcessProbeFor(servers, { stateRoot: root, processes: async () => ({ kind: "available", paths: [], processFound: true, pids: [pid], groups: new Map() }) })
+      // The holder is another process: lsof's answer leaves out the host's own handles, as on a session it reads.
+      const handle = await open(database, "r")
+      const holder = spawn("/bin/sleep", ["300"], { stdio: ["ignore", "ignore", "ignore", handle.fd] })
+      try {
+        await new Promise<void>((resolve, reject) => { holder.once("spawn", resolve); holder.once("error", reject) })
+        assert.deepEqual(await stranger(holder.pid!).probe(AbortSignal.timeout(4000), target), { kind: "unavailable", reason: "incomplete" },
+          "a live unregistered server holding the session's database open, as OpenCode does while it runs, cannot be cleared by absent service registration")
+      } finally {
+        await handle.close()
+        holder.kill("SIGKILL")
+      }
+      assert.deepEqual(await stranger(unregistered.pid!).probe(AbortSignal.timeout(4000), target), { kind: "available", sessions: [] },
         "one that doesn't hold it (another home's OpenCode) isn't running a session of this one")
       // The same process as one of this host's own servers answers for itself.
       // Only it runs here, whatever else OpenCode runs on this Mac.

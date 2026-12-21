@@ -220,6 +220,47 @@ async function check() {
     await keeps("a burst, hands off")
     // The smoke set (`MAKO_UI_SMOKE`) keeps a burst hands off and a reader who is up; the rest is the whole check's.
     if (!SMOKE) {
+      if (form === "desk") {
+        // An answer growing under a reader following its end ends a scroll of the transcript's own each paint, and says
+        // where the reader is at most once a second (`growth`). Its `scrollend` once asked for that report after every
+        // paint: a frame that read every mounted turn's box, about 10 a second while an answer streamed. And the end it
+        // follows is the end, on a fraction of a pixel too: lines of a fractional height once left the offset half a
+        // pixel past the rounded height, read as past the end, stopped and set back with a frame more, every paint.
+        await toEnd()
+        const grown = await evaluate(`new Promise((done) => {
+          const node = ${VIEW}
+          const paragraph = [...node.querySelectorAll('[data-exchange] p')].at(-1)
+          const raf = window.requestAnimationFrame
+          let reports = 0
+          window.requestAnimationFrame = (callback) => { if (callback.name === 'report') reports += 1; return raf(callback) }
+          let stopped = 0
+          const styles = new MutationObserver((records) => { stopped += records.length })
+          styles.observe(node, { attributes: true, attributeFilter: ['style'] })
+          const words = []
+          let left = 30
+          const timer = setInterval(() => {
+            const word = document.createElement('span')
+            word.style.display = 'block'
+            word.style.height = '13.37px'
+            paragraph.append(word)
+            words.push(word)
+            if (--left > 0) return
+            clearInterval(timer)
+            setTimeout(() => {
+              window.requestAnimationFrame = raf
+              styles.disconnect()
+              const away = Math.round(node.scrollHeight - node.scrollTop - node.clientHeight)
+              for (const word of words) word.remove()
+              done({ reports, stopped, away })
+            }, 300)
+          }, 50)
+        })`)
+        console.log("GROWN", JSON.stringify(grown))
+        assert.ok(grown.away <= 1, `an answer growing keeps the end: ${JSON.stringify(grown)}`)
+        assert.ok(grown.reports <= 3, `an answer growing under a followed end reads the reader's place at most once a second: ${JSON.stringify(grown)}`)
+        assert.equal(grown.stopped, 0, `an answer growing under a followed end never stops the scroll: ${JSON.stringify(grown)}`)
+        await settled()
+      }
       await keeps("a queued digest behind the turn", () => batch("{ updates: [], requestChanges: [{ id: crypto.randomUUID(), createdAt: Date.now(), text: '[mako · from your Fins, not the person]\\nqueued', attachments: [], status: 'queued' }] }"))
       await keeps("a steer landing in the turn", undefined, () => batch("{ updates: [{ kind: 'user', text: 'A steer', steeringFor: at.requests?.at(-1)?.id, requestId: crypto.randomUUID() }] }"))
       await keeps("a reply retracted, the column shrinking", undefined, () => batch("{ updates: [{ kind: 'retract', ids: ['reply-2', 'reply-3'] }] }"))

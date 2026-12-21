@@ -308,15 +308,36 @@ try {
   await new Promise((resolve) => setTimeout(resolve, 20))
   assert.equal(desk.openPages, 0)
 
-  // An idle window is reaped; a recently driven one survives.
+  // A window every agent has left goes to the next agent that opens one, as a fresh desk under a new target id: no
+  // second window, and the first agent's id no longer reaches it.
+  const leaver = new BrowserService(() => [desk.definition])
+  await leaver.execute("leaver", BrowserCommandSchema.parse({ action: "connect", browser: "mako" }), new AbortController().signal)
+  const left = BrowserTargetSchema.parse(
+    await leaver.execute("leaver", BrowserCommandSchema.parse({ action: "open", browser: "mako" }), new AbortController().signal)
+  )
+  const leftUrl = pages.get(left.tab)?.url()
+  const madeBefore = created.length
+  leaver.close()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(desk.openPages, 1, "a window its agent left stays open for the next")
   const idle = BrowserTargetSchema.parse(
     await run("agent", { action: "open", browser: "mako" })
   )
+  assert.equal(created.length, madeBefore, "the next agent takes the left window instead of a new one")
+  assert.equal(desk.openPages, 1)
+  assert.notEqual(idle.tab, left.tab, "the window comes under a new target id")
+  assert.equal(desk.pageId(left.tab), undefined, "the leaving agent's id no longer reaches it")
+  assert.equal(desk.pageId(idle.tab), left.tab, "capture still finds the window by its maker's id")
+  const reusedUrl = pages.get(left.tab)?.url() ?? ""
+  assert.match(reusedUrl, /preview=/)
+  assert.notEqual(reusedUrl, leftUrl, "the next agent's desk has a preview of its own")
+
+  // An idle window is reaped; a recently driven one survives.
+  desk.reapIdle(Date.now() + 4 * 60_000)
+  assert.equal(desk.openPages, 1, "four idle minutes keep the window")
   desk.reapIdle(Date.now() + 5 * 60_000)
-  assert.equal(desk.openPages, 1, "five idle minutes keep the window")
-  desk.reapIdle(Date.now() + 31 * 60_000)
   await new Promise((resolve) => setTimeout(resolve, 20))
-  assert.equal(desk.openPages, 0, "thirty idle minutes close it")
+  assert.equal(desk.openPages, 0, "five idle minutes close it")
   await assert.rejects(
     run("agent", { action: "observe", target: idle }),
     /The exact tab closed/
@@ -326,7 +347,7 @@ try {
     /The exact tab closed/
   )
   console.log(
-    "Desk browser: Mako's own interface opens as hidden protocol targets with a private endpoint, page sessions, observation and capture, navigation kept inside the desk, a window cap, idle reaping, and bindings ending with their windows"
+    "Desk browser: Mako's own interface opens as hidden protocol targets with a private endpoint, page sessions, observation and capture, navigation kept inside the desk, a window cap, a left window handed to the next agent under a new id, idle reaping, and bindings ending with their windows"
   )
 } finally {
   service.close()

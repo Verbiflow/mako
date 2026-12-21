@@ -10,7 +10,6 @@ import {
   awsTemplate,
   awsTrustPolicy,
   azureCommands,
-  azureCredential,
   azureCredentials,
   GCP_ATTRIBUTE_MAPPING,
   gcpCommands,
@@ -162,7 +161,7 @@ assert.ok(longGcp.includes(`assertion.project in ['\\''${longProject}'\\'']`), "
 assert.ok(CloudScopeSchema.safeParse({ projects: [longProject] }).success)
 
 // Azure: the account's subject exactly, the token exchange's audience; one credential a project when narrowed.
-assert.deepEqual(JSON.parse(azureCredential(setupFacts(issuer, account, "azure", {}))), {
+assert.deepEqual(azureCredentials(setupFacts(issuer, account, "azure", {}))[0], {
   name: "mako-access",
   issuer,
   subject: "account/acct_123",

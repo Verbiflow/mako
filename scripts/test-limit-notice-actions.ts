@@ -49,7 +49,7 @@ try {
       assert.equal(notice()!.waiting!.at, reset)
       assert.equal(notice()!.waiting!.resets, true)
       assert.equal(world.agents.roster(apex.conversation).filter(agent => agent.child?.limitNotice).length, 1)
-      assert.equal(await world.agents.nextPlace(apex.conversation, notice()!.id), undefined, "no fake alternative when every account is full")
+      assert.equal(await world.agents.limitMoves.nextPlace(apex.conversation, notice()!.id), undefined, "no fake alternative when every account is full")
       const id = notice()!.id
       if (mode === "restart") {
         await world.restart()
@@ -57,32 +57,32 @@ try {
         assert.equal(notice()!.waiting!.at, reset)
       }
       delete accounts.codex![0]!.spentUntil
-      const next = await world.agents.nextPlace(apex.conversation, id)
+      const next = await world.agents.limitMoves.nextPlace(apex.conversation, id)
       assert.equal(next?.harness, "codex")
       assert.ok(next?.choice)
       assert.equal(next.choice.waits.length, 2)
       const foreign = await world.apex("codex", "full")
-      assert.equal(await world.agents.continueNext(foreign.conversation, randomUUID(), next.choice), false, "another tree cannot use this notice")
-      assert.equal(await world.agents.continueNext(apex.conversation, randomUUID(), { ...next.choice, waits: next.choice.waits.map(wait => ({ ...wait, request: randomUUID() })) }), false, "an exact request mismatch admits nothing")
+      assert.equal(await world.agents.limitMoves.continueNext(foreign.conversation, randomUUID(), next.choice), false, "another tree cannot use this notice")
+      assert.equal(await world.agents.limitMoves.continueNext(apex.conversation, randomUUID(), { ...next.choice, waits: next.choice.waits.map(wait => ({ ...wait, request: randomUUID() })) }), false, "an exact request mismatch admits nothing")
       if (mode === "stop") {
         for (const child of children) await world.live.cancel(child.conversation)
-        assert.equal(await world.agents.continueNext(apex.conversation, randomUUID(), next.choice), false, "Stop after the read outranks its action")
+        assert.equal(await world.agents.limitMoves.continueNext(apex.conversation, randomUUID(), next.choice), false, "Stop after the read outranks its action")
         continue
       }
       if (mode === "stop-during-read") {
         cancelOnRead = true
-        assert.equal(await world.agents.continueNext(apex.conversation, randomUUID(), next.choice), false, "Stop during the awaited capacity read outranks dispatch")
+        assert.equal(await world.agents.limitMoves.continueNext(apex.conversation, randomUUID(), next.choice), false, "Stop during the awaited capacity read outranks dispatch")
         assert.equal(cancelOnRead, false, "the race reached its real account read")
         continue
       }
       accounts.codex![0]!.spentUntil = reset
-      assert.equal(await world.agents.continueNext(apex.conversation, randomUUID(), next.choice), false, "lost capacity is rechecked before dispatch")
+      assert.equal(await world.agents.limitMoves.continueNext(apex.conversation, randomUUID(), next.choice), false, "lost capacity is rechecked before dispatch")
       delete accounts.codex![0]!.spentUntil
       const request = randomUUID()
-      assert.equal(await world.agents.continueNext(apex.conversation, request, next.choice), true, "one explicit action moves eligible exact waits")
+      assert.equal(await world.agents.limitMoves.continueNext(apex.conversation, request, next.choice), true, "one explicit action moves eligible exact waits")
       await until("both Fins moved", () => children.every(child => world.live.session(child.conversation)?.harness === "codex"))
       const heard = world.prompts.length
-      assert.equal(await world.agents.continueNext(apex.conversation, request, next.choice), false, "duplicate/stale action cannot redispatch")
+      assert.equal(await world.agents.limitMoves.continueNext(apex.conversation, request, next.choice), false, "duplicate/stale action cannot redispatch")
       assert.equal(world.prompts.length, heard)
       assert.equal(notice(), undefined, "settled recovery does not leave a Got it task")
     } finally { await world.close() }

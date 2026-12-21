@@ -12,7 +12,7 @@ const SLOP = 4
 const EDGE = 28
 const EDGE_SPEED = 10
 
-export interface ProjectDrag {
+interface ProjectDrag {
   key: string
   name: string
   /** The project folder, for its avatar. */
@@ -22,7 +22,7 @@ export interface ProjectDrag {
   y: number
 }
 
-export const projectDragStore = createStore<{ drag: ProjectDrag | null; said: string }>({ drag: null, said: "" })
+const projectDragStore = createStore<{ drag: ProjectDrag | null; said: string }>({ drag: null, said: "" })
 export const useProjectDrag = createHook(projectDragStore)
 
 /** The projects that move, as listed: those with a folder, the Chats group and Hidden staying where they are. */

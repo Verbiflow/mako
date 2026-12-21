@@ -8,7 +8,7 @@ import { primaryArgument } from "@/lib/tools"
  * a second source of truth for something that is a pure function of the log.
  */
 
-export type FileAction = "read" | "edited" | "created"
+type FileAction = "read" | "edited" | "created"
 
 export interface TouchedFile {
   path: string

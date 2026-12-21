@@ -254,11 +254,6 @@ export function appendRecoveredDraft(
   )
 }
 
-/** An accepted send must not erase text entered while it was pending. */
-export function clearSubmittedDraft(key: string, submitted: string) {
-  if (draftText(key) === submitted) rememberDraft(key, "")
-}
-
 export function retainRejectedDraft(
   key: string,
   text: string,

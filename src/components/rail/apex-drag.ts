@@ -16,7 +16,7 @@ const SLOP = 4
 const EDGE = 28
 const EDGE_SPEED = 10
 
-export interface ApexDrag {
+interface ApexDrag {
   thread: string
   title: string
   project: ApexProject | undefined
@@ -28,7 +28,7 @@ export interface ApexDrag {
   line: { top: number; left: number; width: number } | null
 }
 
-export const apexDragStore = createStore<{ drag: ApexDrag | null; said: string }>({ drag: null, said: "" })
+const apexDragStore = createStore<{ drag: ApexDrag | null; said: string }>({ drag: null, said: "" })
 export const useApexDrag = createHook(apexDragStore)
 
 const PLACES = ".thread-jump-scope [data-apex-places]"

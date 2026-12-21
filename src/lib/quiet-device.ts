@@ -47,7 +47,7 @@ export interface QuietLine {
 }
 
 /** What a quiet device is, after its name: a line short of room shortens the name, never these. */
-export const QUIET_WORDS = "is asleep or offline"
+const QUIET_WORDS = "is asleep or offline"
 
 /** "a moment ago", as the diagnosis says it, "12m ago", "3h ago", "2d ago", then the day: never in the future, a clock ahead of this one notwithstanding. */
 export function ago(at: number, now: number): string {

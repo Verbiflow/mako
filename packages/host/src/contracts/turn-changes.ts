@@ -121,7 +121,7 @@ export function turnFileRoot(file: Pick<TurnChangedFile, "path" | "relative">): 
  * the Thread's own lines. Lines not sure whose aren't in them (a file with
  * only those counts none); a review names them from the record beside it.
  */
-export function turnGitFile(file: TurnChangedFile): GitFile {
+function turnGitFile(file: TurnChangedFile): GitFile {
   const own = file.own
   return {
     path: file.relative,
@@ -134,7 +134,7 @@ export function turnGitFile(file: TurnChangedFile): GitFile {
 }
 
 /** A turn's files in one of its repositories, relative to it. */
-export interface TurnFilesIn {
+interface TurnFilesIn {
   root: string
   files: GitFile[]
 }

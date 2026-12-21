@@ -36,9 +36,10 @@ const draw = (exchange: ExchangeData, props: { streaming?: boolean; interrupted?
     </TranscriptSourceContext>
   )
 const tool = (id: string, name: string, input: Record<string, string>, status = "completed", times: { at?: number; endedAt?: number } = {}): LiveUpdate => ({ kind: "tool", id, title: name, name, status, input: JSON.stringify(input), ...times })
-/** The text under each sweep in `html`, each sweep's element whole. */
+/** The text under each sweep in `html`, each sweep's element whole, without the copy its crest shows. */
 const sweeps = (html: string): string[] => {
   const found: string[] = []
+  html = html.replace(/<span aria-hidden="true" class="shimmer-crest">[^]*?<\/span><\/span>/g, "")
   for (let start = html.indexOf('class="shimmer-text'); start >= 0; start = html.indexOf('class="shimmer-text', start + 1)) {
     const open = html.lastIndexOf("<", start)
     const tag = /^<(\w+)/.exec(html.slice(open))![1]!

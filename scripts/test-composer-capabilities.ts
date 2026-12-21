@@ -2,7 +2,6 @@ import assert from "node:assert/strict"
 import { mentionScorer } from "../src/lib/fuzzy.ts"
 import {
   capabilityToken,
-  hasReferences,
   mentionAt,
   replaceMention,
   tokenize,
@@ -90,9 +89,6 @@ assert.deepEqual(tokenize("/unslop @src/a.ts $mcp:x"), [
   { kind: "text", text: " " },
   { kind: "mcp", name: "x", raw: "$mcp:x" },
 ])
-assert.equal(hasReferences("/unslop"), true)
-assert.equal(hasReferences("plain"), false)
-assert.equal(hasReferences("$5 budget"), true, "the tokenizer is permissive; chips decide")
 
 assert.equal(capabilityToken("$", "skill", "unslop"), "$unslop")
 assert.equal(capabilityToken("/", "skill", "unslop"), "/unslop")

@@ -75,7 +75,7 @@ const EVENTS = "events.jsonl"
 const EVENTS_BEFORE = "events.1.jsonl"
 
 
-export class BorrowingLockTimeout extends Error {
+class BorrowingLockTimeout extends Error {
   constructor(folder: string) {
     super(`The device's borrowing state in ${folder} stayed locked for ${LOCK_WAIT_MS / 1000} s`)
     this.name = "BorrowingLockTimeout"

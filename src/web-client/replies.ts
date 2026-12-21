@@ -65,7 +65,7 @@ export function useBranchOpening(sessions: ReadonlyArray<{ conversation: string;
   return opening !== undefined
 }
 
-export interface ReplyHold {
+interface ReplyHold {
   /** The reply held, whose choices are open. */
   reply: CompactReply | undefined
   close: () => void
@@ -75,7 +75,7 @@ export interface ReplyHold {
  * Whether a point is on a line of a reply's words rather than in the room around them (a margin, the space between
  * paragraphs, after a short line's end). A press on words is the platform's: it selects them, to copy one command.
  */
-export function onWords(x: number, y: number): boolean {
+function onWords(x: number, y: number): boolean {
   const node = caretNode(x, y)
   if (!(node instanceof Text) || !node.data.trim()) return false
   const range = document.createRange()

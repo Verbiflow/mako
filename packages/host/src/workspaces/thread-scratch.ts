@@ -27,7 +27,7 @@ class ScratchWaits extends ScratchRefused {}
  * Scratch goes by default: agents are told it is disposable, and before it did, a Mac filled with 35 GB in one
  * Thread's scratch and nothing ever removed any. Three quiet days, since a personal Thread "finishes" with every turn.
  */
-export const DEFAULT_SCRATCH_SETTINGS: ThreadScratchSettings = { mode: "remove", dataMode: "preview", idleDays: 3, kept: [] }
+const DEFAULT_SCRATCH_SETTINGS: ThreadScratchSettings = { mode: "remove", dataMode: "preview", idleDays: 3, kept: [] }
 interface Deps {
   /** Only registered roots under this namespace are removable; legacy app folders are never adopted. */
   root: string

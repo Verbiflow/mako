@@ -166,8 +166,3 @@ export function backgroundWorkText(work: BackgroundWork): string {
     return `${work.count} background ${work.count === 1 ? "task" : "tasks"}`
   return [...counts].map(([kind, count]) => `${count === 1 ? (kind === "agent" ? "an" : kind === "fin" ? "1" : "a") : count} ${NOUNS[kind][count === 1 ? 0 : 1]}`).join(" and ")
 }
-
-/** Field-wise equality for selectors, so a progress note does not re-render a row's mark. */
-export function sameBackgroundCount(left: BackgroundWork | null, right: BackgroundWork | null): boolean {
-  return (left?.count ?? 0) === (right?.count ?? 0)
-}

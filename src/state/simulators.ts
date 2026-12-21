@@ -166,7 +166,7 @@ export class TouchStream {
 /** Units a viewer skips waiting for a key frame before it asks again as a new viewer, which starts at one. */
 const SKIPS_BEFORE_REJOIN = 90
 
-export interface SimulatorVideoWatch {
+interface SimulatorVideoWatch {
   stop(): void
   /** This viewer's decoder failed: it watches again as a new viewer, which starts at the screen's last key frame. */
   rejoin(): void

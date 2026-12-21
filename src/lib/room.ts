@@ -21,7 +21,7 @@ function upFor(ms: number): string {
 }
 
 /** A crashed app is said on its own Thread, with Restart, for this long after it was last used; then it's dropped. */
-export const CRASHED_KEPT_MS = 24 * 60 * 60_000
+const CRASHED_KEPT_MS = 24 * 60 * 60_000
 
 /** The apps worth listing: every one but a crash older than a day, which nobody is waiting on. */
 export function roomApps(apps: readonly RoomApp[], now: number): RoomApp[] {
@@ -77,7 +77,7 @@ export function roomTip(app: RoomApp, now: number): string {
   ].filter(Boolean).join("\n")
 }
 
-export interface FitLine {
+interface FitLine {
   text: string
   tip: string
 }

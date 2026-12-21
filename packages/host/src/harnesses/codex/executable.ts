@@ -73,7 +73,7 @@ export const CODEX_BUILDS = new Map([
 
 const MANAGERS = ["CODEX_MANAGED_BY_NPM", "CODEX_MANAGED_BY_BUN", "CODEX_MANAGED_BY_PNPM", "CODEX_MANAGED_BY_VITE_PLUS"]
 
-export interface CodexLaunch {
+interface CodexLaunch {
   executable: string
   /** What npm's script sets for the native build: which package it was installed from, and by what. */
   env: Record<string, string | undefined>

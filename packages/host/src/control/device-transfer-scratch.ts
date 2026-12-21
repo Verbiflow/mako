@@ -17,7 +17,7 @@ export const ScanOptions = z.lazy(() => z.object({
 export const ReceiveOptions = z.object({ select: ScratchSelection, preview: z.boolean(), overwrite: z.boolean() }).strict()
 export type Receive = z.infer<typeof ReceiveOptions>
 const Index = z.number().int().nonnegative()
-export const RangeSchema = z.lazy(() => z.object({ path: z.string().min(1).max(4096), offset: Index, size: Index.max(MAX_CHUNK) }).strict())
+const RangeSchema = z.lazy(() => z.object({ path: z.string().min(1).max(4096), offset: Index, size: Index.max(MAX_CHUNK) }).strict())
 export type Slice = z.infer<typeof RangeSchema>
 export const Ranges = z.lazy(() => z.array(RangeSchema).min(1).max(256))
 export const Hashes = z.lazy(() => z.array(z.string().regex(PIECE_HASH)).min(1).max(256))

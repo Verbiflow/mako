@@ -52,7 +52,7 @@ export function settledEnd(end: MoveEnd | undefined): boolean {
 }
 
 /** The conversation whose agent's ask to come back the person allowed, until its Thread's actions open the way back. */
-export const bringBackAskedStore = createStore<{ conversation?: string }>({})
+const bringBackAskedStore = createStore<{ conversation?: string }>({})
 export const useBringBackAsked = createHook(bringBackAskedStore)
 export const askBringBack = (conversation?: string) => bringBackAskedStore.set({ conversation })
 
@@ -74,7 +74,7 @@ export function dismissMove(thread: string): void {
 }
 
 /** A move that ended well stays said this long above the Thread, then gives way. */
-export const DONE_SHOWN_MS = 2_500
+const DONE_SHOWN_MS = 2_500
 
 /**
  * A move came to an end, or this browser lost its answer: moved, refused with the owner's reason, waiting on an answer,
@@ -92,7 +92,7 @@ const CLOUD_ENDS = new Set(["moved", "kept-here", "unsettled"])
 const DEVICE_ENDS = new Set(["back", "stayed", "unsettled"])
 
 /** A step as its owner sent it, and where it was heard: whose it is, for one first heard here, and what the list says. */
-export interface HeardStep {
+interface HeardStep {
   conversation: string
   move: string
   way: MoveWay
@@ -154,7 +154,7 @@ export function followedWays(moves: ReadonlyMap<string, WebMove>) {
 }
 
 /** Which way one followed move goes as its row says it, unless it failed. */
-export function followedWay(move: WebMove | undefined): MoveWay | undefined {
+function followedWay(move: WebMove | undefined): MoveWay | undefined {
   return move && move.end?.kind !== "failed" ? move.way : undefined
 }
 

@@ -14,7 +14,7 @@ import { NativeDriveAnswerSchema, type NativeDriveAnswer, type NativeDriveReques
 const AnswerSchema = z.lazy(() => z.object({ ok: z.literal(true), value: NativeDriveAnswerSchema }))
 
 /** The longest an input waits for the host's answer; it answers from memory, in a millisecond or two. */
-export const DRIVE_ANSWER_LIMIT_MS = 1_000
+const DRIVE_ANSWER_LIMIT_MS = 1_000
 
 const TOOK_OVER = {
   press: "clicked in the window you were driving",

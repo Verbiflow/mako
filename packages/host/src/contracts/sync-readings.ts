@@ -10,11 +10,11 @@ import { localWords } from "@mako/protocol/computer-words"
  */
 
 /** Why a followed stream was followed again. */
-export type FollowAgainReason = "closed" | "silent" | "gap" | "failed"
+type FollowAgainReason = "closed" | "silent" | "gap" | "failed"
 
 export type Spread = { samples: number; p50?: number; p95?: number }
 
-export type FollowReading = {
+type FollowReading = {
   stream: string
   /** What the person knows it by: the conversation's title, or where it runs. */
   label?: string
@@ -229,7 +229,7 @@ export class SyncRecorder {
  * How many of the Sessions the account's list holds say when the person last wrote to them (`promptedAt`), which every
  * rail ranks their projects by; the rest (a terminal's sessions, an owner before link version 14) rank by their start.
  */
-export type PromptedReading = { sessions: number; said: number }
+type PromptedReading = { sessions: number; said: number }
 
 function prompted(rows: Iterable<{ promptedAt?: string }>): PromptedReading {
   const reading: PromptedReading = { sessions: 0, said: 0 }

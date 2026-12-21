@@ -12,6 +12,7 @@ import { openCodeNativeRunner } from "./native-runner.js"
 import { openCodeProcessProbeFor } from "./process-probe.js"
 import { openCodeProfileLoader } from "./profile.js"
 import { OpenCodeServers } from "./servers.js"
+import { OpenCodePool } from "./pool.js"
 import { OpenCodeVersions } from "./installation.js"
 import { openCodeSkillSource } from "./skills.js"
 import { openCodeUpdateSource } from "./updates.js"
@@ -19,8 +20,9 @@ import { openCodeUsageHistory } from "./usage-history.js"
 import { openCodePresentation } from "./presentation.js"
 
 /**
- * OpenCode v2 runs through its native API: one `opencode serve --stdio` per
- * conversation, typed by `@opencode/client`. `opencode acp` was the transport
+ * OpenCode v2 runs through its native API: `opencode serve --stdio`, shared by
+ * conversations in different folders where the build allows (`OpenCodePool`),
+ * typed by `@opencode/client`. `opencode acp` was the transport
  * before; its bridge dropped native questions, could not bind a turn to the
  * message it sent, and needed a plugin to see permission decisions.
  */
@@ -94,6 +96,7 @@ export const installOpenCode: ProviderModule = (host, context) => {
       approvalRoot: () => Promise.resolve(approvalRoot(context)),
       streams: context.streams,
       servers,
+      pool: new OpenCodePool(servers),
       versions,
       ...context.writeHolds && { writeHolds: context.writeHolds },
       attachments: stagedAttachmentsFolder(context.userRoot),

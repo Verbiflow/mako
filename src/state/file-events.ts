@@ -8,7 +8,7 @@ export interface FileEventsState {
   error: string | null
 }
 
-export const fileEventsStore = createStore<FileEventsState>({ service: null, error: null })
+const fileEventsStore = createStore<FileEventsState>({ service: null, error: null })
 export const useFileEvents = createHook(fileEventsStore)
 
 /** The host's reading, at boot and whenever it changes (`file-events-service`). */

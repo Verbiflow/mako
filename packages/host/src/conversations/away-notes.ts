@@ -19,7 +19,7 @@ type AwayFile = z.infer<typeof AwayFileSchema>
 /** How long after a going-away's note settled this Mac, still running, takes it as one that didn't happen (`AwayNotes.lapse`). */
 export const GOING_LAPSES_MS = 2 * 60_000
 
-export type AwayNotesOptions = {
+type AwayNotesOptions = {
   /** Where the Sessions of the last note the account took are kept: `<data root>/cloud/away.json`. */
   file: string
   /** Asks the account who owns each Session (`CloudAccount.owner`); undefined while signed out. */

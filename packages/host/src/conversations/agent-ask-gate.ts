@@ -8,7 +8,7 @@ import type { LiveAsks } from "./live-asks.js"
 type Run<Kind extends AgentAskWant["kind"]> = (conversationId: string, want: Extract<AgentAskWant, { kind: Kind }>, askId: string) => void | Promise<void>
 
 /** What each tool does once the person allows what its agent asked. */
-export type AskRuns = { [Kind in AgentAskWant["kind"]]: Run<Kind> }
+type AskRuns = { [Kind in AgentAskWant["kind"]]: Run<Kind> }
 
 /**
  * One way below full access for every tool of Mako's that acts for the person: the agent's call raises an ask
@@ -79,7 +79,7 @@ export class AgentAskGate {
 
   #run<Kind extends AgentAskWant["kind"]>(conversationId: string, want: Extract<AgentAskWant, { kind: Kind }>, askId: string): void | Promise<void> {
     // SAFETY: `runs` is keyed by the want's own kind, so the run found here takes this want.
-    const run = this.runs[want.kind as Kind] as Run<Kind> | undefined
+    const run = this.runs[want.kind]
     if (!run) throw new Error("This host can't answer that agent ask yet.")
     return run(conversationId, want, askId)
   }

@@ -23,7 +23,7 @@ export function admitted(headers: IncomingHttpHeaders, host: string, token: Buff
   return bytes.length === token.length && timingSafeEqual(bytes, token)
 }
 
-export type HubRoute =
+type HubRoute =
   | { kind: "health" }
   | { kind: "helper"; udid: string; path: string }
   | { kind: "targets" }
@@ -39,7 +39,7 @@ export function hubRoute(method: string | undefined, url: URL): HubRoute {
   return { kind: "not-found" }
 }
 
-export type HubUpgrade = { kind: "touch"; udid: string } | { kind: "inspector"; target: string } | { kind: "not-found" }
+type HubUpgrade = { kind: "touch"; udid: string } | { kind: "inspector"; target: string } | { kind: "not-found" }
 
 export function hubUpgrade(url: URL): HubUpgrade {
   const device = url.searchParams.get("device")
@@ -57,7 +57,7 @@ export function inspectorType(wir: string): "page" | "worker" | "service_worker"
 }
 
 /** Which simulators have a web inspector socket, and which simulator a process on one of them belongs to. */
-export interface InspectorSockets {
+interface InspectorSockets {
   /** Changes when a simulator's socket appears or goes, so the bridge starts again only then. */
   key: string
   /** The `launchd_sim` that holds the socket a pid was seen on, or that pid when it held none. */

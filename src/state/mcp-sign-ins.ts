@@ -6,7 +6,7 @@ import { createHook, createStore } from "@/state/store"
  * The MCP servers a harness couldn't start (`McpSignIns`), for the rail and Settings › Integrations: the one place each
  * is said, with the one thing that fixes it, instead of a line in every conversation that starts.
  */
-export const mcpSignInsStore = createStore<McpSignIns>({ servers: [] })
+const mcpSignInsStore = createStore<McpSignIns>({ servers: [] })
 export const useMcpSignIns = createHook(mcpSignInsStore)
 
 /** The host's reading, at boot and whenever it changes (`mcp-sign-ins`). */

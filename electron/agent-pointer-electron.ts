@@ -38,7 +38,7 @@ interface Overlay {
   close?: ReturnType<typeof setTimeout>
 }
 
-export interface AgentPointerOptions {
+interface AgentPointerOptions {
   /** Where `agent-pointer.html` and its script were built. */
   directory: string
   /** For proofs only: leave the overlay visible to screen capture, to film it. */

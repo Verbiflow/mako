@@ -1,7 +1,7 @@
 import type { MakoFootprint, RescanFootprint, WatchFootprint } from "@mako/host/contracts/mako-footprint"
 import { CALM_POLL_MS, SLOW_DELIVERY_MS } from "@mako/host/contracts/watcher-child"
 import { Action } from "@/components/ui/kit"
-import { formatBytes } from "@/lib/format"
+import { formatBytes, plural } from "@/lib/format"
 import { localWords } from "@mako/protocol/computer-words"
 
 const DROPPED_BY = [["client", "by Mako's watcher"], ["kernel", "by macOS"], ["coalesced", "as too many at once"], ["unsaid", "without a reason"]] as const
@@ -62,45 +62,41 @@ function describeProcesses({ processes, agents }: MakoFootprint): string {
   const cpu = processes.reduce((sum, process) => sum + process.cpuPercent, 0)
   const memory = processes.reduce((sum, process) => sum + process.memoryBytes, 0)
   const busiest = [...processes].sort((a, b) => b.cpuPercent - a.cpuPercent).slice(0, 3).filter((process) => process.cpuPercent >= 0.5)
-  const own = `${count(processes.length, "process", "processes")} of Mako's own use ${percent(cpu)} CPU and ${formatBytes(memory)} of memory`
+  const own = `${plural(processes.length, "process", "processes")} of Mako's own use ${percent(cpu)} CPU and ${formatBytes(memory)} of memory`
   const most = busiest.length ? ` (${busiest.map((process) => `${process.role} ${percent(process.cpuPercent)}`).join(", ")})` : ""
   const started = agents.count
-    ? `. The agents it started and what they ran, ${count(agents.count, "process", "processes")}, use ${percent(agents.cpuPercent)} and ${formatBytes(agents.memoryBytes)}.`
+    ? `. The agents it started and what they ran, ${plural(agents.count, "process", "processes")}, use ${percent(agents.cpuPercent)} and ${formatBytes(agents.memoryBytes)}.`
     : ". No agent is running."
   return `${own}${most}${started}`
 }
 
 function describeWatching(watching: WatchFootprint): string {
-  const folders = `${count(watching.roots.length, "folder", "folders")} in ${count(watching.streams, "macOS file-event stream", "macOS file-event streams")}`
+  const folders = `${plural(watching.roots.length, "folder", "folders")} in ${plural(watching.streams, "macOS file-event stream", "macOS file-event streams")}`
   const restarts = watching.starts.crash + watching.starts.silence
-  const child = restarts ? `; the watcher restarted ${count(restarts, "time", "times")} since Mako started (${watching.starts.silence} for silence)` : ""
+  const child = restarts ? `; the watcher restarted ${plural(restarts, "time", "times")} since Mako started (${watching.starts.silence} for silence)` : ""
   if (!watching.delivery.ok) return `${folders}${child}. macOS hasn't delivered file events for ${minutes(Date.now() - watching.delivery.since)}, so Mako asks Git what changed instead.`
   const lag = watching.delivery.lagMs
   const calm = lag !== undefined && lag > SLOW_DELIVERY_MS ? `, so Mako also looks for changes in each folder every ${seconds(CALM_POLL_MS)}` : ""
   const timing = lag !== undefined && lag > 2_000 ? `Events arrive up to ${seconds(lag)} late${calm}.` : "Events arrive on time."
-  return `${folders}${child}. ${timing} ${count(watching.eventsLastHour, "change", "changes")} heard in the last hour.`
+  return `${folders}${child}. ${timing} ${plural(watching.eventsLastHour, "change", "changes")} heard in the last hour.`
 }
 
 function describeDrops(watching: WatchFootprint): string {
   if (!watching.droppedLastHour) return "None in the last hour."
   const by = DROPPED_BY.flatMap(([reason, words]) => (watching.droppedBy[reason] ? [`${watching.droppedBy[reason]} ${words}`] : [])).join(", ")
-  return `${count(watching.droppedLastHour, "time", "times")} in the last hour: ${by}. Each costs the folder a rescan.`
+  return `${plural(watching.droppedLastHour, "time", "times")} in the last hour: ${by}. Each costs the folder a rescan.`
 }
 
 function describeRescans(rescans: RescanFootprint): string {
-  if (!rescans.lastHour) return `None of the ${count(rescans.roots, "folder", "folders")} Mako tracks needed one in the last hour.`
-  return `${count(rescans.lastHour, "rescan", "rescans")} in the last hour, after ${count(rescans.lossesLastHour, "loss", "losses")} of file events: ${rescans.filesLastHour.toLocaleString()} files checked in ${seconds(rescans.msLastHour)}.`
+  if (!rescans.lastHour) return `None of the ${plural(rescans.roots, "folder", "folders")} Mako tracks needed one in the last hour.`
+  return `${plural(rescans.lastHour, "rescan", "rescans")} in the last hour, after ${plural(rescans.lossesLastHour, "loss", "losses")} of file events: ${rescans.filesLastHour.toLocaleString()} files checked in ${seconds(rescans.msLastHour)}.`
 }
 
 function describeHistory(watching: WatchFootprint): string {
   const { history } = watching
   if (!history.readsLastHour) return "None in the last hour."
   const slowest = history.slowestMs !== undefined ? `; the slowest took ${seconds(history.slowestMs)}` : ""
-  return `${count(history.readsLastHour, "read", "reads")} in the last hour, ${history.pathsLastHour.toLocaleString()} paths${slowest}. Mako reads what changed while a turn ran, for the turn's footprint.`
-}
-
-function count(value: number, one: string, many: string): string {
-  return `${value.toLocaleString()} ${value === 1 ? one : many}`
+  return `${plural(history.readsLastHour, "read", "reads")} in the last hour, ${history.pathsLastHour.toLocaleString()} paths${slowest}. Mako reads what changed while a turn ran, for the turn's footprint.`
 }
 
 function percent(value: number): string {

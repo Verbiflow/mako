@@ -59,6 +59,17 @@ export const STEPS = [
   [56, "npm run test:cloud-conversations"],
   // The account's history inventory: published after every restart, logged each time, and read back as display copies.
   [2, "npm run test:cloud-history"],
+  // A paired desktop reading another's history: the reading window and its scheduler, backlogs, depth, retained pages,
+  // progress under contention and the owner's log of each read (written with their features, run by nothing until now).
+  [100, "npm run -s test:peer-reading"],
+  // Projects set up on a paired desktop: the synced project, its worktree base, copies and recent projects, and the
+  // answers an owner's refusal gets.
+  [60, "npm run -s test:synced-projects"],
+  // Fins opened and routed across devices: the router, its open, coordination, history roster, dispatch origin, intake,
+  // structured replies and who owns a wake.
+  [50, "npm run -s test:remote-fins"],
+  // Reviewing a session's turns: its load, a legacy session, prompt versions and a handoff's transcript.
+  [18, "npm run -s test:session-review"],
   [1, "npx tsx scripts/test-owned-files.ts"],
   [13, "npx tsx scripts/test-cloud-returns.ts"],
   [1, "npm run test:keep-awake"],
@@ -83,7 +94,8 @@ export const STEPS = [
   [1, "npm run -s test:search-keys"],
   [8, "npm run test:transcript"],
   [3, "npm run test:transcript-events"],
-  // Run on a transcript's shell blocks: which blocks get it, and the shell of the Thread's folder that takes the command.
+  // The stage and composer: layout, the file tree, test files, Git's next step, opening a Thread, composer settings and
+  // capabilities, model readings, session identity and the window's preferences.
   [12, "npm run test:stage"],
   // The highlight pool's workers: an abandoned render's end after the idle wait, a held view's stay, the last view's leaving ends them.
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-idle-pool.ts"],
@@ -276,6 +288,10 @@ export const STEPS = [
   [37, "npm run -s test:acp-background-work"],
   [1, "npm run -s test:action-recovery"],
   [2, "npm run -s test:appshot-shortcut"],
+  // An Appshot through the one context format: the picture, its window and its elements, read back for the transcript.
+  [1, "tsx --tsconfig tsconfig.app.json scripts/test-appshot-context.ts"],
+  // `trace-request.mjs` following one id through several devices' logs, and the media bench's own arithmetic.
+  [1, "node --test scripts/test-trace-request.mjs scripts/test-bench-control-media.mjs"],
   // The permission card's order of grants, its place beside System Settings, its words, and the window it finds.
   [2, "npm run -s test:permission-card"],
   [6, "npm run -s test:attachment-sweep"],
@@ -543,7 +559,6 @@ export const STEPS = [
   // An Apex's rail row counts and tip, Do this first only on a Fin waiting or at work, Pause all and Resume all, each
   // with the call it sends the host.
   [1, "esbuild scripts/test-rail-health.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-rail-health.mjs --log-level=warning && node node_modules/.tmp/test-rail-health.mjs"],
-  [1, "tsx --tsconfig tsconfig.app.json scripts/test-reveal-pace.ts"],
   [1, "tsx scripts/test-review-notes.ts"],
   // What the Apex router's answer does to a new Thread's draft: when it asks, when the "To" chip goes on and comes off.
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-apex-route-note.ts"],
@@ -687,6 +702,11 @@ export const MAC_STEPS = [
   [22, "tsx scripts/test-app-probe.ts"],
   [1, "npm run -s build:electron && node scripts/test-browser-extension.mjs"],
   [30, "tsx scripts/test-claude-sdk-startup.ts"],
+  // Run by no CI job until 2026-12-20 and passing on a Mac: installed Chromium browsers found and merged, the agent's
+  // cursor kept apart from the page it draws on, and the desktop preview's isolated profiles and builds.
+  [1, "tsx --tsconfig tsconfig.scripts.json scripts/test-browser-installed.ts"],
+  [2, "node scripts/test-browser-cursor-visual.mjs"],
+  [2, "npm run -s build:electron && node scripts/test-desk-iterate.mjs"],
   [9, "tsx scripts/test-control-page-verbs.ts"],
   [23, "npm run -s build:electron && node scripts/test-fixture-desk.mjs"],
   [2, "tsx scripts/test-host-probes.ts"],
@@ -922,7 +942,7 @@ const CASE_SPLITS = {
  */
 const SPLITS = {
   ...CASE_SPLITS,
-  "tsx scripts/test-watch-backend.ts": ["CASES=silentCanary", "CASES=degradedFseventsd", "CASES=historyReaderTermination,historyKeptBetweenTurns,sharedChildAndCrash,lateCanary", "CASES=deadRootBeside"],
+  "tsx scripts/test-watch-backend.ts": ["CASES=silentCanary", "CASES=degradedFseventsd", "CASES=historyReaderTermination,historyKeptBetweenTurns,sharedChildAndCrash,probesShareTheChild,lateCanary", "CASES=deadRootBeside"],
   // The host's scripts under each runtime, a third at a time (`test-host.ts`'s `TESTS`): each runtime took 82 s whole.
   // test-cloud-account (75 s) in three shares of its tests (`lib/test-share.ts`), the rest of the scripts in thirds.
   ...Object.fromEntries(["electron", "node"].map((runtime) => [`MAKO_TEST_HOST_EXCEPT=scripts/test-keychain-safe-storage.ts tsx scripts/test-host.ts --runtime ${runtime}`, [...["1/3", "2/3", "3/3"].map((share) => `MAKO_TEST_HOST_SCRIPTS=scripts/test-cloud-account.ts MAKO_TEST_SHARE=${share}`), ...thirds(hostScripts().filter((script) => script !== "scripts/test-cloud-account.ts")).map((scripts) => `MAKO_TEST_HOST_SCRIPTS=${scripts.join(",")}`)]])),

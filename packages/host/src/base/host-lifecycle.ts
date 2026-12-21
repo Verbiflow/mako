@@ -19,14 +19,14 @@ export type HostStopReason =
   | { kind: "failed"; error: string }
 
 /** `SIGBREAK` is Windows' Ctrl-Break; its console closing, logging off or shutting down arrives as `SIGHUP`. */
-export type StopSignal = "SIGTERM" | "SIGINT" | "SIGHUP" | "SIGBREAK"
+type StopSignal = "SIGTERM" | "SIGINT" | "SIGHUP" | "SIGBREAK"
 
-export type HostLifecycleState =
+type HostLifecycleState =
   | { kind: "running" }
   | { kind: "stopping"; reason: HostStopReason }
   | { kind: "stopped"; reason: HostStopReason; code: number }
 
-export interface HostLifecycleOptions {
+interface HostLifecycleOptions {
   cleanup(reason: HostStopReason): Promise<void>
   /** Ends the process once cleanup is done; `restart` asks for a successor on the current build. */
   exit(code: number, restart: boolean): void
@@ -153,7 +153,7 @@ export function takePredecessor(env: NodeJS.ProcessEnv = process.env): number | 
 }
 
 /** `stuck` says why a predecessor still holding the data root wasn't ended, and how to end it. */
-export type SuccessorLock = HostLock | (Extract<HostLock, { kind: "taken" }> & { stuck: string })
+type SuccessorLock = HostLock | (Extract<HostLock, { kind: "taken" }> & { stuck: string })
 
 export interface SuccessorLockOptions {
   /** A short-lived holder waited out before refusing, as `acquireHostLock`'s `brief`: a `mako-host` command, never a host that answers. */

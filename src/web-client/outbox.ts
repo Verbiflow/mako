@@ -24,7 +24,7 @@ import { wakeThread, wakingNow } from "./wake"
 
 
 /** A message the host refused before taking it, kept with Retry because the field held other words by then. */
-export interface UnsentMessage {
+interface UnsentMessage {
   id: string
   conversation: string
   text: string
@@ -32,7 +32,7 @@ export interface UnsentMessage {
 }
 
 const NOTHING_UNSENT: UnsentMessage[] = []
-export const outboxStore = createStore({ sending: new Map<string, Sending>(), unsent: NOTHING_UNSENT })
+const outboxStore = createStore({ sending: new Map<string, Sending>(), unsent: NOTHING_UNSENT })
 export const useOutbox = createHook(outboxStore)
 
 function mark(id: string, state: Sending | undefined): void {

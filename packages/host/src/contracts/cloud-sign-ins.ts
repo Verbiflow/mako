@@ -8,7 +8,7 @@ export type CloudSignInHarness = z.infer<typeof CloudSignInHarnessSchema>
 export const CLOUD_SIGN_IN_MAX_HARNESSES = 32
 
 /** Big enough for any harness's credential file; a payload over it is refused, never cut. */
-export const CLOUD_SIGN_IN_MAX_BYTES = 64 * 1024
+const CLOUD_SIGN_IN_MAX_BYTES = 64 * 1024
 
 /**
  * One harness's sign-in as a cloud machine is given it: read from the Mac's
@@ -48,7 +48,7 @@ export type CloudSignInChain = Pick<CloudSignIn, "label" | "payload">
  * A device's name for one of its accounts of a harness (`personal`, `work`, `key.<uuid>`): what a Thread is pinned to,
  * and what its machine asks Mako Cloud for. Never an email.
  */
-export const CloudAccountNameSchema = z.string().regex(/^[a-z0-9][a-z0-9@._+-]{0,159}$/)
+const CloudAccountNameSchema = z.string().regex(/^[a-z0-9][a-z0-9@._+-]{0,159}$/)
 
 /** An account a machine's Thread is pinned to, as the machine asks for it and Mako Cloud tells devices. */
 export const CloudWantedAccountSchema = z.lazy(() => z.object({ harness: CloudSignInHarnessSchema, account: CloudAccountNameSchema }))

@@ -52,7 +52,7 @@ export function pushCurrentBranch(): Promise<void> {
   return pushBranch({ cwd: snapshot.root, branch: snapshot.branch })
 }
 
-export function pushBranch(target: GitPushInput): Promise<void> {
+function pushBranch(target: GitPushInput): Promise<void> {
   const key = keyOf(target.cwd, target.branch)
   const active = pending.get(key)
   if (active) return active

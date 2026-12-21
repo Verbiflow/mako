@@ -15,7 +15,7 @@ import { lifecycleCommandFor, menuBarEntries, menuBarLook, type AgentState, type
  * It reads the host's lifecycle every few seconds, a call on its socket rather than a second event stream, and again
  * as the menu opens, so the menu is current when it's read.
  */
-export interface MenuBarDependencies {
+interface MenuBarDependencies {
   /** Reads the host's lifecycle, or carries out a command and answers the lifecycle after it; rejects with no host. */
   lifecycle(command?: LifecycleCommand): Promise<LifecycleState>
   /** Where this desktop keeps what it says once (the first quit's note), beside its windows' storage. */

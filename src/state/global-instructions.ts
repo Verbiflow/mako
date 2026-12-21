@@ -12,7 +12,7 @@ interface GlobalInstructionsState {
   failed?: string
 }
 
-export const globalInstructionsStore = createStore<GlobalInstructionsState>({ busy: false })
+const globalInstructionsStore = createStore<GlobalInstructionsState>({ busy: false })
 export const useGlobalInstructions = createHook(globalInstructionsStore)
 
 async function settle(work: () => Promise<GlobalInstructionsView>): Promise<void> {

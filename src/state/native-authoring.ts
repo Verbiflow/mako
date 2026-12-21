@@ -31,7 +31,7 @@ interface AuthoringState {
   applied: number
 }
 
-export const authoringStore = createStore<AuthoringState>({
+const authoringStore = createStore<AuthoringState>({
   status: "idle",
   catalog: null,
   provider: null,

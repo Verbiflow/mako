@@ -7,7 +7,8 @@ import { JsonSchema } from "@mako/protocol"
 import type { CarriedAuth } from "@mako/protocol/device-trust"
 import { TraceService, type TraceAccountDevice, type TraceDependencies } from "@mako/host/application/index"
 import { withHostClient } from "@mako/host/base/host-client"
-import { followHostLog, formatHostLogLine, hostLog, keepHostLog, logOutcome, openHostLog, traceOp, type HostLogLine } from "@mako/host/base/host-log"
+import { formatLogLine } from "@mako/sessions/process-log"
+import { followHostLog, hostLog, keepHostLog, logOutcome, openHostLog, traceOp, type HostLogLine } from "@mako/host/base/host-log"
 import { LogBudget, SUMMARIZED_LOGGERS } from "@mako/host/base/log-budget"
 import { formatTrace, mergeTraces, readTrace, traceRefusal } from "@mako/host/base/log-trace"
 import { SyncAreas, syncArea } from "@mako/host/base/sync-areas"
@@ -39,10 +40,10 @@ try {
     assert.deepEqual(published, { level: "info", scope: "quiet-sessions", message: "publish inventory", fields: { outcome: "ok", durationMs: 12, device: "device-1", rows: 3, held: 1 } })
     assert.equal(failed?.level, "warn")
     assert.deepEqual({ ...failed?.fields, error: undefined }, { outcome: "failed", reason: "ECONNRESET", durationMs: 250, thread: "thread-1", attempt: 2, error: undefined })
-    const written = formatHostLogLine(new Date(0), failed!.level, failed!.scope, failed!.message, failed!.fields)
+    const written = formatLogLine(new Date(0), failed!.level, failed!.scope, failed!.message, failed!.fields)
     assert.equal(written, '1970-01-01T00:00:00.000Z warn  settings-sync push outcome=failed reason=ECONNRESET durationMs=250 thread=thread-1 attempt=2 error="the account said no: token=…"\n')
     // A field named for a secret is never written, whatever it holds.
-    assert.match(formatHostLogLine(new Date(0), "info", "a", "b", { apiKey: "sk-live-1", password: "hunter2", rows: 1 }), / apiKey=… password=… rows=1\n$/)
+    assert.match(formatLogLine(new Date(0), "info", "a", "b", { apiKey: "sk-live-1", password: "hunter2", rows: 1 }), / apiKey=… password=… rows=1\n$/)
   }
 
   // The budget: only a listed periodic total is summarized, its first line a window whole and the rest counted; a line

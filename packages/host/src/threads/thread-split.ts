@@ -48,7 +48,7 @@ export function preSplitCopyPath(path: string): string {
   return `${path}.before-one-conversation`
 }
 
-export interface SplitCounts {
+interface SplitCounts {
   /** Threads that held several Sessions and now hold one each. */
   threads: number
   /** Threads the split made, one for each Session after a Thread's first. */
@@ -66,7 +66,7 @@ export interface SplitCounts {
   unplaced: string[]
 }
 
-export interface SplitOptions {
+interface SplitOptions {
   self: ExecutionOwner
   now: number
   actor: Actor
@@ -97,7 +97,7 @@ export function splitThreadId(thread: string, session: string): string {
 }
 
 /** Threads still holding more than one Session, oldest first; an Apex keeps its conversations (`apexesWhole`). */
-export function threadsToSplit(db: DatabaseSync): string[] {
+function threadsToSplit(db: DatabaseSync): string[] {
   const apexes = hasApexes(db) ? "AND NOT EXISTS (SELECT 1 FROM apexes a WHERE a.thread_id = m.thread_id)" : ""
   return db.prepare(`SELECT m.thread_id AS id FROM memberships m JOIN threads t ON t.id = m.thread_id
     WHERE t.merged_into IS NULL ${apexes} GROUP BY m.thread_id HAVING count(*) > 1 ORDER BY min(t.created_at), m.thread_id`)
@@ -432,7 +432,7 @@ export function retireStaleCheckIns(db: Statements, now: number): string[] {
   return ended
 }
 
-export interface UndoCounts {
+interface UndoCounts {
   /** Sessions back in the Thread they were split from. */
   rejoined: number
   /** Threads a split made that hold something since (a Session added later), left as they are. */

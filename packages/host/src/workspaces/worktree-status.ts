@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs"
+import { present } from "../base/present.js"
 import { join } from "node:path"
 import { gitFileText } from "@mako/git"
 import { ownBytes } from "./worktree-carry.js"
@@ -12,7 +12,7 @@ const OBJECT_ID = /^[a-f0-9]{40,64}$/
  * another ref, a file that can't be read.
  */
 export async function storedRefs(commonDir: string, refs: readonly string[]): Promise<Map<string, string> | undefined> {
-  if (existsSync(join(commonDir, "reftable"))) return undefined
+  if (await present(join(commonDir, "reftable"))) return undefined
   const found = new Map<string, string>()
   const packed: string[] = []
   const loose = await Promise.all(refs.map((ref) => (ref.startsWith("refs/") && !ref.split("/").includes("..") ? gitFileText(join(commonDir, ref)) : undefined)))

@@ -3,7 +3,7 @@ import { statusCode, type Git, type RepositoryStatus } from "@mako/git"
 const STATUS = ["status", "--porcelain", "--untracked-files=normal"]
 
 /** How a caller wants a checkout's status. */
-export interface StatusAsk {
+interface StatusAsk {
   /**
    * As of now: what decides something (a removal, a review, a merge) is read after it's asked, and shares only a
    * read others asked for the same way while it's under way. Without it the caller only shows the status, and takes

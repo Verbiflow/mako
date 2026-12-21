@@ -24,10 +24,10 @@ export type TurnEntry =
   | { kind: "section"; id: string; index: number; section: PlacedSection }
   | { kind: "asked"; id: string; call: ToolCall }
 
-export type ReportEntry = Extract<TurnEntry, { kind: "report" }>
+type ReportEntry = Extract<TurnEntry, { kind: "report" }>
 
 /** One phrase of a fold's line, and what it speaks for. */
-export interface FoldPart {
+interface FoldPart {
   kind: "reports" | "line" | "notices" | "sent" | "more" | "worked"
   text: string
 }
@@ -72,7 +72,7 @@ export type TurnRow =
   | { kind: "report"; id: string; entry: ReportEntry }
   | FoldRow
 
-export interface TurnRowsInput {
+interface TurnRowsInput {
   /** What opened the turn besides a person's prompt, in order (`TurnEntry`'s `report` and `line`, and notes at -1). */
   opening?: readonly TurnEntry[]
   sections: readonly PlacedSection[]

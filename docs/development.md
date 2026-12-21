@@ -106,6 +106,15 @@ connection never writes it. With no writer it is read `immutable` and
 reopened once the file changes. A plain `--sandbox`
 or `dev` desk changes real conversations and settings.
 
+### Chromium-only APIs
+
+The desk runs in Chromium in the app and in any browser through the web client, Safari included. WebKit has no
+`requestIdleCallback` and no `scheduler.postTask`, and a bare call threw on the first frame: the desk drew "Something
+in the interface broke" in Safari and in a WKWebView. Schedule idle and visible-priority work through `whenIdle` and
+`postTask` in `src/lib/idle.ts`, which fall back to a short task; ESLint's `no-restricted-globals` and
+`no-restricted-properties` refuse the bare names everywhere else under `src/`. `npm run test:desk-webkit` (macOS)
+builds the mock desk and loads it in a WKWebView, and fails if it draws the error screen instead of a Thread.
+
 ### Trace a request across computers
 
 Find the same `correlationId` across the calling host, any relay and the host that
@@ -174,7 +183,7 @@ keeps each Cursor SDK process, managed MCP server, browser native host and
 daemon out of the Dock. Never launch a headless script through the main
 Mako/Electron executable when the Helper is available.
 Every harness process (agents, app servers, SDK children, model discovery)
-starts through `spawnProviderProcess` (`providers/provider-process.ts`), which
+starts through `spawnProviderProcess` (`harnesses/provider-process.ts`), which
 refuses a folder that no longer exists with `MissingWorkingDirectoryError`
 before spawning. Node reports that case only as `ENOENT` on the executable, and
 a picker left open on a deleted worktree once retried Claude discovery there every
@@ -422,21 +431,17 @@ refreshed default before its next prompt.
 
 A new OpenCode conversation asks its model about 380 ms later through Mako than
 `opencode run` does by itself (`npm run bench:vs-bare -- --harness opencode`,
-N=5 on 2026-11-18: 917 ms against 533), most of it OpenCode's own: Mako runs one
-`opencode serve` per conversation (`opencode/servers.ts`), so each new one pays
-the server's handshake (159 ms) and its plugin activation (310 ms). Starting
-that server ahead while the person types was looked at and left: the server is
-the conversation's own, spawned with its grant (the write-hold plugin's URL and
-token, minted per binding), its permission tier, routing denies, primer and
-Thread values in its environment, so the one a launch would start exists only
-once the conversation does, and a conversation started ahead and never sent
-leaves a journal, a Thread in the person's list and a native session, at some
-400 MB of server for every draft. One server shared by every conversation isn't
-safe as Mako uses OpenCode for the same reason: those settings are the
-process's, so every session's calls would post under one binding's grant and
-one tier. `mako:launch-prewarm` still lists the folder's MCP servers and loads
-what a first launch loads (`host-warmup.ts`); it carries the folder alone, and
-the warm-up already keeps to the harnesses used on this device.
+N=5 on 2026-11-18: 917 ms against 533), most of it OpenCode's own: each new
+conversation waits for its server's handshake (159 ms) and its plugin activation
+(310 ms), and from 2.5.1 its folder's plugin reporting to Mako's relay on a
+shared server (`opencode/pool.ts`, "Processes a conversation runs" in
+`docs/providers.md`). Starting a conversation ahead while the person types was
+looked at and left: a conversation started ahead and never sent leaves a
+journal, a Thread in the person's list and a native session for every draft,
+and its grant is minted per binding, so it exists only once the conversation
+does. `mako:launch-prewarm` still lists the folder's MCP servers and loads what a
+first launch loads (`host-warmup.ts`); it carries the folder alone, and the
+warm-up already keeps to the harnesses used on this device.
 No test, probe or proof runs a real harness in the person's own home. A
 session it starts there is a real entry in their Codex, Cursor, Claude or
 Grok history, and their own Mako lists it and keeps a copy: deleting the

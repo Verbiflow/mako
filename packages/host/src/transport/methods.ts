@@ -135,8 +135,10 @@ export class HostMethods implements MethodTable {
     }
   }
 
-  /** Every value is encoded here, once: the socket and the gateway carry the same text to the caller. */
-  /** `socket`: the call came through the socket from a process on this computer (`SocketCall`); absent for the host's own code and the gateway. */
+  /**
+   * Every value is encoded here, once: the socket and the gateway carry the same text to the caller.
+   * `socket`: the call came through the socket from a process on this computer (`SocketCall`); absent for the host's own code and the gateway.
+   */
   async invoke(channel: string, args: unknown[], client = "web", history = hostHistoryPaging(), correlationId?: string, socket?: SocketCall): Promise<EncodedValue> {
     if (isClientCall(channel)) throw new Error(CLIENT_CALL_ON_SOCKET)
     this.refuseOutsideFixture(channel)

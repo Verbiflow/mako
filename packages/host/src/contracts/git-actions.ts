@@ -55,7 +55,7 @@ export const GITHUB_SIGN_IN_LOCKED = "GitHub's sign-in on this Mac can't be read
 export const GITHUB_REPOSITORY_LOOKUP_FAILED = "GitHub could not read this repository. Check repository access or try again; this does not mean its Git remote is missing."
 
 /** What a cloud machine without GitHub access says: what's missing, then what fixes it. */
-export type CloudGitHubWords = { title: string; detail: string }
+type CloudGitHubWords = { title: string; detail: string }
 
 /**
  * Why a cloud machine can't reach GitHub, and the two things on the desk that fix it: Give access (Mako's GitHub App on
@@ -113,7 +113,7 @@ When the repository has a pull request template, the body fills in its sections.
 Be specific. Do not invent tests or behavior the changes don't show.`
 
 /** The longest pull request template passed along; the rest is cut. */
-export const PULL_TEMPLATE_LIMIT = 4_000
+const PULL_TEMPLATE_LIMIT = 4_000
 
 export function clipTemplate(template: string): string {
   return template.length > PULL_TEMPLATE_LIMIT ? `${template.slice(0, PULL_TEMPLATE_LIMIT)}\n…` : template

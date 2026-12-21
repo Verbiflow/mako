@@ -163,6 +163,12 @@ reason ("The session changed", other work first) has no stamp and is asked again
 its reasons counted; a Thread whose reason changed is said with its own line, up to 40 a round. An eviction logs each
 step's time (verify, reading copy, prepare, harness, evict, scope, tidy), and yields to queued uploads before tidying.
 
+A session retired under an older mark (no recovery index) comes back on its own: the sync daemon's sweep tries one such
+mark every ten minutes when its harness's file is gone. A mark whose recovery fails logs why and waits twice as long
+after each failure, up to a day (`ColdRetries`), and the sweep tries the next mark meanwhile, so one session the
+account can't give back neither repeats its reads every ten minutes nor holds the others. Opening the session still
+tries at once; a daemon restart tries each mark once again.
+
 A worktree retires when its Thread is quiet past *N* days, nothing has it open, and it leads no open Fins. Each repository is captured as a moves checkpoint: unpushed commits, the index, untracked files, and every ignored file not on the rebuildable list above. A repository's checkpoint holds at most 96 MB and 20,000 ignored files; a larger one keeps the checkout. Installs and build output are not captured; they're made again, and the record lists each entry left out and why.
 
 Checkpoints are kept on this Mac (`workspaces/cold-checkpoint-store.ts`, `<shared>/cold-checkpoints/held/<sha256>.bundle`), written whole and renamed into place, and read back by hash before the checkout goes. On the cloud plan each is also sent to the account; a restore reads the local copy first and the account's when it's gone. When kept checkpoints pass 20 GiB, no more checkouts retire until some come back. One that no retired worktree names any more is deleted after seven days.

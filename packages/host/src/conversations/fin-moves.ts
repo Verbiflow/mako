@@ -5,7 +5,7 @@ import type { RunOut, RunOutChoice } from "../contracts/fin-tuning.js"
 import { fallbackOrder, fallbackSpent, placeKey, type AccountContinuation, type FallbackAccount, type FallbackConnection, type FallbackInput, type FallbackStep } from "../contracts/fin-fallback.js"
 
 /** What a Fin's fallback order reads of the host (`contracts/fin-fallback.ts`), each through its existing store. */
-export interface FinMovesDeps {
+interface FinMovesDeps {
   /** When a plan runs out mid-work (Settings › Models): wait or ask; an older build's continue reads ask. */
   runOut(): RunOut
   /** The harness's accounts in the person's order; `on` is the one the Fin runs on, `all` reads every one's room. */
@@ -33,7 +33,7 @@ export interface FinPlace {
 }
 
 /** The order from a place, the account there as it stands, and the steps closed only by limits and this turn's visits. */
-export interface FinOrder {
+interface FinOrder {
   steps: FallbackStep[]
   spent: FallbackStep[]
   accounts: readonly FallbackAccount[]

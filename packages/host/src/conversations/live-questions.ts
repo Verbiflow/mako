@@ -75,7 +75,7 @@ export class LiveQuestions {
     const ordered = questions.filter(question => question.bindingId === binding.id).sort((a, b) =>
       (sourceOrder.get(key(a.native)) ?? Infinity) - (sourceOrder.get(key(b.native)) ?? Infinity))
     let offset = 0
-    const merged = questions.map(question => question.bindingId === binding.id ? ordered[offset++]! : question)
+    const merged = questions.map(question => question.bindingId === binding.id ? ordered[offset++] : question)
     if (!changed && merged.every((question, index) => question === questions[index])) return
     if (questions.length > 2000) throw new Error("This conversation has reached its saved question limit")
     const previous = resident.snapshot
@@ -105,7 +105,7 @@ export class LiveQuestions {
     const matches = control.questions?.filter(item => item.bindingId === bindingId && item.native.sessionId === answer.sessionId && item.native.itemId === answer.itemId) ?? []
     // A reused native item ID without its original turn is ambiguous.
     if (matches.length !== 1) return
-    const question = matches[0]!
+    const question = matches[0]
     const answered = [...new Set([...(question.answered ?? []), ...answer.questionIds.filter(id => question.native.questions.some(item => item.id === id))])]
     if (answered.length === (question.answered?.length ?? 0)) return
     resident.snapshot = { ...resident.snapshot, control: { ...control,
@@ -142,11 +142,11 @@ export class LiveQuestions {
     const native = resident.snapshot.requests.some(item => item.id === question.id) || control.actions?.some(item => item.input.id === question.id) || control.transfers.some(item => item.input.id === question.id) ? { ...question.native, questions: question.native.questions.filter(item => Object.hasOwn(response.answers, item.id)) } : remaining
     const keys = Object.keys(response.answers)
     if (keys.length !== native.questions.length || native.questions.some(item =>
-      !response.answers[item.id]?.length || response.answers[item.id]!.some(value => !value.trim()) ||
-      (!item.allowOther && response.answers[item.id]!.some(value => !item.options.some(option => (option.value ?? option.label) === value)))))
+      !response.answers[item.id]?.length || response.answers[item.id].some(value => !value.trim()) ||
+      (!item.allowOther && response.answers[item.id].some(value => !item.options.some(option => (option.value ?? option.label) === value)))))
       throw new Error("Complete the answers for this question")
     const text = capability.encodeAnswer(native, response.answers)
-    const displayText = native.questions.map(item => `${item.question}\n${response.answers[item.id]!.join("\n")}`).join("\n\n")
+    const displayText = native.questions.map(item => `${item.question}\n${response.answers[item.id].join("\n")}`).join("\n\n")
     const canContinue = () => {
       const current = this.host.control(resident)
       const latest = current.questions?.find(item => item.id === question.id)

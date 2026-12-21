@@ -14,10 +14,10 @@ export type TurnOnStepId = (typeof TURN_ON_STEPS)[number]
  * `done`; `working`, going by itself; `yours`, waiting on the person (signing in, an invite, the first message);
  * `stuck`, held by a problem whose fix is said; `later`, not reached because a step before it is the person's.
  */
-export type TurnOnStepState = "done" | "working" | "yours" | "stuck" | "later"
+type TurnOnStepState = "done" | "working" | "yours" | "stuck" | "later"
 
 /** What the person can do about a step: each is one action the window offers beside it. */
-export type TurnOnFix =
+type TurnOnFix =
   /** Sign this Mac in to Mako. */
   | "sign-in"
   /** Ask the cloud again whether the account has it now (an invite, later a payment). */
@@ -103,7 +103,7 @@ export type TurnOnStep =
  * `ready` once a Thread can run in the cloud (signed in, the cloud on the account, the agents' sign-ins there); `on`
  * once every step is done. Bases, history and the first Thread go on behind `ready`, said, never waited for.
  */
-export type CloudTurnOnPhase = "unavailable" | "signed-out" | "no-cloud" | "turning-on" | "ready" | "on"
+type CloudTurnOnPhase = "unavailable" | "signed-out" | "no-cloud" | "turning-on" | "ready" | "on"
 
 export type CloudTurnOn = {
   phase: CloudTurnOnPhase

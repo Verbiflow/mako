@@ -236,7 +236,7 @@ export function sameAcpPresence(
 export type SessionOwner = SessionPaths & { worked: number }
 
 /** The native sessions a conversation stands for, by harness, native ID and path. */
-export type SessionPaths = Pick<AcpPresence, "harness" | "nativeId" | "title" | "threadId" | "sessionId" | "threadPath" | "nativePaths">
+type SessionPaths = Pick<AcpPresence, "harness" | "nativeId" | "title" | "threadId" | "sessionId" | "threadPath" | "nativePaths">
 
 /**
  * Every conversation's native sessions, closed ones included: a conversation

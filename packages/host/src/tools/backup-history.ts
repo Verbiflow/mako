@@ -1,9 +1,9 @@
-import { existsSync } from "node:fs"
+import { present } from "../base/present.js"
 import { cp, readdir, readFile, rename } from "node:fs/promises"
 import { basename, dirname, join, relative, sep } from "node:path"
 import { BACKUPS_LISTED, type BackupEntry, type BackupRestore } from "../contracts/backup-history.js"
 import type { MethodTable } from "../base/methods.js"
-import { boundedRead, readBackup, revisionOf, type AuthoringFiles } from "./authoring-files.js"
+import { boundedRead, revisionOf, type AuthoringFiles } from "./authoring-files.js"
 import { skillBackupFolder } from "./skill-sync.js"
 
 /** A skill's kept folder: `<name>-<ms>-<uuid>`, as `skillBackupFolder` names it. */
@@ -20,7 +20,7 @@ async function origin(folder: string, file: string): Promise<string | undefined>
   return (await readFile(join(folder, file), "utf8").catch(() => undefined))?.trim() || undefined
 }
 
-export interface BackupHistoryDeps {
+interface BackupHistoryDeps {
   /** `<dataRoot>/backups/skills` (`skillBackups`). */
   skills: string
   /** `<dataRoot>/backups/native-config` (`authoringBackups`). */
@@ -76,13 +76,13 @@ export class BackupHistory {
       if (entry.kind === "skill") {
         const kept = join(this.#deps.skills, relative("skills", entry.id))
         const root = dirname(entry.target)
-        if (existsSync(entry.target)) await rename(entry.target, await skillBackupFolder(this.#deps.skills, root, entry.name))
+        if (await present(entry.target)) await rename(entry.target, await skillBackupFolder(this.#deps.skills, root, entry.name))
         await cp(kept, entry.target, { recursive: true, errorOnExist: true, force: false })
         this.#deps.skillsChanged()
       } else {
         const kept = join(this.#deps.config, relative("native-config", entry.id))
         const current = await boundedRead(entry.target)
-        await this.#deps.files.write(dirname(entry.target), entry.target, revisionOf(current), await readBackup(kept), null)
+        await this.#deps.files.write(dirname(entry.target), entry.target, revisionOf(current), await readFile(kept, "utf8"), null)
       }
       return { outcome: "restored", entry }
     } catch (error) {

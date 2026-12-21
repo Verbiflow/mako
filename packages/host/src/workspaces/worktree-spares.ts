@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { existsSync } from "node:fs"
+import { present, presentOnly } from "../base/present.js"
 import { appendFile, lstat, mkdir, open, readFile, readdir, readlink, rename, rm, stat, statfs, symlink, unlink, writeFile } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, relative } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
@@ -69,7 +69,7 @@ const SpareSchema = z.lazy(() => z.object({
 export type Spare = z.infer<typeof SpareSchema>
 
 /** The commit a start wants a repository's worktree at. */
-export interface SpareTarget { repoRoot: string; base: string }
+interface SpareTarget { repoRoot: string; base: string }
 
 /** The spare's worktrees as they are at `path`: the one of its repository, or one per repository of its project folder. */
 function worktreesOf(spare: Pick<Spare, "repoRoot" | "path" | "base" | "members">, path = spare.path): Array<SpareTarget & { path: string }> {
@@ -191,7 +191,7 @@ export class WorktreeSpares {
       const taken = await this.holding(spare.id, () => rename(this.file(spare.id), this.file(spare.id, "claimed")).then(() => true, () => false))
       if (!taken) continue
       const current = (await this.read(spare.id, "claimed")) ?? spare
-      if (existsSync(current.path) && !(await isLink(current.path))) return current
+      if (await present(current.path) && !(await isLink(current.path))) return current
       await rm(this.file(spare.id, "claimed"), { force: true })
     }
     // A project that wants spares had none for this start: the next fill makes more (`burst`).
@@ -230,7 +230,7 @@ export class WorktreeSpares {
         await placeSpare(this.git, spare, path, branch, targets, handOver)
       } catch (error) {
         // Never moved: the start checks out afresh at `path`, which the record doesn't describe.
-        if (!existsSync(path)) await this.setup?.forgetPrepared?.(path)
+        if (!(await present(path))) await this.setup?.forgetPrepared?.(path)
         throw error
       }
     })
@@ -247,7 +247,7 @@ export class WorktreeSpares {
     const kept: Spare[] = []
     for (const spare of await this.list(true)) {
       const orphaned = spare.state === "preparing" && !alive(spare.pid)
-      if (orphaned || (await this.idle(spare.repoRoot, spare.createdAt, now)) || !existsSync(spare.path) || (await isLink(spare.path))) {
+      if (orphaned || (await this.idle(spare.repoRoot, spare.createdAt, now)) || !(await present(spare.path)) || (await isLink(spare.path))) {
         // Held, as a claim and a spare's last step are: one claimed meanwhile is a Thread's, and one still being made
         // anywhere finds its record gone and gives its checkout back itself (`prepare`).
         await this.holding(spare.id, async () => {
@@ -267,7 +267,7 @@ export class WorktreeSpares {
       const age = now - ((await stat(path).catch(() => null))?.mtimeMs ?? now)
       // A claim finishes in seconds; one this old stopped with its host, before or after the move.
       if (claimed && age > FILL_LOCK_MS) {
-        if (existsSync(claimed.path)) await this.discard(claimed)
+        if (await present(claimed.path)) await this.discard(claimed)
         await rm(path, { force: true })
       }
     }
@@ -314,7 +314,7 @@ export class WorktreeSpares {
       await installer.settle(spare.path).catch(() => {})
     }
     await this.setup?.forgetPrepared?.(spare.path).catch(() => {})
-    if (!existsSync(spare.path)) {
+    if (!(await present(spare.path))) {
       for (const worktree of worktreesOf(spare)) await this.git.output(worktree.repoRoot, ["worktree", "prune"]).catch(() => {})
     } else if (spare.members) await this.setAsideFolder(spare)
     else await this.setAside(spare.repoRoot, spare.path)
@@ -325,10 +325,10 @@ export class WorktreeSpares {
    * one; a project's spare holds a worktree of each repository in it.
    */
   private async fill(repoRoot: string): Promise<void> {
-    const project = existsSync(join(repoRoot, ".git")) ? undefined : await projectRepositories(this.git, repoRoot)
+    const project = await present(join(repoRoot, ".git")) ? undefined : await projectRepositories(this.git, repoRoot)
     if (project && "refusal" in project) return
     const repositories = project?.roots
-    if ((repositories ?? [repoRoot]).some((repository) => existsSync(join(repository, ".gitmodules")))) return
+    if ((await presentOnly(repositories ?? [repoRoot], (repository) => join(repository, ".gitmodules"))).length) return
     const release = await this.lockFilling(repoRoot)
     if (!release) return
     try {
@@ -678,7 +678,7 @@ export class WorktreeSpares {
   /** A claim whose folder is gone and whose process is too: nothing will remove it otherwise. */
   private async dropStaleClaim(claim: string): Promise<void> {
     const folder = claim.slice(0, -CLAIM.length)
-    if (existsSync(folder) || await claimedByLiving(folder)) return
+    if (await present(folder) || await claimedByLiving(folder)) return
     await rm(claim, { force: true })
   }
 
@@ -767,7 +767,7 @@ export class WorktreeSpares {
  * worktree is. `around` wraps the move, for an install that goes on
  * running through it.
  */
-export async function placeSpare(git: Git, spare: Spare, path: string, branch: string, targets: readonly SpareTarget[], around?: (move: () => Promise<void>) => Promise<void>): Promise<void> {
+async function placeSpare(git: Git, spare: Spare, path: string, branch: string, targets: readonly SpareTarget[], around?: (move: () => Promise<void>) => Promise<void>): Promise<void> {
   await Promise.all(worktreesOf(spare).map(async (worktree) => {
     const base = targets.find((target) => target.repoRoot === worktree.repoRoot)?.base
     if (!base) throw new Error(`${basename(worktree.repoRoot)} isn't one of the repositories this checkout starts`)

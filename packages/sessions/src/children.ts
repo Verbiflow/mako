@@ -90,7 +90,7 @@ export function childStateCounts(children: readonly ChildTranscript[]) {
 }
 
 /** At most `CHILD_LIMIT` children, the newest kept, and whether any were left out. */
-export type BoundedChildren = Pick<ChildTranscripts, "children" | "limited">
+type BoundedChildren = Pick<ChildTranscripts, "children" | "limited">
 
 /** The newest `CHILD_LIMIT` children, oldest first, and whether any were left out. */
 export function boundedChildren(children: ChildTranscript[]): BoundedChildren {
@@ -111,7 +111,7 @@ const MAX_MARKED_LINE = 4 * 1024 * 1024
  * resumes there; a file shorter than `fromByte` was rewritten and is
  * scanned from the start.
  */
-export async function scanMarkedLines(
+async function scanMarkedLines(
   path: string,
   fromByte: number,
   markers: readonly string[],

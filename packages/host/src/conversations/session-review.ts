@@ -103,10 +103,10 @@ export function declareSessionReview(methods: MethodTable, sources: ReviewSource
         originals.map(({ ref }) => ref), Boolean(candidate.split), revision, candidate.forkSource?.conversation)
       if (!launch) return reject("launch")
       for (const [i, { ref, locator }] of originals.entries()) {
-        const failure = proofs[i]!.mismatch(ref, locator)
+        const failure = proofs[i].mismatch(ref, locator)
         if (failure) return reject(failure)
       }
-      const evidence = originals.map(({ ref }, i) => [proofs[i]!.evidence, ref.path, ref.updatedAt, ref.revision, ref.bytes, ref.title, ref.cwd])
+      const evidence = originals.map(({ ref }, i) => [proofs[i].evidence, ref.path, ref.updatedAt, ref.revision, ref.bytes, ref.title, ref.cwd])
       const fields = { session: candidate.session, title: candidate.title || session.title || "Untitled Session",
         folder: session.cwd, harness: session.harness, createdAt }
       if (Boolean(inherited) !== Boolean(candidate.forkSource)) return reject("launch")

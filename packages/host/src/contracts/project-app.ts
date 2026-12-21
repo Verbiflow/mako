@@ -14,7 +14,7 @@ export interface RecipeProcessView {
 }
 
 /** One step of a check; a check of one command is one step without a name. */
-export interface RecipeCheckStepView {
+interface RecipeCheckStepView {
   name?: string
   command: string
   /** Runs at the same time as the steps beside it that say so too. */

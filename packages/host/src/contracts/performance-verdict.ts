@@ -10,7 +10,7 @@ import { z } from "zod"
  */
 export const PERFORMANCE_VERDICT_VARIABLE = "MAKO_PERFORMANCE_VERDICT"
 
-export const MeasuredRowSchema = z.lazy(() => z.object({
+const MeasuredRowSchema = z.lazy(() => z.object({
   key: z.string(),
   /** The commit it was measured beside. */
   beside: z.string(),
@@ -27,7 +27,7 @@ export const MeasuredRowSchema = z.lazy(() => z.object({
 }))
 export type MeasuredRow = z.infer<typeof MeasuredRowSchema>
 
-export const PerformanceVerdictSchema = z.lazy(() => z.object({
+const PerformanceVerdictSchema = z.lazy(() => z.object({
   script: z.string(),
   /** How much slower a row may be, as a multiple. */
   allowed: z.number(),

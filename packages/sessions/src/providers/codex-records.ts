@@ -45,6 +45,7 @@ import {
   isCodexReviewAction,
   type CodexPatchChange,
 } from "./codex-presentation.js"
+import { isStringValue, objectValue, stringValue, type JsonObject, type JsonValue } from "../json-value.js"
 
 /**
  * Codex's rollout records as Mako's live updates: the one decoding of what
@@ -84,14 +85,8 @@ import {
  * messages, so tag-wrapped injections are filtered out.
  */
 
-type JsonScalar = boolean | number | string | null
-export type CodexJsonValue = JsonScalar | CodexJsonObject | CodexJsonValue[]
-export interface CodexJsonObject {
-  [key: string]: CodexJsonValue | undefined
-}
-
 /** Tokens one model call spent, and the context it filled. */
-export interface CodexCallUsage extends HarnessTokens {
+interface CodexCallUsage extends HarnessTokens {
   context: number
 }
 
@@ -132,7 +127,7 @@ export type CodexRead =
  * start: at `mark`, among the calls placed there in the order they
  * started (`started`, epoch milliseconds), as the app-server drew them.
  */
-export interface CodexPlace {
+interface CodexPlace {
   mark: string
   started: number
 }
@@ -145,7 +140,7 @@ interface RolloutBase {
 }
 
 /** A record as the decoder reads it, before its meaning; `parseCodexRecord`. */
-export type CodexRolloutEvent = RolloutBase & (
+type CodexRolloutEvent = RolloutBase & (
   | { kind: "session_meta"; id: string; cwd?: string; startedAt?: string; threadSource?: string; forkedFrom?: string; nativeAgent?: NativeAgentOrigin }
   | { kind: "turn_context"; model?: string; cwd?: string; settings: SessionSettings }
   | { kind: "user_message_event"; text: string }
@@ -161,7 +156,7 @@ export type CodexRolloutEvent = RolloutBase & (
   | { kind: "event"; event: TranscriptEvent; aborted?: true; review?: "entered" | "exited" }
   | { kind: "compacted"; source: "record" | "event"; summary?: string }
   | { kind: "compaction_item"; id: string }
-  | { kind: "ignored"; unread?: { kind: string; reason: UnreadRecord["reason"]; record: CodexJsonObject } }
+  | { kind: "ignored"; unread?: { kind: string; reason: UnreadRecord["reason"]; record: JsonObject } }
   | { kind: "rolled_back"; turns: number }
   | { kind: "item_call"; callId: string; name: string; input?: string; output?: string }
   | NestedCall
@@ -208,22 +203,6 @@ interface ToolItem {
   startedAt?: number
 }
 
-function isString(value: CodexJsonValue | undefined): value is string {
-  return Object.prototype.toString.call(value) === "[object String]"
-}
-
-function isJsonObject(value: CodexJsonValue | undefined): value is CodexJsonObject {
-  return value !== undefined && value !== null && !Array.isArray(value) && Object.prototype.toString.call(value) === "[object Object]"
-}
-
-function objectValue(value: CodexJsonValue | undefined): CodexJsonObject | undefined {
-  return isJsonObject(value) ? value : undefined
-}
-
-function stringValue(value: CodexJsonValue | undefined): string | undefined {
-  return isString(value) ? value : undefined
-}
-
 /** Codex's `TurnAbortReason`. A plain Stop is the label alone. */
 const ABORT_DETAILS = new Map([
   ["interrupted", undefined],
@@ -237,21 +216,21 @@ function abortDetail(reason: string | undefined): string | undefined {
   return ABORT_DETAILS.has(reason) ? ABORT_DETAILS.get(reason) : reason.replaceAll("_", " ")
 }
 
-function textOf(content: CodexJsonValue | undefined, separator = ""): string {
-  if (isString(content)) return content
+function textOf(content: JsonValue | undefined, separator = ""): string {
+  if (isStringValue(content)) return content
   if (!Array.isArray(content)) return ""
   const parts: string[] = []
   for (const value of content) parts.push(stringValue(objectValue(value)?.["text"]) ?? "")
   return parts.join(separator)
 }
 
-function encodedInput(input: CodexJsonValue | undefined): string | undefined {
+function encodedInput(input: JsonValue | undefined): string | undefined {
   if (input === undefined) return undefined
-  return isString(input) ? input : JSON.stringify(input)
+  return isStringValue(input) ? input : JSON.stringify(input)
 }
 
 /** A rollout records an MCP call's server as its `namespace` (`mcp__axiom`), beside the tool's own name. */
-function functionName(payload: CodexJsonObject): string {
+function functionName(payload: JsonObject): string {
   const name = stringValue(payload["name"])?.trim() || "tool"
   const namespace = stringValue(payload["namespace"])?.trim()
   return namespace?.startsWith("mcp__") ? `${namespace}__${name}` : name
@@ -272,12 +251,12 @@ function completedTool(status: string | undefined): CodexToolCompletion {
   return {}
 }
 
-function outputText(output: CodexJsonValue | undefined): string {
-  const text = isString(output) ? output : (stringValue(objectValue(output)?.["content"]) ?? JSON.stringify(output ?? "") ?? "")
+function outputText(output: JsonValue | undefined): string {
+  const text = isStringValue(output) ? output : (stringValue(objectValue(output)?.["content"]) ?? JSON.stringify(output ?? "") ?? "")
   return normalizeToolOutput(text)
 }
 
-function parseTokenUsage(payload: CodexJsonObject): CodexCallUsage | undefined {
+function parseTokenUsage(payload: JsonObject): CodexCallUsage | undefined {
   const usage = CodexRolloutUsage.safeParse(objectValue(payload["info"])?.["last_token_usage"]).data
   return usage && { ...codexTokens(usage), context: usage.total ?? 0 }
 }
@@ -292,7 +271,7 @@ function compactionSummary(message: string | undefined): string | undefined {
 }
 
 /** A `CodexErrorInfo`: a bare variant name, or one keyed by it with its fields. */
-function errorVariant(value: CodexJsonValue | undefined): string | undefined {
+function errorVariant(value: JsonValue | undefined): string | undefined {
   return stringValue(value) ?? Object.keys(objectValue(value) ?? {})[0]
 }
 
@@ -302,13 +281,13 @@ function reviewStarted(hint: string | undefined): TranscriptEvent {
   return marker("Review mode started", line, text === line ? undefined : text)
 }
 
-function reviewEnded(at: string | undefined, id: string | undefined, output: CodexJsonValue | undefined): CodexRolloutEvent {
+function reviewEnded(at: string | undefined, id: string | undefined, output: JsonValue | undefined): CodexRolloutEvent {
   const parsed = CodexReviewOutputSchema.safeParse(output)
   if (!parsed.success) return { kind: "event", at, event: marker("Review mode ended"), review: "exited" }
   return { kind: "review", at, id, report: codexReviewReport(parsed.data), echo: codexReviewEcho(parsed.data) }
 }
 
-function parseResponseItem(root: CodexJsonObject, payload: CodexJsonObject, at: string | undefined): CodexRolloutEvent {
+function parseResponseItem(root: JsonObject, payload: JsonObject, at: string | undefined): CodexRolloutEvent {
   switch (stringValue(payload["type"])) {
     case "message": {
       switch (stringValue(payload["role"])) {
@@ -350,7 +329,7 @@ function parseResponseItem(root: CodexJsonObject, payload: CodexJsonObject, at: 
       }
     case "local_shell_call": {
       const command = objectValue(payload["action"])?.["command"]
-      const text = Array.isArray(command) ? command.flatMap((part) => (isString(part) ? [part] : [])).join(" ") : stringValue(command)
+      const text = Array.isArray(command) ? command.flatMap((part) => (isStringValue(part) ? [part] : [])).join(" ") : stringValue(command)
       return { kind: "function_call_response", at, callId: stringValue(payload["call_id"]), name: "exec_command", input: text ? JSON.stringify({ cmd: text }) : undefined }
     }
     case "custom_tool_call":
@@ -362,7 +341,7 @@ function parseResponseItem(root: CodexJsonObject, payload: CodexJsonObject, at: 
     case "custom_tool_call_output":
     case "tool_search_output":
     case "web_search_output": {
-      const raw = isString(payload["output"]) ? payload["output"] : ""
+      const raw = isStringValue(payload["output"]) ? payload["output"] : ""
       const response: CodexRolloutEvent = {
         kind: "function_output_response", at, callId: stringValue(payload["call_id"]),
         output: outputText(payload["output"]), attachments: responseAttachments(payload["output"]), raw,
@@ -392,7 +371,7 @@ export function latestCodexSettings(previous: SessionSettings | undefined, next:
 }
 
 /** A record history can't draw, by what it is; undefined for one it reads or skips. */
-function rolloutUnread(root: CodexJsonObject, type: string, payload: CodexJsonObject | undefined): { kind: string; reason: UnreadRecord["reason"]; record: CodexJsonObject } | undefined {
+function rolloutUnread(root: JsonObject, type: string, payload: JsonObject | undefined): { kind: string; reason: UnreadRecord["reason"]; record: JsonObject } | undefined {
   const nested = type === "response_item" || type === "event_msg"
   const inner = nested ? stringValue(payload?.["type"]) : undefined
   const completed = inner === "item_completed" ? objectValue(payload?.["item"]) : undefined
@@ -481,7 +460,7 @@ function patchItem(at: string | undefined, callId: string, recorded: z.infer<typ
 }
 
 /** One rollout record, read for what it is; null for a line that isn't one. */
-export function parseCodexRecord(root: CodexJsonObject): CodexRolloutEvent | null {
+export function parseCodexRecord(root: JsonObject): CodexRolloutEvent | null {
   const at = stringValue(root["timestamp"])
   const payload = objectValue(root["payload"])
   const type = stringValue(root["type"])
@@ -520,7 +499,7 @@ export function parseCodexRecord(root: CodexJsonObject): CodexRolloutEvent | nul
   }
 }
 
-function parseEvent(payload: CodexJsonObject, at: string | undefined, unreadable: (kind: string) => CodexRolloutEvent): CodexRolloutEvent {
+function parseEvent(payload: JsonObject, at: string | undefined, unreadable: (kind: string) => CodexRolloutEvent): CodexRolloutEvent {
   switch (stringValue(payload["type"])) {
     case "thread_settings_applied": {
       // The thread's effective settings, written before each turn's
@@ -585,7 +564,7 @@ function parseEvent(payload: CodexJsonObject, at: string | undefined, unreadable
 }
 
 /** Paginated rollouts record every item here; most have a response item that history reads instead. */
-function parseItem(payload: CodexJsonObject, at: string | undefined, unreadable: (kind: string) => CodexRolloutEvent): CodexRolloutEvent {
+function parseItem(payload: JsonObject, at: string | undefined, unreadable: (kind: string) => CodexRolloutEvent): CodexRolloutEvent {
   const item = objectValue(payload["item"])
   switch (stringValue(item?.["type"])) {
     case "EnteredReviewMode": {
@@ -701,13 +680,13 @@ function parseItem(payload: CodexJsonObject, at: string | undefined, unreadable:
   }
 }
 
-function nestedCall(at: string | undefined, callId: string, name: string, title: string, input: CodexJsonValue | undefined, output: string, status: string): NestedCall & RolloutBase {
+function nestedCall(at: string | undefined, callId: string, name: string, title: string, input: JsonValue | undefined, output: string, status: string): NestedCall & RolloutBase {
   const call: NestedCall & RolloutBase = { kind: "nested_call", at, callId, name, title, output, error: status !== "completed" }
   if (input !== undefined && input !== null) call.input = prettyJson(input)
   return call
 }
 
-function prettyJson(value: CodexJsonValue | z.infer<ReturnType<typeof z.json>>): string {
+function prettyJson(value: JsonValue | z.infer<ReturnType<typeof z.json>>): string {
   return JSON.stringify(value, null, 2) ?? ""
 }
 
@@ -752,7 +731,7 @@ const TitledCommand = z.lazy(() => z.object({ command: z.string() }).optional().
 const TitledPatch = z.lazy(() => z.object({ paths: z.array(z.string()) }).optional().catch(undefined))
 const TitledSearch = z.json().optional().catch(undefined)
 
-function parsedJson(text: string | undefined): CodexJsonValue | undefined {
+function parsedJson(text: string | undefined): JsonValue | undefined {
   if (text === undefined) return undefined
   try {
     return JSON.parse(text)
@@ -836,7 +815,7 @@ export const CodexCarrySchema = z.lazy(() => z.object({
   reviewEcho: z.string().optional(),
   reviewing: z.boolean().optional(),
 }))
-export type CodexCarry = z.infer<typeof CodexCarrySchema>
+type CodexCarry = z.infer<typeof CodexCarrySchema>
 
 export class CodexRecords {
   /** Every call drawn, by id, for the typed item that may follow it. */
@@ -921,7 +900,7 @@ export class CodexRecords {
   }
 
   /** One rollout record, parsed. */
-  record(root: CodexJsonObject): CodexRead[] {
+  record(root: JsonObject): CodexRead[] {
     const event = parseCodexRecord(root)
     return event ? this.read(event) : []
   }
@@ -1346,7 +1325,7 @@ function elapsedBetween(from: string | undefined, to: string | undefined): numbe
 }
 
 /** Native part boundaries distinguish the authored prompt from file transport. */
-function userResponse(content: CodexJsonValue | undefined): PromptAttachmentProjection {
+function userResponse(content: JsonValue | undefined): PromptAttachmentProjection {
   if (!Array.isArray(content)) return { text: textOf(content), attachments: [] }
   const attachments = responseAttachments(content)
   let text = ""
@@ -1381,7 +1360,7 @@ function userResponse(content: CodexJsonValue | undefined): PromptAttachmentProj
   return { text, attachments }
 }
 
-function responseAttachments(content: CodexJsonValue | undefined): AttachmentContent[] {
+function responseAttachments(content: JsonValue | undefined): AttachmentContent[] {
   if (!Array.isArray(content)) return []
   const attachments: AttachmentContent[] = []
   for (const value of content) {

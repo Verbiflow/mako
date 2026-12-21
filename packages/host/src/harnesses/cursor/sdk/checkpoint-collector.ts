@@ -10,6 +10,7 @@ import { publishFile } from "../../../base/published-files.js"
 import { hostLog, hostWarn } from "../../../base/host-log.js"
 import type { StorageCollection } from "../../../contracts/storage.js"
 import type { CollectContext, HarnessStorage } from "../../../usage/index.js"
+import { workerLimits } from "../../../base/worker-limits.js"
 
 /** One agent's sweep; the largest store seen, 10.6 GB, took 72 s with its VACUUM. */
 const SWEEP_TIMEOUT_MS = 15 * 60_000
@@ -262,7 +263,7 @@ export class CursorCheckpointCollector implements HarnessStorage {
     return new Promise((resolve) => {
       const worker = new Worker(new URL("./checkpoint-collector-worker.js", import.meta.url), {
         workerData: task,
-        resourceLimits: { maxOldGenerationSizeMb: 512 },
+        resourceLimits: workerLimits({ maxOldGenerationSizeMb: 512 }),
       })
       let settled = false
       let stopped: (() => void) | undefined

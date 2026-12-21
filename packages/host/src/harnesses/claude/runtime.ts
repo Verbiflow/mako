@@ -10,7 +10,7 @@ import type { HarnessUpdateCommand } from "../../contracts/harness-updates.js"
 import { CLAUDE_VERSIONS } from "./versions.js"
 import { pinnedExecutable } from "../pinned-builds.js"
 
-export type ClaudeRuntime =
+type ClaudeRuntime =
   | { kind: "configured"; executable: string }
   | { kind: "bundled"; executable: string }
   /**
@@ -46,7 +46,7 @@ export function claudeRuntime(
 const SDK_VERSION = CLAUDE_VERSIONS.bundled?.version
 
 /** Where Mako installs the SDK's build when the host has none (`claudeInstall`). */
-export function claudeInstallRoot(): string {
+function claudeInstallRoot(): string {
   return join(homedir(), ".local", "share", "mako", "claude-code")
 }
 

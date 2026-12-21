@@ -15,7 +15,7 @@ import type {
  * handed it.
  */
 
-export type SkillCellState = "installed" | "drifted" | "absent"
+type SkillCellState = "installed" | "drifted" | "absent"
 
 export interface SkillCell {
   state: SkillCellState

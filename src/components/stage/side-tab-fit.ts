@@ -8,10 +8,10 @@ import { EASE_OUT, motionMs, reducedMotion } from "@/lib/motion"
  * picks the first that fits its real width, so the tabs never scroll and never clip. Only the open tab ever shows its
  * name: the rest name themselves in their tooltips.
  */
-export const TAB_FITS = ["named", "bare", "tight"] as const
-export type TabFit = (typeof TAB_FITS)[number]
+const TAB_FITS = ["named", "bare", "tight"] as const
+type TabFit = (typeof TAB_FITS)[number]
 
-export interface TabBarFit {
+interface TabBarFit {
   fit: TabFit
   /** A tab's label or reading changed, or a tab came or went: what each fit needs is measured again. */
   changed: () => void

@@ -1,7 +1,7 @@
 import { join, sep } from "node:path"
 import { z } from "zod"
 import type { AuthoringChange, AuthoringDraft, AuthoringEntry } from "../contracts/native-authoring.js"
-import type { JsonObject, JsonValue } from "../contracts/json.js"
+import { objectValue } from "../base/json-values.js"
 import type { AuthoringEdit, ReadSource } from "./editing-capability.js"
 import { frontmatter, parseJsonc, setJsonValue } from "./authoring-text.js"
 
@@ -17,8 +17,6 @@ export interface CommandFolder {
 }
 
 const SEGMENT = /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$/
-const ObjectSchema = z.lazy(() => z.record(z.string(), z.json()))
-const asObject = (value: JsonValue | undefined): JsonObject | null => { const parsed = ObjectSchema.safeParse(value); return parsed.success ? parsed.data : null }
 
 export function commandEntryId(sourceId: string, key: string): string {
   return `${sourceId}#${key}`
@@ -91,12 +89,12 @@ export function commandFolderEdit(folder: CommandFolder, source: ReadSource, cha
 /** Commands declared under a config key (OpenCode's `commands`), each a `template` with its options beside it. */
 export function readConfigCommands(source: ReadSource, keys: readonly string[]): AuthoringEntry[] {
   if (source.text === null) return []
-  const value = asObject(parseJsonc(source.text, source.spec.path)) ?? {}
-  return keys.flatMap((key) => Object.entries(asObject(value[key]) ?? {}).flatMap(([name, entry]) => {
-    const template = z.string().safeParse(asObject(entry)?.template).data
+  const value = objectValue(parseJsonc(source.text, source.spec.path)) ?? {}
+  return keys.flatMap((key) => Object.entries(objectValue(value[key]) ?? {}).flatMap(([name, entry]) => {
+    const template = z.string().safeParse(objectValue(entry)?.template).data
     if (template === undefined) return []
     const command: AuthoringEntry["command"] = { invocation: name, text: template }
-    const description = z.string().safeParse(asObject(entry)?.description).data
+    const description = z.string().safeParse(objectValue(entry)?.description).data
     if (description) command.description = description
     return [{ id: commandEntryId(source.spec.id, `${key}.${name}`), sourceId: source.spec.id, name: `/${name}`, enabled: true, command }]
   }))
@@ -111,8 +109,8 @@ export function configCommandEdit(source: ReadSource, change: AuthoringChange): 
   const key = entryKey(source.spec.id, change.entryId)
   const dot = key.indexOf(".")
   const path = [key.slice(0, dot), key.slice(dot + 1)]
-  const value = asObject(parseJsonc(source.text ?? "", source.spec.path)) ?? {}
-  if (!asObject(asObject(value[path[0] ?? ""])?.[path[1] ?? ""])) throw new Error(`/${path[1]} is no longer in ${source.spec.path}. Reload and try again.`)
+  const value = objectValue(parseJsonc(source.text ?? "", source.spec.path)) ?? {}
+  if (!objectValue(objectValue(value[path[0] ?? ""])?.[path[1] ?? ""])) throw new Error(`/${path[1]} is no longer in ${source.spec.path}. Reload and try again.`)
   const base = { path: source.spec.path, root: source.spec.root, scope: source.spec.scope, format: source.spec.format, before: source.text }
   if (change.kind === "remove") return { ...base, after: setJsonValue(source.text ?? "", path, undefined), summary: `Remove /${path[1]} from ${source.spec.label}` }
   const draft = commandDraft(change.draft)

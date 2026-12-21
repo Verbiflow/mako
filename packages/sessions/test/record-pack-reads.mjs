@@ -1,6 +1,8 @@
 import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import fs from "node:fs"
+import { mkdir, mkdtemp, rm, unlink, writeFile } from "node:fs/promises"
+import { syncBuiltinESMExports } from "node:module"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { constants, zstdCompressSync } from "node:zlib"
@@ -150,4 +152,42 @@ try {
   console.log("PASS: a chunk whose frame fills zlib's output buffer is stored as one frame; one stored with an empty frame after it reads")
 } finally {
   await rm(root, { recursive: true, force: true })
+}
+
+/**
+ * Every write transaction asks which pack is the newest (`Packs.begin`). The folder is listed again only when a pack was
+ * added or removed since, by this process or another, never on each transaction: with 150 packs the listing was a tenth
+ * of a capture's time. A pack another process adds, even straight after the last look, is still seen at the next one.
+ */
+const listing = await mkdtemp(join(tmpdir(), "mako-pack-listing-"))
+const readdirSync = fs.readdirSync
+let listings = 0
+fs.readdirSync = (...args) => { listings++; return readdirSync(...args) }
+syncBuiltinESMExports()
+try {
+  const packs = new Packs(listing)
+  const bytes = Buffer.from("a chunk ".repeat(2_000))
+  await packs.begin()
+  await packs.write(sha(bytes), bytes)
+  await packs.sync()
+  listings = 0
+  for (let index = 0; index < 200; index++) await packs.begin()
+  assert.ok(listings <= 1, `200 transactions with no pack added listed the folder ${listings} times`)
+  for (let round = 0; round < 20; round++) {
+    const newer = 10 + round
+    await writeFile(join(listing, `${String(newer).padStart(8, "0")}.pack`), "")
+    assert.equal(packs.numbers().at(-1), newer, "a pack added straight after the last look is the newest at the next")
+    await packs.begin()
+    const place = await packs.write(sha(Buffer.from(`round ${round}`)), Buffer.from(`round ${round}`))
+    assert.equal(place.pack, newer, "the next write goes to the pack another process started")
+    await packs.sync()
+  }
+  await unlink(join(listing, `${String(10).padStart(8, "0")}.pack`))
+  assert.ok(!packs.numbers().includes(10), "a pack a repack removed is gone from the next look")
+  await packs.close()
+  console.log("PASS: the packs folder is listed again only when a pack was added or removed, and every change is seen at the next look")
+} finally {
+  fs.readdirSync = readdirSync
+  syncBuiltinESMExports()
+  await rm(listing, { recursive: true, force: true })
 }

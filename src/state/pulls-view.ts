@@ -10,7 +10,7 @@ import type { BoardKind } from "@mako/host/contracts/project-pulls"
 export type BoardPlace = "panel" | "page"
 export type BoardGrouping = "state" | "repository"
 
-export interface PlaceView {
+interface PlaceView {
   view: BoardKind
   selected?: string
   /** Sections the person folded or opened, by `view:section`; one not here folds as its section says. */
@@ -22,7 +22,7 @@ export interface PlaceView {
 
 const fresh = (): PlaceView => ({ view: "pulls", folded: {}, grouping: "state" })
 
-export const pullsViewStore = createStore<Record<BoardPlace, PlaceView>>({ panel: fresh(), page: fresh() })
+const pullsViewStore = createStore<Record<BoardPlace, PlaceView>>({ panel: fresh(), page: fresh() })
 export const usePullsView = createHook(pullsViewStore)
 
 export function setPullsView(place: BoardPlace, patch: Partial<PlaceView>): void {

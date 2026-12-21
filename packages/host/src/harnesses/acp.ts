@@ -1,26 +1,20 @@
 import { providerCall, failureEvidenceOf, ProviderFailureError, providerTextEvidence, HostFailureError, providerExitEvidence } from "../contracts/provider-failure.js"
-import type { WriteHolds } from "./write-holds.js"
-import type { ProjectTrust } from "./host.js"
 import { folderTrustStep } from "./folder-trust-step.js"
-import { CALL_GATE_HOLD_MS } from "./call-gate.js"
-import type { ApprovalSubmission, NativeApprovalIdentity } from "../contracts/approval-response.js"
+import type { ApprovalSubmission } from "../contracts/approval-response.js"
 import { handOff, preparePrompt, preparePromptAsync, TurnInProgressError, type PromptDispatch } from "./prompt-dispatch.js"
 import { z } from "zod"
 import { randomUUID } from "node:crypto"
-import { SHUTDOWN_GRACE_MS, type AdmittedStartOptions, type DriverSideQuestion, type ProviderSteerInput, type ProviderSteerResult } from "./live-driver.js"
+import { SHUTDOWN_GRACE_MS, type AdmittedStartOptions, type ConversationTools, type DriverSideQuestion, type ProviderSteerInput, type ProviderSteerResult } from "./live-driver.js"
 import { createLiveEngine } from "./live-engine.js"
 import { AcpPromptTurn, type AcpTurnEnding } from "./acp-prompt-turn.js"
-import { AcpCompaction, compactionOutcome, STORE_COMPACTED } from "./acp-compaction.js"
-import { durationText, manualCompaction, MODEL_STALL_PROMPT, MODEL_STALLED, modelRequestFailedEvent, modelStalledEvent, retriesEvent, TURN_RESUME_PROMPT, type TranscriptEvent } from "@mako/sessions/events"
-import type { ProviderTurnCause } from "@mako/sessions/provider-turn"
-import type { NativeNotice } from "../contracts/native-activity.js"
+import { AcpCompaction, STORE_COMPACTED } from "./acp-compaction.js"
+import { durationText, MODEL_STALL_PROMPT, MODEL_STALLED, modelRequestFailedEvent, modelStalledEvent, retriesEvent, TURN_RESUME_PROMPT, type TranscriptEvent } from "@mako/sessions/events"
 import { turnVerdict } from "./acp-turn-verdict.js"
 import { openAuthenticatedSession } from "./acp-authentication.js"
-import { acpAnsweredRequest, acpDefaultMode, acpInitialSelection, acpModeChange, acpNativeModes, acpReportedMode, acpSessionModes, readOnlyMakoOption } from "./acp-access.js"
-import { acpClientCapabilities, inertPromptCommands, midTurnMarker, TURN_CONTENT, type AcpLaunchOptions, type AcpAgentObserver } from "./acp-source.js"
-import { accessModeId, accessTierOfModeId, carriedPlanReturn, type AccessTier } from "../contracts/access.js"
+import { acpDefaultMode, acpInitialSelection, acpLaunchAccess, acpModeChange, acpNativeModes, acpReportedMode, acpSessionModes } from "./acp-access.js"
+import { acpClientCapabilities, inertPromptCommands, type AcpLaunchOptions } from "./acp-source.js"
+import { accessModeId, carriedPlanReturn } from "../contracts/access.js"
 import { heavy } from "../base/heavy-packages.js"
-import { adapters } from "./heavy.js"
 /**
  * Interactive foreign agents, over ACP.
  *
@@ -40,27 +34,22 @@ import { adapters } from "./heavy.js"
  * process lifecycle — stays here.
  */
 
-import type { ChildProcessWithoutNullStreams } from "node:child_process"
 import { closeProviderProcess, endProviderProcess, killedForMemory, MEMORY_KILL, providerProcessGone, spawnProviderProcess } from "./provider-process.js"
-import { CommandGroups, type CommandGroupLedger } from "../base/command-groups.js"
+import { CommandGroups } from "../base/command-groups.js"
 import { homedir } from "node:os"
-import { acpPromptBlocks, stagedReadOption } from "./acp-prompt.js"
-import { acpReadable, acpWritable, inWireOrder, screenSessionUpdates, type LossySessionUpdate, type RefusedSessionUpdate } from "./acp-stream.js"
+import { acpPromptBlocks } from "./acp-prompt.js"
+import { acpReadable, acpWritable, inWireOrder, screenSessionUpdates } from "./acp-stream.js"
 import type {
-  Client,
-  ClientSideConnection as Connection,
-  CreateElicitationRequest,
-  CreateElicitationResponse,
+  ClientSideConnection,
   LoadSessionRequest,
+  McpCapabilities,
   LoadSessionResponse,
   McpServer,
   NewSessionRequest,
   NewSessionResponse,
   PromptResponse,
-  RequestPermissionRequest,
   SessionConfigOption,
   SessionModeState,
-  SessionNotification,
 } from "@agentclientprotocol/sdk"
 import { launchContext, reportedRuntime } from "../base/execution-context.js"
 import { ACP_NATIVE_IDENTITY } from "./acp-live-driver.js"
@@ -76,28 +65,26 @@ import { MAKO_COMPUTER_SERVER } from "../contracts/mcp-reach.js"
 import { carriedBlocks } from "../contracts/primer.js"
 import { bindProviderPid } from "../base/provider-children.js"
 import { errorMessage } from "../base/error-message.js"
-import { objectValue } from "../base/json-values.js"
 import { basename } from "node:path"
 import { applyAcpSettings } from "./acp-config.js"
 import { acpObservedSettings } from "@mako/sessions/acp-decoder"
 import { AcpDecoder, acpAnswer, type AcpRecord } from "./acp-decoder.js"
-import { lineOf, nativeStream, streamRuntime, withFrame, type NativeStream, type RecordedLine } from "./native-stream.js"
+import { nativeStream, streamRuntime, withFrame, type RecordedLine } from "./native-stream.js"
 import { AcpLiveFilesWatch } from "./acp-live-files.js"
 import { AcpStallWatch } from "./acp-stall.js"
 import type { LiveUpdate } from "@mako/sessions/live-content"
-import { deliverDecoded } from "../contracts/native-decoding.js"
 import { normalizeAcpOptions } from "@mako/sessions/model-catalog"
-import type { AcpBackgroundObserver, AcpBackgroundReport, AcpLaunch, AcpNotificationDecoding, AcpProviderTurnCause, AcpSidePeer, AcpStoredTurnEnd, AcpTuning, AcpTurnWatch, AcpTurnWatchInput, ProviderAcpSource } from "./acp-source.js"
-import type { DiscoveryProcesses } from "./discovery-process.js"
+import type { AcpLaunch, AcpSidePeer, AcpTuning, ProviderAcpSource } from "./acp-source.js"
 import { historyOnly, SessionUsage, type UsageObservation } from "./session-usage.js"
-import { AcpModelWindow, acpNotificationUsage, acpUsageReading } from "./acp-usage.js"
+import { AcpModelWindow } from "./acp-usage.js"
 import type { JsonObject } from "../contracts/json.js"
 import { environmentForExecutable } from "../base/executable.js"
 import { acpMcpServers } from "../tools/index.js"
-import type { McpTransport } from "../contracts/mcp-skills-integrations.js"
-import type { LiveInputQuestion, LivePermissionRequest, LivePermissionResponse, PromptAttachment, LiveSessionState } from "../contracts/providers-acp.js"
-import type { LiveDriverEvent } from "../contracts/live-conversations.js"
+import type { McpRegistrySnapshot, McpTransport } from "../contracts/mcp-skills-integrations.js"
+import type { LivePermissionRequest, LivePermissionResponse, PromptAttachment, LiveSessionMode, LiveSessionState } from "../contracts/providers-acp.js"
 import { childInput } from "@mako/sessions/child-input"
+import type { AcpEngineDependencies, AcpLive as Live } from "./acp-live.js"
+import { acpClient } from "./acp-client.js"
 
 interface OpenedAcpSession {
   sessionId: string
@@ -108,135 +95,16 @@ interface OpenedAcpSession {
   reply: JsonObject
 }
 
+/** The modes a session that just opened offers, and the one it shows as current. */
+interface OpeningMode {
+  modes: LiveSessionMode[]
+  currentMode: string | null
+}
+
 interface LegacySessionModelRequest {
   sessionId: string
   modelId: string
 }
-
-interface Live {
-  agents?: AcpAgentObserver
-  /** The agent's own files, read while its turn runs (`ProviderAcpSource.liveFiles`). */
-  liveFiles?: AcpLiveFilesWatch
-  /** Watches the running turn for a model that stopped answering (`ProviderAcpSource.stallRecovery`). */
-  stall?: AcpStallWatch
-  /** How often the running turn's model stopped answering so far. */
-  stalls: number
-  /** What a turn's store is read with (`ProviderAcpSource.watchTurn`). */
-  turnWatchInput: AcpTurnWatchInput
-  /** The running turn's store, watched from where the turn began (`ProviderAcpSource.watchTurn`). */
-  turnWatch?: AcpTurnWatch
-  /** The agent said something during the running turn: words, thinking, a call or a plan. */
-  turnOutput?: boolean
-  /** The agent said it lost what runs its turns (`ProviderAcpSource.agentGone`): its reason, until the next prompt. */
-  agentGone?: string
-  /** The model the agent last answered a turn on, in this process. */
-  answeredModel?: string
-  /** Mako ended the process to carry its turn on in a new one (`AcpTurnEnd` `restart`): what the exit reports. */
-  restartCause?: string
-  /** This process carries on a turn Mako ended the last one for (`restartCause`), until its first turn begins. */
-  restartedFor?: string
-  /**
-   * What the agent said as its reply that draws as the turn failing (`ProviderAcpSource.agentMessage`), while the
-   * turn's store may yet say Mako carries it on (`watchTurn`): drawn once the turn fails, never if it goes on.
-   */
-  heldFailures?: (() => void)[]
-  /** Ends a turn still running when the process's account stops working in it (`AcpLaunch.lifetime`). */
-  lifetimeTimer?: NodeJS.Timeout
-  /** Mako is cancelling the request that hung and carrying the turn on. */
-  recovering?: boolean
-  /** The session's calls the agent reported starting and hasn't ended: a command, a subagent, a search. */
-  openCalls: Set<string>
-  /** The groups the agent's commands lead apart from its own, for a source whose commands outlive it (`commandGroups`). */
-  commandGroups?: { groups: CommandGroups; commands: Set<string> }
-  /** The subagents the agent's evidence says are working. */
-  workingAgents: Set<string>
-  /** What the person sent into the running turn that the agent hasn't said anything after yet. */
-  waitingSteers: { text: string; attachments: PromptAttachment[] }[]
-  /** Told when the agent next goes on with its turn, which a steer sent before then counts as its taking it (`liveSteer`). */
-  wentOn: (() => void)[]
-  compaction?: AcpCompaction
-  usage: SessionUsage
-  /** The model list the window is read from, for a source that declares `modelWindow`. */
-  models: AcpModelWindow
-  id: string
-  harness: string
-  cwd: string
-  /** Mako's call hooks for `session/resume`, where the launch routes calls (`AcpCallHooks.meta`). */
-  callHooks?: JsonObject
-  emit(event: LiveDriverEvent): void
-  child: ChildProcessWithoutNullStreams
-  connection: Connection | null
-  sessionId: string | null
-  state: LiveSessionState
-  pendingPermissions: Map<string, (response: LivePermissionResponse) => void>
-  startup: AbortController
-  promptCapabilities: {
-    image?: boolean
-    audio?: boolean
-    embeddedContext?: boolean
-  }
-  configOptions: SessionConfigOption[]
-  mcpServers: McpServer[]
-  /** Until the session's first prompt: the agent saying the MCP servers it was handed settled (`AcpMcpStartupDecoder.settled`). */
-  mcpSettling?: Promise<void>
-  turn: AcpPromptTurn | null
-  /**
-   * Reports the running prompt accepted. ACP answers `session/prompt` only
-   * when the turn ends, so the agent's first output for the turn is the
-   * receipt; a process that dies mid-turn then leaves a turn its saved
-   * session holds, which Mako continues rather than sends again.
-   */
-  turnReceipt?: () => void
-  /** A turn the agent started itself is running; the agent's own notification ends it. */
-  providerTurn?: boolean
-  /**
-   * The agent announced a turn it will start itself. Only an announced turn
-   * opens: output after the agent ended a turn, such as a thought chunk
-   * trailing a cancel, stays with the turn it came from.
-   */
-  providerTurnCause?: ProviderTurnCause
-  /**
-   * A turn the agent announced while another ran, which it starts once that
-   * one ends: grok 1.0.46 reported a subagent's `subagent_finished` with
-   * `will_wake` 0.6 s before its parent's turn completed, then ran the wake.
-   * The turn ending never clears it; the next prompt Mako sends does.
-   */
-  heldCause?: ProviderTurnCause
-  /** The announced cause is the store's (`AcpStoredTurns`): the turn it opens ends when the store says so. */
-  storedCause?: boolean
-  /** Stops following the store for the end of the turn the agent started itself (`AcpStoredTurns.watch`). */
-  storedEnd?: () => void
-  /** Updates wait behind one that waits on the store for its cause, so they're taken in wire order. */
-  ordering?: Promise<void>
-  /** The agent advertised `session/close`. */
-  closesSession?: boolean
-  background?: AcpBackgroundObserver
-  /** Waiting for the running turn to settle, or for the session to end. */
-  settling: Array<() => void>
-  /** Stop is closing and resuming the session to end its background work; a prompt waits for it. */
-  reopening?: Promise<void>
-  /** The person's answer to Mako's trust card before the session opened (`AcpFolderTrust`), which answers the agent's own request. */
-  trustAnswer?: JsonObject
-  /** Only one native mode request may own the acknowledgment at a time. */
-  changingMode?: boolean
-  /** The last mode the agent itself reported, including one replayed while a session loads. */
-  nativeMode?: string
-  /** The tier the process was launched with, for providers that read it at start. */
-  launchAccess: AccessTier | null
-  /** While the session plans, the mode Plan replaced (`carriedPlanReturn`): the level the agent's own build option should keep. */
-  planReturn?: string
-  /** Re-read the admitted store after native persistence, never on token updates. */
-  locateNativePath(): string | undefined
-  /** Where a native fork after the turn that just ended starts, for an agent that forks natively. */
-  checkpoint?(): string | undefined
-  /** Every frame of this launch's wire, when the host keeps streams. */
-  stream?: NativeStream<AcpRecord>
-  /** Tells this launch's decoder the prompt Mako sent and drew, so an agent's echo of it draws nothing (`AcpUpdateDecoder.sent`). */
-  sent?: (text: string, attachments: number) => void
-  /** Where the side answer being written takes its side chain's updates. */
-  sideListener?: (update: SessionNotification) => void
-}
-
 
 /**
  * A session request's `_meta`: the source's own for the launch's settings, Mako's call hooks where the launch routes
@@ -359,63 +227,6 @@ export function acpInstructionText(layer: MakoLayer, reach: LayerCapabilities): 
   return instructionText({ ...layer, instructions: [...layer.instructions, ...carriedBlocks(reach, computer)] })
 }
 
-/** Follows which of the session's calls are open: started, and neither completed nor failed. */
-function followCalls(live: Pick<Live, "openCalls">, update: SessionNotification["update"]): void {
-  if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") return
-  if (update.status === "completed" || update.status === "failed") live.openCalls.delete(update.toolCallId)
-  else if (update.sessionUpdate === "tool_call" || update.status) live.openCalls.add(update.toolCallId)
-}
-
-/**
- * Has the agent's table read again while one of its commands may be starting or running: a command call that is
- * open, or background work it reports running.
- */
-function followCommandGroups(live: Pick<Live, "commandGroups" | "state">, update: SessionNotification["update"]): void {
-  const watch = live.commandGroups
-  if (!watch) return
-  if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
-    if (update.status === "completed" || update.status === "failed") watch.commands.delete(update.toolCallId)
-    else if (update.kind === "execute") watch.commands.add(update.toolCallId)
-    if (watch.commands.has(update.toolCallId)) return watch.groups.note()
-  }
-  if ((live.state.backgroundTasks ?? 0) > 0) watch.groups.note()
-}
-
-/** A compaction that ends while one Mako asked for is pending is that one. */
-function asManualCompaction(notice: NativeNotice): NativeNotice {
-  return notice.kind === "event" ? { ...notice, event: manualCompaction(notice.event) } : notice
-}
-
-export interface AcpEngineDependencies {
-  /** Where launch version reads take their turn with the host's other discovery. */
-  processes: DiscoveryProcesses
-  /** Whether the harness reads MCP servers Mako prepares for it. */
-  servesMcp(): boolean
-  toolDelivery?: ReadonlyMap<string, ToolDelivery>
-  serversVia?: "session" | "launch"
-  /** The app's own files, where a bundled adapter is found. */
-  appRoot: string
-  /** Where a launch keeps the native approvals it observed. */
-  approvalRoot: string
-  /** Mako's data folder (`HarnessContext.dataRoot`), for a launch that keeps files of Mako's own there. */
-  dataRoot?: string
-  /** Where a prompt's attachments are staged (`stagedAttachmentsFolder`), for a launch that lets its agent read them unasked. */
-  attachments?: string
-  /** Where streams go (`HarnessContext.streams`); without it none are written. */
-  streams?: string
-  /** Where calls that may write wait for their turn's checkpoint (`HarnessContext.writeHolds`). */
-  writeHolds?: WriteHolds
-  /** Where the groups an agent's commands lead are kept for the next host (`HarnessContext.commandGroups`). */
-  commandGroups?: CommandGroupLedger
-  /** Hears, once a session's agent answered `initialize`, whether its system prompt holds Mako's blocks (`ProviderAcpSource.systemPrompt`). */
-  instructionsHeld?(conversationId: string, held: boolean): void
-  /** Hears that the agent's own trust card trusted a session's folder once it had opened without its files (`AcpFolderTrust`). */
-  trustedLate?(conversationId: string): void
-  /** Where the person's trust in a project is kept beyond this host (`HarnessContext.projectTrust`). */
-  projectTrust?: ProjectTrust
-  /** Hears when a session's process should be let go between turns, or that it no longer needs to be (`AcpLaunch.lifetime`). */
-  renewBy?(conversationId: string, at: number | undefined): void
-}
 
 /**
  * How long a restart's cause stays with the session it carried on (`Live.restartedFor`): long enough for the
@@ -439,44 +250,6 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
   // The native sessions whose process Mako just ended to carry their turn on in a new one, and why (`Live.restartedFor`).
   const restarts = new Map<string, { cause: string; at: number }>()
 
-  async function requestElicitation(
-    live: Live,
-    params: CreateElicitationRequest,
-    native?: NativeApprovalIdentity
-  ): Promise<CreateElicitationResponse> {
-    const [{ CreateElicitationRequest: ElicitationRequest }, { elicitationContent, elicitationForm }] =
-      await Promise.all([heavy.acpSdk.load("ACP elicitation"), adapters.acpElicitation.load("ACP elicitation")])
-    if (!ElicitationRequest.isForm(params)) return { action: "cancel" }
-    const form = elicitationForm(params.requestedSchema.properties ?? {}, new Set(params.requestedSchema.required ?? []))
-    if (!form) return { action: "cancel" }
-    const response = await askUser(live, params.message, form.questions, native)
-    if (response.kind !== "answers") return { action: "decline" }
-    const content = elicitationContent(form.questions, response.answers, form.others)
-    return content ? { action: "accept", content } : { action: "decline" }
-  }
-
-  /**
-   * Put questions to the user on the conversation's question card and wait.
-   * A closed session answers every open question with a dismissal.
-   */
-  async function askUser(
-    live: Live,
-    title: string,
-    questions: LiveInputQuestion[],
-    native?: NativeApprovalIdentity
-  ): Promise<LivePermissionResponse> {
-    const requestId = `${live.id}-input-${live.pendingPermissions.size}-${Date.now()}`
-    const request: LivePermissionRequest = {
-      id: requestId,
-      native,
-      sessionId: live.id,
-      title,
-      options: [],
-      questions,
-    }
-    return engine.ask(live, request)
-  }
-
   /**
    * Start an interactive agent in `cwd`. With `resume`, the agent loads that
    * native session instead of starting empty — Claude Code's adapter supports
@@ -488,17 +261,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     const delivery = dependencies.toolDelivery?.get(options.conversationId) ?? new ToolDelivery(options.conversationTools)
     const { ClientSideConnection, ndJsonStream, PROTOCOL_VERSION, RequestError } =
       await trace.step("sdk-load", () => heavy.acpSdk.load(`${harness} session`))
-    const policy = source.access
-    // A chosen launch tier wins, from the mode or, when the mode is a native one
-    // such as Plan, from the level beside it; a stale one falls back to the
-    // provider's declared default so the process always launches at the level
-    // the desk will report, never at a leftover configuration the user cannot see.
-    const requestedAccess = [options.modeId, options.launchModeId]
-      .map((modeId) => (modeId ? accessTierOfModeId(modeId) : null))
-      .find((tier) => tier && policy?.launch?.includes(tier))
-    const launchTier = requestedAccess ?? policy?.default
-    const launchAccess =
-      launchTier && policy?.launch?.includes(launchTier) ? launchTier : null
+    const launchAccess = acpLaunchAccess(source.access, [options.modeId, options.launchModeId])
     const { env, account } = options.accountLaunch
     const workingDir = cwd || homedir()
     const launchOptions: AcpLaunchOptions = {
@@ -626,26 +389,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     const carried = options.resume ? restarts.get(options.resume) : undefined
     if (options.resume) restarts.delete(options.resume)
     if (carried && Date.now() - carried.at < RESTART_CARRIED_MS) live.restartedFor = carried.cause
-    // An account whose sign-in stops working in a process that runs on: let go between turns from `renewAfterMs`, a
-    // turn still running at `cutAfterMs` carried on in a new process (`AcpLaunch.lifetime`).
-    const lifetime = spec.lifetime
-    if (lifetime) {
-      dependencies.renewBy?.(id, launchedAt + lifetime.renewAfterMs)
-      const cut = () => {
-        live.lifetimeTimer = undefined
-        if (live.state.status !== "running" || !live.turn || live.restartCause || live.state.connection !== "connected") return
-        // A turn waiting on the person keeps its card: it's looked at again shortly, and carried on once it's answered.
-        if (live.pendingPermissions.size) {
-          live.lifetimeTimer = setTimeout(cut, LIFETIME_WAIT_MS)
-          live.lifetimeTimer.unref()
-          return
-        }
-        hostWarn("acp", "the account's sign-in stops working in this process; carrying the running turn on in a new one", { harness, conversation: id, ageMs: Date.now() - launchedAt })
-        restart(live, lifetime.reason)
-      }
-      live.lifetimeTimer = setTimeout(cut, Math.max(0, launchedAt + lifetime.cutAfterMs - Date.now()))
-      live.lifetimeTimer.unref()
-    }
+    if (spec.lifetime) watchLifetime(live, spec.lifetime, launchedAt)
     let open: (sessionId: string | null) => void = () => undefined
     const opened = new Promise<string | null>((resolve) => { open = resolve })
     live.startup.signal.addEventListener("abort", () => open(null), { once: true })
@@ -669,52 +413,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       live.sessionId
         ? ((source.resume.kind === "native" ? source.resume.locate({ nativeId: live.sessionId, cwd: workingDir, env }) : undefined) ?? live.state.nativePath)
         : live.state.nativePath
-    child.on("exit", (code, signal) => {
-      live.storedEnd?.()
-      live.storedEnd = undefined
-      clearTimeout(live.lifetimeTimer)
-      if (spec.lifetime) dependencies.renewBy?.(id, undefined)
-      // A failure the agent said as its reply was held for its turn's end: one Mako ended the process to carry on is
-      // never drawn, any other exit draws it, as the turn ends on it.
-      const held = live.heldFailures?.splice(0) ?? []
-      if (!live.restartCause) for (const draw of held) draw()
-      live.agents?.dispose()
-      live.liveFiles?.dispose()
-      live.stall?.dispose()
-      live.compaction?.dispose()
-      live.startup.abort()
-      // Its commands' own groups, which its exit leaves running when it didn't close its session (`commandGroups`).
-      void live.commandGroups?.groups.end().then((groups) => {
-        if (groups.length) hostLog("acp", "ended the commands the agent left running", { harness, conversation: id, pid: child.pid, groups: groups.join(",") })
-      })
-      hostLog("acp", "exited", {
-        harness,
-        conversation: id,
-        pid: child.pid,
-        code,
-        signal,
-        status: live.state.status,
-        // Durable logs carry no native output; a failure says it on the session.
-        stderrBytes: stderr.length,
-      })
-      engine.release(live)
-      if (live.state.status === "closed") return
-      // A process Mako ended to carry its turn on in a new one is a dropped connection: the turn goes on by itself.
-      const restart = live.restartCause
-      const memory = !restart && killedForMemory(child)
-      update(live, {
-        status: "failed",
-        connection: "disconnected",
-        nativePath: located(),
-        backgroundTasks: 0,
-        failureEvidence: restart ? { kind: "network", source: "host" } : memory ? MEMORY_KILL.evidence : providerExitEvidence(stderrDetail(stderr)),
-        error:
-          restart ||
-          (memory ? MEMORY_KILL.message : undefined) ||
-          stderrDetail(stderr) ||
-          `${spec.command} exited${signal ? ` on ${signal}` : code === null ? "" : ` with code ${code}`}`,
-      })
-    })
+    child.on("exit", (code, signal) => exited(live, code, signal, { command: spec.command, lifetime: spec.lifetime !== undefined, stderr, located }))
 
     // Its output is all read once its pipes close: the launch's stream is finished.
     child.once("close", () => live.stream?.ended())
@@ -729,311 +428,11 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
      * `{ observed, ... }` for what the source's observer read beside the wire.
      */
     const record = (message: AcpRecord) => stream?.record(message)
-    // A state patch goes through `update`, which settles waiters once the turn ends.
-    const sink = { ...engine.sink<never>(live, { effect: () => undefined }), patch: (patch: Partial<LiveSessionState>) => update(live, patch) }
-    const client: Client = {
-      async requestPermission(params: RequestPermissionRequest) {
-        record({ request: "session/request_permission", params })
-        const request: LivePermissionRequest = {
-          id: `${id}-perm-${live.pendingPermissions.size}-${Date.now()}`,
-          native: await approvals?.identify(params).catch(() => undefined),
-          sessionId: id,
-          ...decoder.permission(params, planReturnTier(live)).request,
-        }
-        // A read of a file Mako staged for the prompt, where the agent's own rules can't allow its folder (`stagedReads`).
-        const staged = source.stagedReads ? stagedReadOption(dependencies.attachments, params.toolCall, params.options) : undefined
-        if (staged !== undefined) {
-          hostLog("acp", "allowed a read of a staged attachment", { harness, conversation: id })
-          return { outcome: { outcome: "selected" as const, optionId: staged } }
-        }
-        // One of Mako's own tools that only reads, where the agent asks whatever its server lists (`asksReadOnlyTools`).
-        const own = source.asksReadOnlyTools?.tool(params.toolCall, live.mcpServers.map((server) => server.name))
-        const looked = readOnlyMakoOption(own, options.conversationTools?.readOnlyTool, params.options)
-        if (looked !== undefined) {
-          hostLog("acp", "allowed one of Mako's own read-only tools", { harness, conversation: id, tool: own ?? null })
-          return { outcome: { outcome: "selected" as const, optionId: looked } }
-        }
-        // A tier Mako makes true by answering (`AcpAccessPolicy.answered`) approves the call it covers without a card.
-        const approved = acpAnsweredRequest(source.access, live.state.currentMode, request, params.toolCall.toolCallId)
-        if (approved !== undefined) {
-          hostLog("acp", "approved a call the access level covers", { harness, conversation: id, mode: live.state.currentMode, tool: params.toolCall.kind ?? params.toolCall.title ?? null })
-          return { outcome: { outcome: "selected" as const, optionId: approved } }
-        }
-        const response = await engine.ask(live, request)
-        const chosen = response.kind === "choice" ? response.optionId : null
-        if (chosen === null) return { outcome: { outcome: "cancelled" as const } }
-        return { outcome: { outcome: "selected" as const, optionId: chosen } }
-      },
-      async extMethod(method: string, params: JsonObject) {
-        // A call hook records nothing: it's Mako's, not the transcript's. It answers at once, but for a call that may
-        // write, which waits for its turn's checkpoint where the turn holds writes.
-        if (source.callHooks?.method === method && options.nativeCalls) {
-          const answer = source.callHooks.answer(params, options.nativeCalls())
-          if (source.callHooks.writes?.holds(params, answer)) await dependencies.writeHolds?.beforeWrite(id, undefined, CALL_GATE_HOLD_MS)
-          return answer
-        }
-        const frame = record({ request: method, params })
-        const vendor = decoder.request(method, params)
-        // Grok asks about folder trust from a task it starts with the session, so the request can land before session/new's reply.
-        const sessionId = live.sessionId ?? (vendor ? await opened : null)
-        if (!vendor || vendor.sessionId !== sessionId) {
-          engine.unknown(live, method, vendor ? "unreadable" : "unknown", params)
-          throw RequestError.methodNotFound(method)
-        }
-        withFrame(frame, () => engine.emitUpdates(live, vendor.updates))
-        // Asked before the session opened: the person's answer stands for this process.
-        if (vendor.trust && live.trustAnswer) return live.trustAnswer
-        const response = await engine.ask(live, {
-          id: `${id}-request-${live.pendingPermissions.size}-${Date.now()}`,
-          sessionId: id,
-          ...vendor.ask.request,
-        })
-        const answer = acpAnswer(vendor.ask, response)
-        // Trusted on the agent's own card, its session goes on without the files it read only as it opened.
-        if (vendor.trust && source.folderTrust?.granted(answer)) {
-          dependencies.trustedLate?.(id)
-          dependencies.projectTrust?.keep(live.cwd, harness)
-        }
-        return answer
-      },
-      async unstable_createElicitation(params: CreateElicitationRequest) {
-        return requestElicitation(live, params, approvals?.identifyElicitation?.(params))
-      },
-      async sessionUpdate(params: SessionNotification) {
-        if (live.sessionId && params.sessionId !== live.sessionId) return
-        // Before everything else: a side answer is neither transcript nor a turn the agent started.
-        if (side?.chain?.(params)) {
-          live.sideListener?.(params)
-          record({ method: "session/update", params })
-          return
-        }
-        return inOrder(() => {
-          if (!awaitsStoredCause(params.update.sessionUpdate)) return takeUpdate(params)
-          return (async () => {
-            const cause = await stored!.unannounced().catch(() => undefined)
-            if (cause && awaitsStoredCause(params.update.sessionUpdate)) {
-              live.providerTurnCause = cause
-              live.storedCause = true
-            }
-            takeUpdate(params)
-          })()
-        })
-      },
-      async extNotification(method: string, params: JsonObject) {
-        live.stall?.progress()
-        const frame = record({ method, params })
-        const report = background?.extension?.(method, params)
-        reportBackground(report)
-        const observed = observeProviderTurn(method, params)
-        const startup = mcpStartup?.decode(method, params)
-        const native = startup ?? source.decodeNotification?.(method, params)
-        const decoded = native && (startup || native.connectionWide) ? { ...native, sessionId: native.sessionId ?? live.sessionId ?? undefined } : native
-        if (decoded) withFrame(frame, () => applyNotification(decoded, { method, params }))
-        else if (!observed && !report) engine.unknown(live, method, "unknown", { method, params })
-      },
-    }
-    /** Updates are taken in wire order: one waiting on the store holds those after it. */
-    function inOrder(take: () => Promise<void> | void): Promise<void> | void {
-      const next = live.ordering ? live.ordering.catch(() => undefined).then(take) : take()
-      if (!next) return
-      live.ordering = next
-      void next.finally(() => { if (live.ordering === next) live.ordering = undefined }).catch(() => undefined)
-      return next
-    }
-    /**
-     * Output while no turn runs and none was announced, from an agent whose store says which run it came from
-     * (`AcpStoredTurns`): it waits for the store to name the run's cause, so a run the agent started itself opens a turn.
-     */
-    function awaitsStoredCause(kind: string): boolean {
-      return Boolean(stored && live.sessionId && TURN_CONTENT.has(kind) && live.providerTurnCause === undefined && live.heldCause === undefined &&
-        !live.providerTurn && !live.compaction && (live.state.status === "ready" || live.state.status === "failed"))
-    }
-    /** The store says the turn the agent started itself ended: it settles, with what it spent. */
-    function endStoredTurn(end: AcpStoredTurnEnd): void {
-      live.storedEnd = undefined
-      for (const tokens of end.spent) record({ observed: "spent", tokens })
-      observeUsage(end.spent.map((tokens) => ({ kind: "spent" as const, tokens })))
-      if (!live.providerTurn) return
-      live.providerTurn = false
-      if (live.state.status !== "running") return
-      const nativePath = located()
-      update(live, end.failure
-        ? { status: "failed", lastStop: "failed", error: end.failure, failureEvidence: providerTextEvidence(end.failure), nativePath }
-        : { status: "ready", nativePath, lastStop: end.interrupted ? "interrupted" : "completed" })
-    }
-    function takeUpdate(params: SessionNotification): void {
-      // Recorded after what the host drew for it (a turn it opens, a marker), so a replay draws those first, as live did.
-      let recorded = false
-      try {
-        live.stall?.progress()
-        reportBackground(background?.sessionUpdate?.(params))
-        followCommandGroups(live, params.update)
-        announceProviderTurn(providerTurns?.updateCause?.(params))
-        // Before the child filter: a subagent's reading is never transcript, and its spend is the conversation's.
-        if (params.update.sessionUpdate === "usage_update") {
-          const read = acpUsageReading(source, params.update)
-          observeUsage(read.observations ?? [])
-          return
-        }
-        if (live.agents?.observe(params) === "child") return
-        // After the child filter: a child's call isn't the transcript's, so neither is what its output files say.
-        live.liveFiles?.files.observe(params.update)
-        followCalls(live, params.update)
-        approvals?.observe?.(params)
-        live.compaction?.observe(params.update)
-        if (params.update.sessionUpdate === "config_option_update") {
-          live.configOptions = params.update.configOptions
-          const native = acpNativeModes(live.configOptions)
-          if (native) acpObserveNativeMode(id, native.currentModeId)
-        }
-        if (params.update.sessionUpdate === "current_mode_update") {
-          acpObserveNativeMode(id, params.update.currentModeId)
-          return
-        }
-        if (params.update.sessionUpdate === "available_commands_update") {
-          update(live, {
-            commands: params.update.availableCommands.map((command) => ({
-              name: command.name,
-              description: command.description || undefined,
-              hint: command.input?.hint ? String(command.input.hint) : undefined,
-            })),
-          })
-          return
-        }
-        const cause = live.providerTurnCause ?? live.heldCause
-        if (cause !== undefined && !live.compaction && TURN_CONTENT.has(params.update.sessionUpdate) &&
-          (live.state.status === "ready" || live.state.status === "failed")) {
-          live.providerTurn = true
-          update(live, { status: "running", nativeRunId: undefined, error: undefined, lastStop: undefined })
-          // The observer read the cause from several notifications and timed it by the host's clock, which a replay can't.
-          const frame = live.stream?.prompted({ turn: JSON.parse(JSON.stringify(cause)) })
-          withFrame(frame, () => engine.emitUpdate(live, { kind: "provider-turn", ...cause }))
-          live.providerTurnCause = undefined
-          live.heldCause = undefined
-          if (live.storedCause && stored) {
-            live.storedEnd?.()
-            live.storedEnd = stored.watch(endStoredTurn)
-          }
-          live.storedCause = undefined
-        }
-        // The agent saying it lost what runs its turns is no answer of the turn's: its end carries the turn on in a new process.
-        const gone = params.update.sessionUpdate === "agent_message_chunk" && params.update.content.type === "text" && live.turn && !live.providerTurn
-          ? source.agentGone?.(params.update.content.text) : undefined
-        if (gone) live.agentGone = gone
-        if (live.turn && !live.providerTurn && !live.compaction && TURN_CONTENT.has(params.update.sessionUpdate)) {
-          live.turnReceipt?.()
-          if (!gone) live.turnOutput = true
-        }
-        // The agent went on past what the person sent: it had it.
-        if (TURN_CONTENT.has(params.update.sessionUpdate)) {
-          live.waitingSteers = []
-          for (const went of live.wentOn.splice(0)) went()
-        }
-        const frame = record({ method: "session/update", params })
-        recorded = true
-        const decoded = decoder.update(params, live.turn?.stopping === true)
-        // The agent's reply says its turn failed, but its store, read as the turn ends, may say Mako carries it on
-        // (`watchTurn`): the marker waits for that, so a turn that goes on by itself never shows it.
-        const failure = live.turn && !live.providerTurn && live.turnWatch && params.update.sessionUpdate === "agent_message_chunk" &&
-          params.update.content.type === "text" && source.agentMessage?.(params.update.content.text) !== undefined
-        if (failure) (live.heldFailures ??= []).push(() => withFrame(frame, () => deliverDecoded(decoded, sink)))
-        else withFrame(frame, () => deliverDecoded(decoded, sink))
-      } finally {
-        if (!recorded) record({ method: "session/update", params })
-      }
-    }
-    /**
-     * A notification for another session is not this conversation's; an unknown one is logged either way.
-     * Notices said while the session is still opening (MCP servers failing to start) wait for its id.
-     */
-    function applyNotification(notified: AcpNotificationDecoding, raw?: JsonObject): void {
-      // What of a child's spend this session counts is read before the notification is screened by session.
-      const params = objectValue(raw?.["params"])
-      const decoded = childSpend && params ? { ...notified, usage: childSpend.screen(params, notified.usage) } : notified
-      const { sessionId, kind, notices, state, id: noticeId } = decoded
-      if ((notices?.length || decoded.usage?.length) && !live.sessionId) {
-        opening.push({ decoded, line: lineOf() })
-        return
-      }
-      if (notices && sessionId !== live.sessionId) return
-      if (notices === undefined && raw) {
-        engine.unknown(live, kind, "unknown", raw)
-        return
-      }
-      const marked = live.compaction ? notices?.map(asManualCompaction) : notices
-      engine.observe(live, kind, marked, noticeId)
-      if (notices && state) update(live, state)
-      const observations = notices ? [...acpNotificationUsage(decoded), ...decoded.models ? live.models.relisted(decoded.models) : []] : []
-      if (observations.length) observeUsage(observations)
-      const outcome = live.compaction && notices ? compactionOutcome(notices, decoded.usage) : undefined
-      if (outcome) live.compaction?.confirm(outcome)
-    }
-    /** Spend reported before the session opened is history `session/load` replays, already counted when it happened. */
-    function observeUsage(observations: UsageObservation[]): void {
-      if (!observations.length) return
-      const usage = live.usage.observe(...live.sessionId ? observations : historyOnly(observations))
-      if (usage) update(live, { usage })
-    }
-    /**
-     * An update the SDK would have dropped. The provider's decoder reads a kind
-     * of its own; anything else is logged, a malformed known kind under its own name.
-     */
-    function refusedUpdate({ params, kind, known }: RefusedSessionUpdate): void {
-      const decoded = known ? undefined : source.decodeNotification?.("session/update", params)
-      if (decoded) applyNotification(decoded, { method: "session/update", params })
-      else engine.unknown(live, known ? `session/update/${kind}/invalid` : `session/update/${kind}`, known ? "unreadable" : "unknown", { method: "session/update", params })
-    }
-    /** The SDK kept this update but not all of it; each lost place is logged once. */
-    function lossyUpdate({ params, kind, paths }: LossySessionUpdate): void {
-      const mirrored = source.mirroredUpdateFields ?? []
-      for (const path of paths) if (!mirrored.some((field) => path === field || path.startsWith(field + ".") || path.startsWith(field + "[")))
-        engine.unknown(live, `session/update/${kind}/lost/${path}`, "unreadable", { method: "session/update", params })
-    }
-    const mcpStartup = source.mcpStartup?.()
-    const childSpend = source.childSpend?.()
-    const opening: { decoded: AcpNotificationDecoding; line: RecordedLine | undefined }[] = []
-    const background = source.observeBackground?.()
-    live.background = background
-    const providerTurns = source.providerTurns?.()
-    const stored = providerTurns?.stored
-    const side = source.sideQuestions.kind === "native" ? source.sideQuestions : undefined
-    function announceProviderTurn(cause: AcpProviderTurnCause | undefined): void {
-      if (!cause || cause.sessionId !== live.sessionId) return
-      const announced = { reason: cause.reason, ...cause.cause && { cause: cause.cause }, ...cause.body && { body: cause.body } }
-      if (live.state.status !== "running") {
-        live.providerTurnCause = announced
-        return
-      }
-      if (cause.wakes) {
-        live.heldCause = announced
-        return
-      }
-      if (providerTurns?.midTurn !== "marker") return
-      // Taken into the running turn, where saved history draws it. The observer timed it by the host's clock, which a replay can't.
-      const marker = midTurnMarker(cause)
-      const frame = live.stream?.drawn(JSON.parse(JSON.stringify({ kind: "event", ...marker })))
-      withFrame(frame, () => engine.event(live, marker))
-    }
-    /** Whether the notification is one the provider-turn observer knows. */
-    function observeProviderTurn(method: string, params: JsonObject): boolean {
-      if (!providerTurns || !live.sessionId) return false
-      const cause = providerTurns.cause?.(method, params)
-      announceProviderTurn(cause)
-      const ended = providerTurns.ended(method, params)
-      if (ended?.sessionId !== live.sessionId) return Boolean(cause || ended)
-      live.providerTurnCause = undefined
-      if (!live.providerTurn) return true
-      live.providerTurn = false
-      if (live.state.status === "running")
-        update(live, { status: "ready", nativePath: located(), lastStop: ended.interrupted ? "interrupted" : "completed" })
-      return true
-    }
-    function reportBackground(report: AcpBackgroundReport | undefined): void {
-      if (!report || !live.sessionId || report.sessionId !== live.sessionId) return
-      for (const item of report.items ?? []) engine.emitAgent(live, item)
-      if (report.running !== (live.state.backgroundTasks ?? 0))
-        update(live, { backgroundTasks: report.running })
-    }
+    const { client, refusedUpdate, lossyUpdate, applyNotification, observeUsage, opening, stored, mcpStartup } = acpClient({
+      live, source, options, dependencies, engine, decoder, record, approvals, opened, located, update,
+      observeNativeMode: acpObserveNativeMode,
+      methodNotFound: (method) => RequestError.methodNotFound(method),
+    })
 
     const from = options.fork
     // Runs alongside the handshake, in its own agent process; the session opens once it has the copy.
@@ -1075,32 +474,9 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       const advertised = initialized.agentCapabilities?.promptCapabilities ?? {}
       live.promptCapabilities = source.readsUnadvertised?.image ? { ...advertised, image: true } : advertised
       live.closesSession = Boolean(initialized.agentCapabilities?.sessionCapabilities?.close)
-      const mcpCapabilities = initialized.agentCapabilities?.mcpCapabilities
-      const transports: McpTransport[] = ["stdio"]
-      if (mcpCapabilities?.http) transports.push("http")
-      if (mcpCapabilities?.sse) transports.push("sse")
-      live.mcpServers = dependencies.servesMcp()
-        ? acpMcpServers(
-            mcpSnapshot,
-            harness,
-            transports
-          )
-        : []
-      const inConfig = spec.prepareMcp && dependencies.serversVia === "launch"
-      if (mcpCapabilities?.http) live.mcpServers.push(...makoMcp)
-      // An agent that takes HTTP servers neither in its session nor in a config of the launch's own never sees Mako's tools.
-      else if (makoMcp.length && !inConfig) hostWarn("acp", "Mako's servers not delivered: the agent takes no HTTP MCP servers", { harness, conversation: id })
-      // An agent that keeps only what fits its tool budget is handed what fits, Mako's own first, then the servers added
-      // to Mako, then the rest; what doesn't fit is reached through `mako`'s `more_tools` (`tools/tool-overflow.ts`).
-      const budget = source.layer.toolBudget
-      const fit = options.conversationTools?.fitTools
-      if (budget && fit && live.mcpServers.some((server) => !makoMcp.includes(server))) {
-        const offered = live.mcpServers
-        const priority = [...offered.filter((server) => makoMcp.includes(server)), ...offered.filter((server) => !makoMcp.includes(server))]
-        const handed = new Set(await trace.step("mcp-preparation", () => fit(priority, budget.bytes, { cwd: workingDir, env: environmentForExecutable(executable, env) })))
-        live.mcpServers = offered.filter((server) => handed.has(server))
-      }
-      acpDelivery(delivery, makoMcp, inConfig ? preparedServers : live.mcpServers)
+      await handServers(live, initialized.agentCapabilities?.mcpCapabilities, {
+        snapshot: mcpSnapshot, mako: makoMcp, prepared: preparedServers, configured: spec.prepareMcp !== undefined,
+      }, { delivery, fit: options.conversationTools?.fitTools, trace, executable, env })
       // Mako's blocks go into the agent's own system prompt where it offers that, and Mako's note leaves them out: with
       // them, what the agent's reach leaves Mako to say, as the note would carry it (`carriedBlocks`): on a launch with
       // no hook to answer its calls (`callsUnchecked`), the refused routes as rules too; and the project's instruction
@@ -1169,75 +545,18 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       for (const { decoded, line } of opening.splice(0))
         if ((decoded.sessionId ?? session.sessionId) === session.sessionId)
           withFrame(line, () => applyNotification({ ...decoded, sessionId: session.sessionId, usage: decoded.usage && historyOnly(decoded.usage) }))
-      const agents = source.agents
-      live.agents = await trace.step("observation", () => agents?.kind !== "observed" ? undefined : agents.observe({
-        nativeId: session.sessionId, cwd: workingDir, env, observedAgents: options.observedAgents,
-        publish: (agent) => {
-          if (live.startup.signal.aborted) return
-          if (agent.state.kind === "working") live.workingAgents.add(agent.nativeId)
-          else live.workingAgents.delete(agent.nativeId)
-          live.stall?.progress()
-          engine.emitAgent(live, agent)
-        },
-        spent: (tokens) => {
-          if (live.startup.signal.aborted) return
-          record({ observed: "spent", tokens })
-          observeUsage([{ kind: "spent", tokens }])
-        },
-      }))
-      if (live.startup.signal.aborted) {
-        live.agents?.dispose()
-        throw new Error("Provider disconnected while restoring child observations")
-      }
-      const files = source.liveFiles?.({ nativeId: session.sessionId, env, since: launchedAt })
-      if (files) live.liveFiles = new AcpLiveFilesWatch(files, () => live.state.status === "running", (reading) => {
-        if (reading.activity !== undefined || reading.outputs.length) live.stall?.progress()
-        if (reading.activity?.kind === "retrying" && reading.activity.retryAt !== undefined) live.stall?.waitUntil(reading.activity.retryAt)
-        if (reading.activity !== undefined) engine.activity(live, reading.activity)
-        for (const { id: call, output } of reading.outputs) {
-          const drawn: LiveUpdate = { kind: "tool-update", id: call, output }
-          withFrame(live.stream?.drawn(JSON.parse(JSON.stringify(drawn))), () => engine.emitUpdate(live, drawn))
-        }
-      })
-      const recovery = source.stallRecovery
-      if (recovery) live.stall = new AcpStallWatch(recovery.afterMs, {
-        // A turn the agent started itself has no prompt of Mako's to cancel and resume.
-        running: () => live.state.status === "running" && live.turn?.acceptsSteering === true && !live.recovering && !live.compaction && !live.providerTurn,
-        busy: () => live.openCalls.size > 0 || (live.state.backgroundTasks ?? 0) > 0 || live.workingAgents.size > 0 || live.pendingPermissions.size > 0,
-        stalled: (silentMs) => void recoverStall(live, silentMs),
-      })
+      await observeSession(live, session.sessionId, { cwd: workingDir, env, launchedAt, observedAgents: options.observedAgents, trace, record, observeUsage })
       live.configOptions = session.configOptions
       live.state.settings = acpObservedSettings(live.configOptions, session.model)
       const applied = await trace.step("settings", () => applyTuning(live, options.tuning, true))
-      // Providers that moved their mode vocabulary to a config option send no
-      // session.modes; the option is the same fact in another field.
-      const sessionModes = session.modes ?? acpNativeModes(live.configOptions)
-      const modes = acpSessionModes(policy, sessionModes)
-      const requestedModeId =
-        options.modeId && modes.some((mode) => mode.id === options.modeId)
-          ? options.modeId
-          : acpDefaultMode(policy)
-      if (requestedModeId) {
-        // Grok 1.0.46 lists no modes on load; the mode it restored arrives only in the replay.
-        const restored = sessionModes?.currentModeId ?? live.nativeMode ?? null
-        const change = acpModeChange(policy, modes, requestedModeId, launchAccess, harness, restored)
-        if (change.kind === "native" && change.nativeModeId !== restored) {
-          await trace.step("settings", () => watch.step("session/set_mode", providerCall(connection.setSessionMode({ sessionId: session.sessionId, modeId: change.nativeModeId }))))
-          if (sessionModes) sessionModes.currentModeId = change.nativeModeId
-          live.nativeMode = change.nativeModeId
-          live.configOptions = live.configOptions.map(option =>
-            option.type === "select" && (option.category === "mode" || option.id === "mode")
-              ? { ...option, currentValue: change.nativeModeId } : option)
-        }
-      }
-      const selection = acpInitialSelection(policy, modes, sessionModes, requestedModeId)
+      const { modes, currentMode } = await openingMode(live, connection, session, options.modeId, { trace, watch })
       update(live, {
         nativeId: session.sessionId,
         nativePath: located(),
         status: "ready",
         connection: "connected",
         modes,
-        currentMode: selection.currentMode,
+        currentMode,
         launchMode: launchAccess ? accessModeId(launchAccess) : undefined,
         configOptions: normalizeAcpOptions(live.configOptions),
         settings: { ...applied.settings, options: { ...applied.settings.options, ...acpObservedSettings(live.configOptions).options } },
@@ -1251,7 +570,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
         nativeId: session.sessionId,
         steps: watch.summary(),
         model: applied.settings.model,
-        mode: selection.currentMode,
+        mode: currentMode,
       })
       return live.state
     } catch (error) {
@@ -1279,6 +598,78 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       await liveClose(id).catch(() => undefined)
       throw new ProviderFailureError(surfaced, error instanceof HostFailureError || surfaced === message ? failureEvidenceOf({ error }) : providerTextEvidence(surfaced), { cause: error })
     }
+  }
+
+  /**
+   * Which MCP servers a session is handed (`live.mcpServers`), from what `initialize` says the agent takes: the
+   * person's servers where Mako serves MCP, and Mako's own where it takes HTTP ones. The conversation's tool delivery
+   * learns which servers the agent reaches, in its session or in the config its launch wrote (`configured`).
+   */
+  async function handServers(live: Live, capabilities: McpCapabilities | undefined, servers: {
+    snapshot: McpRegistrySnapshot
+    mako: McpServer[]
+    prepared: McpServer[]
+    configured: boolean
+  }, launch: {
+    delivery: ToolDelivery
+    fit: ConversationTools["fitTools"]
+    trace: AdmittedStartOptions["trace"]
+    executable: string
+    env: NodeJS.ProcessEnv
+  }): Promise<void> {
+    const { mako } = servers
+    const transports: McpTransport[] = ["stdio"]
+    if (capabilities?.http) transports.push("http")
+    if (capabilities?.sse) transports.push("sse")
+    live.mcpServers = dependencies.servesMcp() ? acpMcpServers(servers.snapshot, harness, transports) : []
+    const inConfig = servers.configured && dependencies.serversVia === "launch"
+    if (capabilities?.http) live.mcpServers.push(...mako)
+    // An agent that takes HTTP servers neither in its session nor in a config of the launch's own never sees Mako's tools.
+    else if (mako.length && !inConfig) hostWarn("acp", "Mako's servers not delivered: the agent takes no HTTP MCP servers", { harness, conversation: live.id })
+    // An agent that keeps only what fits its tool budget is handed what fits, Mako's own first, then the servers added
+    // to Mako, then the rest; what doesn't fit is reached through `mako`'s `more_tools` (`tools/tool-overflow.ts`).
+    const budget = source.layer.toolBudget
+    const { fit } = launch
+    if (budget && fit && live.mcpServers.some((server) => !mako.includes(server))) {
+      const offered = live.mcpServers
+      const priority = [...offered.filter((server) => mako.includes(server)), ...offered.filter((server) => !mako.includes(server))]
+      const handed = new Set(await launch.trace.step("mcp-preparation", () => fit(priority, budget.bytes, { cwd: live.cwd, env: environmentForExecutable(launch.executable, launch.env) })))
+      live.mcpServers = offered.filter((server) => handed.has(server))
+    }
+    acpDelivery(launch.delivery, mako, inConfig ? servers.prepared : live.mcpServers)
+  }
+
+  /**
+   * Puts a session that just opened in the mode its start asked for, or the policy's default, and says which modes it
+   * offers and which one it shows as current.
+   */
+  async function openingMode(live: Live, connection: ClientSideConnection, session: OpenedAcpSession, requested: string | undefined, launch: {
+    trace: AdmittedStartOptions["trace"]
+    watch: ProviderStartupWatch
+  }): Promise<OpeningMode> {
+    const policy = source.access
+    // Providers that moved their mode vocabulary to a config option send no
+    // session.modes; the option is the same fact in another field.
+    const sessionModes = session.modes ?? acpNativeModes(live.configOptions)
+    const modes = acpSessionModes(policy, sessionModes)
+    const requestedModeId =
+      requested && modes.some((mode) => mode.id === requested)
+        ? requested
+        : acpDefaultMode(policy)
+    if (requestedModeId) {
+      // Grok 1.0.46 lists no modes on load; the mode it restored arrives only in the replay.
+      const restored = sessionModes?.currentModeId ?? live.nativeMode ?? null
+      const change = acpModeChange(policy, modes, requestedModeId, live.launchAccess, harness, restored)
+      if (change.kind === "native" && change.nativeModeId !== restored) {
+        await launch.trace.step("settings", () => launch.watch.step("session/set_mode", providerCall(connection.setSessionMode({ sessionId: session.sessionId, modeId: change.nativeModeId }))))
+        if (sessionModes) sessionModes.currentModeId = change.nativeModeId
+        live.nativeMode = change.nativeModeId
+        live.configOptions = live.configOptions.map(option =>
+          option.type === "select" && (option.category === "mode" || option.id === "mode")
+            ? { ...option, currentValue: change.nativeModeId } : option)
+      }
+    }
+    return { modes, currentMode: acpInitialSelection(policy, modes, sessionModes, requestedModeId).currentMode }
   }
 
   async function applyTuning(live: Live, tuning?: AcpTuning, initial = false) {
@@ -1479,6 +870,133 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
   }
 
   /**
+   * What watches a session once it opens: its subagents (`ProviderAcpSource.agents`), the agent's own files while a
+   * turn runs (`liveFiles`), and a model that stops answering (`stallRecovery`).
+   */
+  async function observeSession(live: Live, nativeId: string, launch: {
+    cwd: string
+    env: NodeJS.ProcessEnv
+    launchedAt: number
+    observedAgents: AdmittedStartOptions["observedAgents"]
+    trace: AdmittedStartOptions["trace"]
+    record(message: AcpRecord): RecordedLine | undefined
+    observeUsage(observations: UsageObservation[]): void
+  }): Promise<void> {
+    const agents = source.agents
+    live.agents = await launch.trace.step("observation", () => agents?.kind !== "observed" ? undefined : agents.observe({
+      nativeId, cwd: launch.cwd, env: launch.env, observedAgents: launch.observedAgents,
+      publish: (agent) => {
+        if (live.startup.signal.aborted) return
+        if (agent.state.kind === "working") live.workingAgents.add(agent.nativeId)
+        else live.workingAgents.delete(agent.nativeId)
+        live.stall?.progress()
+        engine.emitAgent(live, agent)
+      },
+      spent: (tokens) => {
+        if (live.startup.signal.aborted) return
+        launch.record({ observed: "spent", tokens })
+        launch.observeUsage([{ kind: "spent", tokens }])
+      },
+    }))
+    if (live.startup.signal.aborted) {
+      live.agents?.dispose()
+      throw new Error("Provider disconnected while restoring child observations")
+    }
+    const files = source.liveFiles?.({ nativeId, env: launch.env, since: launch.launchedAt })
+    if (files) live.liveFiles = new AcpLiveFilesWatch(files, () => live.state.status === "running", (reading) => {
+      if (reading.activity !== undefined || reading.outputs.length) live.stall?.progress()
+      if (reading.activity?.kind === "retrying" && reading.activity.retryAt !== undefined) live.stall?.waitUntil(reading.activity.retryAt)
+      if (reading.activity !== undefined) engine.activity(live, reading.activity)
+      for (const { id: call, output } of reading.outputs) {
+        const drawn: LiveUpdate = { kind: "tool-update", id: call, output }
+        withFrame(live.stream?.drawn(drawn), () => engine.emitUpdate(live, drawn))
+      }
+    })
+    const recovery = source.stallRecovery
+    if (recovery) live.stall = new AcpStallWatch(recovery.afterMs, {
+      // A turn the agent started itself has no prompt of Mako's to cancel and resume.
+      running: () => live.state.status === "running" && live.turn?.acceptsSteering === true && !live.recovering && !live.compaction && !live.providerTurn,
+      busy: () => live.openCalls.size > 0 || (live.state.backgroundTasks ?? 0) > 0 || live.workingAgents.size > 0 || live.pendingPermissions.size > 0,
+      stalled: (silentMs) => void recoverStall(live, silentMs),
+    })
+  }
+
+  /** The launch's process exited: what watched it stops, and a session Mako didn't close fails with why. */
+  function exited(
+    live: Live,
+    code: number | null,
+    signal: NodeJS.Signals | null,
+    launch: { command: string; lifetime: boolean; stderr: string; located(): string | undefined }
+  ): void {
+    live.storedEnd?.()
+    live.storedEnd = undefined
+    clearTimeout(live.lifetimeTimer)
+    if (launch.lifetime) dependencies.renewBy?.(live.id, undefined)
+    // A failure the agent said as its reply was held for its turn's end: one Mako ended the process to carry on is
+    // never drawn, any other exit draws it, as the turn ends on it.
+    const held = live.heldFailures?.splice(0) ?? []
+    if (!live.restartCause) for (const draw of held) draw()
+    live.agents?.dispose()
+    live.liveFiles?.dispose()
+    live.stall?.dispose()
+    live.compaction?.dispose()
+    live.startup.abort()
+    // Its commands' own groups, which its exit leaves running when it didn't close its session (`commandGroups`).
+    void live.commandGroups?.groups.end().then((groups) => {
+      if (groups.length) hostLog("acp", "ended the commands the agent left running", { harness, conversation: live.id, pid: live.child.pid, groups: groups.join(",") })
+    })
+    hostLog("acp", "exited", {
+      harness,
+      conversation: live.id,
+      pid: live.child.pid,
+      code,
+      signal,
+      status: live.state.status,
+      // Durable logs carry no native output; a failure says it on the session.
+      stderrBytes: launch.stderr.length,
+    })
+    engine.release(live)
+    if (live.state.status === "closed") return
+    // A process Mako ended to carry its turn on in a new one is a dropped connection: the turn goes on by itself.
+    const restart = live.restartCause
+    const memory = !restart && killedForMemory(live.child)
+    update(live, {
+      status: "failed",
+      connection: "disconnected",
+      nativePath: launch.located(),
+      backgroundTasks: 0,
+      failureEvidence: restart ? { kind: "network", source: "host" } : memory ? MEMORY_KILL.evidence : providerExitEvidence(stderrDetail(launch.stderr)),
+      error:
+        restart ||
+        (memory ? MEMORY_KILL.message : undefined) ||
+        stderrDetail(launch.stderr) ||
+        `${launch.command} exited${signal ? ` on ${signal}` : code === null ? "" : ` with code ${code}`}`,
+    })
+  }
+
+  /**
+   * An account whose sign-in stops working in a process that runs on: let go between turns from `renewAfterMs`, a
+   * turn still running at `cutAfterMs` carried on in a new process (`AcpLaunch.lifetime`).
+   */
+  function watchLifetime(live: Live, lifetime: NonNullable<AcpLaunch["lifetime"]>, launchedAt: number): void {
+    dependencies.renewBy?.(live.id, launchedAt + lifetime.renewAfterMs)
+    const cut = () => {
+      live.lifetimeTimer = undefined
+      if (live.state.status !== "running" || !live.turn || live.restartCause || live.state.connection !== "connected") return
+      // A turn waiting on the person keeps its card: it's looked at again shortly, and carried on once it's answered.
+      if (live.pendingPermissions.size) {
+        live.lifetimeTimer = setTimeout(cut, LIFETIME_WAIT_MS)
+        live.lifetimeTimer.unref()
+        return
+      }
+      hostWarn("acp", "the account's sign-in stops working in this process; carrying the running turn on in a new one", { harness, conversation: live.id, ageMs: Date.now() - launchedAt })
+      restart(live, lifetime.reason)
+    }
+    live.lifetimeTimer = setTimeout(cut, Math.max(0, launchedAt + lifetime.cutAfterMs - Date.now()))
+    live.lifetimeTimer.unref()
+  }
+
+  /**
    * Ends a process that can't go on, so its exit reads as a dropped connection and the turn goes on by itself in a new
    * one from the saved session, once (`LiveAutoContinue`). The new process's first turn knows why (`restartedFor`).
    */
@@ -1497,7 +1015,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
 
   /** Draws a marker Mako says of the turn, recorded where it was drawn so a replay draws it there too. */
   function drawMarker(live: Live, marker: TranscriptEvent): void {
-    const frame = live.stream?.drawn(JSON.parse(JSON.stringify({ kind: "event", ...marker })))
+    const frame = live.stream?.drawn({ kind: "event", ...marker })
     withFrame(frame, () => engine.event(live, marker))
   }
 
@@ -1901,11 +1419,4 @@ async function mcpSettled(live: { mcpSettling?: Promise<void>; harness: string }
   clearTimeout(timer)
   if (late) hostWarn("acp", "the agent's MCP servers didn't settle before its first prompt; it goes without those still connecting", { harness: live.harness, ms: MCP_SETTLE_WAIT_MS })
   else hostLog("acp", "the first prompt waited for the agent's MCP servers", { harness: live.harness, ms: Math.round(performance.now() - began) })
-}
-
-/** The tier of the mode Plan replaced, for an agent whose build option names the level it goes on at (`AcpPlanDecoder.approval`). */
-function planReturnTier(live: Pick<Live, "planReturn" | "state">): AccessTier | undefined {
-  const mode = live.planReturn
-  if (!mode) return undefined
-  return live.state.modes.find((offered) => offered.id === mode)?.access ?? accessTierOfModeId(mode) ?? undefined
 }

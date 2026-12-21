@@ -26,7 +26,7 @@ async function optionalFile(path: string): Promise<string | null> {
 
 /** Native storage policy; never let a stale auth.json shadow the chosen Keychain source. */
 /** Where a Codex home keeps its sign-in, as its config names: its `auth.json`, or a Keychain item. */
-export type CodexCredentialStore =
+type CodexCredentialStore =
   | { kind: "file"; path: string }
   | { kind: "keychain"; service: string; account: string; fallback?: string }
 

@@ -31,13 +31,13 @@ export interface BelongingThread {
 }
 
 /** An Apex the router may name: deliberate ones and those that lead Fins, on this host. */
-export interface BelongingApex {
+interface BelongingApex {
   thread: string
   name: string
   conversation?: string
 }
 
-export interface ApexBelongingDeps {
+interface ApexBelongingDeps {
   store(): ThreadStore | undefined
   /** This host's Threads of their own and its Apexes, as its list says them, top-level only. */
   threads(): readonly BelongingThread[]

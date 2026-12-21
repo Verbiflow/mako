@@ -55,7 +55,7 @@ export interface GitTab {
   pushGit(): Promise<void>
 }
 
-export interface GitIpcContext {
+interface GitIpcContext {
   withHost<TResult>(
     operation: (host: GitTab) => TResult | Promise<TResult>
   ): Promise<TResult>

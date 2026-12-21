@@ -32,12 +32,12 @@ type State = z.infer<typeof StateSchema>
 const CHANGED_SYNC_MS = 2_000
 
 /** The account's copy of the files for cloud Threads, as this Mac reaches it (`CloudAccount`). */
-export interface GlobalInstructionsAccount {
+interface GlobalInstructionsAccount {
   keep(home: AccountHome): Promise<AccountHomeAnswer>
   drop(): Promise<AccountHomeAnswer>
 }
 
-export interface CloudGlobalInstructionsDeps {
+interface CloudGlobalInstructionsDeps {
   /** Where this Mac keeps the person's word. */
   file: string
   /** The person's home folder, which every declared path is under. */

@@ -24,7 +24,7 @@ export type PullRequestSearchResult =
   /** `no-repository`: the workspace has no GitHub remote `gh` can name. `failed`: `gh` didn't answer, in its own words. */
   | { status: "unavailable"; reason: "no-repository" | "failed"; message?: string }
 
-export const PULL_SEARCH_DEFAULT_LIMIT = 30
+const PULL_SEARCH_DEFAULT_LIMIT = 30
 export const PULL_SEARCH_MAX_LIMIT = 100
 /** Longer queries are cut; nobody types a title past this. */
 const QUERY_MAX = 200

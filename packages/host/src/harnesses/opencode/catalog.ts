@@ -37,7 +37,7 @@ export async function awaitOpenCodePlugins(client: OpenCodeClient, directory: st
 /** OpenCode's answer that a folder's plugins are still activating (a 503), which a moment later it no longer gives. */
 const PluginsActivating = z.lazy(() => z.object({ _tag: z.literal("ServiceUnavailableError"), service: z.literal("plugin") }))
 /** How long a read refused while a cold server's plugins activate is tried again; OpenCode 2.2 refuses for about a minute. */
-export const PLUGIN_ACTIVATION_DEADLINE_MS = 60_000
+const PLUGIN_ACTIVATION_DEADLINE_MS = 60_000
 const PLUGIN_ACTIVATION_RETRY_MS = 1_000
 
 /**
@@ -159,7 +159,7 @@ function requestedEffort(settings: SessionSettings | undefined): string | undefi
 }
 
 /** `provider/model` and an effort variant, resolved against the catalog. */
-export function openCodeModelRef(catalog: Pick<OpenCodeCatalog, "models">, settings: SessionSettings | undefined, fallback: OpenCodeModelRef | undefined): OpenCodeModelRef {
+function openCodeModelRef(catalog: Pick<OpenCodeCatalog, "models">, settings: SessionSettings | undefined, fallback: OpenCodeModelRef | undefined): OpenCodeModelRef {
   const requested = settings?.model
   if (!requested) {
     if (!fallback) throw new Error("OpenCode reported no default model. Choose a model for this conversation.")
@@ -197,7 +197,7 @@ export function openCodeLaunchId(ref: Pick<OpenCodeModelRef, "id" | "providerID"
   return `${ref.providerID}/${ref.id}`
 }
 
-export interface OpenCodeReportedSettings { settings: SessionSettings; configOptions: SessionModel["options"] }
+interface OpenCodeReportedSettings { settings: SessionSettings; configOptions: SessionModel["options"] }
 
 /** The settings and composer options a native model selection means. */
 export function openCodeReportedSettings(catalog: Pick<OpenCodeCatalog, "models">, ref: OpenCodeModelRef): OpenCodeReportedSettings {

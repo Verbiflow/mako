@@ -45,12 +45,12 @@ export function inCloud(target: ThreadTarget): boolean {
 }
 
 /** The thread paths and live key a lifecycle target is known by in the renderer. */
-export interface ThreadTargetIdentity {
+interface ThreadTargetIdentity {
   paths: string[]
   liveKey?: string
 }
 
-export function threadTargetIdentity(target: ThreadTarget): ThreadTargetIdentity {
+function threadTargetIdentity(target: ThreadTarget): ThreadTargetIdentity {
   const paths = new Set<string>()
   let liveKey: string | undefined
   if (target.kind === "file") paths.add(target.path)

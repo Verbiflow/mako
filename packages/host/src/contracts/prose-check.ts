@@ -14,7 +14,7 @@ const PROSE_SOURCE_WORDS = {
 } as const satisfies Record<ProseSource, string>
 
 /** Who began the turn a call is in, and the person's own words in it. */
-export interface TurnOrigin {
+interface TurnOrigin {
   request: string
   /** The person began it: their message, or their words a lead passed on. */
   person: boolean
@@ -102,7 +102,7 @@ export function turnOrigin(requests: readonly LiveRequest[], active: string, aut
 }
 
 /** What the agent hears when a change waits for the person. */
-export function needsPersonWhy(change: GuardedChange, source: ProseSource | "automation-turn", name?: string): string {
+function needsPersonWhy(change: GuardedChange, source: ProseSource | "automation-turn", name?: string): string {
   const what = change.kind === "mcp" ? "an MCP server" : change.kind === "skill" ? "a skill" : change.kind === "hook" ? "a hook" : "an automation"
   const from = source === "automation-turn"
     ? "An automation's run has no person in its turn, and its prompt or what it fetched isn't their answer"
@@ -122,7 +122,7 @@ export function namesOf(change: GuardedChange): string[] {
 }
 
 /** What the guard knows of a Thread when a tool asks: its messages, what it reads and was handed, and an earlier refusal. */
-export interface ProseCase {
+interface ProseCase {
   requests: readonly LiveRequest[]
   active: string
   automation: ReadonlySet<string>
@@ -133,7 +133,7 @@ export interface ProseCase {
 }
 
 /** The guard's decision, and the message whose turn it was made in. */
-export interface ProseDecision {
+interface ProseDecision {
   verdict: GuardVerdict
   turn?: string
 }

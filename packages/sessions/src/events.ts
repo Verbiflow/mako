@@ -242,7 +242,7 @@ const MCP_REASONS: ReadonlyArray<readonly [RegExp, string]> = [
 ]
 
 /** What a `mcpServerFailedEvent` says: the server, and why in the shared words when one fits. */
-export interface McpFailure {
+interface McpFailure {
   server: string
   reason: string
 }
@@ -411,7 +411,7 @@ export function retriesEvent(retries: Retries, reason?: string): TranscriptEvent
 }
 
 /** "Recovered after 3 retries", or, before a failure, "Retried 5 times", "Retried once". */
-export function retriesLabel({ count, outcome }: Pick<Retries, "count" | "outcome">): string {
+function retriesLabel({ count, outcome }: Pick<Retries, "count" | "outcome">): string {
   if (outcome === "gave-up") return `Retried ${count === 1 ? "once" : `${count} times`}`
   return `Recovered after ${count} ${count === 1 ? "retry" : "retries"}`
 }

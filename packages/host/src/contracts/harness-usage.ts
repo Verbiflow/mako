@@ -72,19 +72,3 @@ export const HARNESS_USAGE_LABELS = {
   limitSwitch: "Switching at a limit",
   toolSpend: "Spend by tool",
 } satisfies Record<HarnessUsageKey, string>
-
-/** What each field asks of a new harness, in the words the checklist shows. */
-export const HARNESS_USAGE_ASKS = {
-  context: "Where the context fill comes from: the harness's own reading (`context` observations), or the main agent's last call (`call`).",
-  window: "Where the window size comes from: the harness's reports (`window`, or a reading's `size`), or its model catalog.",
-  compaction: "After a compaction, whether the harness says what is left (`compacted` with `after`) or the meter waits for the next reply.",
-  contextBreakdown: "The live driver's `contextBreakdown`.",
-  tokens: "Tokens the session spent (`spent` or `total` observations).",
-  cost: "What the session cost (`cost`, `costSpent`, or a running bill that outlives the process, `costTotal`), in USD or in the harness's own billing unit (credits, ACUs), never converted.",
-  missedCalls: "Whether the harness says a report left calls out (`unrecorded`).",
-  outsideMako: "The `usageHistory` family.",
-  resetCredits: "The accounts' `useResetCredit`, offered on the account's row.",
-  balance: "The `balances` its accounts' usage readings carry: credit or money left beyond the plan.",
-  limitSwitch: "Whether Mako can offer another account when one nears its limit: selectable accounts whose `accountUsage` reads each one's own limits.",
-  toolSpend: "Whether the harness reports what a single tool call, skill or MCP server spent, rather than a call's or turn's total.",
-} satisfies Record<HarnessUsageKey, string>

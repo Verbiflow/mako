@@ -294,7 +294,7 @@ export function connectFamily(family: string, env: NodeJS.ProcessEnv = process.e
 }
 
 /** A lock held by an open file no other process can open meanwhile, released when it closes or its process ends. */
-export interface FileLock {
+interface FileLock {
   release(): void
 }
 
@@ -342,7 +342,7 @@ const WINDOWS_EXLOCK = onWindows() ? ((constants as typeof constants & { UV_FS_O
  * `mako-windows.exe`, the helper that narrows a pipe's DACL (`native/windows-helper`), by its whole path: where
  * `MAKO_WINDOWS_HELPER` says, beside the app's executable (`MAKO_HOST_EXECUTABLE`), or a checkout's build.
  */
-export function windowsHelperPath(env: NodeJS.ProcessEnv = process.env): string | undefined {
+function windowsHelperPath(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const candidates = [
     env.MAKO_WINDOWS_HELPER,
     env.MAKO_HOST_EXECUTABLE ? join(dirname(env.MAKO_HOST_EXECUTABLE), "mako-windows.exe") : undefined,

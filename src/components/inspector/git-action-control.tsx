@@ -21,8 +21,7 @@ import { github, pullComposer, toastPersonToken, useBranchPull } from "@/state/g
 import { prefsStore, setPref, usePrefs } from "@/state/prefs"
 import { useSession } from "@/state/session"
 import { mergeWorktree, refreshWorktreeSummaries, removeWorktree, useWorktreeReview, useRepositoryWorktree, useWorktreeSummaries } from "@/state/worktrees"
-
-const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`
+import { plural } from "@/lib/format"
 
 const MERGE_STRATEGIES = [["squash", "Squash and merge"], ["merge", "Create a merge commit"], ["rebase", "Rebase and merge"]] as const
 

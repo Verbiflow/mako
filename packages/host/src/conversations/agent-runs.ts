@@ -84,7 +84,7 @@ export const PROCESS_READS: ProcessReads = {
   matches: (pid, startedAt, signal) => processIdentityMatches({ pid, startedAt, exact: true, signal }),
 }
 
-export interface AgentRunsDeps {
+interface AgentRunsDeps {
   store(): ThreadStore | undefined
   catalog: Pick<ThreadCatalog, "nativePath" | "ref" | "page" | "activity" | "subscribe" | "announce"> & Partial<Pick<ThreadCatalog, "readRef" | "needActivityWhile">>
   jobs: HostJobs
@@ -123,7 +123,7 @@ interface Followed {
 }
 
 /** What a link or a discovery takes in. */
-export interface RunAdoption {
+interface RunAdoption {
   parentSession: string
   ref: ThreadRef
   origin: Extract<ChildOrigin, "linked" | "discovered">
@@ -980,7 +980,7 @@ const toolSteps = new WeakMap<Entry, { harness: string; step: string }>()
 /** What its Session last shows it doing, worded as the transcript's tool rows are (`identifyTool`). */
 export function lastStep(entries: readonly Entry[], harness: string): string | undefined {
   for (let index = entries.length - 1; index >= 0; index -= 1) {
-    const entry = entries[index]!
+    const entry = entries[index]
     if (entry.type === "tool") {
       const known = toolSteps.get(entry)
       if (known?.harness === harness) return known.step
@@ -1000,7 +1000,7 @@ export function lastStep(entries: readonly Entry[], harness: string): string | u
 /** The start of its last reply, which a finished run shows as how it went. */
 function finalSummary(entries: readonly Entry[]): string | undefined {
   for (let index = entries.length - 1; index >= 0; index -= 1) {
-    const entry = entries[index]!
+    const entry = entries[index]
     if (entry.type === "text" && entry.text.trim()) return clip(entry.text.replace(/^[#>*\-\s]+/, ""), SUMMARY_CHARS)
     if (entry.type === "user") return undefined
   }
@@ -1031,7 +1031,6 @@ function signalable(pid: number): boolean {
   }
 }
 
-/** Whether any process of the tree `pid` leads still runs; false for one that leads none. */
 /** A run's recorded start as milliseconds, however it was recorded. */
 function startedMs(startedAt: number | string | undefined): number | undefined {
   if (startedAt === undefined) return undefined
@@ -1039,6 +1038,7 @@ function startedMs(startedAt: number | string | undefined): number | undefined {
   return Number.isFinite(ms) ? (ms < 1_000_000_000_000 ? ms * 1_000 : ms) : undefined
 }
 
+/** Whether any process of the tree `pid` leads still runs; false for one that leads none. */
 function groupRuns(pid: number): boolean {
   return processTreeAlive(pid)
 }

@@ -16,7 +16,7 @@ import type { SandboxPolicy } from "./generated/v2/SandboxPolicy.js"
  * overridden per turn/start and stay in force for later turns. The four tiers
  * below are the pairings Codex itself documents for its own presets.
  */
-export const CODEX_ACCESS_TIERS: readonly AccessTier[] = ["ask", "edits", "auto", "full"]
+const CODEX_ACCESS_TIERS: readonly AccessTier[] = ["ask", "edits", "auto", "full"]
 
 /**
  * What a fresh Codex session runs under when nothing was chosen. Codex's own
@@ -103,7 +103,7 @@ export function codexAccessTier(modeId: string): AccessTier {
   return tier
 }
 
-export type CodexTurnAccess = Pick<
+type CodexTurnAccess = Pick<
   TurnStartParams,
   "approvalPolicy" | "sandboxPolicy" | "approvalsReviewer"
 >

@@ -19,7 +19,7 @@ import type { JsonObject } from "../contracts/json.js"
  */
 
 /** How much of one job's output is kept for its reader: what it hasn't read past this is dropped, oldest first. */
-export const JOB_OUTPUT_BYTES = 8 * 1024 * 1024
+const JOB_OUTPUT_BYTES = 8 * 1024 * 1024
 /** Leave room in the sealed start receipt. Subsequent reads can fill more of the link. */
 const START_BYTES = 1024 * 1024
 const READ_BYTES = 4 * START_BYTES

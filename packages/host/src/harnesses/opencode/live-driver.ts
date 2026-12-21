@@ -29,6 +29,9 @@ import { SHUTDOWN_GRACE_MS, type ProviderLiveDriver, type ProviderStartOptions }
 import { configureOpenCodePrimer } from "./primer-file.js"
 import { instructionText } from "../../contracts/mako-layer.js"
 import { startOpenCodeApi } from "./native-api.js"
+import { dedicatedLease, type OpenCodeLease } from "./server-lease.js"
+import { openCodeShellEnvironment } from "./pool.js"
+import { openCodeSharesServers } from "./version.js"
 import { resolveOpenCodeInstallation, locateOpenCodeSession, verifyOpenCodeSession, OpenCodeVersions } from "./installation.js"
 import { configureOpenCodeAttachments, configureOpenCodePermissions } from "./permissions.js"
 import { applyLayerEnvironment, layerOf } from "../mako-layer.js"
@@ -46,7 +49,7 @@ import { OPENCODE_NATIVE_IDENTITY, OPENCODE_SIDE_QUESTIONS, OPENCODE_STEERING, o
 export type { OpenCodeDriverDependencies }
 
 
-type Api = Awaited<ReturnType<typeof startOpenCodeApi>>
+type Api = OpenCodeLease
 
 
 /**
@@ -235,10 +238,12 @@ async function mcpServers(options: ProviderStartOptions): Promise<Array<{ name: 
 const errorText = errorMessage
 
 /**
- * OpenCode v2 through its native API. One `opencode serve --stdio` per
- * conversation; stdin is its ownership lease. OpenCode owns execution,
- * permissions, questions and its store. The driver keeps the turn bound to
- * the inbox item it sent, and projects the event stream into the live contract.
+ * OpenCode v2 through its native API: `opencode serve --stdio`, shared by
+ * conversations in different folders where the build can keep them apart
+ * (`OpenCodePool`), otherwise one per conversation; stdin is its ownership
+ * lease. OpenCode owns execution, permissions, questions and its store. The
+ * driver keeps the turn bound to the inbox item it sent, and projects the
+ * event stream into the live contract.
  */
 export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): ProviderLiveDriver {
   const { stores } = dependencies
@@ -327,7 +332,7 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
       // no frame says: the stream keeps what it draws of it (`drawn`), so a replay
       // ends the calls as the view did.
       if (outcome.kind === "failed" && outcome.exited)
-        for (const update of settled) live.nativeStream?.drawn(JSON.parse(JSON.stringify(update)))
+        for (const update of settled) live.nativeStream?.drawn(update)
       engine.emitUpdates(live, settled)
     }
     if (turn.kind === "compaction" && turn.actionId) {
@@ -424,7 +429,7 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
     engine.patch(live, { status: "running", nativeRunId: undefined, lastStop: undefined, error: undefined })
     const cause = live.providerTurnCause ?? UNNAMED_TURN
     // Bound by what the driver read before (the notice, and that no turn Mako sent runs), which a replay of this message alone can't.
-    const frame = live.nativeStream?.prompted({ turn: JSON.parse(JSON.stringify(cause)) })
+    const frame = live.nativeStream?.prompted({ turn: cause })
     withFrame(frame, () => engine.emitUpdate(live, { kind: "provider-turn", ...cause }))
     live.providerTurnCause = undefined
   }
@@ -641,7 +646,7 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
         const stream = new AbortController()
         live.stream = stream
         try {
-          const iterator = live.api.client.event.subscribe({ signal: AbortSignal.any([stream.signal, live.api.signal]) })[Symbol.asyncIterator]()
+          const iterator = live.api.events(AbortSignal.any([stream.signal, live.api.signal]))[Symbol.asyncIterator]()
           const hello = await iterator.next()
           if (hello.done || hello.value.type !== "server.connected") throw new Error("OpenCode's event stream did not open")
           attempts = 0
@@ -662,7 +667,7 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
         if (live.closed || live.api.signal.aborted) return
         if (++attempts > 5) {
           hostWarn("opencode", "event stream could not be restored", { conversation: live.state.id })
-          await live.api.close().catch(() => {})
+          await live.api.kill("OpenCode's event stream could not be restored").catch(() => {})
           return
         }
         await new Promise(resolve => setTimeout(resolve, 100 * 2 ** attempts))
@@ -738,16 +743,18 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
       const launchAccess = openCodeLaunchAccess(options.modeId, options.launchModeId)
       configureOpenCodePermissions(env, launchAccess)
       configureOpenCodeAttachments(env, dependencies.attachments)
+      // What a shared server runs with: the account and the access tier's rules, and nothing of this conversation's.
+      const shared = { ...env }
+      applyLayerEnvironment(shared, {})
       const layer = layerOf(options)
       // OpenCode needs the file before its process starts. The binding's note carries later registration failures.
       const primer = instructionText(layer)
       const conditional = primer && options.conversationTools?.makoUrl
         ? "Use only tools offered on this launch. Mako's current note identifies unavailable or unconfirmed servers.\n" + primer
         : primer
-      await configureOpenCodePrimer(env, conditional, layer.projectFiles.paths)
       const tools = options.conversationTools
       const gated = Boolean(options.nativeCalls && tools?.makoUrl)
-      const pluginFolder = await configureOpenCodeCalls(env, options.conversationId, gated && tools?.makoUrl ? { url: tools.makoUrl.replace(/\/mako$/, "/calls"), token: tools.token } : undefined, openCodeRequestsFolder())
+      const gate = gated && tools?.makoUrl ? { url: tools.makoUrl.replace(/\/mako$/, "/calls"), token: tools.token } : undefined
       applyLayerEnvironment(env, options)
       const installation = await trace.step("runtime-discovery", () => resolveOpenCodeInstallation(env, versions))
       const nativePath = options.resume ? await trace.step("session-resume", () => verifyOpenCodeSession(stores, options.resume!, options.threadPath, env)) : undefined
@@ -756,7 +763,19 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
       const preparing = trace.step("mcp-preparation", () => mcpServers(options))
       const rooting = dependencies.approvalRoot()
       void Promise.allSettled([preparing, rooting])
-      const api = await startOpenCodeApi({ command: installation.command, cwd, env, conversationId: options.conversationId, trace, servers: dependencies.servers, signal, fetch: dependencies.fetch, unclosed: close => unclosed.set(options.conversationId, close) })
+      // A place on a shared server where this OpenCode can keep conversations apart there; otherwise one of its own.
+      const pooled = dependencies.pool && openCodeSharesServers(await versions.of(installation.command, env))
+        ? await dependencies.pool.lease({
+            command: installation.command, folder: cwd, env: shared, requests: openCodeRequestsFolder(),
+            conversation: { env: openCodeShellEnvironment(installation.command, env), primer: conditional, files: layer.projectFiles.paths, gate },
+            conversationId: options.conversationId, trace, signal, fetch: dependencies.fetch,
+          })
+        : undefined
+      const api = pooled ?? await (async () => {
+        await configureOpenCodePrimer(env, conditional, layer.projectFiles.paths)
+        const pluginFolder = await configureOpenCodeCalls(env, options.conversationId, gate, openCodeRequestsFolder())
+        return dedicatedLease(await startOpenCodeApi({ command: installation.command, cwd, env, conversationId: options.conversationId, trace, servers: dependencies.servers, signal, fetch: dependencies.fetch, unclosed: close => unclosed.set(options.conversationId, close) }), pluginFolder)
+      })()
       const context = launchContext("opencode-native-api", OPENCODE_NATIVE_IDENTITY, options.accountLaunch.account, installation.command)
       context.runtime = reportedRuntime(api.info.version, "launched native API info.version")
       const live: Live = {
@@ -775,12 +794,13 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
       // Its reader loads while the server starts; it reads once the session exists (`bind`).
       const agents = live.agents = new OpenCodeAgents({ env, stores, observedAgents: options.observedAgents,
         publish: observation => { if (!live.closed) engine.emitAgent(live, observation) } })
-      void api.exited.then(({ code, signal, memory }) => {
+      void api.exited.then(({ code, signal, memory, reason }) => {
         if (live.closed) return
         const running = live.state.status === "running"
-        const detail = memory ? MEMORY_KILL.message : api.stderr().trim().split("\n").slice(-3).join("\n") || `OpenCode exited${signal ? ` on ${signal}` : code === null ? "" : ` with code ${code}`}`
-        const failureEvidence = memory ? MEMORY_KILL.evidence : providerExitEvidence(api.stderr().trim())
-        hostWarn("opencode", "native API process exited during a session", { conversation: live.state.id, code: code ?? "", signal: signal ?? "" })
+        const detail = memory ? MEMORY_KILL.message : reason ?? (api.stderr().trim().split("\n").slice(-3).join("\n") || `OpenCode exited${signal ? ` on ${signal}` : code === null ? "" : ` with code ${code}`}`)
+        const failureEvidence: ProviderFailureEvidence = memory ? MEMORY_KILL.evidence : reason ? { kind: "unknown", source: "host" } : providerExitEvidence(api.stderr().trim())
+        if (reason) hostWarn("opencode", "the session was ended on its server", { conversation: live.state.id, reason })
+        else hostWarn("opencode", "native API process exited during a session", { conversation: live.state.id, code: code ?? "", signal: signal ?? "" })
         if (running) finish(live, { kind: "failed", message: detail, failureEvidence, exited: true })
         stop(live)
         engine.patch(live, { status: "failed", connection: "disconnected", error: detail, failureEvidence })
@@ -793,6 +813,8 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
         const activated = new Promise<void>(resolve => { live.pluginsActivated = resolve })
         await trace.step("sdk-initialization", () => api.watch.step("plugin activation", awaitOpenCodePlugins(api.client, cwd, activated, api.signal)))
         const servers = await preparing
+        // A shared server removes them when the conversation leaves, whether or not they were added.
+        api.added(servers.map(server => server.name))
         const refused: Array<{ name: string; error: string }> = []
         // Added while the catalog is read: an MCP server's commands come with the catalog change it causes, which
         // the generation the catalog was read at tells apart.
@@ -816,6 +838,7 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
         // This launch's writes are held only where Mako's plugin gates them and OpenCode says, its plugins active and
         // the launch's MCP servers added, that none of the person's code runs beside it.
         // A refused addition could leave a different server of the same name. Wait for the checkpoint before submission.
+        const pluginFolder = api.pluginFolder
         if (listed && !refused.length && dependencies.writeHolds && gated && pluginFolder) dependencies.writeHolds.attend(options.conversationId, !await trace.step("settings", () => openCodePersonCodeRuns({
           plugins: () => api.client.plugin.list({ location }),
           servers: async () => listed,
@@ -854,6 +877,7 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
           live.modelFromDefault = !options.tuning?.model
         }
         live.root = session.id
+        api.adopt(session.id)
         const contextSize = () => live.model ? live.catalog?.limits.get(openCodeLaunchId(live.model)) : undefined
         const decoder = live.decoder = new OpenCodeDecoder(session.id, cwd, { launchAccess, contextSize })
         live.shellOutput = new OpenCodeShellOutput(() => live.root, updates => { if (!live.closed) engine.emitUpdates(live, updates) })
@@ -1007,7 +1031,7 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
         // its exit marks the session disconnected before anything continues it.
         live.settling = live.settling.filter(settle => settle !== end)
         await endBackgroundWithinGrace(live)
-        await live.api.close()
+        await live.api.kill("OpenCode did not confirm it stopped the turn")
         throw error
       }
       // No running execution: the item was still queued or already finished.
@@ -1031,6 +1055,12 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
       // Kept until its server is gone: a close that can't say so rejects, and the next one tries again.
       await live.api.close()
       if (sessions.get(id) === live) sessions.delete(id)
+    },
+    // A shared server left lingering for the next conversation ends with the host rather than outliving it.
+    stop() {
+      void dependencies.pool?.close().catch((error) => {
+        hostWarn("opencode", "the shared servers did not all close", { error: errorText({ error }) })
+      })
     },
   }
 }

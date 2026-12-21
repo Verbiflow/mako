@@ -20,7 +20,7 @@ interface Reading {
   found: ContinueRepository | null
 }
 
-export type CheckoutRepositoriesOptions = {
+type CheckoutRepositoriesOptions = {
   /** Only this desktop's published rows for the current enrollment. */
   listed?(): readonly ReportedSession[] | undefined
   /** What Git itself says of the folder (`folderRepository`), null where it names no repository on GitHub: asked only where the files alone can't say. */
@@ -150,7 +150,7 @@ async function readCheckout(folder: string, ask: CheckoutRepositoriesOptions["as
   return reading(CloudRepositorySchema.safeParse(there && upstream !== undefined ? { url, branch: upstream } : { url }).data ?? null)
 }
 
-export type ListedRepositoriesOptions = {
+type ListedRepositoriesOptions = {
   /** The folder's origin on GitHub and the branch it pushes to (`CheckoutRepositories.read`), or null where it has none. */
   read(folder: string): Promise<ContinueRepository | null>
   /** The rows are made again: a reading moved. */

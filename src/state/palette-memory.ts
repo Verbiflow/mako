@@ -66,11 +66,6 @@ export function rememberPick(id: string, query: string, now = Date.now()): void 
   write({ rows })
 }
 
-/** When `id` was last opened from the palette, if it was. */
-export function lastPicked(id: string): number | undefined {
-  return read().rows[id]?.opens[0]
-}
-
 /**
  * The boost the palette's memory gives `id` for `query` (folded), 0…1: how often and how lately it was opened (each
  * open counted by its age, as `recencyBoost` buckets it, at most .5), and .5 more when it was picked for this query

@@ -58,7 +58,7 @@ export type ArtifactFile = { sha256: string; bytes: number; mime: string; path: 
  * of the turn that ended (`turn`, named by its prompt's request). Usually one; more when turns ended before the last
  * one's copy ran, as a Fin's turn and the report Mako asks of it do.
  */
-export type EndedTurn = { thread: string; conversation: string; turn: string; harness: string; entries: readonly Entry[]; startedAt: number; cwd?: string }
+type EndedTurn = { thread: string; conversation: string; turn: string; harness: string; entries: readonly Entry[]; startedAt: number; cwd?: string }
 
 /** A file or folder a Fin's report names (`Report.artifacts`), when its `ref` is a path. */
 export type ReportedFile = { path: string; sha256?: string; label?: string; kind: "file" | "screenshot" | "test-run" }
@@ -92,7 +92,7 @@ export interface RunArtifactSources {
  * A Fin whose turns run on this host: since when (`createdAt`), until its delegation closed (`closedAt`), and the
  * folders its own turns' reads of the disk cover (`reads`: its folder, and the scratch folders `changed` reads).
  */
-export type FinHere = { thread: string; createdAt: number; closedAt?: number; reads: readonly string[] }
+type FinHere = { thread: string; createdAt: number; closedAt?: number; reads: readonly string[] }
 
 /** A cloud machine's work while a turn's copies go up: never stopped by a person, and never a wait on one. */
 export const ARTIFACTS_WORK: LifecycleWork = { id: "artifacts:copy", token: "artifacts:copy", title: "Keeping what the turn made", provider: "", cwd: "", status: "finishing", stoppable: false }

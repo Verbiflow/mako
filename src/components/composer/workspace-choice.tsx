@@ -23,6 +23,7 @@ import { threadsStore, useThreads } from "@/state/threads"
 import { chooseWorktreeStart, useWorktrees, useWorktreeStart, useWorktreeStartChoices, wantSpareWorktrees, type WorktreeStartChoice } from "@/state/worktrees"
 import { CodePiece } from "@/components/ui/code-piece"
 import { branchSearchCode } from "@/desk/pieces"
+import { plural } from "@/lib/format"
 
 /**
  * Where a Thread makes its changes: the project folder itself, or its own
@@ -40,10 +41,6 @@ const optionClass = "pressable flex w-full items-start gap-2 px-2 py-1.5 text-le
 const triggerClass = "pressable flex h-7 max-w-60 min-w-0 items-center gap-1.5 px-2 text-ui text-faint hover:bg-fill-hover hover:text-foreground disabled:opacity-60"
 const OWN_BRANCH_COMMAND = "workspace.own-branch"
 const OWN_BRANCH = "A worktree with its own checkout and branch, so your folder and other threads aren't touched. Your .env files and installed packages come along"
-
-function plural(count: number, one: string, many: string): string {
-  return `${count} ${count === 1 ? one : many}`
-}
 
 interface Choice {
   detail: string

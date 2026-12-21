@@ -1177,6 +1177,22 @@ export function installMockBridge() {
   }
 
   /**
+   * A type check that waits for a build slot (`build-wait`): two builds already hold this Mac's memory, so the build
+   * lane holds it for eight seconds until one ends, then it runs and passes.
+   */
+  const playBuildWaitTurn = (id: string) => {
+    const command = "npm run typecheck"
+    pushLive(id, [{ kind: "text", id: "typecheck-say", text: "Type checking before I open the pull request." }, { kind: "tool", id: "typecheck", title: command, toolKind: "execute", status: "in_progress", input: JSON.stringify({ command }) }])
+    const since = Date.now()
+    emit({ type: "build-wait", conversationId: id, wait: { conversation: id, command, since, until: since + 180_000, running: 2 } })
+    setTimeout(() => emit({ type: "build-wait", conversationId: id, wait: null }), 8_000)
+    setTimeout(() => pushLive(id, [
+      { kind: "tool-update", id: "typecheck", status: "completed", output: "All TypeScript projects passed in separate bounded processes" },
+      { kind: "text", id: "typecheck-done", text: "The type check passes." },
+    ], true), 20_000)
+  }
+
+  /**
    * A `mako-computer` js call that clicks through a page for a while, its steps sent as the host sends them
    * (`tool-steps`): the whole state at most every 250 ms, and `null` once it answers.
    */
@@ -1486,7 +1502,6 @@ export function installMockBridge() {
         { number: 801, title: "Typo in the README", branch: "patch-1", draft: false, author: "outside-contributor", updatedAt: ago(120), cross: true },
       ]
     },
-    worktreeAhead: async () => null,
     worktreeInventory: async () => (scene === "rail" ? railInventory(removedWorktrees) : { worktrees: [], spares: { count: 0, bytes: null } }),
     ...mockStorage(),
     worktreeReview: async (path: string): Promise<WorktreeReview> => {
@@ -2846,9 +2861,6 @@ export function installMockBridge() {
     setDaemonLogin: async () => {},
     followThread: async () => {},
     unfollowThread: async () => {},
-    threadChildren: async () => null,
-    followChildThread: async () => {},
-    unfollowChildThread: async () => {},
     harnessDescriptors: async () => fixtureHarnesses.map((entry) => ({ ...entry, ...MOCK_MODES.get(entry.provider) })),
     resolveContinuation: async (path: string) => {
       const snapshot = await window.mako!.liveAttach(path)
@@ -3578,6 +3590,14 @@ export function installMockBridge() {
         liveSnapshots.set(id, { ...snapshot, session, requests: [...snapshot.requests, running] })
         pushLive(id, [{ kind: "user", requestId, text }])
         playBrowserTurn(id)
+        return running
+      }
+      if (/type ?check/i.test(text)) {
+        const running: LiveRequest = { id: requestId, text, attachments, status: "dispatching" }
+        const session: LiveSessionState = { ...snapshot.session, status: "running" }
+        liveSnapshots.set(id, { ...snapshot, session, requests: [...snapshot.requests, running] })
+        pushLive(id, [{ kind: "user", requestId, text }])
+        playBuildWaitTurn(id)
         return running
       }
       if (/run the (?:\w+ )?(?:tests|suite)/i.test(text)) {

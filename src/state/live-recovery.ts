@@ -1444,7 +1444,7 @@ export async function loadLiveHistoryTo(id: string, target: LiveHistoryCursor): 
  * there is one, else the conversation read again over the window on screen. The view the window names afterwards, or
  * `undefined` when it couldn't take one.
  */
-export async function renewLiveView(id: string, dead: string): Promise<string | undefined> {
+async function renewLiveView(id: string, dead: string): Promise<string | undefined> {
   const named = () => {
     const held = acpStore.get().conversations[id]
     return held?.kind === "live" ? held.history?.token : undefined

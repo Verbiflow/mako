@@ -28,7 +28,7 @@ export const SUGGESTION_REPLY_CHARS = 1_200
 export const PROMPT_SUGGESTIONS = "suggestions"
 
 /** What `suggestionTurn` reads of a conversation. */
-export interface SuggestionView {
+interface SuggestionView {
   session: { status: string }
   requests: readonly Pick<LiveRequest, "id" | "status" | "actor" | "goal">[]
 }

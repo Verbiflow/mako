@@ -2,7 +2,7 @@ export interface DeskNavigationEvent {
   preventDefault(): void
 }
 
-export interface DeskNavigationSource {
+interface DeskNavigationSource {
   on(
     event: "will-navigate" | "will-redirect",
     listener: (event: DeskNavigationEvent, url: string) => void

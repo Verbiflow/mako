@@ -8,7 +8,7 @@ import type { MachineCapability } from "../base/machine.js"
 import { WorkspaceLog } from "../base/workspace-log.js"
 import { GATEWAY_CLIENT, hostClient } from "../base/host-client.js"
 
-export interface FileMethodsDeps {
+interface FileMethodsDeps {
   withHost<TResult>(
     operation: (host: AgentHost) => TResult | Promise<TResult>
   ): Promise<TResult>

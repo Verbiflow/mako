@@ -33,7 +33,7 @@ export const OWNERS = "owners"
  * namespace, no lock and a pid that can't be told apart) is taken as
  * abandoned after this long: no capture runs for a week.
  */
-export const STALE_INTENT_MS = 7 * 24 * 60 * 60_000
+const STALE_INTENT_MS = 7 * 24 * 60 * 60_000
 
 export function ownerLockPath(folder: string, owner: string): string {
   return join(folder, OWNERS, `${owner}.lock`)

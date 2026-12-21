@@ -10,7 +10,6 @@ const LegacyMetaSchema = z.lazy(() => z.object({
   createdAt: z.union([z.string(), z.number()]).optional(),
   blobEncryptionKey: z.string().optional(),
 }))
-export type LegacyStoreMeta = z.infer<typeof LegacyMetaSchema>
 
 const MetaRowSchema = z.lazy(() => z.object({
   value: z.union([

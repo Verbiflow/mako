@@ -17,7 +17,7 @@ interface RoutingState {
   suggestions: ApexSuggestions
 }
 
-export const routingStore = createStore<RoutingState>({ byConversation: {}, clusters: [], suggestions: { leads: [], splits: [] } })
+const routingStore = createStore<RoutingState>({ byConversation: {}, clusters: [], suggestions: { leads: [], splits: [] } })
 export const useRouting = createHook(routingStore)
 
 const asked = new Set<string>()
@@ -25,7 +25,7 @@ const asked = new Set<string>()
 const readAt = new Map<string, number>()
 
 /** Reads a conversation's records, once until something moves. */
-export async function loadRouting(conversation: string, again = false): Promise<void> {
+async function loadRouting(conversation: string, again = false): Promise<void> {
   if (!hasBridge() || (!again && asked.has(conversation))) return
   asked.add(conversation)
   readAt.set(conversation, Date.now())
@@ -34,7 +34,7 @@ export async function loadRouting(conversation: string, again = false): Promise<
 }
 
 /** The record of the routed task a message carries, by its request. */
-export function routedOf(state: RoutingState, conversation: string | undefined, request: string | undefined): RoutingRecord | undefined {
+function routedOf(state: RoutingState, conversation: string | undefined, request: string | undefined): RoutingRecord | undefined {
   if (!conversation || !request) return undefined
   return state.byConversation[conversation]?.find((record) => routedAt(record, conversation, request))
 }

@@ -3,40 +3,23 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { parse, type ParseError } from "jsonc-parser"
 import { z } from "zod"
+import { OPENCODE_VOCABULARY, type NativeTool } from "@mako/sessions/harnesses"
 import { hostLog } from "../../base/host-log.js"
 import { publishFile } from "../../base/published-files.js"
+import { BUILD_HOOK_SECONDS, buildWaitUrl } from "../../contracts/build-gate.js"
 
 /** How much of one session's requests the plugin records before it stops: its trace then says so. */
 export const RECORD_BYTES = 8_000_000
 export const OPENCODE_CALL_PLUGIN_ID = "mako-calls"
+/** OpenCode's shell tool by each of its names, whose calls may wait for a build slot. */
+export const OPENCODE_SHELL_TOOLS: readonly string[] = Object.entries<NativeTool>(OPENCODE_VOCABULARY.tools).flatMap(([name, tool]) => tool.kind === "shell" ? [name, ...tool.aliases ?? []] : [])
+const OPENCODE_SHELLS = JSON.stringify(OPENCODE_SHELL_TOOLS)
 
 /**
- * Mako's OpenCode plugin. For native calls, each tool call is posted to the
- * conversation server's gate (`/calls/pre`, `/calls/post`) in Claude Code's
- * hook shape. A deny is thrown, which the model reads as the call's error
- * result, and the call never runs, before OpenCode asks anyone; a note is
- * appended to the result. Proven on 2.2.3 and 2.1.4 against a scripted
- * model (2026-11-03). A gate that doesn't answer leaves the call as it was.
- *
- * For what the model saw, it records each request OpenCode prepares for its model: the `context` session hook a turn's
- * request passes through, and `compaction`'s (2.4.4 on). One line per request, in a private folder on this computer
- * (`requests`): the system blocks and tool list when they change, the model and agent, its token limit, how many
- * messages it carried, the words after the last answer, and the cuts OpenCode marked in a tool's output since. A
- * session's file stops at RECORD_BYTES. A build without session hooks records nothing, and its calls are gated as before.
+ * The plugins' recorder of what the model saw: `record(folder, kind, request)` appends one line for a request to its
+ * session's file in `folder`, as `PLUGIN_SOURCE` describes. Shared with the pool's plugin (`pool-plugin.ts`).
  */
-const PLUGIN_SOURCE = `import { appendFile, mkdir } from "node:fs/promises"
-import { join } from "node:path"
-
-const post = async (url, token, body) => {
-  try {
-    const response = await fetch(url, { method: "POST", headers: { authorization: \`Bearer \${token}\`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(8000) })
-    return response.ok ? await response.json() : {}
-  } catch {
-    return {}
-  }
-}
-
-const RECORD_BYTES = ${RECORD_BYTES}
+export const OPENCODE_REQUEST_RECORDER = `const RECORD_BYTES = ${RECORD_BYTES}
 const CUT = /\\[[^\\]]{0,200}\\bcut\\b[^\\]]{0,200}full output (?:saved to|could not be saved)[^\\]]{0,400}\\]/g
 const sessions = new Map()
 const textOf = (content) => typeof content === "string" ? content
@@ -65,7 +48,37 @@ const record = (folder, kind, request) => {
   if (session.bytes >= RECORD_BYTES) text += JSON.stringify({ at: Date.now(), kind: "stopped" }) + "\\n"
   session.writing = session.writing.then(() => appendFile(join(folder, id + ".jsonl"), text, { mode: 0o600 })).catch(() => {})
 }
+`
 
+/**
+ * Mako's OpenCode plugin. For native calls, each tool call is posted to the
+ * conversation server's gate (`/calls/pre`, `/calls/post`) in Claude Code's
+ * hook shape. A deny is thrown, which the model reads as the call's error
+ * result, and the call never runs, before OpenCode asks anyone; a note is
+ * appended to the result. Proven on 2.2.3 and 2.1.4 against a scripted
+ * model (2026-11-03). A gate that doesn't answer leaves the call as it was.
+ * The shell's call may be held while a build waits for its slot (`BuildGate`),
+ * which OpenCode awaits without a timeout of its own: the plugin's is the bound.
+ *
+ * For what the model saw, it records each request OpenCode prepares for its model: the `context` session hook a turn's
+ * request passes through, and `compaction`'s (2.4.4 on). One line per request, in a private folder on this computer
+ * (`requests`): the system blocks and tool list when they change, the model and agent, its token limit, how many
+ * messages it carried, the words after the last answer, and the cuts OpenCode marked in a tool's output since. A
+ * session's file stops at RECORD_BYTES. A build without session hooks records nothing, and its calls are gated as before.
+ */
+const PLUGIN_SOURCE = `import { appendFile, mkdir } from "node:fs/promises"
+import { join } from "node:path"
+
+const post = async (url, token, body, seconds = 8) => {
+  try {
+    const response = await fetch(url, { method: "POST", headers: { authorization: \`Bearer \${token}\`, "content-type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(seconds * 1000) })
+    return response.ok ? await response.json() : {}
+  } catch {
+    return {}
+  }
+}
+
+${OPENCODE_REQUEST_RECORDER}
 export default {
   id: "${OPENCODE_CALL_PLUGIN_ID}",
   async setup(context) {
@@ -81,7 +94,9 @@ export default {
     }
     if (!url) return
     await context.tool.hook("execute.before", async (call) => {
-      const answer = await post(\`\${url}/pre\`, token, { tool_name: call.tool, tool_input: call.input })
+      // The shell's call may be held while a build waits for room on the machine: it says how long, and waits that long.
+      const shell = ${OPENCODE_SHELLS}.includes(call.tool)
+      const answer = await post(shell ? \`\${url}/pre${buildWaitUrl("")}\` : \`\${url}/pre\`, token, { tool_name: call.tool, tool_input: call.input }, shell ? ${BUILD_HOOK_SECONDS} : 8)
       const output = answer && answer.hookSpecificOutput
       if (output && output.permissionDecision === "deny" && output.permissionDecisionReason) throw new Error(output.permissionDecisionReason)
     })

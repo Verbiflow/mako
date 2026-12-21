@@ -64,7 +64,7 @@ function outputLimitError(): UtilityModelError {
 }
 
 /** Names the failing field, never the model's text, so the message stays safe to show and log. */
-export function describeStructuredFailure(error: NoObjectGeneratedError): string {
+function describeStructuredFailure(error: NoObjectGeneratedError): string {
   const cause = error.cause
   if (TypeValidationError.isInstance(cause)) {
     // SAFETY: Output.object validates with the zod schema passed to completeUtilityText, so a
@@ -85,7 +85,7 @@ export function describeStructuredFailure(error: NoObjectGeneratedError): string
  * uncached input apart from what the cache supplied or stored. `undefined`
  * when the provider reported none.
  */
-export function utilityTokens(usage: LanguageModelUsage): TokenCounts | undefined {
+function utilityTokens(usage: LanguageModelUsage): TokenCounts | undefined {
   if (usage.inputTokens === undefined && usage.outputTokens === undefined) return undefined
   const cacheRead = usage.inputTokenDetails.cacheReadTokens ?? 0
   const cacheWrite = usage.inputTokenDetails.cacheWriteTokens ?? 0

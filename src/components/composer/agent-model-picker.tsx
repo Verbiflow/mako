@@ -67,7 +67,7 @@ import { descriptorFor } from "@/state/descriptors"
 import { useRunPlace } from "@/state/run-place"
 import { CodePiece } from "@/components/ui/code-piece"
 import { cloudStartCode, meterBarCode } from "@/desk/pieces"
-import { formatTokens } from "@/lib/format"
+import { formatTokens, upperFirst } from "@/lib/format"
 import { accountQuota, modelPrice, modelQuota, quotaLow, quotaWords, type ModelQuota } from "@/lib/model-readings"
 import { rankModels } from "./model-rank"
 import { cn } from "@/lib/utils"
@@ -1098,7 +1098,7 @@ function TriggerAccount({ harness }: { harness: string }) {
 /** "work@example.com · Team": an account as the person knows it and, where it's known, its plan. */
 function accountWithPlan(account: ProviderAccount, usage: AccountUsage | undefined, peers: readonly ProviderAccount[] = []): string {
   const raw = account.plan ?? (usage && "plan" in usage ? usage.plan : undefined)
-  const plan = raw && planWord(raw)
+  const plan = raw && upperFirst(raw)
   const label = accountLabel({ ...account, ...(plan && { plan }) }, peers)
   return plan && !label.endsWith(` · ${plan}`) ? `${label} · ${plan}` : label
 }
@@ -1115,10 +1115,6 @@ function roomWords(quota: ModelQuota, now: number): ReactNode {
       {(meter) => <>{words} · <meter.WindowResets window={quota.window} now={now} /></>}
     </CodePiece>
   )
-}
-
-function planWord(plan: string): string {
-  return plan.charAt(0).toUpperCase() + plan.slice(1)
 }
 
 /**

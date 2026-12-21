@@ -99,7 +99,7 @@ export interface HarnessVersions {
 }
 
 /** Where an installed version stands against its harness's declaration. */
-export const VersionStandingSchema = z.enum([
+const VersionStandingSchema = z.enum([
   /** Older than Mako's client speaks: the one case that stops a session. */
   "below-oldest",
   /** From `oldest` up to `tested`: runs, and Update is offered. */
@@ -108,7 +108,7 @@ export const VersionStandingSchema = z.enum([
   /** Newer than Mako has tested: runs, with no warning anywhere but a quiet line in Settings. */
   "newer",
 ])
-export type VersionStanding = z.infer<typeof VersionStandingSchema>
+type VersionStanding = z.infer<typeof VersionStandingSchema>
 
 /** What the window reads of a runtime's declaration, beside its reading. Absent when the version is unreadable. */
 export const RuntimeVersionsSchema = z.lazy(() => z.object({
@@ -118,7 +118,7 @@ export const RuntimeVersionsSchema = z.lazy(() => z.object({
   /** Each shared feature this installation is too old for, with the version it needs. */
   needs: z.record(z.string(), z.string()).optional(),
 }))
-export type RuntimeVersions = z.infer<typeof RuntimeVersionsSchema>
+type RuntimeVersions = z.infer<typeof RuntimeVersionsSchema>
 
 /**
  * Where `installed` stands. `belowOldest` replaces the ordinal comparison

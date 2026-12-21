@@ -1,5 +1,6 @@
 import { z } from "zod"
-import { problemType, type Actor, type Operation, type Reply, type Target } from "./envelope.js"
+import type { Actor, Operation, Reply, Target } from "./envelope.js"
+import { deviceControlReply } from "./device-control.js"
 import { Payload } from "./payload.js"
 import { callDigest } from "./device-trust.js"
 import { treeNoticeEdgeKey, treeEdgeNoticeKey, type TreeEdge } from "./tree-notices.js"
@@ -166,32 +167,10 @@ export function apexFinCallOperation(call: ApexFinCall, options: { id: string; t
 }
 
 /**
- * The Fin's host's reply as the account answers the machine: its value, or why not. A device that isn't connected is
- * `offline`; one whose host has no such call is `unsupported`; a failure the host itself answered (`failed`: its call
- * threw) is `failed`, with the host's own sentence, whatever outcome it was sent with; a failure whose outcome isn't
- * known otherwise (the link or the host went) is `lost`.
+ * The Fin's host's reply as the account answers the machine: read as a cloud Thread's device control reads its
+ * device's (`deviceControlReply`). Both relay a host call to a device, and refuse it in the same words.
  */
-export function apexFinCallReply(reply: Reply | undefined): ApexFinCallAnswer {
-  if (!reply) return { ok: false, reason: "lost" }
-  if (reply.ok) {
-    if (reply.value === undefined) return { ok: true }
-    try {
-      return { ok: true, value: reply.value.decode() }
-    } catch {
-      return { ok: false, reason: "failed", why: "Its host answered something that isn't JSON." }
-    }
-  }
-  const { outcome, detail, title } = reply.problem
-  const type = problemType(reply.problem)
-  const why = (detail ?? title).slice(0, 2_000)
-  if (type === "owner-unavailable" && outcome === "not-applied") return { ok: false, reason: "offline", why }
-  if (type === "not-found") return { ok: false, reason: "unsupported", why }
-  // A host's thrown error goes out as `failed` with outcome `unknown` (`hostFailure`): it answered, so its sentence is the answer.
-  if (type === "failed") return { ok: false, reason: "failed", why }
-  if (outcome === "unknown") return { ok: false, reason: "lost", why }
-  if (type === "forbidden") return { ok: false, reason: "forbidden", why }
-  return { ok: false, reason: "failed", why }
-}
+export const apexFinCallReply: (reply: Reply | undefined) => ApexFinCallAnswer = deviceControlReply
 
 /** Where a cloud machine's host posts its Apex's operation on a Fin it placed in the cloud (`ApexCloudFinCall`). */
 export function machineCloudFinCallPath(machine: string): string {

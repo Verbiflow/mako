@@ -1,8 +1,7 @@
 # Mako Control package boundaries
 
 Accepted 2026-09-23: reusable Node packages plus composable CLIs. Session search
-is out of scope at the user's request. Progress belongs to
-[LC-28](local-control-map.md#lc-28--reusable-packages-and-public-entrypoints).
+is out of scope.
 
 ## Ownership
 
@@ -63,9 +62,7 @@ exclude declaration maps, build caches, source/tests, Python bytecode, browsers 
 encoders. Both packages declare Node >=24 and Elastic-2.0 licensing. No registry
 publication or license change is implied.
 
-Current measurements and Linux acceptance are recorded in
-[the extraction evidence](local-control-package-evidence.md). Archive
-bytes exclude installed dependencies and platform tools. Do not interpret a
+Archive bytes exclude installed dependencies and platform tools. Do not interpret a
 small JavaScript archive as a small Chromium/desktop image.
 
 Publication, a newly installed desktop/Aside handoff, the latest native x64 job,

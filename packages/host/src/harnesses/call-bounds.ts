@@ -36,7 +36,7 @@ const MAX_FILES = 8
  * keeps whole, or not a file). Synchronous: a hook answers before the tool
  * runs, and a file this size reads in well under a millisecond.
  */
-export function fileRef(path: string): ContentRef | null | undefined {
+function fileRef(path: string): ContentRef | null | undefined {
   let fd: number
   try {
     fd = openSync(path, "r")

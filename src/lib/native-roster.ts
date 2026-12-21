@@ -1,4 +1,5 @@
 import type { NativeAgent, NativeAgentRoster } from "@/lib/types"
+import { sameSerialized } from "@/lib/kept-entries"
 
 /**
  * Keeps each roster entry's identity when a batch resends it unchanged.
@@ -19,13 +20,9 @@ export function reconcileRoster(
   let same = previous.agents.length === next.agents.length && previous.limited === next.limited
   const agents = next.agents.map((agent, index) => {
     const kept = held.get(`${agent.bindingId}\0${agent.nativeId}`)
-    const reused = kept && kept.observedAt === agent.observedAt && sameEntry(kept, agent) ? kept : agent
+    const reused = kept && kept.observedAt === agent.observedAt && sameSerialized(kept, agent) ? kept : agent
     if (reused !== previous.agents[index]) same = false
     return reused
   })
   return same ? previous : { ...next, agents }
-}
-
-function sameEntry(left: NativeAgent, right: NativeAgent): boolean {
-  return JSON.stringify(left) === JSON.stringify(right)
 }

@@ -36,7 +36,7 @@ import { localWords } from "@mako/protocol/computer-words"
  */
 
 /** Where a writer version is known from: its records, Mako seeing it run, a log line naming the session, or the only install there was while it was written. */
-export const WriterSourceSchema = z.enum(["record", "observed", "log", "install"])
+const WriterSourceSchema = z.enum(["record", "observed", "log", "install"])
 export type WriterSource = z.infer<typeof WriterSourceSchema>
 
 export const RecordWriterSchema = z.lazy(() => z.object({ version: z.string(), source: WriterSourceSchema }))
@@ -47,7 +47,7 @@ export type RecordWriter = z.infer<typeof RecordWriterSchema>
  * whose records state none and that Mako never saw run: read once by the
  * backfill's pass (`fillWriters`), never guessed.
  */
-export const WriterEvidenceSchema = z.lazy(() => z.object({
+const WriterEvidenceSchema = z.lazy(() => z.object({
   /** `log` and `install` name versions; `range` bounds them; `unknown` found nothing that does. */
   source: z.enum(["log", "install", "range", "unknown"]),
   versions: z.array(z.string()).optional(),
@@ -246,7 +246,7 @@ export type InstalledReading = z.infer<typeof InstalledReadingSchema>
  *   unchanged since. Anything else is `unproven`, and gated.
  * - An install whose version can't be read blocks nothing.
  */
-export type RestoreGate =
+type RestoreGate =
   | { kind: "same-or-newer"; wrote?: RecordWriter; installed: string; why: "writer" | "range" | "install predates the session" | "interchangeable" | "only Mako's launches wrote it since" | "no newer install of the person's" }
   | { kind: "older"; wrote: RecordWriter; installed: string; line?: string; reader?: string }
   /** `installed` null: the program the records are of (`line`) isn't installed here. */

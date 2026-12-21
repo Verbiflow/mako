@@ -29,12 +29,6 @@ export async function fileContentType(
   return fileMimeTypeForPath(path)
 }
 
-export async function fileMedia(
-  path: string,
-  head: Buffer
-): Promise<MediaType | undefined> {
-  return mediaForContentType(await fileContentType(path, head))
-}
 export function mediaForContentType(
   mimeType: string | undefined
 ): MediaType | undefined {

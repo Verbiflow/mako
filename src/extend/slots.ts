@@ -16,7 +16,7 @@ import type { ToolIdentity, ToolKind } from "@mako/sessions/tool-identity"
 /** A slot whose contributions receive nothing from the render site. */
 export type NoProps = Record<never, never>
 
-export interface RailSessionSlotProps {
+interface RailSessionSlotProps {
   session: SessionSummary
   active: boolean
 }
@@ -25,7 +25,7 @@ export interface SessionMetaSlotProps {
   meta: SessionMeta | undefined
 }
 
-export interface TranscriptTurnSlotProps {
+interface TranscriptTurnSlotProps {
   message: ChatMessage
 }
 
@@ -35,7 +35,7 @@ export interface ComposerControlSlotProps extends SessionMetaSlotProps {
   dismiss?: () => void
 }
 
-export interface ChangedFileSlotProps {
+interface ChangedFileSlotProps {
   file: GitFile
 }
 

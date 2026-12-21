@@ -33,7 +33,7 @@ export function DeviceSignInAnchor({ device, harness, children }: { device: stri
  * the field for what the page hands back, which goes to the device: the code it shows, or the address the browser
  * ended on, since the harness listening for it runs there, not here.
  */
-export function DeviceSignInCard({ signIn }: { signIn: DeviceSignIn }) {
+function DeviceSignInCard({ signIn }: { signIn: DeviceSignIn }) {
   const label = harnessLabel(signIn.harness)
   const { device, harness, name } = signIn
   if (signIn.phase === "failed")

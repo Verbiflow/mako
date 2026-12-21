@@ -7,7 +7,7 @@ import type { LiveSteering } from "@/lib/types"
  * (into it), as the person's Settings › General choice says (`steerOnEnter`, the one the desk's Enter follows) and
  * only where the harness can take a message mid-turn; ✓ while a queued message is being edited in the field.
  */
-export type SendKind = "send" | "queue" | "steer" | "stop" | "update"
+type SendKind = "send" | "queue" | "steer" | "stop" | "update"
 
 export interface SendPresentation {
   kind: SendKind

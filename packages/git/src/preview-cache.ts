@@ -5,7 +5,7 @@ const CACHE_BYTES = 64 * 1024 * 1024
 /** One preview may take at most this share, so a huge file can't empty the cache. */
 const ENTRY_BYTES = CACHE_BYTES / 8
 
-export interface KeptPreview {
+interface KeptPreview {
   preview: Preview
   bytes: number
   path: string
