@@ -3,6 +3,7 @@ export { harnessStores, harnessScratch, sessionFolders, sessionIds, outsideFolde
 import { locate, type Git } from "@mako/git"
 import type { ContentRef, ExactBounds, MakoWrite, MakoWriting, PathMap, ThreadFileHistory } from "@mako/protocol"
 import type { ChildSource } from "@mako/sessions"
+import type { PortAddress } from "../contracts/watcher-child.js"
 import type { ToolEffects } from "@mako/sessions/tool-effects"
 import { randomUUID } from "node:crypto"
 import { realpathSync } from "node:fs"
@@ -112,6 +113,8 @@ export interface AttributionDeps {
   deliveryLagMs?(): number
   /** HEAD moving in a Git folder outside the checkout (a linked worktree's). */
   watchGitDir?(folder: string, moved: () => void): { close(): void }
+  /** Has the watcher child connect to the journal's writer at `at` and answer it there, off this thread (`ChildWatchBackend.serve`), until closed. */
+  watcherPort?(at: PortAddress): { close(): void }
   jobs: HostJobs
   /** Folders whose churn is never a Thread's work: the harnesses' stores. Asked again as sessions appear. */
   stores(): readonly string[]
@@ -121,6 +124,8 @@ export interface AttributionDeps {
   session(conversationId: string): { cwd?: string; harness?: string; record?: string } | undefined
   /** The harnesses' records of a session's child agents, and opening one. */
   children?: ChildSource
+  /** Where the catalog's reader listens, while it's a process of its own: the writer reads those records there itself. */
+  reader?(): string | undefined
   /**
    * Every catalogued session on this device, with this host's Thread for it:
    * whose records backfill reads, whose churn a turn's footprint leaves out.
@@ -287,7 +292,7 @@ export async function openAttribution(deps: AttributionDeps): Promise<Attributio
   let activeFile = journalFile
   const writer = new AttributionWriter(deps, {
     dataRoot: deps.dataRoot, userRoot: deps.userRoot, defaultDataRoot: deps.defaultDataRoot, label: deps.label, hostPid: process.pid,
-    home, temporary, own, history: Boolean(deps.history), children: Boolean(deps.children), catalogued: Boolean(deps.catalogued), running: Boolean(deps.running),
+    home, temporary, own, history: Boolean(deps.history), children: Boolean(deps.children), catalogued: Boolean(deps.catalogued), running: Boolean(deps.running), heads: Boolean(deps.watchGitDir), watcherPort: Boolean(deps.watcherPort),
   }, {
     applied: () => sharing.journal?.applied() ?? Promise.resolve(),
     readBack: (result) => {

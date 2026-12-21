@@ -1,17 +1,24 @@
 import type { z } from "zod"
+import { setTimeout as delay } from "node:timers/promises"
 import { parentPort } from "node:worker_threads"
 import { followHostLog, hostLog } from "../base/host-log.js"
 import { exitWhenStopped } from "../base/worker-stop.js"
 import { openWriter } from "./writer-runtime.js"
-import { Git } from "@mako/git"
-import { gitRepository } from "./ports.js"
-import { applyContextChange, ToWriterSchema, WriterContextChangeSchema, WriterRepositorySchema, WriterBooleanSchema, WriterVoidSchema, WriterHistoryMarkSchema, WriterHistorySchema, WriterChildrenSchema, WriterThreadSchema, type WriterHostReply, type FromWriter, type WriterHostRequest, type WriterPorts, type WriterContext, type HeldContext } from "./writer-protocol.js"
+import { Git, locate } from "@mako/git"
+import { gitRepository, type SystemHistory } from "./ports.js"
+import { kept } from "../base/path-style.js"
+import { WatcherPort } from "./watcher-port.js"
+import { CatalogPort } from "./catalog-port.js"
+import { applyContextChange, ToWriterSchema, WriterContextChangeSchema, WriterBooleanSchema, WriterVoidSchema, WriterHistoryMarkSchema, WriterHistorySchema, WriterChildrenSchema, WriterThreadSchema, type WriterHostReply, type ToWriter, type FromWriter, type WriterHostRequest, type WriterPorts, type WriterContext, type HeldContext } from "./writer-protocol.js"
 
-interface WriterExecution { next: number; lag: number; closed: boolean; opening?: ReturnType<typeof openWriter>; stopping?: Promise<void> }
+interface WriterExecution { next: number; lag: number; closed: boolean; watcher?: WatcherPort; catalog?: CatalogPort; opening?: ReturnType<typeof openWriter>; stopping?: Promise<void> }
 /** The host's context as held here, and the ask for it under way. */
 interface ContextAsk { held: HeldContext; asking?: Promise<WriterContext>; at: number }
 /** The host's context is asked again behind what's held at most this often. */
 const CONTEXT_FRESH_MS = 1_000
+/** What's held from longer ago than this is asked again first, but waited for only this long: a quiet writer's may be from before the catalog was read. */
+const CONTEXT_OLD_MS = 30_000
+const CONTEXT_WAIT_MS = 250
 /** How long the owner waits on any one ask of the host. */
 const ASK_MS = 30_000
 /** An ask the host answered slower than this is counted, and said at most once a `SLOW_LOG_MS`. */
@@ -37,6 +44,27 @@ class SlowAsks {
     hostLog("attribution", "the host was slow to answer the writing owner", { asks })
   }
 }
+type HostEvent = Extract<ToWriter, { type: "event" }>
+interface Watching { readonly ready: Promise<void>; close(): void }
+interface HeldWatch { watch?: Watching; closed: boolean }
+
+/**
+ * A watch over the writer's own line to the watcher child, or through the host where there is none or the child doesn't
+ * come (back). `missed` is told once the host's took over from one that was heard before.
+ */
+function ownOrHost(own: (lost: () => void) => Watching | undefined, host: () => Watching, missed: () => void): Watching {
+  const held: HeldWatch = { closed: false }
+  const relay = (): Promise<void> => {
+    if (held.closed) return Promise.resolve()
+    held.watch = host()
+    return held.watch.ready
+  }
+  held.watch = own(() => { void relay().then(missed, missed) })
+  const ready = held.watch ? held.watch.ready.catch(relay) : relay()
+  // A watch of HEAD that couldn't start has nobody waiting on it.
+  ready.catch(() => {})
+  return { ready, close() { held.closed = true; held.watch?.close() } }
+}
 interface HostPending { resolve(reply: WriterHostReply): void; reject(error: Error): void; timer: NodeJS.Timeout }
 
 function disconnect(): void { parentPort?.close() }
@@ -46,7 +74,7 @@ async function main(): Promise<void> {
   if (!parentPort) throw new Error("The attribution writer needs its host message port.")
   const port = parentPort
   const pending = new Map<number, HostPending>()
-  const subscriptions = new Map<number, (event: Extract<ReturnType<typeof ToWriterSchema.parse>, { type: "event" }>) => void>()
+  const subscriptions = new Map<number, (event: HostEvent) => void>()
   const state: WriterExecution = { next: 0, lag: 0, closed: false }
   const slowAsks = new SlowAsks()
   const gitStop = new AbortController()
@@ -88,46 +116,67 @@ async function main(): Promise<void> {
   })()
   // Once told, what's held answers at once and is asked again behind it, at most once a `CONTEXT_FRESH_MS`: a flush
   // asked before its write, and on 2026-11-18 one-file writes took 1.6-2 s, each the host's loop held as long.
-  const askContext = (): Promise<WriterContext> => {
-    if (!context.held.version) return refreshContext()
-    if (!context.asking && Date.now() - context.at >= CONTEXT_FRESH_MS) void refreshContext().catch(() => {})
-    return Promise.resolve(context.held.context)
+  const askContext = async (latest = false): Promise<WriterContext> => {
+    if (latest || !context.held.version) return refreshContext()
+    const age = Date.now() - context.at
+    if (age < CONTEXT_FRESH_MS) return context.held.context
+    const asked = refreshContext().catch(() => {})
+    if (age >= CONTEXT_OLD_MS) await Promise.race([asked, delay(CONTEXT_WAIT_MS, undefined, { ref: false })])
+    return context.held.context
+  }
+  const heads = { on: false }
+  /** A watch through the host, on its thread. */
+  const hostWatch = (kind: "watch" | "watch-head", root: string, heard: (event: HostEvent) => void): Watching => {
+    const id = ++state.next
+    subscriptions.set(id, heard)
+    const ready = ask({ kind, root, subscription: id }, WriterBooleanSchema).then(found => {
+      if (!found) throw new Error("The host couldn't watch an attribution root.")
+    })
+    ready.catch(() => unwatch(id))
+    return { ready, close: () => unwatch(id) }
   }
   const ports: WriterPorts = {
     context: askContext,
     readBack: result => { void send({ type: "read-back", result }).catch(() => {}) },
     settledThrough: through => { void send({ type: "settled", through }).catch(() => {}) },
-    deliveryLagMs: () => state.lag,
+    deliveryLagMs: () => state.watcher?.lagMs() ?? state.lag,
     async repository(root) {
-      // The host says whether `root` is a repository and watches its Git folder; Git itself runs from here, never through
-      // the host's thread: a flush waited on it for `check-ignore`, `ls-files` and `cat-file` (stats of 4 files took
-      // 4.4 s, and a `check-ignore` queued 9.4 s behind the host's own Git, on 2026-11-18).
-      const found = await ask({ kind: "repository", root }, WriterRepositorySchema)
-      if (!found) return null
+      // Git runs from here, never through the host's thread: a flush waited on it for `check-ignore`, `ls-files` and
+      // `cat-file` (stats of 4 files took 4.4 s, and a `check-ignore` queued 9.4 s behind the host's own Git, on
+      // 2026-11-18).
+      const found = await locate(git, root).catch(() => null)
+      // Git names a Windows folder its own way (`C:/site`); the record keeps it as Windows does.
+      if (!found || kept(found.root) !== kept(root)) return null
       const own = gitRepository(git, root)
       return {
         head: own.head, inventory: own.inventory, ignored: own.ignored, read: own.read, changed: own.changed,
         ...(own.ignoredEntries && { ignoredEntries: own.ignoredEntries }),
-        ...(found.watchHead && { watchHead: (moved: () => void) => {
-          const id = ++state.next
-          subscriptions.set(id, () => moved())
-          void ask({ kind: "watch-head", root, subscription: id }, WriterBooleanSchema).catch(() => unwatch(id))
-          return { close: () => unwatch(id) }
-        } }),
+        ...(heads.on && { watchHead: (moved: () => void) => ownOrHost(
+          (lost) => state.watcher?.head(root, moved, lost),
+          () => hostWatch("watch-head", root, () => moved()),
+          moved,
+        ) }),
       }
     },
-    watch(root, changed, gone, dropped) {
-      const id = ++state.next
-      subscriptions.set(id, event => {
+    watch: (root, changed, gone, dropped) => ownOrHost(
+      (lost) => state.watcher?.tree(root, { changed, gone, dropped }, lost),
+      () => hostWatch("watch", root, event => {
         if (event.event === "changed") changed(event.paths ?? [])
         else if (event.event === "gone") gone()
         else if (event.event === "dropped" && event.why) dropped(event.why)
-      })
-      const ready = ask({ kind: "watch", root, subscription: id }, WriterBooleanSchema).then(found => {
-        if (!found) throw new Error("The host couldn't watch an attribution root.")
-      })
-      return { ready, close: () => unwatch(id) }
-    },
+      }),
+      () => dropped("dropped"),
+    ),
+  }
+  /** Listen for the watcher child, and have the host send it here. Without it, or with a host that has none to send, every watch goes through the host. */
+  const openWatcherPort = async (): Promise<void> => {
+    try {
+      const watcher = await WatcherPort.open()
+      state.watcher = watcher
+      void ask({ kind: "watcher-port", at: watcher.at }, WriterBooleanSchema).then(sent => { if (!sent) watcher.close() }, () => {})
+    } catch (error) {
+      hostLog("attribution", "the writer couldn't listen for the watcher; its watches go through the host", { error: error instanceof Error ? error.message : String(error) })
+    }
   }
   const stop = (): Promise<void> => {
     state.stopping ??= (async () => {
@@ -138,7 +187,7 @@ async function main(): Promise<void> {
       pending.clear()
       subscriptions.clear()
       try { await (await state.opening)?.close() }
-      finally { unlog() }
+      finally { state.watcher?.close(); state.catalog?.close(); unlog() }
     })()
     return state.stopping
   }
@@ -165,9 +214,22 @@ async function main(): Promise<void> {
       case "start": {
         if (state.opening) return
         const settings = input.settings
-        if (settings.history) ports.history = { mark: () => ask({ kind: "history-mark" }, WriterHistoryMarkSchema), since: (mark, roots, options) => ask({ kind: "history-since", mark, roots: [...roots], options: options ? { ignore: options.ignore ? [...options.ignore] : undefined, exclude: options.exclude ? [...options.exclude] : undefined } : undefined }, WriterHistorySchema) }
-        if (settings.children) ports.children = { children: path => ask({ kind: "children", path }, WriterChildrenSchema), open: path => ask({ kind: "open", path }, WriterThreadSchema) }
-        state.opening = openWriter(settings, ports)
+        // Held before the first flush needs it, which would otherwise wait on a busy host.
+        void refreshContext().catch(() => {})
+        heads.on = settings.heads
+        if (settings.history) {
+          const host: SystemHistory = {
+            mark: () => ask({ kind: "history-mark" }, WriterHistoryMarkSchema),
+            since: (mark, roots, options) => ask({ kind: "history-since", mark, roots: [...roots], options: options ? { ignore: options.ignore ? [...options.ignore] : undefined, exclude: options.exclude ? [...options.exclude] : undefined } : undefined }, WriterHistorySchema),
+          }
+          const own = () => state.watcher?.history() ?? host
+          ports.history = { mark: () => own().mark(), since: (...asked) => own().since(...asked) }
+        }
+        if (settings.children) {
+          const host = { children: (path: string) => ask({ kind: "children", path }, WriterChildrenSchema), open: (path: string) => ask({ kind: "open", path }, WriterThreadSchema) }
+          ports.children = state.catalog = new CatalogPort(() => context.held.context.reader, host)
+        }
+        state.opening = (settings.watcherPort ? openWatcherPort() : Promise.resolve()).then(() => openWriter(settings, ports))
         void state.opening.then(
           async writer => {
             const publication = { queued: false }

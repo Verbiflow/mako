@@ -126,7 +126,7 @@ export async function openWriter(settings: WriterSettings, ports: WriterPorts) {
     const positions = new Map((sharing.journal?.followers() ?? []).flatMap(follower => [...follower.placed]))
     return sessions.map(session => { const position = !session.threadId && positions.get(session.path); return position ? { ...session, threadId: position.thread, sessionId: position.session } : session })
   }
-  const catalogued = async () => placed((await ports.context()).sessions)
+  const catalogued = async (latest?: boolean) => placed((await ports.context(latest)).sessions)
   let outsiders: { at: number; reading: Promise<readonly { folder: string; why: string }[]> } | undefined
   const outsider = async (path: string, root: string) => {
     const now = Date.now()
@@ -174,7 +174,7 @@ export async function openWriter(settings: WriterSettings, ports: WriterPorts) {
       },
     )
     const backfill = ports.children && settings.catalogued ? new Backfill({
-      sessions: catalogued,
+      sessions: () => catalogued(true),
       records: ports.children,
       unsure: (where) => tracker.unsureFiles(where),
       reconcile: (calls) => tracker.reconcile(calls),
