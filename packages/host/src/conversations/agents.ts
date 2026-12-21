@@ -6766,6 +6766,10 @@ export class Agents implements AgentOperations, ConversationChildren {
     // The turn it was asked about leads: a turn that only answered the ask adds nothing its Apex needs.
     const text = (asked ? this.deps.live.turnReply(conversation, asked.id)?.text.trim() ?? "" : "") || reply.text.trim() || (said && ended.status === "completed" ? said.summary.trim() : "")
     if (ended.status === "completed" && ended.notification) return this.childMoved(edge, false)
+    // A turn stopped for the message that takes its place (`agents_send` with interrupt, or the person's) is no failure,
+    // and one that said what it waits on hasn't stopped short while a message waits to start it: the Fin goes on, and
+    // that turn's own end is the news. Told of a failure or a stop, a lead sent the same work again and it was done twice.
+    if ((ended.status === "interrupted" || (ended.status === "completed" && word?.status === "progress")) && this.goesOn(conversation, ended.id)) return this.childMoved(edge, false)
     // Before its end is written for it, the Fin is asked once to report: its harness asked already where it asks before
     // a turn ends (`finStop`), else Mako's note does, as its next turn.
     if (ask && this.deps.reportAsks !== false && ended.status === "completed" && !asked && this.askToReport(edge, conversation, ended)) return
@@ -6786,9 +6790,6 @@ export class Agents implements AgentOperations, ConversationChildren {
         at: this.now(),
       })
     }
-    // A turn stopped for the message that takes its place (`agents_send` with interrupt, or the person's) is no failure:
-    // the Fin is on that work already, whose own end is the news. Told it had failed, a lead sent the same work again.
-    if (ended.status === "interrupted" && this.goesOn(conversation, ended.id)) return this.childMoved(edge, false)
     const done = ended.status === "completed" && text.length > 0
     this.keepReport(edge, {
       id: `report:${edge.child}:${request}`,
