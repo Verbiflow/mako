@@ -2941,7 +2941,7 @@ const TransferDueSchema = z.lazy(() => z.array(z.object({ state: z.object({ kind
  * journal's whole metadata, its model options put back, for these. A native or reconciling recovery is kept as
  * `pendingCompactionRecovery` (`controlRow`), which the control's schema reads back as the recovery.
  */
-function settlementFacts(db: DatabaseSync): { cwd: string; busy: boolean } {
+function settlementFacts(db: DatabaseSync) {
   const row = db.prepare(`SELECT json_extract(value, '$.session.cwd') AS cwd, json_extract(value, '$.session.status') AS status,
     json_array_length(value, '$.control.questions') AS questions, coalesce(json_extract(value, '$.control.pendingCompactionRecovery'), json_extract(value, '$.control.compactionRecovery')) AS recovery,
     json_extract(value, '$.control.transfers') AS transfers FROM metadata WHERE id=1`).get()
