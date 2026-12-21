@@ -2176,6 +2176,40 @@ test("the model and reasoning on a new Session reach both hosts through live-sta
   }
 })
 
+test("a cloud Thread whose files were cancelled is the one the next start in its repository uses", async t => {
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  const made: string[] = []
+  t.mock.method(gateway, "rest", async (method: string, path: string, body: { threadId: string }) => {
+    assert.deepEqual([method, path], ["POST", "/v1/threads"])
+    made.push(body.threadId)
+  })
+  const booted: string[] = []
+  let started = 0
+  t.mock.method(gateway.session, "call", async (operation: Operation): Promise<Reply> => {
+    if (operation.op === "host.boot") booted.push(z.object({ threadId: z.string() }).parse(operation.target).threadId)
+    else started += 1
+    const answer = operation.op === "host.boot" ? { activeTabId: "a", tabs: [{ id: "a", session: { meta: { cwd: "/demo" } } }] } : { threadId: "demo" }
+    return { v: 1, id: operation.id, ok: true, value: Payload.encoded(encodeRuntimeValue(answer)!) }
+  })
+  try {
+    const start = { harness: "example", tuning: undefined, mode: undefined, message: { text: "Look at this", attachments: [] }, repository: typedRepository("example/demo")! }
+    const cancelled = async () => { throw new DOMException("Cancelled", "AbortError") }
+    await assert.rejects(startInCloud(gateway, uuid(1), { ...start, files: cancelled }, () => undefined), { name: "AbortError" })
+    await assert.rejects(startInCloud(gateway, uuid(1), { ...start, files: cancelled }, () => undefined), { name: "AbortError" })
+    const went = await startInCloud(gateway, uuid(1), { ...start, files: async () => [] }, () => undefined)
+    assert.deepEqual(made, [went.threadId], "one Thread made, through two cancels")
+    assert.deepEqual(booted, [went.threadId, went.threadId, went.threadId], "its machine asked again each time")
+    assert.equal(started, 1)
+    await startInCloud(gateway, uuid(1), start, () => undefined)
+    assert.equal(made.length, 2, "a Thread that started is never another start's")
+    await assert.rejects(startInCloud(gateway, uuid(1), { ...start, files: cancelled }, () => undefined), { name: "AbortError" })
+    await startInCloud(gateway, uuid(1), { ...start, repository: typedRepository("example/other")! }, () => undefined)
+    assert.equal(made.length, 4, "nor one made for another repository")
+  } finally {
+    gateway.close()
+  }
+})
+
 /** What the chip and sheet read when `model` is chosen at `effort`, as `useComposerSettings` resolves it. */
 function reading(model: SessionModel | undefined, effort?: string, models: readonly SessionModel[] = catalog): SettingsReading {
   return {

@@ -276,15 +276,32 @@ export function startInCloud(gateway: Gateway, webDeviceId: string, start: Cloud
   return whileBusy(cloudStart(gateway, webDeviceId, start, step))
 }
 
+/**
+ * A cloud Thread made and booted whose start stopped at its files (cancelled, or one failed), by the account's gateway:
+ * empty, and only this page knows of it, so the next start in the same repository takes it rather than make another.
+ */
+const unstarted = new WeakMap<Gateway, { repository: string; threadId: string }>()
+
 async function cloudStart(gateway: Gateway, webDeviceId: string, start: CloudStart, step: (step: CloudStep) => void): Promise<Started> {
   step("making")
   const { gatewayHostCalls, sendWithRepeats } = hostCallsRead ?? (await readHostCalls())
-  const threadId = `t-${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`
-  await gateway.rest("POST", "/v1/threads", { threadId, home: "cloud", repository: start.repository, harness: start.harness })
+  const repository = JSON.stringify(start.repository)
+  const spare = unstarted.get(gateway)
+  unstarted.delete(gateway)
+  const threadId = spare?.repository === repository ? spare.threadId : `t-${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`
+  if (threadId !== spare?.threadId) await gateway.rest("POST", "/v1/threads", { threadId, home: "cloud", repository: start.repository, harness: start.harness })
   const calls = gatewayHostCalls(gateway.session, { threadId, actor: { kind: "client", client: "web", deviceId: webDeviceId }, history: true, log: CONSOLE_LOG })
   step("preparing")
   const cwd = bootFolder(await sendWithRepeats("mako:boot", calls.call("mako:boot", []), { threadId, log: CONSOLE_LOG }))
-  const message = start.files ? { ...start.message, attachments: await start.files({ kind: "cloud", threadId }) } : start.message
+  let message = start.message
+  if (start.files) {
+    try {
+      message = { ...message, attachments: await start.files({ kind: "cloud", threadId }) }
+    } catch (error) {
+      unstarted.set(gateway, { repository, threadId })
+      throw error
+    }
+  }
   step("starting")
   const conversationId = crypto.randomUUID()
   await sendWithRepeats("mako:live-start", calls.call("mako:live-start", [start.harness, cwd, startOptions(conversationId, message, start)]), { threadId, conversationId, log: CONSOLE_LOG })
