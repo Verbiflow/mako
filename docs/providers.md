@@ -1547,8 +1547,9 @@ what acting on it takes, so its Apex acts on the wake alone: every artifact by
 its ref with its label beside it; each pull request as this host last read it
 for a wait, with the time of that reading (`PullFacts`; a wake never waits on
 GitHub, and one nobody waited on isn't said); the action left to do; and the
-exact `to`, `report`, `version` and `target` that `agents_settle` takes once
-it's done. One report has up to `RESULT_CHARS` (8,000; the longest of 1,033 in
+whole `agents_settle` call that settles it once it's done, its disposition
+written out (`settleCall`), since a model told only to add one sent a bare word (the first in a wake; the rest
+point back to it). One report has up to `RESULT_CHARS` (8,000; the longest of 1,033 in
 a week was 7,386) and a digest `NOTE_CHARS` (24,000), which long reports share
 equally once the short ones are in (`roomEach`); a cut one says how much more
 `agents_read` gives. In that week Apexes read back a Fin the wake had just

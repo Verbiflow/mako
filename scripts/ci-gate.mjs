@@ -217,6 +217,8 @@ export const STEPS = [
   [74, "npm run test:agents-wake"],
   [3, "npm run test:fins-reach-released-apex"],
   [68, "npm run test:fin-pull-waits"],
+  // How much a wake and its reminders say with 28 actions pending, and that agents_read finds every one.
+  [6, "npx tsx scripts/test-fin-reminders.ts"],
   // A lead's `land`: merged once at the head it read, or handed back with why, from every harness and across a restart.
   [16, "npm run test:pull-landings"],
   // The mako server's instructions fit Claude's 4,096-character cut, every rule inside it.
