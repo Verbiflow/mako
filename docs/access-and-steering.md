@@ -551,6 +551,57 @@ anyway becomes a fact of the "here is full" answer instead of the answer (`test-
 `test-fins-placed.ts` `project-folder`). A message or read for a Fin placed elsewhere that its place no longer holds names
 the Fin and its place, not the Thread ID the place was asked about.
 
+### Waiting on a command or a condition
+
+A third of the waits agents armed named only a time, and nearly all of those guessed how long a test, a build or a
+benchmark would take: they woke too late, or too early and waited again. `wait` takes the thing itself in `on`:
+
+- `{run: "npm test"}` starts a command and wakes the Thread as it ends, with its exit code, how long it ran, the end of
+  its output and the path of its whole log. `{job}` follows one that runs already, such as the other half of an `any`.
+- `{passes: "curl -sf localhost:3000", every: 5}` tries a script until it exits 0. It's tried once in the call, so one
+  that's true already costs no wake, then every `every` seconds (2 without it), and less often as it goes on: a
+  twentieth of how long it has, a minute at most. With no time of its own the wait ends within a day.
+
+Both take `cwd` and `device`, stand beside Fins, pull requests and a time under `returnWhen`, and read on the waiting
+line as what runs and what has to pass. A time alone whose description names such work is armed as asked, and its answer
+says how to wait on the work instead (`guessesWork`).
+
+**What runs them.** `WaitRuns` (`workspaces/wait-runs.ts`) keeps each command as a Thread's app is kept
+(`ThreadProcesses`): detached, its output and exit code in files under `wait-commands/<job>`, so it goes on past its turn
+and past the host, and the next host takes it up. It has a folder of its own, so no app's status, idle stop or Stop
+sees it. A command ends within a day, a Thread runs eight at once, a try takes 30 s at most, and logs are cleared after a
+week. `WaitScripts` (`conversations/wait-scripts.ts`) follows them for the armed waits, and again as a host starts.
+Both run in the Thread's folder with the values its own shell has, in `sh`, or `cmd` on Windows, where a script that
+doesn't parse is found by its first try rather than before it.
+
+**A script that can't run isn't "not yet".** A program that isn't there, a try over its 30 s and a script killed by a
+signal are errors: in the first try the wait is refused with it, and three in a row later wake the Thread with it,
+whatever else the wait names.
+
+**Access.** A script never has more than a command of the Thread's shell would. On full access it runs. On a tier that
+asks, nothing runs until the person allows the exact command (`AgentAskWant`'s `command`, above the composer and in the
+Inbox); the call answers `asked`, and the agent hears if they don't. An Apex on full access answers for its Fin, as it does
+a harness's approval, unless the command is too long for the ask's line, when only the person's card shows it whole.
+Plan, chat and deny run nothing. The access is read again before every try, so a Thread lowered meanwhile runs no
+more of what it started, and only a Thread's own agent can name a command, never a call made for it.
+
+**Its end.** The agent's cancel, Stop waiting, Stop, an archive and a move end the commands with the wait. A wait whose
+time ran out, or that another replaced, leaves its command running: the note names its job, and a turn that ends with one
+unwaited is told of it at its next (`leftUnwaited`).
+
+**On another device**, commands go through the ones a Thread may already run there (`d.run`, `RemoteControl`), under
+that device's own grants and approval: below full access the person there allows the command, and the refusal says which
+ask to wait on first. A condition there needs full access, since each try would ask, and is tried every 10 s at most. A
+device whose Mako starts again forgets its commands, and one that can't be reached for ten minutes is given up on: both
+wake the Thread saying so.
+
+**Woken once.** These commands are Mako's own, outside the harness, so no harness reports them too. A command the agent
+starts in the background with its harness's own tool wakes it as that harness does (`docs/providers.md`); it isn't one to
+`wait` on.
+
+`test-wait-runs.ts` and `test-wait-scripts.ts` (in `test:turn-waits`) hold all this on real processes, and the first
+runs on Windows with the host's Windows proof.
+
 ### When a question stops waiting
 
 A Fin's question (a report's `question`, `done` with a decision or `blocked`/`needs-input`) is live until one of
