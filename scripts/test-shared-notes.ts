@@ -4,7 +4,7 @@ import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import type { AgentsReportInput, AgentsStartInput } from "@mako/host/contracts/agent-tools"
 import { agentWords, fromAgent, YOUR_LEAD } from "@mako/host/contracts/children"
-import { noteLine, notesForBrief, notesSince, parseSharedNotes, personLines, SHARED_HEAD, SHARED_NOTE_CHARS, sharedBlock, siblingLines, withoutShared, withSharedNotes, type SharedNote } from "@mako/host/contracts/shared-notes"
+import { noteLine, notesForBrief, notesSince, parseSharedNotes, personLines, pictureNote, SHARED_HEAD, SHARED_NOTE_CHARS, sharedBlock, siblingLines, withoutShared, withSharedNotes, type SharedNote } from "@mako/host/contracts/shared-notes"
 import { briefGaps } from "@mako/host/conversations/brief-gaps"
 import { AgentsWorld, type Script } from "./lib/agents-world.ts"
 
@@ -60,6 +60,13 @@ assert.match(briefGaps(asked({ brief: { objective: `Read ${homedir()}/notes/plan
 const block = sharedBlock(["- one", "", "- two\nlines"])
 assert.equal(block, `${SHARED_HEAD}\n- one\n- two lines`)
 assert.equal(withoutShared(`Do it.\n\n${block}\n\nDone when:\n- green`), "Do it.\n\nDone when:\n- green")
+// A picture a model may not get is said beneath the words, where a card leaves it out.
+const picture = { mimeType: "image/png", path: "/work/a [1].png" }
+assert.equal(pictureNote([{ mimeType: "text/plain", path: "/work/log.txt" }]), "")
+assert.match(pictureNote([picture]), /A picture came with this: \/work\/a \[1\]\.png\. .*measure its pixels/)
+assert.match(pictureNote([picture, picture]), /Pictures came with this: .*measure their pixels/)
+assert.ok(!pictureNote([{ mimeType: "image/png" }]).includes("measure"), "one from another device has no path to measure")
+for (const files of [[picture], [picture, picture], [{ mimeType: "image/png" }]]) assert.equal(withoutShared(`Do it.\n\n${block}\n\n${pictureNote(files)}`), "Do it.")
 
 // A finished Fin the start didn't wait for is told of only when its result bears on the brief.
 const renamed = { name: "rename", about: "Rename the calls", branch: "rename", result: "The client's fetchUser is now getUser, not merged yet." }

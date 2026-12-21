@@ -1,4 +1,5 @@
 import { FIN_WORD } from "./agents.js"
+import type { PromptAttachment } from "./providers-acp.js"
 
 /*
  * What a lead and its Fins know between them, kept by Mako and never by an agent's discipline: one NOTES.md per Thread
@@ -114,7 +115,21 @@ const SHARED_BLOCK = new RegExp(`(?:^|\\n\\n)${SHARED_HEAD.replace(/[.*+?^${}()|
 
 /** An agent's words without what Mako added beneath them: a card shows what the lead wrote. */
 export function withoutShared(text: string): string {
-  return text.includes(SHARED_HEAD) ? text.replace(SHARED_BLOCK, "") : text
+  return text.replace(PICTURE_LINE, "").replace(SHARED_BLOCK, "")
+}
+
+const PICTURE_LINE = /\n\n\[mako · (?:A picture|Pictures) came with this[^\n]*\]/g
+
+/**
+ * The line beneath a message that carries a picture, empty for one that carries none. Some models get no picture and
+ * nothing in Mako knows which: Grok 4.5 named colours it never saw, and with this line it mostly measures them instead.
+ */
+export function pictureNote(files: readonly Pick<PromptAttachment, "mimeType" | "path">[]): string {
+  const pictures = files.filter((file) => file.mimeType.startsWith("image/"))
+  if (!pictures.length) return ""
+  const at = pictures.flatMap((file) => file.path ?? [])
+  const [came, one, its] = pictures.length === 1 ? ["A picture", "one", "its"] : ["Pictures", "any", "their"]
+  return `[mako · ${came} came with this${at.length ? `: ${at.join(", ")}` : ""}. Some models here get no picture: if your input holds none, ${at.length ? `measure ${its} pixels with a command, or ` : ""}say you couldn't see ${pictures.length === 1 ? "it" : "them"}. Never describe ${one} you didn't see.]`
 }
 
 /** `lines` as the one block `withoutShared` takes off again, or nothing. */

@@ -451,6 +451,11 @@ Mako supplies what it already knows, and asks the lead only for what it can't:
   were. To another device they go inside the call, about 500 KB in all, to a host that says `files` in its
   capabilities. The cloud, an older host, an Apex on another device and a Fin writing to a sibling by way of another
   device refuse them, saying to commit and push instead.
+- **A picture some models never see** has one line beneath the words (`pictureNote`), about 60 tokens and only where a
+  picture went: some models get none, so measure its pixels or say so. Mako can't tell which models see pictures. Grok
+  4.5 sees none, sent inline or read by its path, and named colours it never saw: asked for a picture's two colours it
+  was right 1 time in 7 without the line and 5 in 7 with it. Devin's SWE-2 Flash sees none either and measures them
+  unasked. Codex and OpenCode were right each time either way, with no step more.
 
 **Shared notes.** Each lead has one `NOTES.md` in `<user root>/apexes/<thread>/`, an Apex's beside its plan and rules,
 and Mako alone writes it (`LeadNotes`), from what passes through it anyway: a brief's `packet` decisions, a boundary

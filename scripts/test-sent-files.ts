@@ -45,6 +45,7 @@ try {
   const world = new AgentsWorld({ root: join(root, "world"), script: (turn) => turn.text.includes("Look at slow") ? turn.world.hold(turn.conversation).then(() => "ok") : "ok" })
   const lead = await world.apex("claude", "full")
   const sent = (conversation: string) => world.live.snapshot(conversation)!.requests.at(-1)!.attachments
+  const warned = (conversation: string) => /came with this: .*shot\.png\. Some models here get no picture/.test(world.live.snapshot(conversation)!.requests.at(-1)!.text)
   const start = async (name: string, more: Partial<AgentsStartInput>, by = lead) => {
     const answer = await world.agents.start(by.caller, { brief: { objective: `Look at ${name}` }, harness: "codex", name, clientKey: name, cwd: world.root, ...more })
     return answer
@@ -55,6 +56,7 @@ try {
   assert.ok(!("refused" in looks) && looks.conversation, JSON.stringify(looks))
   const got = sent(looks.conversation)
   assert.deepEqual(got.map((file) => file.name), ["shot.png", "log.txt"])
+  assert.ok(warned(looks.conversation), "a model that gets no picture is told one came")
   writeFileSync(join(folder, "log.txt"), "changed\n")
   assert.equal(readFileSync(got[1]!.path!, "utf8"), "line one\n", "kept as it was sent")
   assert.deepEqual(readFileSync(got[0]!.path!), PIXEL)
@@ -67,16 +69,19 @@ try {
   assert.ok(!("refused" in await world.agents.send(lead.caller, { to: "looks", text: "And this one.", files: [join(folder, "log.txt")], clientKey: "m" })))
   await world.settle(200)
   assert.deepEqual(sent(looks.conversation).map((file) => file.name), ["log.txt"])
+  assert.ok(!warned(looks.conversation), "nothing is added where no picture went")
   const peer = await world.agents.send(world.caller(looks.conversation), { to: "fin:beside", text: "The shot.", files: [join(folder, "shot.png")], clientKey: "p" })
   assert.ok(!("refused" in peer), JSON.stringify(peer))
   await world.settle(200)
   assert.deepEqual(sent(beside.conversation).map((file) => file.name), ["shot.png"])
+  assert.ok(warned(beside.conversation))
   const others = await world.apex("codex", "full")
   const other = world.store.journalPlacement(others.conversation)!.thread
   const handed = await world.agents.send(lead.caller, { to: `thread:${other}`, kind: "handoff", text: "Yours.", files: [join(folder, "shot.png")], clientKey: "t" })
   assert.ok(!("refused" in handed), JSON.stringify(handed))
   await world.settle(200)
   assert.deepEqual(sent(others.conversation).map((file) => file.name), ["shot.png"])
+  assert.ok(warned(others.conversation))
   const relayed = await withHostClient("gateway:runtime:other", () => start("relayed", { files: [join(folder, "shot.png")] }))
   assert.ok(!("refused" in relayed) && relayed.conversation, JSON.stringify(relayed))
   assert.equal(sent(relayed.conversation).length, 1)

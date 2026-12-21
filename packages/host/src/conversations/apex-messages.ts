@@ -7,6 +7,7 @@ import { FIN_WORD, type AgentRefused, type ApexMailAcked, type ApexMailCall, typ
 import { mailWords } from "../contracts/apex-mail-words.js"
 import { BETWEEN_APEXES_MS } from "../contracts/apexes.js"
 import { apexNote, fromApex } from "../contracts/children.js"
+import { pictureNote } from "../contracts/shared-notes.js"
 import type { PromptAttachment } from "../contracts/providers-acp.js"
 import { handleCode, threadCode, threadHandle } from "../contracts/thread-handles.js"
 import { SessionIdSchema, ThreadIdSchema } from "../contracts/thread-identity.js"
@@ -199,7 +200,7 @@ export class ApexMessages {
       const { existed } = store.keepApexMessage({ ...record, notification: true, mail: { ...mail, text: own.slice(0, 4_000) } })
       sent = { delivery: "queued", hears: `${name} reads it at the start of its next turn; nothing wakes it for this.`, ...(existed && { deduped: true as const }) }
     } else {
-      const text = `${fromApex(senderTitleOf(store, this.deps.live, sender))}\n${apexNote(sender.thread)}${kindNote(kind, input.task, by, now)}\n\n${own}`
+      const text = [`${fromApex(senderTitleOf(store, this.deps.live, sender))}\n${apexNote(sender.thread)}${kindNote(kind, input.task, by, now)}`, own, pictureNote(files)].filter(Boolean).join("\n\n")
       if (this.deps.live.held(conversation)?.requests.some((asked) => asked.id === request)) sent = { delivery: "queued", hears: `${name} already has it.`, deduped: true }
       else {
         const session = SessionIdSchema.parse(sender.session)
