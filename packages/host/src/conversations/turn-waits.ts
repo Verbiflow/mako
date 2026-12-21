@@ -175,7 +175,7 @@ export class TurnWaits {
 
   /**
    * Fires an armed wait before its time, because what it waited on is over: Mako's Shiver check-in once its Shiver has
-   * nothing left at work (`Agents.checkInsPast`). Its delivery decides what, if anything, the conversation hears.
+   * nothing left at work (`FinWaits.checkInsPast`). Its delivery decides what, if anything, the conversation hears.
    */
   fireNow(id: string): void {
     const wait = this.deps.store()?.armedTurnWaits().find((armed) => armed.id === id)
