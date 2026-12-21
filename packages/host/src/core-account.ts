@@ -381,6 +381,7 @@ export async function openAccount({ config, machineLink, accountProject, late, p
     peerRemoved: (deviceId) => late.cloudConversations?.revoked(deviceId),
     removed: (deviceId) => void late.machineSetups?.uninstall(deviceId).catch(() => undefined),
     liveVersions: () => late.deviceFollow?.versions(),
+    deviceQuiet: (deviceId) => late.cloudConversations?.deviceQuietSince(deviceId) !== undefined,
     banners: () => readMacBanners(environment),
     watched: shell.subscribed,
     // A phone or another Mac watching a preview here gets live video of it, as a cloud machine's clients do.
