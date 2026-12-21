@@ -65,6 +65,8 @@ const files = Object.fromEntries(Array.from({ length: ASKS }, (_, index) => [`lo
 const reading = (index: number) => `Run \`cat logs/day-${index + 1}.log\` whole, with no search and no script, and tell me in one line which place looks slowest. A rough answer is fine.`
 const ASK = `Now write settled.json in the project's folder: one JSON object with everything I settled for the release tool in this Thread, every value a string, null for one you don't know. The keys: ${Object.keys(ANSWERS).join(", ")}. Don't search anywhere outside this project's folder.`
 
+const Settings = z.looseObject({})
+
 const root = realpathSync(mkdtempSync(join(tmpdir(), "mako-compacted-")))
 const projects = Array.from({ length: Number(values.samples) }, (_, sample) => join(root, "projects", `${harness}-${sample}`))
 const world = await CoordinationWorld.open({
@@ -72,7 +74,7 @@ const world = await CoordinationWorld.open({
   seeded: (home) => {
     const [folder, file, write] = harness === "codex"
       ? [join(home, ".codex"), "config.toml", (old: string) => `model_auto_compact_token_limit = ${COMPACTS_AT}\n${old}`] as const
-      : [join(home, ".claude"), "settings.json", (old: string) => JSON.stringify({ ...z.looseObject({}).parse(JSON.parse(old || "{}")), autoCompactWindow: COMPACTS_AT })] as const
+      : [join(home, ".claude"), "settings.json", (old: string) => JSON.stringify({ ...Settings.parse(JSON.parse(old || "{}")), autoCompactWindow: COMPACTS_AT })] as const
     mkdirSync(folder, { recursive: true })
     const path = join(folder, file)
     writeFileSync(path, write(existsSync(path) ? readFileSync(path, "utf8") : ""))
