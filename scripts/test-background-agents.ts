@@ -1435,14 +1435,14 @@ async function progressGoesWhereItsRead(): Promise<void> {
     })
     const told: [string, boolean][] = []
     mock.method(w.live, "childrenChanged", (id: string, progressOnly?: boolean) => void told.push([id, progressOnly ?? false]))
-    const entries = w.agents["entries"]
+    const entries = w.agents["rows"]["entries"]
     const now = entries.get(edge.child) ?? w.agents.roster(apex.conversation).find((entry) => entry.child?.thread === edge.child)!
     const moveFrom = (before: typeof now) => {
       entries.set(edge.child, before)
       // What its Apex's conversations last heard is what a move is weighed against (`told`).
-      w.agents["told"].set(edge.child, before)
+      w.agents["rows"]["told"].set(edge.child, before)
       told.length = 0
-      w.agents["childMoved"](edge, true)
+      w.agents["rows"]["childMoved"](edge, true)
       return told
     }
     assert.deepEqual(moveFrom({ ...now, title: `${now.title} before`, observedAt: now.observedAt - 1 }).map(([id]) => id), [apex.conversation], "a step goes to the newest Session alone, not one running before it")

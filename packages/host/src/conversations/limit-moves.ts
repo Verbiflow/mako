@@ -38,7 +38,7 @@ interface LimitMovesDeps {
   harnessLabel: AgentsDeps["harnessLabel"]
   /** One more line for an Apex's next digest, said once (`Agents.movedNote`). */
   movedNote(apex: string, line: string): void
-  /** A Fin's entry is read again (`Agents.entryStale`): its limit notice changed. */
+  /** A Fin's entry is read again (`FinRows.entryStale`): its limit notice changed. */
   entryStale(child: string): void
   inTurn(conversation: string): boolean
   conversationOf(thread: string): string | undefined

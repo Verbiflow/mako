@@ -1576,7 +1576,7 @@ window all the same is marked (`kept-here`'s `tree`) and said once, with no
 notice and no Retry, since asking again changes nothing. The release reads a
 Thread's Fins from their engine, never the roster a conversation holds, which
 only its newest Session hears move; and the engine tells an Apex's
-conversations of a Fin's entry by what they last heard (`Agents.told`), not
+conversations of a Fin's entry by what they last heard (`FinRows.told`), not
 by what a reader since made of it. An Apex isn't at work for the Fins open in its roster
 (`workingThreads`), and a Mac going away leaves a Thread its tree keeps as it
 is, unpaused and out of its note. A continue made of an Apex all the same is

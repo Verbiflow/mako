@@ -28,7 +28,7 @@ import { FinRequirementsSchema, type FinRequirement } from "../contracts/fin-req
 import { bindGates, evidence, MergeChecks, sameRequirements } from "./fin-requirements.js"
 import type { MoveTree, TreePlace } from "@mako/protocol/moves"
 import { accessModeId, type AccessTier } from "../contracts/access.js"
-import { type AskAside, type AsideReason, childAccess, childEntry, sameChildEntry, reportAsk, reportSubject, unwrapReviewed, unwrapReviewedNote, ruleWords, childMode, childState, decisionOn, decisionWords, pullKey, pullRef, modeWithin, waitingStateWords, waitingWords, WAITING_ON_LIMIT, type Brief, type ChildRole, type WaitingOn, PlaceSchema, ORCHESTRATION_VERSION, ReportSchema, type AgentsCancelInput, type AgentsCancelled, type AgentsCapabilities, type AgentsNoticed, type AgentsNoticeCall, type ApexMailAcked, type ApexMailCall, type AgentsNoticeFrom, type AgentsNoticeInput, type AgentsPlaced, type AgentsPlaceInput, type CarriedFile, PlacedRulesSchema, type PlacedRules, type ApexCaller, type ApexFinRelayed, type ApexCloudFinRelayed, type Placed, type PlaceTarget, reportPhase, reportWord, reportRoute, LEAD_ROLE, APEX_WORD, SHIVER_WORD, STARTED_IT, FIN_WORD, TREE_BUDGET, startRateWords, type AgentCaller, type AgentRefused, type AgentsDiagnostics, type AgentsDirected, type AgentsDirectInput, type AgentsRedirected, type AgentsRedirectInput, type ApexSentBack, type AgentsRespondInput, type ChildJournal, type ChildStart, type FinDeliver, type FinDelivery, type ChildState, type ChildThread, type QueueReason, queuedWords, quietProgress, awaitedAnew, othersOnly, type Report, type FinDeparture, RemoteParentSchema, type ThreadParent, ThreadParentSchema, type TreeBudget, closedFinished, edgeStopped, FINISHED_CLOSE } from "../contracts/agents.js"
+import { type AskAside, type AsideReason, childAccess, childEntry, reportAsk, reportSubject, unwrapReviewed, unwrapReviewedNote, ruleWords, childMode, decisionOn, decisionWords, pullKey, pullRef, modeWithin, waitingStateWords, waitingWords, WAITING_ON_LIMIT, type Brief, type ChildRole, type WaitingOn, PlaceSchema, ORCHESTRATION_VERSION, ReportSchema, type AgentsCancelInput, type AgentsCancelled, type AgentsCapabilities, type AgentsNoticed, type AgentsNoticeCall, type ApexMailAcked, type ApexMailCall, type AgentsNoticeFrom, type AgentsNoticeInput, type AgentsPlaced, type AgentsPlaceInput, type CarriedFile, PlacedRulesSchema, type PlacedRules, type ApexCaller, type ApexFinRelayed, type ApexCloudFinRelayed, type Placed, type PlaceTarget, reportPhase, reportWord, reportRoute, LEAD_ROLE, APEX_WORD, SHIVER_WORD, STARTED_IT, FIN_WORD, TREE_BUDGET, startRateWords, type AgentCaller, type AgentRefused, type AgentsDiagnostics, type AgentsDirected, type AgentsDirectInput, type AgentsRedirected, type AgentsRedirectInput, type ApexSentBack, type AgentsRespondInput, type ChildStart, type FinDeliver, type FinDelivery, type ChildState, type QueueReason, queuedWords, quietProgress, awaitedAnew, othersOnly, type Report, type FinDeparture, RemoteParentSchema, type ThreadParent, ThreadParentSchema, type TreeBudget, closedFinished, edgeStopped, FINISHED_CLOSE } from "../contracts/agents.js"
 import { variablesCause } from "../contracts/ask-causes.js"
 import { agentWords, answerText, capitalized, COLLIDE_FILES, collisionLine, mergeDecisionPacket, FOCUS_MS, isBrief, apexAsk, briefText, askWords, CHILD_GROUPS, childGroup, childLine, childStateOf, finName, FIN_REPORT_ASK, FIN_STOP_ASK, HANDED_OVER_NOTE, membershipLine, openAsk, type OpenAsk, PASSED_ON_NOTE, passedOn, personsApproval, personsOwn, QUIET_MS, quietLine, rollup, stoodFor, YOUR_LEAD } from "../contracts/children.js"
 import { KeyedAdmission } from "../base/keyed-admission.js"
@@ -115,12 +115,12 @@ import { type Answerer, APEX_ANSWER_MS, CUT_CONTINUE, CUT_OPTIONS, CUT_STOP, cut
 import { cloudWords, firstLine, offered, refuse, stopReason, unknownFin, waitingAhead } from "./fin-words.js"
 import { FinIndex } from "./fin-index.js"
 import { FINISHED_CLOSE_MS, FinStates } from "./fin-states.js"
+import { FinRows } from "./fin-rows.js"
 
 /** The standing line of the person's rules for where each Fin runs (`finPolicyNote`), among Mako's note's. */
 export const FIN_ROUTING_LINE = "fin-routing"
 const NO_FIN_ROUTING = "The person has no rules now for where each Fin runs: any you read before no longer apply."
 
-const NONE: readonly NativeAgent[] = []
 /** Why a device takes no Fin of an API run's tree when its switch is off, and the one action that changes it. */
 const NOT_ACCEPTING_HERE = "this device doesn't accept API runs"
 /** Where a start placed here keeps the API run binding it carried until its Fin is launched (`ThreadStore.keepApiRun`). */
@@ -263,12 +263,6 @@ interface Ruled {
   target: FinTarget
   who: string
   rule: { n?: number; when: string }
-}
-
-/** A request waiting out a limit, which a move can take over: a Stop's latch leaves it where it is. */
-type RosterLimitNotice = NonNullable<NativeAgent["child"]>["limitNotice"]
-function sameLimitNotice(left: RosterLimitNotice, right: RosterLimitNotice): boolean {
-  return left?.id === right?.id && left?.waiting?.version === right?.waiting?.version && left?.waiting?.count === right?.waiting?.count && left?.waiting?.at === right?.waiting?.at && left?.waiting?.resets === right?.waiting?.resets
 }
 
 /**
@@ -422,28 +416,12 @@ export class Agents implements AgentOperations, ConversationChildren {
   private readonly budget: TreeBudget
   /** This host's generation as a writer of reports: a report from an older owner is refused (`keepReport`). */
   private readonly generation: number
-  private readonly entries = new Map<string, NativeAgent>()
-  /**
-   * Each Fin's entry as its Apex's conversations last heard it (`childMoved`). Apart from `entries`, which whoever
-   * reads a roster fills again: a report's notice wakes an idle Apex at once, that turn's start reads the roster, and
-   * the entry held was then already the new one when `childMoved` compared it, so nothing had moved and nobody was
-   * told. An Apex's snapshot kept its Fin idle, or at work, long after it had ended.
-   */
-  private readonly told = new Map<string, NativeAgent>()
-  /**
-   * Each Thread's roster as last built, with the entries that wear a limit's notice (`noticed`): those alone can go
-   * stale with no commit (the notice's reset passes, a wait behind it moves), so a held roster is checked by them
-   * and not by every entry it has.
-   */
-  private readonly rosters = new Map<string, { agents: readonly NativeAgent[]; noticed: readonly NativeAgent[] }>()
   /**
    * `personAsk`'s walk of a Thread's tree, kept while what it read stands: the edges, the reports and answers kept
    * (`ThreadStore.asksStamp`), and what each Fin beneath it asks, whose change drops the walks above that Fin alone
    * (`asksMoved`). `ASKS_KEPT_MS` bounds what none of those says (a Thread archived, an ask passed on by a timer).
    */
   private readonly asksKept = new Map<string, { edges: ReturnType<ThreadStore["edges"]>; reports: string; at: number; found: ReturnType<Agents["personAsk"]> }>()
-  /** What each Fin asked when it last moved (`askKey`): a move that asks the same drops no walk. */
-  private readonly askKeys = new Map<string, string>()
   private readonly starting = new Set<string>()
   /** When each Fin last changed for its Apex (`FinChanges`): `agents_list`'s marks and the front door's read it. */
   private readonly changes = new FinChanges()
@@ -543,8 +521,6 @@ export class Agents implements AgentOperations, ConversationChildren {
   /** Fins' conversations whose cut turn's time came with no room (`mayWake`). */
   private readonly wakingForRoom = new Set<string>()
   private readonly restarts = new FinRestarts()
-  /** Fins holding a place now (`occupies`): one that lets go frees it for what waits, at once. */
-  private readonly occupying = new Set<string>()
   private stopped = false
   /** The pass that closes finished Fins while it runs: one at a time, since it reads journals in between its looks. */
   private closing: Promise<string[]> | undefined
@@ -636,6 +612,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   // named calls (its `engine`).
   private readonly index: FinIndex
   private readonly states: FinStates
+  private readonly rows: FinRows
 
   constructor(deps: AgentsDeps) {
     this.deps = deps
@@ -696,7 +673,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       modes: deps.modes,
       harnessLabel: deps.harnessLabel,
       movedNote: (apex, line) => this.movedNote(apex, line),
-      entryStale: (child) => this.entryStale(child),
+      entryStale: (child) => this.rows.entryStale(child),
       inTurn: (conversation) => this.states.inTurn(conversation),
       conversationOf: (thread) => this.index.conversationOf(thread),
       frontOf: (thread, started) => this.index.frontOf(thread, started),
@@ -705,8 +682,8 @@ export class Agents implements AgentOperations, ConversationChildren {
       tierOfConversation: (conversation) => this.states.tierOfConversation(conversation),
       tuningOf: (apex, harness, input) => this.tuningOf(apex, harness, input),
       limitOf: (harness) => this.limitOf(harness),
-      forget: (thread) => this.forget(thread),
-      childMoved: (edge, progressOnly) => this.childMoved(edge, progressOnly),
+      forget: (thread) => this.rows.forget(thread),
+      childMoved: (edge, progressOnly) => this.rows.childMoved(edge, progressOnly),
       asksMoved: (edge) => this.asksMoved(edge),
     })
     this.kept = deps.notes && new KeptNotes({
@@ -727,7 +704,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       jobs: deps.jobs,
       runs: deps.runs,
       conversationOwns: (ref, marker) => this.index.conversationOwns(ref, marker),
-      changed: (edge, progressOnly) => this.childMoved(edge, progressOnly),
+      changed: (edge, progressOnly) => this.rows.childMoved(edge, progressOnly),
       ended: (edge, ended) => this.runEnded(edge, ended),
       stuck: (edge) => this.runStuck(edge),
       ...(deps.processes && { processes: deps.processes }),
@@ -892,7 +869,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       },
       changed: (child) => {
         const edge = this.store()?.edges().of(child)
-        if (edge) this.childMoved(edge, false)
+        if (edge) this.rows.childMoved(edge, false)
         this.pulls.refresh()
       },
       read: (pull, when) => this.pulls.hasten(pull, when === "now"),
@@ -954,8 +931,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.index = new FinIndex({
       ...shared,
       engine: {
-        entriesCleared: () => this.entriesCleared(),
-        entriesMoved: (edges, changed) => this.entriesMoved(edges, changed),
+        entriesCleared: () => this.rows.entriesCleared(),
+        entriesMoved: (edges, changed) => this.rows.entriesMoved(edges, changed),
       },
     })
     this.states = new FinStates({
@@ -969,6 +946,31 @@ export class Agents implements AgentOperations, ConversationChildren {
         isLaunching: (op) => this.isLaunching(op),
         escalatedAsk: (child) => this.escalatedAsk(child),
         quietStepOf: (child) => this.quietStepOf(child),
+      },
+    })
+    this.rows = new FinRows({
+      ...shared,
+      wakes: this.wakes,
+      limitMoves: this.limitMoves,
+      landings: this.landings,
+      index: this.index,
+      states: this.states,
+      engine: {
+        checkInsPast: (thread) => this.checkInsPast(thread),
+        askKey: (edge, state) => this.askKey(edge, state),
+        asksMoved: (edge) => this.asksMoved(edge),
+        decisionRoute: (edge) => this.decisionRoute(edge),
+        otherPersonQuestions: (edge, current) => this.otherPersonQuestions(edge, current),
+        recordPlaced: (child, when) => this.recordPlaced(child, when),
+        drain: () => this.drain(),
+        checkAwaiting: (edge) => this.checkAwaiting(edge),
+        checkHolds: (child) => this.checkHolds(child),
+        askApex: (edge) => this.askApex(edge),
+        watchDecision: (edge) => this.watchDecision(edge),
+        standingLastSaid: (child) => this.standingLastSaid(child),
+        restate: (edge) => this.restate(edge),
+        watchRoom: () => this.watchRoom(),
+        queuedOf: (thread) => this.queuedOf(thread),
       },
     })
   }
@@ -1119,7 +1121,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
     // The places Fins hold as this host takes over, the turns the last one cut short going on among them: each that lets
     // go of one later wakes what waits (`childMoved`).
-    this.resumePlaces(edges.all)
+    this.rows.resumePlaces(edges.all)
     // What Fins here left for Apexes on other devices is sent again, and the places holding this device's Fins are told it's back.
     this.places?.resume()
     this.knock()
@@ -1302,37 +1304,6 @@ export class Agents implements AgentOperations, ConversationChildren {
     return this.turnWaits.cancel(armed.id, "person")?.cancelled?.by === "person"
   }
 
-  roster(conversation: string): readonly NativeAgent[] {
-    const store = this.store()
-    if (!store) return NONE
-    this.index.sync()
-    const thread = store.journalPlacement(conversation)?.thread
-    if (!thread) return NONE
-    const held = this.rosters.get(thread)
-    if (held && !held.noticed.some(agent => {
-      if (!agent.child?.limitNotice) return false
-      const edge = this.store()?.edges().of(agent.child.thread)
-      return !edge || !sameLimitNotice(agent.child.limitNotice, this.limitMoves.noticeOn(edge))
-    })) return held.agents
-    const children = store.edges().children(thread)
-    const queued = this.queuedOf(thread)
-    if (!children.length && !queued.length) return NONE
-    const agents = [...children.map((edge) => this.entryOf(edge)), ...queued]
-    this.rosters.set(thread, { agents, noticed: agents.filter((agent) => agent.child?.limitNotice) })
-    return agents
-  }
-
-  /**
-   * Whether a conversation's Thread leads Fins: any in its roster, ended ones and a held start included, or it was
-   * started as a lead. That's mechanics any Thread has (starting, reports, digests, waits); being an Apex isn't
-   * (`isMadeApex`).
-   */
-  leadsFins(conversation: string): boolean {
-    if (this.roster(conversation).length) return true
-    const thread = this.store()?.journalPlacement(conversation)?.thread
-    return thread !== undefined && this.store()?.edges().of(thread)?.role === LEAD_ROLE
-  }
-
   /** Whether a Thread is an Apex: one the person made, with its profile (`ApexProfile`). Leading Fins never makes one. */
   isMadeApex(thread: string): boolean {
     return this.store()?.apex(thread) !== undefined
@@ -1350,7 +1321,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   membersChanged(...parents: string[]): void {
     this.index.sync()
     for (const parent of new Set(parents)) {
-      this.forget(parent)
+      this.rows.forget(parent)
       for (const conversation of this.index.conversationsOfThread(parent)) this.deps.live.childrenChanged(conversation, false)
     }
   }
@@ -1646,7 +1617,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   toolRole(conversation: string): AgentToolRole | undefined {
     if (!this.store()) return undefined
     const fin = this.index.childOfConversation(conversation) !== undefined
-    const leads = this.leadsFins(conversation)
+    const leads = this.rows.leadsFins(conversation)
     return fin ? (leads ? "fin-lead" : "fin") : leads ? "lead" : "thread"
   }
 
@@ -1673,7 +1644,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!policy?.forFins && !policy?.forLeads && !policy?.forApexes && !read.size) return layered
     const fin = this.index.childOfConversation(conversation) !== undefined
     const thread = this.store()?.journalPlacement(conversation)?.thread
-    const takes = { forFins: fin, forLeads: !fin || this.leadsFins(conversation), forApexes: thread !== undefined && this.isMadeApex(thread) }
+    const takes = { forFins: fin, forLeads: !fin || this.rows.leadsFins(conversation), forApexes: thread !== undefined && this.isMadeApex(thread) }
     return { ...roleRuleLines(policy, { takes, read }), ...layered }
   }
 
@@ -2065,7 +2036,7 @@ export class Agents implements AgentOperations, ConversationChildren {
    */
   private shiverCheckIn(conversation: string, request: string): void {
     const store = this.store()
-    if (!store || !this.leadsFins(conversation) || this.deps.live.atWork(conversation) || this.deps.archived?.(conversation)) return
+    if (!store || !this.rows.leadsFins(conversation) || this.deps.live.atWork(conversation) || this.deps.archived?.(conversation)) return
     const armed = store.armedTurnWaitOf(conversation)
     if (armed && armed.armedBy !== "mako") return
     if (!this.shiverAtWork(conversation).length) return
@@ -2092,7 +2063,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     for (const conversation of this.index.conversationsOfThread(thread)) {
       const armed = store.armedTurnWaitOf(conversation)
       if (armed?.armedBy !== "mako" || this.shiverAtWork(conversation).length) continue
-      if (this.roster(conversation).some((agent) => agent.child && childGroup(childStateOf(agent)) === "needs")) continue
+      if (this.rows.roster(conversation).some((agent) => agent.child && childGroup(childStateOf(agent)) === "needs")) continue
       hostLog("waits", "Shiver check-in past: no Fin at work", { wait: armed.id, conversation })
       this.turnWaits.fireNow(armed.id)
     }
@@ -2100,7 +2071,7 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   /** Whether any of the conversation's Fins reported since `at`: what resets the check-in's backoff. */
   private shiverReportedSince(conversation: string, at: number): boolean {
-    return this.roster(conversation).some((agent) => {
+    return this.rows.roster(conversation).some((agent) => {
       const report = agent.child && this.index.latest.get(agent.child.thread)
       return report !== undefined && report.at >= at
     })
@@ -2110,7 +2081,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   private shiverAtWork(conversation: string): ShiverFin[] {
     if (!this.index.showsFins(conversation)) return []
     const now = this.now()
-    return this.roster(conversation).flatMap((agent): ShiverFin[] => {
+    return this.rows.roster(conversation).flatMap((agent): ShiverFin[] => {
       if (!agent.child) return []
       const state = childStateOf(agent)
       const group = childGroup(state)
@@ -2141,7 +2112,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     // closed Fin's queue for someone to open it.
     const reached = closedFinished(edge) ? since.find((request) => request.status !== "canceled") : undefined
     if (reached) return void this.reopen(edge, "a message in its queue")
-    this.childMoved(edge, true)
+    this.rows.childMoved(edge, true)
     // A Fin whose turn ended on its harness's background work: that work settling, or the process holding it ending,
     // moves its snapshot, and its end is looked at again.
     this.heldWorkMoved(edge, conversation)
@@ -2895,7 +2866,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const carried = await carriedFiles(files)
     // Written before the call leaves: from here whether a Fin runs there is that device's to say, so a stop asks it.
     this.keepAway(op, (away) => ({ ...away, sent: away.sent ?? this.now() }))
-    this.forget(apex.thread)
+    this.rows.forget(apex.thread)
     const placed = await this.places.place(target, {
       version: ORCHESTRATION_VERSION,
       op,
@@ -2945,7 +2916,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const edge = this.keepPlacedEdge(op, queued, placed)
     this.places.took(input.place ?? "")
     hostLog("agents", "start placed", { op, child: edge.child, place: input.place ?? "", harness: placed.harness, access: placed.access, ms: Math.round(performance.now() - began), ...(placed.deduped && { deduped: true }) })
-    this.childMoved(edge, false)
+    this.rows.childMoved(edge, false)
     this.noteStart(apex, input, edge.child)
     return this.started(store.edges().of(edge.child) ?? edge, apex, false)
   }
@@ -3159,7 +3130,7 @@ export class Agents implements AgentOperations, ConversationChildren {
         this.lostPlacings.delete(op)
         this.stopMisses.delete(op)
         hostLog("agents", "end", { op, outcome: "stopped", place: name, ...(cancelled.reservation.phase === "settled" ? { machine: "retired" } : { started: false }) })
-        this.forget(apex.thread)
+        this.rows.forget(apex.thread)
         void this.drain()
         return { stopped: true }
       }
@@ -3186,8 +3157,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.changeQueue((held) => held.unqueueSpawn(op))
     this.lostPlacings.delete(op)
     hostLog("agents", "end", { op, outcome: "stopped", place: name, ...(edge ? { child: edge.child } : { started: false }) })
-    this.forget(apex.thread)
-    if (edge) this.childMoved(store.edges().of(edge.child) ?? edge, false)
+    this.rows.forget(apex.thread)
+    if (edge) this.rows.childMoved(store.edges().of(edge.child) ?? edge, false)
     void this.drain()
     return { stopped: true }
   }
@@ -3405,10 +3376,10 @@ export class Agents implements AgentOperations, ConversationChildren {
     const kept = store.keepPlaced(child, { ...(changed && { working }), ...(said && { said }), ...(machine && { machine }), unconfirmedAt: undefined }) ?? reopened ?? edge
     if (!changed) return
     hostLog("agents", "placed Fin stands", { child, working, place: edge.asked.place ?? "", ...(said && { owner: said.owner, seq: said.seq }) })
-    this.forget(edge.parent)
+    this.rows.forget(edge.parent)
     // Reading saved context must not launch queued work, send a brief or change a delegation.
     if (passive) return
-    this.childMoved(kept, false)
+    this.rows.childMoved(kept, false)
     if (!working) void this.drain()
   }
 
@@ -3613,7 +3584,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       hostLog("agents", "link refused", { refused: adopted.refused, harness: input.harness })
       return adopted
     }
-    this.forget(apex.thread)
+    this.rows.forget(apex.thread)
     return { child: adopted.child, name: adopted.name, origin: adopted.origin, ...(before && { deduped: true as const }) }
   }
 
@@ -4402,8 +4373,8 @@ export class Agents implements AgentOperations, ConversationChildren {
       // No answer came, so whether it reached its Fin isn't known: it counts as at work until its device says.
       if (sent.lost) {
         const kept = this.store()!.keepPlaced(edge.child, { working: true, epoch })
-        this.forget(edge.parent)
-        if (kept) this.childMoved(kept, false)
+        this.rows.forget(edge.parent)
+        if (kept) this.rows.childMoved(kept, false)
       }
       return refuse(op, sent.refused, sent.why)
     }
@@ -4414,8 +4385,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     // A message opens a stopped delegation there, so it's open here too; and its Fin is at work on it until it reports.
     const open = edge.closedAt === undefined ? edge : this.store()!.reopenEdge(edge.child, this.now()) ?? edge
     const kept = this.store()!.keepPlaced(edge.child, { working: true, epoch, stop: undefined }) ?? open
-    this.forget(edge.parent)
-    this.childMoved(kept, false)
+    this.rows.forget(edge.parent)
+    this.rows.childMoved(kept, false)
     hostLog("agents", "send", { op, child: edge.child, request: sent.request, delivery: sent.delivery, forward: input.forward ?? false, place: edge.asked.place ?? "", ms: Math.round(performance.now() - began) })
     return sent
   }
@@ -4559,8 +4530,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     // Its answer is what its Fin goes on with. One whose outcome isn't known counts as at work until its device says.
     if (touched && ("refused" in answered ? "lost" in answered && answered.lost === true : answered.answered !== "person")) {
       const kept = this.store()!.keepPlaced(edge.child, { working: true, epoch: touched.epoch, stop: undefined })
-      this.forget(edge.parent)
-      if (kept) this.childMoved(kept, false)
+      this.rows.forget(edge.parent)
+      if (kept) this.rows.childMoved(kept, false)
     }
     if (direct && !touched && !("refused" in answered)) this.heardFrom(apex, edge)
     if (touched && !("refused" in answered) && !answered.deduped && answered.answered === "report" && asked?.question && input.answer) this.noteAnswer(edge, asked.question, input.answer, "lead")
@@ -4889,7 +4860,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       if (held.request === request || held.delivered || held.choice !== undefined) return
       store.markAnswerDelivered(ask, delivered)
       this.index.answerTaken(edge.child, { ...held, delivered })
-      return this.childMoved(edge, false)
+      return this.rows.childMoved(edge, false)
     }
     // An Apex's message answers only what reached it: one that crossed the question is just a message, and the question goes on.
     if (actor?.kind === "agent" && !this.reachedApex(edge, latest)) return hostLog("agents", "a message crossed a question its Apex hasn't heard", { op: edge.op, ask, request })
@@ -4897,7 +4868,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!claim.claimed) return
     store.markAnswerDelivered(ask, delivered)
     this.index.answerTaken(edge.child, { ...claim.answer, delivered })
-    this.childMoved(edge, false)
+    this.rows.childMoved(edge, false)
   }
 
   /**
@@ -5051,7 +5022,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   private async sendAnswer(edge: ThreadParent, kept: KeptAnswer, release: boolean): Promise<AgentsAnswered | AgentRefused> {
     const store = this.store()!
     this.index.answerTaken(edge.child, kept)
-    this.childMoved(edge, false)
+    this.rows.childMoved(edge, false)
     let sent: Delivered | AgentRefused
     try {
       sent = await this.deliver(edge, kept.request, kept.text, [], kept.actor, "steer", false, { preserveQuestions: true })
@@ -5065,7 +5036,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       }
       store.releaseAnswer(kept.ask, kept.op)
       this.index.answerTaken(edge.child, store.latestAnswers().get(edge.child))
-      this.childMoved(edge, false)
+      this.rows.childMoved(edge, false)
       return sent
     }
     // The claim prevents a second answer. An unknown outcome cannot satisfy a dependency.
@@ -5209,7 +5180,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       if (await this.end(edge, why)) stopped.add(edge.name)
       this.heardFrom(apex, edge)
     }
-    this.forget(apex.thread)
+    this.rows.forget(apex.thread)
     return { stopped: [...stopped], ...(pending.length && { pending }) }
   }
 
@@ -6156,7 +6127,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
     if (start.cancelled) return refuse(op, "conflict", `${capitalized(STARTED_IT)} stopped it before it started.`)
     this.starting.add(op)
-    this.forget(apex.thread)
+    this.rows.forget(apex.thread)
     try {
       if (apex.source) {
         if (!apex.sourceRoot || !this.deps.verifySource || await this.deps.verifySource(apex.sourceRoot, apex.source) !== cwd)
@@ -6172,7 +6143,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     } catch (error) {
       if (!store.edges().byOp(op)) {
         this.starting.delete(op)
-        this.forget(apex.thread)
+        this.rows.forget(apex.thread)
         if (start.cancelled) return refuse(op, "conflict", `${capitalized(STARTED_IT)} stopped it before it started.`)
         return refuse(op, "unavailable", `It didn't start: ${errorMessage({ error })}`)
       }
@@ -6189,7 +6160,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
     this.index.bindConversation(edge.child, conversationId)
     hostLog("agents", "start admitted", { op, child: edge.child, harness, access: tier, ms: Math.round(performance.now() - began) })
-    this.childMoved(edge, false)
+    this.rows.childMoved(edge, false)
     this.noteStart(apex, input, edge.child)
     return this.started(edge, apex, false)
   }
@@ -6476,7 +6447,7 @@ export class Agents implements AgentOperations, ConversationChildren {
    */
   first(conversation: string, nativeId: string): boolean {
     const store = this.store()
-    const agent = this.roster(conversation).find((each) => each.nativeId === nativeId)
+    const agent = this.rows.roster(conversation).find((each) => each.nativeId === nativeId)
     const child = agent?.child
     if (!store || !child) return false
     const edge = store.edges().of(child.thread)
@@ -6495,7 +6466,7 @@ export class Agents implements AgentOperations, ConversationChildren {
    * hears; `late` says why it couldn't be stopped.
    */
   async cancelLanding(conversation: string, nativeId: string): Promise<{ stopped: true } | { late: string }> {
-    const child = this.roster(conversation).find((each) => each.nativeId === nativeId)?.child
+    const child = this.rows.roster(conversation).find((each) => each.nativeId === nativeId)?.child
     const report = child && this.landings.report(child.thread)
     return report ? this.landings.withdraw(report, "person") : { late: "It isn't landing any more." }
   }
@@ -6635,13 +6606,13 @@ export class Agents implements AgentOperations, ConversationChildren {
     // A turn cut short continues, by Mako's continuation or the next host's (`LeftTurn.always`), or its Apex hears it didn't.
     if (ended.signIn) {
       this.stopAwaiting(edge.child)
-      return this.childMoved(edge, false)
+      return this.rows.childMoved(edge, false)
     }
     if (ended.status === "interrupted" && ended.interruption?.reason !== "stopped") return this.watchCut(conversation)
     this.limitMoves.limitMove(edge, conversation, ended)
     if (this.deps.live.snapshot(conversation)?.requests.some(request => request.status === "held" && request.retry?.cause === "rate-limited" && request.continues?.auto && request.continues.requestId === ended.id)) {
       this.stopAwaiting(edge.child)
-      return this.childMoved(edge, false)
+      return this.rows.childMoved(edge, false)
     }
     if (ended.status === "completed" && this.store()!.finTurn(edge.child)) this.store()!.clearFinTurn(edge.child)
     this.turnReported(edge, conversation, request, ended, reply)
@@ -6669,7 +6640,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     // dependents, even if the wake fired and queued its note before the turn ended.
     const wait = ended.status === "completed" && (!said || said.status === "progress") ? store.turnWaitFrom(conversation, request) : undefined
     if (wait) {
-      if (said) return this.childMoved(edge, false)
+      if (said) return this.rows.childMoved(edge, false)
       return void this.keepReport(edge, {
         id: `report:${edge.child}:${request}`,
         child: ThreadIdSchema.parse(edge.child),
@@ -6684,10 +6655,10 @@ export class Agents implements AgentOperations, ConversationChildren {
     // another unanswered blocking question. An explicit result still stands.
     if (ended.status === "completed" && !said && from.preserveQuestions) {
       const waiting = store.armedTurnWaitOf(conversation)?.originRequest || this.pendingReports(edge).some(report => report.status === "blocked" || report.status === "needs-input")
-      if (waiting) return this.childMoved(edge, false)
+      if (waiting) return this.rows.childMoved(edge, false)
     }
     // A result or a question said this turn stands. So does progress on what will wake it.
-    if (said && !(ended.status === "completed" && this.progressLeftUnwatched(said, conversation))) return this.childMoved(edge, false)
+    if (said && !(ended.status === "completed" && this.progressLeftUnwatched(said, conversation))) return this.rows.childMoved(edge, false)
     const waits = ended.status === "completed" ? this.states.waitsOn(edge.child, conversation) : undefined
     if (waits) {
       const work = this.states.heldWork(conversation)
@@ -6702,7 +6673,7 @@ export class Agents implements AgentOperations, ConversationChildren {
         if (now && this.awaiting.get(edge.child)?.request === request) this.checkAwaiting(now)
       }))
       hostLog("agents", "turn ended waiting", { op: edge.op, child: edge.child, on: waits })
-      return this.childMoved(edge, false)
+      return this.rows.childMoved(edge, false)
     }
     this.stopAwaiting(edge.child)
     // Its word on where it stands: what it said this turn, else, for a turn Mako's own note started (a pull request's
@@ -6714,11 +6685,11 @@ export class Agents implements AgentOperations, ConversationChildren {
     const word = said ?? (woken && latest && !latest.implicit && latest.status === "progress" ? latest : undefined)
     // The turn it was asked about leads: a turn that only answered the ask adds nothing its Apex needs.
     const text = (asked ? this.deps.live.turnReply(conversation, asked.id)?.text.trim() ?? "" : "") || reply.text.trim() || (said && ended.status === "completed" ? said.summary.trim() : "")
-    if (ended.status === "completed" && ended.notification) return this.childMoved(edge, false)
+    if (ended.status === "completed" && ended.notification) return this.rows.childMoved(edge, false)
     // A turn stopped for the message that takes its place (`agents_send` with interrupt, or the person's) is no failure,
     // and one that said what it waits on hasn't stopped short while a message waits to start it: the Fin goes on, and
     // that turn's own end is the news. Told of a failure or a stop, a lead sent the same work again and it was done twice.
-    if ((ended.status === "interrupted" || (ended.status === "completed" && word?.status === "progress")) && this.goesOn(conversation, ended.id)) return this.childMoved(edge, false)
+    if ((ended.status === "interrupted" || (ended.status === "completed" && word?.status === "progress")) && this.goesOn(conversation, ended.id)) return this.rows.childMoved(edge, false)
     // Before its end is written for it, the Fin is asked once to report: its harness asked already where it asks before
     // a turn ends (`finStop`), else Mako's note does, as its next turn.
     if (ask && this.deps.reportAsks !== false && ended.status === "completed" && !asked && this.askToReport(edge, conversation, ended)) return
@@ -6799,7 +6770,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     // Queued here, in the same step as the turn's end, so the Fin never reads as finished between the two.
     this.deps.live.submit(conversation, id, FIN_REPORT_ASK, [], undefined, undefined, undefined, TURN_WAIT_ACTOR)
     hostLog("agents", "fin asked to report", { op: edge.op, child: edge.child, request: ended.id, by: "note" })
-    this.childMoved(edge, false)
+    this.rows.childMoved(edge, false)
     return true
   }
 
@@ -7075,7 +7046,7 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   /** A run Mako stopped outlived its kill: its Fin's row says so (`stuckWords`), and it keeps its place. */
   private runStuck(edge: ThreadParent): void {
-    this.childMoved(this.store()?.edges().of(edge.child) ?? edge, false)
+    this.rows.childMoved(this.store()?.edges().of(edge.child) ?? edge, false)
   }
 
   /**
@@ -7303,7 +7274,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!edge.remote && !report.implicit) this.deps.notes?.add(edge.parent, notesOfReport(kept.report, `fin:${edge.name}`, edge.placed && placeName(edge.placed.target)))
     this.index.reportTaken(edge.child, kept.report)
     for (const helper of store.edges().children(edge.child)) {
-      if (this.leadQuestions(helper).length) this.childMoved(helper, false)
+      if (this.leadQuestions(helper).length) this.rows.childMoved(helper, false)
     }
     if (report.status === "done" || report.status === "failed") this.watchFinished()
     // Before the report's own wake, which says so.
@@ -7312,7 +7283,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (heard === "passing") this.pulls.refresh()
     else if (heard || quietProgress(report)) store.markReportsDelivered([report.id], this.now())
     else this.noticeOf(edge, kept.report, undefined, "off-the-call")
-    this.childMoved(edge, false)
+    this.rows.childMoved(edge, false)
     this.wakeWaiters()
     this.checkHolds(edge.child)
     if (report.status !== "progress") this.finMet(edge.child, `${reportWord(report)}: ${firstLine(report.summary)}`)
@@ -7529,7 +7500,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (edge.closedAt) {
       if (!conversation || !(await this.halt(edge, conversation))) return false
       hostLog("agents", "end", { op: edge.op, child: edge.child, outcome: "stopped", why, again: true })
-      this.childMoved(edge, false)
+      this.rows.childMoved(edge, false)
       void this.drain()
       return true
     }
@@ -7544,7 +7515,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     // The Fin's own wait ends with its work.
     if (conversation) this.endWaits(conversation, why === "the person archived it" ? "archive" : "stop")
     void this.deps.leftServers?.end({ thread: edge.child }, "its Fin was stopped")
-    this.childMoved(closed, false)
+    this.rows.childMoved(closed, false)
     // Its own queued Fins now wait for it to resume.
     this.queueRefresh()
     this.pulls.refresh()
@@ -7581,9 +7552,9 @@ export class Agents implements AgentOperations, ConversationChildren {
         const given = store.keepPlaced(edge.child, { stop: { ...stop, unanswered: this.now() } })
         hostWarn("agents", "a cloud machine never answered a stop; it isn't sent again until that machine is heard from", { op: edge.op, child: edge.child, asked: new Date(stop.at).toISOString(), refused: answer.refused })
         this.stopMisses.delete(edge.op)
-        this.forget(edge.parent)
+        this.rows.forget(edge.parent)
         if (given) {
-          this.childMoved(given, false)
+          this.rows.childMoved(given, false)
           void this.tellStopUnanswered(given)
         }
         // The place it held in the cloud is free.
@@ -7595,8 +7566,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     const closed = store.keepPlaced(edge.child, { working: false, epoch, stop: undefined }) ?? shut
     this.stopMisses.delete(edge.op)
     hostLog("agents", "end", { op: edge.op, child: edge.child, outcome: "stopped", why, place: edge.asked.place ?? "" })
-    this.forget(edge.parent)
-    this.childMoved(closed, false)
+    this.rows.forget(edge.parent)
+    this.rows.childMoved(closed, false)
     void this.drain()
     return { stopped: answer.stopped.length > 0 || edge.closedAt === undefined }
   }
@@ -7702,8 +7673,8 @@ export class Agents implements AgentOperations, ConversationChildren {
       if (!closedFinished(shut)) continue
       closed.push(shut.child)
       hostLog("agents", "closed as finished", { op: shut.op, child: shut.child, finishedFor: facts.now - (this.index.latest.get(shut.child)?.at ?? facts.now) })
-      this.forget(shut.parent)
-      this.childMoved(shut, false)
+      this.rows.forget(shut.parent)
+      this.rows.childMoved(shut, false)
       current()
     }
     // A placed Fin's record ends once it's idle past the close, whether or not its edge could close.
@@ -7872,7 +7843,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     })))
     if (!set.length) return set
     hostLog("agents", "asks set aside", { op: edge.op, child: edge.child, why, asks: set.map((aside) => aside.ask).join(" "), ...(how.after && { after: how.after }) })
-    this.childMoved(edge, false)
+    this.rows.childMoved(edge, false)
     this.recheckEvidence(edge.child)
     return set
   }
@@ -7881,110 +7852,6 @@ export class Agents implements AgentOperations, ConversationChildren {
   private askOn(edge: ThreadParent, report: Report): "lead" | "person" {
     if (report.status === "done") return decisionOn(edge.asked, report)
     return report.for === "person" || reportRoute(edge.asked, report.status) !== "apex" ? "person" : "lead"
-  }
-
-  private entryOf(edge: ThreadParent, read?: { reading: ChildThread; journal: ChildJournal }): NativeAgent {
-    this.index.sync()
-    const held = this.entries.get(edge.child)
-    // A notice past its reset leaves what's held whatever's next to say so: the Inbox and a phone read it from here.
-    if (held && (!held.child?.limitNotice || sameLimitNotice(held.child.limitNotice, this.limitMoves.noticeOn(edge)))) return held
-    const journal = read?.journal ?? this.states.journalOf(edge.child)
-    // Only the roster projects this decision into Needs you. The report and its original authority stay intact.
-    const latest = journal.latest
-    const inbox = latest?.retainsQuestion && this.decisionRoute(edge) !== edge
-      ? { ...journal, latest: { ...latest, for: "person" as const } } : journal
-    const made = childEntry(edge, read?.reading ?? this.states.childReading(edge), inbox)
-    if (made.stoppable && made.child) made.child.stopId = this.states.attemptOf(edge)
-    const notice = this.limitMoves.noticeOn(edge)
-    // Only the owning host can answer retained reports. A placed Fin is opened on its own device.
-    const questions = edge.placed || closedFinished(edge) ? [] : this.otherPersonQuestions(edge, openAsk(childStateOf(made)))
-    const landing = this.landings.of(edge.child)
-    const entry = made.child && (notice || questions.length || landing)
-      ? { ...made, child: { ...made.child, ...(notice && { limitNotice: notice }), ...(questions.length && { questions }), ...(landing && { landing }) } }
-      : made
-    this.entries.set(edge.child, entry)
-    return entry
-  }
-
-  /** A Fin's entry moved: its Apex's conversations hear it, and a decision it waits on reaches its Apex once. */
-  private childMoved(edge: ThreadParent, progressOnly: boolean): void {
-    if (this.stopped) return
-    this.index.sync()
-    if (edge.placed) this.recordPlaced(edge.child)
-    // Every batch of a working Fin comes here, so the Fin is read once for what it asks and for its entry. Only a batch
-    // that changes what it asks drops its Apexes' kept walks.
-    const moved = { reading: this.states.childReading(edge), journal: this.states.journalOf(edge.child) }
-    const asks = this.askKey(edge, childState(edge, moved.reading, moved.journal))
-    if (this.askKeys.get(edge.child) !== asks) {
-      this.askKeys.set(edge.child, asks)
-      this.asksMoved(edge)
-    }
-    if (this.store()?.edges().internalRuns.some((internal) => internal.child === edge.child)) {
-      this.occupying.delete(edge.child)
-      for (const conversation of this.index.conversationsOfThread(edge.parent)) {
-        this.wakes.refresh(conversation)
-        this.deps.live.childrenChanged(conversation, false)
-      }
-      void this.drain()
-      return
-    }
-    // A place it let go of is the next waiting Fin's at once, whether or not how it reads changed: a Fin shown stopped
-    // lets go only when its harness or its process has actually stopped (`occupies`).
-    const holds = this.states.occupies(edge)
-    const held = this.occupying.has(edge.child)
-    // A Fin taking a place, here or elsewhere, is a reason to read the room: its next look turns it off once none is.
-    if (holds) this.watchRoom()
-    if (holds) this.occupying.add(edge.child)
-    else this.occupying.delete(edge.child)
-    const released = held && !holds
-    // Its Apex is on another device, and it stands otherwise than that device last heard, with nothing new to report
-    // (its turn ended after a report it made itself, or someone here sent it on): its last report says so again.
-    if (edge.remote && (!edge.remote.source || this.store()?.execution(edge.parentSession)?.state === "elsewhere") && holds !== held && this.standingLastSaid(edge.child) !== holds) this.restate(edge)
-    const kept = this.entries.get(edge.child)
-    // Against what its Apex's conversations last heard (`told`), never what's held, which a reader since may have made.
-    const before = this.told.get(edge.child) ?? kept
-    this.entries.delete(edge.child)
-    const made = this.entryOf(edge, moved)
-    // The entry held stands while it says the same: the roster holds that very one.
-    const entry = kept && sameChildEntry(kept, made) ? kept : made
-    this.entries.set(edge.child, entry)
-    if (entry !== kept) {
-      // Its one entry takes its place in the roster held, whose other entries stand as they were: read again, each of
-      // an Apex's 226 was looked up for every step of any one of them.
-      const roster = this.rosters.get(edge.parent)
-      const at = roster && kept ? roster.agents.indexOf(kept) : -1
-      if (roster && at >= 0) {
-        const agents = roster.agents.slice()
-        agents[at] = entry
-        this.rosters.set(edge.parent, { agents, noticed: kept?.child?.limitNotice || entry.child?.limitNotice ? agents.filter((agent) => agent.child?.limitNotice) : roster.noticed })
-      } else this.rosters.delete(edge.parent)
-    }
-    if (before && sameChildEntry(before, entry)) {
-      if (released) void this.drain()
-      return
-    }
-    this.told.set(edge.child, entry)
-    const kindChanged = !before || before.state.kind !== entry.state.kind || before.stoppable !== entry.stoppable
-    for (const conversation of this.index.finReaders(edge.parent)) this.deps.live.childrenChanged(conversation, progressOnly && !kindChanged)
-    // A digest still unsent is in memory, whose queue keeps it there: one only on disk holds none, and isn't read in.
-    if (kindChanged) for (const conversation of this.index.conversationsOfThread(edge.parent)) if (this.deps.live.held(conversation)) this.wakes.refresh(conversation)
-    this.askApex(edge)
-    this.watchDecision(edge)
-    // Done with the person's decision, then set aside or answered, is "ended" throughout: its group says it's done.
-    if (kindChanged || !before || childGroup(childStateOf(before)) !== childGroup(childStateOf(entry))) this.checkInsPast(edge.parent)
-    if (kindChanged) {
-      this.checkHolds(edge.child)
-      // A Fin waiting on its own Fins reads from them: its entry follows, and its result may be in.
-      const above = this.store()?.edges().of(edge.parent)
-      if (above) {
-        this.childMoved(above, false)
-        this.checkAwaiting(above)
-      }
-    }
-    // A result can arrive while the Fin is idle or blocked. It releases no slot, but a queued
-    // dependent can start now, even if the result wakes nobody.
-    const completed = entry.state.kind === "completed" && before?.state.kind !== "completed"
-    if (released || completed || (before && before.state.kind === "working" && entry.state.kind !== "working")) void this.drain()
   }
 
   private checkHolds(child: string): void {
@@ -8107,7 +7974,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const forMs = this.now() - since
     this.quietSteps.set(child, { since, ...(step && { step: step.slice(0, 400) }), ...(running && { running: true as const }) })
     // Its row reads quiet now, whoever its notice goes to.
-    this.childMoved(edge, true)
+    this.rows.childMoved(edge, true)
     hostLog("agents", "fin quiet", { op: edge.op, forMs, ...(step && { step }), ...(running && { running }), told: wake === "decisions" })
     if (wake !== "decisions") return
     const front = this.index.frontOf(edge.parent, edge.parentSession)
@@ -8142,7 +8009,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.quietSteps.delete(child)
     if (this.stopped) return
     const edge = this.store()?.edges().of(child)
-    if (edge) this.childMoved(edge, true)
+    if (edge) this.rows.childMoved(edge, true)
   }
 
   /**
@@ -8188,8 +8055,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     const shared = this.states.sharedApex(a, b)
     if (!shared || this.stopped) return
     const { apex, fin, other } = shared
-    this.childMoved(fin, true)
-    if (other) this.childMoved(other, true)
+    this.rows.childMoved(fin, true)
+    if (other) this.rows.childMoved(other, true)
     hostLog("agents", "fins collided", { op: fin.op, ...(other && { with: other.op }), files: files.length, first })
     if ((fin.asked.wake ?? "decisions") !== "decisions" && (other?.asked.wake ?? "decisions") !== "decisions") return
     const front = this.index.frontOf(apex, fin.parentSession)
@@ -8996,8 +8863,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!moved) return left ? { refused: left.refused, why: left.why } : { refused: "unavailable", why: `${edge.name} didn't move: its device said nothing of it.` }
     if (moved.state !== "here") {
       const kept = this.store()!.moveEdge(edge.child, { harness: moved.harness, ...(edge.asked.access && { access: edge.asked.access }), ...(input.model && { model: input.model }), ...(input.reasoning && { reasoning: input.reasoning }), ...(input.fast !== undefined && { fast: input.fast }) }, undefined)
-      this.forget(edge.parent)
-      this.childMoved(kept ?? edge, false)
+      this.rows.forget(edge.parent)
+      this.rows.childMoved(kept ?? edge, false)
     }
     return moved
   }
@@ -9046,10 +8913,10 @@ export class Agents implements AgentOperations, ConversationChildren {
       if (at.state.kind !== "accepted") return
       const moved = this.store()!.moveEdge(edge.child, { harness: input.harness, access: mode.tier, ...(input.model && { model: input.model }), ...(input.reasoning && { reasoning: input.reasoning }), ...(input.fast !== undefined && { fast: input.fast }) }, { source: decided.source, ...(note && { note }) })
       hostLog("agents", "moved", { op, child: edge.child, from, to: input.harness })
-      this.forget(edge.parent)
+      this.rows.forget(edge.parent)
       // Its Apex moved it on: it goes on there from the move's context, past what it asked here.
       this.setAside(moved ?? edge, this.store()!.openReportAsks(edge.child), "moved", { after: moveId })
-      this.childMoved(moved ?? edge, false)
+      this.rows.childMoved(moved ?? edge, false)
     }
     const outcome = await settledWithin(settled, MOVE_WAIT_MS)
     if (outcome?.state.kind === "failed" || outcome?.state.kind === "uncertain")
@@ -9089,8 +8956,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
     const moved = this.store()!.moveEdge(edge.child, { harness, ...(edge.asked.access && { access: edge.asked.access }), ...(input.model && { model: input.model }), ...(input.reasoning && { reasoning: input.reasoning }), ...(input.fast !== undefined && { fast: input.fast }) }, { source: decided.source, ...(decided.note && { note: decided.note }) })
     hostLog("agents", "retuned", { op, child: edge.child, harness, model: decided.settings.model ?? "" })
-    this.forget(edge.parent)
-    this.childMoved(moved ?? edge, false)
+    this.rows.forget(edge.parent)
+    this.rows.childMoved(moved ?? edge, false)
     const runsOn = decided.settings.model
     return {
       child: edge.child, name, from: harness, harness, state: "moved", ...(runsOn && { runsOn }), ...(decided.note && { note: decided.note }),
@@ -9779,7 +9646,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       const progressOnly = this.queueHeard.has(thread) && kinds(this.queueHeard.get(thread)) === kinds(entries)
       if (entries === "[]") this.queueHeard.delete(thread)
       else this.queueHeard.set(thread, entries)
-      this.forget(thread)
+      this.rows.forget(thread)
       for (const conversation of this.index.finReaders(thread)) this.deps.live.childrenChanged(conversation, progressOnly)
     }
   }
@@ -10074,12 +9941,12 @@ export class Agents implements AgentOperations, ConversationChildren {
     const open = store.reopenEdge(edge.child, this.now()) ?? edge
     hostLog("agents", closedFinished(edge) ? "opened again after it finished" : "resumed after stop", { op: edge.op, child: edge.child, by: why, stoppedFor: this.now() - edge.closedAt })
     this.finWritten(edge.child)
-    this.forget(edge.parent)
+    this.rows.forget(edge.parent)
     // An open Fin never stands under one closed as finished: its Apex, a Fin too, is open while any of its Fins is, as
     // it was before either closed, so it hears their reports and reads as waiting on them.
     const above = store.edges().of(edge.parent)
     if (above && closedFinished(above)) this.reopen(above, `its ${FIN_WORD} ${edge.name} opened again`)
-    this.childMoved(open, false)
+    this.rows.childMoved(open, false)
     // Its own queued Fins waited for it.
     this.queueRefresh()
     void this.drain()
@@ -10369,7 +10236,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...(step && { step }),
       ...(session?.cwd && { folder: session.cwd }),
       ...(branch && { branch }),
-      fins: rollup(this.roster(conversation)),
+      fins: rollup(this.rows.roster(conversation)),
       digest: { fins, ...(open.length > fins.length && { more: open.length - fins.length }), ...(said && { said }) },
     }
   }
@@ -10448,37 +10315,6 @@ export class Agents implements AgentOperations, ConversationChildren {
       : { delivery: "queued", hears: `${name} hears it when its current turn ends, as its next message${why ? `: ${why}` : "."}` }
   }
 
-  /** The edges changed, or what moved can't be told: every entry and roster is read again. */
-  private entriesCleared(): void {
-    this.entries.clear()
-    this.rosters.clear()
-  }
-
-  /** What the store holds of these Fins moved: their entries are read again, and the rosters above them. */
-  private entriesMoved(edges: ReturnType<ThreadStore["edges"]>, changed: ReadonlySet<string>): void {
-    for (const child of changed) {
-      this.entries.delete(child)
-      for (let edge = edges.of(child), hops = 0; edge && hops < 64; edge = edges.of(edge.parent), hops += 1) {
-        this.rosters.delete(edge.parent)
-        this.entries.delete(edge.parent)
-      }
-    }
-  }
-
-  /** The places these Fins hold as a host starts: each that lets go of one later wakes what waits (`childMoved`). */
-  private resumePlaces(edges: readonly ThreadParent[]): void {
-    for (const edge of edges) if (this.states.occupies(edge)) this.occupying.add(edge.child)
-  }
-
-  /** A Fin's entry is read again the next time it's asked for. */
-  private entryStale(child: string): void {
-    this.entries.delete(child)
-  }
-
-  private forget(thread: string): void {
-    this.rosters.delete(thread)
-  }
-
   /** A spawn left the queue without starting: its Apex's roster drops it. */
   private unqueued(op: string): void {
     this.changeQueue((store) => store.unqueueSpawn(op))
@@ -10529,6 +10365,16 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   finishedThreadAt(thread: ThreadId): number | undefined {
     return this.states.finishedThreadAt(thread)
+  }
+
+  // ── Rosters (`FinRows`) ──
+
+  roster(conversation: string): readonly NativeAgent[] {
+    return this.rows.roster(conversation)
+  }
+
+  leadsFins(conversation: string): boolean {
+    return this.rows.leadsFins(conversation)
   }
 }
 
