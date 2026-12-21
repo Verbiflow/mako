@@ -96,21 +96,18 @@ export class PullBases {
 
   /**
    * Merges the base into the branch and pushes it, when both are read now, the branch is still at `head` and Git
-   * merges them without a conflict. The commit is the same each time it's made of the same two (its dates are the
-   * base's), so one pushed by a host that stopped before writing so is found there and never pushed again. A push the
-   * branch moved ahead of is refused by `origin`, and nothing is forced.
+   * merges them without a conflict. Reading first is what keeps a host from pushing again what the last one pushed and
+   * stopped before writing down. A push the branch moved ahead of is refused by `origin`, and nothing is forced.
    */
   async take(pull: BasePull, head: string): Promise<BaseTaken> {
     if (!(await this.fetch(pull))) return { kind: "moved" }
     const standing = await this.standing(pull)
     if (!standing || standing.head !== head) return { kind: "moved" }
     if (standing.kind !== "clean") return standing
-    const when = await this.#git.output(pull.repo, ["show", "-s", "--format=%cI", standing.tip])
     const signed = await this.#git.readOutput(pull.repo, ["config", "--type=bool", "--get", "commit.gpgsign"]).catch(() => "")
     const made = await this.#git.run({
       cwd: pull.repo,
       args: ["commit-tree", ...(signed === "true" ? ["-S"] : []), standing.tree, "-p", head, "-p", standing.tip, "-m", `Merge ${pull.base} into ${pull.branch}`],
-      env: { GIT_AUTHOR_DATE: when, GIT_COMMITTER_DATE: when },
     })
     const commit = made.stdout.toString("utf8").trim()
     try {
