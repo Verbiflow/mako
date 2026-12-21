@@ -24,24 +24,36 @@ export function promptAuthors(requests: readonly LiveRequest[]): PromptAuthors {
 }
 
 /** Read the original message once, before its body can be replaced by a truncated, single-line placeholder. */
-const labels = new WeakMap<ChatMessage, { author?: Author; label?: string }>()
+const labels = new WeakMap<ChatMessage, { author?: Author; words?: string }>()
 
-export function personPromptLabel(exchange: Exchange, authors?: PromptAuthors): string | undefined {
+/** The person's words of `exchange`'s prompt, whole, as the navigator's flyout reads them; undefined for no question of theirs. */
+export function personPromptWords(exchange: Exchange, authors?: PromptAuthors): string | undefined {
   if (exchange.unloaded !== undefined) return exchange.unloadedPrompt
   if (exchange.direct?.note?.direct) return promptLabel(exchange)
   const prompt = exchange.prompt
   if (!prompt || prompt.role !== "user" || prompt.steeringFor) return undefined
   const author = prompt.requestId ? authors?.get(prompt.requestId) : undefined
   const held = labels.get(prompt)
-  if (held && held.author === author) return held.label
-  const label = readLabel(prompt, author)
-  labels.set(prompt, { author, label })
-  return label
+  if (held && held.author === author) return held.words
+  const words = isContinuation(prompt) || resumedAccount(prompt) ? undefined
+    : questionWords(textOf(prompt.blocks, false), prompt.blocks.flatMap((block) => block.type === "attachment" ? [block.name] : []), author)
+  labels.set(prompt, { author, words })
+  return words
 }
 
-function readLabel(prompt: ChatMessage, author?: Author): string | undefined {
-  if (author === "service" || isContinuation(prompt) || resumedAccount(prompt)) return undefined
-  const raw = textOf(prompt.blocks, false)
+export function personPromptLabel(exchange: Exchange, authors?: PromptAuthors): string | undefined {
+  if (exchange.unloaded !== undefined) return exchange.unloadedPrompt
+  const words = personPromptWords(exchange, authors)
+  return words === undefined ? undefined : shortPromptLabel(words)
+}
+
+/**
+ * The person's words of a prompt with `raw` as its text and `attachments` as its files' names, sent by `author`, or
+ * undefined when it's no question of theirs: Mako's or an agent's words, a wait's end, a report. One rule for a prompt
+ * on a loaded page and one only the prompt index holds (`indexedPromptWords`), so a tick is the same either way.
+ */
+export function questionWords(raw: string, attachments: readonly string[], author?: Author, makoPrompt?: boolean): string | undefined {
+  if (author === "service") return undefined
   // A person's message always carries a folded turn. Split before trimming so an attachment alone can carry it too.
   const first = (author === "person" ? raw : foldedParts(raw)?.[0]?.text ?? raw).trim()
   let words = first
@@ -49,9 +61,16 @@ function readLabel(prompt: ChatMessage, author?: Author): string | undefined {
     const agent = agentWords(first)
     if (agent?.passedOn) words = agent.body
     else if (agent || author === "agent" || first.startsWith(APEX_NOTE_PREFIX) || mailWords(first) ||
-      automationTaskWords(first) || savedMakoPrompt(first)) return undefined
+      automationTaskWords(first) || makoPrompt || savedMakoPrompt(first)) return undefined
   }
-  if (words) return shortPromptLabel(attachedPromptWords(words))
-  const attachment = prompt.blocks.find(block => block.type === "attachment")
-  return attachment ? shortPromptLabel(attachment.name) || "Attachment" : undefined
+  if (words) {
+    const said = attachedPromptWords(words).trim()
+    if (said) return said
+  }
+  return attachments.length ? attachments[0] || "Attachment" : undefined
+}
+
+/** An indexed prompt's words, by the same rule as a loaded one's (`questionWords`). */
+export function indexedPromptWords(entry: { requestId?: string; text: string; attachments?: readonly string[]; goal?: true }, authors?: PromptAuthors): string | undefined {
+  return questionWords(entry.text, entry.attachments ?? [], entry.requestId ? authors?.get(entry.requestId) : undefined, entry.goal)
 }

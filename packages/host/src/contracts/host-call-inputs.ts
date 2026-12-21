@@ -3606,6 +3606,23 @@ const inputs = {
             )
             .optional(),
         }),
+        z.object({
+          kind: z.literal("prompts"),
+          token: z.string(),
+          before: z.object({ blocks: z.number(), base: z.number() }).optional(),
+        }),
+        z.object({
+          kind: z.literal("prompt"),
+          token: z.string(),
+          at: z.union([
+            z.object({ side: z.literal("live"), index: z.number() }),
+            z.object({
+              side: z.literal("base"),
+              index: z.number(),
+              id: z.string().optional(),
+            }),
+          ]),
+        }),
       ]),
     ]),
   "mako:live-review": () =>

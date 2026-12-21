@@ -1,8 +1,10 @@
-import { memo, useEffect, useState, useRef, type ReactNode } from "react"
-import { useRowRef } from "@/lib/virtual-row-ref"
-import { useVirtualRows } from "@/lib/virtual-rows"
+import { memo, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react"
+import { CheckIcon, CopyIcon, PaperclipIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
-import type { NavigatorPrompt } from "./navigator-prompts"
+import { formatDay, formatTime } from "@/lib/format"
+import { ChangingLabel } from "@/components/ui/changing-label"
+import { copyWithAttachments } from "@/state/prompt-copy"
+import { navigatorRows, type Navigation, type NavigatorPrompt, type NavigatorRow as Row } from "./navigator-prompts"
 
 /**
  * Width of the scroller's own overlay scrollbar track at the pane edge. The
@@ -25,34 +27,79 @@ export const NAVIGATOR_WIDTH = SCROLLBAR_TRACK + TICKS_WIDTH
  */
 const MIN_PANE_WIDTH = 360
 
+const numbers = new Intl.NumberFormat()
+/** The column's padding above its first row and below its last (`py-2`): rows are counted from inside it. */
+const INSET = 8
+
+/** When a question was sent, as the flyout says it: the time today, the day and time before. */
+function sentWhen(at: number | undefined): string {
+  if (at === undefined) return ""
+  const date = new Date(at)
+  return date.toDateString() === new Date().toDateString() ? formatTime(at) : `${formatDay(at)}, ${formatTime(at)}`
+}
+
+/**
+ * Calls `changed` on the frame after `node` resizes, and returns the stop. Setting state in the observer's own
+ * callback redrew the ticks inside the browser's resize pass, which then reported a resize loop.
+ */
+function watchSize(node: Element, changed: () => void): () => void {
+  let frame = 0
+  const observer = new ResizeObserver(() => {
+    cancelAnimationFrame(frame)
+    frame = requestAnimationFrame(changed)
+  })
+  observer.observe(node)
+  return () => {
+    cancelAnimationFrame(frame)
+    observer.disconnect()
+  }
+}
+
 /**
  * The turn navigator.
  *
- * A tick per question, in a gutter the scroller reserves for it. It is the
- * fastest way to answer "where did I ask about X" in a long session: the whole
- * conversation is legible as a shape, hovering reads a question back without
- * moving the view, and clicking jumps to it.
+ * A tick per question, in a gutter the scroller reserves for it: every question
+ * of the conversation, the ones on pages not loaded yet too (the prompt index),
+ * so the whole conversation is legible as a shape. Hovering a tick reads its
+ * question back without moving the view, with a Copy of its whole words, and
+ * clicking jumps to it, loading its page first when it isn't loaded. Past one
+ * row a question, neighbouring questions share a row and its flyout lists them.
  *
  * It occupies reserved space rather than floating over the transcript, and it
  * withdraws entirely on a narrow pane — a navigation aid that covers the thing
  * being navigated is worse than no aid at all.
  */
 export const TurnNavigator = memo(function TurnNavigator({
-  prompts,
+  navigation,
   activeId,
+  loadingId,
   onJump,
+  words,
+  wholeWords,
   paneRef,
 }: {
-  /** The person's prompts, from `useNavigatorPrompts`. */
-  prompts: readonly NavigatorPrompt[]
+  navigation: Navigation
   activeId: string | null
+  /** The question a jump is loading the page of. */
+  loadingId?: string
   onJump: (id: string) => void
+  /** A question's words as the flyout shows them. */
+  words: (prompt: NavigatorPrompt) => string
+  /** A question's whole words, for Copy: read from its owner when only their head is held. */
+  wholeWords: (prompt: NavigatorPrompt) => Promise<string>
   /** The pane the navigator sits in, watched for available width. */
   paneRef: React.RefObject<HTMLElement | null>
 }) {
-  const [hovered, setHovered] = useState<string | null>(null)
-  const [open, setOpen] = useState(false)
+  const { prompts } = navigation
   const [wide, setWide] = useState(true)
+  const [height, setHeight] = useState(0)
+  /** The row the pointer or the keyboard is on; the flyout shows it while set. */
+  const [hovered, setHovered] = useState<number | null>(null)
+  const [focusRow, setFocusRow] = useState<number | null>(null)
+  const column = useRef<HTMLDivElement>(null)
+  const nav = useRef<HTMLElement>(null)
+  /** Set while a jump puts focus back on a tick, so that focus doesn't open the flyout the jump closed. */
+  const settling = useRef(false)
 
   // The pane's width changes when either side panel opens, not only when the
   // window resizes — so observe the element rather than the viewport.
@@ -66,245 +113,348 @@ export const TurnNavigator = memo(function TurnNavigator({
     return () => observer.disconnect()
   }, [paneRef])
 
+  useLayoutEffect(() => {
+    const node = nav.current
+    if (!node) return
+    setHeight(node.clientHeight)
+    return watchSize(node, () => setHeight(node.clientHeight))
+  }, [wide])
+
+  const { rows, pitch } = navigatorRows(prompts.length, Math.max(0, height - 2 * INSET))
+  const rowOf = (index: number) => {
+    if (index < 0 || !rows.length) return -1
+    if (rows.length === prompts.length) return index
+    return Math.min(rows.length - 1, Math.floor(((index + 1) * rows.length) / prompts.length - 1e-9))
+  }
+  const active = activeId ? rowOf(navigation.indexOf(activeId)) : -1
+  const loading = loadingId ? rowOf(navigation.indexOf(loadingId)) : -1
+  const shown = hovered !== null && hovered < rows.length ? hovered : null
+
   if (!wide) return null
+
+  const focus = (row: number) => {
+    const next = Math.max(0, Math.min(rows.length - 1, row))
+    setFocusRow(next)
+    setHovered(next)
+    column.current?.querySelector<HTMLButtonElement>(`[data-row="${next}"]`)?.focus()
+  }
+  // A jump closes the flyout, so it doesn't cover the question it lands on, and leaves focus on that question's tick
+  // for the keyboard to go on from. The next move of the pointer or key opens it again.
+  const jump = (id: string) => {
+    const row = rowOf(navigation.indexOf(id))
+    settling.current = true
+    if (row >= 0) {
+      setFocusRow(row)
+      column.current?.querySelector<HTMLButtonElement>(`[data-row="${row}"]`)?.focus({ preventScroll: true })
+    }
+    settling.current = false
+    setHovered(null)
+    onJump(id)
+  }
+  const jumpRow = (row: number) => {
+    const target = rows[row]
+    const prompt = target && prompts[target.first]
+    if (prompt) jump(prompt.id)
+  }
+  const onColumnKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    const at = focusRow ?? (active >= 0 ? active : rows.length - 1)
+    const keys = new Map([["ArrowUp", at - 1], ["ArrowDown", at + 1], ["Home", 0], ["End", rows.length - 1], ["PageUp", at - 10], ["PageDown", at + 10]])
+    const next = keys.get(event.key)
+    if (next !== undefined) {
+      event.preventDefault()
+      focus(next)
+      return
+    }
+    if ((event.key === "c" && !event.metaKey && !event.ctrlKey && !event.altKey) || ((event.metaKey || event.ctrlKey) && event.key === "c")) {
+      const row = rows[at]
+      if (row && row.first === row.last) {
+        event.preventDefault()
+        nav.current?.querySelector<HTMLButtonElement>("[data-copy-question]")?.click()
+      }
+    }
+  }
+  const total = numbers.format(prompts.length)
 
   return (
     <nav
+      ref={nav}
       aria-label="Previous prompts"
-      onFocus={() => setOpen(true)}
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) {
-          setOpen(false)
           setHovered(null)
+          setFocusRow(null)
         }
       }}
       onKeyDown={(event) => {
-        if (event.key === "Escape") {
-          setOpen(false)
+        if (event.key === "Escape" && shown !== null) {
+          event.stopPropagation()
           setHovered(null)
         }
       }}
-      onMouseEnter={() => setOpen(true)}
       onMouseLeave={() => {
-        setOpen(false)
-        setHovered(null)
+        if (!nav.current?.contains(document.activeElement)) setHovered(null)
       }}
       style={{ width: TICKS_WIDTH, right: SCROLLBAR_TRACK }}
       className="absolute top-[15%] bottom-[15%] z-10 flex items-center justify-end"
     >
-      <NavigatorItems
-        prompts={prompts}
-        estimate={14}
-        gap={2}
-        className="max-h-full [scrollbar-width:none] overflow-y-auto py-2 pr-2.5"
-        render={(prompt) => {
-          const active = prompt.id === activeId
-          const isHovered = prompt.id === hovered
+      <div
+        ref={column}
+        role="group"
+        aria-label={`${total} questions`}
+        onKeyDown={onColumnKey}
+        onPointerMove={(event) => {
+          const box = column.current?.getBoundingClientRect()
+          if (!box || !rows.length) return
+          const row = Math.floor((event.clientY - box.top - INSET) / pitch)
+          if (row >= 0 && row < rows.length && row !== hovered) setHovered(row)
+        }}
+        className="flex w-full flex-col py-2"
+      >
+        {rows.map((row, index) => {
+          const single = row.first === row.last
+          const first = prompts[row.first]!
+          const isActive = index === active
+          const isHovered = index === shown
+          const label = single
+            ? `Question ${numbers.format(row.first + 1)} of ${total}: ${first.label}`
+            : `Questions ${numbers.format(row.first + 1)} to ${numbers.format(row.last + 1)} of ${total}`
           return (
             <button
-              key={prompt.id}
+              key={single ? first.id : `${row.first}-${row.last}`}
               type="button"
-              aria-label={prompt.label}
-              aria-current={active ? "true" : undefined}
-              onMouseEnter={() => setHovered(prompt.id)}
-              onClick={() => onJump(prompt.id)}
-              className="pressable group/tick flex h-3 shrink-0 items-center justify-end focus-visible:outline focus-visible:outline-ring"
+              data-row={index}
+              data-navigator-tick
+              tabIndex={index === (focusRow ?? (active >= 0 ? active : rows.length - 1)) ? 0 : -1}
+              aria-label={label}
+              aria-current={isActive ? "true" : undefined}
+              aria-busy={index === loading ? true : undefined}
+              onFocus={() => {
+                setFocusRow(index)
+                if (!settling.current) setHovered(index)
+              }}
+              onClick={() => jumpRow(index)}
+              style={{ height: pitch }}
+              className="group/tick flex w-full shrink-0 items-center justify-end pr-2.5 outline-none"
             >
               <span
                 className={cn(
-                  "block h-[2px] w-3.5 origin-right rounded-full",
-                  // Width is the only channel doing work here: length reads as
-                  // position without adding another colour to the window.
+                  "block h-[2px] w-3.5 origin-right",
+                  // Length and ink are the only channels: length reads as position, without adding a colour.
                   "bg-foreground [transition:transform_160ms_var(--ease-out),opacity_120ms_var(--ease-swift)]",
-                  active
+                  index === loading && "motion-safe:animate-pulse",
+                  isActive
                     ? "scale-x-100 opacity-80"
                     : isHovered
-                      ? "scale-x-100 opacity-60"
-                      : open
+                      ? "scale-x-100 opacity-70"
+                      : shown !== null
                         ? "scale-x-75 opacity-40"
                         : "scale-x-50 opacity-30"
                 )}
               />
             </button>
           )
-        }}
-      />
+        })}
+      </div>
 
-      {open ? (
+      {shown !== null ? (
         <Flyout
+          key={rows.length === prompts.length ? "one" : "rows"}
           prompts={prompts}
-          activeId={hovered ?? activeId}
-          onJump={onJump}
-          onHover={setHovered}
+          row={rows[shown]!}
+          top={INSET + (shown + 0.5) * pitch}
+          height={height}
+          total={total}
+          activeId={activeId}
+          loadingId={loadingId}
+          onJump={jump}
+          words={words}
+          wholeWords={wholeWords}
         />
       ) : null}
     </nav>
   )
 })
 
-function Flyout({
-  prompts,
-  activeId,
-  onJump,
-  onHover,
-}: {
+/**
+ * What the hovered row holds: its question's first lines, when it was sent, its files and a Copy; or, for a row of
+ * several, a list of them. It opens inward of the ticks, follows the row the pointer is on, and stays inside the nav.
+ */
+function Flyout({ prompts, row, top, height, total, activeId, loadingId, onJump, words, wholeWords }: {
   prompts: readonly NavigatorPrompt[]
+  row: Row
+  /** The row's centre, from the top of the nav. */
+  top: number
+  height: number
+  total: string
   activeId: string | null
+  loadingId?: string
   onJump(id: string): void
-  onHover(id: string): void
+  words: (prompt: NavigatorPrompt) => string
+  wholeWords: (prompt: NavigatorPrompt) => Promise<string>
 }) {
+  const panel = useRef<HTMLDivElement>(null)
+  const [own, setOwn] = useState(0)
+  useLayoutEffect(() => {
+    const node = panel.current
+    if (!node) return
+    setOwn(node.offsetHeight)
+    return watchSize(node, () => setOwn(node.offsetHeight))
+  }, [])
+  const offset = Math.max(0, Math.min(height - own, top - own / 2))
+  const single = row.first === row.last
+  const prompt = prompts[row.first]!
   return (
     <div
+      ref={panel}
+      data-navigator-flyout
+      role="group"
+      aria-label={single ? `Question ${numbers.format(row.first + 1)} of ${total}` : `Questions ${numbers.format(row.first + 1)} to ${numbers.format(row.last + 1)} of ${total}`}
+      style={{ transform: `translateY(${offset}px)`, visibility: own ? undefined : "hidden" }}
       className={cn(
         // Opens inward, and is clamped so it can never reach past the
         // transcript's own column into the pane beside it.
-        "absolute top-1/2 right-6 flex max-h-full w-[min(20rem,45vw)] -translate-y-1/2 flex-col overflow-hidden",
-        "overlay-panel bg-popover p-1.5"
+        "absolute top-0 right-6 flex max-h-full w-[min(24rem,50vw)] flex-col overflow-hidden",
+        "overlay-panel bg-popover motion-safe:[transition:transform_140ms_var(--ease-out)]"
       )}
     >
-      <div className="px-2 py-1.5 text-label text-faint">
-        {prompts.length} prompts
-      </div>
-      <NavigatorItems
-        prompts={prompts}
-        estimate={44}
-        className="min-h-0 overflow-y-auto"
-        render={(prompt, index) => (
-          <button
-            key={prompt.id}
-            type="button"
-            onMouseEnter={() => onHover(prompt.id)}
-            onFocus={() => onHover(prompt.id)}
-            onClick={() => onJump(prompt.id)}
-            aria-current={prompt.id === activeId ? "true" : undefined}
-            className={cn(
-              "pressable flex w-full items-baseline gap-2 px-2 py-2 text-left text-ui hover:bg-fill-hover focus-visible:outline focus-visible:outline-ring",
-              prompt.id === activeId && "bg-fill-selected"
-            )}
-          >
-            <span
-              aria-hidden
-              className="tabular w-5 shrink-0 text-label text-faint"
-            >
-              {index + 1}
-            </span>
-            <span className="line-clamp-2 min-w-0 leading-snug">
-              {prompt.label}
-            </span>
-          </button>
-        )}
-      />
+      {single ? (
+        <Question prompt={prompt} number={row.first + 1} total={total} loading={prompt.id === loadingId}
+          words={words} wholeWords={wholeWords} />
+      ) : (
+        <>
+          <div className="flex items-baseline gap-1.5 px-3 pt-2 pb-1 text-label text-faint tabular">
+            <span>{`Questions ${numbers.format(row.first + 1)} to ${numbers.format(row.last + 1)} of ${total}`}</span>
+            <BucketDays first={prompt.at} last={prompts[row.last]!.at} />
+          </div>
+          <ul className="min-h-0 overflow-y-auto px-1 pb-1">
+            {prompts.slice(row.first, row.last + 1).map((each, offset) => (
+              <BucketItem key={each.id} prompt={each} number={row.first + offset + 1} current={each.id === activeId}
+                loading={each.id === loadingId} onJump={onJump} wholeWords={wholeWords} />
+            ))}
+          </ul>
+        </>
+      )}
     </div>
   )
 }
 
-function NavigatorItems({
-  prompts,
-  estimate,
-  gap = 0,
-  className,
-  render,
-}: {
-  prompts: readonly NavigatorPrompt[]
-  estimate: number
-  gap?: number
-  className: string
-  render(prompt: NavigatorPrompt, index: number): ReactNode
+function Question({ prompt, number, total, loading, words, wholeWords }: {
+  prompt: NavigatorPrompt
+  number: number
+  total: string
+  loading: boolean
+  words: (prompt: NavigatorPrompt) => string
+  wholeWords: (prompt: NavigatorPrompt) => Promise<string>
 }) {
-  const scroller = useRef<HTMLDivElement>(null)
-  const large = prompts.length > 100
-  const { virtualizer: rows, items: windowed, totalSize } = useVirtualRows({
-    count: prompts.length,
-    enabled: large,
-    getScrollElement: () => scroller.current,
-    estimateSize: () => estimate,
-    getItemKey: (index) => prompts[index]!.id,
-    overscan: 6,
-    useAnimationFrameWithResizeObserver: true,
-  })
-  const measureRow = useRowRef(rows)
-  const items = large
-    ? windowed
-    : prompts.map((entry, index) => ({ index, key: entry.id, start: 0 }))
+  const when = sentWhen(prompt.at)
   return (
-    <div
-      ref={scroller}
-      className={className}
-      onKeyDown={(event) => {
-        const target = event.target
-        if (!(target instanceof HTMLElement)) return
-        const item = target.closest<HTMLElement>("[data-navigator-index]")
-        if (!item) return
-        const index = Number(item.dataset.navigatorIndex)
-        const direction =
-          event.key === "ArrowDown"
-            ? 1
-            : event.key === "ArrowUp"
-              ? -1
-              : event.key === "Tab"
-                ? event.shiftKey
-                  ? -1
-                  : 1
-                : 0
-        const next =
-          event.key === "Home"
-            ? 0
-            : event.key === "End"
-              ? prompts.length - 1
-              : index + direction
-        if (
-          (!direction && event.key !== "Home" && event.key !== "End") ||
-          next < 0 ||
-          next >= prompts.length
-        )
-          return
-        if (
-          event.key === "Tab" &&
-          (!large ||
-            scroller.current?.querySelector(`[data-navigator-index="${next}"]`))
-        )
-          return
-        event.preventDefault()
-        if (large) rows.scrollToIndex(next, { align: "auto" })
-        requestAnimationFrame(() =>
-          scroller.current
-            ?.querySelector<HTMLButtonElement>(
-              `[data-navigator-index="${next}"] button`
-            )
-            ?.focus()
-        )
-      }}
-    >
-      <div
-        style={
-          large
-            ? { height: totalSize, position: "relative" }
-            : undefined
-        }
-      >
-        {items.map((item) => (
-          <div
-            key={item.key}
-            data-navigator-index={item.index}
-            data-index={item.index}
-            ref={large ? measureRow : undefined}
-            style={
-              large
-                ? {
-                    paddingBottom: item.index < prompts.length - 1 ? gap : 0,
-                    position: "absolute",
-                    top: 0,
-                    left: 0,
-                    width: "100%",
-                    transform: `translateY(${item.start}px)`,
-                  }
-                : { paddingBottom: item.index < prompts.length - 1 ? gap : 0 }
-            }
-          >
-            {render(prompts[item.index]!, item.index)}
-          </div>
-        ))}
+    <div className="flex flex-col gap-1.5 px-3 pt-2 pb-2.5">
+      <div className="flex min-h-6 items-center gap-1.5 text-label text-faint">
+        <span className="tabular">{`${numbers.format(number)} of ${total}`}</span>
+        {when ? <span aria-hidden>·</span> : null}
+        {when ? <time className="tabular">{when}</time> : null}
+        <Files names={prompt.attachments} />
+        <CopyQuestion prompt={prompt} wholeWords={wholeWords} className="-mr-1.5 ml-auto" />
       </div>
+      {/* Its first lines, each paragraph on its own: a blank line between two would take one of the four. */}
+      <p className="line-clamp-4 text-ui leading-snug break-words whitespace-pre-line text-foreground">{words(prompt).replace(/\n\s*\n+/g, "\n")}</p>
+      {loading ? <p role="status" className="text-label text-faint">Loading earlier turns…</p> : null}
     </div>
+  )
+}
+
+function BucketItem({ prompt, number, current, loading, onJump, wholeWords }: {
+  prompt: NavigatorPrompt
+  number: number
+  current: boolean
+  loading: boolean
+  onJump(id: string): void
+  wholeWords: (prompt: NavigatorPrompt) => Promise<string>
+}) {
+  return (
+    <li className={cn("group/item flex items-center hover:bg-fill-hover focus-within:bg-fill-hover", current && "bg-fill-selected")}>
+      <button
+        type="button"
+        onClick={() => onJump(prompt.id)}
+        aria-current={current ? "true" : undefined}
+        aria-busy={loading ? true : undefined}
+        className="pressable flex min-w-0 flex-1 items-baseline gap-2 py-1.5 pl-2 text-left text-ui outline-none"
+      >
+        <span aria-hidden className="w-9 shrink-0 text-right text-label text-faint tabular">{numbers.format(number)}</span>
+        <span className={cn("min-w-0 flex-1 truncate", loading && "motion-safe:animate-pulse")}>{prompt.label}</span>
+        {prompt.attachments.length ? <PaperclipIcon aria-label="With files" className="size-3 shrink-0 self-center text-faint" /> : null}
+        {prompt.at === undefined ? null : (
+          <time className="shrink-0 text-label text-faint tabular" title={sentWhen(prompt.at)}>{formatTime(prompt.at)}</time>
+        )}
+      </button>
+      <CopyQuestion prompt={prompt} wholeWords={wholeWords} quiet className="mr-1" />
+    </li>
+  )
+}
+
+/** The days a row of questions was sent over, beside its numbers: its items then say only the time. */
+function BucketDays({ first, last }: { first?: number; last?: number }) {
+  if (first === undefined || last === undefined) return null
+  const from = formatDay(first)
+  const to = formatDay(last)
+  return (
+    <>
+      <span aria-hidden>·</span>
+      <span>{from === to ? from : `${from} – ${to}`}</span>
+    </>
+  )
+}
+
+function Files({ names }: { names: readonly string[] }) {
+  if (!names.length) return null
+  const said = names.length === 1 ? names[0]! : `${numbers.format(names.length)} files`
+  return (
+    <span className="flex min-w-0 items-center gap-1" title={names.join("\n")}>
+      <PaperclipIcon aria-hidden className="size-3 shrink-0" />
+      <span className="truncate">{said}</span>
+    </span>
+  )
+}
+
+/** Copies a question's whole words, reading them from its owner first when the flyout holds only their head. */
+function CopyQuestion({ prompt, wholeWords, quiet, className }: {
+  prompt: NavigatorPrompt
+  wholeWords: (prompt: NavigatorPrompt) => Promise<string>
+  /** In a list: shown on the row's hover or focus. */
+  quiet?: boolean
+  className?: string
+}) {
+  const [state, setState] = useState<"idle" | "copying" | "copied" | "failed">("idle")
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(timer.current), [])
+  const copy = async () => {
+    clearTimeout(timer.current)
+    setState("copying")
+    try {
+      const copied = await copyWithAttachments(await wholeWords(prompt), [], { notify: false })
+      setState(copied ? "copied" : "failed")
+    } catch {
+      setState("failed")
+    }
+    timer.current = setTimeout(() => setState("idle"), 1400)
+  }
+  const said = state === "copied" ? "Copied" : state === "failed" ? "Couldn't copy" : "Copy"
+  return (
+    <button
+      type="button"
+      data-copy-question
+      aria-label={state === "idle" ? "Copy this question" : said}
+      title="Copy the whole question"
+      onClick={() => void copy()}
+      onKeyDown={(event) => event.stopPropagation()}
+      className={cn(
+        "pressable flex h-6 shrink-0 items-center gap-1 px-1.5 text-label text-faint hover:text-foreground focus-visible:text-foreground",
+        quiet && state === "idle" && "opacity-0 group-hover/item:opacity-100 group-focus-within/item:opacity-100 [@media(hover:none)]:opacity-100",
+        className
+      )}
+    >
+      {state === "copied" ? <CheckIcon className="size-3 text-positive" /> : <CopyIcon className={cn("size-3", state === "copying" && "motion-safe:animate-pulse")} />}
+      {quiet ? null : <span role="status" className="min-w-12"><ChangingLabel text={said} /></span>}
+    </button>
   )
 }

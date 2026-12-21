@@ -1408,6 +1408,38 @@ export async function loadEarlierLive(id: string): Promise<void> {
 }
 
 /**
+ * Reads conversation `id`'s history back to `target`, the place a prompt of its index lies (`PromptIndexEntry.from`),
+ * for the turn navigator's jump to a prompt on a page not yet loaded: one read of everything from there to the window,
+ * as a pane's remembered place is read (`placeToRead`), then the native record's earlier pages one at a time where the
+ * prompt lies in them, which a snapshot can't reach back into. Resolves once the window holds `target`, or holds all
+ * it can; true when it holds it.
+ */
+export async function loadLiveHistoryTo(id: string, target: LiveHistoryCursor): Promise<boolean> {
+  const release = transcriptReaders.protect(liveReadingSource(id), "*")
+  const holds = () => {
+    const start = windowStart(acpStore.get().conversations[id])
+    return !start || !reachesEarlier(target, start)
+  }
+  try {
+    if (holds()) return true
+    await withLiveView(id, () => readLive(id, () => readLiveSnapshot(id, false, target), (snapshot) => applyLiveSnapshot(snapshot, undefined, target)))
+    // Each earlier page moves the window's start back, so this ends: once it holds the place, or has nothing before it.
+    for (let pages = 0; !holds() && pages < 10_000; pages++) {
+      const held = acpStore.get().conversations[id]
+      const before = held?.kind === "live" ? held.history?.before : undefined
+      if (!before) break
+      await withLiveView(id, () => readEarlierLive(id))
+      const after = acpStore.get().conversations[id]
+      const moved = after?.kind === "live" ? after.history?.before : undefined
+      if (moved && moved.blocks === before.blocks && moved.base === before.base) break
+    }
+    return holds()
+  } finally {
+    release()
+  }
+}
+
+/**
  * Makes the window name a view other than `dead`, one a read was just refused against: the reread in flight when
  * there is one, else the conversation read again over the window on screen. The view the window names afterwards, or
  * `undefined` when it couldn't take one.

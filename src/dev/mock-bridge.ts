@@ -126,6 +126,7 @@ import {
 import { automationRefs, automationSnapshots, automationSummaries, mockAutomations, mockConfigProposals, RUN_THREADS } from "./mock-automations"
 import { mockCloudMachine } from "./mock-cloud-machine"
 import { busyRefs, busySnapshot, busySummaries, BUSY_SESSIONS, BUSY_THREAD, BUSY_TITLE } from "./mock-busy-thread"
+import { LONG_CONVERSATION, LONG_THREAD, LONG_TITLE, longReader, longRefs, longSnapshot, longSummary } from "./mock-long-thread"
 import { cloudOpenRefusal, cloudThreadScene, cloudThreadSnapshot, cloudThreadSummary } from "./mock-cloud-thread"
 import { mockCheckpointChange, mockCheckpointSettings, mockCloudCheckpoints, mockDeleteCloudCheckpoints } from "./mock-cloud-checkpoints"
 import { openAsk } from "@mako/host/contracts/children"
@@ -723,6 +724,13 @@ export function installMockBridge() {
       linkAsks,
     })
   }
+  /** `?app=long-thread`: one Thread of 2,400 questions, read a page at a time (`mock-long-thread`). */
+  const longThread = scene === "long-thread" ? longSnapshot() : undefined
+  const longRead = longThread && longReader(longThread)
+  if (longThread) {
+    liveSnapshots.set(LONG_CONVERSATION, longThread)
+    boot.live.push(longSummary(longThread))
+  }
   if (scene === "busy") {
     BUSY_SESSIONS.forEach((entry, index) => liveSnapshots.set(entry.conversation, busySnapshot(index)))
     boot.live.push(...busySummaries())
@@ -957,6 +965,7 @@ export function installMockBridge() {
   /** The person's marks on Threads (`mako:thread-marks`), as the host's store keeps them. */
   const marks = new Map<string, ThreadMarkEntry>()
   if (scene === "busy") titles.set(BUSY_THREAD, { thread: BUSY_THREAD, title: BUSY_TITLE, source: "user" })
+  if (scene === "long-thread") titles.set(LONG_THREAD, { thread: LONG_THREAD, title: LONG_TITLE, source: "user" })
   if (scene === "apex") titles.set(APEX_THREAD, { thread: APEX_THREAD, title: APEX_TITLE, source: "user" })
   /** The rail scene's runs are reported once, as the host would after the catalog. */
   let railRunsSent = false
@@ -2301,7 +2310,7 @@ export function installMockBridge() {
     },
     threads: async () => {
       const fixture = mockThreads()
-      const threads = scene === "rail" ? fixture.threads.map(railRef) : [...keptThreads(), ...(scene === "busy" ? busyRefs() : []), ...(scene === "apex" && !remoteApex ? [...apexRefs(), ...benchScene.refs] : []), ...(scene === "automations" ? automationRefs() : []), ...(scene === PROJECT_IDENTITY_SCENE ? projectIdentityRefs() : scene === AWAY_DEVICE_SCENE ? awayDeviceRefs() : fixture.threads)]
+      const threads = scene === "rail" ? fixture.threads.map(railRef) : [...keptThreads(), ...(scene === "busy" ? busyRefs() : []), ...(scene === "long-thread" ? longRefs() : []), ...(scene === "apex" && !remoteApex ? [...apexRefs(), ...benchScene.refs] : []), ...(scene === "automations" ? automationRefs() : []), ...(scene === PROJECT_IDENTITY_SCENE ? projectIdentityRefs() : scene === AWAY_DEVICE_SCENE ? awayDeviceRefs() : fixture.threads)]
       if (scene === "rail" && !railRunsSent) {
         railRunsSent = true
         setTimeout(() => {
@@ -3412,7 +3421,8 @@ export function installMockBridge() {
     modelTrace: async (target, turn) => mockModelTrace("live" in target ? liveSnapshots.get(target.live)?.session.harness : undefined, turn.words ?? ""),
     liveRead: async (id: string, input: LiveHistoryRead) => {
       const snapshot = await window.mako!.liveSnapshot(id)
-      const value = snapshot && streamsScene ? presentedRead(snapshot, input) : snapshot
+      const value = longRead && id === LONG_CONVERSATION ? longRead(input)
+        : snapshot && streamsScene ? presentedRead(snapshot, input) : snapshot
       const data = JSON.stringify(value)
       return { record: "00000000-0000-4000-8000-000000000001", offset: 0, data, total: data.length, next: null }
     },
@@ -4397,7 +4407,8 @@ export function installMockBridge() {
       const refused = cloudOpenRefusal(path)
       if (refused) throw new Error(refused)
     },
-    copy: async () => {},
+    // What was copied last, for a check to read back (`window.mockClipboard`): the mock has no clipboard of its own.
+    copy: async (text: string) => void Reflect.set(window, "mockClipboard", text),
     // `?notifications=blocked` or `=granted`: what macOS answers for banners; else this desk has none.
     notify: async () => (MOCK_NOTIFICATIONS === "granted" ? { delivered: true } : { delivered: false, reason: MOCK_NOTIFICATIONS === "blocked" ? "denied" : "unsupported" }),
     dismissNotification: async () => {},
