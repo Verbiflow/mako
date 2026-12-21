@@ -608,7 +608,7 @@ async function fullPlaceQueues(): Promise<void> {
   const mac = await device(cloud, "MacBook", () => "Noted.")
   const studio = await device(cloud, "Studio", async (turn) => {
     if (!isBrief(turn.text)) return "ok"
-    if (turn.text.includes("first")) await turn.world.hold(turn.conversation)
+    if (turn.text.includes("The first job.")) await turn.world.hold(turn.conversation)
     return "Done."
   }, { finLimit: () => 1 })
   try {

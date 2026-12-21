@@ -296,7 +296,7 @@ try {
   assert.match(standing["apex-role"]!, /write it once, in the same turn, as one dated line under "## Learned" in RULES\.md, never also as a rule above it/, "a correction is written into its rules once, not memory_save")
   assert.ok(!standing["apex-role"]!.includes("memory_save"))
   assert.match(standing["apex-role"]!, /never permission/)
-  assert.match(standing["apex-system"]!, /The person has no other Apexes yet\.\nProve significant work works/, "alone, its briefing says so and when to prove work")
+  assert.match(standing["apex-system"]!, /The person has no other Apexes yet\.\nProve significant work: /, "alone, its briefing says so and when to prove work")
   assert.match(standing["apex-role"]!, /You're Mobile, an Apex the person keeps\. What you handle, in the person's words:\nThe iOS and Android apps\nCovers: apps\/mobile\.\nNot: the API \(Backend\)\.\nYou own this area/)
 
   // Its plan and rules, through the tools.
