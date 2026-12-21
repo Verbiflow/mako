@@ -46,6 +46,8 @@ export interface SkillRoot {
   root: string
   /** Its harness loads a skill whose folder here is a link to one elsewhere (`ProviderSkillSource.followsLinks`). */
   followsLinks?: boolean
+  /** Skill folders in it that are the harness's vendor's own (`ProviderSkillSource.vendorSkills`), which aren't listed. */
+  vendorSkills?(root: string): Promise<readonly string[]>
 }
 
 interface SkillFiles {
@@ -251,7 +253,9 @@ export async function discoverSkillRecords(
 ): Promise<SkillRecord[]> {
   const discovered: DiscoveredSkill[] = []
   for (const root of roots) {
+    const vendors = new Set(await root.vendorSkills?.(root.root))
     for (const directory of await findSkillDirectories(root.root, root.followsLinks)) {
+      if (vendors.has(directory)) continue
       const skill = await readSkill(directory, {
         provider: root.provider,
         account: root.account,
@@ -293,6 +297,7 @@ export function skillRegistry(harnesses: ToolHarnesses): SkillRegistry {
           scope: "user",
           root,
           followsLinks: source.followsLinks,
+          vendorSkills: source.vendorSkills,
         })
       }
     }
