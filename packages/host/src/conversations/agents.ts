@@ -1,4 +1,4 @@
-import { pendingReportAction, ReportActionTargetSchema, ReportDispositionSchema, type ReportAction } from "../contracts/report-actions.js"
+import { pendingReportAction, ReportActionTargetSchema, ReportDispositionSchema, type ReportAction, type ReportActionsPage } from "../contracts/report-actions.js"
 import { GlobalInstructionFilesSchema } from "../contracts/cloud-global-instructions.js"
 import { harnessCloudRefusal, cloudUnavailableLine, nearestCloudHarness, runsInCloud, type CloudPlacement } from "../contracts/cloud-placement.js"
 import { mapLimit } from "@mako/protocol/map-limit"
@@ -108,7 +108,7 @@ import { boundTreeOf, turnKey } from "./api-runs.js"
 import { agoWords, placeWords, type AccountApex } from "./apex-mail.js"
 import { pullStandingOutcome, pullWakeNote } from "../contracts/pull-waits.js"
 import { localWords } from "@mako/protocol/computer-words"
-import { PollAnswers, turnOf } from "../base/poll-answers.js"
+import { PollAnswers, type PollReading, turnOf } from "../base/poll-answers.js"
 import { AFTER_LIST, AFTER_READ, AFTER_WAIT_TIMEOUT, FINS_WAKE, unchangedNext } from "../contracts/poll-words.js"
 import type { Apexes } from "./apexes.js"
 import { apexDescription, descriptionParts, type ApexStandingLines, type ApexStart } from "../contracts/apexes.js"
@@ -1502,7 +1502,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /** Only the starts on this device are selectable. Recheck every ID before moving any work. */
-  movableFins(thread: string) {
+  movableFins(thread: string): { child: ThreadId; conversation: string; name: string; op: string }[] {
     return this.localFins(thread).flatMap((edge) => {
       const conversation = this.conversationOf(edge.child)
       if (!conversation || !this.canRoute(edge)) return []
@@ -3793,7 +3793,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /** How a read stands against the caller's last read of the same call, in the caller's current turn. */
-  private pollReading(apex: Apex, call: string, facts: string, now: number) {
+  private pollReading(apex: Apex, call: string, facts: string, now: number): PollReading {
     const conversation = apex.away ? undefined : apex.conversation
     const requests = conversation ? (this.deps.live.held(conversation) ?? this.deps.live.snapshot(conversation))?.requests : undefined
     return this.polls.read(conversation, call, facts, turnOf(requests), now)
@@ -4749,7 +4749,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /** What `edge`'s Fin asks now, as `walkAsks` reads it of its state and its conversation: the same words, the same walk. */
-  private askKey(edge: ThreadParent, state = this.stateOf(edge)): string {
+  private askKey(edge: ThreadParent, state: ChildState = this.stateOf(edge)): string {
     const open = openAsk(state)
     if (!open) return ""
     const conversation = open.ask && open.ask.kind !== "report" ? this.askingConversation(edge.child) : undefined
@@ -4866,7 +4866,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     ]
   }
 
-  private actionLine(action: ReportAction, common = false, custody = this.custodyLine(action)): string {
+  private actionLine(action: ReportAction, common = false, custody: string = this.custodyLine(action)): string {
     const store = this.store()!
     const source = store.edges().of(action.child)
     const sourceLead = common ? "" : ` · source lead ${action.parent}`
@@ -4884,14 +4884,14 @@ export class Agents implements AgentOperations, ConversationChildren {
     return ` · custodian ${state} · request ${request?.status ?? "unavailable"}`
   }
 
-  private pendingActions(parent: string, child?: string, after?: string) {
+  private pendingActions(parent: string, child?: string, after?: string): ReportActionsPage {
     // Action decisions are silent and outlive native work. Stop/archive never sends or cancels a disposition.
     const children = this.store()!.edges().children(parent).filter(edge => child === undefined || edge.child === child)
     return this.store()!.reportActions(parent, children.map(edge => edge.child), after)
   }
 
   /** An earlier question can still need the person while this Fin works or asks something else. */
-  private otherPersonQuestions(edge: ThreadParent, current: OpenAsk | undefined) {
+  private otherPersonQuestions(edge: ThreadParent, current: OpenAsk | undefined): NonNullable<NonNullable<NativeAgent["child"]>["questions"]> {
     return this.pendingReports(edge).flatMap((report) =>
       report.retainsQuestion && report.id !== current?.ask?.id &&
         (this.askOn(edge, report) === "person" || this.decisionRoute(edge) !== edge)
@@ -7484,7 +7484,7 @@ export class Agents implements AgentOperations, ConversationChildren {
    * When a Fin's turn that ran at `at` began: the newest message its harness was sent by then. Undefined where its
    * conversation isn't in memory or sent none, so nothing is set aside on a guess.
    */
-  private turnBegan(child: string, at: number, requests = this.requestsOf(child), answers = this.store()!.answerRequests(child)): number | undefined {
+  private turnBegan(child: string, at: number, requests: readonly LiveRequest[] | undefined = this.requestsOf(child), answers: ReadonlySet<string> = this.store()!.answerRequests(child)): number | undefined {
     let latest: LiveRequest | undefined
     for (const request of requests ?? [])
       if (request.dispatchedAt !== undefined && request.dispatchedAt <= at && (latest?.dispatchedAt === undefined || request.dispatchedAt > latest.dispatchedAt)) latest = request
@@ -9775,7 +9775,7 @@ export class Agents implements AgentOperations, ConversationChildren {
    * answer and a refused or queued start's words all say this, so what they say at one moment agrees. `tree`: the
    * asker's, whose own Fins here aren't counted as other Threads'.
    */
-  private deviceRoom(tree?: string, limit = this.deviceLimit()): DeviceRoom {
+  private deviceRoom(tree?: string, limit: Extract<FinPlaceLimit, { place: "device" }> = this.deviceLimit()): DeviceRoom {
     const parts = this.deviceParts(tree)
     const working = this.working(HERE)
     const why = deviceRoomWhy(working, limit, parts)
@@ -9791,7 +9791,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /** Why a place takes no more now, with `more` already starting there; undefined while it has room. `tree`: the asker's, for its words. */
-  private full(where: string, more = 0, tree?: string): string | undefined {
+  private full(where: string, more: number = 0, tree?: string): string | undefined {
     return this.awayFull(where, more) ?? (this.places?.room(where) ? undefined
       : placeFull(this.placeLimit(where), this.working(where) + more, where === HERE ? this.deviceParts(tree) : {}))
   }
@@ -9801,7 +9801,7 @@ export class Agents implements AgentOperations, ConversationChildren {
    * and other Apexes' count there, which this device can't see, so its word is the count. What this device is placing
    * there now, and `more`, come off it. Undefined while it has room, and for a place that was never asked.
    */
-  private awayFull(where: string, more = 0): string | undefined {
+  private awayFull(where: string, more: number = 0): string | undefined {
     const room = where === HERE ? undefined : this.places?.room(where)
     if (!room) return undefined
     const free = room.slots.of - room.slots.used - this.unwritten((launch) => launch.where === where) - more
