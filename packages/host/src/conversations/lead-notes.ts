@@ -1,0 +1,88 @@
+import { mkdirSync, readFileSync } from "node:fs"
+import { join } from "node:path"
+import { errorMessage } from "../base/error-message.js"
+import { hostWarn } from "../base/host-log.js"
+import { publishFileSync } from "../base/published-files.js"
+import type { Report } from "../contracts/agents.js"
+import { SHARED_NOTES_FILE, withSharedNotes, type SharedNote } from "../contracts/shared-notes.js"
+import { ThreadIdSchema } from "../contracts/thread-identity.js"
+
+/** The most files one report adds: its evidence, not everything it made. */
+const REPORT_FILES = 3
+
+/**
+ * The shared notes of each Thread that leads Fins (`contracts/shared-notes.ts`): NOTES.md in its folder of the person's
+ * data, the one an Apex's plan and rules are in. Only this host writes it, from what passes through it, so it's written
+ * synchronously and a failure costs a note, never the call that carried it.
+ */
+export class LeadNotes {
+  readonly #root: string
+
+  constructor(userRoot: string) {
+    this.#root = join(userRoot, "apexes")
+  }
+
+  path(thread: string): string {
+    return join(this.#root, ThreadIdSchema.parse(thread), SHARED_NOTES_FILE)
+  }
+
+  read(thread: string): string | undefined {
+    try {
+      return readFileSync(this.path(thread), "utf8")
+    } catch {
+      return undefined
+    }
+  }
+
+  add(thread: string, notes: readonly SharedNote[]): void {
+    if (!notes.length) return
+    try {
+      const text = withSharedNotes(this.read(thread), notes)
+      if (text === undefined) return
+      mkdirSync(join(this.#root, ThreadIdSchema.parse(thread)), { recursive: true })
+      publishFileSync(this.path(thread), text, { foreignFolder: true })
+    } catch (error) {
+      hostWarn("agents", "a shared note wasn't kept", { thread, error: errorMessage({ error }) })
+    }
+  }
+}
+
+/** What a Fin's report leaves for the others: the line it noted, and the files its finished work names. `place`: where they are, when that isn't here. */
+export function notesOfReport(report: Report, by: string, place?: string): SharedNote[] {
+  const files = report.status === "done" ? (report.artifacts ?? []).filter((made) => made.kind === "file").slice(0, REPORT_FILES) : []
+  return [
+    ...(report.note?.trim() ? [{ kind: "learned" as const, at: report.at, by, text: report.note }] : []),
+    ...files.map((made) => ({ kind: "files" as const, at: report.at, by, text: `${made.ref}${place ? ` on ${place}` : ""}${made.label ? ` (${made.label})` : ""}` })),
+  ]
+}
+
+/** Boundaries the lead keeps repeating, word for word, are its rules for every Fin: those this many earlier briefs hold already. */
+const REPEATED = 2
+
+/**
+ * What a start tells the notes: the decisions its packet names, and each boundary earlier briefs of this lead said too,
+ * which is a rule of the whole work that the next brief may forget. One that names a Fin is about that Fin's work.
+ */
+export function notesOfStart(
+  brief: { boundaries?: readonly string[]; packet?: { decisions?: readonly string[]; rejected?: readonly string[] } },
+  earlier: readonly { name: string; boundaries?: readonly string[] }[],
+  at: number,
+): SharedNote[] {
+  const names = earlier.map((each) => each.name.toLowerCase())
+  const everyones = (brief.boundaries ?? []).filter((line) => {
+    const words = line.toLowerCase()
+    return earlier.filter((each) => each.boundaries?.includes(line)).length >= REPEATED && !names.some((name) => words.includes(name))
+  })
+  return [
+    ...everyones.map((text) => ({ kind: "everyone" as const, at, by: "lead", text })),
+    ...(brief.packet?.decisions ?? []).map((text) => ({ kind: "decided" as const, at, by: "lead", text })),
+    ...(brief.packet?.rejected ?? []).map((text) => ({ kind: "decided" as const, at, by: "lead", text: `Rejected: ${text}` })),
+  ]
+}
+
+/** A finished Fin's result for the one that waited for it: what it said, and the pull requests, branches and files to read. */
+export function resultLine(report: Report): string {
+  const made = (report.artifacts ?? []).filter((each) => each.kind !== "test-run").slice(0, REPORT_FILES).map((each) => each.ref)
+  const links = made.filter((ref) => !report.summary.includes(ref))
+  return `${links.length ? `${links.join(", ")}. ` : ""}${report.summary}`
+}

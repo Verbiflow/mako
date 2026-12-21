@@ -231,6 +231,8 @@ import { TurnWaits } from "./turn-waits.js"
 import { SHIVER_STEPS_MAX, SHIVER_WAIT, shiverWaitNote, shiverWaitSeconds, turnWaitItemKey, turnWaitItemWords, turnWaitDescription, turnWaitLine, turnWaitMovedNote, type ShiverFin, type TurnWait, type TurnWaitItem, type TurnWaitLine } from "../contracts/turn-waits.js"
 import { AFTER_WAIT, type TurnWaitInput, type TurnWaitResult } from "../contracts/thread-tools.js"
 import { AgentPlaces, placeName, type AwayRefused, type NoticePost, type OutboxNotice, type PlacedAsk, type PlaceLink, type ResolvedPlace, type TreeAccount } from "./agent-places.js"
+import { LeadNotes, notesOfReport, notesOfStart, resultLine } from "./lead-notes.js"
+import { noteLine as sharedLine, notesForBrief, notesSince, sharedBlock, SHARED_CHARS, siblingLines, type SiblingFacts } from "../contracts/shared-notes.js"
 import { baseBranch, checkedFinSource, type FinSourceStart } from "./fin-source.js"
 import { CommittedFinSourceSchema, type CommittedFinSource } from "../contracts/fin-source.js"
 import { CloudFinFolderSchema, CloudFinStartSchema, cloudFinInputSha256, cloudFinThread, type CloudFinAnswer, type CloudFinPlace, type CloudFinPlaced, type CloudFinStart } from "@mako/protocol/cloud-fins"
@@ -611,6 +613,8 @@ export interface AgentsDeps {
   deviceMoves?: number
   /** The instruction files `folder` has changed and not committed, which a Fin's worktree made from it lacks (`instructionEdits`). */
   instructionEdits?(folder: string): Promise<InstructionEdits | undefined>
+  /** Each lead's shared notes; without it none are kept or read. */
+  notes?: LeadNotes
   /**
    * The most access a Fin started here from another device may have: without it, `PLACED_CEILING` on a device, and its
    * lead's on a cloud machine, which the account made for that Fin alone.
@@ -749,7 +753,7 @@ export interface Apex {
    * It runs on another device and calls for the Fins it placed here (`ApexCaller`): its device, its conversation there,
    * its access as this device bounds it, and the person's message its turn answers.
    */
-  away?: { device: string; conversation?: string; access: AccessTier; forwards?: string; epoch?: number; records?: true; relayed?: true; rules?: PlacedRules; lead?: LeadTuning }
+  away?: { device: string; conversation?: string; access: AccessTier; forwards?: string; epoch?: number; records?: true; relayed?: true; rules?: PlacedRules; shared?: string; lead?: LeadTuning }
 }
 
 /**
@@ -816,7 +820,7 @@ const QueuedByApexSchema = z.lazy(() => z.object({
   conversation: z.string().optional(),
   source: CommittedFinSourceSchema.optional(),
   sourceRoot: z.string().optional(),
-  away: z.object({ device: z.string(), conversation: z.string().optional(), access: z.enum(ACCESS_TIER_NAMES), forwards: z.string().optional(), records: z.literal(true).optional(), rules: PlacedRulesSchema.optional() }).optional(),
+  away: z.object({ device: z.string(), conversation: z.string().optional(), access: z.enum(ACCESS_TIER_NAMES), forwards: z.string().optional(), records: z.literal(true).optional(), rules: PlacedRulesSchema.optional(), shared: z.string().optional() }).optional(),
 }))
 const QueuedStartSchema = z.object({
   lead: QueuedByApexSchema,
@@ -1175,6 +1179,8 @@ export class Agents implements AgentOperations, ConversationChildren {
   readonly collisions: FinCollisions
   /** Fins that write outside the touches they named (`FinScopeDrift`). */
   private readonly scopeDrift: FinScopeDrift
+  /** When each Fin was last given what its lead's shared notes gained (`notesNews`). */
+  private readonly notesHeard = new Map<string, number>()
   /** Per conversation, the keys of its starts refused for overlap, and when: a retry under one asks nobody (`startRetries`). */
   private readonly overlapRetries = new Map<string, Map<string, number>>()
   /** Conversations that aren't a Fin's, so activity in them costs a set lookup: emptied when the edges change. */
@@ -2254,6 +2260,61 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /**
+   * What a new Fin reads beneath its brief of its lead's other work: the shared notes that bear on it, the Fins it was
+   * started after with what they found, and those at work beside it. `here`: it runs where the notes file is.
+   */
+  private sharedFor(apex: Apex, input: AgentsStartInput, here: boolean): string {
+    const about = [input.brief.objective, ...(input.brief.packet?.decisions ?? []), ...(input.brief.packet?.rejected ?? []), ...(input.brief.boundaries ?? []), ...(input.brief.doneWhen ?? []), ...(input.touches ?? [])].join("\n")
+    const notes = this.deps.notes
+    const after = new Set((input.after ?? []).flatMap((ref) => this.resolve(apex, ref, false)?.child ?? []))
+    const siblings = this.store()!.edges().children(apex.thread).flatMap((edge): SiblingFacts[] => {
+      const report = after.has(edge.child) ? this.resultOf(edge.child) : undefined
+      if (!report && this.stateOf(edge).kind === "ended") return []
+      const branch = edge.asked.workspace?.branch
+      return [{ name: edge.name, about: firstLine(edge.asked.brief.objective), ...(branch && { branch }), ...(edge.asked.touches && { touches: edge.asked.touches }), ...(report && { result: resultLine(report) }) }]
+    })
+    return sharedBlock([
+      ...siblingLines(siblings, about, input.touches),
+      ...(notes ? notesForBrief(notes.read(apex.thread), about, here ? notes.path(apex.thread) : undefined) : []),
+    ])
+  }
+
+  /** What a Fin found: its last result in its own words, before a turn's end Mako recorded for it. */
+  private resultOf(child: string): Report | undefined {
+    const results = this.store()!.reportsOf(child).filter((report) => report.status === "done").reverse()
+    return results.find((report) => !report.implicit) ?? results[0]
+  }
+
+  private sharedToPlace(apex: Apex, input: AgentsStartInput): Pick<AgentsPlaceInput, "shared"> {
+    const shared = this.sharedFor(apex, input, false)
+    return shared ? { shared } : {}
+  }
+
+  /** What a start told its lead's shared notes (`notesOfStart`), once it went ahead: only where the lead runs. */
+  private noteStart(apex: Apex, input: AgentsStartInput, child: string): void {
+    if (apex.away) return
+    const earlier = this.store()!.edges().children(apex.thread).filter((edge) => edge.child !== child)
+    this.deps.notes?.add(apex.thread, notesOfStart(input.brief, earlier.map((edge) => ({ name: edge.name, boundaries: edge.asked.brief.boundaries })), this.now()))
+  }
+
+  /**
+   * What the shared notes gained since this Fin last heard from its lead and that bears on it, beneath the message it's
+   * getting anyway: nothing is sent for a note alone. A host that restarted counts from the Fin's start again.
+   */
+  private notesNews(edge: ThreadParent, message: string): string {
+    const notes = this.deps.notes
+    if (!notes || edge.remote) return ""
+    const news = sharedBlock(notesSince(notes.read(edge.parent), this.notesHeard.get(edge.child) ?? edge.createdAt, `${edge.asked.brief.objective}\n${(edge.asked.touches ?? []).join("\n")}`, `fin:${edge.name}`, message))
+    this.notesHeard.set(edge.child, this.now())
+    return news
+  }
+
+  /** A question answered, as the shared notes keep it: what was asked and what was decided. */
+  private noteAnswer(edge: ThreadParent, question: string, answer: string, by: "lead" | "person"): void {
+    if (!edge.remote) this.deps.notes?.add(edge.parent, [{ kind: "decided", at: this.now(), by, text: `${noteLine(question, 240)} → ${sharedLine(answer)}` }])
+  }
+
+  /**
    * The person's rule for a Fin's role (`roleRule`), with its number: this device's rules, else the ones that reached
    * this Apex when it was placed here (a cloud machine keeps none), which have no number here.
    */
@@ -2644,11 +2705,12 @@ export class Agents implements AgentOperations, ConversationChildren {
    * One admission per Apex and client key: the record is made before anything is awaited, so a second call with the
    * same key, while the first is still deciding or launching, joins its answer rather than starting again.
    */
-  private admitOnce(caller: AgentCaller, input: AgentsStartInput, prepared?: { source: CommittedFinSource; root: string }, rules?: PlacedRules): Promise<AgentsStartResult> {
+  private admitOnce(caller: AgentCaller, input: AgentsStartInput, prepared?: { source: CommittedFinSource; root: string }, placed?: { rules?: PlacedRules; shared?: string }): Promise<AgentsStartResult> {
     const apex = this.apexOf(caller)
     if ("refused" in apex) return Promise.resolve(apex)
     if (prepared) { apex.source = prepared.source; apex.sourceRoot = prepared.root }
-    if (rules && apex.away) apex.away.rules = rules
+    if (placed?.rules && apex.away) apex.away.rules = placed.rules
+    if (placed?.shared && apex.away) apex.away.shared = placed.shared
     const op = `start:${apex.session}:${input.clientKey}`
     // A handoff can remove the original edge while the launch journal still belongs to its Thread.
     // The key must never launch a second copy, or reveal the new supervisor's work.
@@ -3276,6 +3338,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...(input.mode && { mode: input.mode }),
       ...(input.wake && { wake: input.wake }),
       ...this.rulesToPlace(apex.thread),
+      ...this.sharedToPlace(apex, input),
       // The person's own instruction files go only to a cloud Fin's machine, and only once they said so.
       ...cloudAway && await this.homeToPlace(),
       // An API run's tree stays bound wherever its Fins run: the place keeps it for this Fin and every Fin under it.
@@ -3304,6 +3367,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.places.took(input.place ?? "")
     hostLog("agents", "start placed", { op, child: edge.child, place: input.place ?? "", harness: placed.harness, access: placed.access, ms: Math.round(performance.now() - began), ...(placed.deduped && { deduped: true }) })
     this.childMoved(edge, false)
+    this.noteStart(apex, input, edge.child)
     return this.started(store.edges().of(edge.child) ?? edge, apex, false)
   }
 
@@ -4434,6 +4498,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...(input.options?.length && { options: input.options.slice(0, ASK_OPTIONS).map((option) => ({ label: option.label.slice(0, 200), ...(option.detail && { detail: option.detail.slice(0, 600) }) })) }),
       ...(input.recommended !== undefined && input.recommended < (input.options?.length ?? 0) && { recommended: input.recommended }),
       ...(input.action && { action: input.action.slice(0, 400) }),
+      ...(input.note?.trim() && { note: sharedLine(input.note) }),
       ...(input.followUp && { followUp: input.followUp }),
       ...(input.status === "done" && input.question && input.decides && { decides: input.decides }),
       ...(input.status !== "failed" && input.waitingOn?.length && { waitingOn: input.waitingOn.slice(0, WAITING_ON_LIMIT).map(waitingItem) }),
@@ -4564,6 +4629,9 @@ export class Agents implements AgentOperations, ConversationChildren {
     const closes = open.map(report => report.id)
     if (open.length) text = `${text}\n\n${closesNote(open)}`
     this.toldBy(apex, edge, true)
+    if (input.note?.trim() && !edge.remote) this.deps.notes?.add(edge.parent, [{ kind: "everyone", at: this.now(), by: "lead", text: input.note }])
+    const news = this.notesNews(edge, text)
+    if (news) text = `${text}\n\n${news}`
     const sent = await this.deliver(edge, request, text, attachments, { kind: "agent", session: SessionIdSchema.parse(apex.session) }, deliver, false, { closes, ...(passedOnGrants ? { passedOn: passedOnGrants } : { refs: attached }), ...(input.reply === "none" && { notification: true }), ...(input.expects === "answer" && input.reply !== "none" && { expects: "answer" as const }) })
     if ("refused" in sent) return this.refuse(op, sent.refused, sent.why)
     this.heardFrom(apex, edge)
@@ -4586,7 +4654,10 @@ export class Agents implements AgentOperations, ConversationChildren {
     const asked = input.forward ? this.personsMessage(apex) : undefined
     if (input.forward && !asked) return this.refuse(op, "unavailable", "No message from the person is in this Thread to pass on: send your own words as text instead.")
     if (!input.forward && !input.text?.trim()) return this.refuse(op, "conflict", "A message needs text, or forward: true to pass on the person's.")
-    const { answer: sent, epoch } = await this.touchPlaced<AgentsSent>(apex, edge, "mako:agents-send", { ...input, to: edge.child }, "deliver a message", asked?.text)
+    if (input.note?.trim()) this.deps.notes?.add(edge.parent, [{ kind: "everyone", at: this.now(), by: "lead", text: input.note }])
+    // The person's words are theirs alone: what Mako adds goes beneath the lead's.
+    const news = input.text?.trim() ? this.notesNews(edge, input.text) : ""
+    const { answer: sent, epoch } = await this.touchPlaced<AgentsSent>(apex, edge, "mako:agents-send", { ...input, ...(news && { text: `${input.text}\n\n${news}` }), to: edge.child }, "deliver a message", asked?.text)
     if ("refused" in sent) {
       // No answer came, so whether it reached its Fin isn't known: it counts as at work until its device says.
       if (sent.lost) {
@@ -4739,6 +4810,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const repeat = this.repeatOf(edge, op, input.ask)
     if (repeat) return repeat
     if (edge.placed && !edge.placed.routed && (input.ask !== undefined || this.pendingReports(edge).length > 1)) return { refused: "unsupported", why: "Exact report-ask selection for a placed Fin needs a verified receiver capability; this host does not negotiate it. Answer that specific ID on the Fin's owning device." }
+    const asked = edge.placed ? this.pendingReports(edge).find((report) => input.ask === undefined || report.id === input.ask) : undefined
     // A Fin placed elsewhere is answered by its device, which holds its question and the claim on it.
     const touched = edge.placed ? await this.touchPlaced<AgentsAnswered>(apex, edge, "mako:agents-answer", { ...input, to: edge.child }, "answer") : undefined
     if (direct && !touched && input.person !== true) this.toldBy(apex, edge, true)
@@ -4750,6 +4822,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       if (kept) this.childMoved(kept, false)
     }
     if (direct && !touched && !("refused" in answered)) this.heardFrom(apex, edge)
+    if (touched && !("refused" in answered) && !answered.deduped && answered.answered === "report" && asked?.question && input.answer) this.noteAnswer(edge, asked.question, input.answer, "lead")
     const ms = Math.round(performance.now() - began)
     if ("refused" in answered) {
       if (answered.refused === "access") this.answerCounts.refused += 1
@@ -5158,6 +5231,7 @@ export class Agents implements AgentOperations, ConversationChildren {
         request: namedUuid(op), text: actor ? `${fromAgent(sender)}\n${text}` : text, ...(actor && { actor }), at: this.now(),
       })
       if (!claim.claimed) return claim.answer.op === op ? this.keptAnswered(edge, claim.answer) : { refused: "conflict", why: `${edge.name} no longer waits on that: it was answered.` }
+      if (!source?.implicit) this.noteAnswer(edge, open.question, picked?.label ?? words, by.kind === "apex" ? "lead" : "person")
       const settled = this.sendAnswer(edge, claim.answer, true)
       this.inflight.set(op, settled)
       this.untilSettled(op, settled)
@@ -5862,7 +5936,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...(input.wake && { wake: input.wake }),
       clientKey: input.clientKey,
       cwd: folder,
-    }, source && input.workspace.folder ? { source, root: input.workspace.folder } : undefined, placedRules(input.rules))
+    }, source && input.workspace.folder ? { source, root: input.workspace.folder } : undefined, { rules: placedRules(input.rules), ...(input.shared && { shared: input.shared.slice(0, SHARED_CHARS) }) })
     if ("refused" in started) return started
     const edge = started.child ? store.edges().of(started.child) : undefined
     if (!edge) return { refused: "budget", why: started.why ?? "This device has no room for it now." }
@@ -6182,7 +6256,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...(bound && { apiRun: bound }),
       ...(decided.rerouted?.to?.why === "account" && { account: decided.rerouted.to.account }),
       // A lead Fin starts Fins too: it reads the person's rules with its brief.
-      initialRequest: { id: namedUuid(`${op}\nbrief`), ...await this.withContext([briefText(input.brief, name, input.role, edits), ...(input.role === LEAD_ROLE ? [this.policyLines().join("\n")] : [])].filter(Boolean).join("\n\n"), attached), attachments: [] },
+      initialRequest: { id: namedUuid(`${op}\nbrief`), ...await this.withContext([briefText(input.brief, name, input.role, edits, apex.away ? apex.away.shared : this.sharedFor(apex, input, true)), ...(input.role === LEAD_ROLE ? [this.policyLines().join("\n")] : [])].filter(Boolean).join("\n\n"), attached), attachments: [] },
       title: input.title ?? name,
       modeId: childMode(this.deps.modes(harness), tier)?.id ?? accessModeId(tier),
       ...(tuning && { tuning }),
@@ -6230,6 +6304,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.childOf.set(conversationId, edge.child)
     hostLog("agents", "start admitted", { op, child: edge.child, harness, access: tier, ms: Math.round(performance.now() - began) })
     this.childMoved(edge, false)
+    this.noteStart(apex, input, edge.child)
     return this.started(edge, apex, false)
   }
 
@@ -7281,6 +7356,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (kept.deduped) return kept
     hostLog("agents", "report", { op: edge.op, report: report.id, status: report.status, implicit: report.implicit ?? false })
     this.reportKept(kept.report)
+    if (!edge.remote && !report.implicit) this.deps.notes?.add(edge.parent, notesOfReport(kept.report, `fin:${edge.name}`, edge.placed && placeName(edge.placed.target)))
     this.keptHere.add(kept.report.id)
     this.latest.set(edge.child, kept.report)
     for (const helper of store.edges().children(edge.child)) {
@@ -8805,6 +8881,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       return this.refuse(op, "rate-limited", `${name} had ${APEX_SENDS_PER_HOUR} messages from you in the last hour; the next can go in ${minutes} min. If it can't wait, report it to your lead.`)
     }
     store.addFinMessage({ request, sender: own.child, thread: sibling.child, at: now })
+    if (input.note?.trim() && !own.remote) this.deps.notes?.add(own.parent, [{ kind: "learned", at: now, by: `fin:${own.name}`, text: input.note }])
     const text = `${fromAgent(`fin:${own.name}, another ${FIN_WORD} of your ${SHIVER_WORD}`)}\n${words}\n\n[mako · answer only what it asks, in one message to fin:${own.name} if it needs one; report your own work to your lead as always.]`
     const sent = await this.deliver(sibling, request, text, [], { kind: "agent", session: SessionIdSchema.parse(sender.session) }, input.deliver ?? "queue", false, input.reply === "none" ? { notification: true } : {})
     if ("refused" in sent) return this.refuse(op, sent.refused, sent.why)

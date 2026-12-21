@@ -3,6 +3,7 @@ import { z } from "zod"
 import { localWords } from "@mako/protocol/computer-words"
 import { LISTED_AFTER, LISTED_FINS, LISTED_WAITING_ON, type ListedFin, type ListedFinState } from "@mako/protocol/thread-listing"
 import { LEAD_ROLE, LEAD_WORD, APEX_WORD, ASKS_STARTED_IT, entryState, FIN_WORD, finsWord, SHIVER_WORD, STARTED_IT, UNFINISHED_WORDS, waitingStateWords, type Brief, type ChildRole, type ChildState, type DecisionPacket } from "./agents.js"
+import { withoutShared } from "./shared-notes.js"
 import type { Block } from "./conversation-session.js"
 import { CHILDREN_BINDING, isProviderWork, type FinAnswered, type FinAsk, type NativeAgent, type NativeAgentRoster, type WaitingOn } from "./native-agents.js"
 import type { Waiting } from "@mako/protocol/attention"
@@ -299,7 +300,7 @@ export function instructionEditsLine(edits: InstructionEdits): string {
 }
 
 /** What a Fin's first turn reads: who asked, as an agent's words, and everything it knows of the work; a lead's, how it splits its work. */
-export function briefText(brief: Brief, name: string, role?: ChildRole, edits?: InstructionEdits): string {
+export function briefText(brief: Brief, name: string, role?: ChildRole, edits?: InstructionEdits, shared?: string): string {
   const lines = [
     fromAgent(YOUR_LEAD),
     briefIntro(name),
@@ -318,6 +319,7 @@ export function briefText(brief: Brief, name: string, role?: ChildRole, edits?: 
   if (brief.doneWhen?.length) lines.push("", "Done when:", ...brief.doneWhen.map((item) => `- ${item}`))
   if (brief.boundaries?.length) lines.push("", "Boundaries:", ...brief.boundaries.map((item) => `- ${item}`))
   if (edits?.files.length) lines.push("", instructionEditsLine(edits))
+  if (shared) lines.push("", shared)
   lines.push("", brief.output ? `Your report carries: ${brief.output}` : FINAL_REPORT, PROOF_OF_DONE)
   if (role === LEAD_ROLE) lines.push("", LEAD_BRIEF)
   lines.push("", BRIEF_CLOSE, REPORT_FOLLOW_UP_INSTRUCTIONS)
@@ -346,7 +348,8 @@ export interface AgentWords {
   reports?: FinReportCard[]
 }
 
-export function agentWords(text: string): AgentWords | undefined {
+export function agentWords(raw: string): AgentWords | undefined {
+  const text = withoutShared(raw)
   const passed = PASSED_ON_HEADER.exec(text)
   if (passed) {
     const rest = text.slice(passed[0].length)

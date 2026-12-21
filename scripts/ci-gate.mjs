@@ -655,6 +655,7 @@ export const STEPS = [
   [4, "tsx scripts/test-history-reads-later.ts"],
   [1, "tsx scripts/test-host-warmup.ts"],
   [3, "tsx scripts/test-led-notes.ts"],
+  [3, "tsx scripts/test-shared-notes.ts"],
   [7, "tsx scripts/test-multi-harness-views.ts"],
   [1, "tsx scripts/test-opencode-installation.ts"],
   [1, "tsx scripts/test-opencode-projection.ts"],

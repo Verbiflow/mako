@@ -845,6 +845,7 @@ const inputs = {
           question: z.string().optional(),
           retainsQuestion: z.literal(true).optional(),
           supersedes: z.array(z.string()).optional(),
+          note: z.string().optional(),
           answers: z.array(z.string()).optional(),
           decides: z.union([z.literal("person"), z.literal("apex")]).optional(),
           waitingOn: z
@@ -1227,6 +1228,7 @@ const inputs = {
               .optional(),
           })
           .optional(),
+        shared: z.string().optional(),
         home: z
           .array(z.object({ path: z.string(), text: z.string() }))
           .optional(),
@@ -1332,6 +1334,7 @@ const inputs = {
           .optional(),
         handoff: z.object({ to: z.string() }).optional(),
         answers: z.array(z.string()).optional(),
+        note: z.string().optional(),
         clientKey: z.string(),
       }),
     ]),
@@ -1372,6 +1375,7 @@ const inputs = {
         reply: z.literal("none").optional(),
         expects: z.literal("answer").optional(),
         context: z.array(z.object({ thread: z.string() })).optional(),
+        note: z.string().optional(),
         clientKey: z.string(),
       }),
     ]),

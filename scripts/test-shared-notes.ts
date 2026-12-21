@@ -1,0 +1,131 @@
+import assert from "node:assert/strict"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { AgentsReportInput, AgentsStartInput } from "@mako/host/contracts/agent-tools"
+import { agentWords, fromAgent, YOUR_LEAD } from "@mako/host/contracts/children"
+import { noteLine, notesForBrief, notesSince, parseSharedNotes, SHARED_HEAD, SHARED_NOTE_CHARS, sharedBlock, siblingLines, withoutShared, withSharedNotes, type SharedNote } from "@mako/host/contracts/shared-notes"
+import { AgentsWorld, type Script } from "./lib/agents-world.ts"
+
+/*
+ * What a lead and its Fins know between them (`npm run test:shared-notes`, docs/access-and-steering.md "What a Fin
+ * starts with"): NOTES.md, which Mako writes from briefs, answers and reports and no agent has to maintain; the few
+ * lines of it a new Fin's brief carries; and the Fins at work beside it.
+ */
+
+// The file: each fact once, whatever its case; the oldest go first; a line written by hand stays.
+const at = Date.parse("2026-12-20T10:00:00Z")
+const note = (text: string, kind: SharedNote["kind"] = "learned", by = "fin:a"): SharedNote => ({ kind, at, by, text })
+const file = withSharedNotes(undefined, [note("The staging key lives in  infra/keys\nnot in .env"), note("Ship the smaller fix.", "decided", "lead")])!
+assert.deepEqual(parseSharedNotes(file).map(({ kind, by, text }) => [kind, by, text]), [["decided", "lead", "Ship the smaller fix."], ["learned", "fin:a", "The staging key lives in infra/keys not in .env"]])
+assert.equal(withSharedNotes(file, [note("ship the smaller fix", "decided", "person")]), undefined, "said again, it changes nothing")
+const byHand = file.replace("## Learned\n", "## Learned\n\n- Never restart the router by hand\n")
+assert.match(withSharedNotes(byHand, [note("Another")])!, /\n- Never restart the router by hand\n/)
+const many = withSharedNotes(undefined, Array.from({ length: 70 }, (_, i) => note(`Fact number ${i}`)))!
+assert.equal(parseSharedNotes(many).length, 60)
+assert.equal(parseSharedNotes(many)[0]!.text, "Fact number 10")
+assert.equal(noteLine("x".repeat(900)).length, SHARED_NOTE_CHARS)
+
+// What a brief carries: every Fin's lines, those that share its subject, never what it says itself or what doesn't bear on it.
+const kept = withSharedNotes(undefined, [note("Commit in small steps.", "everyone", "lead"), note("The gateway router drops idle sockets after 30s"), note("Icons are drawn at 16px"), note("Use the router fixtures in scripts/lib", "decided", "lead")])!
+const carried = notesForBrief(kept, "Fix the gateway router when idle sockets close. Use the router fixtures in scripts/lib.", "/notes/NOTES.md")
+assert.deepEqual(carried, ["- Commit in small steps.", "- fin:a: The gateway router drops idle sockets after 30s", "1 more in /notes/NOTES.md"])
+assert.deepEqual(notesForBrief(undefined, "Anything"), [])
+const wide = withSharedNotes(undefined, Array.from({ length: 30 }, (_, i) => note(`Rule ${i} ${"word ".repeat(60)}`, "everyone", "lead")))!
+assert.ok(notesForBrief(wide, "Anything").join("\n").length <= 1_200, "however many there are, a brief stays short")
+assert.deepEqual(notesSince(kept, at - 1, "Fix the gateway router's idle sockets", "fin:a", "Go on"), ["- Commit in small steps."], "a Fin isn't told what it said itself")
+assert.deepEqual(notesSince(kept, at, "Fix the gateway router's idle sockets", "fin:b", "Go on"), [], "nor what it heard already")
+
+// Its siblings: those that share its files or that its brief names come first, and a long list is cut.
+const mates = siblingLines([{ name: "far", about: "Draw icons", touches: ["src/icons"] }, ...Array.from({ length: 6 }, (_, i) => ({ name: `other-${i}`, about: "Something else" })), { name: "near", about: "Port the router", branch: "near", touches: ["packages/router"] }], "Fix the router", ["packages/router/idle.ts"])
+assert.match(mates[1]!, /^- fin:near \(branch near\): Port the router Edits packages\/router$/)
+assert.equal(mates.at(-1), "and 3 more: agents_list scope shiver")
+
+// The card of the brief shows what the lead wrote.
+const block = sharedBlock(["- one", "", "- two\nlines"])
+assert.equal(block, `${SHARED_HEAD}\n- one\n- two lines`)
+assert.equal(withoutShared(`Do it.\n\n${block}\n\nDone when:\n- green`), "Do it.\n\nDone when:\n- green")
+
+const root = mkdtempSync(join(tmpdir(), "mako-shared-notes-"))
+try {
+  const reports = new Map<string, AgentsReportInput[]>()
+  const script: Script = async (turn) => {
+    const mine = [...reports].find(([objective]) => turn.text.includes(objective))
+    if (mine) for (const report of mine[1].splice(0)) assert.ok(!("refused" in await world.agents.report(world.caller(turn.conversation), report)))
+    return "ok"
+  }
+  const world: AgentsWorld = new AgentsWorld({ root, script })
+  const lead = await world.apex("claude", "full")
+  const thread = world.store.journalPlacement(lead.conversation)!.thread
+  const path = join(root, "user", "apexes", thread, "NOTES.md")
+  const start = async (name: string, brief: AgentsStartInput["brief"], more: Partial<AgentsStartInput> = {}) => {
+    const started = await world.agents.start(lead.caller, { brief, harness: "codex", name, clientKey: name, cwd: world.root, ...more })
+    assert.ok(!("refused" in started) && started.conversation, JSON.stringify(started))
+    await world.settle(300)
+    return { ...started, conversation: started.conversation }
+  }
+  const heard = (conversation: string) => world.prompts.filter((prompt) => prompt.conversation === conversation).map((prompt) => prompt.text)
+  const heardTimes = async (conversation: string, times: number) => {
+    for (const until = Date.now() + 10_000; heard(conversation).length < times; await new Promise((done) => setTimeout(done, 10))) assert.ok(Date.now() < until, `${times} messages reached it`)
+  }
+  const briefOf = (conversation: string) => heard(conversation)[0]!
+
+  // A first Fin with nothing to share reads its brief alone, and leaves no file behind.
+  const rule = "Commit in small steps and never squash."
+  const first = await start("first", { objective: "Port the router", boundaries: [rule] })
+  assert.ok(!briefOf(first.conversation).includes(SHARED_HEAD))
+  assert.equal(existsSync(path), false)
+
+  // A brief's decisions, a report's line and its files, and an answered question are kept without anyone writing a file.
+  reports.set("Measure the gateway", [
+    { status: "done", summary: "Measured.", note: "The gateway's idle timer is 30s, not 60s", artifacts: [{ kind: "file", ref: "/data/gateway.csv", label: "timings" }], question: "Keep the 30s idle timer?", options: [{ label: "Keep" }, { label: "Raise" }], clientKey: "r1" },
+  ])
+  await start("second", { objective: "Measure the gateway", boundaries: [rule], packet: { decisions: ["The router stays in Go"] } })
+  const answered = await world.agents.answer(lead.caller, { to: "fin:second", answer: "Keep", clientKey: "a1" })
+  assert.ok(!("refused" in answered), JSON.stringify(answered))
+  await world.settle(300)
+  const written = parseSharedNotes(readFileSync(path, "utf8")).map(({ kind, by, text }) => [kind, by, text])
+  assert.deepEqual(written, [
+    ["decided", "lead", "The router stays in Go"],
+    ["decided", "lead", "Keep the 30s idle timer? → Keep"],
+    ["learned", "fin:second", "The gateway's idle timer is 30s, not 60s"],
+    ["files", "fin:second", "/data/gateway.csv (timings)"],
+  ])
+  assert.equal(world.apexes.keeperOf(thread), undefined, "notes Mako keeps don't make a Thread the keeper of a plan")
+
+  // The next Fin on the same subject reads what bears on it, and what the Fin it waited for found.
+  const third = await start("third", { objective: "Tune the gateway idle timer", boundaries: [rule] }, { after: ["second"], touches: ["gateway/idle.ts"] })
+  const brief = briefOf(third.conversation)
+  assert.match(brief, /- fin:second finished before you: \/data\/gateway\.csv\. Measured\./)
+  assert.match(brief, /- fin:second: The gateway's idle timer is 30s, not 60s/)
+  assert.ok(brief.includes(path), "and where the rest is")
+  const card = agentWords(brief.slice(brief.indexOf(fromAgent(YOUR_LEAD))))!.body
+  assert.ok(card.startsWith("Tune the gateway idle timer") && !card.includes("fin:second"), card)
+
+  // A boundary three briefs repeated word for word is everyone's: a fourth that forgot it reads it anyway.
+  assert.deepEqual(parseSharedNotes(readFileSync(path, "utf8")).filter((each) => each.kind === "everyone").map((each) => each.text), [rule])
+  const fourth = await start("fourth", { objective: "Draw the icons" })
+  assert.match(briefOf(fourth.conversation), new RegExp(`- ${rule}`))
+  assert.ok(!briefOf(fourth.conversation).includes("idle timer is 30s"), "never what doesn't bear on it")
+
+  // A line sent with a message holds for all: a Fin at work reads it with the next message it gets, once.
+  const said = "Main moved to the new router API"
+  assert.ok(!("refused" in await world.agents.send(lead.caller, { to: "fin:first", text: "Rebase onto main.", note: said, clientKey: "s1" })))
+  assert.ok(!("refused" in await world.agents.send(lead.caller, { to: "fin:fourth", text: "Use blue.", clientKey: "s2" })))
+  await heardTimes(fourth.conversation, 2)
+  assert.ok(heard(fourth.conversation).at(-1)!.includes(`- ${said}`))
+  assert.ok(!("refused" in await world.agents.send(lead.caller, { to: "fin:fourth", text: "Use red.", clientKey: "s3" })))
+  await heardTimes(fourth.conversation, 3)
+  assert.ok(!heard(fourth.conversation).at(-1)!.includes(said), "and not again")
+
+  // A move takes the file along, as it does an Apex's plan.
+  const carriedNotes = world.apexes.carriedNotes(thread)!
+  assert.deepEqual(Object.keys(carriedNotes.files), ["NOTES.md"])
+  rmSync(path)
+  world.apexes.adoptNotes(thread, carriedNotes)
+  assert.equal(readFileSync(path, "utf8"), carriedNotes.files["NOTES.md"])
+  await world.close()
+} finally {
+  rmSync(root, { recursive: true, force: true })
+}
+console.log("shared notes: ok")

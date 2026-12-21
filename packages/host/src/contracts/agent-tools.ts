@@ -415,6 +415,8 @@ export interface AgentsReportInput {
   handoff?: { to: string }
   /** Your Apex's messages this report answers, by the request ID its reminder names: a progress report with it wakes your Apex. */
   answers?: string[]
+  /** One line the lead's other Fins need, kept in its shared notes. */
+  note?: string
   /** A repeat with the same key is the same report. */
   clientKey: string
 }
@@ -463,6 +465,8 @@ export interface AgentsSendInput {
   expects?: "answer"
   /** Threads this message refers to, each attached as a person's chip attaches one. */
   context?: AgentContextInput[]
+  /** To a Fin: one line every Fin of the same lead should have, kept in its shared notes. */
+  note?: string
   /** A repeat with the same key is the same message. */
   clientKey: string
 }
@@ -1150,6 +1154,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         recommended: "The option you recommend, by its place in options, from 0.",
         followUp: "With a local done/failed action-only result: {ref,version} of the action's exact immutable target. It stays pending whatever is delivered, read or reported later; not for questions or progress.",
         action: "The exact next action; a local done/failed action-only result pairs it with followUp.",
+        note: `One line your lead's other ${FIN_WORD}s need and couldn't know (a trap, a fact, where something is). Mako gives it to those it bears on.`,
         clientKey: "Your own key for this report: a repeat with it is the same report.",
         supersedes: "Exact IDs of your own report questions this withdraws or replaces, with why in summary. Nothing else settles them; progress stays quiet.",
       },
@@ -1217,6 +1222,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         reply: "none: needs no reply; failures and questions still reach you.",
         expects: `answer: you need the ${FIN_WORD}'s answer, not only a result; it's reminded once if it doesn't.`,
         context: "Threads this message refers to, as [{ thread }]: refs, Thread IDs or Fins' names.",
+        note: `One line that holds for every ${FIN_WORD} of this work, later ones too: a rule or a decision. Mako keeps it and tells them.`,
         clientKey: "Your key for this message: a repeat sends it once.",
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },

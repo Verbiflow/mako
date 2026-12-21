@@ -102,6 +102,7 @@ import type { SessionSettings } from "@mako/sessions/settings"
 import type { NativeAgent } from "../contracts/native-agents.js"
 import { threadHandle } from "../contracts/thread-handles.js"
 import { placeWords, sentBackMail, type AccountApex } from "./apex-mail.js"
+import { SHARED_NOTES_FILE } from "../contracts/shared-notes.js"
 import { SessionIdSchema, ThreadIdSchema, type Actor } from "../contracts/thread-identity.js"
 import { projectFolder, projectFolderOf, worktreeIn } from "../contracts/worktree-paths.js"
 import { APEX_DECIDE, PROOF_OF_DONE } from "../contracts/children.js"
@@ -224,6 +225,8 @@ export type PersonRulesFile = RuleLayersFile
 
 const RULES_FILE = "RULES.md"
 const FIN_RULES_FILE = "FIN-RULES.md"
+/** What a carried NOTES.md may hold: its sections at their most lines. */
+const SHARED_NOTES_CHARS = 60_000
 /** A notes-file call from a Thread that keeps none. */
 const NO_NOTES = `This Thread keeps no plan or rules: an ${APEX_WORD} keeps them. apex promote makes this one an ${APEX_WORD}, when the person asks.`
 
@@ -242,7 +245,7 @@ export class Apexes {
   private readonly turnsAt = new Map<string, number>()
   /** Each Apex's plan as its transcript last read or wrote it (`planLines`); a host restart forgets it, and the plan goes whole once. */
   private readonly planSeen = new Map<string, string>()
-  /** The Threads with a notes folder, read once from the person's data and added to as one is written (`keeperOf`). */
+  /** The Threads that wrote a plan or rules of their own, read once from the person's data and added to as one is written (`keeperOf`). */
   private noted?: Set<string>
   /** The account's other devices as last read, for the briefing; read again at most every few minutes. */
   private devices: KnownDevices = { at: 0, list: [] }
@@ -1031,7 +1034,9 @@ export class Apexes {
   private notedThreads(): Set<string> {
     if (this.noted) return this.noted
     try {
-      this.noted = new Set(readdirSync(join(this.deps.userRoot, "apexes")))
+      const root = join(this.deps.userRoot, "apexes")
+      // Every lead's folder may hold the notes Mako keeps (`LeadNotes`): only one with files the Thread wrote itself makes it their keeper.
+      this.noted = new Set(readdirSync(root).filter((thread) => [PLAN_FILE, RULES_FILE, FIN_RULES_FILE].some((file) => existsSync(join(root, thread, file)))))
     } catch {
       this.noted = new Set()
     }
@@ -1062,7 +1067,7 @@ export class Apexes {
       return
     }
     mkdirSync(this.folder(thread), { recursive: true })
-    this.noted?.add(thread)
+    if (file !== SHARED_NOTES_FILE) this.noted?.add(thread)
     publishFileSync(path, text, { foreignFolder: true })
   }
 
@@ -1074,7 +1079,7 @@ export class Apexes {
     const id = ThreadIdSchema.safeParse(thread).data
     if (!id) return undefined
     const files: Record<string, string> = {}
-    for (const name of [PLAN_FILE, RULES_FILE, FIN_RULES_FILE]) {
+    for (const name of [PLAN_FILE, RULES_FILE, FIN_RULES_FILE, SHARED_NOTES_FILE]) {
       const text = this.read(id, name)
       if (text?.trim()) files[name] = text
     }
@@ -1093,9 +1098,9 @@ export class Apexes {
   adoptNotes(thread: string, notes: CarriedNotes): void {
     const id = ThreadIdSchema.safeParse(thread).data
     if (!id) return
-    for (const name of [PLAN_FILE, RULES_FILE, FIN_RULES_FILE]) {
+    for (const name of [PLAN_FILE, RULES_FILE, FIN_RULES_FILE, SHARED_NOTES_FILE]) {
       const text = notes.files[name]
-      const fits = text !== undefined && text.length <= (name === PLAN_FILE ? PLAN_CHARS : RULE_LAYER_CHARS + 1)
+      const fits = text !== undefined && text.length <= (name === PLAN_FILE ? PLAN_CHARS : name === SHARED_NOTES_FILE ? SHARED_NOTES_CHARS : RULE_LAYER_CHARS + 1)
       this.write(id, name, fits ? text : "")
     }
     this.planSeen.delete(id)
