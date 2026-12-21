@@ -174,7 +174,12 @@ function fileStamp(file: string): string {
  * when it paused.
  */
 const WATCH_MAX_SETTLE_WINDOWS = 4
-const CACHE_SAVE_DEBOUNCE_MS = 2000
+/**
+ * How long a change to the cache waits for the next save: the cache is a few megabytes of JSON written whole, and while
+ * Fins work some row changes every second. One that's older than the files costs the next start a peek of those files
+ * again, never a row; stopping saves what waits.
+ */
+const CACHE_SAVE_MS = 30_000
 
 /**
  * Discovery cadence even when directory notifications silently disappear: a sweep 30 s after one that found what the
@@ -384,6 +389,9 @@ export class SessionCatalog {
   private cacheLoaded = false
   private preparation: Promise<void> | null = null
   private saveTimer: NodeJS.Timeout | null = null
+  /** Changes to `byPath` since start, and how many the saved cache holds: a save with none new writes nothing. */
+  private cacheChanges = 0
+  private cacheSaved = 0
   private folders = new FolderWatches()
   private watchers = new Map<string, RootWatch>()
   /**
@@ -844,6 +852,7 @@ export class SessionCatalog {
     const peek = this.ownerOf(file.path)?.peekVersion
     if (peek !== undefined) entry.peek = peek
     this.byPath.set(file.path, entry)
+    this.cacheChanges++
     return true
   }
 
@@ -857,6 +866,7 @@ export class SessionCatalog {
     if (!cached) return undefined
     if ((cached.peek ?? 0) !== (provider.peekVersion ?? 0)) {
       this.byPath.delete(path)
+      this.cacheChanges++
       return undefined
     }
     return cached
@@ -3276,7 +3286,9 @@ export class SessionCatalog {
     this.orderedRefs = null
     // A session its harness deleted is listed from the record store's row of it now.
     this.recordRows = null
-    return this.byPath.delete(path)
+    if (!this.byPath.delete(path)) return false
+    this.cacheChanges++
+    return true
   }
 
   private emit(event: CatalogEvent): void {
@@ -3321,15 +3333,16 @@ export class SessionCatalog {
   }
 
   private scheduleSave(): void {
-    if (this.stopped || !this.cachePath || this.saveTimer) return
+    if (this.stopped || !this.cachePath || this.saveTimer || this.cacheChanges === this.cacheSaved) return
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null
       void this.saveCache()
-    }, CACHE_SAVE_DEBOUNCE_MS)
+    }, CACHE_SAVE_MS)
   }
 
   private async saveCache(): Promise<void> {
     if (!this.cachePath) return
+    const changes = this.cacheChanges
     try {
       const entries: Record<string, CacheEntry> = {}
       for (const [path, entry] of this.byPath) entries[path] = entry
@@ -3338,6 +3351,7 @@ export class SessionCatalog {
         JSON.stringify({ version: CATALOG_CACHE_VERSION, entries }),
         "utf8"
       )
+      this.cacheSaved = changes
     } catch {
       // A failed cache write costs the next start a re-peek, nothing more; one whose folder was deleted writes none.
     }
