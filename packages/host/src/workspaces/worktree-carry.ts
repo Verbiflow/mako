@@ -1001,13 +1001,8 @@ export async function linkReach(git: Git, repoRoot: string, recipe: Recipe): Pro
   return { root, entries: entries.flat() }
 }
 
-/** Where to read the file system's history for writes into what the links reach. */
-export function reachRoots(reach: LinkReach): string[] {
-  return reach.entries.map(({ entry }) => join(reach.root, entry))
-}
-
 /**
- * Of the paths the file system's history says changed, those in what a
+ * Of the changed `paths`, those in what a
  * worktree's links reach in the main checkout, relative to it: written
  * through a link, or in the main checkout where every linked worktree sees
  * it. What each checkout keeps its own doesn't count: a linked folder's

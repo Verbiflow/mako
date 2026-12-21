@@ -25,7 +25,7 @@ import { TreeWalks } from "./tree-walks.js"
 import { WorktreeRetention, WORKTREE_RETENTION_MS } from "./worktree-retention.js"
 import { SUMMARY_PASS_MS } from "./thread-worktrees.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import { onWindows } from "../base/platform.js"
+import { onMac, onWindows } from "../base/platform.js"
 import type { ThreadStore, ThreadLifecycle } from "../threads/index.js"
 import { portListening, ThreadEnvironments } from "./thread-environment.js"
 import { ThreadProcesses } from "./thread-processes.js"
@@ -50,6 +50,7 @@ import { CheckoutHeadService } from "./checkout-heads.js"
 import { PlanBuilds } from "./plan-builds.js"
 import { beginTrace, TraceRefresh } from "./app-probe.js"
 import { childHistory, childProcessReader, type DaemonRestarts, type FileHistory, type ProcessReader, type WatchBackend } from "./watch-backend.js"
+import { LinkWrites } from "./link-writes.js"
 import type { LiveHistory } from "./live-history.js"
 import type { WatchedTrees } from "./watched-trees.js"
 export { WatchedTrees } from "./watched-trees.js"
@@ -327,7 +328,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
         root: join(shared, "thread-environments"),
         listening: portListening,
         whose: whoseApp,
-        cameUp: (folder, at) => beginTrace(folder, at, fileHistory),
+        cameUp: (folder, at) => beginTrace(folder, at),
         // `ps` in a child of its own, for the sampler's looks (`ThreadAppSampler`), so its spawn leaves the loop, and
         // the matching of its rows to the apps' runs with it (`readMembers`).
         readTable: () => reader.table(),
@@ -606,7 +607,8 @@ interface WorkspaceMoversDeps {
   pullOpened?(conversationId: string, pull: PullRequest, root: string): void
   appChanged?: () => void
   outputChanged?: (fields: string[]) => void
-  watchOutputs?: WatchBackend
+  /** The host's live file watches: an app's output files, and what is written through a checkout's links. */
+  watch?: WatchBackend
   /** Connected windows, excluding observers, which may own app sampling demand. */
   windowStream?: (client: string) => string | undefined
   /**
@@ -734,7 +736,7 @@ export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers 
     hasSecret: deps.hasSecret,
     recipes: deps.recipes,
     whose: workspaces.whoseApp,
-    history: workspaces.fileHistory,
+    ...(onMac() && deps.watch && { linkWrites: new LinkWrites(deps.watch) }),
     owner: workspaces.appOwner,
   }) : undefined
   // One look at every app for every window, pushed when it changes, with the trace and each running copy's memory peak
@@ -760,9 +762,9 @@ export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers 
       deps.appChanged?.()
     },
   }) : undefined
-  const outputHints = sampler && processes && deps.watchOutputs ? new AppOutputHints({
+  const outputHints = sampler && processes && deps.watch ? new AppOutputHints({
     wanted: () => sampler.outputWanted(),
-    watch: (app, listener) => processes.watchOutputFiles(app, deps.watchOutputs!, listener),
+    watch: (app, listener) => processes.watchOutputFiles(app, deps.watch!, listener),
     changed: fields => deps.outputChanged?.(fields),
     warn: message => deps.warn(message, {}),
   }) : undefined

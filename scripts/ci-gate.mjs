@@ -606,7 +606,6 @@ export const STEPS = [
   [6, "tsx scripts/test-thread-store-hosts.ts"],
   [1, "tsx scripts/test-thread-store-read-only.ts"],
   [2, "tsx scripts/test-thread-store.ts"],
-  [3, "tsx scripts/test-trace-history-holds.ts"],
   [3, "tsx scripts/test-transcript-residency.ts"],
   // Restoring a released live turn recaptures the window; what the original capture never held stays refused.
   [3, "tsx scripts/test-released-live-turn.ts"],
@@ -844,7 +843,7 @@ const INSTALL = {
  * it reads 11 to 30 ms alone (#635).
  */
 const ALONE = [
-  /scripts\/test-(app-overview-reads|attribution-holds|event-loop|git-helper|host-probes|idle-app-marks|probe-child-edges|resume-holds|trace-history-holds)\.ts\b/,
+  /scripts\/test-(app-overview-reads|attribution-holds|event-loop|git-helper|host-probes|idle-app-marks|probe-child-edges|resume-holds)\.ts\b/,
   // It times idle cuts in a recording against the wall clock to within 120 ms; beside another part it missed by 230.
   /scripts\/test-control-recording-idle\.ts\b/,
   // It stops the video helper for set times and checks how far encoding fell behind; another lane's work moves that.
@@ -1098,7 +1097,7 @@ if (needsOnly) {
  * (17 to 45 s) held every test of the 20 shards that picked a recording part, and decided pr-gate's time (run
  * 43564312836: 8 of the 9 slowest shards installed it; shard 31's 145 s held 45 s of it). They start once the shard's
  * `ALONE` parts are done, not with them: started at once, dpkg and the video helper's compile ran on both of a
- * runner's cores while a part measured the clock "alone", and test-trace-history-holds read a loop held 272 ms where
+ * runner's cores while a part measured the clock "alone", and a test of the loop read it held 272 ms where
  * alone it reads 17 to 40 (main, 2026-11-20, shard 7: the install took the shard's first 39 s, the part its first 3).
  */
 const installing = new Map()

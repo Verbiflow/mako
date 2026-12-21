@@ -153,7 +153,7 @@ export async function openConversationTools({ methods, deviceInventory, publicat
   const workspaceMovers = openWorkspaceMovers({
     appChanged: () => viewHints.changed("apps"),
     outputChanged: fields => viewHints.changed("output", fields),
-    watchOutputs: watchBackend,
+    watch: watchBackend,
     windowStream: (client) => web()?.windowStream(client),
     git,
     buildSlots,

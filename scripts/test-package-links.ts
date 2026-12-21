@@ -12,7 +12,8 @@ import { environmentTools } from "@mako/host/workspaces/environment-tools"
 import { portListening, threadEnvironmentInstructions } from "@mako/host/workspaces/thread-environment"
 import { ThreadProcesses } from "@mako/host/workspaces/thread-processes"
 import { perThreadValues, publishDraft, recipePath, RecipeSchema, saveDraft, withLinkDefault } from "@mako/host/workspaces/thread-recipe"
-import { childHistory, type FileHistory } from "@mako/host/workspaces/watch-backend"
+import { LinkWrites } from "@mako/host/workspaces/link-writes"
+import { childBackend, type WatchBackend } from "@mako/host/workspaces/watch-backend"
 import { carryFiles, carryOutputs, carryReport, ignoredEntries, LINKED_MARK, linkedEntries, matchedEntries, missingEntries, ownPackages } from "@mako/host/workspaces/worktree-carry"
 import { z } from "zod"
 import { parse as parseYaml } from "yaml"
@@ -294,16 +295,15 @@ try {
   assert.equal(existsSync(join(outside, "data")), false)
   assert.equal(existsSync(join(outside, "node_modules")), false)
 
-  // Proving a draft reads the file system's history under what the links reach in the main checkout:
+  // Proving a draft watches what the links reach in the main checkout:
   // an app that only runs its linked packages passes, one that writes through a link fails, naming the file.
   if (process.platform === "darwin") {
-    const history = childHistory()
+    const watch = childBackend()
     const proving = worktree("prove", "prove ui")
     await carryOutputs(gitRunner, main, proving, linking)
     const provingEnvironment = { ...environment(join(root, "data-prove")), app: AppKeySchema.parse("folder-00000000000000bb") }
     mkdirSync(provingEnvironment.dataDir, { recursive: true })
-    // app_status is asserted on what the history says (here and below), so it waits for the read, not its 1.5 s budget.
-    const inProve = environmentTools({ git: gitRunner, cwd: () => proving, environment: async () => provingEnvironment, launchedWith: () => undefined, processes, traces, recipesRoot: recipes, settleMs: 15_000, history, linkWritesWaitMs: 60_000 })
+    const inProve = environmentTools({ git: gitRunner, cwd: () => proving, environment: async () => provingEnvironment, launchedWith: () => undefined, processes, traces, recipesRoot: recipes, settleMs: 15_000, linkWrites: new LinkWrites(watch) })
     const server = (write: boolean) => RecipeSchema.parse({
       ...recipe,
       processes: { web: {
@@ -324,21 +324,21 @@ try {
     assert.match(dirty, /Set "link": false/)
     assert.match(parseYaml(await inProve.status("c3")).writesThroughLinks, /^Since this app came up, node_modules\/left-pad\/index\.js changed in the main checkout/, "app_status says so while the app runs")
     await inProve.stop("c3")
-    // A history that lost events there, or a fseventsd restart since the app came up, can't prove nothing wrote: said, never passed.
-    // Its reads take 2 s, past app_status's 1.5 s budget, as a loaded machine's did: app_status waits for what it's asserted on.
-    const losing: FileHistory = { mark: () => history.mark(), since: async (mark, roots, options) => {
-      await new Promise((settle) => setTimeout(settle, 2_000))
-      return { ...(await history.since(mark, roots, options)), lost: [...roots] }
-    } }
-    const inLost = environmentTools({ git: gitRunner, cwd: () => proving, environment: async () => provingEnvironment, launchedWith: () => undefined, processes, traces, recipesRoot: recipes, settleMs: 15_000, history: losing, linkWritesWaitMs: 60_000 })
+    // A watch that lost events there can't prove nothing wrote: said, never passed.
+    const losing: WatchBackend = async (...args) => {
+      const watching = await watch(...args)
+      args[2].dropped()
+      return watching
+    }
+    const inLost = environmentTools({ git: gitRunner, cwd: () => proving, environment: async () => provingEnvironment, launchedWith: () => undefined, processes, traces, recipesRoot: recipes, settleMs: 15_000, linkWrites: new LinkWrites(losing) })
     rmSync(join(provingEnvironment.dataDir, "up"), { force: true })
-    await inLost.save("c4", RecipeSchema.parse({ ...server(false), verify: { run: "node -e \"require('@scope/ui')\"" } }), "Only reads its packages, with the history incomplete")
+    await inLost.save("c4", RecipeSchema.parse({ ...server(false), verify: { run: "node -e \"require('@scope/ui')\"" } }), "Only reads its packages, with events lost")
     const unproven = await inLost.publish("c4")
-    assert.match(unproven, /macOS's file-change history lost events in the main checkout \(.*\/shop\), so Mako can't tell whether anything wrote through the links/, unproven)
-    assert.match(parseYaml(await inLost.status("c4")).writesThroughLinks, /lost events in the main checkout .* whether anything wrote through the links isn't known/, "app_status says so too")
+    assert.match(unproven, /file events in the main checkout were lost \(.*\/shop\), so Mako can't tell whether anything wrote through the links/, unproven)
+    assert.match(parseYaml(await inLost.status("c4")).writesThroughLinks, /file events in the main checkout were lost .* whether anything wrote through the links isn't known/, "app_status says so too")
     await inLost.stop("c4")
   }
-  console.log("package links: each package linked, not copied, with workspace packages, .bin and caches this checkout's own; the agent told; no install over the links; owned on request or before a changed lockfile's install, leaving the main checkout's packages as they were; any outputs link entry by entry; a proof that writes through the links fails, one that only runs them passes, and one whose history lost events says links weren't checked")
+  console.log("package links: each package linked, not copied, with workspace packages, .bin and caches this checkout's own; the agent told; no install over the links; owned on request or before a changed lockfile's install, leaving the main checkout's packages as they were; any outputs link entry by entry; a proof that writes through the links fails, one that only runs them passes, and one whose watch lost events says links weren't checked")
 } finally {
   await reap()
   rmSync(root, { recursive: true, force: true })

@@ -25,7 +25,6 @@ const empty: AppProbeView = {
   writing: { entries: [] },
   leftovers: [],
   changed: { entries: [] },
-  changedBy: "history",
   registered: [],
   notes: [],
 }
@@ -42,7 +41,6 @@ const lines = text({
   changed: {
     entries: [{ folder: `${home}/Library/Application Support/Mako`, paths: ["host.lock", deep], more: true, who: "pid 11 (Electron) has host.lock open for writing now." }],
   },
-  changedBy: "times",
   registered: [{ kind: "launch-agent", name: "com.example.agent", detail: "It points into this app's checkout, data folder or app bundle, so it's the app's." }],
 })
 const after = (heading: string) => lines.slice(lines.indexOf(heading) + 1)
@@ -60,7 +58,7 @@ assert.deepEqual(after("Left running").slice(1, 7), [
   "sleep 60", "pid 13", "It works in this folder. Mako can't read its environment, so it may not be the app's.",
 ])
 const changed = after("Changed since it started")
-assert.match(changed[0]!, /Compared by modification times one or two levels down/)
+assert.match(changed[0]!, /closed deep in an otherwise untouched folder can be missed/)
 assert.deepEqual(changed.slice(1, 6), ["~/Library/Application Support/Mako", "host.lock", deep, "And more that Mako didn't keep the names of.", "pid 11 (Electron) has host.lock open for writing now."])
 assert.deepEqual(after("Registered with macOS").slice(1, 3), ["com.example.agent", "It points into this app's checkout, data folder or app bundle, so it's the app's."])
 assert.ok(!lines.some((line) => /undefined|…/.test(line)))
