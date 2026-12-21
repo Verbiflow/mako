@@ -242,7 +242,7 @@ const NOTES = "The release ships on Friday.\nQA signs off on Thursday.\n"
  * `MIN_SUMMARY_SEED_CHARS`) under OpenCode 2.0.1's template headings. Each
  * asks again when its summary lacks its shape.
  */
-const COMPACT_SUMMARY = [
+export const COMPACT_SUMMARY = [
   "<summary>",
   "## Objective", "- Find out which day the release ships, as notes.md states it.",
   "## Requirements", "- Don't run commands; read notes.md only.",

@@ -11,6 +11,7 @@ import { join } from "node:path"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { makoNote } from "@mako/host/conversations/mako-note"
 import { agentWords, FROM_AGENTS, YOUR_FINS } from "@mako/host/contracts/children"
+import { noteLineMark } from "@mako/host/base/control-launch"
 import { CHANGED_LINE, heardBy, noteHeard, REPLACED_LINE, standingLines } from "@mako/host/conversations/control-cadence"
 import { NO_NATIVE_EXCLUSION } from "@mako/host/contracts/execution-context"
 import { CONTEXT_COMPACTED } from "@mako/host/contracts/native-activity"
@@ -42,7 +43,7 @@ interface Standing {
 }
 
 /** `idleMs`: the process hibernates once idle that long, and the next message resumes its session in a new one. */
-function cadenceHost(options: { idleMs?: number; beforeInstructions?(): Promise<void> } = {}) {
+function cadenceHost(options: { idleMs?: number; slot?(): ReadonlyMap<string, string>; beforeInstructions?(): Promise<void> } = {}) {
   const root = mkdtempSync(join(tmpdir(), "mako-control-cadence-"))
   const id = randomUUID()
   const sent: string[] = []
@@ -112,6 +113,7 @@ function cadenceHost(options: { idleMs?: number; beforeInstructions?(): Promise<
     history: async () => null,
     emit: () => {},
     controlInstructions: async () => ({ ...await note("fixture-binding", id, { role: "thread" }), standing: { ...standing } }),
+    slotHeld: () => options.slot?.(),
     ...options.idleMs !== undefined && {
       providerIdleMs: options.idleMs,
       resumeVerdict: async () => ({ kind: "resumable" as const, record: "same" as const }),
@@ -310,6 +312,38 @@ async function afterARelaunch() {
   }
 }
 
+/** A harness whose own slot stands after a compaction (`LayerCapabilities.instructionsStay`), and holds the media line. */
+async function withASlotThatStays() {
+  let slot = MEDIA
+  const host = cadenceHost({ idleMs: 15, slot: () => new Map([["media", noteLineMark(slot)]]) })
+  const compact = () => host.observe({ type: "live-update", id: host.id, update: { kind: "event", label: CONTEXT_COMPACTED } })
+  const relaunched = () => waitFor(host.hibernated, "the idle provider never hibernated")
+  try {
+    await host.start()
+    assert.equal(await host.send("First"), noted([MEDIA, CONTROL, ENVIRONMENT], "First"))
+    compact()
+    await host.refused("Refused after compacting")
+    assert.equal(await host.send("Compacted"), noted([CONTROL, ENVIRONMENT], "Compacted"), "only what the compaction dropped, after a refused send too")
+    assert.equal(await host.send("Then"), "Then")
+
+    // Compacted under the slot's old text, then unloaded. The new process is launched with new text, which the session
+    // doesn't hold until it compacts again: said, or the agent goes on with the old rule and nobody knows.
+    compact()
+    await relaunched()
+    slot = host.standing.media = "Use B."
+    assert.equal(await host.send("Changed between"), noted(["Use B.", CONTROL, ENVIRONMENT], "Changed between"), "what changed since that compaction is said")
+    compact()
+    assert.equal(await host.send("Compacted again"), noted([CONTROL, ENVIRONMENT], "Compacted again"), "and the next compaction takes the new text up")
+    compact()
+    await relaunched()
+    assert.equal(await host.send("Unchanged between"), noted([CONTROL, ENVIRONMENT], "Unchanged between"), "a compaction before an unload is remembered")
+    host.observe({ type: "live-rewound", id: host.id, run: "run-1" })
+    assert.equal(await host.send("Rewound"), noted(["Use B.", CONTROL, ENVIRONMENT], "Rewound"), "a rewind says it whole")
+  } finally {
+    await host.cleanup()
+  }
+}
+
 async function awaitedNotice() {
   const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
   const host = cadenceHost({ beforeInstructions: () => { entered.resolve(); return release.promise } })
@@ -339,5 +373,6 @@ async function awaitedNotice() {
 theRule()
 await throughTheConversation()
 await afterARelaunch()
+await withASlotThatStays()
 await awaitedNotice()
 console.log("control cadence: the note goes whole once per native session, then only what changed, across new processes too; whole again after a compaction, a rewind, a refused send that carried it, a new native session, another binding or folder; notices once each")

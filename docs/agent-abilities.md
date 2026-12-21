@@ -72,6 +72,9 @@ Where an installer keeps the folder in `~/.agents/skills` and links it into a ha
 The registry follows such a link right in the root of a harness that does (`followsLinks`, Claude Code): without it,
 Mako told Claude of skills "it doesn't load itself" that were already in its own list.
 
+Skills a harness's vendor puts in its folder itself (`vendorSkills`) aren't listed at all: Claude Code copies
+Anthropic's own from claude.ai into `skills/synced`, about Claude's apps, and every other harness was told of them.
+
 **Every harness gets them.** Codex, Cursor, OpenCode, Grok and Devin read `~/.agents/skills` and
 `<repo>/.agents/skills` themselves (`readsUniversalRoot: true`). For the other two:
 

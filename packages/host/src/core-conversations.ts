@@ -308,6 +308,7 @@ export async function openCoreConversations({ late, workspaces, controlSessions,
       providerHost.liveDrivers.toolDelivery.set(bindingId, new ToolDelivery(tools))
       return tools
     },
+    slotHeld: (bindingId) => providerHost.liveDrivers.toolDelivery.get(bindingId)?.slot,
     controlInstructions: makoNote({
       cloudMachine: config.machineAgentFd !== undefined,
       launchedWith: (conversationId) => {

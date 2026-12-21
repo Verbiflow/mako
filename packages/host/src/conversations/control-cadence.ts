@@ -15,8 +15,6 @@ export interface ControlInstructions {
   notices: readonly string[]
   /** Exact blocks supplied by the native slot of a fresh launch. */
   opening?: ReadonlyMap<string, string>
-  /** Exact blocks the native slot sends with every request, whatever the transcript dropped or kept (`LayerCapabilities.instructionsStay`). */
-  held?: ReadonlyMap<string, string>
   /** A driver with a per-turn native channel owns the cadence of these blocks. */
   turnInstructions?: readonly InstructionBlock[]
 }
@@ -123,9 +121,18 @@ export function noteTarget(resident: Resident, control: ConversationControl, own
 export function heardBy(said: ControlSaid | undefined, kept: ConversationControl["noteHeard"], at: NoteTarget): ControlSaid | undefined {
   const sameSession = said?.nativeId === at.nativeId
   if (said?.bindingId === at.bindingId && said.generation === at.generation && said.scope === at.scope && sameSession) return said
-  if (!kept || kept.scope !== at.scope || at.nativeId === undefined) return undefined
-  if (kept.bindingId !== at.bindingId || kept.nativeId !== at.nativeId || kept.cwd !== at.cwd) return undefined
+  if (!kept || kept.slot || !keptFor(kept, at)) return undefined
   return { ...at, lines: new Map(Object.entries(kept.lines)) }
+}
+
+/** Whether what the journal keeps is of this very binding, native session, folder and execution context. */
+function keptFor(kept: NoteHeard, at: NoteTarget): boolean {
+  return kept.scope === at.scope && at.nativeId !== undefined && kept.bindingId === at.bindingId && kept.nativeId === at.nativeId && kept.cwd === at.cwd
+}
+
+/** What a compacted session still holds in its harness's own slot (`NoteHeard.slot`), or nothing known. */
+export function slotHeld(kept: ConversationControl["noteHeard"], at: NoteTarget): ReadonlyMap<string, string> | undefined {
+  return kept?.slot && keptFor(kept, at) ? new Map(Object.entries(kept.lines)) : undefined
 }
 
 /** What the journal keeps once the model answered a prompt that carried `said`. */
@@ -135,7 +142,7 @@ export function noteHeard(said: ControlSaid, nativeId: string, cwd: string): Not
 
 /** Whether the journal already keeps exactly this. */
 export function sameNoteHeard(a: NoteHeard | undefined, b: NoteHeard): boolean {
-  if (!a || a.scope !== b.scope || a.bindingId !== b.bindingId || a.nativeId !== b.nativeId || a.cwd !== b.cwd) return false
+  if (!a || a.slot !== b.slot || a.scope !== b.scope || a.bindingId !== b.bindingId || a.nativeId !== b.nativeId || a.cwd !== b.cwd) return false
   const keys = Object.keys(b.lines)
   return keys.length === Object.keys(a.lines).length && keys.every((key) => a.lines[key] === b.lines[key])
 }

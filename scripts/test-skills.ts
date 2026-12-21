@@ -17,6 +17,7 @@ import {
   skillRegistry,
   type SkillRoot,
 } from "@mako/host/tools/skill-registry"
+import { anthropicSkills } from "@mako/host/harnesses/claude/skills"
 import { skillSync } from "@mako/host/tools/skill-sync"
 import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/harness-host"
 import { toolHarnesses } from "@mako/host/harnesses/tool-harnesses"
@@ -119,6 +120,15 @@ try {
     (await discoverSkillRecords([{ provider: "claude", account: "default", scope: "user", root: linkRoot, followsLinks }])).map((skill) => skill.name).toSorted()
   assert.deepEqual(await linkNames(false), ["own"])
   assert.deepEqual(await linkNames(true), ["linked-in", "own"])
+
+  // Anthropic's own skills, which Claude Code syncs into its folder, are for Claude alone; one the person made on claude.ai stays theirs.
+  const claudeFolder = join(directory, "claude-folder")
+  const syncedAccount = join(claudeFolder, "synced", "account")
+  await writeSkill(syncedAccount, "vendor-widgets", "For Claude's own app.", "# Widgets")
+  await writeSkill(syncedAccount, "my-own", "Made on claude.ai.", "# Mine")
+  await writeFile(join(syncedAccount, "manifest.json"), JSON.stringify({ skills: [{ name: "vendor-widgets", source: "anthropic-example" }, { name: "my-own", source: "user" }] }))
+  const claudeSkills = await discoverSkillRecords([{ provider: "claude", account: "default", scope: "user", root: claudeFolder, vendorSkills: anthropicSkills }])
+  assert.deepEqual(claudeSkills.map((skill) => skill.name), ["my-own"])
 
   const selected = reviews.find((skill) =>
     skill.origins.some((origin) => origin.provider === "agents")

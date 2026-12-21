@@ -20,6 +20,11 @@ export interface ProviderSkillSource {
    */
   followsLinks?: boolean
   /**
+   * The skill folders in `root` the harness's vendor put there itself, for that harness: no other is told of them, and
+   * they neither follow the account nor show as the person's.
+   */
+  vendorSkills?(root: string): Promise<readonly string[]>
+  /**
    * Whether it loads a project's `.agents/skills` though not the person's (`readsUniversalRoot` when absent), by the
    * same live check: Antigravity does.
    */
