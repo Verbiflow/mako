@@ -1,7 +1,6 @@
 import type { AppKey } from "../contracts/thread-environments.js"
 import { REMOTE_APP_LEASE_MS, type RemoteAppDemand } from "../contracts/remote-app.js"
 import type { AppMark, AppSamplingDemand } from "../contracts/thread-app.js"
-import { SAMPLE_EVERY_MS } from "./app-probe.js"
 import type { AppsLook } from "./environment-tools.js"
 
 /** How often the sampler's job wakes while a reader watches; each wake looks only when a look is due. */
@@ -12,8 +11,8 @@ const SETTLING_MS = 1_000
 const ALIVE_MS = 4_000
 /** With nothing running, only what this host does changes anything, and it says so; this look is for another host's. */
 const IDLE_MS = 30_000
-/** What the trace and the memory look ran on before, as jobs of their own. */
-const TRACE_MS = SAMPLE_EVERY_MS
+/** How often it looks for an app that ended by itself, so its trace closes near when it did. */
+const TRACE_MS = 20_000
 /**
  * How often it wakes with nobody reading while an app may run: for the trace and the memory look, at half the trace's
  * interval, since a job's timer varies by a tenth either way and a tick just short of it would wait a whole one more.
@@ -33,7 +32,7 @@ type Reader = { kind: "legacy"; until: number } | ({ kind: "window" } & AppSampl
 
 interface SamplerDeps {
   look(): Promise<AppsLook>
-  /** Brings running apps' traces up to date (`EnvironmentTools.traceApps`), saying how many run. */
+  /** Closes the traces of apps that ended (`EnvironmentTools.traceApps`), saying how many run. */
   trace?: () => Promise<number>
   /** Measures running apps' memory (`ThreadProcesses.memory`). */
   memory?: () => Promise<void>

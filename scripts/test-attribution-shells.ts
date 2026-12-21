@@ -32,7 +32,7 @@ async function world(lagMs = 0) {
     changed: async () => [],
   }
   let listener: TrackerChangeListener | undefined
-  const source = { mark: events.mark.bind(events), since: events.since.bind(events), watch: async (root: string, changed: TrackerChangeListener) => { listener = changed; return events.watch(root, changed) } }
+  const source = { watch: async (root: string, changed: TrackerChangeListener) => { listener = changed; return events.watch(root, changed) } }
   const tracker = await LaptopTracker.open({ storage, fs, clock, events: source, device: "test" }, { repository: async () => repo, deliveryLagMs: () => lagMs })
   await tracker.track({ id: "repo", path: "/repo", kind: "workspace" })
   events.drop() // Silent delivery loss: no dropped notification is sent to the tracker.

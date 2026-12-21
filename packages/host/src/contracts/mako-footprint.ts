@@ -39,8 +39,6 @@ export interface WatchFootprint {
   /** FSEvents streams the watcher child holds: one per distinct folder and ignore list, and its canary's. */
   streams: number
   child?: { pid?: number; since: number }
-  /** The child reading the file system's history, while it runs: it ends after a while without reads. */
-  historyChild?: { pid?: number; since: number }
   /** Why the watcher child was started since the host did; `recovery` after fseventsd started over. */
   starts: { first: number; crash: number; silence: number; recovery: number }
   /** How the child's canary hears macOS deliver: `lagMs` is the slowest of its recent beats. */
@@ -50,8 +48,6 @@ export interface WatchFootprint {
   /** Times macOS said a watch dropped events in the last hour, and by whom. */
   droppedLastHour: number
   droppedBy: Partial<Record<"client" | "kernel" | "coalesced" | "unsaid", number>>
-  /** Reads of the file system's history in the last hour, for turns' footprints and catching up. */
-  history: { readsLastHour: number; pathsLastHour: number; slowestMs?: number }
 }
 
 export interface RescanFootprint {

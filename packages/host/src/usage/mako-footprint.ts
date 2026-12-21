@@ -130,7 +130,6 @@ export async function readMakoFootprint(deps: { watching: WatchFootprint; rescan
   const rows = await readProcessTable()
   const own = new Map<number, string>()
   if (deps.watching.child?.pid) own.set(deps.watching.child.pid, "file watcher")
-  if (deps.watching.historyChild?.pid) own.set(deps.watching.historyChild.pid, "history reader")
   const host = { pid: process.pid, ppid: process.ppid, inApp: Boolean(process.versions.electron) }
   return {
     at: new Date().toISOString(),

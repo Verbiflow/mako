@@ -130,7 +130,7 @@ switch (command) {
     console.log(`activity ${status.activity} turns, calls and background work; footprint ${status.footprint} paths outside the checkouts`)
     console.log(status.lag ? `heard to journaled over the last ${status.lag.flushes} flushes: p50 ${status.lag.p50} ms, p95 ${status.lag.p95} ms, max ${status.lag.max} ms; hashing ${status.lag.hashMs} ms and line maps ${status.lag.diffMs} ms a flush` : "no flush timings saved yet")
     for (const root of status.roots)
-      console.log(`root ${root.path}${root.repository ? ` at ${root.head?.slice(0, 12) ?? "no commit"}` : " (folder)"}: ${root.files} files, ${root.changed} with uncommitted changes, last heard ${time(root.seenAt)}${root.caughtUpTo ? `, history mark ${root.caughtUpTo}` : ""}`)
+      console.log(`root ${root.path}${root.repository ? ` at ${root.head?.slice(0, 12) ?? "no commit"}` : " (folder)"}: ${root.files} files, ${root.changed} with uncommitted changes, last heard ${time(root.seenAt)}`)
     for (const gap of status.gaps) console.log(`gap ${gap.id} in ${gap.root}: ${gap.reason}, ${time(gap.from)} to ${time(gap.to)}`)
     break
   }

@@ -264,12 +264,6 @@ const events: TrackerPorts["events"] = {
     listener = heard
     return { close: () => (listener = undefined) }
   },
-  async mark() {
-    return null
-  },
-  async since() {
-    return null
-  },
 }
 
 let head = kase.base

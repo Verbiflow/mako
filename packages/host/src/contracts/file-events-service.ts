@@ -43,9 +43,8 @@ const FileEventsContextSchema = z.lazy(() => z.object({
   /** Folders Mako watches, and the FSEvents streams they take. */
   watched: z.number().int().nonnegative(),
   streams: z.number().int().nonnegative(),
-  /** Watcher-child starts and history reads since the sample before. */
+  /** Watcher-child starts since the sample before. */
   childStarts: z.number().int().nonnegative(),
-  historyReads: z.number().int().nonnegative(),
   /** Agents' turns running when the sample was taken. */
   turnsRunning: z.number().int().nonnegative(),
   /** Wakes from sleep since the sample before. */
@@ -90,8 +89,6 @@ export interface FileEventsRestart {
   after?: FileEventsMeasure
   /** The folder in Mako's diagnostics holding the evidence captured before the restart. */
   evidence?: string
-  /** Whether a change written just before the restart was still in the history after it. */
-  historyKept?: boolean
 }
 
 /** `mako:file-events-service` and the window-wide `file-events-service` event. */

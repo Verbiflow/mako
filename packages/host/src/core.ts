@@ -180,7 +180,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     log: (message, fields) => hostLog("preferences", message, fields),
   })
   declarePreferenceMethods(methods, preferences)
-  const { workspaces, recipeApprovals } = openCoreWorkspaces({ git, preferences, config, probes, projectVariables, environment, recipes, fixtureDesk, store, jobs, shell, watchedOrAtWork, emit, conversationsIn, late, watchReadings, watchBackend, liveHistory, watchedTrees, fileEvents, trace })
+  const { workspaces, recipeApprovals } = openCoreWorkspaces({ git, preferences, config, probes, projectVariables, environment, recipes, fixtureDesk, store, jobs, shell, emit, conversationsIn, late, watchBackend, liveHistory, watchedTrees, trace })
   // Who changed what in every checkout a Thread works in. It catches up on its own, after the host is up.
   const unfollowEffects = fixtureDesk ? undefined : liveToolEffects.subscribe((reported) => {
     late.attribution?.effects(reported.conversation, reported.call)
@@ -249,11 +249,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     label: environment.profile ? `${environment.appName} (${environment.profile})` : environment.appName,
     git,
     watch: (root, changed, gone, dropped) => watchTree(git, watchBackend, root, changed, gone, dropped),
-    history: workspaces.fileHistory,
     deliveryLagMs: () => watchReadings.lagMs(),
     watchGitDir: (folder, moved) => watchOutsideGitDir(folder, moved, watchBackend),
     // Where the live watches are the only history (no FSEvents), every one passes through here (`LiveHistory`).
-    ...(!liveHistory && { watcherPort: (at: PortAddress) => watchBackend.serve(at, () => fileEvents.daemonSeen()) }),
+    ...(!liveHistory && { watcherPort: (at: PortAddress) => watchBackend.serve(at) }),
     jobs,
     stores: () => {
       const held = cataloguedRows()

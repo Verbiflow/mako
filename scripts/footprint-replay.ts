@@ -19,7 +19,6 @@ import type { PathVerdict } from "@mako/host/attribution/footprint-reader"
 import { harnessScratch, harnessStores, sessionFolders, sessionIds, type CataloguedSession } from "@mako/host/attribution/index"
 import { nodeFileSystem, watcherEvents } from "@mako/host/attribution/ports"
 import { LaptopTracker } from "@mako/host/attribution/tracker"
-import { childHistory } from "@mako/host/workspaces/watch-backend"
 import { storeReader } from "./decode-compare"
 
 const args = process.argv.slice(2)
@@ -59,7 +58,7 @@ const othersAt = (sessions: readonly (CataloguedSession & { startedAt?: string }
   sessionFolders(sessions.filter((session) => !session.startedAt || Date.parse(session.startedAt) <= now()), {}, thread, since)
 
 /**
- * One turn on this Mac through the real tracker, history and rules, while
+ * One turn on this Mac through the real tracker and rules, while
  * whatever else runs here keeps running: shell commands write outside the
  * scratch project the way a Thread's would, each reported as a harness
  * reports it, and the verdict on each is printed with the turn's summary.
@@ -84,7 +83,7 @@ async function live(): Promise<void> {
   const clock = { now: () => Date.now() }
   const verdicts = new Map<string, PathVerdict>()
   const tracker = await LaptopTracker.open(
-    { fs: nodeFileSystem(), events: watcherEvents(() => undefined, childHistory()), clock, storage: folder, device: "live" },
+    { fs: nodeFileSystem(), events: watcherEvents(() => undefined), clock, storage: folder, device: "live" },
     {
       footprint: {
         home,

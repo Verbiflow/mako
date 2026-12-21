@@ -4,7 +4,6 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DEGRADED_MEMORY_BYTES, SAMPLE_EVERY_MS, type FileEventsService } from "@mako/host/contracts/file-events-service"
 import { clientPids, FileEventsServiceWatch, restartCommand, zoneCounts, type DaemonReading, type FileEventsServiceDeps, type PrivilegedOutcome } from "@mako/host/workspaces/file-events-service"
-import type { FileHistory } from "@mako/host/workspaces/watch-backend"
 
 /*
  * The read of fseventsd's health and its restart, against fakes: a memory
@@ -44,7 +43,7 @@ function world(overrides: Partial<FileEventsServiceDeps> = {}, name = String(Mat
     recover: () => {
       made.recovered += 1
     },
-    activity: () => ({ watched: 3, streams: 4, childStarts: 1, historyReads: 5, turnsRunning: 1 }),
+    activity: () => ({ watched: 3, streams: 4, childStarts: 1, turnsRunning: 1 }),
     emit: (service) => made.emitted.push(service),
     log: (message, fields) => made.lines.push({ message, fields }),
     historyFile: join(folder, "fseventsd.jsonl"),
@@ -149,14 +148,6 @@ try {
   assert.equal(swollenNow.state, "degraded")
   assert.deepEqual(swollenNow.degraded && { lag: swollenNow.degraded.lag, memory: swollenNow.degraded.memory }, { lag: false, memory: true })
   assert.ok(DEGRADED_MEMORY_BYTES < swollen.daemon.residentBytes)
-  // Pid checks for history reads in between don't count as minute readings.
-  const checked = world()
-  checked.daemon.residentBytes = 2 * GB
-  await checked.service.tick()
-  checked.clock.now += 2_000
-  await checked.service.restartedSince(0)
-  assert.equal(checked.service.snapshot().state, "healthy", "a pid check isn't a second reading")
-
   // A canary unheard for three minutes is degraded too; a shorter silence is the watcher's own to answer.
   const silent = world()
   await silent.service.tick()
@@ -184,9 +175,9 @@ try {
   assert.equal(kept[1]!.at - kept[0]!.at, SAMPLE_EVERY_MS)
   const first = sampled.service.snapshot().history[0]!
   assert.equal(first.why, "state", "the first reading is a change of state, sampled at once")
-  assert.deepEqual(first.context, { watched: 3, streams: 4, childStarts: 1, historyReads: 5, turnsRunning: 1, wakes: 0 })
+  assert.deepEqual(first.context, { watched: 3, streams: 4, childStarts: 1, turnsRunning: 1, wakes: 0 })
   assert.equal(kept[2]!.context?.wakes, 1, "a wake lands in the sample after it")
-  assert.equal(kept[1]!.context?.historyReads, 0, "counts are since the sample before")
+  assert.equal(kept[1]!.context?.childStarts, 0, "counts are since the sample before")
   const file = join(root, "sampled", "fseventsd.jsonl")
   assert.equal(readFileSync(file, "utf8").trim().split("\n").length, sampled.service.snapshot().history.length)
 
@@ -194,21 +185,17 @@ try {
   const next = world({ historyFile: file }, "sampled-next")
   next.clock.now = sampled.clock.now + 30 * 60_000
   next.daemon.pid = 19_513
-  const before = next.clock.now - 1
   await next.service.tick()
   assert.equal(next.recovered, 1, "every watch starts over with the new daemon")
-  assert.equal(await next.service.restartedSince(before), true, "a mark from before it reads lost")
-  assert.equal(await next.service.restartedSince(next.clock.now), false, "one after doesn't")
   assert.ok(next.lines.some((line) => line.message === "fseventsd started over" && line.fields.was === 338))
   assert.deepEqual(next.service.snapshot().history.slice(sampled.service.snapshot().history.length).map((sample) => sample.why), ["restarted", "state", undefined], "the day's samples carried over, then the restart, this host's first state and its first sample")
 
-  // Someone else restarts it (`sudo killall fseventsd` in a terminal): seen at the next look, from a history read too.
+  // Someone else restarts it (`sudo killall fseventsd` in a terminal): seen at the next look.
   const outside = world()
   await outside.service.tick()
-  const marked = outside.clock.now
-  outside.clock.now += 5_000
+  outside.clock.now += 60_000
   outside.daemon.pid = 4_242
-  assert.equal(await outside.service.restartedSince(marked), true)
+  await outside.service.tick()
   assert.equal(outside.recovered, 1)
 
   // The restart, cancelled at the password dialog: nothing else happens.
@@ -231,17 +218,8 @@ try {
     "DefaultMallocZone_0x102e80000         18.3G       3.5G       3.5G      13.9G   89967604      18.1G         0K      0%  296971",
     "PathStringZone_0x102f48000             6.1G       5.5G       5.5G     634.0M   34892270       6.1G      21.1M      1%  293670",
   ].join("\n")
-  const marks: string[] = []
-  const history: FileHistory = {
-    mark: async () => {
-      marks.push("mark")
-      return { id: "100", at: String(BigInt(Date.now()) * 1_000_000n) }
-    },
-    since: async (_mark, roots) => ({ paths: roots.map((folder) => join(folder, "before")), lost: [...roots] }),
-  }
   let restarted!: World
   restarted = world({
-    history: () => history,
     privileged: async (command, prompt): Promise<PrivilegedOutcome> => {
       restarted.asked.push(command)
       assert.match(prompt, /restart macOS's file-change service \(fseventsd\)/)
@@ -275,10 +253,8 @@ try {
   assert.equal(outcome.state, "healthy", "the notice goes once the new daemon delivers")
   assert.equal(outcome.restarting, undefined)
   assert.equal(outcome.pid, 19_513)
-  assert.equal(restarted.recovered, 1, "every watch and history reader starts over once")
-  assert.equal(outcome.restart?.historyKept, true, "a change written just before was read across it")
+  assert.equal(restarted.recovered, 1, "every watch starts over once")
   assert.deepEqual([...new Set(restarted.emitted.map((service) => service.restarting).filter(Boolean))], ["restarting", "measuring"], "each step said as it goes")
-  assert.ok(await restarted.service.restartedSince(restarted.clock.now - 1), "a history read from before it is reported lost")
   const evidence = outcome.restart?.evidence
   assert.ok(evidence && evidence.startsWith(join(root, "restarted", "crashes", "fseventsd-")), "saved in Mako's diagnostics")
   assert.deepEqual(readdirSync(evidence).sort(), ["clients.txt", "log.txt", "ps.txt", "sample.txt", "summary.json", "vmmap.txt"])

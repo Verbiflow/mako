@@ -17,14 +17,13 @@ import { applyThreadEnvironment, type FolderApp } from "./thread-environment.js"
 import type { ProjectVariables } from "./project-variables.js"
 import { CheckoutBorrowing } from "./checkout-borrowing.js"
 import { GUIDE_CHOICES, type GuideSection } from "./environment-guide-choices.js"
-import { carryReport, holdsCredentials, isSpareCheckout, linkedCarry, linkedEntries, linkReach, ownPackages, reachRoots, throughLinks, type LinkReach } from "./worktree-carry.js"
+import { carryReport, holdsCredentials, isSpareCheckout, linkedCarry, linkedEntries, linkReach, ownPackages } from "./worktree-carry.js"
 import { ago, toolText, when } from "../base/tool-text.js"
 import { cleanOutput, OUTPUT_BUDGET, presentOutput } from "./run-output.js"
 import { recordState, runStepStates, stepsCommand, stepsOf, type CheckStep, type StepRecord, type StepState } from "./check-steps.js"
 import { runKey, type AppOverview, type Leftover, type MemoryLook, type RunKind, type RunSpec, type RunStatus, type ThreadProcesses } from "./thread-processes.js"
 import { freeMemory, memoryPressure, type MemoryPressure } from "../base/machine-load.js"
-import type { FileHistory } from "./watch-backend.js"
-import type { HistoryMark } from "../contracts/watcher-child.js"
+import type { LinkWrites } from "./link-writes.js"
 import type { BuildSlots, BuildTicket } from "./build-slots.js"
 import { KeyedAdmission } from "../base/keyed-admission.js"
 import { hostWarn } from "../base/host-log.js"
@@ -117,10 +116,8 @@ const PROOF_STEPS = 50
 const HISTORY_LISTED = 5
 /** A recipe's cleanup that takes longer than this is stopped, and the worktree goes anyway. */
 const CLEANUP_MS = 2 * 60_000
-/** How often running apps' traces are read; a probe reads at most this much of the file system's history. */
-const TRACE_EVERY_MS = 2 * 60_000
-/** app_status says nothing of writes through links rather than wait longer than this for the file system's history. */
-const LINK_WRITES_WAIT_MS = 1_500
+/** A proof listens this much longer for a write through a link: a watch hears one a moment after it's made. */
+const LINK_WRITES_SETTLE_MS = 1_000
 /**
  * How long app_stop gives what the app left running to exit by itself before
  * calling it left behind: a detached host that idles out once its launcher is
@@ -189,18 +186,12 @@ interface Deps {
   /** The Worktree Thread whose app it is, for the Room. */
   owner?(app: AppKey): { id: string; title: string } | undefined
   pressure?: () => Promise<MemoryPressure>
-  /** The file system's history, for what apps changed at any depth; without it the probe compares modification times. */
-  history?: FileHistory
+  /** Hears what is written into the main checkout through a worktree's links while its app runs; without it, nothing is said of it. */
+  linkWrites?: LinkWrites
   freeMemory?: () => Promise<{ freeBytes: number; totalBytes: number } | undefined>
   settleMs?: number
   /** `FIRST_HOLD_MS`, for a test; it's never longer than the call's window. */
   firstHoldMs?: number
-  /**
-   * How long app_status waits for the file system's history before it says nothing of writes through links
-   * (`LINK_WRITES_WAIT_MS`). A test that asserts on what the history says gives it room, so a loaded machine's slow
-   * read isn't read as "nothing to say".
-   */
-  linkWritesWaitMs?: number
   lineMs?: number
   leaveMs?: number
   now?: () => number
@@ -245,12 +236,9 @@ export interface EnvironmentTools {
   /** Runs the recipe's cleanup for a worktree about to be removed; what happened, or nothing when there's none to run. */
   cleanup(checkout: string): Promise<string | undefined>
   /**
-   * Brings every running app's trace up to date: what its processes hold
-   * open, to name who changed a folder, and the file system's history less
-   * often, so a probe reads only what changed since. Run every
-   * `SAMPLE_EVERY_MS`.
+   * Closes the trace of each app that ended since the last look, so a probe of it counts only what happened while it ran.
+   * Says how many apps run, so the sampler knows when nothing is left to follow.
    */
-  /** Says how many apps run, so the sampler knows when nothing is left to follow. */
   traceApps(): Promise<number>
   /**
    * One look at every app on this Mac for the sampler that pushes the marks (`ThreadAppSampler`): the marks, and
@@ -725,41 +713,20 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     }
     return found
   }
-  /** Where the file system's history stood as each app came up, and what its checkout's links reach in the main checkout. */
-  const linkMarks = new Map<AppKey, { mark: HistoryMark; reach: LinkReach; paths: Set<string>; lost: boolean }>()
-  const markLinks = async (current: Ready) => {
+  /** Follows what this checkout's links reach in the main checkout, as its app comes up. */
+  const followLinks = async (current: Ready) => {
     const { app } = current.environment
-    linkMarks.delete(app)
-    if (!deps.history) return
+    if (!deps.linkWrites) return
     const reach = await linkReach(git, await projectRoot(git, current.checkout), current.recipe).catch(() => undefined)
-    if (!reach?.entries.length) return
-    const mark = await deps.history.mark().catch(() => undefined)
-    if (mark) linkMarks.set(app, { mark, reach, paths: new Set(), lost: false })
-  }
-  /**
-   * What changed in the main checkout inside what links reach since the app
-   * came up; nothing when there's nothing linked to watch. `lost` is set when
-   * the history dropped events there, fseventsd started over since, or the
-   * last look was too long ago to read from (`HISTORY_EVENTS_MAX`), so
-   * `paths` may be missing some. Each look reads on from the one before.
-   */
-  const linkWrites = async (app: AppKey): Promise<{ root: string; paths: string[]; lost: boolean } | undefined> => {
-    const marked = linkMarks.get(app)
-    if (!marked || !deps.history) return undefined
-    const now = await deps.history.mark().catch(() => undefined)
-    const found = await deps.history.since(marked.mark, reachRoots(marked.reach)).catch(() => undefined)
-    if (!found) return undefined
-    for (const path of throughLinks(marked.reach, found.paths)) marked.paths.add(path)
-    marked.lost ||= found.lost.length > 0
-    if (now) marked.mark = now
-    return { root: marked.reach.root, paths: [...marked.paths], lost: marked.lost }
+    if (reach) await deps.linkWrites.begin(app, reach)
+    else deps.linkWrites.end(app)
   }
   const writtenText = (paths: string[]) => (paths.length > 8 ? `${paths.slice(0, 8).join(", ")} and ${paths.length - 8} more` : paths.join(", "))
   const linkWritesSummary = async (app: AppKey, read: Read, checkout: string) => {
-    if (read.kind !== "ready" || !linkMarks.has(app) || !(await appUp(app))) return undefined
-    const written = await Promise.race([linkWrites(app), new Promise<undefined>((settle) => setTimeout(() => settle(undefined), deps.linkWritesWaitMs ?? LINK_WRITES_WAIT_MS).unref())])
-    if (written?.lost && !written.paths.length) return `Since this app came up, macOS's file-change history lost events in the main checkout (${written.root}), so whether anything wrote through the links isn't known.`
-    if (!written?.paths.length) return undefined
+    if (read.kind !== "ready") return undefined
+    const written = await deps.linkWrites?.written(app)
+    if (!written || (!written.paths.length && !written.lost) || !(await appUp(app))) return undefined
+    if (!written.paths.length) return `Since this app came up, file events in the main checkout were lost (${written.root}), so whether anything wrote through the links isn't known.`
     const here = written.root === checkout
     return `Since this app came up, ${writtenText(written.paths)} changed in the main checkout (${written.root}), inside what worktrees link to${here ? "" : ", through this checkout's links or another's"}. That changes every linked Thread's copy. If this app or an agent here wrote it, set "link": false for that entry in the recipe${here ? "" : ", and make this checkout's own first: app_own_packages for install outputs, worktree_bring with the entry and no link for carry"}.`
   }
@@ -834,7 +801,7 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     if (unproved) notes = [...notes, unproved]
     if (idle.length) await deps.processes.ofProject(app, await projectRoot(git, current.checkout))
     const fresh = !before.some((entry) => entry.kind === "process" && (entry.state.kind === "running" || entry.state.kind === "starting"))
-    if (fresh) await markLinks(current)
+    if (fresh) await followLinks(current)
     const result = await deps.processes.start(app, await processSpecs(current, picked))
     if (fresh && result.started.length && current.read.saved && current.read.version !== undefined)
       await pinRunning(current.read.saved, app, current.read.version)
@@ -888,6 +855,9 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     const runs = await deps.processes.status(environment.app)
     const up = (status: RunStatus) => status.state.kind === "running" || status.state.kind === "starting"
     const picked = runs.filter((status) => names?.length ? status.kind === "process" && names.includes(status.name) : status.kind !== "check" || up(status))
+    // What it holds open is gone once it stops, and a probe names who changed a folder by it.
+    const before = names?.length ? undefined : await deps.processes.footprint(environment.app, [checkout, environment.dataDir])
+    if (before?.pids.length) await deps.traces.refresh([{ folder: before.folder, pids: before.pids }]).catch(() => {})
     await deps.processes.stop(environment.app, picked.map((status) => runKey(status.kind, status.name)))
     // The whole app includes an install a spare checkout handed over with this one.
     const handed = names?.length ? undefined : await installOf(environment.app, checkout)
@@ -898,7 +868,10 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     const inLine = line.delete(environment.app)
     const were = picked.filter(up).map((status) => status.kind === "check" ? `the ${status.name} check` : status.kind === "prepare" ? "the prepare step" : status.name)
     const { leftovers, pids, folder } = await deps.processes.footprint(environment.app, [checkout, environment.dataDir])
-    if (!pids.length) await deps.traces.refresh([{ folder, pids: [], ended: true }], deps.history ? { history: deps.history } : {}).catch(() => {})
+    if (!pids.length) {
+      deps.linkWrites?.end(environment.app)
+      await deps.traces.refresh([{ folder, pids: [], ended: true }]).catch(() => {})
+    }
     return { were, inLine, leftovers }
   }
   /** What the app left running, once each has had `leaveMs` to exit by itself: those that did, with when, and those still there. */
@@ -950,24 +923,20 @@ export function environmentTools(deps: Deps): EnvironmentTools {
       },
     }
     if (since !== undefined) input.since = since
-    if (deps.history) input.history = deps.history
     if (deps.now) input.now = deps.now
     const containers = await deps.processes.appContainers(environment.app)
     if (containers) input.containers = containers
     return probeApp(input)
   }
-  let historyReadAt = 0
-  /** Apps seen running at the last look; one gone since gets its trace closed, with the history read up to then. */
-  let wereActive = new Set<string>()
+  /** Apps seen running at the last look; one gone since gets its trace closed. */
+  let wereActive = new Map<string, AppKey>()
   const traceApps = async (): Promise<number> => {
     const apps = await deps.processes.active()
-    const active = new Set(apps.map((app) => app.folder))
-    const ended = [...wereActive].filter((folder) => !active.has(folder))
+    const active = new Map(apps.map(({ folder, app }) => [folder, app]))
+    const ended = [...wereActive].filter(([folder]) => !active.has(folder))
     wereActive = active
-    const due = deps.history && (ended.length || (deps.now ?? Date.now)() - historyReadAt >= TRACE_EVERY_MS)
-    if (due) historyReadAt = (deps.now ?? Date.now)()
-    const traced = [...apps.map(({ folder, pids }) => ({ folder, pids })), ...ended.map((folder) => ({ folder, pids: [], ended: true }))]
-    if (traced.length) await deps.traces.refresh(traced, due ? { history: deps.history } : {})
+    for (const [, app] of ended) deps.linkWrites?.end(app)
+    if (ended.length) await deps.traces.refresh(ended.map(([folder]) => ({ folder, pids: [], ended: true })))
     return apps.length
   }
   /**
@@ -1614,13 +1583,15 @@ export function environmentTools(deps: Deps): EnvironmentTools {
   /**
    * Whether anything wrote into what the recipe's links reach in the main
    * checkout while the draft was proven, as a `links` step; the reason it
-   * fails, if it does. Nothing linked, or no history to read, adds no step.
+   * fails, if it does. Nothing linked, or nothing to hear it with, adds no step.
    */
   const linksWritten = async (current: Ready, steps: RecipeProofStep[]): Promise<string | undefined> => {
-    const written = await linkWrites(current.environment.app)
+    if (!(await deps.linkWrites?.written(current.environment.app))) return undefined
+    await new Promise((settle) => setTimeout(settle, LINK_WRITES_SETTLE_MS))
+    const written = await deps.linkWrites?.written(current.environment.app)
     if (!written) return undefined
     steps.push({ name: "links", passed: !written.paths.length && !written.lost })
-    if (!written.paths.length && written.lost) return `while it was proven, macOS's file-change history lost events in the main checkout (${written.root}), so Mako can't tell whether anything wrote through the links. recipe_publish again proves the draft afresh.`
+    if (!written.paths.length && written.lost) return `while it was proven, file events in the main checkout were lost (${written.root}), so Mako can't tell whether anything wrote through the links. recipe_publish again proves the draft afresh.`
     if (!written.paths.length) return undefined
     const here = written.root === current.checkout
     return [

@@ -217,9 +217,9 @@ export function openCoreBase({ shell, machineLink, trace }: CoreBaseParts) {
   // Every tree watch goes through one backend, which says what each hears to whoever follows files without watching.
   const watchedTrees = new WatchedTrees()
   const watchChild = childBackend(watcherChild, watchReadings)
-  // Where the system keeps no journal of file changes (no FSEvents), turns' checkpoints follow on from what the live
-  // watches heard (`LiveHistory`), which hears every watch in the child for what may have dropped an event.
-  const liveHistory = onMac() ? undefined : new LiveHistory(git, new WatchReadings((message, fields) => hostLog("checkpoints", message, fields)))
+  // Anywhere but a Mac, turns' checkpoints follow on from what the live watches heard (`LiveHistory`), which hears every
+  // watch in the child for what may have dropped an event. A cloud machine wakes with none of the tree in memory.
+  const liveHistory = onMac() ? undefined : new LiveHistory(git)
   const watchBackend = watchedTrees.over(liveHistory ? liveHistory.over(watchChild) : watchChild)
   // A window's first answer (`mako:boot`) waits for its first tab's watch, which waited for this child to start once the
   // core had loaded: it starts now, beside the core's load. A host no window opens lets it go in half a minute.
@@ -240,17 +240,12 @@ export function openCoreBase({ shell, machineLink, trace }: CoreBaseParts) {
     privileged: administratorPrompt,
     probe: () => probeDelivery(),
     pollingLags: () => watchReadings.pollingLags(),
-    recover: () => {
-      watchBackend.recover()
-      late.fileHistory?.recover?.()
-      late.checkpointHistory?.recover?.()
-    },
+    recover: () => watchBackend.recover(),
     activity: () => ({ ...watchReadings.totals(), turnsRunning: (late.conversations?.live.summaries() ?? []).filter(({ session }) => session.status === "running").length }),
     emit: (service) => emit({ type: "file-events-service", service }),
     log: (message, fields) => hostLog("watch", message, fields),
     historyFile: join(environment.dataRoot, "file-events", "fseventsd.jsonl"),
     evidenceRoot: crashes.directory,
-    history: () => late.fileHistory,
     uid: process.getuid?.() ?? -1,
     machineBusy: busySinceLastAsk(),
     noticeFile: join(environment.dataRoot, "file-events", "notice.json"),

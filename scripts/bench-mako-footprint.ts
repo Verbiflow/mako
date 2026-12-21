@@ -7,20 +7,17 @@ import { Git } from "@mako/git"
 import type { TrackerFileSystem, TrackerPorts } from "@mako/protocol"
 import { gitRepository, nodeFileSystem, watcherEvents, type TreeWatcher } from "@mako/host/attribution/ports"
 import { LaptopTracker } from "@mako/host/attribution/tracker"
-import { childBackend, childHistory } from "@mako/host/workspaces/watch-backend"
+import { childBackend } from "@mako/host/workspaces/watch-backend"
 import { WatchReadings } from "@mako/host/workspaces/watch-readings"
 import { watchTree } from "@mako/host/workspaces/tree-watcher"
 
 /*
  * What Mako's file watching and change tracking cost this machine over a
  * scripted stretch of work, against budgets. The host's own parts, as the
- * host wires them: one watcher child for every checkout, the history child,
- * the tracker over `--repos` scratch checkouts of `--files` files, and a
+ * host wires them: one watcher child for every checkout, the tracker over `--repos` scratch checkouts of `--files` files, and a
  * folder of Mako's own that churns all along as its stores do. Each turn
- * edits files in one checkout, commits every third, and reads the history
- * of the folder holding the checkouts since it started, with the checkouts
- * left out, as the footprint of a turn run in that folder does. Turns run
- * for `--minutes`.
+ * edits files in one checkout and commits every third. Turns run for
+ * `--minutes`.
  *
  *   --drops <s>        every checkout hears events dropped this often, as from a degraded fseventsd
  *   --slow-delivery    the watcher's canary is heard 12 s late, as from a degraded fseventsd delivering in batches
@@ -29,8 +26,7 @@ import { watchTree } from "@mako/host/workspaces/tree-watcher"
  *
  * Measures CPU, peak memory and disk bytes of this process and the watcher
  * children (macOS: proc_pid_rusage; Linux: /proc), files stat-ed and walks,
- * rescans, FSEvents streams, events heard and dropped, watcher restarts,
- * and history reads. Budgets that hold on any machine fail the run.
+ * rescans, FSEvents streams, events heard and dropped, and watcher restarts. Budgets that hold on any machine fail the run.
  */
 
 const argv = process.argv.slice(2)
@@ -107,12 +103,8 @@ const counted: TrackerFileSystem = {
   walk: (path, skip) => (walks++, files.walk(path, skip)),
 }
 
-let slowestRead: Record<string, string | number | boolean> | undefined
-const readings = new WatchReadings((message, fields) => {
-  if (message === "slow history read" && Number(fields.ms) > Number(slowestRead?.ms ?? 0)) slowestRead = fields
-})
+const readings = new WatchReadings()
 const backend = childBackend(undefined, readings)
-const history = mac ? childHistory(undefined, readings) : undefined
 const runner = new Git()
 let mutes = 0
 let losses = 0
@@ -131,7 +123,7 @@ const checkouts = Array.from({ length: repos }, (_, index) => repository(index))
 // The journal is one of Mako's own stores, as in the host.
 const storage = join(own, "journal")
 mkdirSync(storage)
-const ports: TrackerPorts = { fs: counted, events: watcherEvents(watch, history, () => [own]), clock: { now: () => Date.now() }, storage, device: "bench" }
+const ports: TrackerPorts = { fs: counted, events: watcherEvents(watch), clock: { now: () => Date.now() }, storage, device: "bench" }
 // Counted from the tracker's own lines, as the host log has them, so a run against an older tracker counts the same.
 let counting = false
 const rescans = { count: 0, files: 0, ms: 0, every: new Map<string, number>(), at: new Map<string, number[]>() }
@@ -150,7 +142,7 @@ const tracker = await LaptopTracker.open(ports, {
 })
 for (const [index, path] of checkouts.entries()) await tracker.track({ id: `repo-${index}`, path, kind: "workspace" })
 await tracker.settled()
-const children = () => [readings.reading().child?.pid, readings.reading().historyChild?.pid].filter((pid): pid is number => pid !== undefined)
+const children = () => [readings.reading().child?.pid].filter((pid): pid is number => pid !== undefined)
 startedAt = Date.now()
 const before = usage([process.pid, ...children()])
 const baselineStats = stats
@@ -162,8 +154,6 @@ let ownWrites = 0
 timers.push(setInterval(() => writeFileSync(join(own, `store-${ownWrites++ % 50}.sqlite-wal`), String(Date.now())), 200))
 
 let turns = 0
-let historyPaths = 0
-let historyFailed = 0
 const childPeaks = new Map<number, Usage>()
 const peek = () => {
   for (const [pid, use] of usage(children())) childPeaks.set(pid, use)
@@ -172,7 +162,6 @@ timers.push(setInterval(peek, 1_000))
 for (const endAt = startedAt + minutes * 60_000; Date.now() < endAt; turns++) {
   const repo = checkouts[turns % repos]!
   const thread = `T${turns % 3}`
-  const mark = history ? await history.mark().catch(() => undefined) : undefined
   const at = Date.now()
   tracker.activity({ kind: "turn", id: `turn-${turns}`, edge: "start", at, thread, session: `${thread}-session`, checkout: repo, cwd: repo })
   for (let edit = 0; edit < 30; edit++) {
@@ -183,12 +172,6 @@ for (const endAt = startedAt + minutes * 60_000; Date.now() < endAt; turns++) {
   if (turns % 3 === 2) execFileSync("git", ["-c", "user.email=bench@example.com", "-c", "user.name=Bench", "commit", "-qam", `turn ${turns}`], { cwd: repo, stdio: "ignore" })
   await wait(2_000)
   tracker.activity({ kind: "turn", id: `turn-${turns}`, edge: "end", at: Date.now(), thread, session: `${thread}-session`, checkout: repo, cwd: repo })
-  if (history && !mark) historyFailed++
-  if (history && mark) {
-    const found = await history.since(mark, [scratch], { exclude: [own] }).catch(() => undefined)
-    if (found) historyPaths += found.paths.length
-    else historyFailed++
-  }
   await wait(3_000)
 }
 const elapsedMs = Date.now() - startedAt
@@ -228,7 +211,6 @@ const result = {
   dropped: watching.droppedLastHour,
   droppedBy: watching.droppedBy,
   rescans: { count: rescans.count, losses, files: rescans.files, ms: rescans.ms, backedOff, atS: Object.fromEntries([...rescans.at.values()].map((at, index) => [`checkout ${index}`, at])) },
-  history: { reads: watching.history.readsLastHour, failed: historyFailed, paths: historyPaths, slowestMs: watching.history.slowestMs ?? null, slowest: slowestRead ?? null },
 }
 
 /** Rescans the tracker's policy allows a root with losses all along: at once, then after 2 s doubling to 10 min, one root at a time. */
@@ -248,7 +230,6 @@ check(rescans.ms <= elapsedMs * 0.06, `rescans held the disk ${rescans.ms} ms of
 // Outside rescans, which the two checks above bound, only what the turns wrote is stat-ed: a few files per edit, never a checkout's worth.
 // A stretch where macOS itself drops events hears several times as many, each stat-ed once.
 check(result.dropped > 0 || result.statsOutsideRescansPerMinute <= STATS_PER_MINUTE, `${result.statsOutsideRescansPerMinute} files stat-ed a minute outside rescans with nothing dropped, over ${STATS_PER_MINUTE}`)
-check(!history || historyPaths < ownWrites, `history reads returned ${historyPaths} paths; Mako's own folder alone wrote ${ownWrites}`)
 
 if (json) process.stdout.write(`${JSON.stringify({ ...result, failures }, null, 2)}\n`)
 else {
@@ -257,7 +238,6 @@ else {
   say(`  files stat-ed ${result.filesStated} (${result.statsPerMinute} a minute, ${result.statsOutsideRescansPerMinute} outside rescans) in ${result.walks} walks; ${watching.streams} FSEvents streams; watcher starts ${JSON.stringify(watching.starts)}; ${mutes} polls`)
   say(`  events heard ${result.eventsHeard}, dropped ${result.dropped} ${JSON.stringify(watching.droppedBy)}; rescans ${rescans.count} after ${losses} losses, ${rescans.files} files in ${rescans.ms} ms, ${backedOff} roots backed off`)
   say(`  rescans at (s): ${Object.entries(result.rescans.atS).map(([root, at]) => `${root} ${at.join(" ")}`).join("; ")}`)
-  say(`  history reads ${result.history.reads} (${historyFailed} unanswered), ${historyPaths} paths (Mako's own folder wrote ${ownWrites}), slowest ${result.history.slowestMs ?? "-"} ms${slowestRead ? ` (waiting for the history to catch up ${slowestRead.caughtUpMs} ms, replaying ${slowestRead.readMs} ms, queued ${slowestRead.queuedMs} ms)` : ""}`)
   say(failures.length ? `Over budget:\n  ${failures.join("\n  ")}` : "Within every budget.")
 }
 rmSync(scratch, { recursive: true, force: true })

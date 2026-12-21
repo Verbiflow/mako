@@ -33,7 +33,6 @@ export function FootprintReadout({ footprint }: { footprint: MakoFootprint }) {
         <Line title="File watching" detail={describeWatching(watching)} caution={!watching.delivery.ok} />
         <Line title="Dropped file events" detail={describeDrops(watching)} />
         {rescans ? <RescanLine rescans={rescans} /> : null}
-        <Line title="File history reads" detail={describeHistory(watching)} />
       </div>
     </div>
   )
@@ -90,13 +89,6 @@ function describeDrops(watching: WatchFootprint): string {
 function describeRescans(rescans: RescanFootprint): string {
   if (!rescans.lastHour) return `None of the ${plural(rescans.roots, "folder", "folders")} Mako tracks needed one in the last hour.`
   return `${plural(rescans.lastHour, "rescan", "rescans")} in the last hour, after ${plural(rescans.lossesLastHour, "loss", "losses")} of file events: ${rescans.filesLastHour.toLocaleString()} files checked in ${seconds(rescans.msLastHour)}.`
-}
-
-function describeHistory(watching: WatchFootprint): string {
-  const { history } = watching
-  if (!history.readsLastHour) return "None in the last hour."
-  const slowest = history.slowestMs !== undefined ? `; the slowest took ${seconds(history.slowestMs)}` : ""
-  return `${plural(history.readsLastHour, "read", "reads")} in the last hour, ${history.pathsLastHour.toLocaleString()} paths${slowest}. Mako reads what changed while a turn ran, for the turn's footprint.`
 }
 
 function percent(value: number): string {

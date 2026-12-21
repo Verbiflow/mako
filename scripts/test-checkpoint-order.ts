@@ -415,33 +415,14 @@ try {
   }
 
   {
-    const f = fixture("history-wave"), git = new Git(), store = new WorkspaceSnapshots(git, f.storage)
-    const mark = Promise.withResolvers<{ id: string; at: string }>()
-    let asks = 0
-    store.followHistory({
-      mark: () => { asks++; return mark.promise },
-      since: async (_mark, roots) => ({ paths: [], lost: [...roots] }),
-    })
-    try {
-      const captures = await Promise.all(Array.from({ length: 20 }, () => store.capture(f.cwd)))
-      assert.equal(asks, 1, "a wave of captures shares one bounded history watermark instead of queueing twenty native replays")
-      assert.equal(new Set(captures.map((part) => part.id)).size, 20)
-      assert.deepEqual(readFileSync(join(f.cwd, ".git/index")), f.index)
-      console.log("PASS: a capture wave shares one bounded history read and falls back to fresh independent inputs")
-    } finally {
-      mark.resolve({ id: "0", at: "0" })
-      store.close(); await git.close()
-    }
-  }
-
-  {
     const cwd = join(root, "unborn"), storage = join(root, "unborn-store"), git = new Git()
     mkdirSync(cwd)
     execFileSync("git", ["init", "-q", "-b", "main"], { cwd })
     writeFileSync(join(cwd, "file"), "first\n")
     const store = new WorkspaceSnapshots(git, storage)
     store.followHistory({
-      mark: async () => ({ id: "0", at: "0" }),
+      mark: () => 0,
+      follow: () => {},
       since: async () => ({ paths: [join(cwd, "file")], lost: [] }),
     })
     const id = randomUUID()

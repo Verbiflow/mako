@@ -547,7 +547,7 @@ test("a Thread's places are the roots it ran in, under or touched, indexed from 
   const whole = { stats: store.stats.bind(store), entries: store.entries.bind(store) }
   try {
     let tracked = 0
-    const root = (id: string, active = true) => store.saveRoot({ id, path: join(folder, id), kind: "workspace", repository: false, head: null, mark: null, seenAt: 1, trackedAt: ++tracked, active })
+    const root = (id: string, active = true) => store.saveRoot({ id, path: join(folder, id), kind: "workspace", repository: false, head: null, seenAt: 1, trackedAt: ++tracked, active })
     for (const id of ["ran", "outer/inner", "touched", "current", "far", "ran-2", "kept"]) {
       mkdirSync(join(folder, id), { recursive: true })
       root(id, id !== "kept")

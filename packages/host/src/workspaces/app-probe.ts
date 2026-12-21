@@ -6,9 +6,7 @@ import { basename, isAbsolute, join, relative, sep } from "node:path"
 import { z } from "zod"
 import type { AppProbeView, Capped } from "../contracts/thread-app.js"
 import type { Container } from "./container-runtime.js"
-import { HistoryMarkSchema } from "../contracts/watcher-child.js"
 import { listed, toolText, when } from "../base/tool-text.js"
-import type { FileHistory } from "./watch-backend.js"
 import { onMac, onWindows } from "../base/platform.js"
 import { windowsPowerShell } from "../base/system-tools.js"
 import { localWords } from "@mako/protocol/computer-words"
@@ -20,17 +18,8 @@ const LSOF_BYTES = 16 * 1024 * 1024
 const REPORT_LIMIT = 40
 /** Paths kept for each changed folder, to name what changed in it. */
 const PATHS_KEPT = 20
-/** The most a placing of a history read runs before letting the host's loop turn. */
-const PLACE_SLICE_MS = 8
 /** Paths an agent's report names per folder; the desk shows them all. */
 const PATHS_SAID = 5
-/**
- * A probe waits this long for a read of the file system's history before
- * it says what it has; the read goes on and the next probe has it.
- */
-const WAIT_MS = 2_500
-/** How often Mako looks at what running apps hold open, and so how stale a `who` from a look can be. */
-export const SAMPLE_EVERY_MS = 20_000
 /** launchd services looked up one by one; past this they are only named. */
 const SERVICES_LOOKED_UP = 10
 /**
@@ -42,8 +31,8 @@ const ITEMS_FOLDER = "/private/var/db/com.apple.backgroundtaskmanagement"
 
 /**
  * Folders, under home, where apps keep state outside their checkout. One
- * level down names an app's folder. The file system's history sees a change
- * at any depth in them; modification times see one two levels down.
+ * level down names an app's folder. Modification times show a change two
+ * levels down, and a file the app holds open for writing counts at any depth.
  * Library/Containers and Library/Group Containers are `SEALED` instead.
  */
 const WATCHED = [
@@ -83,11 +72,7 @@ type Held = z.infer<typeof HeldSchema>
 const TraceSchema = z.lazy(() => z.object({
   /** The app's `up` this belongs to; a start from nothing running begins another. */
   up: z.number(),
-  /** Where the next read of the file system's history starts. Without one, folders are compared by modification time. */
-  mark: HistoryMarkSchema.optional(),
-  /** Roots whose history dropped events since `up`; theirs are compared by modification time too. */
-  lost: z.array(z.string()).optional(),
-  /** Each folder with something changed in it since `up`, by the paths inside it that changed. */
+  /** Each folder the app was seen holding a file open for writing in since `up`, with those files. */
   changed: z.record(z.string(), ChangedSchema),
   /** Each folder the app's processes were last seen holding a file open in, with the files, by where in the folder. */
   held: z.record(z.string(), HeldSchema),
@@ -96,13 +81,12 @@ const TraceSchema = z.lazy(() => z.object({
   /** The default app for each URL scheme when the app came up, by bundle id. */
   handlers: z.record(z.string(), z.string()).optional(),
   /**
-   * Once nothing of the app runs: when Mako saw it stop, whether the
-   * history was read up to then, and what was registered then, so a probe
-   * of the stopped app counts only what happened while it ran.
+   * Once nothing of the app runs: when Mako saw it stop and what was
+   * registered then, so a probe of the stopped app counts only what
+   * happened while it ran.
    */
   down: z.object({
     at: z.number(),
-    read: z.boolean(),
     services: z.array(z.string()).optional(),
     handlers: z.record(z.string(), z.string()).optional(),
     items: z.number(),
@@ -123,7 +107,7 @@ export interface Open {
   commands: Map<number, string>
 }
 
-/** A socket keeps the path it was bound at; the file system's history names /tmp, /var and /etc by where macOS links them. */
+/** A socket keeps the path it was bound at; the folders here are named by where macOS links /tmp, /var and /etc. */
 function privateLinked(path: string): string {
   return onMac() ? path.replace(/^\/(tmp|var|etc)(?=\/|$)/, "/private/$1") : path
 }
@@ -246,8 +230,8 @@ export function capped<T>(entries: T[]): Capped<T> {
 
 interface Roots {
   home: string
-  /** `WATCHED` under home, and /tmp: where the file system's history is read. */
-  history: string[]
+  /** `WATCHED` under home, and /tmp. */
+  watched: string[]
   /** /tmp, resolved: every program's scratch, so a change there is the app's only when it had the entry open. */
   scratch: string
   /** `SEALED` under home. */
@@ -256,13 +240,12 @@ interface Roots {
 
 async function rootsOf(home: string): Promise<Roots> {
   const scratch = await resolved("/tmp")
-  return { home, history: [...WATCHED.map((name) => join(home, name)), scratch], scratch, sealed: SEALED.map((name) => join(home, name)) }
+  return { home, watched: [...WATCHED.map((name) => join(home, name)), scratch], scratch, sealed: SEALED.map((name) => join(home, name)) }
 }
 
 /** The folder a path counts under: one level into a watched or sealed folder or /tmp, or at the top of home; and where in it. */
 function folderOf(path: string, roots: Roots): { folder: string; inner: string } | undefined {
-  // By prefix, not `relative`: a history read places every path it holds, and `relative` resolves both sides each time.
-  for (const root of [...roots.history, ...roots.sealed]) {
+  for (const root of [...roots.watched, ...roots.sealed]) {
     const below = under(path, root)
     if (below !== undefined) return split(root, below)
   }
@@ -285,36 +268,6 @@ function split(root: string, below: string): { folder: string; inner: string } {
   return end < 0 ? { folder: join(root, below), inner: "" } : { folder: join(root, below.slice(0, end)), inner: below.slice(end + 1) }
 }
 
-/** Paths a history read placed in the folders they count under, once for every app that shares the read; between turns of the host's loop. */
-async function placed(paths: readonly string[], capped: readonly string[], roots: Roots): Promise<Map<string, Changed>> {
-  const changed = new Map<string, Changed>()
-  const kept = new Map<string, Set<string>>()
-  const place = (path: string, more: boolean) => {
-    const at = folderOf(path, roots)
-    if (!at) return
-    let entry = changed.get(at.folder)
-    if (!entry) changed.set(at.folder, (entry = { paths: [] }))
-    if (more) entry.more = true
-    if (!at.inner) return
-    const seen = kept.get(at.folder) ?? new Set<string>()
-    kept.set(at.folder, seen)
-    if (seen.has(at.inner)) return
-    seen.add(at.inner)
-    if (entry.paths.length < PATHS_KEPT) entry.paths.push(at.inner)
-    else entry.more = true
-  }
-  let sliceStart = performance.now()
-  for (const [index, path] of paths.entries()) {
-    place(path, false)
-    if (index % 256 === 255 && performance.now() - sliceStart > PLACE_SLICE_MS) {
-      await new Promise((resume) => setImmediate(resume))
-      sliceStart = performance.now()
-    }
-  }
-  for (const folder of capped) place(folder, true)
-  return changed
-}
-
 function note(changed: Record<string, Changed>, folder: string, inner: string): void {
   const entry = (changed[folder] ??= { paths: [] })
   if (!inner || entry.paths.includes(inner)) return
@@ -324,14 +277,13 @@ function note(changed: Record<string, Changed>, folder: string, inner: string): 
 
 /**
  * Records, beside an app's records in `folder`, what its probe compares
- * against: where the file system's history stands, this user's launchd
- * services and the default app for each URL scheme. Called as the app comes
+ * against: this user's launchd services and the default app for each URL
+ * scheme. Called as the app comes
  * up from nothing running, before its first process starts.
  */
-export async function beginTrace(folder: string, up: number, history?: FileHistory, home = homedir()): Promise<void> {
-  const [mark, services, handlers] = await Promise.all([history?.mark().catch(() => undefined), launchdServices(), urlHandlers(home)])
+export async function beginTrace(folder: string, up: number, home = homedir()): Promise<void> {
+  const [services, handlers] = await Promise.all([launchdServices(), urlHandlers(home)])
   const trace: Trace = { up, changed: {}, held: {} }
-  if (mark) trace.mark = mark
   if (services) trace.services = services
   if (handlers) trace.handlers = handlers
   await saveTrace(folder, trace)
@@ -344,69 +296,40 @@ export interface Traced {
   ended?: boolean
 }
 
-/** Refreshes of the traces in one records root, one at a time. */
+/** Looks at the apps of one records root, one at a time. */
 export class TraceRefresh {
   private refreshing: Promise<unknown> = Promise.resolve()
 
   /**
-   * Brings running apps' traces up to now: which files their processes hold
-   * open in the watched folders, and, given `history`, what the file
-   * system's history says changed since each was last read. Apps last read
-   * at the same mark share one read, and all end at the same new mark, so
-   * reading every running app costs one read. An `ended` app's trace is
-   * closed after this last read and never brought up to date again. Resolves
-   * to the records folders whose history now reaches this moment.
+   * Adds to each app's trace which files its processes hold open in the
+   * watched folders now, those held for writing as changes there. An
+   * `ended` app's trace is closed with it and never added to again.
    */
-  refresh(apps: Traced[], options: { history?: FileHistory; home?: string; open?: Open } = {}): Promise<Set<string>> {
+  refresh(apps: Traced[], options: { home?: string; open?: Open } = {}): Promise<void> {
     const next = this.refreshing.catch(() => {}).then(() => refresh(apps, options))
     this.refreshing = next
     return next
   }
 }
 
-async function refresh(apps: Traced[], { history, home = homedir(), open }: { history?: FileHistory; home?: string; open?: Open }): Promise<Set<string>> {
-  const read = new Set<string>()
+async function refresh(apps: Traced[], { home = homedir(), open }: { home?: string; open?: Open }): Promise<void> {
   const traced = (await Promise.all(apps.map(async (app) => ({ ...app, trace: await currentTrace(app.folder) }))))
     .flatMap((app) => (app.trace && !app.trace.down ? [{ ...app, trace: app.trace }] : []))
-  if (!traced.length) return read
+  if (!traced.length) return
   const roots = await rootsOf(home)
   const seen = open ?? (await openBy(traced.flatMap((app) => app.pids)))
   const at = Date.now()
   for (const app of traced) {
     const sighted = sightings(seen, app.pids, roots, at)
     Object.assign(app.trace.held, sighted)
-    // The history never reads a sealed folder, so what the app holds open for writing there is all Mako knows changed.
     for (const [folder, entry] of Object.entries(sighted))
-      if (roots.sealed.some((root) => within(folder, root)))
-        for (const file of entry.files) if (file.writing) note(app.trace.changed, folder, file.inner)
-  }
-  const marked = traced.filter((app) => app.trace.mark)
-  const now = history && marked.length ? await history.mark().catch(() => undefined) : undefined
-  if (history && now) {
-    const groups = new Map<string, typeof marked>()
-    for (const app of marked) groups.set(app.trace.mark!.id, [...(groups.get(app.trace.mark!.id) ?? []), app])
-    for (const group of groups.values()) {
-      // The child sends a few paths of each folder, never every path a busy day changed (`perFolder`).
-      const found = await history.since(group[0]!.trace.mark!, roots.history, { perFolder: PATHS_KEPT }).catch(() => undefined)
-      if (!found) continue
-      const changed = await placed(found.paths, found.capped ?? [], roots)
-      for (const app of group) {
-        for (const [folder, entry] of changed) {
-          note(app.trace.changed, folder, "")
-          for (const inner of entry.paths) note(app.trace.changed, folder, inner)
-          if (entry.more) app.trace.changed[folder]!.more = true
-        }
-        if (found.lost.length) app.trace.lost = [...new Set([...(app.trace.lost ?? []), ...found.lost])]
-        app.trace.mark = now
-        read.add(app.folder)
-      }
-    }
+      for (const file of entry.files) if (file.writing) note(app.trace.changed, folder, file.inner)
   }
   const ended = traced.filter((app) => app.ended)
   if (ended.length) {
     const [services, handlers, items] = await Promise.all([launchdServices(), urlHandlers(home), itemsTime()])
     for (const app of ended) {
-      app.trace.down = { at, read: read.has(app.folder), items }
+      app.trace.down = { at, items }
       if (services) app.trace.down.services = services
       if (handlers) app.trace.down.handlers = handlers
     }
@@ -414,7 +337,6 @@ async function refresh(apps: Traced[], { history, home = homedir(), open }: { hi
   await Promise.all(traced.map(async (app) => {
     if ((await upOf(app.folder)) === app.trace.up) await saveTrace(app.folder, app.trace)
   }))
-  return read
 }
 
 /** Each watched folder `pids` hold a file open in, with the files. */
@@ -453,7 +375,6 @@ export interface ProbeInput {
   ports: { first: number; last: number }
   /** Who listens on a port on this Mac, in words. */
   owner(port: number): Promise<string>
-  history?: FileHistory
   home?: string
   now?: () => number
 }
@@ -466,33 +387,27 @@ export async function probeApp(input: ProbeInput): Promise<AppProbeView> {
   const everyone = [...new Set([...input.pids, ...input.leftovers.map((entry) => entry.pid)])]
   const [open, picked, roots, skip] = await Promise.all([openBy(everyone), systemPortsFrom(), rootsOf(home), Promise.all(input.skip.map(resolved))])
   const stopped = since !== undefined && !input.pids.length
-  const refreshed = since === undefined
-    ? Promise.resolve(false)
-    : input.traces.refresh([{ folder: input.folder, pids: everyone, ended: stopped }], { history: input.history, home, open }).then((read) => read.has(input.folder), () => false)
-  const reading = Promise.race([refreshed, sleep(WAIT_MS).then(() => false)])
-  const [read, writing, registered, owners] = await Promise.all([
-    reading,
+  const looked = since === undefined
+    ? Promise.resolve()
+    : input.traces.refresh([{ folder: input.folder, pids: everyone, ended: stopped }], { home, open }).catch(() => {})
+  const [, writing, registered, owners] = await Promise.all([
+    looked,
     writingOutside(open, input.own),
     since === undefined || !onMac()
       ? Promise.resolve([])
-      // A stopped app's registrations are counted up to its stop, which that refresh records.
-      : stopped ? reading.then(() => registrations(since, home, input)) : registrations(since, home, input),
+      // A stopped app's registrations are counted up to its stop, which that look records.
+      : stopped ? looked.then(() => registrations(since, home, input)) : registrations(since, home, input),
     localOwners(open, input),
   ])
   const kept = (folder: string) => !skip.some((root) => within(folder, root) || within(root, folder))
   const trace = since === undefined ? undefined : await currentTrace(input.folder)
   const down = stopped ? trace?.down : undefined
   const changed: Record<string, Changed> = {}
-  let changedBy: AppProbeView["changedBy"] = "times"
   const notes: string[] = []
   if (since !== undefined) {
-    const deep = Boolean(trace?.mark && (down ? down.read : read))
     for (const [folder, entry] of Object.entries(trace?.changed ?? {})) changed[folder] = { ...entry, paths: [...entry.paths] }
-    const shallow = deep ? (trace?.lost ?? []) : roots.history
-    for (const found of await byTimes(since, shallow, home, kept, down?.at)) note(changed, found.folder, found.inner)
-    if (deep) changedBy = "history"
-    // A socket a running process of the app has bound in /tmp is a change the app made there since it came up, whether or
-    // not the file system's history names it: a CI Mac's history named a file made in /tmp and never the app's socket.
+    for (const found of await byTimes(since, roots.watched, home, kept, down?.at)) note(changed, found.folder, found.inner)
+    // A socket a running process of the app has bound in /tmp is a change the app made there since it came up.
     if (!stopped)
       for (const file of open.files) {
         const at = file.socket && within(file.path, roots.scratch) ? folderOf(file.path, roots) : undefined
@@ -501,9 +416,7 @@ export async function probeApp(input: ProbeInput): Promise<AppProbeView> {
     const sealed = onMac()
       ? ` In ${SEALED.map((name) => `~/${name}`).join(" and ")}, where macOS keeps sandboxed apps' data, only files the app held open for writing when Mako looked count: reading there makes macOS ask the user to let Mako access other apps' data.`
       : ""
-    notes.push(changedBy === "history"
-      ? `changedFolders is read from the file system's history, so a change at any depth counts; at the top of home only what's directly there is compared.${sealed}`
-      : `changedFolders compares modification times one or two levels down, so a change deeper in an otherwise untouched folder is missed: ${shallowReason(trace, down ? down.read : read, input.history, Boolean(down))}${sealed}`)
+    notes.push(`changedFolders compares modification times one or two levels down and adds what the app held open for writing at any depth, so a file it wrote and closed deeper in an otherwise untouched folder is missed.${sealed}`)
     if (down) notes.unshift(`The app stopped ${when(down.at, now())}, when Mako saw nothing of it running; changedFolders and registered cover only while it ran, so what other programs changed since isn't counted.`)
   }
   const held = (folder: string) => open.files.some((file) => within(file.path, folder)) ||
@@ -525,7 +438,6 @@ export async function probeApp(input: ProbeInput): Promise<AppProbeView> {
     writing: capped(writing),
     leftovers: input.leftovers,
     changed: capped(shown.map(([folder, entry]) => ({ folder, paths: entry.paths, more: Boolean(entry.more), who: who(folder, entry, open, trace?.held[folder], now()) }))),
-    changedBy,
     registered,
     notes,
   }
@@ -543,7 +455,7 @@ export async function probeApp(input: ProbeInput): Promise<AppProbeView> {
   if (owners.length) notes.unshift(localWords("connectsTo is every port on this Mac the app has a connection to, with who listens there; a service another Thread's app also uses is shared, so each copy needs its own database, namespace or prefix in it."))
   if (writing.length) notes.push("writing is files the app holds open for writing outside this checkout and this Thread's data folder; two copies writing one file is a conflict.")
   if (input.leftovers.length) notes.push("leftovers, by pid, look left behind by the app: each started since it came up and outlived the process that started it, so stopping the app doesn't end it. One that carries the app's mark (set in the environment of everything Mako starts for it) is surely the app's; one Mako can't read the environment of counts because it works in this checkout or data folder.")
-  if (shown.length) notes.push(localWords(`changedFolders is where apps keep state, with something in it changed since the app came up; other apps on this Mac write there too, so look for names of this project or its tools. who says which of the app's processes had a file open there, now or when Mako looked while it ran (every ${SAMPLE_EVERY_MS / 1000} seconds); macOS names the process that wrote a file only to an administrator, so a folder nothing of the app had open may still be the app's, from a file it opened and closed between looks.`))
+  if (shown.length) notes.push(localWords(`changedFolders is where apps keep state, with something in it changed since the app came up; other apps on this Mac write there too, so look for names of this project or its tools. who says which of the app's processes had a file open there, now or as it stopped; macOS names the process that wrote a file only to an administrator, so a folder nothing of the app had open may still be the app's, from a file it opened and closed.`))
   if (registered.length) notes.push("registered is what was added to macOS while the app ran; each says whether it points into this app. A second copy registering the same label or URL scheme replaces the first or fights it for links and logins.")
   return view
 }
@@ -586,16 +498,6 @@ function megabytes(value: number): string {
   return value >= 1024 ** 3 ? `${(value / 1024 ** 3).toFixed(1)} GB` : `${Math.round(value / 1024 ** 2)} MB`
 }
 
-function shallowReason(trace: Trace | undefined, read: boolean, history: FileHistory | undefined, stopped: boolean): string {
-  if (!onMac()) return "the file system's history is read on macOS only."
-  if (!history) return "this Mako reads no history."
-  if (!trace) return "the app came up before Mako kept a record of where the history stood."
-  if (!trace.mark) return "Mako couldn't read where the history stood when the app came up."
-  if (!read && stopped) return "Mako couldn't read the history up to when the app stopped."
-  if (!read) return "Mako is still reading the history since the app came up; probe again in a moment."
-  return "the history couldn't be read."
-}
-
 /**
  * Which of the app's processes had files open in `folder`, now or when
  * Mako last looked while it ran, naming the ones among what changed there.
@@ -634,8 +536,8 @@ async function localOwners(open: Open, input: ProbeInput): Promise<{ port: numbe
 
 /**
  * Folders with something changed since `since` by modification time: each
- * folder one level into `roots`, marked by its own time or one of its
- * entries', and what's directly in home. A file changed in place deeper
+ * folder one level into `roots`, marked by its own time or its entries',
+ * which are named, and what's directly in home. A file changed in place deeper
  * down leaves both times as they were.
  */
 async function byTimes(since: number, roots: string[], home: string, kept: (path: string) => boolean, until = Infinity): Promise<{ folder: string; inner: string }[]> {
@@ -648,10 +550,14 @@ async function byTimes(since: number, roots: string[], home: string, kept: (path
     await Promise.all((await entries(root)).map(async (entry) => {
       const path = join(root, entry.name)
       if (!kept(path)) return
-      if (await newer(path)) return void found.push({ folder: path, inner: "" })
+      if (await newer(path)) found.push({ folder: path, inner: "" })
       if (!entry.isDirectory()) return
-      for (const inner of await entries(path))
-        if (await newer(join(path, inner.name))) return void found.push({ folder: path, inner: inner.name })
+      // One past what's kept says there were more.
+      let named = 0
+      for (const inner of await entries(path)) {
+        if (named > PATHS_KEPT) return
+        if (await newer(join(path, inner.name)) && ++named) found.push({ folder: path, inner: inner.name })
+      }
     }))
   }))
   await Promise.all((await entries(home)).map(async (entry) => {
@@ -961,8 +867,4 @@ async function resolved(path: string): Promise<string> {
 
 async function entries(folder: string) {
   return readdir(folder, { withFileTypes: true }).catch(() => [])
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms).unref?.())
 }

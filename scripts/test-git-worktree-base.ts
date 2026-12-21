@@ -7,7 +7,6 @@ import { Git, type RunOptions } from "@mako/git"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { ProjectLinks } from "@mako/host/conversations/project-links"
 import { projectOrigins } from "@mako/host/conversations/synced-project"
-import { childHistory } from "@mako/host/workspaces/watch-backend"
 import { WorktreeCopies } from "@mako/host/conversations/worktree-copies"
 import { captureSnapshot, snapshotReply } from "@mako/host/conversations/worktree-snapshot"
 import { init, localGit, source as placement } from "./lib/synced-project.js"
@@ -63,13 +62,7 @@ try {
   await writeFile(join(destination, "mine"), "untouched")
   const refs = localGit(destination, "show-ref")
   await policy.remember(request, { device: local, github: false, repositories: await projectOrigins(viewer, nearby, "destination") }, nearby)
-  let position = 0, invalid = false
-  const native = process.env.MAKO_WORKTREE_FIXTURE && process.platform === "darwin"
-  const history = native ? childHistory() : {
-    mark: async () => ({ id: String(position), at: "0" }),
-    since: async (mark: { id: string }) => ({ lost: invalid ? [first] : [], paths: mark.id === String(position) ? [] : [first], ignored: [] }),
-  }
-  const check = Object.assign(async () => true, { history })
+  const check = async () => true
   let network = true, bytes = 0, payload = 0, calls = 0
   let held = false, notifications = 0
   const start = () => {
@@ -97,7 +90,7 @@ try {
     const view = copies!.open(target)
     assert.ok(view?.members.every(row => row.base && !row.withheld), step)
     const file = await stat(join(cache, "worktree-copies.sqlite"))
-    console.log(JSON.stringify({ sizes, step, history: native ? "native" : "fixture", ms: Math.round(elapsed), nodeCpuMs: Math.round((usage.user + usage.system) / 1000),
+    console.log(JSON.stringify({ sizes, step, ms: Math.round(elapsed), nodeCpuMs: Math.round((usage.user + usage.system) / 1000),
       rss: process.memoryUsage().rss, peakKiB: process.resourceUsage().maxRSS, owner: owner.calls, viewer: viewer.calls,
       ownerBlobs: owner.blobReads, ownerOutput: owner.outputBytes, calls, bytes, payload, disk: file.blocks * 512, logical: file.size }))
     return view!
@@ -119,43 +112,29 @@ try {
   target = { ...target, activity: target.activity + 1 }
   const warm = await measure("warm")
   assert.equal(owner.blobReads + payload, 0)
-  if (!native) assert.ok(owner.outputBytes < 10_000)
   warm.close()
-  if (!native) {
-    invalid = true
+  const refused = async () => {
     target = { ...target, activity: target.activity + 1 }
-    const lost = await measure("lost events")
-    assert.ok(owner.outputBytes > 10_000)
-    lost.close()
-    invalid = false
+    await copies!.listed([target], true, () => true)
+    assert.equal(copies!.open(target), undefined)
   }
-  if (!native) {
-    const refused = async () => {
-      target = { ...target, activity: target.activity + 1 }
-      await copies!.listed([target], true, () => true)
-      assert.equal(copies!.open(target), undefined)
-    }
-    localGit(first, "update-index", "--assume-unchanged", path(2))
-    await refused()
-    localGit(first, "update-index", "--no-assume-unchanged", path(2))
-    localGit(first, "update-index", "--skip-worktree", path(3))
-    await refused()
-    localGit(first, "update-index", "--no-skip-worktree", path(3))
-    await writeFile(join(first, ".env"), "changed but withheld")
-    position++
-    await refused()
-    await writeFile(join(first, ".env"), "filtered\n")
-    localGit(first, "add", ".env")
-    // This edit is visible to history alone. Neither HEAD nor index changes.
-    await writeFile(join(first, "visible"), "new untracked file")
-    position++
-    target = { ...target, activity: target.activity + 1 }
-    const changed = await measure("untracked")
-    assert.equal(changed.read("repo-0", "visible", "work")?.bytes.toString(), "new untracked file")
-    changed.close()
-    await rm(join(first, "visible"))
-  }
-  position++
+  localGit(first, "update-index", "--assume-unchanged", path(2))
+  await refused()
+  localGit(first, "update-index", "--no-assume-unchanged", path(2))
+  localGit(first, "update-index", "--skip-worktree", path(3))
+  await refused()
+  localGit(first, "update-index", "--no-skip-worktree", path(3))
+  await writeFile(join(first, ".env"), "changed but withheld")
+  await refused()
+  await writeFile(join(first, ".env"), "filtered\n")
+  localGit(first, "add", ".env")
+  // An edit that changes neither HEAD nor the index.
+  await writeFile(join(first, "visible"), "new untracked file")
+  target = { ...target, activity: target.activity + 1 }
+  const changed = await measure("untracked")
+  assert.equal(changed.read("repo-0", "visible", "work")?.bytes.toString(), "new untracked file")
+  changed.close()
+  await rm(join(first, "visible"))
   await writeFile(join(first, path(0)), "index")
   localGit(first, "add", path(0))
   await writeFile(join(first, path(0)), "work")
@@ -171,7 +150,6 @@ try {
   assert.equal(dirty.read("repo-0", "new", "work")?.bytes.toString(), "untracked")
   await assert.rejects(dirty.readFile("repo-0", "ignored", "work"))
   dirty.close()
-  position++
   localGit(first, "add", path(1))
   localGit(first, "-c", "user.name=Example", "-c", "user.email=fixture@example.com", "commit", "-qm", "unpublished")
   target = { ...target, activity: target.activity + 1 }

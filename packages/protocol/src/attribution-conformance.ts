@@ -7,7 +7,6 @@ import {
   JournalEntrySchema,
   JournalIdSchema,
   type AttributionTracker,
-  type HistorySince,
   type JournalEntry,
   type RootPath,
   type TrackerChangeListener,
@@ -125,23 +124,15 @@ export class FakeFileSystem implements TrackerFileSystem {
 const below = (folder: string, path: string) => path.startsWith(`${folder}/`) || path.startsWith(`${folder}\\`)
 
 /**
- * Watches over the fake file system, and its history: every change is
- * numbered as FSEvents numbers them, so a tracker opened later asks what
- * changed since a mark. `drop` loses events on purpose until `restore`.
+ * Watches over the fake file system. `drop` loses events on purpose until
+ * `restore`.
  */
 export class FakeEventSource implements TrackerEventSource {
   private readonly watchers = new Map<string, Set<TrackerChangeListener>>()
-  private readonly history: string[] = []
-  /** Positions in `history` where events were dropped. */
-  private readonly lost: number[] = []
   private dropping = false
 
   changed(path: string): void {
-    this.history.push(path)
-    if (this.dropping) {
-      this.lost.push(this.history.length)
-      return
-    }
+    if (this.dropping) return
     for (const [root, listeners] of this.watchers)
       if (below(root, path)) for (const listener of listeners) listener.changed([path.slice(root.length + 1).replaceAll("\\", "/")])
   }
@@ -162,15 +153,6 @@ export class FakeEventSource implements TrackerEventSource {
     if (!listeners) this.watchers.set(root, (listeners = new Set()))
     listeners.add(listener)
     return { close: () => listeners.delete(listener) }
-  }
-
-  async mark(): Promise<string | null> {
-    return String(this.history.length)
-  }
-
-  async since(mark: string, root: string): Promise<HistorySince | null> {
-    const from = Number(mark)
-    return { paths: [...new Set(this.history.slice(from).filter((path) => below(root, path)))], complete: !this.lost.some((at) => at > from) }
   }
 }
 
@@ -388,23 +370,21 @@ export function runTrackerConformance(make: MakeTracker, test: ConformanceTest):
     assert.equal(entry?.author.certainty, "exact")
   })
 
-  scenario("a reopened tracker keeps its journal and catches up from history without walking", { "a.txt": "1\n" }, async (world) => {
+  scenario("a reopened tracker keeps its journal and finds what changed while it was closed", { "a.txt": "1\n" }, async (world) => {
     world.fs.write("/work/b.txt", "heard\n")
     const before = await entries(world)
     const journal = before[0]!.journal
     await world.tracker.close()
     step(world, 60_000)
     world.fs.write("/work/a.txt", "1\nwhile closed\n")
-    const walks = world.fs.walks
     world.tracker = await make(world.ports)
     // A reopened tracker reads a root's time away when something asks for it, as the next turn there does.
     await world.tracker.track({ id: "work", path: world.root, kind: "attached" })
     const all = await entries(world)
-    assert.equal(world.fs.walks, walks, "caught up without walking")
     assert.equal(all.length, 2)
     assert.equal(all[1]!.journal, journal)
     assert.equal(all[1]!.seq, 2)
-    assert.equal(all[1]!.observed, "history")
+    assert.equal(all[1]!.observed, "rescan")
     assert.equal(all[1]!.path, "a.txt")
   })
 }

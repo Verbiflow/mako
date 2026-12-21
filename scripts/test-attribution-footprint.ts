@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs"
+import { mkdtempSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
@@ -10,8 +10,6 @@ import type { PathVerdict } from "@mako/host/attribution/footprint-reader"
 import { LaptopTracker } from "@mako/host/attribution/tracker"
 import { otherAppsData } from "@mako/host/base/other-apps-data"
 import { otherAppsTemporary } from "@mako/host/attribution/footprint-reader"
-import { childHistory } from "@mako/host/workspaces/watch-backend"
-import { WatchReadings } from "@mako/host/workspaces/watch-readings"
 import { removeScratch } from "./lib/remove-scratch.mjs"
 
 /*
@@ -518,57 +516,5 @@ test("a path a call names through a link is kept by the one name it has", async 
   } finally {
     await tracker.close()
     removeScratch(storage)
-  }
-})
-
-test("Mako's own folders are left out of a history read before they're replayed, unless the read is of one of them (macOS)", { skip: process.platform !== "darwin" }, async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "mako-footprint-exclude-")))
-  const own = join(root, "own")
-  const readings = new WatchReadings()
-  const history = childHistory(undefined, readings)
-  try {
-    const mark = await history.mark()
-    mkdirSync(join(own, "deep"), { recursive: true })
-    mkdirSync(join(root, "kept"))
-    for (let index = 0; index < 5; index++) writeFileSync(join(own, "deep", `f${index}`), "x")
-    writeFileSync(join(root, "kept/a.txt"), "x")
-    await new Promise((done) => setTimeout(done, 1_000))
-    const found = await history.since(mark, [root], { exclude: [own] })
-    assert.ok(found.paths.includes(join(root, "kept/a.txt")))
-    assert.ok(!found.paths.some((path) => path.startsWith(own)), "nothing under an excluded folder crosses")
-    const inside = await history.since(mark, [own], { exclude: [own, root] })
-    assert.ok(inside.paths.includes(join(own, "deep/f0")), "a read of the folder itself, or inside one that holds it, reads it")
-    assert.equal(readings.reading().history.readsLastHour, 2)
-  } finally {
-    removeScratch(root)
-  }
-})
-
-test("a history read of the home folder never replays another app's container, so the watcher never stats one (macOS)", { skip: process.platform !== "darwin" }, async () => {
-  // A scratch home: the child reads its home from HOME, and the person's own containers are never written.
-  const home = realpathSync(mkdtempSync(join(tmpdir(), "mako-footprint-home-")))
-  const real = process.env.HOME
-  process.env.HOME = home
-  const history = childHistory()
-  try {
-    // The child starts with the first call, and keeps the HOME it started with.
-    const mark = await history.mark().finally(() => (process.env.HOME = real))
-    const container = join(home, "Library/Containers/com.example.notes/Data")
-    const group = join(home, "Library/Group Containers/group.example.chat")
-    const daemon = join(home, "Library/Daemon Containers/0A1B-2C3D/Data")
-    const scripts = join(home, "Library/Application Scripts/com.example.notes")
-    for (const folder of [container, group, daemon, scripts]) mkdirSync(folder, { recursive: true })
-    writeFileSync(join(daemon, "state.plist"), "x")
-    writeFileSync(join(scripts, "run.scpt"), "x")
-    mkdirSync(join(home, "work"))
-    writeFileSync(join(container, "notes.json"), "{}")
-    writeFileSync(join(group, "db.sqlite"), "x")
-    writeFileSync(join(home, "work/a.txt"), "x")
-    await new Promise((done) => setTimeout(done, 1_000))
-    const found = await history.since(mark, [home], {})
-    assert.ok(found.paths.includes(join(home, "work/a.txt")), "the rest of the home folder crosses")
-    assert.deepEqual(found.paths.filter((path) => path.includes("Containers") || path.includes("Application Scripts")), [], "nothing in another app's data is replayed")
-  } finally {
-    removeScratch(home)
   }
 })

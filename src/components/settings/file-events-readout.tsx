@@ -123,7 +123,6 @@ function contextText(sample: FileEventsSample): string {
   if (!context) return ""
   return [
     context.turnsRunning ? `${context.turnsRunning} ${context.turnsRunning === 1 ? "turn" : "turns"} running` : undefined,
-    context.historyReads ? `${context.historyReads} history ${context.historyReads === 1 ? "read" : "reads"}` : undefined,
     context.childStarts ? `${context.childStarts} watcher ${context.childStarts === 1 ? "start" : "starts"}` : undefined,
     context.wakes ? `${context.wakes === 1 ? "woke" : `woke ${context.wakes} times`}` : undefined,
   ].filter(Boolean).join(" · ")
@@ -134,8 +133,5 @@ function lastRestartText(service: FileEventsService): string {
   const when = `${spanText(Date.now() - restart.at)} ago`
   if (restart.outcome === "cancelled") return `Cancelled at the password dialog ${when}.`
   if (restart.outcome === "failed") return `Failed ${when}: ${restart.message ?? "macOS gave no reason"}.`
-  const kept = restart.historyKept === undefined ? "" : restart.historyKept
-    ? " A change written just before it was still in the history after."
-    : " A change written just before it was missing from the history after, so reads across a restart are reported incomplete."
-  return `Restarted ${when}. ${restartedText(restart)}${kept}`
+  return `Restarted ${when}. ${restartedText(restart)}`
 }

@@ -1,16 +1,14 @@
 import assert from "node:assert/strict"
-import { ChildProcess, execFileSync } from "node:child_process"
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
-import { mock } from "node:test"
+import { execFileSync } from "node:child_process"
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { HISTORY_EVENTS_MAX, type WatchEvent } from "@mako/host/contracts/watcher-child"
-import { childBackend, childHistory, childProcessReader, probeDelivery, SharedWatcherChild, type FileHistory, type WatchListener } from "@mako/host/workspaces/watch-backend"
+import type { WatchEvent } from "@mako/host/contracts/watcher-child"
+import { childBackend, childProcessReader, probeDelivery, SharedWatcherChild, type WatchListener } from "@mako/host/workspaces/watch-backend"
 import { WatchReadings } from "@mako/host/workspaces/watch-readings"
 import { FileEventsServiceWatch } from "@mako/host/workspaces/file-events-service"
 import { runCases } from "./lib/cases.ts"
 import { ranOut } from "./lib/ran-out.ts"
-import { HostStopping } from "@mako/host/base/host-stopping"
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "mako-watch-backend-")))
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -77,175 +75,6 @@ function caseFolder(name: string): string {
   const folder = join(root, name)
   mkdirSync(folder)
   return folder
-}
-
-/** Native history can stay in libuv's threadpool even after SIGTERM asks Node to exit. */
-async function historyReaderTermination() {
-  if (process.platform === "win32") return // Windows does not deliver a catchable SIGTERM.
-  const platform = Object.getOwnPropertyDescriptor(process, "platform")
-  assert.ok(platform)
-  const asMac = <T>(operation: () => T): T => {
-    Object.defineProperty(process, "platform", { ...platform, value: "darwin" })
-    try { return operation() } finally { Object.defineProperty(process, "platform", platform) }
-  }
-  const gone = (pid: number) => {
-    try { process.kill(pid, 0); return false }
-    catch (error) { if (error instanceof Error && "code" in error && error.code === "ESRCH") return true; throw error }
-  }
-  for (const path of ["deadline", "recovery", "idle"] as const) {
-    const folder = caseFolder(`history-${path}`), script = join(folder, "reader.mjs")
-    writeFileSync(script, `import {writeFileSync} from "node:fs";
-process.on("SIGTERM",()=>{});setInterval(()=>{},1000);
-process.on("message",request=>{
-  if(request.t==="mark") process.send({t:"marked",id:request.id,mark:{id:String(process.pid),at:"1"}});
-  if(request.t==="since") writeFileSync(${JSON.stringify(join(folder, "reading"))},String(process.pid));
-});\n`)
-    const scope = new HostStopping(), readings = new WatchReadings(), history = childHistory(script, readings)
-    const signals: { pid: number | undefined; signal: NodeJS.Signals | number }[] = []
-    const originalKill = ChildProcess.prototype.kill
-    const killing = mock.method(ChildProcess.prototype, "kill", function (this: ChildProcess, signal?: NodeJS.Signals | number) {
-      signals.push({ pid: this.pid, signal: signal ?? "SIGTERM" })
-      return originalKill.call(this, signal)
-    })
-    const realTimer = globalThis.setTimeout
-    let deadline: () => void = () => assert.fail("the history deadline was not armed")
-    let idle: () => void = () => assert.fail("the reader's idle retirement was not armed")
-    const forces: (() => void)[] = []
-    const observing = (run: (...args: unknown[]) => void, ms?: number, ...args: unknown[]) => {
-      // Fire the real deadline/idle action after the child's receipt, rather than wait 120/30 seconds.
-      if (ms === 120_000) deadline = () => run(...args)
-      if (ms === 30_000) idle = () => run(...args)
-      if (ms === 500) forces.push(() => run(...args))
-      return realTimer(run, ms, ...args)
-    }
-    // SAFETY: forward every timer and its arguments unchanged; keep Node's promisified overload.
-    globalThis.setTimeout = Object.assign(observing, realTimer) as typeof setTimeout
-    try {
-      await scope.run(async () => {
-        const mark = await asMac(() => history.mark()), first = Number(mark.id)
-        assert.equal(readings.reading().historyChild?.pid, first)
-        if (path === "idle") idle()
-        else {
-          const read = asMac(() => history.since(mark, [folder]))
-          const failed = assert.rejects(read, path === "deadline" ? /history didn't answer/ : /started over/)
-          await until("the child received the history read", () => existsSync(join(folder, "reading")), 5_000)
-          if (path === "deadline") deadline()
-          else history.recover?.()
-          await failed
-        }
-        const replacement = await asMac(() => history.mark()), second = Number(replacement.id)
-        assert.notEqual(first, second)
-        await until(`the ${path} reader ignoring SIGTERM was reaped`, () => gone(first), 5_000)
-        assert.deepEqual(signals.filter((call) => call.pid === first).map((call) => call.signal), ["SIGTERM", "SIGKILL"])
-        const staleForce = forces[0]
-        assert.ok(staleForce, "retirement arms one bounded escalation")
-        const previous = signals.length
-        staleForce() // An already-queued escalation must not signal an exited/replaced generation.
-        assert.equal(signals.length, previous)
-        assert.equal(readings.reading().historyChild?.pid, second, "an old exit does not clear the replacement's reading")
-        assert.equal((await asMac(() => history.mark())).id, replacement.id, "old retirement leaves the replacement alive")
-        history.recover?.()
-        await until("the replacement ignoring SIGTERM was reaped", () => gone(second), 5_000)
-        assert.equal(readings.reading().historyChild, undefined)
-      })
-    } finally {
-      globalThis.setTimeout = realTimer
-      await scope.stop() // Joins only this case's children even when its assertion fails on the original source.
-      killing.mock.restore()
-    }
-  }
-}
-
-/**
- * The checkpoints' history child stays between turns only while a turn may come soon (a window subscribed, agents at
- * work): it then waits its long while, and once nobody may ask soon it goes after the short one, as a child started
- * then does. It was 25 MB held a quarter of an hour after a turn on a host nobody was at.
- */
-async function historyKeptBetweenTurns(): Promise<void> {
-  if (process.platform === "win32") return
-  const platform = Object.getOwnPropertyDescriptor(process, "platform")
-  assert.ok(platform)
-  const asMac = <T>(operation: () => T): T => {
-    Object.defineProperty(process, "platform", { ...platform, value: "darwin" })
-    try { return operation() } finally { Object.defineProperty(process, "platform", platform) }
-  }
-  const gone = (pid: number) => {
-    try { process.kill(pid, 0); return false }
-    catch (error) { if (error instanceof Error && "code" in error && error.code === "ESRCH") return true; throw error }
-  }
-  const folder = caseFolder("history-kept"), script = join(folder, "reader.mjs")
-  writeFileSync(script, `setInterval(()=>{},1000);
-process.on("message",request=>{ if(request.t==="mark") process.send({t:"marked",id:request.id,mark:{id:String(process.pid),at:"1"}}) });\n`)
-  const listeners = new Set<(on: boolean) => void>()
-  const near = { on: true, onChange: (listener: (on: boolean) => void) => { listeners.add(listener); return () => listeners.delete(listener) } }
-  const turn = (on: boolean) => { near.on = on; for (const listener of listeners) listener(on) }
-  const scope = new HostStopping()
-  try {
-    await scope.run(async () => {
-      const history = childHistory(script, new WatchReadings(), undefined, 150, { kept: { idleMs: 60_000, while: near }, role: "checkpoints" })
-      const first = Number((await asMac(() => history.mark())).id)
-      await wait(600)
-      assert.equal(gone(first), false, "while a turn may come soon the child waits its long while")
-      assert.equal(Number((await asMac(() => history.mark())).id), first, "and the next turn's mark is the same child's")
-      turn(false)
-      await until("the child goes after the short wait once no turn may come soon", () => gone(first), 5_000)
-      const second = Number((await asMac(() => history.mark())).id)
-      assert.notEqual(second, first, "a mark then starts one")
-      await until("which goes after the short wait too", () => gone(second), 5_000)
-      turn(true)
-      const third = Number((await asMac(() => history.mark())).id)
-      await wait(600)
-      assert.equal(gone(third), false, "and one started once a turn may come again is kept")
-      history.recover?.()
-      await until("the last child is ended", () => gone(third), 5_000)
-    })
-  } finally {
-    await scope.stop()
-  }
-}
-
-/**
- * A turn's checkpoint waits on a mark for half a second, so a mark never waits on the look at fseventsd: on a busy Mac
- * that look's `ps` took seconds and every send captured afresh. A restart the look finds only after the mark is dated
- * when it was found, so a read from that mark still reports its roots lost.
- */
-async function markBesideDaemonLook(): Promise<void> {
-  if (process.platform === "win32") return
-  const platform = Object.getOwnPropertyDescriptor(process, "platform")
-  assert.ok(platform)
-  const asMac = <T>(operation: () => T): T => {
-    Object.defineProperty(process, "platform", { ...platform, value: "darwin" })
-    try { return operation() } finally { Object.defineProperty(process, "platform", platform) }
-  }
-  const folder = caseFolder("mark-beside-look"), script = join(folder, "reader.mjs")
-  writeFileSync(script, `process.on("message",request=>{
-  if(request.t==="mark") process.send({t:"marked",id:request.id,mark:{id:"1",at:String(BigInt(Date.now())*1000000n)}});
-  if(request.t==="since") process.send({t:"history",id:request.id,paths:[],lost:[],ignored:[]});
-});\n`)
-  const restarts: number[] = []
-  let look: (() => void) | undefined
-  const daemon = {
-    restartedSince: async (ms: number) => {
-      // The first look hangs as a `ps` on a loaded Mac does, then finds that fseventsd started over.
-      if (!look) await new Promise<void>((resolve) => { look = resolve })
-      return restarts.some((at) => at > ms)
-    },
-  }
-  const scope = new HostStopping()
-  try {
-    await scope.run(async () => {
-      const history = childHistory(script, new WatchReadings(), daemon)
-      const mark = await Promise.race([asMac(() => history.mark()), wait(5_000).then(() => assert.fail("the mark waited on the look at fseventsd"))])
-      assert.ok(look, "the look at fseventsd still went")
-      await wait(5)
-      restarts.push(Date.now())
-      look()
-      assert.deepEqual((await asMac(() => history.since(mark, [folder]))).lost, [folder], "a restart found after the mark reads lost")
-      history.recover?.()
-    })
-  } finally {
-    await scope.stop()
-  }
 }
 
 /** One child for every watch, ignores applied there, a crash restarts it, unsubscribe is final, a missing root is refused, a dying child is given up. */
@@ -415,8 +244,7 @@ async function degradedFseventsd(): Promise<void> {
   // 5 s that makes watches poll. The host's read of the daemon says so once
   // 18 beats are in; the restart, through a stand-in for the privileged step (nothing
   // here touches the real daemon), starts the watcher child over, so every watch
-  // hears dropped and rescans; delivery is measured again, and a read of history
-  // from before the restart says every root is lost.
+  // hears dropped and rescans, and delivery is measured again.
   const home = caseFolder("degraded")
   const kept = join(home, "kept")
   mkdirSync(kept)
@@ -425,7 +253,6 @@ async function degradedFseventsd(): Promise<void> {
   const daemon = { pid: 338, residentBytes: 9 * 1024 ** 2 }
   const healthReadings = new WatchReadings()
   const healthBackend = childBackend(undefined, healthReadings)
-  let healthHistory: FileHistory | undefined
   const service = new FileEventsServiceWatch({
     mac: true,
     readDaemon: async () => ({ ...daemon }),
@@ -436,20 +263,15 @@ async function degradedFseventsd(): Promise<void> {
       return { kind: "done", stdout: made }
     },
     probe: () => probeDelivery(),
-    recover: () => {
-      healthBackend.recover()
-      healthHistory?.recover?.()
-    },
+    recover: () => healthBackend.recover(),
     activity: () => ({ ...healthReadings.totals(), turnsRunning: 0 }),
     emit: () => {},
     log: () => {},
     evidenceRoot: join(scratch, "crashes"),
     evidenceTemporary: join(scratch, "root-made."),
-    history: () => healthHistory,
     uid: process.getuid?.() ?? 0,
   })
   healthReadings.follow(service)
-  healthHistory = process.platform === "darwin" ? childHistory(undefined, healthReadings, service) : undefined
   await service.tick()
   const d = recorder()
   const degrading = await healthBackend(kept, [], d.listener)
@@ -458,7 +280,6 @@ async function degradedFseventsd(): Promise<void> {
   const degradedIn = Date.now() - degradingAt
   assert.ok((service.snapshot().lagMs ?? 0) >= 1_200, `the median beat is as late as it's heard (${service.snapshot().lagMs} ms)`)
   assert.deepEqual(d.mutes, [], "degraded is said, not polled around")
-  const before = healthHistory ? await healthHistory.mark() : undefined
   process.env.MAKO_WATCHER_CANARY_TEST = JSON.stringify({ everyMs: 1_500 })
   const restarted = await service.restart()
   assert.equal(restarted.restart?.outcome, "restarted")
@@ -469,13 +290,6 @@ async function degradedFseventsd(): Promise<void> {
   await until("every watch hears its events may have been dropped, and rescans", () => d.dropped() === 1, 30_000)
   assert.equal(healthReadings.reading().starts.recovery, 1, "the watcher child started over once")
   await drained(kept, d)
-  if (healthHistory && before) {
-    const across = await healthHistory.since(before, [kept])
-    assert.deepEqual(across.lost, [kept], "a read from before the restart is reported lost, not returned as if complete")
-    const after = await healthHistory.mark()
-    writeFileSync(join(kept, "after-restart.ts"), "")
-    assert.deepEqual((await healthHistory.since(after, [kept])).lost, [], "one from after it reads as usual")
-  }
   await degrading.unsubscribe()
   delete process.env.MAKO_WATCHER_CANARY_TEST
   rmSync(scratch, { recursive: true, force: true })
@@ -565,27 +379,9 @@ async function probesShareTheChild(): Promise<void> {
   }
 }
 
-/**
- * A read costs fseventsd every event on the disk since its mark: on 2026-12-21 nine checkouts asleep for days asked as
- * Mako started, and each read ran for 8 to 10 minutes. One from too far back, or of another history, isn't made.
- */
-async function historyTooFarBack() {
-  if (process.platform !== "darwin") return
-  const folder = realpathSync(caseFolder("too-far-back")), history = childHistory()
-  const now = await history.mark()
-  const back = (events: bigint) => ({ ...now, id: String(BigInt(now.id) - events) })
-  const asked = performance.now()
-  for (const mark of [{ ...now, id: "1" }, back(HISTORY_EVENTS_MAX + 1n), back(-1_000_000_000n)])
-    assert.deepEqual((await history.since(mark, [folder, join(folder, "gone")])).lost, [folder], "the folder there is left to a rescan")
-  assert.ok(performance.now() - asked < 5_000, "at once")
-  writeFileSync(join(folder, "a.ts"), "")
-  const reads = await Promise.all(Array.from({ length: 6 }, () => history.since(now, [folder])))
-  for (const read of reads) assert.deepEqual([read.paths.includes(join(folder, "a.ts")), read.lost], [true, []], "reads that take turns all answer")
-}
-
 // Each case on its own folders and children, so CI can run them on separate shards (`CASES`, scripts/lib/cases.ts).
 try {
-  await runCases([historyReaderTermination, historyKeptBetweenTurns, markBesideDaemonLook, sharedChildAndCrash, probesShareTheChild, warmedChild, lateCanary, silentCanary, degradedFseventsd, deadRootBeside, historyTooFarBack])
+  await runCases([sharedChildAndCrash, probesShareTheChild, warmedChild, lateCanary, silentCanary, degradedFseventsd, deadRootBeside])
   // Only something else holding this process open lets an unref'd timer fire.
   setTimeout(() => {
     console.error("the watcher child still holds the process open with no watch left")

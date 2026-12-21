@@ -3,9 +3,7 @@ import { CALM_POLL_MS, SLOW_DELIVERY_MS, type DropReason } from "../contracts/wa
 import { POLL_LAGS_MS } from "./tree-poll.js"
 import type { WatchFootprint } from "../contracts/mako-footprint.js"
 
-const HOUR_MS = 3_600_000
 const MINUTE_MS = 60_000
-const SLOW_READ_MS = 5_000
 
 /** Why the watcher child was started: the first watch, a crash, a silence it was restarted for, or fseventsd started over. */
 export type ChildStart = "first" | "crash" | "silence" | "recovery"
@@ -18,29 +16,23 @@ export interface DeliveryListener {
 
 /**
  * What the host's file watching costs and how macOS delivers to it, as the
- * watcher child and the history child tell it: the folders watched and the
- * streams they take, the child's restarts, how late events arrive, what was
- * dropped and why, and the history reads. One per host; Diagnostics reads it
- * and every change of state is a line in the host log.
+ * watcher child tells it: the folders watched and the streams they take, the
+ * child's restarts, how late events arrive, what was dropped and why. One per
+ * host; Diagnostics reads it and every change of state is a line in the host log.
  */
 export class WatchReadings {
   private readonly log: (message: string, fields: Record<string, string | number | boolean>) => void
   /** `shared`: a native watch (a Git marker, a folder), which libuv hears through the one FSEvents stream it keeps. */
   private readonly watches = new Map<number, { root: string; ignore: string; shared: boolean }>()
   private child?: { pid?: number; since: number }
-  private historyChild?: { pid?: number; since: number }
   private starts: WatchFootprint["starts"] = { first: 0, crash: 0, silence: 0, recovery: 0 }
   private readonly listeners = new Set<DeliveryListener>()
   /** Each poll standing in for file events, by its key, and the spacing its last pass called for. */
   private readonly polls = new Map<symbol, number>()
-  private readsEver = 0
   private delivery: WatchFootprint["delivery"] = { ok: true, since: Date.now() }
   private readonly events = new HourCounts()
   private readonly drops = new HourCounts()
   private readonly dropReasons = new Map<DropReason | "unsaid", HourCounts>()
-  private readonly reads = new HourCounts()
-  private readonly readPaths = new HourCounts()
-  private slowestRead?: { ms: number; at: number }
   private loggedDrops = 0
 
   constructor(log: WatchReadings["log"] = () => {}) {
@@ -65,11 +57,6 @@ export class WatchReadings {
     const ran = this.child ? Date.now() - this.child.since : 0
     this.child = undefined
     this.log("watcher child stopped", { pid: pid ?? 0, why, code: code ?? -1, signal: signal ?? "", ranMs: ran })
-  }
-
-  /** The history child started (a pid) or ended (undefined). */
-  historyReader(pid: number | undefined): void {
-    this.historyChild = pid === undefined ? undefined : { pid, since: Date.now() }
   }
 
   /** Follows every beat and change of delivery from now; returns the unfollow. */
@@ -98,10 +85,10 @@ export class WatchReadings {
     for (const listener of this.listeners) listener.beat(lagMs)
   }
 
-  /** Children started and history reads since the host did, and what's watched now, for the samples fseventsd's health keeps. */
+  /** Children started since the host did, and what's watched now, for the samples fseventsd's health keeps. */
   totals() {
     const { first, crash, silence, recovery } = this.starts
-    return { childStarts: first + crash + silence + recovery, historyReads: this.readsEver, watched: new Set([...this.watches.values()].map((watch) => watch.root)).size, streams: this.streams() }
+    return { childStarts: first + crash + silence + recovery, watched: new Set([...this.watches.values()].map((watch) => watch.root)).size, streams: this.streams() }
   }
 
   /** Delivery as the child's canary heard it: `ok` false once it went unheard, with how late the slowest recent beat came. */
@@ -136,19 +123,6 @@ export class WatchReadings {
     this.log("file events dropped", { root, reason: key, lastHour: this.drops.lastHour(now) })
   }
 
-  /** A read of history took `ms` from asking to answer, of which the child spent `caughtUpMs` waiting for the history to catch up and `readMs` replaying it. */
-  historyRead(ms: number, paths: number, split: { caughtUpMs?: number; readMs?: number }): void {
-    this.reads.add()
-    this.readsEver += 1
-    this.readPaths.add(paths)
-    const now = Date.now()
-    if (!this.slowestRead || this.slowestRead.at < now - HOUR_MS || ms >= this.slowestRead.ms) this.slowestRead = { ms, at: now }
-    if (ms < SLOW_READ_MS) return
-    const caughtUpMs = Math.round(split.caughtUpMs ?? 0)
-    const readMs = Math.round(split.readMs ?? 0)
-    this.log("slow history read", { ms: Math.round(ms), queuedMs: Math.max(0, Math.round(ms) - caughtUpMs - readMs), caughtUpMs, readMs, paths })
-  }
-
   /**
    * FSEvents streams the watcher child holds: one per distinct folder and ignore list, as parcel shares them, the
    * canary's, and libuv's one for every native watch. Counting each Git marker as a stream of its own read 124 streams
@@ -169,13 +143,11 @@ export class WatchReadings {
       roots: [...roots].map(([root, watches]) => ({ root, watches })).sort((a, b) => a.root.localeCompare(b.root)),
       streams: this.streams(),
       ...(this.child && { child: { ...this.child } }),
-      ...(this.historyChild && { historyChild: { ...this.historyChild } }),
       starts: { ...this.starts },
       delivery: { ...this.delivery },
       eventsLastHour: this.events.lastHour(now),
       droppedLastHour: this.drops.lastHour(now),
       droppedBy: Object.fromEntries([...this.dropReasons].map(([reason, counts]) => [reason, counts.lastHour(now)]).filter(([, count]) => count)),
-      history: { readsLastHour: this.reads.lastHour(now), pathsLastHour: this.readPaths.lastHour(now), ...(this.slowestRead && this.slowestRead.at >= now - HOUR_MS && { slowestMs: Math.round(this.slowestRead.ms) }) },
     }
   }
 }

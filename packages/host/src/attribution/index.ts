@@ -18,7 +18,6 @@ import { workspaceWrites, type WorkspaceWrite } from "../base/workspace-writes.j
 import type { LiveBatch } from "../contracts/live-conversations.js"
 import type { FileWriters } from "../contracts/workspace-snapshots.js"
 import { writersSince } from "./writers-since.js"
-import { HISTORY_SCRATCH } from "../contracts/watcher-child.js"
 import type { ChangeUsage, LostVersion, ThreadChangeSummary } from "../contracts/thread-changes.js"
 import type { TurnChangedFile, TurnChanges } from "../contracts/turn-changes.js"
 import { JournalReader } from "./journal-reader.js"
@@ -34,7 +33,7 @@ import { projectRepositories } from "../git/index.js"
 import type { BackfillResult } from "./backfill.js"
 import { LiveActivity, reportedEffect } from "./live-activity.js"
 import { within } from "./paths.js"
-import type { SystemHistory, TreeWatcher } from "./ports.js"
+import type { TreeWatcher } from "./ports.js"
 import { outsideCounts, RETENTION_DAYS, storedView, type CheckoutShares, type JournalView, type Partition, type PartitionOptions, type ThreadChanges } from "./queries.js"
 import { runningIn, type ShownPair, type UndoPlan } from "./turn-lines.js"
 import type { TurnUndoScope, WriterRun } from "../contracts/turn-review.js"
@@ -54,7 +53,7 @@ export { contentRef, decodeText, isText, STORE_LIMIT } from "./content.js"
 export { diffLines, splitLines } from "./line-diff.js"
 export { LiveActivity, reportedEffect } from "./live-activity.js"
 export { writtenPaths } from "./written-paths.js"
-export { gitRepository, nodeFileSystem, watcherEvents, type SystemHistory, type TreeWatcher } from "./ports.js"
+export { gitRepository, nodeFileSystem, watcherEvents, type TreeWatcher } from "./ports.js"
 export { attributionStatus, type AttributionStatus } from "./status.js"
 export { carryHistory, threadHistory, type CarryResult } from "./thread-history.js"
 
@@ -107,8 +106,6 @@ export interface AttributionDeps {
   git: Git
   /** The host's tree watch, on its one watcher child. */
   watch: TreeWatcher
-  /** The system's history, where it keeps one (FSEvents). */
-  history?: SystemHistory
   /** How late the tree watch delivers now (`TrackerOptions.deliveryLagMs`). */
   deliveryLagMs?(): number
   /** HEAD moving in a Git folder outside the checkout (a linked worktree's). */
@@ -284,15 +281,15 @@ interface Sharing {
 export async function openAttribution(deps: AttributionDeps): Promise<Attribution> {
   const home = homedir()
   const temporary = temporaryFolders()
-  /** Mako's own folders: never a Thread's footprint, and its busiest writers, so history reads leave them to fseventsd. */
-  const own = outermost([deps.dataRoot, deps.userRoot, join(home, ".mako"), join(temporary[0]!, HISTORY_SCRATCH)])
+  /** Mako's own folders: never a Thread's footprint. */
+  const own = outermost([deps.dataRoot, deps.userRoot, join(home, ".mako")])
   const folder = sharedJournalFolder(deps.userRoot)
   const journalFile = join(folder, "journal.sqlite")
   const sharing: Sharing = {}
   let activeFile = journalFile
   const writer = new AttributionWriter(deps, {
     dataRoot: deps.dataRoot, userRoot: deps.userRoot, defaultDataRoot: deps.defaultDataRoot, label: deps.label, hostPid: process.pid,
-    home, temporary, own, history: Boolean(deps.history), children: Boolean(deps.children), catalogued: Boolean(deps.catalogued), running: Boolean(deps.running), heads: Boolean(deps.watchGitDir), watcherPort: Boolean(deps.watcherPort),
+    home, temporary, own, children: Boolean(deps.children), catalogued: Boolean(deps.catalogued), running: Boolean(deps.running), heads: Boolean(deps.watchGitDir), watcherPort: Boolean(deps.watcherPort),
   }, {
     applied: () => sharing.journal?.applied() ?? Promise.resolve(),
     readBack: (result) => {

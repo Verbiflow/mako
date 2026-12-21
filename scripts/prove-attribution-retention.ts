@@ -115,7 +115,7 @@ const never = (what: string) => () => {
 }
 const ports: TrackerPorts = {
   fs: { stat: async () => ({ kind: "directory", dev: 0, ino: 0, size: 0, mode: 0, mtimeNs: 0n, ctimeNs: 0n }), read: never("read a file"), walk: never("walk a root") },
-  events: { watch: never("watch a root"), mark: async () => null, since: async () => null },
+  events: { watch: never("watch a root") },
   clock: { now: () => now },
   storage: dirname(journal),
   device: "proof",

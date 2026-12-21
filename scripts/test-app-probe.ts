@@ -10,7 +10,6 @@ import type { AppProbeView } from "@mako/host/contracts/thread-app"
 import { AppKeySchema } from "@mako/host/contracts/thread-environments"
 import { portListening } from "@mako/host/workspaces/thread-environment"
 import { ThreadProcesses } from "@mako/host/workspaces/thread-processes"
-import { childHistory } from "@mako/host/workspaces/watch-backend"
 
 const traces = new TraceRefresh()
 
@@ -18,9 +17,9 @@ const traces = new TraceRefresh()
  * The probe against a real app in a home of its own: the ports it listens
  * on, inside the Thread's block and outside it, the service it connects
  * to, files it holds open for writing outside its checkout, processes it
- * left outside its tree (and one in the checkout that isn't its), a change
- * deep in a folder it keeps state in, read from the file system's history
- * and missed by modification times, a container seen only through what it
+ * left outside its tree (and one in the checkout that isn't its), folders
+ * that changed by their times, a file held open deep in a folder it keeps
+ * state in, which times miss, a container seen only through what it
  * holds open there, a read-only database's -wal, who had files open where,
  * what it registered with macOS, before and after it does, and the report
  * once it stopped, which ends at the stop.
@@ -134,8 +133,7 @@ async function until<T>(what: string | (() => string), read: () => Promise<T | u
 
 const pidIn = (file: string) => Number(readFileSync(file, { encoding: "utf8", flag: "a+" })) || undefined
 
-const history = childHistory()
-const processes = new ThreadProcesses({ root: records, listening: portListening, cameUp: (folder, at) => beginTrace(folder, at, history, home) })
+const processes = new ThreadProcesses({ root: records, listening: portListening, cameUp: (folder, at) => beginTrace(folder, at, home) })
 const key = AppKeySchema.parse("folder-0123456789abcdef")
 const started: number[] = []
 try {
@@ -182,7 +180,7 @@ try {
   assert.match(processes.ownerName((await processes.portOwner(port))!, key), /^this Thread: its process web/)
 
   // Mako looks while the app holds a cache file open; the app then closes it.
-  await traces.refresh([{ folder: running.folder, pids: running.pids }], { history, home })
+  await traces.refresh([{ folder: running.folder, pids: running.pids }], { home })
   writeFileSync(release, "")
   await until("the cache file to close", async () => ((await openBy(running.pids)).files.some((file) => file.path === join(cache, "blob")) ? undefined : true))
 
@@ -201,7 +199,6 @@ try {
         const found = await processes.portOwner(at)
         return found ? processes.ownerName(found, key) : "nothing listening now"
       },
-      history,
       home,
       ...more,
     }
@@ -209,29 +206,14 @@ try {
     return input
   }
   const folder = (view: AppProbeView, path: string) => view.changed.entries.find((entry) => entry.folder === path)
-  const began = performance.now()
-  // What the last read found, for a timeout to say which of the four writes the history hadn't shown.
-  let lastSeen = "nothing read"
-  const view = await until(() => `the history to show the deep writes; the last read had ${lastSeen}`, async () => {
-    const found = await probeApp(await inputFor())
-    lastSeen = JSON.stringify({ changedBy: found.changedBy, folders: found.changed.entries.map((entry) => [entry.folder, entry.paths.slice(0, 6)]), notes: found.notes.filter((note) => note.includes("/private/tmp")) }).slice(0, 2_500)
-    const entry = folder(found, join(support, "probe-app"))
-    // A probe whose read of the history outlasts its wait answers by times, and says to probe again, while the deep
-    // writes an earlier probe's read went on to record still show: a loaded CI Mac's took that answer (main 96144f6de).
-    return found.changedBy === "history" && entry?.paths.includes(join("deep", "a", "b", "state.json")) && folder(found, cache)?.paths.includes("blob") &&
-      folder(found, join(support, "other-app"))?.paths.includes(join("x", "y", "z.txt")) &&
-      folder(found, join("/private", socket)) ? found : undefined
-    // A probe takes its 2.5 s wait for the history and more: on a loaded Mac several may miss their window before one reads it.
-  }, 45_000)
-  console.log(`probe with history: ${Math.round(performance.now() - began)} ms until the deep writes showed`)
-  assert.equal(view.changedBy, "history")
+  const view = await probeApp(await inputFor())
   assert.ok(view.running)
   const state = folder(view, join(support, "probe-app"))!
-  assert.ok(state.paths.includes(join("deep", "a", "b", "held.log")), JSON.stringify(state))
+  assert.deepEqual(state.paths, [join("deep", "a", "b", "held.log")], "a write three levels down leaves the folder's times as they were, and a file held open there still shows")
   assert.match(state.who, /^pid \d+ \(node\) has deep\/a\/b\/held\.log open for writing now\.$/, state.who)
   assert.match(folder(view, cache)!.who, /^pid \d+ \(node\) had blob open for writing when Mako looked at .+\.$/, folder(view, cache)!.who)
   const other = folder(view, join(support, "other-app"))
-  assert.ok(other?.paths.includes(join("x", "y", "z.txt")), JSON.stringify(other))
+  assert.ok(other?.paths.includes("x.json"), `a new entry directly in a folder shows by its time: ${JSON.stringify(other)}`)
   assert.match(other!.who, /what changed it is unknown/)
   assert.match(folder(view, join("/private", socket))!.who, new RegExp(`^pid \\d+ \\(node\\) has mako-probe-${process.pid}\\.sock open now\\.$`), "the app's socket in /tmp is named by the process bound to it")
   assert.ok(!folder(view, join("/private", stranger)), "another program's file in /tmp is left out")
@@ -254,14 +236,7 @@ try {
   assert.match(text, /changedFolders:/)
   assert.match(text, /held\.log/)
 
-  // Without the history the same moment reads by modification times, which miss the change deep in an untouched folder.
-  const untraced = await inputFor({ folder: join(root, "untraced") })
-  delete untraced.history
-  const timed = await probeApp(untraced)
-  assert.equal(timed.changedBy, "times")
-  assert.ok(!folder(timed, join(support, "probe-app")), "a write three levels down leaves the folder's times as they were")
-  assert.ok(folder(timed, join(support, "other-app")), "a new entry directly in a folder shows by its time")
-  assert.match(timed.notes.join("\n"), /modification times/)
+  assert.match(view.notes.join("\n"), /modification times/)
 
   writeFileSync(go, "")
   await until("the app's registrations", () => (existsSync(settings.agent) && existsSync(settings.handlers) ? true : undefined))
@@ -292,15 +267,14 @@ try {
   assert.equal(stopped.since, running.since)
 
   // As app_stop does once nothing runs: the trace is closed, so what other programs do after the stop isn't the app's.
-  await traces.refresh([{ folder: stopped.folder, pids: [], ended: true }], { history, home })
+  await traces.refresh([{ folder: stopped.folder, pids: [], ended: true }], { home })
   mkdirSync(join(support, "after-stop"))
   writeFileSync(join(support, "after-stop", "late.json"), "{}")
   writeFileSync(join(agents, `${label}.late.plist`), plist(`<key>Label</key><string>${label}.late</string><key>ProgramArguments</key><array><string>/usr/bin/true</string></array>`))
   const down = await probeApp(await inputFor())
   assert.equal(down.running, false)
   assert.ok(down.stoppedAt !== undefined && down.stoppedAt >= running.since! && down.stoppedAt <= Date.now())
-  assert.equal(down.changedBy, "history", "the history was read up to the stop")
-  assert.ok(folder(down, join(support, "probe-app"))?.paths.includes(join("deep", "a", "b", "state.json")), "what changed while it ran still shows")
+  assert.ok(folder(down, join(support, "probe-app"))?.paths.includes(join("deep", "a", "b", "held.log")), "what changed while it ran still shows")
   assert.ok(!folder(down, join(support, "after-stop")), "a folder changed after the stop doesn't")
   assert.ok(down.registered.some((entry) => entry.name === `${label}.agent`), "an agent written while it ran still shows")
   assert.ok(!down.registered.some((entry) => entry.name === `${label}.late`), "one written after the stop doesn't")
@@ -313,7 +287,7 @@ try {
   assert.ok(picked > 1024 && outside >= picked, "a port the system picked counts as one, so it isn't called fixed")
   assert.deepEqual(capped([1, 2, 3]), { entries: [1, 2, 3] })
   assert.equal(capped(Array.from({ length: 45 }, (_, index) => index)).more, 5)
-  console.log("app probe: ports, a local service, a shared file but not a read-only database's -wal, leftovers by mark and by folder but not a stranger's, deep changes from history that times miss, a container only from what's held open there, who had files open now and earlier, registrations before and after, and a stopped app's report ending at its stop")
+  console.log("app probe: ports, a local service, a shared file but not a read-only database's -wal, leftovers by mark and by folder but not a stranger's, a file held open where times miss it, a container only from what's held open there, who had files open now and earlier, registrations before and after, and a stopped app's report ending at its stop")
 } finally {
   try { execFileSync("launchctl", ["remove", label], { stdio: "ignore" }) } catch { /* never registered */ }
   for (const pid of started) try { process.kill(pid, "SIGKILL") } catch { /* already gone */ }
