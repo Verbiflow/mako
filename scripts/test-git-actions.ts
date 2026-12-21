@@ -119,6 +119,7 @@ else fail("unknown command: " + args.join(" "))
 `)
 chmodSync(ghPath, 0o755)
 interface FakePull {
+  headRefOid?: string
   number: number
   repo: string
   title: string
