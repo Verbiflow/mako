@@ -4037,7 +4037,14 @@ const inputs = {
                 machine: z
                   .object({ name: z.string(), generation: z.number() })
                   .optional(),
-                stop: z.object({ at: z.number(), why: z.string() }).optional(),
+                stop: z
+                  .object({
+                    at: z.number(),
+                    why: z.string(),
+                    unanswered: z.number().optional(),
+                    told: z.literal(true).optional(),
+                  })
+                  .optional(),
                 said: z
                   .object({ owner: z.number(), seq: z.number() })
                   .optional(),

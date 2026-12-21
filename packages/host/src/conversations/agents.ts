@@ -350,6 +350,23 @@ export const APEX_ANSWER_MS = 60_000
  * bounds how long that can take, so none waits behind a turn that runs for an hour.
  */
 export const DECISION_HEARD_BY_MS = FOCUS_MS + APEX_ANSWER_MS
+/** The job that sends kept stops again (`retryStops`), only while one waits. */
+export const STOPS_JOB = "send kept stops again"
+/** How soon a stop its place didn't answer goes again: each miss doubles the wait, and the job looks this often. */
+export const STOP_AGAIN_MS = 30_000
+/** The longest wait between two sends to a device: one that's off costs a refused call, and the stop goes soon after it's back. */
+const STOP_AGAIN_DEVICE_MS = 60_000
+/** The longest wait between two sends to the cloud, where each may wake a machine. */
+const STOP_AGAIN_CLOUD_MS = 60 * 60_000
+/**
+ * How long a cloud Fin's stop is sent again before Mako gives up on its machine and says so (`Placed.stop.unanswered`):
+ * a machine that wakes answers within a minute or two, and an hour outlasts a deploy or a short outage. At least
+ * `STOP_TRIES` sends by this host go unanswered first, so a device that slept through the hour still tries. One stop
+ * was sent every ten seconds for a week to a machine that never came back (2026-12-21).
+ */
+export const STOP_ANSWER_BY_MS = 60 * 60_000
+const STOP_TRIES = 4
+
 /**
  * How long a Fin stays open after it finished with nothing left open, before Mako closes its edge (`closeFinished`).
  * Six hours is the person's decision of 2026-11-17: long enough that an Apex still at the same piece of work finds its
@@ -932,6 +949,11 @@ function newerSaid(said: SaidMark | undefined, next: SaidMark): boolean {
   return !said || next.owner > said.owner || (next.owner === said.owner && next.seq > said.seq)
 }
 
+/** What's known of a cloud Fin whose stop its machine never answered, as its Apex reads it. */
+function stopUnansweredWords(edge: ThreadParent, stop: NonNullable<Placed["stop"]>): string {
+  return `You stopped it at ${new Date(stop.at).toISOString().slice(0, 16).replace("T", " ")} UTC, and its machine in the cloud (${edge.placed?.target.kind === "cloud" ? edge.placed.target.thread : ""}) hasn't answered since, so whether it still runs there isn't known.`
+}
+
 /** How a kept stop of a start or a Fin on another device went: stopped, as that device said, or why it still waits for it. */
 type StopOutcome = { stopped: true } | { pending: string }
 
@@ -1215,6 +1237,13 @@ export class Agents implements AgentOperations, ConversationChildren {
   private standingSeq = 0
   /** Stops being sent to other places now, by the start's op: one at a time each (`cancelAway`, `retryStops`). */
   private readonly stopping = new Map<string, Promise<StopOutcome>>()
+  /** By start: how many sends of its kept stop went unanswered since this host started, and when the next is due (`missedStop`). */
+  private readonly stopMisses = new Map<string, { tries: number; next: number }>()
+  /** Fins whose Apex is being told their stop went unanswered (`tellStopUnanswered`). */
+  private readonly stopTelling = new Set<string>()
+  /** On while a stop is kept for a place that hasn't answered it, or an Apex hasn't heard one never was. */
+  private readonly stopDemand: JobDemand
+  private readonly stopStopsWatch: () => void
 
   constructor(deps: AgentsDeps) {
     this.deps = deps
@@ -1405,6 +1434,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     // (`roomNeeded`). With neither, the job holds no timer, and an idle host reads no load and no process table.
     this.roomDemand = deps.jobs.demand("Fins at work or starts waiting here")
     this.stopRoomWatch = deps.jobs.every(ROOM_WATCH_JOB, ROOM_EVERY_MS, () => this.observe(true), { needs: [this.roomDemand] })
+    this.stopDemand = deps.jobs.demand("stops other places haven't answered")
+    this.stopStopsWatch = deps.jobs.every(STOPS_JOB, STOP_AGAIN_MS, () => this.retryStops(), { needs: [this.stopDemand] })
     // Only while an open Fin has finished: with none, the job holds no timer (`closeFinished` turns it off again).
     this.finishedDemand = deps.jobs.demand("open Fins that finished")
     this.stopFinishedSweep = deps.jobs.every(FINISHED_SWEEP_JOB, FINISHED_SWEEP_MS, async () => { await this.closeFinished() }, { needs: [this.finishedDemand] })
@@ -3514,16 +3545,21 @@ export class Agents implements AgentOperations, ConversationChildren {
     const { lead: apex, away } = queued
     const name = placeName(away.target)
     const fin = queued.input.name ?? queued.input.title ?? "it"
-    const kept = (why: string) => ({ pending: `${name} can't be reached now, so whether ${fin} started there isn't known and it isn't stopped yet. The stop is kept: it goes once ${name} answers, and a start that arrives after it won't run. ${why}` })
+    const kept = (why: string) => {
+      this.missedStop(op, away.target)
+      return { pending: `${name} can't be reached now, so whether ${fin} started there isn't known and it isn't stopped yet. The stop is kept: it goes once ${name} answers, and a start that arrives after it won't run. ${why}` }
+    }
     // A cloud start is the account's first: a reservation it closes before any machine was made ran nothing, and its
-    // stop is settled; one made into a machine is stopped there too, as a device's is.
+    // stop is settled; one made into a machine is stopped there too, as a device's is. A reservation the account says is
+    // settled has no machine any more, so nothing of it can run and there's nobody left to answer.
     if (away.cloud) {
       const cancelled = await this.deps.cloudFins?.cancel(away.cloud.start).catch((error) => ({ error: errorMessage({ error }) }))
       if (!cancelled || "error" in cancelled) return kept(`The account didn't answer the stop${cancelled && "error" in cancelled ? `: ${cancelled.error}` : ""}.`)
-      if (cancelled.ok && cancelled.reservation.phase === "cancelled") {
+      if (cancelled.ok && (cancelled.reservation.phase === "cancelled" || cancelled.reservation.phase === "settled")) {
         this.changeQueue((held) => held.unqueueSpawn(op))
         this.lostPlacings.delete(op)
-        hostLog("agents", "end", { op, outcome: "stopped", place: name, started: false })
+        this.stopMisses.delete(op)
+        hostLog("agents", "end", { op, outcome: "stopped", place: name, ...(cancelled.reservation.phase === "settled" ? { machine: "retired" } : { started: false }) })
         this.forget(apex.thread)
         void this.drain()
         return { stopped: true }
@@ -3547,6 +3583,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       ? written.closedAt === undefined ? store.keepEdge({ ...written, closedAt: this.now(), closedReason: stopReason(stop.why) }) : written
       : answer.fin && this.keepPlacedEdge(op, queued, answer.fin, { at: this.now(), why: stop.why })
     if (written?.placed) store.keepPlaced(written.child, { working: false, stop: undefined })
+    this.stopMisses.delete(op)
     this.changeQueue((held) => held.unqueueSpawn(op))
     this.lostPlacings.delete(op)
     hostLog("agents", "end", { op, outcome: "stopped", place: name, ...(edge ? { child: edge.child } : { started: false }) })
@@ -3556,21 +3593,100 @@ export class Agents implements AgentOperations, ConversationChildren {
     return { stopped: true }
   }
 
-  /** Stops kept for places that couldn't be reached, sent again: a placed start's (`cancelAway`), and a placed Fin's (`stopAway`). */
-  private retryStops(): void {
+  /**
+   * Stops kept for places that couldn't be reached, sent again once each is due: a placed start's (`cancelAway`), and a
+   * placed Fin's (`stopAway`). `now`: this device can reach the others again, so what waits goes at once. One its machine
+   * never answered (`unanswered`) isn't sent by the clock any more: only once that machine is heard from (`stopHeard`).
+   */
+  private retryStops(now = false): void {
     const store = this.store()
     if (!store || !this.places || this.stopped) return
-    for (const spawn of store.queuedSpawns()) if (spawn.away && parseQueued(spawn)?.away?.stop) void this.cancelAway(spawn.op)
+    const at = this.now()
+    const due = (op: string) => now || (this.stopMisses.get(op)?.next ?? 0) <= at
+    let waiting = false
+    for (const spawn of store.queuedSpawns()) {
+      if (!spawn.away || !parseQueued(spawn)?.away?.stop) continue
+      waiting = true
+      if (due(spawn.op)) void this.cancelAway(spawn.op)
+    }
     for (const edge of store.edges().all) {
       const stop = edge.placed?.stop
-      if (!stop) continue
-      void this.sendStop(edge.op, async () => {
-        const ended = await this.stopAway(this.apexOfEdge(edge), edge, stop.why)
-        if ("pending" in ended) return ended
-        // Its device answered that it won't: the stop has nothing left to wait for.
-        if ("refused" in ended) store.keepPlaced(edge.child, { stop: undefined })
-        return { stopped: true }
-      })
+      if (!stop || stop.told) continue
+      waiting = true
+      if (!due(edge.op)) continue
+      if (stop.unanswered === undefined) void this.sendKeptStop(edge)
+      else void this.tellStopUnanswered(edge)
+    }
+    this.stopDemand.set(waiting)
+  }
+
+  /** The stop kept on a placed Fin's edge, sent to its place. */
+  private sendKeptStop(edge: ThreadParent): Promise<StopOutcome> {
+    return this.sendStop(edge.op, async () => {
+      const store = this.store()!
+      const current = store.edges().of(edge.child)
+      const stop = current?.op === edge.op ? current.placed?.stop : undefined
+      if (!current || !stop) return { stopped: true }
+      const ended = await this.stopAway(this.apexOfEdge(current), current, stop.why)
+      if ("pending" in ended) return ended
+      // Its place answered that it won't: the stop has nothing left to wait for.
+      if ("refused" in ended) {
+        store.keepPlaced(edge.child, { stop: undefined })
+        this.stopMisses.delete(edge.op)
+      }
+      return { stopped: true }
+    })
+  }
+
+  /** A placed Fin's place was heard from while a stop is kept for it: that place can answer now, so the stop goes. */
+  private stopHeard(edge: ThreadParent): void {
+    if (edge.closedAt !== undefined || !edge.placed?.stop || this.stopping.has(edge.op)) return
+    void this.sendKeptStop(edge)
+  }
+
+  /** A kept stop its place didn't answer: when it goes again. Whether it has gone unanswered often enough to give up on a machine. */
+  private missedStop(op: string, target: PlaceTarget): boolean {
+    const tries = (this.stopMisses.get(op)?.tries ?? 0) + 1
+    const longest = target.kind === "cloud" ? STOP_AGAIN_CLOUD_MS : STOP_AGAIN_DEVICE_MS
+    this.stopMisses.set(op, { tries, next: this.now() + Math.min(longest, STOP_AGAIN_MS * 2 ** (tries - 1)) })
+    this.stopDemand.set(true)
+    return target.kind === "cloud" && tries >= STOP_TRIES
+  }
+
+  /** An Apex stops a Fin whose machine never answered its last stop: that's a new stop, sent and waited for as the first was. */
+  private stopAnew(edge: ThreadParent, why: string): ThreadParent {
+    if (edge.placed?.stop?.unanswered === undefined) return edge
+    this.stopMisses.delete(edge.op)
+    return this.store()!.keepPlaced(edge.child, { stop: { at: this.now(), why: why.slice(0, 2_000) } }) ?? edge
+  }
+
+  /**
+   * Tells the Apex of a cloud Fin that its machine never confirmed the stop, once: a note under one request, kept on the
+   * edge as told once its conversation took it, so one that can't take it now hears it later. Its Fin isn't said to have
+   * stopped, here or anywhere, since nobody knows.
+   */
+  private async tellStopUnanswered(edge: ThreadParent): Promise<void> {
+    const stop = edge.placed?.stop
+    if (!edge.placed || stop?.unanswered === undefined || stop.told || this.stopTelling.has(edge.op)) return
+    this.stopTelling.add(edge.op)
+    try {
+      // An Apex that was itself stopped takes no notes; agents_status still says it.
+      if (!this.apexStopped(edge.parent)) {
+        const conversation = this.frontOf(edge.parent, edge.parentSession)
+        if (!conversation) throw new Error("its Apex has no conversation here")
+        if (!this.deps.live.held(conversation) && !(await this.deps.live.readIn([conversation], "read in an Apex whose Fin's stop went unanswered"))) return
+        await this.noteFromMako(conversation, namedUuid(`stop-unanswered:${edge.op}:${stop.at}`),
+          `Mako: fin:${edge.name} was never confirmed stopped. ${stopUnansweredWords(edge, stop)} It holds none of the cloud's places here meanwhile. Mako sends the stop again if that machine is heard from; agents_stop sends it again now.`)
+      }
+      const store = this.store()
+      const current = store?.edges().of(edge.child)?.placed?.stop
+      if (store && current?.at === stop.at) store.keepPlaced(edge.child, { stop: { ...current, told: true } })
+      this.stopMisses.delete(edge.op)
+    } catch (error) {
+      this.missedStop(edge.op, edge.placed.target)
+      hostLog("agents", "stop unanswered, its lead not told yet", { op: edge.op, why: errorMessage({ error }) })
+    } finally {
+      this.stopTelling.delete(edge.op)
     }
   }
 
@@ -3633,6 +3749,8 @@ export class Agents implements AgentOperations, ConversationChildren {
           !ChildStateSchema.safeParse(row.state).success || row.state.kind === "queued")
         return this.missedStanding(edge, `The cloud owner could not confirm this Fin under its parent. Use agents_read with child ${edge.child} and view saved for the parent’s records.`)
       const current = this.store()?.edges().of(edge.child)
+      // The machine is up and holds this Fin: a stop kept for it can be answered now.
+      if (current?.placed?.stop && current.op === edge.op) this.stopHeard(current)
       if (!current?.placed || current.op !== edge.op || current.closedAt !== undefined || current.placed.stop ||
           (current.placed.epoch ?? 1) !== before.get(edge.child) || this.placedSending.has(edge.child) ||
           !newerSaid(current.placed.said, row.said))
@@ -3643,6 +3761,12 @@ export class Agents implements AgentOperations, ConversationChildren {
       if (epoch !== undefined) this.placedStands(strip.child, strip.state.kind === "working" || strip.state.kind === "starting", epoch, strip.said)
     }
     return { children: listed.children.filter(strip => strip.under || before.has(strip.child)) }
+  }
+
+  /** Why a placed Fin its Apex stopped may still run: its machine never answered, so nobody knows. */
+  private unansweredStop(edge: ThreadParent): string | undefined {
+    const stop = this.store()?.edges().of(edge.child)?.placed?.stop
+    return stop?.unanswered === undefined ? undefined : stopUnansweredWords(edge, stop)
   }
 
   private missedStanding(edge: ThreadParent, why: string) {
@@ -3698,6 +3822,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const edge = this.store()!.edges().of(child)
     if (!standing || !edge?.placed) return
     const epoch = edge.placed.epoch ?? 1
+    this.stopHeard(edge)
     // A queued cloud update can outlive a stop or a new message. It must describe this exact turn.
     if (edge.placed.target.kind === "cloud" && (standing.heard !== epoch || edge.placed.stop || edge.closedAt !== undefined)) return
     const machine = place?.kind === "cloud" ? { name: place.machine, generation: place.generation } : undefined
@@ -4001,7 +4126,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       const listed = await this.listAway(apex, edge, { ...(input.scope === "tree" && { scope: "tree" as const }) })
       if ("unconfirmed" in listed) {
         const held = strips.find(strip => strip.child === edge.child)
-        if (held && (edge.placed?.target.kind === "cloud" || edge.placed?.moving)) held.unconfirmed = listed.unconfirmed
+        if (held && (edge.placed?.target.kind === "cloud" || edge.placed?.moving)) held.unconfirmed = this.unansweredStop(edge) ?? listed.unconfirmed
         return
       }
       for (const strip of listed.children) {
@@ -4037,9 +4162,9 @@ export class Agents implements AgentOperations, ConversationChildren {
       // Two cached readings disagree. Neither identifies a turn that ended, so keep its budget slot.
       const missed = this.unconfirmedCloud.get(edge.child)
       const unconfirmed = edge.placed?.target.kind === "cloud" && state.kind === "working" && (
-        missed?.epoch === (edge.placed.epoch ?? 1) ? missed.why :
+        this.unansweredStop(edge) ?? (missed?.epoch === (edge.placed.epoch ?? 1) ? missed.why :
         edge.placed.unconfirmedAt === (edge.placed.epoch ?? 1) ? "The last check could not confirm this Fin. List it again to check its owner without waking it." :
-        !cloud?.unavailable && cloud?.running === 0 ? "The account last reported no running machines." : undefined
+        !cloud?.unavailable && cloud?.running === 0 ? "The account last reported no running machines." : undefined)
       )
       fins.push({
         ...(unconfirmed && { unconfirmed: `Last known working. ${unconfirmed}` }),
@@ -5367,7 +5492,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       return outcome === true ? { stopped: [shown] } : { stopped: [], pending: [{ name: shown, why: outcome }] }
     }
     if (one?.placed) {
-      const ended = await this.stopAway(apex, one, why)
+      const ended = await this.stopAway(apex, this.stopAnew(one, why), why)
       if ("refused" in ended) return ended
       return "pending" in ended ? { stopped: [], pending: [{ name: one.name, why: ended.pending }] } : { stopped: ended.stopped ? [one.name] : [] }
     }
@@ -5389,7 +5514,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
     for (const edge of targets) {
       if (edge.placed) {
-        const ended = await this.stopAway(apex, edge, why)
+        const ended = await this.stopAway(apex, this.stopAnew(edge, why), why)
         if ("pending" in ended) pending.push({ name: edge.name, why: ended.pending })
         else if ("refused" in ended) hostWarn("agents", "a Fin placed elsewhere wouldn't stop; it goes on there", { op: edge.op, refused: ended.refused, why: ended.why })
         else if (ended.stopped) stopped.add(edge.name)
@@ -5743,6 +5868,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.cutChecks.clear()
     this.stopRoomWatch()
     this.stopFinishedSweep()
+    this.stopStopsWatch()
     this.stopPullWatch()
     this.turnWaits.stop()
     for (const cancel of this.unanswered.values()) cancel()
@@ -6040,7 +6166,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!store || !this.places || this.stopped) return
     this.places.linked()
     if (store.edges().all.some((edge) => edge.remote?.source)) void this.deps.tree?.loadConsent?.().then(() => this.places?.linked())
-    this.retryStops()
+    this.retryStops(true)
     const placed = store.edges().all.filter((edge) => edge.placed)
     for (const edge of placed) this.recordPlaced(edge.child, "now")
     void this.reconcilePlaced(placed, true)
@@ -7449,7 +7575,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     // ask that waited for it goes now.
     const store = this.store()
     if (!store || !this.places?.relays() || this.stopped) return
-    this.retryStops()
+    this.retryStops(true)
     for (const edge of store.edges().all) if (edge.placed) this.recordPlaced(edge.child, "now")
   }
 
@@ -7536,7 +7662,8 @@ export class Agents implements AgentOperations, ConversationChildren {
   /**
    * Stops a Fin placed elsewhere, where it runs (`mako:agents-stop`): once its device says it stopped, the delegation
    * closes here too, with why. A device that can't be reached is said, and nothing closes: the stop is kept on the
-   * Fin's edge and sent once that device answers (`retryStops`), unless its Apex sends the Fin on first.
+   * Fin's edge and sent once that device answers (`retryStops`), unless its Apex sends the Fin on first. A cloud
+   * machine that hasn't answered within `STOP_ANSWER_BY_MS` is given up on, and its Apex told.
    */
   private async stopAway(apex: Apex, edge: ThreadParent, why: string): Promise<{ stopped: boolean } | { pending: string } | AgentRefused> {
     const { answer, epoch } = await this.touchPlaced<Exclude<AgentsStopResult, AgentRefused>>(apex, edge, "mako:agents-stop", { child: edge.child, reason: why }, "stop")
@@ -7545,15 +7672,35 @@ export class Agents implements AgentOperations, ConversationChildren {
       // Its device answered that it won't: there's nothing to keep.
       if (answer.refused !== "place-unavailable" && answer.refused !== "unavailable") return { refused: answer.refused, why: answer.why }
       const name = edge.placed ? placeName(edge.placed.target) : "its device"
+      const kept = store.edges().of(edge.child)?.placed?.stop
+      const cloud = edge.placed?.target.kind === "cloud"
+      const pending = { pending: `${name} can't be reached now, so ${edge.name} isn't stopped yet and may be at work there. The stop is kept: it goes once ${name} answers${cloud ? ", and if nobody there does within the hour you're told" : ""}. ${answer.why}` }
+      // Its Apex sent it on while this was on its way: the stop is over.
+      if (edge.placed?.stop && !kept) return pending
+      const stop = kept ?? { at: this.now(), why: why.slice(0, 2_000) }
       // A retry while the owner is away must not rewrite the same edge and invalidate the Session inventory.
-      if (!edge.placed?.stop) {
-        store.keepPlaced(edge.child, { stop: { at: this.now(), why: why.slice(0, 2_000) } })
+      if (!kept) {
+        store.keepPlaced(edge.child, { stop })
         hostLog("agents", "stop kept", { op: edge.op, child: edge.child, place: edge.asked.place ?? "", refused: answer.refused })
       }
-      return { pending: `${name} can't be reached now, so ${edge.name} isn't stopped yet and may be at work there. The stop is kept: it goes once ${name} answers. ${answer.why}` }
+      const missed = edge.placed && this.missedStop(edge.op, edge.placed.target)
+      if (missed && stop.unanswered === undefined && this.now() - stop.at >= STOP_ANSWER_BY_MS) {
+        const given = store.keepPlaced(edge.child, { stop: { ...stop, unanswered: this.now() } })
+        hostWarn("agents", "a cloud machine never answered a stop; it isn't sent again until that machine is heard from", { op: edge.op, child: edge.child, asked: new Date(stop.at).toISOString(), refused: answer.refused })
+        this.stopMisses.delete(edge.op)
+        this.forget(edge.parent)
+        if (given) {
+          this.childMoved(given, false)
+          void this.tellStopUnanswered(given)
+        }
+        // The place it held in the cloud is free.
+        void this.drain()
+      }
+      return pending
     }
     const shut = edge.closedAt === undefined ? store.keepEdge({ ...edge, closedAt: this.now(), closedReason: stopReason(why) }) : edge
     const closed = store.keepPlaced(edge.child, { working: false, epoch, stop: undefined }) ?? shut
+    this.stopMisses.delete(edge.op)
     hostLog("agents", "end", { op: edge.op, child: edge.child, outcome: "stopped", why, place: edge.asked.place ?? "" })
     this.forget(edge.parent)
     this.childMoved(closed, false)
@@ -9351,13 +9498,13 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   /**
    * In the cloud, the account's own count of its machines running is the word, with those of this device's Fins it
-   * hasn't counted yet. A cloud Fin whose machine could no longer confirm it isn't one of them: five whose machines had
+   * hasn't counted yet. A cloud Fin whose machine could no longer confirm it, or never answered its stop, isn't one of them: five whose machines had
    * long been asleep held five of a plan's eight places here for a week (2026-12-20).
    */
   private finsWorking(where: string): number {
     const cloud = where === "cloud"
     const at = (this.store()?.edges().all ?? []).filter((edge) => placeOf(edge.asked.place) === where && this.occupies(edge) &&
-      !(cloud && edge.placed && edge.placed.unconfirmedAt === (edge.placed.epoch ?? 1))).length
+      !(cloud && edge.placed && (edge.placed.unconfirmedAt === (edge.placed.epoch ?? 1) || edge.placed.stop?.unanswered !== undefined))).length
     return Math.max(at, cloud ? this.deps.cloudLimits?.().running ?? 0 : 0) + this.unwritten((launch) => launch.where === where)
   }
 
@@ -9462,7 +9609,6 @@ export class Agents implements AgentOperations, ConversationChildren {
   private async askRooms(): Promise<void> {
     const places = this.places
     if (!places) return
-    this.retryStops()
     const waiting = new Map<string, PlaceTarget>()
     for (const spawn of this.store()?.queuedSpawns() ?? []) {
       const queued = parseQueued(spawn)
