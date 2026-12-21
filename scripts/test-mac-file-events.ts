@@ -64,7 +64,7 @@ try {
   assert.ok(first.has(join(root, "src", "kept.ts"), "create") && second.has(join(root, "src", "kept.ts"), "create"), "watches of one folder share what it hears")
   assert.ok(first.has(join(root, "src", "brief.ts"), "delete"), "a file already gone is said to be gone")
   assert.ok(first.has(join(root, "packages", "a", "node_modules"), "create"), "a quiet folder's own coming is heard, so a watch can exclude it")
-  assert.deepEqual(first.all.filter((event) => event.path.includes("node_modules/")), [], "nothing inside a quiet folder is")
+  assert.deepEqual(first.all.filter((event) => event.path.includes("node_modules/") || event.path === join(root, "node_modules")), [], "nothing inside a quiet folder is, nor an excluded one itself")
 
   two.unsubscribe()
   const before = second.all.length
@@ -85,7 +85,7 @@ try {
   }
   assert.ok(past.complete)
   assert.ok(past.paths.includes(join(root, "src", "kept.ts")) && past.paths.includes(join(root, "src", "brief.ts")), "a file made and deleted since is named too")
-  assert.equal(past.paths.some((path) => path.startsWith(join(root, "node_modules", "left-pad"))), false)
+  assert.equal(past.paths.some((path) => path.startsWith(join(root, "node_modules"))), false)
   assert.equal(new Set(past.paths).size, past.paths.length, "each path once")
 
   // Replaced by another folder of its name, the root is heard from then on; what changed at the swap isn't known.

@@ -12,7 +12,7 @@
 // bytes.
 //
 //   in   'S' id root n excluded... m quiet...   hear changes under root. `excluded` paths (at most eight) are left out
-//                                               by the system itself, there now or not; a path inside a folder named one
+//                                               by the system itself, there now or not, themselves too; a path inside a folder named one
 //                                               of `quiet`, at any depth, is left out here, but not that folder's own
 //   in   'U' id                                 stop hearing them
 //   in   'M' id                                 where the history stands
@@ -246,6 +246,13 @@ static void closeStream(FSEventStreamRef stream) {
   FSEventStreamRelease(stream);
 }
 
+/// Whether `path` is one of the folders left out: the system says nothing inside one, but still that it came or changed.
+static bool isExcluded(const Strings *excluded, const char *path) {
+  for (uint32_t index = 0; index < excluded->count; index++)
+    if (!strcmp(excluded->items[index], path)) return true;
+  return false;
+}
+
 static uint8_t dropReason(FSEventStreamEventFlags flags) {
   return flags & kFSEventStreamEventFlagUserDropped ? 'c' : flags & kFSEventStreamEventFlagKernelDropped ? 'k' : 'e';
 }
@@ -294,7 +301,7 @@ static void heardLive(ConstFSEventStreamRef stream, void *context, size_t count,
   for (size_t index = 0; index < count; index++) {
     if (flags[index] & kFSEventStreamEventFlagRootChanged) watch->rootMoved = true;
     if (flags[index] & kFSEventStreamEventFlagMustScanSubDirs) watch->dropped = dropReason(flags[index]);
-    if (!(flags[index] & CHANGED) || insideQuiet(watch, paths[index])) continue;
+    if (!(flags[index] & CHANGED) || isExcluded(&watch->excluded, paths[index]) || insideQuiet(watch, paths[index])) continue;
     addPath(&watch->pending, paths[index], flags[index]);
   }
   if (watch->pending.count > MOST_PENDING) {
@@ -443,7 +450,7 @@ static void heardPast(ConstFSEventStreamRef stream, void *context, size_t count,
       read->done = true;
       break;
     }
-    if (flags[index] & CHANGED) addPath(&read->paths, paths[index], flags[index]);
+    if ((flags[index] & CHANGED) && !isExcluded(&read->excluded, paths[index])) addPath(&read->paths, paths[index], flags[index]);
   }
   if (read->done) dispatch_async(read->queue, ^{ finishReading(read); });
 }

@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
 import { existsSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { writeChildInput } from "@mako/sessions/child-input"
 import { MAX_EXCLUDED, type DropReason, type WatchEvent } from "../contracts/watcher-child.js"
 
 /*
@@ -59,7 +60,8 @@ const KINDS = new Map<number, WatchEvent["type"]>([[0x63, "create"], [0x75, "upd
 const REASONS = new Map<number, DropReason>([[0x63, "client"], [0x6b, "kernel"], [0x65, "coalesced"]])
 
 /** A request's frame, as `main.c` reads it. */
-function frame(kind: string, id: number, parts: readonly (string | readonly string[])[] = []): Buffer {
+type Part = { text: string } | { texts: readonly string[] }
+function frame(kind: string, id: number, ...parts: readonly Part[]): Buffer {
   const pieces: Buffer[] = []
   const number = (value: number) => {
     const bytes = Buffer.alloc(4)
@@ -72,10 +74,10 @@ function frame(kind: string, id: number, parts: readonly (string | readonly stri
     pieces.push(bytes)
   }
   for (const part of parts) {
-    if (typeof part === "string") text(part)
+    if ("text" in part) text(part.text)
     else {
-      number(part.length)
-      part.forEach(text)
+      number(part.texts.length)
+      part.texts.forEach(text)
     }
   }
   const body = Buffer.concat(pieces)
@@ -120,6 +122,11 @@ interface HistoryRead {
   reject(error: Error): void
 }
 
+/** Started here rather than through the host's scope: it belongs to the watcher child, and goes when the child's end closes its input. */
+function startHelper(helper: string): ChildProcessWithoutNullStreams {
+  return spawn(helper, [], { stdio: ["pipe", "pipe", "pipe"] })
+}
+
 /** The helper, running: every watch and read of history of one watcher child. */
 export class MacFileEvents {
   private readonly child: ChildProcessWithoutNullStreams
@@ -134,10 +141,9 @@ export class MacFileEvents {
 
   /** `ended`: the helper stopped by itself, so nothing here is heard any more. */
   constructor(helper: string, ended: () => void) {
-    this.child = spawn(helper, [], { stdio: ["pipe", "pipe", "pipe"] })
+    this.child = startHelper(helper)
     this.child.stdout.on("data", (chunk: Buffer) => this.received(chunk))
     this.child.stderr.pipe(process.stderr)
-    this.child.stdin.on("error", () => {})
     const stop = (error: Error) => {
       if (this.failed) return
       this.failed = error
@@ -160,14 +166,14 @@ export class MacFileEvents {
       shared = { id: ++this.next, listeners: new Set(), ready, settle }
       this.watches.set(key, shared)
       this.byId.set(shared.id, { key, shared })
-      this.child.stdin.write(frame("S", shared.id, [folder, quiet.folders, quiet.names]))
+      this.send(frame("S", shared.id, { text: folder }, { texts: quiet.folders }, { texts: quiet.names }))
     }
     const watch = shared
     watch.listeners.add(listener)
     const unsubscribe = () => {
       if (!watch.listeners.delete(listener) || watch.listeners.size || !this.byId.has(watch.id)) return
       this.forget(watch.id)
-      this.child.stdin.write(frame("U", watch.id))
+      this.send(frame("U", watch.id))
     }
     try {
       await watch.ready
@@ -190,13 +196,18 @@ export class MacFileEvents {
   since(folder: string, event: string, excluded: readonly string[]): Promise<{ paths: string[]; complete: boolean }> {
     return this.ask((id, resolve, reject) => {
       this.reads.set(id, { paths: [], resolve, reject })
-      return frame("H", id, [folder, event, excluded])
+      return frame("H", id, { text: folder }, { text: event }, { texts: excluded })
     })
+  }
+
+  /** A helper that's gone fails what waits on it by its exit, not by each write. */
+  private send(request: Buffer): void {
+    void writeChildInput(this.child, request).catch(() => {})
   }
 
   private ask<T>(request: (id: number, resolve: (value: T) => void, reject: (error: Error) => void) => Buffer): Promise<T> {
     if (this.failed) return Promise.reject(this.failed)
-    return new Promise((resolve, reject) => this.child.stdin.write(request(++this.next, resolve, reject)))
+    return new Promise((resolve, reject) => this.send(request(++this.next, resolve, reject)))
   }
 
   private forget(id: number): void {
@@ -240,17 +251,17 @@ export class MacFileEvents {
       case "E": {
         if (!watch) return
         const events = Array.from({ length: fields.number() }, (): WatchEvent => ({ type: KINDS.get(fields.byte()) ?? "update", path: fields.text() }))
-        for (const listener of [...watch.listeners]) listener.events(events)
+        for (const listener of watch.listeners) listener.events(events)
         return
       }
       case "D": {
         const reason = REASONS.get(fields.byte())
-        for (const listener of [...watch?.listeners ?? []]) listener.dropped(reason)
+        for (const listener of watch?.listeners ?? []) listener.dropped(reason)
         return
       }
       case "G":
         this.forget(id)
-        for (const listener of [...watch?.listeners ?? []]) listener.gone()
+        for (const listener of watch?.listeners ?? []) listener.gone()
         return
       case "M": {
         const asked = this.marks.get(id)
