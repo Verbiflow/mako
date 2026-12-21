@@ -722,6 +722,7 @@ export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers 
     whose: workspaces.whoseApp,
     ...(onMac() && deps.watch && { linkWrites: new LinkWrites(deps.watch) }),
     owner: workspaces.appOwner,
+    ...(workspaces.keptServers && { servers: workspaces.keptServers }),
   }) : undefined
   // One look at every app for every window, pushed when it changes, with the trace and each running copy's memory peak
   // (toward its project's "about N at once") on the same looks.
@@ -755,6 +756,7 @@ export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers 
   if (sampler) sampling.sampler = sampler
   if (sampler && processes) {
     processes.onChange(() => sampler.changed())
+    workspaces.keptServers?.onChange(() => sampler.changed())
     const tick = async () => { outputHints?.reconcile(); await sampler.tick() }
     deps.jobs.every("sample thread apps", SAMPLER_TICK_MS, tick, { needs: [appsWatched] })
     deps.jobs.every("trace and measure running thread apps", SAMPLER_UNWATCHED_MS, tick, { needs: [appsRunning] })

@@ -5854,7 +5854,7 @@ const inputs = {
   "mako:thread-app-restart": () => z.tuple([z.string(), z.string().optional()]),
   "mako:thread-app-room": () => z.tuple([]),
   "mako:thread-app-start": () => z.tuple([z.string(), z.string().optional()]),
-  "mako:thread-app-stop": () => z.tuple([z.string()]),
+  "mako:thread-app-stop": () => z.tuple([z.string(), z.string().optional()]),
   "mako:thread-app-stop-apps": () => z.tuple([z.array(z.string())]),
   "mako:thread-app-take-turn": () =>
     z.tuple([z.string(), z.string().optional()]),

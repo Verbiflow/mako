@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
-import type { ChildProcess } from "node:child_process"
+import { execFileSync, type ChildProcess } from "node:child_process"
+import { randomUUID } from "node:crypto"
 import { once } from "node:events"
 import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync, cpSync, mkdirSync } from "node:fs"
 import { createServer } from "node:net"
@@ -13,7 +14,13 @@ import { PROVIDER_MARK } from "@mako/host/base/host-environment"
 import { HostStopping } from "@mako/host/base/host-stopping"
 import type { Row } from "@mako/host/base/process-table"
 import { closeProviderProcess, spawnProviderProcess } from "@mako/host/harnesses/provider-process"
+import { Git } from "@mako/git"
+import { AppKeySchema, type ThreadEnvironment } from "@mako/host/contracts/thread-environments"
+import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
+import { TraceRefresh } from "@mako/host/workspaces/app-probe"
+import { environmentTools } from "@mako/host/workspaces/environment-tools"
 import { KeptServers, serverName } from "@mako/host/workspaces/kept-servers"
+import { ThreadProcesses } from "@mako/host/workspaces/thread-processes"
 
 /**
  * A server an agent left running with `nohup … &` outlives the harness it was started from, and nothing else it left
@@ -272,6 +279,64 @@ process.stdin.resume().on("end", () => process.exit(0))
     assert.deepEqual(await servers.running(), [])
     assert.equal(serverName(""), "A server")
     console.log("PASS: unused for hours it ends, in use it stays, and it's known by its own processes once its script is gone")
+  }
+
+  {
+    // What agents and the desk see of them, in a project with no recipe.
+    const project = join(root, "project")
+    mkdirSync(project)
+    execFileSync("git", ["init", "-q", "-b", "main"], { cwd: project })
+    const thread = ThreadIdSchema.parse(randomUUID())
+    const other = randomUUID()
+    const app = AppKeySchema.parse(thread)
+    const environment: ThreadEnvironment = { app, thread, host: "shop.thread.localhost", port: 24_000, ports: 10, dataDir: join(root, "app-data") }
+    const now = Date.now()
+    const row = (pid: number): Row => ({ pid, ppid: 1, pgid: pid, rssKb: 2_048, startedMs: now, command: "" })
+    let rows = [row(process.pid), row(4_100_001), row(4_100_002)]
+    const servers = kept("seen", {
+      table: async () => rows,
+      sockets: async () => ({ listening: new Map([[4_100_001, [5173]], [4_100_002, [8000]]]), used: new Set() }),
+      describe: async (pids) => new Map(pids.map((pid) => [pid, { command: pid === 4_100_001 ? "npm run dev" : "python3 -m http.server 8000", folder: project }])),
+      kill: (pid) => { rows = rows.filter((each) => each.pid !== pid) },
+    })
+    await servers.keep({ owner: { thread, session: "S", since: now }, left: [row(4_100_001)], rows })
+    await servers.keep({ owner: { thread: other, session: "S2", since: now }, left: [row(4_100_002)], rows })
+    const mine = `server-4100001-${now}`
+    const theirs = `server-4100002-${now}`
+    const tools = environmentTools({
+      git: new Git(),
+      cwd: () => project,
+      environment: async () => environment,
+      launchedWith: () => environment,
+      folder: async () => ({ project: "shop", root: project, checkout: project, app, environment }),
+      processes: new ThreadProcesses({ root: join(root, "apps"), listening: async () => false, containers: async () => undefined }),
+      traces: new TraceRefresh(),
+      owner: (key) => ({ id: key, title: key === app ? "Fix the shop" : "Another job" }),
+      servers,
+    })
+    const status = await tools.status("c")
+    assert.match(status, new RegExp(`${mine}: .*npm run dev on port 5173; up since .*app_stop with this name`, "s"))
+    assert.match(status, new RegExp(`${theirs}: .*python3 -m http.server 8000 on port 8000; .*started by the Thread .*Another job.*leave it alone`, "s"))
+    const view = await tools.desk.view(project)
+    assert.equal(view.kind, "none")
+    assert.deepEqual(view.servers?.map(({ id, command, ports, thread: title, address }) => ({ id, command, ports, title, address })), [
+      { id: mine, command: "npm run dev", ports: [5173], title: "Fix the shop", address: { host: "localhost", port: 5173 } },
+      { id: theirs, command: "python3 -m http.server 8000", ports: [8000], title: "Another job", address: { host: "localhost", port: 8000 } },
+    ])
+    const look = await tools.look()
+    assert.ok(look.alive && look.signature.includes(mine), "windows hear one come and go")
+    const room = await tools.desk.room()
+    assert.deepEqual(room.apps.map(({ app: id, kind, runs, port }) => ({ id, kind, runs, port })), [
+      { id: mine, kind: "server", runs: ["npm run dev"], port: 5173 },
+      { id: theirs, kind: "server", runs: ["python3 -m http.server 8000"], port: 8000 },
+    ])
+    assert.match(await tools.stop("c", [theirs]), /Another Thread's agent started/)
+    assert.equal(rows.length, 3, "an agent never stops another Thread's")
+    assert.match(await tools.stop("c", [mine]), /^Stopped npm run dev/)
+    await tools.desk.stopApps([theirs])
+    assert.equal(rows.length, 1, "the person's Stop ends any")
+    assert.equal((await tools.desk.view(project)).servers, undefined)
+    console.log("PASS: app_status, the desk's app and the Room list what was left running, and Stop ends it, an agent's only its own Thread's")
   }
 } finally {
   for (const child of spawned) if (child.pid && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL")

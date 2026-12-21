@@ -4,14 +4,15 @@ import { lstat, readlink, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import { basename, join } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
-import { probeApp, probeText, type ProbeInput, type TraceRefresh } from "./app-probe.js"
+import { inside, probeApp, probeText, type ProbeInput, type TraceRefresh } from "./app-probe.js"
+import { isServerId, type KeptServers, type RunningServer } from "./kept-servers.js"
 import { z } from "zod"
 import { childProcessEnv } from "../base/child-environment.js"
 import { onWindows } from "../base/platform.js"
 import { applyControlEnvironment } from "../base/control-launch.js"
 import { AppKeySchema, type AppKey, type ThreadEnvironment } from "../contracts/thread-environments.js"
 import { THREAD_PORT_COUNT, THREAD_PORT_FIRST } from "../contracts/thread-environments.js"
-import type { AppActionOutcome, AppCheckStepView, AppCheckView, AppMark, AppOutputChunk, AppOutputCursor, AppOutputKey, AppProbeView, AppProcessView, RoomApp, RoomFit, RoomView, SetupProgress, SetupStep, ThreadAppView } from "../contracts/thread-app.js"
+import type { AppActionOutcome, AppCheckStepView, AppCheckView, AppMark, AppOutputChunk, AppOutputCursor, AppOutputKey, AppProbeView, AppProcessView, KeptServerView, RoomApp, RoomFit, RoomView, SetupProgress, SetupStep, ThreadAppView } from "../contracts/thread-app.js"
 import type { ProjectAppSetup, ProjectRecipeState, RecipeProcessView, RecipeProofSummary, RecipeVersionView, RecipeView } from "../contracts/project-app.js"
 import { applyThreadEnvironment, type FolderApp } from "./thread-environment.js"
 import type { ProjectVariables } from "./project-variables.js"
@@ -185,6 +186,8 @@ interface Deps {
   whose?(app: AppKey): string | undefined
   /** The Worktree Thread whose app it is, for the Room. */
   owner?(app: AppKey): { id: string; title: string } | undefined
+  /** The servers agents left running by hand (`KeptServers`), listed beside each app. */
+  servers?: Pick<KeptServers, "running" | "measured" | "stop">
   pressure?: () => Promise<MemoryPressure>
   /** Hears what is written into the main checkout through a worktree's links while its app runs; without it, nothing is said of it. */
   linkWrites?: LinkWrites
@@ -887,7 +890,35 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     }
     return { gone: leftovers.flatMap((entry) => gone.has(entry.pid) ? [{ ...entry, ms: gone.get(entry.pid)! }] : []), stayed, waited: Date.now() - began }
   }
-  const stop = async (conversationId: string, names?: string[]) => {
+  /** The servers this Thread's agents left running by hand, each by the name app_stop takes; undefined with none. */
+  const leftRunning = async (environment: ThreadEnvironment, checkout: string, now: number) => {
+    const servers = serversAt(await deps.servers?.running().catch(() => []) ?? [], environment.app, checkout)
+    if (!servers.length) return undefined
+    return Object.fromEntries(servers.map((server) => [server.id, [
+      `${server.command} on port ${server.ports.join(", ")}`,
+      `up since ${when(server.startedAt, now)}`,
+      server.thread === (environment.thread ?? environment.app) ? "this Thread's agent started it by hand, and app_stop with this name in processes stops it" : `started by ${serverThread(server)?.title ? `the Thread "${serverThread(server)!.title}"` : "another Thread"}: leave it alone`,
+    ].join("; ")]))
+  }
+  /** Stops this Thread's own servers of those names, and says so of each. */
+  const stopServers = async (conversationId: string, ids: string[]): Promise<string[]> => {
+    const { environment } = await context(conversationId)
+    const running = await deps.servers?.running() ?? []
+    return Promise.all(ids.map(async (id) => {
+      const server = running.find((each) => each.id === id)
+      if (!server) return `${id} isn't running.`
+      if (server.thread !== (environment.thread ?? environment.app)) return `Another Thread's agent started ${id}, so it stays up: ask the user before stopping it.`
+      await deps.servers?.stop(id, "its Thread's agent stopped it")
+      return `Stopped ${server.command} (${id}).`
+    }))
+  }
+  const stop = async (conversationId: string, asked?: string[]): Promise<string> => {
+    const servers = asked?.filter(isServerId) ?? []
+    if (!servers.length) return stopApp(conversationId, asked)
+    const names = asked!.filter((name) => !isServerId(name))
+    return [...await stopServers(conversationId, servers), ...names.length ? [await stopApp(conversationId, names)] : []].join("\n")
+  }
+  const stopApp = async (conversationId: string, names?: string[]) => {
     const current = await context(conversationId)
     const { were, inLine, leftovers } = await stopIn(current, names)
     const { gone, stayed, waited } = await leaving(current, leftovers)
@@ -1265,9 +1296,27 @@ export function environmentTools(deps: Deps): EnvironmentTools {
       : "waiting"
     return { recipe: "done", app, checks: checkStep }
   }
+  /** A server's own Thread, by its title. */
+  const serverThread = (server: RunningServer) => {
+    const thread = AppKeySchema.safeParse(server.thread)
+    return thread.success ? deps.owner?.(thread.data) : undefined
+  }
+  /** Those of the servers agents left running that a checkout's Threads started: a Worktree Thread's own, or any at work in the folder. */
+  const serversAt = (servers: readonly RunningServer[], app: AppKey, checkout: string) =>
+    servers.filter((server) => server.thread === app || inside(server.folder, checkout))
   const deskView = async (cwd: string, target?: string): Promise<ThreadAppView> => {
     if (!deps.folder) throw new Error("This Mako can't run apps from the desk.")
     const found = await deps.folder(cwd, false)
+    const [view, running] = await Promise.all([appView(found, target), deps.servers?.running().catch(() => []) ?? []])
+    const own = serversAt(running, found.app, found.checkout)
+    if (!own.length || !deps.servers) return view
+    const measured = await deps.servers.measured(own)
+    return { ...view, servers: own.map((server): KeptServerView => {
+      const thread = serverThread(server)?.title
+      return { id: server.id, command: server.command, ports: server.ports, startedAt: server.startedAt, memoryBytes: measured.get(server.id) ?? server.memoryBytes, ...thread && { thread }, address: { host: "localhost", port: server.ports[0]! } }
+    }) }
+  }
+  const appView = async (found: FolderApp, target?: string): Promise<ThreadAppView> => {
     const environment = found.environment ?? placeholder(found.app)
     let read: Read
     try {
@@ -1870,13 +1919,33 @@ export function environmentTools(deps: Deps): EnvironmentTools {
         const running = apps.filter((entry) => entry.project?.root === root && entry.kind !== "spare" && entry.state === "running").length
         return { root, name, estimate: await fitOf(root, look?.freeBytes, running, look?.containerRuntime) }
       }))
+      for (const server of await deps.servers?.running().catch(() => []) ?? []) {
+        const root = server.folder && await rootOf(server.folder)
+        const thread = serverThread(server)
+        apps.push({
+          app: server.id,
+          kind: "server",
+          state: "running",
+          ...server.folder && { checkout: server.folder },
+          ...root && { project: { root, name: basename(root) } },
+          ...thread && { thread },
+          runs: [server.command],
+          port: server.ports[0]!,
+          memoryBytes: server.memoryBytes,
+          upAt: server.startedAt,
+          usedAt: server.usedAt,
+        })
+      }
       const view: RoomView = { at: (deps.now ?? Date.now)(), pressure: level, apps, fits, marks: marksFrom(overview) }
       if (look?.freeBytes !== undefined) view.freeBytes = look.freeBytes
       if (look?.totalBytes !== undefined) view.totalBytes = look.totalBytes
       if (look?.containerRuntime) view.containerRuntime = look.containerRuntime
       return view
     },
-    async stopApps(keys) {
+    async stopApps(all) {
+      const servers = all.filter(isServerId)
+      const keys = all.filter((key) => !isServerId(key))
+      await Promise.all(servers.map((server) => deps.servers?.stop(server, "the person stopped it")))
       const apps = keys.map((key) => {
         const app = AppKeySchema.safeParse(key)
         if (!app.success) throw new Error(`${key} isn't an app Mako runs.`)
@@ -1897,14 +1966,14 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     },
   }
   const look = async (): Promise<AppsLook> => {
-    const overview = await deps.processes.overview()
+    const [overview, servers] = await Promise.all([deps.processes.overview(), deps.servers?.running().catch(() => []) ?? []])
     const up = (kind: string) => kind === "running" || kind === "starting"
     const marks = marksFrom(overview)
     return {
       marks,
-      signature: JSON.stringify([marks, overview.map((entry) => [entry.app, entry.upAt, entry.runs.map((run) => [run.kind, run.name, run.state, run.startedAt])])]),
+      signature: JSON.stringify([marks, servers.map((server) => server.id), overview.map((entry) => [entry.app, entry.upAt, entry.runs.map((run) => [run.kind, run.name, run.state, run.startedAt])])]),
       settling: marks.some((mark) => mark.state === "starting") || overview.some((entry) => entry.runs.some((run) => run.kind !== "process" && up(run.state.kind))),
-      alive: overview.some((entry) => entry.runs.some((run) => up(run.state.kind))),
+      alive: servers.length > 0 || overview.some((entry) => entry.runs.some((run) => up(run.state.kind))),
     }
   }
   return {
@@ -1974,6 +2043,7 @@ export function environmentTools(deps: Deps): EnvironmentTools {
           ...runs.filter((entry) => entry.kind === "process" && !processNames.includes(entry.name))
             .map((entry) => [entry.name, `${processLine(entry.port, entry, now)}; no longer in the recipe (it ran ${entry.command}), and app_stop with its name stops it`]),
         ]),
+        leftRunning: await leftRunning(environment, checkout, now),
         prepare: read.kind === "ready" && read.recipe.prepare.length ? await prepareSummary(read.recipe, checkout) : undefined,
         packages: await packagesSummary(read, checkout),
         shared: await sharedSummary(read, checkout),
@@ -2058,6 +2128,11 @@ export function environmentTools(deps: Deps): EnvironmentTools {
       const { environment } = await context(conversationId)
       const owner = await deps.processes.portOwner(port)
       if (!owner) return localWords(`Nothing on this Mac listens on port ${port}.`)
+      const server = owner.app ? undefined : (await deps.servers?.running().catch(() => []))?.find((each) => each.pids.includes(owner.pid))
+      if (server)
+        return server.thread === (environment.thread ?? environment.app)
+          ? `Port ${port} belongs to this Thread: its agent left ${server.command} running (pid ${owner.pid}). app_stop with processes ["${server.id}"] stops it.`
+          : `Port ${port} belongs to ${serverThread(server)?.title ? `the Thread "${serverThread(server)!.title}"` : "another Thread"}, whose agent left ${server.command} running (pid ${owner.pid}). Leave it alone and tell the user.`
       return deps.processes.describeHolder(port, environment.app)
     },
     save,
@@ -2640,7 +2715,7 @@ async function reply(work: () => Promise<string>) {
  */
 export function registerEnvironmentTools(server: McpServer, tools: EnvironmentTools, conversationId: () => string): void {
   const names = z.object({
-    processes: z.array(z.string().min(1).max(32)).max(20).optional().describe("The recipe's process names; all of them when left out."),
+    processes: z.array(z.string().min(1).max(32)).max(20).optional().describe("The recipe's process names, all of them when left out, or a server's from app_status's leftRunning."),
   }).strict()
   const aimed = z.object({
     processes: z.array(z.string().min(1).max(32)).max(20).optional().describe("The recipe's process names; when left out, the target's, or the first target's, or all of them if the recipe has no targets."),

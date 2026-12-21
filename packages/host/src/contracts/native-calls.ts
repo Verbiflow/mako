@@ -333,6 +333,9 @@ const SERVERS = new Map<string, (args: string[]) => boolean>([
   ["webpack-dev-server", () => true],
 ])
 
+/** How long a server started by hand lasts (`KeptServers`): on Windows everything a harness started ends with it. */
+const LEFT_SERVER = "Mako closes this Session's idle process, which can be soon after your turn, and what runs under it ends then. A server you leave running with nohup and & stays up while this Thread is open, once it listens on a port you chose (never on Windows); app_status lists it."
+
 /** A dev server or app start: `npm run dev`, `vite`, `next dev`, `wrangler dev`, `electron .`, through `npx` or not. */
 function serverStart(argv: string[]): boolean {
   let words = argv
@@ -611,8 +614,8 @@ function segmentFinding(thread: CallThread, segment: ShellSegment, line: ShellLi
     if (recipe?.kind === "ready")
       return { kind: "warn", family: "app", rule: "dev-server", message: `Call ${exactCall(n, "app_start")} instead: it starts this Thread's app from the project's recipe${recipe.processes.length ? ` (${recipe.processes.join(", ")})` : ""} on the Thread's own ports and keeps it running past your turn; ${exactCall(n, "app_logs", { process: recipe.processes[0] ?? "<process>" })} reads its output.` }
     if (recipe?.kind === "none")
-      return { kind: "warn", family: "app", rule: "dev-server-no-recipe", message: `A server started here ends when Mako closes this Session's idle process, which can be soon after your turn. The project has no recipe yet: ${exactCall(n, "recipe_guide")} sets one up so ${exactCall(n, "app_start")} runs the app on this Thread's own ports.` }
-    if (segment.background) return { kind: "warn", family: "background", rule: "background-server", message: `A server left running here ends when Mako closes this Session's idle process, which can be soon after your turn. ${exactCall(n, "app_start")} runs the project's app for this Thread.` }
+      return { kind: "warn", family: "app", rule: "dev-server-no-recipe", message: `${LEFT_SERVER} The project has no recipe yet: ${exactCall(n, "recipe_guide")} sets one up so ${exactCall(n, "app_start")} runs the app on this Thread's own ports.` }
+    if (segment.background) return { kind: "warn", family: "background", rule: "background-server", message: `${LEFT_SERVER} ${exactCall(n, "app_start")} runs the project's app for this Thread, with its output kept and its ports its own.` }
     return undefined
   }
   if ((program === "curl" || program === "wget") && thread.recipe?.kind === "ready" && argv.some(ownApp))
@@ -640,7 +643,7 @@ function segmentFinding(thread: CallThread, segment: ShellSegment, line: ShellLi
   if (thread.builds && thread.builds.holders.length >= thread.builds.slots && heavySuite(program, argv.slice(1)))
     return { kind: "warn", family: "build", rule: "build-slots-full", message: `Every build slot on this machine is in use (${thread.builds.holders.join("; ")}), so a suite run now runs beside them and slows every Fin here. ${n("app_check")} waits its turn for one and starts the moment one frees.` }
   if (segment.background && program !== "sleep" && !line.loop)
-    return { kind: "warn", family: "background", rule: "background", message: `Nobody can read work left running past your turn, and it ends when Mako closes this Session's idle process. ${exactCall(n, "app_start")} runs the project's app, ${exactCall(n, "wait", { on: [{ run: "<command>" }] })} runs a command to its end and wakes you with its output, and ${n("agents_start")} runs work the person can open and that reports back.` }
+    return { kind: "warn", family: "background", rule: "background", message: `Nobody can read work left running past your turn, and unless it's a server it ends when Mako closes this Session's idle process. ${exactCall(n, "app_start")} runs the project's app, ${exactCall(n, "wait", { on: [{ run: "<command>" }] })} runs a command to its end and wakes you with its output, and ${n("agents_start")} runs work the person can open and that reports back.` }
   const seconds = sleepSeconds(argv)
   // In the background it's a timer the harness wakes the agent on, which holds nothing.
   if (seconds !== undefined && seconds >= LONG_SLEEP_S && !line.loop && !segment.background && !timer)

@@ -39,7 +39,7 @@ const ServerSchema = z.lazy(() => z.object({
 }))
 export type KeptServer = z.infer<typeof ServerSchema>
 
-/** One that runs, with what it holds. */
+/** One that runs, with what it holds resident, which counts what its processes share once for each (`measured`). */
 export interface RunningServer extends KeptServer {
   memoryBytes: number
   pids: number[]
@@ -158,6 +158,15 @@ export class KeptServers implements LeftServers {
     return look.servers
   }
 
+  /** What each holds of the machine's memory, by id, where the system says. */
+  async measured(servers: readonly RunningServer[]): Promise<Map<string, number>> {
+    const footprints = await physicalFootprints(servers.flatMap((server) => server.pids))
+    return new Map(servers.flatMap((server) => {
+      const read = server.pids.flatMap((pid) => footprints.get(pid)?.bytes ?? [])
+      return read.length === server.pids.length ? [[server.id, read.reduce((sum, bytes) => sum + bytes, 0)] as const] : []
+    }))
+  }
+
   /** A Thread's agent is at work, which counts as using what it left running. */
   touch(thread: string): void {
     this.#touched.set(thread, this.#now())
@@ -223,7 +232,6 @@ export class KeptServers implements LeftServers {
     if (!records.length) return []
     const rows = await (this.#deps.table ?? readTable)()
     const found = records.map((server) => ({ server, own: ownRows(rows, new Set(server.members)) }))
-    const footprints = await physicalFootprints(found.flatMap(({ own }) => own.map((row) => row.pid)))
     const running: RunningServer[] = []
     for (const { server, own } of found) {
       if (!own.length) {
@@ -233,7 +241,7 @@ export class KeptServers implements LeftServers {
       const members = own.map(identity)
       const next = { ...server, members }
       if (members.length !== server.members.length || members.some((id) => !server.members.includes(id))) await this.#save(next)
-      running.push({ ...next, pids: own.map((row) => row.pid), memoryBytes: own.reduce((sum, row) => sum + (footprints.get(row.pid)?.bytes ?? row.rssKb * 1024), 0) })
+      running.push({ ...next, pids: own.map((row) => row.pid), memoryBytes: own.reduce((sum, row) => sum + row.rssKb * 1024, 0) })
     }
     return running.sort((a, b) => a.startedAt - b.startedAt)
   }

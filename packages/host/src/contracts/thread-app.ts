@@ -98,7 +98,27 @@ export interface RecipeApprovalView {
   draft?: { version: number; by?: string }
 }
 
-export type ThreadAppView =
+/**
+ * A server an agent left running by hand (`nohup npm run dev &`) rather than through the recipe: it goes on past the
+ * agent's process until its Thread is closed or archived, someone stops it, or nobody has used it for hours.
+ */
+export interface KeptServerView {
+  /** What stops it: `mako:thread-app-stop` with it, or `stopApps`. */
+  id: string
+  command: string
+  ports: number[]
+  startedAt: number
+  memoryBytes: number
+  /** The title of the Thread whose agent started it. */
+  thread?: string
+  /** Where this computer reaches it; absent for one on another of the person's devices. */
+  address?: { host: string; port: number }
+}
+
+/** A folder's app, and beside it the servers agents there left running, however the app stands. */
+export type ThreadAppView = AppView & { servers?: KeptServerView[] }
+
+type AppView =
   | {
       kind: "none"
       project: string
@@ -228,8 +248,8 @@ export interface AppMark {
 export interface RoomApp {
   /** What `stopApps` takes. */
   app: string
-  /** A Worktree Thread's checkout, a folder someone opened, or a spare checkout installing ahead of a Thread. */
-  kind: "thread" | "folder" | "spare"
+  /** A Worktree Thread's checkout, a folder someone opened, a spare checkout installing ahead of a Thread, or a server an agent left running (`KeptServerView`). */
+  kind: "thread" | "folder" | "spare" | "server"
   state: AppMark["state"]
   checkout?: string
   /** The project's main checkout and name. */

@@ -15,7 +15,7 @@ export interface FollowedAs {
 }
 
 /**
- * Starts a child that starts processes of its own, a harness or an MCP server, so that none of them outlives it: its
+ * Starts a child that starts processes of its own, a harness or an MCP server, so that they end with it: its
  * pipes and its process group end with it, and so does what it started in other groups (`ProviderGroups`). With
  * `tracked` it's recorded from the moment it exists, so the next host ends it if this one can't. A server the agent of
  * `owner`, the Thread it's started for, leaves running is kept (`LeftServers`).

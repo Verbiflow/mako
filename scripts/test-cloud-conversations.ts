@@ -1939,8 +1939,7 @@ test("a cloud app's view is asked passively at this Mac's preview of its port; a
   const look = async (from = folder) => {
     const answered = await from.call("mako:thread-app", [CLONE])
     assert.ok(answered !== "here")
-    // SAFETY: a look's answer is the view the machine's host or this Mac's router made, passed through as encoded.
-    return decodeRuntimeValue(answered.value) as ThreadAppView
+    return z.custom<ThreadAppView>().parse(decodeRuntimeValue(answered.value))
   }
   const view = await look()
   assert.ok(view.kind === "ready" && view.address)
@@ -4094,8 +4093,7 @@ test("another device's app, looked at from here while that device is off, is sai
   const look = async () => {
     const answered = await folder.call("mako:thread-app", [CLONE])
     assert.ok(answered !== "here")
-    // SAFETY: a look's answer is the view the device's host or this Mac's router made, passed through as encoded.
-    return decodeRuntimeValue(answered.value) as ThreadAppView
+    return z.custom<ThreadAppView>().parse(decodeRuntimeValue(answered.value))
   }
   const awake = await look()
   assert.ok(awake.kind === "ready" && awake.phase === "running")
