@@ -65,7 +65,7 @@ export type Snapshot = z.infer<typeof Snapshot>
 export const LIVE_ONLY: ReadonlySet<string> = new Set(["cursor"])
 
 /** The mode with no approvals, by the harness's own id where it lists its own (`mako:live-mode` takes either). */
-const FULL_ACCESS_MODES: ReadonlyMap<string, string> = new Map([["claude", "bypassPermissions"], ["devin", "bypass"]])
+const FULL_ACCESS_MODES: ReadonlyMap<string, string> = new Map([["claude", "bypassPermissions"], ["devin", "bypass"], ["cursor", "full-access"]])
 export const fullAccess = (harness: string): string => FULL_ACCESS_MODES.get(harness) ?? "access:full"
 
 /** The last match of `pattern` in what an agent heard, unless the command it names has said it finished since. */

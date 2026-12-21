@@ -62,7 +62,10 @@ const runs: Run[] = Array.from({ length: Number(values.samples) }, (_, sample) =
 })))
 const world = await CoordinationWorld.open({ root, mode, harnesses, builds, trusted: runs.map(({ project }) => project) })
 let closing: Promise<void> | undefined
-const close = () => closing ??= world.close().then(() => { if (!values.keep) removeScratchSync(root); else console.log(`kept ${root}`) })
+async function keepLog(): Promise<void> {
+  if (values.out) writeFileSync(join(values.out, "host.log"), world.log().join("\n"))
+}
+const close = () => closing ??= keepLog().then(() => world.close()).then(() => { if (!values.keep) removeScratchSync(root); else console.log(`kept ${root}`) })
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => void close().finally(() => process.exit(130)))
 
 const finsOf = async (lead: Snapshot): Promise<FinSnapshot[]> => {
@@ -107,7 +110,8 @@ async function follow(run: Run, from = Date.now()): Promise<CoordinationResult> 
       still ??= Date.now()
       if (Date.now() - still >= QUIET_MS) break
     } else still = undefined
-    if (Date.now() > deadline) {
+    // A turn a harness refused outright won't be made good by waiting; one a restart cut, Mako goes on with.
+    if (Date.now() > deadline || !run.plan.restarts && lead?.session.status === "failed" && resting(lead) && fins.every(({ snapshot }) => resting(snapshot))) {
       timedOut = true
       break
     }
@@ -151,7 +155,6 @@ try {
     await Promise.all(crashing.map(async (run) => done(await follow(run, from).catch((error) => failed(run, errorMessage({ error }))))))
   }
 } finally {
-  if (values.out) writeFileSync(join(values.out, "host.log"), world.log().join("\n"))
   await close()
 }
 const passed = results.filter(({ ok }) => ok).length
