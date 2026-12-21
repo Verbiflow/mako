@@ -3581,11 +3581,15 @@ export class Agents implements AgentOperations, ConversationChildren {
    * All cloud checks are passive, including admission and reconciliation after a message.
    */
   private async reconcilePlaced(edges: readonly ThreadParent[], reconnect = false): Promise<void> {
-    await Promise.all(placedTargets(edges).map(async edge => {
+    const asked = placedTargets(edges)
+    const missed = (await Promise.all(asked.map(async edge => {
       const result = await this.listAway(this.apexOfEdge(edge), edge, {})
-      if (reconnect && "unconfirmed" in result && edge.placed?.working && edge.placed.said)
-        await this.savedEvidence(edge)
-    }))
+      if (!("unconfirmed" in result)) return []
+      if (reconnect && edge.placed?.working && edge.placed.said) await this.savedEvidence(edge)
+      return [edge]
+    }))).flat()
+    // One line for the sweep: a cloud Fin's machine asleep answers none of them, for as long as it stays open.
+    if (missed.length) hostLog("agents", "Fins in other places couldn't be confirmed; what they last said stands", { asked: asked.length, missed: missed.length, places: [...new Set(missed.map((edge) => placeOf(edge.asked.place)))].join(" ") })
   }
 
   /**
@@ -3603,10 +3607,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       }
     }
     const listed = await this.askPlace<Extract<AgentsListResult, { children: AgentStrip[] }>>(apex, edge, "mako:agents-list", cloud ? { ...input, ended: true } : input, "list")
-    if ("refused" in listed) {
-      hostLog("agents", "a place holding Fins of this device's wasn't reached", { place: edge.asked.place ?? "", refused: listed.refused })
-      return this.missedStanding(edge, listed.why)
-    }
+    if ("refused" in listed) return this.missedStanding(edge, listed.why)
     if (!Array.isArray(listed.children) || listed.children.some(strip => !strip?.child))
       return this.missedStanding(edge, "The owner returned no usable list.")
     if (cloud) {
