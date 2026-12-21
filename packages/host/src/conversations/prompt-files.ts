@@ -15,7 +15,7 @@ export type UploadCall = {
 const Planned = z.lazy(() => z.object({ missing: z.array(z.number().int().nonnegative()).max(Math.ceil(PROMPT_FILE_BYTES / PROMPT_CHUNK)) }))
 const Received = z.lazy(() => z.object({ received: z.number() }))
 const Finished = z.lazy(() => z.object({ ready: z.string() }))
-const TOO_LARGE = "This message is too large. Shorten the text or attach files up to 256 MB each."
+const TOO_LARGE = "This message is too large. Shorten the text or attach files up to 2 GB each."
 const UPDATE = "The destination could not prepare the attachment. Check its space and update Mako there before trying again."
 
 type Source = { signal?: AbortSignal; staged?: string; owner?: Pick<LiveAssets, "openRetained">; upload?: UploadCall; moving?: boolean; editing?: Set<string> }

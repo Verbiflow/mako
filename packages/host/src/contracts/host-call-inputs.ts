@@ -5336,6 +5336,8 @@ const inputs = {
           data: z.string(),
         }),
         z.object({ kind: z.literal("finish"), digest: z.string() }),
+        z.object({ kind: z.literal("limits") }),
+        z.object({ kind: z.literal("drop"), digest: z.string() }),
       ]),
     ]),
   "mako:provider-connection-action": () =>

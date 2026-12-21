@@ -17,6 +17,17 @@ export const GATEWAY_CLIENT = "gateway:"
 /** What `gatewayClientId` names a machine runtime's call through the gateway, and what follows `gateway:` in it. */
 export const MACHINE_CLIENT = "gateway:runtime:"
 
+/** The person's own devices, as `gatewayClientId` names them: a desktop's Mako, or a browser or phone signed in. */
+const PERSON_CLIENT = /^gateway:(?:desktop|web):./
+
+/**
+ * Whether this call is one of the person's own devices, as the gateway stamped it, and so may send this host the
+ * bytes of a file it attaches. Never a machine, an API key's script or a caller on this computer.
+ */
+export function personalDevice(client = hostClient()): boolean {
+  return PERSON_CLIENT.test(client)
+}
+
 /**
  * Whether this call is a machine runtime's, as the gateway stamped it: that is a Thread's work there, never the person,
  * whatever its payload says. Who calls is decided only from that provenance.

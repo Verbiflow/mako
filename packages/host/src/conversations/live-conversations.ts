@@ -1359,6 +1359,10 @@ export class LiveConversations {
     return this.assets.upload(input)
   }
 
+  cleanUploads(): Promise<void> {
+    return this.assets.cleanUploads()
+  }
+
   holdEditAttachments(id: string, requestId: string, key: string, files: PromptAttachment[]) {
     const previous = this.records.require(id).snapshot.requests.find(request => request.id === requestId)
     return this.assets.hold(key, files, previous?.attachments)

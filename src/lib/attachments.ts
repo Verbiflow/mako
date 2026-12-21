@@ -186,7 +186,7 @@ export function useAttachments(key = "default") {
         const detail = input instanceof File ? undefined : input.detail
         const captured = input instanceof File ? undefined : input.window
         if (file.size > PROMPT_FILE_BYTES) {
-          toast.error(`${file.name} is larger than 256 MB`)
+          toast.error(`${file.name} is larger than 2 GB`)
           continue
         }
         const kind = classify(file)

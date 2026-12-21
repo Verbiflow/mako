@@ -81,7 +81,7 @@ admit a message. The desktop checks the delivery state again before asking for a
 a lost answer needs a receipt. A start that includes a first message follows the same receipt rule as any start.
 
 A small message can carry files inline. The 700 KiB budget covers the encoded message, including its text,
-metadata and any inline bytes. Larger attachments travel separately, up to the composer's 256 MiB per file
+metadata and any inline bytes. Larger attachments travel separately, up to 2 GiB per file (`PROMPT_FILE_BYTES`)
 and 100 files per message. A handoff keeps its existing budget for the operations that carry the references.
 A paired device and a cloud Thread use the same upload calls through their usual authenticated routes.
 A destination without that method refuses preparation before any large message can be sent. No existing
@@ -94,8 +94,12 @@ A piece already in flight may still reach the owner. A removed row cannot ask fo
 
 The sender hashes the opened file in 384 KiB pieces. The recipient checks capacity, verifies earlier ranges
 on disk and asks only for missing offsets. Each piece and the complete file have a SHA-256 digest.
-Only the uploading desktop may attach the result by digest. The recipient verifies the bytes again and
-links them into its asset store. A later upload sweeps private transfer directories idle for at least a day.
+Only the device that uploaded a file, a desktop or a signed-in browser as the gateway stamped it, may attach the
+result by digest; a machine, a script and a caller on the recipient itself may not. The recipient verifies the bytes
+again unless nothing about the file changed since it last did, and links them into its asset store. `limits` answers
+the most one file may be, which a recipient too old to take a phone's files refuses. `drop` deletes the pieces of a
+file taken out before it was whole. Private transfer directories idle for a day are deleted when the host starts and
+daily after.
 Neither side accepts a remote path as a source. An edit can keep an existing attachment of that request.
 
 File chips refer to their attachment number until the owner

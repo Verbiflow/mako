@@ -13,7 +13,8 @@ export const PromptAttachmentSchema = z.lazy(() => z.object({
 
 /** Only the inline fast path has this budget. Larger files travel in separate resumable pieces. */
 export const INLINE_PROMPT_BYTES = 700 * 1024
-export const PROMPT_FILE_BYTES = 256 * 1024 * 1024
+/** The most one attached file may be. The list of its pieces' hashes still fits one call at this size. */
+export const PROMPT_FILE_BYTES = 2 * 1024 ** 3
 export const PROMPT_CHUNK = 384 * 1024
 
 /** The most of a text file, and of a PDF, a harness that reads a linked file into its prompt is given a link to. */
@@ -35,5 +36,10 @@ export const PromptUploadSchema = z.lazy(() => z.discriminatedUnion("kind", [
     hashes: z.array(Hash).max(Math.ceil(PROMPT_FILE_BYTES / PROMPT_CHUNK)) }).strict(),
   z.object({ kind: z.literal("part"), digest: Hash, offset: z.number().int().nonnegative(), data: z.string().max(4 * PROMPT_CHUNK / 3) }).strict(),
   z.object({ kind: z.literal("finish"), digest: Hash }).strict(),
+  // Asked before anything is sent: a host too old to take files from a phone refuses it, so the phone can say so.
+  z.object({ kind: z.literal("limits") }).strict(),
+  // The person took the file out before it was all here. Its pieces are deleted now, not with tomorrow's cleaning.
+  z.object({ kind: z.literal("drop"), digest: Hash }).strict(),
 ]))
+export const PromptUploadLimitsSchema = z.lazy(() => z.object({ bytes: z.number().int().positive() }))
 export type PromptUpload = z.infer<typeof PromptUploadSchema>
