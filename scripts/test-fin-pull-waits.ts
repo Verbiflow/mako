@@ -11,6 +11,7 @@ import { ChildStateSchema } from "@mako/host/contracts/native-agents"
 import { NO_CHECKS_MS, pullOutcome, pullStandingOutcome, pullWakeNote, pullWakeWords, type PullOutcome, type PullReading } from "@mako/host/contracts/pull-waits"
 import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { FROM_AGENTS } from "@mako/host/conversations/agent-wakes"
+import { PullFacts, pullStanding } from "@mako/host/conversations/pull-facts"
 import { PULL_WATCH_EVERY_MS, PULL_WATCH_MAX_MS, PullWatch, type PullWait } from "@mako/host/conversations/pull-watch"
 import { readPull, PullReadError, RequiredChecks } from "@mako/host/git/index"
 import { AgentsWorld, type Script, type WorldOptions } from "./lib/agents-world.ts"
@@ -26,6 +27,27 @@ const SINCE = 1_000_000
 const URL = "https://git.example.com/acme/app/pull/371"
 const reading = (patch: Partial<PullReading> = {}): PullReading => ({ state: "open", url: URL, author: "fin-bot", checks: [], reviews: [], ...patch })
 const check = (name: string, state: PullReading["checks"][number]["state"], at?: number) => ({ name, state, ...(at !== undefined && { at }) })
+
+// What a wake says of a pull request its Fin waited on: the last reading kept, its age said, and nothing it didn't read.
+{
+  const head = "a".repeat(40)
+  let now = Date.parse("2026-12-20T10:00:00Z")
+  const facts = new PullFacts(() => now)
+  const target = { key: "acme/app#371", repository: "acme/app", number: 371, cwd: "/work" }
+  const report: Report = { id: "r", child: ThreadIdSchema.parse("6b0c3c2e-5f8a-4d39-9a43-1d1b4c0f2a11"), status: "done", summary: "Ready.", ownerGeneration: 1, at: now, artifacts: [{ kind: "pull-request", ref: URL }] }
+  let next: PullReading | null = reading({ head, checks: [check("unit", "passed"), check("lint", "passed")], required: ["unit"], reviews: [{ login: "ana", state: "changes", at: 1 }, { login: "ana", state: "approved", at: 2 }, { login: "bo", state: "commented", at: 3 }] })
+  const read = facts.keeping(async () => next)
+  assert.deepEqual(facts.lines(report), [], "nothing read, nothing said")
+  await read(target)
+  assert.deepEqual(facts.lines(report), [`#371 at 10:00:00 UTC: open, head ${head} · all 2 checks passed · approved`], "a reviewer's last word stands")
+  now += 60_000
+  next = null
+  await read(target)
+  assert.match(facts.lines(report)[0]!, /at 10:00:00 UTC/, "a reading that says nothing keeps the last, with its own time")
+  assert.equal(pullStanding(reading({ head, checks: [check("lint", "failed"), check("e2e", "running")], required: ["unit"], reviews: [{ login: "ana", state: "changes", at: 1 }] })), `open, head ${head} · failed: lint · running: e2e · required and not run: unit · changes requested`)
+  assert.equal(pullStanding(reading()), "open · no checks", "no checks is never called passed")
+  console.log("PASS: a wake's pull request line is the last reading, dated, with every failed, running and missing check")
+}
 
 // Outcomes, each matched to what the wait is for.
 {
