@@ -127,6 +127,8 @@ export interface WorldOptions {
   /** Scripted native facts, never a provider/model call. Ordinary fixtures represent a killed, unfinished run. */
   nativeTurn?: NativeTurnReader | false
   nativeInspection?: Extract<ProviderLiveDriver["resume"], { kind: "native" }>["inspect"]
+  /** How far a session's record goes, as the host reads it once a turn is quiet or its record is found. */
+  checkpoint?: ConstructorParameters<typeof LiveConversations>[0]["checkpoint"]
   budget?: Partial<TreeBudget>
   /** Each event the host sends its windows, as it sends it. */
   events?: (event: HostEvent) => void
@@ -434,6 +436,7 @@ export class AgentsWorld {
       autoContinueDelayMs: this.options.autoContinueDelayMs ?? 10,
       ...(this.options.conversationMemory && { conversationMemory: this.options.conversationMemory }),
       ...(this.options.providerIdleMs !== undefined && { providerIdleMs: this.options.providerIdleMs }),
+      ...(this.options.checkpoint && { checkpoint: this.options.checkpoint }),
       // A scripted inspection stands for the harness's as the host's own assessment reads it (`assessProviderResume`).
       resumeVerdict: this.options.resumeVerdict ?? (this.options.nativeInspection
         ? async (binding: ProviderBinding) => assessResumeEvidence(binding, await this.options.nativeInspection!(binding))

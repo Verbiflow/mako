@@ -113,7 +113,7 @@ import { isPaged } from "./paged-entries.js"
 import { LiveRelocations } from "./live-relocations.js"
 import { LiveRestarts } from "./live-restarts.js"
 import { ContextBundles, prepareLiveContext } from "./live-context.js"
-import { activeBinding, conversationControl, launched, type Dependencies, type LiveAccess, type ProviderStop, type Resident, STOPPED_FOR } from "./live-runtime.js"
+import { activeBinding, conversationControl, launched, sameNativeSession, type Dependencies, type LiveAccess, type ProviderStop, type Resident, STOPPED_FOR } from "./live-runtime.js"
 import { flushFrameMs } from "./answer-pace.js"
 import { emittedBatches, liveStages } from "./live-stages.js"
 import { stagedCall, stagedWait } from "../base/live-steps.js"
@@ -2441,7 +2441,7 @@ export class LiveConversations {
     const owned = () => this.records.get(id) === resident && resident.generation === generation &&
       this.stopMark(id) === stopped && !resident.closing && !this.admission.closed &&
       (this.restarts.settings().continueAfterRestart || this.inTree(id) || answersAnotherThread(this.dependencies.threads, id, resident.snapshot.requests, source.id)) &&
-      activeBinding(resident) === binding && this.moves.executes(resident) &&
+      sameNativeSession(activeBinding(resident), binding) && this.moves.executes(resident) &&
       this.dependencies.signInAllowed?.(id) !== false &&
       resident.snapshot.requests.some((request) => request.id === source.id && request.pause !== "stop" &&
         (request.status === "uncertain" || request.status === "interrupted") && request.nativeRun?.runId === run?.runId && (!request.nativeRun || request.nativeRun.bindingId === binding.id))

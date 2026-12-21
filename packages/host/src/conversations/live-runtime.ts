@@ -808,6 +808,15 @@ export function activeBinding(resident: Resident): ProviderBinding | undefined {
 }
 
 /**
+ * Whether a binding read again after a wait still names the session it did. A binding is replaced whenever what Mako
+ * keeps on it moves, so the object itself says nothing: noting how far a record goes (`checkpointIdle`) once dropped
+ * every continuation of a Grok turn a crash cut short, and its lead was asked to continue it instead.
+ */
+export function sameNativeSession(now: ProviderBinding | undefined, before: ProviderBinding): boolean {
+  return now?.id === before.id && now.nativeId === before.nativeId && now.path === before.path
+}
+
+/**
  * The active binding's harness said it has no such session (`session-lost`): marked so its next start reads it as lost
  * and goes on in a new session handed the whole conversation (`ProviderBinding.lost`). The binding marked, for the
  * caller to flush; undefined when there's no session to lose or it was lost already, so a loss is acted on once.

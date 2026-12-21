@@ -19,7 +19,7 @@ async function until(test: () => boolean, why: string) {
 }
 
 const requested = process.argv.find((arg) => arg.startsWith("--case="))?.slice(7)
-const MODES = (["unfinished", "completed", "off", "stop-in-read", "off-in-read", "retry", "queued", "completed-queued", "completed-unreadable", "unknown", "context-only", "no-native-id"] as const).filter((mode) => !requested || mode === requested)
+const MODES = (["unfinished", "completed", "off", "stop-in-read", "off-in-read", "retry", "queued", "completed-queued", "completed-unreadable", "unknown", "context-only", "marked-in-check", "no-native-id"] as const).filter((mode) => !requested || mode === requested)
 assert.ok(MODES.length, "unknown fixture case")
 
 if (process.argv[2] === "child") {
@@ -76,8 +76,14 @@ if (process.argv[2] === "child") {
           catalog: { nativePath: () => binding.path, ref: () => nativeRef, activity: () => ({}), subscribe: () => () => {}, announce: () => {}, page: async () => mode === "completed-unreadable" ? null : ({ ref: nativeRef,
             entries: [{ type: "user", id: "native-input", text: "Original" }, { type: "text", id: "native-answer", text: "Saved native result" }],
             start: 0, total: 2, hasEarlier: false }) },
+          ...mode === "marked-in-check" && { checkpoint: async () => "scripted-mark" },
           nativeInspection: async (saved) => {
             inspections += 1
+            // How far the same session's record goes is noted while the crash is checked, as Grok's is on every restart.
+            if (mode === "marked-in-check") {
+              await world.live.bind(state.conversation, binding.path)
+              await until(() => !!world.live.snapshot(state.conversation)?.control?.bindings.some((row) => row.checkpoint === "scripted-mark"), "the record was never marked")
+            }
             // The harness holds the native file from the moment it starts. A retry must inspect before waking it.
             if (mode === "retry" && world.starts.length) return { kind: "held", by: "an open native session" }
             assert.equal(saved.path, binding.path)
