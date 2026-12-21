@@ -324,6 +324,9 @@ function isPullNote(request: Pick<LiveRequest, "actor">): boolean {
 }
 /** How often what waits looks again, for a limit the person raised or a Fin that ended unseen. */
 const ROOM_EVERY_MS = 10_000
+/** Fins a host left at work come back over this many looks, so what each batch takes is read before the next; a few come back at once, whatever the number. */
+const RESTART_LOOKS = 4
+const RESTART_BATCH_LEAST = 4
 /** How soon an ask of the account's records that wasn't done is made again when its Fin is next heard of (`Agents.recordPlaced`). */
 const RECORD_RETRY_MS = 60_000
 /** How long a move waits at most for the account's word on the records of Fins its Thread just started (`Agents.treeSettled`). */
@@ -6386,14 +6389,13 @@ export class Agents implements AgentOperations, ConversationChildren {
         this.wakingForRoom.clear()
         this.deps.live.wakeDue()
       }
-      this.restarts.drain((conversation) => {
-        const child = this.childOfConversation(conversation)
-        const edge = child && store.edges().of(child)
-        return Boolean(edge && this.full(HERE) === undefined && this.treeCounts(this.rootOf(edge.parent)).running < this.budget.running)
-      }, () => this.working(HERE) > 0)
+      // One resumed may count at work at once or only once its turn is up: it takes one place either way.
+      const before = this.working(HERE)
+      this.restarts.drain((released) => this.full(HERE, Math.max(0, before + released - this.working(HERE))) === undefined, () => this.working(HERE) > 0, Math.max(RESTART_BATCH_LEAST, Math.ceil((this.deps.finLimit?.() ?? FIN_LIMIT) / RESTART_LOOKS)))
       // Each place's own room: a device's count, or the cloud's plan and spend.
       // Counted once as the drain begins, plus what it starts: a Fin it launched isn't counted again as it comes up.
-      const filled = new Map<string, number>()
+      // Those the last host left at work here and still to come back have their places kept, ahead of any start.
+      const filled = new Map<string, number>([[HERE, this.restarts.size]])
       const working = new Map<string, number>()
       let totalStarted = 0
       const everywhere = this.workingEverywhere()

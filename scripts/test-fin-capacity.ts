@@ -376,7 +376,7 @@ for (const build of [true, false]) {
     queue.hold(id, current, "turn", () => { running += 1; sent.push(id) })
     queue.hold(id, current, "paused", () => { sent.push("paused " + id) })
   }
-  const drain = () => queue.drain(() => running < 2, () => running > 0)
+  const drain = (batch = 1) => queue.drain(() => running < 2, () => running > 0, batch)
   drain()
   drain()
   assert.deepEqual(sent, ["0", "paused 0"])
@@ -397,6 +397,17 @@ for (const build of [true, false]) {
   }
   assert.equal(new Set(sent).size, 18)
   assert.equal(sent.length, 18)
+  // A look lets a batch back, as many as there's room for: what they take is read before the next.
+  const back: string[] = []
+  for (let i = 0; i < 10; i += 1) queue.hold(`b${i}`, () => true, "turn", () => { back.push(`b${i}`) })
+  const batch = () => queue.drain((released) => back.length + released < 40, () => true, 4)
+  queue.observed()
+  batch()
+  batch()
+  assert.deepEqual(back, ["b0", "b1", "b2", "b3"], "four at one look, however often what waits is gone over")
+  queue.observed()
+  batch()
+  assert.equal(back.length, 8)
 }
 
 // ── What a Fin costs here is learned from its processes, read only on the looks that pass the Fins at work.
