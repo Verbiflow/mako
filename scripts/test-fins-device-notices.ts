@@ -111,7 +111,7 @@ interface Device {
  * A device's host. `tree: false` is a build from before the account held a device's notices: it keeps no record and
  * posts nothing. `now`: its engine's clock, which a case moves on.
  */
-function device(account: Account, name: string, script: Script, how: { ceiling?: () => "auto" | "ask"; tree?: boolean; now?: () => number; finLimit?: () => number; noRemote?: () => boolean } = {}): Device {
+function device(account: Account, name: string, script: Script, how: { ceiling?: () => "auto" | "ask"; tree?: boolean; now?: () => number; finLimit?: () => number; finLowered?: () => { normal: number; why: string; lately: number } | undefined; noRemote?: () => boolean } = {}): Device {
   const id = randomUUID()
   let reach = true
   let session: Promise<ClientSession> | undefined
@@ -172,6 +172,7 @@ function device(account: Account, name: string, script: Script, how: { ceiling?:
     ...(how.now && { now: how.now }),
     ...(how.ceiling && { placedCeiling: how.ceiling }),
     ...(how.finLimit && { finLimit: how.finLimit }),
+    ...(how.finLowered && { finLowered: how.finLowered }),
     away,
     ...(how.tree !== false && { tree }),
     remoteOf: async () => (how.noRemote?.() ? undefined : REMOTE),
@@ -1118,6 +1119,45 @@ async function placedByFacts(): Promise<void> {
   }
 }
 
+/**
+ * A device short for the moment keeps what it had room for: a start that names no place waits here through a dip, says
+ * so, and goes once it passes. A shortage that lasts sends one elsewhere, and its answer says that's why and how to stay.
+ */
+async function dipKeepsItsFins(): Promise<void> {
+  const account = accountOf()
+  let limit = 0
+  let lately = 64
+  const mac = device(account, "MacBook", held, { finLimit: () => limit, finLowered: () => (limit < 64 ? { normal: 64, why: "little memory left", lately } : undefined) })
+  const studio = device(account, "Studio", held)
+  try {
+    const apex = await mac.world.apex("claude")
+    mac.owns.push(apex.caller.kind === "agent" ? apex.caller.session : "")
+    await mac.online()
+    await studio.online()
+    const ask = (name: string, more: { queue?: boolean; place?: string } = {}) => mac.world.agents.start(apex.caller, { brief: { objective: `Test ${name}.` }, harness: "codex", name, clientKey: name, cwd: mac.world.root, ...more })
+    const waits = started(await ask("every-harness"))
+    assert.deepEqual([waits.state, waits.placedBecause], ["queued", undefined], JSON.stringify(waits))
+    assert.match(waits.note ?? "", /had room for it within the last two minutes and is short only for the moment \(little memory left\)\. It waits here for that; name a place/)
+    const refused = await ask("rather-not", { queue: false })
+    assert.ok("refused" in refused && refused.refused === "budget" && /short only for the moment/.test(refused.why), JSON.stringify(refused))
+    assert.equal(studio.world.store.edges().all.length, 0, "neither went to the Studio, which had room")
+    limit = 64
+    mac.world.agents.capacityChanged()
+    await until("the start to go here once the dip passed", () => mac.world.store.edges().all.some((edge) => edge.name === "every-harness" && !edge.placed))
+    limit = 1
+    lately = 1
+    const moved = started(await ask("anywhere"))
+    assert.match(moved.placedBecause ?? "", /^on Studio: here is full/, JSON.stringify(moved))
+    assert.match(moved.note ?? "", /It went there only because this device is short for now \(little memory left\); usually it takes 64 at once\. .*place: here/)
+    assert.equal(started(await ask("stays", { place: "here" })).state, "queued", "named here, it waits here")
+    console.log("a dip: a start waits here through a shortage of seconds and says so; one that lasts sends it elsewhere, saying it's only for now")
+  } finally {
+    await mac.close()
+    await studio.close()
+    await account.close()
+  }
+}
+
 /** The parent pauses before the selected Fin. Its turn is continuing, so no new wait should block release. */
 async function pausedDeparture(): Promise<void> {
   const account = accountOf()
@@ -1347,6 +1387,7 @@ const cases: Array<[string, () => Promise<void>]> = [
   ["paused-departure", pausedDeparture],
   ["local-departure", localDeparture],
   ["placed-by-facts", placedByFacts],
+  ["dip-keeps", dipKeepsItsFins],
   ["moved-at-once", movedAtOnce],
   ["never-on-at-once", neverOnAtOnce],
   ["restarts", restarts],

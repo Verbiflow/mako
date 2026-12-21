@@ -318,7 +318,14 @@ with its reason. With no place named and no room here, a start goes to the
 first place the facts say fits (`placeByFacts`): another of the person's
 online devices with the harness and room, the most room first, as each says
 of itself (`mako:agents-capabilities`), else the cloud once it has room; its
-answer says where and why (`placedBecause`). Nothing fitting, the refusal
+answer says where and why (`placedBecause`). A dip moves nothing: while this
+device took one more within the last two minutes, or has room for it again
+and is climbing back (`Allowed.lately`), the start waits here and its answer
+says the shortage is of the moment. Another device may lack what the work
+needs, and only its brief says so: on 2026-12-21 a brief to test every
+harness left on a dip of seconds for a device with one. A shortage that lasts
+does move it, and the answer's note says that was the only reason, with
+`place: here` to wait instead. A start already waiting here stays here. Nothing fitting, the refusal
 says what each place is ("Studio: offline", "cloud: closed to Fins by the
 account"). A proof's host still opens cloud Fins on its own account
 (`MAKO_CLOUD_FIN_PROOF=open`, `HostConfig.cloudFinProof`), and a host

@@ -77,14 +77,18 @@ const MAC = { cores: 14, memoryBytes: 36 * GB }
   }
   assert.deepEqual(governor.allow(0, base), { atOnce: 17 }, "before any look, its usual number")
   assert.deepEqual(look({}), { atOnce: 17 })
-  assert.deepEqual(look({ memory: "critical" }), { atOnce: 10, why: "memory pressure" }, "one critical reading leaves more than half")
-  assert.deepEqual(look({}), { atOnce: 13, why: "recovering from memory pressure" })
+  assert.deepEqual(look({ memory: "critical" }), { atOnce: 10, lowered: { why: "memory pressure", lately: 17 } }, "one critical reading leaves more than half")
+  assert.deepEqual(look({}), { atOnce: 13, lowered: { why: "recovering from memory pressure", lately: 17 } })
   assert.equal(look({}, 3).atOnce, 17, "and it's back in half a minute")
-  assert.equal(look({}).why, undefined)
+  assert.equal(look({}).lowered, undefined)
   // Short for good: at the number the reading gives in half a minute, and held there.
   assert.equal(look({ memory: "critical" }, 3).atOnce, 5)
-  assert.equal(look({ memory: "critical" }, 60).atOnce, 5, "steady while it lasts")
-  assert.equal(look({}, 6).atOnce, 17, "back within a minute")
+  assert.equal(governor.allow(now, base).lowered?.lately, 17, "which may still be a dip: it took its usual number a moment ago")
+  assert.equal(look({ memory: "critical" }, 8).lowered?.lately, 17)
+  assert.equal(look({ memory: "critical" }, 4).lowered?.lately, 5, "past two minutes it's no dip")
+  assert.equal(look({ memory: "critical" }, 45).atOnce, 5, "steady while it lasts")
+  assert.equal(look({}).lowered?.lately, 17, "and as it eases, what it has room for again counts")
+  assert.equal(look({}, 5).atOnce, 17, "back within a minute")
   // A burst of starts looks at one reading together: it counts once.
   for (let at = 0; at < 20; at += 1) governor.look(now, base, MAC, { working: 0, memory: "critical" })
   assert.equal(governor.allow(now, base).atOnce, 17)
@@ -265,7 +269,7 @@ const MAC = { cores: 14, memoryBytes: 36 * GB }
   assert.deepEqual(capacity.reading(), { atOnce: 9, usual: 17, pressure: "memory pressure", why: "14 cores, 36 GB · a Fin ≈ 0.35 core, 0.8 GB · room for 1 build", measured: false })
   assert.equal(capacity.builds(), 1, "builds go one at a time meanwhile")
   // A waiting or refused start says the usual number and why it's lower.
-  assert.deepEqual(capacity.lowered(), { normal: 17, why: "memory pressure" })
+  assert.deepEqual(capacity.lowered(), { normal: 17, why: "memory pressure", lately: 10 })
   assert.equal(placeFull({ place: "device", atOnce: 9, lowered: capacity.lowered()! }, 11),
     "11 Fins are at work on this device, and it takes 9 at once for now, not its usual 17: memory pressure. 2 past it: Fins already at work keep going when the number drops, and a Fin given new work goes on without waiting for room; a new start waits until fewer are at work")
   wakes = 0
