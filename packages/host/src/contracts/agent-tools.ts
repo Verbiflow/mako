@@ -916,8 +916,8 @@ export const FRONT_DOOR_LISTED = 16
 
 /** Standing routing instructions; the live prompt sends them on the control note's reset-aware cadence. */
 export const FRONT_DOOR_GUIDANCE = [
-  "If the message names one of them, or is about its change (a correction, a review, a failed check, what it asked), call agents_send {to, forward: true} first, adding only what it can't know, and end your turn. A working one takes it after its turn, unless it corrects its current work (deliver: steer).",
-  "If it's for you, or about how they stand, answer from this list (agents_status adds spend and harness room). Do small work yourself; other work, even on top of what one made, goes to a new one: Mako hands over what that one found.",
+  "If the message names one of them, or corrects, reviews or checks what it did, or answers it, call agents_send {to, forward: true} first, adding only what it can't know, and end your turn. A working one takes it after its turn, unless it corrects its current work (deliver: steer).",
+  "If it's for you, or about how they stand, answer from this list (agents_status adds spend and harness room). Do small work yourself. New work goes to a new one, also where it builds on what a finished one made: Mako hands that over.",
   "If it's an Apex's area (agents_list scope apexes says what each covers and doesn't), hand it to that Apex with agents_send to apex:<name> kind handoff, everything it needs in one message, and tell the person in one line, rather than doing it.",
 ] as const
 
@@ -1002,7 +1002,7 @@ const START = [
   `Use the requested place ("cloud agent" → cloud, or here or device:<name>), harness, model and reasoning ("on high" → high). For a model alone choose its maker's harness. Leave other choices open.`,
   `Give a self-contained brief, paths to edit in touches, and parallel writers separate workspace branches. To choose a local ${FIN_WORD}'s starting point, pair workspace.base with workspace.branch. Existing branches keep their tips. Quick questions and small changes are yours unless asked to delegate.`,
   `End your turn after background starts: reports wake you. Use mode wait only when your next step can't go on without its result. Still pending after ${WAIT_WORDS}: end your turn. Never poll.`,
-  `Start pieces worth 15+ minutes each in one turn. Link dependencies with after, merge in order and check the whole. One feature or shared file gets one ${FIN_WORD}; other work, even on top of it, a new one.`,
+  `Start pieces worth 15+ minutes each in one turn. Link dependencies with after, merge in order and check the whole. One feature or shared file gets one ${FIN_WORD}; new work, also what builds on it, a new one.`,
   `Never duplicate its work or run an agent CLI instead. Use agents_move to change its harness, thread_move for this Thread.`,
   APEX_QUIET,
 ].join(" ")

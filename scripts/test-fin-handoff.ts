@@ -22,7 +22,7 @@ const facts = (more: Partial<HandoffFacts> = {}): HandoffFacts => ({
 assert.deepEqual(handoffLines(facts(), now), [
   "- fin:parser did the work before yours. Go on from what it found and settled: don't redo it. It was asked: Port the parser",
   "- It reported done 1h ago: Ported.",
-  "- For more, agents_read child parser gives its report, and thread_history with thread parser searches what it did: search for what you need, never read it whole.",
+  "- For more, thread_history with thread \"fin:parser\" searches what it read, did and said: search for what you need, never read it whole.",
 ])
 // Its answered questions, its brief's decisions and what it noted are settled; the change that hasn't landed is named.
 const whole = handoffLines(facts({
@@ -40,6 +40,11 @@ assert.match(handoffLines(facts({ branch: "parser", onIt: true, files: ["a.ts"] 
 assert.ok(!handoffLines(facts({ branch: "parser", files: [] }), now).join("\n").includes("on branch"))
 assert.match(handoffLines(facts({ branch: "parser", readable: false }), now).join("\n"), /It worked on branch parser: if your work uses it, merge origin\/parser into yours first\.\n/)
 assert.match(handoffLines(facts({ working: true, readable: false }), now).join("\n"), /still at it[\s\S]*ask your lead/)
+// A result that asks or leaves work says so, until it's answered; only one cut short is worth reading whole.
+const asks = facts({ reports: [report("r1", "done", "Found two faults.", { question: "Fix them?", options: [{ label: "Yes", detail: "both, in lex.ts" }, { label: "No" }], action: "Merge it" })] })
+assert.match(handoffLines(asks, now).join("\n"), /- It left open: Fix them\? · Yes \(both, in lex\.ts\) · No\n- It left to do: Merge it/)
+assert.ok(!handoffLines({ ...asks, answerOf: () => ({ answer: "Yes" }) }, now).join("\n").includes("left open"))
+assert.match(handoffLines(facts({ reports: [report("r1", "done", "word ".repeat(400))] }), now).join("\n"), /agents_read child parser gives its whole report, and thread_history/)
 // However much it said and settled, a new Fin reads about 900 tokens at most.
 const long = "word ".repeat(4_000)
 const many = Array.from({ length: 40 }, (_, i) => report(`r${i}`, "done", long, { question: long, note: "n".repeat(400) }))
@@ -79,7 +84,7 @@ try {
   for (const [harness, thread] of [["claude", "fin:measure"], ["codex", "measure"], ["opencode", "@fin:measure"]] as const) {
     const brief = await start(harness, `tune-${harness}`, { objective: "Tune the gateway" }, { context: [{ thread }] })
     assert.match(brief, /- fin:measure did the work before yours\. .*It was asked: Measure the gateway/)
-    for (const words of ["The idle timer is 30s.", "Rejected: Polling the socket", "Restart it with the drain flag", "https://github.com/acme/app/pull/7", "thread_history with thread measure"]) assert.ok(brief.includes(words), `${words}\n--\n${brief}`)
+    for (const words of ["The idle timer is 30s.", "Rejected: Polling the socket", "Restart it with the drain flag", "https://github.com/acme/app/pull/7", "thread_history with thread \"fin:measure\""]) assert.ok(brief.includes(words), `${words}\n--\n${brief}`)
     assert.equal(brief.split("The gateway keeps one timer").length, 2, "a decision the notes keep too is said once")
     assert.ok(!brief.includes("finished before you"), "and not once more among its siblings")
     assert.ok(!/<conversation|transcript bundle/i.test(brief), brief)
@@ -106,6 +111,10 @@ try {
     await world.settle(300, 20_000, "ignore")
     return sent.hears
   }
+  // A Fin is found by fin:<its Thread ID> too: a lead that wrote that was refused, and started another for a correction.
+  const byId = await world.agents.send(lead.caller, { to: `fin:${holds("measure", 30_000).child}`, text: "By its ID.", clientKey: "s0" })
+  assert.ok(!("refused" in byId) && byId.name === "measure", JSON.stringify(byId))
+  await world.settle(300, 20_000, "ignore")
   holds("measure", 30_000)
   assert.ok(!(await send("measure", "s1")).includes("fresh one"))
   holds("measure", 172_000)

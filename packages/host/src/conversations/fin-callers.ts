@@ -214,7 +214,7 @@ export class FinCallers {
       // An Apex on another device has only the Fins that device placed here; one in the cloud, relayed by the account,
       // those its Session placed, wherever it ran then.
       const children = store.edges().children(parent).filter((edge) => depth > 0 || this.visibleToParent(apex, edge))
-      const found = children.find((edge) => edge.child === ref || edge.name === name)
+      const found = children.find((edge) => edge.child === name || edge.name === name)
       if (found || !deep || depth > 64) return found
       for (const edge of children) {
         const below = look(edge.child, depth + 1)

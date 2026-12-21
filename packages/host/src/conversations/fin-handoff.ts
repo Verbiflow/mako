@@ -23,6 +23,7 @@ export const RECENT_RESULT_MS = 3 * 24 * 60 * 60_000
 const ASKED = 300
 const RESULT = 900
 const EARLIER = 200
+const OPEN = 500
 const SETTLED = 220
 /** How many earlier results, settled questions and files are named, the newest ones. */
 const EARLIER_RESULTS = 2
@@ -104,12 +105,14 @@ export function handoffLines(facts: HandoffFacts, now: number): string[] {
   return [
     `- fin:${name} did the work before yours${facts.working ? " and is still at it" : ""}. Go on from what it found and settled: don't redo it. It was asked: ${cut(asked.brief.objective, ASKED)}`,
     ...(result ? [`- It reported ${result.status} ${ago(result.at, now)}: ${cut(result.summary, RESULT)}`] : []),
+    ...(result?.question && !facts.answerOf(result.id) ? [`- It left open: ${cut([result.question, ...(result.options ?? []).map(({ label, detail }) => `${label}${detail ? ` (${detail})` : ""}`)].join(" · "), OPEN)}`] : []),
+    ...(result?.action ? [`- It left to do: ${cut(result.action, OPEN)}`] : []),
     ...results.slice(0, -1).slice(-EARLIER_RESULTS).map((report) => `- Before that, ${ago(report.at, now)}: ${cut(report.summary, EARLIER)}`),
     ...settled.map((line) => `- Settled with it: ${line}`),
     ...(pulls.length ? [`- Its pull requests: ${pulls.join(", ")}`] : []),
     ...(branch && !landed ? [`- ${files ? `Its change is on branch ${branch}, not landed yet` : `It worked on branch ${branch}`}${facts.onIt ? ", which you start from" : `: if your work uses it, merge ${facts.readable ? "that branch" : `origin/${branch}`} into yours first`}.${files ? ` It changed ${files.slice(0, FILES).join(", ")}${files.length > FILES ? ` and ${files.length - FILES} more` : ""}.` : ""}`] : []),
     facts.readable
-      ? `- For more, agents_read child ${name} gives its report, and thread_history with thread ${name} searches what it did: search for what you need, never read it whole.`
+      ? `- For more, ${result && result.summary.length > RESULT ? `agents_read child ${name} gives its whole report, and ` : ""}thread_history with thread "fin:${name}" searches what it read, did and said: search for what you need, never read it whole.`
       : `- For more, ask your lead: its history is on another device.`,
   ]
 }
