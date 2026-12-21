@@ -898,7 +898,7 @@ export function createClaudeSdkDriver(
         conversation: conversationId,
         notes: callNotes,
       }
-      const callHooks = claudeCallHooks(new CallBounds(conversationId), routing, dependencies.writeHolds && ((signal, mayWrite) => mayWrite ? dependencies.writeHolds!.beforeWrite(conversationId, signal) : dependencies.writeHolds!.beforeTool(conversationId, signal)), dependencies.builds && { gate: dependencies.builds, conversation: conversationId })
+      const callHooks = claudeCallHooks(new CallBounds(conversationId), routing, dependencies.writeHolds && ((signal, mayWrite) => mayWrite ? dependencies.writeHolds!.beforeWrite(conversationId, signal) : dependencies.writeHolds!.beforeTool(conversationId, signal)), dependencies.builds && { gate: dependencies.builds, conversation: conversationId }, options.keptNotes)
       let query: ClaudeQuery
       // The Agent SDK's package, which the first query of a host loads: traced apart from the query, which spawns.
       if (dependencies.loadSdk) await trace.step("sdk-load", () => dependencies.loadSdk!())
