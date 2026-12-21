@@ -38,10 +38,6 @@ export type NativeWatch = z.infer<typeof NativeWatchSchema>
 export const PortAddressSchema = z.lazy(() => z.object({ address: z.string(), token: z.string() }))
 export type PortAddress = z.infer<typeof PortAddressSchema>
 
-/** What the host knows of fseventsd as it hands a child the writer's port: a read of history from before it last started over may miss what it hadn't written. */
-const DaemonSeenSchema = z.lazy(() => z.object({ pid: z.number().int().optional(), restarts: z.array(z.number()) }))
-export type DaemonSeen = z.infer<typeof DaemonSeenSchema>
-
 /** What the host asks of the watcher child. Ids are the host's and never reused. */
 export const WatcherRequestSchema = z.lazy(() => z.discriminatedUnion("t", [
   z.object({ t: z.literal("sub"), id: z.number().int(), root: z.string(), ignore: z.array(z.string()), native: NativeWatchSchema.optional() }),
@@ -85,7 +81,7 @@ export const WatcherRequestSchema = z.lazy(() => z.discriminatedUnion("t", [
   /** How late a folder of the child's own hears `beats` writes, one after another: delivery measured now, not over the last minute. */
   z.object({ t: z.literal("probe"), id: z.number().int(), beats: z.number().int().positive().max(20) }),
   /** Connect to the attribution writer and answer it there, until `unserve` of the same id. */
-  z.object({ t: z.literal("serve"), id: z.number().int(), at: PortAddressSchema, daemon: DaemonSeenSchema }),
+  z.object({ t: z.literal("serve"), id: z.number().int(), at: PortAddressSchema }),
   z.object({ t: z.literal("unserve"), id: z.number().int() }),
 ]))
 

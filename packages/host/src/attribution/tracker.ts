@@ -25,7 +25,7 @@ import {
   type TrackerPorts,
 } from "@mako/protocol/attribution"
 import { join } from "node:path"
-import { absolutePath, folderOf, insideOf, kept, under } from "../base/path-style.js"
+import { absolutePath, folderOf, insideOf, under } from "../base/path-style.js"
 import { inSlices, StepsStopped } from "@mako/sessions/slices"
 import { HourCounts } from "../base/hour-counts.js"
 import { mapLimit } from "@mako/protocol/map-limit"
@@ -72,10 +72,6 @@ export interface TrackerOptions {
   repository?(root: string): Promise<TrackerRepository | null>
   /** How long content no uncommitted line needs is kept. Default 14 days. */
   retentionMs?: number
-  /** How often the system's history position is taken while changes come in. Default a minute. */
-  markEveryMs?: number
-  /** How long a root's wake waits for the system's history before it rescans. Default 5 seconds. */
-  wakeHistoryMs?: number
   /** How long a root nobody changed or worked around stays awake before it sleeps (`sleepIdle`). Default 6 hours. */
   sleepAfterMs?: number
   /** The most kept content may take, compressed. Default 2 GB. */
@@ -119,19 +115,8 @@ const VOUCHED_FROM = 64
 const MOVED_SHARE = 0.5
 /** Pairs of files that came and went compared by their lines in one flush, at most. */
 const MOVED_PAIRS = 1_024
-/** The system's history position is taken this often while changes come in. */
-const MARK_EVERY_MS = 60_000
-/** A position this old and the lag file events come with has every event before it heard; one older than `MARK_STALE_MS` costs more history to read than a rescan. */
-const MARK_SETTLED_MS = 60_000
-const MARK_STALE_MS = 15 * 60_000
-/**
- * How long a root's wake waits for the system's history before it rescans instead, about 2 s for a large checkout. On
- * 2026-12-21 a busy fseventsd took a minute to answer, as long as whoever asked for the root waits (`PATIENCE.track`),
- * so eight wakes failed as their rescans began.
- */
-const WAKE_HISTORY_MS = 5_000
-/** Positions kept: enough that one is settled while file events come minutes late. */
-const MARKS_KEPT = 10
+/** How late changes come is saved for a status this often while they do. */
+const LAG_EVERY_MS = 60_000
 /** A HEAD check waits for Git to finish writing. */
 const HEAD_DEBOUNCE_MS = 150
 /** Files heard while Git writes wait at most this long for the HEAD check, however long Git keeps writing. */
@@ -272,7 +257,7 @@ interface RootState {
   headTimer?: ReturnType<typeof setTimeout>
   /**
    * Asleep: not watched, its stat cache and tracked paths let go (`sleep`), its uncommitted files kept. It's still
-   * tracked: the next `track` wakes it as a restart resumes it, from its history or a rescan since it fell asleep.
+   * tracked: the next `track` wakes it as a restart resumes it, with a rescan of its files.
    */
   asleep?: boolean
   /** How many times `track` asked for this root: a sleep it asked during, while the watch was closed, doesn't go ahead. */
@@ -289,10 +274,6 @@ interface RootState {
   recent: { seq: number; path: string; at: number }[]
   /** The last entry before the base last moved: a clean file brought back to a version after it gets that version's writers back. */
   headSeq: number
-  /** When it was last journaled, until a history position from after that is saved (`takeMark`). */
-  unmarkedSince?: number
-  /** The history position to read lost events from, taken as the first was lost; null when none was fresh enough, so only a rescan finds them. */
-  lostFrom?: string | null
 }
 
 /** Where each sweep of retention (`LaptopTracker.prune`) goes on from, and whether every Thread has been swept once. */
@@ -433,9 +414,7 @@ export class LaptopTracker implements AttributionTracker {
   private logged = 0
   private unlogged: Flush[] = []
   private closed = false
-  /** The history's positions taken lately, oldest first: one serves every root (`heardThrough`). */
-  private marks: { mark: string; at: number }[] = []
-  private markTimer?: ReturnType<typeof setTimeout>
+  private lagTimer?: ReturnType<typeof setTimeout>
   /** The rescans for lost events, each root's in turn (`rescanTurn`), and the rests between them that `settled` wakes. */
   private rescanTurns: Promise<void> = Promise.resolve()
   private readonly waking = new Set<() => void>()
@@ -477,7 +456,7 @@ export class LaptopTracker implements AttributionTracker {
    * (`sleepIdle`): still tracked, its uncommitted files kept, not watched and
    * its stat cache not read. The first turn there, or a status, a move or a
    * tree read of its checkout, wakes it (`track`), and what changed since it
-   * was last seen is read then, from the system's history or a rescan, into
+   * was last seen is read then, by a rescan, into
    * the gap since. So a start costs a stat of each root's folder, whatever
    * the journal tracks: resumed here one after another, a day's 90 worktrees
    * read 630,000 stat rows and looked at as many files on every start, and
@@ -556,9 +535,8 @@ export class LaptopTracker implements AttributionTracker {
     }
     if (known) this.store.forgetRoot(known.id)
     const repo = (await this.options.repository?.(root.path)) ?? null
-    const mark = await this.ports.events.mark().catch(() => null)
     const head = repo ? await repo.head() : null
-    const stored: StoredRoot = { ...root, repository: Boolean(repo), head, mark, seenAt: this.now(), trackedAt: this.now(), active: true }
+    const stored: StoredRoot = { ...root, repository: Boolean(repo), head, seenAt: this.now(), trackedAt: this.now(), active: true }
     const state = this.state(stored, repo, new StatCache(), new Map())
     await this.listen(state)
     await this.queue(state, () => this.baseline(state))
@@ -601,7 +579,7 @@ export class LaptopTracker implements AttributionTracker {
     state.gap = { id: gap, from, reason: "restart" }
     /*
      * The catch-up is the first task on the root's queue, so nothing the new
-     * watch says is acted on before the history is read: the system reports
+     * watch says is acted on before the files are read: the system reports
      * a change made just before the watch started up to seconds late, as a
      * live event, and that change belongs to the gap, not to whatever runs
      * now. A watch that starts deaf rescans after it.
@@ -613,9 +591,7 @@ export class LaptopTracker implements AttributionTracker {
         this.store.closeGap(gap, this.now())
         return
       }
-      const paths = await this.changedSoon(state, root.mark)
-      if (paths) await this.journalFound(state, "history", () => Promise.resolve(paths))
-      else await this.rescan(state)
+      await this.rescan(state)
     })
     await listening
     await caughtUp
@@ -684,8 +660,6 @@ export class LaptopTracker implements AttributionTracker {
     }
     state.losses.add(1, this.now())
     if (reason === "muted") state.muted = true
-    // The oldest loss not yet caught up on decides: one more while it waits is after it.
-    state.lostFrom ??= this.heardThrough() ?? null
     if (!state.gap) {
       const from = state.root.seenAt
       state.gap = { id: this.store.openGap(state.root.id, from, reason), from, reason }
@@ -694,7 +668,7 @@ export class LaptopTracker implements AttributionTracker {
   }
 
   /**
-   * Catch up on lost events (`catchUp`), one rescan at a time: losses heard while one waits are
+   * Rescan for lost events, one rescan at a time: losses heard while one waits are
    * its own, one heard while it runs gets one more after it. While losses
    * keep coming (a degraded fseventsd) each next rescan waits twice as
    * long after the last, up to ten minutes; a loss after a quiet while is
@@ -726,7 +700,7 @@ export class LaptopTracker implements AttributionTracker {
       }
       return this.queue(state, () => {
         state.rescanQueued = false
-        return this.catchUp(state)
+        return this.rescan(state)
       })
     })
   }
@@ -830,58 +804,14 @@ export class LaptopTracker implements AttributionTracker {
   }
 
   /**
-   * What lost events hid, from the system's history since the last position everything before was heard: the paths
-   * that changed in a minute or two, where a rescan looks at every file of the checkout. A rescan where the history
-   * can't say, or the position is too old to be cheaper.
+   * Every file under the root, compared against the stat cache: what lost events, or the time a root slept, may have
+   * hidden. What's lost meanwhile gets one more after it. The system's own history isn't asked: to answer for one
+   * folder, fseventsd unpacks every change on the whole disk since, which cost more than this look (`docs/files.md`).
    */
-  private catchUp(state: RootState): Promise<void> {
-    return this.whileRescanning(state, async () => {
-      const started = this.now()
-      const from = state.lostFrom
-      state.lostFrom = undefined
-      const paths = await this.changedSince(state, from)
-      if (!paths) return this.walkAll(state)
-      await this.journalFound(state, "history", () => Promise.resolve(paths))
-      this.log("caught up from history", { root: state.root.path, files: paths.length, ms: this.now() - started, everyMs: state.rescanEvery })
-    })
-  }
-
-  /** The paths under the root the system's history names since `mark`, Git's own files apart; undefined where it can't say. */
-  private async changedSince(state: RootState, mark: string | null | undefined): Promise<RootPath[] | undefined> {
-    if (!mark) return undefined
-    const root = state.root.path
-    const history = await this.ports.events.since(mark, root).catch(() => null)
-    if (!history?.complete) return undefined
-    return history.paths.map(kept).filter((path) => within(root, path) && path !== root).map((path) => relative(root, path)).filter((path) => !isGitPath(path))
-  }
-
-  /** `changedSince`, or undefined once the history has taken `WAKE_HISTORY_MS`: its answer is dropped when it comes. */
-  private async changedSoon(state: RootState, mark: string | null | undefined): Promise<RootPath[] | undefined> {
-    const waitMs = this.options.wakeHistoryMs ?? WAKE_HISTORY_MS
-    let timer: NodeJS.Timeout | undefined
-    const late = new Promise<undefined>((resolve) => {
-      timer = setTimeout(() => {
-        this.log("rescanning a root: its history is slow", { root: state.root.path, waitedMs: waitMs })
-        resolve(undefined)
-      }, waitMs)
-    })
-    try {
-      return await Promise.race([this.changedSince(state, mark), late])
-    } finally {
-      clearTimeout(timer)
-    }
-  }
-
-  /** Every file under the root, compared against the stat cache: what lost events may have hidden. */
-  private rescan(state: RootState): Promise<void> {
-    return this.whileRescanning(state, () => this.walkAll(state))
-  }
-
-  /** `run` as the root's rescan: what's lost meanwhile gets one more after it. */
-  private async whileRescanning(state: RootState, run: () => Promise<void>): Promise<void> {
+  private async rescan(state: RootState): Promise<void> {
     state.rescanning = true
     try {
-      await run()
+      await this.walkAll(state)
     } finally {
       state.rescanning = false
       state.rescannedAt = this.now()
@@ -895,7 +825,7 @@ export class LaptopTracker implements AttributionTracker {
   private async walkAll(state: RootState): Promise<void> {
     const started = this.now()
     let files = 0
-    await this.journalFound(state, "rescan", async () => {
+    await this.journalFound(state, async () => {
       // What Git ignores is never walked: a folder of reference clones or build output holds far more files than the checkout.
       const ignored = await this.gitIgnored(state, true)
       const carry = state.root.carry ?? []
@@ -916,13 +846,13 @@ export class LaptopTracker implements AttributionTracker {
    * so what a checkout or pull wrote meanwhile is read as the base it is, and
    * a commit, which leaves every file as its stat says, is found at all.
    */
-  private async journalFound(state: RootState, source: "history" | "rescan", find: () => Promise<Iterable<RootPath>>): Promise<void> {
+  private async journalFound(state: RootState, find: () => Promise<Iterable<RootPath>>): Promise<void> {
     try {
       if (state.repo) state.moved = await this.headChecked(state)
       await this.settleCommitted(state)
       // What changed before the root was watched again belongs to that gap, though the new watch says it too, late.
-      const over = source === "history" && state.gap?.reason === "restart"
-      for (const path of await find()) if (over || !state.pending.has(path)) state.pending.set(path, source)
+      const over = state.gap?.reason === "restart"
+      for (const path of await find()) if (over || !state.pending.has(path)) state.pending.set(path, "rescan")
       await this.flush(state)
       if (state.gap) this.store.closeGap(state.gap.id, this.now())
       state.gap = undefined
@@ -1127,7 +1057,7 @@ export class LaptopTracker implements AttributionTracker {
 
   /**
    * Take what Git says of the clean files whose stat isn't held, after their stats were taken: one it says still holds
-   * HEAD's content needn't be read. A root that woke where the system's history can't say looks at every file, and
+   * HEAD's content needn't be read. A root that woke looks at every file, and
    * read each with its committed content to find most of them as they were.
    */
   private async vouchFor(state: RootState, paths: readonly string[], stats: ReadonlyMap<string, TrackerFileStat | null>): Promise<void> {
@@ -1334,7 +1264,7 @@ export class LaptopTracker implements AttributionTracker {
     timing.writeMs += performance.now() - started
     timing.lagMs = this.now() - heardAt
     this.flushed(timing)
-    this.scheduleMark(state)
+    this.saveLagSoon()
     this.scheduleSettle()
     // A change proved as it was recorded can make a later one there someone else's.
     this.reattribute()
@@ -1801,54 +1731,15 @@ export class LaptopTracker implements AttributionTracker {
     }))
   }
 
-  /** The root was journaled: a position of the system's history from after that is wanted, for its next start and for events lost. */
-  private scheduleMark(state: RootState): void {
-    state.unmarkedSince = this.now()
-    this.takeMarkSoon()
-  }
-
-  private takeMarkSoon(): void {
-    if (this.markTimer || this.closed) return
-    this.markTimer = setTimeout(() => {
-      this.markTimer = undefined
-      void this.takeMark()
-    }, this.options.markEveryMs ?? MARK_EVERY_MS)
-    this.markTimer.unref?.()
-  }
-
-  /** Take the history's position now, and save the newest that everything before was heard for each root journaled since its own. */
-  private async takeMark(): Promise<void> {
-    const mark = await this.ports.events.mark().catch(() => null)
-    if (this.closed) return
-    if (mark) this.marks = [...this.marks, { mark, at: this.now() }].slice(-MARKS_KEPT)
-    const lag = lagSummary(this.flushes)
-    if (lag) this.store.setMeta("lag", JSON.stringify(lag))
-    const heard = this.settledMark()
-    let waiting = false
-    for (const state of this.states.values()) {
-      if (state.unmarkedSince === undefined || state.asleep) continue
-      // A root with lost events not found yet keeps its older position: a start before they are reads them from there.
-      if (heard && !state.gap && !state.pending.size && !state.rescanning && state.lostFrom === undefined) {
-        state.root.mark = heard.mark
-        this.store.saveRoot(state.root)
-        if (heard.at > state.unmarkedSince) state.unmarkedSince = undefined
-      }
-      waiting ||= state.unmarkedSince !== undefined
-    }
-    // A system without a history has no position to wait for.
-    if (waiting && mark) this.takeMarkSoon()
-  }
-
-  /** The newest position old enough that every event before it has been heard. */
-  private settledMark(): { mark: string; at: number } | undefined {
-    const before = this.now() - MARK_SETTLED_MS - this.lateMs()
-    return this.marks.filter((item) => item.at <= before).at(-1)
-  }
-
-  /** Where to read lost events from: `settledMark`, unless so much happened since that a rescan is less work. */
-  private heardThrough(): string | undefined {
-    const settled = this.settledMark()
-    return settled && this.now() - settled.at <= MARK_STALE_MS ? settled.mark : undefined
+  /** How late this tracker's changes come, kept in the journal for a status read elsewhere (`status.ts`). */
+  private saveLagSoon(): void {
+    if (this.lagTimer || this.closed) return
+    this.lagTimer = setTimeout(() => {
+      this.lagTimer = undefined
+      const lag = lagSummary(this.flushes)
+      if (lag && !this.closed) this.store.setMeta("lag", JSON.stringify(lag))
+    }, LAG_EVERY_MS)
+    this.lagTimer.unref?.()
   }
 
   activity(input: ActivityMark): void {
@@ -2670,7 +2561,7 @@ export class LaptopTracker implements AttributionTracker {
    * their stat caches and tracked paths go, the bulk of what the tracker holds (on the person's Mac on 2026-11-12, 154
    * roots and a million stat rows, most of them finished Threads' worktrees). Their uncommitted files stay, so what
    * they answer stays. Each stays tracked: the next turn there, or a move or a status of its checkout, wakes it as a
-   * restart resumes a root, its changes since read from the system's history or found by a rescan. Returns the paths.
+   * restart resumes a root, its changes since found by a rescan. Returns the paths.
    */
   async sleepIdle(): Promise<string[]> {
     const before = this.now() - (this.options.sleepAfterMs ?? SLEEP_AFTER_MS)
@@ -2728,8 +2619,6 @@ export class LaptopTracker implements AttributionTracker {
     }
     state.asleep = true
     state.root.seenAt = this.now()
-    // All it heard is journaled, so its wake reads the history from the newest position there is.
-    state.root.mark = this.settledMark()?.mark ?? state.root.mark
     this.store.saveRoot(state.root)
     this.store.foldClean(state.root.id)
     state.stats = new StatCache()
@@ -2737,7 +2626,6 @@ export class LaptopTracker implements AttributionTracker {
     state.adopted = new Set()
     state.recent = []
     state.ignored = undefined
-    state.unmarkedSince = undefined
     return true
   }
 
@@ -2962,7 +2850,7 @@ export class LaptopTracker implements AttributionTracker {
     try { await this.reader.close() } catch (error) { failed.push(error) }
     try {
       clearTimeout(this.settleTimer)
-      clearTimeout(this.markTimer)
+      clearTimeout(this.lagTimer)
       for (const state of this.states.values()) this.unlisten(state)
       await Promise.all([...this.states.values()].map((state) => state.chain))
       this.settle(true)

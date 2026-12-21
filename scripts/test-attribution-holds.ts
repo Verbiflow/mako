@@ -192,7 +192,7 @@ async function countATurn(): Promise<void> {
   const store = JournalStore.open(join(root, "turn", "journal.sqlite"), { device: "attribution-holds" })
   const started = 1_790_000_000_000
   const checkout = join(root, "turn", "repo")
-  store.saveRoot({ id: "r1", path: checkout, kind: "workspace", repository: false, head: null, mark: null, seenAt: started, trackedAt: started, active: true })
+  store.saveRoot({ id: "r1", path: checkout, kind: "workspace", repository: false, head: null, seenAt: started, trackedAt: started, active: true })
   const own: Attribution = { certainty: "exact", author: { thread: "T1", session: "S1", turn: "R1" }, effect: "modify" }
   // The protocol permits sixteen competing writers; keep that decode cost in the indivisible-page yardstick.
   const other: Attribution = {

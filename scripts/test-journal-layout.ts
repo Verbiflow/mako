@@ -10,7 +10,6 @@ import { DatabaseSync } from "node:sqlite"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 import { Git } from "@mako/git"
-import type { HistorySince } from "@mako/protocol"
 import { FakeClock, FakeEventSource } from "@mako/protocol/attribution-conformance"
 import { JournalLayout, layOut } from "@mako/host/attribution/journal-layout"
 import { JournalStore } from "@mako/host/attribution/journal-store"
@@ -276,72 +275,61 @@ test("killed anywhere, in a step or between two, it loses nothing", async () => 
   }
 })
 
-/** The system's history when a test says it has one, and live events. */
-class Events extends FakeEventSource {
-  found: HistorySince | null = null
-  override mark() { return Promise.resolve("1:1") }
-  override since() { return Promise.resolve(this.found) }
-}
+test("what changed while a clean root slept is found as changes since, not as there before tracking", async () => {
+  const folder = scratch()
+  const repo = join(folder, "repo")
+  mkdirSync(join(repo, "src"), { recursive: true })
+  const git = (...args: string[]) => void execFileSync("git", ["-c", "user.email=test@example.com", "-c", "user.name=Test", ...args], { cwd: repo, stdio: "ignore" })
+  git("init", "-q", "-b", "main")
+  const body = (name: string) => Array.from({ length: 12 }, (_, line) => `export const ${name}${line} = ${line}\n`).join("")
+  for (let index = 0; index < 120; index++) writeFileSync(join(repo, "src", `f${index}.ts`), body(`f${index}_`))
+  writeFileSync(join(repo, "held.ts"), body("held"))
+  git("add", ".")
+  git("commit", "-q", "-m", "base")
+  git("update-index", "--assume-unchanged", "held.ts")
+  const clock = new FakeClock(Date.now())
+  const events = new FakeEventSource()
+  const read = { files: 0 }
+  const fs = nodeFileSystem()
+  const runner = new Git()
+  const open = () => LaptopTracker.open({ fs: { ...fs, read: (path) => { read.files++; return fs.read(path) } }, events, clock, storage: join(folder, "journal"), device: "asleep" },
+    { repository: async (path) => gitRepository(runner, path), sleepAfterMs: 1 })
+  const root = { id: "repo", path: repo, kind: "workspace" as const }
+  try {
+    const tracker = await open()
+    await tracker.track(root)
+    clock.advance(60_000)
+    assert.deepEqual(await tracker.sleepIdle(), [repo])
+    assert.deepEqual(tracker.store.pinned("repo"), [], "a clean root keeps no row of its own")
+    assert.equal(tracker.store.statCounts().get("repo"), 121)
+    assert.deepEqual(tracker.blame("repo", "src/f1.ts"), [], "asleep, it still knows its files")
 
-for (const known of [true, false])
-  test(`what changed while a clean root slept is found as changes since, not as there before tracking, ${known ? "from the system's history" : "with no history to read"}`, async () => {
-    const folder = scratch()
-    const repo = join(folder, "repo")
-    mkdirSync(join(repo, "src"), { recursive: true })
-    const git = (...args: string[]) => void execFileSync("git", ["-c", "user.email=test@example.com", "-c", "user.name=Test", ...args], { cwd: repo, stdio: "ignore" })
-    git("init", "-q", "-b", "main")
-    const body = (name: string) => Array.from({ length: 12 }, (_, line) => `export const ${name}${line} = ${line}\n`).join("")
-    for (let index = 0; index < 120; index++) writeFileSync(join(repo, "src", `f${index}.ts`), body(`f${index}_`))
-    writeFileSync(join(repo, "windows.txt"), "one\ntwo\n")
-    writeFileSync(join(repo, "held.ts"), body("held"))
-    git("add", ".")
-    git("commit", "-q", "-m", "base")
-    git("update-index", "--assume-unchanged", "held.ts")
-    const clock = new FakeClock(Date.now())
-    const events = new Events()
-    const read = { files: 0 }
-    const fs = nodeFileSystem()
-    const runner = new Git()
-    const open = () => LaptopTracker.open({ fs: { ...fs, read: (path) => { read.files++; return fs.read(path) } }, events, clock, storage: join(folder, "journal"), device: "asleep" },
-      { repository: async (path) => gitRepository(runner, path), sleepAfterMs: 1 })
-    const root = { id: "repo", path: repo, kind: "workspace" as const }
-    try {
-      const tracker = await open()
-      await tracker.track(root)
-      clock.advance(60_000)
-      assert.deepEqual(await tracker.sleepIdle(), [repo])
-      assert.deepEqual(tracker.store.pinned("repo"), [], "a clean root keeps no row of its own")
-      assert.equal(tracker.store.statCounts().get("repo"), 122)
-      assert.deepEqual(tracker.blame("repo", "src/f1.ts"), [], "asleep, it still knows its files")
+    writeFileSync(join(repo, "src", "f1.ts"), `${body("f1_")}export const later = 1\n`)
+    writeFileSync(join(repo, "src", "made.ts"), "export const made = 1\n")
+    rmSync(join(repo, "src", "f2.ts"))
+    renameSync(join(repo, "src", "f3.ts"), join(repo, "src", "moved.ts"))
+    writeFileSync(join(repo, "src", "moved.ts"), `${body("f3_")}export const edited = 1\n`)
+    writeFileSync(join(repo, "held.ts"), `${body("held")}export const told = 1\n`)
+    // Rewritten as it was, which is no change.
+    writeFileSync(join(repo, "src", "f4.ts"), body("f4_"))
+    await tracker.close()
 
-      writeFileSync(join(repo, "src", "f1.ts"), `${body("f1_")}export const later = 1\n`)
-      writeFileSync(join(repo, "src", "made.ts"), "export const made = 1\n")
-      rmSync(join(repo, "src", "f2.ts"))
-      renameSync(join(repo, "src", "f3.ts"), join(repo, "src", "moved.ts"))
-      writeFileSync(join(repo, "src", "moved.ts"), `${body("f3_")}export const edited = 1\n`)
-      writeFileSync(join(repo, "held.ts"), `${body("held")}export const told = 1\n`)
-      // Rewritten as it was, and as Git checks it out with Windows line ends: neither is a change.
-      writeFileSync(join(repo, "src", "f4.ts"), body("f4_"))
-      if (known) writeFileSync(join(repo, "windows.txt"), "one\r\ntwo\r\n")
-      events.found = known ? { paths: ["src/f1.ts", "src/made.ts", "src/f2.ts", "src/f3.ts", "src/moved.ts", "src/f4.ts", "held.ts", "windows.txt"].map((path) => join(repo, path)), complete: true } : null
-      await tracker.close()
-
-      // Asleep across a restart too.
-      const next = await open()
-      read.files = 0
-      await next.track(root)
-      await next.settled()
-      const found = next.changes(0).map((entry) => `${entry.kind} ${entry.from ? `${entry.from} → ` : ""}${entry.path}`).sort()
-      assert.deepEqual(found, ["create src/made.ts", "delete src/f2.ts", "modify held.ts", "modify src/f1.ts", "rename src/f3.ts → src/moved.ts"])
-      for (const entry of next.changes(0)) assert.ok(!("reason" in entry.author && entry.author.reason === "before-tracking"), `${entry.path}: ${JSON.stringify(entry.author)}`)
-      assert.ok(read.files < 20, `${read.files} files read, not every one`)
-      // One made, one deleted.
-      assert.equal(next.store.statCounts().get("repo"), 122)
-      await next.close()
-    } finally {
-      removeScratch(folder)
-    }
-  })
+    // Asleep across a restart too.
+    const next = await open()
+    read.files = 0
+    await next.track(root)
+    await next.settled()
+    const found = next.changes(0).map((entry) => `${entry.kind} ${entry.from ? `${entry.from} → ` : ""}${entry.path}`).sort()
+    assert.deepEqual(found, ["create src/made.ts", "delete src/f2.ts", "modify held.ts", "modify src/f1.ts", "rename src/f3.ts → src/moved.ts"])
+    for (const entry of next.changes(0)) assert.ok(!("reason" in entry.author && entry.author.reason === "before-tracking"), `${entry.path}: ${JSON.stringify(entry.author)}`)
+    assert.ok(read.files < 20, `${read.files} files read, not every one`)
+    // One made, one deleted.
+    assert.equal(next.store.statCounts().get("repo"), 121)
+    await next.close()
+  } finally {
+    removeScratch(folder)
+  }
+})
 
 test("a sleeping root lets go of the content an older build kept that Git has, and keeps what Git hasn't", async () => {
   const folder = scratch()
@@ -355,7 +343,7 @@ test("a sleeping root lets go of the content an older build kept that Git has, a
   const clock = new FakeClock(Date.now())
   const runner = new Git()
   try {
-    const tracker = await LaptopTracker.open({ fs: nodeFileSystem(), events: new Events(), clock, storage: join(folder, "journal"), device: "pinned" },
+    const tracker = await LaptopTracker.open({ fs: nodeFileSystem(), events: new FakeEventSource(), clock, storage: join(folder, "journal"), device: "pinned" },
       { repository: async (path) => gitRepository(runner, path), sleepAfterMs: 1 })
     await tracker.track({ id: "repo", path: repo, kind: "workspace" })
     clock.advance(60_000)

@@ -6,7 +6,6 @@ import { join } from "node:path"
 import { test } from "node:test"
 import { Git } from "@mako/git"
 import type { TrackerEventSource } from "@mako/protocol"
-import { FakeEventSource } from "@mako/protocol/attribution-conformance"
 import { gitRepository, headFromFiles, nodeFileSystem } from "@mako/host/attribution/ports"
 import { LaptopTracker } from "@mako/host/attribution/tracker"
 import { testScratch } from "./lib/test-scratch.mjs"
@@ -72,8 +71,7 @@ test("a turn's shell reconciliation costs one Git process: HEAD from its files, 
     return run(options)
   }
   // A watch that hears nothing: the silence a held-back delivery leaves, which the reconciliation is for.
-  const history = new FakeEventSource()
-  const events: TrackerEventSource = { watch: async () => ({ close() {} }), mark: () => history.mark(), since: (mark, root) => history.since(mark, root) }
+  const events: TrackerEventSource = { watch: async () => ({ close() {} }) }
   const tracker = await LaptopTracker.open({ storage, fs: nodeFileSystem(), clock: { now: () => Date.now() }, events, device: "test" }, { repository: async (path) => gitRepository(git, path) })
   try {
     await tracker.track({ id: "repo", path: w.repo, kind: "workspace" })

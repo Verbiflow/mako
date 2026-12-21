@@ -14,7 +14,7 @@ import { openAttribution } from "@mako/host/attribution/index"
 import { JournalStore } from "@mako/host/attribution/journal-store"
 import { sharedJournalFolder } from "@mako/host/attribution/shared-journal"
 import { fileEventsHelper } from "@mako/host/workspaces/mac-file-events"
-import { childBackend, childHistory } from "@mako/host/workspaces/watch-backend"
+import { childBackend } from "@mako/host/workspaces/watch-backend"
 import { watchTree } from "@mako/host/workspaces/tree-watcher"
 import { removeScratch } from "./lib/remove-scratch.mjs"
 
@@ -139,7 +139,7 @@ test("an edit made while the host's thread is held is journaled before the host 
   const owner = await openAttribution({
     dataRoot: join(folder, "data"), userRoot: join(folder, "user"), label: "held-host", git: runner, jobs: new HostJobs(),
     watch: (root, changed, gone, dropped) => { relayed.push(root); return watchTree(runner, backend, root, changed, gone, dropped) },
-    history: childHistory(), watcherPort: (at) => backend.serve(at, () => ({ restarts: [] })),
+    watcherPort: (at) => backend.serve(at),
     stores: () => [], placement: () => undefined, session: () => undefined, catalogued: () => [], running: () => ({}),
   })
   try {

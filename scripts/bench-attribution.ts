@@ -16,7 +16,7 @@ import { threadTrees } from "@mako/host/attribution/thread-tree"
 import { ThreadFiles } from "@mako/host/attribution/thread-files"
 import { LaptopTracker } from "@mako/host/attribution/tracker"
 import { watchTree } from "@mako/host/workspaces/tree-watcher"
-import { childBackend, childHistory } from "@mako/host/workspaces/watch-backend"
+import { childBackend } from "@mako/host/workspaces/watch-backend"
 
 /*
  * The attribution budgets, measured on this Mac:
@@ -40,7 +40,6 @@ const onlyAt = process.argv.indexOf("--only")
 const only = onlyAt > 0 ? process.argv[onlyAt + 1] : undefined
 const runner = new Git()
 const backend = childBackend()
-const history = process.platform === "darwin" ? childHistory() : undefined
 const watch: TreeWatcher = (path, changed, gone, dropped) => watchTree(runner, backend, path, changed, gone, dropped)
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const temporary: string[] = []
@@ -76,7 +75,7 @@ async function fileLinks(): Promise<void> {
   const stat = { dev: 1, ino: 1, size: 10, mode: 0o100644, mtimeNs: 1n, ctimeNs: 1n, ref: null, checkedNs: 1n }
   store.transaction(() => {
     for (let root = 0; root < ROOTS; root++) {
-      store.saveRoot({ id: `r${root}`, path: rootPath(root), kind: "workspace", repository: false, head: null, mark: null, seenAt: now, trackedAt: now + root, active: true })
+      store.saveRoot({ id: `r${root}`, path: rootPath(root), kind: "workspace", repository: false, head: null, seenAt: now, trackedAt: now + root, active: true })
       for (let file = 0; file < FILES; file++) store.saveStat(`r${root}`, pathOf(file), stat)
     }
   })
@@ -142,7 +141,7 @@ try {
 
   // Mako's own checkout, read only.
   const storage = scratch("journal")
-  const ports: TrackerPorts = { fs: nodeFileSystem(), events: watcherEvents(watch, history), clock: { now: () => Date.now() }, storage, device: "bench" }
+  const ports: TrackerPorts = { fs: nodeFileSystem(), events: watcherEvents(watch), clock: { now: () => Date.now() }, storage, device: "bench" }
   const options = { repository: async (path: string) => gitRepository(runner, path) }
   const heapBefore = process.memoryUsage()
   let tracker = await LaptopTracker.open(ports, options)

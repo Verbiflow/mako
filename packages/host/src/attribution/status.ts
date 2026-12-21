@@ -6,7 +6,7 @@ import type { JournalView } from "./queries.js"
 /** How the journal stands, for `npm run attribution -- status` and the host log. */
 export interface AttributionStatus {
   journal: { id: string; device: string; path: string; bytes: number }
-  roots: { id: string; path: string; repository: boolean; head: string | null; files: number; changed: number; seenAt: number; caughtUpTo: string | null }[]
+  roots: { id: string; path: string; repository: boolean; head: string | null; files: number; changed: number; seenAt: number }[]
   entries: { total: number; unsettled: number; byCertainty: Record<string, number>; ambiguousShare: number }
   blobs: { count: number; bytes: number }
   activity: number
@@ -57,7 +57,7 @@ export function attributionStatus(view: JournalView, options: { recent?: readonl
   return {
     journal: { id: store.id, device: store.device, path: store.path, bytes: size(store.path) + size(`${store.path}-wal`) },
     roots: store.roots().filter((root) => root.active).map((root) => ({
-      id: root.id, path: root.path, repository: root.repository, head: root.head, files: stats.get(root.id) ?? 0, changed: files.get(root.id) ?? 0, seenAt: root.seenAt, caughtUpTo: root.mark,
+      id: root.id, path: root.path, repository: root.repository, head: root.head, files: stats.get(root.id) ?? 0, changed: files.get(root.id) ?? 0, seenAt: root.seenAt,
     })),
     entries: { total: counts.entries, unsettled: counts.unsettled, byCertainty: Object.fromEntries(mix), ambiguousShare: total ? (mix.get("ambiguous") ?? 0) / total : 0 },
     blobs: store.blobSize(),

@@ -9,14 +9,13 @@ import type { JournalEntry, TrackerPorts } from "@mako/protocol"
 import { gitRepository, nodeFileSystem, watcherEvents } from "@mako/host/attribution/ports"
 import { LaptopTracker } from "@mako/host/attribution/tracker"
 import { watchTree } from "@mako/host/workspaces/tree-watcher"
-import { childBackend, childHistory } from "@mako/host/workspaces/watch-backend"
+import { childBackend } from "@mako/host/workspaces/watch-backend"
 import { removeScratch } from "./lib/remove-scratch.mjs"
 
 /*
- * The tracker on the host's real watcher child and the system's history, on
- * a temporary repository: a change reaches the journal, a commit moves the
- * base, and a tracker opened again catches up on what changed while it was
- * closed from the FSEvents ids alone.
+ * The tracker on the host's real watcher child, on a temporary repository: a
+ * change reaches the journal, a commit moves the base, and a tracker opened
+ * again finds what changed while it was closed.
  */
 
 const root = realpathSync(mkdtempSync(join(tmpdir(), "mako-attribution-watch-")))
@@ -31,14 +30,10 @@ git("commit", "-q", "-m", "base")
 
 const runner = new Git()
 const backend = childBackend()
-const history = process.platform === "darwin" ? childHistory() : undefined
 const files = nodeFileSystem()
-let walks = 0
-/** Times the live watch said it may have missed events (FSEvents dropped some, or went quiet and polling took over): each costs a walk. */
-let losses = 0
 const ports: TrackerPorts = {
-  fs: { ...files, walk: (path, skip) => (walks++, files.walk(path, skip)) },
-  events: watcherEvents((path, changed, gone, dropped) => watchTree(runner, backend, path, changed, gone, (why) => (losses++, dropped(why))), history),
+  fs: files,
+  events: watcherEvents((path, changed, gone, dropped) => watchTree(runner, backend, path, changed, gone, dropped)),
   clock: { now: () => Date.now() },
   storage,
   device: "watcher-test",
@@ -78,23 +73,15 @@ try {
   assert.equal(tracker.rootStates().get("repo")?.files.size, 0, "nothing is uncommitted")
   tracker.activity({ kind: "turn", id: "t1", edge: "end", at: Date.now(), thread: "T1", session: "S1", checkout: root })
 
-  if (history) {
-    // Changed while no tracker ran, and opened again at once: the system reports the change after the new watch starts, yet it's caught up from the history.
-    await tracker.close()
-    writeFileSync(join(root, "a.txt"), "one\nwhile closed\n")
-    const [walked, lost] = [walks, losses]
-    tracker = await LaptopTracker.open(ports, options)
-    // Asked for again, as the next turn or status there asks: that reads what changed while no tracker ran.
-    await tracker.track({ id: "repo", path: root, kind: "workspace" })
-    await tracker.settled()
-    // A busy fseventsd can leave the new watch deaf, and then it rescans after the history is read; the catch-up itself never walks.
-    if (losses === lost) assert.equal(walks, walked, "caught up without walking the checkout")
-    else console.log("restart: the live watch lost events and rescanned after the history caught up")
-    const caught = tracker.changes(0).find((item) => item.path === "a.txt")
-    assert.equal(caught?.observed, "history")
-    assert.equal(caught?.kind, "modify")
-    console.log(`restart: caught up from the FSEvents id${losses === lost ? ", without a walk" : ""}`)
-  }
+  // Changed while no tracker ran: found when the root is asked for again, as the next turn or status there asks.
+  await tracker.close()
+  writeFileSync(join(root, "a.txt"), "one\nwhile closed\n")
+  tracker = await LaptopTracker.open(ports, options)
+  await tracker.track({ id: "repo", path: root, kind: "workspace" })
+  await tracker.settled()
+  const caught = tracker.changes(0).find((item) => item.path === "a.txt")
+  assert.equal(caught?.observed, "rescan")
+  assert.equal(caught?.kind, "modify")
 } finally {
   await tracker.close()
   removeScratch(root)

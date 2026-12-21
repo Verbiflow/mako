@@ -7,7 +7,6 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { test } from "node:test"
 import { WatcherPort } from "@mako/host/attribution/watcher-port"
-import { fileEventsHelper } from "@mako/host/workspaces/mac-file-events"
 import { childBackend, SharedWatcherChild } from "@mako/host/workspaces/watch-backend"
 import { WatchedTrees } from "@mako/host/workspaces/watched-trees"
 import { WatchReadings } from "@mako/host/workspaces/watch-readings"
@@ -53,7 +52,7 @@ function listener() {
   }
 }
 
-test("a tree, a linked worktree's Git folder and the history are heard over the port, and the host is told of the tree", { skip }, async () => {
+test("a tree and a linked worktree's Git folder are heard over the port, and the host is told of the tree", { skip }, async () => {
   const { base, root, linked, git } = checkout()
   const readings = new WatchReadings()
   const shared = new SharedWatcherChild()
@@ -63,7 +62,7 @@ test("a tree, a linked worktree's Git folder and the history are heard over the 
   const backend = trees.over(childBackend(shared, readings))
   const port = await WatcherPort.open()
   assert.equal(statSync(dirname(port.at.address)).mode & 0o777, 0o700, "nobody else reaches the socket")
-  const serving = backend.serve(port.at, () => ({ restarts: [] }))
+  const serving = backend.serve(port.at)
   try {
     const tree = listener()
     const watching = port.tree(root, tree.heard, tree.lost)
@@ -87,16 +86,6 @@ test("a tree, a linked worktree's Git folder and the history are heard over the 
     assert.equal(trees.covers(linked), false, "a Git folder's watch covers no files")
     assert.ok(readings.reading().roots.some((each) => each.root === root), "and its readings count the tree")
 
-    if (fileEventsHelper()) {
-      const history = port.history()
-      assert.ok(history)
-      const mark = await history.mark()
-      writeFileSync(join(root, "src", "c.ts"), "1\n")
-      const found = await history.since(mark, [root])
-      assert.deepEqual([found.paths.includes(join(root, "src", "c.ts")), found.lost], [true, []])
-      assert.ok(port.lagMs() !== undefined)
-    }
-
     watching.close()
     head.close()
     await until("a watch let go is no longer covered", () => !trees.covers(root))
@@ -114,15 +103,10 @@ test("a child that dies comes back to the writer, whose watches hear that events
   const trees = new WatchedTrees()
   const backend = trees.over(childBackend(shared))
   const port = await WatcherPort.open()
-  // fseventsd started over a moment from now, as far as this child is told: nothing read across it is whole.
-  const serving = backend.serve(port.at, () => ({ restarts: [Date.now() + 60_000] }))
+  const serving = backend.serve(port.at)
   try {
     const tree = listener()
     await port.tree(root, tree.heard, tree.lost).ready
-    if (fileEventsHelper()) {
-      const history = port.history()!
-      assert.deepEqual((await history.since(await history.mark(), [root])).lost, [root], "a read across a restart of fseventsd says it may miss some")
-    }
     const first = shared.current
     first?.kill("SIGKILL")
     await until("the child ends", () => shared.current !== first)
@@ -143,15 +127,14 @@ test("a port no child answers hands its watches back, and a stranger is refused"
   const port = await WatcherPort.open(300)
   try {
     const stranger = createConnection(port.at.address)
-    stranger.write(`${JSON.stringify({ t: "hello", token: "0".repeat(64), history: true })}\n`)
+    stranger.write(`${JSON.stringify({ t: "hello", token: "0".repeat(64) })}\n`)
     await new Promise((resolve) => stranger.once("close", resolve))
-    assert.equal(port.history(), undefined)
     await assert.rejects(port.tree("/nowhere", listener().heard, () => {}).ready, /didn't connect/)
 
     // One heard, then left: its watch goes back to whoever asked.
     const { base, root } = checkout()
     const shared = new SharedWatcherChild()
-    const serving = childBackend(shared).serve(port.at, () => ({ restarts: [] }))
+    const serving = childBackend(shared).serve(port.at)
     const tree = listener()
     try {
       let ready = false

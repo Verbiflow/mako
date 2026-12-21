@@ -154,7 +154,7 @@ export async function openWriter(settings: WriterSettings, ports: WriterPorts) {
     const tracker = await LaptopTracker.open(
       {
         fs: nodeFileSystem(),
-        events: watcherEvents(ports.watch, ports.history, () => own),
+        events: watcherEvents(ports.watch),
         clock: { now: () => Date.now() },
         storage,
         device: hostname(),

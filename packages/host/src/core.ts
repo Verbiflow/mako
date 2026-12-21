@@ -249,11 +249,10 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     label: environment.profile ? `${environment.appName} (${environment.profile})` : environment.appName,
     git,
     watch: (root, changed, gone, dropped) => watchTree(git, watchBackend, root, changed, gone, dropped),
-    history: workspaces.fileHistory,
     deliveryLagMs: () => watchReadings.lagMs(),
     watchGitDir: (folder, moved) => watchOutsideGitDir(folder, moved, watchBackend),
     // Where the live watches are the only history (no FSEvents), every one passes through here (`LiveHistory`).
-    ...(!liveHistory && { watcherPort: (at: PortAddress) => watchBackend.serve(at, () => fileEvents.daemonSeen()) }),
+    ...(!liveHistory && { watcherPort: (at: PortAddress) => watchBackend.serve(at) }),
     jobs,
     stores: () => {
       const held = cataloguedRows()

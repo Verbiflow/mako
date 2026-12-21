@@ -78,8 +78,6 @@ function reply(message: WatcherReply): void {
 const writer = new WriterPortServer({
   ask: (request) => perform(request),
   tell: (message) => reply(message),
-  ...(fileEventsHelper() && { history: { mark: markNow, since } }),
-  processes: readTable,
 })
 
 process.on("message", (raw) => {
@@ -87,7 +85,7 @@ process.on("message", (raw) => {
   if (!request.success) return
   const { id } = request.data
   if (request.data.t === "serve") {
-    writer.serve(id, request.data.at, request.data.daemon)
+    writer.serve(id, request.data.at)
     return
   }
   if (request.data.t === "unserve") {

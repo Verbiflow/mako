@@ -44,8 +44,6 @@ export interface StoredRoot extends TrackedRoot {
   repository: boolean
   /** The commit tracking measures from, for a repository. */
   head: string | null
-  /** The system's history position the root was last caught up to. */
-  mark: string | null
   /** When the tracker last knew the root was fully heard. */
   seenAt: number
   trackedAt: number
@@ -163,7 +161,7 @@ const CallStatusSchema = z.enum(["completed", "failed", "refused", "running"])
 const MetaRow = z.lazy(() => z.object({ key: z.string(), value: z.string() }))
 const RootRow = z.lazy(() => z.object({
   id: z.string(), path: z.string(), kind: z.enum(["workspace", "attached"]), carry: z.string().nullable(), repository: z.number(),
-  head: z.string().nullable(), mark: z.string().nullable(), seen_at: z.number(), tracked_at: z.number(), active: z.number(),
+  head: z.string().nullable(), seen_at: z.number(), tracked_at: z.number(), active: z.number(),
 }))
 const Ref = z.string().nullable()
 const EntryRow = z.lazy(() => z.object({
@@ -787,16 +785,16 @@ export class JournalStore {
       const row = RootRow.parse(value)
       return {
         id: row.id, path: row.path, kind: row.kind, carry: row.carry ? NamedSchema.parse(JSON.parse(row.carry)) : undefined,
-        repository: Boolean(row.repository), head: row.head, mark: row.mark, seenAt: row.seen_at, trackedAt: row.tracked_at, active: Boolean(row.active),
+        repository: Boolean(row.repository), head: row.head, seenAt: row.seen_at, trackedAt: row.tracked_at, active: Boolean(row.active),
       }
     })
   }
 
   saveRoot(root: StoredRoot): void {
-    this.statement(`INSERT INTO roots (id, path, kind, carry, repository, head, mark, seen_at, tracked_at, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    this.statement(`INSERT INTO roots (id, path, kind, carry, repository, head, seen_at, tracked_at, active) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(id) DO UPDATE SET path=excluded.path, kind=excluded.kind, carry=excluded.carry, repository=excluded.repository, head=excluded.head,
-      mark=excluded.mark, seen_at=excluded.seen_at, active=excluded.active`)
-      .run(root.id, root.path, root.kind, root.carry ? JSON.stringify(root.carry) : null, root.repository ? 1 : 0, root.head, root.mark, root.seenAt, root.trackedAt, root.active ? 1 : 0)
+      seen_at=excluded.seen_at, active=excluded.active`)
+      .run(root.id, root.path, root.kind, root.carry ? JSON.stringify(root.carry) : null, root.repository ? 1 : 0, root.head, root.seenAt, root.trackedAt, root.active ? 1 : 0)
   }
 
   insertEntry(entry: Omit<StoredEntry, "seq">): number {

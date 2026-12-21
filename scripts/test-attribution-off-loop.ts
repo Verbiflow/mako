@@ -48,7 +48,7 @@ function journal(folder: string, now: number) {
     author: { certainty: "person" as const, via: "no-activity" as const }, settled: true,
   })
   store.transaction(() => {
-    store.saveRoot({ id: "r", path: join(folder, "root"), kind: "workspace", repository: false, head: null, mark: null, seenAt: now, trackedAt: old, active: true })
+    store.saveRoot({ id: "r", path: join(folder, "root"), kind: "workspace", repository: false, head: null, seenAt: now, trackedAt: old, active: true })
     store.insertEntry(entry(refs.oldOnly[0]!, refs.oldOnly[1]!, old, "src/a.ts"))
     store.insertEntry(entry(refs.oldOnly[1]!, refs.oldOnly[2]!, old + 1, "src/a.ts"))
     store.insertEntry(entry(refs.spare, refs.young, now - DAY, "src/b.ts"))
@@ -345,7 +345,7 @@ test("checkpoint identities ignore activity and stats, follow partition inputs, 
     try {
       other.saveActivity({ session: "foreign", kind: "turn", id: "running", thread: "other", turn: "running", start: 2, end: null, named: [] })
       assert.equal(cache.read(checkout, "t"), expected, "another Thread's live activity causes no file read or text hash")
-      store.saveRoot({ ...root, seenAt: root.seenAt + 1, mark: "observed" })
+      store.saveRoot({ ...root, seenAt: root.seenAt + 1 })
       store.saveStat("r", "src/d.ts", { dev: 1, ino: 1, size: 1, mode: 0o100644, mtimeNs: 2n, ctimeNs: 2n, ref: refs.stat, checkedNs: 2n })
       assert.equal(cache.read(checkout, "t"), expected, "observation bookkeeping does not hash unchanged content")
       other.saveRoot({ ...root, id: "other-root", path: join(folder, "other") })

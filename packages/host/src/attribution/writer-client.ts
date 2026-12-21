@@ -254,8 +254,6 @@ export class AttributionWriter {
         generation.port = this.deps.watcherPort?.(request.at)
         return generation.port !== undefined
       }
-      case "history-mark": return this.deps.history?.mark()
-      case "history-since": return this.deps.history?.since(request.mark, request.roots, request.options)
       case "children": return this.deps.children?.children(request.path) ?? null
       case "open": return this.deps.children?.open(request.path) ?? null
       case "unwatch": {

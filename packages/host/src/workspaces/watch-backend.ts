@@ -7,7 +7,7 @@ import { z } from "zod"
 import { existsSync } from "node:fs"
 import { readdir, readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
-import { SLOW_DELIVERY_MS, WatcherReplySchema, type DaemonSeen, type DropReason, type PortAddress, type Served, type HistoryMark, type WatchEvent, type WatcherReply, type WatcherRequest, type NativeWatch } from "../contracts/watcher-child.js"
+import { SLOW_DELIVERY_MS, WatcherReplySchema, type DropReason, type PortAddress, type Served, type HistoryMark, type WatchEvent, type WatcherReply, type WatcherRequest, type NativeWatch } from "../contracts/watcher-child.js"
 import { headlessNodeExecutable } from "../base/headless-node.js"
 import { helperExecArgv } from "../base/helper-options.js"
 import { onLinux, onMac } from "../base/platform.js"
@@ -43,8 +43,8 @@ export type ChildWatchBackend = WatchBackend & {
   paced(poll: symbol, spacingMs: number | undefined): void
   /** Starts the child before its first watch, let go after `IDLE_MS` if none comes: a window's first tab waits for its watch. */
   warm(): void
-  /** Has the child answer the attribution writer at `at` itself (`WriterPortServer`), each child that runs until this is closed; `daemon` is what's known of fseventsd as one starts. */
-  serve(at: PortAddress, daemon: () => DaemonSeen): { close(): void }
+  /** Has the child answer the attribution writer at `at` itself (`WriterPortServer`), each child that runs until this is closed. */
+  serve(at: PortAddress): { close(): void }
   /** Hears of the trees the child watches for the writer. One child's end closes all of its. */
   onServed(listener: ServedListener): void
 }
@@ -207,7 +207,7 @@ export function childBackend(script: string | SharedWatcherChild = defaultChildS
   const ended = new WeakMap<ChildProcess, "idle" | "silence" | "recovery">()
 
   /** Where the child is to answer the writer, by request id. */
-  const serving = new Map<number, { at: PortAddress; daemon: () => DaemonSeen }>()
+  const serving = new Map<number, PortAddress>()
   /** The trees it watches there now, and the polls that stand in for some. */
   const trees = new Map<number, string>()
   const polls = new Map<number, symbol>()
@@ -416,7 +416,7 @@ export function childBackend(script: string | SharedWatcherChild = defaultChildS
       limitReadiness(id, watch)
       post({ t: "sub", id, root: watch.root, ignore: watch.ignore, ...watch.native && { native: watch.native } })
     }
-    for (const [id, { at, daemon }] of serving) post({ t: "serve", id, at, daemon: daemon() })
+    for (const [id, at] of serving) post({ t: "serve", id, at })
     hold(keepsAlive())
   }
 
@@ -460,13 +460,13 @@ export function childBackend(script: string | SharedWatcherChild = defaultChildS
     }
     idleLater()
   }
-  const serve = (at: PortAddress, daemon: () => DaemonSeen) => {
+  const serve = (at: PortAddress) => {
     const id = shared.nextId()
     clearTimeout(idle)
-    serving.set(id, { at, daemon })
+    serving.set(id, at)
     if (child) {
       hold(true)
-      post({ t: "serve", id, at, daemon: daemon() })
+      post({ t: "serve", id, at })
     } else if (!restart && !stopping?.aborted) start("first")
     return {
       close() {
