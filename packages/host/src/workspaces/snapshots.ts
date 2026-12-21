@@ -325,7 +325,7 @@ export class WorkspaceSnapshots {
    */
   private async evidence(): Promise<SnapshotSettlement> {
     const settlement = await this.settlement()
-    this.witnesses ??= new Set(this.db.prepare("SELECT id FROM witnesses").all().map((row) => z.string().parse(row["id"])))
+    this.witnesses ??= new Set(this.db.prepare("SELECT id FROM witnesses").all().map((row) => String(row["id"])))
     const unseen = [...settlement.read].flatMap(([id, names]) => (names && !this.witnesses!.has(id) ? [id] : []))
     if (unseen.length) {
       await this.catalog.other("INSERT OR IGNORE INTO witnesses SELECT value FROM json_each(?)", JSON.stringify(unseen))
