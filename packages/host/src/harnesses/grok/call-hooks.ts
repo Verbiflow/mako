@@ -28,6 +28,8 @@ const GROK_READS = new Set([
  * loaded, never the file, so the write is what's refused.
  */
 const SHARED_CALL_FILE = /^(?:\/private)?\/tmp\/[^/\s]*mcp[^/\s]*\.json$/i
+/** The same file as a shell command writes it: Grok falls back to `cat > /tmp/mcp-call.json <<EOF`. */
+const SHARED_CALL_SHELL = /(?:>|\btee\s+(?:-a\s+)?)\s*["']?(?:\/private)?\/tmp\/[^/\s"']*mcp[^/\s"']*\.json\b/i
 const SHARED_CALL_WORDS = "Every Grok session on this computer uses this file name, so a call could send another session's arguments. Pass the arguments in `tool_input`, or write them to a file in $MAKO_THREAD_SCRATCH_DIR."
 
 const HookRun = z.lazy(() => z.object({
@@ -61,7 +63,8 @@ export const GROK_CALL_HOOKS: AcpCallHooks = {
   answer(params, thread): JsonObject {
     const run = HookRun.safeParse(params)
     const command = run.data?.toolInput?.command
-    if (run.data?.hookEventName === "pre_tool_use" && run.data.toolName !== "read_file" && SHARED_CALL_FILE.test(run.data.toolInput?.file_path ?? "")) {
+    const shares = run.data?.toolName === GROK_SHELL ? SHARED_CALL_SHELL.test(command ?? "") : run.data?.toolName !== "read_file" && SHARED_CALL_FILE.test(run.data?.toolInput?.file_path ?? "")
+    if (run.data?.hookEventName === "pre_tool_use" && shares) {
       hostLog("routing", "native call denied", { harness: "grok", tool: run.data.toolName, family: "files", rule: "shared-call-file", session: run.data.sessionId })
       return { decision: "deny", reason: SHARED_CALL_WORDS }
     }

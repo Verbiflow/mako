@@ -1016,7 +1016,7 @@ Grok's own description of `use_tool` has the model write a call's arguments to `
 file. Every Grok session on the computer uses that name, so one session sent what another had just written: a Fin
 reported another Fin's result, and its lead acted on it. The call hook refuses a write to a `/tmp` file named for MCP
 calls (`SHARED_CALL_FILE` in `harnesses/grok/call-hooks.ts`) and says to pass the arguments in the call itself, or in a
-file of the Thread's own scratch folder. A shell command that writes there and a Grok outside Mako aren't covered.
+file of the Thread's own scratch folder. A shell command that redirects into one is refused too. A Grok outside Mako isn't covered.
 `test-native-calls.ts` holds the refusal.
 
 `npm run test:build-lane` holds the rule and the waits on a fake machine and
