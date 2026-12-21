@@ -5,7 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { AgentRefused } from "@mako/host/contracts/agents"
 import type { PullReading } from "@mako/host/contracts/pull-waits"
-import { PULL_UPKEEP_EVERY_MS, type PullUpkeepGit } from "@mako/host/conversations/pull-upkeep"
+import { CONFLICT_UNSETTLED_MS, PULL_UPKEEP_EVERY_MS, type PullUpkeepGit } from "@mako/host/conversations/pull-upkeep"
 import { AgentsWorld } from "./lib/agents-world.ts"
 import { PullRepos, sh } from "./lib/pull-repos.ts"
 
@@ -201,6 +201,28 @@ try {
     assert.match(led.toLead()[0] ?? "", new RegExp(`didn't land: it has a newer commit, ${settled}`))
     assert.equal(led.toFin().length, 1)
     console.log("PASS: a landing's conflict goes to its Fin once; what the Fin makes of it goes to its lead")
+  }
+
+  // One that hears and does nothing more, and a base that can't be read: neither keeps an approval waiting for good.
+  {
+    const quiet = await lead(12, { "a.txt": "one\nfin\nthree\n" })
+    quiet.pull.commit("Rework a (#92)", { "a.txt": "one\ntheirs\nthree\n" })
+    await quiet.land()
+    await until("the Fin to hear", () => quiet.toFin().length === 1)
+    await tick(CONFLICT_UNSETTLED_MS)
+    await until("its lead to hear", () => quiet.toLead().length === 1)
+    assert.match(quiet.toLead()[0]!, /didn't land: it conflicts with main in a\.txt, changed there by #92 .*, and its Fin, told of it, hasn't settled it\./)
+    const cut = await lead(13)
+    cut.pull.strict = true
+    cut.pull.commit("Elsewhere (#90)", { "c.txt": "c\n" })
+    cut.pull.bases.offline = true
+    await cut.land()
+    await tick()
+    assert.equal(cut.toLead().length, 0, "a while is given to it")
+    await tick(31 * MINUTE)
+    await until("its lead to hear", () => cut.toLead().length === 1)
+    assert.match(cut.toLead()[0]!, /didn't land: main has to be merged into it first, and Mako couldn't do that for 30 minutes\./)
+    console.log("PASS: a landing never waits for good on a Fin that went quiet or a base that can't be read")
   }
 
   // The Fin was stopped: its lead hears instead, once, with the files.

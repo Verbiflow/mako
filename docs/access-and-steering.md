@@ -705,7 +705,8 @@ A base that has to go in first doesn't send it back either ([git.md](git.md#keep
 Where the repository requires the base's latest, or GitHub refused the merge for lacking it, Mako merges the base in
 and waits for the checks again. One landing at a time does that for a base, for 45 minutes at most, so that several don't
 restart each other's checks; after five merges for one landing it goes back. A conflict goes to the Fin, and the
-landing waits for what the Fin pushes, which is a newer commit for the source to read. Mako pushes nothing to a branch in a merge
+landing waits for what the Fin pushes, which is a newer commit for the source to read. A Fin at rest that hasn't settled
+it two hours after hearing, or a base Mako couldn't merge in for 30 minutes, sends the landing back. Mako pushes nothing to a branch in a merge
 queue. When the queue takes one out for a conflict, the landing waits up to 30 minutes for that conflict to reach the
 base, then tells the Fin; if it never does, it goes back.
 

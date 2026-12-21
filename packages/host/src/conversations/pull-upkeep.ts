@@ -18,6 +18,8 @@ export const CONFLICT_AGAIN_MS = 4 * 60 * 60_000
 /** Clean updates in a row to a pull request nobody has approved: this far apart, twice as far each time. */
 export const UPDATE_AGAIN_MS = 15 * 60_000
 const AGAIN_MOST_MS = 7 * 24 * 60 * 60_000
+/** A Fin at rest that was told of a landing's conflict and hasn't settled it after this long leaves it to its lead. */
+export const CONFLICT_UNSETTLED_MS = 2 * 60 * 60_000
 /** A reading this young is GitHub's word now, as its cached reads count it. */
 const READING_FRESH_MS = 60_000
 /** A pull request nothing was read or pushed of for this long is nobody's work any more. */
@@ -259,12 +261,12 @@ export class PullUpkeep {
   private async toFin(row: FinPull, standing: BaseStanding & { kind: "conflicts" }, fin: FinStanding | undefined): Promise<{ do: "return"; why: string } | undefined> {
     if (fin?.kind === "idle" || fin?.kind === "working") {
       if (!row.told?.open && fin.kind === "idle") await this.say(row, standing, fin)
-      return undefined
+      if (fin.kind === "working" || row.told?.to !== "fin" || !row.told.open || this.deps.now() - row.told.at < CONFLICT_UNSETTLED_MS) return undefined
     }
     const words = await this.words(row, standing)
     // Handed back is told: the look that finds the same conflict next says nothing more.
     this.patch(row, { told: this.telling(row, standing, "lead", "", true) })
-    return { do: "return", why: `it ${words}, and ${fin?.kind === "cannot" ? fin.why : "its Fin is gone"}` }
+    return { do: "return", why: `it ${words}, and ${fin?.kind === "cannot" ? fin.why : fin ? "its Fin, told of it, hasn't settled it" : "its Fin is gone"}` }
   }
 
   /** Whether a landing is to leave the pull request alone: its Fin was told of a conflict at this head and hasn't settled it. */

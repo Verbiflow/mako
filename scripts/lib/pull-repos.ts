@@ -28,12 +28,14 @@ export function succeeds(cwd: string, ...args: string[]): boolean {
 /** The network and GitHub stand in one local folder here, which `origin`'s address can't name as github.com. */
 export class LocalBases extends PullBases {
   fetches = 0
+  /** Nothing can be read from `origin`. */
+  offline = false
   override async repo(folder: string): Promise<string | undefined> {
     return commonDirOf(folder)
   }
   override async fetch(pull: BasePull): Promise<boolean> {
     this.fetches += 1
-    return super.fetch(pull)
+    return !this.offline && super.fetch(pull)
   }
 }
 

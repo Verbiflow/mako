@@ -22,6 +22,9 @@ const BASE_TURN_MS = 45 * 60_000
 /** How long what a queue says conflicts has to reach the base: the one ahead of it may still be landing. */
 const QUEUE_CONFLICT_MS = 30 * 60_000
 
+/** How long a landing waits for a base that has to go in and can't be read or merged in, before its lead hears. */
+const BASE_STUCK_MS = 30 * 60_000
+
 type LandingAction = ReportAction & { landing: Landing }
 
 /** Merges on GitHub, and leaves a merge queue (`PullRequestTools`). */
@@ -105,6 +108,8 @@ interface PullLandingsDeps {
  */
 export class PullLandings {
   private readonly deps: PullLandingsDeps
+  /** Since when a landing's base has had to go in and nothing came of it, by report. */
+  private readonly stuck = new Map<string, number>()
   /** Landings a step of this host is on, by report: one at a time. */
   private readonly busy = new Set<string>()
   /** The landings as last read from the store. */
@@ -252,6 +257,7 @@ export class PullLandings {
     if (step.do === "return") return void this.giveBack(action, step.why)
     if (step.do === "queued") return void this.move(action, { ...action.landing, phase: "queued", at: this.deps.now() })
     if (step.do === "base" && reading) return this.takeBase(action, reading, step.dropped)
+    this.stuck.delete(action.report)
     if (step.do === "merge") await this.merge(action)
   }
 
@@ -267,6 +273,15 @@ export class PullLandings {
     // One at a time takes a base in: each merge there would send the others' checks round again.
     if (!dropped && reading.merge !== "conflicts" && this.inTurn(action, base)) return
     const brought = await this.deps.base.bring(action.child, this.landed(action), headOf(action), reading, dropped !== undefined)
+    if (brought.do !== "wait" || dropped) this.stuck.delete(action.report)
+    else {
+      const since = this.stuck.get(action.report) ?? this.deps.now()
+      this.stuck.set(action.report, since)
+      if (this.deps.now() - since >= BASE_STUCK_MS) {
+        this.stuck.delete(action.report)
+        return void this.giveBack(action, `${base} has to be merged into it first, and Mako couldn't do that for ${BASE_STUCK_MS / 60_000} minutes`)
+      }
+    }
     if (brought.do === "return") return void this.giveBack(action, brought.why)
     if (brought.do === "pushed") {
       this.move(action, { ...landing, phase: "waiting", at: this.deps.now(), taken: { head: brought.head, base: brought.base, at: this.deps.now(), merges: (landing.taken?.merges ?? 0) + 1 } })
