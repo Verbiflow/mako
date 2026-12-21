@@ -125,6 +125,7 @@ import {
   closedFinished,
   edgeStopped,
   FINISHED_CLOSE,
+  type HeldPull,
   listedUnderApex,
 } from "../contracts/agents.js"
 import type { LiveAction } from "../contracts/live-actions.js"
@@ -705,7 +706,9 @@ export interface AgentsDeps {
    * The pull requests whose head is `branch` in `repoRoot`, as this host last read them (the worktree summaries'),
    * without asking GitHub; none before any were read.
    */
-  heldPulls?(repoRoot: string, branch: string): readonly { number: number; url: string; state: "open" | "draft" | "merged" | "closed" }[]
+  heldPulls?(repoRoot: string, branch: string): readonly HeldPull[]
+  /** How the pull request `key` names (`pullKey`) stood in those same readings, whatever its branch; undefined for one in none. */
+  heldPullState?(key: string): HeldPull["state"] | undefined
   /**
    * Makes again the worktree Mako retired from under a finished Fin, before a message reaches its conversation
    * (`ThreadWorktreeService.restoreRetired`), and says how it went; undefined when it had none retired.
@@ -1048,8 +1051,6 @@ interface ReportsHeld {
   last: string | undefined
   pulls: Pick<Report, "artifacts">[]
   marks: ReportMark[]
-  /** Its open pull requests as last worked out, for the pull requests its branches held then (`held`, as one string). */
-  open?: { held: string; found: FinPullRequest[] }
 }
 
 /** What a pass of `closeFinished` reads once: the store, its moment, and the Threads something is pending for. */
@@ -9224,10 +9225,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const held = this.deps.heldPulls
       ? store.worktrees().filter((worktree) => worktree.thread === edge.child).flatMap((worktree) => this.deps.heldPulls!(worktree.repoRoot, worktree.branch))
       : []
-    const reports = this.reportsOf(edge.child)
-    const key = JSON.stringify(held)
-    if (reports.open?.held !== key) reports.open = { held: key, found: finPullRequests(held, reports.pulls) }
-    return reports.open.found
+    return finPullRequests(held, this.reportsOf(edge.child).pulls, this.deps.heldPullState)
   }
 
   /**
@@ -9256,10 +9254,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (held.last !== this.latest.get(report.child)?.id) return void this.reportsHeld.delete(report.child)
     held.last = report.id
     held.marks.push(reportMark(report))
-    if (report.artifacts?.some((artifact) => artifact.kind === "pull-request")) {
-      held.pulls.push({ artifacts: report.artifacts })
-      delete held.open
-    }
+    if (report.artifacts?.some((artifact) => artifact.kind === "pull-request")) held.pulls.push({ artifacts: report.artifacts })
   }
 
   /**

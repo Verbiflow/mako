@@ -401,7 +401,7 @@ function waitedWords(ms: number): string {
 
 /**
  * One of a Fin's open pull requests, from what its host already holds: its branch's, as the worktree summaries last
- * read them from GitHub (`open` or `draft`), and any its reports name (`reported`, read nowhere else). Nothing polls.
+ * read them from GitHub (`open` or `draft`), and any its reports name (`reported` where no reading holds it). Nothing polls.
  * `repository` is `owner/name`, absent only for a bare `#12` a report named in a Thread of no one known repository.
  */
 export interface FinPullRequest {
@@ -411,13 +411,22 @@ export interface FinPullRequest {
   state: "open" | "draft" | "reported"
 }
 
+/** A pull request as the host last read it. */
+export interface HeldPull {
+  number: number
+  url: string
+  state: "open" | "draft" | "merged" | "closed"
+}
+
 /**
  * A Fin's open pull requests (`FinPullRequest`): its branches' that GitHub last said are open or drafts, then those its
  * reports' artifacts name that those don't, newest report first, each pull request once by repository and number
  * (`pullKey`). A bare `#12` is its one repository's when its branches' pull requests name exactly one, and otherwise
- * stays unqualified: it never stands for, or hides, a pull request of a repository it doesn't name.
+ * stays unqualified: it never stands for, or hides, a pull request of a repository it doesn't name. One a report names
+ * stands as `stateOf` last read it, so one merged or closed since isn't listed: a Fin that opened four from four
+ * branches read as having four open for hours after all had landed.
  */
-export function finPullRequests(held: readonly { number: number; url: string; state: "open" | "draft" | "merged" | "closed" }[], reports: readonly Pick<Report, "artifacts">[]): FinPullRequest[] {
+export function finPullRequests(held: readonly HeldPull[], reports: readonly Pick<Report, "artifacts">[], stateOf?: (key: string) => HeldPull["state"] | undefined): FinPullRequest[] {
   const heldRefs = held.map((pull) => ({ pull, ref: pullRef(pull.url) }))
   const repositories = new Set(heldRefs.flatMap(({ ref }) => (ref?.repository ? [ref.repository] : [])))
   const only = repositories.size === 1 ? [...repositories][0] : undefined
@@ -432,7 +441,9 @@ export function finPullRequests(held: readonly { number: number; url: string; st
       const key = pullKey({ number: ref.number, ...(repository && { repository }) })
       if (known.has(key)) continue
       known.add(key)
-      open.push({ ...(repository && { repository }), number: ref.number, ...(ref.url && { url: ref.url }), state: "reported" })
+      const state = stateOf?.(key) ?? "reported"
+      if (state === "merged" || state === "closed") continue
+      open.push({ ...(repository && { repository }), number: ref.number, ...(ref.url && { url: ref.url }), state })
     }
   return open
 }

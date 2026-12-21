@@ -30,6 +30,7 @@ const ListedRowSchema = z.lazy(() => z.looseObject({
   changedAt: z.number().optional(),
   report: z.looseObject({ at: z.number() }).optional(),
   state: z.looseObject({ since: z.number().optional(), quiet: z.looseObject({ since: z.number() }).optional() }).optional(),
+  openPRs: z.array(z.object({ repository: z.string().optional(), number: z.number(), url: z.string().optional(), state: z.enum(["open", "draft", "reported"]) })).optional(),
 }))
 type ListedRow = z.infer<typeof ListedRowSchema>
 const ListedSchema = z.lazy(() => z.looseObject({ children: z.array(ListedRowSchema).optional(), shiver: z.array(ListedRowSchema).optional() }))
@@ -50,21 +51,30 @@ function compactState(state: NonNullable<ListedRow["state"]>, now: number) {
   }
 }
 
+/** A pull request in the one form every tool takes: `acme/app#12`, or its address where that isn't GitHub's own. */
+function pullName({ repository, number, url }: NonNullable<ListedRow["openPRs"]>[number]): string {
+  return url && !(repository && url.toLowerCase().startsWith(`https://github.com/${repository}/`)) ? url : `${repository ?? ""}#${number}`
+}
+
 /**
- * One listed Fin as a model reads it: every identity, state, question, wait and pull request kept, the clock readings in
+ * One listed Fin as a model reads it: every identity, state, question, wait and pull request kept (`pullName`, those no
+ * reading of GitHub holds apart as `reportedPRs`), the clock readings in
  * words (`idleFor` seconds as `idle`, `report.at` as `report.ago`, a waiting or quiet `since` as its age), and what
  * repeats on every row left out: `startedAt` and `changedAt` (the list's `mark` is what `since` takes), `origin` when it is
- * `started`, `model` beside `runsOn` (which names it), a `title` that is its name or one other rows share, a topic past
+ * `started`, `said` (a device's own count), `model` beside `runsOn` (which names it), a `title` that is its name or one other rows share, a topic past
  * `TOPIC_CHARS`.
  */
 function compactRow(row: ListedRow, now: number, shared: ReadonlySet<string>) {
-  const { idleFor, origin, model, title, topic, report, state, ...rest } = row
+  const { idleFor, origin, model, title, topic, report, state, openPRs = [], ...rest } = row
+  delete rest["said"]
   delete rest.startedAt
   delete rest.changedAt
   const kept = (value: string | undefined, drop: boolean) => (value !== undefined && !drop ? value : undefined)
   const keptOrigin = kept(origin, origin === "started")
   const keptModel = kept(model, row.runsOn !== undefined)
   const keptTitle = kept(title, title === row.name || (title !== undefined && shared.has(title)))
+  const open = openPRs.filter((pull) => pull.state !== "reported").map((pull) => `${pullName(pull)}${pull.state === "draft" ? " (draft)" : ""}`)
+  const reported = openPRs.filter((pull) => pull.state === "reported").map(pullName)
   const at = report?.at
   const reportRest = { ...report }
   delete reportRest.at
@@ -77,6 +87,8 @@ function compactRow(row: ListedRow, now: number, shared: ReadonlySet<string>) {
     ...(state && { state: compactState(state, now) }),
     ...(at !== undefined && { report: { ...reportRest, ago: age(now - at) } }),
     ...(idleFor !== undefined && { idle: age(idleFor * 1000) }),
+    ...(open.length && { openPRs: open }),
+    ...(reported.length && { reportedPRs: reported }),
   }
 }
 

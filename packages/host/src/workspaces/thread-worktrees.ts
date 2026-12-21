@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import { present } from "../base/present.js"
 import { relativeInFolder, sameFolder, withinFolder } from "../base/real-folders.js"
+import { pullKey, pullRef } from "../contracts/agents.js"
 import { checkoutKey, checkoutOf, nearestCheckout, pathInside, worktreeIn, worktreePathKey } from "../contracts/worktree-paths.js"
 import { isFolder, localFolderPath } from "../base/folder-return.js"
 import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
@@ -576,6 +577,8 @@ export class ThreadWorktreeService {
   private readonly branchPulls = new Map<string, { at: number; heads: ReadonlySet<string>; branches: ReadonlyMap<string, string>; pulls: Promise<WorktreeBranchPull[] | null> }>()
   /** Each repository's pull requests as last read, kept past `forgetPulls`, for what a Fin's strip says (`heldPulls`). */
   private readonly pullsRead = new Map<string, WorktreeBranchPull[]>()
+  /** Each of those pull requests' state by `pullKey`, worked out when first asked for since a read (`heldPullState`). */
+  private pullStates: ReadonlyMap<string, WorktreeBranchPull["state"]> | undefined
   /** What each repository's last reading of its pull requests came to, null when GitHub couldn't answer or nobody looked. */
   private readonly pullsSaid = new Map<string, WorktreeBranchPull[] | null>()
   /** Each receipt's `untold`, read without waiting, as a turn is sent. */
@@ -1349,6 +1352,7 @@ export class ThreadWorktreeService {
         if (!this.statuses.has(path)) this.statuses.set(path, { at: held.statusAt, index: held.index, changes: Promise.resolve(held.summary.changes) })
       }
       for (const [repoRoot, pulls] of memory.pulls) if (!this.pullsRead.has(repoRoot)) this.pullsRead.set(repoRoot, pulls)
+      this.pullStates = undefined
       for (const [repoRoot, point] of memory.points) if (!this.points.has(repoRoot)) this.points.set(repoRoot, point)
     })
   }
@@ -2066,6 +2070,15 @@ export class ThreadWorktreeService {
     return (this.pullsRead.get(repoRoot) ?? []).filter((pull) => pull.branch === branch)
   }
 
+  /** How the pull request `key` names (`pullKey`) stood when the summaries last read its repository: no read of GitHub, undefined for one they don't hold. */
+  heldPullState(key: string): WorktreeBranchPull["state"] | undefined {
+    this.pullStates ??= new Map([...this.pullsRead.values()].flat().flatMap((pull) => {
+      const ref = pullRef(pull.url)
+      return ref ? [[pullKey(ref), pull.state] as const] : []
+    }))
+    return this.pullStates.get(key)
+  }
+
   private readonly pullsChanged: (repoRoot: string) => Promise<void>
   private readonly pullInvalidations = new Map<string, Promise<void>>()
 
@@ -2105,6 +2118,7 @@ export class ThreadWorktreeService {
     void pulls.then((read) => {
       if (!read || this.branchPulls.get(repoRoot)?.pulls !== pulls) return
       this.pullsRead.set(repoRoot, read)
+      this.pullStates = undefined
       this.keep()
     })
     return pulls
