@@ -737,7 +737,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       turnWaits: () => this.turnWaits,
       refresh: () => this.pulls.refresh(),
     })
-    this.finPulls = finPulls({ deps, store: () => this.store(), now: () => this.now(), index: () => this.index, states: () => this.states, read, waits: pullsWaited, limitOf: (harness) => this.limitOf(harness), note: (conversation, request, text) => this.noteFromMako(conversation, request, text) })
+    this.finPulls = finPulls({ deps, store: () => this.store(), now: () => this.now(), index: () => this.index, states: () => this.states, read, waits: pullsWaited, limitOf: (harness) => this.models.limitOf(harness), note: (conversation, request, text) => this.noteFromMako(conversation, request, text) })
     this.landings = new PullLandings({
       ...(deps.pullBases && { base: this.upkeep }),
       store: () => this.store(),
