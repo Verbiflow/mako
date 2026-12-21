@@ -279,17 +279,21 @@ const timers = () => process.getActiveResourcesInfo().filter((kind) => kind === 
 // slows background work but never stops it.
 {
   const gate = new InteractiveGate()
+  // The gate's timers keep nothing alive, as a host's own server does.
+  const alive = setInterval(() => {}, 100)
+  const opened = performance.now()
   const leave = gate.enter()
+  // The wait begins after the call opened, so its own cap ends later than the call's first second and only the call
+  // growing old can end it. Begun together, the two timers came due in the same millisecond, and the cap, which may end
+  // a wait while a call is young, ended it first in about one run of six.
+  await sleep(50)
   const waited = asBackground(() => gate.turn())
   assert.ok(waited, "background work waits while a call is young")
   assert.equal(gate.turn(), undefined, "work that isn't background never waits")
-  const began = performance.now()
-  // The gate's timers keep nothing alive, as a host's own server does.
-  const alive = setInterval(() => {}, 100)
   await waited
   clearInterval(alive)
-  const ms = performance.now() - began
-  assert.ok(ms >= 900 && ms < 3_000, `the wait ends as the call grows old (${Math.round(ms)} ms)`)
+  const ms = performance.now() - opened
+  assert.ok(ms >= 1_000 && ms < 3_000, `the wait ends as the call grows old (${Math.round(ms)} ms)`)
   assert.equal(gate.busy, false, "an old call holds nothing back")
   assert.equal(asBackground(() => gate.turn()), undefined)
   leave()
