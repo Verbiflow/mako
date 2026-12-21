@@ -102,6 +102,16 @@ export class WorktreeReceipts {
     return receipt
   }
 
+  /** Their folder: a save or a drop, this host's or another's, renames or removes a file in it and so moves its stamp. */
+  get place(): string {
+    return this.folder
+  }
+
+  /** The receipts as last read, without looking at the disk. */
+  read(): Receipt[] {
+    return [...this.parsed.values()].map(({ receipt }) => receipt)
+  }
+
   async save(receipt: Receipt): Promise<void> {
     await mkdir(this.folder, { recursive: true, mode: 0o700 })
     await writeFileAtomically(this.file(receipt.conversation), JSON.stringify(receipt), { mode: 0o600 })

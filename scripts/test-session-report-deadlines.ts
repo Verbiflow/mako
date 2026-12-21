@@ -19,7 +19,7 @@ const tick = (ms: number) => {
 }
 const publishers: SessionPublisher[] = []
 /** What a fixture's publisher is given besides its rows: a clock its reads move, and what a list shows. */
-type Extra = { behind?: (row: ReportedSession) => boolean | undefined; enrollment?: () => string | undefined; select?: () => ReportedSession[]; now?: () => number; reading?: () => void; shown?: () => ConversationShown | undefined }
+type Extra = { behind?: (row: ReportedSession) => boolean | undefined; enrollment?: () => string | undefined; select?: () => ReportedSession[]; now?: () => number; reading?: () => void; shown?: () => ConversationShown | undefined; shownInputs?: () => readonly unknown[] }
 function fixture(size = 1, foreground?: Foreground, extra: Extra = {}) {
   let rows: ReportedSession[] | undefined = Array.from({ length: size }, (_, i) => row(i))
   let calls = 0, reads = 0, partial = 0
@@ -38,6 +38,7 @@ function fixture(size = 1, foreground?: Foreground, extra: Extra = {}) {
     reportNow: () => { calls++; publisher.report(serving) },
     ...extra.now && { now: extra.now },
     ...extra.shown && { shown: extra.shown },
+    ...extra.shownInputs && { shownInputs: extra.shownInputs },
   })
   publishers.push(publisher)
   return { publisher, current, sent, setRows: (next: typeof rows) => { rows = next }, setFault: (next: typeof fault) => { fault = next }, serve: (next: typeof serving) => { serving = next; publisher.report(next) }, stats: () => ({ calls, reads, partial }) }
@@ -326,6 +327,29 @@ try {
   tick(FINS_COALESCE_MS); tick(0)
   assert.deepEqual([wrote, apex.stats().calls], [3, before + 1], "a Fin that did change is still reported, within the coalescing wait")
   apex.publisher.close()
+
+  // A conversation streaming whose state, requests and Fins stand as they were is read once per FINS_COALESCE_MS, not
+  // per batch; one of those moving is read at once.
+  let readings = 0
+  let inputs: readonly unknown[] = [{ requests: [] }, "working"]
+  const textOnly = fixture(1, undefined, { shown: () => { readings++; return { state: "working", fins: [] } }, shownInputs: () => inputs })
+  textOnly.publisher.linked(textOnly.current); tick(0)
+  textOnly.publisher.own(batch())
+  assert.equal(readings, 1, "its first batch is read")
+  for (let batches = 0; batches < 50; batches++) textOnly.publisher.own(batch())
+  assert.equal(readings, 1, "a batch that moved only its text waits")
+  tick(FINS_COALESCE_MS); tick(0)
+  assert.equal(readings, 2, "the batches that waited are read once")
+  inputs = [{ requests: [{ id: "asked" }] }, "working"]
+  textOnly.publisher.own(batch())
+  assert.equal(readings, 3, "a request moving is read at once")
+  inputs = [inputs[0], "idle"]
+  textOnly.publisher.own(batch())
+  assert.equal(readings, 4, "its state moving is read at once")
+  textOnly.publisher.own(batch())
+  textOnly.publisher.close()
+  tick(FINS_COALESCE_MS); tick(0)
+  assert.equal(readings, 4, "a closed report reads nothing after")
 
   // A conversation opened, and a project's checkout read again: their rows alone are made, never the whole list.
   const rows = Array.from({ length: 3 }, (_, i) => ({ ...row(i), project: { folder: i === 2 ? "/work/b" : "/work/a" } }))

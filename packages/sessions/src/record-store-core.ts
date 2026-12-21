@@ -1,4 +1,5 @@
 import { mkdirSync } from "node:fs"
+import { open } from "node:fs/promises"
 import { join } from "node:path"
 import type { DatabaseSync, StatementSync } from "node:sqlite"
 import { z } from "zod"
@@ -9,6 +10,7 @@ import { IntentOwner } from "./record-intents.js"
 import type { WriterSource } from "./record-writers.js"
 import { beginWriting } from "./providers/sqlite-busy.js"
 import { HeldPrints } from "./held-redaction.js"
+import { onWindows } from "./platform.js"
 import { Blob, collect, FingerprintSchema, type Head, IdSchema, type UnitRole, type UnitRow, UnitRowSchema, type VersionKind, VersionKindSchema } from "./record-units.js"
 import { MetaValueSchema, migrateStore, SCHEMA_VERSION } from "./record-format.js"
 
@@ -144,6 +146,14 @@ export const ChunkPlaceSchema = z.object({ pack: z.number(), offset: z.number(),
 
 const RootRowSchema = z.lazy(() => z.object({ root: z.string() }).array())
 
+/**
+ * How long a commit may wait in the page cache before the store puts it on the disk (`RecordStoreCore.settle`): what a
+ * power cut can take back. A crash of the process takes back nothing, as the system holds every commit made.
+ */
+const TotalChangesSchema = z.lazy(() => z.object({ changes: z.number() }))
+
+export const SETTLE_MS = 1_000
+
 export class RecordStoreCore {
   readonly folder: string
   protected readonly db: DatabaseSync
@@ -171,6 +181,10 @@ export class RecordStoreCore {
   protected readonly step: RecordStoreOptions["step"]
   /** `RecordStoreOptions.newestOnly`. */
   protected readonly newestOnly: boolean
+  /** Puts what was committed since the last look on the disk each `SETTLE_MS` (`settle`). */
+  private readonly settler: NodeJS.Timeout
+  /** This connection's changes as last put on the disk (`total_changes()`). */
+  private settledChanges = 0
 
   /**
    * `read` for a store a newer Mako's format holds that this build can read
@@ -205,9 +219,12 @@ export class RecordStoreCore {
     mkdirSync(folder, { recursive: true })
     const { DatabaseSync } = process.getBuiltinModule("node:sqlite")
     this.db = new DatabaseSync(join(folder, "records.sqlite"), { timeout: STORE_WRITE_WAIT_MS })
-    // Each commit synced, as the packs it names are: with `NORMAL` a commit waited in the page cache for the next
-    // checkpoint, and a forced restart took back versions a push had already sent (`durable`).
-    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL")
+    // A commit is written to the log and left to the system (`NORMAL`): a crash of this process loses none, and a power
+    // cut at most the last `SETTLE_MS` of them, which the next start's backfill takes again from the harness's own files,
+    // since the store's stamp of each session went back with them. Each commit's packs are synced before it, so no
+    // commit that survives names a chunk that didn't; a push puts what it sends on the disk first (`durable`). With
+    // `FULL` each capture waited for the drive, two syncs a capture while Fins worked.
+    this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL")
     declareStoreFormat(this.db, SCHEMA_VERSION)
     try {
       this.opened = migrateStore(this.db, this.folder, this.formatWriter)
@@ -216,6 +233,54 @@ export class RecordStoreCore {
       throw error
     }
     this.packs = new Packs(join(folder, "packs"))
+    this.settler = setInterval(() => void this.settle(), SETTLE_MS)
+    this.settler.unref()
+  }
+
+  /**
+   * Puts every commit so far on the disk itself, past the drive's cache, as the packs' syncs do (`Packs.sync`): a
+   * push calls it between reading what it sends and sending it, so another store never holds a version this one can
+   * lose. A forced restart of the Mac on 2026-11-18 took back three versions the sync daemon had sent seconds before;
+   * the account kept them, this store numbered the next captures in their place, and the two Sessions never synced
+   * again. Syncing the log syncs every commit in it; one a checkpoint moved out was synced there.
+   */
+  async durable(): Promise<void> {
+    let handle: Awaited<ReturnType<typeof open>>
+    try {
+      // Windows needs write access to flush the log. Open only an existing log, without writing or truncating it.
+      handle = await open(join(this.folder, "records.sqlite-wal"), onWindows() ? "r+" : "r")
+    } catch (error) {
+      // No log: every commit is in the database file, synced by the checkpoint that emptied it.
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") return
+      throw error
+    }
+    try {
+      await handle.sync()
+    } finally {
+      await handle.close()
+    }
+  }
+
+  /** What this connection committed since the last look goes on the disk: one sync of the log for all of it. */
+  protected async settle(): Promise<void> {
+    if (!this.closed) await this.settleNow()
+  }
+
+  private async settleNow(): Promise<void> {
+    const changes = TotalChangesSchema.parse(this.prepared("SELECT total_changes() AS changes").get()).changes
+    if (changes === this.settledChanges) return
+    this.settledChanges = changes
+    try {
+      await this.durable()
+    } catch (error) {
+      console.warn("The record store's log wasn't synced", this.folder, error instanceof Error ? error.message : error)
+    }
+  }
+
+  /** Stops the settle and puts what's committed on the disk, for a store about to close. */
+  protected async settleLast(): Promise<void> {
+    clearInterval(this.settler)
+    await this.settleNow()
   }
 
   protected writable(): void {

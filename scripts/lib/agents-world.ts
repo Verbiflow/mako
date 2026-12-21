@@ -248,6 +248,8 @@ export interface WorldOptions {
   resumesUnderAccount?: readonly string[]
   /** Every harness goes on in its own session in another folder (`resume.elsewhere`), as the six do: a Thread moves onto its own branch as itself. */
   elsewhere?: boolean
+  /** Each scripted session runs in the folder its start named, rather than the world's root. */
+  inStartedFolder?: boolean
   /** The conversations an `@` picker offers and their transcripts (`AgentsDeps.references`). */
   references?: AgentsDeps["references"]
   /** A harness refusing a prompt before taking it, with its words: nothing was sent. A promise answers late, as a slow refusal does. */
@@ -821,7 +823,7 @@ export class AgentsWorld {
         // The account it launched on, as a real driver's session says it (`launchContext`).
         if (launched) started.executionContext = launchContext("scripted", { kind: "unavailable", reason: "Scripted model" }, { name: launched.account.name })
         // A harness that goes on in another folder says the folder it was started in.
-        if (this.options.elsewhere) started.cwd = _cwd
+        if (this.options.elsewhere || this.options.inStartedFolder) started.cwd = _cwd
         return state(options.conversationId, started)
       },
       prompt: async (binding, text, _attachments, settings, dispatch) => {

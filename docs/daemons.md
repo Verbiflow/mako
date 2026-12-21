@@ -203,6 +203,20 @@ Which packs there are is listed again only when the store's folder changed (its 
 change times, `Packs.packs`): each capture asked, and listing it was about a tenth of the sync daemon's capture time while
 Fins worked.
 
+A capture's commit goes to the store's log and is left to the system (`PRAGMA synchronous = NORMAL`), and the log is
+synced once a second when anything was committed (`SETTLE_MS`, `RecordStoreCore.settle`) and as the store closes.
+With `FULL` each capture waited for the drive twice, the packs' sync and the commit's, several times a second while
+Fins worked, and the commit's wait held the daemon's thread. The trade: a crash of the daemon or the app loses
+nothing, since the system holds every commit made; a power cut can take back about the last second of captures. Those
+come back at the next start: the store's stamp of each session went back with its captures, so the backfill finds
+the harness's own files past it and takes the tail again. What a capture writes to the packs is still synced before
+its commit (`Packs.sync`), so no commit that survives a cut names a chunk that didn't, and a push still puts what it
+sends on the disk first (`durable`). `test/record-durability.mjs` kills a capturing process and drops a store's last
+commits as a cut would, and checks both. The catalog's cache of every file's row (`catalog-cache.json`, a few
+megabytes) is saved half a minute after a change, and on stop, rather than two seconds after, and not at all when a
+sweep changed nothing (`CACHE_SAVE_MS`): one older than the files costs the next start a peek of those files, never
+a row (`test/catalog-cache-saves.mjs`).
+
 When the sync daemon is not enabled, the host still never reads a store on
 its main thread: `packages/host/src/threads/catalog-worker.ts` runs the catalog on a
 `worker_threads` Worker that serves the daemon's own frame protocol

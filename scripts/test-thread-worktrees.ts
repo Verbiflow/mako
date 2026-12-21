@@ -138,6 +138,16 @@ async function unchangedSummaryPassBudget() {
     assert.ok(canonicalReads <= count, "Thread resolution reuses its cache within the pass")
     assert.equal(statuses, 0, "unchanged rows reuse their held status")
     assert.ok(maxCpuMs < 50, `an unchanged pass held its thread for ${maxCpuMs.toFixed(1)} ms CPU, not below 50 ms`)
+    // The list stands on what it was read from: asked again, it looks at the folders its worktrees sit in, not at each.
+    await service.list()
+    const stats = mock.method(fsPromises, "stat")
+    controls.push(stats)
+    syncBuiltinESMExports()
+    assert.equal((await service.list()).worktrees.length, count)
+    assert.ok(stats.mock.callCount() <= 3, `an unchanged list looks at the folders it stands on (${stats.mock.callCount()} stats for ${count} worktrees)`)
+    // A worktree deleted outside Mako moves its folder's stamp, and the next list forgets it.
+    rmSync(join(folder, "worktree-0"), { recursive: true })
+    assert.equal((await service.list()).worktrees.length, count - 1, "a worktree deleted outside Mako is gone from the next list")
   } finally {
     for (const control of controls.reverse()) control.mock.restore()
     syncBuiltinESMExports()

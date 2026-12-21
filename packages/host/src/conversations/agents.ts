@@ -265,6 +265,11 @@ const MOVE_WAIT_MS = 20_000
 const SHIVER_WAIT_KEY = "crew"
 /** At most this long `personAsk` answers from its kept walk of a tree, should a change reach it no other way. */
 const ASKS_KEPT_MS = 1_000
+/**
+ * How long a working Fin's progress alone (its text, a tool's output) waits before its entry is worked out again
+ * (`progressOnly`): the pace the account's report already gives a Fin's step (`FINS_COALESCE_MS`).
+ */
+export const PROGRESS_MS = 250
 /** Conversations `agents_list` with `scope: threads` answers with. */
 const THREADS_LISTED = 20
 /** How long a start waits to read whether a harness's account is at its limit before taking it as having room. */
@@ -1054,6 +1059,11 @@ export class Agents implements AgentOperations, ConversationChildren {
    * and whether that continuation was still on its way (being verified, or queued for its next try) when the look was set.
    */
   private readonly cutChecks = new Map<string, { timer: NodeJS.Timeout; continuing: boolean }>()
+  /**
+   * Each Fin's last move worked out in full (`moved`), with what its conversation held then: a batch that leaves all of
+   * that as it was moved only its progress, and waits out `PROGRESS_MS` from then, once for every batch meanwhile.
+   */
+  private readonly progress = new Map<string, { at: number; held: readonly unknown[]; timer?: NodeJS.Timeout }>()
   /** Messages on their way to each Fin (`deliver`), which a Stop marks: one may open a session before it has a queue to wait in. */
   private readonly crossings = new Map<string, Set<Crossing>>()
   /** Followed runs' cut turns an answer is continuing now (`answerCut`). */
@@ -2561,6 +2571,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const child = this.childOf.get(conversation)
     const edge = child ? this.store()?.edges().of(child) : undefined
     if (!edge) return this.limitMoves.apexLimit(conversation)
+    if (this.progressOnly(conversation, edge)) return
     // Written since the sweep last looked: what kept it open may be gone.
     this.finishedHeld.delete(edge.child)
     // The person writing in a stopped Fin's own Thread resumes it, as a message from its Apex does.
@@ -2590,6 +2601,35 @@ export class Agents implements AgentOperations, ConversationChildren {
       this.limitMoves.limitMove(edge, conversation)
       this.watchCut(conversation)
     }
+  }
+
+  /**
+   * Whether `conversation`'s batch moved only its Fin's progress (text, a tool's output, its activity) within
+   * `PROGRESS_MS` of its last move worked out in full: then it's worked out once that time is up, for every such batch
+   * meanwhile. A Fin streaming wrote its entry out again for each of its batches, to find it said the same; what can
+   * change how it stands (a request, an answer, its control, a permission, its roster, its session's state, its edge)
+   * is another object each time and is worked out at once. Paced by the wall clock, which a test's stands-still clock
+   * doesn't stop.
+   */
+  private progressOnly(conversation: string, edge: ThreadParent): boolean {
+    const live = this.deps.live
+    const held = live.held(conversation)
+    const session = live.session(conversation)
+    const now: readonly unknown[] = [edge, held?.requests, held?.control, held?.permissions, held?.nativeAgents, session?.status, session?.connection, session?.title]
+    const last = this.progress.get(edge.child)
+    const at = performance.now()
+    if (last && at - last.at < PROGRESS_MS && last.held.every((value, index) => value === now[index])) {
+      last.timer ??= setTimeout(() => {
+        last.timer = undefined
+        last.at = -Infinity
+        if (!this.stopped) this.moved(conversation)
+      }, PROGRESS_MS - (at - last.at))
+      last.timer.unref()
+      return true
+    }
+    if (last?.timer) clearTimeout(last.timer)
+    this.progress.set(edge.child, { at, held: now })
+    return false
   }
 
   // ── AgentOperations ──
@@ -5672,6 +5712,8 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   dispose(): void {
+    for (const { timer } of this.progress.values()) clearTimeout(timer)
+    this.progress.clear()
     this.places?.dispose()
     this.messages.dispose()
     this.limitMoves.dispose()

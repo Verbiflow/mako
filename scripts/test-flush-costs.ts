@@ -25,6 +25,7 @@ import { JournalReaders } from "@mako/host/conversations/journal-readers"
 import { ColdJournal, LiveJournal } from "@mako/host/conversations/live-journal"
 import { JournalRetirements } from "@mako/host/conversations/journal-retirements"
 import { WorktreeThreadState } from "@mako/host/conversations/worktree-thread-state"
+import { PROGRESS_MS } from "@mako/host/conversations/agents"
 import { auditSnapshot } from "./performance-audit-fixtures"
 import { writeLongJournal } from "./lib/host-load-trees.ts"
 import { AgentsWorld } from "./lib/agents-world.ts"
@@ -213,6 +214,38 @@ try {
         title: "Run a test", options: [{ optionId: "allow", name: "Allow once", kind: "allow_once" }] } })
       assert.equal(live.snapshot(id)?.permissions.length, 1)
       assert.notEqual(revision(), saved.revision)
+    } finally { await world.close() }
+  }
+
+  // A Fin streaming: a batch that moved only its text works its entry out once per PROGRESS_MS, a permission at once.
+  {
+    const world = new AgentsWorld({ root: join(root, "progress"), script: () => "ok" })
+    try {
+      const apex = await world.apex("codex", "full")
+      const fin = kept(await world.agents.start(apex.caller, { name: "streams", clientKey: "streams", harness: "claude", brief: { objective: "Stream" }, cwd: root }))
+      await world.settle(100)
+      const id = fin.conversation!
+      let worked = 0
+      const childMoved = world.agents["childMoved"].bind(world.agents)
+      world.agents["childMoved"] = (...args) => { worked += 1; childMoved(...args) }
+      const step = (text: string) => {
+        world.live.observe({ type: "live-update", id, update: { kind: "text", text } })
+        world.live.snapshot(id)
+        world.agents.moved(id)
+      }
+      step("First. ")
+      const first = worked
+      for (let index = 0; index < 20; index++) step(`Step ${index}. `)
+      assert.equal(worked, first, "a batch of text alone within PROGRESS_MS works nothing out")
+      await new Promise((resolve) => setTimeout(resolve, PROGRESS_MS + 50))
+      assert.equal(worked, first + 1, "the batches that waited are worked out once")
+      step("More. ")
+      const before = worked
+      world.live.observe({ type: "live-permission", request: { id: "check", sessionId: id, observationId: "once",
+        title: "Run a test", options: [{ optionId: "allow", name: "Allow once", kind: "allow_once" }] } })
+      world.live.snapshot(id)
+      world.agents.moved(id)
+      assert.ok(worked > before, "a permission asked, right after a step, is worked out at once")
     } finally { await world.close() }
   }
 

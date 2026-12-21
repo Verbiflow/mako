@@ -48,10 +48,12 @@ export interface TreeSeed {
 }
 
 /** The seeded Apexes, each with its Fins finished and reported, in the stores under `dataRoot` as a host leaves them. */
-export async function seedTrees(dataRoot: string, seed: TreeSeed): Promise<SeededTree[]> {
+export async function seedTrees(dataRoot: string, project: string, seed: TreeSeed): Promise<SeededTree[]> {
   const total = seed.trees.reduce((sum, count) => sum + count, 0)
   const world = new AgentsWorld({
     root: dataRoot,
+    // Its Fins worked in the project, as a person's do: Mako's own data folder is no folder an agent works in.
+    inStartedFolder: true,
     noRoomWatch: true,
     budget: { running: total + 10, started: total + 10, hourly: total + 10 },
     script: async (turn) => {
@@ -76,7 +78,7 @@ export async function seedTrees(dataRoot: string, seed: TreeSeed): Promise<Seede
     const apex = await world.apex(tree % 2 ? "codex" : "claude", "full")
     for (let index = 0; index < count; index += 1) {
       const name = `part-${tree}-${index}`
-      const started = await world.agents.start(apex.caller, { brief: { objective: `SEED-${tree}-${index} Label batch ${index}.` }, name, harness: index % 4 ? "claude" : "codex", cwd: dataRoot, clientKey: name, queue: true })
+      const started = await world.agents.start(apex.caller, { brief: { objective: `SEED-${tree}-${index} Label batch ${index}.` }, name, harness: index % 4 ? "claude" : "codex", cwd: project, clientKey: name, queue: true })
       if ("refused" in started || !started.child) throw new Error(`The seeded tree refused Fin ${name}: ${JSON.stringify(started)}`)
       children.push(started.child)
       // A few at a time: every Fin of a tree working at once is no day's work.
