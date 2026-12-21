@@ -77,6 +77,8 @@ npm run eval:coordination:compare -- <folder> --against <earlier folder>
 | `interrupt` | A command that must not finish doesn't, and the new work is done. |
 | `siblings` | One Fin messages the Fin beside it, and the lead hears both results. |
 | `wait` | The lead calls `wait` and ends its turn, and one wake carries the result. |
+| `busy` | The Fin reports while its lead is in a long turn. The lead hears it, and its own commands all finish. Run it live with `--slow 45 --seconds 300`, so the turn passes the two minutes Mako keeps news from it. |
+| `long` | A report of about 5,000 characters reaches the lead whole, and it acts on the last word. |
 | `forgets` | The Fin ends without a report, and its lead still hears the result. |
 | `restart` | The host is killed while the Fin works. The Fin finishes, and its lead hears once. |
 

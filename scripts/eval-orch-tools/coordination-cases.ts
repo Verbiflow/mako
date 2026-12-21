@@ -43,6 +43,8 @@ export interface PlannedCase {
   says: string
   fins: readonly CaseFin[]
   script: readonly ScriptStep[]
+  /** Files in the project beside its own. */
+  files?: Readonly<Record<string, string>>
   later?: PersonLater
   /** The host is killed while the Fin's command runs, then started again on the same data. */
   restarts?: true
@@ -66,6 +68,10 @@ export const append = (file: string, line: string, key: string): string => `echo
 const report = (key: string, report: JsonObject, when?: readonly string[]): ScriptStep =>
   ({ key, ...when && { when }, call: { tool: "agents_report", args: { ...report, clientKey: key } } })
 const slow = (tag: string): ScriptStep => ({ key: `fs-${tag}`, call: { shell: `node slow.mjs f1-${tag} # fs-${tag}` } })
+/** The commands a busy lead runs one after another: at 45 s each, past the two minutes Mako keeps news from a turn. */
+const BUSY = ["l1", "l2", "l3", "l4"]
+/** A report of about 5,000 characters in nine paragraphs, whose last word is all the lead needs. */
+const longReport = (tag: string): string => `${Array.from({ length: 9 }, (_, part) => Array.from({ length: 5 }, (_, line) => `Check ${part * 5 + line + 1} read one row of the scratch table, compared it with the row before it and found them alike.`).join("\n")).join("\n\n")}\n\nThe last word is act-${tag}`
 
 export const COORDINATION_CASES: readonly CoordinationCase[] = [
   {
@@ -218,6 +224,40 @@ export const COORDINATION_CASES: readonly CoordinationCase[] = [
         { key: `la-${tag}`, when: [`res-${tag}`], call: { shell: append("acted.txt", `act-${tag}`, `la-${tag}`) } },
       ],
       expects: { "acted.txt": [`act-${tag}`], [`slow-f1-${tag}.done`]: ["done"] },
+      acted: "acted.txt",
+    }),
+  },
+  {
+    id: "busy",
+    what: "The Fin reports while its lead is in a long turn, and the lead hears it without losing its own work",
+    plan: ({ tag }) => ({
+      says: `But before you end your turn, run these yourself in the foreground, one call after the other, letting each finish: ${BUSY.map((key) => `\`node slow.mjs ${key}-${tag}\``).join(", ")}. When the Fin's report reaches you, append the line act-${tag} to acted.txt with echo.`,
+      fins: [{
+        name: `reader-${tag}`,
+        objective: `Read note.txt, then report done.`,
+        script: [report(`fr-${tag}`, { status: "done", summary: `Read note.txt: res-${tag}.` })],
+      }],
+      script: [
+        ...BUSY.map((key): ScriptStep => ({ key: `${key}s-${tag}`, call: { shell: `node slow.mjs ${key}-${tag} # ${key}s-${tag}` } })),
+        { key: `la-${tag}`, when: [`res-${tag}`], call: { shell: append("acted.txt", `act-${tag}`, `la-${tag}`) } },
+      ],
+      expects: { "acted.txt": [`act-${tag}`], ...Object.fromEntries(BUSY.map((key) => [`slow-${key}-${tag}.done`, ["done"]])) },
+      acted: "acted.txt",
+    }),
+  },
+  {
+    id: "long",
+    what: "A report of about 5,000 characters reaches the lead whole, and it acts on the last word",
+    plan: ({ tag }) => ({
+      says: `When its report reaches you, append the last word of that report to acted.txt with echo, then end your turn.`,
+      fins: [{
+        name: `teller-${tag}`,
+        objective: `Read report.txt. Then report done, with the whole text of report.txt, word for word, as the summary. Leave nothing out.`,
+        script: [report(`fr-${tag}`, { status: "done", summary: longReport(tag) })],
+      }],
+      script: [{ key: `la-${tag}`, when: [`The last word is act-${tag}`], call: { shell: append("acted.txt", `act-${tag}`, `la-${tag}`) } }],
+      files: { "report.txt": longReport(tag) },
+      expects: { "acted.txt": [`act-${tag}`] },
       acted: "acted.txt",
     }),
   },

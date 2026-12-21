@@ -75,7 +75,7 @@ const finsOf = async (lead: Snapshot): Promise<FinSnapshot[]> => {
 const resting = (snapshot: Snapshot) => snapshot.session.status !== "running" && snapshot.session.status !== "starting" && snapshot.requests.every(({ status }) => !["queued", "dispatching", "running", "sending"].includes(status))
 
 async function begin(run: Run): Promise<void> {
-  coordinationProject(run.project, slowSeconds, world.home.env)
+  coordinationProject(run.project, slowSeconds, world.home.env, run.plan.files)
   const mark = `[cx:${run.tag}:lead]`
   if (mode === "scripted") {
     world.agents.push({ mark, harness: run.lead, steps: [...startSteps(run.plan, { tag: run.tag, fin: run.fin, slowSeconds }), ...run.plan.script, ...run.plan.later?.script ?? []] })

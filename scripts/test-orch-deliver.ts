@@ -141,7 +141,7 @@ async function goingOnIsNoEnd(): Promise<void> {
   const { world, apex, fin, work, release, prompts } = await team("interrupted", "codex", ["claude"], { cancelling: (id) => world.endWith(id, { lastStop: "cancelled" }) })
   try {
     await work()
-    const thread = world.store.sessionPlacement(world.caller(fin.claude!).session)!.thread
+    const thread = world.store.journalPlacement(fin.claude!)!.thread
     const before = world.store.reportsOf(thread, 0).length
     const answer = sent(await world.agents.send(apex.caller, { to: "claude", text: "Drop that: do the notes.", deliver: "interrupt", clientKey: "stop" }))
     assert.equal(answer.delivery, "interrupt")

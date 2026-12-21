@@ -108,8 +108,8 @@ export function measured(input: {
   const leadTurns = leadSnapshot.requests.filter((request) => request.dispatchedAt !== undefined)
   const wakes = leadTurns.filter((request) => startedBy(request) !== "person")
   const reports = fins.flatMap(({ name, snapshot }) => tools(snapshot).filter((block) => toolName(fin, block) === "agents_report").map((block) => ({ name, block })))
-  const last = reports.at(-1)?.block
-  const reported = last?.endedAt ?? last?.at
+  // Two Fins finish in either order: the last report made, not the last Fin's.
+  const reported = reports.map(({ block }) => block.endedAt ?? block.at ?? 0).toSorted((a, b) => a - b).at(-1)
   const heard = reported === undefined ? undefined : wakes.filter((request) => request.dispatchedAt! >= reported - 1_500).at(0)
   const after = (block: Block) => heard?.dispatchedAt !== undefined && (block.at ?? 0) >= heard.dispatchedAt && block.type !== "user"
   const first = leadSnapshot.blocks.find(after)
@@ -136,7 +136,7 @@ export function measured(input: {
     seconds: Math.round((input.ended - input.began) / 100) / 10,
     toTurnMs: since(heard?.dispatchedAt, reported), toFirstMs: since(first?.at, reported), toActedMs: since(acted?.endedAt ?? acted?.at, reported), sendToFinMs: since(turned?.at, sentAt),
     wakes: wakes.length, newsCharacters: wakes.reduce((sum, request) => sum + request.text.length, 0),
-    leadSteps: input.requests ? input.requests.lead.filter((at) => at >= (heard?.dispatchedAt ?? Infinity)).length : steps(leadSnapshot, heard?.dispatchedAt ?? Infinity),
+    leadSteps: input.requests ? input.requests.lead.filter((at) => at >= (heard?.dispatchedAt ?? Infinity)).length : steps(leadSnapshot, heard?.dispatchedAt ?? reported ?? Infinity),
     finSteps: input.requests ? input.requests.fins.length : snapshots.reduce((sum, snapshot) => sum + steps(snapshot), 0),
     ...input.mode === "live" && { tokens: spent, ...cost > 0 && { usd: cost } },
     refused: [...refusedOf("lead", lead, leadSnapshot), ...fins.flatMap(({ name, snapshot }) => refusedOf(name, fin, snapshot))],

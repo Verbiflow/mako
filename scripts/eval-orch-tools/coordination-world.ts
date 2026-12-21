@@ -102,10 +102,11 @@ export function scriptedAnswer(agent: ScriptedAgent, heard: string): ScriptedRep
   if (!step) return { text: "All done." }
   if (!(step.when ?? []).every((words) => heard.includes(words))) return stillRunning(agent.harness, heard) ?? { text: "Waiting." }
   if ("shell" in step.call) return { call: { ...shellCall(agent.harness, step.call.shell), id: `call_${step.key}` } }
-  const calls = makoToolCalls(agent.harness, step.call.tool, step.call.args, `call_${step.key}`)
+  const { tool, args } = step.call
+  const calls = makoToolCalls(agent.harness, tool, args, `call_${step.key}`)
   // Claude Code reads a tool's schema first, once a conversation: that call names the tool, never the step.
-  const next = calls.find((call) => call.name !== "ToolSearch" || !heard.includes(`select:mcp__mako__${step.call.tool}`))
-  return { call: next?.name === "ToolSearch" ? { ...next, id: `call_search_${step.call.tool}` } : next ?? calls.at(-1)! }
+  const next = calls.find((call) => call.name !== "ToolSearch" || !heard.includes(`select:mcp__mako__${tool}`))
+  return { call: next?.name === "ToolSearch" ? { ...next, id: `call_search_${tool}` } : next ?? calls.at(-1)! }
 }
 
 export class CoordinationWorld {
@@ -254,8 +255,9 @@ console.log(\`\${key} finished\`)
 `
 
 /** A small Git project of the run's own, with a command that takes `slowSeconds`. */
-export function coordinationProject(path: string, slowSeconds: number, env: NodeJS.ProcessEnv): void {
+export function coordinationProject(path: string, slowSeconds: number, env: NodeJS.ProcessEnv, files: Readonly<Record<string, string>> = {}): void {
   mkdirSync(path, { recursive: true })
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(path, name), text)
   writeFileSync(join(path, "note.txt"), "A scratch project.\n")
   writeFileSync(join(path, "slow.mjs"), SLOW.replace("SECONDS", String(slowSeconds)))
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Coordination", "-c", "user.email=coordination@example.invalid", ...args], { cwd: path, env, stdio: "ignore" })
