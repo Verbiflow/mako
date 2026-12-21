@@ -468,6 +468,14 @@ closes none of the Fin's questions. The lead reads who said what in its next not
 last result with `agents_read`, never its transcript, questions or follow-ups. `test:shared-notes`, `test:sent-files`
 and `test:fins-placed` hold all of this.
 
+**What it's worth.** `npm run eval:briefs -- --baseline <checkout>` has a cheap model write a brief as the lead and do
+the work as the Fin, in a scratch project whose seven tasks each turn on one fact. In December 2026, on Haiku with
+ten Fins a task: when the lead no longer had the facts, 34 of 70 Fins did the work right from the brief alone and 58 of
+70 with the block beneath it. When the lead still had its whole conversation the block made no difference (65 and 67 of
+70), and cost about 3,600 more input tokens over a Fin's ten steps. A fact nobody reported or answered is still lost:
+the one task that needed such a fact stayed lost. The words on the brief's field made no difference either way, so they
+stay short. A listing of the Fins at work changed nothing until it said to leave them their files.
+
 ### Notes and answers to a Fin
 
 A Fin can ask several questions in one turn. The Inbox on the desk and phone and the Shiver show each question
