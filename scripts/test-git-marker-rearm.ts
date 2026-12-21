@@ -10,6 +10,7 @@ import { join } from "node:path"
 import { mock } from "node:test"
 import { promisify } from "node:util"
 import { watchGitMarkers } from "@mako/host/workspaces/git-dir-watch"
+import { childBackend } from "@mako/host/workspaces/watch-backend"
 
 import { watchGitMarkersHere } from "@mako/host/workspaces/git-marker-native"
 
@@ -173,7 +174,7 @@ try {
   await git("init", "-q", "--bare", join(root, "origin.git"))
   await git("remote", "add", "origin", join(root, "origin.git"))
   let pushes = 0
-  watching = watchGitMarkers(join(root, ".git"), () => pushes++, ["refs/remotes/origin/new/prefix"])
+  watching = watchGitMarkers(join(root, ".git"), () => pushes++, ["refs/remotes/origin/new/prefix"], childBackend())
   await watching.ready
   await git("push", "-q", "origin", "HEAD:refs/heads/new/prefix/fixture")
   for (const deadline = performance.now() + 10_000; !pushes; await new Promise(resolve => setTimeout(resolve, 25))) {
@@ -185,9 +186,10 @@ try {
   const entry = new URL("../packages/host/src/workspaces/git-dir-watch.ts", import.meta.url).href
   fs.writeFileSync(probe, `import assert from "node:assert/strict";
 import { watchGitMarkers } from ${JSON.stringify(entry)};
+import { childBackend } from ${JSON.stringify(new URL("./watch-backend.ts", entry).href)};
 const processes = () => process.getActiveResourcesInfo().filter(kind => kind === "ProcessWrap").length;
 const before = processes();
-const watch = watchGitMarkers(${JSON.stringify(join(root, ".git"))}, () => {}, ["HEAD"]);
+const watch = watchGitMarkers(${JSON.stringify(join(root, ".git"))}, () => {}, ["HEAD"], childBackend());
 await watch.ready;
 assert.equal(processes(), before, "a non-persistent marker unrefs its child after readiness");
 console.log("ready without a process hold");
@@ -221,7 +223,6 @@ console.log("ready without a process hold");
     opening.resolve({ unsubscribe: async () => {} }); release.resolve()
     await service.closeSummaries(); await reading.catch(() => {}); store.close(); await runner.close()
   }
-  const { childBackend } = await import("@mako/host/workspaces/watch-backend")
   const { HostStopping } = await import("@mako/host/base/host-stopping")
   const wedge = join(root, "summary-wedge.ts")
   fs.writeFileSync(wedge, 'process.on("message", () => {}); process.on("disconnect", () => process.exit());\n')

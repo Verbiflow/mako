@@ -1,6 +1,7 @@
 import { dirname, sep } from "node:path"
 import { checkoutKey } from "../contracts/worktree-paths.js"
-import type { ChildWatchBackend, WatchListener } from "./watch-backend.js"
+import type { Served } from "../contracts/watcher-child.js"
+import type { ChildWatchBackend, ServedListener, WatchListener } from "./watch-backend.js"
 
 /** Past this many paths in one delivery, it's taken as "anything under the root": a build or a checkout, not an edit. */
 const NAMED_PATHS = 64
@@ -16,6 +17,9 @@ const NAMED_PATHS = 64
 export class WatchedTrees {
   /** Each watched root, with how many watches hear it and how many of those are deaf for now (polling instead). */
   private readonly roots = new Map<string, { watches: number; deaf: number }>()
+  /** The trees the watcher child hears for the attribution writer, by its number for each. */
+  private readonly served = new Map<number, { root: string; at: string }>()
+  private servedDeaf = false
   private listener: ((root: string, paths: readonly string[] | undefined) => void) | undefined
 
   /**
@@ -31,12 +35,29 @@ export class WatchedTrees {
     for (let folder = checkoutKey(path); ; folder = dirname(folder)) {
       const root = this.roots.get(folder)
       if (root && root.watches > root.deaf) return true
+      if (!this.servedDeaf && [...this.served.values()].some((served) => served.at === folder)) return true
       if (folder === sep || dirname(folder) === folder) return false
     }
   }
 
+  /** What the child hears for the attribution writer, whose watches never pass through this process (`ChildWatchBackend.serve`). */
+  private hear(served: Served): void {
+    if (served.what === "opened") this.served.set(served.tree, { root: served.root, at: checkoutKey(served.root) })
+    const root = "tree" in served ? this.served.get(served.tree)?.root : undefined
+    if (served.what === "closed") this.served.delete(served.tree)
+    else if (root) this.listener?.(root, served.what === "heard" ? served.paths : undefined)
+  }
+
   /** `inner`, with every tree watch made through it told here. */
   over(inner: ChildWatchBackend): ChildWatchBackend {
+    inner.onServed({
+      served: (served) => this.hear(served),
+      muted: (muted) => {
+        this.servedDeaf = muted
+        // What changed during the silence was heard by nobody.
+        if (!muted) for (const { root } of this.served.values()) this.listener?.(root, undefined)
+      },
+    })
     const watch: ChildWatchBackend = Object.assign(async (root: string, ignore: readonly string[], listener: WatchListener, native?: Parameters<ChildWatchBackend>[3]) => {
       if (native) return inner(root, ignore, listener, native)
       const at = checkoutKey(root)
@@ -83,7 +104,7 @@ export class WatchedTrees {
           await subscription.unsubscribe()
         },
       }
-    }, { recover: () => inner.recover(), warm: () => inner.warm(), paced: (poll: symbol, spacingMs: number | undefined) => inner.paced(poll, spacingMs) })
+    }, { recover: () => inner.recover(), warm: () => inner.warm(), paced: (poll: symbol, spacingMs: number | undefined) => inner.paced(poll, spacingMs), serve: (...given: Parameters<ChildWatchBackend["serve"]>) => inner.serve(...given), onServed: (listener: ServedListener) => inner.onServed(listener) })
     return watch
   }
 }

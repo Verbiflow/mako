@@ -20,6 +20,14 @@ const NativeWatchSchema = z.lazy(() => z.discriminatedUnion("kind", [
 ]))
 export type NativeWatch = z.infer<typeof NativeWatchSchema>
 
+/** Where the attribution writer listens for the child (`watcher-port.ts`), and what the child says first there. */
+export const PortAddressSchema = z.lazy(() => z.object({ address: z.string(), token: z.string() }))
+export type PortAddress = z.infer<typeof PortAddressSchema>
+
+/** What the host knows of fseventsd as it hands a child the writer's port: a read of history from before it last started over may miss what it hadn't written. */
+const DaemonSeenSchema = z.lazy(() => z.object({ pid: z.number().int().optional(), restarts: z.array(z.number()) }))
+export type DaemonSeen = z.infer<typeof DaemonSeenSchema>
+
 /** What the host asks of the watcher child. Ids are the host's and never reused. */
 export const WatcherRequestSchema = z.lazy(() => z.discriminatedUnion("t", [
   z.object({ t: z.literal("sub"), id: z.number().int(), root: z.string(), ignore: z.array(z.string()), native: NativeWatchSchema.optional() }),
@@ -64,6 +72,9 @@ export const WatcherRequestSchema = z.lazy(() => z.discriminatedUnion("t", [
   z.object({ t: z.literal("cancel"), id: z.number().int() }),
   /** How late a folder of the child's own hears `beats` writes, one after another: delivery measured now, not over the last minute. */
   z.object({ t: z.literal("probe"), id: z.number().int(), beats: z.number().int().positive().max(20) }),
+  /** Connect to the attribution writer and answer it there, until `unserve` of the same id. */
+  z.object({ t: z.literal("serve"), id: z.number().int(), at: PortAddressSchema, daemon: DaemonSeenSchema }),
+  z.object({ t: z.literal("unserve"), id: z.number().int() }),
 ]))
 
 /** FSEventStreamSetExclusionPaths ignores the whole list when it holds more than eight. */
@@ -79,13 +90,40 @@ export type WatchEvent = z.infer<typeof WatchEventSchema>
  * fseventsd overflowed (`kernel`), or fseventsd coalesced a burst
  * (`coalesced`).
  */
-const DropReasonSchema = z.enum(["client", "kernel", "coalesced"])
+export const DropReasonSchema = z.enum(["client", "kernel", "coalesced"])
 export type DropReason = z.infer<typeof DropReasonSchema>
+
+/**
+ * A read of history. `lost` roots had events dropped by the system, so their
+ * paths may be incomplete. `ignored` counts paths per `ignore` folder, in its
+ * order. `caughtUpMs` is the wait for the history to hold the read's own
+ * sentinel, `readMs` the replays themselves.
+ */
+export const HistoryReadSchema = z.object({
+  paths: z.array(z.string()), lost: z.array(z.string()), ignored: z.array(z.number().int()),
+  /** Folders past `perFolder`, and how many paths they left unsent. */
+  capped: z.array(z.string()).optional(), unsent: z.number().int().nonnegative().optional(),
+  caughtUpMs: z.number().nonnegative().optional(), readMs: z.number().nonnegative().optional(),
+})
+export type HistoryRead = z.infer<typeof HistoryReadSchema>
 
 /** A process as `ps` gives it: what a run's look reads of it. */
 const ProcessRowSchema = z.lazy(() => z.object({ pid: z.number().int(), ppid: z.number().int(), pgid: z.number().int(), rssKb: z.number(), startedMs: z.number(), command: z.string() }))
 
-export const WatcherReplySchema = z.lazy(() => z.discriminatedUnion("t", [
+/** What the child tells the host of the trees it hears for the writer, so whoever follows files without a watch of their own still can (`WatchedTrees`), and the readings count them. */
+const ServedSchema = z.lazy(() => z.discriminatedUnion("what", [
+  z.object({ t: z.literal("served"), what: z.literal("opened"), tree: z.number().int(), root: z.string(), ignore: z.array(z.string()) }),
+  z.object({ t: z.literal("served"), what: z.literal("closed"), tree: z.number().int() }),
+  /** `paths`, absolute, left out when there were too many to name. */
+  z.object({ t: z.literal("served"), what: z.literal("heard"), tree: z.number().int(), count: z.number().int(), paths: z.array(z.string()).optional() }),
+  z.object({ t: z.literal("served"), what: z.literal("dropped"), tree: z.number().int(), reason: DropReasonSchema.optional() }),
+  /** A poll that stands in for a tree's watch, and its pace; without one it stopped. */
+  z.object({ t: z.literal("served"), what: z.literal("paced"), poll: z.number().int(), spacingMs: z.number().optional() }),
+  z.object({ t: z.literal("served"), what: z.literal("history"), ms: z.number(), paths: z.number().int(), caughtUpMs: z.number().optional(), readMs: z.number().optional() }),
+]))
+export type Served = z.infer<typeof ServedSchema>
+
+export const WatcherReplySchema = z.lazy(() => z.union([ServedSchema, z.discriminatedUnion("t", [
   z.object({ t: z.literal("table"), id: z.number().int(), text: z.string() }),
   z.object({ t: z.literal("members"), id: z.number().int(), rows: z.array(ProcessRowSchema) }),
   /** A probe's answer: its exit `code` (or `signal`), its output, and `failure` when it couldn't run or was cut short. */
@@ -115,19 +153,8 @@ export const WatcherReplySchema = z.lazy(() => z.discriminatedUnion("t", [
   /** A probe's beats, how late each was heard; one never heard within the probe's wait is left out. */
   z.object({ t: z.literal("probed"), id: z.number().int(), lagsMs: z.array(z.number().nonnegative()) }),
   z.object({ t: z.literal("marked"), id: z.number().int(), mark: HistoryMarkSchema }),
-  /**
-   * `lost` roots had events dropped by the system, so their paths may be
-   * incomplete. `ignored` counts paths per `ignore` folder, in its order.
-   * `caughtUpMs` is the wait for the history to hold the read's own
-   * sentinel, `readMs` the replays themselves.
-   */
-  z.object({
-    t: z.literal("history"), id: z.number().int(), paths: z.array(z.string()), lost: z.array(z.string()), ignored: z.array(z.number().int()),
-    /** Folders past `perFolder`, and how many paths they left unsent. */
-    capped: z.array(z.string()).optional(), unsent: z.number().int().nonnegative().optional(),
-    caughtUpMs: z.number().nonnegative().optional(), readMs: z.number().nonnegative().optional(),
-  }),
-]))
+  HistoryReadSchema.extend({ t: z.literal("history"), id: z.number().int() }),
+])]))
 export type WatcherReply = z.infer<typeof WatcherReplySchema>
 
 /**
