@@ -197,7 +197,7 @@ export class LiveEvents {
       dependencies.agents?.()?.active?.(id)
     }
     if (event.type === "live-session") {
-      if (!replaying) dependencies.contextRoom?.observe(id, event.session, () => compactionAskedAt(resident.snapshot))
+      if (!replaying && dependencies.contextRoom?.observe(id, event.session, () => compactionAskedAt(resident.snapshot))) dependencies.agents?.()?.compacted?.(id)
       const previousStatus = resident.snapshot.session.status
       const usageBefore = usageMark(resident.snapshot.session.usage)
       const finishedRequest = resident.snapshot.requests.find(

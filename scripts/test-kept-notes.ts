@@ -1,0 +1,102 @@
+import assert from "node:assert/strict"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { LOSS_HEAD, notesAfterLoss, parseSharedNotes, withSharedNotes } from "@mako/host/contracts/shared-notes"
+import { conversationGateAnswer, PendingNotes } from "@mako/host/harnesses/call-gate"
+import { CallNotes } from "@mako/host/harnesses/call-notes"
+import { WriteHolds } from "@mako/host/harnesses/write-holds"
+import { AgentsWorld, type Script } from "./lib/agents-world.ts"
+
+/*
+ * What a Thread was told outlives its harness's compactions (`npm run test:kept-notes`, `conversations/kept-notes.ts`):
+ * each compaction writes what it was told since the last, and gives back what was written before, once, on the next tool
+ * call or else with the next message.
+ */
+
+const root = mkdtempSync(join(tmpdir(), "mako-kept-notes-"))
+try {
+  const pulls = new Map<string, "open" | "merged">([["https://github.com/acme/app/pull/12", "merged"], ["https://github.com/acme/app/pull/14", "open"]])
+  const file = withSharedNotes(undefined, [
+    { kind: "asked", at: Date.parse("2026-12-19T09:00:00Z"), by: "person", text: "Name the flag --quiet" },
+    { kind: "decided", at: Date.parse("2026-12-20T09:00:00Z"), by: "person", text: "Which port? → 4100" },
+    { kind: "files", at: 1, by: "fin:a", text: "/work/log.txt" },
+    ...[...pulls.keys()].map((text) => ({ kind: "pulls" as const, at: 2, by: "mako", text })),
+  ])!
+  assert.equal(notesAfterLoss(file, file, "/n/NOTES.md", (ref) => pulls.get(ref)), [
+    LOSS_HEAD, "- 2026-12-19 person: Name the flag --quiet", "- 2026-12-20 person: Which port? → 4100",
+    "- https://github.com/acme/app/pull/12 · merged now", "- https://github.com/acme/app/pull/14 · open now", "All of it: /n/NOTES.md",
+  ].join("\n"))
+  assert.equal(notesAfterLoss(undefined, undefined, "/n", () => undefined), "")
+  const long = withSharedNotes(undefined, Array.from({ length: 60 }, (_, i) => ({ kind: "asked" as const, at: i * 1_000, by: "person", text: `Message ${i} ${"word ".repeat(30)}` })))!
+  const cut = notesAfterLoss(long, long, "/n", () => undefined)
+  assert.ok(cut.length < 1_900 && cut.includes("Message 59 ") && !cut.includes("Message 1 "), "the newest of them, within a fixed size")
+
+  const heard: string[] = []
+  const script: Script = async (turn) => {
+    heard.push(turn.text)
+    return "ok"
+  }
+  const world = new AgentsWorld({ root, script })
+  const usage = (conversation: string, used: number) => world.live.observe({ type: "live-session", session: { ...world.live.session(conversation)!, usage: { used, size: 1_000_000 } } })
+  const compact = (conversation: string) => {
+    usage(conversation, 300_000)
+    usage(conversation, 20_000)
+  }
+  const notesOf = (conversation: string) => join(root, "user", "apexes", world.store.journalPlacement(conversation)!.thread, "NOTES.md")
+  const say = async (conversation: string, text: string) => {
+    world.say(conversation, text)
+    await world.settle(300)
+  }
+
+  const one = await world.apex("claude", "full")
+  await say(one.conversation, "Call the new flag --quiet, never --silent.")
+  await say(one.conversation, "yes")
+  assert.equal(existsSync(notesOf(one.conversation)), false, "nothing is written until a compaction")
+  compact(one.conversation)
+  const kept = parseSharedNotes(readFileSync(notesOf(one.conversation), "utf8"))
+  assert.deepEqual(kept.map(({ kind, by, text }) => [kind, by, text]).slice(-1), [["asked", "person", "Call the new flag --quiet, never --silent."]], "an answer that says nothing alone isn't kept")
+  assert.equal(world.agents.keptNotes(one.conversation), undefined, "its summary still holds what was just said")
+  await say(one.conversation, "Leave the legacy folder as it is, please.")
+  assert.ok(!heard.at(-1)!.includes(LOSS_HEAD))
+
+  compact(one.conversation)
+  const due = world.agents.keptNotes(one.conversation)
+  assert.match(due!, /person: Call the new flag --quiet, never --silent\./)
+  assert.ok(!due!.includes("legacy folder"), "what was said since the last one isn't repeated")
+  assert.equal(world.agents.keptNotes(one.conversation), undefined, "said once")
+
+  // With no tool call to say it on, the next message carries it.
+  compact(one.conversation)
+  await say(one.conversation, "Go on with the next part now.")
+  assert.match(heard.at(-1)!, /Leave the legacy folder as it is, please\./)
+
+  // A Fin's are what its lead told it.
+  const started = await world.agents.start(one.caller, { brief: { objective: "Port the router to the new sockets" }, harness: "codex", name: "router", clientKey: "r", cwd: world.root })
+  assert.ok(!("refused" in started) && started.conversation)
+  await world.settle(300)
+  compact(started.conversation)
+  compact(started.conversation)
+  assert.match(world.agents.keptNotes(started.conversation)!, /lead: Port the router to the new sockets/)
+
+  // Where a harness's hooks post, its next call's answer carries it: never one refused, nor before a call where the model wouldn't read it.
+  let said = 0
+  const context = { thread: { folder: root, recipe: { kind: "none" as const } }, conversation: "c", binding: "b", notes: new CallNotes(), pending: new PendingNotes(), holds: new WriteHolds(), keptNotes: () => (said++ ? undefined : "kept") }
+  const call = { tool_name: "Bash", tool_input: { command: "ls" } }
+  assert.deepEqual(await conversationGateAnswer("pre", call, context), {})
+  assert.deepEqual(await conversationGateAnswer("post", call, context), { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: "kept" } })
+  assert.deepEqual(await conversationGateAnswer("post", call, context), {})
+  said = 0
+  assert.deepEqual(await conversationGateAnswer("before", call, context), { hookSpecificOutput: { hookEventName: "PreToolUse", additionalContext: "kept" } })
+  said = 0
+  const named = { toolCall: { name: "run_command", args: { CommandLine: "ls" } }, conversationId: "root", rootConversationId: "root" }
+  await conversationGateAnswer("hook", { hookEventName: "PostToolUse", ...named, conversationId: "child" }, context)
+  assert.equal(said, 0, "a subagent's own context lost nothing")
+  await conversationGateAnswer("hook", { hookEventName: "PostToolUse", ...named }, context)
+  assert.deepEqual(await conversationGateAnswer("hook", { hookEventName: "PostInvocation", ...named }, context), { injectSteps: [{ systemMessage: { systemMessage: "kept" } }] })
+  await world.close()
+  console.log("kept notes: written at a compaction, what the one before held given back once, on a call or with the next message")
+} finally {
+  rmSync(root, { recursive: true, force: true })
+}
+process.exit(0)

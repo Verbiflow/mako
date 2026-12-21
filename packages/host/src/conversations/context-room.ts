@@ -56,20 +56,21 @@ export class ContextRoom {
     this.#now = now
   }
 
-  /** One of a conversation's session reports. `askedAt`: when a compaction was last asked for in it, read only at a drop. */
-  observe(conversation: string, session: Reading, askedAt: () => number | undefined): void {
+  /** One of a conversation's session reports; true when it shows a compaction. `askedAt`: when a compaction was last asked for in it, read only at a drop. */
+  observe(conversation: string, session: Reading, askedAt: () => number | undefined): boolean {
     const { used, compactedFrom } = session.usage ?? {}
     const before = this.#seen.get(conversation)
     const native = `${session.harness}:${session.nativeId ?? ""}`
     const same = before?.native === native ? before : undefined
-    if (used === undefined && compactedFrom === undefined) return
-    if (used !== undefined && used === same?.used) return
+    if (used === undefined && compactedFrom === undefined) return false
+    if (used !== undefined && used === same?.used) return false
     const full = compactedFrom ?? same?.used
     const dropped = same !== undefined && full !== undefined && full >= LEAST && (used === undefined || used <= full * DROP)
     if (dropped) this.#compacted.add(conversation)
     if (dropped && (askedAt() ?? 0) < same.at) this.#learn(pointKey(session), full)
     if (used === undefined) this.#seen.delete(conversation)
     else this.#seen.set(conversation, { native, used, at: this.#now() })
+    return dropped
   }
 
   /** Its history was rewound, or it closed: the next reading follows from nothing. */

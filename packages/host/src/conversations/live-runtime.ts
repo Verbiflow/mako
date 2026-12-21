@@ -290,6 +290,12 @@ export function launchFinStop(dependencies: Pick<Dependencies, "agents">, conver
   return () => agents()?.finStop?.(conversation)
 }
 
+/** What a compacted Thread hears of its notes at its next tool call (`ProviderStartOptions.keptNotes`). */
+export function launchKeptNotes(dependencies: Pick<Dependencies, "agents">, conversation: string): (() => string | undefined) | undefined {
+  const agents = dependencies.agents
+  return agents && (() => agents()?.keptNotes?.(conversation))
+}
+
 /**
  * A launch's native calls (`ProviderStartOptions.nativeCalls`): only a Thread
  * given Mako's tools has them to route to. Read at each call, so a
@@ -326,6 +332,10 @@ export interface ConversationChildren {
   sessionsChanged?(thread: string): void
   /** The words that send a Fin back to report before its turn ends, where its harness asks (`Agents.finStop`), or undefined to let it end. */
   finStop?(conversation: string): string | undefined
+  /** Its harness compacted the conversation's context (`Agents.compacted`). */
+  compacted?(conversation: string): void
+  /** What a compacted conversation has to hear of its notes, once (`Agents.keptNotes`). */
+  keptNotes?(conversation: string): string | undefined
   /** A start made its Thread a deliberate Apex (`LiveStartOptions.apex`): its profile and files are written before it runs. */
   apexMade?(thread: string, apex: import("../contracts/apexes.js").ApexStart): void
   /** The keys of this conversation's starts refused for overlap lately (`Agents.startRetries`): their retries ask nobody. */

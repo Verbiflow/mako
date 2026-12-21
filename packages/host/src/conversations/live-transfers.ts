@@ -31,7 +31,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { LiveRequestSchema } from "./live-journal.js"
 import { prepareLiveContext } from "./live-context.js"
 import { movedByOwnTurn } from "./interrupted-turn.js"
-import { bindingPath, launchAccount, launchCalls, launchFinStop, launchRouting, launchSuggestions, markSessionLost, neverRan, noteCarriedFolders, noteStartedWith, ownProcessesGone, startableDriver } from "./live-runtime.js"
+import { bindingPath, launchAccount, launchCalls, launchFinStop, launchKeptNotes, launchRouting, launchSuggestions, markSessionLost, neverRan, noteCarriedFolders, noteStartedWith, ownProcessesGone, startableDriver } from "./live-runtime.js"
 import { errorMessage } from "../base/error-message.js"
 import type { FailureBoundary } from "../contracts/error-message.js"
 import type {
@@ -579,6 +579,7 @@ export class LiveTransfers {
           threadEnvironment,
           nativeRouting: launchRouting(this.host.dependencies, source.session.id, conversationTools),
           finStop: launchFinStop(this.host.dependencies, source.session.id, conversationTools),
+          keptNotes: launchKeptNotes(this.host.dependencies, source.session.id),
           promptSuggestions: launchSuggestions(this.host.dependencies, source.session.id),
           nativeCalls: launchCalls(this.host.dependencies, source.session.id, source.session.cwd, conversationTools, threadEnvironment),
           // A hand-over to another account: the binding that will name it isn't active yet.

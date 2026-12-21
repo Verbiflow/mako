@@ -417,6 +417,7 @@
     "test:role-rules-window": "node scripts/test-role-rules-window.mjs",
     "test:sent-files": "tsx scripts/test-sent-files.ts",
     "test:shared-notes": "tsx scripts/test-shared-notes.ts",
+    "test:kept-notes": "tsx scripts/test-kept-notes.ts",
     "test:tool-budget": "tsx scripts/test-tool-budget.ts && tsx scripts/test-tool-roles.ts",
     "test:agents-doors": "npm run -s build --workspace @mako/client && tsx scripts/test-agents-doors.ts && tsx scripts/test-agents-list-fold.ts && tsx scripts/test-fin-changes.ts && tsx scripts/test-fin-reports-held.ts && tsx scripts/test-agents-read-views.ts && tsx scripts/test-history-search-cold.ts && tsx scripts/test-agents-status.ts && tsx scripts/test-unwaited-work.ts",
     "test:agents-migrate": "tsx scripts/test-agents-migrate.ts",

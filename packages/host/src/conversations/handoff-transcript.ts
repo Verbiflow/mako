@@ -18,8 +18,8 @@ export function contextAppendix(files?: readonly string[]): string {
   return files?.length ? `\n\nContext supplied with this request:\n${files.join("\n")}` : ""
 }
 
-/** Scrub the whole field before taking either end. A cut through a credential can defeat masking. */
-function excerpt(raw: string, bytes: number): string {
+/** An excerpt of `raw` with its secrets out. Scrub the whole field before taking either end. A cut through a credential can defeat masking. */
+export function excerpt(raw: string, bytes: number): string {
   const text = scrubRun(raw)
   if (looksSecret(text) || /(?:cookie|passwd)["']?\s*[:=]|:\/\/[^/\s]+:[^/\s]+@|<mako[-_](?:transcript|local-control|context)\b/i.test(text))
     return "[sensitive or embedded context omitted]"
@@ -35,7 +35,7 @@ function excerpt(raw: string, bytes: number): string {
 }
 
 /** The journal can still show a prompt its process refused. Never reconstruct a message from the outbox. */
-function delivery(request: LiveRequest): "delivered" | "unknown" | "omit" {
+export function delivery(request: LiveRequest): "delivered" | "unknown" | "omit" {
   const evidence = request.nativeDelivery?.evidence.kind
   if (request.status === "held" || request.status === "queued" || request.status === "canceled" || request.quiet || evidence === "not-accepted") return "omit"
   if (request.status === "completed" || evidence === "accepted" || request.nativeRun) return "delivered"

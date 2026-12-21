@@ -11,7 +11,7 @@ import { ThreadIdSchema } from "../contracts/thread-identity.js"
 const REPORT_FILES = 3
 
 /**
- * The shared notes of each Thread that leads Fins (`contracts/shared-notes.ts`): NOTES.md in its folder of the person's
+ * The notes of each Thread that has some (`contracts/shared-notes.ts`): NOTES.md in its folder of the person's
  * data, the one an Apex's plan and rules are in. Only this host writes it, from what passes through it, so it's written
  * synchronously and a failure costs a note, never the call that carried it.
  */
@@ -47,11 +47,14 @@ export class LeadNotes {
   }
 }
 
-/** What a Fin's report leaves for the others: the line it noted, and the files its finished work names. `place`: where they are, when that isn't here. */
+/** What a Fin's report leaves for its lead and the others: the line it noted, and the pull requests and files its finished work names. `place`: where they are, when that isn't here. */
 export function notesOfReport(report: Report, by: string, place?: string): SharedNote[] {
-  const files = report.status === "done" ? (report.artifacts ?? []).filter((made) => made.kind === "file").slice(0, REPORT_FILES) : []
+  const made = report.status === "done" ? (report.artifacts ?? []) : []
+  const pulls = made.filter((each) => each.kind === "pull-request").slice(0, REPORT_FILES)
+  const files = made.filter((each) => each.kind === "file").slice(0, REPORT_FILES)
   return [
     ...(report.note?.trim() ? [{ kind: "learned" as const, at: report.at, by, text: report.note }] : []),
+    ...pulls.map((pull) => ({ kind: "pulls" as const, at: report.at, by, text: `${pull.ref}${pull.label ? ` (${pull.label})` : ""}` })),
     ...files.map((made) => ({ kind: "files" as const, at: report.at, by, text: `${made.ref}${place ? ` on ${place}` : ""}${made.label ? ` (${made.label})` : ""}` })),
   ]
 }
