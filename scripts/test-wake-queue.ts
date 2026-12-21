@@ -531,6 +531,36 @@ try {
       wakes.notice("apex", freeing)
       freed(`a result ${why} with`, 3)
     }
+    // What a wait ends with, though it asks or went wrong, waits that short window for the note too, and no longer when
+    // none comes: the wait's note is the one turn both are, not a second one.
+    for (const [what, each] of asking.filter(([, { report, settledOnly, reply, quiet }]) => report.status !== "progress" && !settledOnly && !reply && !quiet)) {
+      goes()
+      const ending = { ...each, id: `${each.id}:ends`, report: { ...each.report, id: `${each.report.id}:ends` } }
+      needed.set(ending.id, "its wait ends")
+      wakes.notice("apex", ending)
+      assert.deepEqual(heldUntil(), { at: clock + RESULT_COALESCE_MS }, `${what} a wait ends with waits its short window for the wait's note`)
+    }
+    // The first of an all-wait is held though nothing woke the Apex before it; whatever asks isn't, nor is it once none works.
+    {
+      const g = fakes(() => "idle", () => clock)
+      const waiting = new AgentWakes({ ...g.deps, working: () => working, together: () => true })
+      working = true
+      const first = notice()
+      waiting.notice("apex", first)
+      assert.deepEqual(g.open()!.hold, { at: clock + HOLD_RESULTS_MS, since: clock }, "the first of an all-wait is held for the rest, to the same limit")
+      waiting.notice("apex", notice("failed"))
+      assert.equal(g.open()!.hold, undefined, "and goes at once with a failure")
+      g.open()!.sent = clock
+      clock += HOLD_RESULTS_MS
+      waiting.notice("apex", notice("blocked"))
+      assert.equal(g.open()!.hold, undefined, "a question an all-wait still waits past goes at once")
+      g.open()!.sent = clock
+      clock += HOLD_RESULTS_MS
+      working = false
+      waiting.notice("apex", notice())
+      assert.equal(g.open()!.hold, undefined, "with none of its Fins at work there is nothing to hold it for")
+      waiting.dispose()
+    }
     // Someone begins watching the Apex's Thread: what was held goes at once, before any new result.
     again()
     wakes.watched("apex")
@@ -733,8 +763,21 @@ try {
       await until("b's result fired the wait", () => world.store.turnWait(both)?.state === "fired")
       assert.equal(need("b", reported), "its wait ends", "a wait this result fired still counts it")
       assert.equal(need("b", Date.now() + 60_000), undefined, "a later result of the same Fin doesn't")
+      // A message the Apex sent the Fin: a quick reply is what it may sit idle for, and so is one it said it expects,
+      // however long it takes. More work given in a message is a brief like the first, and its result waits as that did.
+      const send = async (name: string, part: string, expects?: "answer") => {
+        const sent = await world.agents.send(apex.caller, { to: `fin:${name}`, text: `Part ${part}: check it too.`, clientKey: part, ...(expects && { expects }) })
+        assert.ok(!("refused" in sent), JSON.stringify(sent))
+        await until(`${name} at work on ${part}`, () => gates.has(part))
+      }
+      await send("a", "more")
+      assert.equal(need("a"), "it answers the Apex", "a reply within the hold's length")
+      assert.equal(need("a", Date.now() + HOLD_RESULTS_MS + 1_000), undefined, "the result of work given in a message long before is held as any other")
+      assert.equal(need("a", Date.now() + HOLD_RESULTS_MS + 1_000, { answers: ["request-1"] }), "it answers the Apex", "unless it says what it answers")
+      await send("b", "asked", "answer")
+      assert.equal(need("b", Date.now() + HOLD_RESULTS_MS + 1_000), "it answers the Apex", "or the Apex said it expects an answer")
       for (const open of gates.values()) open()
-      console.log("wakes: the engine needs a result now when a wait ends with it (armed, the last of an all, or fired by it), while someone watches, or when it answers the Apex")
+      console.log("wakes: the engine needs a result now when a wait ends with it (armed, the last of an all, or fired by it), while someone watches, or when it answers the Apex: soon after its message, or as either said")
     } finally {
       await world.close()
     }

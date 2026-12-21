@@ -1015,17 +1015,25 @@ a reply's words, when a turn wait it armed ends with it (one naming the Fin
 with nothing else still to come: `returnWhen` any, or the last of an all; or
 one this very result met and fired, as when the Apex's conversation had to be
 read in before the notice, `noticeOf`), when it answers a message the Apex
-sent that Fin (one its harness took since its last result, or one its report
-names in `answers`; its brief is none), or while the person watches the
+sent that Fin (one its report names in `answers`, or one its harness took
+since its last result that said it expects an answer or that it answered
+within `HOLD_RESULTS_MS`; its brief is none, and neither is more work given
+in a message, whose result comes later than that: any message counted once,
+so 736 of 1,033 waking reports in the week to 2026-12-20 were exempt and the
+hold rarely held), or while the person watches the
 Apex's Thread on any client (`ThreadViewers`: a desk window visible and
 focused on it, `bindThreadWatched`, or its screen open in a focused browser
 or phone, `useThreadWatched`, each saying so through `mako:thread-watched`
 at once and each minute, passive, lapsing 150 s after the last word). Such a
-result goes within its window and takes everything held with it; one a wait
-ends with waits `RESULT_COALESCE_MS` so the wait's note, queued in the same
-step, carries it and the held ones as one turn (`foldQueued`); and a look
-beginning sends what was held at once. The first result of an all-wait is
-held for that wait like any other. What's held goes as one digest when a
+result goes within its window and takes everything held with it. Whatever a
+wait ends with, a failure or a question too, goes with that wait's note,
+queued in the same step, which carries it and the held ones as one turn
+(`foldQueued`); `RESULT_COALESCE_MS` is only the most it waits if no note
+comes. A failure or a question went ahead of its note before, and the note
+was a second turn saying it again (`scripts/test-agents-waited.ts`). A look
+beginning sends what was held at once. A result an all-wait still waits past
+is held for the others even when nothing woke the Apex lately (`together`):
+it said it goes on once they are all in. What's held goes as one digest when a
 report that asks or went wrong joins it, with the person's next message
 (`foldQueued`), when none of its Fins is at work, when a turn of the Apex's
 own ends, or `HOLD_RESULTS_MS` after the first was held; the hold is the
