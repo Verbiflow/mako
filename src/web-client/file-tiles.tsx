@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react"
+import { useState, useSyncExternalStore } from "react"
 import { FileIcon, FilmIcon, RotateCwIcon, XIcon } from "lucide-react"
 import { useExit } from "@/components/ui/exit-motion"
 import { failedWhy, filesWords, pausesWords, share, tileLabel, tileWords } from "./file-words"
@@ -14,8 +14,11 @@ export function FileTile({ file, onRemove, onOpen }: { file: HeldFile; onRemove:
   const exit = useExit<HTMLLIElement>(`attachment:${file.id}`, { motion: "shrink" })
   const { standing } = file
   const video = file.mimeType.startsWith("video/")
-  const drawn = file.picture ? (
-    <img src={file.picture} alt="" className="size-full object-cover" />
+  // A picture this browser can't draw (a HEIC photo outside Safari) shows its name, as any other file does.
+  const [undrawable, setUndrawable] = useState<string>()
+  const picture = file.picture === undrawable ? undefined : file.picture
+  const drawn = picture ? (
+    <img src={picture} alt="" className="size-full object-cover" onError={() => setUndrawable(picture)} />
   ) : (
     <span className="flex size-full flex-col items-center gap-1 px-1.5 pt-3 text-center">
       {video ? <FilmIcon className="size-4 text-muted-foreground" /> : <FileIcon className="size-4 text-muted-foreground" />}
@@ -32,14 +35,14 @@ export function FileTile({ file, onRemove, onOpen }: { file: HeldFile; onRemove:
             <RotateCwIcon className="size-4" />
           </span>
         </button>
-      ) : onOpen && file.picture && !video ? (
+      ) : onOpen && picture && !video ? (
         <button type="button" aria-label={`Draw on ${file.name}`} className="size-full" onClick={onOpen}>
           {drawn}
         </button>
       ) : (
         drawn
       )}
-      <span aria-hidden className="web-attachment-words" data-over-picture={file.picture ? "" : undefined}>
+      <span aria-hidden className="web-attachment-words" data-over-picture={picture ? "" : undefined}>
         {tileWords(file)}
       </span>
       {moving ? (

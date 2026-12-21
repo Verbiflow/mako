@@ -332,10 +332,10 @@ async function checkPhone() {
   async function checkFiles() {
     await phone("dark")
     const receiving = (change) => evaluate(`window.phoneCheck.receiving(${JSON.stringify(change)}), true`)
-    const pick = (name, bytes) => evaluate(`(() => {
+    const pick = (name, bytes, type = "video/quicktime") => evaluate(`(() => {
       const input = document.querySelector('.web-composer input[type=file]')
       const carried = new DataTransfer()
-      carried.items.add(new File([crypto.getRandomValues(new Uint8Array(65536)), new Uint8Array(${bytes})], ${JSON.stringify(name)}, { type: 'video/quicktime' }))
+      carried.items.add(new File([crypto.getRandomValues(new Uint8Array(65536)), new Uint8Array(${bytes})], ${JSON.stringify(name)}, { type: ${JSON.stringify(type)} }))
       input.files = carried.files
       input.dispatchEvent(new Event('change', { bubbles: true }))
       return true
@@ -380,6 +380,8 @@ async function checkPhone() {
     assert.equal(await evaluate("window.phoneCheck.sent.length"), 1, "taken back, it never went")
     await tap('button[aria-label="Remove again.mov"]')
     await until("!document.querySelector('.web-composer .web-attachment')", "the file taken out")
+    await pick("beach.heic", 1024, "image/heic")
+    await until("document.querySelector('.web-composer [data-file=\"beach.heic\"]')?.textContent.includes('beach.heic') && !document.querySelector('.web-composer .web-attachment img')", "a photo this browser can't draw shows its name")
     console.log("Files: on their way from the pick, held with the message, refused in words, tried again and taken back")
   }
 
