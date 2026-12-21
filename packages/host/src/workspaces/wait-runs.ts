@@ -6,6 +6,7 @@ import { z } from "zod"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { scrubRun } from "../base/diagnostic-output.js"
 import { errorMessage } from "../base/error-message.js"
+import { belowMako } from "../base/background-priority.js"
 import { hostCommand, hostSpawn } from "../base/host-command.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { onWindows } from "../base/platform.js"
@@ -254,6 +255,7 @@ export class WaitRuns {
     return await new Promise<WaitTry>((done) => {
       const env = { ...shellEnvironment(environment), ...environment?.variables }
       const child = hostSpawn(shell.file, shell.args, { cwd, env, stdio: ["ignore", "pipe", "pipe"], detached: !onWindows(), windowsHide: true, windowsVerbatimArguments: shell.windowsVerbatimArguments })
+      belowMako(child.pid)
       let printed = ""
       const keep = (chunk: Buffer) => { printed = (printed + chunk.toString()).slice(-TRY_OUTPUT_BYTES) }
       child.stdout.on("data", keep)

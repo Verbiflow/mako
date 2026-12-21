@@ -13,7 +13,7 @@ import { join } from "node:path"
 import { z } from "zod"
 import { inside, windowsListening, workingDirectories } from "./app-probe.js"
 import { STEPS_FOLDER_VARIABLE, stepsOf, type StepRecord } from "./check-steps.js"
-import { belowAgents } from "../base/background-priority.js"
+import { belowAgents, belowMako } from "../base/background-priority.js"
 import { signalProcessTree } from "../base/process-tree.js"
 import { windowsPowerShell } from "../base/system-tools.js"
 import { FIT_RUNS } from "../contracts/thread-app.js"
@@ -1345,6 +1345,7 @@ export class ThreadProcesses {
       })
       // An app or check that fills the memory is ended before the host (`CHILD_OOM_SCORE`).
       preferKilledForMemory(child.pid)
+      belowMako(child.pid)
       const pid = await new Promise<number>((resolve, reject) => {
         child.once("spawn", () => resolve(child.pid!))
         child.once("error", reject)

@@ -504,6 +504,7 @@
     "test:native-routing": "tsx scripts/test-native-routing.ts && tsx scripts/test-mako-layer.ts",
     "test:steer-harness-turn": "tsx --tsconfig tsconfig.scripts.json scripts/test-steer-harness-turn.ts",
     "test:windows-machine": "tsx scripts/test-windows-machine.ts",
+    "test:windows-priority": "tsx scripts/test-windows-priority.ts",
     "test:codex-gate:live": "tsx scripts/test-codex-gate-live.ts",
     "test:native-calls": "tsx scripts/test-native-calls.ts && tsx scripts/test-cursor-shell-folder.ts",
     "test:primer": "tsx scripts/test-primer.ts && tsx scripts/test-instruction-reach.ts && tsx --tsconfig tsconfig.app.json scripts/test-primer-delivery.ts && tsx --tsconfig tsconfig.app.json scripts/test-codex-primer-cadence.ts",

@@ -7,6 +7,7 @@ import { takeHostStart } from "./base/host-start.js"
 import { probeRuntime, settleRuntime } from "./transport/index.js"
 import { hostLog, hostWarn, installHostLog, logsRoot } from "./base/host-log.js"
 import { installCrashReporting } from "./base/crash.js"
+import { atNormalPriority } from "./base/background-priority.js"
 import { compileCacheStatus } from "./base/compile-cache.js"
 import { preferPostQuantumTls } from "./base/tls-groups.js"
 
@@ -15,6 +16,7 @@ import { preferPostQuantumTls } from "./base/tls-groups.js"
  * it runs. The configuration it was started with, its log, its lock on the
  * data root, its signals and its exit. Everything else is `createHost`.
  */
+atNormalPriority()
 const exit = nodeHostExit()
 const config = processHostConfig()
 if ("refused" in config) {
