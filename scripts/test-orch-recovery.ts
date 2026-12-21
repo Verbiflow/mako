@@ -12,7 +12,7 @@ import { LiveRequestSchema } from "@mako/host/conversations/live-journal"
 import { BRIEF_AGAIN } from "@mako/host/contracts/children"
 import { finResumedText, RESUMED_OPENS } from "@mako/host/contracts/resume-account"
 import { continueTurnPrompt, opensContinuation as opensContinuationBody, RESTART_CHAIN, savedContinuation, strandedTurn } from "@mako/host/contracts/turn-continuation"
-import type { AgentsDeps } from "@mako/host/conversations/agents"
+import type { AgentsDeps } from "@mako/host/conversations/agent-deps"
 import { FROM_AGENTS } from "@mako/host/conversations/agent-wakes"
 import { AgentsWorld, type Heard, type Script } from "./lib/agents-world.ts"
 

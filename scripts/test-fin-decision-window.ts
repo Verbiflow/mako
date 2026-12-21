@@ -8,7 +8,7 @@ import { AGENT_TOOLS, type AgentsReportInput } from "@mako/host/contracts/agent-
 import { FOCUS_MS } from "@mako/host/contracts/children"
 import { ThreadIdSchema, type ThreadId } from "@mako/host/contracts/thread-identity"
 import { FROM_AGENTS } from "@mako/host/conversations/agent-wakes"
-import { APEX_ANSWER_MS, DECISION_HEARD_BY_MS } from "@mako/host/conversations/agents"
+import { APEX_ANSWER_MS, DECISION_HEARD_BY_MS } from "@mako/host/conversations/fin-asks"
 import { AgentsWorld, type ScriptedTurn } from "./lib/agents-world.ts"
 
 /**
