@@ -63,7 +63,7 @@ export function processTreeAlive(pid: number): boolean {
 
 /** taskkill only once the pid is seen to be the process that started at `startedAt`: one recycled since is left alone. */
 async function verifiedTaskkill(pid: number, startedAt: number): Promise<void> {
-  const actual = await processStartedAt(pid, AbortSignal.timeout(10_000)).catch(() => undefined)
+  const actual = await processStartedAt(pid, AbortSignal.timeout(10_000), true).catch(() => undefined)
   if (actual !== undefined && processStartMatches(startedAt, actual, 2_000)) taskkillTree(pid)
 }
 
