@@ -86,14 +86,18 @@ export interface GateBuilds {
 }
 
 /**
- * Before a hooked shell call that goes runs: a build waits for its slot (`BuildGate.enter`), within what its hook
- * allows. After one ran: a build's slot frees. Any other call passes as it came.
+ * Before a hooked shell call that goes runs: it waits for room on the machine (`BuildGate.enter`), within what its hook
+ * allows, and is refused where there's none. After one ran: a build's slot frees. Any other call passes as it came.
  */
-export async function gateBuild(builds: GateBuilds | undefined, event: "pre" | "post" | "before", call: HookCall | undefined, answer: JsonObject, conversation: string): Promise<void> {
+export async function gateBuild(builds: GateBuilds | undefined, event: "pre" | "post" | "before", call: HookCall | undefined, answer: JsonObject, conversation: string): Promise<JsonObject> {
   const line = builds && hookShellLine(call)
-  if (!builds || !line) return
+  if (!builds || !line) return answer
   if (event === "post") builds.gate.ended(conversation, line)
-  else if (!gateDenies(answer)) await builds.gate.enter(conversation, line, builds.waitMs)
+  else if (!gateDenies(answer)) {
+    const pass = await builds.gate.enter(conversation, line, builds.waitMs)
+    if (pass.kind === "refused") return gateRefusal(pass.reason)
+  }
+  return answer
 }
 
 /** A hooked call's route: a shell tool by its command, an MCP tool (`mcp__<server>__<tool>`) by its server. */
@@ -101,14 +105,15 @@ function hookRoute(call: HookCall, thread: CallThread): CallRoute {
   const command = hookShellLine(call)
   if (command) {
     const cwd = call.tool_input?.workdir ?? call.cwd ?? thread.folder
-    return routeShellCall(thread, { command, ...cwd && { cwd } })
+    // Words given apart were joined here, quoted for `sh`; a line is the harness's own shell's.
+    return routeShellCall(thread, { command, ...cwd && { cwd }, ...Array.isArray(call.tool_input?.command) && { shell: "posix" as const } })
   }
   const mcp = mcpToolName(call.tool_name ?? "")
   return mcp ? routeNativeTool(thread, { tool: call.tool_name!, server: mcp.server }) : { kind: "allow" }
 }
 
 /** A refusal as every hook's answer spells one: `decision: "block"` and PreToolUse's `permissionDecision`. */
-function refusal(reason: string): JsonObject {
+export function gateRefusal(reason: string): JsonObject {
   return { decision: "block", reason, hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } }
 }
 
@@ -140,14 +145,14 @@ export function spawnGateRefusal(spawns: NativeSpawnTools | undefined, tool: str
 export function callGateAnswer(event: "pre" | "post" | "before", call: HookCall | undefined, thread: LaunchCalls, conversation: string, notes?: CallNotes, spawns?: NativeSpawnTools): JsonObject {
   if (!call) return {}
   const spawned = event === "post" ? undefined : spawnGateRefusal(spawns, call.tool_name, SpawnArguments.parse(call.tool_input), conversation)
-  if (spawned) return refusal(thread.limit ?? spawned)
+  if (spawned) return gateRefusal(thread.limit ?? spawned)
   // An Apex's own bookkeeping and a tree's talk within itself through Mako's tools ask nobody, whatever the access (`asksNobody`).
   const mako = mcpToolName(call.tool_name ?? "")
   if (!thread.limit && event !== "post" && mako?.server === MAKO_THREAD_SERVER && asksNobody(mako.tool, AskedCallSchema.catch({}).parse(call.tool_input), thread.startRetries)) return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } }
   const route = deliveredRoute(thread, hookRoute(call, thread))
   if (route.kind === "deny" && event !== "post") {
     hostLog("routing", "native call denied", { tool: call.tool_name, conversation, family: route.family, rule: route.rule })
-    return refusal(route.message)
+    return gateRefusal(route.message)
   }
   if (route.kind === "warn" && event !== "pre") {
     const noted = !notes || notes.first(conversation, route.rule)
@@ -261,9 +266,8 @@ export async function namedHookAnswer(body: JsonValue, context: NamedHookContext
       const spawned = spawnGateRefusal(context.spawns, run.toolCall?.name, SpawnArguments.parse(run.toolCall?.args), context.conversation, run.conversationId)
       if (spawned) return { decision: "deny", reason: context.thread.limit ?? spawned }
       const call = namedHookCall(run)
-      const answer = callGateAnswer("pre", call, context.thread, context.conversation, context.notes)
+      const answer = await gateBuild(context.builds, "pre", call, callGateAnswer("pre", call, context.thread, context.conversation, context.notes), context.conversation)
       if (gateDenies(answer)) return { decision: "deny", reason: Refusal.safeParse(answer).data?.reason ?? "Mako's routing refused this call." }
-      await gateBuild(context.builds, "pre", call, answer, context.conversation)
       await heldAnswer(context.holds, "pre", call, answer, context.binding)
       return undefined
     }
@@ -301,9 +305,8 @@ export async function namedHookAnswer(body: JsonValue, context: NamedHookContext
 export async function conversationGateAnswer(event: "pre" | "post" | "before" | "hook", body: JsonValue, context: NamedHookContext): Promise<JsonObject | undefined> {
   if (event === "hook") return namedHookAnswer(body, context)
   const call = HookCall.safeParse(body).data
-  const answer = callGateAnswer(event, call, context.thread, context.conversation, context.notes, context.spawns)
   // A build waits for its slot first, so the checkpoint that follows holds the workspace as it runs.
-  await gateBuild(context.builds, event, call, answer, context.conversation)
+  const answer = await gateBuild(context.builds, event, call, callGateAnswer(event, call, context.thread, context.conversation, context.notes, context.spawns), context.conversation)
   return heldAnswer(context.holds, event, call, withKeptNotes(event, answer, context.keptNotes), context.binding)
 }
 

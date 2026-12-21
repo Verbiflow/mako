@@ -6,6 +6,7 @@ import { hostSpawn, hostFork, hostCommand } from "./host-command.js"
 import type { ExecutableTrust } from "./executable-trust.js"
 import type { InteractiveGate } from "./interactive-gate.js"
 import type { ProviderGroups } from "./command-groups.js"
+import type { WindowsMachine } from "./windows-machine.js"
 
 /** What a stop says of work it ended that has no words of its own for it. */
 export const HOST_STOPPING_WORDS = "Mako's host is stopping. This request was not completed."
@@ -78,6 +79,8 @@ export class HostStopping {
   groups: ProviderGroups | undefined
   /** On Windows, the verdicts on programs this host's launches found (`executable-trust.ts`), once composition makes them. */
   trust: ExecutableTrust | undefined
+  /** On Windows, what reads this host's memory and processes (`windows-machine.ts`), once composition makes it. */
+  machine: WindowsMachine | undefined
   /**
    * Masks the person's variables this host holds in text it writes beside its records (`maskWritten`), once composition
    * makes them: each value the same length in bytes as its mask.

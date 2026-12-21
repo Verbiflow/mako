@@ -28,7 +28,7 @@ import type { UsageAmendment } from "./account-usage-readings.js"
 import type { ProviderLaunchTrace } from "./provider-launch.js"
 import type { InstructionBlock, LayerCapabilities } from "../contracts/mako-layer.js"
 import type { NativeRoutingCapability, RoutedThread } from "../contracts/native-routing.js"
-import type { CallThread } from "../contracts/native-calls.js"
+import type { CallShell, CallThread } from "../contracts/native-calls.js"
 import type { ModelRouteAdapter } from "./model-routes.js"
 import type { AccountContinuation } from "../contracts/several-accounts.js"
 import type { ToolDelivery } from "./tool-delivery.js"
@@ -586,6 +586,8 @@ export interface ProviderLiveDriver extends ProviderCapability {
   nativeAgents: NativeAgentsCapability
   /** How the harness's own spawns go to Mako instead, on every Thread with `agents_start` (`contracts/native-routing.ts`). */
   nativeRouting: NativeRoutingCapability
+  /** The shell it runs a shell call's line in on Windows, where that's known; elsewhere every harness runs one of `sh`'s family. */
+  windowsShell?: CallShell
   /** How the harness takes the Mako layer (`contracts/mako-layer.ts`): its adapter's capabilities. Every installed harness declares it (`test-harness-definitions.ts`). */
   layer: LayerCapabilities
   /** Which of the person's model connections it runs on, and how (`contracts/model-routes.ts`). */

@@ -1,3 +1,4 @@
+import { atNormalPriority } from "@mako/host/base/background-priority"
 import { enableMainCompileCache } from "@mako/host/base/compile-cache"
 import { forgetStartingRepository } from "@mako/git/environment"
 
@@ -7,6 +8,8 @@ if (process.type === "browser") {
   // the power helper a host runs. The host never runs here. Whichever it is forgets the repository it was started in
   // before it loads anything.
   forgetStartingRepository()
+  // Before Electron starts the processes it draws with, which take their class from this one.
+  atNormalPriority()
   if (process.platform === "win32" && process.argv.includes("--keep-awake")) {
     // Windows's power helper, which the host runs while agents work (`keep-awake-electron.ts`): no client, no window.
     const { runKeepAwakeHelper } = await import("./keep-awake-electron.js")

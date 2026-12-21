@@ -2,6 +2,8 @@ import { hostProbe } from "../base/host-command.js"
 import { physicalFootprints, type ProcessFootprint } from "../base/process-footprint.js"
 import type { JournalWriterFootprint, MakoFootprint, MakoProcess, RescanFootprint, WatchFootprint } from "../contracts/mako-footprint.js"
 import type { MethodTable } from "../base/methods.js"
+import { onWindows } from "../base/platform.js"
+import { windowsProcessRows, type WindowsProcessRow } from "../base/windows-machine.js"
 
 
 export interface ProcessRow {
@@ -115,14 +117,26 @@ export function makoProcesses(
   return { processes, agents }
 }
 
-/** Every process on this machine now, from `ps`: unreadable where there's no `ps` (Windows). */
+/** Every process on this machine now, from `ps`, or from Mako's helper on Windows. It throws where neither can say. */
 export async function readProcessTable(): Promise<ProcessRow[]> {
+  if (onWindows()) {
+    const rows = await windowsProcessRows()
+    if (!rows) throw new Error("Windows' processes couldn't be read")
+    return windowsTable(rows, Date.now())
+  }
   const { stdout } = await hostProbe("ps", ["-axo", "pid=,ppid=,rss=,%cpu=,time=,command="], {
     env: { ...process.env, LC_ALL: "C" },
     maxBuffer: 64 * 1024 * 1024,
     timeout: 5_000,
   })
   return processRows(stdout)
+}
+
+/** Windows' processes as `ps` lists them elsewhere: CPU as the share of a core since each started. */
+export function windowsTable(rows: readonly WindowsProcessRow[], now: number): ProcessRow[] {
+  return rows.map(({ pid, ppid, workingSetBytes, cpuSeconds, startedMs, command }) => ({
+    pid, ppid, rssKb: Math.round(workingSetBytes / 1024), cpuPercent: Math.round((cpuSeconds / Math.max(1, (now - startedMs) / 1000)) * 1000) / 10, cpuSeconds, command,
+  }))
 }
 
 /** Mako's footprint on this Mac now: its processes from `ps` and their physical footprint, and the file watching and rescans this host reports. */

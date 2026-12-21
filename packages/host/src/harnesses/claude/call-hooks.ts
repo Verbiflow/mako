@@ -59,7 +59,7 @@ interface ClaudeCallHooks {
  * every tool (`WriteHolds.beforeTool`).
  *
  * `builds`, when given, is where a build the shell is about to run waits first for room on the machine (`BuildGate`),
- * and where its slot frees once the call returns.
+ * where its slot frees once the call returns, and where any command is refused while the machine stays out of memory.
  */
 export function claudeCallHooks(bounds: CallBounds, routing?: ClaudeRouting, beforeTool?: (signal: AbortSignal, mayWrite: boolean) => Promise<void> | undefined, builds?: { gate: BuildGate; conversation: string }, keptNotes?: () => string | undefined): ClaudeCallHooks {
   const build = (name: string, tool: ToolInput | undefined) => {
@@ -75,7 +75,8 @@ export function claudeCallHooks(bounds: CallBounds, routing?: ClaudeRouting, bef
       // A build waits for its slot before the checkpoint, so the checkpoint holds the workspace as it runs.
       const tool = ToolInputSchema.safeParse(input.tool_input).data
       const started = build(input.tool_name, tool)
-      if (started) await started.gate.enter(started.conversation, started.line, BUILD_WAIT_MOST_MS, signal)
+      const pass = started && await started.gate.enter(started.conversation, started.line, BUILD_WAIT_MOST_MS, signal)
+      if (pass?.kind === "refused") return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: pass.reason } }
       // A tool Claude Code cancels meanwhile (the turn stopped) lets go at once.
       await beforeTool?.(signal, !NEVER_WRITE.has(input.tool_name))
       // A call routing only warns of still runs (a `git switch -c`, a server's tool Mako has its own for): it waited

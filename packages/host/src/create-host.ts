@@ -2,6 +2,7 @@ import { readOnlyHostCalls } from "./contracts/host-call-policy.js"
 import { HostStopping } from "./base/host-stopping.js"
 import { onWindows } from "./base/platform.js"
 import { ExecutableTrust } from "./base/executable-trust.js"
+import { WindowsMachine } from "./base/windows-machine.js"
 import { pathExtensions, windowsFolders } from "./base/executable.js"
 import { Foreground } from "./base/foreground.js"
 import { InteractiveGate } from "./base/interactive-gate.js"
@@ -152,6 +153,7 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
     // verdict kept (`executable-trust.ts`).
     const trust = new ExecutableTrust()
     stopping.trust = trust
+    stopping.machine = new WindowsMachine()
     const options = { env: process.env, home: homedir() }
     void trust.warm(windowsFolders(options.env, options.home), pathExtensions(options.env), options)
       .then((count) => hostLog("host", "programs Windows' launches may find checked", { count }), (error: Error) => hostWarn("host", "programs couldn't be checked ahead", { error: error.message }))

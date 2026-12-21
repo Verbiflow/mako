@@ -21,7 +21,13 @@
 //                                        "failed <step> <error>" and exits 1, so no part of a list reads as all of it.
 //   mako-windows run-in-job <pid> <command line>
 //                                        runs the command in a job that ends its whole tree when this helper ends:
-//                                        with the command, or when process <pid> (its owner) is gone.
+//                                        with the command, or when process <pid> (its owner) is gone. The tree runs a
+//                                        priority class below Mako's own.
+//   mako-windows machine                 answers each line of stdin until it closes, so one process reads the machine
+//                                        for as long as the host runs. "memory": "memory <available> <physical>
+//                                        <commit available> <commit limit>", in bytes. "processes": a line each,
+//                                        "process <pid> <parent> <working set> <private> <cpu 100ns> <started>
+//                                        <command line>", then "done".
 //
 // Built with MSVC, /MT (scripts/build-windows-helper.mjs).
 #define WIN32_LEAN_AND_MEAN
@@ -39,6 +45,7 @@
 #include <fcntl.h>
 #include <io.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
@@ -372,7 +379,17 @@ static void trusted_from_stdin(void) {
  * ends (with its exit code) or when the owner does: a host that is killed outright leaves none of its children's
  * trees behind, and ending this helper ends the whole tree with no parent pids to follow. A command that makes jobs
  * of its own nests them inside (Windows 8 and later).
+ *
+ * What an agent runs has a priority class, and a memory priority, a step below Mako's: the host and desk stay usable
+ * while an agent's builds fill every core, and Windows takes a build's pages back before theirs. Both are set before
+ * the command runs, so everything it starts inherits them, and whatever class Mako itself was started with.
+ *
+ * The job is named for this helper's pid, so `machine` can say which processes are in it (`job_children`).
  */
+static void job_name(DWORD helper, wchar_t *name, size_t size) {
+  swprintf(name, size, L"Local\\mako-job-%lu", helper);
+}
+
 static int run_in_job(void) {
   const wchar_t *line = GetCommandLineW();
   const wchar_t *at = wcsstr(line, L" run-in-job ");
@@ -389,7 +406,9 @@ static int run_in_job(void) {
   memcpy(command, at, length * sizeof(wchar_t));
 
   HANDLE host = OpenProcess(SYNCHRONIZE, FALSE, owner);
-  HANDLE job = CreateJobObjectW(NULL, NULL);
+  wchar_t name[64];
+  job_name(GetCurrentProcessId(), name, 64);
+  HANDLE job = CreateJobObjectW(NULL, name);
   if (job) {
     JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits;
     ZeroMemory(&limits, sizeof(limits));
@@ -403,10 +422,13 @@ static int run_in_job(void) {
   STARTUPINFOW startup;
   GetStartupInfoW(&startup);
   PROCESS_INFORMATION started;
-  if (!CreateProcessW(NULL, command, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &started)) {
+  if (!CreateProcessW(NULL, command, NULL, NULL, TRUE, CREATE_SUSPENDED | BELOW_NORMAL_PRIORITY_CLASS, NULL, NULL, &startup, &started)) {
     fwprintf(stderr, L"mako-windows: the command couldn't start (%lu)\n", GetLastError());
     return 127;
   }
+  MEMORY_PRIORITY_INFORMATION pages = { MEMORY_PRIORITY_BELOW_NORMAL };
+  SetProcessInformation(started.hProcess, ProcessMemoryPriority, &pages, sizeof(pages));
+  ResumeThread(started.hThread);
   CloseHandle(started.hThread);
   HANDLE waited[2] = { started.hProcess, host };
   DWORD which = WaitForMultipleObjects(host ? 2 : 1, waited, FALSE, INFINITE);
@@ -490,12 +512,201 @@ static int watch_network(void) {
   return 0;
 }
 
+/** What `NtQuerySystemInformation(SystemProcessInformation)` says of each process, up to the last field read here. */
+typedef struct {
+  ULONG next;
+  ULONG threads;
+  LARGE_INTEGER private_working_set;
+  ULONG hard_faults;
+  ULONG threads_most;
+  ULONGLONG cycles;
+  LARGE_INTEGER created;
+  LARGE_INTEGER user;
+  LARGE_INTEGER kernel;
+  struct { USHORT length; USHORT size; wchar_t *text; } image;
+  LONG base_priority;
+  HANDLE pid;
+  HANDLE parent;
+  ULONG handles;
+  ULONG session;
+  ULONG_PTR key;
+  SIZE_T virtual_most;
+  SIZE_T virtual_size;
+  ULONG faults;
+  SIZE_T working_set_most;
+  SIZE_T working_set;
+  SIZE_T paged_pool_most;
+  SIZE_T paged_pool;
+  SIZE_T nonpaged_pool_most;
+  SIZE_T nonpaged_pool;
+  SIZE_T private_bytes;
+} ProcessEntry;
+
+typedef LONG(NTAPI *QuerySystem)(ULONG, PVOID, ULONG, PULONG);
+typedef LONG(NTAPI *QueryProcess)(HANDLE, ULONG, PVOID, ULONG, PULONG);
+
+#define SYSTEM_PROCESS_INFORMATION_CLASS 5
+#define PROCESS_COMMAND_LINE_CLASS 60
+#define LENGTH_MISMATCH ((LONG)0xC0000004L)
+
+/** One process as `machine` says it: `parent` is 0 where the parent is gone, whose pid may be another process's now. */
+typedef struct {
+  DWORD pid;
+  DWORD parent;
+  ProcessEntry *entry;
+} Row;
+
+static int by_pid(const void *a, const void *b) {
+  DWORD left = ((const Row *)a)->pid, right = ((const Row *)b)->pid;
+  return left < right ? -1 : left > right;
+}
+
+static Row *row_of(Row *rows, size_t count, DWORD pid) {
+  Row wanted = { pid, 0, NULL };
+  return (Row *)bsearch(&wanted, rows, count, sizeof(Row), by_pid);
+}
+
+/**
+ * A provider's shells end while what they started runs on (`render &`), and Windows then names a parent that is gone.
+ * The provider's job still holds it, so a process of a `run-in-job` helper's job with no parent there reads as the
+ * helper's own child: a tree followed from the helper is everything the agent runs.
+ */
+static void job_children(Row *rows, size_t count, DWORD helper) {
+  wchar_t name[64];
+  job_name(helper, name, 64);
+  HANDLE job = OpenJobObjectW(JOB_OBJECT_QUERY, FALSE, name);
+  if (!job) return;
+  DWORD room = 1024;
+  JOBOBJECT_BASIC_PROCESS_ID_LIST *members = NULL;
+  for (int attempt = 0; attempt < 4; attempt++) {
+    DWORD size = (DWORD)(sizeof(*members) + room * sizeof(ULONG_PTR));
+    members = (JOBOBJECT_BASIC_PROCESS_ID_LIST *)HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, size);
+    if (!members || QueryInformationJobObject(job, JobObjectBasicProcessIdList, members, size, NULL)) break;
+    HeapFree(GetProcessHeap(), 0, members);
+    members = NULL;
+    room *= 4;
+  }
+  CloseHandle(job);
+  if (!members) return;
+  for (DWORD at = 0; at < members->NumberOfProcessIdsInList; at++) {
+    Row *row = row_of(rows, count, (DWORD)members->ProcessIdList[at]);
+    if (row && row->pid != helper && !row->parent) row->parent = helper;
+  }
+  HeapFree(GetProcessHeap(), 0, members);
+}
+
+/** A process's command line on one line, or its image's name where Windows won't say it to this user. */
+static void print_command(QueryProcess query, const Row *row) {
+  static BYTE buffer[64 * 1024 + 16];
+  HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, row->pid);
+  ULONG size = 0;
+  if (process) {
+    LONG status = query ? query(process, PROCESS_COMMAND_LINE_CLASS, buffer, sizeof(buffer) - sizeof(wchar_t), &size) : -1;
+    CloseHandle(process);
+    if (status >= 0) {
+      struct { USHORT length; USHORT size; wchar_t *text; } *line = (void *)buffer;
+      size_t length = line->length / sizeof(wchar_t);
+      for (size_t at = 0; at < length; at++) if (line->text[at] < L' ') line->text[at] = L' ';
+      if (length) {
+        wprintf(L"%.*ls\n", (int)length, line->text);
+        return;
+      }
+    }
+  }
+  wprintf(L"%.*ls\n", (int)(row->entry->image.length / sizeof(wchar_t)), row->entry->image.text ? row->entry->image.text : L"");
+}
+
+static void print_processes(QuerySystem system, QueryProcess query) {
+  // Kept between readings: a machine's list is about the size it was.
+  static ULONG size = 512 * 1024;
+  BYTE *list = NULL;
+  LONG status = LENGTH_MISMATCH;
+  for (int attempt = 0; system && attempt < 6 && status == LENGTH_MISMATCH; attempt++) {
+    ULONG needed = 0;
+    list = (BYTE *)HeapAlloc(GetProcessHeap(), 0, size);
+    if (!list) break;
+    status = system(SYSTEM_PROCESS_INFORMATION_CLASS, list, size, &needed);
+    if (status != LENGTH_MISMATCH) break;
+    HeapFree(GetProcessHeap(), 0, list);
+    list = NULL;
+    size = needed + 64 * 1024;
+  }
+  if (!list || status < 0) {
+    if (list) HeapFree(GetProcessHeap(), 0, list);
+    wprintf(L"failed list %ld\n", status);
+    return;
+  }
+  size_t count = 0;
+  for (ProcessEntry *entry = (ProcessEntry *)list;; entry = (ProcessEntry *)((BYTE *)entry + entry->next)) {
+    count++;
+    if (!entry->next) break;
+  }
+  Row *rows = (Row *)HeapAlloc(GetProcessHeap(), 0, count * sizeof(Row));
+  if (!rows) {
+    HeapFree(GetProcessHeap(), 0, list);
+    wprintf(L"failed list 0\n");
+    return;
+  }
+  size_t at = 0;
+  for (ProcessEntry *entry = (ProcessEntry *)list; at < count; entry = (ProcessEntry *)((BYTE *)entry + entry->next)) {
+    Row row = { (DWORD)(ULONG_PTR)entry->pid, (DWORD)(ULONG_PTR)entry->parent, entry };
+    rows[at++] = row;
+  }
+  qsort(rows, count, sizeof(Row), by_pid);
+  for (at = 0; at < count; at++) {
+    Row *parent = row_of(rows, count, rows[at].parent);
+    // A parent younger than its child is another process with the pid of the one that's gone.
+    if (!parent || parent->entry->created.QuadPart > rows[at].entry->created.QuadPart) rows[at].parent = 0;
+  }
+  for (at = 0; at < count; at++) {
+    ProcessEntry *entry = rows[at].entry;
+    if (entry->image.text && entry->image.length == 16 * sizeof(wchar_t) && _wcsnicmp(entry->image.text, L"mako-windows.exe", 16) == 0) job_children(rows, count, rows[at].pid);
+  }
+  for (at = 0; at < count; at++) {
+    ProcessEntry *entry = rows[at].entry;
+    if (!rows[at].pid) continue;
+    wprintf(L"process %lu %lu %llu %llu %lld %lld ", rows[at].pid, rows[at].parent, (unsigned long long)entry->working_set, (unsigned long long)entry->private_bytes, entry->user.QuadPart + entry->kernel.QuadPart, entry->created.QuadPart);
+    print_command(query, &rows[at]);
+  }
+  HeapFree(GetProcessHeap(), 0, rows);
+  HeapFree(GetProcessHeap(), 0, list);
+  wprintf(L"done\n");
+}
+
+/**
+ * The machine as the host asks it, a line in for an answer out. Windows fails for want of commit as well as of
+ * memory: every allocation is charged against physical memory and page files together, whether it's used or not, and
+ * past that limit it is refused. So both are said. One process answers every reading: starting one on a machine short
+ * of memory is what the reading is there to avoid.
+ */
+static int machine(void) {
+  HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+  QuerySystem system = ntdll ? (QuerySystem)(void *)GetProcAddress(ntdll, "NtQuerySystemInformation") : NULL;
+  QueryProcess query = ntdll ? (QueryProcess)(void *)GetProcAddress(ntdll, "NtQueryInformationProcess") : NULL;
+  char line[64];
+  while (fgets(line, sizeof(line), stdin)) {
+    if (strncmp(line, "memory", 6) == 0) {
+      MEMORYSTATUSEX memory;
+      memory.dwLength = sizeof(memory);
+      if (GlobalMemoryStatusEx(&memory)) wprintf(L"memory %llu %llu %llu %llu\n", memory.ullAvailPhys, memory.ullTotalPhys, memory.ullAvailPageFile, memory.ullTotalPageFile);
+      else wprintf(L"failed memory %lu\n", GetLastError());
+    } else if (strncmp(line, "processes", 9) == 0) {
+      print_processes(system, query);
+    } else {
+      wprintf(L"failed unknown 0\n");
+    }
+    fflush(stdout);
+  }
+  return 0;
+}
+
 int wmain(int argc, wchar_t **argv) {
   if (argc == 2 && wcscmp(argv[1], L"watch-network") == 0) return watch_network();
   // Paths go out as UTF-8, whatever the console's code page.
   if (argc >= 4 && wcscmp(argv[1], L"run-in-job") == 0) return run_in_job();
   _setmode(_fileno(stdout), _O_U8TEXT);
   if (argc >= 2 && wcscmp(argv[1], L"sid") == 0) return print_sid();
+  if (argc == 2 && wcscmp(argv[1], L"machine") == 0) return machine();
   if (argc == 3 && wcscmp(argv[1], L"holders") == 0) return holders(argv[2]);
   if (argc >= 3 && wcscmp(argv[1], L"secure-pipe") == 0) {
     for (int at = 2; at < argc; at++) secure_pipe(argv[at]);
@@ -509,6 +720,6 @@ int wmain(int argc, wchar_t **argv) {
     for (int at = 2; at < argc; at++) trusted(argv[at]);
     return 0;
   }
-  fwprintf(stderr, L"usage: mako-windows sid | holders <path> | secure-pipe <pipe>... | trusted <path>... | trusted -\n");
+  fwprintf(stderr, L"usage: mako-windows sid | machine | holders <path> | secure-pipe <pipe>... | trusted <path>... | trusted -\n");
   return 2;
 }

@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process"
 import { readdirSync, readFileSync, readlinkSync, rmSync, statSync } from "node:fs"
+import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 
 /**
@@ -15,7 +16,8 @@ import { setTimeout as delay } from "node:timers/promises"
 /**
  * Every other process tied to `folder`: one whose command line names it, or
  * that has it, or a path under it, as its working folder or an open file. On
- * Linux, `/proc` also gives a process's `HOME`.
+ * Linux, `/proc` also gives a process's `HOME`. Windows says only command
+ * lines; what holds a file open there fails the folder's removal instead.
  */
 export function processesUsingSync(folder, includeSelf = false) {
   const inside = (path) => path === folder || path.startsWith(`${folder}/`)
@@ -43,6 +45,17 @@ export function processesUsingSync(folder, includeSelf = false) {
       } catch (error) {
         if (error?.code !== "ENOENT" && error?.code !== "ESRCH") throw new Error("Scratch process inspection was incomplete.", { cause: error })
       }
+    }
+    return [...found].map(([pid, args]) => ({ pid, args }))
+  }
+  if (process.platform === "win32") {
+    const script = "$ErrorActionPreference='Stop'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; Get-CimInstance Win32_Process -Property ProcessId,CommandLine | ForEach-Object { '{0} {1}' -f $_.ProcessId, ($_.CommandLine -replace '\\s+',' ') }"
+    const powershell = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+    const read = spawnSync(powershell, ["-NoProfile", "-NonInteractive", "-Command", script], { encoding: "utf8", timeout: 20_000, maxBuffer: 16 * 1024 * 1024, windowsHide: true })
+    if (read.error || read.status !== 0 || !read.stdout.trim()) throw new Error("Scratch process inspection was incomplete.")
+    for (const line of read.stdout.split(/\r?\n/)) {
+      const match = /^(\d+) (.*)$/.exec(line)
+      if (match && (includeSelf || Number(match[1]) !== process.pid) && match[2].toLowerCase().includes(folder.toLowerCase())) found.set(Number(match[1]), match[2])
     }
     return [...found].map(([pid, args]) => ({ pid, args }))
   }

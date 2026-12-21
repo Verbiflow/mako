@@ -363,7 +363,7 @@ assert.equal(routeNativeTool(inMain, { tool: "mcp__linear__save_issue", server: 
 {
   assert.deepEqual(codexCallsConfig("c", undefined), {}, "no gate, no hooks")
   const Config = z.object({ hooks: z.object({ PreToolUse: z.array(z.object({ matcher: z.string(), hooks: z.array(z.record(z.string(), z.json())) })), state: z.record(z.string(), z.object({ trusted_hash: z.string() })) }) })
-  const config = Config.parse(codexCallsConfig("c", { url: "http://127.0.0.1:4100/calls/before", token: "t0k" }))
+  const config = Config.parse(codexCallsConfig("c", { url: "http://127.0.0.1:4100/calls/before", token: "t0k" }, false))
   // Shell and file edits in one exact name list, so a turn's checkpoint holds an edit as it does a command.
   assert.deepEqual(config.hooks.PreToolUse.map((group) => group.matcher), ["Bash|apply_patch", "^mcp__.*$"])
   assert.deepEqual(Object.keys(config.hooks.state), ["/<session-flags>/config.toml:pre_tool_use:0:0", "/<session-flags>/config.toml:pre_tool_use:1:0"])
@@ -372,6 +372,14 @@ assert.equal(routeNativeTool(inMain, { tool: "mcp__linear__save_issue", server: 
     assert.equal(config.hooks.state[`/<session-flags>/config.toml:pre_tool_use:${index}:0`]?.trusted_hash, codexHookHash("PreToolUse", group.matcher, handler), "each hook is trusted as Codex hashes it")
     assert.match(String(handler.command), index === 0 ? /curl -s -m 200 .*'Authorization: Bearer t0k' 'http:\/\/127\.0\.0\.1:4100\/calls\/before\?wait=180000'/ : /curl -s -m 8 .*'Authorization: Bearer t0k' 'http:\/\/127\.0\.0\.1:4100\/calls\/before'$/)
     assert.equal(handler.timeout, index === 0 ? 202 : 10, "the shell's hook outlasts a build's wait; the others answer within the checkpoint's hold")
+  })
+  // Windows: Codex files session hooks under a path on C:, and runs them in the session's own shell, PowerShell or cmd,
+  // where a single quote isn't one, `curl` may be another command and a bare @ starts a splat.
+  const windows = Config.parse(codexCallsConfig("c", { url: "http://127.0.0.1:4100/calls/before", token: "t0k" }, true))
+  windows.hooks.PreToolUse.forEach((group, index) => {
+    const handler = group.hooks[0]!
+    assert.equal(windows.hooks.state[`C:\\<session-flags>\\config.toml:pre_tool_use:${index}:0`]?.trusted_hash, codexHookHash("PreToolUse", group.matcher, handler), "each hook is trusted where Codex looks on Windows")
+    assert.match(String(handler.command), /^\S+\\curl\.exe -s -m \d+ -X POST --data-binary "@-" -H "Authorization: Bearer t0k" "http:\/\/127\.0\.0\.1:4100\/calls\/before(\?wait=\d+)?"$/)
   })
   const before = (body: JsonObject) => callGateAnswer("before", HookCall.parse(body), inWorktree, "c")
   const Specific = z.object({ hookSpecificOutput: z.object({ hookEventName: z.string(), permissionDecision: z.string().optional(), additionalContext: z.string().optional() }) })

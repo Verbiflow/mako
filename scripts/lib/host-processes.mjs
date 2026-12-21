@@ -88,5 +88,6 @@ export function helperName(command) {
   if (/git-helper-main\.(js|ts)/.test(command)) return "git helper"
   const watcher = /watcher-child-main\.(?:js|ts)"?(?: "?([a-z]+))?/.exec(command)
   if (watcher) return `watcher child${watcher[1] ? ` (${watcher[1]})` : ""}`
+  if (/mako-windows\.exe"? machine$/.test(command.trim())) return "machine reader"
   return undefined
 }
