@@ -150,7 +150,7 @@ const RootRowSchema = z.lazy(() => z.object({ root: z.string() }).array())
  * How long a commit may wait in the page cache before the store puts it on the disk (`RecordStoreCore.settle`): what a
  * power cut can take back. A crash of the process takes back nothing, as the system holds every commit made.
  */
-const TotalChangesSchema = z.object({ changes: z.number() })
+const TotalChangesSchema = z.lazy(() => z.object({ changes: z.number() }))
 
 export const SETTLE_MS = 1_000
 
@@ -270,7 +270,11 @@ export class RecordStoreCore {
     const changes = TotalChangesSchema.parse(this.prepared("SELECT total_changes() AS changes").get()).changes
     if (changes === this.settledChanges) return
     this.settledChanges = changes
-    await this.durable().catch((error: unknown) => console.warn("The record store's log wasn't synced", this.folder, error instanceof Error ? error.message : error))
+    try {
+      await this.durable()
+    } catch (error) {
+      console.warn("The record store's log wasn't synced", this.folder, error instanceof Error ? error.message : error)
+    }
   }
 
   /** Stops the settle and puts what's committed on the disk, for a store about to close. */
