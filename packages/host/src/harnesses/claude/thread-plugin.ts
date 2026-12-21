@@ -1,6 +1,8 @@
 import { existsSync } from "node:fs"
-import { mkdir, readdir, readFile, readlink, rm, symlink } from "node:fs/promises"
+import { mkdir, readdir, readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
+import { hostWarn } from "../../base/host-log.js"
+import { entryAt, linkDirectory, pointsTo } from "../../base/links.js"
 import { publishFile } from "../../base/published-files.js"
 import { workspaceBases } from "../../tools/index.js"
 
@@ -27,7 +29,8 @@ async function linkedSkills(threadDataDir: string, cwd: string): Promise<Map<str
  * Mako's plugin for a Thread's Claude launches (`<MAKO_THREAD_DATA_DIR>/claude-plugin`): its manifest and a link in
  * `skills` to each project and Thread skill Claude doesn't read itself, made to match them as they are now, so a
  * launch, and `reloadPlugins` after a skill is written, load each as `mako:<name>`. Claude Code 2.1.335 follows the
- * links and takes a new one on `reloadPlugins` (checked live, on Mako's pinned build). Answers the plugin's folder.
+ * links and takes a new one on `reloadPlugins` (checked live, on Mako's pinned build). A skill that can't be linked is
+ * left out and logged: it never keeps a conversation from starting. Answers the plugin's folder.
  */
 export async function claudeThreadPlugin(threadDataDir: string, cwd: string): Promise<string> {
   const plugin = join(threadDataDir, "claude-plugin")
@@ -37,10 +40,13 @@ export async function claudeThreadPlugin(threadDataDir: string, cwd: string): Pr
   if ((await readFile(manifest, "utf8").catch(() => undefined)) !== MANIFEST) await publishFile(manifest, MANIFEST, { mode: 0o644 })
   const wanted = await linkedSkills(threadDataDir, cwd)
   for (const name of await readdir(skills)) {
-    const target = await readlink(join(skills, name)).catch(() => undefined)
-    if (target !== undefined && target === wanted.get(name)) wanted.delete(name)
-    else await rm(join(skills, name), { recursive: true, force: true })
+    const at = join(skills, name)
+    const target = wanted.get(name)
+    if (target !== undefined && (await entryAt(at))?.isSymbolicLink() && await pointsTo(at, target)) wanted.delete(name)
+    else await rm(at, { recursive: true, force: true })
   }
-  for (const [name, target] of wanted) await symlink(target, join(skills, name))
+  for (const [name, target] of wanted)
+    await linkDirectory(target, join(skills, name)).catch((error) =>
+      hostWarn("skills", "a skill couldn't be linked for Claude Code, so this launch goes without it", { skill: name, error: error instanceof Error ? error.message : String(error) }))
   return plugin
 }
