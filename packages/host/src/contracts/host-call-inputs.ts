@@ -1376,6 +1376,7 @@ const inputs = {
         expects: z.literal("answer").optional(),
         context: z.array(z.object({ thread: z.string() })).optional(),
         note: z.string().optional(),
+        peer: z.string().optional(),
         clientKey: z.string(),
       }),
     ]),

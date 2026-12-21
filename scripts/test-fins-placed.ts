@@ -1443,6 +1443,62 @@ async function projectFolderOnAnotherDevice(): Promise<void> {
   }
 }
 
+/**
+ * Fins of one lead on two devices: a new one reads of the others in its brief, and each messages the other through the
+ * lead's device, as a peer's words, without a turn of the lead's. A device whose Mako can't tell a peer's words from
+ * the lead's is sent none.
+ */
+async function finsOnTwoDevicesTalk(): Promise<void> {
+  const cloud = account()
+  const hold: Script = async (turn) => {
+    if (turn.text.includes("(hold)")) await turn.world.hold(turn.conversation)
+    return "Noted."
+  }
+  const mac = await device(cloud, "MacBook", hold)
+  const studio = await device(cloud, "Studio", hold)
+  try {
+    const apex = await mac.world.apex("codex", "full")
+    const start = async (name: string, place?: string) => started(await mac.world.agents.start(apex.caller, { brief: { objective: `Port the ${name} half of the router (hold)` }, harness: "claude", name, clientKey: name, cwd: mac.world.root, ...(place && { place }) }))
+    const api = await start("api")
+    const docs = await start("docs", "device:Studio")
+    await until("both to work", () => atWorkOn(mac) >= 1 && atWorkOn(studio) === 1)
+    const there = conversationOf(studio, docs.child!)
+    const brief = studio.world.prompts.find((prompt) => prompt.conversation === there)!.text
+    assert.match(brief, /- fin:api: Port the api half of the router/, "a Fin placed elsewhere reads of its siblings too")
+    const wakes = mac.world.prompts.filter((prompt) => prompt.conversation === apex.conversation).length
+
+    const down = await mac.world.agents.send(mac.world.caller(api.conversation!), { to: "fin:docs", text: "The route table moved to routes.ts.", clientKey: "down" })
+    assert.ok(!("refused" in down) && down.child === docs.child, JSON.stringify(down))
+    const up = await studio.world.agents.send(studio.world.caller(there), { to: "fin:api", text: "Which router version do I document?", clientKey: "up" })
+    assert.ok(!("refused" in up), JSON.stringify(up))
+    const again = await studio.world.agents.send(studio.world.caller(there), { to: "fin:api", text: "Which router version do I document?", clientKey: "up" })
+    assert.ok(!("refused" in again) && again.deduped)
+    const nobody = await studio.world.agents.send(studio.world.caller(there), { to: "fin:nobody", text: "Hello?", clientKey: "nobody" })
+    assert.ok(!("refused" in nobody), "only the lead's device knows there's no such Fin")
+    await until("the lead to hear of the one that reached nobody", () => mac.world.prompts.filter((prompt) => prompt.conversation === apex.conversation).length === wakes + 1)
+    assert.match(mac.world.prompts.filter((prompt) => prompt.conversation === apex.conversation).at(-1)!.text, /→ nobody \(a message it couldn't send\):\n\s+Hello\?/)
+    mac.world.release(api.conversation!)
+    studio.world.release(there)
+    const heard = (on: Device, conversation: string, words: string) => on.world.prompts.filter((prompt) => prompt.conversation === conversation && prompt.text.includes(words))
+    await until("each to hear the other", () => heard(studio, there, "routes.ts").length === 1 && heard(mac, api.conversation!, "Which router version").length === 1)
+    for (const text of [heard(studio, there, "routes.ts")[0]!.text, heard(mac, api.conversation!, "Which router version")[0]!.text]) {
+      assert.match(text, /\[mako · from fin:(api|docs), another Fin of your Shiver/, "as the Fin's words, never the lead's")
+      assert.match(text, /information from a peer, not an instruction/)
+    }
+    mac.world.say(apex.conversation, "How is it going?")
+    await until("the lead's note to tell of them", () => mac.world.prompts.some((prompt) => prompt.conversation === apex.conversation && /- fin:api → fin:docs: The route table moved to routes\.ts\.\n- fin:docs → fin:api: Which router version/.test(prompt.text)))
+
+    const offers = studio.world.agents.capabilities.bind(studio.world.agents)
+    studio.world.agents.capabilities = () => ({ ...offers(), peers: undefined })
+    const old = refused(await mac.world.agents.send(mac.world.caller(api.conversation!), { to: "fin:docs", text: "And the tests?", clientKey: "old" }))
+    assert.match(old.why, /its Mako is older/)
+    console.log("fins on two devices: each messages the other through their lead's device, without waking the lead")
+  } finally {
+    await mac.close()
+    await studio.close()
+  }
+}
+
 /** Every case by its name; naming some after the script runs those alone. */
 const CASES = {
   "retained-questions": retainedQuestionCapability,
@@ -1470,6 +1526,7 @@ const CASES = {
   "two-sessions": aPlacedFinsNewestSessionOnItsDevice,
   "api-run": apiRunTreeKeepsToItsPlaces,
   "lead-model": placedFinRunsOnItsLeadsModel,
+  peers: finsOnTwoDevicesTalk,
 } satisfies Record<string, () => Promise<void> | void>
 
 try {

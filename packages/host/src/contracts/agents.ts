@@ -1466,6 +1466,8 @@ export interface AgentsCapabilities {
   projectSource?: 1
   /** This host takes a Fin from a project folder of several repositories (`PlaceWorkspace.project`). */
   projectCheckout?: 1
+  /** This host reads whose words a message is (`AgentsSendInput.peer`), so a lead's device may pass on one Fin's to another. */
+  peers?: 1
   /** How many Fins this device runs at once, and how many are at work or on their way now, as `advertise` says them. */
   slots: { used: number; of: number }
   /** The harnesses a Fin can run on here. */

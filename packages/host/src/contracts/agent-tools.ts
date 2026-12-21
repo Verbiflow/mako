@@ -467,6 +467,8 @@ export interface AgentsSendInput {
   context?: AgentContextInput[]
   /** To a Fin: one line every Fin of the same lead should have, kept in its shared notes. */
   note?: string
+  /** From a lead's device alone: the Fin of its whose words these are (`Agents.reachPeer`). */
+  peer?: string
   /** A repeat with the same key is the same message. */
   clientKey: string
 }
@@ -814,6 +816,8 @@ export const LEGACY_SHIVER_SCOPE = "crew"
 export interface AgentToolFilled {
   /** The folder the caller works in: a start's, unless it names one. */
   cwd?: string
+  /** Whose words a message passed between devices is: no door knows one either. */
+  peer?: string
   /** Mako's own reason for a place it chose (`DoorFilled.placedBecause`): no door knows one, so the model's schema leaves it out. */
   placedBecause?: string
 }
@@ -1200,7 +1204,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     verb: "send",
     channel: "mako:agents-send",
     replay: "replay",
-    filled: [],
+    filled: ["peer"],
     mcp: {
       name: "agents_send",
       description: [
