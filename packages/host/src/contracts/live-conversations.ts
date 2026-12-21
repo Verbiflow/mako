@@ -323,7 +323,7 @@ export type AccountSwitchWait = (typeof ACCOUNT_SWITCH_WAITS)[number]
 export interface RequestWake {
   at: number
   after: string
-  /** A digest held for its Fins still at work (`HOLD_RESULTS_MS`): when its first result was held, which `at` counts from. */
+  /** A digest held for the rest of an all-wait (`HOLD_RESULTS_MS`): when its first result was held, which `at` counts from. */
   since?: number
 }
 
