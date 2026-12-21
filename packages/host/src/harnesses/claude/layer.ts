@@ -17,7 +17,7 @@ export const claudeLayer: LayerAdapter<ClaudeLayerFragment> = {
   harness: "claude",
   capabilities: {
     instructions: { kind: "native", via: "system-append", how: "`systemPrompt.append` on the `claude_code` preset", inUse: true },
-    instructionsStay: { version: "2.1.351", how: "the requests its transcripts record (`api-request-shape`): of 153 notes Mako sent again after a resume or a compaction, 2026-12-17 to 21, the system prompt of the next request held every block already" },
+    instructionsStay: { version: "2.1.351", how: "`npx tsx scripts/prove-instructions-stay.ts`, 2026-12-21: after a compaction its next request held every line of the running launch's append. Resumed, it had gone on with the append its session began with until then" },
     toolServing: { kind: "native", via: "http-mcp", how: "`mcpServers` of type http with the grant as a bearer header. The driver serves `mako` in-process when the grant has that server; `mako-computer` stays HTTP", inUse: true, verified: { version: "2.1.334", how: "`npm run harness:layer`, 2026-12-02: its model was offered both servers and its call reached Mako's server" } },
     environment: { kind: "native", via: "process-env", how: "the SDK's `env` for the Claude Code process (`claudeSdkOptions`), which its Bash tool inherits", inUse: true, verified: { version: "2.1.334", how: "`npm run harness:layer`, 2026-12-02: its shell had the Thread's values and Git's `core.hooksPath`" } },
     removal: { kind: "native", via: "tool-list", how: "`disallowedTools` and `tools` on the query; today only agent teams are taken out, by environment; its spawns are refused per call instead, so the model reads where they go", inUse: false },

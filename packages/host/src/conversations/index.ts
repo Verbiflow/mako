@@ -349,6 +349,7 @@ export interface ConversationsDeps {
   rewindWriters?: LiveDependencies["rewindWriters"]
   suspendTools?: LiveDependencies["suspendTools"]
   controlInstructions: NonNullable<LiveDependencies["controlInstructions"]>
+  slotHeld: NonNullable<LiveDependencies["slotHeld"]>
   /** A waiting move may go ahead; the moves are made after the conversations. */
   settled(conversationId: string): void
   /** A turn started. */
@@ -639,6 +640,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
         }
       ) ?? Promise.resolve(undefined),
     controlInstructions: deps.controlInstructions,
+    slotHeld: deps.slotHeld,
     revokeTools: deps.revokeTools,
     suspendTools: deps.suspendTools,
     driver: (provider) => host.liveDrivers.get(provider),
