@@ -57,6 +57,11 @@ function kept<T extends object>(value: T | AgentRefused): T {
     assert.deepEqual(step({ state: "merged" }, phase), { do: "landed" }, `merged at that head is landed, while ${phase}`)
     assert.match(why({ state: "merged", head: NEWER }, phase), /merged at another commit, b{40}/, "a merge of something else is never called this landing")
   }
+  // What its base keeps it from: a conflict at once, the base's latest only once it's green.
+  assert.deepEqual(step({ merge: "conflicts", checks: [] }), { do: "base" }, "GitHub starts no checks on one that conflicts")
+  assert.deepEqual(step({ merge: "behind" }), { do: "base" })
+  assert.deepEqual(step({ merge: "behind", checks: [check("lint", "running")] }), { do: "wait" })
+  assert.match(why({ merge: "behind", checks: [check("lint", "failed")] }), /1 failed \(lint\)/)
   assert.match(why({ head: undefined }), /doesn't say which commit/, "an unknown head is never the right one")
   assert.match(why(null), /couldn't be read for 15 minutes/)
   for (const phase of ["merging", "queued"] as const) assert.deepEqual(step(null, phase), { do: "wait" }, "once asked, silence says nothing of what GitHub did")
@@ -65,7 +70,9 @@ function kept<T extends object>(value: T | AgentRefused): T {
   assert.deepEqual(step({ mergeQueue: { queued: true } }, "queued"), { do: "wait" })
   assert.deepEqual(step({ mergeQueue: { queued: true }, checks: [check("lint", "failed")] }, "queued"), { do: "wait" }, "in the queue, the queue decides")
   assert.match(why({ mergeQueue: { queued: false, removed: { at: SINCE + 10, reason: "failed_checks", failed: ["e2e"] } } }, "queued"), /queue.*e2e/, "left the queue unmerged: its reason and what failed")
-  assert.match(why({ mergeQueue: { queued: false, removed: { at: SINCE + 10, reason: "merge_conflict" } } }, "queued"), /conflict/)
+  const conflicted: Partial<PullReading> = { mergeQueue: { queued: false, removed: { at: SINCE + 10, reason: "merge_conflict" } } }
+  assert.deepEqual(step(conflicted, "queued"), { do: "base", dropped: "it left the merge queue without merging: merge conflict" }, "a conflict in the queue is the base's to show first")
+  assert.match(why(conflicted, "queued", SINCE + 31 * 60_000), /conflict/, "one the base never shows goes back")
   assert.deepEqual(step({ mergeQueue: { queued: false, removed: { at: SINCE - 3_600_000, reason: "failed_checks" } } }, "merging"), { do: "wait" }, "an hour-old removal isn't this landing's")
   assert.deepEqual(step({ mergeQueue: { queued: false } }, "queued"), { do: "wait" }, "GitHub may say it left before it says it merged")
   assert.match(why({ mergeQueue: { queued: false } }, "queued", SINCE + LANDING_UNSURE_MS), /isn't in the merge queue any more/)

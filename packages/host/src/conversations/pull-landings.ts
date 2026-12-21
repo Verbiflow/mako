@@ -6,14 +6,21 @@ import type { MergeMethod } from "../contracts/git-actions.js"
 import { droppedFromQueue, outcomeWords, pullOutcome, type PullReading } from "../contracts/pull-waits.js"
 import type { ChildLanding } from "../contracts/native-agents.js"
 import { settleCall, type Landing, type ReportAction, type ReportActionTarget } from "../contracts/report-actions.js"
-import { LandWaitError, type LandedPull } from "../git/index.js"
+import { BaseMovedError, LandWaitError, type LandedPull } from "../git/index.js"
 import type { ThreadStore } from "../threads/index.js"
+import type { PullUpkeep } from "./pull-upkeep.js"
 import type { PullTarget, PullWait } from "./pull-watch.js"
 
 /** A queue's last word can precede the landing by this much: GitHub's clock isn't this host's. */
 const QUEUE_CLOCK_MS = 60_000
 /** How long a pull request that left its queue, or a merge a stopped host asked for, may go unexplained by GitHub. */
 export const LANDING_UNSURE_MS = 5 * 60_000
+/** Base merges Mako makes for one landing before its lead hears that the base won't rest long enough for its checks. */
+export const LANDING_MERGES_MOST = 5
+/** How long a landing whose checks run again on its base's latest keeps later ones from taking that base in too. */
+const BASE_TURN_MS = 45 * 60_000
+/** How long what a queue says conflicts has to reach the base: the one ahead of it may still be landing. */
+const QUEUE_CONFLICT_MS = 30 * 60_000
 
 type LandingAction = ReportAction & { landing: Landing }
 
@@ -24,7 +31,7 @@ export interface PullLander {
 }
 
 /** What to do with a landing, from one reading of its pull request. */
-export type LandingStep = { do: "wait" } | { do: "merge" } | { do: "queued" } | { do: "landed" } | { do: "return"; why: string }
+export type LandingStep = { do: "wait" } | { do: "merge" } | { do: "base"; dropped?: string } | { do: "queued" } | { do: "landed" } | { do: "return"; why: string }
 
 /** The pull request and head a follow-up's target names, when it's one Mako can land; else why not. */
 export function landable(target: ReportActionTarget): { repository: string; number: number; head: string } | { why: string } {
@@ -36,7 +43,8 @@ export function landable(target: ReportActionTarget): { repository: string; numb
 
 /**
  * What one reading (null once GitHub couldn't be read for long) means for a landing of `head`. It lands only on every
- * check finished and passed, at that head, with nothing asked of it. Anything else that won't pass by itself goes back
+ * check finished and passed, at that head, with nothing asked of it. One that conflicts with its base, or lacks what the
+ * repository asks it to have of it, has its base to take in (`base`). Anything else that won't pass by itself goes back
  * to the lead, a commit pushed since above all: it's never the one the lead read.
  */
 export function landingStep(landing: Landing, head: string, reading: PullReading | null, now: number): LandingStep {
@@ -49,6 +57,7 @@ export function landingStep(landing: Landing, head: string, reading: PullReading
   if (reading.mergeQueue?.queued) return landing.phase === "queued" ? { do: "wait" } : { do: "queued" }
   if (asked) {
     const removed = droppedFromQueue(reading)
+    if (removed?.reason === "merge_conflict" && removed.at >= landing.since - QUEUE_CLOCK_MS && now - removed.at < QUEUE_CONFLICT_MS) return { do: "base", dropped: `it ${outcomeWords({ kind: "dequeued", ...removed })}` }
     if (removed && removed.at >= landing.since - QUEUE_CLOCK_MS) return { do: "return", why: `it ${outcomeWords({ kind: "dequeued", ...removed })}` }
     if (now - landing.at < LANDING_UNSURE_MS) return { do: "wait" }
     return { do: "return", why: landing.phase === "queued"
@@ -58,10 +67,16 @@ export function landingStep(landing: Landing, head: string, reading: PullReading
   const standing = new Map(reading.reviews.filter((review) => review.state !== "commented").sort((a, b) => (a.at ?? 0) - (b.at ?? 0)).map((review) => [review.login, review.state]))
   const asks = [...standing].find(([, state]) => state === "changes")
   if (asks) return { do: "return", why: `${asks[0]} requested changes` }
-  const outcome = pullOutcome(reading, "checks", landing.since, now)
+  if (reading.merge === "conflicts") return { do: "base" }
+  const outcome = pullOutcome(reading, "checks", Math.max(landing.since, landing.taken?.at ?? 0), now)
   if (!outcome) return { do: "wait" }
   if (outcome.kind !== "settled" || outcome.failed.length || outcome.cancelled?.length || !outcome.passed) return { do: "return", why: outcomeWords(outcome) }
-  return { do: "merge" }
+  return { do: reading.merge === "behind" ? "base" : "merge" }
+}
+
+/** The head a landing merges at: the one its lead named, or that one with its base merged in (`Landing.taken`). */
+function headOf(action: LandingAction): string {
+  return action.landing.taken?.head ?? action.target.version
 }
 
 interface PullLandingsDeps {
@@ -69,6 +84,8 @@ interface PullLandingsDeps {
   now(): number
   lander?: PullLander
   reading?(target: PullTarget): Promise<PullReading | null>
+  /** The pull requests kept current with their bases, for a landing that needs its own. */
+  base?: Pick<PullUpkeep, "bring" | "held" | "onlyBaseSince">
   /** The conversations that say whose merge it is: the lead's first, then the Fin's. */
   conversations(action: ReportAction): { lead?: string; near: string[] }
   /** Why the lead may not merge now, if it may not. */
@@ -211,7 +228,8 @@ export class PullLandings {
     if (!action || action.landing.phase === "returned" || this.busy.has(report)) return
     this.busy.add(report)
     try {
-      await this.act(action, landingStep(action.landing, action.target.version, reading, this.deps.now()))
+      const now = await this.proven(action, reading)
+      await this.act(now, landingStep(now.landing, headOf(now), reading, this.deps.now()), reading)
     } catch (error) {
       hostWarn("agents", "a landing's step failed; the next reading takes it up", { report, error: errorMessage({ error }) })
     } finally {
@@ -219,22 +237,63 @@ export class PullLandings {
     }
   }
 
-  private async act(action: LandingAction, step: LandingStep): Promise<void> {
+  /** A newer head that is what the lead named with nothing but clean merges of its base since is what it named: it lands at that. */
+  private async proven(action: LandingAction, reading: PullReading | null): Promise<LandingAction> {
+    const head = reading?.head
+    if (!head || !reading.base || head === headOf(action) || !(await this.deps.base?.onlyBaseSince(action.child, this.landed(action), headOf(action), head, reading))) return action
+    // Asked for at another head, GitHub merges nothing: what's at this one is asked for once its own checks pass.
+    const again = reading.state === "open" && !reading.mergeQueue?.queued
+    const { landing } = action
+    return this.move(action, { ...landing, ...(again && { phase: "waiting" }), taken: { head, base: reading.base, at: this.deps.now(), merges: landing.taken?.merges ?? 0 } }) ?? action
+  }
+
+  private async act(action: LandingAction, step: LandingStep, reading: PullReading | null): Promise<void> {
     if (step.do === "landed") return void this.finish(action)
     if (step.do === "return") return void this.giveBack(action, step.why)
     if (step.do === "queued") return void this.move(action, { ...action.landing, phase: "queued", at: this.deps.now() })
+    if (step.do === "base" && reading) return this.takeBase(action, reading, step.dropped)
     if (step.do === "merge") await this.merge(action)
+  }
+
+  /**
+   * Its base goes in first. Mako merges what merges cleanly and waits for its checks; a conflict is its Fin's, and the
+   * landing waits for the Fin's next commit, which is the lead's to read. `dropped`: why the merge queue took it out.
+   */
+  private async takeBase(action: LandingAction, reading: PullReading, dropped?: string): Promise<void> {
+    const { landing } = action
+    const base = reading.base ?? "its base"
+    if (!this.deps.base) return void this.giveBack(action, dropped ?? (reading.merge === "conflicts" ? `it conflicts with ${base}` : `it needs ${base}'s latest`))
+    if ((landing.taken?.merges ?? 0) >= LANDING_MERGES_MOST) return void this.giveBack(action, `${base} moved again each of the ${LANDING_MERGES_MOST} times its checks ran on ${base}'s latest`)
+    // One at a time takes a base in: each merge there would send the others' checks round again.
+    if (!dropped && reading.merge !== "conflicts" && this.inTurn(action, base)) return
+    const brought = await this.deps.base.bring(action.child, this.landed(action), headOf(action), reading, dropped !== undefined)
+    if (brought.do === "return") return void this.giveBack(action, brought.why)
+    if (brought.do === "pushed") {
+      this.move(action, { ...landing, phase: "waiting", at: this.deps.now(), taken: { head: brought.head, base: brought.base, at: this.deps.now(), merges: (landing.taken?.merges ?? 0) + 1 } })
+      return this.deps.read(this.target(action).key, "next")
+    }
+    if (brought.do === "told" && landing.phase !== "waiting") this.move(action, { ...landing, phase: "waiting", at: this.deps.now() })
+  }
+
+  /** Whether an older landing took this base in lately and its checks are still to pass. */
+  private inTurn(action: LandingAction, base: string): boolean {
+    const { repository } = this.landed(action)
+    return this.all().some((each) => each.report !== action.report && each.landing.since < action.landing.since && each.landing.phase !== "returned" &&
+      each.landing.taken?.base === base && this.deps.now() - each.landing.taken.at < BASE_TURN_MS && this.landed(each).repository === repository && !this.deps.base?.held(this.target(each).key, headOf(each)))
   }
 
   /** Asks GitHub once. Whatever it answers, what the pull request then is decides; it's never asked again. */
   private async merge(waiting: LandingAction): Promise<void> {
+    // GitHub's word can be older than the conflict its Fin was told of.
+    if (this.deps.base?.held(this.target(waiting).key, headOf(waiting))) return
     const barred = await this.deps.barred(waiting)
     if (barred) return void this.giveBack(waiting, barred)
     const action = this.move(waiting, { ...waiting.landing, phase: "merging", at: this.deps.now() })
     if (!action) return
     let refused: string | undefined
+    let lacksBase = false
     try {
-      const { queued } = await this.deps.lander!.land(this.landed(action), action.target.version, action.landing.method)
+      const { queued } = await this.deps.lander!.land(this.landed(action), headOf(action), action.landing.method)
       if (queued) return void this.move(action, { ...action.landing, phase: "queued", at: this.deps.now() })
     } catch (error) {
       // Another lander has the base: nothing was asked, so its turn comes with a later reading.
@@ -243,10 +302,16 @@ export class PullLandings {
         return this.deps.read(this.target(action).key, "next")
       }
       refused = errorMessage({ error })
+      lacksBase = error instanceof BaseMovedError
     }
     const reading = await this.deps.reading?.(this.target(action)).catch(() => null)
-    const now = landingStep(action.landing, action.target.version, reading ?? null, this.deps.now())
-    if (now.do === "landed" || now.do === "queued") return this.act(action, now)
+    const now = landingStep(action.landing, headOf(action), reading ?? null, this.deps.now())
+    if (now.do === "landed" || now.do === "queued") return this.act(action, now, reading ?? null)
+    // Refused for what its base has to do with: nothing was merged, so it waits again with that base in.
+    if (refused !== undefined && this.deps.base && reading?.state === "open" && reading.head === headOf(action) && (lacksBase || reading.merge)) {
+      const back = this.move(action, waiting.landing)
+      return back && this.takeBase({ ...back, landing: waiting.landing }, reading)
+    }
     // Asked and not refused, but not seen merged yet: the next readings say.
     if (refused === undefined) return
     this.giveBack(action, reading ? refused : `${refused} GitHub couldn't be read after that, so check whether it merged before merging it`)
@@ -261,11 +326,13 @@ export class PullLandings {
   }
 
   private finish(action: LandingAction): void {
-    const evidence = `Mako landed ${action.target.ref} at ${action.target.version}.`
+    const { taken } = action.landing
+    const at = `${action.target.version}${taken ? ` with ${taken.base} merged in (${taken.head})` : ""}`
+    const evidence = `Mako landed ${action.target.ref} at ${at}.`
     if (!this.deps.store()?.moveLanding(action, { landed: evidence }, this.deps.now())) return
     this.all()
-    hostLog("agents", "landed", { report: action.report, pull: action.target.ref, head: action.target.version })
-    this.ride(action, `Mako landed ${action.target.ref} at ${action.target.version} and resolved its action.`)
+    hostLog("agents", "landed", { report: action.report, pull: action.target.ref, head: headOf(action) })
+    this.ride(action, `Mako landed ${action.target.ref} at ${at} and resolved its action.`)
     this.deps.changed(action.child)
     const pull = pullRef(action.target.ref)
     if (pull) this.deps.read(pullKey(pull), "now")
