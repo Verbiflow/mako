@@ -17,7 +17,7 @@ import type { HostEvent } from "./contracts/host-events-boot.js"
 import { declareThreadMethods, IssueLinks, ISSUE_WATCH_EVERY_MS, type ThreadStore } from "./threads/index.js"
 import type { Control } from "./control/index.js"
 import { ControlSessions, SimulatorTools } from "./control/load.js"
-import { CloudArchives, CloudConversations, CloudReturns, SessionPublisher, registerThreadHistoryTools, threadHistoryTools, registerAgentTools, AgentAnswerSchema, callThreadOf, ThreadMoveAnswerSchema, registerThreadTools, type Conversations, placeLink, machineLand } from "./conversations/index.js"
+import { CloudArchives, CloudConversations, CloudReturns, SessionPublisher, registerThreadHistoryTools, threadHistoryTools, registerAgentTools, KeylessCalls, AgentAnswerSchema, callThreadOf, ThreadMoveAnswerSchema, registerThreadTools, type Conversations, placeLink, machineLand } from "./conversations/index.js"
 import { startConversationMcp, McpProxy, type MakoTools } from "./tools/index.js"
 import { AccountLandLeases, declareDiffCommentMethods, GitHubRateLimitError, githubApi, githubIssueSource, LandLeases, machinePullRequestsAs, readIssue, registerIssueTools } from "./git/index.js"
 import { MachineArtifacts, machineArtifactPlaces, registerShowTool, TurnMedia } from "./media/index.js"
@@ -273,6 +273,7 @@ export async function openConversationTools({ methods, deviceInventory, publicat
   // A fixture desk's store is read-only and its Threads aren't the person's: it links none, and watches none.
   const issueLinks = threads.store && !fixtureDesk ? openIssueLinks(threads.store, shell.jobs, shell.subscribed, emit) : undefined
   late.issueLinks = issueLinks
+  const keys = new KeylessCalls()
   late.agentServers = await startConversationMcp(live, (bindingId, operation, signal, steps) => controlSessions.request(bindingId, operation, signal, steps), [
     ...workspaceMovers.agentTools,
     ...(issueLinks ? [(server, conversationId, conversation) => registerIssueTools(server, {
@@ -293,6 +294,7 @@ export async function openConversationTools({ methods, deviceInventory, publicat
         return session ? { kind: "agent", session } : { kind: "person" }
       },
       filled: () => ({ cwd: live.session(conversationId())?.cwd }),
+      keys,
     }, conversation === undefined ? undefined : late.conversations?.agents?.toolRole(conversation)),
     // Always as the Thread's agent: a conversation without a Session is refused, never taken for the person.
     (server, conversationId, conversation) => registerThreadTools(server, {

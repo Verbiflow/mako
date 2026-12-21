@@ -737,6 +737,8 @@ export const ReportSchema = z.lazy(() => z.object({
   retainsQuestion: z.literal(true).optional(),
   /** This Fin explicitly withdraws/replaces these report questions; an unrelated report settles nothing. */
   supersedes: z.array(z.string().min(1).max(600)).max(8).optional(),
+  /** One line it learned that other Fins of its lead need, kept in the lead's shared notes (`contracts/shared-notes.ts`). */
+  note: z.string().max(400).optional(),
   /** Its Apex's messages this report answers, by request ID: each reply owed for them is settled (`Agents.owedOf`). */
   answers: z.array(z.string().min(1).max(200)).max(8).optional(),
   /** Who decides a done report's question (`decisionOn`): its Apex when absent, or the person. */
@@ -1470,6 +1472,10 @@ export interface AgentsCapabilities {
   projectSource?: 1
   /** This host takes a Fin from a project folder of several repositories (`PlaceWorkspace.project`). */
   projectCheckout?: 1
+  /** This host reads whose words a message is (`AgentsSendInput.peer`), so a lead's device may pass on one Fin's to another. */
+  peers?: 1
+  /** This host takes files with a placed start and a message (`CarriedFile`). */
+  files?: 1
   /** How many Fins this device runs at once, and how many are at work or on their way now, as `advertise` says them. */
   slots: { used: number; of: number }
   /** The harnesses a Fin can run on here. */
@@ -1497,6 +1503,14 @@ interface PlaceWorkspace {
   folder?: string
   /** Requires an already prepared folder; a source-aware host verifies it before the first brief. */
   source?: CommittedFinSource
+}
+
+/** A file that goes with a brief or a message to another device: its bytes, in base64, since its path means nothing there. */
+export interface CarriedFile {
+  name: string
+  mimeType: string
+  size: number
+  data: string
 }
 
 /**
@@ -1539,6 +1553,13 @@ export interface AgentsPlaceInput {
    * (`PlacedRules`), so the Fin reads them where it runs. Optional: a device from before sends none, and a host from before ignores them.
    */
   rules?: { forFins?: string; apexFins?: string; roleRules?: FinRule[] }
+  /**
+   * What its lead's shared notes and other Fins say for this one (`sharedBlock`), as its lead's device has them, for
+   * its brief. Optional: a device from before sends none, and a host from before starts it on its brief alone.
+   */
+  shared?: string
+  /** The files its brief came with, to a host that says `files`. */
+  files?: CarriedFile[]
   /**
    * To a cloud Fin's machine: the person's own instruction files by their path under the home folder, once they said
    * they go (`contracts/cloud-global-instructions.ts`). The machine writes them under its home; any other host ignores them.

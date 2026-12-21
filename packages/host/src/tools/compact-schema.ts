@@ -46,10 +46,11 @@ export function compactSchema(schema: JsonSchema, root = true, fieldWords = true
  * does (agy's Gemini, `eval:orch-tools:live`, 2026-12-04): told nothing of `clientKey`, it filled one made-up key
  * (`mako-antigravity-key`) into every call, and a repeated key is the same call, so a second message to a Fin went
  * nowhere; told nothing of `rule`, it saved "always run lint before committing here" as a lesson, not the folder's
- * standing rule (memory_save), and it's how agents_start picks the person's rule for a Fin. A pull request's `as` needs the person's choice,
- * and settings take specific names and values that their string types leave open.
+ * standing rule (memory_save), and it's how agents_start picks the person's rule for a Fin. `note` is read by other
+ * Fins, which its name doesn't say. A pull request's `as` needs the person's choice, and settings take specific names
+ * and values that their string types leave open.
  */
-export const KEPT_FIELD_WORDS: ReadonlySet<string> = new Set(["clientKey", "rule", "as", "setting", "value"])
+export const KEPT_FIELD_WORDS: ReadonlySet<string> = new Set(["clientKey", "rule", "note", "as", "setting", "value"])
 
 /** An object's `properties`, each field compacted; their names are never words to drop. */
 function propertiesOf(properties: JsonSchema, fieldWords: boolean): JsonSchema {
