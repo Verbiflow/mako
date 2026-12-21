@@ -160,12 +160,12 @@ export class FinCapacity {
     return this.#deps.fixed ?? this.#governor.allow(this.#now(), this.#base()).atOnce
   }
 
-  /** While this device takes fewer Fins than usual, its usual number and why, as a waiting start says them. */
-  lowered(): { normal: number; why: string } | undefined {
+  /** While this device takes fewer Fins than usual: its usual number, why, and what it took a moment ago (`Allowed.lately`). */
+  lowered(): { normal: number; why: string; lately: number } | undefined {
     if (this.#deps.fixed !== undefined) return undefined
     const base = this.#base()
-    const { why } = this.#governor.allow(this.#now(), base)
-    return why === undefined ? undefined : { normal: base.atOnce, why }
+    const { lowered } = this.#governor.allow(this.#now(), base)
+    return lowered && { normal: base.atOnce, ...lowered }
   }
 
   reading(): FinCapacityReading {

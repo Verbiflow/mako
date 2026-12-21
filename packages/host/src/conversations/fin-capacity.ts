@@ -172,6 +172,8 @@ const RISE = 1 / 6
 const CPU_HALF_MS = 60_000
 /** With no look for this long nothing was at work to look for, and what the last one said is no longer so. */
 const STALE_MS = 60_000
+/** A shortage this young may pass by itself: what a machine took within it is what it's expected to take again (`Allowed.lately`). */
+const PASSING_MS = 2 * 60_000
 
 /**
  * Moves a machine's number toward what each look finds room for (`roomNow`): down fast and up a little slower, by the
@@ -185,6 +187,9 @@ export class CapacityGovernor {
   /** What held the number at the last look, or before it began coming back. */
   #by: Lowers | undefined
   #easing = false
+  /** The number after each look of the last `PASSING_MS`, and what the last look found room for. */
+  #recent: Array<{ at: number; atOnce: number }> = []
+  #room = 0
 
   look(now: number, base: DeviceCapacity, hardware: FinHardware, look: MachineLook): void {
     const since = this.#at === undefined ? LOOK_MS : Math.max(0, now - this.#at)
@@ -195,6 +200,7 @@ export class CapacityGovernor {
     }
     const room = roomNow(base, hardware, { ...look, ...(this.#busy !== undefined && { busyCores: this.#busy }) })
     // After a long time without a look the first counts as one, not as all the looks there might have been.
+    if (this.#level === undefined || since >= STALE_MS) this.#recent = [{ at: now, atOnce: base.atOnce }]
     const from = Math.min(base.atOnce, this.#level === undefined || since >= STALE_MS ? base.atOnce : this.#level)
     this.#level = room.atOnce < from
       ? Math.max(room.atOnce, from * Math.pow(FALL, Math.min(1, looks)))
@@ -202,6 +208,8 @@ export class CapacityGovernor {
     this.#at = now
     this.#by = room.by ?? this.#by
     this.#easing = this.#level < room.atOnce
+    this.#room = room.atOnce
+    this.#recent = [...this.#recent.filter((each) => now - each.at < PASSING_MS), { at: now, atOnce: Math.ceil(this.#level - 1e-9) }]
   }
 
   /** The number in force at `now`, and while it's under the machine's usual one, why. */
@@ -209,14 +217,18 @@ export class CapacityGovernor {
     const fresh = this.#at !== undefined && now - this.#at < STALE_MS
     const atOnce = fresh && this.#level !== undefined ? Math.max(1, Math.min(base.atOnce, Math.ceil(this.#level - 1e-9))) : base.atOnce
     if (atOnce >= base.atOnce || !this.#by) return { atOnce }
-    return { atOnce, why: this.#easing ? `recovering from ${LOWERED_WORDS[this.#by]}` : LOWERED_WORDS[this.#by] }
+    const lately = Math.min(base.atOnce, Math.max(this.#room, ...this.#recent.filter((each) => now - each.at < PASSING_MS).map((each) => each.atOnce)))
+    return { atOnce, lowered: { why: this.#easing ? `recovering from ${LOWERED_WORDS[this.#by]}` : LOWERED_WORDS[this.#by], lately } }
   }
 }
 
-/** What the governor allows: the number, and while it's lower than the machine's own, why. */
+/**
+ * What the governor allows: the number, and while it's lower than the machine's own, why. `lately`: the most it took in
+ * the last two minutes, or has room for again while the number climbs back, so a dip reads apart from a shortage that lasts.
+ */
 interface Allowed {
   atOnce: number
-  why?: string
+  lowered?: { why: string; lately: number }
 }
 
 /**

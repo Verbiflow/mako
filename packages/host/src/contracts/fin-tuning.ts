@@ -205,8 +205,11 @@ export interface CloudFinLimits {
   reservedTodayCents?: number
 }
 
-/** What a place's Fins at once are held to: a device's own count, or the cloud's plan and spend. */
-export type FinPlaceLimit = { place: "device"; atOnce: number; lowered?: { normal: number; why: string } } | ({ place: "cloud" } & CloudFinLimits)
+/**
+ * What a place's Fins at once are held to: a device's own count, or the cloud's plan and spend. `lowered.lately`: the
+ * most a device lowered for now took within the last two minutes.
+ */
+export type FinPlaceLimit = { place: "device"; atOnce: number; lowered?: { normal: number; why: string; lately?: number } } | ({ place: "cloud" } & CloudFinLimits)
 
 /** The cloud's bounds as Settings › Models says them: "8 at once · $20.00 a day", or "By your plan". */
 export function cloudWords(limits: CloudFinLimits): string {
