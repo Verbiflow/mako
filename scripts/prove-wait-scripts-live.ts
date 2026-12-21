@@ -2,7 +2,7 @@ import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { parseArgs } from "node:util"
@@ -20,6 +20,26 @@ import { pointAt, SCRIPTED_GETS } from "./scripted-harness-env.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 import { scriptedWindsurf } from "./scripted-windsurf.ts"
 
+type Call = NonNullable<ScriptedReply["call"]>
+/** A command each harness's own tool leaves running past the turn that starts it (`prove-background-rows-live.ts`). */
+function ownBackground(harness: string, command: string, id: string): Call {
+  switch (harness) {
+    case "claude": return { id, name: "Bash", arguments: { command, description: "Run it", run_in_background: true } }
+    case "codex": return { id, name: "exec", input: `text(JSON.stringify(await tools.exec_command(${JSON.stringify({ cmd: command, yield_time_ms: 250 })})))` }
+    case "grok": return { id, name: "run_terminal_command", arguments: { command, description: "Run it", block_until_ms: 0 } }
+    case "opencode": return { id, name: "shell", arguments: { command, background: true } }
+    case "devin": return { id, name: "exec", arguments: { command, shell_id: id, timeout: 1 } }
+    case "antigravity": return { id, name: "run_command", arguments: { CommandLine: command, WaitMsBeforeAsync: 500, toolSummary: "Run it" } }
+    default: throw new Error(`no background command for ${harness}`)
+  }
+}
+/** How a finished command can wake its agent: through Mako's wait, through the harness itself, and through both. */
+const WAKES = ["wait", "own", "own-and-time", "own-and-passes"] as const
+/** Claude Code's own request after a turn, for what the person might type next: no wake. */
+const SUGGESTION = /\[SUGGESTION MODE:/
+/** Long enough after a command's end for every note of it to have come, a wait on a time 4 s later among them. */
+const HEARD_BY_MS = 9_000
+
 /**
  * An agent waiting on a command and on a condition through Mako's `wait`, on Mako's own pinned builds of the harnesses
  * that run sealed: the model starts a build with `{run}` and ends its turn, is woken with its exit code and output,
@@ -36,7 +56,7 @@ import { scriptedWindsurf } from "./scripted-windsurf.ts"
  * run that long. `MAKO_PROOF_BUILDS=<a kept .mako/harness-builds>` reuses Mako's copies from an earlier run.
  */
 const HARNESSES = ["claude", "codex", "grok", "opencode", "antigravity", "devin"]
-const { values } = parseArgs({ options: { out: { type: "string" }, harnesses: { type: "string", default: HARNESSES.join(",") }, desk: { type: "string" }, seconds: { type: "string", default: "8" } } })
+const { values } = parseArgs({ options: { out: { type: "string" }, harnesses: { type: "string", default: HARNESSES.join(",") }, desk: { type: "string" }, seconds: { type: "string", default: "8" }, said: { type: "boolean" } } })
 assert.ok(values.out, "Pass --out <file> for the evidence")
 const out = resolve(values.out)
 const harnesses = values.harnesses.split(",").filter(Boolean)
@@ -48,6 +68,7 @@ const pinned = await pinnedProof(harnesses)
 const FULL = new Map([["claude", "bypassPermissions"], ["devin", "bypass"]])
 const ASKS = new Map([["claude", "default"], ["devin", "accept-edits"], ["antigravity", "default"]])
 const SnapshotSchema = z.object({
+  requests: z.array(z.object({ status: z.string() }).loose()).optional(),
   /** The harness's own card for the call to `wait`, on an access that asks before a tool. */
   permissions: z.array(z.object({ id: z.string(), options: z.array(z.object({ optionId: z.string(), kind: z.string().optional() })) }).loose()).optional(),
   turnWait: z.object({ description: z.string(), items: z.array(z.object({ words: z.string() })) }).loose().nullish(),
@@ -66,6 +87,8 @@ interface Row {
   conditionMs?: number
   /** On an access that asks: not run before the allow, run after it, its end heard. */
   asked: { waited: boolean; ran: boolean; heard: boolean; card?: true }
+  /** The turns each way of waiting on one finished command woke its agent for. */
+  wakes: Partial<Record<(typeof WAKES)[number], number>>
   ok: boolean
   error?: string
 }
@@ -74,7 +97,7 @@ const evidence: Row[] = []
 for (const harness of harnesses) {
   const folder = mkdtempSync(join(tmpdir(), `mako-wait-scripts-${harness}-`))
   const project = join(folder, "project")
-  const row: Row = { harness, version: pinned.builds[harness]!.version, ran: [], lines: [], asked: { waited: false, ran: false, heard: false }, ok: false }
+  const row: Row = { harness, version: pinned.builds[harness]!.version, ran: [], lines: [], asked: { waited: false, ran: false, heard: false }, wakes: {}, ok: false }
   const heard: { text: string; at: number }[] = []
   /** Each line of the model's script: what it hears, and the call it answers with, once. */
   const script: [heard: string, call: JsonObject, id: string][] = [
@@ -82,7 +105,19 @@ for (const harness of harnesses) {
     ['the wait "Waiting for the build" is over', { description: "Waiting for the deploy", on: [{ passes: "test -f deployed && echo live", every: 1 }], clientKey: "deploy" }, "call_deploy"],
     ["WAIT-WITH-LEAVE", { description: "Waiting for the migration", on: [{ run: "node migrate.cjs" }], clientKey: "leave" }, "call_leave"],
   ]
-  const steps: NonNullable<ScriptedReply["call"]>[] = []
+  /** What the counted Thread does on each message: starts one command, its own way, and maybe a wait beside it. */
+  const counted = new Map<string, Call[]>(WAKES.map((way) => {
+    const command = `node ${way}.cjs`
+    const own = ownBackground(harness, command, `call_${way.replaceAll("-", "_")}`)
+    const wait = (on: JsonObject) => makoToolCalls(harness, "wait", { description: "Waiting for the tests", clientKey: way, ...on }, `call_wait_${way.replaceAll("-", "_")}`)
+    switch (way) {
+      case "wait": return [`COUNT:${way}:`, wait({ on: [{ run: command }] })]
+      case "own": return [`COUNT:${way}:`, [own]]
+      case "own-and-time": return [`COUNT:${way}:`, [own, ...wait({ seconds: 9 })]]
+      case "own-and-passes": return [`COUNT:${way}:`, [own, ...wait({ on: [{ passes: `test -f ${way}.done`, every: 1 }] })]]
+    }
+  }))
+  const steps: Call[] = []
   const reply = (said: string): ScriptedReply => {
     // Some harnesses' requests reach the model as JSON inside JSON.
     const text = said.replaceAll('\\"', '"')
@@ -91,6 +126,11 @@ for (const harness of harnesses) {
     if (line) {
       script.splice(script.indexOf(line), 1)
       steps.push(...makoToolCalls(harness, "wait", line[1], line[2]))
+    }
+    for (const [mark, calls] of counted) {
+      if (!text.includes(mark)) continue
+      counted.delete(mark)
+      steps.push(...calls)
     }
     const call = steps.shift()
     return call ? { call } : { text: "OK." }
@@ -115,6 +155,7 @@ for (const harness of harnesses) {
     const program = (says: string, ms: number, marks: string) => `setTimeout(() => { console.log(${JSON.stringify(says)}); require("node:fs").writeFileSync(${JSON.stringify(marks)}, String(Date.now())) }, ${ms})\n`
     writeFileSync(join(project, "build.cjs"), program("built 339 modules", seconds * 1000, "built"))
     writeFileSync(join(project, "migrate.cjs"), program("migrated 12 tables", 3_000, "migrated"))
+    for (const way of WAKES) writeFileSync(join(project, `${way}.cjs`), program(`ran ${way}`, 5_000, `${way}.done`))
     if (harness === "grok") {
       mkdirSync(join(home.home, ".grok"), { recursive: true })
       writeFileSync(join(home.home, ".grok", "trusted_folders.toml"), `[folders.${JSON.stringify(realpathSync(project))}]\ntrusted = true\n`)
@@ -147,6 +188,15 @@ for (const harness of harnesses) {
         if (Date.now() > deadline) throw new Error(`no waiting line says ${description}; last heard: ${heard.at(-1)?.text.slice(-600)}`)
       }
     }
+    const settled = async (id: string) => {
+      for (const deadline = Date.now() + 60_000; ; await pause(100)) {
+        const { requests } = await snapshot(id)
+        if (!steps.length && requests?.length && requests.every(({ status }) => status !== "dispatching" && status !== "queued" && status !== "running")) return
+        if (Date.now() > deadline) throw new Error(`its turn never settled: ${JSON.stringify(requests)}`)
+      }
+    }
+    // A host runs Grok's own sign-in without a key its environment holds, so the stand-in's is an account of its own.
+    if (harness === "grok") await call("mako:account-add-key", harness, `xai-${harness}-stand-in-key`)
     await call("mako:open-tab", { cwd: project })
     const thread = await start(FULL.get(harness) ?? accessModeId("full"), "Wait on the build", "Build it, then tell me once it's deployed. WAIT-ON-THE-BUILD")
     await line(thread, "Waiting for the build")
@@ -179,7 +229,18 @@ for (const harness of harnesses) {
     await hears('the wait "Waiting for the migration" is over', "that the migration ended")
     row.asked.ran = existsSync(join(project, "migrated"))
     row.asked.heard = heard.some(({ text }) => text.includes("migrated 12 tables"))
-    for (const id of [thread, asks]) await call("mako:live-close", id).catch(() => undefined)
+    const count = await start(FULL.get(harness) ?? accessModeId("full"), "Count the wakes", "Say OK.")
+    for (const way of WAKES) {
+      await settled(count)
+      await call("mako:live-prompt", count, randomUUID(), `COUNT:${way}: run it, then stop until it's over.`, [])
+      const done = join(project, `${way}.done`)
+      for (const deadline = Date.now() + 40_000; !existsSync(done); await pause(50)) if (Date.now() > deadline) throw new Error(`${way}: its command never ended; last heard: ${heard.at(-1)?.text.slice(-600)}`)
+      const ended = Number(readFileSync(done, "utf8"))
+      await pause(HEARD_BY_MS)
+      row.wakes[way] = heard.filter(({ at, text }) => at >= ended && !SUGGESTION.test(text)).length
+      if (values.said) for (const [index, { at, text }] of heard.filter((each) => each.at >= ended).entries()) writeFileSync(`${out}.${way}.${index}.txt`, `${at - ended} ms\n${text}`)
+    }
+    for (const id of [thread, asks, count]) await call("mako:live-close", id).catch(() => undefined)
     row.ran = pinned.assertRanPinned(harness, await watch.stop())
     row.ok = Object.values(row.asked).every(Boolean) && row.commandMs < 5_000 && row.conditionMs < 5_000
   } catch (error) {
@@ -193,10 +254,11 @@ for (const harness of harnesses) {
       if (host.child.exitCode === null) host.child.kill("SIGKILL")
     }
     await model.close()
+    if (values.said) copyFileSync(join(folder, "data", "logs", "host.log"), `${out}.host.log`)
     rmSync(folder, { recursive: true, force: true })
   }
   evidence.push(row)
-  console.log(`${row.ok ? "PASS" : "FAIL"} ${harness} ${row.version}: command ${row.commandMs} ms, condition ${row.conditionMs} ms, asked ${JSON.stringify(row.asked)}, line ${JSON.stringify(row.lines)}${row.error ? ` error ${row.error}` : ""}`)
+  console.log(`${row.ok ? "PASS" : "FAIL"} ${harness} ${row.version}: command ${row.commandMs} ms, condition ${row.conditionMs} ms, asked ${JSON.stringify(row.asked)}, wakes ${JSON.stringify(row.wakes)}, line ${JSON.stringify(row.lines)}${row.error ? ` error ${row.error}` : ""}`)
 }
 mkdirSync(resolve(out, ".."), { recursive: true })
 writeFileSync(out, `${JSON.stringify({ proof: "an agent waiting on a command and on a condition through Mako's wait, each wake timed from the thing itself to the model hearing the note; below full access nothing runs before the person allows it", harnesses: evidence }, null, 2)}\n`)
