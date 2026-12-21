@@ -18,14 +18,14 @@ import type { FinRows } from "./fin-rows.js"
 import type { FinCallers } from "./fin-callers.js"
 import type { StartQueue } from "./start-queue.js"
 
-/** How soon an ask of the account's records that wasn't done is made again when its Fin is next heard of (`Agents.recordPlaced`). */
+/** How soon an ask of the account's records that wasn't done is made again when its Fin is next heard of (`PlacedFins.recordPlaced`). */
 const RECORD_RETRY_MS = 60_000
 
 /** How long a move waits at most for the account's word on the records of Fins its Thread just started (`Agents.treeSettled`). */
 const RECORD_SETTLE_MS = 10_000
 
 /**
- * How soon a Fin on record that's heard from its own device again has its record asked for again (`Agents.recordLost`):
+ * How soon a Fin on record that's heard from its own device again has its record asked for again (`PlacedFins.recordLost`):
  * a day. The account lets a record lapse only once its Apex's device was away for `TREE_EDGE_LEASE_MS` (30 days), so
  * the first day back finds it, and a Fin's device whose every notice comes itself (a build from before the account
  * held them) costs one ask a day.
