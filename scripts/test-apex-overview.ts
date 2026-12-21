@@ -105,6 +105,17 @@ test("every Fin is in one section, in the order the panel draws them", () => {
   assert.equal(total, overviewChildren(state, apexThread).length, "none is left out or listed twice")
 })
 
+test("a finished Fin waits with the others until Mako has landed its pull request", () => {
+  boot()
+  const done = fin("lands", { kind: "ended", outcome: "done" }, 0)
+  const show = (revision: number, agent: NativeAgent) => {
+    applyLiveBatch(batch(APEX, revision, { nativeAgents: { agents: [...roster(), agent], limited: false } }))
+    return (["waiting", "done"] as const).map((section) => names(overviewSection(railAcpStore.get(), apexThread, section)).includes("lands"))
+  }
+  assert.deepEqual(show(3, { ...done, child: { ...done.child!, landing: { pull: "#12", phase: "waiting" } } }), [true, false])
+  assert.deepEqual(show(4, done), [false, true])
+})
+
 test("retained questions keep one Fin in Needs you through reorder, refresh and the last answer", () => {
   const others = roster()
   const swipe = fin("swipe", { kind: "ended", outcome: "done" }, 0)

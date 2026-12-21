@@ -773,7 +773,7 @@ function worktreesChanged(worktrees: Workspaces["worktrees"], emit: (event: Host
   emit({ type: "github-changed" })
 }
 
-function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs, land, pullRequestCredit, pullOpened, variables, hidden }: WorkspaceMoversDeps, moves: WorkspaceMoves, leaves: WorktreeLeaves, appTools: EnvironmentTools | undefined, comments: DiffComments): { tools: MakoTools[]; pulls: PullRequestTools } {
+function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs, land, pullRequestCredit, pullOpened, variables, hidden }: WorkspaceMoversDeps, moves: WorkspaceMoves, leaves: WorktreeLeaves, appTools: EnvironmentTools | undefined, comments: DiffComments) {
   const { worktrees } = workspaces
   const cwd = (id: string) => live.session(id)?.cwd
   const changed = () => worktreesChanged(worktrees, emit)

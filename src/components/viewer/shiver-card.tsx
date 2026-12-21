@@ -12,6 +12,7 @@ import {
   type ReactNode,
 } from "react"
 import { FinRowActions } from "@/components/viewer/fin-row-actions"
+import { LandCancel } from "@/components/viewer/land-cancel"
 import { HOVER_ROW } from "@/components/ui/row-actions"
 import { FinAnswerButtons } from "@/components/viewer/fin-answer-buttons"
 import { AsideAsks } from "@/components/viewer/aside-asks"
@@ -28,7 +29,7 @@ import {
   MessagesSquareIcon,
   SquareIcon,
 } from "lucide-react"
-import { CHILD_GROUPS, askWords, childGroup, childStateOf, finLine, openAsk, rollupLabel, rollupLine, stoodFor, timeWords, type ChildGroup, type OpenAsk, type Rollup } from "@mako/host/contracts/children"
+import { CHILD_GROUPS, askWords, childGroup, childStateOf, finLine, landingLine, openAsk, rollupLabel, rollupLine, stoodFor, timeWords, type ChildGroup, type OpenAsk, type Rollup } from "@mako/host/contracts/children"
 import { FIN_WORD, finsWord } from "@mako/host/contracts/agents"
 import { isLimitAsk } from "@mako/host/contracts/fin-fallback"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
@@ -238,24 +239,28 @@ export const ShiverLineRow = memo(function ShiverLineRow({
   agent,
   onOpen,
   conversation,
+  lands = conversation,
   compact,
 }: {
   agent: NativeAgent
   onOpen: (agent: NativeAgent) => void
   /** The Apex's conversation, for the row's actions; none where the window can't act on its Fins (the web's). */
   conversation?: string
+  /** The Apex's conversation wherever the row is, for the Cancel of a pull request Mako is landing. */
+  lands?: string
   compact?: boolean
 }) {
   useHarnessIdentity()
   const state = childStateOf(agent)
   const openable = useFinOpenable(agent)
   const group = childGroup(state)
-  const waiting = waitsOutside(state)
+  const landing = agent.child?.landing
+  const waiting = waitsOutside(state) && !landing
   const quiet = state.kind === "working" && state.quiet !== undefined
   // "Waiting on acme/app#371 checks · 12m", "Quiet 18m · …": the same string for a whole minute, so the row repaints once a minute.
   const ticking = waiting || quiet
   const waited = useTickingText(ticking, (now) => (ticking ? finLine(state, now) ?? "" : ""))
-  const line = ticking ? waited : finLine(state)
+  const line = landing ? landingLine(landing) : ticking ? waited : finLine(state)
   const evidence = state.kind === "queued" ? state.evidence : undefined
   const live = (state.kind === "working" && !quiet) || state.kind === "starting"
   const lead = openAsk(state)?.on === "lead"
@@ -263,8 +268,7 @@ export const ShiverLineRow = memo(function ShiverLineRow({
   const sharing = agent.child?.sharing
   // `childState()` keeps a reason for a failed Fin but drops it for one that succeeded (`agents.ts`, not this
   // card's own), so the glyph only ever has a failure's line to read on real data today.
-  const pr =
-    (group === "done" || group === "failed") && /\bPR\b/.test(line ?? "")
+  const pr = Boolean(landing) || ((group === "done" || group === "failed") && /\bPR\b/.test(line ?? ""))
   // With actions the fill is the whole row's (`HOVER_ROW`), so it spans them too; alone (the web's, a phone's) the button lights itself.
   const acts = Boolean(conversation && !compact)
   const row = (
@@ -333,7 +337,7 @@ export const ShiverLineRow = memo(function ShiverLineRow({
           )}
         </span>
       </span>
-      {ticking ? null : (
+      {ticking || landing ? null : (
         <ShiverElapsed
           agent={agent}
           end={acts && !quiet}
@@ -342,13 +346,15 @@ export const ShiverLineRow = memo(function ShiverLineRow({
       )}
     </button>
   )
-  if (!acts) return row
+  const cancel = landing ? <LandCancel agent={agent} conversation={lands} touch={compact} /> : null
+  if (!acts) return cancel ? <div className="flex items-center"><div className="min-w-0 flex-1">{row}</div>{cancel}</div> : row
   // Opening it is the row; writing to it or stopping it stands inside the row's fill at its end, over its time, under
   // the pointer or focus, and always, in its line, for a quiet Fin.
   return (
     <div data-quiet-row={quiet || undefined} data-flat={openable ? undefined : true} className={cn(HOVER_ROW, "flex items-center")}>
       <div className="min-w-0 flex-1">{row}</div>
       <FinRowActions agent={agent} conversation={conversation} always={quiet} />
+      {cancel}
     </div>
   )
 })
@@ -571,6 +577,7 @@ function ShiverCardBody({
                       agent={row.agent}
                       onOpen={onOpen}
                       conversation={routed ? undefined : conversation}
+                      lands={conversation}
                       compact={compact}
                     />
                     <AsideAsks agent={row.agent} apex={conversation} apexTitle={apexTitle} />
