@@ -661,7 +661,7 @@ export class PullReadError extends Error {
   }
 }
 
-const READING_FIELDS = "state,url,headRefOid,baseRefName,author,statusCheckRollup,latestReviews"
+const READING_FIELDS = "state,url,headRefName,headRefOid,baseRefName,isDraft,isCrossRepository,mergeable,mergeStateStatus,author,statusCheckRollup,latestReviews"
 
 /** `owner/name` from a pull request's URL (`https://github.com/owner/name/pull/12`). */
 function pullRefRepository(url: string): string | undefined {
@@ -809,7 +809,9 @@ export async function readPull(target: PullTarget, runner: GitHubRunner = gh, re
   const reviews = rawReviews ?? []
   const author = parseOptionalUser(value.author)?.login
   const head = stringValue(value.headRefOid)
+  const branch = stringValue(value.headRefName)
   const base = stringValue(value.baseRefName)
+  const merge = state !== "OPEN" ? undefined : value.mergeable === "CONFLICTING" ? "conflicts" as const : value.mergeStateStatus === "BEHIND" ? "behind" as const : undefined
   const repository = target.repository ?? pullRefRepository(url)
   const requires = required && base && repository ? await required.read(target.cwd, repository, base) : undefined
   const queueEntry = state === "OPEN" && required && base && repository && await required.queue(target.cwd, repository, base)
@@ -835,6 +837,11 @@ export async function readPull(target: PullTarget, runner: GitHubRunner = gh, re
     state: state === "MERGED" ? "merged" : state === "CLOSED" ? "closed" : "open",
     url,
     ...(head && /^[a-f0-9]{40,64}$/.test(head) && { head }),
+    ...(branch && { branch }),
+    ...(base && { base }),
+    ...(booleanValue(value.isDraft) && { draft: true as const }),
+    ...(booleanValue(value.isCrossRepository) && { cross: true as const }),
+    ...(merge && { merge }),
     ...(started.length && { headAt: Math.min(...started) }),
     ...(author && { author }),
     ...(requires && { required: requires }),
