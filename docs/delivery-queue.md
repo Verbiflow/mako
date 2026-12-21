@@ -117,6 +117,32 @@ An old row marked **Check status** might have reached the owner. Checking cannot
 removes only the local row and resumes the messages behind it in order. A definite refusal during recovery
 leaves the unsent message available for **Send now** or **Remove**.
 
+### Files attached on the phone
+
+The phone's composer sends files through the same upload calls (`src/web-client/file-upload.ts`), over a gateway
+connection of their own that closes after half a minute without work. Live updates keep the first connection, so a
+piece never waits in front of a streamed answer. A file starts on its way when it's picked: it's read and hashed a
+slice at a time, and up to eight pieces travel at once, fewer when the network answers slowly (`Pace`).
+
+Until a file is on the computer that will read it, its bytes wait on the phone, in the browser's own database
+(`file-store.ts`). The account never holds them, and neither does a gateway. That covers every case with no owner to
+take them: a computer that's off, a cloud machine that isn't up yet, and a new Thread whose place can still change.
+Choosing another place sends the files there and drops the pieces the first one had.
+
+Send works at once. A message with a file still on its way leaves the field and stands over the composer
+(`held-messages.ts`), with each file's progress and a button to take it back or try it again. It goes when its files are
+there, under the request ID it had when it was sent, so a try whose answer was lost settles with the first one. A reload
+restores the files and the message and asks the computer which pieces it's missing. A message that waits for its files goes
+only while Mako is open on the phone. The account's waiting list still takes text alone.
+
+A small message stays inline as it was: a computer with an older Mako takes it. For a larger file the phone asks
+`limits` first, and an older computer's refusal becomes words that say to update Mako there.
+
+Two things a browser can't do, which the interface says where they matter. iOS stops a page in the background, so a
+large upload pauses when Mako is put away or the phone locks, and carries on when it's back. A private window doesn't
+let a page keep files, so there a reload loses them, and Mako
+puts off reloading itself for an update while it holds one.
+
 ### Refusals and lost replies
 
 An admission rule can reject the current input before any write. It marks the refusal at its source so the socket
