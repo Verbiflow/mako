@@ -531,6 +531,16 @@ export interface ThreadWorktreeDeps {
   chosenBase?: (repoRoot: string) => Promise<string | undefined>
 }
 
+/** A folder's identity and change times, or `none`: what a list stands on (`ThreadWorktreeService.list`). */
+async function folderStamp(folder: string): Promise<string> {
+  return stat(folder, { bigint: true }).then((info) => `${info.ino}:${info.mtimeNs}:${info.ctimeNs}`, () => "none")
+}
+
+async function sameStamps(stamps: ReadonlyMap<string, string>): Promise<boolean> {
+  const now = await Promise.all([...stamps].map(async ([folder, stamp]) => (await folderStamp(folder)) === stamp))
+  return now.every(Boolean)
+}
+
 export class ThreadWorktreeService {
   readonly root: string
   private readonly watch: WatchBackend
@@ -551,6 +561,8 @@ export class ThreadWorktreeService {
   private readonly workingFolders: () => Promise<string[]>
   /** Each conversation's worktree as its start left it, one file each. */
   private readonly receipts: WorktreeReceipts
+  /** The last list, with what it was read from (`list`). */
+  private listed: { revision: number; stamps: ReadonlyMap<string, string>; list: ThreadWorktreeList } | undefined
   /** Moving a checkout's changes into a Thread's worktree, and bringing or putting back what it left. */
   private readonly changes: WorktreeChangeMoves
   private readonly pending = new Map<string, Promise<Receipt>>()
@@ -2285,7 +2297,25 @@ export class ThreadWorktreeService {
    * This device's worktrees. One deleted outside Mako is forgotten here, and
    * a receipt whose start finished before the host stopped is attached.
    */
+  /**
+   * This device's worktrees as Mako made them. The list stands while what it was read from stands (`listed`): the
+   * store's worktrees (`worktreesRevision`, which another process's commit moves too), the receipts' folder, and each
+   * folder a worktree sits in, whose stamp moves as one inside is made, removed or renamed, by Mako or anyone. A list
+   * was a stat of every worktree and receipt, asked every few seconds by each window and each summaries pass.
+   */
   async list(): Promise<ThreadWorktreeList> {
+    const revision = this.threads.worktreesRevision()
+    const held = this.listed
+    if (held && held.revision === revision && await sameStamps(held.stamps)) return held.list
+    const folders = new Set([this.receipts.place, ...[...this.threads.worktrees(), ...this.receipts.read().flatMap(membersOf)].map((worktree) => dirname(worktree.path))])
+    const stamps = new Map(await Promise.all([...folders].map(async (folder) => [folder, await folderStamp(folder)] as const)))
+    const list = await this.listNow()
+    // A list that attached or forgot a worktree, or ran beside a write that did, is read again next time.
+    this.listed = this.threads.worktreesRevision() === revision ? { revision, stamps, list } : undefined
+    return list
+  }
+
+  private async listNow(): Promise<ThreadWorktreeList> {
     const known = new Set(this.threads.worktrees().map((worktree) => worktree.path))
     const made = new Map<string, { receipt: Receipt; member: Member }>()
     for (const id of await this.receipts.ids()) {
