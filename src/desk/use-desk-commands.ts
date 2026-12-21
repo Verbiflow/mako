@@ -430,7 +430,7 @@ const DESK_COMMANDS: DeskCommand[] = [
     section: "Model",
     keys: "mod+shift+m",
     hint: "Search every authenticated model",
-    // The palette, in its models: favourites, then recent, then the rest.
+    // The palette, in its models: recent first, then the rest.
     run: () => window.dispatchEvent(new CustomEvent("mako:palette", { detail: { scope: "models" } })),
   },
   {
