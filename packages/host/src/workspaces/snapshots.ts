@@ -25,6 +25,7 @@ import { z } from "zod"
 import { fileStamp, GitError, TreeComparison, type Git } from "@mako/git"
 import { projectRepositories } from "../git/index.js"
 import {
+  REWIND_POINT_GONE,
   RewindPlanSchema,
   WorkspaceSnapshotSchema,
   type RewindPlan,
@@ -891,6 +892,7 @@ export class WorkspaceSnapshots {
 
   async preview(targetId: string): Promise<RewindPreview> {
     await this.budget.settings()
+    if (!this.whole(targetId)) throw new Error(REWIND_POINT_GONE)
     return this.holding([targetId], () => this.previewed(targetId))
   }
 
@@ -992,8 +994,21 @@ export class WorkspaceSnapshots {
     }
   }
 
+  /** Whether the point can still be gone back to: its checkpoint, or every one of a project's, is there. */
+  private whole(id: string): boolean {
+    return (this.group(id)?.parts ?? [{ id }]).every((part) => {
+      const record = this.catalog.record(part.id)
+      return record && !record.retiring
+    })
+  }
+
   private async restoreRun(plan: RewindPlan, complete: () => void): Promise<void> {
     await this.budget.settings()
+    // Before any repository is touched. One already begun is finished from what it holds (`restoreHolds`).
+    if (!this.operation(plan)) {
+      if (!this.whole(plan.targetId)) throw new Error(REWIND_POINT_GONE)
+      if (!this.whole(plan.expectedId)) throw new Error("The workspace changed after the preview. Review a new preview before rewinding.")
+    }
     return this.holding([plan.targetId, plan.expectedId], () => this.restoreHeld(plan, complete))
   }
 
@@ -1212,7 +1227,7 @@ export class WorkspaceSnapshots {
     SnapshotIdSchema.parse(id)
     const record = this.catalog.record(id)
     if (!record)
-      throw new Error("This workspace checkpoint is no longer available")
+      throw new Error(REWIND_POINT_GONE)
     if (record.retiring) throw new Error("This checkpoint retirement is unconfirmed; it is retained for review.")
     return record
   }

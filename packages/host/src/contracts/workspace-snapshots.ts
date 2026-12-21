@@ -14,6 +14,11 @@ export const WorkspaceSnapshotSchema = z.object({
   shared: z.array(z.string().min(1).max(200)).max(64).optional(),
 })
 export type WorkspaceSnapshot = z.infer<typeof WorkspaceSnapshotSchema>
+/**
+ * What a rewind to a checkpoint Mako has removed says, the oldest go once they pass the storage budget: the window
+ * tells it from a failure by these words, which older hosts say too.
+ */
+export const REWIND_POINT_GONE = "This workspace checkpoint is no longer available"
 export const RunSnapshotsSchema = z.lazy(() => z.object({
   before: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("ready"), snapshot: WorkspaceSnapshotSchema }),

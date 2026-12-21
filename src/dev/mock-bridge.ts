@@ -50,7 +50,7 @@ import type { ThreadPurpose } from "@mako/host/contracts/thread-purposes"
 import type { ThreadTitleEntry } from "@mako/host/contracts/thread-titles"
 import type { ThreadMarkChange, ThreadMarkEntry } from "@mako/host/contracts/thread-marks"
 import type { GitHubCloudAccount } from "@mako/host/contracts/github-sign-in"
-import type { FileWriters, RewindPreview, WorkspaceSnapshot } from "@mako/host/contracts/workspace-snapshots"
+import { REWIND_POINT_GONE, type FileWriters, type RewindPreview, type WorkspaceSnapshot } from "@mako/host/contracts/workspace-snapshots"
 import type { UtilityModelOption, UtilityTask, UtilityTaskState, UtilityWorkChoices, UtilityWorkSettings } from "@mako/host/contracts/utility-work"
 import type { NativeRequestInput, NativeRequest } from "@mako/host/contracts/native-requests"
 import type { ForkInput, TransferInput } from "@mako/host/contracts/conversation-control"
@@ -1079,8 +1079,9 @@ export function installMockBridge() {
     acpSessions.set(id, session)
     emit({ type: "live-batch", batch: { id, revision: next.revision, updates, session, requests } })
   }
-  /** `?app=rewind`: a changed turn's rewind shows whose each file is; `&checkpoint=refused`, why there is none. */
-  const rewindScene = scene !== "rewind" ? undefined : "location" in window && new URLSearchParams(window.location.search).get("checkpoint") === "refused" ? "refused" : "shared"
+  /** `?app=rewind`: a changed turn's rewind shows whose each file is; `&checkpoint=refused`, why there is none; `&checkpoint=gone`, that it was removed. */
+  const checkpointScene = "location" in window ? new URLSearchParams(window.location.search).get("checkpoint") : null
+  const rewindScene = scene !== "rewind" ? undefined : checkpointScene === "refused" ? "refused" : "shared"
   /**
    * `?app=streams`: each streamed update names the stream line it came
    * from, and a turn's record lands when the next prompt is sent, merged
@@ -3102,6 +3103,7 @@ export function installMockBridge() {
       const request = live?.requests.find((item) => item.id === requestId)
       const after = request?.snapshots?.after
       if (!live || after?.kind !== "ready") throw new Error("Workspace rewind requires the real host")
+      if (checkpointScene === "gone") throw new Error(REWIND_POINT_GONE)
       return mockRewindPreview(after.snapshot, live.threadId ?? "", (thread, title) => {
         titles.set(thread, { thread, title, source: "user" })
         emit({ type: "thread-titles", titles: [{ thread, title, source: "user" }] })
