@@ -557,12 +557,12 @@ Codex keeps the person's own messages beside its summary.
 A Fin's turn ends in one of three ways: it reported, something Mako knows of will wake it (its own Fins, a wait, its
 move, work its harness left running), or its end is written as its report. What it waits on is looked at again when
 that ends: a move's end is heard through `Agents.moveSettled`, and one that sent the Fin nothing is reported as
-unfinished. A report counts for a turn only if it was made after the turn took up its work (`Agents.saidIn`): a message
+unfinished. A report counts for a turn only if it was made after the turn took up its work (`FinTurns.saidIn`): a message
 that waited behind the turn that reported done, or was steered in after that report, has an end of its own to say. Until
 then the Fin reads as working or idle, never as done from the earlier report (`ChildThread.tookWorkAt`). What a stopped
 host kept only in memory is read again as the next one starts: a last turn that ended after the Fin's last report, with
-nothing coming, is reported then (`Agents.endUnsaid`). A harness that can't start fails its message before any turn
-began, and that failure is the Fin's report too (`Agents.startFailed`). `npm run test:silent-stops` holds these.
+nothing coming, is reported then (`FinTurns.endUnsaid`). A harness that can't start fails its message before any turn
+began, and that failure is the Fin's report too (`FinTurns.startFailed`). `npm run test:silent-stops` holds these.
 
 ### Notes and answers to a Fin
 
