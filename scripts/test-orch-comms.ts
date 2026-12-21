@@ -198,6 +198,8 @@ async function shiver(): Promise<void> {
     assert.ok(!("refused" in mention) && mention.delivered === "none", "a Fin mentioned by its name or Thread isn't handed anything")
     const waits = await world.agents.report(world.caller(docs), { status: "progress", summary: "Waiting for fin:api to message one word. When it arrives I will append it.", clientKey: "quiet-waits" })
     assert.ok(!("refused" in waits) && waits.delivered === "none", "a Fin it waits for isn't handed the work it's doing")
+    const needs = await world.agents.report(world.caller(docs), { status: "progress", summary: "Outcome: waiting for api's one word. Needs: fin:api message.", clientKey: "quiet-needs" })
+    assert.ok(!("refused" in needs) && needs.delivered === "none", "wherever it's named")
     const both = await world.agents.report(world.caller(docs), { status: "progress", summary: "Waiting for CI, fin:api should take the examples.", clientKey: "waits-and-hands" })
     assert.ok(!("refused" in both) && both.delivered === "notice", "one it waits beside is")
     const plain = await world.agents.report(world.caller(docs), { status: "progress", summary: "Half the pages are written.", clientKey: "quiet-pages" })

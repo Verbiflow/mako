@@ -4881,7 +4881,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     // Its siblings are on its lead's device, which alone knows them.
     if (input.handoff && !handedTo && edge.remote && input.status === "progress") report.handoff = { to: finName(input.handoff.to) }
     else if (input.handoff && !handedTo) return { refused: "unknown-child", why: `No other ${FIN_WORD} of your lead is ${input.handoff.to}: handoff names one by its name or Thread. agents_list with scope shiver lists them.` }
-    const handed = handedTo ?? (input.status === "progress" ? this.siblingNamed(edge, `${input.summary}\n${input.action ?? ""}`) : undefined)
+    const handed = handedTo ?? (input.status === "progress" ? this.siblingNamed(edge, `${input.summary}\n${input.action ?? ""}`, input.waitingOn) : undefined)
     if (handed && input.status === "progress") report.handoff = { to: handed.name, child: ThreadIdSchema.parse(handed.child) }
     // Progress that first waits on a review or on the person waits on what its Apex arranges or passes on: it wakes
     // the Apex once. Every wait named since its last result or question counts as said, so narrating one again,
@@ -9604,12 +9604,15 @@ export class Agents implements AgentOperations, ConversationChildren {
    * name or a Thread is a mention ("waiting on loop-holds' PR"), not a handoff, and so is one it says it waits for:
    * "waiting for fin:giver to message me" woke the lead, who told giver to do again what it was doing.
    */
-  private siblingNamed(edge: ThreadParent, text: string): ThreadParent | undefined {
+  private siblingNamed(edge: ThreadParent, text: string, waitingOn: AgentsReportInput["waitingOn"]): ThreadParent | undefined {
     const words = text.toLowerCase()
+    const waits = (waitingOn ?? []).flatMap((item) => item.kind === "other" ? [item.text.toLowerCase()] : [])
     return this.store()!.edges().children(edge.parent).find((other) => {
       if (other.child === edge.child || edgeStopped(other)) return false
-      const said = `fin:${other.name.toLowerCase()}`.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-      return new RegExp(`(^|[^a-z0-9_-])${said}($|[^a-z0-9_-])`).test(words.replace(new RegExp(`\\b(?:wait(?:s|ing)?|blocked) (?:for|on) [^.,;\\n]*?${said}(?![a-z0-9_-])`, "g"), ""))
+      const name = `${other.name.toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9_-])`
+      if (!new RegExp(`(^|[^a-z0-9_-])fin:${name}`).test(words)) return false
+      const awaited = new RegExp(`(^|[^a-z0-9_-])${name}`)
+      return !waits.some((said) => awaited.test(said)) && !new RegExp(`\\b(?:wait(?:s|ing)?|blocked) (?:for|on) (?:[^.,;\\n]*[^a-z0-9_.,;\\n-])?${name}`).test(words)
     })
   }
 
