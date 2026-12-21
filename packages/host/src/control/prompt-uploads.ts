@@ -26,7 +26,7 @@ export class PromptUploads {
   readonly #sealed = new Map<string, string>()
   #pending = 0
   #cleaned = 0
-  #cleaning?: ReturnType<typeof setTimeout>
+  #cleaning = false
 
   constructor(root: string, capacity?: Capacity) {
     this.#root = join(root, ".uploads")
@@ -85,8 +85,10 @@ export class PromptUploads {
 
   /** A host that stays up takes back what was left behind without waiting for another upload. */
   #cleanLater() {
-    this.#cleaning ??= setTimeout(() => {
-      this.#cleaning = undefined
+    if (this.#cleaning) return
+    this.#cleaning = true
+    setTimeout(() => {
+      this.#cleaning = false
       this.clean().catch((error: Error) => hostWarn("uploads", "old uploads weren't cleaned", { error: error.message }))
     }, DAY + 60_000).unref()
   }

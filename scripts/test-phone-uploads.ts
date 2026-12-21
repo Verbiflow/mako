@@ -32,6 +32,7 @@ const pieces = Array.from({ length: 4 }, (_, index) => bytes.subarray(index * PR
 const plan: PromptUpload = { kind: "plan", digest, size: bytes.length, hashes: pieces.map(sha) }
 const part = (index: number): PromptUpload => ({ kind: "part", digest, offset: index * PROMPT_CHUNK, data: pieces[index]!.toString("base64") })
 const finish: PromptUpload = { kind: "finish", digest }
+const missing = (answer: Awaited<ReturnType<LiveAssets["upload"]>>) => ("missing" in answer ? answer.missing : undefined)
 
 try {
   for (const [client, allowed] of [
@@ -69,7 +70,7 @@ try {
   await assert.rejects(send(finish, other), AdmissionRefusedError)
   await assert.rejects(send(part(1), other), AdmissionRefusedError)
   await send({ kind: "drop", digest }, other)
-  assert.deepEqual((await send(plan)).missing, [PROMPT_CHUNK, 3 * PROMPT_CHUNK], "another device's cancel takes nothing of this one's")
+  assert.deepEqual(missing(await send(plan)), [PROMPT_CHUNK, 3 * PROMPT_CHUNK], "another device's cancel takes nothing of this one's")
   await assert.rejects(send(finish), AdmissionRefusedError, "a file with pieces missing isn't finished")
   await send(part(1))
   await send(part(3))
@@ -104,7 +105,7 @@ try {
   await send({ kind: "drop", digest })
   assert.deepEqual(await readdir(join(store, ".uploads")), [])
   await assert.rejects(send(part(1)), AdmissionRefusedError)
-  assert.equal((await send(plan)).missing?.length, 4)
+  assert.equal(missing(await send(plan))?.length, 4)
 
   // Left half way: gone after a day, once a host starts, with no other upload to prompt it.
   await send(part(0))
@@ -128,7 +129,7 @@ try {
   await assert.rejects(into(part(1)), /needs more space/)
   await assert.rejects(into(plan), /needs more space/)
   free = 1024 ** 3
-  assert.deepEqual((await into(plan)).missing, [1, 2, 3].map((index) => index * PROMPT_CHUNK))
+  assert.deepEqual(missing(await into(plan)), [1, 2, 3].map((index) => index * PROMPT_CHUNK))
   console.log("PASS a phone's upload: who may, isolation, resume over a restart, cancel, a day's cleaning, a full disk, and the exact bytes in the store")
 } finally {
   await rm(root, { recursive: true, force: true })

@@ -258,7 +258,7 @@ const check = {
   /** Changes how the Session's computer takes files (`receiver`), and says so as the account's list would. */
   receiving(change: Partial<typeof receiver>) {
     Object.assign(receiver, change)
-    for (const listener of [...receiverChanged]) listener()
+    for (const listener of receiverChanged) listener()
   },
   /** A turn starts (with a message queued behind it) or ends, as the host's batch says. */
   setRunning(running: boolean) {

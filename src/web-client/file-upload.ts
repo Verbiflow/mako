@@ -1,4 +1,5 @@
 import { PROMPT_CHUNK, type PromptUpload } from "@mako/host/contracts/prompt-attachments"
+import { mapLimit } from "@mako/protocol/map-limit"
 import { z } from "zod"
 
 /**
@@ -14,7 +15,10 @@ export interface FileHashes {
   pieces: string[]
 }
 
-export type SendUpload = (command: PromptUpload) => Promise<unknown>
+/** What a computer says to a step of an upload, read where the call comes back; each step needs its own part of it. */
+export const UploadAnswerSchema = z.lazy(() => z.object({ bytes: z.number(), missing: z.array(z.number().int().nonnegative()), received: z.number(), ready: z.string(), dropped: z.string() }).partial())
+export type UploadAnswer = z.infer<typeof UploadAnswerSchema>
+export type SendUpload = (command: PromptUpload) => Promise<UploadAnswer>
 
 const Planned = z.lazy(() => z.object({ missing: z.array(z.number().int().nonnegative()) }))
 const Received = z.lazy(() => z.object({ received: z.number() }))
@@ -120,26 +124,21 @@ export async function sendFile(file: Blob, name: string, hashes: FileHashes, sen
   const length = (offset: number) => Math.min(PROMPT_CHUNK, file.size - offset)
   let there = file.size - missing.reduce((sum, offset) => sum + length(offset), 0)
   sent(there)
-  const failure: { error?: unknown } = {}
-  const left = missing.values()
-  const worker = async () => {
-    for (const offset of left) {
-      if (failure.error !== undefined || signal.aborted) return
-      try {
-        await pace.run(async () => {
-          if (failure.error !== undefined || signal.aborted) return
-          const data = await encoded(await slice(file, offset, name))
-          Received.parse(await send({ kind: "part", digest, offset, data }))
-          there += length(offset)
-          if (!signal.aborted) sent(there)
-        })
-      } catch (error) {
-        failure.error ??= error
-      }
+  // A piece that waited its turn while another failed has nothing left to send for.
+  const failed = new AbortController()
+  await mapLimit(missing, MOST_AT_ONCE, (offset) => pace.run(async () => {
+    signal.throwIfAborted()
+    failed.signal.throwIfAborted()
+    try {
+      const data = await encoded(await slice(file, offset, name))
+      Received.parse(await send({ kind: "part", digest, offset, data }))
+    } catch (error) {
+      failed.abort(error)
+      throw error
     }
-  }
-  await Promise.all(Array.from({ length: Math.min(MOST_AT_ONCE, missing.length) }, worker))
+    there += length(offset)
+    if (!signal.aborted) sent(there)
+  }))
   signal.throwIfAborted()
-  if (failure.error !== undefined) throw failure.error
   Finished.parse(await send({ kind: "finish", digest }))
 }

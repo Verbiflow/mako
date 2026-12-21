@@ -1,5 +1,4 @@
 import { errorMessage } from "@mako/host/contracts/error-message"
-import type { AgentRefused, AgentsDirected } from "@mako/host/contracts/agents"
 import type { PromptAttachment } from "@mako/host/contracts/providers-acp"
 import { z } from "zod"
 import { acpStore } from "@/state/acp-state"
@@ -41,6 +40,7 @@ const HeldMessageSchema = z.object({
   how: HowSchema,
 })
 export type HeldMessage = z.infer<typeof HeldMessageSchema>
+const KeptSchema = z.array(HeldMessageSchema)
 
 interface HeldMessages {
   messages: readonly HeldMessage[]
@@ -53,8 +53,10 @@ export const useHeldMessages = createHook(heldStore)
 /** What sending a message needs of the signed-in client. */
 export interface MessageLink {
   account: string
-  /** One call to the conversation's owner, straight, whether or not the conversation was ever opened here. */
-  call(conversation: string, channel: string, args: readonly unknown[]): Promise<unknown>
+  /** The message to the conversation's owner, straight, whether or not the conversation was ever opened here. */
+  prompt(conversation: string, id: string, text: string, attachments: PromptAttachment[]): Promise<void>
+  /** The same to one of an Apex's Fins: why it was refused, when it was. */
+  direct(conversation: string, message: { to: string; request: string; text: string; attachments?: PromptAttachment[] }): Promise<string | undefined>
   /** The message on another harness, once its Thread is the open one. */
   toHarness(message: HeldMessage, harness: string, text: string, attachments: PromptAttachment[]): Promise<boolean>
   /** Once the account's list is live: before that, no call knows its owner. */
@@ -84,7 +86,7 @@ function refuse(id: string, why: string | undefined): void {
 /** The messages kept for an account, before they're carried on with. */
 export function keptMessages(account: string): HeldMessage[] {
   try {
-    return z.array(HeldMessageSchema).safeParse(JSON.parse(localStorage.getItem(HELD_MESSAGES + account) ?? "[]")).data ?? []
+    return KeptSchema.safeParse(JSON.parse(localStorage.getItem(HELD_MESSAGES + account) ?? "[]")).data ?? []
   } catch {
     return []
   }
@@ -176,9 +178,8 @@ async function deliver(message: HeldMessage, attachments: PromptAttachment[]): P
   const to = link
   if (!to) return false
   if (how.kind === "direct") {
-    // SAFETY: the owner answers `mako:agents-direct` with what its bridge method declares.
-    const answer = (await to.call(conversation, "mako:agents-direct", [conversation, { to: how.fin, request: id, text: message.text, ...(attachments.length && { attachments }) }])) as AgentsDirected | AgentRefused
-    if ("refused" in answer) throw new Error(answer.why)
+    const refused = await to.direct(conversation, { to: how.fin, request: id, text: message.text, ...(attachments.length && { attachments }) })
+    if (refused) throw new Error(refused)
     return true
   }
   return sendWithReviewNotes(conversation, id, message.text, async (text) => {
@@ -190,7 +191,7 @@ async function deliver(message: HeldMessage, attachments: PromptAttachment[]): P
       if (how.kind === "steer") return steerTo(conversation, text, attachments, id)
       return sendMessage({ conversation, ...(message.owner.kind === "cloud" && { cloudThread: message.owner.threadId }) }, id, text, attachments)
     }
-    await to.call(conversation, "mako:live-prompt", [conversation, id, text, attachments])
+    await to.prompt(conversation, id, text, attachments)
     return true
   })
 }

@@ -197,13 +197,15 @@ export class OpenCodeMessageIds {
   }
 }
 
+export interface OpenCodeWords { text: string; files: Array<{ uri: string; name?: string }> }
+
 /**
  * A prompt's words and files as OpenCode takes them. It reads a linked file whole into the prompt, and keeps the bytes
  * with the message, so only an image, a text or a PDF that fits one is linked. Any other file (a video, an archive, a
  * long log) is named with its path in the words, which the agent opens with its own tools and the history reads back.
  */
-export function openCodePrompt(text: string, attachments: readonly PromptAttachment[]): { text: string; files: Array<{ uri: string; name?: string }> } {
-  const files: Array<{ uri: string; name?: string }> = []
+export function openCodePrompt(text: string, attachments: readonly PromptAttachment[]): OpenCodeWords {
+  const files: OpenCodeWords["files"] = []
   const named: Array<{ name: string; mimeType: string; path: string }> = []
   for (const { name, mimeType, size, path, data } of attachments) {
     const image = mimeType.startsWith("image/")

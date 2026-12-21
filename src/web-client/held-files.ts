@@ -5,7 +5,7 @@ import type { PromptAttachment } from "@mako/host/contracts/providers-acp"
 import { LinkClosedError } from "@mako/protocol"
 import { createHook, createStore } from "@/state/store"
 import { base64, fileSize, smaller } from "./attachments"
-import { FileGoneError, hashFile, Pace, sendFile, type FileHashes } from "./file-upload"
+import { FileGoneError, hashFile, Pace, sendFile, type FileHashes, type UploadAnswer } from "./file-upload"
 import { changeFile, forgetFiles, storedFiles, storeFile } from "./file-store"
 import { SignedOutError } from "./gateway"
 import { videoFrame } from "./video-frame"
@@ -65,7 +65,7 @@ export const heldFile = (id: string): HeldFile | undefined => filesStore.get().f
 /** What sending needs of the signed-in client. */
 export interface FileLink {
   account: string
-  send(owner: Owner, command: PromptUpload): Promise<unknown>
+  send(owner: Owner, command: PromptUpload): Promise<UploadAnswer>
   /** Whether the account's list says this owner's computer is off. */
   off(owner: Owner): boolean
   /** Told when something a waiting file waits for may have changed: the app back in front, the network, a computer back. */
@@ -301,10 +301,10 @@ const OFF_AGAIN_MS = 60_000
 const REFUSALS = 5
 
 /** Whether an error says only that nobody answered: the same question is asked again later. */
-export function interrupted(error: unknown): boolean {
-  return error instanceof RuntimeDisconnectedError || error instanceof HostCallTimeoutError || error instanceof LinkClosedError || error instanceof SignedOutError ||
+export function interrupted(cause: unknown): boolean {
+  return cause instanceof RuntimeDisconnectedError || cause instanceof HostCallTimeoutError || cause instanceof LinkClosedError || cause instanceof SignedOutError ||
     // `fetch` for a fresh token, with no network.
-    error instanceof TypeError
+    cause instanceof TypeError
 }
 
 /** What a Mako from before phones sent files answers: it doesn't know the question, or takes it from desktops alone. */

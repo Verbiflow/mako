@@ -53,7 +53,7 @@ const calls: { device: string; command: PromptUpload }[] = []
 let meet: (command: PromptUpload, device: string) => void = () => undefined
 const off = new Set<string>()
 const listeners = new Set<() => void>()
-const changed = () => { for (const listener of [...listeners]) listener() }
+const changed = () => { for (const listener of listeners) listener() }
 files.connectFiles({
   account: "a",
   async send(owner, command) {
@@ -74,16 +74,15 @@ files.connectFiles({
   idle: () => undefined,
 })
 
-const sent: { conversation: string; channel: string; id: unknown; text: unknown; attachments: PromptAttachment[] }[] = []
+const sent: { conversation: string; id: string; text: string; attachments: PromptAttachment[] }[] = []
 let answer: () => void = () => undefined
 messages.connectMessages({
   account: "a",
-  async call(conversation, channel, args) {
+  async prompt(conversation, id, text, attachments) {
     answer()
-    const [, id, text, attachments = []] = args as [string, string, string, PromptAttachment[]?]
-    sent.push({ conversation, channel, id, text, attachments })
-    return true
+    sent.push({ conversation, id, text, attachments })
   },
+  direct: async () => assert.fail("no Fin is messaged here"),
   toHarness: async () => true,
   listed: async () => undefined,
 }, Promise.resolve())
@@ -93,7 +92,7 @@ const video = (size: number, name = "clip.mov") => {
   return { bytes, file: new File([bytes], name, { type: "application/octet-stream" }), digest: sha(bytes) }
 }
 const standing = (id: string) => files.heldFile(id)?.standing
-async function until(what: () => unknown, why: string): Promise<void> {
+async function until(what: () => boolean | undefined, why: string): Promise<void> {
   const by = Date.now() + 8_000
   while (!what()) {
     if (Date.now() > by) assert.fail(`${why}: ${JSON.stringify([...files.filesAt(new Map(), "")])}`)
@@ -129,7 +128,7 @@ try {
   hold("m1", "Watch these", ids)
   assert.deepEqual(heldIds(), ["m1"], "kept before anything else can happen")
   await until(() => sent.length === 1, "the message went")
-  assert.deepEqual({ ...sent[0], attachments: undefined }, { conversation: "c", channel: "mako:live-prompt", id: "m1", text: "Watch these", attachments: undefined })
+  assert.deepEqual({ ...sent[0], attachments: undefined }, { conversation: "c", id: "m1", text: "Watch these", attachments: undefined })
   assert.deepEqual(sent[0]!.attachments.map(({ name, upload, data, path }) => ({ name, upload, data, path })), [{ name: "clip.mov", upload: one.digest, data: undefined, path: undefined }, { name: "notes.zip", upload: two.digest, data: undefined, path: undefined }])
   assert.deepEqual(await Promise.all(sent[0]!.attachments.map((each) => received("studio", each))), [one.digest, two.digest])
   await until(() => !heldIds().length && !files.heldFile(ids[0]!), "nothing is kept once it went")
@@ -138,7 +137,7 @@ try {
   const long = video(12 * PROMPT_CHUNK + 1)
   const longId = (await files.holdFile(long.file, "draft")).id
   let left = 5
-  meet = (command) => { if (command.kind === "part" && left-- <= 0) throw new RuntimeDisconnectedError() }
+  meet = (command) => { if (command.kind === "part" && left-- <= 0) throw new RuntimeDisconnectedError(true) }
   files.sendFiles([longId], mac)
   await until(() => standing(longId)?.kind === "waiting", "it waits for the connection")
   assert.deepEqual(standing(longId), { kind: "waiting", why: "unreached" })
@@ -187,7 +186,7 @@ try {
   const [gone, stays] = [video(9 * PROMPT_CHUNK, "gone.mov"), video(2 * PROMPT_CHUNK, "stays.mov")]
   const [goneId, staysId] = [(await files.holdFile(gone.file, "draft")).id, (await files.holdFile(stays.file, "draft")).id]
   let through = 3
-  meet = (command) => { if (command.kind === "part" && command.digest === gone.digest && through-- <= 0) throw new RuntimeDisconnectedError() }
+  meet = (command) => { if (command.kind === "part" && command.digest === gone.digest && through-- <= 0) throw new RuntimeDisconnectedError(true) }
   files.sendFiles([goneId, staysId], mac)
   hold("m4", "One of them", [goneId, staysId])
   await until(() => standing(goneId)?.kind === "waiting" && standing(staysId)?.kind === "there", "one is stuck")
@@ -219,7 +218,7 @@ try {
   const moved = video(6 * PROMPT_CHUNK)
   const movedId = (await files.holdFile(moved.file, "draft")).id
   let some = 2
-  meet = (command, device) => { if (device === "studio" && command.kind === "part" && some-- <= 0) throw new RuntimeDisconnectedError() }
+  meet = (command, device) => { if (device === "studio" && command.kind === "part" && some-- <= 0) throw new RuntimeDisconnectedError(true) }
   files.sendFiles([movedId], mac)
   await until(() => standing(movedId)?.kind === "waiting", "part way to the first")
   files.sendFiles([movedId], laptop)

@@ -1,8 +1,10 @@
 import { useContext, useEffect } from "react"
+import { z } from "zod"
 import { accountListStore } from "./account-list"
 import { busyWhen } from "./busy"
 import { WebClientContext, type WebClient } from "./client"
 import { connectFiles, forgetHeldFiles, reloadLosesFiles, restoreFiles, type FileLink, type FilesTo } from "./held-files"
+import { UploadAnswerSchema } from "./file-upload"
 import { HELD_MESSAGES } from "./gateway"
 import { connectMessages, keptMessages } from "./held-messages"
 import { outboxHolds } from "./outbox"
@@ -15,6 +17,9 @@ import { ownerCall, type Owner } from "./start"
  * before this one left a message on its way.
  */
 
+/** An `AgentRefused`: what else a message to a Fin answers, nothing here reads. */
+const RefusedSchema = z.object({ refused: z.string(), why: z.string() })
+
 const started = new WeakMap<WebClient, true>()
 
 /** `link`: a fixture's own, for a page with no gateway. */
@@ -26,7 +31,8 @@ export function startFiles(client: WebClient, link: FileLink = filesLink(client)
   const kept = new Set(keptMessages(account.id).map((message) => message.id))
   const endMessages = connectMessages({
     account: account.id,
-    call: async (conversation, channel, args) => (await client.conversations()).call(conversation, channel, args),
+    prompt: async (conversation, id, text, attachments) => void (await (await client.conversations()).call(conversation, "mako:live-prompt", [conversation, id, text, attachments])),
+    direct: async (conversation, message) => RefusedSchema.safeParse(await (await client.conversations()).call(conversation, "mako:agents-direct", [conversation, message])).data?.why,
     toHarness: async (message, harness, text, attachments) =>
       (await import("./harness-switch")).continueOnHarness({ conversation: message.conversation, ...(message.owner.kind === "cloud" && { cloudThread: message.owner.threadId }) }, harness, text, attachments),
     listed: (signal) => new Promise((resolve, reject) => {
@@ -52,7 +58,7 @@ export function startFiles(client: WebClient, link: FileLink = filesLink(client)
 function filesLink({ account, gateway, deviceId }: WebClient): FileLink {
   return {
     account: account.id,
-    send: (owner, command) => ownerCall({ session: gateway.uploads }, deviceId, owner, "mako:prompt-upload", [command]),
+    send: async (owner, command) => UploadAnswerSchema.parse(await ownerCall({ session: gateway.uploads }, deviceId, owner, "mako:prompt-upload", [command])),
     off: (owner) => owner.kind === "mac" && accountListStore.get().quiet.has(owner.deviceId),
     changed(listener) {
       let quiet = accountListStore.get().quiet
