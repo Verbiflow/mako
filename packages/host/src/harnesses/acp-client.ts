@@ -69,7 +69,14 @@ export function acpClient(context: AcpClientContext) {
    */
   const allowed = async (params: RequestPermissionRequest, optionId: string) => {
     const line = acpShellLine(params.toolCall)
-    if (line && params.options.find((option) => option.optionId === optionId)?.kind.startsWith("allow")) await dependencies.builds?.enter(id, line, BUILD_WAIT_MOST_MS)
+    if (line && params.options.find((option) => option.optionId === optionId)?.kind.startsWith("allow")) {
+      const pass = await dependencies.builds?.enter(id, line, BUILD_WAIT_MOST_MS)
+      if (pass?.kind === "refused") {
+        // An answer to a permission carries no words: the agent hears only that this call was turned down.
+        const rejected = params.options.find((option) => option.kind === "reject_once")
+        return { outcome: rejected ? { outcome: "selected" as const, optionId: rejected.optionId } : { outcome: "cancelled" as const } }
+      }
+    }
     return { outcome: { outcome: "selected" as const, optionId } }
   }
   const client: Client = {
@@ -109,11 +116,14 @@ export function acpClient(context: AcpClientContext) {
       // A call hook records nothing: it's Mako's, not the transcript's. It answers at once, but for a call that may
       // write, which waits for its turn's checkpoint where the turn holds writes.
       if (source.callHooks?.method === method && options.nativeCalls) {
-        const answer = source.callHooks.answer(params, options.nativeCalls())
+        let answer = source.callHooks.answer(params, options.nativeCalls())
         // A build waits for its slot before the checkpoint, so the checkpoint holds the workspace as it runs.
         const shell = source.callHooks.shell?.(params)
         if (shell && !shell.before) dependencies.builds?.ended(id, shell.command)
-        else if (shell && answer.decision !== "deny") await dependencies.builds?.enter(id, shell.command, BUILD_WAIT_MOST_MS)
+        else if (shell && answer.decision !== "deny") {
+          const pass = await dependencies.builds?.enter(id, shell.command, BUILD_WAIT_MOST_MS)
+          if (pass?.kind === "refused") answer = { decision: "deny", reason: pass.reason }
+        }
         if (source.callHooks.writes?.holds(params, answer)) await dependencies.writeHolds?.beforeWrite(id, undefined, CALL_GATE_HOLD_MS)
         const kept = shell && !shell.before ? options.keptNotes?.() : undefined
         return kept ? source.callHooks.withWords?.(answer, kept) ?? answer : answer

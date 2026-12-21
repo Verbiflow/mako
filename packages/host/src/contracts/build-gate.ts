@@ -1,7 +1,9 @@
 /*
  * The build lane at a call's gate (`BuildLane` in `conversations/build-lane.ts`): a build or test run an agent starts
  * from its shell waits there for room on the machine, at most `BUILD_WAIT_MOST_MS`. Each harness's way into the gate
- * says how long its hook may be held, so the wait always ends before the harness gives up on the hook.
+ * says how long its hook may be held, so the wait always ends before the harness gives up on the hook. In front of the
+ * lane, any command waits while the machine is out of memory (`MemoryHold` in `conversations/memory-hold.ts`), and one
+ * whose wait ends with memory still short is refused.
  */
 
 /** The longest a build waits for a slot before it runs anyway. */
@@ -41,27 +43,32 @@ export type BuildPass =
   | { kind: "room"; waitedMs: number }
   /** It waited as long as it could and runs anyway. */
   | { kind: "bound"; waitedMs: number }
+  /** The machine is out of memory and stayed so for as long as it could wait (`MemoryHold`): it doesn't run, and `reason` is for its agent. */
+  | { kind: "refused"; waitedMs: number; reason: string }
   /** Its call was cancelled while it waited: it never runs, and holds nothing. */
   | { kind: "cancelled"; waitedMs: number }
 
 /** A call's way past the build lane, as every harness's gate takes it. */
 export interface BuildGate {
   /**
-   * Resolves once `command`, run in `conversation`, may run: at once unless it's a build that memory has no room for,
-   * else once a slot frees or `budgetMs` passes. A `signal` that aborts lets it go without taking a slot.
+   * Resolves once `command`, run in `conversation`, may run, or with a `refused` pass where it must not: at once unless
+   * it's a build that memory has no room for, else once a slot frees or `budgetMs` passes; and, whatever the command,
+   * not while the machine is out of memory. A `signal` that aborts lets it go without taking a slot.
    */
   enter(conversation: string, command: string, budgetMs: number, signal?: AbortSignal): Promise<BuildPass>
   /** A shell call of `conversation` ended: a build's slot frees. Anything else is ignored. */
   ended(conversation: string, command: string): void
 }
 
-/** A build waiting for a slot in one conversation, as its row says it (`build-wait`). */
+/** A build waiting for a slot in one conversation, or any command waiting for memory, as its row says it (`build-wait`). */
 export interface BuildWait {
   conversation: string
   command: string
   since: number
-  /** When it runs anyway. */
+  /** When it runs anyway, or is refused where it waits for memory. */
   until: number
   /** Builds running now on this machine: the agents' and the app checks'. */
   running: number
+  /** It waits for the machine to have memory again (`MemoryHold`), not for a build's slot. */
+  memory?: true
 }
