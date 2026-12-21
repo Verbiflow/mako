@@ -304,10 +304,11 @@ const NAME_MOST = 200
 
 const LSOF_ENV = { LC_ALL: "C", PATH: `${process.env.PATH ?? ""}:/usr/sbin:/usr/bin:/sbin:/bin` }
 
+const NothingFound = z.lazy(() => z.object({ code: z.literal(1), stdout: z.string() }))
 /** `lsof`, which exits 1 when some pid has just ended or nothing matches: what it printed still holds. */
 async function lsof(args: readonly string[]): Promise<string[]> {
   const { stdout } = await probe("lsof", ["-nP", "-w", "-a", ...args], { env: { ...process.env, ...LSOF_ENV } }).catch((error) => {
-    const ended = z.object({ code: z.literal(1), stdout: z.string() }).safeParse(error)
+    const ended = NothingFound.safeParse(error)
     if (ended.success) return ended.data
     throw error
   })
