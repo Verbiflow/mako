@@ -543,7 +543,12 @@ So a compaction makes the Thread's notes (`KeptNotes`, `conversations/kept-notes
 - **Known by** the harness's own word for it, "Context compacted". One that never says so is known by its context
   suddenly holding much less (`ContextRoom`), which misses a compaction that left a lot and a model with no known window.
 
-KEPT-NUMBERS
+**What it's worth.** `npm run eval:compacted` ([eval-orch-tools.md](eval-orch-tools.md)) settles twelve things in passing,
+then has the Thread read on until its harness has compacted it several times. In December 2026, on one build with the
+notes given back and with them held back, five runs each on Haiku 4.5: 21 of 60 right without them (0, 0, 0, 9 and 12 of
+12) and 60 of 60 with them, after seven or eight compactions, in about the same time and tokens. Where it had lost them,
+it said nothing had been settled. On gpt-5.6-luna, three runs each, all were right either way after three or four:
+Codex keeps the person's own messages beside its summary.
 
 `test:kept-notes` holds it.
 
