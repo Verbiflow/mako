@@ -10,9 +10,9 @@ export const section = {
   keywords: ["fin", "fins", "apex", "agents", "subagent", "delegate", "orchestration", "model", "reasoning", "effort", "fast", "speed", "default"],
   perHarness: true,
   rows: [
-    { title: "Fins at once", keywords: ["capacity", "parallel", "concurrent", "how many", "limit", "ceiling", "cloud"] },
     { title: "How Fins are picked", keywords: ["rules", "harness", "model", "otherwise", "rule"] },
     { title: "What Fins run on, per harness", keywords: ["default model", "reasoning", "fast", "model"] },
+    { title: "Fins in the cloud", keywords: ["cloud", "spend", "ceiling", "plan", "budget"] },
   ],
   Component: FinsSection,
 } as const satisfies SettingsSection

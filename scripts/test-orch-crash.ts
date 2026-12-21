@@ -24,8 +24,8 @@ import { AgentsWorld, HARNESSES, TESTED_HARNESSES, type Heard, type Script } fro
  * once. What each harness took is written down as it takes it, so a turn
  * the kill cut is counted too.
  *
- * Eleven points are in a tree: an Apex starts two Fins under a running budget
- * of one, so the second waits, and sends the first a message while it works.
+ * Eleven points are in a tree: an Apex starts two Fins on a device that runs
+ * one at once, so the second waits, and sends the first a message while it works.
  * The kill at the first's brief has that message behind it; at the second's
  * (`lone`), nothing is, so only the next host carries its turn on. Two are an Apex whose turns a process Mako didn't start runs (a harness
  * CLI its Apex linked): its Fin's report is held until that process ends.
@@ -151,7 +151,7 @@ async function host(root: string, harness: string, point: Point | "none"): Promi
     script,
     // Each harness keeps its transcript, as real ones do, so the next host can see whether a cut brief reached it.
     transcripts: true,
-    ...(!held && { budget: { running: 1, started: 100 } }),
+    ...(!held && { finLimit: () => 1 }),
     catalog: fileCatalog(root),
     heard: (heard) => {
       write(heard)

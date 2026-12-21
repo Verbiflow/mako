@@ -119,7 +119,6 @@ assert.match(text(passedCard), /^Your message, passed on by Mobile polish The sh
 // Diagnostics counts the Fins and where the person's messages and the Fins' asks went.
 const diagnostics = text(renderToStaticMarkup(<FinsReadout agents={{ fins: 7, running: 4, followed: 1, queued: 1, notices: 2, budget: TREE_BUDGET, trees: [{ apex: "a", running: 3, started: 5 }], routes: { forwarded: 9, sent: 2, redirected: 1, direct: 4 }, answers: { apex: 3, passed: 1, refused: 1, person: 2 } }} />))
 assert.match(diagnostics, /^Fins 7 Fins · 4 running \(1 in a process Mako didn't start\) · 1 queued · 2 reports not yet delivered/)
-assert.match(diagnostics, /Each Thread and its Fins run at most 32 at once/)
 assert.match(diagnostics, /the person wrote 4 messages straight to a Fin/)
 assert.match(diagnostics, /Threads answered 3 asks of their Fins and left 1 ask to the person · 1 approval was refused to a Thread below full access/)
 

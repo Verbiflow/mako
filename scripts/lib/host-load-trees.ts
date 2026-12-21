@@ -55,7 +55,7 @@ export async function seedTrees(dataRoot: string, project: string, seed: TreeSee
     // Its Fins worked in the project, as a person's do: Mako's own data folder is no folder an agent works in.
     inStartedFolder: true,
     noRoomWatch: true,
-    budget: { running: total + 10, started: total + 10, hourly: total + 10 },
+    budget: { started: total + 10, hourly: total + 10 },
     script: async (turn) => {
       const fin = /SEED-\d+-(\d+)/.exec(turn.text)
       if (!fin) return "ok"

@@ -68,7 +68,7 @@ export interface AgentsStartInput extends DoorFilled {
   touches?: string[]
   /** Why a start that overlaps (`touches`) starts anyway, 1 to `PROCEED_CHARS` characters: kept on its edge and logged. */
   proceed?: string
-  /** True: past the person's limit or the tree's running budget it waits for one to end instead of being refused. */
+  /** False: refused when its place has no room, instead of waiting its turn there. True: waits even for the cloud's spend or a reading of its limits. */
   queue?: boolean
   /** Threads its brief refers to, each attached to it as a person's chip attaches one: it reads them whole with thread_history. */
   context?: AgentContextInput[]
@@ -118,7 +118,7 @@ export interface AgentsStarted {
   /** The Fins it starts after (`after`) that haven't finished yet, by name. */
   after?: string[]
   /** `started` counts the starts within the budget's window (`of.windowMs`) and `startedHour` within the hour, never over the tree's life. */
-  tree: { running: number; started: number; startedHour?: number; of: { running: number; started: number; windowMs?: number; hourly?: number } }
+  tree: { running: number; started: number; startedHour?: number; of: { started: number; windowMs?: number; hourly?: number } }
   /** The person's Fins at work on this device, every tree's, and how many run on it at once (`DeviceRoom`). */
   atOnce?: DeviceRoom
   /** Set while this Mac is busy (`macLoad`): it starts anyway, and says so, so heavy work goes one at a time. */
@@ -563,7 +563,7 @@ export interface AgentsStatusInput {
 }
 
 /**
- * Why a Fin isn't at work: a place's room or its tree's running budget (`slot`), its harness's usage limit to reset
+ * Why a Fin isn't at work: its place's room (`slot`), its harness's usage limit to reset
  * (`limit`), its device to answer (`device`), Fins it starts after (`after`), or a start held for its Apex to decide
  * (`held`: one it was to start after failed, its start was refused, or its Apex was stopped).
  */
@@ -699,12 +699,12 @@ export interface AgentsStatus {
   waits?: Partial<Record<StatusWait, number>>
   /**
    * Fins at work, each counted once by one rule (`DeviceRoom`): a turn of it runs now. `tree`: every Fin under the
-   * caller at any depth and place, of its running budget, and `waiting`, those shown working with no turn running
+   * caller at any depth and place, and `waiting`, those shown working with no turn running
    * (on their own Fins, a wait, a command they left running), which hold no place. `here`: every Thread's Fins at work
    * on this device, of how many it runs at once. `fins` above counts only the caller's own Fins, by state. And once
    * Fins may start in the cloud, the account's machines running of how many its plan and spend ceiling allow.
    */
-  room: { tree: { running: number; of: number; waiting?: number }; here?: DeviceRoom; machines?: { running: number; of: number }; cloud?: CloudHarnessStanding }
+  room: { tree: { running: number; waiting?: number }; here?: DeviceRoom; machines?: { running: number; of: number }; cloud?: CloudHarnessStanding }
   /** The Fins named: compact names those that need someone, work, wait or failed; `detail`, every one. */
   list: StatusFin[]
   /** Fins left out of `list`: idle and done ones, and past `STATUS_LISTED`. */
@@ -1056,7 +1056,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         proceed: "Only after an overlap refusal: why these don't collide.",
         context: `Threads it refers to, as [{ thread }]: a thread:<harness>:<id> ref, a Thread ID or a ${FIN_WORD}'s name.`,
         files: "Paths on this computer that go with the brief: screenshots, logs, a spec. A picture is seen as one. Not to the cloud: commit those.",
-        queue: "true: wait for room when its place is full. Absent: a full place refuses, naming where else.",
+        queue: "With no room it waits its turn and starts by itself. false: refuse instead, naming where else.",
         clientKey: `Your key for this start. After a lost reply use agents_read with child start:<clientKey> before deciding what to do.`,
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },

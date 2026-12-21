@@ -50,7 +50,7 @@ const root = mkdtempSync(join(tmpdir(), "mako-bench-agents-report-"))
 const world = new AgentsWorld({
   root,
   script: (turn) => turn.text.includes("You're fin:") ? "Done for now." : "ok",
-  budget: { running: fins * trees + 10, started: fins * trees + 10 },
+  budget: { started: fins * trees + 10 },
 })
 try {
   const say = (line: string) => console.log(line)

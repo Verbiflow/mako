@@ -10,7 +10,7 @@ import { normalizeOpenCodeModels } from "@mako/sessions/model-catalog"
 import { finTuningLine, finTuningWords, resolveFinTuning, type FinTuning, type FinTuningInput } from "@mako/host/contracts/fin-tuning"
 import { FinDefaultsStore, declareFinDefaultMethods } from "@mako/host/harnesses/fin-defaults"
 import { resetWords, spentUntil } from "@mako/host/contracts/account-usage"
-import { FIN_CEILING, FIN_CEILING_MAX, FIN_LIMIT_MAX, finPolicyNote, type RunOut } from "@mako/host/contracts/fin-tuning"
+import { finPolicyNote, type RunOut } from "@mako/host/contracts/fin-tuning"
 import { recordedCatalog } from "./model-catalogs.ts"
 
 /**
@@ -178,15 +178,14 @@ function refused(harness: string, input: Partial<Omit<FinTuningInput, "label" | 
     const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
     let cloudReads = 0
     const cloud = { refresh: async () => { cloudReads += 1; throw new Error("a Settings read must not start a request") }, reading: () => ({ atOnce: 3, dailySpendCents: 100, spentTodayCents: 21 }) }
-    declareFinDefaultMethods(methods, store, undefined, undefined, cloud)
+    declareFinDefaultMethods(methods, store, undefined, cloud.reading)
     const initial = decodeRuntimeValue(await methods.invoke("mako:fin-defaults", []))
     assert.deepEqual(initial, { ...store.reading(), cloud: { atOnce: 3, dailySpendCents: 100, spentTodayCents: 21 } })
     assert.equal(cloudReads, 0, "a Settings read neither waits for nor starts network work")
-    const changed = decodeRuntimeValue(await methods.invoke("mako:fin-limit-set", [5]))
+    const changed = decodeRuntimeValue(await methods.invoke("mako:fin-default-choose", ["codex", null]))
     assert.deepEqual(changed, { ...store.reading(), cloud: { atOnce: 3, dailySpendCents: 100, spentTodayCents: 21 } }, "saving a setting keeps the account limits in the answer")
     assert.equal(cloudReads, 0, "saving settings reuses the account client's bounded reading")
-    store.setLimit(null)
-    assert.deepEqual(store.reading(), { chosen: {}, used: {}, policy: { rules: [] }, ceiling: FIN_CEILING, onRunOut: "ask" }, "nothing chosen: every harness's Fins run as the person does, this device on its capacity, and wait for the person's click when theirs runs out")
+    assert.deepEqual(store.reading(), { chosen: {}, used: {}, policy: { rules: [] }, onRunOut: "ask" }, "nothing chosen: every harness's Fins run as the person does, this device on its capacity, and wait for the person's click when theirs runs out")
     store.use("cursor", { model: "composer-2.5", options: { fast: "true" } })
     store.use("cursor", { options: { effort: "high" } })
     store.choose("codex", { model: "gpt-6.1-sol", options: { effort: "high" } })
@@ -194,7 +193,6 @@ function refused(harness: string, input: Partial<Omit<FinTuningInput, "label" | 
       chosen: { codex: { model: "gpt-6.1-sol", options: { effort: "high" } } },
       used: { cursor: { model: "composer-2.5", options: { fast: "true" } } },
       policy: { rules: [] },
-      ceiling: FIN_CEILING,
       onRunOut: "ask",
     }, "another host reads the same, and a send that names no model changes nothing")
     store.choose("codex", null)
@@ -211,22 +209,16 @@ function refused(harness: string, input: Partial<Omit<FinTuningInput, "label" | 
     const stored = JSON.parse(readFileSync(file, "utf8"))
     writeFileSync(file, JSON.stringify({ ...stored, policy: { ...stored.policy, rules: [...stored.policy.rules, { id: "c", when: 7 }] } }))
     assert.deepEqual(new FinDefaultsStore(file).reading().policy.rules.map((each) => each.id), ["a", "b"], "a rule this build can't read is left out, never the others")
-    assert.equal(store.setLimit(4).limit, 4)
-    assert.equal(new FinDefaultsStore(file).reading().limit, 4, "the limit is every host's")
-    assert.deepEqual(new FinDefaultsStore(file).reading().policy.rules.map((each) => each.id), ["a", "b"], "and setting it keeps the rest")
-    assert.throws(() => store.setLimit(0))
-    assert.throws(() => store.setLimit(FIN_LIMIT_MAX + 1))
-    assert.throws(() => store.setLimit(2.5))
-    assert.equal("limit" in store.setLimit(null), false, "back to Auto: this device's capacity")
-    assert.equal("limit" in JSON.parse(readFileSync(file, "utf8")), false, "Auto is kept as none chosen")
-    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), limit: 99 }))
-    assert.equal(new FinDefaultsStore(file).reading().limit, undefined, "a number this build can't take is Auto, never the rest unread")
-    assert.equal(store.setCeiling(100).ceiling, 100)
-    assert.equal(new FinDefaultsStore(file).reading().ceiling, 100, "the ceiling across places is kept too")
-    assert.throws(() => store.setCeiling(0))
-    assert.throws(() => store.setCeiling(FIN_CEILING_MAX + 1))
-    assert.equal(store.setCeiling(FIN_CEILING).ceiling, FIN_CEILING)
-    assert.equal("ceiling" in JSON.parse(readFileSync(file, "utf8")), false, "the default ceiling is kept as none chosen")
+    // Builds until 2026-12-21 kept two numbers of Fins at once here and set them through two calls. What a file still
+    // holds is read by nothing and left as found, and an older window's call is refused and changes nothing.
+    writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), limit: 1, ceiling: 1 }))
+    const older = new FinDefaultsStore(file)
+    assert.equal("limit" in older.reading() || "ceiling" in older.reading(), false, "no reading says a stored number")
+    older.use("cursor", { model: "composer-2.5" })
+    assert.deepEqual([JSON.parse(readFileSync(file, "utf8")).limit, JSON.parse(readFileSync(file, "utf8")).ceiling], [1, 1], "an older build that shares the file finds its own")
+    const before = readFileSync(file, "utf8")
+    for (const channel of ["mako:fin-limit-set", "mako:fin-ceiling-set"]) await assert.rejects(methods.invoke(channel, [1]), /Unknown Mako host method/)
+    assert.equal(readFileSync(file, "utf8"), before)
     assert.equal(store.reading().onRunOutChosen, undefined, "never chosen: ask applies, and nothing says the person picked it")
     assert.deepEqual([store.chooseRunOut("wait").onRunOut, store.reading().onRunOutChosen], ["wait", true])
     assert.equal(JSON.parse(readFileSync(file, "utf8")).onRunOut, "wait")

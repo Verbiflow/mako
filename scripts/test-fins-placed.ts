@@ -602,7 +602,7 @@ async function refusals(): Promise<void> {
   }
 }
 
-/** A device at its limit takes no more: a start is refused with its count, or with `queue` waits here and goes when it has room. */
+/** A device at its limit takes no more: a start waits here and goes when it has room, or with `queue: false` is refused with its count. */
 async function fullPlaceQueues(): Promise<void> {
   const cloud = account()
   const mac = await device(cloud, "MacBook", () => "Noted.")
@@ -616,10 +616,10 @@ async function fullPlaceQueues(): Promise<void> {
     const first = started(await mac.world.agents.start(apex.caller, { brief: { objective: "The first job." }, harness: "codex", name: "first", place: "device:Studio", clientKey: "1", cwd: mac.world.root }))
     await until("the first Fin's turn", () => studio.world.prompts.some((prompt) => isBrief(prompt.text)))
     assert.deepEqual(studio.world.agents.capabilities().slots, { used: 1, of: 1 }, "a device says when it's full")
-    const full = refused(await mac.world.agents.start(apex.caller, { brief: { objective: "The second job." }, harness: "codex", name: "second", place: "device:Studio", clientKey: "2", cwd: mac.world.root }))
+    const full = refused(await mac.world.agents.start(apex.caller, { brief: { objective: "The second job." }, harness: "codex", name: "second", place: "device:Studio", queue: false, clientKey: "2", cwd: mac.world.root }))
     assert.equal(full.refused, "budget")
-    assert.match(full.why, /The 1 Fins Studio runs at once are at work\..*Pass queue: true to start it when Studio has room/, "a full device refuses with its count")
-    const queued = started(await mac.world.agents.start(apex.caller, { brief: { objective: "The second job." }, harness: "codex", name: "second", place: "device:Studio", queue: true, clientKey: "2", cwd: mac.world.root }))
+    assert.match(full.why, /The 1 Fins Studio runs at once are at work\..*Leave queue out to have it start when Studio has room/, "a full device refuses with its count")
+    const queued = started(await mac.world.agents.start(apex.caller, { brief: { objective: "The second job." }, harness: "codex", name: "second", place: "device:Studio", clientKey: "2", cwd: mac.world.root }))
     assert.equal(queued.state, "queued")
     assert.equal(studio.world.store.edges().all.length, 1, "what waits for a device waits on its Apex's, and nothing of it is there yet")
 
@@ -628,7 +628,7 @@ async function fullPlaceQueues(): Promise<void> {
     await until("both results", () => wakesOf(mac, apex.conversation).reduce((count, wake) => count + (wake.text.match(/done:/g)?.length ?? 0), 0) === 2)
     await mac.world.settle()
     assert.equal(mac.world.store.queuedSpawns().length, 0)
-    console.log("capacity: a device at its limit refuses a start with its count; one that asked to queue waited on its Apex's device and started when the first Fin's notice came")
+    console.log("capacity: a device at its limit refuses a start that won't wait with its count; any other waited on its Apex's device and started when the first Fin's notice came")
   } finally {
     await mac.close()
     await studio.close()
@@ -892,14 +892,14 @@ async function stopBeatsAStartStillOnItsWay(how: "lost" | "slow"): Promise<void>
 }
 
 /**
- * What a placed Fin is doing is the Apex's device's own record, so its tree's running budget holds through a restart:
- * a Fin sent more work is at work after its Apex's host restarts, an earlier turn's report can't say a later turn
- * ended, and work its Apex didn't send (the person writing to it on its own device) is counted before a start is
- * admitted.
+ * What a placed Fin is doing is the Apex's device's own record, so its tree's count holds through a restart: a Fin sent
+ * more work is at work after its Apex's host restarts, an earlier turn's report can't say a later turn ended, and work
+ * its Apex didn't send (the person writing to it on its own device) is counted once its Apex looks. None of it holds
+ * back a start: only the place a Fin goes to does.
  */
 async function activitySurvivesTheApexRestart(): Promise<void> {
   const cloud = account()
-  const mac = await device(cloud, "MacBook", () => "Noted.", { budget: { running: 1, started: 100 } })
+  const mac = await device(cloud, "MacBook", () => "Noted.")
   const studio = await device(cloud, "Studio", async (turn) => {
     if (turn.text.includes("extra work")) await turn.world.hold(turn.conversation)
     return "Done."
@@ -932,9 +932,8 @@ async function activitySurvivesTheApexRestart(): Promise<void> {
     assert.equal(stateOn(mac, apex.conversation, "probe"), "working", "it's at work after its Apex's host restarts")
     const listed = await mac.world.agents.list(apex.caller, {})
     assert.ok("tree" in listed && listed.tree.running === 1, JSON.stringify(listed))
-    const over = await second("second")
-    assert.ok("refused" in over && over.refused === "budget", `a tree running its one Thread takes no second: ${JSON.stringify(over)}`)
-    assert.equal(atWorkOn(studio), 1)
+    assert.notEqual(started(await second("second")).state, "queued", "a Fin at work there holds back no other while Studio has room")
+    await until("the second's end", () => atWorkOn(studio) === 1)
 
     // Its second turn ends: the report its device sends for it is the one that says so.
     studio.world.release(conversation)
@@ -943,14 +942,14 @@ async function activitySurvivesTheApexRestart(): Promise<void> {
     await mac.world.restart()
     assert.equal(stateOn(mac, apex.conversation, "probe"), "ended", "and it's ended after a restart too")
 
-    // The person writes to it on its own device: its Apex's device hears nothing, and asks before it admits a start.
+    // The person writes to it on its own device: its Apex's device hears nothing, and asks when its Apex looks.
     studio.world.say(conversation, "extra work, from the person")
     await until("the person's turn at work", () => studio.world.live.atWork(conversation))
-    const third = await second("third")
-    assert.ok("refused" in third && third.refused === "budget", `work its Apex didn't send is counted too: ${JSON.stringify(third)}`)
+    const looked = await mac.world.agents.list(apex.caller, {})
+    assert.ok("tree" in looked && looked.tree.running === 1, `work its Apex didn't send is counted too: ${JSON.stringify(looked)}`)
     assert.equal(stateOn(mac, apex.conversation, "probe"), "working")
     assert.equal(atWorkOn(studio), 1)
-    console.log("activity: a placed Fin sent more work is at work through its Apex's restart and holds its tree's budget; an earlier turn's report didn't end it, and work the person gave it there was counted at admission")
+    console.log("activity: a placed Fin sent more work is at work through its Apex's restart and holds back no other; an earlier turn's report didn't end it, and work the person gave it there was counted once its Apex looked")
   } finally {
     studio.world.release(conversationOf(studio, studio.world.store.edges().all[0]!.child))
     await mac.close()
@@ -1054,7 +1053,7 @@ async function aPlacedFinsNewestSessionOnItsDevice(): Promise<void> {
 
 async function anOldNoticeLowersNothing(): Promise<void> {
   const cloud = account()
-  const mac = await device(cloud, "MacBook", () => "Noted.", { budget: { running: 1, started: 100 } })
+  const mac = await device(cloud, "MacBook", () => "Noted.")
   const studio = await device(cloud, "Studio", async (turn) => {
     if (turn.text.includes("from the person")) await turn.world.hold(turn.conversation)
     return "Done."
@@ -1087,10 +1086,10 @@ async function anOldNoticeLowersNothing(): Promise<void> {
     const again = await mac.world.agents.list(apex.caller, {})
     assert.ok("tree" in again && again.tree.running === 1, `the tree still runs one: ${JSON.stringify(again)}`)
     const second = await mac.world.agents.start(apex.caller, { brief: { objective: "another" }, name: "second", harness: "codex", place: "device:Spare", clientKey: "second", cwd: mac.world.root })
-    assert.ok("refused" in second && second.refused === "budget", `a second start is refused on the budget of one: ${JSON.stringify(second)}`)
-    assert.equal(spare.world.store.edges().all.length, 0, "nothing started on Spare")
+    assert.notEqual(started(second).state, "queued", "a Fin at work on a device out of reach holds back none elsewhere")
+    assert.equal(spare.world.store.edges().all.length, 1, "it went to Spare")
     assert.equal(atWorkOn(studio), 1)
-    console.log("old notice: the person's work on Studio, counted when the Apex's device asked, survived the Apex's restart with Studio unreachable, and a replay of the Fin's earlier notice lowered nothing: the tree ran one, and a second start was refused")
+    console.log("old notice: the person's work on Studio, counted when the Apex's device asked, survived the Apex's restart with Studio unreachable, and a replay of the Fin's earlier notice lowered nothing: the tree ran one, and a second start went to Spare all the same")
   } finally {
     studio.world.release(conversationOf(studio, studio.world.store.edges().all[0]!.child))
     await mac.close()
@@ -1428,7 +1427,7 @@ async function projectFolderOnAnotherDevice(): Promise<void> {
       assert.match(chosen.placedBecause ?? "", /^on Studio: here is full/, JSON.stringify(chosen))
       assert.equal(asked.length, 2, "Studio was asked for its folder of the project")
       studio.offline()
-      const none = refused(await attic.world.agents.start(atticApex.caller, { brief: { objective: "Fix the header." }, harness: "claude", name: "header", clientKey: "p5", cwd: attic.world.root }))
+      const none = refused(await attic.world.agents.start(atticApex.caller, { brief: { objective: "Fix the header." }, harness: "claude", name: "header", queue: false, clientKey: "p5", cwd: attic.world.root }))
       assert.equal(none.refused, "budget", JSON.stringify(none))
       assert.ok(none.why.includes("Loft: needs Mako's update to work in a project folder of several repositories") && none.why.includes("Studio: offline"), none.why)
       assert.equal(loft.world.store.edges().all.length, 0, "Loft was never chosen")

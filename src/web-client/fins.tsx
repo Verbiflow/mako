@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useState } from "react"
-import { toast } from "sonner"
-import { CheckIcon, ChevronRightIcon, MinusIcon, PlusIcon } from "lucide-react"
+import { CheckIcon, ChevronRightIcon, PlusIcon } from "lucide-react"
 import { errorMessage } from "@mako/host/contracts/error-message"
 import { ROLE_PREFERENCE } from "@mako/host/contracts/preferences"
-import { cloudWords, FIN_CEILING, FIN_CEILING_MAX, FIN_LIMIT_MAX, FIN_RULE_CHARS, FIN_RULE_ROLES, FIN_RULES_LIMIT, finTuningLine, finTuningWords, newRoleRule, resolveFinTuning, ROLE_READERS, ROLE_RULE_LABELS, ROLE_RULES, ROLE_RULES_CHARS, roleRulesPreview, runOutOf, type FinChoicesReading, type FinPolicy, type FinRule, type FinRuleRole, type FinTarget, type RoleRules } from "@mako/host/contracts/fin-tuning"
+import { cloudWords, FIN_RULE_CHARS, FIN_RULE_ROLES, FIN_RULES_LIMIT, finTuningLine, finTuningWords, newRoleRule, resolveFinTuning, ROLE_READERS, ROLE_RULE_LABELS, ROLE_RULES, ROLE_RULES_CHARS, roleRulesPreview, runOutOf, type FinChoicesReading, type FinPolicy, type FinRule, type FinRuleRole, type FinTarget, type RoleRules } from "@mako/host/contracts/fin-tuning"
 import { ROLE_FIELDS, roleLabel, roughTokens } from "@/lib/role-rules"
 import { useSyncedText } from "@/lib/synced-text"
 import type { HarnessProfile } from "@mako/host/contracts/providers-acp"
@@ -23,9 +22,8 @@ import { SEA_MARK } from "@/lib/sea-mark"
 
 /**
  * Settings › Models on the phone and the web: what each harness's Fins start on when their Apex names no model, the
- * person's rules and their Fins across every place. Those follow the account (`contracts/preferences.ts`), so they're
- * read from it and changed there, every Mac asleep or not; a Mac that's on adds what's its own (its number of Fins at
- * once, what it can run) and its catalogs, to pick a model from. The desk's Settings › Models, in the touch layout.
+ * person's rules. Those follow the account (`contracts/preferences.ts`), so they're read from it and changed there, every
+ * Mac asleep or not; a Mac that's on adds what it can run and its catalogs, to pick a model from. The desk's Settings › Models, in the touch layout.
  */
 export function Fins() {
   const client = useWebClient()
@@ -40,7 +38,7 @@ export function Fins() {
 }
 
 /** What a Fins reading holds before a Mac answers, or with none on: Mako's defaults, under the account's. */
-const NO_MAC: FinChoicesReading = { chosen: {}, used: {}, policy: { rules: [] }, ceiling: FIN_CEILING, onRunOut: "ask" }
+const NO_MAC: FinChoicesReading = { chosen: {}, used: {}, policy: { rules: [] }, onRunOut: "ask" }
 
 /** `local` (a Mac's reading, or none) with what the account holds of the Fin settings laid over it. */
 function withAccount(local: FinChoicesReading, { values, held }: WebPreferencesState): FinChoicesReading {
@@ -56,7 +54,6 @@ function withAccount(local: FinChoicesReading, { values, held }: WebPreferencesS
       ...(held.has("fins.rules") ? { rules: rules?.rules ?? [], ...(rules?.otherwise && { otherwise: rules.otherwise }) } : { rules: local.policy.rules, ...(local.policy.otherwise && { otherwise: local.policy.otherwise }) }),
       ...roles,
     },
-    ceiling: held.has("fins.ceiling") ? values["fins.ceiling"] ?? FIN_CEILING : local.ceiling ?? FIN_CEILING,
     ...runOutWith(local, values, held),
   }
 }
@@ -73,7 +70,7 @@ export type MacCall = <Result>(channel: string, args: readonly unknown[]) => Pro
 
 /**
  * Each harness's Fins: the person's choices from their account, and each change written there; a Mac that's on adds its
- * own number of Fins and its catalogs, read from it, and its number is changed on it.
+ * catalogs and what the cloud's plan takes, read from it.
  */
 export function FinsGroup({ mac, call, preferences, opened }: { mac?: string; call?: MacCall; preferences: Pick<WebPreferences, "set">; opened?: string }) {
   const [local, setReading] = useState<FinChoicesReading | undefined>(undefined)
@@ -110,48 +107,10 @@ export function FinsGroup({ mac, call, preferences, opened }: { mac?: string; ca
   }
   const savePolicy = ({ rules, otherwise }: FinPolicy) => void preferences.set("fins.rules", rules.length || otherwise ? { rules, ...(otherwise && { otherwise }) } : null)
   const saveRoleRules = (role: RoleRules, text: string) => void preferences.set(ROLE_PREFERENCE[role], text.trim() || null)
-  const setCeiling = (ceiling: number) => void preferences.set("fins.ceiling", ceiling === FIN_CEILING ? null : ceiling)
-
-  // A Mac's own number of Fins at once is its own, changed on it.
-  const setLimit = (limit: number | null) => {
-    if (!local || !call) return
-    const before = local
-    const next = { ...local }
-    if (limit === null) delete next.limit
-    else next.limit = limit
-    setReading(next)
-    call<FinChoicesReading>("mako:fin-limit-set", [limit]).then(setReading, (error) => {
-      setReading(before)
-      toast.error(errorMessage({ error }))
-    })
-  }
 
   const signedIn = WEB_HARNESSES.filter((harness) => profiles[harness]?.available)
-  const capacity = reading?.capacity
-  const own = reading?.limit
   return (
     <>
-      {reading && !capacity ? (
-        <Group title="Fins at once" footer="Across every place you run Fins. Turn on a Mac to set its own number.">
-          <Row label="Across every place" detail="A safety net over each place's own" end={<WebStepper label="Fins at once across every place" value={reading.ceiling ?? FIN_CEILING} most={FIN_CEILING_MAX} onChange={setCeiling} />} />
-        </Group>
-      ) : null}
-      {reading && capacity && mac ? (
-        <Group title="Fins at once" footer="How many of your Fins run at the same time in each place, across every Thread. Past it, a Thread that starts one waits for one to end only when it asks to.">
-          <Row
-            label={mac}
-            detail={own !== undefined ? `Your number · Auto would be ${capacity.auto}` : [capacity.pressure ?? capacity.why, ...capacity.measured ? [] : ["defaults so far"]].join(" · ")}
-            end={
-              <span className="flex shrink-0 items-center gap-2">
-                <Switch label="Auto" on={own === undefined} onChange={(auto) => setLimit(auto ? null : capacity.atOnce)} />
-                {own === undefined ? <span className="tabular w-7 text-center text-ui font-medium">{capacity.atOnce}</span> : <WebStepper label={`${mac}'s Fins at once`} value={own} most={FIN_LIMIT_MAX} onChange={setLimit} />}
-              </span>
-            }
-          />
-          {reading.cloud ? <Row label="Cloud" detail="A machine per Fin, so your plan sets it" end={<span className="shrink-0 text-ui text-faint">{cloudWords(reading.cloud)}</span>} /> : null}
-          <Row label="Across every place" detail="A safety net over each place's own" end={<WebStepper label="Fins at once across every place" value={reading.ceiling ?? FIN_CEILING} most={FIN_CEILING_MAX} onChange={setCeiling} />} />
-        </Group>
-      ) : null}
       {reading ? <RulesGroup policy={reading.policy} profiles={profiles} signedIn={signedIn} onSave={savePolicy} {...(opened?.startsWith("rule:") && { opened: opened.slice(5) })} /> : null}
       {reading ? <RoleRulesGroups policy={reading.policy} target={(target) => targetWords(target, profiles)} onSave={saveRoleRules} /> : null}
       <Group
@@ -193,6 +152,11 @@ export function FinsGroup({ mac, call, preferences, opened }: { mac?: string; ca
         />
       ) : null}
     </Group>
+      {reading?.cloud && reading.cloud.unavailable !== "no-cloud" ? (
+        <Group title="Fins in the cloud">
+          <Row label="Your plan" detail="A machine per Fin, so your plan and daily spend ceiling set how many run" end={<span className="shrink-0 text-ui text-faint">{cloudWords(reading.cloud)}</span>} />
+        </Group>
+      ) : null}
     </>
   )
 }
@@ -609,19 +573,5 @@ function RuleSheet({ title, when: start, done = "Done", target: initial, apexOwn
         ) : null}
       </SheetScroll>
     </Sheet>
-  )
-}
-
-function WebStepper({ label, value, most, onChange }: { label: string; value: number; most: number; onChange: (next: number) => void }) {
-  return (
-    <span role="group" aria-label={label} className="flex shrink-0 items-center gap-1">
-      <button type="button" aria-label="One fewer" disabled={value <= 1} onClick={() => onChange(value - 1)} className="pressable flex size-9 items-center justify-center rounded-full text-muted-foreground disabled:opacity-40">
-        <MinusIcon className="size-4" />
-      </button>
-      <output aria-live="polite" className="tabular w-7 text-center text-ui font-medium">{value}</output>
-      <button type="button" aria-label="One more" disabled={value >= most} onClick={() => onChange(value + 1)} className="pressable flex size-9 items-center justify-center rounded-full text-muted-foreground disabled:opacity-40">
-        <PlusIcon className="size-4" />
-      </button>
-    </span>
   )
 }

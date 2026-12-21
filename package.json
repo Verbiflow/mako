@@ -406,6 +406,7 @@
     "test:fin-tuning": "tsx scripts/test-fin-tuning.ts && tsx scripts/test-fin-capacity.ts",
     "test:fin-capacity": "tsx scripts/test-fin-capacity.ts && tsx scripts/test-process-footprint.ts",
     "test:fin-counts": "tsx scripts/test-fin-counts.ts",
+    "test:fin-queue": "tsx scripts/test-fin-queue.ts",
     "test:build-lane": "tsx scripts/test-build-lane.ts",
     "test:build-slots": "tsx scripts/test-build-slots.ts && tsx scripts/test-leases.ts",
     "test:remembered": "tsx scripts/test-remembered.ts",

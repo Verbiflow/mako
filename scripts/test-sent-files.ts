@@ -42,11 +42,11 @@ try {
   const carried = await carriedFiles(files.slice(0, 1))
   assert.deepEqual(arrivedFiles([{ ...carried[0]!, name: "../../x.png" }]), [{ name: "x.png", mimeType: "image/png", size: PIXEL.length, data: PIXEL.toString("base64") }], "what arrives names no path here")
 
-  const world = new AgentsWorld({ root: join(root, "world"), script: () => "ok" })
+  const world = new AgentsWorld({ root: join(root, "world"), script: (turn) => turn.text.includes("Look at slow") ? turn.world.hold(turn.conversation).then(() => "ok") : "ok" })
   const lead = await world.apex("claude", "full")
   const sent = (conversation: string) => world.live.snapshot(conversation)!.requests.at(-1)!.attachments
-  const start = async (name: string, more: Partial<AgentsStartInput>) => {
-    const answer = await world.agents.start(lead.caller, { brief: { objective: `Look at ${name}` }, harness: "codex", name, clientKey: name, cwd: world.root, ...more })
+  const start = async (name: string, more: Partial<AgentsStartInput>, by = lead) => {
+    const answer = await world.agents.start(by.caller, { brief: { objective: `Look at ${name}` }, harness: "codex", name, clientKey: name, cwd: world.root, ...more })
     return answer
   }
   const none = await start("lost", { files: [join(folder, "missing.txt")] })
@@ -81,6 +81,24 @@ try {
   assert.ok(!("refused" in relayed) && relayed.conversation, JSON.stringify(relayed))
   assert.equal(sent(relayed.conversation).length, 1)
   await world.settle(200)
+
+  // A start that waits reads its files as its turn comes; one that's gone by then is said, and nothing starts without it.
+  const patient = await world.apex("claude", "full")
+  const slow = await start("slow", {}, patient)
+  assert.ok(!("refused" in slow) && slow.conversation, JSON.stringify(slow))
+  writeFileSync(join(folder, "gone.txt"), "soon gone\n")
+  for (const [name, file] of [["waits", "shot.png"], ["bereft", "gone.txt"]] as const) {
+    const waiting = await start(name, { after: ["slow"], files: [join(folder, file)] }, patient)
+    assert.ok(!("refused" in waiting) && !waiting.conversation, JSON.stringify(waiting))
+  }
+  rmSync(join(folder, "gone.txt"))
+  world.release(slow.conversation)
+  await world.settle(400, 20_000, "ignore")
+  const children = world.store.edges().children(world.store.journalPlacement(patient.conversation)!.thread)
+  assert.ok(children.some((edge) => edge.name === "waits"), "it started once the other finished")
+  assert.deepEqual(sent(world.prompts.find((prompt) => prompt.text.includes("Look at waits"))!.conversation).map((file) => file.name), ["shot.png"])
+  assert.ok(!children.some((edge) => edge.name === "bereft"), "never without what it was to read")
+  for (const until = Date.now() + 10_000; !world.prompts.some((prompt) => prompt.conversation === patient.conversation && /no file at .*gone\.txt/i.test(prompt.text)); await new Promise((done) => setTimeout(done, 20))) assert.ok(Date.now() < until, "its lead hears why")
   await world.close()
 } finally {
   rmSync(root, { recursive: true, force: true })

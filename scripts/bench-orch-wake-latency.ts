@@ -4,7 +4,6 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { AgentsStartInput } from "@mako/host/contracts/agent-tools"
 import { FROM_AGENTS, WAKE_COALESCE_MS } from "@mako/host/conversations/agent-wakes"
-import { FIN_LIMIT } from "@mako/host/contracts/fin-tuning"
 import { AgentsWorld } from "./lib/agents-world.ts"
 
 /*
@@ -17,9 +16,8 @@ import { AgentsWorld } from "./lib/agents-world.ts"
  * hearing it: its next turn starting, its running turn taking the steer, or
  * its wait answering. Each case's p95 over its budget fails the run.
  */
-// One Fin each, all at work at once: as many as a device runs at once (`FIN_LIMIT`). At 20 the last four starts
-// were refused for the device's budget, which came after this bench was written.
-const APEXES = FIN_LIMIT
+// One Fin each, all at work at once.
+const APEXES = 16
 const SLACK_MS = 500
 
 type Case = {

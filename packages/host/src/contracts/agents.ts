@@ -149,8 +149,12 @@ export const PlacedSchema = z.lazy(() => z.object({
   unconfirmedAt: z.number().int().positive().optional(),
   /** The account's last machine stamp, independent of the host clock in said. */
   machine: z.object({ name: z.string(), generation: z.number().int().nonnegative() }).optional(),
-  /** Its Apex stopped it while its device couldn't be reached: kept until that device says it stopped, or its Apex sends it on. */
-  stop: z.object({ at: z.number(), why: z.string().max(2_000) }).optional(),
+  /**
+   * Its Apex stopped it while its device couldn't be reached: kept until that device says it stopped, or its Apex sends
+   * it on. `unanswered`: since when Mako no longer sends it to a cloud machine that never answered, so whether the Fin
+   * stopped isn't known; `told` once its Apex heard that. A build from before them sends the stop on, as it always did.
+   */
+  stop: z.object({ at: z.number(), why: z.string().max(2_000), unanswered: z.number().optional(), told: z.literal(true).optional() }).optional(),
   /**
    * The newest word of its device on how it stands that this device took (`AgentsNoticeInput.standing`, a list's
    * strips): the host that said it, by its generation, and that host's count of sayings. Kept with `working`, written
@@ -1196,8 +1200,8 @@ export function queuedWords(state: Extract<ChildState, { kind: "queued" }>): str
   if (state.apexStopped) return `Waiting: ${STARTED_IT} was stopped`
   if (state.evidence) return state.evidence
   if (state.after?.length) return `Starts after ${state.after.join(", ")} ${state.after.length === 1 ? "finishes" : "finish"}`
-  if (state.reason === "tree-running") return `Queued: ${state.ahead} ahead, the tree's running budget is in use`
-  if (state.reason === "place-full") return `Queued: ${state.ahead} ahead, your limit of Fins at once is in use`
+  // `tree-running`: what a Mako before 2026-12-21 on another device may still say.
+  if (state.reason === "tree-running" || state.reason === "place-full") return `Queued: ${state.ahead} ahead, waiting for room`
   if (state.reason === "device-offline") return "Waiting for its device to answer"
   return `Queued: ${state.ahead} ahead`
 }
@@ -1273,14 +1277,12 @@ export function modeWithin(ladder: readonly LiveSessionMode[] | undefined, tier:
 }
 
 /**
- * The tree's budgets, held by its authority: the top Apex's host in 8.1. No depth: cycles are refused instead. What a
- * tree runs at once is the resource limit; how fast it starts Fins only guards against an agent spawning in a loop.
- * Finished Fins cost nothing, so no limit counts them over the tree's life: a tree that had started 100 over two
+ * The tree's start rate, held by its authority: the top Apex's host in 8.1. No depth: cycles are refused instead. It
+ * only guards against an agent spawning in a loop; how many run at once is each place's own to decide
+ * (`fin-capacity.ts`), whichever trees they're of. Finished Fins cost nothing, so no limit counts them over the tree's life: a tree that had started 100 over two
  * weeks once refused every new Fin (2026-11-15).
  */
 export interface TreeBudget {
-  /** Threads running at once across the tree. */
-  running: number
   /** Threads started (or waiting to start) within any `windowMs`. */
   started: number
   windowMs: number
@@ -1290,11 +1292,11 @@ export interface TreeBudget {
 export const HOUR_MS = 60 * 60_000
 /**
  * 48 starts in any 10 minutes and 120 in any hour: four times the busiest 10 minutes this Mac's trees had over two
- * weeks (11), nearly four times the busiest hour (31), and room for a whole fan-out at the running limit. A loop
+ * weeks (11), nearly four times the busiest hour (31), and room for a whole fan-out. A loop
  * starting one every few seconds meets the first in minutes, and one paced under it meets the second within the hour,
  * rather than going on at 288 an hour.
  */
-export const TREE_BUDGET: TreeBudget = { running: 32, started: 48, windowMs: 10 * 60_000, hourly: 120 }
+export const TREE_BUDGET: TreeBudget = { started: 48, windowMs: 10 * 60_000, hourly: 120 }
 
 /** Why a start was refused for one of its tree's start windows, and when enough of its starts leave it for one more. */
 export function startRateWords(window: { windowMs: number }, started: number, frees: number | undefined, now: number): string {
