@@ -46,7 +46,7 @@ const stageOwner = ownedScratch("mako-package-inputs-")
 const stage = stageOwner.path
 // The helpers that ship beside the executable in Contents/MacOS, each built to build/<name>: staged, copied and signed
 // from this one list. The device key helper joins it once it's built (below).
-const helpers = ["mako-notification-status", "mako-sleep-watch", "mako-video"]
+const helpers = ["mako-notification-status", "mako-sleep-watch", "mako-file-events", "mako-video"]
 /** `DEVICE_KEY_HELPER` in packages/host/src/control/device-key.ts: where the host looks for it. */
 const DEVICE_KEY_HELPER = "mako-device-key"
 
@@ -132,6 +132,8 @@ try {
   execFileSync(process.execPath, [join(project, "scripts/build-notification-status.mjs"), "--require", "--if-fresh"], { cwd: project, stdio: "inherit" })
   // The sleep watch, which holds the Mac's sleep while agents at work are handed to the cloud, ships beside it.
   execFileSync(process.execPath, [join(project, "scripts/build-sleep-watch.mjs"), "--require", "--if-fresh"], { cwd: project, stdio: "inherit" })
+  // The file events helper, which the watcher child hears a Mac's folders through, ships beside it.
+  execFileSync(process.execPath, [join(project, "scripts/build-file-events.mjs"), "--require", "--if-fresh"], { cwd: project, stdio: "inherit" })
   // The device key helper, which holds this Mac's device signing key in the Secure Enclave, ships beside them when it
   // builds. A Mac that can't build it still packages a working app, whose host keeps a software device key instead
   // (packages/host/src/control/device-key.ts); CI and releases pass --require-device-key so theirs always has it.

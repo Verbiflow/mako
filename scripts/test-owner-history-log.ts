@@ -354,14 +354,20 @@ for (const [event, why] of [
   assert.equal(f.lines.find(line => line.correlationId === correlation)?.proofMiss, why)
 })
 
-test("a roster alias can still page its own view but cannot certify a new roster", async t => {
+test("a roster alias proves the history it named, never the roster that replaced it", async t => {
   const f = fixture(t)
   const first = await f.read({ ...head, prefix: true })
   assert.ok(first.prefix)
   const token = first.prefix.token
   f.view.nativeAgents = { agents: [], limited: true }
   const correlation = randomUUID()
-  assert.equal((await f.read({ ...head, prefix: token }, correlation)).prefix, undefined)
-  assert.equal(f.lines.find(line => line.correlationId === correlation)?.proofMiss, "roster-replaced")
+  const renamed = await f.read({ ...head, prefix: token }, correlation)
+  assert.equal(renamed.prefix?.prior, token)
+  assert.notEqual(renamed.prefix?.token, token)
+  assert.equal(JSON.parse(renamed.data).nativeAgents.limited, true, "the page itself brings the new roster")
+  assert.equal(f.lines.find(line => line.correlationId === correlation)?.proofMiss, undefined)
+  // Naming the old view cannot pass for the roster it no longer has.
+  const { epoch, revision } = f.view
+  assert.notEqual(JSON.parse((await f.read({ ...head, epoch, ifCurrent: { token, revision } })).data).kind, "unchanged")
   assert.ok((await f.read({ kind: "earlier", token, before: { blocks: 85, base: 0 } })).data)
 })
