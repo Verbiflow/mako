@@ -576,7 +576,8 @@ doesn't parse is found by its first try rather than before it.
 
 **A script that can't run isn't "not yet".** A program that isn't there, a try over its 30 s and a script killed by a
 signal are errors: in the first try the wait is refused with it, and three in a row later wake the Thread with it,
-whatever else the wait names.
+whatever else the wait names. `cmd` exits 1 for a missing program, as for any "no", so there its English words tell the
+two apart, and a Windows in another language tries such a script until its wait ends.
 
 **Access.** A script never has more than a command of the Thread's shell would. On full access it runs. On a tier that
 asks, nothing runs until the person allows the exact command (`AgentAskWant`'s `command`, above the composer and in the
@@ -595,9 +596,26 @@ ask to wait on first. A condition there needs full access, since each try would 
 device whose Mako starts again forgets its commands, and one that can't be reached for ten minutes is given up on: both
 wake the Thread saying so.
 
-**Woken once.** These commands are Mako's own, outside the harness, so no harness reports them too. A command the agent
-starts in the background with its harness's own tool wakes it as that harness does (`docs/providers.md`); it isn't one to
-`wait` on.
+**Run once, woken once.** These commands are Mako's own, outside the harness, so no harness reports them too. A command
+that already runs isn't started again: one a wait of the Thread's runs is waited on, and one in the agent's own shell
+(a call of this turn still going, or what its harness keeps in the background) is refused, saying so. Codex's models
+start a long command in their shell first and then name it to `wait`, which ran it twice.
+
+A command left running by the harness's own tool wakes its agent only on some harnesses. Measured on the pinned builds
+(`scripts/prove-wait-scripts-live.ts`), as the turns one finished command woke its agent for:
+
+| | Mako's `{run}` | the harness's own | its own beside a guessed time | its own beside `{passes}` |
+| --- | --- | --- | --- | --- |
+| Claude Code, Grok, OpenCode | 1 | 1 | 1 | 2 |
+| Antigravity | 1 | 1, in the turn it holds open | 2 | 2 |
+| Codex, Devin | 1 | 0 | 1 | 1 |
+
+A time guessed for such work ("Waiting for the tests") ends as the harness starts its own turn on a background command
+that ended (`turnStarted`), so that command wakes its agent once; its answer says it will. A time that names no work
+stays, and so does a wait on something named, which is an event of its own. Antigravity starts no turn there, so
+nothing says the guess is over, and it isn't ended on one: a wait ended wrongly is a wake lost.
+
+`scripts/prove-wait-choice-live.ts` shows what real models reach for with neither told of `wait`.
 
 `test-wait-runs.ts` and `test-wait-scripts.ts` (in `test:turn-waits`) hold all this on real processes, and the first
 runs on Windows with the host's Windows proof.
