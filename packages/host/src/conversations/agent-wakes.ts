@@ -119,6 +119,11 @@ function asksNothing(notice: Notice): boolean {
   return report.status === "done" && !report.question?.trim() && !notice.decision && !notice.settledOnly && !notice.reply && !notice.quiet && !notice.unanswered && !notice.collision && !notice.scopeDrift
 }
 
+/** A Fin's own result or question, which ends a turn wait on that Fin; never progress, a reply, or a notice Mako makes itself. */
+function endsTurn(notice: Notice): boolean {
+  return notice.report.status !== "progress" && !notice.reply && !notice.quiet && !notice.unanswered && !notice.collision && !notice.scopeDrift
+}
+
 /**
  * The Apex's side of a report (6.6): a producer into the Apex's own queue,
  * which keeps every digest durably, sends it once and in order, and retries
@@ -399,9 +404,10 @@ export class AgentWakes {
     const leftOver = notices.filter((notice) => this.leftOvers.delete(notice.id)).length > 0
     // A result a `wait` start still waits on is that call's to answer, a moment from now, which takes it back from the
     // digest (`withdraw`): held `RESULT_COALESCE_MS` so it doesn't also wake a Session of the Apex that is idle.
-    // A result a turn wait ends with is that wait's note's to carry, queued in the same step as the report: held
-    // `RESULT_COALESCE_MS` too, so the note takes it along as one turn rather than the two going one after the other.
-    const awaited = notices.some((notice) => (notice.settledOnly && this.deps.awaited?.(notice)) || (asksNothing(notice) && this.need(conversation, notice) === "its wait ends"))
+    // What a turn wait ends with is that wait's note's to carry, queued in the same step as the report: it waits for the
+    // note, which takes it along the moment it's queued, as one turn. `RESULT_COALESCE_MS` is only the most it waits if
+    // no note comes. A failure or a question went ahead of its note before, and the note was a second turn saying it again.
+    const awaited = notices.some((notice) => (notice.settledOnly ? this.deps.awaited?.(notice) === true : endsTurn(notice) && this.need(conversation, notice) === "its wait ends"))
     // An Apex on its way to another harness, its own run out, hears it there: sent at once, it meets the limit it is
     // leaving, and that knock stops the move.
     const moving = ready === "idle" && this.deps.moving?.(conversation) === true
