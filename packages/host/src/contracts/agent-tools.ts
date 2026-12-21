@@ -1035,7 +1035,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
       name: "agents_start",
       description: START,
       fields: {
-        brief: `All it knows of this work. Always: objective (what and why, the person's own words where they set the requirement) and doneWhen (the checks that say it's done). When it applies, in objective: where things stand (base commit, PR, what landed or is about to), inputs by path, traps of the environment, and which ${FIN_WORD} owns what it meets. boundaries: what not to touch, and the person's standing rules for the work. packet: goal, decisions, rejected alternatives, patterns, sourceRef (inherited by its own ${FIN_WORD}s). output: what its report carries. Name files, commits and Threads, don't paste them. Mako adds the person's message, your other ${FIN_WORD}s and the shared notes.`,
+        brief: `objective (what and why, where things stand, inputs by path, which ${FIN_WORD} owns what it meets), doneWhen (the checks that say it's done), boundaries (what not to touch, the person's standing rules), output (what its report carries), packet (goal, decisions, rejected alternatives, patterns, sourceRef: inherited by its own ${FIN_WORD}s). Name files, commits and Threads, don't paste them. Mako adds the person's message, your other ${FIN_WORD}s and the shared notes.`,
         name: `Short, unique among your ${FIN_WORD}s.`,
         harness: "A harness id: claude, codex, cursor, grok, opencode, devin or antigravity. Absent: yours. One at its limit is refused, naming what has room.",
         model: "Only from the person's words or a rule, by id or name (\"opus 5.5\"). Absent: their default there.",
@@ -1227,7 +1227,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
       fields: {
         to: `fin:<name> or a ${FIN_WORD}'s Thread ID; apex:<name or handle>; thread:<handle>.`,
         forward: `true: pass on the person's message this turn answers, as their words (to a ${FIN_WORD}).`,
-        text: `Your own words: beneath the person's with forward, else the whole message: what changed, why, and what that changes in its work, naming commits and paths instead of pasting. To an ${APEX_WORD} or a thread:, at most 4,000 characters.`,
+        text: `Your own words: beneath the person's with forward, else the whole message. To an ${APEX_WORD} or a thread:, at most 4,000 characters.`,
         deliver: `For a working ${FIN_WORD}: queue (default) after its turn, steer when it changes what it's doing now, interrupt when what it's running is wrong. For an ${APEX_WORD} or a thread:, queue, or steer with why.`,
         kind: `For an ${APEX_WORD} or named Thread, ask (default), a question only it can answer, whose answer wakes you once; handoff, work its description covers and yours doesn't, with everything it needs and the task's reference; fyi, news that changes its work, waking nobody.`,
         re: "The m:… ID of a message this answers later; your turn's reply answers by itself.",

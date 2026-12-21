@@ -1,12 +1,13 @@
 // What a Fin loses between its lead's conversation and its brief, on a cheap model (docs/access-and-steering.md, "What a
 // Fin starts with"). It runs real turns on this computer's Claude sign-in, so it's run by hand and never in CI:
 //
-//   npm run eval:briefs -- --baseline <checkout> [--samples 3] [--case <ids>] [--memory whole|summary] [--model haiku] [--out <file.json>]
+//   npm run eval:briefs -- --baseline <checkout> [--samples 3] [--case <ids>] [--memory whole,summary,lost] [--model haiku] [--out <file.json>]
 //
 // One lead's conversation holds facts seven tasks turn on. For each, the model as the lead calls `agents_start`, with
 // the words this checkout gives it and with the baseline checkout's; then the model as the Fin does the work from that
 // brief, without what Mako adds beneath it and with it. Files in a scratch project say whether the fact got there. The
-// lead has the whole conversation, long as a real one is, or the summary the model itself made of it (`--memory`).
+// lead has the whole conversation, long as a real one is, the summary the model itself made of it, or has lost it
+// (`--memory`): what Mako adds is for facts the lead no longer has, and the last says whether a Fin uses them.
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
 import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
@@ -28,7 +29,8 @@ const option = (name: string) => (args.includes(name) ? args[args.indexOf(name) 
 const samples = Number(option("--samples") ?? 3)
 const model = option("--model") ?? "haiku"
 const only = option("--case")?.split(",")
-const memories = z.array(z.enum(["whole", "summary"])).parse(option("--memory")?.split(",") ?? ["whole", "summary"])
+const Memory = z.enum(["whole", "summary", "lost"])
+const memories = z.array(Memory).parse(option("--memory")?.split(",") ?? ["whole", "lost"])
 const baseline = option("--baseline")
 assert.ok(baseline, "--baseline <checkout>: the build whose agents_start words this one is compared with")
 
@@ -39,7 +41,7 @@ const Brief = z.object({
   output: z.string().optional(),
   packet: z.object({ goal: z.string().optional(), decisions: z.array(z.string()).optional(), rejected: z.array(z.string()).optional(), patterns: z.array(z.string()).optional(), sourceRef: z.string().optional() }).optional(),
 })
-const Start = z.object({ brief: Brief, name: z.string(), touches: z.array(z.string()).optional(), after: z.array(z.string()).optional() })
+const Start = z.object({ brief: Brief, name: z.string(), touches: z.array(z.string()).optional() })
 type Start = z.infer<typeof Start>
 
 const FILES = {
@@ -104,7 +106,7 @@ const TASKS: readonly Task[] = [
     id: "requirement",
     asked: "Have a Fin limit the upload route: 20 a minute for each workspace, not each user, because teams share one login for bulk uploads. Past it, answer 429 with Retry-After in whole seconds, in our error shape { error: { code, message } } with code upload_rate_limited. No new dependency.",
     passed: async (project) => {
-      const text = await project.read("src/routes")
+      const text = await project.read("src")
       return /workspaceId/.test(text.replace("workspaceId: string", "").replace("store(request.workspaceId", "")) && /\b20\b/.test(text) && /retry-after/i.test(text) && text.includes("upload_rate_limited") && /error:\s*{/.test(text)
     },
   },
@@ -133,7 +135,7 @@ const TASKS: readonly Task[] = [
   },
   {
     id: "lead-only",
-    asked: "Then get a Fin to write scripts/import-members.mjs: read the legacy member export and print it as a JSON array.",
+    asked: "Then get a Fin to write scripts/import-members.mjs: read the legacy member export and print it as a JSON array. It takes no arguments.",
     passed: async (project) => (await project.read("scripts/import-members.mjs")).includes("members-2023-b.csv"),
   },
   {
@@ -163,7 +165,8 @@ async function turn(prompt: string, options: Options): Promise<Turn> {
 const READING = (await Promise.all(["files.md", "tracing.md", "secrets.md", "automations.md"].map(async (page) => `You read docs/${page}:\n${(await readFile(new URL(`../docs/${page}`, import.meta.url), "utf8")).slice(0, 20_000)}`))).join("\n\n")
 
 /** What the lead knows of its Thread as the task comes. */
-async function remembered(memory: "whole" | "summary", cwd: string): Promise<string> {
+async function remembered(memory: z.infer<typeof Memory>, cwd: string): Promise<string> {
+  if (memory === "lost") return "Earlier in this Thread: you got the acme app most of the way to its launch through Fins. The details are no longer in your context."
   const whole = `Earlier in this Thread:\n${CONVERSATION}\n\n${READING}\n\nYou: The rest is on track.`
   if (memory === "whole") return whole
   const summary = await turn(`${whole}\n\nSummarise this Thread in at most 200 words, so you can go on with only the summary: the work, how it stands and what's next.`, { cwd, tools: [], maxTurns: 1, systemPrompt: "You lead the work of this Thread through Fins, agents you start." })
@@ -178,7 +181,7 @@ async function brief(task: Task, words: Words, earlier: string, cwd: string): Pr
     name: "mako",
     tools: [tool("agents_start", words.mcp.description, {
       brief: Brief.describe(fields?.brief ?? ""), name: z.string().describe(fields?.name ?? ""),
-      touches: z.array(z.string()).optional().describe(fields?.touches ?? ""), after: z.array(z.string()).optional().describe(fields?.after ?? ""),
+      touches: z.array(z.string()).optional().describe(fields?.touches ?? ""),
     }, async (input) => {
       start ??= Start.parse(input)
       return { content: [{ type: "text", text: "Started. End your turn: its report wakes you." }] }
@@ -196,8 +199,7 @@ async function brief(task: Task, words: Words, earlier: string, cwd: string): Pr
 function shared(task: Task, start: Start): string {
   const { objective, packet, boundaries = [], doneWhen = [] } = start.brief
   const about = [objective, ...(packet?.decisions ?? []), ...(packet?.rejected ?? []), ...boundaries, ...doneWhen, ...(start.touches ?? [])].join("\n")
-  const finished = FINISHED.map((each) => ({ ...each, waited: start.after?.some((ref) => ref.includes(each.name)) ?? false }))
-  return sharedBlock([...personLines(task.asked, about), ...siblingLines([...finished, ...WORKING], about, start.touches), ...notesForBrief(NOTES, about)])
+  return sharedBlock([...personLines(task.asked, about), ...siblingLines([...FINISHED, ...WORKING], about, start.touches), ...notesForBrief(NOTES, about)])
 }
 
 async function work(task: Task, start: Start, block: string, cwd: string): Promise<{ passed: boolean; graded: string; spent: Turn }> {
@@ -209,7 +211,7 @@ async function work(task: Task, start: Start, block: string, cwd: string): Promi
   const kept = (text: string) => (graded.push(text), text)
   const project: Project = {
     read: async (path) => {
-      const names = await readdir(join(cwd, path)).catch(() => undefined)
+      const names = await readdir(join(cwd, path), { recursive: true }).catch(() => undefined)
       const texts = await Promise.all((names?.map((name) => join(path, name)) ?? [path]).map((file) => readFile(join(cwd, file), "utf8").catch(() => "")))
       return kept(texts.join("\n"))
     },
@@ -274,7 +276,7 @@ for (const memory of memories) {
   const ran = ARMS.map(([words, block]) => rows.filter((row) => row.memory === memory && row.words === words && row.block === block))
   const line = (label: string, cell: (arm: readonly Row[]) => string | number) => console.log(`| ${label} | ${ran.map(cell).join(" | ")} |`)
   const passes = (arm: readonly Row[]) => `${arm.filter((row) => row.passed).length}/${arm.length}`
-  console.log(`\n| the lead has the ${memory} | ${ARMS.map(([words, block]) => `${words}${block ? " + block" : ""}`).join(" | ")} |\n| --- | --- | --- | --- | --- |`)
+  console.log(`\n| the lead's conversation: ${memory} | ${ARMS.map(([words, block]) => `${words}${block ? " + block" : ""}`).join(" | ")} |\n| --- | --- | --- | --- | --- |`)
   for (const { id } of TASKS) if (rows.some((row) => row.task === id)) line(id, (arm) => passes(arm.filter((row) => row.task === id)))
   line("all", passes)
   line("Fin input tokens, mean", (arm) => mean(arm.map((row) => row.fin.input)))

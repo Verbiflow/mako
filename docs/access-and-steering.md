@@ -435,9 +435,8 @@ the lead already held (an input's path, the wrong base, a trap of the environmen
 403 briefs for Fins that edit had no `doneWhen`; 28% of all boundary lines were an earlier brief's, word for word. So
 Mako supplies what it already knows, and asks the lead only for what it can't:
 
-- **The brief's field** (`agents_start`, `brief`) says what's always needed (the objective, with why and the person's
-  own words, and `doneWhen`) and what to add when it applies, and to name files, commits and Threads rather than paste
-  them.
+- **The brief's field** (`agents_start`, `brief`) names what belongs in each part, and to name files, commits and
+  Threads rather than paste them. It stays short: longer guidance changed no result when measured (below).
 - **Beneath the brief** (`sharedBlock` in `contracts/shared-notes.ts`), one bounded block: the person's message the
   start came from unless the brief quotes it (`personLines`), what the Fins it waited for (`after`) found and up to two others whose recent result bears on it, up to five
   Fins at work beside it with their branches and paths, nearest first (`siblingLines`), and the shared notes that share
