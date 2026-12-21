@@ -1326,7 +1326,7 @@ export class RemoteControl {
         jobs!.delete(job)
         continue
       }
-      work.push({ key: `job:${job}`, words: `\`${clip(started.cmd, 80)}\` on ${started.device} (its job's wait() follows it to its end)` })
+      work.push({ key: `job:${job}`, words: `\`${clip(started.cmd, 80)}\` on ${started.device} (wait on {job: "${job}", device: "${started.device}"})` })
     }
     if (jobs && !jobs.size) this.#started.delete(conversationId)
     return work

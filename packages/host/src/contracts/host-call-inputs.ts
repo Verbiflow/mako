@@ -6130,6 +6130,18 @@ const inputs = {
                 target: z.string().optional(),
               }),
               z.object({ device: z.string(), ask: z.string() }),
+              z.object({
+                run: z.string(),
+                cwd: z.string().optional(),
+                device: z.string().optional(),
+              }),
+              z.object({ job: z.string(), device: z.string().optional() }),
+              z.object({
+                passes: z.string(),
+                every: z.number().optional(),
+                cwd: z.string().optional(),
+                device: z.string().optional(),
+              }),
             ])
           )
           .optional(),

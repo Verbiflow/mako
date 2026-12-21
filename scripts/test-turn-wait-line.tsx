@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { TurnWaitLineView, WaitLine } from "../src/components/viewer/turn-wait-line"
 import { acpStore, type LiveAcpConversation } from "../src/state/acp"
 import { waitLineWords, waitUntilWords } from "../src/state/turn-wait-line"
-import type { TurnWaitLine } from "@mako/host/contracts/turn-waits"
+import { turnWaitLine, type TurnWaitLine } from "@mako/host/contracts/turn-waits"
 
 const zone = "America/Los_Angeles"
 // Mon 2026-11-16 10:00 in Los Angeles.
@@ -30,6 +30,16 @@ assert.match(drawn, /data-turn-wait-item="pending"[^>]*>.*fin:docs/, "one still 
 assert.match(drawn, /Wakes when all are met/)
 assert.equal(drawn.match(/<button/g)?.length, 1, "one action")
 assert.match(drawn, /data-turn-wait-stop[^>]*>Stop waiting</, "Stop waiting")
+// A command and a condition, in the person's words: what runs, where, and what has to pass.
+const scripted = turnWaitLine({
+  id: "w3", thread: "t1", conversation: "c1", description: "Waiting for the build", returnWhen: "any", createdAt: now, met: {}, state: "armed",
+  items: [
+    { kind: "process", job: "j1", command: "npm run build", device: "Studio PC" },
+    { kind: "condition", script: "curl -sf https://example.com/health", said: "curl -sf https://example.com/health", every: 5 },
+  ],
+})
+assert.deepEqual(scripted?.items.map((item) => item.words), ["npm run build on Studio PC", "until “curl -sf https://example.com/health” passes"])
+assert.match(renderToStaticMarkup(<WaitLine conversation="c1" line={scripted!} />), /Stop waiting<[^]*npm run build on Studio PC[^]*until “curl/)
 const timeOnly = renderToStaticMarkup(<WaitLine conversation="c1" line={{ wait: "w2", description: "Waiting overnight", items: [], returnWhen: "any", endsBy: now + 3600_000 }} />)
 assert.doesNotMatch(timeOnly, /data-turn-wait-item/, "a wait on a time alone lists nothing")
 assert.match(timeOnly, /Waiting overnight · until /)

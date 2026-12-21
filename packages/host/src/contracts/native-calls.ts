@@ -534,7 +534,7 @@ function loopMessage(line: ShellLine, n: ToolNames): string {
   if (programs.includes("gh"))
     return `${head} Call ${pullWait(n, linePull(line.segments))} and end your turn: Mako wakes you when its checks settle.`
   if (programs.includes("curl") || programs.includes("wget")) return `${head} Call ${exactCall(n, "app_status")} once: it says whether each process is up, and ${exactCall(n, "app_start")} waits for them to be ready.`
-  return `${head} Call ${exactCall(n, "wait", { seconds: 300 })} and end your turn, or name what you wait on in its on: a Fin (${exactCall(n, "wait", { on: [{ fin: "<name>" }] })}) or a pull request's checks.`
+  return `${head} Call ${exactCall(n, "wait", { on: [{ passes: "<what the loop checks>" }] })} and end your turn: Mako tries it until it exits 0 and wakes you. Its on also takes a command to its end ({run}), a Fin or a pull request's checks.`
 }
 
 /** A sleep before reading a pull request's or a run's state: the wait that ends on it instead. */
@@ -640,11 +640,11 @@ function segmentFinding(thread: CallThread, segment: ShellSegment, line: ShellLi
   if (thread.builds && thread.builds.holders.length >= thread.builds.slots && heavySuite(program, argv.slice(1)))
     return { kind: "warn", family: "build", rule: "build-slots-full", message: `Every build slot on this machine is in use (${thread.builds.holders.join("; ")}), so a suite run now runs beside them and slows every Fin here. ${n("app_check")} waits its turn for one and starts the moment one frees.` }
   if (segment.background && program !== "sleep" && !line.loop)
-    return { kind: "warn", family: "background", rule: "background", message: `Work left running past your turn is nobody's to stop or read. ${exactCall(n, "app_start")} runs the project's app, and ${n("agents_start")} runs work the person can open and that reports back.` }
+    return { kind: "warn", family: "background", rule: "background", message: `Work left running past your turn is nobody's to stop or read. ${exactCall(n, "app_start")} runs the project's app, ${exactCall(n, "wait", { on: [{ run: "<command>" }] })} runs a command to its end and wakes you with its output, and ${n("agents_start")} runs work the person can open and that reports back.` }
   const seconds = sleepSeconds(argv)
   // In the background it's a timer the harness wakes the agent on, which holds nothing.
   if (seconds !== undefined && seconds >= LONG_SLEEP_S && !line.loop && !segment.background && !timer)
-    return { kind: "deny", family: "polling", rule: "long-sleep", message: `Don't sleep in the foreground: it holds the turn and nobody else can use it. Call ${exactCall(n, "wait", { seconds: Math.round(seconds) })} and end your turn: Mako wakes you then, or sooner on what you name in its on (a Fin, a pull request's checks).` }
+    return { kind: "deny", family: "polling", rule: "long-sleep", message: `Don't sleep in the foreground: it holds the turn and nobody else can use it. Call ${exactCall(n, "wait", { seconds: Math.round(seconds) })} and end your turn: Mako wakes you then. If the time is a guess, name what you wait on in its on instead: {run: "<command>"} to its end, {passes: "<script>"} once it exits 0, a Fin or a pull request's checks.` }
   return undefined
 }
 

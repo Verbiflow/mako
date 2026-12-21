@@ -277,6 +277,12 @@ export interface WorldOptions {
   watchCheck?: AgentsDeps["watchCheck"]
   /** The person's answer on a device to a call that waits for it (`AgentsDeps.watchDeviceAsk`): a stub. */
   watchDeviceAsk?: AgentsDeps["watchDeviceAsk"]
+  /** What runs a wait's commands and scripts here, on another device, and asks the person first (`WaitScripts`). */
+  waitRuns?: AgentsDeps["waitRuns"]
+  deviceCall?: AgentsDeps["deviceCall"]
+  /** Each harness says the access its session runs on, as a real one's does, and takes a change of it. */
+  saysMode?: true
+  commandAsk?: AgentsDeps["commandAsk"]
   /** The conversation's app checks under way (`AgentsDeps.checksUnderWay`): a stub. */
   checksUnderWay?: AgentsDeps["checksUnderWay"]
   /** How this host reaches the person's other devices (`AgentsDeps.away`): with it, a Fin can be placed on one. */
@@ -429,6 +435,7 @@ export class AgentsWorld {
       threads: this.store,
       agents: () => this.agents,
       settled: (id) => this.agents?.moved(id),
+      turnStarted: (id) => this.agents?.turnStarted(id),
       ...(this.options.restoreWorktree && { restoreWorktree: (id: string, cwd: string) => (existsSync(cwd) ? undefined : this.options.restoreWorktree?.(id, cwd)?.then(() => undefined)) }),
       autoContinueDelayMs: this.options.autoContinueDelayMs ?? 10,
       ...(this.options.conversationMemory && { conversationMemory: this.options.conversationMemory }),
@@ -529,6 +536,9 @@ export class AgentsWorld {
       ...(this.options.readPull && { readPull: this.options.readPull }),
       ...(this.options.watchCheck && { watchCheck: this.options.watchCheck }),
       ...(this.options.watchDeviceAsk && { watchDeviceAsk: this.options.watchDeviceAsk }),
+      ...(this.options.waitRuns && { waitRuns: this.options.waitRuns }),
+      ...(this.options.deviceCall && { deviceCall: this.options.deviceCall }),
+      ...(this.options.commandAsk && { commandAsk: this.options.commandAsk }),
       ...(this.options.checksUnderWay && { checksUnderWay: this.options.checksUnderWay }),
       ...(this.options.now && { now: this.options.now }),
       ...(this.options.changedFiles && { changedFiles: this.options.changedFiles }),
@@ -826,6 +836,7 @@ export class AgentsWorld {
         if (launched) started.executionContext = launchContext("scripted", { kind: "unavailable", reason: "Scripted model" }, { name: launched.account.name })
         // A harness that goes on in another folder says the folder it was started in.
         if (this.options.elsewhere || this.options.inStartedFolder) started.cwd = _cwd
+        if (this.options.saysMode && options.modeId) started.currentMode = options.modeId
         return state(options.conversationId, started)
       },
       prompt: async (binding, text, _attachments, settings, dispatch) => {
@@ -893,8 +904,10 @@ export class AgentsWorld {
       close: async (id) => {
         await this.options.closing?.(id, harness)
       },
-      setMode: async (id) => {
+      setMode: async (id, modeId) => {
         await this.options.launching?.(id)
+        const session = this.options.saysMode && this.live.snapshot(this.live.ownerOf(id))?.session
+        if (session) this.emits.get(id)?.({ type: "live-session", session: { ...session, id, currentMode: modeId } })
       },
     }
   }

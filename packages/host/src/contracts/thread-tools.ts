@@ -209,9 +209,14 @@ export type AutomationActResult =
 
 /**
  * One thing a turn waits on, as the agent names it: a Fin of this Thread, a pull request until checks, review or merge,
- * this Thread's app check under way, or the person's answer on a device to a call that waits for it.
+ * this Thread's app check under way, the person's answer on a device to a call that waits for it, a command (`run`
+ * starts it; `job` names one already running), or a script that's true once it exits 0. `device` runs a command or a
+ * script on another of the person's devices.
  */
-type TurnWaitOn = { fin: string } | { pull: string; until?: "checks" | "review" | "merge" } | { check: "quick" | "full"; target?: string } | { device: string; ask: string }
+export type TurnWaitOn = { fin: string } | { pull: string; until?: "checks" | "review" | "merge" } | { check: "quick" | "full"; target?: string } | { device: string; ask: string } | TurnWaitScript
+
+/** What a wait runs, or follows: a shell command or a script, in the Thread's folder unless `cwd` says another. */
+export type TurnWaitScript = { run: string; cwd?: string; device?: string } | { job: string; device?: string } | { passes: string; every?: number; cwd?: string; device?: string }
 
 /**
  * A turn's wait (`contracts/turn-waits.ts`): start one, cancel it, or read it. A start names what it waits on, a time
@@ -238,9 +243,12 @@ export interface TurnWaitInput {
 export type TurnWaitResult =
   | { outcome: "armed"; wait: string; waitsOn: string[]; endsBy?: string; replaced?: string[]; notWaitedOn?: string[]; next: string }
   | { outcome: "already-done"; met: string[]; next: string }
-  | { outcome: "cancelled"; wait?: string }
+  /** A Thread whose access asks before a command: the person allows it, then it runs and the wait is armed. */
+  | { outcome: "asked"; ask: string; next: string }
+  /** `stopped`: the commands the wait had started, which end with it. */
+  | { outcome: "cancelled"; wait?: string; stopped?: string[] }
   | { outcome: "listed"; wait?: { id: string; description: string; waitsOn: { what: string; met: boolean }[]; returnWhen: "any" | "all"; endsBy?: string } }
-  | { refused: "unavailable" | "no-thread" | "not-yours" | "never" | "too-long" | "invalid" | "unknown-fin"; why: string }
+  | { refused: "unavailable" | "no-thread" | "not-yours" | "never" | "too-long" | "invalid" | "unknown-fin" | "access" | "failed"; why: string }
 
 /** What the MCP door shows the model of an operation; its input schema is the host call's. */
 export interface ThreadToolDefinition {
@@ -448,7 +456,8 @@ const WAIT_TOOL: ThreadToolDefinition = {
   mcp: {
     name: "wait",
     description: [
-      "Wait for Fins, pull requests, app checks, device answers or a time. Only start requires a description. Supply events in on, a deadline or both.",
+      "Wait for Fins, pull requests, app checks, device answers, a command, a condition or a time. Only start requires a description. Supply events in on, a deadline or both.",
+      "Never guess how long a test, build or job takes: {run} starts it and wakes you as it ends (don't start it in your shell too), and {passes} wakes you once a script exits 0.",
       "Set seconds or at (ISO time) for a deadline within 7 days. Replaces any prior wait. Defaults to the first event unless returnWhen is all.",
       "If armed, end your turn. Mako wakes you. If already done, continue now. Never poll or sleep.",
       "A Fin not at work is left out of a wait on other things. For a finished Fin use agents_read. For a report due in seconds use agents_wait.",
@@ -456,7 +465,7 @@ const WAIT_TOOL: ThreadToolDefinition = {
     fields: {
       action: "start (the default), cancel or list.",
       description: "Required to start. Give 5 to 10 words the person reads while it waits, \"Waiting for CI on #412\".",
-      on: "start: what to wait on, up to 16: {fin: name}; {pull: \"owner/name#412\", until: checks|review|merge}; {check: quick|full} for an app_check left running; {device, ask} for the person's answer on a device.",
+      on: "start: what to wait on, up to 16: {fin: name}; {pull: \"owner/name#412\", until: checks|review|merge}; {check: quick|full} for an app_check left running; {device, ask} for the person's answer on a device; {run: \"npm test\"}, answered with its exit code and output; {job} for one already running; {passes: \"curl -sf localhost:3000\"}, tried every 2 s unless every says. run and passes take cwd and device, and run with this Thread's access, in sh (cmd on Windows).",
       seconds: "start: how long to wait, at most 604800 (7 days); with on, the longest. Or at, as an ISO time.",
       at: "start: an ISO time to wake at, within 7 days; not with seconds.",
       returnWhen: "start: any (the default) or all.",
@@ -613,7 +622,18 @@ export const THREAD_TOOLS: readonly ThreadToolDefinition[] = [THREAD_MOVE_TOOL, 
 export const AFTER_WAIT = {
   armed: "End your turn now: Mako wakes this Thread with a note when the wait is over. Don't poll or sleep meanwhile.",
   alreadyDone: "Everything it names is done already: go on in this turn.",
+  asked: "Asked the person to allow it: nothing has run. End your turn: once they allow it, Mako runs it and wakes you when it's over, and it tells you if they don't.",
+  /** A wait on a time alone, whose words name something that ends by itself: the guess it makes needless, next time. */
+  guessed: "End your turn now: Mako wakes this Thread at that time. If your harness wakes you sooner for a background command that ended, this wait ends too. Next time wait on the work, not a guessed time: on: [{run: \"npm test\"}] wakes you as it ends, and {passes: \"test -f done\"} once a script exits 0.",
 } as const
+
+/** Words of a wait on a time alone that say it guesses when a command, a build or a job will be over. */
+const GUESSED_WORK = /\b(?:tests?|suites?|specs?|builds?|compil\w*|lint\w*|type-?checks?|bench\w*|installs?|downloads?|uploads?|deploys?|deployments?|migrations?|scripts?|commands?|process(?:es)?|jobs?|server|npm|npx|pnpm|yarn|bun|cargo|make|docker|pytest|gradle|xcodebuild|vitest|playwright)\b/i
+
+/** Whether a wait on a time alone names work it could wait on instead (`AFTER_WAIT.guessed`). */
+export function guessesWork(description: string): boolean {
+  return GUESSED_WORK.test(description)
+}
 
 /** What an answer tells an agent to do next. */
 export const AFTER_ACT = {

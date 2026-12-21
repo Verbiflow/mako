@@ -47,6 +47,9 @@ export async function pointAt(harness: string, sandbox: Sandbox, url: string, en
     case "devin":
       await mkdir(join(sandbox.home, ".config", "devin"), { recursive: true })
       await writeFile(join(sandbox.home, ".config", "devin", "config.json"), JSON.stringify({ auto_update: false }))
+      // Its own sign-in's file: a host runs the default account on that alone, whatever key its environment holds (`accountEnv`).
+      await mkdir(join(sandbox.home, ".local", "share", "devin"), { recursive: true, mode: 0o700 })
+      await writeFile(join(sandbox.home, ".local", "share", "devin", "credentials.toml"), `windsurf_api_key = "${key}"\napi_server_url = "${url}"\n`, { mode: 0o600 })
       if (process.env.DEVIN_CLI_PATH) env.DEVIN_CLI_PATH = process.env.DEVIN_CLI_PATH
       Object.assign(env, { WINDSURF_API_KEY: key, WINDSURF_API_SERVER_URL: url, DEVIN_API_URL: url, WINDSURF_WEBSITE_URL: url, DEVIN_WEBAPP_URL: url })
       return
