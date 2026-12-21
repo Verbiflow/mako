@@ -12,7 +12,7 @@ import { CodexProvider } from "../dist/providers/codex.js"
 import { CursorProvider } from "../dist/providers/cursor.js"
 import { OpenCodeProvider } from "../dist/providers/opencode.js"
 import { NativeStores } from "../dist/read-only-sqlite.js"
-import { statRecord } from "../dist/record-files.js"
+import { currentRecordPath, findRecordPath, statRecord } from "../dist/record-files.js"
 
 // Each harness's `storage` declares how its records are kept. Every declared
 // answer has a proof: here, against a store built for it, or in the test
@@ -100,6 +100,11 @@ try {
     await writeFile(`${plain}.zst`, zstd(jsonl([meta(thread(3)), ...turn("A stale copy", "Stale.")])))
 
     for (const path of [sized, unsized]) assert.equal((await statRecord(path)).bytes, Buffer.byteLength(body), `${path} sizes in plain bytes, with or without a content size`)
+    // Where a record is now, by either of its names, on the thread and off it.
+    for (const [asked, found] of [[sized.slice(0, -4), sized], [sized, sized], [plain, plain], [`${plain}.gone`, undefined], [day, undefined]]) {
+      assert.equal(await findRecordPath(asked), found)
+      assert.equal(currentRecordPath(asked), found)
+    }
     const files = await listed()
     assert.ok(files.has(sized) && files.has(unsized) && files.has(plain), "compressed rollouts list, archived ones too")
     assert.ok(!files.has(`${plain}.zst`), "a rollout in both encodings lists once, from the plain file Codex restored")

@@ -15,7 +15,7 @@
  */
 
 import { createReadStream, statSync, type Stats } from "node:fs"
-import { open, type FileHandle } from "node:fs/promises"
+import { open, stat, type FileHandle } from "node:fs/promises"
 import { dirname, isAbsolute, join, relative, sep } from "node:path"
 import { createZstdDecompress } from "node:zlib"
 import { frameHeader } from "./zstd-frames.js"
@@ -49,6 +49,14 @@ export function recordFilePath(sessionPath: string, record: RecordRef): string {
 export function currentRecordPath(path: string): string | undefined {
   const other = encodedRecordPath(path, recordEncoding(path) === "plain" ? "zstd" : "plain")
   return [path, other].find((file) => statSync(file, { throwIfNoEntry: false })?.isFile())
+}
+
+/** `currentRecordPath`, off the thread: on a machine short of memory one stat has taken 7.8 s. */
+export async function findRecordPath(path: string): Promise<string | undefined> {
+  const isFile = (file: string) => stat(file).then((info) => info.isFile(), () => false)
+  if (await isFile(path)) return path
+  const other = encodedRecordPath(path, recordEncoding(path) === "plain" ? "zstd" : "plain")
+  return await isFile(other) ? other : undefined
 }
 
 function ownFile(sessionPath: string): string {
