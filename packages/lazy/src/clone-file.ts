@@ -1,6 +1,7 @@
 import { execFile, execFileSync } from "node:child_process"
 import { constants, copyFileSync, existsSync, lstatSync, rmSync, statSync, utimesSync } from "node:fs"
-import { copyFile, cp, lstat, rm, stat, utimes } from "node:fs/promises"
+import * as promises from "node:fs/promises"
+import { copyFile, lstat, rm, stat, utimes } from "node:fs/promises"
 import { promisify } from "node:util"
 import { onMac } from "./platform.js"
 
@@ -57,16 +58,19 @@ export function cloneFileSync(from: string, to: string): void {
   copyFileSync(from, to, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL)
 }
 
-/** Copies the folder at `from`, links as they are, to `to`, where nothing is yet. */
-export async function cloneFolder(from: string, to: string): Promise<void> {
+/**
+ * Copies the folder at `from`, links as they are, to `to`, where nothing is yet. `files` does what `cp` can't: an
+ * Electron process copying an app gives its unpatched file system, which reads an archive as the file it is.
+ */
+export async function cloneFolder(from: string, to: string, files: Pick<typeof promises, "cp" | "rm"> = promises): Promise<void> {
   if (existsSync(to)) throw Object.assign(new Error(`${to} exists already.`), { code: "EEXIST" })
   if (onMac()) {
     try {
       await run("/bin/cp", ["-c", "-R", from, to])
       return
     } catch {
-      await rm(to, { recursive: true, force: true })
+      await files.rm(to, { recursive: true, force: true })
     }
   }
-  await cp(from, to, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE })
+  await files.cp(from, to, { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE })
 }

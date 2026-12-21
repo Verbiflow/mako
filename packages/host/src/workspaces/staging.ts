@@ -1,6 +1,6 @@
-import { constants } from "node:fs"
-import { copyFile, mkdir, open, stat, writeFile } from "node:fs/promises"
+import { mkdir, open, stat, writeFile } from "node:fs/promises"
 import { basename, dirname, join, resolve } from "node:path"
+import { cloneFile } from "@mako/lazy/clone-file"
 import { safeStagedName } from "../base/staged-attachments.js"
 import type { StagedFile } from "../contracts/git-workspace-search.js"
 
@@ -62,7 +62,7 @@ export async function stagePath(dir: string, sourcePath: string): Promise<Staged
   const { target, safe } = stagedTarget(dir, basename(sourcePath))
   // A clone where the volume makes them: no byte of the file is read or written, and its blocks are shared until
   // either copy changes. Elsewhere, and across volumes, an ordinary copy.
-  await copyFile(sourcePath, target, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL)
+  await cloneFile(sourcePath, target)
   const info = await stat(target)
   return { path: target, name: safe, size: info.size }
 }

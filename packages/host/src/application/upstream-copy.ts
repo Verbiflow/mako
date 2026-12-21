@@ -1,6 +1,6 @@
-import { constants } from "node:fs"
 import { lstat } from "node:fs/promises"
 import { join } from "node:path"
+import { cloneFolder } from "@mako/lazy/clone-file"
 import type { Git } from "@mako/git"
 import { physicalFiles } from "../base/physical-files.js"
 
@@ -55,6 +55,6 @@ export async function seedDependencies(source: string, copy: string): Promise<bo
   const files = await physicalFiles()
   if (await lstat(join(copy, "node_modules")).catch(() => null)) return false
   if (!(await lstat(join(source, "node_modules")).catch(() => null))?.isDirectory()) return false
-  await files.cp(join(source, "node_modules"), join(copy, "node_modules"), { recursive: true, verbatimSymlinks: true, mode: constants.COPYFILE_FICLONE })
+  await cloneFolder(join(source, "node_modules"), join(copy, "node_modules"), files)
   return true
 }
