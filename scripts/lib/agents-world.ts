@@ -642,12 +642,22 @@ export class AgentsWorld {
     }
   }
 
-  /** Closes the host as Mako's exit does: running turns are cut short and left for the next host, their scripts never answering. */
-  async close(): Promise<void> {
+  /** Mako's exit up to its last step: running turns are cut short and left for the next host, their scripts never answering. */
+  async startExit(): Promise<void> {
     this.exiting = true
     this.holds.clear()
     this.running.clear()
     await this.live.closeForExit()
+  }
+
+  /** An exit that didn't happen, as an install that failed: this host goes on. */
+  callOffExit(): void {
+    this.exiting = false
+  }
+
+  /** Closes the host as Mako's exit does. */
+  async close(): Promise<void> {
+    await this.startExit()
     await this.live.stop()
     this.agents.dispose()
     this.jobs.stop()

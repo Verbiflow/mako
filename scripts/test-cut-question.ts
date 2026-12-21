@@ -6,7 +6,7 @@ import { join } from "node:path"
 import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
 import { NativeVerificationPendingError } from "@mako/host/contracts/native-verification"
 import { FROM_AGENTS } from "@mako/host/conversations/agent-wakes"
-import { STRANDED_AFTER_MS } from "@mako/host/contracts/turn-continuation"
+import { AUTO_CONTINUE_DELAY_MS, STRANDED_AFTER_MS } from "@mako/host/contracts/turn-continuation"
 import { AgentsWorld, type Script } from "./lib/agents-world.ts"
 
 /**
@@ -18,7 +18,7 @@ import { AgentsWorld, type Script } from "./lib/agents-world.ts"
  * reconnect that first verifies the native turn (`reconcileCut`). Once, the question was written `STRANDED_AFTER_MS`
  * after the cut while that continuation was not yet admitted, or still being verified, and the turn then went on: the
  * question was dropped as stale and no digest ever carried it, a stored report its Apex never heard (`test:orch-crash`'s
- * `lone` failed on it once in six runs on a slow runner). Four endings:
+ * `lone` failed on it once in six runs on a slow runner). Four endings of that, and two of a host that closes itself:
  *
  * - `continued`: the continuation is refused as the host takes the Fin up (a conversation not read in yet, or busy for
  *   that moment, refuses it) and can be admitted by the time the cut is looked at: it is, no question is ever written,
@@ -27,7 +27,11 @@ import { AgentsWorld, type Script } from "./lib/agents-world.ts"
  * - `verified`: the native check can't finish at first (`NativeVerificationPendingError`, tried again soon), then runs
  *   well past `STRANDED_AFTER_MS`, and passes: nothing is asked meanwhile or after, and the turn goes on;
  * - `unverified`: the same, and it fails, so nothing continues the turn: nothing is asked while it ran, and the question
- *   is written once `STRANDED_AFTER_MS` after it settled, and heard in exactly one digest.
+ *   is written once `STRANDED_AFTER_MS` after it settled, and heard in exactly one digest;
+ * - `closing`: the host cuts the turn itself as it closes for an update, and the close outlasts `STRANDED_AFTER_MS`
+ *   (2026-12-21: eight seconds, and the closing host told the Apex that nothing would continue a turn the next host
+ *   continued). Nothing is asked. The install then fails, the turn goes on here, and still nothing is asked;
+ * - `stranded`: the same, but nothing continues it once the exit is called off: the question is written once.
  *
  *   npx tsx scripts/test-cut-question.ts
  */
@@ -59,6 +63,47 @@ async function dyingHost(root: string): Promise<void> {
 }
 
 if (process.argv[2] === "--host") await dyingHost(process.argv[3]!)
+
+/** A host that closes for an update as a Fin works, takes longer over it than the wait before anyone is asked, and then stays. */
+async function closingHost(root: string, ending: "closing" | "stranded"): Promise<void> {
+  const world: AgentsWorld = new AgentsWorld({
+    root, transcripts: true, autoContinueDelayMs: AUTO_CONTINUE_DELAY_MS,
+    script: async (turn) => {
+      if (turn.conversation === apex.conversation) return "Noted."
+      if (turn.text.includes("You're fin:header")) await world.hold(turn.conversation)
+      return "Done with the header."
+    },
+  })
+  const apex = await world.apex("codex")
+  try {
+    const started = await world.agents.start(apex.caller, { brief: { objective: "Review the header." }, harness: "codex", name: "header", clientKey: "header", cwd: root })
+    if ("refused" in started) throw new Error(started.why)
+    const fin = started.conversation!
+    await until("the Fin's turn", () => world.live.snapshot(fin)?.requests.some((request) => request.status === "dispatching") === true, 10_000)
+    const child = world.store.edges().all.find((edge) => edge.name === "header")!.child
+    const questions = () => world.store.reportsOf(child, 0).filter((report) => report.id.includes(":cut:"))
+    await world.startExit()
+    assert.equal(world.live.turnCut(fin), true, `${ending}: the closing host cut the Fin's turn`)
+    // Called off just before the watch's second look: its continuation isn't admitted yet as that look comes.
+    await pause(STRANDED_AFTER_MS * 2 - 500)
+    assert.equal(questions().length, 0, `${ending}: a host that's closing asks nothing about a turn it left for the next`)
+    const calledOff = Date.now()
+    world.callOffExit()
+    if (ending === "closing") {
+      world.live.continueRestarted()
+      await until("the Fin to finish", () => world.store.reportsOf(child, 0).at(-1)?.status === "done", 20_000)
+      await pause(STRANDED_AFTER_MS + 500)
+      assert.equal(questions().length, 0, "nothing is asked about a turn that went on once the exit was called off")
+    } else {
+      await until("the cut question", () => questions().length === 1, STRANDED_AFTER_MS * 2 + 5_000)
+      assert.ok(questions()[0]!.at >= calledOff + STRANDED_AFTER_MS - 50, "the wait counts from when the exit was called off")
+      await pause(STRANDED_AFTER_MS + 500)
+      assert.equal(questions().length, 1, "one question for the one cut")
+    }
+  } finally {
+    await world.close()
+  }
+}
 
 const AVAILABLE: Evidence = { kind: "available", checkpoint: "scripted-record", strategy: "same-session" }
 
@@ -95,13 +140,16 @@ class HeldCheck {
 }
 
 /** Each ending is its own host and world, so `MAKO_CUT_ENDINGS` (comma-separated) runs some, as CI's shards do. */
-const ENDINGS = ["continued", "asked", "verified", "unverified"] as const
+const CRASHED = ["continued", "asked", "verified", "unverified"] as const
+const CLOSED = ["closing", "stranded"] as const
+const ENDINGS = [...CRASHED, ...CLOSED] as const
 const named = process.env.MAKO_CUT_ENDINGS?.split(",").filter(Boolean)
 const unknown = named?.filter((each) => !ENDINGS.some((ending) => ending === each)) ?? []
 if (unknown.length) throw new Error(`MAKO_CUT_ENDINGS names no ending ${unknown.join(", ")}; there are ${ENDINGS.join(", ")}`)
 const base = mkdtempSync(join(tmpdir(), "mako-cut-question-"))
 try {
-  for (const ending of ENDINGS.filter((each) => !named?.length || named.includes(each))) {
+  for (const ending of CLOSED.filter((each) => !named?.length || named.includes(each))) await closingHost(join(base, ending), ending)
+  for (const ending of CRASHED.filter((each) => !named?.length || named.includes(each))) {
     const root = join(base, ending)
     const child = spawn(process.execPath, ["--import", "tsx", import.meta.filename, "--host", root], { stdio: "ignore" })
     const signal = await new Promise<NodeJS.Signals | null>((resolve) => child.once("exit", (_code, killed) => resolve(killed)))
@@ -191,7 +239,7 @@ try {
       await world.close()
     }
   }
-  console.log("cut question: a cut Mako continues is never asked about, even while its native check runs past the wait; one it can't continue is asked about once, counted from when its continuation settled; every stored report reached its Apex exactly once")
+  console.log("cut question: a cut Mako continues is never asked about, even while its native check runs past the wait; one it can't continue is asked about once, counted from when its continuation settled; a closing host asks nothing about the turn it leaves; every stored report reached its Apex exactly once")
 } finally {
   rmSync(base, { recursive: true, force: true })
 }
