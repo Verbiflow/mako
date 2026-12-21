@@ -1,10 +1,10 @@
 /**
- * The line a Fin's report gets in its lead's digest, as the host writes it and a run's public events carry it
- * (`run-events.ts`). On its own so the host's start, which writes digests, doesn't load the run events with it.
+ * A Fin's report in one line, as a run's public events carry it (`run-events.ts`) and the host's own lists do
+ * (`firstParagraph`). On its own so the host's start doesn't load the run events with it.
  */
 
 /**
- * A Fin's report as the line its lead's digest gives it (`finishedLine` in the host): its summary's first paragraph
+ * A Fin's report as a run's public events give it: its summary's first paragraph
  * (`firstParagraph`); for none, how it ended.
  */
 export function digestLine(summary: string, status: string): string {
@@ -12,7 +12,7 @@ export function digestLine(summary: string, status: string): string {
   return firstParagraph(summary)
 }
 
-/** Words as a line of a digest carries them: the first paragraph past any heading, at most `DIGEST_LINE_CHARS`, and how much more there is. */
+/** Words in one line: the first paragraph past any heading, at most `DIGEST_LINE_CHARS`, and how much more there is. */
 export function firstParagraph(text: string): string {
   const summary = text.trim()
   const paragraphs = paragraphsOf(summary)
@@ -22,7 +22,7 @@ export function firstParagraph(text: string): string {
   return `${shown} (+${Math.max(1, summary.length - shown.length).toLocaleString("en-US")} chars)`
 }
 
-/** The most of a finished report's first paragraph its digest line carries. */
+/** The most of a report's first paragraph its line carries. */
 export const DIGEST_LINE_CHARS = 480
 
 function paragraphsOf(summary: string): string[] {
