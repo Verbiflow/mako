@@ -438,7 +438,8 @@ Mako supplies what it already knows, and asks the lead only for what it can't:
 - **The brief's field** (`agents_start`, `brief`) names what belongs in each part, and to name files, commits and
   Threads rather than paste them. It stays short: longer guidance changed no result when measured (below).
 - **Beneath the brief** (`sharedBlock` in `contracts/shared-notes.ts`), one bounded block: the person's message the
-  start came from unless the brief quotes it (`personLines`), what the Fins it waited for (`after`) found and up to two others whose recent result bears on it, up to five
+  start came from unless the brief quotes it (`personLines`), what a finished Fin its work goes on from leaves it
+  (below), what the Fins it waited for (`after`) found and up to two others whose recent result bears on it, up to five
   Fins at work beside it with their branches and paths, nearest first (`siblingLines`), and the shared notes that share
   its subject (`notesForBrief`). It says it's information and that the brief wins. The brief's card leaves it out
   (`withoutShared`). A Fin on another device gets the same block with its start (`AgentsPlaceInput.shared`).
@@ -521,6 +522,61 @@ The first two rows are the gain; the samples are too small to call the next two 
 than the lean where it applies: alone on the older build it took the lead near compaction from 0 to 4 of 4 on Haiku.
 Two wordings changed nothing and were left out: to answer a question and change nothing, and to say in a brief whether
 findings or a finished change is wanted.
+
+### A fresh Fin or the one that did it
+
+A finished Fin keeps everything it read, and each later step pays to send it again. So a Fin stays for its own change,
+and different work goes to a new one that starts from a short handoff.
+
+**The rule**, in the note above the person's message (`FRONT_DOOR_GUIDANCE`) and in `agents_start` and `agents_send`:
+
+- A correction, a review, a failed check or an answer goes to the Fin whose change it is, until that change has landed.
+- New work goes to a new Fin, also where it builds on what a finished one made.
+- When the person names a Fin, it gets the message, whatever it is about.
+
+It's a judgement of the lead's: nothing is refused, no turn is added, and Mako never ends or clears the old Fin. When a
+send of the lead's own words gives more to a finished Fin that still holds 100k tokens or more, the answer says so in one
+sentence, once a Fin (`fullFinNote`).
+
+It comes from what leads did. Of 1,289 messages to Fins after their first `done` in two weeks of December 2026, we read
+150 at random. 102 were about the same change, 24 took the Fin's own findings a step further, and 24 were a different
+task (16%, 12 to 26% at 90% confidence) sent to Fins holding a median of 230k tokens. Starting those afresh saves at most
+10 to 13% of what Fins spend after `done`, about half that of all they spend.
+
+**The handoff** (`conversations/fin-handoff.ts`) heads the block beneath the new Fin's brief, and holds only what Mako
+knows for certain: what the old Fin was asked, its last result and two before it, what it left open, the questions
+answered and decisions kept, its pull requests with their state, its branch with the files that haven't landed, and how
+to search its history. It never holds a transcript. Built from the 48 such messages above that weren't about the same
+change, it comes to a median of 515 tokens and at most 1,027. A Fin gets one for each of the lead's Fins in `context`,
+and for up to two that finished in the last three days when its brief names one of theirs: the Fin, its branch, its pull
+request or a file it edited or reported (`goesOnFrom`). That second way is the one that works: in every live start that
+built on another's work the lead named such a file or branch, and none filled in `context`. A Fin on another device or in
+the cloud gets the same block, and asks its lead for more, since the history is on the lead's device.
+
+**What it's worth.** `npm run eval:choices` and `npm run eval:fresh-fins` ([eval-orch-tools.md](eval-orch-tools.md)) in
+December 2026. New work after a finished Fin went to a new one in 0 of 8 runs before and 6 of 9 after on gpt-5.6-luna, and
+in every run both times on Haiku 4.5. A correction went to its Fin in all 4 runs before and after on luna, and in all 5
+before and 4 after on Haiku. GROKLINE
+
+A second task after a Fin had read some 100k tokens (70k on luna), given to that Fin, to a new one with the handoff and
+to a new one told nothing:
+
+| Second task | Right: same Fin | Right: handoff | Right: nothing | Cost, handoff against same Fin |
+| --- | --- | --- | --- | --- |
+| One small file, by what was settled | 8 of 8 | 8 of 9 | 2 of 6 | Haiku 40% more, luna 28% more |
+| Six files with tests, by what was settled | 5 of 10 | 8 of 11 | 1 of 7 | Haiku 19% less, luna 38% less |
+| Fix what it found | 12 of 12 | 11 of 11 | 5 of 7 | Haiku 2.7 times as much, luna 22% less |
+
+Haiku's cost is its price. Luna's counts a cached token as a tenth of an input token and an output token as eight. So a
+new Fin with the handoff works as well as the old one, and one without it doesn't. It is cheaper only when the
+second task is long: a new Fin first pays about 45k tokens for its own start, and in twenty or more steps the old one's
+history costs more than that. These runs had a warm cache. A third of the different tasks in the sample came over an hour
+after the Fin's last word, when the old Fin would have paid for its whole history again. A small next step on what a Fin
+found is cheaper left with it.
+
+What a new Fin gets is only as good as the old one's report. Of 19 audits by these models, eight had a report whose summary
+lacked their findings: four gave them in the question they left or another field, and four only in what they said before
+it. That's why the handoff carries an open question and says how to search the rest.
 
 ### What a Thread keeps through a compaction
 

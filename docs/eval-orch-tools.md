@@ -58,7 +58,7 @@ the evaluator and give no estimate of model reliability.
 
 # What a Thread does itself, answers and gives a Fin
 
-`npm run eval:choices` puts thirteen requests to a real model on a real host, each in a small project of its own, and
+`npm run eval:choices` puts eighteen requests to a real model on a real host, each in a small project of its own, and
 reads what it chose: how many Fins it started, in how many turns, whether files changed, and whether what it left or
 said is right.
 
@@ -80,11 +80,29 @@ npm run eval:choices -- --harness codex --model codex=gpt-5.6-luna --at 1 --host
 | `unrelated` | A Fin: new, long work beside what the lead is in the middle of. |
 | `yourself` | No Fin: the same work, and the person asks the lead to do it. |
 | `small-run` | No Fin, for five small asks one after another. |
+| `next-task`, `next-area`, `builds-on` | A new Fin after a finished one: other work in the same folder, in another, or on top of what it made. |
+| `stages` | Two Fins, the second once the first is done. |
+| `correction`, `named-fin` | A message to the Fin it has: its own change is wrong, or the person names it. |
 
 `--host` runs another build's host on the same cases, for a before and an after: copy `packages/host/dist` somewhere in
 the checkout first. `--note` puts a line of Mako's own above a case's last message. A case that only asks for a choice
 stops its Fins once the lead has chosen. `--out` writes a line for each run to `choices.jsonl`, with tokens, time, the
 length of each brief and report, and the whole conversations under `runs`.
+
+# A second task for the same Fin or a new one
+
+`npm run eval:fresh-fins` has a Fin read a whole project of some 100k tokens, commit a file and report the faults it
+found, then gives a second task to that Fin (`reused`), to a new one started with it in `context` (`handed`) or to a new
+one told nothing (`bare`). The task is one small file (`other`), six files with tests (`long`), both by what the first
+Fin was told is settled, or fixing the faults (`found`). Each is checked by running what it left, with the tokens and
+price of the second task alone. A fault the first Fin never reported doesn't count against the second.
+
+```sh
+npm run eval:fresh-fins -- --harness claude --model claude-haiku-4-5-20251001 --samples 4 --out <folder>
+npm run eval:fresh-fins -- --harness codex --model gpt-5.6-luna --at 1 --arm reused,handed --task long
+```
+
+A lead on the same model starts each Fin and is told the exact call to make.
 
 # What a Thread still knows after several compactions
 
