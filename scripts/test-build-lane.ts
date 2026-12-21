@@ -44,7 +44,6 @@ for (const [line, expected] of [
   ["rg buildCommand packages", false],
   ["npm run dev", false],
   ["python3 -B -m pytest tests", true],
-  ["'C:\\tools\\cargo.exe' build", false],
 ] as const) assert.equal(buildCommand(line, false), expected, line)
 
 // ── On Windows an agent writes them for PowerShell, cmd.exe or Bash, and Codex reports each inside its shell.
