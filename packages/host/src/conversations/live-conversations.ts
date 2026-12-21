@@ -1360,8 +1360,18 @@ export class LiveConversations {
     return attachments?.length ? this.assets.hold(requestId, attachments) : Promise.resolve()
   }
 
+  /** Files another device uploaded, as this host's own copies: for a message that may be asked of more than one turn. */
+  async keepUploads(requestId: string, attachments: readonly PromptAttachment[]): Promise<PromptAttachment[]> {
+    await this.assets.hold(requestId, attachments)
+    return this.assets.retainPrompt([...attachments], requestId)
+  }
+
   uploadPrompt(input: PromptUpload) {
     return this.assets.upload(input)
+  }
+
+  cleanUploads(): Promise<void> {
+    return this.assets.cleanUploads()
   }
 
   holdEditAttachments(id: string, requestId: string, key: string, files: PromptAttachment[]) {

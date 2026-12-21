@@ -260,26 +260,52 @@ export async function deviceProjectCheckout(gateway: Gateway, webDeviceId: strin
 /** The steps of a cloud start, as the sheet says them: the Thread made, its machine up and its folder read, the harness started. */
 export type CloudStep = "making" | "preparing" | "starting"
 
+type CloudStart = Loadout & {
+  repository: CloudRepository
+  message: FirstMessage
+  /** Sends the message's large files to the machine, once there is one: until then they wait in this browser. */
+  files?: (owner: Owner) => Promise<PromptAttachment[]>
+}
+
 /**
  * Starts a Thread in the cloud, as a Mac's cloud start does (`CloudConversations.#start`): the Thread made with its
  * repository, its machine's folder read from its boot, then the harness started there with the first message. A
  * machine that couldn't clone the repository fails its boot with why (`folderUnmade`), so nothing starts.
  */
-export function startInCloud(gateway: Gateway, webDeviceId: string, start: Loadout & { repository: CloudRepository; message: FirstMessage }, step: (step: CloudStep) => void): Promise<Started> {
+export function startInCloud(gateway: Gateway, webDeviceId: string, start: CloudStart, step: (step: CloudStep) => void): Promise<Started> {
   return whileBusy(cloudStart(gateway, webDeviceId, start, step))
 }
 
-async function cloudStart(gateway: Gateway, webDeviceId: string, start: Loadout & { repository: CloudRepository; message: FirstMessage }, step: (step: CloudStep) => void): Promise<Started> {
+/**
+ * A cloud Thread made and booted whose start stopped at its files (cancelled, or one failed), by the account's gateway:
+ * empty, and only this page knows of it, so the next start in the same repository takes it rather than make another.
+ * Only with the same harness: the Thread was made with it as its hint, which its machine may have readied a sign-in for.
+ */
+const unstarted = new WeakMap<Gateway, { asked: string; threadId: string }>()
+
+async function cloudStart(gateway: Gateway, webDeviceId: string, start: CloudStart, step: (step: CloudStep) => void): Promise<Started> {
   step("making")
   const { gatewayHostCalls, sendWithRepeats } = hostCallsRead ?? (await readHostCalls())
-  const threadId = `t-${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`
-  await gateway.rest("POST", "/v1/threads", { threadId, home: "cloud", repository: start.repository, harness: start.harness })
+  const asked = JSON.stringify([start.repository, start.harness])
+  const spare = unstarted.get(gateway)
+  unstarted.delete(gateway)
+  const threadId = spare?.asked === asked ? spare.threadId : `t-${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`
+  if (threadId !== spare?.threadId) await gateway.rest("POST", "/v1/threads", { threadId, home: "cloud", repository: start.repository, harness: start.harness })
   const calls = gatewayHostCalls(gateway.session, { threadId, actor: { kind: "client", client: "web", deviceId: webDeviceId }, history: true, log: CONSOLE_LOG })
   step("preparing")
   const cwd = bootFolder(await sendWithRepeats("mako:boot", calls.call("mako:boot", []), { threadId, log: CONSOLE_LOG }))
+  let message = start.message
+  if (start.files) {
+    try {
+      message = { ...message, attachments: await start.files({ kind: "cloud", threadId }) }
+    } catch (error) {
+      unstarted.set(gateway, { asked, threadId })
+      throw error
+    }
+  }
   step("starting")
   const conversationId = crypto.randomUUID()
-  await sendWithRepeats("mako:live-start", calls.call("mako:live-start", [start.harness, cwd, startOptions(conversationId, start.message, start)]), { threadId, conversationId, log: CONSOLE_LOG })
+  await sendWithRepeats("mako:live-start", calls.call("mako:live-start", [start.harness, cwd, startOptions(conversationId, message, start)]), { threadId, conversationId, log: CONSOLE_LOG })
   return { threadId, conversationId }
 }
 

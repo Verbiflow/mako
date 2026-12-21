@@ -329,7 +329,7 @@ const client: WebClient = Object.assign(Object.create(WebClient.prototype), {
   account: { id: "account-check", name: "You", email: "you@example.com", image: null, entitlements: [] },
   deviceId: "browser-check",
   options: { origin: location.origin, base: search.get("webapp") !== null ? "/scripts/web-desk.html/" : "/", build: "fixture" },
-  gateway: { session: macSession, wake: () => undefined, connection: async () => ({ cloud: location.origin }), rest: async (_method: string, path: string) => (path === "/v1/usage" ? accountUsageAnswer() : (search.get("setup") || search.get("side") === "setup") && path.startsWith("/v1/borrow/") ? { grants: [], leases: [], events: [], asks: [] } : Promise.reject(new Error("The fixture has no gateway"))) },
+  gateway: { session: macSession, wake: () => undefined, onSignedOut: () => () => undefined, connection: async () => ({ cloud: location.origin }), rest: async (_method: string, path: string) => (path === "/v1/usage" ? accountUsageAnswer() : (search.get("setup") || search.get("side") === "setup") && path.startsWith("/v1/borrow/") ? { grants: [], leases: [], events: [], asks: [] } : Promise.reject(new Error("The fixture has no gateway"))) },
   list: { refreshDevices: async () => undefined },
   push: { seen: async () => undefined, standing: async () => ({ standing: "unsupported", quietHours: null, timeZone: "UTC" }) },
   conversations: async () => ({

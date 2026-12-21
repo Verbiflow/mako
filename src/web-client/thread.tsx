@@ -53,6 +53,9 @@ import { PhoneFinCount } from "./apex-fins"
 import { transcriptChunk } from "./chunks"
 import { useOpenConversation } from "./open-conversation"
 import { useCloudHold } from "@/state/cloud-recovery"
+import { HeldMessages } from "./file-tiles"
+import { filesTo, useSendsFiles } from "./files-client"
+import { holdMessage } from "./held-messages"
 import { useThreadWatched } from "./thread-watched"
 import { TranscriptLoading } from "./transcript-loading"
 import { CodeLine, CodeSlowLine } from "./code-unavailable"
@@ -633,6 +636,10 @@ function SessionList({ thread, current, now, onPick, onAdd }: { thread: WebThrea
 export function QuietSession({ session }: { session: WebSession }) {
   const client = useWebClient()
   const line = useSessionQuietLine(session)
+  useSendsFiles()
+  const { owner } = session
+  const to = filesTo(owner.kind === "cloud" ? { kind: "cloud", threadId: owner.threadId } : { kind: "mac", deviceId: owner.deviceId })
+  const draftKey = threadDraftKey(client.account.id, session.row.conversation)
   const send = async (text: string, _attachments: PromptAttachment[], id: string): Promise<boolean> => {
     try {
       // Put under the message's own ID: asked again, it's the same message.
@@ -662,8 +669,10 @@ export function QuietSession({ session }: { session: WebSession }) {
         ) : null}
       </div>
       <div className="web-dock shrink-0">
+        {/* The account keeps words alone: a message with files waits on this phone, over the field. */}
+        <HeldMessages conversation={session.row.conversation} draftKey={draftKey} />
         {/* Its status line folds under the keyboard as the dock's does, so the box sits on the keyboard here too. */}
-        <Composer attach={false} foldStatus placeholder={`Message for when ${session.where} is back`} onSend={send} draftKey={threadDraftKey(client.account.id, session.row.conversation)} header={line ? <QuietDeviceLine line={line} device={session.row.runsOn.kind === "device" ? { id: session.row.runsOn.deviceId, name: session.where, quiet: true } : undefined} /> : undefined} />
+        <Composer filesGo={to} holdsFiles onHold={({ id, text, files }) => to && holdMessage({ id, conversation: session.row.conversation, owner: to.owner, name: session.where, text, files, how: { kind: "message" } })} foldStatus placeholder={`Message for when ${session.where} is back`} onSend={send} draftKey={draftKey} header={line ? <QuietDeviceLine line={line} device={session.row.runsOn.kind === "device" ? { id: session.row.runsOn.deviceId, name: session.where, quiet: true } : undefined} /> : undefined} />
       </div>
     </div>
   )

@@ -1,4 +1,5 @@
 import { hostLog } from "../base/host-log.js"
+import { errorMessage } from "../base/error-message.js"
 import type { AgentsSendInput, AgentsSendResult, AgentsSent } from "../contracts/agent-tools.js"
 import { z } from "zod"
 import { unwrapReviewedNote, SHIVER_WORD, FIN_WORD, type AgentCaller, type AgentRefused, type AgentsDirected, type AgentsDirectInput, type AgentsRedirected, type AgentsRedirectInput, type Report, type ThreadParent, edgeStopped } from "../contracts/agents.js"
@@ -25,7 +26,7 @@ import type { FinRows } from "./fin-rows.js"
 import type { FinCallers } from "./fin-callers.js"
 import type { FinHandoffs } from "./fin-handoff.js"
 import type { FinNotes } from "./fin-notes.js"
-import type { ThreadReach } from "./thread-reach.js"
+import { asHost, type ThreadReach } from "./thread-reach.js"
 import type { PlacedFins } from "./placed-fins.js"
 import type { FinDeliveries } from "./fin-deliveries.js"
 
@@ -198,9 +199,19 @@ export class FinMessages {
       !ExchangeGroup.safeParse(input.exchange.group).success || (input.exchange.replyTo?.length ?? 0) > 900))
       return { refused: "conflict", why: "Choose a current Fin in this Thread." }
     const received = namedUuid(`direct:${input.request}`)
-    const attachments = input.attachments ?? []
+    // Only the caller that uploaded a file may name it, and only once: from here on it's this host's own copy.
+    const uploaded = !edge.placed && input.attachments?.some((file) => file.upload)
+    let attachments = input.attachments ?? []
+    if (uploaded) {
+      try {
+        attachments = (await this.deps.live.keepUploads?.(received, attachments)) ?? []
+      } catch (error) {
+        return { refused: "conflict", why: errorMessage({ error }) }
+      }
+    }
     const directFrom = { session: placed.session, generation: owner.generation }
-    const sent = await this.deliveries.deliver(edge, received, input.text, attachments, undefined, "steer", false, { preserveQuestions: true, directFrom })
+    const deliver = () => this.deliveries.deliver(edge, received, input.text, attachments, undefined, "steer", false, { preserveQuestions: true, directFrom })
+    const sent = await (uploaded ? asHost(attachments, deliver) : deliver())
     if ("refused" in sent) return sent
     if (sent.delivery === "steer") this.steered.set(received, { text: input.text, attachments })
     const kept = this.deps.live.recordDirect(conversation, { to: edge.name, fin: edge.child, request: input.request, received, delivery: sent.delivery, at: Date.now(), ...(input.exchange && { exchange: input.exchange }) }, input.text)

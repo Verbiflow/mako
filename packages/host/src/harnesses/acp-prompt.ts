@@ -4,12 +4,13 @@ import { pathToFileURL } from "node:url"
 import type { ContentBlock, PromptCapabilities } from "@agentclientprotocol/sdk"
 import { appendPromptAttachments } from "@mako/sessions/prompt-attachments"
 import { isTextFile } from "../contracts/file-preview.js"
+import { fitsPrompt } from "../contracts/prompt-attachments.js"
 import type { PromptAttachment } from "../contracts/providers-acp.js"
 
 /**
  * A prompt as ACP content: an image inline where the agent reads images, any other staged file as a link to it. An
- * agent that reads only text through a link (`ProviderAcpSource.linksRead`) is told of any other file in the prompt's
- * words instead, its name, type and path appended to them (`appendPromptAttachments`), which its history reads back.
+ * agent that reads only text through a link (`ProviderAcpSource.linksRead`), all of it into the prompt, is told of any
+ * other file, and of a text too long for a prompt (`fitsPrompt`), in the prompt's words instead, its name, type and path appended to them (`appendPromptAttachments`), which its history reads back.
  */
 export function acpPromptBlocks(text: string, attachments: readonly PromptAttachment[], capabilities: Pick<PromptCapabilities, "image">, linksRead: "any" | "text" = "any"): ContentBlock[] {
   const prompt: ContentBlock[] = [{ type: "text", text }]
@@ -17,7 +18,7 @@ export function acpPromptBlocks(text: string, attachments: readonly PromptAttach
   for (const attachment of attachments) {
     if (attachment.data && attachment.mimeType.startsWith("image/") && capabilities.image) {
       prompt.push({ type: "image", data: attachment.data, mimeType: attachment.mimeType })
-    } else if (attachment.path && linksRead === "text" && !isTextFile(attachment.name, attachment.mimeType)) {
+    } else if (attachment.path && linksRead === "text" && !(isTextFile(attachment.name, attachment.mimeType) && fitsPrompt(attachment))) {
       named.push({ name: attachment.name, mimeType: attachment.mimeType, path: attachment.path })
     } else if (attachment.path) {
       prompt.push({

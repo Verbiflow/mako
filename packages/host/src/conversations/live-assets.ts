@@ -16,7 +16,7 @@ import type { AttachmentContent } from "@mako/sessions"
 import type { PromptAttachment } from "../contracts/providers-acp.js"
 import type { LiveUpdate } from "@mako/sessions/live-content"
 import { mapLimit } from "@mako/protocol/map-limit"
-import { GATEWAY_CLIENT, hostClient } from "../base/host-client.js"
+import { GATEWAY_CLIENT, hostClient, personalDevice } from "../base/host-client.js"
 import { AdmissionRefusedError } from "../contracts/host-connection.js"
 import { CARRIED_FILE_BYTES, MOVE_INPUT_BYTES } from "./move-messages.js"
 import { hashPromptFile } from "../base/prompt-file.js"
@@ -131,7 +131,7 @@ interface HeldAttachment {
 /** Only the local sender can name a local file. A remote attachment must bring its bytes. */
 function checkSource(attachment: PromptAttachment): void {
   if (attachment.upload !== undefined && (attachment.path !== undefined || attachment.data !== undefined || attachment.size === undefined ||
-    !/^[a-f0-9]{64}$/.test(attachment.upload) || !hostClient().startsWith("gateway:desktop:")))
+    !/^[a-f0-9]{64}$/.test(attachment.upload) || !personalDevice()))
     throw new AdmissionRefusedError("This upload cannot be used here. Attach the file again.")
   if (attachment.data === undefined && attachment.path && hostClient().startsWith(GATEWAY_CLIENT))
     throw new AdmissionRefusedError("Attach the file from this device before sending the message.")
@@ -190,6 +190,11 @@ export class LiveAssets {
 
   async upload(input: PromptUpload) {
     return (await this.receiver()).receive(input)
+  }
+
+  /** Deletes the pieces of uploads nobody came back for in a day, including those an earlier run of this host took. */
+  async cleanUploads(): Promise<void> {
+    if (existsSync(join(this.root, ".uploads"))) await (await this.receiver()).clean()
   }
 
   /** Whether `path` is a file of this store already. */

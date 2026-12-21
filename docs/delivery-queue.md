@@ -81,7 +81,7 @@ admit a message. The desktop checks the delivery state again before asking for a
 a lost answer needs a receipt. A start that includes a first message follows the same receipt rule as any start.
 
 A small message can carry files inline. The 700 KiB budget covers the encoded message, including its text,
-metadata and any inline bytes. Larger attachments travel separately, up to the composer's 256 MiB per file
+metadata and any inline bytes. Larger attachments travel separately, up to 2 GiB per file (`PROMPT_FILE_BYTES`)
 and 100 files per message. A handoff keeps its existing budget for the operations that carry the references.
 A paired device and a cloud Thread use the same upload calls through their usual authenticated routes.
 A destination without that method refuses preparation before any large message can be sent. No existing
@@ -94,8 +94,12 @@ A piece already in flight may still reach the owner. A removed row cannot ask fo
 
 The sender hashes the opened file in 384 KiB pieces. The recipient checks capacity, verifies earlier ranges
 on disk and asks only for missing offsets. Each piece and the complete file have a SHA-256 digest.
-Only the uploading desktop may attach the result by digest. The recipient verifies the bytes again and
-links them into its asset store. A later upload sweeps private transfer directories idle for at least a day.
+Only the device that uploaded a file, a desktop or a signed-in browser as the gateway stamped it, may attach the
+result by digest; a machine, a script and a caller on the recipient itself may not. The recipient verifies the bytes
+again unless nothing about the file changed since it last did, and links them into its asset store. `limits` answers
+the most one file may be, which a recipient too old to take a phone's files refuses. `drop` deletes the pieces of a
+file taken out before it was whole. Private transfer directories idle for a day are deleted when the host starts and
+daily after.
 Neither side accepts a remote path as a source. An edit can keep an existing attachment of that request.
 
 File chips refer to their attachment number until the owner
@@ -112,6 +116,39 @@ reads. An idle conversation needs only matching request rows or the control reco
 An old row marked **Check status** might have reached the owner. Checking cannot send it again. **Dismiss**
 removes only the local row and resumes the messages behind it in order. A definite refusal during recovery
 leaves the unsent message available for **Send now** or **Remove**.
+
+### Files attached on the phone
+
+The phone's composer sends files through the same upload calls (`src/web-client/file-upload.ts`), over a gateway
+connection of their own that closes after half a minute without work. Live updates keep the first connection, so a
+piece never waits in front of a streamed answer. A file starts on its way when it's picked: it's read and hashed a
+slice at a time, and up to eight pieces travel at once, fewer when the network answers slowly (`Pace`).
+
+Until a file is on the computer that will read it, its bytes wait on the phone, in the browser's own database
+(`file-store.ts`). The account never holds them, and neither does a gateway. That covers every case with no owner to
+take them: a computer that's off, a cloud machine that isn't up yet, and a new Thread whose place can still change.
+Choosing another place sends the files there and drops the pieces the first one had. A new cloud Thread is made
+before its files can go: if the person cancels while they're on their way, or one fails, the next start in the same
+repository, on the same harness, uses that Thread rather than make another, empty one. A page closed before then leaves it in the list, as a
+failed start does.
+
+New may offer the message to the Apex that covers it, with its words and files back in the field meanwhile. Either
+answer, the Apex or a new Thread, sends what stands in the field as Send does: a message that went leaves the field
+and its files go with it, and one that didn't comes back.
+
+Send works at once. A message with a file still on its way leaves the field and stands over the composer
+(`held-messages.ts`), with each file's progress and a button to take it back or try it again. It goes when its files are
+there, under the request ID it had when it was sent, so a try whose answer was lost settles with the first one. A reload
+restores the files and the message and asks the computer which pieces it's missing. A message that waits for its files goes
+only while Mako is open on the phone. The account's waiting list still takes text alone.
+
+A small message stays inline as it was: a computer with an older Mako takes it. For a larger file the phone asks
+`limits` first, and an older computer's refusal becomes words that say to update Mako there.
+
+Two things a browser can't do, which the interface says where they matter. iOS stops a page in the background, so a
+large upload pauses when Mako is put away or the phone locks, and carries on when it's back. A private window doesn't
+let a page keep files, so there a reload loses them, and Mako
+puts off reloading itself for an update while it holds one.
 
 ### Refusals and lost replies
 

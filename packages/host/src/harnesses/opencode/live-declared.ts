@@ -95,8 +95,8 @@ export function openCodeLiveDeclared(dependencies: OpenCodeDriverDependencies & 
     accountContinuation: { kind: "unsupported", reason: "OpenCode keeps one login per model provider inside the database that holds its sessions, and Mako reads them without ever choosing one (a second login of a provider would split that database), so there is no other account of it to go on under." },
     questions: { kind: "request", via: "The `question` tool's form, answered with `form.reply`." },
     attachments: {
-      images: { kind: "inline", via: "A file part whose URL is the image as a `data:` URL (`promptFiles`)." },
-      files: { kind: "link", via: "A file part whose URL is the staged file's `file:` URL, which OpenCode reads into the prompt: a text file's words under its name, a PDF as a document beside its path (`promptFiles`). Its folder is an allowed `external_directory`, so a read of it asks nothing." },
+      images: { kind: "inline", via: "A file part whose URL is the image as a `data:` URL (`openCodePrompt`)." },
+      files: { kind: "link", via: "A file part whose URL is the staged file's `file:` URL, which OpenCode reads into the prompt: a text file's words under its name, a PDF as a document beside its path. Any other file, and one too long for a prompt, is named with its type and path in the prompt's words (`openCodePrompt`). Its folder is an allowed `external_directory`, so a read of it asks nothing." },
     },
     contextBreakdown: { kind: "unavailable", reason: "OpenCode reports token totals per message, not what fills the context." },
     modelTrace: { kind: "recorded", via: OPENCODE_MODEL_TRACE_VIA, unknowable: OPENCODE_MODEL_TRACE_UNKNOWABLE, read: async (path) => (await import("./model-trace.js")).readOpenCodeModelTrace(path) },

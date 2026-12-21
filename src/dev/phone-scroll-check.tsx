@@ -125,7 +125,7 @@ const session: WebSession = { row: listed, owner: listedOwner(listed), summary: 
 // already in the store. `LiveSession` asks it only for these.
 const client: WebClient = Object.assign(Object.create(WebClient.prototype), {
   account: { id: "account-check" },
-  gateway: { wake: () => undefined },
+  gateway: { wake: () => undefined, onSignedOut: () => () => undefined },
   conversations: async () => ({ open: () => () => undefined }),
 })
 // The started client's app follower, as its constructor makes it.

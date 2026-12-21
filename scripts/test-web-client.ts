@@ -1,5 +1,4 @@
 import assert from "node:assert/strict"
-import { resolveObjectURL } from "node:buffer"
 import { createHash } from "node:crypto"
 import { zstdCompressSync } from "node:zlib"
 import { readdirSync, readFileSync } from "node:fs"
@@ -30,7 +29,6 @@ import { ROW, rubberband, SETTLE, springPath } from "../src/web-client/motion"
 import { ACTION_PX, commitDistance, swipeRelease } from "../src/web-client/row-gestures"
 import { isUnread, markSeen, markUnread, noteListed, readStore } from "../src/web-client/read-state"
 import { shouldOffer } from "../src/web-client/install"
-import { HeldPreviews, type Picked } from "../src/web-client/attachments"
 import { accessInEffect, chooseAccess, orderedModes, readAccessChoices, startAccess, startingModes, type Ladder } from "../src/web-client/access"
 import { AccessChoosingSchema, type AccessChoices } from "@mako/protocol/access-choices"
 import { delayedStatusDeadline, stepDelayedStatus, type DelayedStatus } from "../src/web-client/delayed-status"
@@ -668,27 +666,6 @@ test("the install is offered once it has earned it: a second day, or an approval
   assert.equal(shouldOffer({ days: ["2026-10-27", "2026-10-28"], answered: false, snoozedUntil: 0 }), true)
   assert.equal(shouldOffer({ days: ["2026-10-28"], answered: true, snoozedUntil: 0 }), true)
   assert.equal(shouldOffer({ days: ["2026-10-27", "2026-10-28"], answered: true, snoozedUntil: Date.now() + 1_000 }), false)
-})
-
-test("a chip's picture lasts as long as its attachment: a message that didn't go keeps them, removed or sent lets go", () => {
-  const picked = (name: string): Picked => ({
-    id: name,
-    attachment: { name, mimeType: "image/png", size: 1, data: "AA==" },
-    preview: URL.createObjectURL(new Blob([name], { type: "image/png" })),
-  })
-  const live = (each: Picked) => resolveObjectURL(each.preview!) !== undefined
-  const previews = new HeldPreviews()
-  const [first, second, third] = [picked("a.png"), picked("b.png"), picked("c.png")]
-  for (const each of [first, second, third]) previews.hold(each)
-  // Picking another, or a send that failed and put them back, throws nothing away.
-  assert.ok([first, second, third].every(live), "held while they wait")
-  previews.release([first])
-  assert.deepEqual([first, second, third].map(live), [false, true, true], "a removed one lets go of its own picture alone")
-  previews.release([first])
-  previews.release([second])
-  assert.deepEqual([second, third].map(live), [false, true], "a sent one lets go")
-  previews.releaseAll()
-  assert.equal(live(third), false, "the composer gone, every picture with it")
 })
 
 test("a start runs in the access the person chose for its harness, the one their account keeps for every device", async () => {
@@ -2194,6 +2171,45 @@ test("the model and reasoning on a new Session reach both hosts through live-sta
     await startInCloud(gateway, uuid(1), { ...start, repository: typedRepository("example/demo")! }, () => undefined)
     assert.equal(requests.mock.callCount(), 1, "only the hosted start asks for a machine")
     assert.deepEqual(launches, [settings, settings])
+  } finally {
+    gateway.close()
+  }
+})
+
+const ThreadTargetSchema = z.object({ threadId: z.string() })
+
+test("a cloud Thread whose files were cancelled is the one the next start in its repository uses", async t => {
+  const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
+  const made: string[] = []
+  t.mock.method(gateway, "rest", async (method: string, path: string, body: { threadId: string }) => {
+    assert.deepEqual([method, path], ["POST", "/v1/threads"])
+    made.push(body.threadId)
+  })
+  const booted: string[] = []
+  let started = 0
+  t.mock.method(gateway.session, "call", async (operation: Operation): Promise<Reply> => {
+    if (operation.op === "host.boot") booted.push(ThreadTargetSchema.parse(operation.target).threadId)
+    else started += 1
+    const answer = operation.op === "host.boot" ? { activeTabId: "a", tabs: [{ id: "a", session: { meta: { cwd: "/demo" } } }] } : { threadId: "demo" }
+    return { v: 1, id: operation.id, ok: true, value: Payload.encoded(encodeRuntimeValue(answer)!) }
+  })
+  try {
+    const start = { harness: "example", tuning: undefined, mode: undefined, message: { text: "Look at this", attachments: [] }, repository: typedRepository("example/demo")! }
+    const cancelled = async () => { throw new DOMException("Cancelled", "AbortError") }
+    await assert.rejects(startInCloud(gateway, uuid(1), { ...start, files: cancelled }, () => undefined), { name: "AbortError" })
+    await assert.rejects(startInCloud(gateway, uuid(1), { ...start, files: cancelled }, () => undefined), { name: "AbortError" })
+    const went = await startInCloud(gateway, uuid(1), { ...start, files: async () => [] }, () => undefined)
+    assert.deepEqual(made, [went.threadId], "one Thread made, through two cancels")
+    assert.deepEqual(booted, [went.threadId, went.threadId, went.threadId], "its machine asked again each time")
+    assert.equal(started, 1)
+    await startInCloud(gateway, uuid(1), start, () => undefined)
+    assert.equal(made.length, 2, "a Thread that started is never another start's")
+    await assert.rejects(startInCloud(gateway, uuid(1), { ...start, files: cancelled }, () => undefined), { name: "AbortError" })
+    await startInCloud(gateway, uuid(1), { ...start, repository: typedRepository("example/other")! }, () => undefined)
+    assert.equal(made.length, 4, "nor one made for another repository")
+    await assert.rejects(startInCloud(gateway, uuid(1), { ...start, files: cancelled }, () => undefined), { name: "AbortError" })
+    await startInCloud(gateway, uuid(1), { ...start, harness: "another" }, () => undefined)
+    assert.equal(made.length, 6, "nor one made for another harness, whose sign-in its machine may have readied")
   } finally {
     gateway.close()
   }

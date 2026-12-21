@@ -32,7 +32,7 @@ import { CODEX_CLIENT_CAPABILITIES, codexCollaborationMode, codexInteractiveConf
 import { OPENCODE_DEFAULT_MODE, openCodeAgentForMode, openCodeLaunchAccess } from "@mako/host/harnesses/opencode/access"
 import { resolveOpenCodeInstallation } from "@mako/host/harnesses/opencode/installation"
 import { SHUTDOWN_GRACE_MS } from "@mako/host/harnesses/live-driver"
-import { OpenCodeMessageIds, promptFiles } from "@mako/host/harnesses/opencode/live-driver"
+import { OpenCodeMessageIds, openCodePrompt } from "@mako/host/harnesses/opencode/live-driver"
 import { cursorSdkSelection, cursorSdkStateRoot, cursorSdkStorePath, normalizeCursorSdkModels, OPENCODE_PLAN_AGENT } from "@mako/sessions"
 import { makoUserRoot } from "@mako/sessions/mako-root"
 import { build } from "esbuild"
@@ -905,7 +905,7 @@ const opencode: Recorder = {
           const attachments = await staged(sandbox.project, turn)
           prompts.push({ ...prompted(messages.length, turn.prompt, attachments), run: id })
           sent.push(id)
-          await api.client.session.prompt({ sessionID: root, id, text: turn.prompt, files: promptFiles(attachments) }).catch(() => undefined)
+          await api.client.session.prompt({ sessionID: root, id, ...openCodePrompt(turn.prompt, attachments) }).catch(() => undefined)
         }
         await ended
         prompting = false

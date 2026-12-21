@@ -135,7 +135,7 @@ const session: WebSession = { row: listed, owner: listedOwner(listed), summary: 
 // A stand-in for the started client, without its constructor's gateway: its conversations open as the browser's do.
 const client: WebClient = Object.assign(Object.create(WebClient.prototype), {
   account: { id: "account-check" },
-  gateway: { wake: () => undefined },
+  gateway: { wake: () => undefined, onSignedOut: () => () => undefined },
   conversations: async () => ({
     open: () => {
       listLive([session.summary])

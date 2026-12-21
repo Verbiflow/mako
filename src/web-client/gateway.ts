@@ -69,10 +69,14 @@ type LogFields = Record<string, string | number | boolean | undefined>
 export const CORRELATION_HEADER = "x-mako-correlation-id"
 /** Where this browser keeps the plans of archives it runs (`archive.ts`), by account: read at start to settle one left. */
 export const ARCHIVE_PLANS = "mako:web:archive:"
+/** Where this browser keeps the messages whose files are still on their way (`held-messages.ts`), by account. */
+export const HELD_MESSAGES = "mako:web:held:"
 /** How long a read that met no answer at all waits before it's asked once more. */
 const READ_RETRY_MS = 300
 /** Every connection pings this often; one silent for two pings and ten seconds is ended and opened again. */
 const HEARTBEAT_MS = 20_000
+/** How long the sockets files are sent over stay open with nothing on them. */
+const UPLOADS_REST_MS = 30_000
 
 /**
  * One browser's reach into its account through the gateway at its own origin: a token supply shared by every socket
@@ -90,6 +94,9 @@ export class Gateway {
   #current: { connection: WebConnection; renewAt: number } | undefined
   #asking: Promise<WebConnection> | undefined
   readonly #signedOut = new Set<() => void>()
+  readonly #reach: () => DirectRoutedSession
+  #uploads: DirectRoutedSession | undefined
+  #uploadsRest: ReturnType<typeof setTimeout> | undefined
 
   /** `direct: false`: every call goes through the gateway, never a device's direct route. */
   constructor(options: {
@@ -116,23 +123,47 @@ export class Gateway {
       token: async () => (await this.connection()).token,
       renewInMs: () => (this.#current ? this.#current.renewAt - Date.now() : 0),
     }
-    const gateway = clientSessionOverSockets((endpoint) => this.#open(endpoint), {
-      heartbeatMs: HEARTBEAT_MS,
-      credential,
-      onClosing: (_endpoint, problem) => {
-        // Removed or signed out: every socket of this browser is refused from now, so the app shows sign-in.
-        if (problemType(problem) === "forbidden") this.#endSignIn()
-        else this.#current = undefined
-      },
-    })
-    this.session = directRoutedSession(gateway, {
-      // Read with the host calls it makes, once a device is first called, not with the list.
-      learn: async (runtimeId) => (await import("@mako/host/contracts/direct-routes")).askDirectRoutes(gateway, runtimeId, { kind: "client", client: "web", deviceId: (await this.connection()).deviceId }),
-      usable: (route) => options.direct !== false && route.kind === "tailnet",
-      open: (route, endpoint, signal) => this.#openDirect(route, endpoint, signal),
-      session: { heartbeatMs: HEARTBEAT_MS, credential },
-      changed: (runtimeId, state) => CONSOLE_LOG.info("a device is reached another way", { runtime: runtimeId, via: state.via, ...(state.via === "direct" ? { kind: state.kind } : { why: state.why }) }),
-    })
+    const reach = () => {
+      const gateway = clientSessionOverSockets((endpoint) => this.#open(endpoint), {
+        heartbeatMs: HEARTBEAT_MS,
+        credential,
+        onClosing: (_endpoint, problem) => {
+          // Removed or signed out: every socket of this browser is refused from now, so the app shows sign-in.
+          if (problemType(problem) === "forbidden") this.#endSignIn()
+          else this.#current = undefined
+        },
+      })
+      return directRoutedSession(gateway, {
+        // Read with the host calls it makes, once a device is first called, not with the list.
+        learn: async (runtimeId) => (await import("@mako/host/contracts/direct-routes")).askDirectRoutes(gateway, runtimeId, { kind: "client", client: "web", deviceId: (await this.connection()).deviceId }),
+        usable: (route) => options.direct !== false && route.kind === "tailnet",
+        open: (route, endpoint, signal) => this.#openDirect(route, endpoint, signal),
+        session: { heartbeatMs: HEARTBEAT_MS, credential },
+        changed: (runtimeId, state) => CONSOLE_LOG.info("a device is reached another way", { runtime: runtimeId, via: state.via, ...(state.via === "direct" ? { kind: state.kind } : { why: state.why }) }),
+      })
+    }
+    this.session = reach()
+    this.#reach = reach
+  }
+
+  /**
+   * A second reach into the account, for files on their way to a computer (`held-files.ts`): over sockets of its own, so
+   * a message, a keystroke's answer or a live update never waits behind a video's pieces. Opened by the first piece,
+   * and closed once nothing is being sent.
+   */
+  get uploads(): DirectRoutedSession {
+    if (this.#ended) throw new SignedOutError()
+    clearTimeout(this.#uploadsRest)
+    return (this.#uploads ??= this.#reach())
+  }
+
+  /** Nothing is being sent: the files' own sockets close, unless another file is picked within `UPLOADS_REST_MS`. */
+  restUploads(): void {
+    clearTimeout(this.#uploadsRest)
+    this.#uploadsRest = setTimeout(() => {
+      this.#uploads?.close()
+      this.#uploads = undefined
+    }, UPLOADS_REST_MS)
   }
 
   /** The token held now, if it's still good: never asks for one. */
@@ -221,12 +252,15 @@ export class Gateway {
    */
   wake(answerMs?: number): void {
     this.session.wake(undefined, answerMs)
+    this.#uploads?.wake(undefined, answerMs)
   }
 
   close(): void {
     this.#ended = true
     this.#current = undefined
     this.session.close()
+    clearTimeout(this.#uploadsRest)
+    this.#uploads?.close()
   }
 
   async #open(endpoint: ClientEndpoint): Promise<MessageSocket> {

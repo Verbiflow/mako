@@ -1,7 +1,8 @@
-import { constants } from "node:fs"
+import { constants, type Stats } from "node:fs"
 import { link, lstat, mkdir, open, opendir, rm, utimes } from "node:fs/promises"
 import { join } from "node:path"
-import { hostClient } from "../base/host-client.js"
+import { hostClient, personalDevice } from "../base/host-client.js"
+import { hostWarn } from "../base/host-log.js"
 import { AdmissionRefusedError } from "../contracts/host-connection.js"
 import { PROMPT_CHUNK, PROMPT_FILE_BYTES, PromptUploadSchema, type PromptUpload } from "../contracts/prompt-attachments.js"
 import { ScratchReceiver, type Capacity } from "./device-transfer-receive.js"
@@ -21,8 +22,11 @@ export class PromptUploads {
   readonly #capacity?: Capacity
   readonly #plans = new Map<string, Plan>()
   readonly #tails = new Map<string, Promise<void>>()
+  /** What `stat` said of each file whose bytes were hashed here, by path: an unchanged one isn't read again. */
+  readonly #sealed = new Map<string, string>()
   #pending = 0
   #cleaned = 0
+  #cleaning = false
 
   constructor(root: string, capacity?: Capacity) {
     this.#root = join(root, ".uploads")
@@ -31,7 +35,7 @@ export class PromptUploads {
 
   async #exclusive<T>(hash: string, run: (dir: string) => Promise<T>): Promise<T> {
     const caller = hostClient()
-    if (!caller.startsWith("gateway:desktop:") || !/^[a-f0-9]{64}$/.test(hash)) throw new AdmissionRefusedError(RESUME)
+    if (!personalDevice(caller) || !/^[a-f0-9]{64}$/.test(hash)) throw new AdmissionRefusedError(RESUME)
     const dir = join(this.#root, digest(JSON.stringify([caller, hash])))
     return this.#serial(dir, async () => {
       await checkParents(join(dir, "file"))
@@ -57,24 +61,44 @@ export class PromptUploads {
     }
   }
 
-  async #clean() {
+  /** Deletes what nobody came back for in a day, at most once a day. */
+  async clean() {
     const now = Date.now()
-    if (now - this.#cleaned < DAY) return
+    if (now - this.#cleaned < DAY) return this.#cleanLater()
     this.#cleaned = now
     for await (const item of await opendir(this.#root)) {
       if (!item.isDirectory() || !/^[a-f0-9]{64}$/.test(item.name)) continue
       const dir = join(this.#root, item.name)
       const info = await existing(dir)
-      if (!info || now - info.mtimeMs < DAY || this.#tails.has(dir)) continue
+      if (!info) continue
+      if (now - info.mtimeMs < DAY || this.#tails.has(dir)) {
+        this.#cleanLater()
+        continue
+      }
       await this.#serial(dir, async () => {
         this.#plans.delete(dir)
+        this.#sealed.delete(join(dir, "file"))
         await rm(dir, { recursive: true, force: true })
       })
     }
   }
 
+  /** A host that stays up takes back what was left behind without waiting for another upload. */
+  #cleanLater() {
+    if (this.#cleaning) return
+    this.#cleaning = true
+    setTimeout(() => {
+      this.#cleaning = false
+      this.clean().catch((error: Error) => hostWarn("uploads", "old uploads weren't cleaned", { error: error.message }))
+    }, DAY + 60_000).unref()
+  }
+
   async receive(input: PromptUpload) {
     const command = PromptUploadSchema.parse(input)
+    if (command.kind === "limits") {
+      if (!personalDevice()) throw new AdmissionRefusedError(RESUME)
+      return { bytes: PROMPT_FILE_BYTES }
+    }
     return this.#exclusive(command.digest, async dir => {
       const path = "file"
       if (command.kind === "plan") {
@@ -87,7 +111,7 @@ export class PromptUploads {
           return { missing: [...current.missing] }
         }
         await mkdir(dir, { recursive: true, mode: 0o700 })
-        await this.#clean()
+        await this.clean()
         const now = new Date()
         await utimes(dir, now, now)
         const receiver = new ScratchReceiver(dir, join(dir, "records"),
@@ -112,6 +136,14 @@ export class PromptUploads {
         return { missing: [...missing] }
       }
       const plan = this.#plans.get(dir)
+      if (command.kind === "drop") {
+        // A finished file may already be named by another message waiting to go, so it stays for the daily cleaning.
+        if (!await existing(join(dir, path))) {
+          this.#plans.delete(dir)
+          await rm(dir, { recursive: true, force: true })
+        }
+        return { dropped: command.digest }
+      }
       if (command.kind === "part") {
         const { offset, data } = command
         if (!plan) {
@@ -158,15 +190,24 @@ export class PromptUploads {
   async #verified(path: string, hash: string) {
     const info = await lstat(path)
     if (!info.isFile() || info.size > PROMPT_FILE_BYTES) throw new AdmissionRefusedError(RESUME)
+    if (this.#sealed.get(path) === hash + statKey(info)) return info
     const handle = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     try {
       if (statKey(await handle.stat()) !== statKey(info) || (await hashPromptFile(handle, info.size)).digest !== hash ||
           statKey(await handle.stat()) !== statKey(info)) throw new AdmissionRefusedError(RESUME)
     } finally { await handle.close() }
+    this.#seal(path, hash, info)
     return info
   }
 
-  /** Publication and admission may be separated by a restart. Recheck the actual bytes and the caller. */
+  /** Any write, rename or link to the file changes what `stat` says of it, so the next check hashes it again. */
+  #seal(path: string, hash: string, info: Stats) {
+    this.#sealed.delete(path)
+    this.#sealed.set(path, hash + statKey(info))
+    if (this.#sealed.size > 256) this.#sealed.delete(this.#sealed.keys().next().value!)
+  }
+
+  /** Publication and admission may be separated by a restart. Recheck the caller, and the bytes unless this run did. */
   async retain(hash: string, size: number, dest: string) {
     // Different authorized senders can publish the same asset name. Verify each one's own source first.
     return this.#serial(dest, () => this.#exclusive(hash, async dir => {
@@ -177,9 +218,15 @@ export class PromptUploads {
       if (!current) await link(file, dest)
       const saved = await lstat(dest)
       if (!saved.isFile()) throw new AdmissionRefusedError(RESUME)
-      if (saved.ino !== info.ino || saved.dev !== info.dev) await this.#verified(dest, hash)
+      const linked = saved.ino === info.ino && saved.dev === info.dev
+      if (!linked) await this.#verified(dest, hash)
       const now = new Date()
       await utimes(dest, now, now)
+      // Linking and touching moved its times, never its bytes: another message with this file needn't read it again.
+      if (linked && saved.mtimeMs === info.mtimeMs) {
+        this.#seal(dest, hash, await lstat(dest))
+        this.#seal(file, hash, await lstat(file))
+      }
       return dest
     }))
   }

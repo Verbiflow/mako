@@ -357,6 +357,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   setTimeout(() => {
     live.armWakes()
     void live.readAgainAfterRestart()
+    live.cleanUploads().catch((error: Error) => hostWarn("uploads", "old uploads weren't cleaned", { error: error.message }))
   }, HELD_WAKES_AFTER_START_MS).unref()
   const { cloudMoves, cloudReturns, cloudContinues, returnOn, devicesLink, returnTarget, heldConversations } = openCloudMoves({ cloudConversations, late, harnesses, environment, git, threads, emit, shell, methods, providerHost, live, variableValues, workspaces, globalInstructions, catalog, records, deviceTrust, movesUnderWay, carriedFiles, refreshMcp, checkpointsFile, config, fixtureDesk })
   const { automationsFolder, automationStore, variableAsks } = openAgentTools({ late, live, projectVariables, config, fixtureDesk, git, threads, cloudConversations, workspaces, apiRunOfConversation, cloudMoves, cloudReturns, cloudContinues, returnOn, devicesLink, methods, pinApiRun, providerHost, environment, emit, machine, shell, tools, preferences, followSkills, secrets, harnesses, workspaceClients })

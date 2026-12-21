@@ -1,9 +1,13 @@
 // Explicit isolated fixture for the phone's live Session; never imported by the application entry point.
+import { OwnerUnavailableError } from "@mako/host/contracts/host-connection"
+import { PROMPT_CHUNK } from "@mako/host/contracts/prompt-attachments"
 import type { PrincipalId } from "@mako/host/contracts/thread-identity"
+import { decodeRuntimeArgs, RuntimeArgsSchema } from "@mako/host/contracts/runtime"
 import { Profiler } from "react"
 import { createRoot } from "react-dom/client"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
+import { createHook, createStore } from "@/state/store"
 import { applyLiveSnapshot } from "@/state/live-recovery"
 import { toolStepped } from "@/state/tool-steps"
 import type { ToolSteps } from "@mako/host/contracts/tool-steps"
@@ -14,20 +18,25 @@ import type { LiveRequest, LiveSnapshot } from "@/lib/types"
 import type { SessionSettings } from "@mako/sessions/settings"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { listedOwner, listedSummary } from "@mako/host/contracts/listed-conversations"
+import { accountListStore } from "@/web-client/account-list"
+import { startFiles } from "@/web-client/files-client"
 import { WebClient, WebClientContext } from "@/web-client/client"
 import { RemoteAppViews } from "@/web-client/app-views"
 import LiveSession from "@/web-client/live-session"
+import { StartForm } from "@/web-client/new-thread"
 import { applyTheme } from "@/web-client/theme"
 import { listedFacts, type WebSession } from "@/web-client/threads"
 import { fixtureHarnesses } from "./harness-fixtures"
 import { installMockBridge } from "./mock-bridge"
 import { namedRoster } from "./mock-busy-thread"
+import { z } from "zod"
 import "../web-client/style.css"
 
 /**
  * The phone's live Session through its production pieces (`LiveSession`: the transcript, the dock, the composer and
  * its chips) on the mock bridge, for `test-phone-composer-ui.mjs` and its screenshots. `window.phoneCheck` drives what
- * the host would: a turn starting and ending, words heard by the platform's recognizer.
+ * the host would: a turn starting and ending, words heard by the platform's recognizer. `?start` shows New (`StartForm`)
+ * instead, on a computer whose router names the listed Thread, an Apex, for every message.
  */
 
 const search = new URLSearchParams(location.search)
@@ -99,13 +108,18 @@ const modeBefore = scene.quiet
 const modeAfter = search.get("mode") === "before" ? scene.quiet : scene.raised
 /** `?agents=states` or `?agents=32`: the Session waits on the desk's busy roster, for the phone's footer and Agents sheet. */
 const agents = search.get("agents")
+const starting = search.has("start")
 
+/** What New started, in order (`?start`): the Apex each message went to, or a new Thread. */
+const started: string[] = []
 /** What each message went with, as the host was asked to send it: the check's proof that a choice rides the next one. */
-const sent: { text: string; tuning: SessionSettings | undefined }[] = []
+const sent: { text: string; tuning: SessionSettings | undefined; files: string[] }[] = []
 const bridge = window.mako!
 const prompt = bridge.livePrompt
 bridge.livePrompt = (id, requestId, text, attachments, tuning) => {
-  sent.push({ text, tuning })
+  sent.push({ text, tuning, files: (attachments ?? []).map((each) => `${each.name} ${each.upload ? "ahead" : "inside"}`) })
+  // New's message held for its file goes as any message to the Apex, which this page has open.
+  if (starting) started.push("Payments")
   return prompt(id, requestId, text, attachments, tuning)
 }
 /** Why the owner refuses an access change, while it does: as a launch-time ladder refuses a running Session. */
@@ -207,23 +221,91 @@ const listed: ListedSession = {
   generation: 1,
   runsOn: { kind: "device", deviceId: "00000000-0000-4000-8000-000000000003" },
   listedAt: new Date().toISOString(),
+  ...(starting && { project: { folder: cwd }, threadTitle: "Payments", apex: { name: "Payments", purpose: "Owns payments", at: 1 } }),
 }
 const session: WebSession = { row: listed, owner: listedOwner(listed), summary: listedSummary(listed, "Studio", undefined), where: "Studio", waiting: [], facts: listedFacts(listed, false) }
+const MacCallSchema = z.object({ args: RuntimeArgsSchema })
+/**
+ * The computer as New asks it (`?start`), its answer as the host encodes it: the harness's own settings, where its
+ * router sends a message, and a start.
+ */
+async function answered(channel: string, args: readonly unknown[]): Promise<string> {
+  if (channel === "harness-order-saved") return JSON.stringify([harness])
+  if (channel === "harness-tuning" && args[0] === harness) return JSON.stringify(await bridge.harnessTuning(harness, cwd))
+  if (channel === "apex-route") return JSON.stringify({ level: "clear", to: listed.thread, why: "It names payments" })
+  if (channel === "live-start") {
+    started.push("New Thread")
+    return JSON.stringify({ threadId: crypto.randomUUID() })
+  }
+  throw new Error(`The fixture's computer doesn't answer ${channel}`)
+}
+/** Why the Apex's computer won't take a message, while it won't. */
+let away: string | undefined
 // A stand-in for the started client, without its constructor's gateway: this page opens none, and its conversation is
-// already in the store. `LiveSession` asks it only for these.
+// already in the store. `LiveSession` and New ask it only for these.
 const client: WebClient = Object.assign(Object.create(WebClient.prototype), {
-  account: { id: "account-check" },
-  gateway: { wake: () => undefined },
-  conversations: async () => ({ open: () => () => undefined }),
+  account: { id: "account-check", entitlements: [] },
+  deviceId: "phone-check",
+  gateway: {
+    wake: () => undefined,
+    onSignedOut: () => () => undefined,
+    rest: async () => { throw new Error("The fixture has no account service") },
+    session: {
+      async call(operation: { op: string; input: { text: string } }) {
+        const args = decodeRuntimeArgs(MacCallSchema.parse(JSON.parse(operation.input.text)).args)
+        return { ok: true, value: { text: await answered(operation.op.slice("host.".length), args) } }
+      },
+    },
+  },
+  conversations: async () => ({
+    open: () => () => undefined,
+    async call(to: string) {
+      if (away) throw new Error(away)
+      started.push(to === conversation ? "Payments" : to)
+    },
+  }),
 })
 // The started client's app follower, as its constructor makes it.
 Object.assign(client, { appViews: new RemoteAppViews(client) })
+
+/**
+ * The Session's computer as a phone sends files to it: it takes each piece after `pieceMs`, is off while `off`, and
+ * refuses a file's plan with `refuse`. No bytes are kept.
+ */
+const receiver = { pieceMs: 30, off: false, refuse: "" }
+const receiverChanged = new Set<() => void>()
+const studio = "00000000-0000-4000-8000-000000000003"
+accountListStore.set({ accountId: "account-check", rows: [listed], phase: "live", devices: new Map([[studio, { id: studio, name: "Studio", kind: "desktop", platform: "darwin", link: { up: true, at: new Date(1).toISOString(), quiet: false } }]]) })
+startFiles(client, {
+  account: "account-check",
+  async send(_owner, command) {
+    await new Promise((resolve) => setTimeout(resolve, command.kind === "part" ? receiver.pieceMs : 5))
+    if (receiver.off) throw new OwnerUnavailableError(false)
+    if (command.kind === "limits") return { bytes: 2 * 1024 ** 3 }
+    if (command.kind === "plan") {
+      if (receiver.refuse) throw new Error(receiver.refuse)
+      return { missing: command.hashes.map((_hash, index) => index * PROMPT_CHUNK) }
+    }
+    return command.kind === "part" ? { received: command.offset } : { ready: command.digest }
+  },
+  off: () => receiver.off,
+  changed(listener) {
+    receiverChanged.add(listener)
+    return () => receiverChanged.delete(listener)
+  },
+  idle: () => undefined,
+})
 
 /** Commits of the composer's tree, counted for the re-render check. */
 const renders = { composer: 0 }
 
 const check = {
   renders,
+  /** Changes how the Session's computer takes files (`receiver`), and says so as the account's list would. */
+  receiving(change: Partial<typeof receiver>) {
+    Object.assign(receiver, change)
+    for (const listener of receiverChanged) listener()
+  },
   /** A turn starts (with a message queued behind it) or ends, as the host's batch says. */
   setRunning(running: boolean) {
     const queued: LiveRequest[] = running ? [{ id: "44444444-4444-4444-8444-444444444444", text: "Now check the webhook retries too", attachments: [], status: "dispatching", tuning: requests[2]!.tuning, mode: modeAfter }] : []
@@ -256,6 +338,13 @@ const check = {
   listening: () => listening.size > 0,
   /** What each message went with, in the order sent. */
   sent,
+  /** What New started, and New shown again as the next one is: it closes as a message goes. */
+  started,
+  startAgain: () => newStore.set({ open: true }),
+  /** The Apex's computer refuses a message with `why`, or takes them again. */
+  refuseMessages(why: string | undefined) {
+    away = why
+  },
   /** The owner refuses access changes with `why`, or takes them again. */
   refuseAccess(why: string | undefined) {
     refusing = why
@@ -263,12 +352,19 @@ const check = {
 }
 Reflect.set(window, "phoneCheck", check)
 
+const newStore = createStore({ open: true })
+const useNew = createHook(newStore)
+/** New in the listed project, until what it started closes it. */
+export function New() {
+  return useNew((state) => state.open) ? <StartForm startIn={{ place: studio, project: cwd }} onStarted={() => newStore.set({ open: false })} /> : null
+}
+
 createRoot(document.getElementById("root")!).render(
   <TooltipProvider>
     <WebClientContext value={client}>
       <div className="web-app flex flex-col bg-surface text-foreground">
         <Profiler id="phone" onRender={() => (renders.composer += 1)}>
-          <LiveSession session={session} />
+          {starting ? <New /> : <LiveSession session={session} />}
         </Profiler>
       </div>
       <Toaster position="top-center" />
