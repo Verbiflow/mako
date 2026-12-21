@@ -53,7 +53,9 @@ import type { ConversationChildren } from "./live-runtime.js"
 import { FinMoves } from "./fin-moves.js"
 import type { TurnReply } from "./live-goals.js"
 import { PullFacts } from "./pull-facts.js"
+import { finPulls, readingFor } from "./fin-pulls.js"
 import { landable, PullLandings } from "./pull-landings.js"
+import type { PullUpkeep } from "./pull-upkeep.js"
 import { PULL_WATCH_EVERY_MS, PullWatch } from "./pull-watch.js"
 import { MET_WORDS_MAX, pullWaitReports, PullWaits, waitedPull } from "./agent-pull-waits.js"
 import { QuietWatch } from "./fin-quiet.js"
@@ -323,6 +325,8 @@ export class Agents implements AgentOperations, ConversationChildren {
   readonly pulls: PullWatch
   /** The pull requests Mako lands for leads (`PullLandings`). */
   readonly landings: PullLandings
+  /** Fins' pull requests kept current with their bases, and what stops that. */
+  private readonly finPulls: ReturnType<typeof finPulls>
   /** The pull requests waited on here, as last read, for the wakes that report them. */
   private readonly pullFacts = new PullFacts(() => this.now())
   private readonly stopPullWatch: () => void
@@ -577,7 +581,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     // Only while an open Fin has finished: with none, the job holds no timer (`closeFinished` turns it off again).
     this.finishedDemand = deps.jobs.demand("open Fins that finished")
     this.stopFinishedSweep = deps.jobs.every(FINISHED_SWEEP_JOB, FINISHED_SWEEP_MS, async () => { await this.closeFinished() }, { needs: [this.finishedDemand] })
-    const read = deps.readPull && this.pullFacts.keeping(deps.readPull)
+    const read = deps.readPull && readingFor(this.pullFacts.keeping(deps.readPull), () => this.upkeep)
+    const pullsWaited = () => (read ? [...this.pullWaits.waits(), ...this.landings.waits()] : [])
     const watching = deps.jobs.demand("pull requests Fins wait on")
     this.pullWaits = new PullWaits({
       store: () => this.store(),
@@ -597,7 +602,9 @@ export class Agents implements AgentOperations, ConversationChildren {
       turnWaits: () => this.turnWaits,
       refresh: () => this.pulls.refresh(),
     })
+    this.finPulls = finPulls({ deps, store: () => this.store(), now: () => this.now(), index: () => this.index, states: () => this.states, read, waits: pullsWaited, limitOf: (harness) => this.models.limitOf(harness), note: (conversation, request, text) => this.noteFromMako(conversation, request, text) })
     this.landings = new PullLandings({
+      ...(deps.pullBases && { base: this.upkeep }),
       store: () => this.store(),
       now: () => this.now(),
       ...(read && deps.landing && { lander: deps.landing, reading: read }),
@@ -627,9 +634,12 @@ export class Agents implements AgentOperations, ConversationChildren {
       read: (pull, when) => this.pulls.hasten(pull, when === "now"),
     })
     this.pulls = new PullWatch({
-      waits: () => (read ? [...this.pullWaits.waits(), ...this.landings.waits()] : []),
+      waits: pullsWaited,
       read: (target) => read!(target),
-      fire: (wait, outcome, note, head) => this.pullWaits.outcome(wait, outcome, note, head),
+      fire: async (wait, outcome, note, head) => {
+        const said = await this.upkeep.outcome(wait, outcome, note)
+        if (said) await this.pullWaits.outcome(wait, outcome, said, head)
+      },
       watching: (on) => watching.set(on),
       now: () => this.now(),
     })
@@ -1029,6 +1039,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     for (const thread of new Set(store.armedTurnWaits().filter((wait) => wait.armedBy === "mako").map((wait) => wait.thread))) this.checkInsPast(thread)
     this.rewatchWaits()
     this.pulls.refresh()
+    this.upkeep.refresh()
     for (const apex of new Set(edges.all.map((edge) => edge.parent))) {
       // A stopped Fin's wait for it to resume (`resumeFin`).
       if (edgeStopped(edges.of(apex))) continue
@@ -1320,9 +1331,13 @@ export class Agents implements AgentOperations, ConversationChildren {
     const harness = this.deps.live.session(conversation)?.harness
     if (harness) this.kept?.prompted(conversation, harness)
     const kept = this.kept?.take(conversation)
-    const lines = [...rules, ...(kept ? kept.split("\n") : []), ...apex, ...door, ...this.landings.news(conversation), ...(roster ? this.peersSaid.take(thread) : []), ...pending, ...this.owedReminder(conversation), ...this.messages.fyiNote(conversation), ...(unwaited ? [unwaited] : []), ...(room ? [room] : [])]
+    const lines = [...rules, ...(kept ? kept.split("\n") : []), ...apex, ...door, ...this.landings.news(conversation), ...this.upkeep.news(conversation), ...(roster ? this.peersSaid.take(thread) : []), ...pending, ...this.owedReminder(conversation), ...this.messages.fyiNote(conversation), ...(unwaited ? [unwaited] : []), ...(room ? [room] : [])]
     hostLog("agents", "front door", { conversation, children: open.length, chars: lines.reduce((sum, line) => sum + line.length + 1, 0) })
     return lines
+  }
+
+  get upkeep(): PullUpkeep {
+    return this.finPulls.upkeep
   }
 
   /** A conversation's context as `agents_status` says it. */
@@ -2324,7 +2339,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       if (owner && closedFinished(owner)) this.reopen(owner, "custody of an action")
       if (disposition.kind !== "land") return resolved
       if (!resolved.deduped) this.landings.begun(resolved.action)
-      return { ...resolved, landing: `Mako merges ${target.data.ref} at ${target.data.version} once its checks pass, then resolves this without waking you. You hear at once if it can't: a failed or missing check, a conflict, a requested change, a newer commit, or the merge queue taking it out. Go on with other work; don't wait on it.` }
+      return { ...resolved, landing: `Mako merges ${target.data.ref} at ${target.data.version} once its checks pass, then resolves this without waking you. It takes the base in first where that's needed, and its Fin settles a conflict. You hear at once if it can't: a failed or missing check, a requested change, any other new commit, or the merge queue taking it out. Go on with other work; don't wait on it.` }
     } catch (error) {
       return { refused: "conflict", why: `Disposition changed nothing: ${errorMessage({ error })}` }
     }
@@ -3631,6 +3646,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.stopFinishedSweep()
     this.awayStops.stopStopsWatch()
     this.stopPullWatch()
+    this.finPulls.stop()
     this.turnWaits.stop()
     this.waitScripts.close()
     this.stopDeciding()

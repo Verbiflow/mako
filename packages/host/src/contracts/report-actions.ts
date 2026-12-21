@@ -40,6 +40,11 @@ export const LandingSchema = z.lazy(() => z.object({
   since: z.number(),
   /** When it came to this phase. */
   at: z.number(),
+  /**
+   * The head it lands at once that isn't the one its lead named: that one with nothing but clean merges of `base` since,
+   * the last seen at `at` (`merges` of them made for this landing). A build before this hands such a head back instead.
+   */
+  taken: z.object({ head: z.string(), base: z.string(), at: z.number(), merges: z.number() }).optional(),
   why: z.string().max(1_000).optional(),
 }))
 export type Landing = z.infer<typeof LandingSchema>

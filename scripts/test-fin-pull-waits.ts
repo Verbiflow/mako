@@ -183,7 +183,7 @@ console.log('words: "Mako: PR acme/app#371 checks settled: 2 failed (lint, e2e).
     latestReviews: [{ author: { login: "ada" }, state: "APPROVED", submittedAt: "2026-11-04T10:05:00Z" }],
   })
   const read = await readPull({ repository: "acme/app", number: 371, cwd: "/work" }, async (cwd, args) => (asked.push({ cwd, args }), printed))
-  assert.deepEqual(asked, [{ cwd: "/work", args: ["pr", "view", "371", "--repo", "acme/app", "--json", "state,url,headRefOid,baseRefName,author,statusCheckRollup,latestReviews"] }])
+  assert.deepEqual(asked, [{ cwd: "/work", args: ["pr", "view", "371", "--repo", "acme/app", "--json", "state,url,headRefName,headRefOid,baseRefName,isDraft,isCrossRepository,mergeable,mergeStateStatus,author,statusCheckRollup,latestReviews"] }])
   assert.deepEqual(read, {
     state: "open", url: URL, head: "a".repeat(40), headAt: Date.parse("2026-11-04T09:59:00Z"), author: "fin-bot",
     checks: [{ name: "lint", state: "failed", at: Date.parse("2026-11-04T10:00:00Z") }, { name: "deploy", state: "running", at: Date.parse("2026-11-04T09:59:00Z") }],
@@ -220,7 +220,7 @@ console.log('words: "Mako: PR acme/app#371 checks settled: 2 failed (lint, e2e).
   assert.equal(pullWakeNote("acme/app#635", URL, pullOutcome(none!, "checks", SINCE)!), `Mako: PR acme/app#635 checks settled: all 2 skipped (none ran). ${URL}`, "a head whose checks were all skipped isn't said to have passed")
 
   const bare = await readPull({ number: 12, cwd: "/work" }, async (_cwd, args) => (asked.push({ cwd: _cwd, args }), JSON.stringify({ state: "MERGED", url: URL })))
-  assert.deepEqual(asked.at(-1)?.args, ["pr", "view", "12", "--json", "state,url,headRefOid,baseRefName,author,statusCheckRollup,latestReviews"], "a bare number is read in the Fin's folder")
+  assert.deepEqual(asked.at(-1)?.args, ["pr", "view", "12", "--json", "state,url,headRefName,headRefOid,baseRefName,isDraft,isCrossRepository,mergeable,mergeStateStatus,author,statusCheckRollup,latestReviews"], "a bare number is read in the Fin's folder")
   assert.equal(bare?.state, "merged")
   await assert.rejects(readPull({ number: 1, cwd: "/work" }, async () => { throw new Error("gh: not logged in") }), error => error instanceof PullReadError && error.reason === "request", "a reader failure reaches its watcher instead of silently becoming null")
 

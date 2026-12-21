@@ -21,6 +21,7 @@ import type { ContinueOn } from "./continue-on.js"
 import type { LiveConversations } from "./live-conversations.js"
 import type { MacReading } from "./mac-capacity.js"
 import type { PullLander } from "./pull-landings.js"
+import type { PullUpkeepGit } from "./pull-upkeep.js"
 import type { LeftWork } from "./unwaited-work.js"
 import type { WaitCommand, WaitScriptsDeps } from "./wait-scripts.js"
 import type { NoticePost, PlaceLink, TreeAccount } from "./agent-places.js"
@@ -275,6 +276,8 @@ export interface AgentsDeps {
   readPull?(target: ReadTarget): Promise<PullReading | null>
   /** Merges on GitHub for a lead's `land`, and leaves a merge queue; without it that disposition is refused. */
   landing?: PullLander
+  /** Git for Fins' pull requests beside their bases (`PullUpkeep`); without it none is kept current. */
+  pullBases?: PullUpkeepGit
   /** A conversation's app check under way, heard as it ends (`EnvironmentTools.watchCheck`); false when none is. */
   watchCheck?(conversation: string, tier: "quick" | "full", onEnd: (words: string) => void): Promise<boolean>
   /** Reads the person's answer to a call of the conversation's on a device until it comes (`RemoteControl.watchAsk`); false when no such ask waits. */

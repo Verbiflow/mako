@@ -13,6 +13,17 @@ export interface PullReading {
   url: string
   /** Head observed with this check rollup. A wake is a snapshot of it, never authorization to merge the later head. */
   head?: string
+  /** Its head branch and the branch it merges into. */
+  branch?: string
+  base?: string
+  draft?: true
+  /** Its branch is in another repository (a fork). */
+  cross?: true
+  /**
+   * What GitHub says keeps it from merging that its base has to do with: it conflicts, or it lacks the base's latest
+   * and the repository asks for it. Absent while GitHub works it out again, which it does each time the base moves.
+   */
+  merge?: "conflicts" | "behind"
   /** Earliest current-head check start, an upper bound on when it was pushed; never a commit author date. */
   headAt?: number
   /** Its author's login: their own review comments are replies, not a review. */

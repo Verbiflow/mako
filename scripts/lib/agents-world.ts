@@ -284,6 +284,8 @@ export interface WorldOptions {
   readPull?: AgentsDeps["readPull"]
   /** Merges and leaves merge queues for a lead's `land` (`AgentsDeps.landing`): a stub, never GitHub. */
   landing?: AgentsDeps["landing"]
+  /** Git for Fins' pull requests beside their bases (`AgentsDeps.pullBases`), on a script's own repositories. */
+  pullBases?: AgentsDeps["pullBases"]
   /** A conversation's app check under way, heard as it ends (`AgentsDeps.watchCheck`): a stub, never a real check. */
   watchCheck?: AgentsDeps["watchCheck"]
   /** The person's answer on a device to a call that waits for it (`AgentsDeps.watchDeviceAsk`): a stub. */
@@ -551,6 +553,7 @@ export class AgentsWorld {
       } }),
       ...(this.options.readPull && { readPull: this.options.readPull }),
       ...(this.options.landing && { landing: this.options.landing }),
+      ...(this.options.pullBases && { pullBases: this.options.pullBases }),
       ...(this.options.watchCheck && { watchCheck: this.options.watchCheck }),
       ...(this.options.watchDeviceAsk && { watchDeviceAsk: this.options.watchDeviceAsk }),
       ...(this.options.waitRuns && { waitRuns: this.options.waitRuns }),
