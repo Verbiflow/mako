@@ -2,6 +2,7 @@ import { hostProbe } from "./host-command.js"
 import { readFile } from "node:fs/promises"
 import { availableParallelism, cpus, freemem, loadavg, totalmem } from "node:os"
 import { onMac, onWindows } from "./platform.js"
+import { windowsMemory, type WindowsMemory } from "./windows-machine.js"
 
 /**
  * How busy this machine is with work other than the caller's: what a
@@ -17,21 +18,47 @@ export type MemoryPressure = "normal" | "warning" | "critical"
 /** macOS's thermal pressure: above nominal, the system slows the cores to cool down. */
 type ThermalPressure = "nominal" | "moderate" | "heavy" | "critical"
 
+/** The share of memory, or of commit, left under which Windows is short of it, and critically so. */
+const WINDOWS_SHORT = 1 / 6
+const WINDOWS_CRITICAL = 1 / 12
+
 /**
- * How short of memory this machine is: macOS's own pressure level, or
- * Linux's pressure stall figures. Anything unreadable counts as normal.
+ * How short of memory Windows is, by whichever of physical memory and commit has the smaller share left. Windows has
+ * a signal of its own, but it comes when the machine has already stopped answering. On a 32 GB PC these are 5.3 GB
+ * and 2.7 GB: less than one more build or render takes. Commit under a twelfth means the page file is as large as it
+ * gets, since Windows grows one as the charge passes nine tenths of the limit; a PC that froze and then dropped off
+ * the network had 85 of 91 GB charged.
+ */
+export function windowsMemoryPressure(memory: WindowsMemory): MemoryPressure {
+  const left = Math.min(memory.availableBytes / memory.physicalBytes, memory.commitAvailableBytes / memory.commitLimitBytes)
+  return left < WINDOWS_CRITICAL ? "critical" : left < WINDOWS_SHORT ? "warning" : "normal"
+}
+
+/** Windows' memory by the helper, or physical memory alone, which Node reads, where there is no helper to ask. */
+async function windowsReading(): Promise<WindowsMemory> {
+  const said = await windowsMemory()
+  if (said) return said
+  const [availableBytes, physicalBytes] = [freemem(), totalmem()]
+  return { availableBytes, physicalBytes, commitAvailableBytes: availableBytes, commitLimitBytes: physicalBytes }
+}
+
+/**
+ * How short of memory this machine is: macOS's own pressure level, Linux's
+ * pressure stall figures, or what Windows has left (`windowsMemoryPressure`).
+ * Anything unreadable counts as normal.
  */
 export async function memoryPressure(): Promise<MemoryPressure> {
   if (onMac()) {
     const level = await hostProbe("sysctl", ["-n", "kern.memorystatus_vm_pressure_level"]).then(({ stdout }) => Number(stdout.trim()), () => 1)
     return level >= 4 ? "critical" : level >= 2 ? "warning" : "normal"
   }
+  if (onWindows()) return windowsMemoryPressure(await windowsReading())
   const text = await readFile("/proc/pressure/memory", "utf8").catch(() => "")
   const average = (kind: string) => Number(new RegExp(`^${kind} avg10=([\\d.]+)`, "m").exec(text)?.[1] ?? 0)
   return average("full") > 10 ? "critical" : average("some") > 20 ? "warning" : "normal"
 }
 
-/** Memory the system could give apps now, and all it has. */
+/** Memory the system could give apps now, and all it has. On Windows, no more than it would still commit to them. */
 export async function freeMemory(): Promise<{ freeBytes: number; totalBytes: number } | undefined> {
   if (onMac()) {
     const values = await hostProbe("sysctl", ["-n", "kern.memorystatus_level", "hw.memsize"]).then(({ stdout }) => stdout.trim().split("\n").map(Number), () => [])
@@ -39,7 +66,10 @@ export async function freeMemory(): Promise<{ freeBytes: number; totalBytes: num
     if (level === undefined || total === undefined || !Number.isFinite(level) || !Number.isFinite(total)) return undefined
     return { freeBytes: Math.round((total * level) / 100), totalBytes: total }
   }
-  if (onWindows()) return { freeBytes: freemem(), totalBytes: totalmem() }
+  if (onWindows()) {
+    const memory = await windowsReading()
+    return { freeBytes: Math.min(memory.availableBytes, memory.commitAvailableBytes), totalBytes: memory.physicalBytes }
+  }
   const text = await readFile("/proc/meminfo", "utf8").catch(() => "")
   const kb = (name: string) => Number(new RegExp(`^${name}:\\s+(\\d+) kB`, "m").exec(text)?.[1] ?? Number.NaN) * 1024
   const [freeBytes, totalBytes] = [kb("MemAvailable"), kb("MemTotal")]

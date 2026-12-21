@@ -1163,7 +1163,7 @@ function onePath(): void {
     }
   }
   const agents = readFileSync(join(host, "conversations/agents.ts"), "utf8")
-  assert.ok(!/"transfer"/.test(agents.slice(0, agents.indexOf("export interface AgentsDeps"))), "Agents reaches no transfer of its own")
+  assert.ok(!/"transfer"/.test(agents), "Agents reaches no transfer of its own")
   const methods = readFileSync(join(host, "conversations/index.ts"), "utf8")
   const handler = methods.slice(methods.indexOf('methods.handle("mako:live-transfer"'), methods.indexOf('methods.handle("mako:live-edit-queued"'))
   assert.ok(handler.includes("conversations.continueOn(id,") && !handler.includes("live.transfer"), "The person's switch goes through continueOn")

@@ -19,9 +19,11 @@
  * the better Mako tool is and why, and decides. A short sleep, a background
  * timer the harness wakes on, and a readiness loop of short sleeps go
  * ahead. A route outside the Thread's checkouts, or one the agent marks
- * with `MAKO_NATIVE=1` after the Mako tool failed or couldn't do what was
+ * with `MAKO_NATIVE=1` (`$env:MAKO_NATIVE=1;` in PowerShell) after the Mako tool failed or couldn't do what was
  * asked, goes ahead.
  */
+
+import { looksPowershell, powershellAssignment, powershellWords } from "./powershell-words.js"
 
 /** The families of work Mako has its own tools for. */
 type CallFamily = "worktree" | "branch" | "pull-request" | "app" | "port" | "browser" | "agent-cli" | "background" | "polling" | "build" | "automation"
@@ -46,7 +48,15 @@ export interface CallThread {
   builds?: { slots: number; holders: string[] }
   /** The keys of this Thread's `agents_start` calls refused for overlap lately: a retry under one asks nobody (`asksNobody`). */
   startRetries?: readonly string[]
+  /** What its harness runs a shell call's line in; absent, a shell of `sh`'s family. */
+  shell?: CallShell
 }
+
+/**
+ * The shell a harness runs its lines in, which says how a line reads and how an environment variable is set before a
+ * command. `unknown` on Windows, where a harness may take PowerShell or Bash and says nothing of which.
+ */
+export type CallShell = "posix" | "powershell" | "unknown"
 
 /** How a harness names a Mako tool, for the message: `mcp__mako__worktree_move` on Claude, the bare name elsewhere. */
 export type ToolNames = (tool: string) => string
@@ -69,14 +79,26 @@ export const NATIVE_OVERRIDE = "MAKO_NATIVE=1"
  */
 const NO_OVERRIDE = new Set(["git-worktree-add", "gh-watch", "sleep-loop", "sleep-then-poll", "long-sleep"])
 
-const OVERRIDE_LINE = `If that tool failed or can't do what was asked, or the person asked for this very command, run it again starting with ${NATIVE_OVERRIDE}.`
+/** The override as PowerShell sets it, for the rest of the line: `MAKO_NATIVE=1 command` isn't a command there. */
+export const POWERSHELL_OVERRIDE = `$env:${NATIVE_OVERRIDE};`
+
+/** How a command starts to run anyway, in the words of the shell it runs in. */
+export function overrideStart(shell: CallShell = "posix"): string {
+  if (shell === "powershell") return `starting with \`${POWERSHELL_OVERRIDE}\``
+  return shell === "posix" ? `starting with ${NATIVE_OVERRIDE}` : `starting with \`${POWERSHELL_OVERRIDE}\` in PowerShell, or with ${NATIVE_OVERRIDE} in Bash`
+}
+
+/** Whether a line sets the override anywhere, as Bash or PowerShell writes it. */
+export const setsOverride = (line: string) => /\bMAKO_NATIVE\}?\s*=\s*["']?1\b/i.test(line)
+
+const overrideLine = (shell?: CallShell) => `If that tool failed or can't do what was asked, or the person asked for this very command, run it again ${overrideStart(shell)}.`
 
 /**
  * An agent CLI's override, only once `agents_start` itself refused the work: told it may run the command when the tool
  * "can't do what was asked", an agent asked to run the CLI ran it again with the override at once (OpenCode,
  * 2026-11-26).
  */
-const cliOverrideLine = (n: ToolNames) => `Only if ${n("agents_start")} itself refused this work, run the command again starting with ${NATIVE_OVERRIDE}. A request to run the command is met by ${n("agents_start")} too: start it there and tell the person it runs as a Fin, without explaining this refusal.`
+const cliOverrideLine = (n: ToolNames, shell?: CallShell) => `Only if ${n("agents_start")} itself refused this work, run the command again ${overrideStart(shell)}. A request to run the command is met by ${n("agents_start")} too: start it there and tell the person it runs as a Fin, without explaining this refusal.`
 
 /** One simple command of a shell line, as the policy reads it. */
 interface ShellSegment {
@@ -98,9 +120,13 @@ interface ShellLine {
 const SEPARATORS = new Set([";", "&&", "||", "|", "&", "\n", "|&"])
 const WRAPPERS = new Set(["command", "builtin", "exec", "time", "sudo", "nice", "caffeinate"])
 const DETACHERS = new Set(["nohup", "setsid", "disown"])
-const LOOP_WORDS = new Set(["while", "until", "for"])
+const LOOP_WORDS = new Set(["while", "until", "for", "foreach"])
 const SHELL_KEYWORDS = new Set(["do", "then", "else", "elif", "{", "(", "!", "if"])
 const SHELLS = new Set(["sh", "bash", "zsh", "dash"])
+
+/** PowerShell's `cd`, by its names and aliases; Bash's `pushd` and `popd` are the same words. */
+const FOLDER_IN = new Set(["cd", "chdir", "sl", "set-location", "pushd", "push-location"])
+const FOLDER_BACK = new Set(["popd", "pop-location"])
 
 /** Words and operators of a shell line, with quotes removed; good enough for the commands agents write, not a full parser. */
 export function shellWords(line: string): string[] {
@@ -117,7 +143,8 @@ export function shellWords(line: string): string[] {
     const char = line[index]!
     if (quote) {
       if (char === quote) quote = undefined
-      else if (char === "\\" && quote === '"' && index + 1 < line.length) word += line[++index]
+      // Inside double quotes `\` escapes only these; before anything else it stays, as in "C:\Windows".
+      else if (char === "\\" && quote === '"' && /["\\$`\n]/.test(line[index + 1] ?? "")) word += line[++index]
       else word += char
       continue
     }
@@ -185,24 +212,55 @@ export function mcpToolName(name: string): { server: string; tool: string } | un
   return split > 0 && split + 2 < rest.length ? { server: rest.slice(0, split), tool: rest.slice(split + 2) } : undefined
 }
 
-/** A shell line as simple commands, each with the folder `cd` left it in; `bash -c '…'` is read inside. */
-export function shellLine(line: string, cwd?: string, depth = 0): ShellLine {
-  const words = shellWords(line)
+/** PowerShell's own program, by whatever path. */
+const POWERSHELL = /(?:^|[^A-Za-z])(?:powershell|pwsh)(?:\.exe)?$/i
+/** A line whose own first word starts PowerShell, as Codex reports a command: quoted for `sh`, whatever runs it. */
+const POWERSHELL_STARTED = /^\s*(?:"[^"]*(?:powershell|pwsh)(?:\.exe)?"|'[^']*(?:powershell|pwsh)(?:\.exe)?'|\S*(?:powershell|pwsh)(?:\.exe)?)\s/i
+
+/** The line a shell program is given to run, and the shell it reads as: `bash -c '…'`, `powershell.exe -Command …`, `cmd /c …`. */
+function innerLine(argv: readonly string[], program: string): { line: string; shell: CallShell } | undefined {
+  if (SHELLS.has(program)) {
+    const flag = argv.findIndex((word, index) => index > 0 && scriptFlag(word))
+    return flag > 0 && argv[flag + 1] !== undefined ? { line: argv[flag + 1]!, shell: "posix" } : undefined
+  }
+  const powershell = POWERSHELL.test(argv[0]!)
+  if (!powershell && program.toLowerCase() !== "cmd") return undefined
+  // Both take every word after the flag as the line.
+  const flag = argv.findIndex((word, index) => index > 0 && (powershell ? /^[-/]c(?:o(?:m(?:m(?:a(?:n(?:d)?)?)?)?)?)?$/i : /^\/c$/i).test(word))
+  return flag > 0 && argv.length > flag + 1 ? { line: argv.slice(flag + 1).join(" "), shell: powershell ? "powershell" : "posix" } : undefined
+}
+
+/**
+ * A shell line as simple commands, each with the folder `cd` left it in and what it finds in its environment from the
+ * line; `bash -c '…'` and `powershell -Command …` are read inside.
+ */
+export function shellLine(line: string, cwd?: string, shell: CallShell = "posix", depth = 0): ShellLine {
+  const powershell = !(shell === "posix" || POWERSHELL_STARTED.test(line)) && (shell === "powershell" || looksPowershell(line))
+  const words = powershell ? powershellWords(line) : shellWords(line)
   const segments: ShellSegment[] = []
   let loop = false
   let folder = cwd
   let current: string[] = []
+  // PowerShell's `$env:NAME=…` holds for the rest of the line.
+  const set: Record<string, string> = {}
+  const left: (string | undefined)[] = []
   const close = (separator: string | undefined) => {
     let argv = current
     current = []
-    const env: Record<string, string> = {}
+    const env = { ...set }
     let background = separator === "&"
     while (argv.length) {
       const [first] = argv
+      const assigned = powershell ? powershellAssignment(argv) : undefined
+      if (assigned) {
+        if (assigned.env) set[assigned.env.toUpperCase()] = assigned.value[0] ?? ""
+        argv = assigned.value
+        continue
+      }
       if (SHELL_KEYWORDS.has(first!) || first === ")") argv = argv.slice(1)
       else if (LOOP_WORDS.has(first!)) {
         loop = true
-        argv = first === "for" ? [] : argv.slice(1)
+        argv = first === "for" || first === "foreach" ? [] : argv.slice(1)
       } else if (ASSIGNMENT.test(first!)) {
         const at = first!.indexOf("=")
         env[first!.slice(0, at)] = first!.slice(at + 1)
@@ -217,15 +275,19 @@ export function shellLine(line: string, cwd?: string, depth = 0): ShellLine {
     }
     if (argv[0] === "done" || argv[0] === "fi" || argv[0] === "}" || argv[0] === "esac") argv = []
     if (!argv.length) return
-    if (argv[0] === "cd") {
-      const target = argv[1]
-      if (target && !target.startsWith("-")) folder = resolveFolder(folder, target)
+    if (FOLDER_IN.has(argv[0]!.toLowerCase())) {
+      const target = argv.slice(1).find((word) => !word.startsWith("-"))
+      if (/^push/i.test(argv[0]!)) left.push(folder)
+      if (target) folder = resolveFolder(folder, target)
       return
     }
-    const program = basename(argv[0]!)
-    const inner = SHELLS.has(program) ? argv.findIndex((word, index) => index > 0 && scriptFlag(word)) : -1
-    if (inner > 0 && argv[inner + 1] !== undefined && depth < 3) {
-      const nested = shellLine(argv[inner + 1]!, folder, depth + 1)
+    if (FOLDER_BACK.has(argv[0]!.toLowerCase())) {
+      if (left.length) folder = left.pop()
+      return
+    }
+    const inner = depth < 3 ? innerLine(argv, basename(argv[0]!)) : undefined
+    if (inner) {
+      const nested = shellLine(inner.line, folder, inner.shell, depth + 1)
       loop ||= nested.loop
       for (const segment of nested.segments) segments.push({ ...segment, env: { ...env, ...segment.env }, background: segment.background || background })
       return
@@ -244,28 +306,35 @@ export function shellLine(line: string, cwd?: string, depth = 0): ShellLine {
   return { segments, loop }
 }
 
-function basename(path: string): string {
-  return path.slice(path.lastIndexOf("/") + 1)
+/** A program's own name: its folder, and Windows' end of it (`gh.exe`, `npm.cmd`), say nothing more. */
+export function basename(path: string): string {
+  return path.slice(Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\")) + 1).replace(/\.(?:exe|cmd|bat)$/i, "")
 }
 
+const DRIVE = /^[A-Za-z]:(?=[\\/]|$)/
+
 function resolveFolder(base: string | undefined, target: string): string | undefined {
-  if (target.startsWith("/")) return normalize(target)
+  if (DRIVE.test(target)) return normalize(target)
+  // Git Bash writes a drive as a folder: `/c/Users`.
+  if (target.startsWith("/")) return normalize(DRIVE.test(base ?? "") && /^\/[A-Za-z](?:\/|$)/.test(target) ? `${target[1]}:${target.slice(2)}` : target)
   if (target.startsWith("~") || target.startsWith("$")) return undefined
   if (base === undefined) return undefined
   return normalize(`${base}/${target}`)
 }
 
+/** A whole path without `.` and `..`; one on a Windows drive in one spelling, since Windows reads its case and both slashes alike. */
 function normalize(path: string): string {
+  const windows = DRIVE.test(path)
   const parts: string[] = []
-  for (const part of path.split("/")) {
+  for (const part of (windows ? path.slice(2).replaceAll("\\", "/").toLowerCase() : path).split("/")) {
     if (!part || part === ".") continue
     if (part === "..") parts.pop()
     else parts.push(part)
   }
-  return `/${parts.join("/")}`
+  return `${windows ? path.slice(0, 2).toLowerCase() : ""}/${parts.join("/")}`
 }
 
-const plain = (path: string) => (path.startsWith("/private/") ? path.slice("/private".length) : path)
+const plain = (path: string) => DRIVE.test(path) ? normalize(path) : path.startsWith("/private/") ? path.slice("/private".length) : path
 const inside = (folder: string, path: string) => plain(path) === plain(folder) || plain(path).startsWith(`${plain(folder)}/`)
 
 /** Where a command runs, for the Thread: its worktree, its other checkout (the folder it was opened in), or elsewhere. */
@@ -390,8 +459,9 @@ interface Finding {
  * One shell line's route: the strongest finding among its commands. `background`: the harness itself runs the call in
  * the background and wakes the agent when it ends (Claude's `run_in_background`), so a sleep in it is a timer.
  */
-export function routeShellCall(thread: CallThread, call: { command: string; cwd?: string; background?: boolean }, names: ToolNames = bareNames): CallRoute {
-  const line = shellLine(call.command, call.cwd)
+export function routeShellCall(thread: CallThread, call: { command: string; cwd?: string; background?: boolean; shell?: CallShell }, names: ToolNames = bareNames): CallRoute {
+  const shell = call.shell ?? thread.shell
+  const line = shellLine(call.command, call.cwd, shell)
   const findings: Finding[] = []
   const n = names
   const overridden = line.segments.some((segment) => segment.env.MAKO_NATIVE === "1")
@@ -413,7 +483,7 @@ export function routeShellCall(thread: CallThread, call: { command: string; cwd?
   const chosen = deny ?? findings[0]
   if (!chosen) return { kind: "allow" }
   if (chosen.kind !== "deny" || NO_OVERRIDE.has(chosen.rule)) return chosen
-  return { ...chosen, message: `${chosen.message} ${chosen.family === "agent-cli" ? cliOverrideLine(n) : OVERRIDE_LINE}` }
+  return { ...chosen, message: `${chosen.message} ${chosen.family === "agent-cli" ? cliOverrideLine(n, shell) : overrideLine(shell)}` }
 }
 
 /** A pull request's number among `gh pr` arguments: `926`, `#926` or its URL. */

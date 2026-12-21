@@ -386,7 +386,7 @@ agents are quiet", with its switch (on unless the person turns it off, kept in `
   continue by itself (`LiveConversations.continuesAfterExit`: the restart's own rule, `continueAfterRestart`
   for an ordinary Thread, always for a Fin, an Apex or a turn another Thread waits on); a permission wait, a
   queued reply, a native run or a build holds it (`held`), and it goes on waiting. A failed stop cancels and
-  continues the turns it cut. While the host closes it asks no Apex about a turn it cut (`Agents.watchCut`):
+  continues the turns it cut. While the host closes it asks no Apex about a turn it cut (`CutTurns.watchCut`):
   a close that took eight seconds once wrote "Mako doesn't continue a turn cut that way" of turns the next host
   then continued. It writes what it installs before asking, and the next host, finding itself on
   that revision, says it once: Settings' line and a toast, "Mako updated itself to …", with how many turns

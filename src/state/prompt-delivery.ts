@@ -6,6 +6,7 @@ import type {
   PromptAttachment,
 } from "@/lib/types"
 import type { Entry } from "@mako/sessions/entries"
+import type { LiveProjection } from "@/state/live-projection"
 import type { OutdatedRestore } from "@mako/host/contracts/restore-plan"
 import type { LiveHistoryWindow } from "@mako/host/contracts/live-history"
 import { continueTurnPrompt, savedContinuation } from "@mako/host/contracts/turn-continuation"
@@ -531,4 +532,17 @@ export function promptDelivery(input: DeliveryInput): PromptDelivery {
     starting: starting && !transcribes(input, starting.id) ? starting : null,
     queued: waiting.filter((prompt) => prompt.id !== starting?.id),
   }
+}
+
+/**
+ * The messages Up next lists. One from this device that the transcript already draws is there alone: a row can say a
+ * turn runs before the turn itself arrives, which read as the message waiting behind its own turn.
+ */
+export function queuedPrompts(conversation: DeliveryInput & { projection?: LiveProjection }): PendingPrompt[] {
+  const { queued } = promptDelivery(conversation)
+  const { pendingPrompts, projection } = conversation
+  if (!queued.length || !pendingPrompts?.length || !projection) return queued
+  const sent = new Set(pendingPrompts.map((prompt) => prompt.id))
+  const drawn = new Set(projection.messages.flatMap((message) => message.requestId && sent.has(message.requestId) ? [message.requestId] : []))
+  return drawn.size ? queued.filter((prompt) => !drawn.has(prompt.id)) : queued
 }

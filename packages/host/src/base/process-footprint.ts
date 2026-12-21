@@ -3,7 +3,8 @@ import { mapLimit } from "@mako/protocol/map-limit"
 import { belowAgents } from "./background-priority.js"
 import { FOOTPRINT_SCRIPT } from "./probe-programs.js"
 import { hostProbe } from "./host-command.js"
-import { onLinux, onMac } from "./platform.js"
+import { onLinux, onMac, onWindows } from "./platform.js"
+import { windowsProcessRows } from "./windows-machine.js"
 
 /** What one process holds of the machine's memory now, and the most it has held since it started. */
 export interface ProcessFootprint {
@@ -29,7 +30,8 @@ const LINUX_PARALLEL = 8
  *   (dirty private memory plus what's compressed), and its lifetime peak; all pids in one `osascript` call.
  * - Linux: `smaps_rollup`'s `Pss`, each shared page divided among the processes that map it. There is no peak of it,
  *   so the peak is the reading.
- * - Elsewhere (Windows, where the host reads no process table): none.
+ * - Windows: its private bytes, which count what was written to the page file as well as what's in memory. There is
+ *   no peak of them here, so the peak is the reading.
  *
  * A process it can't read (gone, or another user's) is left out, so a caller falls back to its resident size.
  */
@@ -38,6 +40,7 @@ export async function physicalFootprints(pids: readonly number[]): Promise<Map<n
   if (!wanted.length) return new Map()
   if (onMac()) return macFootprints(wanted)
   if (onLinux()) return linuxFootprints(wanted)
+  if (onWindows()) return windowsFootprints(new Set(wanted))
   return new Map()
 }
 
@@ -64,6 +67,11 @@ export function macRecords(stdout: string): Map<number, ProcessFootprint> {
     found.set(Number(match[1]), { bytes, peakBytes: Math.max(bytes, peak) })
   }
   return found
+}
+
+async function windowsFootprints(pids: ReadonlySet<number>): Promise<Map<number, ProcessFootprint>> {
+  const rows = await windowsProcessRows() ?? []
+  return new Map(rows.flatMap(({ pid, privateBytes }) => pids.has(pid) ? [[pid, { bytes: privateBytes, peakBytes: privateBytes }]] : []))
 }
 
 async function linuxFootprints(pids: number[]): Promise<Map<number, ProcessFootprint>> {

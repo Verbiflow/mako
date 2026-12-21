@@ -79,6 +79,58 @@ Live [device connections](device-network.md) and provider resume need separate c
 | The desktop app | Yes | Yes | Yes: per-user installer, login item, `mako:` links, updates feed | `windows-release.yml`'s smoke, which also drives the window |
 | Arm64 | Apple silicon | x64 and arm64 hosts | Not built by CI | Nothing: GitHub's hosted Windows runners used here are x64 |
 
+## Staying responsive under load
+
+What agents run can fill a PC, and Mako has to keep answering while it does.
+
+**Priority.** A Windows process passes a class below normal on to everything it
+starts. One host started low passed it to its desk, to the host it restarted as
+and to every agent, so Mako shared a class with the builds it has to stay ahead
+of. The host and the desk now put themselves at normal as they start
+(`atNormalPriority`), whatever started them. A provider and all it runs go a
+class below, set by `mako-windows run-in-job` before the provider runs, along
+with a lower memory priority, so Windows takes a build's pages back before
+Mako's. Commands that Mako's own tools run for an agent go below too
+(`belowMako`). On a 16-thread PC with every core busy at below normal, a 10 ms
+timer came back 51 ms late at the median (101 ms at p99) in a process at that
+class, and 5.5 ms late (6.8 ms) in one at normal, the same as on an idle
+machine. A Mac and Linux keep one priority for both:
+measured there, a lower one for agents gained nothing
+(`base/background-priority.ts`).
+
+**Memory.** Windows refuses an allocation once the commit charge (memory and
+page files together) reaches its limit, however much memory is free, so both
+are read. `mako-windows machine` stays up while the host reads the
+machine, and for 45 s after, and answers a line for a line: a memory reading takes under 0.1 ms and the whole
+process list about 15 ms (`base/windows-machine.ts`). Memory reads short with
+less than a sixth of either left and critically short with less than a twelfth
+(`windowsMemoryPressure`). With that, fewer Fins start, idle providers are let
+go, no second build starts, and while it's critical new commands wait ([the
+build lane](providers.md#the-build-lane)). Without the helper, Node's reading of
+physical memory stands in.
+
+**Codex's gate.** Codex runs a session's hook in the session's shell, which is
+PowerShell here, and trusts it by a path that starts at `C:\`. The hook's line
+and its trust are written for both (`codexCallsConfig`).
+`npm run test:codex-gate:live` runs a real Codex against a scripted model,
+holds one call and refuses two, one of which then runs with the override the
+refusal gave. Until 2026-12-21 no Codex call on Windows
+reached Mako's gate.
+
+**What a look starts.** Which sessions other programs hold open is looked at
+every few seconds while any is, and each look checks that the process a session
+names is still the one that opened it. That reads the same `mako-windows machine`,
+once for every session (`processStartedAt`, `windowsProcessesNamed`). Until
+2026-12-21 it started a PowerShell for each session at each look: 20 a minute
+on a host nobody was using, with three sessions open, at a third of a second of
+processor time each. A PowerShell still answers what is read once for an event,
+never on a timer: an OpenCode server's launch, Antigravity's running
+folders, what holds a control registration, the port an app listens on and an
+app's processes.
+
+`npm run test:windows-machine`, `npm run test:windows-starts` and
+`npm run test:windows-priority` ask the real helper when run on Windows.
+
 ## Session files
 
 Mako keeps the native Windows path when it watches, captures or opens a Session.

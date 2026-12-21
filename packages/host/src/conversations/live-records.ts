@@ -177,7 +177,7 @@ export class LiveRecords {
   private readonly unsettled = new Set<string>()
   /**
    * Conversations on disk whose last request that ran was cut short (`cutLast`): what a starting host watches a Fin
-   * for (`Agents.watchCut`), from each journal's summary and kept as each is let go, so starting reads none in for it.
+   * for (`CutTurns.watchCut`), from each journal's summary and kept as each is let go, so starting reads none in for it.
    */
   private readonly cutAtRest = new Set<string>()
   /** When each conversation on disk last took up work (`workTakenAt`), kept as `cutAtRest` is: a Fin sent back to work since its report isn't done. */

@@ -1,4 +1,4 @@
-import { FIN_ROUTING_LINE } from "@mako/host/conversations/agents"
+import { FIN_ROUTING_LINE } from "@mako/host/conversations/front-door"
 import assert from "node:assert/strict"
 import { mock } from "node:test"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"

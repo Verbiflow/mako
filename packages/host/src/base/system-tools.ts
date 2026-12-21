@@ -11,6 +11,8 @@ export function systemRoot(env: NodeJS.ProcessEnv = process.env): string {
 
 export const windowsTaskkill = (env: NodeJS.ProcessEnv = process.env): string => win32.join(systemRoot(env), "System32", "taskkill.exe")
 export const windowsPowerShell = (env: NodeJS.ProcessEnv = process.env): string => win32.join(systemRoot(env), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+/** Windows' own curl, there since Windows 10 1803. */
+export const windowsCurl = (env: NodeJS.ProcessEnv = process.env): string => win32.join(systemRoot(env), "System32", "curl.exe")
 export const windowsIcacls = (env: NodeJS.ProcessEnv = process.env): string => win32.join(systemRoot(env), "System32", "icacls.exe")
 
 /** ComSpec when it names a program by its whole path, else the system's own cmd.exe. */

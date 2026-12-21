@@ -67,7 +67,7 @@ const BashInput = z.lazy(() => z.object({ command: z.string(), run_in_background
 function claudeCallRoute(thread: CallThread, input: PreToolUseHookInput): CallRoute {
   if (input.tool_name === "Bash") {
     const { command, run_in_background: background } = BashInput.parse(input.tool_input)
-    return command ? routeShellCall(thread, { command, cwd: input.cwd, ...background && { background } }, claudeNames) : { kind: "allow" }
+    return command ? routeShellCall(thread, { command, cwd: input.cwd, shell: "posix", ...background && { background } }, claudeNames) : { kind: "allow" }
   }
   const mcp = mcpToolName(input.tool_name)
   return routeNativeTool(thread, { tool: input.tool_name, ...mcp && { server: mcp.server } }, claudeNames)

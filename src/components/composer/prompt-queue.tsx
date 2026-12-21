@@ -19,7 +19,7 @@ import {
   CornerDownRightIcon,
 } from "lucide-react"
 import { acp, activeAcp, activeLiveAcp, useAcp } from "@/state/acp"
-import { promptDelivery, queuedNotThePerson, type PendingPrompt } from "@/state/prompt-delivery"
+import { queuedNotThePerson, queuedPrompts, type PendingPrompt } from "@/state/prompt-delivery"
 import { discardWaiting, editQueuedPrompt, sendWaitingNow, type QueueTarget } from "@/state/acp-queue"
 
 const EMPTY: PendingPrompt[] = []
@@ -44,13 +44,13 @@ export function PromptQueue({ onEdit }: { onEdit: (request: PendingPrompt, body:
     (state) => {
       const current = activeAcp(state)
       return current
-        ? promptDelivery({
+        ? queuedPrompts({
             ...current,
             session:
               current.kind === "live"
                 ? current.session
                 : { status: "starting" },
-          }).queued
+          })
         : EMPTY
     },
     (left, right) =>

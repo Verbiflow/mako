@@ -6,7 +6,7 @@ import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { nativeRecord } from "../harnesses/index.js"
 import type { ThreadPage } from "@mako/sessions"
-import { currentRecordPath } from "@mako/sessions/record-files"
+import { currentRecordPath, findRecordPath } from "@mako/sessions/record-files"
 import type { BaseSource, BaseSpan, LiveSnapshot, LiveRequest } from "../contracts/live-conversations.js"
 import type { LiveSessionState } from "../contracts/providers-acp.js"
 import { capturedThread } from "./live-context.js"
@@ -317,7 +317,7 @@ export class LiveSources {
     let failure: string | undefined
     for (const wait of page ? [] : [...BASE_READ_RETRIES, undefined]) {
       try {
-        const path = this.located(source)
+        const path = await this.locate(source)
         // Its newest page is the one a window opening it asks for too: asked once between them. The pages before it
         // wait for every window's newest page (`windowsAnswered`).
         const staleHistory = dependencies.staleHistory
@@ -426,7 +426,7 @@ export class LiveSources {
   private async refreshSpanNow(resident: Resident): Promise<void> {
     const { baseSource: source, base } = resident.snapshot
     if (!source?.span || !base) return
-    const latest = await this.access.dependencies.history(this.located(source))
+    const latest = await this.access.dependencies.history(await this.locate(source))
     if (!latest || latest.ref.harness !== source.harness || latest.ref.nativeId !== source.nativeId || latest.translator === base.translator) return
     if (this.access.resident(resident.snapshot.session.id) !== resident || resident.snapshot.base !== base || resident.snapshot.baseSource !== source) return
     await this.readBaseNow(resident, base)
@@ -475,7 +475,7 @@ export class LiveSources {
     const source = base && sourceOfPage(base)
     if (!hold || !base || !source || snapshot.baseSource || baseKeptOnceHeld(snapshot) !== null) return
     const id = snapshot.session.id
-    const path = this.located(source)
+    const path = await this.locate(source)
     const held = await hold(path).catch((error) => {
       hostLog("live", "a session's records could not be held; its journal keeps the history", { conversation: id, harness: source.harness, error: errorMessage({ error }) })
       return false
@@ -539,7 +539,7 @@ export class LiveSources {
       return samePage(prior, { ...newest, entries }) ? prior : null
     }
     try {
-      const path = this.located(source)
+      const path = await this.locate(source)
       const read = (before?: number) => this.historyPage(path, before, this.access.dependencies.history, false)
       const latest = await read()
       if (!latest || latest.preview || latest.unread?.length || latest.ref.path !== path ||
@@ -575,10 +575,10 @@ export class LiveSources {
    */
   async newestBase(source: BaseSource): Promise<ThreadPage | null> {
     const { dependencies } = this.access
-    const path = this.located(source)
     this.windowsBegin()
     this.windowsAsking += 1
     try {
+      const path = await this.locate(source)
       const staleHistory = dependencies.staleHistory
       const page = (staleHistory && await this.historyPage(path, undefined, staleHistory, true)) || await this.historyPage(path, undefined, dependencies.history, false)
       return page && page.ref.harness === source.harness && page.ref.nativeId === source.nativeId ? page : null
@@ -659,6 +659,12 @@ export class LiveSources {
   /** Where `source`'s session is now, by its identity; its harness may have moved it, as Codex compresses an idle rollout in place. */
   private located(source: BaseSource): string {
     return bindingPath(this.access.dependencies, { harness: source.harness, nativeId: source.nativeId }, source.path) ?? source.path
+  }
+
+  /** `located`, off the thread, for whatever goes on to read the session's history: a window opening or a sweep asks often. */
+  private async locate(source: BaseSource): Promise<string> {
+    const path = this.access.dependencies.nativePath?.({ harness: source.harness, nativeId: source.nativeId, nativePath: source.path }) ?? source.path
+    return await findRecordPath(path) ?? path
   }
 
   /**

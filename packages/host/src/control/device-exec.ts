@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 import { z } from "zod"
+import { belowMako } from "../base/background-priority.js"
 import { closeHostChild, hostSpawn } from "../base/host-command.js"
 import { onWindows } from "../base/platform.js"
 import { endChildInput, writeChildInput } from "@mako/sessions/child-input"
@@ -172,6 +173,7 @@ export class DeviceJobs {
       windowsHide: true,
       windowsVerbatimArguments: shell.windowsVerbatimArguments,
     })
+    belowMako(child.pid)
     const job: Job = { id: randomUUID(), owner, child, started: performance.now(), blocks: [], acknowledged: 0, detached: false, base: 0, size: 0, waiters: new Set() }
     this.#jobs.set(job.id, job)
     const take = (chunk: Buffer) => {

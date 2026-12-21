@@ -12,7 +12,7 @@ import { AgentsWorld, type Script } from "./lib/agents-world.ts"
 /**
  * The question a Fin's Apex hears when the Fin's turn was cut short and nothing continues it ("Its turn was cut
  * short. Continue it, give it other words, or stop it?") is written only for a cut Mako doesn't continue itself, so
- * every report in the store reaches its Apex exactly once (`Agents.watchCut`, `Agents.checkCut`).
+ * every report in the store reaches its Apex exactly once (`CutTurns.watchCut`, `CutTurns.checkCut`).
  *
  * A host is killed (SIGKILL) as a Fin's harness takes its brief. The next host continues the cut turn itself: a
  * reconnect that first verifies the native turn (`reconcileCut`). Once, the question was written `STRANDED_AFTER_MS`

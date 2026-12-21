@@ -1178,13 +1178,13 @@ export function installMockBridge() {
 
   /**
    * A type check that waits for a build slot (`build-wait`): two builds already hold this Mac's memory, so the build
-   * lane holds it for eight seconds until one ends, then it runs and passes.
+   * lane holds it for eight seconds until one ends, then it runs and passes. `memory`: it waits for memory instead.
    */
-  const playBuildWaitTurn = (id: string) => {
+  const playBuildWaitTurn = (id: string, memory = false) => {
     const command = "npm run typecheck"
     pushLive(id, [{ kind: "text", id: "typecheck-say", text: "Type checking before I open the pull request." }, { kind: "tool", id: "typecheck", title: command, toolKind: "execute", status: "in_progress", input: JSON.stringify({ command }) }])
     const since = Date.now()
-    emit({ type: "build-wait", conversationId: id, wait: { conversation: id, command, since, until: since + 180_000, running: 2 } })
+    emit({ type: "build-wait", conversationId: id, wait: { conversation: id, command, since, until: since + 180_000, running: memory ? 0 : 2, ...memory && { memory: true } } })
     setTimeout(() => emit({ type: "build-wait", conversationId: id, wait: null }), 8_000)
     setTimeout(() => pushLive(id, [
       { kind: "tool-update", id: "typecheck", status: "completed", output: "All TypeScript projects passed in separate bounded processes" },
@@ -3585,7 +3585,7 @@ export function installMockBridge() {
         const session: LiveSessionState = { ...snapshot.session, status: "running" }
         liveSnapshots.set(id, { ...snapshot, session, requests: [...snapshot.requests, running] })
         pushLive(id, [{ kind: "user", requestId, text }])
-        playBuildWaitTurn(id)
+        playBuildWaitTurn(id, /memory/i.test(text))
         return running
       }
       if (/run the (?:\w+ )?(?:tests|suite)/i.test(text)) {

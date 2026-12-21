@@ -15,11 +15,12 @@ import { LentHere } from "./base/lent.js"
 import { operationWords } from "@mako/protocol/borrow-words"
 import { declareCloudAccountMethods, type MachineGatewayLink, readProcessTable, Lending, LEND_BEAT_MS, readMacBanners } from "./usage/index.js"
 import { liveToolEffects, MachineRules, CloudSignInSync, AccessChoiceStore, PreferenceStore, FinDefaultsStore, declareFinDefaultMethods } from "./harnesses/index.js"
+import { memoryPressure } from "./base/machine-load.js"
 import { onMac } from "./base/platform.js"
 import type { HostEvent } from "./contracts/host-events-boot.js"
 import type { Control } from "./control/index.js"
 import { controlVideoMedia } from "./control/load.js"
-import { FinCapacity, FinCostModel, FinCostSampler, BuildLane, buildBytes, memoryKept, MacCapacity, finSlots, sleepWatchHelper, SessionPublisher } from "./conversations/index.js"
+import { FinCapacity, FinCostModel, FinCostSampler, BuildLane, MemoryHold, buildBytes, treeBytes, memoryKept, MacCapacity, finSlots, sleepWatchHelper, SessionPublisher } from "./conversations/index.js"
 import { retireLegacyMcpServers, type LegacyMcpOutcome, SkillAccount, RulesAccount, accountRulesRoot, McpListAccount, followedServers } from "./tools/index.js"
 import { localWords } from "@mako/protocol/computer-words"
 import type { CoreShell, LateParts } from "./core-parts.js"
@@ -340,7 +341,17 @@ export async function openAccount({ config, machineLink, accountProject, late, p
     others: () => buildSlots.reading().holders.length,
     waits: (conversationId, wait) => emit({ type: "build-wait", conversationId, wait: wait ?? null }),
   })
-  late.builds = buildLane
+  // In front of it, whatever a command is called: while the machine is out of memory and an agent's processes hold a
+  // good part of it, nothing heavy joins them. The process table is read only then.
+  late.builds = new MemoryHold({
+    lane: buildLane,
+    look: async () => {
+      const critical = await memoryPressure() === "critical"
+      return { critical, held: critical ? treeBytes(await readProcessTable(), children.processes()) : new Map() }
+    },
+    waits: (conversationId, wait) => emit({ type: "build-wait", conversationId, wait: wait ?? null }),
+    log: (message, fields) => hostLog("memory", message, fields),
+  })
   // A build call's end as its stream shows it frees its slot, for a harness whose hooks don't say after a call (Codex).
   // One started in the background holds its memory on, which the next look at free memory reads.
   const unfollowBuilds = liveToolEffects.subscribe(({ conversation, call }) => {
