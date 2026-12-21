@@ -570,6 +570,69 @@ test("verified work and waits survive a week without making old or settled Fins 
   assert.ok(d.updates.every((row) => row.activity === old))
 })
 
+test("a nested Fin's copy waits for its own parent and leaves with its chain, its work or its account", t => {
+  t.mock.timers.enable({ apis: ["Date"], now: 1_800_000_000_000 })
+  const at = new Date().toISOString()
+  const family = (length: number) => finsAsChildren(Array.from({ length }, (_, i) => ({
+    thread: randomUUID(), name: "Reader " + i, harness: "claude", startedAt: at, state: { kind: "idle" as const },
+  }))).map(agent => ({ ...agent, verified: { generation: 1, branch: false },
+    child: { ...agent.child!, session: randomUUID(), conversation: randomUUID() } }))
+  const [branch] = family(1)
+  const nested = family(3)
+  branch!.verified.branch = true
+  const row: ListedSession = {
+    thread: randomUUID(), session: randomUUID(), conversation: randomUUID(), harness: "codex", state: "working",
+    createdAt: at, activityAt: at, listedAt: at, generation: 1, runsOn: { kind: "device", deviceId: randomUUID() }, fins: listedFins([branch!]),
+  }
+  const roster = (parent: { thread: string; session: string }, agents: typeof nested) =>
+    agents.map(({ child }) => finLocation(parent, agents, child.thread)!)
+  const paused: string[] = []
+  const retired: string[] = []
+  const index = new PeerFinIndex(() => {}, () => {}, {
+    update() {}, suspend: key => paused.push(key.thread), remove: key => retired.push(key.thread),
+  })
+  const threads = nested.map(({ child }) => child.thread)
+  const reach = (listing: ListedSession) => threads.map(thread => !!index.get("account", listing, thread))
+  const confirm = (listing: ListedSession, agents = nested) => {
+    index.record("account", listing, roster(row, [branch!]), true)
+    index.record("account", listing, roster(branch!.child, agents), true, undefined, index.get("account", listing, branch!.child.thread))
+  }
+  let step = 0
+  const relist = () => {
+    const later = new Date(Date.now() + ++step).toISOString()
+    const next = { ...row, listedAt: later, activityAt: later }
+    index.reconcile("account", () => next, () => true)
+    return next
+  }
+  confirm(row)
+  assert.deepEqual(reach(row), [true, true, true])
+  const next = relist()
+  assert.deepEqual(new Set(paused), new Set(threads))
+  assert.deepEqual([...reach(next), ...reach(row)], Array(6).fill(false))
+  const saved = SavedFinRoutes.parse(index.stored())
+  assert.deepEqual(new Set([...index.suspended()].map(key => key.thread)), new Set(threads))
+  confirm(next)
+  assert.deepEqual(reach(next), [true, true, true])
+  assert.deepEqual(retired, [])
+  // One worked meanwhile, one left the branch and one is just as it was.
+  const last = relist()
+  const [worked, gone] = threads
+  confirm(last, [{ ...nested[0]!, observedAt: Date.now() + 5 }, nested[2]!])
+  assert.deepEqual(new Set(retired), new Set([worked, gone]))
+  assert.deepEqual(reach(last), [true, false, true])
+  retired.length = 0
+  // Without its branch, or without the account, nothing is left to ask.
+  relist()
+  index.forget(row.conversation, branch!.child.thread)
+  assert.deepEqual(new Set(retired), new Set([branch!.child.thread, threads[0], threads[2]]))
+  retired.length = 0
+  index.restore(saved)
+  assert.equal([...index.suspended()].length, 3)
+  index.reconcile(undefined, () => undefined, () => true)
+  assert.equal(retired.length, 4)
+  assert.equal(index.stored(), undefined)
+})
+
 for (const change of ["clock", "display revision", "activity", "listed Fin"]) test(`a new ${change} suspends overflow identities until fresh proof of unchanged work and placement`, t => {
   t.mock.timers.enable({ apis: ["Date"], now: 1_800_000_000_000 })
   const at = new Date().toISOString()

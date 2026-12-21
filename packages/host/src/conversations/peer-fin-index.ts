@@ -101,14 +101,23 @@ function sameOwner(route: Route, account: string, row: ListedSession): boolean {
 
 // Erase the old listing clock so even a rollback or a restart cannot authorize a suspended copy.
 function suspended(route: Route): boolean {
-  return !!route.proof && !route.overflowAt
+  return nestedFin(route) ? !route.rootTime : !!route.proof && !route.overflowAt
+}
+
+function recent(route: Route): boolean {
+  return (route.activity ?? route.started) >= Date.now() - SYNC_WINDOW_MS
 }
 
 // A full listing says nothing about the Fins it left out, whatever else on it moved: a working parent sends a new
 // activity time each minute. Their copies wait, inaccessible, for the next complete roster. A listing with room to
 // spare names every Fin, so one it omits has gone.
-function awaitsRoster(route: Route, row: ListedSession): boolean {
-  return !!route.proof && row.fins?.length === LISTED_FINS
+// No listing names a nested Fin at all. While the root stays where it was, only the Fin's own parent can answer for it.
+function awaitsRoster(route: Route, account: string, row: ListedSession): boolean {
+  if (!recent(route)) return false
+  if (!nestedFin(route)) return sameOwner(route, account, row) && !!route.proof && row.fins?.length === LISTED_FINS
+  const scope = readingOwner(account, row)
+  return !!scope && route.account === account && route.device === scope.device && samePlacement(scope, route.finPath![0]) &&
+    route.seen >= Date.now() - SYNC_WINDOW_MS && route.seen <= Date.now()
 }
 
 // Only a fresh complete proof of the same work can release a copy. It speaks for this Fin alone: a sibling that
@@ -116,10 +125,11 @@ function awaitsRoster(route: Route, row: ListedSession): boolean {
 // new route, but it cannot say the old body is still usable.
 function reusable(previous: Route, next: Route, row: ListedSession): boolean {
   if (!sameReading(previous, next)) return false
-  if (!suspended(previous)) return true
-  return sameOwner(previous, next.account, row) && !!next.proof && previous.started === next.started &&
-    previous.activity === next.activity && (next.activity ?? next.started) >= next.seen - SYNC_WINDOW_MS &&
-    !previous.rosterBusy && !next.rosterBusy && JSON.stringify(previous.proof?.display) === JSON.stringify(next.proof.display)
+  if (!suspended(previous)) return previous.listing === next.listing && previous.rootTime === next.rootTime
+  if (previous.started !== next.started || previous.activity !== next.activity || previous.rosterBusy || next.rosterBusy || !recent(next)) return false
+  if (nestedFin(next)) return JSON.stringify(previous.display) === JSON.stringify(next.display)
+  return sameOwner(previous, next.account, row) && !!next.proof &&
+    JSON.stringify(previous.proof?.display) === JSON.stringify(next.proof.display)
 }
 
 function permits(route: Route, account: string, row: ListedSession): boolean {
@@ -325,11 +335,10 @@ export class PeerFinIndex {
         if (nestedFin(previous)) this.forget(previous.parent.conversation, previous.thread)
         continue
       }
-      if (previous && (!reusable(previous, route, row) || previous.branch !== route.branch ||
-          previous.listing !== route.listing || previous.rootTime !== route.rootTime)) this.forget(previous.parent.conversation, previous.thread)
+      if (previous && (!reusable(previous, route, row) || previous.branch !== route.branch)) this.forget(previous.parent.conversation, previous.thread)
       else if (previous) {
         route.activity = Math.max(previous.activity ?? previous.started, route.activity ?? route.started)
-        const unchanged = previous.overflowAt === route.overflowAt && previous.started === route.started
+        const unchanged = previous.overflowAt === route.overflowAt && previous.rootTime === route.rootTime && previous.started === route.started
         if (single && unchanged && previous.proof && permits(previous, account, row)) {
           route.proof = previous.proof
           route.seen = previous.seen
@@ -363,23 +372,43 @@ export class PeerFinIndex {
   ): void {
     const paused: Route[] = []
     for (const route of this.#routes.values()) {
+      // Nothing can answer for this one until its ancestor is confirmed. Losing the ancestor retires it.
+      if (account === route.account && this.#behind(route)) continue
       const row = account && parent(route)
       if (account && row && this.get(account, row, route.thread)) {
         if (!pending?.has(route.parent.conversation)) this.#publish(route, row, online(route.device))
-      } else if (account && row && this.#window?.suspend &&
-          sameOwner(route, account, row) && (route.activity ?? route.started) >= Date.now() - SYNC_WINDOW_MS &&
-          awaitsRoster(route, row)) {
-        if (suspended(route)) continue
-        if (route.branch) this.descendants(route.conversation)
-        delete route.overflowAt
-        this.#window.suspend(route)
-        paused.push(route)
-      } else this.forget(route.parent.conversation, route.thread)
+      } else if (account && row && this.#window?.suspend && awaitsRoster(route, account, row)) this.#pause(route, paused)
+      else this.forget(route.parent.conversation, route.thread)
     }
     if (paused.length) {
-      this.#removed(paused)
+      this.#removed(paused.sort((a, b) => (b.finPath?.length ?? 0) - (a.finPath?.length ?? 0)))
       this.#changed()
     }
+  }
+
+  /** Close every use of a route and of the chain beneath it, keeping their copies until a roster confirms each one. */
+  #pause(route: Route, paused: Route[]): void {
+    if (suspended(route)) return
+    delete route.overflowAt
+    delete route.listing
+    delete route.rootTime
+    this.#window?.suspend?.(route)
+    paused.push(route)
+    if (route.branch) for (const child of this.#routes.values())
+      if (nestedFin(child) && child.parent.conversation === route.conversation) this.#pause(child, paused)
+  }
+
+  /** Suspended behind an ancestor that is itself waiting to be confirmed. */
+  #behind(route: Route): boolean {
+    if (!nestedFin(route) || !suspended(route) || !recent(route)) return false
+    const path = route.finPath!
+    let waiting = false
+    for (let i = 1; i < path.length - 1; i++) {
+      const held = this.#routes.get(path[i]!.thread)
+      if (!held?.branch || !samePath(held.finPath, path.slice(0, i + 1))) return false
+      waiting ||= suspended(held)
+    }
+    return waiting
   }
 
   #publish(route: Route, row: ListedSession, online: boolean): void {

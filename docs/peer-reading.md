@@ -268,6 +268,13 @@ Before this, only a change to the listing time or display revision kept the copi
 parent also sends a new activity time each minute, so every listing deleted them. One Thread with
 186 Fins had its 86 finished ones read again from the start each minute, about 26 MB a time.
 
+No listing names a nested Fin, and its route holds only for the exact root listing it was proven
+under. A new root listing suspends it the same way, along with everything beneath it, and so does
+suspending any Fin above it. The desktop then reads each parent in the chain once more, and that
+parent's complete roster confirms its own Fins with the same checks. A Fin that worked meanwhile
+starts a fresh copy, and one its parent no longer names is withdrawn. Losing an ancestor still
+retires everything beneath it. Before this, each root listing deleted every nested copy.
+
 While suspended, an idle Fin with no children can keep its next page cursor in memory, off
 the read queue. After confirmation it keeps its place in the rotation and can continue from
 the same saved page without reading the head again. A restart loses the cursor. A branch
