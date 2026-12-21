@@ -2176,6 +2176,8 @@ test("the model and reasoning on a new Session reach both hosts through live-sta
   }
 })
 
+const ThreadTargetSchema = z.object({ threadId: z.string() })
+
 test("a cloud Thread whose files were cancelled is the one the next start in its repository uses", async t => {
   const gateway = new Gateway({ origin: "https://example.test", connect: async () => { throw Error("No network") } })
   const made: string[] = []
@@ -2186,7 +2188,7 @@ test("a cloud Thread whose files were cancelled is the one the next start in its
   const booted: string[] = []
   let started = 0
   t.mock.method(gateway.session, "call", async (operation: Operation): Promise<Reply> => {
-    if (operation.op === "host.boot") booted.push(z.object({ threadId: z.string() }).parse(operation.target).threadId)
+    if (operation.op === "host.boot") booted.push(ThreadTargetSchema.parse(operation.target).threadId)
     else started += 1
     const answer = operation.op === "host.boot" ? { activeTabId: "a", tabs: [{ id: "a", session: { meta: { cwd: "/demo" } } }] } : { threadId: "demo" }
     return { v: 1, id: operation.id, ok: true, value: Payload.encoded(encodeRuntimeValue(answer)!) }

@@ -225,14 +225,17 @@ const listed: ListedSession = {
 }
 const session: WebSession = { row: listed, owner: listedOwner(listed), summary: listedSummary(listed, "Studio", undefined), where: "Studio", waiting: [], facts: listedFacts(listed, false) }
 const MacCallSchema = z.object({ args: RuntimeArgsSchema })
-/** The computer as New asks it (`?start`): the harness's own settings, where its router sends a message, and a start. */
-async function answered(channel: string, args: readonly unknown[]): Promise<unknown> {
-  if (channel === "harness-order-saved") return [harness]
-  if (channel === "harness-tuning" && args[0] === harness) return bridge.harnessTuning(harness, cwd)
-  if (channel === "apex-route") return { level: "clear", to: listed.thread, why: "It names payments" }
+/**
+ * The computer as New asks it (`?start`), its answer as the host encodes it: the harness's own settings, where its
+ * router sends a message, and a start.
+ */
+async function answered(channel: string, args: readonly unknown[]): Promise<string> {
+  if (channel === "harness-order-saved") return JSON.stringify([harness])
+  if (channel === "harness-tuning" && args[0] === harness) return JSON.stringify(await bridge.harnessTuning(harness, cwd))
+  if (channel === "apex-route") return JSON.stringify({ level: "clear", to: listed.thread, why: "It names payments" })
   if (channel === "live-start") {
     started.push("New Thread")
-    return { threadId: crypto.randomUUID() }
+    return JSON.stringify({ threadId: crypto.randomUUID() })
   }
   throw new Error(`The fixture's computer doesn't answer ${channel}`)
 }
@@ -250,7 +253,7 @@ const client: WebClient = Object.assign(Object.create(WebClient.prototype), {
     session: {
       async call(operation: { op: string; input: { text: string } }) {
         const args = decodeRuntimeArgs(MacCallSchema.parse(JSON.parse(operation.input.text)).args)
-        return { ok: true, value: { text: JSON.stringify(await answered(operation.op.slice("host.".length), args)) } }
+        return { ok: true, value: { text: await answered(operation.op.slice("host.".length), args) } }
       },
     },
   },
