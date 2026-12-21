@@ -330,7 +330,7 @@ through the same key. Rate-limit events in a live stream (`rate_limit_event`, `a
 readings.
 
 **No reset time.** A Thread that was switched for a limit without a known reset gets its way back on the first
-reading with room, not only `if (until !== undefined)` (`agents.ts:6263`).
+reading with room, not only `if (until !== undefined)` (`LimitMoves`).
 
 ## Refresh ownership
 
