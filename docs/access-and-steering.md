@@ -794,7 +794,7 @@ these settles it, and each is the host's, so every surface follows the same reco
 
 - **Answered**: `agents_answer`, the person's tap on a card, the Inbox or a phone (`respond`), or the person's own
   message to a Fin blocked on an older-style question. The answer is kept by the ask's ID (`agent_answers`).
-- **Set aside**: the Fin went on past it without an answer (`AskAside`, `agent_asks_aside`, `Agents.setAside`):
+- **Set aside**: the Fin went on past it without an answer (`AskAside`, `agent_asks_aside`, `FinReports.setAside`):
   - `message`: its Apex or the person sent it something else and its harness took it (`asideByMessage`). Its Apex
     acting by message instead of `agents_answer` is the usual case. An `agents_send` names the questions it closes in
     its receipt (`closes`) and in a line the Fin reads with it, so a Fin whose question still holds asks again. An Apex's
