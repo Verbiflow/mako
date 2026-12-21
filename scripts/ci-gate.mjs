@@ -420,6 +420,8 @@ export const STEPS = [
   [2, "tsx scripts/test-command-groups.ts"],
   // What a harness or an MCP server started ends with it: closed, killed, with its host, or at the next host's start.
   [16, "tsx scripts/test-provider-tree.ts"],
+  // But for a server its agent left running, which ends with its Thread.
+  [15, "tsx scripts/test-kept-servers.ts"],
   [2, "tsx scripts/test-command-utf8.ts"],
   [1, "tsx scripts/test-container-runtime.ts"],
   [1, "tsx scripts/test-context-kinds.ts"],
