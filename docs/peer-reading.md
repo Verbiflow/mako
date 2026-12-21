@@ -375,7 +375,7 @@ second change, a quiet device, a gap, a withdrawal or a replacement cancels the 
 A suspended Fin has to reacquire its newest page if live updates overtook its cursor.
 
 Within one revision the same epoch and newest display page let the viewer resume
-at its saved cursor. Across revisions a busy Thread can keep earlier live pages only
+at its saved cursor. Across revisions a Thread can keep earlier live pages only
 with fresh evidence from its owner. Each resident journal commit already identifies
 the first changed block. For up to four marked heads, the owner tracks the earliest
 change across every consecutive commit. This takes constant work without reading
@@ -410,6 +410,17 @@ seconds while it worked. Fins were most of that traffic: on one viewer they made
 88% of passive heads and 81% of resets. A nested Fin is still read through its
 parent with `via`, and the owner certifies no path, so it still starts again.
 
+The evidence outlasts the turn it was given in. A head that settles a turn asks for it
+beside the files its page may bring, and the owner answers both, so the next turn
+appends to the same copy. A listing that moved without new text keeps it as well.
+When only the Fins of a Thread change, the owner names its view anew and says which
+view it replaced: the history is the same, and the page itself brings the new roster.
+Before this, a copy went back to one page when a turn ended, when the next began, and
+whenever a Thread's Fins moved between two messages. A 146-page copy, about 28 MB, was
+read again each time. An owner from before this answers a settled head with the files
+alone, and the copy starts again as it did. Evidence still ends after ten idle minutes,
+with a new owner epoch and on restart.
+
 A Fin's listing also changes whenever its parent's roster is seen again, usually
 with the same transcript. Its head used to come back in full only to be reused.
 The viewer now remembers, in memory, the owner view its saved head came from. A
@@ -421,8 +432,8 @@ its saved cursor with that view's token. A different answer is an ordinary page.
 Older owners drop the field and send the page, as before.
 Threads and branches don't ask, because their head also carries the roster the
 index confirms on each listing, which `unchanged` omits. A busy head asking for
-prefix evidence doesn't either: an owner from before this change gives no evidence
-to a changed head whose request also names a current view. After a restart, or once
+prefix evidence doesn't either: an older owner gives no evidence to a changed head
+whose request also names a current view. An idle head, which seldom changed, asks both. After a restart, or once
 the owner lets the view go, the next head is read in full.
 
 A page can finish the visible live blocks and start the saved native history.

@@ -2694,6 +2694,71 @@ test("pinned backfill makes progress during live appends, then resumes an idle r
   assert.deepEqual(inspect(), { pages, total, complete: 1, bounded: 0, blocks: 0, base: 0, version: 122 })
 })
 
+// A long Thread led Fins and took one turn after another. Its copy of 145 pages went back to one each time.
+for (const change of ["is listed again without new text", "has only its Fins change", "settles and works again"] as const)
+for (const kind of ["Thread", "Fin"] as const) test(`a ${kind} keeps its earlier pages when it ${change}`, async t => {
+  const advance = clock(t)
+  const thread = { ...listed(), busy: true as const, revision: "1" }
+  let row: PeerReadingRow = kind === "Fin" ? { ...thread, parent: listed() } : { ...thread, displayRevision: 1 }
+  let source = snapshot(row, 12 * PAGE_ITEMS)
+  const owner = new LiveHistoryReader()
+  const calls = { heads: 0, earlier: 0, bytes: 0, unchanged: 0 }
+  const shown = (n: number) => {
+    const content = "file " + n
+    return { path: `/tmp/${n}.md`, content, size: content.length, sha256: createHash("sha256").update(content).digest("hex") }
+  }
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    enrollment: () => "desktop",
+    read: async (key, input) => {
+      calls[input.kind === "snapshot" ? "heads" : "earlier"]++
+      const { path, content, size, sha256 } = shown(source.revision)
+      const frame = await owner.read(key.conversation, input, async () => source, undefined, async () =>
+        [{ kind: "show", path, size, sha256, data: Buffer.from(content).toString("base64") }], undefined, undefined, "desktop")
+      if (frame.data.includes('"unchanged"')) calls.unchanged++
+      calls.bytes += Buffer.byteLength(frame.data)
+      return frame
+    },
+  })
+  const append = () => {
+    const revision = source.revision + 1
+    const { path, size, sha256 } = shown(revision)
+    const next: LiveSnapshot = { ...source, revision, blocks: [...source.blocks, { type: "tool", id: "show" + revision, status: "completed",
+      at: Date.now(), details: [{ type: "media", via: "show", files: [{ path, size, digest: sha256 }] }] }] }
+    advancePrefix(source, next, source.blocks.length)
+    source = next
+  }
+  const list = async (busy: boolean) => {
+    row = { ...row, busy: busy || undefined, ...kind === "Thread" && { displayRevision: source.revision }, activity: Date.now(),
+      revision: `${source.revision} ${busy} ${Date.now()}` }
+    cache.update(row)
+    for (let i = 0; i < 30; i++) await advance(500)
+    const { base } = (await capture(cache, row))!.snapshot
+    assert.equal(base?.total, source.blocks.length)
+    assert.equal(base?.entries.at(-1)?.id, source.blocks.at(-1)?.id)
+  }
+  await list(true)
+  const first = { ...calls }
+  for (let turn = 0; turn < 5; turn++) {
+    if (change === "settles and works again") {
+      append()
+      await list(false)
+      const { path, content } = shown(source.revision)
+      assert.equal(cache.output(row, "desktop", path, () => undefined, undefined, true)?.contents, content, "a settled page still brings its files")
+      const before = calls.unchanged
+      await list(false)
+      assert.equal(calls.unchanged - before, kind === "Fin" ? 1 : 0)
+    } else {
+      if (change === "has only its Fins change") source = { ...source, nativeAgents: { limited: false, agents: finAgents([listed()]) } }
+      await list(true)
+    }
+    append()
+    await list(true)
+  }
+  t.diagnostic(JSON.stringify({ first, again: { heads: calls.heads - first.heads, earlier: calls.earlier - first.earlier, bytes: calls.bytes - first.bytes } }))
+  assert.equal(calls.earlier, first.earlier)
+})
+
 test("streaming backfill uses the overtaken head's token without confirming access or publishing a roster", async t => {
   const advance = clock(t)
   const row = { ...listed(), live: { epoch: "first", revision: 1 } }
