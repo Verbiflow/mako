@@ -1,14 +1,13 @@
 import type { SessionSettings } from "@mako/sessions/settings"
 import type { FinChoicesReading, FinPolicy, RoleRules, RunOut } from "@mako/host/contracts/fin-tuning"
 import { getMako } from "@/lib/bridge"
-import { quietly } from "@/lib/quiet-retry"
 import { preferenceScope, type PreferenceScope } from "./preference"
 import { createHook, createStore } from "./store"
 
 /**
  * Settings › Models as the host keeps it (`mako:fin-defaults`): the person's
  * model for each harness's Fins, the model they last used on each, and how
- * many Fins run at once. The
+ * many Fins this device and the cloud take now, which nobody sets. The
  * host decides what a Fin runs on from it; a window only shows and changes it.
  */
 const store = createStore<{ reading: FinChoicesReading | undefined; failed: boolean }>({ reading: undefined, failed: false })
@@ -70,18 +69,4 @@ export function saveRoleRules(role: RoleRules, text: string, scope = preferenceS
 
 export function saveFinPolicy(policy: FinPolicy, scope = preferenceScope.get()): Promise<void> {
   return saveReading(scope, (before) => ({ ...before, policy }), () => getMako().saveFinPolicy(policy, scope.localScope))
-}
-
-/** The device's own limit can be retried independently of the sign-in. */
-export function setFinLimit(limit: number | null): Promise<void> {
-  return saveReading(preferenceScope.get(), (before) => {
-    const next = { ...before }
-    if (limit === null) delete next.limit
-    else next.limit = limit
-    return next
-  }, () => quietly("Fin limit", () => getMako().setFinLimit(limit)))
-}
-
-export function setFinCeiling(ceiling: number, scope = preferenceScope.get()): Promise<void> {
-  return saveReading(scope, (before) => ({ ...before, ceiling }), () => getMako().setFinCeiling(ceiling, scope.localScope))
 }

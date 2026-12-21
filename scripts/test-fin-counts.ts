@@ -74,11 +74,11 @@ try {
 
   // The number drops under pressure after they started: 4 at work now, of the 2 it takes.
   limit = 2
-  const refused = await world.agents.start(apex.caller, { name: "refused", brief: { objective: "Do refused" }, cwd: root, clientKey: "refused" })
-  assert.ok("refused" in refused, "past the number, a start that didn't ask to wait is refused")
-  const queued = kept(await world.agents.start(apex.caller, { name: "later", brief: { objective: "Do later" }, cwd: root, clientKey: "later", queue: true }))
+  const refused = await world.agents.start(apex.caller, { name: "refused", brief: { objective: "Do refused" }, cwd: root, clientKey: "refused", queue: false })
+  assert.ok("refused" in refused, "past the number, a start that would rather be refused is")
+  const queued = kept(await world.agents.start(apex.caller, { name: "later", brief: { objective: "Do later" }, cwd: root, clientKey: "later" }))
   assert.equal(queued.state, "queued")
-  const again = await world.agents.start(apex.caller, { name: "refused-again", brief: { objective: "Do refused-again" }, cwd: root, clientKey: "refused-again" })
+  const again = await world.agents.start(apex.caller, { name: "refused-again", brief: { objective: "Do refused-again" }, cwd: root, clientKey: "refused-again", queue: false })
   assert.ok("refused" in again)
 
   const status = kept(await world.agents.status(apex.caller, {}))
@@ -92,12 +92,12 @@ try {
   assert.equal(atWork, 4)
   const words = "4 Fins are at work on this device (1 of them other Threads'), and it takes 2 at once for now, not its usual 6: memory pressure; it takes one more each minute once that has eased for 5 minutes. 2 past it: Fins already at work keep going when the number drops, and a Fin given new work goes on without waiting for room; a new start waits until fewer are at work"
   assert.deepEqual(status.room.here, { working: atWork, of: 2, others: 1, why: words }, "this device: every Thread's Fins at work, its number for now, and why more run than it takes")
-  assert.deepEqual(status.room.tree, { running: 3, of: 32, waiting: 1 }, "the tree: the three below the Apex at any depth with a turn running, and the lead that waits on its own")
+  assert.deepEqual(status.room.tree, { running: 3, waiting: 1 }, "the tree: the three below the Apex at any depth with a turn running, and the lead that waits on its own")
   assert.equal(listed.tree.running, status.room.tree.running, "agents_list's tree counts what agents_status's does")
   assert.deepEqual(queued.atOnce, status.room.here, "a start's answer says this device's room as agents_status does")
-  assert.equal(refused.why, `${words}. Pass queue: true to start it when one ends, or after: to start it after one of yours.`, "a refusal says the same count and why")
-  assert.equal(again.why, `${words}. 1 queued start waits for room ahead of it. Pass queue: true to start it when one ends, or after: to start it after one of yours.`, "and the starts queued ahead of it, apart from the Fins at work")
-  assert.equal(queued.why, `${words}; it starts when one ends (0 ahead).`, "a queued start says the same")
+  assert.equal(refused.why, `${words}. Leave queue out to have it start when there's room, or pass after: to start it after one of yours.`, "a refusal says the same count and why")
+  assert.equal(again.why, `${words}. 1 queued start waits for room ahead of it. Leave queue out to have it start when there's room, or pass after: to start it after one of yours.`, "and the starts queued ahead of it, apart from the Fins at work")
+  assert.equal(queued.why, `${words}; it starts by itself as soon as there's room (0 ahead).`, "a queued start says the same")
   assert.deepEqual(offered.slots, { used: 2, of: 2 }, "another device is told this one is full")
   // agents_status's `fins` is the Apex's own Fins by state: mid-tool, and the lead, which shows working while it waits.
   assert.equal(status.fins.working, 2)

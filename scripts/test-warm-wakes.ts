@@ -92,7 +92,7 @@ function ruleTable(): void {
 async function capacityReads(): Promise<void> {
   let now = 1_000_000
   let reading: MacReading = { cores: 14, memoryBytes: 36 * GB }
-  const capacity = new FinCapacity({ read: async () => reading, costs: new FinCostModel(), own: () => undefined, hardware: () => ({ cores: 14, memoryBytes: 36 * GB }), now: () => now })
+  const capacity = new FinCapacity({ read: async () => reading, costs: new FinCostModel(), hardware: () => ({ cores: 14, memoryBytes: 36 * GB }), now: () => now })
   let heard = 0
   capacity.subscribeMemoryPressure(() => { heard += 1 })
   assert.deepEqual(capacity.warm(), { hardware: { cores: 14, memoryBytes: 36 * GB }, providerBytes: PRIOR_COST.memoryBytes, working: 0 }, "unread, it's the machine at rest at the prior cost")
@@ -103,15 +103,15 @@ async function capacityReads(): Promise<void> {
   assert.equal(capacity.warm().working, 17, "the engine's look counts the Fins at work")
   assert.equal(warmLimit(capacity.warm(), now), 2)
   await capacity.observe(0, {})
-  reading = { ...reading, memoryPressure: true }
+  reading = { ...reading, memoryPressure: "warning" }
   await capacity.look()
   assert.equal(heard, 1, "a reading short of memory is heard as it's read, not once an average holds")
   assert.equal(warmLimit(capacity.warm(), now), WARM_FLOOR)
-  reading = { cores: 14, memoryBytes: 36 * GB, swapFreeBytes: 100 * 1024 ** 2 }
+  reading = { cores: 14, memoryBytes: 36 * GB, swapFreeBytes: 100 * 1024 ** 2, diskFreeBytes: 4 * GB }
   now += 10_000
   await capacity.observe(0, {})
-  assert.equal(heard, 2, "swap nearly gone is memory pressure too, and the engine's look says so as well")
-  assert.equal(capacity.atOnce(), 1, "an engine reading short of swap limits starts at once")
+  assert.equal(heard, 2, "swap nearly gone with no disk left to grow it is memory pressure too, and the engine's look says so as well")
+  assert.ok(capacity.atOnce() < 17, "an engine reading short of swap lowers the starts at once")
   reading = { cores: 14, memoryBytes: 36 * GB }
   now += WARM_RELIEF_MS - 1
   await capacity.look()
@@ -248,7 +248,7 @@ async function watchReadsWhilePastFloor(): Promise<void> {
   let warm = 0
   let pressed = 0
   let reading: MacReading = { cores: 14, memoryBytes: 36 * GB }
-  const capacity = new FinCapacity({ read: async () => { looks += 1; return reading }, costs: new FinCostModel(), own: () => undefined, hardware: () => ({ cores: 14, memoryBytes: 36 * GB }), now: () => now })
+  const capacity = new FinCapacity({ read: async () => { looks += 1; return reading }, costs: new FinCostModel(), hardware: () => ({ cores: 14, memoryBytes: 36 * GB }), now: () => now })
   const wired = watchWarmProviders({ jobs: fake, capacity, live: () => ({ warmProviders: () => warm, memoryPressed: () => { pressed += 1 } }), now: () => now })
   assert.equal(fake.jobs.length, 1)
   const job = fake.jobs[0]!
@@ -267,7 +267,7 @@ async function watchReadsWhilePastFloor(): Promise<void> {
   assert.equal(looks, 1)
   assert.equal(pressed, 0)
   assert.equal(demand.on, true)
-  reading = { ...reading, memoryPressure: true }
+  reading = { ...reading, memoryPressure: "warning" }
   now += WARM_LOOK_MS
   await job.run()
   assert.equal(pressed, 1, "its reading of pressure reaches the conversations in the same run")
@@ -297,9 +297,9 @@ async function threeStayWarmOnAHost(): Promise<void> {
   const fake = fakeJobs()
   let now = 3_000_000
   // What `MacCapacity` reads of a Mac with no swap file made, now that it says nothing of swap there.
-  const calm: MacReading = { cores: 14, memoryBytes: 36 * GB, busyCores: 3, memoryPressure: false, diskFreeBytes: 100 * GB }
+  const calm: MacReading = { cores: 14, memoryBytes: 36 * GB, busyCores: 3, memoryPressure: "normal", diskFreeBytes: 100 * GB }
   let read: () => Promise<MacReading> = async () => calm
-  const capacity = new FinCapacity({ read: () => read(), costs: new FinCostModel(), own: () => undefined, hardware: () => ({ cores: 14, memoryBytes: 36 * GB }), now: () => now })
+  const capacity = new FinCapacity({ read: () => read(), costs: new FinCostModel(), hardware: () => ({ cores: 14, memoryBytes: 36 * GB }), now: () => now })
   let owner: LiveConversations | undefined
   const wired = watchWarmProviders({ jobs: fake, capacity, live: () => owner, now: () => now })
   const live = new LiveConversations({
@@ -343,7 +343,7 @@ async function threeStayWarmOnAHost(): Promise<void> {
     assert.equal(live.residency().warmLimit, 3)
 
     // Swap nearly gone on a Mac that has a swap file: the excess goes at this reading.
-    read = async () => ({ ...calm, swapFreeBytes: 50 * 1024 ** 2 })
+    read = async () => ({ ...calm, swapFreeBytes: 50 * 1024 ** 2, diskFreeBytes: 4 * GB })
     now += WARM_LOOK_MS
     await job.run()
     await until("the excess to hibernate", () => connection(ids[1]!) === "hibernated")

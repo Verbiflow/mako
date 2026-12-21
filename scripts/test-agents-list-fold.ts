@@ -177,7 +177,7 @@ const decision = { question: "Merge it?", on: "lead" as const, ask: { kind: "rep
 {
   const root = mkdtempSync(join(tmpdir(), "mako-agents-list-fold-"))
   let later = 0
-  const world = new AgentsWorld({ root, script: (turn) => (turn.text.includes("You're fin:") ? "Done for now." : "ok"), budget: { running: 70, started: 70 }, now: () => Date.now() + later })
+  const world = new AgentsWorld({ root, script: (turn) => (turn.text.includes("You're fin:") ? "Done for now." : "ok"), budget: { started: 70 }, now: () => Date.now() + later })
   try {
     const apex = await world.apex("claude", "full")
     const children: string[] = []

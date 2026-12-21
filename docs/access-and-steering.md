@@ -200,7 +200,7 @@ The person's preferences that follow them across Macs, the web and the phone
 have the same one owner, the account (`@mako/protocol/preferences`,
 `GET`/`PATCH /v1/preferences`, a `preferences-changed` event carrying only
 what changed, at a revision): the theme, the Fin settings (each harness's
-choice, the rules, the role rules, the ceiling, when a model runs out) and Your models
+choice, the rules, the role rules, when a model runs out) and Your models
 (the harness order, and the list with any pinned models), named and typed in
 `contracts/preferences.ts`. Each key holds
 its value with when the person made that edit (`at`) and the edit's ID (`op`),
@@ -334,8 +334,8 @@ source of truth. Neither file is written back from it any more: the mirror
 (`preferencesMirror`, `orderMirror`) was read back as the person's edits stamped
 with the file's modification time, so an unrelated write to the file could
 replace a newer choice made on another device. A file a mirror wrote is never
-offered. What's each device's own stays in its file: its number of Fins at once
-and the model it last used on each harness. `scripts/test-account-preferences.ts`
+offered. What's each device's own stays in its file: the model it last used on
+each harness. `scripts/test-account-preferences.ts`
 covers the store, the merge and the offers.
 
 ### Appearance
@@ -1570,7 +1570,7 @@ the Fins at work, and never more than 3 GB, divided by what a provider holds
 there (a Fin's light memory from `FinCostModel`, its processes' physical
 footprint, 0.8 GB before it has measured any), never fewer than two nor more than eight. That is 2 on an 8 or 16 GB
 machine and 3 on a 36 GB Mac or anything larger. A reading that finds memory
-short (the system's pressure level, or swap nearly gone) makes it two for five
+short (the system's pressure level, or swap nearly gone with no disk to add more) makes it two for five
 minutes and hibernates the excess at that reading, not at the next turn's end
 (`memoryPressed`); while more than two are warm a job reads memory every 10 s
 (`watchWarmProviders`), since no Fin may be at work to have the engine look.

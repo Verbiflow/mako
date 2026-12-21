@@ -21,7 +21,8 @@ import { join, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { BUILD_WAIT_MOST_MS, type BuildPass } from "@mako/host/contracts/build-gate"
 import type { LiveDriverEvent } from "@mako/host/contracts/live-conversations"
-import { BuildLane, buildLeave } from "@mako/host/conversations/build-lane"
+import { BuildLane } from "@mako/host/conversations/build-lane"
+import { memoryKept } from "@mako/host/conversations/fin-capacity"
 import { buildBytes } from "@mako/host/conversations/fin-cost-sampler"
 import { installClaude } from "@mako/host/harnesses/claude/index"
 import { readProcessTable, type ProcessRow } from "@mako/host/usage/index"
@@ -84,11 +85,11 @@ await sandboxed("mako-build-lane", "claude", async (sandbox) => {
       const found = builds(rows, checkouts)
       const used = buildBytes(rows, found.owned, holders.map((held) => held.conversation))
       // The stand-in machine: what it has to spare, less what its builds hold now.
-      const freeBytes = phase === "short" ? spareBytes + buildLeave(total) - found.bytes.reduce((sum, bytes) => sum + bytes, 0) : memory?.freeBytes
+      const freeBytes = phase === "short" ? spareBytes + memoryKept(total) - found.bytes.reduce((sum, bytes) => sum + bytes, 0) : memory?.freeBytes
       return {
         ...freeBytes !== undefined && { freeBytes },
         peakBytes,
-        leaveBytes: buildLeave(total),
+        leaveBytes: memoryKept(total),
         pressed: false,
         slots: 2,
         running: holders.map((held) => ({ usedBytes: used.get(held.conversation) ?? 0 })),
@@ -167,7 +168,7 @@ await sandboxed("mako-build-lane", "claude", async (sandbox) => {
       passed: said.get(at)?.includes("All TypeScript projects passed") ?? false,
     }
   })
-  const result = { phase, agents, peakGb: peakBytes / GB, spareGb: phase === "short" ? spareBytes / GB : undefined, leaveGb: Number((buildLeave(total) / GB).toFixed(2)), peakTotalGb: Number((peakTotal / GB).toFixed(2)), waitMostS: BUILD_WAIT_MOST_MS / 1000, agentsSaw }
+  const result = { phase, agents, peakGb: peakBytes / GB, spareGb: phase === "short" ? spareBytes / GB : undefined, leaveGb: Number((memoryKept(total) / GB).toFixed(2)), peakTotalGb: Number((peakTotal / GB).toFixed(2)), waitMostS: BUILD_WAIT_MOST_MS / 1000, agentsSaw }
   console.log(JSON.stringify(result, null, 1))
   if (args.includes("--said")) for (const [at, text] of said) console.log(`agent ${at + 1}:`, sandbox.scrub(text))
   if (evidence) {

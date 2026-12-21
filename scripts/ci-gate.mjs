@@ -178,6 +178,7 @@ export const STEPS = [
   [23, "npm run test:simulator-host"],
   // Orchestration with every harness a scripted model: starts, switches, held notices, limits, digests, hand-offs.
   [17, "npm run test:start-interleavings"],
+  [4, "npm run test:fin-queue"],
   [52, "npm run test:switch-interleavings"],
   [4, "npm run test:followed-stop-crash"],
   [19, "npm run test:held-notice-crash"],

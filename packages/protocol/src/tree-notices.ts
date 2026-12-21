@@ -59,9 +59,8 @@ export const TREE_NOTICES_HELD = 500
  * The most Fins one tree has open off its Apex's host, as its host bounds them: 872. A Fin placed on a device keeps
  * its record with the account only while it's at work or was within `FINISHED_CLOSE_MS` (6 hours) of its start, its
  * last report or its last opening, and its Apex's device looks every 15 minutes (`FINISHED_SWEEP_MS`): so within 7
- * hours of anything. A tree starts at most 120 Fins in any hour (`TREE_BUDGET.hourly`), so 840 in 7 hours, and at most
- * 32 of its Fins work at once (`TREE_BUDGET.running`), one started earlier among them: 840 + 32. A cloud Fin is one of
- * those starts too. Opening more than that many old Fins again within 7 hours is the one way past it, and is no
+ * hours of anything. A tree starts at most 120 Fins in any hour (`TREE_BUDGET.hourly`), so 840 in 7 hours, and 32
+ * more leave room for those started earlier and still at work. A cloud Fin is one of those starts too. Opening more than that many old Fins again within 7 hours is the one way past it, and is no
  * legitimate tree's; past it the tree's own next record, or a Fin of it holding nothing, is refused, and no other
  * tree's. `test-fins-device-notices` holds this number to the host's.
  */

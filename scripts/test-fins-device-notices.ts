@@ -111,7 +111,7 @@ interface Device {
  * A device's host. `tree: false` is a build from before the account held a device's notices: it keeps no record and
  * posts nothing. `now`: its engine's clock, which a case moves on.
  */
-function device(account: Account, name: string, script: Script, how: { ceiling?: () => "auto" | "ask"; tree?: boolean; now?: () => number; finLimit?: () => number; noRemote?: () => boolean } = {}): Device {
+function device(account: Account, name: string, script: Script, how: { ceiling?: () => "auto" | "ask"; tree?: boolean; now?: () => number; finLimit?: () => number; finLowered?: () => { normal: number; why: string; lately: number } | undefined; noRemote?: () => boolean } = {}): Device {
   const id = randomUUID()
   let reach = true
   let session: Promise<ClientSession> | undefined
@@ -172,6 +172,7 @@ function device(account: Account, name: string, script: Script, how: { ceiling?:
     ...(how.now && { now: how.now }),
     ...(how.ceiling && { placedCeiling: how.ceiling }),
     ...(how.finLimit && { finLimit: how.finLimit }),
+    ...(how.finLowered && { finLowered: how.finLowered }),
     away,
     ...(how.tree !== false && { tree }),
     remoteOf: async () => (how.noRemote?.() ? undefined : REMOTE),
@@ -836,11 +837,12 @@ async function directAskedAgain(): Promise<void> {
   } finally { await world.close() }
 }
 
-/** The tree's bound on open Fins, as the protocol states it, is the host's own: a start rate over the close and the running budget. */
+/** The tree's bound on open Fins, as the protocol states it, covers the host's own: its start rate over the close, with room for those started earlier and still at work. */
 async function boundIsTheHosts(): Promise<void> {
   const hours = Math.ceil((FINISHED_CLOSE_MS + FINISHED_SWEEP_MS) / HOUR_MS)
-  assert.equal(TREE_FINS_OPEN, TREE_BUDGET.hourly * hours + TREE_BUDGET.running, "starts in the close and the sweep's hours, and those at work")
-  console.log(`bound: a tree has at most ${TREE_FINS_OPEN} Fins on record: ${TREE_BUDGET.hourly} starts an hour over ${hours} hours, and ${TREE_BUDGET.running} at work`)
+  const starts = TREE_BUDGET.hourly * hours
+  assert.ok(TREE_FINS_OPEN > starts, "starts in the close and the sweep's hours, and room for those at work from before")
+  console.log(`bound: a tree has at most ${TREE_FINS_OPEN} Fins on record: ${TREE_BUDGET.hourly} starts an hour over ${hours} hours, and ${TREE_FINS_OPEN - starts} at work from before`)
 }
 
 /** A Fin's own report as the person's message on its device makes it: done, asking nothing, or asking its Apex. */
@@ -1078,7 +1080,8 @@ async function cloudApexControls(): Promise<void> {
 
 /**
  * A start that names no place, on a device with no room: it goes to the person's other device that has the harness and
- * room, and its answer says where and why; with that device off, it's refused with what each place is now.
+ * room, and its answer says where and why; with that device off it waits here, or is refused with what each place is now
+ * when its Apex would rather.
  */
 async function placedByFacts(): Promise<void> {
   const account = accountOf()
@@ -1092,7 +1095,7 @@ async function placedByFacts(): Promise<void> {
     await studio.online()
     // A project with no Git remote fits no other device: Mako never chooses one only to refuse it as unavailable.
     noRemote = true
-    const local = await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the menu." }, harness: "codex", name: "menu", clientKey: "no-remote", cwd: mac.world.root })
+    const local = await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the menu." }, harness: "codex", name: "menu", queue: false, clientKey: "no-remote", cwd: mac.world.root })
     assert.ok("refused" in local && local.refused === "budget" && local.why.includes("No other place fits it now: other devices: another device doesn't have this project yet, and its repository has no remote another device can clone"), JSON.stringify(local))
     noRemote = false
     const fin = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the sidebar." }, harness: "codex", name: "sidebar", clientKey: "auto", cwd: mac.world.root }))
@@ -1104,9 +1107,50 @@ async function placedByFacts(): Promise<void> {
     assert.equal(said.child ? mac.world.store.edges().of(said.child)?.asked.placedBecause : undefined, undefined, "a caller's own placedBecause is dropped")
     assert.deepEqual(started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the sidebar." }, harness: "codex", name: "sidebar", clientKey: "auto", cwd: mac.world.root })).child, fin.child, "a repeat is the same Fin")
     studio.offline()
-    const refused = await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the footer." }, harness: "codex", name: "footer", clientKey: "auto-2", cwd: mac.world.root })
+    const refused = await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the footer." }, harness: "codex", name: "footer", queue: false, clientKey: "auto-2", cwd: mac.world.root })
     assert.ok("refused" in refused && refused.refused === "budget" && refused.why.includes("No other place fits it now: Studio: offline") && refused.why.includes("Studio: offline") && refused.why.includes("cloud: not open to Fins here"), JSON.stringify(refused))
+    const waits = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the footer." }, harness: "codex", name: "footer", clientKey: "auto-2", cwd: mac.world.root }))
+    assert.equal(waits.state, "queued", "any other start waits here")
     console.log("placed by facts: no room here sends a Fin to the device with room, and says why; none fits, and the refusal says what each place is")
+  } finally {
+    await mac.close()
+    await studio.close()
+    await account.close()
+  }
+}
+
+/**
+ * A device short for the moment keeps what it had room for: a start that names no place waits here through a dip, says
+ * so, and goes once it passes. A shortage that lasts sends one elsewhere, and its answer says that's why and how to stay.
+ */
+async function dipKeepsItsFins(): Promise<void> {
+  const account = accountOf()
+  let limit = 0
+  let lately = 64
+  const mac = device(account, "MacBook", held, { finLimit: () => limit, finLowered: () => (limit < 64 ? { normal: 64, why: "little memory left", lately } : undefined) })
+  const studio = device(account, "Studio", held)
+  try {
+    const apex = await mac.world.apex("claude")
+    mac.owns.push(apex.caller.kind === "agent" ? apex.caller.session : "")
+    await mac.online()
+    await studio.online()
+    const ask = (name: string, more: { queue?: boolean; place?: string } = {}) => mac.world.agents.start(apex.caller, { brief: { objective: `Test ${name}.` }, harness: "codex", name, clientKey: name, cwd: mac.world.root, ...more })
+    const waits = started(await ask("every-harness"))
+    assert.deepEqual([waits.state, waits.placedBecause], ["queued", undefined], JSON.stringify(waits))
+    assert.match(waits.note ?? "", /had room for it within the last two minutes and is short only for the moment \(little memory left\)\. It waits here for that; name a place/)
+    const refused = await ask("rather-not", { queue: false })
+    assert.ok("refused" in refused && refused.refused === "budget" && /short only for the moment/.test(refused.why), JSON.stringify(refused))
+    assert.equal(studio.world.store.edges().all.length, 0, "neither went to the Studio, which had room")
+    limit = 64
+    mac.world.agents.capacityChanged()
+    await until("the start to go here once the dip passed", () => mac.world.store.edges().all.some((edge) => edge.name === "every-harness" && !edge.placed))
+    limit = 1
+    lately = 1
+    const moved = started(await ask("anywhere"))
+    assert.match(moved.placedBecause ?? "", /^on Studio: here is full/, JSON.stringify(moved))
+    assert.match(moved.note ?? "", /It went there only because this device is short for now \(little memory left\); usually it takes 64 at once\. .*place: here/)
+    assert.equal(started(await ask("stays", { place: "here" })).state, "queued", "named here, it waits here")
+    console.log("a dip: a start waits here through a shortage of seconds and says so; one that lasts sends it elsewhere, saying it's only for now")
   } finally {
     await mac.close()
     await studio.close()
@@ -1343,6 +1387,7 @@ const cases: Array<[string, () => Promise<void>]> = [
   ["paused-departure", pausedDeparture],
   ["local-departure", localDeparture],
   ["placed-by-facts", placedByFacts],
+  ["dip-keeps", dipKeepsItsFins],
   ["moved-at-once", movedAtOnce],
   ["never-on-at-once", neverOnAtOnce],
   ["restarts", restarts],

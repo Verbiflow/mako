@@ -332,7 +332,7 @@ DELETE FROM thread_environments;
  * Migration 6: who leads whom (`contracts/agents.ts`). One edge per child Thread, kept whole as JSON a newer build may
  * add to, with the columns it's found by; a child's reports, each written once by its id, with the request that
  * carries it to its parent named before that request is sent and marked once it was, so a host that stopped between
- * the two sends that same request again; and spawns the tree's running budget holds.
+ * the two sends that same request again; and spawns that wait for room.
  */
 export const EDGE_TABLES = `
 CREATE TABLE IF NOT EXISTS thread_parents (
