@@ -25,10 +25,12 @@ int main(int argc, char **argv) {
     }
     /* Times are in mach ticks, nanoseconds only on Intel. */
     unsigned long long cpu = (info.ri_user_time + info.ri_system_time) * base.numer / base.denom;
-    printf("{\"pid\":%ld,\"cpuNs\":%llu,\"diskReadBytes\":%llu,\"diskWriteBytes\":%llu,\"physicalFootprintBytes\":%llu,\"peakPhysicalFootprintBytes\":%llu}",
+    printf("{\"pid\":%ld,\"cpuNs\":%llu,\"diskReadBytes\":%llu,\"diskWriteBytes\":%llu,\"logicalWriteBytes\":%llu,\"physicalFootprintBytes\":%llu,\"peakPhysicalFootprintBytes\":%llu}",
       pid, cpu,
       (unsigned long long)info.ri_diskio_bytesread,
       (unsigned long long)info.ri_diskio_byteswritten,
+      /* What macOS's own disk write reports count: file-backed memory dirtied, a temporary file's too. */
+      (unsigned long long)info.ri_logical_writes,
       (unsigned long long)info.ri_phys_footprint,
       (unsigned long long)info.ri_lifetime_max_phys_footprint);
   }
