@@ -1307,6 +1307,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       working: (conversation, but) => this.finsAtWork(conversation, but),
       onNews: (conversation) => Boolean(deps.live.held(conversation)?.requests.find((request) => request.status === "dispatching")?.digest),
       needs: (conversation, notice) => this.resultNeed(conversation, notice),
+      together: (conversation, notice) => this.waitsForMore(conversation, notice.report),
       lastSent: (conversation) => ((deps.live.held(conversation) ?? deps.live.snapshot(conversation))?.requests ?? []).reduce<number | undefined>((last, request) =>
         request.digest?.sentAt !== undefined && (last === undefined || request.digest.sentAt > last) ? request.digest.sentAt : last, undefined),
       // Read in when it isn't loaded: after a restart the Apex's queue is the receipt a notice is checked against. A digest
@@ -9738,9 +9739,21 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /**
-   * Whether this result answers a message its Apex sent the Fin (`agents_send`, whatever it expects): the Fin's
-   * harness took one since its last result, or the report names one in `answers`. Its brief is none: every Fin has
-   * one, and its result is what a hold is for. Read from the Fin's journal and the store, so a restart reads it the same.
+   * Whether the Apex waits for this result with others still to come: it armed a wait on all of them, so it goes on once
+   * they are in and not at the first (`AgentWakes`' `together`). A wait this result ends isn't one (`waitEnds`).
+   */
+  private waitsForMore(conversation: string, report: Report): boolean {
+    return !this.waitEnds(conversation, report) && (this.store()?.turnWaitsOf(conversation) ?? []).some((wait) =>
+      wait.state === "armed" && wait.returnWhen === "all" && wait.items.some((item) => item.kind === "fin" && item.fin === report.child))
+  }
+
+  /**
+   * Whether this result answers a message its Apex sent the Fin (`agents_send`): the report names one in `answers`, or
+   * the Fin's harness took one since its last result that said it expects an answer, or that it answered within
+   * `HOLD_RESULTS_MS`. A quick reply is one its Apex may be sitting idle for; more work given in a message is a brief like
+   * the first, and its result, longer in coming than the hold can keep it, waits for the others as any result does. Any
+   * message counted before, however old, so most results of a busy Shiver were never held. Its brief is none: every Fin
+   * has one, and its result is what a hold is for. Read from the Fin's journal and the store, so a restart reads it the same.
    * The person's message to a Fin is no Apex's: their own message to the Apex already sends what's held (`foldQueued`).
    */
   private answersApex(report: Report): boolean {

@@ -58,6 +58,11 @@ export interface AgentWakesDeps {
    * the Fins still at work, and frees what was held for them. Asked only of a result that would otherwise be held.
    */
   needs?(conversation: string, notice: Notice): ResultNeed | undefined
+  /**
+   * Whether the Apex waits for this result together with others still to come (an armed `wait` on all of them): it said
+   * it goes on once they are all in, so even the first of a run is held for the rest, `HOLD_RESULTS_MS` at most.
+   */
+  together?(conversation: string, notice: Notice): boolean
   /** The digests waiting unsent in the Apex's queue, oldest first: the newest is the one a new notice joins. */
   unsent(conversation: string): OpenDigest[]
   /** Whether a digest in the Apex's queue, sent or not, carries this notice: its receipt, read again after a crash. */
@@ -419,7 +424,8 @@ export class AgentWakes {
     // turn its Fins' news started: every one a digest and a turn was twelve of each for twelve Fins over ten minutes.
     const bound = this.deps.holdMs ?? HOLD_RESULTS_MS
     // Asked in the order of what each costs: most reports are a first, or ask something, and read nothing more for this.
-    const since = heldSince ?? (last !== undefined && now - last < bound && notices.every(asksNothing) &&
+    // One the Apex waits for with others is held from the first: it asked to go on once they are all in.
+    const since = heldSince ?? (notices.every(asksNothing) && ((last !== undefined && now - last < bound) || notices.every((notice) => this.deps.together?.(conversation, notice) === true)) &&
       (ready === "idle" || ((ready === "steer" || ready === "queue") && this.deps.onNews?.(conversation) === true)) &&
       notices.every((notice) => this.waitsForOthers(conversation, notice)) ? now : undefined)
     const hold = ready === "paused" ? "paused" : since !== undefined ? { at: since + bound, since } : ready === "idle" && due > now ? { at: due } : undefined

@@ -531,6 +531,36 @@ try {
       wakes.notice("apex", freeing)
       freed(`a result ${why} with`, 3)
     }
+    // What a wait ends with, though it asks or went wrong, waits that short window for the note too, and no longer when
+    // none comes: the wait's note is the one turn both are, not a second one.
+    for (const [what, each] of asking.filter(([, { report, settledOnly, reply, quiet }]) => report.status !== "progress" && !settledOnly && !reply && !quiet)) {
+      goes()
+      const ending = { ...each, id: `${each.id}:ends`, report: { ...each.report, id: `${each.report.id}:ends` } }
+      needed.set(ending.id, "its wait ends")
+      wakes.notice("apex", ending)
+      assert.deepEqual(heldUntil(), { at: clock + RESULT_COALESCE_MS }, `${what} a wait ends with waits its short window for the wait's note`)
+    }
+    // The first of an all-wait is held though nothing woke the Apex before it; whatever asks isn't, nor is it once none works.
+    {
+      const g = fakes(() => "idle", () => clock)
+      const waiting = new AgentWakes({ ...g.deps, working: () => working, together: () => true })
+      working = true
+      const first = notice()
+      waiting.notice("apex", first)
+      assert.deepEqual(g.open()!.hold, { at: clock + HOLD_RESULTS_MS, since: clock }, "the first of an all-wait is held for the rest, to the same limit")
+      waiting.notice("apex", notice("failed"))
+      assert.equal(g.open()!.hold, undefined, "and goes at once with a failure")
+      g.open()!.sent = clock
+      clock += HOLD_RESULTS_MS
+      waiting.notice("apex", notice("blocked"))
+      assert.equal(g.open()!.hold, undefined, "a question an all-wait still waits past goes at once")
+      g.open()!.sent = clock
+      clock += HOLD_RESULTS_MS
+      working = false
+      waiting.notice("apex", notice())
+      assert.equal(g.open()!.hold, undefined, "with none of its Fins at work there is nothing to hold it for")
+      waiting.dispose()
+    }
     // Someone begins watching the Apex's Thread: what was held goes at once, before any new result.
     again()
     wakes.watched("apex")
