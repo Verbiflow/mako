@@ -9,7 +9,7 @@ import type { Git } from "@mako/git"
 import type { HostConfig } from "./host-config.js"
 import type { HostEnvironment } from "./base/host-environment.js"
 import type { HostEvent } from "./contracts/host-events-boot.js"
-import type { HostJobs, JobDemand } from "./base/host-jobs.js"
+import type { HostJobs } from "./base/host-jobs.js"
 import type { LateParts } from "./core-parts.js"
 import type { ThreadStore } from "./threads/index.js"
 
@@ -26,7 +26,6 @@ interface CoreWorkspacesParts {
   store: ThreadStore | null
   jobs: HostJobs
   shell: CoreShell
-  watchedOrAtWork: JobDemand
   emit: (event: HostEvent, client?: string) => void
   conversationsIn: (path: string, status: (value: string) => boolean) => string[]
   late: LateParts
@@ -42,7 +41,7 @@ interface CoreWorkspacesParts {
  * The workspaces domain (`openWorkspaces`): projects, checkouts, apps and their recipes, file history and watches, with
  * the person's approvals of committed recipes it runs them by.
  */
-export function openCoreWorkspaces({ git, preferences, config, probes, projectVariables, environment, recipes, fixtureDesk, store, jobs, shell, watchedOrAtWork, emit, conversationsIn, late, watchReadings, watchBackend, liveHistory, watchedTrees, fileEvents, trace }: CoreWorkspacesParts) {
+export function openCoreWorkspaces({ git, preferences, config, probes, projectVariables, environment, recipes, fixtureDesk, store, jobs, shell, emit, conversationsIn, late, watchReadings, watchBackend, liveHistory, watchedTrees, fileEvents, trace }: CoreWorkspacesParts) {
   // The person's approvals of committed recipes, kept with the account's preferences (`recipes.approved`): a cloud
   // machine reads them to run a committed recipe only as they approved it, and never writes them.
   const recipeApprovals = new RecipeApprovals(git, {
@@ -64,7 +63,6 @@ export function openCoreWorkspaces({ git, preferences, config, probes, projectVa
     store,
     jobs,
     subscribed: shell.subscribed,
-    turnsNear: watchedOrAtWork,
     emit,
     inUse: async (path) => conversationsIn(path, (status) => status !== "closed"),
     finished: (thread) => late.conversations?.finishedThreadAt(thread),
@@ -121,6 +119,5 @@ export function openCoreWorkspaces({ git, preferences, config, probes, projectVa
   })
   trace("harnesses and workspaces opened")
   late.fileHistory = workspaces.fileHistory
-  late.checkpointHistory = workspaces.checkpointHistory
   return { workspaces, recipeApprovals }
 }

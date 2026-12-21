@@ -115,7 +115,7 @@ export function declareCoreConversationMethods({ methods, toolRefusals, late, cl
             deviceTrust.trust.operationAllowed(grant) && sessions.listed()?.some(row =>
               row.session === source.session && row.worktree?.branch === branch && worktreeActivity(row) === activity) === true
         }
-        return Object.assign(allowed, { history: late.checkpointHistory, holds: (bytes: Buffer) => (variableValues.redaction()?.mask(bytes) ?? bytes) !== bytes })
+        return Object.assign(allowed, { holds: (bytes: Buffer) => (variableValues.redaction()?.mask(bytes) ?? bytes) !== bytes })
       }
       return async () => (await deviceTrust.access.setting()).elsewhere &&
         (grant ? deviceTrust.trust.operationAllowed(grant) : await deviceTrust.access.protection() !== "enforce") &&

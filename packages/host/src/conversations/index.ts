@@ -528,7 +528,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     })
   }
   const workspaceSnapshots = new WorkspaceSnapshots(deps.git, join(dataRoot, "workspace-snapshots"))
-  workspaceSnapshots.followHistory(workspaces.checkpointHistory)
+  if (workspaces.liveHistory) workspaceSnapshots.followHistory(workspaces.liveHistory)
   const settlement = new SnapshotSettlementReader(join(dataRoot, "conversations"), id => deps.elsewhere?.(id) ?? false, (id) => live.atWork(id))
   workspaceSnapshots.followSettlement(() => settlement.read())
   // Hourly, and first a while after the host starts: a store over its budget is brought under it whether or not a turn

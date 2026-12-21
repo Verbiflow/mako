@@ -11,7 +11,7 @@ import { ThreadParentSchema, type ThreadParent, type FinDeparture } from "../con
 import { createHash, randomUUID } from "node:crypto"
 import { windowsPath } from "@mako/protocol/attribution"
 import { sameFolder, withinFolder } from "../base/real-folders.js"
-import { mkdir, mkdtemp, readdir, readFile, rm, stat } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rm } from "node:fs/promises"
 import { basename, join } from "node:path"
 import { z } from "zod"
 import type { GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
@@ -51,8 +51,6 @@ import { MoveNotQuietError, type MoveScope, type MoveWait } from "./live-moves.j
 import { logMoveDiagnostic, moveDiagnosticReason } from "./move-diagnostics.js"
 import { checkMoveAccess, MoveAccessError, publicOnGitHub } from "./move-access.js"
 import { localWords } from "@mako/protocol/computer-words"
-import { HistoryMarkSchema } from "../contracts/watcher-child.js"
-import type { FileHistory } from "../workspaces/index.js"
 
 /**
  * A Thread of this Mac's moving to the cloud or to another of the account's devices (docs/device-network.md). To the
@@ -128,22 +126,6 @@ const CarriedFinSchema = z.json()
  * `owner`: a device's answer, the owner its Thread store is, which the release names as its target.
  */
 const ReadyAnswerSchema = z.lazy(() => z.object({ bases: MoveBases.optional(), folder: z.string(), carry: z.boolean().optional(), tree: z.boolean().optional(), following: z.boolean().optional(), nativeGroup: z.record(z.string(), z.string()).optional(), promptActor: z.boolean().optional(), promptHold: z.boolean().optional(), account: z.boolean().optional(), missingSignIns: z.array(z.string()).optional(), runtimes: z.record(z.string(), z.unknown()).optional(), owner: ExecutionOwnerSchema.optional() }).loose())
-
-/**
- * How long a move waits on the file system's history before Git reads the checkout instead, as a turn's checkpoint
- * does. fseventsd can run minutes behind (126 s once, 2026-11-30, when a staging move's hand-over waited 121 s on it);
- * Git's read of a checkout is about half a second.
- */
-const HISTORY_WAIT_MS = 500
-
-/** `work`'s answer if it comes within `ms`, else undefined; a failure is undefined too. */
-function within<Value>(ms: number, work: Promise<Value>): Promise<Value | undefined> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  return Promise.race([
-    work.catch(() => undefined),
-    new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), ms) }),
-  ]).finally(() => clearTimeout(timer))
-}
 
 /** A carry's inputs by hash: its manifest's parts, its file history and tree, and each outside file's bytes. */
 function carryKey(input: { folder: string; repositories: readonly MoveCarryRepository[]; outside: ReadonlyArray<{ entry: unknown; bytes: Buffer | string }>; left: readonly unknown[]; history?: unknown; tree?: unknown; notes?: unknown; project?: unknown; home?: unknown }): string {
@@ -249,8 +231,6 @@ function moveOperation(plan: Plan, deviceId: string, target: Destination["target
 const PhaseSchema = z.enum(["preparing", "released", "handed", "claimed", "started", "kept-here"])
 
 /** A move's plan as it's kept on disk: the way back reads a moved Thread's from it. */
-const QuietSchema = z.lazy(() => z.object({ mark: HistoryMarkSchema, state: z.string() }))
-
 export const MovePlanSchema = z.lazy(() => z.object({
   move: MoveIdSchema,
   thread: ThreadIdSchema,
@@ -286,8 +266,6 @@ export const MovePlanSchema = z.lazy(() => z.object({
   /** The gateway stopped this move for recovery. Only an answer to this same move can settle it. */
   recovery: z.enum(["unknown", "not-applied"]).optional(),
   checkpoint: MoveCheckpointSchema.optional(),
-  /** Per repository, where its file history and its HEAD and index stood as it went ahead (`#untouched`). */
-  quiet: z.record(z.string(), QuietSchema).optional(),
   /** `checkpoint`'s trees: the capture after the release finds the same and sends nothing again (`CapturedBefore`). */
   trees: z.object({ index: z.string(), work: z.string() }).optional(),
   /**
@@ -498,8 +476,6 @@ export type CloudMovesOptions = {
   repositoryOf(folder: string): Promise<CloudRepository>
   /** Whether anyone can clone a GitHub repository (`publicOnGitHub` by default): a public one needs no access. */
   repositoryIsPublic?(url: string): Promise<boolean>
-  /** The file system's history (`FileHistory`): a checkout it heard nothing of since it went ahead isn't read again. */
-  fileHistory?(): FileHistory | undefined
   /** Sends Sessions' records to the cloud Thread now (`SessionCatalog.sendRecords`). */
   sendRecords(link: RecordsLink, paths: string[]): Promise<SentRecords[]>
   cloud: {
@@ -2042,7 +2018,7 @@ export class CloudMoves {
     // Staging reads the immutable checkpoint already sent. The local refresh can overlap that round trip.
     await Promise.all([
       stageFin ? stageFin(stage) : stage(),
-      !plan.transfer && !plan.groupDevice && this.#refreshAhead(plan).catch(() => hostWarn("moves", "a move's checkout wasn't brought up to date before the release", moveFields(plan, "checkout", "failed"))),
+      !plan.transfer && !plan.groupDevice && plan.checkpoint && this.#sendCheckout(plan).catch(() => hostWarn("moves", "a move's checkout wasn't brought up to date before the release", moveFields(plan, "checkout", "failed"))),
     ])
     plan.timings.ahead = Date.now() - plan.began
     if (!stageFin) await this.#write(plan)
@@ -2406,14 +2382,7 @@ export class CloudMoves {
         const other = at === 0 ? undefined : plan.others[at - 1]
         // What went ahead, if nothing changed since: the capture then only reads the index and the files' stat.
         const before = other ? (other.checkpoint && other.trees && { checkpoint: other.checkpoint, trees: other.trees }) : (plan.checkpoint && plan.trees && { checkpoint: plan.checkpoint, trees: plan.trees })
-        const ahead = plan.phase === "preparing"
-        // Ahead, where the file system's history stands first, so a change during the capture is never missed. After
-        // the release, a checkout the history heard nothing of since (and whose HEAD and index are as they were) is
-        // what went ahead, and Git doesn't read it again; any doubt (events lost, no history, a stopped reader) reads it.
-        const mark = ahead && !plan.transfer ? await this.#quietMark(path) : undefined
-        const quiet = !ahead && before ? await this.#untouched(path, plan.quiet?.[path], before.checkpoint) : false
         const capture = async () => {
-          if (quiet && before) return { ...before, file: "", reused: true as const }
           const folder = await mkdtemp(join(scratch, "checkout-"))
           const git = this.#options.git
           if (!plan.transfer) return captureMoveCheckpoint(git, path, folder, undefined, undefined, before || undefined)
@@ -2433,8 +2402,7 @@ export class CloudMoves {
           return captured
         }
         const { checkpoint, file, trees, reused } = await capture()
-        if (mark) plan.quiet = { ...plan.quiet, [path]: mark }
-        if (!ahead) hostLog("moves", "a move's checkout after the release", moveFields(plan, "checkout", quiet ? "untouched" : reused ? "unchanged" : "changed"))
+        if (plan.phase !== "preparing") hostLog("moves", "a move's checkout after the release", moveFields(plan, "checkout", reused ? "unchanged" : "changed"))
         if (other) {
           if (!reused && checkpoint.sha256 !== other.checkpoint?.sha256) await send(checkpoint, file)
           other.checkpoint = checkpoint
@@ -2487,58 +2455,6 @@ export class CloudMoves {
     } finally {
       await rm(scratch, { recursive: true, force: true })
     }
-  }
-
-  async #refreshAhead(plan: Plan): Promise<void> {
-    const history = this.#options.fileHistory?.()
-    if (!history || !plan.checkpoint) return
-    // Start the next interval before ending the old one. An edit between the two reads must reach the handoff.
-    const mark = await within(HISTORY_WAIT_MS, history.mark())
-    const paths = [plan.folder, ...plan.others.map((other) => other.path)]
-    const quiet = await Promise.all(paths.map(async (path, at) => {
-      const checkpoint = at === 0 ? plan.checkpoint : plan.others[at - 1]?.checkpoint
-      return checkpoint ? this.#untouched(path, plan.quiet?.[path], checkpoint) : false
-    }))
-    if (quiet.every(Boolean)) {
-      for (const path of paths) {
-        const previous = plan.quiet?.[path]
-        if (mark && previous && plan.quiet) plan.quiet[path] = { ...previous, mark }
-      }
-      return
-    }
-    await this.#sendCheckout(plan)
-  }
-
-  /** Where `path`'s file history stands now, with its HEAD, branch and index as they are: what `#untouched` weighs. */
-  async #quietMark(path: string): Promise<z.infer<typeof QuietSchema> | undefined> {
-    const history = this.#options.fileHistory?.()
-    if (!history) return undefined
-    const [mark, state] = await Promise.all([within(HISTORY_WAIT_MS, history.mark()), this.#checkoutState(path)])
-    return mark && state ? { mark, state } : undefined
-  }
-
-  /** HEAD, its branch and the index file's stat, in one Git call: what changes without touching the working tree. */
-  async #checkoutState(path: string): Promise<string | undefined> {
-    const read = await this.#options.git.run({ cwd: path, args: ["rev-parse", "--path-format=absolute", "--git-path", "index", "HEAD", "--abbrev-ref", "HEAD"], codes: [0, 128], timeoutMs: 30_000 }).catch(() => undefined)
-    if (!read || read.code !== 0) return undefined
-    const [index = "", head = "", branch = ""] = read.stdout.toString("utf8").trim().split("\n")
-    const stats = await stat(index).catch(() => undefined)
-    return `${head} ${branch} ${stats ? `${stats.size}:${stats.mtimeMs}:${stats.ino}` : "no-index"}`
-  }
-
-  /**
-   * Whether `path` is as it was when `quiet` was taken, without Git reading its files: the file system's history heard
-   * no change under it (Git's own folder aside) and lost nothing, and its HEAD, branch and index are as they were.
-   * False whenever that can't be told.
-   */
-  async #untouched(path: string, quiet: z.infer<typeof QuietSchema> | undefined, checkpoint: MoveCheckpoint): Promise<boolean> {
-    const history = this.#options.fileHistory?.()
-    if (!history || !quiet) return false
-    const [read, state] = await Promise.all([
-      within(HISTORY_WAIT_MS, history.since(quiet.mark, [path], { exclude: [join(path, ".git")] })),
-      this.#checkoutState(path),
-    ])
-    return Boolean(read && !read.lost.length && !read.paths.length && state === quiet.state && state.startsWith(`${checkpoint.head} `))
   }
 
   #temporary(plan: Plan) {

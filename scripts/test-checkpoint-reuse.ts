@@ -7,15 +7,14 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { performance } from "node:perf_hooks"
 import { Git, type RunOptions } from "@mako/git"
-import { HISTORY_EVENTS_MAX, type HistoryMark } from "@mako/host/contracts/watcher-child"
-import type { FileHistory, HistoryOptions } from "@mako/host/workspaces/watch-backend"
+import type { FileHistory } from "@mako/host/workspaces/live-history"
 import { WorkspaceSnapshots } from "@mako/host/workspaces/snapshots"
 import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
 
 /**
  * A turn's checkpoint, which its agent waits for, is the last one taken of its workspace when nothing it holds can
- * have changed since: the watcher's history names no path there and lost none, HEAD is where it was and the index
+ * have changed since: what the live watches heard names no path there and lost none, HEAD is where it was and the index
  * stages the same. Anything else is a capture. On 2026-11-12 every message waited 1.2-3.9 s on its checkpoint at the
  * scale of the person's day, and twice that on their 12,661-file checkout.
  */
@@ -36,11 +35,12 @@ let count = 0
 let lost = false
 let reads = 0
 const history: FileHistory = {
-  mark: async (): Promise<HistoryMark> => ({ id: String(count), at: String(BigInt(Date.now()) * 1_000_000n) }),
-  since: async (mark: HistoryMark, roots: readonly string[], options?: HistoryOptions) => {
+  mark: () => count,
+  follow: () => {},
+  since: async (mark, roots, options) => {
     reads++
     const inside = (path: string, folder: string) => path === folder || path.startsWith(`${folder}/`)
-    const paths = heard.filter((change) => change.at > Number(mark.id) && roots.some((root) => inside(change.path, root)) && !options?.exclude?.some((folder) => inside(change.path, folder))).map((change) => change.path)
+    const paths = heard.filter((change) => change.at > mark && roots.some((root) => inside(change.path, root)) && !options?.exclude?.some((folder) => inside(change.path, folder))).map((change) => change.path)
     return { paths, lost: lost ? [...roots] : [] }
   },
 }
@@ -274,45 +274,37 @@ try {
   const settled = await turn()
   const again = await turn()
   assert.equal(again.before.id, settled.after.id)
-  // History is only a shortcut. A reader stuck in native FSEvents must not hold a checkpoint's index lock.
-  for (const phase of ["since", "mark"] as const) {
-    const markPending = Promise.withResolvers<HistoryMark>()
-    const readPending = Promise.withResolvers<Awaited<ReturnType<FileHistory["since"]>>>()
+  // History is only a shortcut. One that never answers must not hold a checkpoint's index lock.
+  {
+    const answer = Promise.withResolvers<Awaited<ReturnType<FileHistory["since"]>>>()
     const entered = Promise.withResolvers<void>()
-    const originalMark = history.mark, originalRead = history.since
-    let asks = 0
-    if (phase === "since") history.since = () => { asks++; entered.resolve(); return readPending.promise }
-    else history.mark = () => { asks++; entered.resolve(); return markPending.promise }
+    const read = history.since
+    history.since = () => { entered.resolve(); return answer.promise }
     const id = randomUUID()
     const began = performance.now()
     const taking = store.beginRun(id, cwd)
     await entered.promise
     const queued = store.capture(cwd)
     let timer: ReturnType<typeof setTimeout> | undefined
-    const deadline = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`stuck ${phase} blocked the checkpoint and the next capture past the turn's deadline`)), 10_000) })
+    const deadline = new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error("a stuck history blocked the checkpoint and the next capture past the turn's deadline")), 10_000) })
     try {
       const [captured, next] = await Promise.race([Promise.all([taking, queued]), deadline])
       const heldAndQueuedMs = performance.now() - began
-      assert.match(treeOf(join(root, "store"), captured.id) ?? "", /^[a-f0-9]{40,64}$/, "the fallback is a saved checkpoint")
-      assert.equal(treeOf(join(root, "store"), captured.id), treeOf(join(root, "store"), next.id), "both fresh checkpoints hold the actual workspace while history has not answered")
-      assert.equal(asks, 1, "a timed-out native reader is not piled up with more history asks")
-      const beforeLate = treeOf(join(root, "store"), captured.id)
-      edit("a.txt", `changed after the ${phase} fallback\n`)
-      readPending.resolve({ paths: [], lost: [] })
-      markPending.resolve({ id: String(count), at: String(BigInt(Date.now()) * 1_000_000n) })
-      await Promise.all([readPending.promise, markPending.promise])
-      history.mark = originalMark
-      history.since = originalRead
+      const whole = treeOf(join(root, "store"), captured.id)
+      assert.match(whole ?? "", /^[a-f0-9]{40,64}$/, "the fallback is a saved checkpoint")
+      assert.equal(whole, treeOf(join(root, "store"), next.id), "both fresh checkpoints hold the actual workspace while history has not answered")
+      edit("a.txt", "changed after the fallback\n")
+      answer.resolve({ paths: [], lost: [] })
+      await answer.promise
+      history.since = read
       await store.endRun(id)
       const following = await turn()
-      assert.notEqual(treeOf(join(root, "store"), following.before.id), beforeLate, "a late history reply cannot publish or reuse the old workspace")
-      console.log(JSON.stringify({ stuckHistory: phase, checkpointAndQueuedMs: Math.round(heldAndQueuedMs) }))
+      assert.notEqual(treeOf(join(root, "store"), following.before.id), whole, "a late history reply cannot publish or reuse the old workspace")
+      console.log(JSON.stringify({ stuckHistory: true, checkpointAndQueuedMs: Math.round(heldAndQueuedMs) }))
     } finally {
       clearTimeout(timer)
-      history.mark = originalMark
-      history.since = originalRead
-      readPending.resolve({ paths: [], lost: [] })
-      markPending.resolve({ id: String(count), at: String(BigInt(Date.now()) * 1_000_000n) })
+      history.since = read
+      answer.resolve({ paths: [], lost: [] })
       await Promise.allSettled([taking, queued])
       store.abandonRun(id)
     }
@@ -321,27 +313,26 @@ try {
   // The host's loop was busy past the history's deadline with the reply already delivered: the late timer runs first,
   // and must give the reply its turn rather than throw it away ("slow file history bypassed", with history on time).
   {
-    const prompt = history.mark
+    const prior = await turn()
+    const prompt = history.since
     let stalls = 0
-    history.mark = () => new Promise<HistoryMark>((resolve, reject) => {
+    history.since = (...asked) => new Promise((resolve, reject) => {
       // Held outside the loop's timers, as a long message handler holds it: once it's free, the timers that came due
       // run before the I/O that arrived meanwhile is read.
       setImmediate(() => {
         stalls++
         // The reply arrives as I/O while the loop is held.
-        stat(cwd, () => { prompt().then(resolve, reject) })
+        stat(cwd, () => { prompt(...asked).then(resolve, reject) })
         const until = performance.now() + 700
         while (performance.now() < until);
       })
     })
     try {
       const held = await turn()
-      history.mark = prompt
-      const next = await turn()
       assert.ok(stalls >= 1)
-      assert.equal(next.before.id, held.after.id, "a reply that arrived while the host was busy is used, however late the deadline's timer ran")
+      assert.equal(held.before.id, prior.after.id, "a reply that arrived while the host was busy is used, however late the deadline's timer ran")
     } finally {
-      history.mark = prompt
+      history.since = prompt
     }
     console.log("PASS: a history reply already delivered is never discarded by a late timer")
   }
@@ -465,8 +456,9 @@ try {
       holds(whole.id, true)
       const wholeCost = spent("a whole capture", 15)
       costs.followHistory({
-        mark: async () => ({ id: String(changes), at: "0" }),
-        since: async (mark) => ({ paths: changed.filter((change) => change.at > Number(mark.id)).map((change) => change.path), lost: [] }),
+        mark: () => changes,
+        follow: () => {},
+        since: async (mark) => ({ paths: changed.filter((change) => change.at > mark).map((change) => change.path), lost: [] }),
       })
       // Sparse off is the checkout's own configuration changing: its facts are read again, once.
       at("sparse-checkout", "disable")
@@ -538,94 +530,6 @@ try {
       unborn.close()
       whole.close()
     }
-  }
-  // Turns starting together in several repositories (a project folder's, worktrees') read the history together: a read
-  // holds parcel's FSEvents lock, and with a read each the last waited for all the others. Those asking while a read is
-  // under way go as one read after it, from the oldest of their marks: a path that changed before a repository's own
-  // mark but after an older one is read again, never missed.
-  {
-    const repo = (name: string) => {
-      const folder = join(root, "together", name)
-      mkdirSync(folder, { recursive: true })
-      for (const args of [["init", "-q", "-b", "main"], ["config", "user.email", "test@localhost"], ["config", "user.name", "Test"]]) execFileSync("git", args, { cwd: folder })
-      writeFileSync(join(folder, "a.txt"), `${name}\n`)
-      execFileSync("git", ["add", "."], { cwd: folder })
-      execFileSync("git", ["commit", "-qm", "first"], { cwd: folder })
-      return folder
-    }
-    const one = repo("one"), two = repo("two"), three = repo("three")
-    const folders = [one, two, three]
-    // A reuse check lists the index as it asks for the history: a repository whose listing began is waiting on a read.
-    let listings = 0
-    const counted = new Git()
-    const countedRun = counted.run.bind(counted)
-    counted.run = (options: RunOptions) => {
-      if (options.args.includes("ls-files") && options.args.includes("-v")) listings++
-      return countedRun(options)
-    }
-    const storeRoot = join(root, "together-store")
-    const together = new WorkspaceSnapshots(counted, storeRoot)
-    const asked: { mark: HistoryMark; roots: readonly string[] }[] = []
-    let stall: Promise<void> | undefined
-    together.followHistory({
-      mark: history.mark,
-      since: async (mark, roots, options) => {
-        asked.push({ mark, roots })
-        await stall
-        return history.since(mark, roots, options)
-      },
-    })
-    const wholeRoot = join(root, "together-whole")
-    const whole = new WorkspaceSnapshots(new Git(), wholeRoot)
-    const ids = folders.map(() => randomUUID())
-    const until = async (done: () => boolean) => {
-      for (const began = performance.now(); !done(); await new Promise((resolve) => setTimeout(resolve, 2)))
-        if (performance.now() - began > 5_000) throw new Error("timed out")
-    }
-    try {
-      const last = new Map<string, string>()
-      for (const folder of folders) {
-        const id = randomUUID()
-        await together.beginRun(id, folder)
-        last.set(folder, (await together.endRun(id)).id)
-        // `two` changes after `one`'s last mark and before its own: only a read from `one`'s mark names it.
-        if (folder === one) {
-          writeFileSync(join(two, "a.txt"), "two, before its checkpoint\n")
-          heard.push({ at: ++count, path: join(two, "a.txt") })
-        }
-      }
-      asked.length = 0
-      // `three`'s read is under way (and held) when `one` and `two` ask.
-      let release = () => {}
-      stall = new Promise((resolve) => (release = resolve))
-      const atThree = together.beginRun(ids[2]!, three)
-      await until(() => asked.length === 1)
-      listings = 0
-      const [atOne, atTwo] = [together.beginRun(ids[0]!, one), together.beginRun(ids[1]!, two)]
-      await until(() => listings === 2)
-      release()
-      const before = await Promise.all([atOne, atTwo, atThree])
-      assert.equal(asked.length, 2, "the two that asked while a read was under way read the history once")
-      assert.deepEqual([...asked[1]!.roots].sort(), [one, two].sort(), "for both repositories")
-      assert.equal(asked[1]!.mark.id, String(count - 1), "from the older of their marks")
-      assert.equal(before[0].id, last.get(one), "a quiet repository starts on its last checkpoint")
-      assert.equal(before[2].id, last.get(three), "and so does one read alone")
-      assert.notEqual(before[1].id, last.get(two), "the path the older mark names is read again")
-      assert.equal(treeOf(storeRoot, before[1].id), treeOf(wholeRoot, (await whole.capture(two)).id), "and that checkpoint holds the workspace as it is")
-
-      // The disk's history went on past what's worth reading: nothing is read, and the workspace is captured.
-      for (const id of ids) await together.endRun(id)
-      count += Number(HISTORY_EVENTS_MAX) + 1
-      asked.length = 0
-      const captured = await together.beginRun(ids[0]!, one)
-      assert.equal(asked.length, 0, "a mark too far back is never read from, so it can't make a shared read long")
-      assert.equal(treeOf(storeRoot, captured.id), treeOf(wholeRoot, (await whole.capture(one)).id))
-    } finally {
-      for (const id of ids) together.abandonRun(id)
-      together.close()
-      whole.close()
-    }
-    console.log("PASS: turns starting together read the history together, from the oldest mark, and miss nothing")
   }
   console.log("checkpoint reuse: a quiet workspace's turn starts on its last checkpoint; a change, a staged path, a moved HEAD, or a lost or unread history is captured; a turn beside another follows on too, naming the runs it shares the workspace with")
 } finally {

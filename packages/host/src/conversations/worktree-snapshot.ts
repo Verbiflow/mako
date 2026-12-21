@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto"
 import { lstat, realpath } from "node:fs/promises"
-import { homedir } from "node:os"
 import { basename, dirname, join, relative, sep } from "node:path"
 import { locate, type Git } from "@mako/git"
 import { CHECKPOINT_HEAVY_FOLDERS, namedLikeSecret } from "@mako/protocol/device-checkpoints"
@@ -10,10 +9,9 @@ import { looksSecret } from "../contracts/cloud-global-instructions.js"
 import { githubRepositoryUrl } from "../contracts/cloud-threads.js"
 import type { PeerWorkspaceRead, ProjectPreview } from "../contracts/synced-project.js"
 import type { ThreadWorktree } from "../contracts/thread-worktrees.js"
-import { checkoutOf, pathInside, plainPath } from "../contracts/worktree-paths.js"
+import { checkoutOf, plainPath } from "../contracts/worktree-paths.js"
 import { discoverRepositories } from "../git/index.js"
-import type { HistoryMark } from "../contracts/watcher-child.js"
-import { type FileHistory, openConfined, readBlobs, secretPath, verifyReturningWorktree } from "../workspaces/index.js"
+import { openConfined, readBlobs, secretPath, verifyReturningWorktree } from "../workspaces/index.js"
 import { projectOrigins } from "./synced-project.js"
 import { checkProjectFolder, checkProjectLinks, checkProjectSlots } from "./device-project.js"
 
@@ -39,7 +37,7 @@ export const snapshotReply = z.lazy(() => z.object({
 export type SnapshotReply = z.infer<typeof snapshotReply>
 type SnapshotManifest = z.infer<typeof snapshotManifest>
 export const snapshotArgs = z.lazy(() => z.tuple([z.string().min(1).max(128), z.string().min(1).max(1024), z.number().int().positive(), z.array(hash).max(paths * 3), z.union([z.literal("full"), z.literal("inventory"), z.string().regex(/^git:[0-9a-f]{1,2}(?::[0-9a-f]{64})?$/), hash])]))
-export type SnapshotCheck = (() => Promise<boolean>) & { history?: FileHistory; holds?: (bytes: Buffer) => boolean }
+export type SnapshotCheck = (() => Promise<boolean>) & { holds?: (bytes: Buffer) => boolean }
 export type SnapshotPermit = { request: PeerWorkspaceRead; grant: string; branch: string; activity: number }
 
 export function snapshotCounts({ members }: SnapshotManifest) {
@@ -124,60 +122,6 @@ function entries(text: string, staged: boolean) {
   return result
 }
 
-type Changes = { names: string[]; committed: Set<string> }
-interface LastScan {
-  mark: HistoryMark
-  entries: Map<string, { state: string; paths: Changes }>
-}
-
-const scans = new WeakMap<FileHistory, Map<string, LastScan>>()
-
-// A journal covers working files, but the index and shared exclude files can be
-// outside the worktree. Unknown or redirected metadata disables the shortcut.
-async function scanState(git: Git, root: string, common: string, index: string) {
-  const config = await git.run({ cwd: root, args: ["config", "--get", "core.excludesFile"], env,
-    read: true, idle: true, background: true, codes: [0, 1], timeoutMs: 5000, maxBytes: 1024 })
-  if (config.code !== 1) return
-  const user = git.environment()
-  const ignore = join(user.XDG_CONFIG_HOME || join(user.HOME || homedir(), ".config"), "git", "ignore")
-  const stamps = await Promise.all([index, join(common, "config"), join(dirname(index), "config.worktree"),
-    join(common, "info", "exclude"), ignore].map(async path => {
-    const info = await lstat(path, { bigint: true }).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== "ENOENT") throw error
-    })
-    if (!info) return ""
-    if (!info.isFile() || info.nlink !== 1n) throw new Error(changed)
-    return [info.dev, info.ino, info.ctimeNs, info.mtimeNs, info.size].join(":")
-  }))
-  if (stamps[0]) return JSON.stringify([index, common, ignore, ...stamps])
-}
-
-// Cache no file contents or authorizations. Even on a hit the owner reads and
-// screens all edits again. Take the next mark before querying the previous one.
-async function scanHistory(history: FileHistory, scope: string) {
-  const prior = scans.get(history) ?? new Map<string, LastScan>()
-  const previous = prior.get(scope)
-  const mark = await history.mark().catch(() => undefined)
-  if (!mark) return
-  const entries: LastScan["entries"] = new Map()
-  const since = previous && await history.since(previous.mark, [...previous.entries.keys()], { perFolder: 1 }).catch(() => undefined)
-  return {
-    unchanged(root: string, state: string) {
-      if (!since || since.lost.length || since.capped?.length || since.paths.some(path => pathInside(root, path))) return
-      const row = previous?.entries.get(root)
-      if (row?.state === state) return row.paths
-    },
-    entries,
-    finish() {
-      prior.delete(scope)
-      if (!entries.size) return
-      if (prior.size >= 16) prior.delete(prior.keys().next().value!)
-      prior.set(scope, { mark, entries })
-      scans.set(history, prior)
-    },
-  }
-}
-
 // Git compares its index and ignore rules in one pass. The host reads only changed
 // files. A hidden index entry (skip-worktree or assume-unchanged) defeats that proof.
 async function changes(git: Git, root: string, base: string, head: string) {
@@ -249,7 +193,7 @@ async function originOf(git: Git, row: ThreadWorktree) {
   if (!origin) throw new Error(changed)
   await verifyReturningWorktree(git, row.repoRoot, dirname(parent.commonDir), origin)
   await verifyReturningWorktree(git, row.path, row.repoRoot, origin)
-  return { origin: sha(origin.toLowerCase()), common: parent.commonDir }
+  return sha(origin.toLowerCase())
 }
 
 async function capture(git: Git, request: PeerWorkspaceRead, rows: ThreadWorktree[], branch: string, key: string, check: SnapshotCheck, missing?: number) {
@@ -263,8 +207,6 @@ async function capture(git: Git, request: PeerWorkspaceRead, rows: ThreadWorktre
         throw new Error(changed)
     }
   }
-  const history = missing !== undefined && check.history ? await scanHistory(check.history,
-    sha(JSON.stringify([request.source, folder, cwd, request.args[0], branch, rows.map(row => row.path)]))) : undefined
   const manifest: SnapshotManifest = { binding: key, members: [] }
   const blobs = new Map<string, Buffer>()
   let remaining = snapshotBytes * 3, left = paths
@@ -277,10 +219,9 @@ async function capture(git: Git, request: PeerWorkspaceRead, rows: ThreadWorktre
       if (check.holds?.(Buffer.from(slot)) || withheld(slot)) throw new Error(changed)
       await checkProjectFolder(folder, row.repoRoot)
     }
-    const { origin, common } = await originOf(git, row)
+    const origin = await originOf(git, row)
     const run = (...args: string[]) => read(git, root, args)
-    const [commit, location] = (await run("rev-parse", "--path-format=absolute", "HEAD", "--git-path", "index")).trim().split("\n")
-    const head = oid.parse(commit)
+    const head = oid.parse((await run("rev-parse", "--verify", "HEAD")).trim())
     if ((await run("symbolic-ref", "HEAD")).trim() !== "refs/heads/" + branch) throw new Error(changed)
     // Only the owner chooses a base. A peer can indicate which slots lack HEAD,
     // never name an arbitrary commit or request a file outside the worktree.
@@ -291,10 +232,7 @@ async function capture(git: Git, request: PeerWorkspaceRead, rows: ThreadWorktre
         timeoutMs: 5000, maxBytes: 128, read: true, idle: true, background: true })
       if (common.code === 0) base = oid.parse(common.stdout.toString().trim())
     }
-    const stamp = history && location && await scanState(git, root, common, location).catch(() => undefined)
-    const state = stamp && JSON.stringify([stamp, head, origin, base])
-    const prior = state ? history?.unchanged(root, state) : undefined
-    const delta = base ? prior ?? await changes(git, root, base, head) : undefined
+    const delta = base ? await changes(git, root, base, head) : undefined
     const tree = delta ? await selected(git, root, ["ls-tree", "-z", head], delta.names, false)
       : entries(await run("ls-tree", "-rz", head), false)
     const index = delta ? await selected(git, root, ["ls-files", "--stage", "-v", "-z"], delta.names, true)
@@ -333,12 +271,10 @@ async function capture(git: Git, request: PeerWorkspaceRead, rows: ThreadWorktre
     }
     // An omitted edit must never reveal the previous content as today's file.
     if (base && names.length !== files.length) throw new WorkspaceRefusal(changed, "withheld")
-    if (state && delta && names.length <= 64) history?.entries.set(root, { state, paths: delta })
     manifest.members.push({ slot, head, ...base && { base }, origin, files, withheld: names.length - files.length })
   }
   snapshotHashes(manifest)
   if ([...blobs.values()].reduce((sum, bytes) => sum + bytes.length, 0) > snapshotBytes) throw new Error(changed)
-  history?.finish()
   return { manifest: snapshotManifest.parse(manifest), blobs }
 }
 

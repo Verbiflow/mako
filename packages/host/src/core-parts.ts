@@ -199,7 +199,6 @@ export interface LateParts {
   turnOn?: CloudTurnOnFollower
   /** The file system's history, for fseventsd's restart to end reads across it. */
   fileHistory?: FileHistory
-  checkpointHistory?: FileHistory
 }
 
 /** Where a cloud machine's Thread's session records are kept at the gateway, as the machine reaches them. */

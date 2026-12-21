@@ -57,8 +57,7 @@ import {
   type SnapshotObjects,
 } from "./snapshot-git.js"
 import { copyGitIndex } from "./index-copy.js"
-import type { FileHistory, HistoryRead } from "./watch-backend.js"
-import { tooFarBack, type HistoryMark } from "../contracts/watcher-child.js"
+import type { FileHistory, HistoryMark, HistoryRead } from "./live-history.js"
 import { gitRoot } from "../tools/index.js"
 const OperationSchema = z.lazy(() => z.object({
   plan: RewindPlanSchema,
@@ -79,7 +78,7 @@ const UNINDEXED = /^error: unable to index file '(.+)'$/m
 const MAX_UNREADABLE = 32
 /** Bound listing buffers across this host's captures, without queuing behind private packing. */
 const PRIVATE_READS = 8
-/** History only avoids a fresh capture. A slow native replay must leave time for that capture before the turn goes. */
+/** History only avoids a fresh capture. A slow answer must leave time for that capture before the turn goes. */
 const CHECKPOINT_HISTORY_MS = 500
 /** Past this many changed paths a checkpoint reads the whole workspace again rather than only them. */
 const MAX_INCREMENT = 2_000
@@ -256,19 +255,8 @@ export class WorkspaceSnapshots {
   private readonly retention: SnapshotRetentionPolicy
   /** Runs whose workspace is still being resolved, by id (`open`). */
   private readonly opening = new Map<string, Promise<ActiveRun | undefined>>()
-  /** The watcher's history of file changes, once the workspaces are open: what lets a turn's checkpoint be the last one. */
+  /** What a machine's live watches heard, where it keeps that (`LiveHistory`): what lets a turn's checkpoint be the last one. */
   private history: FileHistory | undefined
-  /** Captures already waiting their turn can share one conservative history watermark. */
-  private marking: { history: FileHistory; pending: Promise<HistoryMark | undefined> } | undefined
-  /** Timed-out reads still belong to the shared history reader; do not pile new asks behind them. */
-  private readonly slowHistory = new Set<Promise<unknown>>()
-  /**
-   * The repositories whose history waits to be read, as one read (`changedSince`), and the read before them. Reads
-   * hold parcel's FSEvents lock one at a time, so a wave of turns starting together, one read each, had the last of
-   * them wait for all the others, past the checkpoint's wait for history.
-   */
-  private sinceBatch: { history: FileHistory; mark: HistoryMark; roots: Set<string>; read: Promise<HistoryRead | undefined> } | undefined
-  private sinceReading: Promise<unknown> = Promise.resolve()
   /**
    * The last checkpoint taken of each repository, with what it was taken of: where the watcher's history stood as it
    * began, HEAD, and a digest of what the index stages. A turn starting there with all of them as they were is that
@@ -539,8 +527,7 @@ export class WorkspaceSnapshots {
     const scope = await this.scope(cwd)
     const pins = new Set<string>()
     const history = this.history
-    history?.follow?.([scope])
-    const marking = history ? this.markHistory(history) : undefined
+    history?.follow([scope])
     let told = false
     if (frozen) this.waiting.set(scope, (this.waiting.get(scope) ?? 0) + 1)
     const tell = () => {
@@ -562,10 +549,10 @@ export class WorkspaceSnapshots {
       return await this.capturing(scope, async (gitDir, copied, fixed, finished) => {
         this.assertNoPending(scope)
         // Marked before anything is read: a change while it's taken is after the mark, so the next turn reads it again.
-        const mark = await marking
+        const mark = history?.mark()
         const taken = await this.take(scope, gitDir, true)
         const last = reuse || follows
-          ? await this.sinceLast(scope, pins, taken, mark).catch(async (error: Error) => {
+          ? await this.sinceLast(scope, pins, taken).catch(async (error: Error) => {
             await rm(taken.directory, { recursive: true, force: true })
             throw error
           })
@@ -585,7 +572,7 @@ export class WorkspaceSnapshots {
         }, true, taken)
         if (owned && !owned.released) this.pin(owned.checkpoints, record.id)
         // One that left a file out holds no reading of it for the next turn to follow on from.
-        if (!record.unreadable?.length && mark && taken.staged !== undefined && (increment || this.plain.has(record.id)))
+        if (!record.unreadable?.length && mark !== undefined && taken.staged !== undefined && (increment || this.plain.has(record.id)))
           this.lastTaken.set(scope, { id: record.id, mark, head: record.head, staged: taken.staged, excludes: taken.excludes })
         else this.lastTaken.delete(scope)
         this.plain.delete(record.id)
@@ -598,75 +585,22 @@ export class WorkspaceSnapshots {
     }
   }
 
-  private markHistory(history: FileHistory): Promise<HistoryMark | undefined> {
-    if (this.marking?.history === history) return this.marking.pending
-    const pending = this.readHistory(() => history.mark())
-    const mark = { history, pending }
-    this.marking = mark
-    void pending.then(() => {
-      if (this.marking === mark) this.marking = undefined
-    })
-    return pending
-  }
-
-  /** A late history reply never resumes capture or grants authority to reuse a checkpoint. */
-  private async readHistory<T>(read: () => Promise<T>): Promise<T | undefined> {
-    if (this.slowHistory.size) return undefined
-    const pending = Promise.resolve().then(read).catch(() => undefined)
-    let answered = false
-    const settled = pending.then((value) => {
-      answered = true
-      this.slowHistory.delete(pending)
-      return value
-    })
+  /** What changed in `scope` since `mark`; undefined when the history is slow or failed, and the capture reads it all. */
+  private async changedSince(history: FileHistory, mark: HistoryMark, scope: string): Promise<HistoryRead | undefined> {
+    const read = history.since(mark, [scope], { exclude: [join(scope, ".git")] }).catch(() => undefined)
     let timer: ReturnType<typeof setTimeout> | undefined
-    const asked = performance.now()
     try {
       return await Promise.race([
-        settled,
+        read,
         new Promise<undefined>((resolve) => {
-          timer = setTimeout(() => {
-            // A timer runs before the replies that arrived while the host's loop was busy are read. Those get their
-            // turn first: a reply already here is the answer, however late this timer was.
-            setImmediate(() => {
-              if (answered) return
-              this.slowHistory.add(pending)
-              hostWarn("checkpoints", "slow file history bypassed for a fresh capture", { waitedMs: Math.round(performance.now() - asked) })
-              resolve(undefined)
-            })
-          }, CHECKPOINT_HISTORY_MS)
+          // A timer runs before the replies that arrived while the host's loop was busy are read. Those get their turn
+          // first: a reply already here is the answer, however late this timer was.
+          timer = setTimeout(() => setImmediate(() => resolve(undefined)), CHECKPOINT_HISTORY_MS)
         }),
       ])
     } finally {
       clearTimeout(timer)
     }
-  }
-
-  /**
-   * What changed in `scope` since `mark`, read with every other repository asking while the read before is under way:
-   * one read from the oldest of their marks. A path that changed after this repository's own mark but before another's
-   * is read again by its capture for nothing, never missed. Undefined when the history is slow or failed.
-   */
-  private changedSince(history: FileHistory, mark: HistoryMark, scope: string): Promise<HistoryRead | undefined> {
-    let batch = this.sinceBatch
-    if (batch?.history !== history) {
-      const asking: NonNullable<typeof batch> = { history, mark, roots: new Set(), read: Promise.resolve(undefined) }
-      batch = asking
-      this.sinceBatch = asking
-      // After the read under way, and a turn of the loop at least, so repositories asking together go together.
-      asking.read = this.sinceReading.then(() => new Promise<void>((resolve) => setImmediate(resolve))).then(() => {
-        if (this.sinceBatch === asking) this.sinceBatch = undefined
-        const roots = [...asking.roots]
-        return this.readHistory(() => history.since(asking.mark, roots, { exclude: roots.map((root) => join(root, ".git")) }))
-      })
-      this.sinceReading = asking.read
-    }
-    if (BigInt(mark.id) < BigInt(batch.mark.id)) batch.mark = mark
-    batch.roots.add(scope)
-    return batch.read.then((read) => read && {
-      paths: read.paths.filter((path) => path === scope || path.startsWith(scope + sep)),
-      lost: read.lost.filter((root) => root === scope),
-    })
   }
 
   /**
@@ -676,13 +610,10 @@ export class WorkspaceSnapshots {
    * working tree did; undefined, for a whole capture, when anything is unread or uncertain. A refresh of the index's
    * stat cache (any `git status`) changes none of these.
    */
-  private async sinceLast(scope: string, pins: Set<string>, now: Taken, mark: HistoryMark | undefined): Promise<Increment | undefined> {
+  private async sinceLast(scope: string, pins: Set<string>, now: Taken): Promise<Increment | undefined> {
     const last = this.lastTaken.get(scope), history = this.history
     if (!last || !history) return undefined
     this.lastTaken.delete(scope)
-    // Left out of the shared read too, which goes back to the oldest mark in it: one repository quiet for days made
-    // every other's read as long.
-    if (mark && tooFarBack(last.mark, mark)) return undefined
     let record: SnapshotRecord
     try {
       record = await this.publishing(scope, async () => {

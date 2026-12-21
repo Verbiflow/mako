@@ -198,7 +198,7 @@ async function readPublishedWorkspace(request: PeerWorkspaceRead, proof: JsonVal
       if (capturing.has(owner.git)) throw changed("busy")
       capturing.add(owner.git)
       try {
-        const reply = await captureSnapshot(owner.git, device, request, registered, Object.assign(check, { holds: allowed.holds, history: allowed.history }))
+        const reply = await captureSnapshot(owner.git, device, request, registered, Object.assign(check, { holds: allowed.holds }))
           .catch(error => { throw changed(workspaceFailure({ error }, "unsupported-checkout")) })
         if (!await check()) throw new Error(PEER_FILES_DENIED)
         return { snapshot: reply }
