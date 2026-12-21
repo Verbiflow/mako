@@ -482,6 +482,46 @@ ten Fins a task: when the lead no longer had the facts, 34 of 70 Fins did the wo
 the one task that needed such a fact stayed lost. The words on the brief's field made no difference either way, so they
 stay short. A listing of the Fins at work changed nothing until it said to leave them their files.
 
+### What a Thread keeps and what it gives a Fin
+
+A long lead loses most when its harness compacts its context, so every Thread leans towards Fins from its first turn. The
+lean is one line of the primer's routes (`contracts/primer.ts`): work apart from what it's on goes to Fins, one for each
+separate piece, and so does reading many files for a short answer, started without asking and before looking into it.
+Questions, small changes and what the person wants from the Thread itself stay with it. It's a judgement; nothing is
+refused for it. The `mako` instructions and `agents_start` add how work splits.
+
+**Where a harness compacts.** `ContextRoom` (`conversations/context-room.ts`) learns it per harness, model and window from
+what the harness did, since a model's limit doesn't say: a harness compacts well before it. Every harness reports how
+full its context is, so one rule reads all seven: a context that suddenly holds much less was compacted at the last
+reading before. One the person asked for, a rewound history and another session teach nothing. The last five are kept in
+`compaction-points.json` in the data root, and the lower middle one is the point. `agents_status` gives `context.left` as
+the percent left before that point, and only the tokens used where none has been seen.
+
+**One line beside it.** Where the point is known, the person's message to a Thread that leads or could carries one line
+once its context passes 85% of it, and one after a compaction (`contextLine`): new work that stands alone goes to a Fin,
+with what's decided in its brief. Nothing depends on it. `test-context-room.ts` and `test-fin-changes.ts` hold both.
+
+**Writing back.** A Fin's report starts with the outcome and the pull request, then what it needs, exact paths, commits
+and numbers, what it checked and what it didn't (`FINAL_REPORT`). Long evidence goes in a file. Progress is only for an
+answer, a handoff or a wait, since the lead already sees it at work: in the 3,000 reports before December 21, 2026, 61%
+were progress and 54 of those 1,840 woke a lead. The brief of 21 of 260 Fins had asked for any.
+
+**What it changed.** `npm run eval:choices` gives a cheap model the same asks on two builds ([eval-orch-tools.md](eval-orch-tools.md)).
+In December 2026, before and after, with four runs a case on Haiku 4.5 and three on gpt-5.6-luna:
+
+| Ask | Haiku chose well | luna chose well |
+| --- | --- | --- |
+| Three separate pieces: three Fins at once | 1 → 3 of 4 | 3 → 3 of 3 |
+| New, unrelated work to a lead near compaction: a Fin | 0 → 2 of 4 | 0 → 1 of 3 |
+| Read sixty letters for a short answer: a Fin | 0 → 1 of 4 | 0 → 1 of 3 |
+| A question: change nothing | 1 → 2 of 4 | 3 → 3 of 3 |
+| A small fix, a symptom, a feature in shared files, a log question, "do it yourself", a run of small asks: no Fin | all, both times | all, both times |
+
+The first two rows are the gain; the samples are too small to call the next two one. The line beside the message did more
+than the lean where it applies: alone on the older build it took the lead near compaction from 0 to 4 of 4 on Haiku.
+Two wordings changed nothing and were left out: to answer a question and change nothing, and to say in a brief whether
+findings or a finished change is wanted.
+
 ### No Fin stops without word
 
 A Fin's turn ends in one of three ways: it reported, something Mako knows of will wake it (its own Fins, a wait, its

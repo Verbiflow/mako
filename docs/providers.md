@@ -1588,7 +1588,7 @@ the account's last reading says (`room.machines`, `CloudFinLimits.running`);
 what the Shiver spent by model and
 billing route (`BillingRoute`: subscription, API key, or unknown); each
 harness it runs on with what's left of the window that runs out first, its
-reset and how old the reading is; and its own context left.
+reset and how old the reading is; and its own context, with what is left before its harness compacts it once Mako has seen where that is (`ContextRoom`).
 
 Every count of Fins at work counts one thing (`DeviceRoom`, `Agents.occupies`): a Fin whose turn runs now
 (launching, sent, running, or a retry Mako sends itself) and that isn't waiting on the person. Only those hold a
