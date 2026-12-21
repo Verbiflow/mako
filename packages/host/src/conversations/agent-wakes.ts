@@ -58,6 +58,11 @@ export interface AgentWakesDeps {
    * the Fins still at work, and frees what was held for them. Asked only of a result that would otherwise be held.
    */
   needs?(conversation: string, notice: Notice): ResultNeed | undefined
+  /**
+   * Whether the Apex waits for this result together with others still to come (an armed `wait` on all of them): it said
+   * it goes on once they are all in, so even the first of a run is held for the rest, `HOLD_RESULTS_MS` at most.
+   */
+  together?(conversation: string, notice: Notice): boolean
   /** The digests waiting unsent in the Apex's queue, oldest first: the newest is the one a new notice joins. */
   unsent(conversation: string): OpenDigest[]
   /** Whether a digest in the Apex's queue, sent or not, carries this notice: its receipt, read again after a crash. */
@@ -117,6 +122,11 @@ function asksApex(notice: Notice): boolean {
 function asksNothing(notice: Notice): boolean {
   const { report } = notice
   return report.status === "done" && !report.question?.trim() && !notice.decision && !notice.settledOnly && !notice.reply && !notice.quiet && !notice.unanswered && !notice.collision && !notice.scopeDrift
+}
+
+/** A Fin's own result or question, which ends a turn wait on that Fin; never progress, a reply, or a notice Mako makes itself. */
+function endsTurn(notice: Notice): boolean {
+  return notice.report.status !== "progress" && !notice.reply && !notice.quiet && !notice.unanswered && !notice.collision && !notice.scopeDrift
 }
 
 /**
@@ -399,9 +409,10 @@ export class AgentWakes {
     const leftOver = notices.filter((notice) => this.leftOvers.delete(notice.id)).length > 0
     // A result a `wait` start still waits on is that call's to answer, a moment from now, which takes it back from the
     // digest (`withdraw`): held `RESULT_COALESCE_MS` so it doesn't also wake a Session of the Apex that is idle.
-    // A result a turn wait ends with is that wait's note's to carry, queued in the same step as the report: held
-    // `RESULT_COALESCE_MS` too, so the note takes it along as one turn rather than the two going one after the other.
-    const awaited = notices.some((notice) => (notice.settledOnly && this.deps.awaited?.(notice)) || (asksNothing(notice) && this.need(conversation, notice) === "its wait ends"))
+    // What a turn wait ends with is that wait's note's to carry, queued in the same step as the report: it waits for the
+    // note, which takes it along the moment it's queued, as one turn. `RESULT_COALESCE_MS` is only the most it waits if
+    // no note comes. A failure or a question went ahead of its note before, and the note was a second turn saying it again.
+    const awaited = notices.some((notice) => (notice.settledOnly ? this.deps.awaited?.(notice) === true : endsTurn(notice) && this.need(conversation, notice) === "its wait ends"))
     // An Apex on its way to another harness, its own run out, hears it there: sent at once, it meets the limit it is
     // leaving, and that knock stops the move.
     const moving = ready === "idle" && this.deps.moving?.(conversation) === true
@@ -413,7 +424,8 @@ export class AgentWakes {
     // turn its Fins' news started: every one a digest and a turn was twelve of each for twelve Fins over ten minutes.
     const bound = this.deps.holdMs ?? HOLD_RESULTS_MS
     // Asked in the order of what each costs: most reports are a first, or ask something, and read nothing more for this.
-    const since = heldSince ?? (last !== undefined && now - last < bound && notices.every(asksNothing) &&
+    // One the Apex waits for with others is held from the first: it asked to go on once they are all in.
+    const since = heldSince ?? (notices.every(asksNothing) && ((last !== undefined && now - last < bound) || notices.every((notice) => this.deps.together?.(conversation, notice) === true)) &&
       (ready === "idle" || ((ready === "steer" || ready === "queue") && this.deps.onNews?.(conversation) === true)) &&
       notices.every((notice) => this.waitsForOthers(conversation, notice)) ? now : undefined)
     const hold = ready === "paused" ? "paused" : since !== undefined ? { at: since + bound, since } : ready === "idle" && due > now ? { at: due } : undefined
