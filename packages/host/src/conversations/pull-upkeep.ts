@@ -145,7 +145,7 @@ export class PullUpkeep {
     const moved = new Set(this.moved)
     this.moved.clear()
     for (const row of this.all().values()) if (moved.delete(`${pullRef(row.pull)!.repository}@${row.base}`)) await this.deps.git!.bases.fetch(this.pull(row))
-    for (const key of [...this.all().keys()]) {
+    for (const key of this.all().keys()) {
       await this.turn(key, () => this.step(key)).catch((error: Error) => {
         hostWarn("agents", "a Fin's pull request couldn't be kept current; the next look takes it up", { pull: key, error: errorMessage({ error }) })
       })

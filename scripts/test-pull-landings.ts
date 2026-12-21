@@ -178,7 +178,7 @@ try {
     const led = await lead(number, harness)
     const before = led.turns()
     const answer = kept(await led.settle(index === 0 ? { disposition: { kind: "land", method: "merge" } } : {}))
-    assert.match(answer.landing ?? "", new RegExp(`^Mako merges acme/app#${number} at a{40} once its checks pass, then resolves this without waking you\\. You hear at once if it can't`), `${harness} hears what happens next`)
+    assert.match(answer.landing ?? "", new RegExp(`^Mako merges acme/app#${number} at a{40} once its checks pass, then resolves this without waking you\\. It takes the base in first where that's needed, and its Fin settles a conflict\\. You hear at once if it can't`), `${harness} hears what happens next`)
     assert.ok(!(answer.landing ?? "").includes("\n"), "in one line")
     assert.deepEqual([answer.action.disposition.kind, answer.action.landing?.phase], ["pending", "waiting"], "an older build reads it as pending")
     assert.deepEqual(led.row(), { pull: `#${number}`, phase: "waiting" }, "its Fin's row says so")
