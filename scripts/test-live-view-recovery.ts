@@ -23,6 +23,8 @@ const { receivingLive: receivingThroughTheDoor, readingLive: readingThroughTheDo
 failAroundTheDoor(acpStore, receivingThroughTheDoor, readingThroughTheDoor)
 const { applyLiveSnapshot, applyLiveBatch, hydrateLive, loadEarlierLive, listLive, hydrateLiveSummaries, refreshReconnectedOwner, unlistLive, refreshAfterGap, retryLiveRead } = await import("../src/state/live-recovery")
 const { loadLiveHistoryDetail } = await import("../src/state/live-history")
+const { stagePrompt, removePendingPrompt } = await import("../src/state/acp-pending")
+const { queuedPrompts } = await import("../src/state/prompt-delivery")
 const { transcriptOwner, resolveBatches } = await import("../src/state/transcript-owner")
 installMockBridge()
 const errors = mock.method(toast, "error", () => "fixture")
@@ -486,6 +488,93 @@ const window = (id: string) => {
   assert.equal(acpStore.get().conversations[id]?.fins?.length, 100)
   console.log("PASS: 661 batches and a compact roster need no extra read, while waiting messages, reconnects and copies refresh")
   acpStore.set({ activeKey: null })
+}
+{
+  // A message sent to another device's idle Thread: its row says the turn runs before the batch that carries the turn.
+  // The row alone put the message in the queue too, behind a turn that was its own, with the last turn's quiet time and
+  // the history read from nothing.
+  const reader = new LiveHistoryReader()
+  const owner = { ...conversation(14, 2), threadId: auditId(920), sessionId: auditId(921), elsewhere: "Studio" }
+  const id = owner.session.id
+  owner.activityAt = Date.now() - 15 * 60_000
+  owner.session = { ...owner.session, connection: "hibernated" }
+  const row = (session: LiveSnapshot["session"], revision: number) => ({ session, threadId: owner.threadId, sessionId: owner.sessionId, createdAt: owner.createdAt,
+    elsewhere: owner.elsewhere, accountListed: true as const, epoch: owner.epoch, revision,
+    rail: { source: { account: auditId(922), device: auditId(923), session: owner.sessionId, thread: owner.threadId, conversation: id, generation: 1 } } })
+  let reads = 0
+  let hold: Promise<void> | undefined
+  mock.method(getMako(), "liveRead", async (asked: string, input: LiveHistoryRead) => {
+    reads++
+    await hold
+    return reader.read(asked, input, async () => owner)
+  })
+  listLive([row(owner.session, owner.revision)])
+  acpStore.set({ activeKey: id })
+  assert.ok(await hydrateLive(id))
+  assert.equal(reads, 1)
+  const send = (n: number) => {
+    const prompt = { id: auditId(n), text: `Message ${n}`, attachments: [] }
+    stagePrompt(id, prompt)
+    return prompt
+  }
+  const drawn = (prompt: string) => window(id).projection?.messages.filter((message) => message.requestId === prompt).length
+  const first = send(1600)
+  assert.equal(drawn(first.id), 1, "a message to an idle Thread is drawn as sent")
+  assert.deepEqual(queuedPrompts(window(id)), [])
+  const release = Promise.withResolvers<void>()
+  hold = release.promise
+  const running = { ...owner.session, status: "running" as const, connection: "connected" as const }
+  listLive([row(running, owner.revision + 1)])
+  assert.equal(window(id).hydrated, true, "a turn starting there leaves the open history on screen")
+  assert.equal(window(id).session.status, "ready", "the turn starts here with the batch that carries it")
+  assert.equal(drawn(first.id), 1)
+  assert.deepEqual(queuedPrompts(window(id)), [], "a message drawn as sent is not in the queue too")
+  owner.requests = [...owner.requests, { ...first, status: "dispatching" }]
+  owner.blocks = [...owner.blocks, { type: "user", requestId: first.id, text: first.text }]
+  owner.session = running
+  owner.activityAt = Date.now()
+  applyLiveBatch({ id, epoch: owner.epoch, revision: ++owner.revision, session: running, requests: owner.requests, activityAt: owner.activityAt,
+    updates: [{ kind: "user", requestId: first.id, text: first.text }] } as never)
+  assert.equal(window(id).session.status, "running")
+  assert.equal(window(id).pendingPrompts?.length, 0)
+  assert.equal(window(id).activityAt, owner.activityAt, "the new turn isn't quiet since the last one")
+  assert.equal(drawn(first.id), 1)
+  // One sent while it runs does wait, and says so.
+  const second = send(1601)
+  assert.deepEqual(queuedPrompts(window(id)).map((prompt) => prompt.id), [second.id])
+  assert.equal(drawn(second.id), 0)
+  release.resolve()
+  hold = undefined
+  await sleep(50)
+  assert.equal(reads, 2, "the row still has the history checked once, behind what's on screen")
+  removePendingPrompt(id, second.id)
+
+  // Its end, said by the row first and with the batch lost: the check behind it brings the end.
+  owner.requests = owner.requests.map((request) => ({ ...request, status: "completed" as const }))
+  owner.session = { ...running, status: "ready" }
+  owner.revision++
+  listLive([{ ...row(owner.session, owner.revision), attention: { kind: "finished", key: "turn-end" } }])
+  assert.equal(window(id).hydrated, true, "a turn ending there leaves the open history on screen")
+  await sleep(50)
+  assert.equal(window(id).session.status, "ready")
+  assert.equal(window(id).revision, owner.revision)
+
+  // The device's link coming back reads everything again. A message drawn as sent meanwhile stays there alone.
+  const third = send(1602)
+  assert.equal(drawn(third.id), 1)
+  const back = Promise.withResolvers<void>()
+  hold = back.promise
+  listLive([row({ ...owner.session, status: "running" }, owner.revision + 1)], true)
+  const relisted = acpStore.get().conversations[id]
+  assert.ok(relisted?.kind === "live" && !relisted.hydrated && relisted.session.status === "running")
+  assert.deepEqual(queuedPrompts(relisted), [], "a relist doesn't queue a message drawn as sent")
+  assert.equal(relisted.activityAt, undefined, "a turn known only by its row has no quiet time yet")
+  back.resolve()
+  hold = undefined
+  await sleep(50)
+  removePendingPrompt(id, third.id)
+  acpStore.set({ activeKey: null })
+  console.log("PASS: a message to another device's idle Thread shows once, as sent, however its row and its turn arrive")
 }
 {
   // Only the owner knows what a gap covered. A retained view may be current or missing the end of a wait.

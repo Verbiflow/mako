@@ -1239,19 +1239,24 @@ function sameRosterOwner(held: LiveAcpConversation, summary: LiveListing): boole
     summary.quietSince === undefined && (held.epoch === summary.epoch || !!rail)
 }
 
-/** A roster alone can catch up with a stream. Even an identical listing may signal
- * a queue change, so check it without discarding an active, confirmed view. */
+/**
+ * A roster alone can catch up with a stream. Even an identical listing may signal a queue change, so check it without
+ * discarding an active, confirmed view. One that says a turn began or ended is checked the same way: the batch that
+ * carries the turn brings its status, requests and words together. Taken from the row, the status stood alone, and a
+ * message just sent read as sent and as queued behind its own turn, over history that loaded from nothing.
+ */
 function followedListing(held: LiveAcpConversation, summary: LiveListing) {
   const id = summary.session.id
   if ((!held.hydrated && !fetching.has(id)) || !held.accountListed || !held.elsewhere || !held.threadId || !held.sessionId ||
       held.readRefusal || !sameListedFolder(held.rail, summary.rail) ||
       !sameRosterOwner(held, summary) || !held.epoch) return
   if (summary.railOnly && held.rail?.source && !held.copy && !summary.copy && held.quietSince === undefined) return "roster"
-  if (held.copy || summary.copy || held.quietSince !== undefined || held.cloudContinue || summary.cloudContinue || summary.attention ||
-      held.session.connection === "disconnected" || held.session.connection !== summary.session.connection || held.session.status !== summary.session.status ||
-      held.waitingFor !== summary.waitingFor || held.waitingOn !== summary.waitingOn ||
+  if (held.copy || summary.copy || held.quietSince !== undefined || held.cloudContinue || summary.cloudContinue ||
+      held.session.connection === "disconnected" || summary.session.connection === "disconnected" ||
       held.historyFailure || pending.has(id) || failures.get().byId.has(id)) return
-  if (held.revision === summary.revision &&
+  const moved = Boolean(summary.attention) || held.session.connection !== summary.session.connection || held.session.status !== summary.session.status ||
+    held.waitingFor !== summary.waitingFor || held.waitingOn !== summary.waitingOn
+  if (!moved && held.revision === summary.revision &&
       !sameFins(held.fins?.length ? held.fins : undefined, summary.fins?.length ? summary.fins : undefined)) return "roster"
   if (held.hydrated && held.history && !held.permission && held.cwd === summary.session.cwd &&
       held.session.nativeId === summary.session.nativeId &&
@@ -1296,7 +1301,14 @@ function admitSummary(summary: LiveListing, mode: ListingMode) {
         order: summary.order ?? previous.order, ...relistedRoster(previous, summary),
       })
     }
-    return follow === "refresh" ? "refresh" : undefined
+    if (follow !== "refresh") return undefined
+    // What it asks of the person, and what its change says to them, is the row's word alone.
+    if (previous.kind === "live" && (summary.attention || previous.waitingOn !== summary.waitingOn || previous.waitingFor !== summary.waitingFor)) {
+      updateAcpConversation(summary.session.id, (current) => ({ ...current, waitingOn: summary.waitingOn, waitingFor: summary.waitingFor }))
+      const listed = acpStore.get().conversations[summary.session.id]
+      if (listed?.kind === "live") noteListedOutcome(previous, listed, summary.attention)
+    }
+    return "refresh"
   }
   if (mode !== "boot" && previous?.kind === "live") {
     const readRefusal = previous.readRefusal && samePeer(previous, summary) ? previous.readRefusal : undefined
@@ -1309,6 +1321,8 @@ function admitSummary(summary: LiveListing, mode: ListingMode) {
       title: summary.session.title,
       hasSessionQuestions: summary.hasSessionQuestions,
       hydrated: false,
+      // The last turn's: one that began since hasn't been quiet that long.
+      activityAt: previous.session.status === summary.session.status ? previous.activityAt : undefined,
       nativePaths: summary.nativePaths,
       elsewhere: summary.elsewhere ?? previous.elsewhere,
       accountListed: summary.accountListed,
