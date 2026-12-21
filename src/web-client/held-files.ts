@@ -6,7 +6,7 @@ import { LinkClosedError } from "@mako/protocol"
 import { createHook, createStore } from "@/state/store"
 import { base64, fileSize, smaller } from "./attachments"
 import { FileGoneError, hashFile, Pace, sendFile, type FileHashes, type UploadAnswer } from "./file-upload"
-import { changeFile, forgetFiles, storedFiles, storeFile } from "./file-store"
+import { changeFile, forgetFiles, storedBytes, storedFiles, storeFile } from "./file-store"
 import { SignedOutError } from "./gateway"
 import { videoFrame } from "./video-frame"
 import type { Owner } from "./start"
@@ -121,7 +121,7 @@ export async function holdFile(file: File, place: string): Promise<HeldFile> {
   blobs.set(held.id, blob)
   filesStore.set((state) => ({ files: new Map(state.files).set(held.id, held) }))
   // Kept beside what's being sent, never ahead of it: a browser copies a large file into its storage for seconds.
-  const stored = storeFile({ id: held.id, account: link?.account ?? "", place, name: held.name, mimeType, blob, at }).then((kept) => {
+  void storeFile({ id: held.id, account: link?.account ?? "", place, name: held.name, mimeType, blob, at }).then((kept) => {
     // Let go of while it was being copied.
     if (kept && !blobs.has(held.id)) return forgetFiles([held.id])
     if (kept) set(held.id, { stored: true })
@@ -130,7 +130,6 @@ export async function holdFile(file: File, place: string): Promise<HeldFile> {
     void videoFrame(blob).then(async (frame) => {
       if (!frame || !blobs.has(held.id)) return
       set(held.id, { picture: frame })
-      await stored
       await changeFile(held.id, { frame })
     }).catch(() => undefined)
   return held
@@ -321,6 +320,8 @@ async function carry(id: string, job: Job): Promise<void> {
   let refusals = 0
   let furthest = 0
   let told = 0
+  /** Whether it's read from this browser's own copy, not the file as it was picked. */
+  let reread = false
   const progress = (kind: "preparing" | "sending", done: number) => {
     const now = performance.now()
     if (heldFile(id)?.standing.kind === kind && now - told < PROGRESS_MS) return
@@ -338,7 +339,7 @@ async function carry(id: string, job: Job): Promise<void> {
         progress("preparing", 0)
         known = await hashFile(blob, held.name, signal, (bytes) => progress("preparing", bytes))
         hashes.set(id, known)
-        if (held.stored || heldFile(id)?.stored) void changeFile(id, { hashes: known }).catch(() => undefined)
+        void changeFile(id, { hashes: known }).catch(() => undefined)
       }
       if (link.off(owner)) throw new OwnerUnavailableError(false)
       const send = link.send
@@ -368,7 +369,14 @@ async function carry(id: string, job: Job): Promise<void> {
       return set(id, { standing: { kind: "there", digest: known.digest }, done: held.size })
     } catch (error) {
       if (signal.aborted) return
-      if (error instanceof FileGoneError) return fail(error.message, false)
+      if (error instanceof FileGoneError) {
+        // iOS lets go of a picked file while the page is away; this browser's own copy stays.
+        const kept = reread ? undefined : await storedBytes(id, held.mimeType).catch(() => undefined)
+        if (kept?.size !== held.size) return fail(error.message, false)
+        reread = true
+        if (blobs.has(id)) blobs.set(id, kept)
+        continue
+      }
       const off = error instanceof OwnerUnavailableError
       if (!interrupted(error)) {
         const why = errorMessage({ error })
