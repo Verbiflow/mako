@@ -1048,7 +1048,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         title: "A few words the person sees for it.",
         role: `worker (default), reviewer, verifier, researcher, or lead: a ${FIN_WORD} that starts its own.`,
         mode: "background (default): returns at once. wait: only when your next step needs its result. Never wait on work that can run while you do other things.",
-        wake: "decisions (default): its result, a block or a question wakes you. finish: only its result. never: nothing. With finish or never, its questions go to the person.",
+        wake: "Leave out: its result, a block or a question wakes you (decisions). finish: only its result, and never: nothing, so you never hear its questions: they go to the person.",
         timeoutMs: `For wait: at most ${WAIT_LIMIT_MS} (the default).`,
         requires: "Optional, all required. Each fin must be your existing local Fin and finish. decision uses an exact report ID, option label and by person (desk selection) or apex (agents_answer with ask and exact label). file matches ref and lowercase sha256 on one final file artifact. commit requires a full lowercase SHA in its final commit artifact. merge requires a github.com PR URL in its final artifacts and GitHub verification of the exact merged head. A mismatch stops this start. Use a new clientKey to retry.",
         after: `${FIN_WORD}s (at most ${AFTER_LIMIT}) that must finish first; if one fails, this doesn't start and you're woken.`,
