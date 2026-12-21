@@ -245,7 +245,8 @@ export interface Landing {
 /**
  * Merge the branch's open pull request on GitHub, only when the shared guard allows, with a method the repository
  * allows. On a cloud machine it goes as the person while they open pull requests as themselves, as opening does.
- * With `landing`, it takes its turn at the base first, or joins the base's merge queue.
+ * With `landing`, it takes its turn at the base first, or joins the base's merge queue. Either way only the head whose
+ * checks were read merges: a push while it waits its turn is refused.
  */
 export async function mergePullRequest(cwd: string, method?: MergeMethod, personOf?: PersonOf, asApp = false, landing?: Landing): Promise<{ pull: PullRequest; method: MergeMethod; author?: PullRequestAuthor; queued?: { position?: number } }> {
   forgetGitHubReads()
@@ -267,7 +268,7 @@ export async function mergePullRequest(cwd: string, method?: MergeMethod, person
   let queued: { position?: number } | undefined
   try {
     if (turn.queue) queued = await queuePull(cwd, pull.number, { repository: repository ?? "", base: pull.base, id, headRefOid }, acting?.env).catch((error: Error) => { throw personProblemOf(error, acting, status.repo) ?? error })
-    else await mergePull(cwd, pull.number, chosen, acting?.env).catch((error: Error) => { throw personProblemOf(error, acting, status.repo) ?? error })
+    else await mergePull(cwd, pull.number, chosen, headRefOid, acting?.env).catch((error: Error) => { throw personProblemOf(error, acting, status.repo) ?? error })
     merged = !turn.queue
   } finally {
     if (landing && repository) await landing.end(pull, repository, merged)
