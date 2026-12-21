@@ -3,6 +3,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { parse, type ParseError } from "jsonc-parser"
 import { z } from "zod"
+import { PROVIDER_MARK } from "../../base/host-environment.js"
 import { publishFile } from "../../base/published-files.js"
 import { BUILD_HOOK_SECONDS } from "../../contracts/build-gate.js"
 import { OPENCODE_CALL_PLUGIN_ID, OPENCODE_REQUEST_RECORDER, OPENCODE_SHELL_TOOLS } from "./call-plugin.js"
@@ -16,7 +17,8 @@ const SHELL_MS = (BUILD_HOOK_SECONDS + 4) * 1000
  * Mako's plugin in a shared OpenCode server (`OpenCodePool`). OpenCode loads it once in each folder the server runs,
  * and each folder runs one conversation, so everything per conversation is the folder's, which the plugin asks Mako's
  * relay for (`relay.ts`) with the folder it loaded in:
- * - a shell's environment, which replaces what the shell inherits from the server, keeping what OpenCode set for it;
+ * - a shell's environment, which replaces what the shell inherits from the server, keeping what OpenCode set for it and
+ *   the server's mark with the conversation's part of it (`PROVIDER_MARK`), so what the shell leaves running can be ended;
  * - Mako's primer and the project's instruction files, added to each request the folder's sessions send their model;
  * - the gate for each tool call, as the call plugin posts it (`call-plugin.ts`), to the folder's own conversation; a
  *   shell's call waits as long as the gate may hold it for a build.
@@ -85,6 +87,7 @@ export default {
         const own = Object.fromEntries(Object.entries(env).filter(([key, value]) => SERVER[key] !== value))
         for (const key of Object.keys(env)) delete env[key]
         Object.assign(env, answer.env, own)
+        if (SERVER.${PROVIDER_MARK}) env.${PROVIDER_MARK} = [SERVER.${PROVIDER_MARK}, answer.env.${PROVIDER_MARK}].filter(Boolean).join(".")
         shell.env = env
       })
     }
