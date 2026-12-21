@@ -301,27 +301,33 @@ export class ProviderChildren {
       const identity = await this.identityHolds(entry, signal)
       if (identity === "gone") this.retired.add(childRecordId(entry))
       if (identity !== "owned") continue
-      try {
-        process.kill(entry.pid, "SIGTERM")
-        this.retired.add(childRecordId(entry))
-        killed.push(entry)
-        hostLog("children", "terminated orphan", {
-          pid: entry.pid,
-          kind: entry.kind,
-          owner: entry.owner,
-          executable: entry.executable,
-          host: entry.host,
-          ageMinutes: Math.round((Date.now() - entry.startedAt) / 60_000),
-        })
-      } catch (error) {
-        hostWarn("children", "orphan not terminated", {
-          pid: entry.pid,
-          error: error instanceof Error ? error.message : String(error),
-        })
-      }
+      // Its helpers with it: a provider leads a group of its own.
+      signalChild(entry.pid, "SIGTERM")
+      void this.killLater(entry)
+      this.retired.add(childRecordId(entry))
+      killed.push(entry)
+      hostLog("children", "terminated orphan", {
+        pid: entry.pid,
+        kind: entry.kind,
+        owner: entry.owner,
+        executable: entry.executable,
+        host: entry.host,
+        ageMinutes: Math.round((Date.now() - entry.startedAt) / 60_000),
+      })
     }
     this.write()
     return killed
+  }
+
+  /**
+   * A leftover still there a while after SIGTERM is killed with its group, once it's seen again to be the recorded
+   * process: one stuck in its own shutdown otherwise ran on until the machine restarted, its record already dropped.
+   */
+  private async killLater(entry: ProviderChildRecord): Promise<void> {
+    await delay(REAP_KILL_MS, undefined, { ref: false })
+    if (await this.identityHolds(entry, AbortSignal.timeout(10_000)) !== "owned") return
+    hostWarn("children", "an orphan outlived SIGTERM; ending it", { pid: entry.pid, kind: entry.kind, owner: entry.owner })
+    signalChild(entry.pid, "SIGKILL")
   }
 
   private async identityHolds(
@@ -363,6 +369,9 @@ export class ProviderChildren {
     }
   }
 }
+
+/** How long an orphan gets to end after SIGTERM. */
+const REAP_KILL_MS = 3_000
 
 /**
  * Signals a child this host spawned, with its tree: a provider spawned in a group of its own leaves its children (the
