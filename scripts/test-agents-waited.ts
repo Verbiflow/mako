@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { WAKE_COALESCE_MS } from "@mako/host/conversations/agent-wakes"
-import { AgentsWorld } from "./lib/agents-world.ts"
+import { AgentsWorld, STARTABLE } from "./lib/agents-world.ts"
 
 /*
  * A turn wait and the news it waits for are one turn of the Apex (`npm run test:agents-wake`). A failure or a question a
@@ -37,13 +37,16 @@ const reports = {
 } satisfies Record<string, Omit<Said, "clientKey">>
 
 /** An Apex with three Fins, each at work until `finish` lets it report, as done unless told otherwise. */
-async function open(name: string, holdMs = 60_000) {
+async function open(name: string, holdMs = 60_000, harness = "codex") {
   const fins = new Map<string, string>()
   const say = new Map<string, Omit<Said, "clientKey">>()
   const w = new AgentsWorld({
     root: join(root, name),
     holdMs,
+    // As Cursor's own driver says: a message cuts its running command short, so its Apex hears its Fins at its turn's end.
+    steering: { cursor: { lands: "interrupt", answersOnEnd: true } },
     script: async (turn) => {
+      if (turn.text.includes("Think it through.")) return turn.world.hold(turn.conversation).then(() => "Thought.")
       const fin = /You're fin:(\w+),/.exec(turn.text)?.[1] ?? [...fins].find(([, conversation]) => conversation === turn.conversation)?.[0]
       if (!fin) return "ok"
       fins.set(fin, turn.conversation)
@@ -53,7 +56,7 @@ async function open(name: string, holdMs = 60_000) {
       return "Reported."
     },
   })
-  const apex = await w.apex("codex")
+  const apex = await w.apex(harness)
   for (const fin of ["a", "b", "c"]) assert.ok(!("refused" in await w.agents.start(apex.caller, { brief: { objective: `Check part ${fin}` }, harness: "claude", name: fin, clientKey: fin, cwd: w.root })))
   await until(`${name}: every Fin at work`, () => fins.size === 3 && [...fins.values()].every((conversation) => w.live.session(conversation)?.status === "running"))
   const turns = () => w.prompts.filter((prompt) => prompt.conversation === apex.conversation).map((prompt) => ({ at: prompt.at, text: spoken(prompt.text) }))
@@ -183,7 +186,41 @@ async function allWaitNow(what: string, said: Omit<Said, "clientKey">): Promise<
   }
 }
 
+/**
+ * A result to act on reaches an Apex on any harness at once while it's idle, and as its next turn the moment a turn of
+ * its own ends, with other Fins still at work; whether the harness takes a message mid-turn changes neither.
+ */
+async function onHarness(harness: string): Promise<string> {
+  const f = await open(`on-${harness}`, 60_000, harness)
+  try {
+    const next = async (fin: string, since: number) => {
+      const words = `${fin} is ready to land.`
+      await until(`${harness}: ${words}`, () => f.turns().some((turn) => turn.text.includes(words)), 5_000)
+      return f.turns().find((turn) => turn.text.includes(words))!.at - since
+    }
+    const ready = (fin: string) => ({ status: "done" as const, summary: `${fin} is ready to land.`, action: "Merge it." })
+    const idle = await next("a", f.finish("a", ready("a")))
+    await f.quiet()
+    f.w.say(f.apex.conversation, "Think it through.")
+    await until(`${harness}: its own turn`, () => f.turns().some((turn) => turn.text.includes("Think it through.")))
+    const during = f.turns().length
+    f.finish("b", ready("b"))
+    await delay(500)
+    assert.equal(f.turns().length, during, `${harness}: left to think`)
+    f.w.release(f.apex.conversation)
+    const after = await next("b", Date.now())
+    await f.quiet()
+    for (const fin of ["a", "b"]) assert.equal(f.turns().filter((turn) => turn.text.includes(`${fin} is ready to land.`)).length, 1, `${harness}: ${fin} heard once`)
+    assert.ok(idle < 1_000 && after < 1_000, `${harness}: idle ${idle} ms, after its turn ${after} ms`)
+    return `${harness} ${idle}/${after} ms`
+  } finally {
+    await f.w.close()
+  }
+}
+
 try {
+  const harnesses = await Promise.all(STARTABLE.map(onHarness))
+  console.log(`agents waited: a result to act on, to an idle Apex / after its own turn: ${harnesses.join(", ")}`)
   await Promise.all(Object.entries(reports).map(([what, said]) => alone(what, said)))
   await Promise.all(Object.entries(reports).map(([what, said]) => joiningHeld(what, said)))
   await Promise.all([allWait("running"), allWait("restart"), allWait("crashed"),
