@@ -1194,8 +1194,8 @@ export function queuedWords(state: Extract<ChildState, { kind: "queued" }>): str
   if (state.apexStopped) return `Waiting: ${STARTED_IT} was stopped`
   if (state.evidence) return state.evidence
   if (state.after?.length) return `Starts after ${state.after.join(", ")} ${state.after.length === 1 ? "finishes" : "finish"}`
-  if (state.reason === "tree-running") return `Queued: ${state.ahead} ahead, the tree's running budget is in use`
-  if (state.reason === "place-full") return `Queued: ${state.ahead} ahead, your limit of Fins at once is in use`
+  // `tree-running`: what a Mako before 2026-12-21 on another device may still say.
+  if (state.reason === "tree-running" || state.reason === "place-full") return `Queued: ${state.ahead} ahead, waiting for room`
   if (state.reason === "device-offline") return "Waiting for its device to answer"
   return `Queued: ${state.ahead} ahead`
 }

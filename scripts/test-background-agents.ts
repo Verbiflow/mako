@@ -306,19 +306,19 @@ async function finLimit(): Promise<void> {
     const three = await w.agents.start(apex.caller, { brief, name: "three", queue: true, clientKey: "3", cwd: w.root })
     assert.ok(!("refused" in three) && three.state === "queued" && !three.child, "with queue it waits")
     // The sidebar, pips and Shiver card read the Apex's conversation: it hears a spawn held as it hears a Fin start.
-    await waitFor(() => w.events.slice(heard).some((event) => JSON.stringify(event).includes("Queued: 0 ahead, your limit of Fins at once is in use")), "the Apex's conversation to hear the spawn queued")
+    await waitFor(() => w.events.slice(heard).some((event) => JSON.stringify(event).includes("Queued: 0 ahead, waiting for room")), "the Apex's conversation to hear the spawn queued")
     const listed = await w.agents.list(apex.caller, {})
     assert.ok("children" in listed)
     assert.deepEqual(listed.children.map((strip) => [strip.name, strip.state.kind]), [["one", "working"], ["two", "working"], ["three", "queued"]], "agents_list shows a queued Fin")
     const read = await w.agents.read(apex.caller, { child: "fin:three" })
-    assert.ok(!("refused" in read) && read.state.kind === "queued" && /your limit of Fins at once is in use/.test(read.text), `agents_read reads a queued Fin: ${JSON.stringify(read)}`)
+    assert.ok(!("refused" in read) && read.state.kind === "queued" && /waiting for room/.test(read.text), `agents_read reads a queued Fin: ${JSON.stringify(read)}`)
     assert.equal(three.why, "2 of the 2 Fins this device runs at once are at work; it starts when one ends (0 ahead).")
     assert.deepEqual(three.atOnce, { working: 2, of: 2 }, "the answer carries the limit")
     const four = await w.agents.start(other.caller, { brief, name: "four", queue: true, clientKey: "4", cwd: w.root })
     assert.ok(!("refused" in four) && four.state === "queued" && /\(1 ahead\)/.test(four.why ?? ""), `another tree's spawn waits behind it: first come, first started: ${JSON.stringify(four)}`)
     const waiting = (apexConversation: string) => w.agents.roster(apexConversation).flatMap((entry) => (entry.state.kind === "waiting" ? [entry.state.reason] : []))
-    assert.deepEqual(waiting(apex.conversation), ["Queued: 0 ahead, your limit of Fins at once is in use"])
-    assert.deepEqual(waiting(other.conversation), ["Queued: 1 ahead, your limit of Fins at once is in use"])
+    assert.deepEqual(waiting(apex.conversation), ["Queued: 0 ahead, waiting for room"])
+    assert.deepEqual(waiting(other.conversation), ["Queued: 1 ahead, waiting for room"])
     await w.agents.stop(apex.caller, { child: "one" })
     await waitFor(() => w.store.queuedSpawns().length === 1 && working === 2, "the first waiting spawn to start once one ended")
     assert.ok(w.store.edges().byOp(`start:${w.store.journalPlacement(apex.conversation)!.session}:3`), "first come, first started")
@@ -873,14 +873,14 @@ async function queueProjection(): Promise<void> {
     // What B's conversation shows, as its windows read it: only what it was told.
     const reason = () => w.live.snapshot(b.conversation)?.nativeAgents?.agents.find((entry) => entry.child?.name === "behind")?.state
     await waitFor(() => reason()?.kind === "waiting", "B's conversation to show its waiting Fin")
-    assert.deepEqual(reason(), { kind: "waiting", reason: "Queued: 1 ahead, your limit of Fins at once is in use" })
+    assert.deepEqual(reason(), { kind: "waiting", reason: "Queued: 1 ahead, waiting for room" })
     limit = 2
     w.agents.capacityChanged()
     limit = 1
     // Its row goes as the digest enters its Apex's queue, which can come before the row is read: the Apex's word is the proof.
     await waitFor(() => w.store.queuedSpawns().length === 1, "doomed to go once its Apex heard", 15_000)
     await waitFor(() => w.prompts.some((prompt) => prompt.conversation === a.conversation && /"doomed" \(\w+\) failed: It didn't start/.test(prompt.text)), "A to hear why doomed didn't start")
-    await waitFor(() => JSON.stringify(reason()) === JSON.stringify({ kind: "waiting", reason: "Queued: 0 ahead, your limit of Fins at once is in use" }), `the other Apex's line to move up with it: ${JSON.stringify(reason())}`, 3_000)
+    await waitFor(() => JSON.stringify(reason()) === JSON.stringify({ kind: "waiting", reason: "Queued: 0 ahead, waiting for room" }), `the other Apex's line to move up with it: ${JSON.stringify(reason())}`, 3_000)
     await w.agents.stop(a.caller, { child: "all" })
     await w.agents.stop(b.caller, { child: "all" })
   } finally {
@@ -918,11 +918,11 @@ async function edgeWriteMovesTheLine(): Promise<void> {
     await w.agents.start(a.caller, { brief, name: "next", queue: true, clientKey: "next", cwd: w.root })
     await w.agents.start(b.caller, { brief, name: "behind", queue: true, clientKey: "behind", cwd: w.root })
     const shown = () => w.live.snapshot(b.conversation)?.nativeAgents?.agents.find((entry) => entry.child?.name === "behind")?.state
-    await waitFor(() => JSON.stringify(shown()) === JSON.stringify({ kind: "waiting", reason: "Queued: 1 ahead, your limit of Fins at once is in use" }), "B to show its Fin behind A's")
+    await waitFor(() => JSON.stringify(shown()) === JSON.stringify({ kind: "waiting", reason: "Queued: 1 ahead, waiting for room" }), "B to show its Fin behind A's")
     limit = 2
     w.agents.capacityChanged()
     await waitFor(() => hold !== undefined && w.store.edges().all.some((edge) => edge.name === "next"), "next's edge written, its start not answered")
-    await waitFor(() => JSON.stringify(shown()) === JSON.stringify({ kind: "waiting", reason: "Queued: 0 ahead, your limit of Fins at once is in use" }), `B to hear its place move while next's start still answers: ${JSON.stringify(shown())}`, 2_000)
+    await waitFor(() => JSON.stringify(shown()) === JSON.stringify({ kind: "waiting", reason: "Queued: 0 ahead, waiting for room" }), `B to hear its place move while next's start still answers: ${JSON.stringify(shown())}`, 2_000)
     assert.ok(hold !== undefined, "next's reply was still held")
     hold!()
     await w.agents.stop(a.caller, { child: "all" })
