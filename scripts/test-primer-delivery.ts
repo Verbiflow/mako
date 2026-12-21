@@ -238,6 +238,9 @@ for (const [name, layer, serialize] of [
 ] as const) cases.push([name + " changed rules", async () => {
   const tools = { computerUrl: "http://localhost/computer", makoUrl: "http://localhost/mako", token: "" }
   const own = layer.instructions.kind === "native"
+  // Claude sends its append with every request, so nothing it holds is said again; the rest may have lost or kept an older one.
+  const stays = layer.instructionsStay !== undefined
+  assert.equal(stays, name === "claude")
   const project = (mark: string) => ({ id: "project-files" as const, text: "Project " + mark })
   let delivery: ToolDelivery
   let mark = "A"
@@ -265,7 +268,7 @@ for (const [name, layer, serialize] of [
       assert.equal(current.turnInstructions?.some(block => block.id === "routes"), delivery!.thread === "offered")
     }
     const heard = heardBy(said, said && noteHeard(said, said.nativeId!, at.cwd), at)
-    const next = standingLines(heard, at, { ...current.standing, "rules:you": "Rule " + mark }, current.opening)
+    const next = standingLines(heard, at, { ...current.standing, "rules:you": "Rule " + mark }, current.held ?? current.opening)
     const input = await serialize(notedPrompt(controlNote(next.lines), "Go"))
     said = next.said
     return input
@@ -303,12 +306,15 @@ for (const [name, layer, serialize] of [
   at.scope = "account-b"
   assert.match(await send(), /Rule C/)
   said = undefined
-  assert.equal(carries(await send()), name !== "codex", "compaction leaves the developer channel to its own cadence")
+  const compacted = await send()
+  assert.match(compacted, /Rule C/, "a compaction drops what only the transcript held")
+  assert.equal(carries(compacted), name !== "codex" && !stays, "and nothing the system prompt or the developer channel holds")
+  assert.equal(compacted.includes("Project C"), name !== "codex" && !stays)
   at = { ...at, bindingId: "child", nativeId: "copy" }
   launch("fork")
   const forked = await send()
   assert.match(forked, /Rule C/)
-  assert.equal(carries(forked), name !== "codex")
+  assert.equal(carries(forked), name !== "codex" && !stays)
   at = { ...at, bindingId: "portable", nativeId: "new" }
   launch("new")
   const portable = await send()

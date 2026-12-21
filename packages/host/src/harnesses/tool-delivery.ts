@@ -15,6 +15,8 @@ export class ToolDelivery {
   thread: Registration
   computer: Registration
   private opening?: ReadonlyMap<string, string>
+  /** The blocks the harness sends with every request of this launch, by fingerprint (`LayerCapabilities.instructionsStay`). */
+  held?: ReadonlyMap<string, string>
   /** ACP can learn at launch that a declared callback isn't available. */
   reach?: LayerCapabilities
   private readonly threadGranted: boolean
@@ -53,11 +55,13 @@ export class ToolDelivery {
   /** Read only live failure markers from this launch. A late event on an old launch changes only its own state. */
   follow(options: ProviderStartOptions, layer?: LayerCapabilities): ProviderStartOptions {
     this.reach = layer
-    if (layer?.instructions.kind === "native" && layer.instructions.via !== "developer-context" && !options.resume && !options.fork) {
+    if (layer?.instructions.kind === "native" && layer.instructions.via !== "developer-context" && (layer.instructionsStay || (!options.resume && !options.fork))) {
       const blocks = launchBlocks(options, this)
       if (blocks.some(block => block.id === "routes")) blocks.push(...carriedBlocks(layer, this.computer === "offered"))
       if (options.projectInstructions?.block) blocks.push(options.projectInstructions.block)
-      this.opening = new Map(blocks.map(block => [block.id, noteLineMark(block.text)]))
+      const marks = new Map(blocks.map(block => [block.id, noteLineMark(block.text)]))
+      if (layer.instructionsStay) this.held = marks
+      else this.opening = marks
     }
     const { emit, nativeCalls, finStop } = options
     return {

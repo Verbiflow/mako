@@ -66,7 +66,11 @@ When two layers disagree, the earlier one wins. Then fix the later one so it sto
 Before each ordinary prompt, Mako compares the current blocks, including the project text it supplies, with the
 last answered turn. A fresh append or instructions file counts once for the identical blocks it carried. On a
 load or native fork the harness may retain an older prompt, so a new launch configuration alone cannot settle
-that comparison. A portable child starts with its own opening. A changed line goes ahead of the message, a
+that comparison, unless the harness's layer says its slot goes with every request (`instructionsStay`, with the version
+and how it was seen). Claude Code's does: its system prompt is sent again whole after a resume, a fork and a
+compaction. There the blocks the slot holds always count, and what a compaction forgets is only the note's own words.
+Before 2026-12-21 the whole note was said again each time, and in 153 of 153 such notes nearly half was already in the
+system prompt. A portable child starts with its own opening. A changed line goes ahead of the message, a
 removed rule replaces the note, and an unchanged turn adds no standing text. The skill list names guides the
 harness doesn't load. `skill read` looks up the current guide when asked. Provider-owned files and skills remain
 under the provider's control.

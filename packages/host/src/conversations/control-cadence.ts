@@ -15,6 +15,8 @@ export interface ControlInstructions {
   notices: readonly string[]
   /** Exact blocks supplied by the native slot of a fresh launch. */
   opening?: ReadonlyMap<string, string>
+  /** Exact blocks the native slot sends with every request, whatever the transcript dropped or kept (`LayerCapabilities.instructionsStay`). */
+  held?: ReadonlyMap<string, string>
   /** A driver with a per-turn native channel owns the cadence of these blocks. */
   turnInstructions?: readonly InstructionBlock[]
 }
@@ -53,7 +55,7 @@ export const REPLACED_LINE = "This replaces Mako's earlier notes in this session
 
 /**
  * What a prompt carries of the standing lines: all of them for a transcript
- * that holds none, then only the lines that changed, nothing when none did,
+ * that holds none, but for those its harness holds beside it (`opening`), then only the lines that changed, nothing when none did,
  * and all of them again when a line goes, except for a skills list we can explicitly clear. `said` is what
  * the transcript holds (`heardBy`), or nothing.
  */

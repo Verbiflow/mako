@@ -163,6 +163,12 @@ export type LayerSupport<Via extends string> =
 export interface LayerCapabilities {
   /** Where Mako's instructions go. Never a slot that replaces the vendor's own prompt. */
   instructions: LayerSupport<"system-append" | "developer-context" | "instructions-file" | "agent-prompt">
+  /**
+   * The slot's text goes with every request of the process it was launched with, a resumed, forked or compacted
+   * session's too, seen in what the harness sent (`how`): Mako's note never says again what the slot holds. Absent, a
+   * resumed session may keep an older prompt, and a compaction may drop this one, so the note says it.
+   */
+  instructionsStay?: { version: string; how: string }
   /** How Mako's servers reach the model, beside the person's own. Must be native: a harness without them has none of Mako's tools. */
   toolServing: LayerSupport<"in-process" | "http-mcp" | "stdio-mcp">
   /** How the Thread's environment (`applyLayerEnvironment`) reaches the commands the agent runs. */
