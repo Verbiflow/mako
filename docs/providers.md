@@ -234,8 +234,9 @@ every call that changes something logs its caller: `docs/oir.md`). A start
 commits the Fin's Thread, its edge, its Session and its first request (the
 brief, the Apex's words, not the person's) together
 (`LiveStartOptions.parent`), at an access tier no higher than its Apex's.
-A brief that names no `output` ends saying what its final report reads
-(`FINAL_REPORT`: Outcome / PR / Needs / Cost / Lesson), and a lead's carries
+Every brief ends saying how its final report reads (`FINAL_REPORT`: the outcome
+first, what it needs, exact paths, commits and numbers, what was and wasn't
+checked, then a stop, long evidence in a file), and a lead's carries
 how a lead splits work (`LEAD_BRIEF`, `SPLIT_WORK`, `APEX_QUIET`): start every
 independent piece in one turn with its files in `touches`, `after` for one that
 needs another's output, a piece on the same files in the same Fin or stacked on

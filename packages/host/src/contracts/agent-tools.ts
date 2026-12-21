@@ -883,10 +883,10 @@ export function afterStart(wake: WakeOn, waited?: StartWaited): string {
  */
 export const ORCHESTRATION_INSTRUCTIONS = [
   `agents_*: Threads this Thread starts are its ${FIN_WORD}s, and it leads them.`,
-  `If you're a ${FIN_WORD}, call \`agents_report\` when you finish, are blocked, or need a decision; finished work that leaves a decision is done with its question, options and \`decides\`. Ready for review, or waiting on your lead or the person, is done with an \`action\`, never progress: progress is for a turn that goes on; a turn ending on progress nothing will wake tells your lead it ended unfinished.`,
-  "Parallel, background, cross-harness or remote work goes through `agents_start`, not your harness's own subagent tools, which are off in Mako, nor an agent CLI with nohup, which can't report or ask; behind a tool search, search for it. Several independent reviews, modules or repos: one Fin each, this turn; nothing under 15 minutes, and one feature or bug is one Fin, or yours. A one-file change or a question is faster in your turn.",
-  `After starting, end your turn: reports wake you. Don't poll \`agents_list\` or wait in a loop; when your next step needs a ${FIN_WORD}'s result, start it with \`mode: "wait"\`.`,
-  "To wait on a pull request, call `wait` on it (a Fin may report progress with `waitingOn` instead) and end your turn: Mako wakes you. Read PR and CI status with pull_request_status, never gh --watch. If you poll gh yourself: at most once a minute per repository; after a 403/429 stop all GitHub calls until Retry-After.",
+  `If you're a ${FIN_WORD}, call \`agents_report\` when you finish, are blocked, or need a decision; finished work that leaves a decision is done with its question, options and \`decides\`. Ready for review, or waiting on your lead or the person, is done with an \`action\`, never progress: a turn ending on progress nothing will wake tells your lead it ended unfinished.`,
+  "Parallel, background, cross-harness or remote work goes through `agents_start`, not your harness's own subagent tools, which are off in Mako, nor an agent CLI with nohup, which can't report or ask; behind a tool search, search for it. Separate pieces of work start in one turn, one Fin each; nothing under 15 minutes, and one feature or bug is one Fin, or yours.",
+  `After starting, end your turn: reports wake you. When your next step needs a ${FIN_WORD}'s result, start it with \`mode: "wait"\`.`,
+  "To wait on a pull request, call `wait` on it, never gh --watch (a Fin may report progress with `waitingOn` instead) and end your turn: Mako wakes you. If you poll gh yourself: at most once a minute per repository; after a 403/429 stop all GitHub calls until Retry-After.",
   `The person writes to this Thread: a message for a ${FIN_WORD} goes there with \`agents_send\` (\`forward: true\`) as your first call, then end your turn. Answer a ${FIN_WORD}'s question with \`agents_answer\` within your access, or \`person: true\` when it's theirs.`,
   `A ${FIN_WORD} whose harness runs out or should change moves with \`agents_move\`; never start a new one to take over.`,
   `The person's Apexes own areas (\`agents_list\` \`scope: apexes\`, which wakes nobody): read it before editing shared files or branches, and if this work is one's, say so and offer to send it. Message one only when the person asked or it alone can give or decide what you need: one message with everything, never for status or thanks.`,
@@ -1001,11 +1001,11 @@ export function ago(at: number, now: number): string {
 }
 
 const START = [
-  `Start a ${FIN_WORD}, an agent the person can steer, for background or parallel work or a requested agent, subagent, harness or model.`,
+  `Start a ${FIN_WORD}, an agent the person can steer, for long, independent or reading-heavy work, or a requested agent, subagent, harness or model.`,
   `Use the requested place ("cloud agent" → cloud, or here or device:<name>), harness, model and reasoning ("on high" → high). For a model alone choose its maker's harness. Leave other choices open.`,
-  `Give a self-contained brief and list paths to edit in touches. Give parallel writers separate workspace branches. To choose a local ${FIN_WORD}'s starting point, pair workspace.base with workspace.branch. Existing branches keep their tips. Handle quick questions and one-file changes yourself unless asked to delegate.`,
-  `End your turn after background starts. Reports wake you by default. Use mode wait only when your next step can't go on without its result. If still pending after ${WAIT_WORDS}, end your turn. Never poll.`,
-  `Split independent work worth 15+ minutes each in one turn. Link dependencies with after, merge in order and check the whole. One feature or shared file gets one ${FIN_WORD}.`,
+  `Give a self-contained brief and list paths to edit in touches. Give parallel writers separate workspace branches. To choose a local ${FIN_WORD}'s starting point, pair workspace.base with workspace.branch. Existing branches keep their tips. Quick questions and small changes are yours unless asked to delegate.`,
+  `End your turn after background starts: reports wake you. Use mode wait only when your next step can't go on without its result. If still pending after ${WAIT_WORDS}, end your turn. Never poll.`,
+  `Start pieces worth 15+ minutes each in one turn. Link dependencies with after, merge in order and check the whole. One feature or shared file gets one ${FIN_WORD}.`,
   `Never duplicate its work or run an agent CLI instead. Use agents_move to change its harness. Use thread_move for this Thread. Contact an ${APEX_WORD} through agents_send when asked or when only it can help.`,
   APEX_QUIET,
 ].join(" ")
@@ -1164,7 +1164,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     filled: [],
     mcp: {
       name: "agents_report",
-      description: `Report to the Thread that started you. Put the outcome first. Use progress only during ongoing work. It wakes your lead only for answers or handoff (including fin:<name> in the summary). For review use done with an action. For a decision use done with a question, options and decides. Route ${APEX_WORD} messages through your lead. ${REPORT_FOLLOW_UP_INSTRUCTIONS}`,
+      description: `Report to the Thread that started you. Put the outcome first. Your lead sees you at work: skip progress but for an answer or a handoff (including fin:<name> in the summary), which wake it, or a wait. For review use done with an action. For a decision use done with a question, options and decides. Route ${APEX_WORD} messages through your lead. ${REPORT_FOLLOW_UP_INSTRUCTIONS}`,
       fields: {
         status: "done, failed, blocked, needs-input or progress.",
         summary: "What happened, first sentence first; where to read more.",

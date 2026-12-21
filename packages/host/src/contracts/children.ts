@@ -1,4 +1,4 @@
-import { REPORT_FOLLOW_UP_INSTRUCTIONS } from "./report-actions.js"
+import { EARLIER_REPORT_FOLLOW_UP, REPORT_FOLLOW_UP_INSTRUCTIONS } from "./report-actions.js"
 import { z } from "zod"
 import { localWords } from "@mako/protocol/computer-words"
 import { LISTED_AFTER, LISTED_FINS, LISTED_WAITING_ON, type ListedFin, type ListedFinState } from "@mako/protocol/thread-listing"
@@ -275,13 +275,19 @@ const EARLIER_LEAD_BRIEFS: ReadonlySet<string> = new Set([
   `You're an ${APEX_WORD} too: with agents_start, start a ${FIN_WORD} for each piece of this work worth one, and do the rest yourself. ${EARLIER_SPLIT_WORK} ${APEX_QUIET}`,
   `You're an ${APEX_WORD} too: start ${FIN_WORD}s for the pieces of this work with agents_start. To split work, first map the files each piece touches. Start every independent piece in the same turn, never one after another; a piece that needs another's result waits for it with after, and one that edits the same lines as another goes on that Fin's branch (workspace base: its branch) and merges after it. ${APEX_QUIET}`,
 ])
-/** What a Fin's last report holds when its brief names nothing else: what its Apex reads first. */
-export const FINAL_REPORT = "Your final report reads: Outcome / PR / Needs / Cost / Lesson."
+/** How a Fin writes its last report, whose reader has other work: a result first, what it can act on, and an end. */
+export const FINAL_REPORT = "Your final report: the outcome and pull request first, what you need and from whom, then exact paths, commits and numbers, what you checked and what you didn't. Then stop; long evidence goes in a file it names."
 /**
  * When work is shown working, said beneath every brief and in a deliberate Apex's briefing: by judgement, not on
  * every turn. Its Apex reviews it through the finish report it already reads; there's no other review.
  */
-export const PROOF_OF_DONE = "Prove significant work works: for a feature, UI or UX change, or an interaction bug, show it with Mako Control, a recording for anything interactive and a screenshot for a static result, and attach it to your report. Skip proof for questions, chat and small or non-visual changes; a greeting or a quick answer never gets a recording."
+export const PROOF_OF_DONE = "Prove significant work: show a feature, UI change or interaction bug working with Mako Control, recorded if it's interactive, else a screenshot, and attach it to your report. Skip proof for questions, chat and small or non-visual changes."
+/** Lines of a brief as earlier builds wrote them, which a card leaves out as it leaves out today's. */
+const EARLIER_BRIEF_LINES: ReadonlySet<string> = new Set([
+  EARLIER_REPORT_FOLLOW_UP,
+  "Your final report reads: Outcome / PR / Needs / Cost / Lesson.",
+  "Prove significant work works: for a feature, UI or UX change, or an interaction bug, show it with Mako Control, a recording for anything interactive and a screenshot for a static result, and attach it to your report. Skip proof for questions, chat and small or non-visual changes; a greeting or a quick answer never gets a recording.",
+])
 
 /** The instruction files a checkout has changed and not committed (`instructionEdits`), by their place in it. */
 export interface InstructionEdits {
@@ -321,7 +327,7 @@ export function briefText(brief: Brief, name: string, role?: ChildRole, edits?: 
   if (brief.boundaries?.length) lines.push("", "Boundaries:", ...brief.boundaries.map((item) => `- ${item}`))
   if (edits?.files.length) lines.push("", instructionEditsLine(edits))
   if (shared) lines.push("", shared)
-  lines.push("", brief.output ? `Your report carries: ${brief.output}` : FINAL_REPORT, PROOF_OF_DONE)
+  lines.push("", ...(brief.output ? [`Your report carries: ${brief.output}`] : []), FINAL_REPORT, PROOF_OF_DONE)
   if (role === LEAD_ROLE) lines.push("", LEAD_BRIEF)
   lines.push("", BRIEF_CLOSE, REPORT_FOLLOW_UP_INSTRUCTIONS)
   return lines.join("\n")
@@ -364,7 +370,7 @@ export function agentWords(raw: string): AgentWords | undefined {
   const body = words
     .slice(header[0].length)
     .split("\n")
-    .filter((line) => line !== BRIEF_CLOSE && line !== REPORT_FOLLOW_UP_INSTRUCTIONS && !EARLIER_BRIEF_CLOSES.includes(line) && line !== FINAL_REPORT && line !== PROOF_OF_DONE && line !== LEAD_BRIEF && !EARLIER_LEAD_BRIEFS.has(line) && !briefIntroLine(line) && !line.startsWith(INSTRUCTION_EDITS_HEAD) && !(line.startsWith(APEX_NOTE_HEAD) && (line.endsWith(APEX_NOTE_TAIL) || line.endsWith(LEGACY_APEX_NOTE_TAIL))))
+    .filter((line) => line !== BRIEF_CLOSE && line !== REPORT_FOLLOW_UP_INSTRUCTIONS && !EARLIER_BRIEF_CLOSES.includes(line) && line !== FINAL_REPORT && !EARLIER_BRIEF_LINES.has(line) && line !== PROOF_OF_DONE && line !== LEAD_BRIEF && !EARLIER_LEAD_BRIEFS.has(line) && !briefIntroLine(line) && !line.startsWith(INSTRUCTION_EDITS_HEAD) && !(line.startsWith(APEX_NOTE_HEAD) && (line.endsWith(APEX_NOTE_TAIL) || line.endsWith(LEGACY_APEX_NOTE_TAIL))))
     .join("\n")
     .trim()
   return { from: spoken(header[1]!), body, ...(reports.length && { reports }) }
