@@ -318,6 +318,10 @@ export interface ConversationsDeps {
   watchDeviceAsk?(conversation: string, device: string, ask: string, onEnd: (words: string) => void): Promise<boolean>
   /** The conversation's app checks under way now (`EnvironmentTools.checksUnderWay`, built after the conversations). */
   checksUnderWay?(conversation: string): Promise<readonly { tier: "quick" | "full"; since: number }[]>
+  /** One operation of a conversation's Thread on another of the person's devices (`RemoteControl.call`). */
+  deviceCall?: AgentsDeps["deviceCall"]
+  /** What a wait would run, asked of the person (`AgentAskGate`, built after the conversations). */
+  commandAsk?: AgentsDeps["commandAsk"]
   /** What the conversation's Thread left running on other devices (`RemoteControl.left`). */
   deviceWork?(conversation: string): readonly { key: string; words: string }[]
   telemetry: HostTelemetry
@@ -826,6 +830,9 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       watchDeviceAsk: (conversation, device, ask, onEnd) => deps.watchDeviceAsk?.(conversation, device, ask, onEnd) ?? Promise.resolve(false),
       checksUnderWay: (conversation) => deps.checksUnderWay?.(conversation) ?? Promise.resolve([]),
       deviceWork: (conversation) => deps.deviceWork?.(conversation) ?? [],
+      waitRuns: () => workspaces.waitRuns ?? undefined,
+      ...(deps.deviceCall && { deviceCall: deps.deviceCall }),
+      ...(deps.commandAsk && { commandAsk: deps.commandAsk }),
       changedFiles: async (child, cwd) => {
         const tree = threads.store?.worktrees().find((worktree) => worktree.thread === child)
         const edge = threads.store?.edges().of(child)

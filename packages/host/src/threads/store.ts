@@ -1,4 +1,4 @@
-import { TurnWaitSchema, type TurnWait, type TurnWaitCancel } from "../contracts/turn-waits.js"
+import { TurnWaitSchema, type TurnWait, type TurnWaitCancel, type TurnWaitMet } from "../contracts/turn-waits.js"
 import { ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
 import { ReportActionSchema, ReportActionTargetSchema, ReportDispositionSchema, pendingReportAction, type ReportAction, type ReportActionTarget, type ReportActionsPage, type ReportDisposition } from "../contracts/report-actions.js"
 import { createHash, randomUUID } from "node:crypto"
@@ -2445,7 +2445,7 @@ export class ThreadStore {
    * restart; and when `fire` answers a firing for the wait as it now stands (the item completed it), claims it in the
    * same write, so no host stops between the two with a wait met and still armed.
    */
-  noteTurnWaitMet(id: string, key: string, met: { at: number; words: string }, fire?: (wait: TurnWait) => NonNullable<TurnWait["fired"]> | undefined): { wait: TurnWait | undefined; claimed: boolean } {
+  noteTurnWaitMet(id: string, key: string, met: TurnWaitMet, fire?: (wait: TurnWait) => NonNullable<TurnWait["fired"]> | undefined): { wait: TurnWait | undefined; claimed: boolean } {
     return this.write(() => {
       const held = this.sql("SELECT record FROM turn_waits WHERE id = ?").get(id)
       if (!held) return { wait: undefined, claimed: false }

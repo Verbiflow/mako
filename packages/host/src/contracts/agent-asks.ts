@@ -2,6 +2,7 @@ import { z } from "zod"
 import { localWords } from "@mako/protocol/computer-words"
 import { needsYouWaiting, type Waiting } from "@mako/protocol/attention"
 import { RunOutSchema } from "./fin-tuning.js"
+import { commandWords, WAIT_COMMAND_MAX, WAIT_DESCRIPTION_MAX, WAIT_ITEMS_MAX } from "./turn-waits.js"
 import { MODEL_ORDER_MAX } from "./model-order.js"
 import { ProposalChangeSchema, ProposalKindSchema, type ProposalKind } from "./config-proposals.js"
 
@@ -123,6 +124,17 @@ export const AgentAskWantSchema = z.lazy(() => z.union([LegacyProposalSchema, z.
    * project it applies in; `startOff` an automation's create that stays off once approved.
    */
   z.object({ kind: z.literal("proposal"), proposal: z.string(), of: ProposalKindSchema, change: ProposalChangeSchema, target: z.string(), name: z.string().max(120).optional(), cwd: z.string().min(1).optional(), startOff: z.literal(true).optional() }),
+  /**
+   * What a wait would run (`wait` with `run` or `passes`), for a Thread whose access asks before a command: each command
+   * as it would run, and where. `why`: what the wait is for. `wait`: the call itself (`TurnWaitInput`), as JSON, run once
+   * the person allows it.
+   */
+  z.object({
+    kind: z.literal("command"),
+    why: z.string().max(WAIT_DESCRIPTION_MAX),
+    commands: z.array(z.object({ command: z.string().min(1).max(WAIT_COMMAND_MAX), passes: z.literal(true).optional(), cwd: z.string() })).min(1).max(WAIT_ITEMS_MAX),
+    wait: z.string(),
+  }),
   VariablesWantSchema,
 ])]))
 export type AgentAskWant = z.infer<typeof AgentAskWantSchema>
@@ -177,6 +189,8 @@ export function agentAskLine(want: AgentAskWant): string {
       return want.action === "run" ? `Wants to run the automation ${want.id}` : `Wants to turn ${want.action} the automation ${want.id}`
     case "proposal":
       return `${PROPOSAL_VERBS[want.change]} the ${PROPOSAL_NOUNS[want.of]} ${want.name ?? want.target}`
+    case "command":
+      return `Wants to run ${want.commands.map(({ command, passes }) => `${commandWords(command)}${passes ? " until it passes" : ""}`).join(", and ")}`
     case "variables":
       if (want.server && want.signIn) return `Wants you to sign in to the MCP server ${want.server}`
       return want.server ? `Wants ${namesWords(want.names)} for the MCP server ${want.server}` : `Wants ${namesWords(want.names)} for this ${want.scope === "thread" ? "Thread" : "project"}`
@@ -191,8 +205,12 @@ export function namesWords(names: readonly string[]): string {
   return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
 }
 
-/** Whether only the person may answer an ask: an Apex on full access answers its Fins' other asks. */
+/**
+ * Whether only the person may answer an ask: an Apex on full access answers its Fins' other asks. It reads an ask's
+ * line alone, so a command the line cuts short is the person's, whose card shows it whole.
+ */
 export function personOnlyAsk(want: AgentAskWant): boolean {
+  if (want.kind === "command") return want.commands.some(({ command }) => commandWords(command) !== command.trim())
   return want.kind === "proposal" || want.kind === "variables"
 }
 
