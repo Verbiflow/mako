@@ -3,10 +3,10 @@ import { ago } from "../contracts/agent-tools.js"
 import type { KeptAnswer } from "../threads/index.js"
 
 /*
- * What a new Fin is told of a Fin its lead's start names in `context`: a different task goes to a fresh one, and this is
- * what the old one leaves it. Everything here is what Mako already holds, so it costs the lead a name to write and is
- * never a guess: what was asked, reported and settled, and where its change stands. No transcript goes along. The new
- * Fin is told how to look one up instead.
+ * What a new Fin is told of a finished one its work goes on from: a different task goes to a fresh Fin, and this is what
+ * the old one leaves it. A start says so in `context`, or its brief names something of that Fin's (`goesOnFrom`).
+ * Everything here is what Mako already holds, so it costs the lead nothing to write and is never a guess: what was asked,
+ * reported and settled, and where its change stands. No transcript goes along: the new Fin is told how to look one up.
  */
 
 /** The most each part holds, in characters: the whole is about 600 tokens at its fullest, and half that for most. */
@@ -40,6 +40,38 @@ export interface HandoffFacts {
   /** The new Fin runs where the old one's history is. */
   readable: boolean
 }
+
+/** The most Fins handed over because a brief names something of theirs, the newest ones: `context` can name any. */
+export const HANDED_UNASKED = 2
+
+/** What is a Fin's and nobody else's: its name, branch and pull requests, and what it was asked to edit and reported. */
+export interface FinMarks {
+  name: string
+  branch?: string
+  pulls: readonly string[]
+  touches: readonly string[]
+  reported: string
+}
+
+const FILE = /\/?[\w@.-]+(?:\/[\w@.-]+)+\.\w+/g
+
+/**
+ * Whether a brief goes on from a Fin's work, by what it names: the Fin, its branch or pull request, or a file the Fin
+ * edited or reported. Leads name those in every brief that builds on another's work, and hardly ever fill in `context`.
+ * Only what can't be taken for ordinary words counts.
+ */
+export function goesOnFrom(brief: string, fin: FinMarks): boolean {
+  const words = new Set(brief.split(/[\s"'`,;()[\]]+/).map((word) => word.replace(/[.:!?]+$/, "")))
+  const plain = (name: string) => !/[-/_\d]/.test(name)
+  if (words.has(`fin:${fin.name}`) || !plain(fin.name) && words.has(fin.name)) return true
+  if (fin.branch && !plain(fin.branch) && words.has(fin.branch)) return true
+  if (fin.pulls.some((url) => words.has(url))) return true
+  const its = [...fin.touches, ...fin.reported.match(FILE) ?? []]
+  return (brief.match(FILE) ?? []).some((file) => its.some((own) => file === own || within(file, own) || within(own, file)))
+}
+
+/** One file, by its whole path and by its path in a checkout. */
+const within = (whole: string, path: string) => whole.startsWith("/") && whole.endsWith(`/${path}`)
 
 /** The handoff's lines, for the block beneath the new Fin's brief (`sharedBlock`). */
 export function handoffLines(facts: HandoffFacts, now: number): string[] {

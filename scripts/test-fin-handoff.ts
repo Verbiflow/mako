@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { AgentsReportInput, AgentsStartInput } from "@mako/host/contracts/agent-tools"
-import { fullFinNote, handoffLines, type HandoffFacts } from "@mako/host/conversations/fin-handoff"
+import { fullFinNote, goesOnFrom, handoffLines, type HandoffFacts } from "@mako/host/conversations/fin-handoff"
 import { AgentsWorld, type Script } from "./lib/agents-world.ts"
 
 /*
@@ -45,6 +45,14 @@ assert.equal(fullFinNote("parser", undefined), "")
 assert.equal(fullFinNote("parser", 60_000), "")
 assert.match(fullFinNote("parser", 171_900), /172k tokens.*agents_start with context fin:parser/)
 
+// A brief goes on from a Fin when it names that Fin, its branch, its pull request or a file of its own.
+const marks = { name: "parser-fix", branch: "fix/parser", pulls: ["https://github.com/acme/app/pull/12"], touches: ["src/parse.ts", "src"], reported: "Fixed src/tokens/read.ts and package.json" }
+for (const brief of ["Build on fin:parser-fix.", "parser-fix left the rest", "Start from `fix/parser`", "Review https://github.com/acme/app/pull/12.", "Speed up src/parse.ts, please", "Use (src/tokens/read.ts)", "Open /work/app/src/parse.ts"]) assert.ok(goesOnFrom(brief, marks), brief)
+for (const brief of ["Write a parser fix guide", "Change src/other.ts in src", "Move lib/src/parse.ts", "Bump package.json", "See https://github.com/acme/app/pull/123", ""]) assert.ok(!goesOnFrom(brief, marks), brief)
+// A name or branch that is a plain word says nothing.
+assert.ok(!goesOnFrom("Measure main and the parser", { name: "parser", branch: "main", pulls: [], touches: [], reported: "" }))
+assert.ok(goesOnFrom("Ask fin:parser", { name: "parser", pulls: [], touches: [], reported: "" }))
+
 const root = mkdtempSync(join(tmpdir(), "mako-fin-handoff-"))
 try {
   const reports = new Map<string, AgentsReportInput[]>()
@@ -58,7 +66,7 @@ try {
   const start = async (harness: string, name: string, brief: AgentsStartInput["brief"], more: Partial<AgentsStartInput> = {}) => {
     const started = await world.agents.start(lead.caller, { brief, harness, name, clientKey: name, cwd: world.root, ...more })
     assert.ok(!("refused" in started) && started.conversation, JSON.stringify(started))
-    await world.settle(300)
+    await world.settle(300, 20_000, "ignore")
     return world.prompts.find((prompt) => prompt.conversation === started.conversation)!.text
   }
   reports.set("Measure the gateway", [{ status: "done", summary: "The idle timer is 30s.", artifacts: [{ kind: "pull-request", ref: "https://github.com/acme/app/pull/7" }], note: "Restart it with the drain flag", clientKey: "r1" }])
@@ -72,6 +80,10 @@ try {
     assert.ok(!brief.includes("finished before you"), "and not once more among its siblings")
     assert.ok(!/<conversation|transcript bundle/i.test(brief), brief)
   }
+  // Nor does the lead have to say so: a brief that names what it reported gets the same.
+  reports.set("Find the drain flag", [{ status: "done", summary: "It's read in src/gateway/drain.ts, once.", clientKey: "r2" }])
+  await start("codex", "drain", { objective: "Find the drain flag" })
+  assert.match(await start("claude", "drop-flag", { objective: "Drop the flag src/gateway/drain.ts reads" }), /- fin:drain did the work before yours\. [\s\S]*It's read in src\/gateway\/drain\.ts, once\./)
   // Not named, only what bears on the brief is said of it, as before.
   assert.ok(!(await start("codex", "icons", { objective: "Draw the icons" })).includes("fin:measure did the work"))
   assert.ok("refused" in await world.agents.start(lead.caller, { brief: { objective: "Tune it" }, clientKey: "none", cwd: world.root, context: [{ thread: "nobody" }] }))

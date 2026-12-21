@@ -917,7 +917,7 @@ export const FRONT_DOOR_LISTED = 16
 /** Standing routing instructions; the live prompt sends them on the control note's reset-aware cadence. */
 export const FRONT_DOOR_GUIDANCE = [
   "If the message names one of them, or is about its change (a correction, a review, a failed check, what it asked), call agents_send {to, forward: true} first, adding only what it can't know, and end your turn. A working one takes it after its turn, unless it corrects its current work (deliver: steer).",
-  "If it's for you, or about how they stand, answer from this list (agents_status adds spend and harness room). Do small work yourself; a different task, even in a finished one's area, goes to a new one (agents_start, that one in context).",
+  "If it's for you, or about how they stand, answer from this list (agents_status adds spend and harness room). Do small work yourself; other work, even on top of what one made, goes to a new one: Mako hands over what that one found.",
   "If it's an Apex's area (agents_list scope apexes says what each covers and doesn't), hand it to that Apex with agents_send to apex:<name> kind handoff, everything it needs in one message, and tell the person in one line, rather than doing it.",
 ] as const
 
@@ -1002,7 +1002,7 @@ const START = [
   `Use the requested place ("cloud agent" → cloud, or here or device:<name>), harness, model and reasoning ("on high" → high). For a model alone choose its maker's harness. Leave other choices open.`,
   `Give a self-contained brief and list paths to edit in touches. Give parallel writers separate workspace branches. To choose a local ${FIN_WORD}'s starting point, pair workspace.base with workspace.branch. Existing branches keep their tips. Quick questions and small changes are yours unless asked to delegate.`,
   `End your turn after background starts: reports wake you. Use mode wait only when your next step can't go on without its result. If still pending after ${WAIT_WORDS}, end your turn. Never poll.`,
-  `Start pieces worth 15+ minutes each in one turn. Link dependencies with after, merge in order and check the whole. One feature or shared file gets one ${FIN_WORD}; a different task, a new one, with the finished one in context.`,
+  `Start pieces worth 15+ minutes each in one turn. Link dependencies with after, merge in order and check the whole. One feature or shared file gets one ${FIN_WORD}; other work, even on top of it, a new one.`,
   `Never duplicate its work or run an agent CLI instead. Use agents_move to change its harness, thread_move for this Thread.`,
   APEX_QUIET,
 ].join(" ")
@@ -1062,7 +1062,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         proceed: "Only after an overlap refusal: why these don't collide.",
         context: `As [{ thread }]: your ${FIN_WORD}s it goes on from, by name (Mako hands over their findings and branch), or other Threads by ref or ID.`,
         files: "Paths on this computer that go with the brief: screenshots, logs, a spec. Not to the cloud: commit those.",
-        queue: "With no room it waits, then starts by itself. false: refuse, naming where else.",
+        queue: "With no room it waits, then starts. false: refuse, naming where else.",
         clientKey: `Your key for this start. After a lost reply, agents_read with child start:<clientKey> before deciding.`,
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
@@ -1226,7 +1226,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
       name: "agents_send",
       description: [
         `Message a ${FIN_WORD} (fin:<name>), ${APEX_WORD} (apex:<name>) or named Thread (thread:<handle>).`,
-        `For your ${FIN_WORD} pass text or forward: true for the person's message. A finished one takes only follow-ups on its change. Use deliver to redirect current work. Another ${FIN_WORD} of your lead takes it as information, on any device.`,
+        `For your ${FIN_WORD} pass text or forward: true for the person's message. A finished one takes only corrections, reviews and checks of its change. Use deliver to redirect current work. Another ${FIN_WORD} of your lead takes it as information, on any device.`,
         "For others choose kind. Send everything once and never resend: delivery can wait for the device or turn.",
         `No status checks, thanks, acknowledgments or replies to answers. Limit 3 per hour and 12 per day per ${APEX_WORD}, 3 ${APEX_WORD}es per task.`,
       ].join(" "),

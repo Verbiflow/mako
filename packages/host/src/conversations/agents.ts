@@ -246,7 +246,7 @@ import { ownWords } from "../contracts/own-words.js"
 import { arrivedFiles, carriedFiles, filesToSend, tooMuchToCarry } from "./sent-files.js"
 import { hostCorrelation, withHostClient } from "../base/host-client.js"
 import { briefGaps } from "./brief-gaps.js"
-import { fullFinNote, handoffLines } from "./fin-handoff.js"
+import { fullFinNote, goesOnFrom, HANDED_UNASKED, handoffLines } from "./fin-handoff.js"
 import { PeersSaid } from "./peers-said.js"
 import type { ContextRoom } from "./context-room.js"
 import { LeadNotes, notesOfReport, notesOfStart, resultLine } from "./lead-notes.js"
@@ -2447,8 +2447,15 @@ export class Agents implements AgentOperations, ConversationChildren {
     const about = [input.brief.objective, ...(input.brief.packet?.decisions ?? []), ...(input.brief.packet?.rejected ?? []), ...(input.brief.boundaries ?? []), ...(input.brief.doneWhen ?? []), ...(input.touches ?? [])].join("\n")
     const notes = this.deps.notes
     const after = new Set((input.after ?? []).flatMap((ref) => this.resolve(apex, ref, false)?.child ?? []))
-    const before = new Set(handedOn.map((edge) => edge.child))
-    const siblings = this.store()!.edges().children(apex.thread).flatMap((edge): SiblingFacts[] => {
+    const own = this.store()!.edges().children(apex.thread)
+    const brief = `${about}\n${input.workspace?.base ?? ""}`
+    const named = own.flatMap((edge) => {
+      const result = handedOn.some(({ child }) => child === edge.child) ? undefined : this.goneOnFrom(edge, brief)
+      return result ? [{ edge, at: result.at }] : []
+    }).sort((a, b) => b.at - a.at).slice(0, HANDED_UNASKED)
+    const from = [...handedOn, ...named.map(({ edge }) => edge)]
+    const before = new Set(from.map((edge) => edge.child))
+    const siblings = own.flatMap((edge): SiblingFacts[] => {
       if (before.has(edge.child)) return []
       const waited = after.has(edge.child)
       const ended = this.stateOf(edge).kind === "ended"
@@ -2458,7 +2465,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       const branch = edge.asked.workspace?.branch
       return [{ name: edge.name, about: firstLine(edge.asked.brief.objective), ...(branch && { branch }), ...(edge.asked.touches && { touches: edge.asked.touches }), ...(report && { result: resultLine(report) }), ...(waited && { waited }) }]
     })
-    const handoffs = await Promise.all(handedOn.map((edge) => this.handoffOf(edge, input, here)))
+    const handoffs = await Promise.all(from.map((edge) => this.handoffOf(edge, input, here)))
     return sharedBlock([
       ...handoffs.flat(),
       ...personLines(apex.said, about),
@@ -2478,11 +2485,27 @@ export class Agents implements AgentOperations, ConversationChildren {
     return { fins: [...fins.values()], threads }
   }
 
+  /** A lately finished Fin's result, where the brief names something of that Fin's (`goesOnFrom`). */
+  private goneOnFrom(edge: ThreadParent, brief: string): Report | undefined {
+    const result = this.stateOf(edge).kind === "ended" ? this.resultOf(edge.child) : undefined
+    if (!result || this.now() - result.at > RECENT_RESULT_MS) return undefined
+    const branch = this.branchOf(edge)
+    const from = goesOnFrom(brief, {
+      name: edge.name, ...(branch && { branch }), touches: edge.asked.touches ?? [], reported: resultLine(result),
+      pulls: (result.artifacts ?? []).flatMap(({ kind, ref }) => (kind === "pull-request" ? [ref] : [])),
+    })
+    return from ? result : undefined
+  }
+
+  private branchOf(edge: ThreadParent): string | undefined {
+    return this.store()!.worktrees().find((worktree) => worktree.thread === edge.child)?.branch ?? edge.asked.workspace?.branch
+  }
+
   /** What a Fin leaves the one started from it (`handoffLines`), from what this host holds of it. `here`: the new one runs on this device. */
   private async handoffOf(edge: ThreadParent, input: AgentsStartInput, here: boolean): Promise<string[]> {
     const store = this.store()!
     const tree = store.worktrees().find((worktree) => worktree.thread === edge.child)
-    const branch = tree?.branch ?? edge.asked.workspace?.branch
+    const branch = this.branchOf(edge)
     const state = this.stateOf(edge).kind
     const pulls = new Map<string, HeldPull["state"] | undefined>((tree && this.deps.heldPulls ? this.deps.heldPulls(tree.repoRoot, tree.branch) : []).map((pull) => [pull.url, pull.state]))
     for (const { artifacts = [] } of this.reportsOf(edge.child).pulls) for (const { kind, ref } of artifacts) {
