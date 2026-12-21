@@ -33,6 +33,12 @@ const FILES = 12
 /** A context this full, in tokens, costs more to go on with than a fresh Fin costs to start (`docs/access-and-steering.md`). */
 const FULL = 100_000
 
+/** A finished Fin's worktree: on this device with what it left uncommitted (undefined when Git couldn't say), gone from it, or where it ran. */
+export type LeftWorktree =
+  | { at: "here"; path: string; uncommitted?: readonly string[] }
+  | { at: "gone" }
+  | { at: "away"; where: string }
+
 export interface HandoffFacts {
   name: string
   asked: ThreadParent["asked"]
@@ -44,8 +50,10 @@ export interface HandoffFacts {
   branch?: string
   /** Its pull requests, each as last read. */
   pulls: readonly { url: string; state?: HeldPull["state"] }[]
-  /** What it changed that hasn't landed, by path in its repository; undefined where this host can't tell. */
+  /** What it committed that hasn't landed, by path in its repository; undefined where this host can't tell. */
   files?: readonly string[]
+  /** Where the worktree of its own stands, when it had one: only there is what it never committed. */
+  worktree?: LeftWorktree
   /** The new Fin starts from its branch or works on it. */
   onIt: boolean
   /** The new Fin runs where the old one's history is. */
@@ -101,7 +109,9 @@ export function handoffLines(facts: HandoffFacts, now: number): string[] {
     ...said.flatMap((report) => (report.note ? [cut(report.note, SETTLED)] : [])),
   ].slice(-SETTLED_LINES)
   // A branch that landed, or that it changed nothing on, is no news.
-  const landed = files?.length === 0 || facts.pulls.length > 0 && facts.pulls.every((pull) => pull.state === "merged")
+  const merged = facts.pulls.length > 0 && facts.pulls.every((pull) => pull.state === "merged")
+  const landed = files?.length === 0 || merged
+  const uncommitted = facts.worktree?.at === "here" && facts.worktree.uncommitted?.length
   return [
     `- fin:${name} did the work before yours${facts.working ? " and is still at it" : ""}. Go on from what it found and settled: don't redo it. It was asked: ${cut(asked.brief.objective, ASKED)}`,
     ...(result ? [`- It reported ${result.status} ${ago(result.at, now)}: ${cut(result.summary, RESULT)}`] : []),
@@ -110,11 +120,28 @@ export function handoffLines(facts: HandoffFacts, now: number): string[] {
     ...results.slice(0, -1).slice(-EARLIER_RESULTS).map((report) => `- Before that, ${ago(report.at, now)}: ${cut(report.summary, EARLIER)}`),
     ...settled.map((line) => `- Settled with it: ${line}`),
     ...(pulls.length ? [`- Its pull requests: ${pulls.join(", ")}`] : []),
-    ...(branch && !landed ? [`- ${files ? `Its change is on branch ${branch}, not landed yet` : `It worked on branch ${branch}`}${facts.onIt ? ", which you start from" : `: if your work uses it, merge ${facts.readable ? "that branch" : `origin/${branch}`} into yours first`}.${files ? ` It changed ${files.slice(0, FILES).join(", ")}${files.length > FILES ? ` and ${files.length - FILES} more` : ""}.` : ""}`] : []),
+    ...(branch && !landed ? [`- ${files ? `Its change is on branch ${branch}, not landed yet` : `It worked on branch ${branch}`}${facts.onIt ? ", which you start from" : `: if your work uses it, merge ${facts.readable ? "that branch" : `origin/${branch}`} into yours first`}.${files ? ` It changed ${someOf(files, uncommitted ? FILES / 2 : FILES)}.` : ""}`] : []),
+    ...uncommittedLine(facts, merged),
     facts.readable
       ? `- For more, ${result && result.summary.length > RESULT ? `agents_read child ${name} gives its whole report, and ` : ""}thread_history with thread "fin:${name}" searches what it read, did and said: search for what you need, never read it whole.`
       : `- For more, ask your lead: its history is on another device.`,
   ]
+}
+
+/**
+ * What it never committed, which merging its branch doesn't bring: the files and where to copy them from, or why they
+ * can't be. That worktree stays the old Fin's, so the new one changes nothing in it.
+ */
+function uncommittedLine({ worktree, readable, files }: HandoffFacts, merged: boolean): string[] {
+  if (!worktree) return []
+  if (worktree.at === "away") return [`- It ran ${worktree.where}: what it didn't commit and push is only there. If your work needs that, ask your lead.`]
+  if (worktree.at === "gone") return merged ? [] : ["- Its worktree is gone, so what it may have left uncommitted can't be read there. If a file it names is missing, ask your lead."]
+  const { path, uncommitted } = worktree
+  if (!uncommitted) return [readable ? `- Mako couldn't read its worktree, ${path}, which may hold uncommitted files: look there, and change nothing in it.` : "- It may have left uncommitted files on your lead's device: ask your lead."]
+  if (!uncommitted.length) return []
+  return [`- It left files uncommitted, so no branch has them: ${someOf(uncommitted, files?.length ? FILES / 2 : FILES)}. ${readable
+    ? `If your work uses them, read or copy them from its worktree, ${path}. Never commit, move or clean them there.`
+    : "They're on your lead's device, where you can't read them: if your work uses them, ask your lead."}`]
 }
 
 /** What a send's answer adds for a Fin that finished and holds this much of it: the message went, and the next task may do better elsewhere. */
@@ -124,7 +151,7 @@ export function fullFinNote(name: string, used: number | undefined): string {
 
 /** What `FinHandoffs` is built on. */
 export interface FinHandoffsParts {
-  deps: Pick<AgentsDeps, "live" | "heldPullState" | "unlandedFiles">
+  deps: Pick<AgentsDeps, "live" | "heldPullState" | "unlanded">
   store: () => ThreadStore | undefined
   now: () => number
   index: FinIndex
@@ -176,7 +203,13 @@ export class FinHandoffs {
     const store = this.parts.store()!
     const branch = this.branchOf(edge)
     const state = states.stateOf(edge).kind
-    const files = await deps.unlandedFiles?.(edge.child).catch(() => undefined)
+    const working = state === "working" || state === "starting"
+    const unlanded = await deps.unlanded?.(edge.child).catch(() => null)
+    // One Mako made a worktree for and no longer has on its list lost it, however that went.
+    const lost = !working && deps.unlanded !== undefined && unlanded === undefined && edge.asked.workspace !== undefined
+    const worktree: LeftWorktree | undefined = edge.placed ? { at: "away", where: edge.placed.target.kind === "device" ? `on ${edge.placed.target.name}` : "in the cloud" }
+      : lost || unlanded?.gone ? { at: "gone" }
+      : !unlanded ? undefined : { at: "here", path: unlanded.folder, ...(unlanded.uncommitted && { uncommitted: unlanded.uncommitted }) }
     const pulls = new Map(index.heldPullsOf(edge.child).map((pull): [string, HeldPull["state"] | undefined] => [pull.url, pull.state]))
     for (const { artifacts = [] } of index.reportsOf(edge.child).pulls) for (const { kind, ref } of artifacts) {
       const pull = kind === "pull-request" ? pullRef(ref) : undefined
@@ -185,12 +218,13 @@ export class FinHandoffs {
     return handoffLines({
       name: edge.name,
       asked: edge.asked,
-      working: state === "working" || state === "starting",
+      working,
       reports: store.reportsOf(edge.child),
       answerOf: (report) => store.answerOf(report),
       ...(branch && { branch }),
       pulls: [...pulls].map(([url, state]) => ({ url, ...(state && { state }) })),
-      ...(files && { files }),
+      ...(unlanded?.committed && { files: unlanded.committed }),
+      ...(worktree && { worktree }),
       onIt: branch !== undefined && (input.workspace?.base === branch || input.workspace?.branch === branch),
       readable: here && !edge.placed,
     }, now())
@@ -219,6 +253,10 @@ export class FinHandoffs {
 export function resultAmong(reports: readonly Report[]): Report | undefined {
   const results = reports.filter((report) => report.status === "done").reverse()
   return results.find((report) => !report.implicit) ?? results[0]
+}
+
+function someOf(files: readonly string[], most: number): string {
+  return `${files.slice(0, most).join(", ")}${files.length > most ? ` and ${files.length - most} more` : ""}`
 }
 
 function cut(text: string, limit: number): string {

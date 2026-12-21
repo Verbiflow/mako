@@ -1,11 +1,15 @@
+import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { execFileSync } from "node:child_process"
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { AgentsReportInput, AgentsStartInput } from "@mako/host/contracts/agent-tools"
 import type { Report } from "@mako/host/contracts/agents"
 import { fullFinNote, goesOnFrom, handoffLines, type HandoffFacts } from "@mako/host/conversations/fin-handoff"
+import { unlandedWork } from "@mako/host/conversations/fin-unlanded"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
+import { Git } from "@mako/git"
 import { AgentsWorld, type Script } from "./lib/agents-world.ts"
 
 /*
@@ -43,6 +47,25 @@ assert.match(handoffLines(facts({ branch: "parser", onIt: true, files: ["a.ts"] 
 assert.ok(!handoffLines(facts({ branch: "parser", files: [] }), now).join("\n").includes("on branch"))
 assert.match(handoffLines(facts({ branch: "parser", readable: false }), now).join("\n"), /It worked on branch parser: if your work uses it, merge origin\/parser into yours first\.\n/)
 assert.match(handoffLines(facts({ working: true, readable: false }), now).join("\n"), /still at it[\s\S]*ask your lead/)
+// What it never committed is on no branch, so merging doesn't bring it: the files are named with where to copy them from,
+// and that worktree is left as it is. One that's gone, or on another device, is said to be: no path that wouldn't work.
+const at = (more: Partial<HandoffFacts>) => handoffLines(facts({ branch: "parser", files: [], ...more }), now).slice(2, -1)
+const here = (uncommitted?: string[]): HandoffFacts["worktree"] => ({ at: "here", path: "/trees/parser", ...(uncommitted && { uncommitted }) })
+const COPY = "If your work uses them, read or copy them from its worktree, /trees/parser. Never commit, move or clean them there."
+const BRANCH = "- Its change is on branch parser, not landed yet: if your work uses it, merge that branch into yours first. It changed a.ts."
+assert.deepEqual(at({ worktree: here(["b.ts", "c.ts (deleted)"]) }), [`- It left files uncommitted, so no branch has them: b.ts, c.ts (deleted). ${COPY}`], "uncommitted only: no branch to merge")
+assert.deepEqual(at({ files: ["a.ts"], worktree: here(["b.ts"]) }), [BRANCH, `- It left files uncommitted, so no branch has them: b.ts. ${COPY}`])
+assert.deepEqual(at({ worktree: here([]) }), [], "clean")
+assert.deepEqual(at({ files: ["a.ts"], worktree: here([]) }), [BRANCH])
+const GONE = "- Its worktree is gone, so what it may have left uncommitted can't be read there. If a file it names is missing, ask your lead."
+assert.deepEqual(at({ files: ["a.ts"], worktree: { at: "gone" } }), [BRANCH, GONE])
+const landedPull = { url: "https://github.com/acme/app/pull/12", state: "merged" } as const
+assert.deepEqual(at({ pulls: [landedPull], worktree: { at: "gone" } }), [`- Its pull requests: ${landedPull.url} (merged)`], "a worktree cleared after its change landed is no news")
+assert.match(at({ pulls: [landedPull], worktree: here(["b.ts"]) }).join("\n"), /uncommitted, so no branch has them: b\.ts/, "but what it left out of the change is")
+for (const where of ["on Studio", "in the cloud"]) assert.ok(at({ readable: false, worktree: { at: "away", where } }).includes(`- It ran ${where}: what it didn't commit and push is only there. If your work needs that, ask your lead.`))
+assert.deepEqual(at({ readable: false, worktree: here(["b.ts"]) }), ["- It left files uncommitted, so no branch has them: b.ts. They're on your lead's device, where you can't read them: if your work uses them, ask your lead."])
+assert.match(at({ worktree: here() }).join("\n"), /couldn't read its worktree, \/trees\/parser, which may hold uncommitted files/, "never taken for clean")
+
 // A result that asks or leaves work says so, until it's answered; only one cut short is worth reading whole.
 const asks = facts({ reports: [report("r1", "done", "Found two faults.", { question: "Fix them?", options: [{ label: "Yes", detail: "both, in lex.ts" }, { label: "No" }], action: "Merge it" })] })
 assert.match(handoffLines(asks, now).join("\n"), /- It left open: Fix them\? · Yes \(both, in lex\.ts\) · No\n- It left to do: Merge it/)
@@ -51,7 +74,7 @@ assert.match(handoffLines(facts({ reports: [report("r1", "done", "word ".repeat(
 // However much it said and settled, a new Fin reads about 900 tokens at most.
 const long = "word ".repeat(4_000)
 const many = Array.from({ length: 40 }, (_, i) => report(`r${i}`, "done", long, { question: long, note: "n".repeat(400) }))
-assert.ok(handoffLines(facts({ asked: { brief: { objective: long } }, reports: many, answerOf: () => ({ answer: long }), branch: "b", files: Array.from({ length: 90 }, (_, i) => `src/file-${i}.ts`) }), now).join("\n").length < 4_800)
+assert.ok(handoffLines(facts({ asked: { brief: { objective: long } }, reports: many, answerOf: () => ({ answer: long }), branch: "b", files: Array.from({ length: 90 }, (_, i) => `src/file-${i}.ts`), worktree: here(Array.from({ length: 90 }, (_, i) => `src/left-${i}.ts`)) }), now).join("\n").length < 4_800)
 assert.equal(fullFinNote("parser", undefined), "")
 assert.equal(fullFinNote("parser", 60_000), "")
 assert.match(fullFinNote("parser", 171_900), /172k tokens.*agents_start with context fin:parser/)
@@ -64,15 +87,53 @@ for (const brief of ["Write a parser fix guide", "Change src/other.ts in src", "
 assert.ok(!goesOnFrom("Measure main and the parser", { name: "parser", branch: "main", pulls: [], touches: [], reported: "" }))
 assert.ok(goesOnFrom("Ask fin:parser", { name: "parser", pulls: [], touches: [], reported: "" }))
 
-const root = mkdtempSync(join(tmpdir(), "mako-fin-handoff-"))
+const root = realpathSync(mkdtempSync(join(tmpdir(), "mako-fin-handoff-")))
 try {
+  // A worktree as Git holds it: what's committed apart from what isn't, and nothing changed by reading it.
+  const git = (cwd: string, ...args: string[]) => execFileSync("git", args, { cwd, encoding: "utf8" })
+  const tree = (name: string, repository = "app", project = join(root, repository)) => {
+    const repoRoot = join(root, repository)
+    mkdirSync(join(repoRoot, "src"), { recursive: true })
+    git(repoRoot, "init", "-q", "-b", "main")
+    for (const file of ["src/a.ts", "src/b.ts", "src/c.ts"]) writeFileSync(join(repoRoot, file), "one\n")
+    git(repoRoot, "add", "-A")
+    git(repoRoot, "commit", "-qm", "Start")
+    const base = git(repoRoot, "rev-parse", "HEAD").trim()
+    const path = join(root, "trees", name)
+    git(repoRoot, "worktree", "add", "-q", "-b", "work", path)
+    return { path, thread: FIN, repoRoot, project, branch: "work", base, createdAt: now }
+  }
+  const app = tree("app")
+  const read = () => unlandedWork(new Git(), [app])
+  assert.equal(await unlandedWork(new Git(), []), undefined, "one that had none")
+  assert.deepEqual(await read(), { folder: app.path, gone: false, committed: [], uncommitted: [] })
+  writeFileSync(join(app.path, "src/a.ts"), "two\n")
+  assert.deepEqual((await read())!.uncommitted, ["src/a.ts"], "the first name whole, where Git starts its line with a space")
+  git(app.path, "commit", "-qam", "Change a")
+  writeFileSync(join(app.path, "src/b.ts"), "two\n")
+  writeFileSync(join(app.path, "src/new file é.ts"), "new\n")
+  git(app.path, "add", "src/b.ts")
+  rmSync(join(app.path, "src/c.ts"))
+  const status = git(app.path, "status", "--porcelain")
+  const left = { folder: app.path, gone: false, committed: ["src/a.ts"], uncommitted: ["src/b.ts", "src/c.ts (deleted)", "src/new file é.ts"] }
+  assert.deepEqual(await read(), left)
+  assert.equal(git(app.path, "status", "--porcelain"), status)
+  // A project folder of several repositories: each file by its place in the folder that holds them all.
+  const [web, api] = ["web", "api"].map((name) => tree(join("shop", name), join("shop", name), join(root, "shop"))) as [typeof app, typeof app]
+  writeFileSync(join(api.path, "src/a.ts"), "two\n")
+  assert.deepEqual(await unlandedWork(new Git(), [web, api]), { folder: join(root, "trees", "shop"), gone: false, committed: [], uncommitted: ["api/src/a.ts"] })
+  // Broken, it isn't read as clean.
+  rmSync(join(api.path, ".git"))
+  assert.equal((await unlandedWork(new Git(), [api]))!.uncommitted, undefined)
+
   const reports = new Map<string, AgentsReportInput[]>()
   const script: Script = async (turn) => {
     const mine = [...reports].find(([objective]) => turn.text.includes(objective))
     if (mine) for (const each of mine[1].splice(0)) assert.ok(!("refused" in await world.agents.report(world.caller(turn.conversation), each)))
     return "ok"
   }
-  const world: AgentsWorld = new AgentsWorld({ root, script })
+  const own = new Map<string, typeof app>()
+  const world: AgentsWorld = new AgentsWorld({ root, script, unlanded: (child) => unlandedWork(new Git(), [own.get(child) ?? []].flat()) })
   const lead = await world.apex("claude", "full")
   const start = async (harness: string, name: string, brief: AgentsStartInput["brief"], more: Partial<AgentsStartInput> = {}) => {
     const started = await world.agents.start(lead.caller, { brief, harness, name, clientKey: name, cwd: world.root, ...more })
@@ -96,6 +157,19 @@ try {
   reports.set("Find the drain flag", [{ status: "done", summary: "It's read in src/gateway/drain.ts, once.", clientKey: "r2" }])
   await start("codex", "drain", { objective: "Find the drain flag" })
   assert.match(await start("claude", "drop-flag", { objective: "Drop the flag src/gateway/drain.ts reads" }), /- fin:drain did the work before yours\. [\s\S]*It's read in src\/gateway\/drain\.ts, once\./)
+  // The next one gets what that Fin left uncommitted, and hears it once the worktree is gone.
+  const drain = world.store.edges().children(world.store.journalPlacement(lead.conversation)!.thread).find(({ name }) => name === "drain")!
+  own.set(drain.child, app)
+  const use = (name: string) => start("codex", name, { objective: "Use the drain flag" }, { context: [{ thread: "drain" }] })
+  assert.ok((await use("use-it")).includes(`- It left files uncommitted, so no branch has them: ${left.uncommitted.join(", ")}. If your work uses them, read or copy them from its worktree, ${app.path}. Never commit, move or clean them there.`))
+  rmSync(app.path, { recursive: true })
+  const after = await use("use-it-later")
+  assert.ok(after.includes(GONE) && !after.includes(app.path), after)
+  // As it does of one whose worktree Mako made and has since taken off its list.
+  reports.set("Fix the drain flag", [{ status: "done", summary: "Fixed.", clientKey: "r3" }])
+  await start("codex", "fixer", { objective: "Fix the drain flag" }, { workspace: { branch: "fix-drain" } })
+  assert.ok((await start("codex", "after-fixer", { objective: "Go on" }, { context: [{ thread: "fixer" }] })).includes(GONE))
+
   // Not named, only what bears on the brief is said of it, as before.
   assert.ok(!(await start("codex", "icons", { objective: "Draw the icons" })).includes("fin:measure did the work"))
   assert.ok("refused" in await world.agents.start(lead.caller, { brief: { objective: "Tune it" }, clientKey: "none", cwd: world.root, context: [{ thread: "nobody" }] }))

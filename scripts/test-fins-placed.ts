@@ -1498,10 +1498,10 @@ async function finsOnTwoDevicesTalk(): Promise<void> {
     assert.match(old.why, /its Mako is older/)
 
     // What a Fin here did goes to one started from it there, which can't read its history.
-    const next = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Port the middle of the router" }, harness: "claude", name: "middle", clientKey: "middle", cwd: mac.world.root, place: "device:Studio", context: [{ thread: "api" }] }))
+    const next = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Port the middle of the router" }, harness: "claude", name: "middle", clientKey: "middle", cwd: mac.world.root, place: "device:Studio", context: [{ thread: "api" }, { thread: "docs" }] }))
     await until("its brief", () => studio.world.prompts.some((prompt) => prompt.text.includes("Port the middle")))
     assert.ok(next.child)
-    assert.match(studio.world.prompts.find((prompt) => prompt.text.includes("Port the middle"))!.text, /- fin:api did the work before yours[\s\S]*Port the api half[\s\S]*ask your lead: its history is on another device/)
+    assert.match(studio.world.prompts.find((prompt) => prompt.text.includes("Port the middle"))!.text, /- fin:api did the work before yours[\s\S]*Port the api half[\s\S]*ask your lead: its history is on another device[\s\S]*- fin:docs did the work before yours[\s\S]*- It ran on Studio: what it didn't commit and push is only there\. If your work needs that, ask your lead\./)
     console.log("fins on two devices: each messages the other through their lead's device, without waking the lead")
   } finally {
     await mac.close()

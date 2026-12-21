@@ -100,6 +100,7 @@ import { folderSource } from "./folder-source.js"
 import { PlaceReachInputSchema, type DeviceMoveCheck, type PlaceReach, type PlaceReachInput } from "../contracts/device-move-check.js"
 import { ContextRoom } from "./context-room.js"
 import { LeadNotes } from "./lead-notes.js"
+import { unlandedWork } from "./fin-unlanded.js"
 import { captureFinSource, instructionEdits, verifyFinSource } from "./fin-source.js"
 import type { AgentCaller, AgentRefused, AgentsDirectInput, AgentsRespondInput, AgentsRedirectInput } from "../contracts/agents.js"
 import type { ToolCallTold, ToolRefusals } from "../base/tool-refusals.js"
@@ -863,18 +864,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
           .filter(Boolean)
           .map((entry) => (entry.includes(" -> ") ? entry.split(" -> ").at(-1)! : entry))
       },
-      unlandedFiles: async (child) => {
-        const tree = threads.store?.worktrees().find((worktree) => worktree.thread === child)
-        if (!tree) return undefined
-        const here = existsSync(tree.path) ? tree.path : tree.repoRoot
-        const lines = async (args: string[]) => (await deps.git.output(here, args).catch(() => "")).split("\n").filter(Boolean)
-        // Its own commits alone: a branch that merged its base in holds the base's changes too.
-        const [committed, changed] = await Promise.all([
-          lines(["log", "--first-parent", "--no-merges", "--name-only", "--format=", `${tree.base}..${tree.branch}`, "--not", "--remotes=origin/HEAD"]),
-          here === tree.path ? lines(["status", "--porcelain", "-uall"]) : [],
-        ])
-        return [...new Set([...committed, ...changed.map((line) => line.slice(3).split(" -> ").at(-1)!)])]
-      },
+      unlanded: async (child) => unlandedWork(deps.git, threads.store?.worktrees().filter((worktree) => worktree.thread === child) ?? []),
       ...(away && { away }),
       // A device's own record, read fresh from the account's list, for whether an API run's key reaches it.
       ...(away && !deps.machineNotices && {
