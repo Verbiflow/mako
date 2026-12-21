@@ -279,16 +279,17 @@ export function startInCloud(gateway: Gateway, webDeviceId: string, start: Cloud
 /**
  * A cloud Thread made and booted whose start stopped at its files (cancelled, or one failed), by the account's gateway:
  * empty, and only this page knows of it, so the next start in the same repository takes it rather than make another.
+ * Only with the same harness: the Thread was made with it as its hint, which its machine may have readied a sign-in for.
  */
-const unstarted = new WeakMap<Gateway, { repository: string; threadId: string }>()
+const unstarted = new WeakMap<Gateway, { asked: string; threadId: string }>()
 
 async function cloudStart(gateway: Gateway, webDeviceId: string, start: CloudStart, step: (step: CloudStep) => void): Promise<Started> {
   step("making")
   const { gatewayHostCalls, sendWithRepeats } = hostCallsRead ?? (await readHostCalls())
-  const repository = JSON.stringify(start.repository)
+  const asked = JSON.stringify([start.repository, start.harness])
   const spare = unstarted.get(gateway)
   unstarted.delete(gateway)
-  const threadId = spare?.repository === repository ? spare.threadId : `t-${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`
+  const threadId = spare?.asked === asked ? spare.threadId : `t-${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`
   if (threadId !== spare?.threadId) await gateway.rest("POST", "/v1/threads", { threadId, home: "cloud", repository: start.repository, harness: start.harness })
   const calls = gatewayHostCalls(gateway.session, { threadId, actor: { kind: "client", client: "web", deviceId: webDeviceId }, history: true, log: CONSOLE_LOG })
   step("preparing")
@@ -298,7 +299,7 @@ async function cloudStart(gateway: Gateway, webDeviceId: string, start: CloudSta
     try {
       message = { ...message, attachments: await start.files({ kind: "cloud", threadId }) }
     } catch (error) {
-      unstarted.set(gateway, { repository, threadId })
+      unstarted.set(gateway, { asked, threadId })
       throw error
     }
   }

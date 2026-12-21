@@ -129,7 +129,7 @@ Until a file is on the computer that will read it, its bytes wait on the phone, 
 take them: a computer that's off, a cloud machine that isn't up yet, and a new Thread whose place can still change.
 Choosing another place sends the files there and drops the pieces the first one had. A new cloud Thread is made
 before its files can go: if the person cancels while they're on their way, or one fails, the next start in the same
-repository uses that Thread rather than make another, empty one. A page closed before then leaves it in the list, as a
+repository, on the same harness, uses that Thread rather than make another, empty one. A page closed before then leaves it in the list, as a
 failed start does.
 
 New may offer the message to the Apex that covers it, with its words and files back in the field meanwhile. Either

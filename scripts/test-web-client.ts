@@ -2207,6 +2207,9 @@ test("a cloud Thread whose files were cancelled is the one the next start in its
     await assert.rejects(startInCloud(gateway, uuid(1), { ...start, files: cancelled }, () => undefined), { name: "AbortError" })
     await startInCloud(gateway, uuid(1), { ...start, repository: typedRepository("example/other")! }, () => undefined)
     assert.equal(made.length, 4, "nor one made for another repository")
+    await assert.rejects(startInCloud(gateway, uuid(1), { ...start, files: cancelled }, () => undefined), { name: "AbortError" })
+    await startInCloud(gateway, uuid(1), { ...start, harness: "another" }, () => undefined)
+    assert.equal(made.length, 6, "nor one made for another harness, whose sign-in its machine may have readied")
   } finally {
     gateway.close()
   }
