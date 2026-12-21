@@ -783,7 +783,10 @@ nothing to wake it, that turn's reply (`checkAwaiting`). A harness process that
 ends while it held such work took the work with it: the Fin's end is a failed
 report saying so, at once; one whose work ended, or went past the ceiling,
 without its harness starting a turn on it ended without a result
-(`test:fin-turn-ends`). A message to it
+(`test:fin-turn-ends`). A turn stopped, or ended on progress, while a message
+already waits to start the Fin's next one writes no report either (`goesOn`,
+`test-orch-deliver.ts`): its lead sent `interrupt`, or a sibling wrote, and a lead told
+the Fin had failed or stopped short sent the same work again. A message to it
 (`agents_send`, `takeOver`) stops the run, resumes its Session in the Fin's
 Thread on Mako's live driver at no more than its Apex's access, and arrives
 with `HANDED_OVER_NOTE` saying its last step may have been cut. From then on
@@ -968,6 +971,13 @@ of its own), Grok's `pre_tool_use` client hook over ACP (200 s), and any ACP
 agent's permission ask before a command (`kind: "execute"`), whose allowed
 answer waits. Cursor's shell runs inside its SDK's child process, which has no
 hook that can wait, so its builds aren't gated.
+
+Grok's own description of `use_tool` has the model write a call's arguments to `/tmp/mcp-call.json` and pass the
+file. Every Grok session on the computer uses that name, so one session sent what another had just written: a Fin
+reported another Fin's result, and its lead acted on it. The call hook refuses a write to a `/tmp` file named for MCP
+calls (`SHARED_CALL_FILE` in `harnesses/grok/call-hooks.ts`) and says to pass the arguments in the call itself, or in a
+file of the Thread's own scratch folder. A shell command that writes there and a Grok outside Mako aren't covered.
+`test-native-calls.ts` holds the refusal.
 
 `npm run test:build-lane` holds the rule and the waits on a fake machine and
 clock. `scripts/prove-build-lane-live.ts` runs three real Claude Code CLIs

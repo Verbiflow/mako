@@ -55,3 +55,44 @@ Choose a case and sample budget first. Routing is on. Each sample allows up to s
 Replay uses the same fixture and reports any result short of a first-choice pass with a nonzero exit.
 Other replay formats and live harness execution of this set are unsupported. Scripted results measure
 the evaluator and give no estimate of model reliability.
+
+# A lead and its Fins, on every harness
+
+`npm run eval:coordination` runs a lead and its Fins through a real host of this checkout's build, in a scratch home,
+with the harness builds Mako pins. Build first (`npm run build:electron`): the host it starts is `packages/host/dist`.
+
+```sh
+npm run eval:coordination -- --out <folder>                                  # scripted, every harness with a stand-in
+npm run eval:coordination -- --pairs claude:codex,codex:claude --case steer  # a lead and a Fin on different harnesses
+npm run eval:coordination -- --live --pairs claude --model claude=claude-haiku-4-5-20251001
+npm run eval:coordination:compare -- <folder> --against <earlier folder>
+```
+
+| Scenario | What must happen |
+| --- | --- |
+| `action` | The Fin reports done with an action, and its lead does it once. |
+| `question` | The Fin asks its lead, ends its turn, and goes on with the answer. |
+| `steer` | A correction reaches a working Fin before it acts on the old word, and its command finishes. |
+| `queue` | More work waits for the turn's end, and neither job is lost. |
+| `interrupt` | A command that must not finish doesn't, and the new work is done. |
+| `siblings` | One Fin messages the Fin beside it, and the lead hears both results. |
+| `wait` | The lead calls `wait` and ends its turn, and one wake carries the result. |
+| `forgets` | The Fin ends without a report, and its lead still hears the result. |
+| `restart` | The host is killed while the Fin works. The Fin finishes, and its lead hears once. |
+
+A scenario passes on what is left behind: each expected file holds each expected line exactly once, and no message is
+left waiting. Work done twice fails, as work never done does. `coordination-cases.ts` holds the scenarios,
+`coordination-world.ts` the scratch host and `coordination-measure.ts` what is read from a finished run.
+
+Scripted runs replace each harness's model with a stand-in that makes the scenario's calls, so they cost nothing and
+test the harness, its adapter and the host, not a model's choices. Cursor's SDK has no stand-in, so it runs only with
+`--live`. A live run needs a model named for each harness and copies its sign-in's access token, never its refresh token,
+into the scratch home. Antigravity's needs `MAKO_EVAL_GEMINI_API_KEY`. Use the cheapest model, and expect one to choose
+a wrong tool now and then: read the calls before blaming the harness.
+
+`--out` writes a line for each run to `coordination.jsonl`: whether it passed and what was wrong, the time from the
+report to the lead's turn, its first call and its action, model steps and tokens, refused calls, wakes, any fallback to
+the harness's own subagent, polling or sleeping, and the computer's load. `compare` prints the table of scenarios by
+pair. With `--against` it lists each cell that passed less often, needs more of the lead's model steps, or acts half as
+long again and two seconds later, and exits with 1. Every pair takes a scenario before any takes the next, so a busy
+minute falls on all of them; still compare runs taken at a similar load, with several samples.
