@@ -238,6 +238,9 @@ for (const [name, layer, serialize] of [
 ] as const) cases.push([name + " changed rules", async () => {
   const tools = { computerUrl: "http://localhost/computer", makoUrl: "http://localhost/mako", token: "" }
   const own = layer.instructions.kind === "native"
+  // Seen to hold the slot past a compaction (`scripts/prove-instructions-stay.ts`), so what it holds isn't said again then.
+  const stays = layer.instructionsStay !== undefined
+  assert.equal(stays, ["claude", "opencode", "antigravity"].includes(name))
   const project = (mark: string) => ({ id: "project-files" as const, text: "Project " + mark })
   let delivery: ToolDelivery
   let mark = "A"
@@ -258,14 +261,14 @@ for (const [name, layer, serialize] of [
     projectFiles: async () => project(mark),
   })
   let said: ControlSaid | undefined
-  const send = async () => {
+  const send = async (compacted = false) => {
     const current = await note(at.bindingId, "thread", { role: "thread" })
     if (name === "codex") {
       assert.equal(current.turnInstructions?.find(block => block.id === "project-files")?.text, project(mark).text)
       assert.equal(current.turnInstructions?.some(block => block.id === "routes"), delivery!.thread === "offered")
     }
     const heard = heardBy(said, said && noteHeard(said, said.nativeId!, at.cwd), at)
-    const next = standingLines(heard, at, { ...current.standing, "rules:you": "Rule " + mark }, current.opening)
+    const next = standingLines(heard, at, { ...current.standing, "rules:you": "Rule " + mark }, compacted ? delivery!.slot : current.opening)
     const input = await serialize(notedPrompt(controlNote(next.lines), "Go"))
     said = next.said
     return input
@@ -303,12 +306,15 @@ for (const [name, layer, serialize] of [
   at.scope = "account-b"
   assert.match(await send(), /Rule C/)
   said = undefined
-  assert.equal(carries(await send()), name !== "codex", "compaction leaves the developer channel to its own cadence")
+  const compacted = await send(true)
+  assert.match(compacted, /Rule C/, "a compaction drops what only the transcript held")
+  assert.equal(carries(compacted), name !== "codex" && !stays, "and nothing the system prompt or the developer channel holds")
+  assert.equal(compacted.includes("Project C"), name !== "codex" && !stays)
   at = { ...at, bindingId: "child", nativeId: "copy" }
   launch("fork")
   const forked = await send()
   assert.match(forked, /Rule C/)
-  assert.equal(carries(forked), name !== "codex")
+  assert.equal(carries(forked), name !== "codex", "a fork may go on with an older slot")
   at = { ...at, bindingId: "portable", nativeId: "new" }
   launch("new")
   const portable = await send()

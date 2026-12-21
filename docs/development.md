@@ -167,6 +167,7 @@ agents, the Codex app-server, the Claude SDK CLI) is recorded in
 `runtime/provider-children.json` under the data root and removed on exit; the
 next host reaps what an earlier host left, but only a pid that still runs the
 recorded executable and started when the record says (`provider-children.ts`),
+with its process group, by SIGTERM and then SIGKILL,
 because a killed or replaced host never reaches `stopAcp()` and four idle
 cursor-agent processes from three earlier hosts were once found a day later.
 A host that stops leaves none running: discovery ends its queries and refuses

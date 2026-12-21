@@ -116,24 +116,17 @@ interface Shared {
   ready: Promise<void>
   settle: { resolve(): void; reject(error: Error): void }
 }
-interface HistoryRead {
-  paths: string[]
-  resolve(found: { paths: string[]; complete: boolean }): void
-  reject(error: Error): void
-}
 
 /** Started here rather than through the host's scope: it belongs to the watcher child, and goes when the child's end closes its input. */
 function startHelper(helper: string): ChildProcessWithoutNullStreams {
   return spawn(helper, [], { stdio: ["pipe", "pipe", "pipe"] })
 }
 
-/** The helper, running: every watch and read of history of one watcher child. */
+/** The helper, running: every watch of one watcher child. */
 export class MacFileEvents {
   private readonly child: ChildProcessWithoutNullStreams
   private readonly watches = new Map<string, Shared>()
   private readonly byId = new Map<number, { key: string; shared: Shared }>()
-  private readonly marks = new Map<number, { resolve(event: string): void; reject(error: Error): void }>()
-  private readonly reads = new Map<number, HistoryRead>()
   private next = 0
   private unread: Buffer[] = []
   private unreadBytes = 0
@@ -148,7 +141,6 @@ export class MacFileEvents {
       if (this.failed) return
       this.failed = error
       for (const { shared } of this.byId.values()) shared.settle.reject(error)
-      for (const asked of [...this.marks.values(), ...this.reads.values()]) asked.reject(error)
       ended()
     }
     this.child.once("error", stop)
@@ -184,35 +176,9 @@ export class MacFileEvents {
     return { unsubscribe }
   }
 
-  /** The newest event the system's history holds. */
-  mark(): Promise<string> {
-    return this.ask((id, resolve, reject) => {
-      this.marks.set(id, { resolve, reject })
-      return frame("M", id)
-    })
-  }
-
-  /**
-   * Every path under `folder` changed after `event`; `complete` when the system dropped nothing on the way. A read still
-   * going after `withinMs` is ended, incomplete: what the system spends on it ends with its stream.
-   */
-  since(folder: string, event: string, excluded: readonly string[], withinMs: number): Promise<{ paths: string[]; complete: boolean }> {
-    let timer: NodeJS.Timeout | undefined
-    return this.ask<{ paths: string[]; complete: boolean }>((id, resolve, reject) => {
-      this.reads.set(id, { paths: [], resolve, reject })
-      timer = setTimeout(() => this.send(frame("X", id)), withinMs)
-      return frame("H", id, { text: folder }, { text: event }, { texts: excluded })
-    }).finally(() => clearTimeout(timer))
-  }
-
   /** A helper that's gone fails what waits on it by its exit, not by each write. */
   private send(request: Buffer): void {
     void writeChildInput(this.child, request).catch(() => {})
-  }
-
-  private ask<T>(request: (id: number, resolve: (value: T) => void, reject: (error: Error) => void) => Buffer): Promise<T> {
-    if (this.failed) return Promise.reject(this.failed)
-    return new Promise((resolve, reject) => this.send(request(++this.next, resolve, reject)))
   }
 
   private forget(id: number): void {
@@ -268,22 +234,6 @@ export class MacFileEvents {
         this.forget(id)
         for (const listener of watch?.listeners ?? []) listener.gone()
         return
-      case "M": {
-        const asked = this.marks.get(id)
-        this.marks.delete(id)
-        asked?.resolve(fields.text())
-        return
-      }
-      case "P": {
-        const read = this.reads.get(id)
-        if (read) for (let left = fields.number(); left > 0; left--) read.paths.push(fields.text())
-        return
-      }
-      case "Q": {
-        const read = this.reads.get(id)
-        this.reads.delete(id)
-        read?.resolve({ paths: read.paths, complete: fields.byte() === 1 })
-      }
     }
   }
 }

@@ -89,7 +89,8 @@ try {
   const modelFull = z.object({ children: z.array(z.record(z.string(), z.json())) }).loose().parse(JSON.parse(JSON.stringify(compactAnswer("agents_list", JSON.parse(JSON.stringify(full))))))
   const baseline = await call("agents_list", { presentation: "full" })
   assert.deepEqual(JSON.parse(baseline.content[0].text), modelFull)
-  assert.deepEqual(modelFull.children.map((child) => child["openPRs"]), JSON.parse(JSON.stringify(full.children.map((child) => child.openPRs))), "every PR fact inline")
+  const named = (child: (typeof full.children)[number], reported: boolean) => child.openPRs.filter((pull) => (pull.state === "reported") === reported).map((pull) => `${pull.repository}#${pull.number}`)
+  assert.deepEqual(modelFull.children.map((child) => [child["openPRs"], child["reportedPRs"]]), full.children.map((child) => [named(child, false), named(child, true)]), "every PR fact inline")
   const defaultOutput = await call("agents_list", {})
   assert.deepEqual(defaultOutput, baseline, "MCP default preserves every original PR fact inline")
   assert.match(listed.tools.find(tool => tool.name === "agents_list")!.description!, /Every PR fact stays inline by default/)
@@ -101,7 +102,7 @@ try {
   assert.deepEqual(parsed.extraOutcome, full.extraOutcome, "top-level failure and unknown-outcome facts remain")
   assert.equal(parsed.children.length, 57)
   for (let i = 0; i < parsed.children.length; i++) {
-    const { openPRs: _pr, ...facts } = modelFull.children[i]!
+    const { openPRs: _pr, reportedPRs: _reported, ...facts } = modelFull.children[i]!
     const { pulls, ...summaryFacts } = parsed.children[i]
     assert.deepEqual(summaryFacts, JSON.parse(JSON.stringify(facts)), "all state/decision/failure fields stay byte-equivalent")
     assert.deepEqual([pulls.open, pulls.draft, pulls.reported], [1, 0, 5])

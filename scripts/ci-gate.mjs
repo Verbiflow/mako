@@ -416,8 +416,10 @@ export const STEPS = [
   [1, "tsx scripts/test-codex-activity.ts"],
   [3, "tsx scripts/test-codex-agent-status.ts"],
   [2, "tsx scripts/test-codex-executable.ts"],
-  // An agent's commands that lead groups of their own (agy's) end when it dies without closing its session (CommandGroups).
+  // An agent's commands that lead groups of their own end when it dies without closing its session (CommandGroups).
   [2, "tsx scripts/test-command-groups.ts"],
+  // What a harness or an MCP server started ends with it: closed, killed, with its host, or at the next host's start.
+  [16, "tsx scripts/test-provider-tree.ts"],
   [2, "tsx scripts/test-command-utf8.ts"],
   [1, "tsx scripts/test-container-runtime.ts"],
   [1, "tsx scripts/test-context-kinds.ts"],
@@ -608,7 +610,6 @@ export const STEPS = [
   [6, "tsx scripts/test-thread-store-hosts.ts"],
   [1, "tsx scripts/test-thread-store-read-only.ts"],
   [2, "tsx scripts/test-thread-store.ts"],
-  [3, "tsx scripts/test-trace-history-holds.ts"],
   [3, "tsx scripts/test-transcript-residency.ts"],
   // Restoring a released live turn recaptures the window; what the original capture never held stays refused.
   [3, "tsx scripts/test-released-live-turn.ts"],
@@ -846,7 +847,7 @@ const INSTALL = {
  * it reads 11 to 30 ms alone (#635).
  */
 const ALONE = [
-  /scripts\/test-(app-overview-reads|attribution-holds|event-loop|git-helper|host-probes|idle-app-marks|probe-child-edges|resume-holds|trace-history-holds)\.ts\b/,
+  /scripts\/test-(app-overview-reads|attribution-holds|event-loop|git-helper|host-probes|idle-app-marks|probe-child-edges|resume-holds)\.ts\b/,
   // It times idle cuts in a recording against the wall clock to within 120 ms; beside another part it missed by 230.
   /scripts\/test-control-recording-idle\.ts\b/,
   // It stops the video helper for set times and checks how far encoding fell behind; another lane's work moves that.
@@ -952,7 +953,7 @@ const CASE_SPLITS = {
  */
 const SPLITS = {
   ...CASE_SPLITS,
-  "tsx scripts/test-watch-backend.ts": ["CASES=silentCanary", "CASES=degradedFseventsd", "CASES=historyReaderTermination,historyKeptBetweenTurns,sharedChildAndCrash,probesShareTheChild,lateCanary", "CASES=deadRootBeside"],
+  "tsx scripts/test-watch-backend.ts": ["CASES=silentCanary", "CASES=degradedFseventsd", "CASES=sharedChildAndCrash,probesShareTheChild,warmedChild,lateCanary", "CASES=deadRootBeside"],
   // The host's scripts under each runtime, a third at a time (`test-host.ts`'s `TESTS`): each runtime took 82 s whole.
   // test-cloud-account (75 s) in three shares of its tests (`lib/test-share.ts`), the rest of the scripts in thirds.
   ...Object.fromEntries(["electron", "node"].map((runtime) => [`MAKO_TEST_HOST_EXCEPT=scripts/test-keychain-safe-storage.ts tsx scripts/test-host.ts --runtime ${runtime}`, [...["1/3", "2/3", "3/3"].map((share) => `MAKO_TEST_HOST_SCRIPTS=scripts/test-cloud-account.ts MAKO_TEST_SHARE=${share}`), ...thirds(hostScripts().filter((script) => script !== "scripts/test-cloud-account.ts")).map((scripts) => `MAKO_TEST_HOST_SCRIPTS=${scripts.join(",")}`)]])),
@@ -1100,7 +1101,7 @@ if (needsOnly) {
  * (17 to 45 s) held every test of the 20 shards that picked a recording part, and decided pr-gate's time (run
  * 43564312836: 8 of the 9 slowest shards installed it; shard 31's 145 s held 45 s of it). They start once the shard's
  * `ALONE` parts are done, not with them: started at once, dpkg and the video helper's compile ran on both of a
- * runner's cores while a part measured the clock "alone", and test-trace-history-holds read a loop held 272 ms where
+ * runner's cores while a part measured the clock "alone", and a test of the loop read it held 272 ms where
  * alone it reads 17 to 40 (main, 2026-11-20, shard 7: the install took the shard's first 39 s, the part its first 3).
  */
 const installing = new Map()

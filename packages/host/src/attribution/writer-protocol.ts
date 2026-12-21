@@ -2,7 +2,7 @@ import { z } from "zod"
 import type { ChildSource } from "@mako/sessions"
 import type { AttributionDeps, CataloguedSession } from "./index.js"
 import type { TrackerRepository } from "./tracker.js"
-import type { TreeWatcher, SystemHistory } from "./ports.js"
+import type { TreeWatcher } from "./ports.js"
 import type { SharedJournal, JournalRole, SharingStatus } from "./shared-journal.js"
 import type { LaptopTracker } from "./tracker.js"
 import { ThreadSchema } from "@mako/sessions/thread-schema"
@@ -13,7 +13,7 @@ import type { Collected } from "./journal-store.js"
 export const WriterSettingsSchema = z.lazy(() => z.object({
   dataRoot: z.string(), userRoot: z.string(), defaultDataRoot: z.string().optional(), label: z.string(), hostPid: z.number().int().positive(),
   home: z.string(), temporary: z.array(z.string()), own: z.array(z.string()),
-  history: z.boolean(), children: z.boolean(), catalogued: z.boolean(), running: z.boolean(),
+  children: z.boolean(), catalogued: z.boolean(), running: z.boolean(),
   /** Whether a linked worktree's Git folder can be watched, and whether the watcher child answers the writer itself (`WatcherPort`). */
   heads: z.boolean(), watcherPort: z.boolean(),
   privateReason: z.string().optional(),
@@ -58,18 +58,15 @@ export function applyContextChange(held: HeldContext, change: WriterContextChang
 }
 export const WriterBooleanSchema = z.boolean()
 export const WriterVoidSchema = z.undefined()
-export const WriterHistoryMarkSchema = z.lazy(() => z.object({ id: z.string(), at: z.string() }))
-export const WriterHistorySchema = z.lazy(() => z.object({ paths: z.array(z.string()), lost: z.array(z.string()) }))
 export const WriterChildrenSchema = ChildTranscriptsSchema.nullable()
 export const WriterThreadSchema = ThreadSchema.nullable()
-export type WriterHostResult = WriterContextChange | null | boolean | undefined | z.infer<typeof WriterHistoryMarkSchema> | z.infer<typeof WriterHistorySchema> | Awaited<ReturnType<ChildSource["children"]>> | Awaited<ReturnType<ChildSource["open"]>>
+export type WriterHostResult = WriterContextChange | null | boolean | undefined | Awaited<ReturnType<ChildSource["children"]>> | Awaited<ReturnType<ChildSource["open"]>>
 
 export interface WriterPorts {
   /** The host's context as held here, asked again behind it; `latest` waits for the host's own, for work nothing waits on. */
   context(latest?: boolean): Promise<WriterContext>
   repository(root: string): Promise<TrackerRepository | null>
   watch: TreeWatcher
-  history?: SystemHistory
   children?: ChildSource
   deliveryLagMs(): number
   /** A read-back pass the host asked for ended (`read-back`); undefined when it couldn't run. */
@@ -137,8 +134,6 @@ export const WriterHostRequestSchema = z.lazy(() => z.discriminatedUnion("kind",
   /** Have the watcher child connect to the writer at `at`, for as long as this writer runs. */
   z.object({ kind: z.literal("watcher-port"), at: z.object({ address: z.string(), token: z.string() }) }),
   z.object({ kind: z.literal("unwatch"), subscription: z.number().int() }),
-  z.object({ kind: z.literal("history-mark") }),
-  z.object({ kind: z.literal("history-since"), mark: z.object({ id: z.string(), at: z.string() }), roots: z.array(z.string()), options: z.object({ exclude: z.array(z.string()).optional() }).optional() }),
   z.object({ kind: z.literal("children"), path: z.string() }),
   z.object({ kind: z.literal("open"), path: z.string() }),
 ]))

@@ -314,6 +314,7 @@ export function coreSurface({ route, opened, withHost, renditions, owned, childr
         // have left the registry by now.
         step = "ending what providers left running"
         await children.end()
+        await shell.stopping.groups?.settled()
         for (const stop of unfollow) stop()
         step = "writing what it kept"
         await Promise.all([unknown.flush(), mismatches.flush(), cloudKept])

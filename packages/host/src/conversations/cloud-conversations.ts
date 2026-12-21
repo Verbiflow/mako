@@ -18,7 +18,7 @@ import { HostCallInputs } from "../contracts/host-call-inputs.js"
 import { prepareFiles, type UploadCall } from "./prompt-files.js"
 import type { PromptAttachment } from "../contracts/providers-acp.js"
 import { remotePromptArgs } from "./remote-prompt.js"
-import { randomBytes, randomUUID } from "node:crypto"
+import { createHash, randomBytes, randomUUID } from "node:crypto"
 import { mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
@@ -266,7 +266,18 @@ type Prepared = {
  */
 type StartedAhead = { conversationId: string; key: string; starting: Promise<boolean> }
 
-const StoredSchema = z.lazy(() => z.object({ conversations: z.array(EntrySchema), collisions: z.array(z.string().length(64)).optional().catch(undefined), finRoutes: SavedFinRoutes.optional().catch(undefined) }))
+/**
+ * `finRoutes` is what a build before `fin-routes.json` kept here. `finRoutesApart` says that file holds them: without
+ * it, an older build wrote this one since, and whatever that file still says is out of date.
+ */
+const StoredSchema = z.lazy(() => z.object({
+  conversations: z.array(EntrySchema),
+  collisions: z.array(z.string().length(64)).optional().catch(undefined),
+  finRoutes: SavedFinRoutes.optional().catch(undefined),
+  finRoutesApart: z.literal(true).optional().catch(undefined),
+}))
+/** The Fin routes, beside the conversations: they change every few seconds while Fins work, and the rest seldom does. */
+const FIN_ROUTES = "fin-routes.json"
 
 
 const ControlActivityEventSchema = z.lazy(() => z.object({ type: z.literal("control-activity"), activity: ControlActivitySchema }))
@@ -528,6 +539,8 @@ export class CloudConversations {
   #loading: Promise<void> | undefined
   #session: Connection | undefined
   #saving: NodeJS.Timeout | undefined
+  /** What this process last wrote to each file, by digest: a save that changes nothing writes nothing. */
+  readonly #saved = new Map<string, string>()
   #writing: Promise<void> = Promise.resolve()
   #closed = false
   /** Counts wakes, so a follow that was waiting out its backoff, or lost its stream to one, follows again at once. */
@@ -4475,11 +4488,22 @@ export class CloudConversations {
       const stored = StoredSchema.safeParse(JSON.parse(text))
       if (!stored.success) hostWarn("cloud-conversations", "the remembered cloud conversations couldn't be read; starting from none", { stage: "restore", outcome: "failed" })
       this.#views.restore(stored.data?.collisions)
-      this.#finIndex.restore(stored.data?.finRoutes)
+      this.#finIndex.restore(stored.data?.finRoutesApart ? await this.#savedRoutes() : stored.data?.finRoutes)
       for (const entry of stored.data?.conversations ?? []) this.#entries.set(entry.conversationId, entry)
     }
     for (const entry of this.#entries.values()) if (entry.created && entry.summary?.session.status !== "closed") this.#follow(entry)
     this.#options.turnOnChanged?.()
+  }
+
+  /** The routes `fin-routes.json` holds; none where it can't be read, which only means the account is asked again. */
+  async #savedRoutes() {
+    const text = await readFile(join(dirname(this.#options.file), FIN_ROUTES), "utf8").catch(() => undefined)
+    try {
+      return text === undefined ? undefined : SavedFinRoutes.parse(JSON.parse(text))
+    } catch {
+      hostWarn("cloud-conversations", "the remembered Fin routes couldn't be read; starting from none", { stage: "restore", outcome: "failed" })
+      return undefined
+    }
   }
 
   #saveSoon(): void {
@@ -4498,11 +4522,20 @@ export class CloudConversations {
         this.#entries.delete(entry.conversationId)
         this.controlPreviews.forget(entry.conversationId)
       }
-    const text = JSON.stringify({ conversations: kept, collisions: this.#views.stored(), finRoutes: this.#finIndex.stored() })
     const file = this.#options.file
+    // The routes first: a conversations file that says they're apart must find them there.
+    const texts = [
+      [join(dirname(file), FIN_ROUTES), JSON.stringify(this.#finIndex.stored() ?? { version: 1, routes: [] })],
+      [file, JSON.stringify({ conversations: kept, collisions: this.#views.stored(), finRoutesApart: true })],
+    ] as const
     const write = this.#writing.then(async () => {
       await mkdir(dirname(file), { recursive: true, mode: 0o700 })
-      await writeFileAtomically(file, text, { mode: 0o600 })
+      for (const [path, text] of texts) {
+        const digest = createHash("sha256").update(text).digest("hex")
+        if (this.#saved.get(path) === digest) continue
+        await writeFileAtomically(path, text, { mode: 0o600 })
+        this.#saved.set(path, digest)
+      }
     })
     this.#writing = write.catch(() => {})
     return write

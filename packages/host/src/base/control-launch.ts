@@ -16,16 +16,23 @@ export function applyControlEnvironment(
   delete env.MAKO_CONTROL_URL
   delete env.MAKO_CONTROL_TOKEN
   delete env.MAKO_CONTROL_SESSION_FILE
+  delete env.MAKO_CONTROL_COMMAND
   if (!control) return
   // Under the name the environment already has it by: Windows' `Path`, which a second `PATH` would shadow or lose to.
   const key = onWindows() ? (Object.keys(env).find((name) => name.toUpperCase() === "PATH") ?? "PATH") : "PATH"
   env[key] = `${control.bin}${delimiter}${env[key] ?? ""}`
   env.MAKO_CONTROL_SESSION_FILE = control.sessionFile
+  env.MAKO_CONTROL_COMMAND = control.command
 }
 
-/** The note's line on browser and computer use, for an agent given a control session. */
+/**
+ * The note's line on browser and computer use, for an agent given a control session. The command is named by its
+ * variable, as its folder is new with every start of the harness: named by its path, the line was said again each time,
+ * 157 of the 443 times Codex heard it over five days. Windows' shells each write a variable their own way, so it's the path there.
+ */
 export function controlLine(control: ControlLaunch): string {
-  return `Browser and computer use: use the js tool on the mako-computer MCP server; its first result prints the SDK documentation once. Call control.rewriteDocumentation() only if that documentation is no longer in your context. For shell/file pipelines, ${JSON.stringify(control.command)} --help exposes the same task session. MCP and CLI share target ownership and program state; do not start another session. Verify results explicitly and never replay an unknown outcome.`
+  const command = onWindows() ? JSON.stringify(control.command) : '"$MAKO_CONTROL_COMMAND"'
+  return `Browser and computer use: use the js tool on the mako-computer MCP server; its first result prints the SDK documentation once. Call control.rewriteDocumentation() only if that documentation is no longer in your context. For shell/file pipelines, ${command} --help exposes the same task session. MCP and CLI share target ownership and program state; do not start another session. Verify results explicitly and never replay an unknown outcome.`
 }
 
 /**

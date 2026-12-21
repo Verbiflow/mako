@@ -197,7 +197,6 @@ function mockProbe(view: Ready): AppProbeView {
         { folder: `${home}/Library/Caches/com.apple.Safari`, paths: ["Cache.db-wal"], more: false, who: "Nothing of the app had a file open there when Mako looked, so what changed it is unknown." },
       ],
     },
-    changedBy: "history",
     registered: [{
       kind: "url-scheme",
       name: "mako:",

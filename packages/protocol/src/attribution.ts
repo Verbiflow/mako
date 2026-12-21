@@ -558,18 +558,6 @@ export interface TrackerChangeListener {
 
 export interface TrackerEventSource {
   watch(root: string, listener: TrackerChangeListener): Promise<{ close(): void }>
-  /** Where the system's history of changes stands; null where it keeps none. */
-  mark(): Promise<string | null>
-  /**
-   * Paths under `root` changed after `mark`; null when the history can't say.
-   * `complete` false: some were lost.
-   */
-  since(mark: string, root: string): Promise<HistorySince | null>
-}
-
-export interface HistorySince {
-  paths: string[]
-  complete: boolean
 }
 
 export interface TrackerClock {

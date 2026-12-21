@@ -93,7 +93,7 @@ try {
 
   const local = await client(grant.servers!.find((server) => server.name === "local")!.url, grant.token)
   const said = text(await local.callTool({ name: "whoami", arguments: {} }))
-  assert.equal(said, `KEYED:ok ${JSON.stringify({ cwd: checkout, keys: [], path: loginBin })}`, "started in the Thread's checkout on the login PATH, with its own variable and none of Mako's")
+  assert.equal(said, `KEYED:ok ${JSON.stringify({ cwd: checkout, keys: ["MAKO_STARTED_BY"], path: loginBin })}`, "started in the Thread's checkout on the login PATH, with its own variable and of Mako's only the mark it's ended by, which grants nothing")
   await local.close()
   console.log("ok  a stdio server is started by the host in the Thread's checkout on the login PATH, with only its own variables")
 

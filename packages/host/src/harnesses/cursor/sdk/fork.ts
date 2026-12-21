@@ -1,13 +1,12 @@
-import { execFileSync } from "node:child_process"
-import { constants, copyFileSync, existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs"
+import { existsSync, mkdirSync, renameSync, rmSync, statSync } from "node:fs"
 import { dirname, isAbsolute, relative, resolve } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
+import { cloneFileSync } from "@mako/lazy/clone-file"
 import { cursorSdkIndexPath, cursorSdkStorePath } from "@mako/sessions/cursor-sdk-paths"
 import { CURSOR_SDK_IMPORT_METADATA_KEY } from "@mako/sessions/cursor-sdk-index"
 import type { NativeStores } from "@mako/sessions/read-only-sqlite"
 import type { NativeForkSource } from "../../live-driver.js"
-import { onMac } from "../../../base/platform.js"
 import { syncFolderSync } from "../../../base/published-files.js"
 import type { LocalAgentDocument } from "@cursor/sdk"
 
@@ -113,16 +112,6 @@ export class CursorForkError extends Error {
   }
 }
 
-/**
- * Copies a file the way the platform clones one: APFS `clonefile(2)` through
- * `cp -c` (Node's `COPYFILE_FICLONE` copies the bytes on macOS), a reflink
- * where Linux has one. Either falls back to copying the bytes.
- */
-function cloneFile(from: string, to: string): void {
-  if (onMac()) execFileSync("/bin/cp", ["-c", "-n", from, to], { stdio: "ignore" })
-  else copyFileSync(from, to, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL)
-}
-
 /** The meta row's JSON and how it was stored: hex text (the SDK's and `cursor-agent`'s), plain text or bytes. */
 const MetaValueSchema = z.lazy(() => z.union([
   z.string().regex(/^[0-9a-f]+$/i).transform((raw) => ({ encoding: "hex" as const, text: Buffer.from(raw, "hex").toString("utf8") })),
@@ -172,9 +161,9 @@ export function cloneCursorForkStore(stores: NativeStores, fork: { source: strin
     reader.exec("BEGIN")
     if (!reader.prepare("SELECT 1 AS held FROM blobs WHERE id = ?").get(rootBlobId))
       throw new CursorForkError("The source's Cursor store doesn't hold the root this run checkpointed.")
-    cloneFile(source, staged)
+    cloneFileSync(source, staged)
     const wal = `${source}-wal`
-    if (existsSync(wal) && statSync(wal).size > 0) cloneFile(wal, `${staged}-wal`)
+    if (existsSync(wal) && statSync(wal).size > 0) cloneFileSync(wal, `${staged}-wal`)
     reader.exec("COMMIT")
   } catch (error) {
     discard()

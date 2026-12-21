@@ -1,27 +1,61 @@
+import { createHash } from "node:crypto"
 import { createReadStream } from "node:fs"
 import { appendFile, readFile, stat, truncate } from "node:fs/promises"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
 import { z } from "zod"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
-import { emptyBroker } from "@mako/protocol/borrow"
+import { CapabilitySchema, emptyBroker, SlotsSchema } from "@mako/protocol/borrow"
 import { inSlices } from "@mako/sessions/slices"
 import { compactGrants, type BorrowingState } from "./borrowing-state.js"
 
 const Envelope = z.lazy(() => z.object({ state: z.object({ account: z.string() }).loose() }).loose())
+const DEVICES = "devices.json"
 const EndedId = z.lazy(() => z.object({ account: z.string(), id: z.string() }))
+/** What each device last said of itself, beside the snapshot it was said over (`stamp`): another snapshot has its own. */
+const Devices = z.lazy(() => z.object({
+  over: z.string(),
+  devices: z.record(z.string(), z.object({
+    online: z.boolean(),
+    lastSeen: z.number().nullable(),
+    capabilities: z.array(CapabilitySchema).optional(),
+    slots: SlotsSchema.optional(),
+  })),
+}))
 async function stamp(file: string) {
   const info = await stat(file, { bigint: true }).catch(error => { if (error.code === "ENOENT") return undefined; throw error })
   return info ? `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}` : "missing"
 }
 
-/** Legacy JSON stays authoritative. Every method is called under LocalBorrowing's folder lock. */
+const STATE_OPENS = '{"state":{'
+
+/** The snapshot's text, encoded once, and the digest of what it says but for its devices. */
+function encoded({ state: { devices, ...state }, waiting, unanswered }: BorrowingState) {
+  const rest = JSON.stringify({ state, waiting, unanswered })
+  return {
+    digest: createHash("sha256").update(rest).digest("hex"),
+    text: () => `${STATE_OPENS}"devices":${JSON.stringify(devices)},${rest.slice(STATE_OPENS.length)}`,
+  }
+}
+
+/**
+ * Legacy JSON stays authoritative. Every method is called under LocalBorrowing's folder lock.
+ *
+ * The snapshot is megabytes on a Mac whose worktrees borrow thousands of files, and a working Mac says its room every
+ * few seconds. So a change that leaves the snapshot as it is writes nothing, and one that changes only what a device
+ * says of itself writes `devices.json`, which counts only over the very `state.json` it names. An older host reads
+ * the snapshot alone, which holds the devices as they were at its last change.
+ */
 export class BorrowingSnapshot {
   private readonly folder: string
   private readonly account: string
   private cached: BorrowingState | undefined
   private stamp: string | undefined
+  /** The digest of the snapshot on disk but for its devices, once a write has needed it. */
+  private saved: string | undefined
   private ended = new Set<string>()
+  /** The stamp of `devices.json` the cached state was read or written with. */
+  private said: string | undefined
   private endedInode: string | undefined
   private endedSize = 0
 
@@ -56,19 +90,35 @@ export class BorrowingSnapshot {
   async read(): Promise<BorrowingState> {
     await this.readEnded()
     const file = join(this.folder, "state.json"), current = await stamp(file)
-    if (this.cached && current === this.stamp) return this.cached
+    const said = await stamp(join(this.folder, DEVICES))
+    if (this.cached && current === this.stamp) {
+      // Another broker over this folder said only what a device is now: the rest needn't be read again.
+      if (said !== this.said) {
+        this.cached = { ...this.cached, state: { ...this.cached.state, devices: await this.devicesOver(current) ?? this.cached.state.devices } }
+        this.said = said
+      }
+      return this.cached
+    }
+    this.saved = undefined
     const text = current === "missing" ? undefined : await readFile(file, "utf8")
     const value: unknown = text ? JSON.parse(text) : { state: emptyBroker(this.account), waiting: [], unanswered: [] }
     Envelope.parse(value)
     // SAFETY: the legacy broker writes this private snapshot whole, by rename, under the same folder lock.
     const saved = value as BorrowingState
     const kept = saved.state.account === this.account ? { ...saved, waiting: saved.waiting ?? [], unanswered: saved.unanswered ?? [] } : { state: emptyBroker(this.account), waiting: [], unanswered: [] }
+    kept.state.devices = await this.devicesOver(current) ?? kept.state.devices
     const count = Object.keys(kept.state.grants).length
     await this.rememberEnded(kept)
     await inSlices(compactGrants(kept))
     if (Object.keys(kept.state.grants).length !== count) await this.write(kept)
-    else { this.cached = kept; this.stamp = current }
+    else { this.cached = kept; this.stamp = current; this.said = said }
     return kept
+  }
+
+  /** What `devices.json` says over the snapshot stamped `current`; undefined where it says nothing of that one. */
+  private async devicesOver(current: string) {
+    const said = await readFile(join(this.folder, DEVICES), "utf8").then((text) => Devices.parse(JSON.parse(text))).catch(() => undefined)
+    return said?.over === current ? said.devices : undefined
   }
 
   private async rememberEnded(kept: BorrowingState): Promise<void> {
@@ -90,13 +140,18 @@ export class BorrowingSnapshot {
     this.endedInode = `${info.dev}:${info.ino}`; this.endedSize = info.size
   }
 
-  /** Atomic legacy snapshot before answering; no deferred write escapes the folder lock. */
+  /** On disk before answering, whole and by rename; no deferred write escapes the folder lock. */
   async write(kept: BorrowingState): Promise<void> {
     try {
       await this.rememberEnded(kept)
       await inSlices(compactGrants(kept))
-      await writeFileAtomically(join(this.folder, "state.json"), JSON.stringify(kept), { mode: 0o600 })
-      this.cached = kept; this.stamp = await stamp(join(this.folder, "state.json"))
-    } catch (error) { this.cached = undefined; this.stamp = undefined; throw error }
+      const file = join(this.folder, "state.json"), said = join(this.folder, DEVICES)
+      const over = await stamp(file)
+      const was = over === this.stamp && await stamp(said) === this.said ? this.cached : undefined
+      const { digest, text } = encoded(kept)
+      if (!was || (this.saved ?? encoded(was).digest) !== digest) await writeFileAtomically(file, text(), { mode: 0o600 })
+      else if (JSON.stringify(was.state.devices) !== JSON.stringify(kept.state.devices)) await writeFileAtomically(said, JSON.stringify({ over, devices: kept.state.devices }), { mode: 0o600 })
+      this.cached = kept; this.stamp = await stamp(file); this.said = await stamp(said); this.saved = digest
+    } catch (error) { this.cached = undefined; this.stamp = undefined; this.said = undefined; this.saved = undefined; throw error }
   }
 }

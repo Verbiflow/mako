@@ -51,7 +51,7 @@ async function world(
     log?: (message: string, facts: Readonly<Record<string, string | number | boolean>>) => void
     deliveryLagMs?: () => number
     sleepAfterMs?: number
-    wakeHistoryMs?: number
+   
     storage?: string
   } = {},
 ) {
@@ -84,7 +84,7 @@ async function world(
   const storage = options.storage ?? mkdtempSync(join(tmpdir(), "mako-attribution-regression-journal-"))
   const open = () => LaptopTracker.open(
     { fs: options.fs ?? nodeFileSystem(), events, clock, storage, device: "regression" },
-    { repository: async (path) => gitRepository(runner, path), uncertain: options.uncertain, outsider: options.outsider, log: options.log, deliveryLagMs: options.deliveryLagMs, sleepAfterMs: options.sleepAfterMs, wakeHistoryMs: options.wakeHistoryMs },
+    { repository: async (path) => gitRepository(runner, path), uncertain: options.uncertain, outsider: options.outsider, log: options.log, deliveryLagMs: options.deliveryLagMs, sleepAfterMs: options.sleepAfterMs },
   )
   const tracker = await open()
   await tracker.track({ id: "repo", path: repo, kind: "workspace" })
@@ -935,31 +935,6 @@ test("a quiet root sleeps, and what changed while it slept is attributed when a 
   await reopened.close()
 })
 
-test("a root whose history doesn't answer wakes by a rescan, and finds what changed while it slept", async () => {
-  // On 2026-12-21 fseventsd took a minute to answer, as long as a wake's asker waits, so eight wakes failed.
-  const HOUR = 3_600_000
-  const logged: string[] = []
-  const w = await world({ "src/a.ts": "export const a = 1\n" }, { sleepAfterMs: HOUR, wakeHistoryMs: 20, log: (message) => logged.push(message) })
-  // Without a position to read from, no history is asked for.
-  w.tracker.rootStates().get("repo")!.root.mark = "1:1"
-  w.tracker.store.saveRoot(w.tracker.rootStates().get("repo")!.root)
-  let asked = 0
-  w.events.since = () => {
-    asked++
-    return new Promise(() => {})
-  }
-  w.clock.advance(2 * HOUR)
-  assert.deepEqual(await w.tracker.sleepIdle(), [w.repo])
-  w.clock.advance(1_000)
-  w.write("src/a.ts", "export const a = 2\n")
-  await w.tracker.track({ id: "repo", path: w.repo, kind: "workspace" })
-  await w.tracker.settled()
-  assert.equal(asked, 1)
-  assert.ok(logged.includes("rescanning a root: its history is slow"))
-  assert.deepEqual(w.tracker.changes(0).map((entry) => entry.path), ["src/a.ts"])
-  await w.tracker.close()
-})
-
 test("a turn that starts on a root while it's falling asleep keeps it awake, and what changed then is found", async () => {
   // pr-review on #620: \`sleep\` closes the watch, then waits for the root's queue. A \`track\` in that wait found the
   // root awake and returned; the sleep then went ahead, and the turn's edits went unheard until the next wake.
@@ -1050,24 +1025,12 @@ test("a watch polling because delivery went quiet is rescanned once, when it lis
   const events = watcherEvents((_root, _changed, _gone, dropped) => {
     says = dropped
     return { ready: Promise.resolve(), close() {} }
-  }, undefined)
+  })
   await events.watch("/checkout", { changed: () => {}, lost: (reason) => heard.push(reason), heard: () => heard.push("heard") })
   says!("polling")
   says!("listening")
   says!("dropped")
   assert.deepEqual(heard, ["muted", "heard", "dropped"])
-})
-
-test("a history mark further back than a look at the checkout costs is never read", async () => {
-  const asked: string[] = []
-  const events = watcherEvents(() => ({ ready: Promise.resolve(), close() {} }), {
-    mark: async () => ({ id: "10000000", at: "1" }),
-    since: async (mark) => (asked.push(mark.id), { paths: ["/checkout/a.ts"], lost: [] }),
-  })
-  assert.deepEqual(await events.since("7000000:1", "/checkout"), { paths: ["/checkout/a.ts"], complete: true })
-  assert.equal(await events.since("6999999:1", "/checkout"), null, "one event more, and the files are looked at instead")
-  assert.equal(await events.since("10000001:1", "/checkout"), null, "a mark ahead of the history is another disk's")
-  assert.deepEqual(asked, ["7000000"])
 })
 
 test("rescans of different roots take turns, each next one resting while it's been the disk's, and `settled` cuts the rest short", async () => {
@@ -1233,17 +1196,13 @@ test("the journal opens before its roots catch up, and a turn while one catches 
   const first = await LaptopTracker.open({ fs: nodeFileSystem(), events: new FakeEventSource(), clock, storage, device: "regression" }, options)
   await first.track({ id: "repo", path: repo, kind: "workspace" })
   await first.close()
-  // The next host reads the system's history slowly, as on a checkout of a hundred thousand files.
+  // The next host looks at every file of the checkout slowly, as on one of a hundred thousand.
   let release!: () => void
   const held = new Promise<void>((resolve) => { release = resolve })
-  class SlowHistory extends FakeEventSource {
-    override async since(...args: Parameters<FakeEventSource["since"]>) {
-      await held
-      return super.since(...args)
-    }
-  }
-  const events = new SlowHistory()
-  const opening = LaptopTracker.open({ fs: nodeFileSystem(), events, clock, storage, device: "regression" }, options)
+  const files = nodeFileSystem()
+  const slow: TrackerFileSystem = { ...files, walk: async (path, skip) => (await held, files.walk(path, skip)) }
+  const events = new FakeEventSource()
+  const opening = LaptopTracker.open({ fs: slow, events, clock, storage, device: "regression" }, options)
   const tracker = await Promise.race([opening, new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 2_000))])
   assert.ok(tracker, "open doesn't wait for a root to catch up")
   // A turn edits the file while its root still catches up; a second track of the root waits for the resume rather than watching twice.
@@ -1269,7 +1228,6 @@ test("the journal opens before its roots catch up, and a turn while one catches 
   await tracker.settled()
   const changes = tracker.changes(0).filter((entry) => entry.path === "a.ts")
   assert.equal(changes.length, 1, "journaled once")
-  // Caught up from the history, the change is the call's that ran when it landed.
   assert.match(certainty(changes[0]!.author), /^(exact|window):T1$/, "and given to the Thread whose call made it")
   await tracker.close()
   removeScratch(project)
@@ -2368,7 +2326,7 @@ test("counting a long renamed file chain yields between bounded indexed reads", 
   const store = JournalStore.open(join(folder, "journal.sqlite"), { device: "turn-chain" })
   try {
     const started = 1_800_000_000_000
-    store.saveRoot({ id: "root", path: "/work", kind: "workspace", repository: false, head: null, mark: null, seenAt: started, trackedAt: started, active: true })
+    store.saveRoot({ id: "root", path: "/work", kind: "workspace", repository: false, head: null, seenAt: started, trackedAt: started, active: true })
     const refs = ["first\n", "second\n"].map((text) => {
       const bytes = Buffer.from(text)
       const ref = contentRef(bytes)

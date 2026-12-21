@@ -5,7 +5,7 @@ import { githubRepositoryUrl } from "./contracts/cloud-threads.js"
 import { existsSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { heavy } from "./base/heavy-packages.js"
-import { CommandGroupLedger } from "./base/command-groups.js"
+import { CommandGroupLedger, ProviderGroups } from "./base/command-groups.js"
 import { stagedAttachmentsFolder } from "./base/host-environment.js"
 import { processKeychain } from "./base/keychain.js"
 import { Admission } from "./base/admission.js"
@@ -80,8 +80,10 @@ export function openCoreBase({ shell, machineLink, trace }: CoreBaseParts) {
   const streams = streamsRoot(records)
   // A turn's checkpoint holds its agent's writes, where the harness waits for Mako before each tool; one for the host.
   const writeHolds = new WriteHolds()
-  // The groups agents' commands lead, kept so the next host ends those an agent left when this one dies (`CommandGroups`).
+  // What providers start in groups of their own ends with them, and is kept so the next host ends what one left when
+  // this one dies (`ProviderGroups`).
   const commandGroups = fixtureDesk ? undefined : new CommandGroupLedger(environment.dataRoot)
+  shell.stopping.groups = new ProviderGroups(commandGroups && { ledger: commandGroups })
   const late: LateParts = {}
   // The person's trust in a project for a harness, kept in their account by repository (`ProjectTrust`): what keeps and
   // reads it is made below, with the account's rules (`late.projectTrust`).
@@ -105,7 +107,6 @@ export function openCoreBase({ shell, machineLink, trace }: CoreBaseParts) {
     streams,
     writeHolds,
     builds: buildGate,
-    ...commandGroups && { commandGroups },
     ...!fixtureDesk && { projectTrust },
   })
   // Agents' commands find what the person's terminal finds: every launch starts from the login shell's PATH, read
@@ -216,9 +217,9 @@ export function openCoreBase({ shell, machineLink, trace }: CoreBaseParts) {
   // Every tree watch goes through one backend, which says what each hears to whoever follows files without watching.
   const watchedTrees = new WatchedTrees()
   const watchChild = childBackend(watcherChild, watchReadings)
-  // Where the system keeps no journal of file changes (no FSEvents), turns' checkpoints follow on from what the live
-  // watches heard (`LiveHistory`), which hears every watch in the child for what may have dropped an event.
-  const liveHistory = onMac() ? undefined : new LiveHistory(git, new WatchReadings((message, fields) => hostLog("checkpoints", message, fields)))
+  // Anywhere but a Mac, turns' checkpoints follow on from what the live watches heard (`LiveHistory`), which hears every
+  // watch in the child for what may have dropped an event. A cloud machine wakes with none of the tree in memory.
+  const liveHistory = onMac() ? undefined : new LiveHistory(git)
   const watchBackend = watchedTrees.over(liveHistory ? liveHistory.over(watchChild) : watchChild)
   // A window's first answer (`mako:boot`) waits for its first tab's watch, which waited for this child to start once the
   // core had loaded: it starts now, beside the core's load. A host no window opens lets it go in half a minute.
@@ -239,17 +240,12 @@ export function openCoreBase({ shell, machineLink, trace }: CoreBaseParts) {
     privileged: administratorPrompt,
     probe: () => probeDelivery(),
     pollingLags: () => watchReadings.pollingLags(),
-    recover: () => {
-      watchBackend.recover()
-      late.fileHistory?.recover?.()
-      late.checkpointHistory?.recover?.()
-    },
+    recover: () => watchBackend.recover(),
     activity: () => ({ ...watchReadings.totals(), turnsRunning: (late.conversations?.live.summaries() ?? []).filter(({ session }) => session.status === "running").length }),
     emit: (service) => emit({ type: "file-events-service", service }),
     log: (message, fields) => hostLog("watch", message, fields),
     historyFile: join(environment.dataRoot, "file-events", "fseventsd.jsonl"),
     evidenceRoot: crashes.directory,
-    history: () => late.fileHistory,
     uid: process.getuid?.() ?? -1,
     machineBusy: busySinceLastAsk(),
     noticeFile: join(environment.dataRoot, "file-events", "notice.json"),

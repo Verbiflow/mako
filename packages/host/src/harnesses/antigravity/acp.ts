@@ -136,6 +136,7 @@ export const antigravityAcp: ProviderAcpSource = {
   },
   layer: {
     instructions: { kind: "native", via: "system-append", how: "`_meta.antigravity.systemPrompt.append` on each session request, where the agent's `initialize` offers it; Mako's note otherwise", inUse: true, verified: { version: "1.5.16", how: "its `initialize` advertised `systemPrompt.append`, in a scratch home" } },
+    instructionsStay: { version: "1.5.32", how: "`npx tsx scripts/prove-instructions-stay.ts`, 2026-12-21: after a compaction its next request held every line of the running launch's append. The one before a resume stays beside it" },
     toolServing: { kind: "native", via: "http-mcp", how: "HTTP MCP servers on each ACP session request, the grant as a bearer header, each named in `_meta.antigravity.eagerMcpServers` so agy 1.5.26 and later offer their tools in full; agy names a server's tools `mcp_<server>_<tool>`", inUse: true, verified: { version: "1.5.30", how: "`npm run harness:layer` and `npx tsx scripts/probe-mako-tools-seen.ts antigravity`, 2026-12-12: its model was offered all 56 of Mako's tools with their descriptions and its call reached Mako's server; on 1.5.28, 2026-12-10, all 55; on 1.5.26, 2026-12-08, all 53; on 1.5.22, 2026-12-02, both servers' tools" } },
     environment: { kind: "native", via: "process-env", how: "the `agy acp` process's environment, which its sessions' commands inherit", inUse: true },
     removal: { kind: "fallback", via: "words", loses: "Native tools stay available." },

@@ -3,6 +3,7 @@ import type { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { CallToolResult, Tool } from "@modelcontextprotocol/sdk/types.js"
 import { z } from "zod"
+import { HostStdioTransport } from "./stdio-server.js"
 import { errorMessage } from "../base/error-message.js"
 import { heavy } from "../base/heavy-packages.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
@@ -71,13 +72,14 @@ interface Link {
 
 /** Opens `server` as an MCP client, as the harness would reach it. */
 async function openLink(server: HandedServer, launch: Launch): Promise<Link> {
-  const { Client, StdioClientTransport, StreamableHTTPClientTransport, SSEClientTransport } = await heavy.mcpClients.load("a server reached for a harness with a tool budget")
+  const { Client, StreamableHTTPClientTransport, SSEClientTransport } = await heavy.mcpClients.load("a server reached for a harness with a tool budget")
   const client = new Client({ name: "mako", version: "1.0.0" })
   if ("command" in server) {
+    const { getDefaultEnvironment } = await heavy.mcpStdioClient.load("a server reached for a harness with a tool budget")
     const env: Record<string, string> = {}
     for (const [name, value] of Object.entries(launch.env)) if (value !== undefined) env[name] = value
     for (const each of server.env) env[each.name] = each.value
-    await client.connect(new StdioClientTransport({ command: server.command, args: server.args, env, cwd: launch.cwd, stderr: "ignore" }))
+    await client.connect(new HostStdioTransport({ name: server.name, command: server.command, args: server.args, env: { ...getDefaultEnvironment(), ...env }, cwd: launch.cwd }))
   } else if (server.type === "http" || server.type === "sse") {
     const headers = Object.fromEntries(server.headers.map((header) => [header.name, header.value]))
     const url = new URL(server.url)

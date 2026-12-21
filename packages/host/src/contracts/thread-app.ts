@@ -209,10 +209,8 @@ export interface AppProbeView {
    * Missing when no container runtime answered.
    */
   containers?: { name: string; image: string; bytes?: number; ports: { port: number; fixed: boolean }[] }[]
-  /** Folders where apps keep state with something changed since it came up, with who had files open there. */
+  /** Folders where apps keep state with something changed since it came up, by modification times one or two levels down and by what it held open for writing at any depth, with who had files open there. */
   changed: Capped<{ folder: string; paths: string[]; more: boolean; who: string }>
-  /** `history`: read from the file system's history, any depth. `times`: modification times one or two levels down. */
-  changedBy: "history" | "times"
   /** What was registered with macOS while it ran: launchd services and agents, URL schemes, login items; each detail says whether it points into the app. */
   registered: { kind: "service" | "launch-agent" | "url-handler" | "url-scheme" | "login-item"; name: string; detail: string }[]
   notes: string[]

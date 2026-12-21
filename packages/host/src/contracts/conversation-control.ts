@@ -295,6 +295,8 @@ const NoteHeardSchema = z.lazy(() => z.object({
   /** Versioned fingerprint of the execution owner, account and context. Older receipts are a cache miss. */
   scope: z.string().optional(),
   lines: z.record(z.string(), z.string()),
+  /** Its history was compacted since, so `lines` are only what the harness's own slot holds (`LayerCapabilities.instructionsStay`), until the next note is answered. */
+  slot: z.literal(true).optional(),
 }))
 export type NoteHeard = z.infer<typeof NoteHeardSchema>
 export const ConversationControlSchema = z.lazy(() => z.object({

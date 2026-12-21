@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto"
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
 import { join } from "node:path"
 import type { DatabaseSync } from "node:sqlite"
@@ -75,6 +76,7 @@ const CandidateSchema = z.lazy(() => z.object({
   intent: z.number().nullable(), claims: z.string().nullable(), forgotten: z.number(), since: z.number().nullable(),
 }))
 const ChunksSchema = z.lazy(() => z.object({ chunks: z.instanceof(Uint8Array) }))
+const HashSchema = z.lazy(() => z.object({ hash: z.instanceof(Uint8Array) }))
 const CountSchema = z.lazy(() => z.object({ n: z.number() }))
 
 /** Each intent with its standing, as this process can prove it. */
@@ -86,16 +88,70 @@ export async function intentStandings(db: DatabaseSync, folder: string, now = Da
   return found
 }
 
+/** Bits per chunk the store holds, before rounding up to a power of two: of a million unnamed chunks, the names hide about six. */
+const NAME_BITS = 32
+/** The most a sweep's names take: 256 MB, past 67 million chunks. */
+const MAX_NAME_BITS = 31
+
+/**
+ * Which hashes the versions name, in memory of a fixed size (a Bloom
+ * filter): 64 MB for ten million chunks. The set itself in a temporary
+ * table wrote a page for nearly every name, since hashes arrive in no order
+ * and SQLite keeps 2 MB of such a table in memory: 45 GB to list 11 million
+ * names, in files nobody reads again.
+ *
+ * It never says a named chunk is unnamed. It may say an unnamed one is
+ * named, which keeps that chunk until a later sweep: each mixes the hashes
+ * its own way (`salt`), so no chunk stays hidden.
+ */
+class NameFilter {
+  private readonly shift: number
+  private readonly bits: Uint32Array
+  private readonly salt = randomBytes(4).readInt32LE()
+
+  constructor(chunks: number) {
+    const log = Math.min(MAX_NAME_BITS, Math.max(16, Math.ceil(Math.log2(Math.max(1, chunks) * NAME_BITS))))
+    this.shift = 32 - log
+    this.bits = new Uint32Array(2 ** (log - 5))
+  }
+
+  /** The hash is random already, so each of its eight words picks a bit. */
+  private place(hash: Uint8Array, at: number): number {
+    const word = hash[at]! | (hash[at + 1]! << 8) | (hash[at + 2]! << 16) | (hash[at + 3]! << 24)
+    return Math.imul(word ^ this.salt, 0x9e3779b1) >>> this.shift
+  }
+
+  /** Take the hash at `from` in `list`. */
+  add(list: Uint8Array, from: number): void {
+    for (let at = from; at < from + HASH_BYTES; at += 4) {
+      const place = this.place(list, at)
+      this.bits[place >>> 5]! |= 1 << (place & 31)
+    }
+  }
+
+  has(hash: Uint8Array): boolean {
+    for (let at = 0; at < HASH_BYTES; at += 4) {
+      const place = this.place(hash, at)
+      if (!(this.bits[place >>> 5]! & (1 << (place & 31)))) return false
+    }
+    return true
+  }
+}
+
+/** The lists that say something of a chunk, which a sweep settles by name: each keeps a chunk until it's named or gone. */
+const RECORDED = ["orphans", "unnamed", "intent_claims"]
+
 /**
  * Lists on `db`, a connection of the reader's own, the chunks no version
  * names, in one read without the store's lock: every chunk (a sweep), or
  * only `candidates` (SQL selecting hashes: what `forget` left, what failed
  * captures stored). `orphan_unnamed` takes those unnamed, and
- * `orphan_named` those found named, which a repack clears from its lists.
- * Bounded memory: a batch of hashes at a time, the rest in SQLite. A sweep
- * gathers every name the versions list and keeps the chunks it lacks; a
- * look at candidates strikes each name off them, far cheaper when they're
- * few. Returns how many it found unnamed.
+ * `orphan_named` the candidates found named, which a repack clears from its
+ * lists; a sweep's candidates are what those lists hold. Candidates are
+ * settled exactly, by striking each name off them. For the rest a sweep
+ * keeps the names in a `NameFilter` and lists the chunks it lacks. Bounded
+ * memory, and nothing written but what's found. Returns how many it found
+ * unnamed.
  */
 export function listUnnamed(db: DatabaseSync, candidates?: string): number {
   db.exec(`
@@ -104,21 +160,23 @@ export function listUnnamed(db: DatabaseSync, candidates?: string): number {
     CREATE TEMP TABLE IF NOT EXISTS orphan_candidates (hash BLOB PRIMARY KEY) WITHOUT ROWID;
     DELETE FROM orphan_named; DELETE FROM orphan_unnamed; DELETE FROM orphan_candidates;
   `)
-  const slots = Array.from({ length: BATCH }, () => "?").join(", ")
-  const many = candidates === undefined
-    ? db.prepare(`INSERT OR IGNORE INTO orphan_named (hash) VALUES ${Array.from({ length: BATCH }, () => "(?)").join(", ")}`)
-    : db.prepare(`DELETE FROM orphan_unnamed WHERE hash IN (${slots})`)
-  const one = candidates === undefined ? db.prepare("INSERT OR IGNORE INTO orphan_named (hash) VALUES (?)") : db.prepare("DELETE FROM orphan_unnamed WHERE hash = ?")
+  const listed = candidates ?? RECORDED.filter((name) => hasTable(db, name)).map((name) => `SELECT hash FROM ${name}`).join(" UNION ")
+  const many = db.prepare(`DELETE FROM orphan_unnamed WHERE hash IN (${Array.from({ length: BATCH }, () => "?").join(", ")})`)
+  const one = db.prepare("DELETE FROM orphan_unnamed WHERE hash = ?")
   let batch: Uint8Array[] = []
   db.exec("BEGIN")
   try {
-    if (candidates !== undefined) db.exec(`
-      INSERT OR IGNORE INTO orphan_candidates (hash) SELECT k.hash FROM (${candidates}) k WHERE EXISTS (SELECT 1 FROM chunks c WHERE c.hash = k.hash);
+    if (listed) db.exec(`
+      INSERT OR IGNORE INTO orphan_candidates (hash) SELECT k.hash FROM (${listed}) k WHERE EXISTS (SELECT 1 FROM chunks c WHERE c.hash = k.hash);
       INSERT INTO orphan_unnamed (hash) SELECT hash FROM orphan_candidates;
     `)
-    for (const row of db.prepare("SELECT chunks FROM versions").iterate()) {
+    const striking = CountSchema.parse(db.prepare("SELECT count(*) AS n FROM orphan_candidates").get()).n > 0
+    const names = candidates === undefined ? new NameFilter(CountSchema.parse(db.prepare("SELECT count(*) AS n FROM chunks").get()).n) : null
+    if (striking || names) for (const row of db.prepare("SELECT chunks FROM versions").iterate()) {
       const list = ChunksSchema.parse(row).chunks
       for (let at = 0; at < list.length; at += HASH_BYTES) {
+        names?.add(list, at)
+        if (!striking) continue
         batch.push(list.subarray(at, at + HASH_BYTES))
         if (batch.length === BATCH) {
           many.run(...batch)
@@ -127,8 +185,14 @@ export function listUnnamed(db: DatabaseSync, candidates?: string): number {
       }
     }
     for (const hash of batch) one.run(hash)
-    if (candidates === undefined) db.exec("INSERT INTO orphan_unnamed (hash) SELECT hash FROM chunks c WHERE NOT EXISTS (SELECT 1 FROM orphan_named n WHERE n.hash = c.hash)")
-    else db.exec("INSERT INTO orphan_named (hash) SELECT hash FROM orphan_candidates k WHERE NOT EXISTS (SELECT 1 FROM orphan_unnamed u WHERE u.hash = k.hash)")
+    db.exec("INSERT INTO orphan_named (hash) SELECT hash FROM orphan_candidates k WHERE NOT EXISTS (SELECT 1 FROM orphan_unnamed u WHERE u.hash = k.hash)")
+    if (names) {
+      const lacking = db.prepare("INSERT OR IGNORE INTO orphan_unnamed (hash) VALUES (?)")
+      for (const row of db.prepare("SELECT hash FROM chunks").iterate()) {
+        const { hash } = HashSchema.parse(row)
+        if (!names.has(hash)) lacking.run(hash)
+      }
+    }
     db.exec("COMMIT")
   } catch (error) {
     if (db.isTransaction) db.exec("ROLLBACK")

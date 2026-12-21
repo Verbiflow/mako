@@ -75,6 +75,20 @@ level 1, a working command; `test-application-lifecycle.ts` the wait, its log li
 `test-keep-awake.ts` and `test-cloud-handoffs.ts` what they leave out. The mock desk shows the sheet with
 `?mock&lifecycle=background` or `?mock&lifecycle=turn-and-background`.
 
+### What an agent started ends with its session
+
+A harness starts more than itself: MCP servers, shells, and what those start. When its process ends, whether the
+Thread is closed, unloaded after its idle window, moved, its process crashed, or the host stops for a restart, an
+update or Quit, everything it started ends too. If the host itself was killed, the next one ends it as it starts
+(`docs/providers.md`, "What a harness started ends with it"). A host's stop waits for this, so an update never leaves
+an old agent's servers behind.
+
+Three things run on, because Mako keeps them on purpose: the Thread's app (`app_start`), a command given to `wait`,
+and background work the harness reports, for which the session isn't unloaded while it runs. A command an agent
+detached itself (`nohup npm run dev &`) is reported by nobody, so it's none of these and ends with the session, after
+the idle window at the latest. The call gate tells the agent so as it starts one. An app opened through macOS for the
+person, such as an editor, stays open.
+
 ### Quitting and the menu bar
 
 The host outlives every window so agents keep working, which left a host nobody could see after ⌘Q, with no way

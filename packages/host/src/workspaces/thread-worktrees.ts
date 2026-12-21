@@ -4,6 +4,7 @@ import { createHash, randomUUID } from "node:crypto"
 import { existsSync } from "node:fs"
 import { present } from "../base/present.js"
 import { relativeInFolder, sameFolder, withinFolder } from "../base/real-folders.js"
+import { pullKey, pullRef } from "../contracts/agents.js"
 import { checkoutKey, checkoutOf, nearestCheckout, pathInside, worktreeIn, worktreePathKey } from "../contracts/worktree-paths.js"
 import { isFolder, localFolderPath } from "../base/folder-return.js"
 import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, writeFile } from "node:fs/promises"
@@ -70,6 +71,8 @@ const MAX_REMEMBERED_CARRIES = 64
  */
 const UNFINISHED_START_MS = 30 * 60_000
 const SUMMARY_SETTLE_MS = 1_000
+/** A repository whose remote refs keep moving is told of at once, then at most this often (`invalidatePulls`). */
+const PULLS_TELL_MS = 1_000
 /** A worktree whose events keep coming (an agent's own `git status` rewriting its index) is read at most this often. */
 const SUMMARY_GAP_MS = 5_000
 /**
@@ -519,7 +522,7 @@ export interface ThreadWorktreeDeps {
   workingFolders?: () => Promise<string[]>
   /** Whether a window shows pull requests now, so they're worth reading. */
   pullsVisible?: () => boolean
-  /** A repository's pull requests changed. */
+  /** The pull requests of the repository at `repoRoot` changed: said once for all the roots it goes by. */
   pullsChanged?: (repoRoot: string) => Promise<void>
   watch?: WatchBackend
   /**
@@ -576,6 +579,8 @@ export class ThreadWorktreeService {
   private readonly branchPulls = new Map<string, { at: number; heads: ReadonlySet<string>; branches: ReadonlyMap<string, string>; pulls: Promise<WorktreeBranchPull[] | null> }>()
   /** Each repository's pull requests as last read, kept past `forgetPulls`, for what a Fin's strip says (`heldPulls`). */
   private readonly pullsRead = new Map<string, WorktreeBranchPull[]>()
+  /** Each of those pull requests' state by `pullKey`, worked out when first asked for since a read (`heldPullState`). */
+  private pullStates: ReadonlyMap<string, WorktreeBranchPull["state"]> | undefined
   /** What each repository's last reading of its pull requests came to, null when GitHub couldn't answer or nobody looked. */
   private readonly pullsSaid = new Map<string, WorktreeBranchPull[] | null>()
   /** Each receipt's `untold`, read without waiting, as a turn is sent. */
@@ -1349,6 +1354,7 @@ export class ThreadWorktreeService {
         if (!this.statuses.has(path)) this.statuses.set(path, { at: held.statusAt, index: held.index, changes: Promise.resolve(held.summary.changes) })
       }
       for (const [repoRoot, pulls] of memory.pulls) if (!this.pullsRead.has(repoRoot)) this.pullsRead.set(repoRoot, pulls)
+      this.pullStates = undefined
       for (const [repoRoot, point] of memory.points) if (!this.points.has(repoRoot)) this.points.set(repoRoot, point)
     })
   }
@@ -1643,12 +1649,12 @@ export class ThreadWorktreeService {
   private async watchSummaries(worktrees: readonly ThreadWorktree[], reads: PassReads): Promise<void> {
     if (this.summaryWatchesClosed) return
     const generation = this.summaryWatchGeneration
-    const wanted = new Map<string, { gitDir: () => Promise<string | undefined>; paths: () => string[]; kind: StaleKind; markers: readonly string[]; roots: readonly string[] }>()
+    const wanted = new Map<string, { gitDir: () => Promise<string | undefined>; paths: () => string[]; kind: StaleKind; markers: readonly string[]; common: string; roots: readonly string[] }>()
     const shared = new Map<string, { paths: string[]; roots: Set<string>; branches: Set<string> }>()
     for (const worktree of worktrees) {
       const own = () => [worktree.path]
-      wanted.set(worktree.path, { gitDir: () => worktreeGitDir(worktree.path), paths: own, kind: "status", markers: HEAD_MARKER, roots: [] })
-      wanted.set(`index\0${worktree.path}`, { gitDir: () => worktreeGitDir(worktree.path), paths: own, kind: "index", markers: INDEX_MARKER, roots: [] })
+      wanted.set(worktree.path, { gitDir: () => worktreeGitDir(worktree.path), paths: own, kind: "status", markers: HEAD_MARKER, common: "", roots: [] })
+      wanted.set(`index\0${worktree.path}`, { gitDir: () => worktreeGitDir(worktree.path), paths: own, kind: "index", markers: INDEX_MARKER, common: "", roots: [] })
       const common = reads.commonDir(worktree.repoRoot)
       let group = shared.get(common)
       if (!group) shared.set(common, group = { paths: [], roots: new Set(), branches: new Set() })
@@ -1666,20 +1672,20 @@ export class ThreadWorktreeService {
       for (const [kind, markers, roots] of [["local", local, []], ["remote", remote, [...group.roots]]] as const) {
         const key = `${kind}\0${common}\0${[...markers, ...group.paths].sort().join("\0")}`
         // A ref every checkout shares changes no worktree's files: its worktrees' commits are looked at, no status read.
-        wanted.set(key, { gitDir: async () => common, paths: () => group.paths, kind: "refs", markers, roots })
+        wanted.set(key, { gitDir: async () => common, paths: () => group.paths, kind: "refs", markers, common, roots })
       }
     }
     for (const [key, watch] of this.summaryWatches) if (!wanted.has(key)) {
       this.retireWatch(watch)
       this.summaryWatches.delete(key)
     }
-    await Promise.all([...wanted].map(async ([key, { gitDir: locate, paths, kind, markers, roots }]) => {
+    await Promise.all([...wanted].map(async ([key, { gitDir: locate, paths, kind, markers, common, roots }]) => {
       if (this.summaryWatches.has(key)) return
       const gitDir = await locate()
       if (this.summaryWatchesClosed || generation !== this.summaryWatchGeneration) return
       if (!gitDir || this.summaryWatches.has(key)) return
       const invalidate = () => {
-        for (const repoRoot of roots) this.invalidatePulls(repoRoot)
+        if (roots.length) this.invalidatePulls(common, roots)
         this.summaryStale(paths(), SUMMARY_SETTLE_MS, kind)
       }
       let reachedReady = false
@@ -1740,6 +1746,8 @@ export class ThreadWorktreeService {
     this.summaryWatchGeneration++
     clearTimeout(this.summaryTimer)
     this.summaryTimer = undefined
+    for (const { timer } of this.pullsTold.values()) clearTimeout(timer)
+    this.pullsTold.clear()
     for (const watch of this.summaryWatches.values()) this.retireWatch(watch)
     this.summaryWatches.clear()
     this.summaryListener = undefined
@@ -2066,16 +2074,44 @@ export class ThreadWorktreeService {
     return (this.pullsRead.get(repoRoot) ?? []).filter((pull) => pull.branch === branch)
   }
 
+  /** How the pull request `key` names (`pullKey`) stood when the summaries last read its repository: no read of GitHub, undefined for one they don't hold. */
+  heldPullState(key: string): WorktreeBranchPull["state"] | undefined {
+    this.pullStates ??= new Map([...this.pullsRead.values()].flat().flatMap((pull) => {
+      const ref = pullRef(pull.url)
+      return ref ? [[pullKey(ref), pull.state] as const] : []
+    }))
+    return this.pullStates.get(key)
+  }
+
   private readonly pullsChanged: (repoRoot: string) => Promise<void>
   private readonly pullInvalidations = new Map<string, Promise<void>>()
+  /** Repositories told of within the last `PULLS_TELL_MS`, by their shared Git folder: what `timer` ends with, told again if more came (`again`). */
+  private readonly pullsTold = new Map<string, { timer: NodeJS.Timeout; again?: readonly string[] }>()
 
-  private invalidatePulls(repoRoot: string): void {
-    this.branchPulls.delete(repoRoot)
-    if (this.pullInvalidations.has(repoRoot)) return
-    const pending = Promise.resolve().then(() => this.pullsChanged(repoRoot)).finally(() => {
-      if (this.pullInvalidations.get(repoRoot) === pending) this.pullInvalidations.delete(repoRoot)
+  /**
+   * One repository's remote refs moved: every root it goes by here (`roots`, a checkout and each worktree others were
+   * made from) loses its pull requests, and it's told of once. A fetch writes a file for each ref it moves, in several
+   * batches, and a computer whose Threads start from each other's worktrees had 20 roots for one repository: told for
+   * each root and batch, a window read every worktree's summary 40 times in a second.
+   */
+  private invalidatePulls(common: string, roots: readonly string[]): void {
+    for (const root of roots) this.branchPulls.delete(root)
+    const told = this.pullsTold.get(common)
+    if (told) {
+      told.again = roots
+      return
+    }
+    const timer = setTimeout(() => {
+      const again = this.pullsTold.get(common)?.again
+      this.pullsTold.delete(common)
+      if (again) this.invalidatePulls(common, again)
+    }, PULLS_TELL_MS)
+    timer.unref()
+    this.pullsTold.set(common, { timer })
+    const pending = Promise.resolve().then(() => this.pullsChanged(roots[0])).finally(() => {
+      for (const root of roots) if (this.pullInvalidations.get(root) === pending) this.pullInvalidations.delete(root)
     })
-    this.pullInvalidations.set(repoRoot, pending)
+    for (const root of roots) this.pullInvalidations.set(root, pending)
     void pending.catch(() => hostWarn("git", "PR cache invalidation failed"))
   }
 
@@ -2105,6 +2141,7 @@ export class ThreadWorktreeService {
     void pulls.then((read) => {
       if (!read || this.branchPulls.get(repoRoot)?.pulls !== pulls) return
       this.pullsRead.set(repoRoot, read)
+      this.pullStates = undefined
       this.keep()
     })
     return pulls

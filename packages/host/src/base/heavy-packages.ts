@@ -23,18 +23,19 @@ const own = {
   mcpStdio: lazyPackage("@modelcontextprotocol/sdk stdio server (mako mcp)", () =>
     Promise.all([import("@modelcontextprotocol/sdk/server/mcp.js"), import("@modelcontextprotocol/sdk/server/stdio.js")])
       .then(([{ McpServer }, { StdioServerTransport }]) => ({ McpServer, StdioServerTransport }))),
-  /** MCP's client SDK on stdio, for a server on Mako's list that the host starts (`tools/mcp-proxy.ts`). */
+  /** MCP's client SDK on stdio, for the environment a server on Mako's list starts with (`tools/mcp-proxy.ts`). */
   mcpStdioClient: lazyPackage("@modelcontextprotocol/sdk stdio client", () => import("@modelcontextprotocol/sdk/client/stdio.js")),
+  /** How MCP writes and reads messages on stdio, for a server the host starts (`tools/stdio-server.ts`). */
+  mcpStdioMessages: lazyPackage("@modelcontextprotocol/sdk stdio messages", () => import("@modelcontextprotocol/sdk/shared/stdio.js")),
   /** MCP's OAuth client steps, for the person's sign-in to a server Mako serves (`tools/mcp-oauth.ts`). */
   mcpAuth: lazyPackage("@modelcontextprotocol/sdk OAuth client", () => import("@modelcontextprotocol/sdk/client/auth.js")),
   /** MCP's client SDK on every transport, for the person's servers Mako lists and calls for a harness with a tool budget (`tools/tool-overflow.ts`). */
   mcpClients: lazyPackage("@modelcontextprotocol/sdk clients", () =>
     Promise.all([
       import("@modelcontextprotocol/sdk/client/index.js"),
-      import("@modelcontextprotocol/sdk/client/stdio.js"),
       import("@modelcontextprotocol/sdk/client/streamableHttp.js"),
       import("@modelcontextprotocol/sdk/client/sse.js"),
-    ]).then(([{ Client }, { StdioClientTransport }, { StreamableHTTPClientTransport }, { SSEClientTransport }]) => ({ Client, StdioClientTransport, StreamableHTTPClientTransport, SSEClientTransport }))),
+    ]).then(([{ Client }, { StreamableHTTPClientTransport }, { SSEClientTransport }]) => ({ Client, StreamableHTTPClientTransport, SSEClientTransport }))),
   /** The keychain from this process, a native addon: see keychain.ts. */
   keyring: lazyPackage("@napi-rs/keyring", () => import("@napi-rs/keyring")),
   yaml: lazyPackage<typeof import("yaml")>("yaml", () => import("yaml")),

@@ -72,15 +72,20 @@ export class LiveEvents {
 
   /**
    * Its harness compacted or rewound its history, which may have dropped Mako's note: the next prompt carries the note
-   * whole (`controlSaid`, `noteHeard`) and an Apex's roster again (`rosterForgotten`).
+   * whole (`controlSaid`, `noteHeard`) and an Apex's roster again (`rosterForgotten`). `compacted`: it's done, and its
+   * harness's own slot stands as this process was launched with it where the harness says so, kept in the journal
+   * since the session may be unloaded before that prompt.
    */
-  private forgotNote(resident: Resident): void {
+  private forgotNote(resident: Resident, compacted = false): void {
     resident.controlSaid = undefined
     resident.pendingNote = undefined
     const control = this.access.control(resident)
-    if (!control.rosterForgotten || control.noteHeard) {
+    const at = noteTarget(resident, control, this.access.moves.generation(resident))
+    const slot = compacted ? this.access.dependencies.slotHeld?.(at.bindingId) : undefined
+    if (!control.rosterForgotten || control.noteHeard || slot) {
       const next = { ...control, rosterForgotten: true as const }
       delete next.noteHeard
+      if (slot && at.nativeId !== undefined) next.noteHeard = { ...noteHeard({ ...at, lines: slot }, at.nativeId, at.cwd), slot: true }
       resident.snapshot = { ...resident.snapshot, control: next }
     }
   }
@@ -435,7 +440,7 @@ export class LiveEvents {
     for (const update of prepared) {
       if (dispatching && update.kind === "user") continue
       // What the harness kept of its history may have dropped Mako's note.
-      if (update.kind === "event" && update.label === CONTEXT_COMPACTED) this.forgotNote(resident)
+      if (update.kind === "event" && update.label === CONTEXT_COMPACTED) this.forgotNote(resident, true)
       resident.steps?.observe(update)
       if (queueLiveUpdate(resident, update) === "full") {
         this.access.keep(resident)

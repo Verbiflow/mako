@@ -85,6 +85,20 @@ function universal(record: SkillRecord): boolean {
   return record.origins.some((origin) => origin.provider === UNIVERSAL_SKILL_PROVIDER && origin.scope === "user")
 }
 
+/**
+ * This device's skills as the account sees them, each with the folder kept here for the person, if any. One only linked
+ * into a harness's folder from elsewhere, such as a repository, is that place's, so it's as if it weren't here.
+ */
+async function keptSkills(skills: readonly SkillRecord[]): Promise<{ record: SkillRecord; folder?: string }[]> {
+  const found = await Promise.all(skills.map(async (record) => {
+    const folders = record.origins.filter((origin) => origin.scope === "user").map((origin) => dirname(origin.provenance))
+    const links = await Promise.all(folders.map((folder) => lstat(folder).then((stats) => stats.isSymbolicLink(), () => false)))
+    const folder = folders.find((_, index) => !links[index])
+    return { record, folder, linkedOnly: !folder && folders.length > 0 && folders.length === record.origins.length }
+  }))
+  return found.filter((each) => !each.linkedOnly).map(({ record, folder }) => ({ record, ...(folder && { folder }) }))
+}
+
 export class SkillAccount {
   readonly #deps: SkillAccountDeps
   /** The account's list revision this device last read or wrote; an event at or before it is already here. */
@@ -118,7 +132,8 @@ export class SkillAccount {
   }
 
   async #follow(snapshot: SkillRegistrySnapshot, outcome: Outcome): Promise<Stop | undefined> {
-    const named = new Set(snapshot.skills.map((skill) => skill.name))
+    const kept = await keptSkills(snapshot.skills)
+    const named = new Set(kept.map(({ record }) => record.name))
     const owner = this.#deps.owner?.()
     const seen = await this.#seen(owner)
     const here = snapshot.skills.filter(universal).map((record) => record.name)
@@ -126,7 +141,7 @@ export class SkillAccount {
     const account = await this.#deps.store.list()
     if (account) {
       outcome.account = account.skills.length
-      const result = await this.#account(snapshot, account, named, seen, outcome)
+      const result = await this.#account(kept, account, named, seen, outcome)
       if (!result) {
         outcome.uploaded = []
         // Another device wrote the account's list first: the next look reads it again.
@@ -148,23 +163,22 @@ export class SkillAccount {
    * The account's list brought up to this device's, and what this device lacks written; undefined when another device
    * wrote first. Answers what it wrote and what the account holds after.
    */
-  async #account(snapshot: SkillRegistrySnapshot, account: AccountSkillList, named: Set<string>, seen: Seen, outcome: Outcome): Promise<{ written: string[]; held: string[] } | undefined> {
+  async #account(kept: Awaited<ReturnType<typeof keptSkills>>, account: AccountSkillList, named: Set<string>, seen: Seen, outcome: Outcome): Promise<{ written: string[]; held: string[] } | undefined> {
     // Gone from here since the last look: the person removed it here, so it leaves the account's list.
     const removed = new Set([...seen.names].filter((name) => !named.has(name)))
     const list = new Map(account.skills.filter((skill) => !removed.has(skill.name)).map((skill) => [skill.name, skill]))
     for (const name of removed) if (account.skills.some((skill) => skill.name === name)) outcome.removed.push(name)
-    for (const record of snapshot.skills) {
+    for (const { record, folder } of kept) {
       // In the account's list, or held there once and removed by another device since: nothing to send.
       if (list.has(record.name) || seen.held?.has(record.name)) continue
-      const origin = record.origins.find((each) => each.scope === "user")
-      if (!origin) continue
+      if (!folder) continue
       if (!record.portable) {
         outcome.stays.push(`${record.name} (${record.blockReason ?? "not portable"})`)
         continue
       }
       let read: Awaited<ReturnType<typeof readSkillFolder>>
       try {
-        read = await readSkillFolder(dirname(origin.provenance), record.name, record.description)
+        read = await readSkillFolder(folder, record.name, record.description)
       } catch (error) {
         read = { stays: errorMessage({ error }) }
       }

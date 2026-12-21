@@ -21,3 +21,9 @@ and published in a file only its user can read, the handshake both ends of
 every connection prove themselves with (`connectProven`, `requireProof`), and
 locks held by an exclusively opened file. Nothing imports it off Windows' paths
 but for those few functions, and no renderer imports it at all.
+
+## Copies that don't write the bytes again
+
+`@mako/lazy/clone-file` copies a file (`cloneFile`, `cloneFileSync`) or a folder (`cloneFolder`) as a copy-on-write
+clone where the volume makes one. Node's `COPYFILE_FICLONE` only does so on Linux: on macOS it writes every byte and
+says nothing, so these start `cp -c` there for a file of 256 KB or more.

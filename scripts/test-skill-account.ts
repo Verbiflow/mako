@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { SyncAreas } from "@mako/host/base/sync-areas"
@@ -72,12 +72,28 @@ try {
   const deploy = await skillAt(mine, "deploy-prod", { "config.txt": "token = ghp_" + "a".repeat(36) + "\n" })
   const project = await skillAt(join(root, "project", ".claude", "skills"), "project-only")
   const keyed = await skillAt(mine, "signer", { "deploy.pem": "not a real key\n" })
+  const linked = join(mine, "work-only")
+  await symlink(await skillAt(join(root, "work-repository"), "work-only"), linked)
   const first = device("first", () => snapshot([]))
-  await first.follow(snapshot([record("release-notes", notes), record("deploy-prod", deploy), record("project-only", project, "workspace"), record("signer", keyed)]))
-  assert.deepEqual(list.skills.map((skill) => skill.name), ["release-notes"], "a skill with a secret, and a project's, stay")
+  await first.follow(snapshot([record("release-notes", notes), record("deploy-prod", deploy), record("project-only", project, "workspace"), record("signer", keyed), record("work-only", linked)]))
+  assert.deepEqual(list.skills.map((skill) => skill.name), ["release-notes"], "a skill with a secret, a project's, and one linked in from a repository, stay")
   assert.deepEqual(list.skills[0]!.files.map((file) => file.path), ["SKILL.md", "scripts/run.sh"])
   assert.equal(files.size, 2, "each file kept once by its SHA-256")
   console.log("ok  a user skill goes up with its files; one that holds a secret, and a project's own, stay")
+
+  // What an installer keeps in ~/.agents/skills and links into a harness's own folder goes up from the folder it keeps.
+  const installed = await skillAt(join(root, "installer", ".agents", "skills"), "installed")
+  const installedLink = join(mine, "installed")
+  await symlink(installed, installedLink)
+  const before = structuredClone({ list, files: [...files] })
+  const linkedToo = record("installed", installedLink)
+  await device("installer", () => snapshot([])).follow(snapshot([{ ...linkedToo, origins: [...linkedToo.origins, ...universalRecord("installed", installed).origins] }]))
+  assert.deepEqual(list.skills.map((skill) => skill.name), ["installed", "release-notes"], "the kept folder goes up, though a link to it was found first")
+  list = before.list
+  files.clear()
+  for (const [sha256, bytes] of before.files) files.set(sha256, bytes)
+  copied.length = 0
+  console.log("ok  a skill linked into a harness's folder goes up from the folder that keeps it, and never from a link alone")
 
   // A second Mac with none: written into ~/.agents/skills, then copied to the harness that doesn't read that folder.
   const written = join(root, "second", ".agents", "skills", "release-notes")

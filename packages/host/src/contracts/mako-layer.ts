@@ -163,6 +163,13 @@ export type LayerSupport<Via extends string> =
 export interface LayerCapabilities {
   /** Where Mako's instructions go. Never a slot that replaces the vendor's own prompt. */
   instructions: LayerSupport<"system-append" | "developer-context" | "instructions-file" | "agent-prompt">
+  /**
+   * After a compaction, every request holds the slot's text as the running process was launched with it, seen in what
+   * the harness sent (`how`, `scripts/prove-instructions-stay.ts`): Mako's note then says only what the compaction
+   * dropped. A resume alone proves nothing: Claude Code goes on with the text its session began with until it
+   * compacts, so what changed since is still said. Absent, a compaction may drop the slot too, and the note says it all.
+   */
+  instructionsStay?: { version: string; how: string }
   /** How Mako's servers reach the model, beside the person's own. Must be native: a harness without them has none of Mako's tools. */
   toolServing: LayerSupport<"in-process" | "http-mcp" | "stdio-mcp">
   /** How the Thread's environment (`applyLayerEnvironment`) reaches the commands the agent runs. */

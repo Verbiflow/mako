@@ -25,7 +25,7 @@ import { TreeWalks } from "./tree-walks.js"
 import { WorktreeRetention, WORKTREE_RETENTION_MS } from "./worktree-retention.js"
 import { SUMMARY_PASS_MS } from "./thread-worktrees.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import { onWindows } from "../base/platform.js"
+import { onMac, onWindows } from "../base/platform.js"
 import type { ThreadStore, ThreadLifecycle } from "../threads/index.js"
 import { portListening, ThreadEnvironments } from "./thread-environment.js"
 import { ThreadProcesses } from "./thread-processes.js"
@@ -49,13 +49,13 @@ export { declareRecipeApprovalMethods, RecipeApprovals } from "./recipe-approval
 import { CheckoutHeadService } from "./checkout-heads.js"
 import { PlanBuilds } from "./plan-builds.js"
 import { beginTrace, TraceRefresh } from "./app-probe.js"
-import { childHistory, childProcessReader, type DaemonRestarts, type FileHistory, type ProcessReader, type WatchBackend } from "./watch-backend.js"
+import { childProcessReader, type ProcessReader, type WatchBackend } from "./watch-backend.js"
+import { LinkWrites } from "./link-writes.js"
 import type { LiveHistory } from "./live-history.js"
 import type { WatchedTrees } from "./watched-trees.js"
 export { WatchedTrees } from "./watched-trees.js"
 export { threadArchived } from "./thread-scratch.js"
 export { DEFAULT_WORKTREE_RETENTION } from "./worktree-retention.js"
-import { WatchReadings } from "./watch-readings.js"
 import { commandEnvironment, environmentTools, registerEnvironmentTools, type EnvironmentTools } from "./environment-tools.js"
 import { registerVariableTools, type ProjectVariables, type VariableAsking } from "./project-variables.js"
 import { spareInstaller } from "./spare-install.js"
@@ -133,8 +133,8 @@ export type { HostPool } from "./pool.js"
 export { SnapshotBudget } from "./snapshot-budget.js"
 export { WorkspaceSnapshots, type CheckpointComparison } from "./snapshots.js"
 export { applyThreadEnvironment, CLOUD_MACHINE_INSTRUCTIONS, threadEnvironmentInstructions } from "./thread-environment.js"
-export { childBackend, probeDelivery, SharedWatcherChild, type FileHistory } from "./watch-backend.js"
-export { LiveHistory } from "./live-history.js"
+export { childBackend, probeDelivery, SharedWatcherChild } from "./watch-backend.js"
+export { LiveHistory, type FileHistory } from "./live-history.js"
 export { administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd } from "./file-events-service.js"
 export { childProcessReader, type ProcessReader } from "./watch-backend.js"
 export { ViewHints, declareViewHints } from "./view-hints.js"
@@ -146,16 +146,10 @@ export { MovePlanSchema, MoveRefused, resumeMove, rewriteInPlace, type InPlaceFi
 
 /** A long quiet, not a short timer: a stopped app keeps its files and data, and restarting it for nothing costs more than it frees. */
 const THREAD_APP_IDLE_MS = 6 * 60 * 60 * 1000
-/**
- * The checkpoints' history child stays this long without an ask while a turn may come soon (`WorkspacesDeps.turnsNear`):
- * the next turn usually comes within it, and a child started for a turn's mark could take longer than the checkpoint
- * waits for history (`CHECKPOINT_HISTORY_MS`): 60 to 90 ms on an idle Mac against 1 ms from a child that's up, and
- * seconds on a loaded one. It is 25 MB held; with no window and no agent at work it goes as the other children do.
- */
-const CHECKPOINT_HISTORY_IDLE_MS = 15 * 60_000
-
 /** Worktrees, spares, checkouts, recipes, and each Thread's apps and their processes. */
 export interface Workspaces {
+  /** What the live watches heard, for checkpoints; none on a Mac, where each looks at the working tree itself. */
+  liveHistory: LiveHistory | undefined
   checkoutHeads: CheckoutHeadService
   planBuilds: PlanBuilds
   /** Each Thread's values and data folder; beside the Thread store, so a Thread keeps one whichever host starts its agents. */
@@ -190,15 +184,6 @@ export interface Workspaces {
   whoseApp(app: AppKey): string | undefined
   /** The Worktree Thread an app belongs to, for the Room. */
   appOwner(app: AppKey): { id: string; title: string } | undefined
-  /** What changed on disk while apps ran, for their probes; FSEvents keeps that history, so macOS only. */
-  fileHistory: ReturnType<typeof childHistory>
-  /**
-   * The same history, read for turns' checkpoints alone, in a child of their own that stays up between turns
-   * (`CHECKPOINT_HISTORY_IDLE_MS`): a read holds parcel's FSEvents lock in its child, and behind the journal's and the
-   * probes' reads from marks hours back a turn's mark or read waited seconds, past the checkpoint's wait for history.
-   * So it shares no child with `fileHistory`, whose reads are those.
-   */
-  checkpointHistory: FileHistory
   close(): Promise<void>
 }
 
@@ -217,11 +202,6 @@ interface WorkspacesDeps {
   jobs: HostJobs
   /** On while a client is subscribed: the summaries' own pass runs only for someone who'd hear it. */
   subscribed?: JobDemand
-  /**
-   * On while a turn may come soon: a client is subscribed or agents work here. The checkpoints' history child is kept
-   * between turns only then (`CHECKPOINT_HISTORY_IDLE_MS`); without it, always.
-   */
-  turnsNear?: JobDemand
   emit(event: HostEvent): void
   /** What holds a worktree: its conversations and terminals, as a person would name them. */
   inUse(path: string): Promise<string[]>
@@ -242,15 +222,11 @@ interface WorkspacesDeps {
   cleanup(path: string): Promise<string | undefined> | undefined
   /** Who changed what, once the journal is open: a move into a worktree takes only the Thread's own lines. */
   ledger?: () => MoveLedger | undefined
-  /** What the file system's history reads cost, for Diagnostics. */
-  watchReadings?: WatchReadings
   /** Every native and tree watch shares this host-owned child. */
   watch: WatchBackend
   /** The folders the host's tree watches hear, for the worktrees' summaries to take their file events from. */
   trees?: WatchedTrees
-  /** When fseventsd started over, so a read of history across it is reported lost. */
-  daemonRestarts?: DaemonRestarts
-  /** Where the system keeps no journal of file changes (no FSEvents), what the host's live watches heard, for checkpoints. */
+  /** Anywhere but a Mac, what the host's live watches heard, for checkpoints (`LiveHistory`). */
   liveHistory?: LiveHistory
   /** The host's probe child (`childProcessReader`), which reads the apps' processes too; one of its own without it. */
   probes?: ProcessReader
@@ -303,8 +279,6 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       },
     }, recipesRoot: recipes, where: deps.where, recipes: deps.recipes, ...(deps.approvals && { approvals: deps.approvals }), ...(deps.variables && { variables: deps.variables }) })
     : null
-  const fileHistory = childHistory(undefined, deps.watchReadings, deps.daemonRestarts)
-  const checkpointHistory = deps.liveHistory ?? childHistory(undefined, new WatchReadings((message, fields) => hostLog("checkpoints", message, fields)), deps.daemonRestarts, deps.turnsNear ? undefined : CHECKPOINT_HISTORY_IDLE_MS, { role: "checkpoints", ...(deps.turnsNear && { kept: { idleMs: CHECKPOINT_HISTORY_IDLE_MS, while: deps.turnsNear } }) })
   const whoseApp = (app: AppKey): string | undefined => {
     const thread = ThreadIdSchema.safeParse(app)
     if (thread.success) {
@@ -327,7 +301,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
         root: join(shared, "thread-environments"),
         listening: portListening,
         whose: whoseApp,
-        cameUp: (folder, at) => beginTrace(folder, at, fileHistory),
+        cameUp: (folder, at) => beginTrace(folder, at),
         // `ps` in a child of its own, for the sampler's looks (`ThreadAppSampler`), so its spawn leaves the loop, and
         // the matching of its rows to the apps' runs with it (`readMembers`).
         readTable: () => reader.table(),
@@ -567,8 +541,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     approvals: deps.approvals,
     whoseApp,
     appOwner,
-    fileHistory,
-    checkpointHistory,
+    liveHistory: deps.liveHistory,
     close: async () => {
       retention?.close()
       scratch?.close()
@@ -606,7 +579,8 @@ interface WorkspaceMoversDeps {
   pullOpened?(conversationId: string, pull: PullRequest, root: string): void
   appChanged?: () => void
   outputChanged?: (fields: string[]) => void
-  watchOutputs?: WatchBackend
+  /** The host's live file watches: an app's output files, and what is written through a checkout's links. */
+  watch?: WatchBackend
   /** Connected windows, excluding observers, which may own app sampling demand. */
   windowStream?: (client: string) => string | undefined
   /**
@@ -734,7 +708,7 @@ export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers 
     hasSecret: deps.hasSecret,
     recipes: deps.recipes,
     whose: workspaces.whoseApp,
-    history: workspaces.fileHistory,
+    ...(onMac() && deps.watch && { linkWrites: new LinkWrites(deps.watch) }),
     owner: workspaces.appOwner,
   }) : undefined
   // One look at every app for every window, pushed when it changes, with the trace and each running copy's memory peak
@@ -760,9 +734,9 @@ export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers 
       deps.appChanged?.()
     },
   }) : undefined
-  const outputHints = sampler && processes && deps.watchOutputs ? new AppOutputHints({
+  const outputHints = sampler && processes && deps.watch ? new AppOutputHints({
     wanted: () => sampler.outputWanted(),
-    watch: (app, listener) => processes.watchOutputFiles(app, deps.watchOutputs!, listener),
+    watch: (app, listener) => processes.watchOutputFiles(app, deps.watch!, listener),
     changed: fields => deps.outputChanged?.(fields),
     warn: message => deps.warn(message, {}),
   }) : undefined

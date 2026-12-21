@@ -24,32 +24,25 @@ watches everywhere else, and in a checkout whose helper isn't built (`npm run
 build:electron` builds it). The host's probes (`ps`, `lsof`, the
 process table: `childProcessReader`) run in the same child
 (`SharedWatcherChild`), which runs while either holds it: they had a child of
-their own, 30 to 60 MB on a Mac. A probe takes no part in parcel's lock, so
-sharing costs the watches nothing; a probe that runs out of time fails alone
+their own, 30 to 60 MB on a Mac. A probe that runs out of time fails alone
 and leaves the child to the watches, whose canary restarts one that's stuck.
 On a Mac the child also answers the attribution writer itself
 (`workspaces/writer-port-server.ts`, `attribution/watcher-port.ts`). The
-writer runs off the host's thread, but its watches and its reads of FSEvents
-history were relayed over it, and a busy host answered a read after up to
-29 s. The writer now listens on a socket in a private temporary folder; the
+writer runs off the host's thread, but its watches were relayed over it, and a
+busy host held them back. The writer now listens on a socket in a private temporary folder; the
 host passes the child its address and a token (`ChildWatchBackend.serve`), once,
 and the child connects. The host is told only which trees are watched there
 (`WatchedTrees` still covers them) and never hears their events. A child that
-ends is started again by the host, connects again, and the writer catches up on
-what it missed from history. If none connects in 30 s, the watches go through
-the host as before. With the host's thread held 2 s at a time, a read of history
-takes 0.15 s instead of 2 s, and an edit is heard in 14 ms
-(`scripts/bench-writer-port.ts`). Elsewhere there is no such history, only what
-the host's own watches heard (`LiveHistory`), so everything stays with the host.
+ends is started again by the host, connects again, and the writer looks at
+its checkouts for what it missed. If none connects in 30 s, the watches go through
+the host as before. With the host's thread held 2 s at a time, an edit is
+heard in 14 ms (`scripts/bench-writer-port.ts`). Elsewhere checkpoints follow
+what the host's own watches heard (`LiveHistory`), so everything stays with the
+host.
 Every watcher child starts with a 2 MB young generation
 (`HELPER_YOUNG_GENERATION`): a probe's output is a third of a megabyte of
 garbage, and at V8's own sizes the child kept 160 MB of it.
-Reads of history stay in children of their own (`childHistory`, one for
-history and one for turns' checkpoints): a read holds parcel's lock until the
-system has replayed it, which would hold every subscribe behind it, and a
-stuck one is ended by ending its child. Each goes after half a minute
-unused, the checkpoints' after 15 minutes while turns may run, so a turn's
-mark doesn't wait for a child to start. The canary calls
+The canary calls
 delivery silent only after 30 s with nothing heard, and reports how late beats
 arrive otherwise: a degraded fseventsd delivers in batches, seconds apart,
 with nothing lost. That is a fault, not a busy Mac. One a month up held 24 GB
@@ -60,28 +53,36 @@ it stayed there through three times the traffic. A silence makes every watch pol
 tracker catches a root up on lost events at once after a quiet while, then 2 s
 after the last, doubling to 10 minutes while losses keep coming; roots take
 turns, and each next rescan rests 19 times as long as the last ran. Catching up
-reads what changed under the root from the system's history since a position a
-minute or two old, by when everything before it had been heard, and looks at
-those files alone; it's a rescan of every file only where the history lost
-events too or no such position is known (`LaptopTracker.catchUp`). A watch
+is a look at every file's stat, which reads only the changed ones: 386 ms at the
+median over three days of one person's checkouts. A watch
 polling because delivery went silent is caught up once, when it listens
 again. A canary later than 5 s tells every watch it's `late`, and each also
 polls every 15 s (`CALM_POLL_MS`): an fseventsd that far behind was seen
 holding one stream's events back for minutes. A change heard as late as the
 canary measures is still dated by its
 modification time, and calls are kept that much longer for it to reach
-(`TrackerOptions.deliveryLagMs`). History reads leave Mako's own folders to fseventsd (`exclude`, at most
-eight inside a root).
+(`TrackerOptions.deliveryLagMs`).
 
-A read of the history is dear, and what it costs has nothing to do with what is asked for. FSEvents keeps the whole
-disk's changes in compressed logs, and fseventsd unpacks every one since the mark for each read: a core for 3 s per 20
-million events, which a Mac at work makes in half an hour to two hours. On 2026-12-21 eight checkouts asleep for days were
-asked about as Mako started, and each read ran for 8 to 10 minutes, on after the asker had given up. So the watcher child,
-which every read goes through, answers `lost` at once for a mark more than `HISTORY_EVENTS_MAX` events back
-(`tooFarBack`), runs two reads at a time (`READS_AT_ONCE`) and ends one after 10 s (`HISTORY_READ_MS`; the helper's `X`
-request closes the stream, and fseventsd stops with it). Whoever asked then looks at the files themselves. Turns that
-checkpoint together share a read from the oldest of their marks, and one too far back is left out of it. `app_status`
-reads on from its last look at what an app wrote through links, not from the app's start.
+Mako never asks macOS what changed in the past. FSEvents can replay a folder's history since a position, but its price
+has nothing to do with what is asked for: it keeps the whole disk's changes in compressed logs, and fseventsd unpacks
+every one since the position for each folder asked about, a core for 3 s per 20 million events, which a Mac at work makes
+in half an hour to two hours. Mako did that until 2026-12-21, for the journal, turns' checkpoints, moves, and every two
+minutes about ten folders for each running app. That was 58 to 78 reads in 15 minutes on one person's Mac, 80% of which
+found nothing, and on the day it was removed they had taken 81 minutes. Other agent apps and editors only listen for
+live changes, and nothing here needed more:
+
+- the journal looks at a checkout's files when its watch lost events or its root wakes;
+- a checkpoint on a Mac reads the working tree with Git each time. In 16 turns in a clone of this repository, following
+  the history saved 90 ms at a turn's start and cost 170 ms at its end, and a history that didn't answer in half a second
+  had been waited for by one checkpoint in six;
+- `app_probe` compares modification times and adds what the app holds open. Nothing looks at an app's folders unless it's
+  asked (`TraceRefresh`);
+- what an app writes through a worktree's links is heard by a live watch of each linked folder while it runs
+  (`workspaces/link-writes.ts`);
+- a move captures the checkout again at its hand-over, which reads the index and the files' stat when nothing changed.
+
+A cost like this doesn't show in Mako's own processes: it's fseventsd's CPU, and every program's file events wait behind it.
+`LiveHistory`, on Linux and Windows, isn't this: it's a list of what live watches heard, and reading it costs nothing.
 
 `WatchReadings` counts all of it and logs each change of
 state under `watch`; Settings › Maintenance shows it as Mako's footprint
@@ -111,7 +112,7 @@ midnight, kept in `<data root>/file-events/notice.json` for every window and
 the next host, and only a reading twice as bad, or degraded for a new reason,
 says it again. A restart answers its episode the same way. A sample every 15 minutes, and at each change of
 state or daemon, keeps memory, lag and what Mako did since (watches and
-streams, watcher starts, history reads, turns running, wakes) in
+streams, watcher starts, turns running, wakes) in
 `<data root>/file-events/fseventsd.jsonl` for a week. Degraded, the desk says
 so in a card floating under the title bar (`FileEventsNotice`, with the host's
 link and update notices in `app-shell.tsx`'s `data-window-notices`: in the
@@ -128,14 +129,11 @@ to the person. Mako copies it into its crash-report folder as
 `com.apple.fseventsd.client.<pid>` threads: who subscribed, gone or not) and
 `summary.json` (the zones' allocation counts, before and after, the day's
 samples), starts the watcher child over (`recover`: every watch hears
-`dropped` and rescans) and ends history reads under way, and measures
+`dropped` and rescans), and measures
 delivery again with a probe (`probeDelivery`, five beats in a child of its
-own). A new fseventsd pid, from Mako's restart or anyone's, is a restart: a
-history read whose mark is from before one reports every root `lost`
-(`DaemonRestarts`), and app proofs say links weren't checked rather than
-passing. A history read waits for its sentinel with replays spaced from 20 ms
-doubling to 500 ms: each replay is a stream fseventsd registers, and at a
-steady 20 ms a daemon 2.6 s behind was asked 130 times a read.
+own). A new fseventsd pid, from Mako's restart or anyone's, is a restart: every
+watch starts over, and an app proof under way says links weren't checked rather
+than passing.
 `scripts/test-file-events-service.ts` covers it against fakes, and
 `test-watch-backend.ts` through a real child whose canary is held 400 ms
 late. Tests that start apps reap them in `finally` and on a signal

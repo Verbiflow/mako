@@ -5,11 +5,11 @@ import { followHostLog, hostLog } from "../base/host-log.js"
 import { exitWhenStopped } from "../base/worker-stop.js"
 import { openWriter } from "./writer-runtime.js"
 import { Git, locate } from "@mako/git"
-import { gitRepository, type SystemHistory } from "./ports.js"
+import { gitRepository } from "./ports.js"
 import { kept } from "../base/path-style.js"
 import { WatcherPort } from "./watcher-port.js"
 import { CatalogPort } from "./catalog-port.js"
-import { applyContextChange, ToWriterSchema, WriterContextChangeSchema, WriterBooleanSchema, WriterVoidSchema, WriterHistoryMarkSchema, WriterHistorySchema, WriterChildrenSchema, WriterThreadSchema, type WriterHostReply, type ToWriter, type FromWriter, type WriterHostRequest, type WriterPorts, type WriterContext, type HeldContext } from "./writer-protocol.js"
+import { applyContextChange, ToWriterSchema, WriterContextChangeSchema, WriterBooleanSchema, WriterVoidSchema, WriterChildrenSchema, WriterThreadSchema, type WriterHostReply, type ToWriter, type FromWriter, type WriterHostRequest, type WriterPorts, type WriterContext, type HeldContext } from "./writer-protocol.js"
 
 interface WriterExecution { next: number; lag: number; closed: boolean; watcher?: WatcherPort; catalog?: CatalogPort; opening?: ReturnType<typeof openWriter>; stopping?: Promise<void> }
 /** The host's context as held here, and the ask for it under way. */
@@ -218,14 +218,6 @@ async function main(): Promise<void> {
         // Held before the first flush needs it, which would otherwise wait on a busy host.
         void refreshContext().catch(() => {})
         heads.on = settings.heads
-        if (settings.history) {
-          const host: SystemHistory = {
-            mark: () => ask({ kind: "history-mark" }, WriterHistoryMarkSchema),
-            since: (mark, roots, options) => ask({ kind: "history-since", mark, roots: [...roots], options: options ? { exclude: options.exclude ? [...options.exclude] : undefined } : undefined }, WriterHistorySchema),
-          }
-          const own = () => state.watcher?.history() ?? host
-          ports.history = { mark: () => own().mark(), since: (...asked) => own().since(...asked) }
-        }
         if (settings.children) {
           const host = { children: (path: string) => ask({ kind: "children", path }, WriterChildrenSchema), open: (path: string) => ask({ kind: "open", path }, WriterThreadSchema) }
           ports.children = state.catalog = new CatalogPort(() => context.held.context.reader, host)

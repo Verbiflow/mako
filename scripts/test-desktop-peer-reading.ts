@@ -519,7 +519,7 @@ async function pair(t: TestContext, count = 1, options: {
     listedFins: () => events.flatMap(event => event.type === "live-listed" ?
       decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).summaries : [])
       .filter(item => item.session.id === row.conversation).at(-1)?.fins?.length,
-    routes: () => readFile(join(root, windows, "conversations.json"), "utf8"),
+    routes: async () => (await Promise.all(["conversations.json", "fin-routes.json"].map((name) => readFile(join(root, windows, name), "utf8").catch(() => "")))).join("\n"),
     restart: async () => {
       await router.dispose()
       router = await launch(windows)

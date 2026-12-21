@@ -91,7 +91,12 @@ const decision = { question: "Merge it?", on: "lead" as const, ask: { kind: "rep
 // What the model reads of a list: clock readings in words, repeats gone, every question and pull request kept.
 {
   const title = "The Apex's own title"
-  const asking = strip(1, { kind: "ended", outcome: "done", decision }, 3 * HOUR, { title, idleFor: 3 * 3600, pendingQuestions: 2, model: "claude-opus-5-5", runsOn: "Opus 5.5 · High", changedAt: now - 3 * HOUR })
+  const asking = strip(1, { kind: "ended", outcome: "done", decision }, 3 * HOUR, { title, said: { owner: 3, seq: 7 }, openPRs: [
+    { repository: "acme/app", number: 371, url: "https://github.com/Acme/app/pull/371", state: "open" },
+    { repository: "acme/app", number: 372, url: "https://github.com/acme/app/pull/372", state: "draft" },
+    { repository: "acme/app", number: 9, url: "https://git.example.com/acme/app/pull/9", state: "open" },
+    { number: 12, state: "reported" },
+  ], idleFor: 3 * 3600, pendingQuestions: 2, model: "claude-opus-5-5", runsOn: "Opus 5.5 · High", changedAt: now - 3 * HOUR })
   const working = strip(2, { kind: "working", step: "Building" }, 0, { title })
   const text = JSON.stringify(compactAnswer("agents_list", { children: [asking, working], tree: { running: 1, started: 2 }, mark: "x:1" }, now))
   const read = z.object({ children: z.array(z.record(z.string(), z.json())), mark: z.string() }).parse(JSON.parse(text))
@@ -100,7 +105,8 @@ const decision = { question: "Merge it?", on: "lead" as const, ask: { kind: "rep
   assert.equal(row!["idle"], "3h")
   assert.deepEqual(row!["report"], { status: "done", line: LINE, ago: "3h" })
   for (const gone of ["idleFor", "startedAt", "changedAt", "origin", "title", "model"]) assert.ok(!(gone in row!), `${gone} is left out`)
-  assert.deepEqual(row!["openPRs"], asking.openPRs, "every pull request fact stays")
+  assert.deepEqual([row!["openPRs"], row!["reportedPRs"]], [["acme/app#371", "acme/app#372 (draft)", "https://git.example.com/acme/app/pull/9"], ["#12"]], "every pull request, in the form a tool takes")
+  assert.ok(!("said" in row!), "a device's own count says nothing to a model")
   assert.equal(row!["pendingQuestions"], 2)
   assert.deepEqual(row!["state"], asking.state, "the decision stays whole")
   assert.equal(row!["runsOn"], "Opus 5.5 · High")

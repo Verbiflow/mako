@@ -233,6 +233,7 @@ export interface WorldOptions {
   later?: AgentsDeps["later"]
   /** The pull requests the host last read for a worktree's branch (`AgentsDeps.heldPulls`). */
   heldPulls?: AgentsDeps["heldPulls"]
+  heldPullState?: AgentsDeps["heldPullState"]
   /** The engine's clock (`AgentsDeps.now`), for a case that needs two moments to read the same. */
   now?: () => number
   /** Repo-relative files a Fin changed (e.g. git status in its worktree). */
@@ -541,6 +542,7 @@ export class AgentsWorld {
       ...(this.options.collideMs !== undefined && { collideMs: this.options.collideMs }),
       ...(this.options.later && { later: this.options.later }),
       ...(this.options.heldPulls && { heldPulls: this.options.heldPulls }),
+      ...(this.options.heldPullState && { heldPullState: this.options.heldPullState }),
       ...(this.options.restoreWorktree && { restoreWorktree: (conversation: string) => {
         const cwd = live.session(conversation)?.cwd
         return cwd === undefined || existsSync(cwd) ? undefined : this.options.restoreWorktree?.(conversation, cwd)

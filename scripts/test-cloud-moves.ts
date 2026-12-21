@@ -1172,8 +1172,8 @@ try {
     assert.equal((await granted.moves.move(granted.conversation, move())).kind, "moved", "a private one the App reads moves")
   }
 
-  // After the release, a checkout the file system's history heard nothing of since it went ahead isn't read by Git
-  // again; one it heard a change in, or lost events for, is.
+  // The checkout is looked at again just before the release and after it, so nothing written meanwhile is left behind. One
+  // that didn't change is the bytes that went ahead: they're sent once, and its carry is made once.
   {
     let reads = 0
     let carries = 0
@@ -1184,24 +1184,10 @@ try {
       if (options.args.includes("update-index") && options.args.includes("--index-info")) carries++
       return run(options)
     }
-    const history = (heard: { paths: string[]; lost: string[] }) => ({ mark: async () => ({ id: "1", at: "1" }), since: async () => ({ ...heard }) })
-    for (const [name, heard, after] of [["quiet-untouched", { paths: [], lost: [] }, 0], ["quiet-heard", { paths: ["/somewhere/a.txt"], lost: [] }, 1], ["quiet-lost", { paths: [], lost: ["/somewhere"] }, 1]] as const) {
-      const s = setup(name, { make: (base) => ({ ...base, git: counted, fileHistory: () => history({ paths: [...heard.paths], lost: [...heard.lost] }) }) })
-      assert.equal((await s.moves.move(s.conversation, move())).kind, "moved", name)
-      assert.ok(reads >= 1, `${name}: read ahead`)
-      // Heard or lost: read again before the release (the change goes ahead) and after it.
-      if (after === 0) assert.equal(reads, 1, `${name}: not read again before or after the release`)
-      if (after === 0) assert.equal(carries, 1, `${name}: its carry made once, ahead, and not again`)
-      else assert.equal(reads, 3, `${name}: read again before and after the release`)
-      reads = 0
-      carries = 0
-    }
-    // A history that doesn't answer (fseventsd minutes behind) is waited on half a second, then Git reads it.
-    const stuck = setup("quiet-stuck", { make: (base) => ({ ...base, git: counted, fileHistory: () => ({ mark: async () => ({ id: "1", at: "1" }), since: () => new Promise<never>(() => undefined) }) }) })
-    const began = Date.now()
-    assert.equal((await stuck.moves.move(stuck.conversation, move())).kind, "moved", "quiet-stuck")
-    assert.equal(reads, 3, "quiet-stuck: read again before and after the release")
-    assert.ok(Date.now() - began < 30_000, "and the move didn't wait on the history")
+    const s = setup("unchanged", { make: (base) => ({ ...base, git: counted }) })
+    assert.equal((await s.moves.move(s.conversation, move())).kind, "moved")
+    assert.equal(reads, 3, "looked at ahead, before the release and after it")
+    assert.equal(carries, 1, "its carry made once, ahead, and not again")
   }
 
   // A Thread in a tree of agents moves only when that wouldn't cut the tree (`treeCut`). A Fin stays where its Apex is,

@@ -271,7 +271,8 @@ console.log("ready without a process hold");
     await new Promise(resolve => setImmediate(resolve))
     assert.equal(invalidations, 1, "late events from the lost proxy cannot invalidate its replacement")
     fresh.listener.events([])
-    await new Promise(resolve => setImmediate(resolve))
+    // Told at once a moment ago, so this one is told when that second is over.
+    for (const deadline = performance.now() + 5_000; invalidations < 2 && performance.now() < deadline;) await new Promise(resolve => setTimeout(resolve, 25))
     assert.equal(invalidations, 2, "the replacement still follows remote refs")
     await terminal.closeSummaries()
     assert.ok(streams.every(stream => stream.releases === 1), "every acquired proxy is released once")

@@ -14,8 +14,7 @@ import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { parseArgs } from "node:util"
 import { Git, type RunOptions } from "@mako/git"
-import type { HistoryMark } from "@mako/host/contracts/watcher-child"
-import type { FileHistory, HistoryOptions } from "@mako/host/workspaces/watch-backend"
+import type { FileHistory } from "@mako/host/workspaces/live-history"
 import { WorkspaceSnapshots } from "@mako/host/workspaces/snapshots"
 
 const { values } = parseArgs({
@@ -80,10 +79,11 @@ try {
   const heard: { at: number; path: string }[] = []
   let count = 0
   const history: FileHistory = {
-    mark: async (): Promise<HistoryMark> => ({ id: String(count), at: String(BigInt(Date.now()) * 1_000_000n) }),
-    since: async (mark: HistoryMark, roots: readonly string[], options?: HistoryOptions) => {
+    mark: () => count,
+    follow: () => {},
+    since: async (mark, roots, options) => {
       const inside = (path: string, folder: string) => path === folder || path.startsWith(`${folder}/`)
-      const changed = heard.filter((change) => change.at > Number(mark.id) && roots.some((each) => inside(change.path, each)) && !options?.exclude?.some((folder) => inside(change.path, folder)))
+      const changed = heard.filter((change) => change.at > mark && roots.some((each) => inside(change.path, each)) && !options?.exclude?.some((folder) => inside(change.path, folder)))
       return { paths: [...new Set(changed.map((change) => change.path))], lost: [] }
     },
   }

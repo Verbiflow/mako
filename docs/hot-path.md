@@ -423,10 +423,11 @@ beside the person's own hooks, plugins or process MCP servers, the usual case)
 held its prompt until the capture held the workspace, up to 10 s: about 80% of
 a warm Codex send and most of a new worktree's 6 s first send.
 
-The capture is usually the last checkpoint again: when the file history says
-nothing changed since, HEAD is where it was and the index stages the same, the
-turn's `before` is the previous turn's `after` (`WorkspaceSnapshots.sinceLast`).
-Otherwise it reads what changed. How the result is judged depends on what can
+Anywhere but a Mac the capture is usually the last checkpoint again: when the
+live watches heard nothing change since, HEAD is where it was and the index
+stages the same, the turn's `before` is the previous turn's `after`
+(`WorkspaceSnapshots.sinceLast`). Otherwise it reads what changed. On a Mac it
+reads the working tree with Git each time (`docs/access-and-steering.md`). How the result is judged depends on what can
 hold the agent (`LiveCheckpoints.begin`, which the `gate` stage names):
 
 - `held`: the harness asks Mako before each tool that may write

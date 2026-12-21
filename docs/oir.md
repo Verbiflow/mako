@@ -66,8 +66,12 @@ When two layers disagree, the earlier one wins. Then fix the later one so it sto
 Before each ordinary prompt, Mako compares the current blocks, including the project text it supplies, with the
 last answered turn. A fresh append or instructions file counts once for the identical blocks it carried. On a
 load or native fork the harness may retain an older prompt, so a new launch configuration alone cannot settle
-that comparison. A portable child starts with its own opening. A changed line goes ahead of the message, a
-removed rule replaces the note, and an unchanged turn adds no standing text. The skill list names guides the
+that comparison: Claude Code resumes with the append its session began with, whatever the new process was given. A
+compaction settles it where the harness's layer says the slot stands after one (`instructionsStay`: Claude Code,
+OpenCode and Antigravity, by `scripts/prove-instructions-stay.ts`). The journal then keeps what the running launch put
+in the slot (`noteHeard`, `slot`), and the next note says only the rest, in a later process too. Before 2026-12-21 it
+said everything again, and in 153 of 153 such notes nearly half was already in the system prompt. A portable child starts with its own opening. A changed line goes ahead of the message, a removed
+rule replaces the note, and an unchanged turn adds no standing text. The skill list names guides the
 harness doesn't load. `skill read` looks up the current guide when asked. Provider-owned files and skills remain
 under the provider's control.
 

@@ -1,24 +1,17 @@
 import { createConnection, type Socket } from "node:net"
 import { LineAssembler } from "@mako/sessions/line-assembler"
-import { CALM_POLL_MS, SLOW_DELIVERY_MS, type DaemonSeen, type HistoryMark, type HistoryRead, type PortAddress, type Served, type WatcherReply, type WatcherRequest } from "../contracts/watcher-child.js"
+import { CALM_POLL_MS, SLOW_DELIVERY_MS, type PortAddress, type Served, type WatcherReply, type WatcherRequest } from "../contracts/watcher-child.js"
 import { PortRequestSchema, type PortReply, type PortRequest } from "../contracts/watcher-port.js"
-import { parseTable } from "../base/process-table.js"
 import { watchOutsideGitDir } from "./git-dir-watch.js"
 import { watchTree } from "./tree-watcher.js"
 import type { WatchBackend, WatchListener, WatchSubscription } from "./watch-backend.js"
 
 type Subscribing = Extract<WatcherRequest, { t: "sub" | "unsub" }>
 
-/** What the watcher child lends the writer's port: its own watches, its history where the Mac helper reads it, and its line to the host. */
+/** What the watcher child lends the writer's port: its own watches and its line to the host. */
 interface WatcherChild {
   ask(request: Subscribing): void
   tell(message: Served): void
-  history?: {
-    mark(): Promise<HistoryMark>
-    since(mark: HistoryMark, roots: readonly string[], exclude: readonly string[]): Promise<HistoryRead>
-  }
-  /** Every process, as `ps` prints it. */
-  processes(): Promise<string>
 }
 
 /** Past this many paths in one delivery the host is told only how many, as `WatchedTrees` takes more for "anything under the root". */
@@ -123,42 +116,6 @@ class LocalWatches {
   }
 }
 
-/** When fseventsd last started over, as the host knew it and as this child sees since: a read across it may miss what the daemon held but hadn't written. */
-class Daemon {
-  private pid: number | undefined
-  private readonly restarts: number[]
-  private readonly processes: () => Promise<string>
-
-  constructor(seen: DaemonSeen, processes: () => Promise<string>) {
-    this.pid = seen.pid
-    this.restarts = [...seen.restarts]
-    this.processes = processes
-  }
-
-  async restartedSince(ms: number): Promise<boolean> {
-    if (this.pid === undefined) await this.find()
-    else if (!alive(this.pid)) {
-      this.restarts.push(Date.now())
-      await this.find()
-    }
-    return this.restarts.some((at) => at > ms)
-  }
-
-  private async find(): Promise<void> {
-    this.pid = parseTable(await this.processes().catch(() => "")).find((row) => /(^|\/)fseventsd(\s|$)/.test(row.command))?.pid
-  }
-}
-
-/** Whether a process runs, another user's too: only its absence says it's gone. */
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0)
-    return true
-  } catch (error) {
-    return error instanceof Error && "code" in error && error.code === "EPERM"
-  }
-}
-
 /** The child's end of the writer's port (`contracts/watcher-port.ts`), dialled when the host says where, and again whenever it closes, until the host takes it back. */
 export class WriterPortServer {
   private readonly child: WatcherChild
@@ -172,14 +129,13 @@ export class WriterPortServer {
     this.watches = new LocalWatches(child)
   }
 
-  serve(id: number, at: PortAddress, seen: DaemonSeen): void {
+  serve(id: number, at: PortAddress): void {
     this.unserve(id)
-    const daemon = new Daemon(seen, this.child.processes)
     let stopped = false
     let redial: NodeJS.Timeout | undefined
     let link: Link | undefined
     const dial = () => {
-      link = new Link(createConnection(at.address), at.token, { child: this.child, backend: this.watches.backend, daemon, lagMs: this.lagMs }, () => {
+      link = new Link(createConnection(at.address), at.token, { child: this.child, backend: this.watches.backend, lagMs: this.lagMs }, () => {
         if (link) this.links.delete(link)
         if (!stopped) redial = setTimeout(dial, REDIAL_MS)
       })
@@ -211,7 +167,6 @@ export class WriterPortServer {
 interface Lent {
   child: WatcherChild
   backend: LocalWatches["backend"]
-  daemon: Daemon
   lagMs: number
 }
 
@@ -226,7 +181,7 @@ class Link {
     this.socket = socket
     this.lent = lent
     socket.once("connect", () => {
-      this.say({ t: "hello", token, history: lent.child.history !== undefined })
+      this.say({ t: "hello", token })
       if (lent.lagMs) this.say({ t: "lag", lagMs: lent.lagMs })
     })
     socket.on("data", (chunk: Buffer) => {
@@ -258,7 +213,6 @@ class Link {
 
   private async answer(asked: PortRequest): Promise<void> {
     const { id } = asked
-    const { history } = this.lent.child
     switch (asked.t) {
       case "tree":
         return this.tree(id, asked.root)
@@ -273,18 +227,6 @@ class Link {
         this.open.delete(id)
         end?.()
         return
-      }
-      case "mark":
-        if (!history) throw new Error("No history here")
-        return this.say({ t: "marked", id, mark: await history.mark() })
-      case "since": {
-        if (!history) throw new Error("No history here")
-        const started = performance.now()
-        const found = await history.since(asked.mark, asked.roots, asked.exclude)
-        const { caughtUpMs, readMs } = found
-        this.lent.child.tell({ t: "served", what: "history", ms: performance.now() - started, paths: found.paths.length, ...(caughtUpMs !== undefined && { caughtUpMs }), ...(readMs !== undefined && { readMs }) })
-        const crossed = await this.lent.daemon.restartedSince(Number(BigInt(asked.mark.at) / 1_000_000n))
-        return this.say({ t: "history", id, ...found, ...(crossed && { lost: asked.roots }) })
       }
     }
   }

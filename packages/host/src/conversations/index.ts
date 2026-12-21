@@ -91,6 +91,7 @@ export { deviceNamed } from "./agent-places.js"
 import { MachineCloudFins } from "./machine-cloud-fins.js"
 export { ApiRunStarts, boundTreeOf, declareApiRunMethods, turnKey } from "./api-runs.js"
 export { RunLogs, RunLogStore, RUN_LOG_IDLE_MS, type RunLogPorts } from "./run-logs.js"
+export { observedDriverEvents } from "./live-stages.js"
 export { JournalBackups } from "./journal-backups.js"
 import { accountNotices, deviceTree, type NoticeLink } from "./notice-post.js"
 import { deviceMail, machineMail, type AccountApex } from "./apex-mail.js"
@@ -349,6 +350,7 @@ export interface ConversationsDeps {
   rewindWriters?: LiveDependencies["rewindWriters"]
   suspendTools?: LiveDependencies["suspendTools"]
   controlInstructions: NonNullable<LiveDependencies["controlInstructions"]>
+  slotHeld: NonNullable<LiveDependencies["slotHeld"]>
   /** A waiting move may go ahead; the moves are made after the conversations. */
   settled(conversationId: string): void
   /** A turn started. */
@@ -529,7 +531,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     })
   }
   const workspaceSnapshots = new WorkspaceSnapshots(deps.git, join(dataRoot, "workspace-snapshots"))
-  workspaceSnapshots.followHistory(workspaces.checkpointHistory)
+  if (workspaces.liveHistory) workspaceSnapshots.followHistory(workspaces.liveHistory)
   const settlement = new SnapshotSettlementReader(join(dataRoot, "conversations"), id => deps.elsewhere?.(id) ?? false, (id) => live.atWork(id))
   workspaceSnapshots.followSettlement(() => settlement.read())
   // Hourly, and first a while after the host starts: a store over its budget is brought under it whether or not a turn
@@ -641,6 +643,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
         }
       ) ?? Promise.resolve(undefined),
     controlInstructions: deps.controlInstructions,
+    slotHeld: deps.slotHeld,
     revokeTools: deps.revokeTools,
     suspendTools: deps.suspendTools,
     driver: (provider) => host.liveDrivers.get(provider),
@@ -829,6 +832,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       }),
       cloudLimits: () => cloudFinLimits(deps.account?.()?.heldCloudFinLimits?.() ?? machineFins?.held()),
       heldPulls: (repoRoot, branch) => workspaces.worktrees?.heldPulls(repoRoot, branch) ?? [],
+      heldPullState: (key) => workspaces.worktrees?.heldPullState(key),
       restoreWorktree: (conversation) => {
         const cwd = live.session(conversation)?.cwd
         return cwd === undefined || existsSync(cwd) ? undefined : remakeWorktree(conversation, cwd)

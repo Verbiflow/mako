@@ -3,15 +3,34 @@ import { rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, sep } from "node:path"
 import type { Git } from "@mako/git"
-import type { HistoryMark } from "../contracts/watcher-child.js"
-import type { FileHistory, HistoryOptions, HistoryRead, WatchBackend, WatchListener, WatchSubscription } from "./watch-backend.js"
-import type { WatchReadings } from "./watch-readings.js"
+import type { WatchBackend, WatchListener, WatchSubscription } from "./watch-backend.js"
+
+/** A position in what was heard: a number that only grows while the process runs. */
+export type HistoryMark = number
+
+export interface HistoryRead {
+  paths: string[]
+  lost: string[]
+}
+
+/** What changed on disk since a position. */
+export interface FileHistory {
+  /** Where the history stands now. */
+  mark(): HistoryMark
+  /**
+   * Every path under `roots` changed after `mark` and before the call, but for those under an `exclude` folder; `lost`
+   * roots may have changes it missed.
+   */
+  since(mark: HistoryMark, roots: readonly string[], options?: { exclude?: readonly string[] }): Promise<HistoryRead>
+  /** Starts hearing `roots` now, so a later mark covers them. */
+  follow(roots: readonly string[]): void
+}
 
 /**
- * The file system's history where the system keeps none: on Linux (every cloud machine), FSEvents' journal doesn't
- * exist, so turns' checkpoints could never follow on from the last one and every turn read the whole working tree. On
- * a woken cloud machine that read is a cold page cache's: 4.7 s for Mako's 6,738 files, against 42 ms warm, and the
- * turn waited for it before its model was asked.
+ * What changed in a checkout since its last checkpoint, where reading the whole working tree again is slow: a woken
+ * cloud machine reads it from a cold page cache, 4.7 s for Mako's 6,738 files against 42 ms warm, and the turn waited
+ * for it before its model was asked. A person's own computer reads it warm, so there every checkpoint looks at the
+ * working tree itself (`docs/files.md`).
  *
  * This history is what live watches heard, kept for as long as the process runs. A repository a checkpoint is taken
  * of is watched from then on (`follow`), through the host's watcher child, its Git-ignored folders and `.git` left
@@ -76,12 +95,10 @@ export class LiveHistory implements FileHistory {
   private closed = false
 
   private readonly git: Git
-  private readonly readings: WatchReadings | undefined
   private readonly now: () => number
 
-  constructor(git: Git, readings?: WatchReadings, now: () => number = Date.now) {
+  constructor(git: Git, now: () => number = Date.now) {
     this.git = git
-    this.readings = readings
     this.now = now
   }
 
@@ -135,13 +152,11 @@ export class LiveHistory implements FileHistory {
     }
   }
 
-  mark(): Promise<HistoryMark> {
-    return Promise.resolve({ id: String(this.position), at: String(BigInt(this.now()) * 1_000_000n) })
+  mark(): HistoryMark {
+    return this.position
   }
 
-  async since(mark: HistoryMark, roots: readonly string[], options?: HistoryOptions): Promise<HistoryRead> {
-    const asked = performance.now()
-    const from = Number(mark.id)
+  async since(from: HistoryMark, roots: readonly string[], options?: { exclude?: readonly string[] }): Promise<HistoryRead> {
     await this.caughtUp()
     const paths: string[] = []
     const lost: string[] = []
@@ -160,7 +175,6 @@ export class LiveHistory implements FileHistory {
         paths.push(named)
       }
     }
-    this.readings?.historyRead(performance.now() - asked, paths.length, {})
     return { paths, lost }
   }
 

@@ -442,6 +442,8 @@ export interface Dependencies {
    * The note wraps them with anything Mako has to tell about the conversation itself.
    */
   controlInstructions?(bindingId: string, conversationId: string, thread: Pick<RoutedThread, "role">): ControlInstructions | Promise<ControlInstructions>
+  /** What this process put in a slot of its harness's own that a compaction leaves standing (`ToolDelivery.slot`), by fingerprint. */
+  slotHeld?(bindingId: string): ReadonlyMap<string, string> | undefined
   revokeTools?(bindingId: string, conversationId: string): void | Promise<void>
   /** The provider hibernates: its grants end, and what its agent built in Local Control waits for it to wake. Without this, `revokeTools`. */
   suspendTools?(bindingId: string, conversationId: string): void | Promise<void>

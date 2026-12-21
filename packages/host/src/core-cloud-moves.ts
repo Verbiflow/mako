@@ -124,7 +124,6 @@ export function openCloudMoves({ cloudConversations, late, harnesses, environmen
       label: (harness) => harnessLabel(providerHost, harness),
       order: () => providerHost.harnesses.list().map((harness) => harness.provider),
     },
-    fileHistory: () => late.fileHistory,
     awayHeld: (session) => late.awayNotes?.holds(session),
     joinedAway: (session, op) => void leaveProjectFolder(session, op).catch((error: Error) => hostWarn("leaving", "a Thread the cloud took couldn't leave the project folder; its changes stay", { session, error: error.message })),
     folder: join(environment.dataRoot, "cloud", "moves"),

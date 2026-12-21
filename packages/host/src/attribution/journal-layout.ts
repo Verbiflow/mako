@@ -14,7 +14,7 @@ import type { StatRow } from "./journal-store.js"
  * - `stats` held a row for every file of every root: 4.4 million for 585 roots on 2026-12-21, 97% of them clean files,
  *   whose content is the root's HEAD's and whose row said only that the path is known. A clean file is now a path in a
  *   list, one list a folder, shared by every root whose folder holds the same names. Its last stat isn't kept: a root
- *   that wakes reads what changed from the system's history, and asks Git where that can't say. A path in none of the
+ *   that wakes looks at its files again, and asks Git which clean ones still are. A path in none of the
  *   shared lists, such as one with uncommitted content, is in a list of its root's own, so the lists name every path:
  *   an older build looks for the next root by `min(root)`, once a root, which over one join in the root's order stops
  *   at its first row and over a UNION of two tables read all 4.4 million, 3 s each time.

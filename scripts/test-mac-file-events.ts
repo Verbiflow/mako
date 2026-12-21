@@ -45,7 +45,6 @@ try {
   mkdirSync(join(root, "src"), { recursive: true })
   const quiet = quietOf([join(root, "node_modules"), `**/{${QUIET_FOLDERS.join(",")}}/**`])
   assert.ok(quiet)
-  const from = await events.mark()
   const first = new Heard()
   const second = new Heard()
   const [one, two] = await Promise.all([events.subscribe(root, first, quiet), events.subscribe(root, second, quiet)])
@@ -77,23 +76,6 @@ try {
   await until("5,000 new files are all heard", () => new Set(first.all.filter((event) => event.path.includes("/many-")).map((event) => event.path)).size === 5_000)
   assert.deepEqual(first.drops, [])
 
-  // The history names the same paths, leaves out what it's told to, and says it's complete.
-  let past = await events.since(root, from, [join(root, "node_modules")], 60_000)
-  for (let waited = 0; !past.paths.includes(join(root, "src", "many-4999.ts")) && waited < 60_000; waited += 100) {
-    await new Promise((resolve) => setTimeout(resolve, 100))
-    past = await events.since(root, from, [join(root, "node_modules")], 60_000)
-  }
-  assert.ok(past.complete)
-  assert.ok(past.paths.includes(join(root, "src", "kept.ts")) && past.paths.includes(join(root, "src", "brief.ts")), "a file made and deleted since is named too")
-  assert.equal(past.paths.some((path) => path.startsWith(join(root, "node_modules"))), false)
-  assert.equal(new Set(past.paths).size, past.paths.length, "each path once")
-
-  // A read of everything the disk remembers is ended when it's told to be, and the next is read as usual.
-  const asked = performance.now()
-  assert.equal((await events.since(root, "1", [], 50)).complete, false, "a read cut short is no whole one")
-  assert.ok(performance.now() - asked < 5_000, "and answers then, not when the system is through")
-  assert.ok((await events.since(root, from, [], 60_000)).complete)
-
   // Replaced by another folder of its name, the root is heard from then on; what changed at the swap isn't known.
   mkdirSync(join(base, "next"))
   renameSync(root, join(base, "previous"))
@@ -119,9 +101,9 @@ chmodSync(broken, 0o755)
 let ends = 0
 const dead = new MacFileEvents(broken, () => { ends += 1 })
 await assert.rejects(dead.subscribe("/", new Heard(), { folders: [], names: [] }), /stopped \(3\)/)
-await assert.rejects(dead.mark(), /stopped \(3\)/)
+await assert.rejects(dead.subscribe("/", new Heard(), { folders: [], names: [] }), /stopped \(3\)/)
 assert.equal(ends, 1)
 rmSync(join(broken, ".."), { recursive: true, force: true })
 assert.ok(existsSync(helper))
-console.log("mac file events: ignore lists read or refused; one stream shared by watches of one folder; a folder excluded before it exists is never delivered; 5,000 files at once arrive whole; history names each path once; a replaced root is heard again after a drop, a deleted one ends; a dead helper fails what waited on it")
+console.log("mac file events: ignore lists read or refused; one stream shared by watches of one folder; a folder excluded before it exists is never delivered; 5,000 files at once arrive whole; a replaced root is heard again after a drop, a deleted one ends; a dead helper fails what waited on it")
 process.exit(0)
