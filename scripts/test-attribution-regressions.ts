@@ -1058,6 +1058,18 @@ test("a watch polling because delivery went quiet is rescanned once, when it lis
   assert.deepEqual(heard, ["muted", "heard", "dropped"])
 })
 
+test("a history mark further back than a look at the checkout costs is never read", async () => {
+  const asked: string[] = []
+  const events = watcherEvents(() => ({ ready: Promise.resolve(), close() {} }), {
+    mark: async () => ({ id: "10000000", at: "1" }),
+    since: async (mark) => (asked.push(mark.id), { paths: ["/checkout/a.ts"], lost: [] }),
+  })
+  assert.deepEqual(await events.since("7000000:1", "/checkout"), { paths: ["/checkout/a.ts"], complete: true })
+  assert.equal(await events.since("6999999:1", "/checkout"), null, "one event more, and the files are looked at instead")
+  assert.equal(await events.since("10000001:1", "/checkout"), null, "a mark ahead of the history is another disk's")
+  assert.deepEqual(asked, ["7000000"])
+})
+
 test("rescans of different roots take turns, each next one resting while it's been the disk's, and `settled` cuts the rest short", async () => {
   const files = nodeFileSystem()
   const walks: { start: number; end: number }[] = []

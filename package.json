@@ -125,7 +125,6 @@
     "bench:attribution-rescan": "npm run -s build --workspace @mako/protocol && tsx scripts/bench-attribution-rescan.ts",
     "bench:journal-layout": "npm run -s build --workspace @mako/protocol && tsx scripts/bench-journal-layout.ts",
     "bench:attribution-writer-memory": "npm run -s build --workspace @mako/protocol && node --expose-gc --import tsx scripts/bench-attribution-writer-memory.ts",
-    "bench:footprint": "tsx scripts/bench-footprint.ts",
     "bench:mako-footprint": "npm run -s build --workspace @mako/protocol && tsx scripts/bench-mako-footprint.ts",
     "bench:watcher": "tsx scripts/bench-watcher.ts",
     "bench:session-report": "tsx scripts/bench-session-report.ts",

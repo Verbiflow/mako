@@ -15,7 +15,7 @@ interface WatcherChild {
   tell(message: Served): void
   history?: {
     mark(): Promise<HistoryMark>
-    since(mark: HistoryMark, roots: readonly string[], ignore: readonly string[], exclude: readonly string[]): Promise<HistoryRead>
+    since(mark: HistoryMark, roots: readonly string[], exclude: readonly string[]): Promise<HistoryRead>
   }
   /** Every process, as `ps` prints it. */
   processes(): Promise<string>
@@ -280,7 +280,7 @@ class Link {
       case "since": {
         if (!history) throw new Error("No history here")
         const started = performance.now()
-        const found = await history.since(asked.mark, asked.roots, asked.ignore, asked.exclude)
+        const found = await history.since(asked.mark, asked.roots, asked.exclude)
         const { caughtUpMs, readMs } = found
         this.lent.child.tell({ t: "served", what: "history", ms: performance.now() - started, paths: found.paths.length, ...(caughtUpMs !== undefined && { caughtUpMs }), ...(readMs !== undefined && { readMs }) })
         const crossed = await this.lent.daemon.restartedSince(Number(BigInt(asked.mark.at) / 1_000_000n))

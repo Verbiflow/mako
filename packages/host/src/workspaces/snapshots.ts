@@ -666,7 +666,6 @@ export class WorkspaceSnapshots {
     return batch.read.then((read) => read && {
       paths: read.paths.filter((path) => path === scope || path.startsWith(scope + sep)),
       lost: read.lost.filter((root) => root === scope),
-      ignored: [],
     })
   }
 

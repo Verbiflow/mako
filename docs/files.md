@@ -75,7 +75,7 @@ eight inside a root).
 
 A read of the history is dear, and what it costs has nothing to do with what is asked for. FSEvents keeps the whole
 disk's changes in compressed logs, and fseventsd unpacks every one since the mark for each read: a core for 3 s per 20
-million events, which a Mac at work makes in half an hour to two hours. On 2026-12-21 nine checkouts asleep for days were
+million events, which a Mac at work makes in half an hour to two hours. On 2026-12-21 eight checkouts asleep for days were
 asked about as Mako started, and each read ran for 8 to 10 minutes, on after the asker had given up. So the watcher child,
 which every read goes through, answers `lost` at once for a mark more than `HISTORY_EVENTS_MAX` events back
 (`tooFarBack`), runs two reads at a time (`READS_AT_ONCE`) and ends one after 10 s (`HISTORY_READ_MS`; the helper's `X`

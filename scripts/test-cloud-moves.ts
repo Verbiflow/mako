@@ -1184,7 +1184,7 @@ try {
       if (options.args.includes("update-index") && options.args.includes("--index-info")) carries++
       return run(options)
     }
-    const history = (heard: { paths: string[]; lost: string[] }) => ({ mark: async () => ({ id: "1", at: "1" }), since: async () => ({ ...heard, ignored: [] }) })
+    const history = (heard: { paths: string[]; lost: string[] }) => ({ mark: async () => ({ id: "1", at: "1" }), since: async () => ({ ...heard }) })
     for (const [name, heard, after] of [["quiet-untouched", { paths: [], lost: [] }, 0], ["quiet-heard", { paths: ["/somewhere/a.txt"], lost: [] }, 1], ["quiet-lost", { paths: [], lost: ["/somewhere"] }, 1]] as const) {
       const s = setup(name, { make: (base) => ({ ...base, git: counted, fileHistory: () => history({ paths: [...heard.paths], lost: [...heard.lost] }) }) })
       assert.equal((await s.moves.move(s.conversation, move())).kind, "moved", name)

@@ -36,7 +36,7 @@ class Events extends FakeEventSource {
     await this.before()
     const paths = [...new Set(this.held)]
     this.reads.push({ mark, paths })
-    return { paths, complete: this.complete, ignored: [] }
+    return { paths, complete: this.complete }
   }
 }
 

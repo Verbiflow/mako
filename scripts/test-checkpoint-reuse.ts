@@ -41,7 +41,7 @@ const history: FileHistory = {
     reads++
     const inside = (path: string, folder: string) => path === folder || path.startsWith(`${folder}/`)
     const paths = heard.filter((change) => change.at > Number(mark.id) && roots.some((root) => inside(change.path, root)) && !options?.exclude?.some((folder) => inside(change.path, folder))).map((change) => change.path)
-    return { paths, lost: lost ? [...roots] : [], ignored: [] }
+    return { paths, lost: lost ? [...roots] : [] }
   },
 }
 const edit = (path: string, content: string, told = true) => {
@@ -298,7 +298,7 @@ try {
       assert.equal(asks, 1, "a timed-out native reader is not piled up with more history asks")
       const beforeLate = treeOf(join(root, "store"), captured.id)
       edit("a.txt", `changed after the ${phase} fallback\n`)
-      readPending.resolve({ paths: [], lost: [], ignored: [] })
+      readPending.resolve({ paths: [], lost: [] })
       markPending.resolve({ id: String(count), at: String(BigInt(Date.now()) * 1_000_000n) })
       await Promise.all([readPending.promise, markPending.promise])
       history.mark = originalMark
@@ -311,7 +311,7 @@ try {
       clearTimeout(timer)
       history.mark = originalMark
       history.since = originalRead
-      readPending.resolve({ paths: [], lost: [], ignored: [] })
+      readPending.resolve({ paths: [], lost: [] })
       markPending.resolve({ id: String(count), at: String(BigInt(Date.now()) * 1_000_000n) })
       await Promise.allSettled([taking, queued])
       store.abandonRun(id)
@@ -466,7 +466,7 @@ try {
       const wholeCost = spent("a whole capture", 15)
       costs.followHistory({
         mark: async () => ({ id: String(changes), at: "0" }),
-        since: async (mark) => ({ paths: changed.filter((change) => change.at > Number(mark.id)).map((change) => change.path), lost: [], ignored: [] }),
+        since: async (mark) => ({ paths: changed.filter((change) => change.at > Number(mark.id)).map((change) => change.path), lost: [] }),
       })
       // Sparse off is the checkout's own configuration changing: its facts are read again, once.
       at("sparse-checkout", "disable")

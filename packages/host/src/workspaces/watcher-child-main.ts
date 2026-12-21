@@ -110,7 +110,7 @@ process.on("message", (raw) => {
   }
   if (request.data.t === "mark" || request.data.t === "since" || request.data.t === "probe") {
     const asked = request.data
-    void (asked.t === "mark" ? mark(id) : asked.t === "probe" ? probe(id, asked.beats) : since(asked.mark, asked.roots, asked.ignore, asked.exclude ?? [], asked.perFolder).then((found) => reply({ t: "history", id, ...found }))).catch((error) =>
+    void (asked.t === "mark" ? mark(id) : asked.t === "probe" ? probe(id, asked.beats) : since(asked.mark, asked.roots, asked.exclude ?? [], asked.perFolder).then((found) => reply({ t: "history", id, ...found }))).catch((error) =>
       reply({ t: "failed", id, message: error instanceof Error ? error.message : String(error) }))
     return
   }
@@ -312,17 +312,15 @@ async function caughtUp(): Promise<boolean> {
   }
 }
 
-async function since(from: HistoryMark, roots: readonly string[], ignore: readonly string[], exclude: readonly string[], perFolder?: number): Promise<HistoryRead> {
+async function since(from: HistoryMark, roots: readonly string[], exclude: readonly string[], perFolder?: number): Promise<HistoryRead> {
   if (process.platform !== "darwin") throw new Error("The file system's history is read through FSEvents, on macOS only.")
   const started = performance.now()
   if (tooFarBack(from, await markNow()))
-    return { paths: [], lost: roots.filter((root) => existsSync(root)), ignored: ignore.map(() => 0), caughtUpMs: 0, readMs: 0, ...(perFolder !== undefined && { capped: [], unsent: 0 }) }
+    return { paths: [], lost: roots.filter((root) => existsSync(root)), caughtUpMs: 0, readMs: 0, ...(perFolder !== undefined && { capped: [], unsent: 0 }) }
   const complete = await caughtUp()
   const caughtUpMs = performance.now() - started
   const paths = new Set<string>()
   const lost: string[] = []
-  const folders = new Map(ignore.map((folder, index) => [folder, index]))
-  const ignored = ignore.map(() => 0)
   // Sent per folder one level into its root, so a busy day's 345,000 changed paths (2026-11-12) aren't all sent to be
   // parsed and walked on the host's thread for a trace that keeps a few of each folder's.
   const sent = new Map<string, number>()
@@ -338,9 +336,7 @@ async function since(from: HistoryMark, roots: readonly string[], ignore: readon
     try {
       for (const path of await readInTurn(() => changedSince(root, from, excluded))) {
         if (paths.has(path)) continue
-        const at = folders.size ? ignoredBy(folders, path) : -1
-        if (at >= 0) ignored[at]! += 1
-        else if (perFolder === undefined) paths.add(path)
+        if (perFolder === undefined) paths.add(path)
         else {
           // A folder itself, or a path outside every folder, is always sent; past `perFolder`, a folder's are counted.
           const folder = folderIn(root, path)
@@ -361,7 +357,7 @@ async function since(from: HistoryMark, roots: readonly string[], ignore: readon
       lost.push(root)
     }
   }
-  return { paths: [...paths], lost, ignored, caughtUpMs, readMs: performance.now() - started - caughtUpMs, ...(perFolder !== undefined && { capped: [...capped], unsent }) }
+  return { paths: [...paths], lost, caughtUpMs, readMs: performance.now() - started - caughtUpMs, ...(perFolder !== undefined && { capped: [...capped], unsent }) }
 }
 
 /** The folder one level into `root` that holds `path`; undefined for the root itself or a path outside it. */
@@ -369,19 +365,6 @@ function folderIn(root: string, path: string): string | undefined {
   if (!path.startsWith(`${root}/`)) return undefined
   const end = path.indexOf("/", root.length + 1)
   return end < 0 ? path : path.slice(0, end)
-}
-
-/**
- * The innermost `ignore` folder holding `path`, or -1: one map lookup per
- * folder on its way up, so a history of 70,000 paths against hundreds of
- * folders costs a few milliseconds here, not a trip across to the host.
- */
-function ignoredBy(folders: ReadonlyMap<string, number>, path: string): number {
-  for (let end = path.length; end > 0; end = path.lastIndexOf("/", end - 1)) {
-    const at = folders.get(end === path.length ? path : path.slice(0, end))
-    if (at !== undefined) return at
-  }
-  return -1
 }
 
 /** How long a probe waits for each of its beats. */
