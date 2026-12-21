@@ -1,0 +1,81 @@
+import assert from "node:assert/strict"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { AgentsReportInput, AgentsStartInput } from "@mako/host/contracts/agent-tools"
+import { handoffLines, type HandoffFacts } from "@mako/host/conversations/fin-handoff"
+import { AgentsWorld, type Script } from "./lib/agents-world.ts"
+
+/*
+ * New work goes to a fresh Fin, which starts from what Mako holds of the one before it (`npm run test:fin-handoff`,
+ * docs/access-and-steering.md "A fresh Fin or the one that did it").
+ */
+
+const now = Date.parse("2026-12-20T10:00:00Z")
+const report = (id: string, status: "done" | "progress", summary: string, more: object = {}) => ({ id, child: "t", status, summary, at: now - 3_600_000, ownerGeneration: 1, ...more }) as HandoffFacts["reports"][number]
+const facts = (more: Partial<HandoffFacts> = {}): HandoffFacts => ({
+  name: "parser", asked: { brief: { objective: "Port the parser" } } as HandoffFacts["asked"], working: false,
+  reports: [report("r1", "done", "Ported.")], answerOf: () => undefined, pulls: [], files: [], onIt: false, readable: true, ...more,
+})
+
+// Everything it's told is a fact Mako holds: a Fin with only a result leaves only that, and where the rest is.
+assert.deepEqual(handoffLines(facts(), now), [
+  "- fin:parser did the work before yours. Go on from what it found and settled: don't redo it. It was asked: Port the parser",
+  "- It reported done 1h ago: Ported.",
+  "- For more, agents_read child parser gives its report, and thread_history with thread parser searches what it did: search for what you need, never read it whole.",
+])
+// Its answered questions, its brief's decisions and what it noted are settled; the change that hasn't landed is named.
+const whole = handoffLines(facts({
+  asked: { brief: { objective: "Port the parser", packet: { decisions: ["Keep the old names"], rejected: ["A generated parser"] } } } as HandoffFacts["asked"],
+  reports: [report("r0", "done", "Read the grammar."), report("r1", "done", "Ported.", { question: "Drop tabs?", note: "Tabs are two columns wide" })],
+  answerOf: (id) => (id === "r1" ? { answer: "Keep them" } : undefined),
+  branch: "parser", pulls: [{ url: "https://github.com/acme/app/pull/12", state: "open" }], files: ["src/parse.ts", "src/lex.ts"],
+}), now).join("\n")
+for (const line of ["- Before that, 1h ago: Read the grammar.", "- Settled with it: Drop tabs? → Keep them", "- Settled with it: Keep the old names", "- Settled with it: Rejected: A generated parser", "- Settled with it: Tabs are two columns wide", "- Its pull requests: https://github.com/acme/app/pull/12 (open)", "- Its branch is parser, not in your checkout unless git log shows it. It changed src/parse.ts, src/lex.ts."])
+  assert.ok(whole.includes(line), `${line}\n--\n${whole}`)
+// One that landed is in main: its branch no longer matters. One the new Fin starts from is said to be there.
+assert.ok(!handoffLines(facts({ branch: "parser", pulls: [{ url: "https://github.com/acme/app/pull/12", state: "merged" }] }), now).join("\n").includes("Its branch"))
+assert.match(handoffLines(facts({ branch: "parser", onIt: true }), now).join("\n"), /Its branch is parser, which you start from\./)
+assert.match(handoffLines(facts({ working: true, readable: false }), now).join("\n"), /still at it[\s\S]*ask your lead/)
+// However much it said and settled, a new Fin reads about 900 tokens at most.
+const long = "word ".repeat(4_000)
+const many = Array.from({ length: 40 }, (_, i) => report(`r${i}`, "done", long, { question: long, note: "n".repeat(400) }))
+assert.ok(handoffLines(facts({ asked: { brief: { objective: long } } as HandoffFacts["asked"], reports: many, answerOf: () => ({ answer: long }), branch: "b", files: Array.from({ length: 90 }, (_, i) => `src/file-${i}.ts`) }), now).join("\n").length < 4_800)
+
+const root = mkdtempSync(join(tmpdir(), "mako-fin-handoff-"))
+try {
+  const reports = new Map<string, AgentsReportInput[]>()
+  const script: Script = async (turn) => {
+    const mine = [...reports].find(([objective]) => turn.text.includes(objective))
+    if (mine) for (const each of mine[1].splice(0)) assert.ok(!("refused" in await world.agents.report(world.caller(turn.conversation), each)))
+    return "ok"
+  }
+  const world: AgentsWorld = new AgentsWorld({ root, script })
+  const lead = await world.apex("claude", "full")
+  const start = async (harness: string, name: string, brief: AgentsStartInput["brief"], more: Partial<AgentsStartInput> = {}) => {
+    const started = await world.agents.start(lead.caller, { brief, harness, name, clientKey: name, cwd: world.root, ...more })
+    assert.ok(!("refused" in started) && started.conversation, JSON.stringify(started))
+    await world.settle(300)
+    return world.prompts.find((prompt) => prompt.conversation === started.conversation)!.text
+  }
+  reports.set("Measure the gateway", [{ status: "done", summary: "The idle timer is 30s.", artifacts: [{ kind: "pull-request", ref: "https://github.com/acme/app/pull/7" }], note: "Restart it with the drain flag", clientKey: "r1" }])
+  await start("codex", "measure", { objective: "Measure the gateway", packet: { rejected: ["Polling the socket"] } })
+
+  // Named in `context` on any harness, the old Fin's work is summed up beneath the brief, once, with no transcript.
+  for (const [harness, thread] of [["claude", "fin:measure"], ["codex", "measure"], ["opencode", "@fin:measure"]] as const) {
+    const brief = await start(harness, `tune-${harness}`, { objective: "Tune the gateway" }, { context: [{ thread }] })
+    assert.match(brief, /- fin:measure did the work before yours\. .*It was asked: Measure the gateway/)
+    for (const words of ["The idle timer is 30s.", "Rejected: Polling the socket", "Restart it with the drain flag", "https://github.com/acme/app/pull/7", "thread_history with thread measure"]) assert.ok(brief.includes(words), `${words}\n--\n${brief}`)
+    assert.ok(!brief.includes("finished before you"), "and not once more among its siblings")
+    assert.ok(!/<conversation|transcript bundle/i.test(brief), brief)
+  }
+  // Not named, only what bears on the brief is said of it, as before.
+  assert.ok(!(await start("codex", "icons", { objective: "Draw the icons" })).includes("fin:measure did the work"))
+  assert.ok("refused" in await world.agents.start(lead.caller, { brief: { objective: "Tune it" }, clientKey: "none", cwd: world.root, context: [{ thread: "nobody" }] }))
+
+  await world.close()
+} finally {
+  rmSync(root, { recursive: true, force: true })
+}
+console.log("fin handoff: what Mako holds of a Fin goes to the one started from it, on every harness, within its size")
+process.exit(0)

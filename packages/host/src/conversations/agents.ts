@@ -246,6 +246,7 @@ import { ownWords } from "../contracts/own-words.js"
 import { arrivedFiles, carriedFiles, filesToSend, tooMuchToCarry } from "./sent-files.js"
 import { hostCorrelation, withHostClient } from "../base/host-client.js"
 import { briefGaps } from "./brief-gaps.js"
+import { handoffLines } from "./fin-handoff.js"
 import { PeersSaid } from "./peers-said.js"
 import type { ContextRoom } from "./context-room.js"
 import { LeadNotes, notesOfReport, notesOfStart, resultLine } from "./lead-notes.js"
@@ -752,6 +753,8 @@ export interface AgentsDeps {
    * alongside `statedWrites` for the soft `outsideTouches` report audit.
    */
   changedFiles?(child: string, cwd: string): Promise<readonly string[] | undefined>
+  /** Repo-relative files a Fin's own worktree changed that its project's default branch doesn't have, uncommitted ones too. */
+  unlandedFiles?(child: string): Promise<readonly string[]>
   now?(): number
 }
 
@@ -2435,13 +2438,16 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   /**
    * What a new Fin reads beneath its brief of its lead's other work: the shared notes that bear on it, the Fins it was
-   * started after with what they found, and those at work beside it. `here`: it runs where the notes file is.
+   * started after with what they found, and those at work beside it; first, what the Fins it goes on from leave it
+   * (`handedOn`). `here`: it runs where the notes file is.
    */
-  private sharedFor(apex: Apex, input: AgentsStartInput, here: boolean): string {
+  private async sharedFor(apex: Apex, input: AgentsStartInput, handedOn: readonly ThreadParent[], here: boolean): Promise<string> {
     const about = [input.brief.objective, ...(input.brief.packet?.decisions ?? []), ...(input.brief.packet?.rejected ?? []), ...(input.brief.boundaries ?? []), ...(input.brief.doneWhen ?? []), ...(input.touches ?? [])].join("\n")
     const notes = this.deps.notes
     const after = new Set((input.after ?? []).flatMap((ref) => this.resolve(apex, ref, false)?.child ?? []))
+    const before = new Set(handedOn.map((edge) => edge.child))
     const siblings = this.store()!.edges().children(apex.thread).flatMap((edge): SiblingFacts[] => {
+      if (before.has(edge.child)) return []
       const waited = after.has(edge.child)
       const ended = this.stateOf(edge).kind === "ended"
       const result = waited || ended ? this.resultOf(edge.child) : undefined
@@ -2450,11 +2456,49 @@ export class Agents implements AgentOperations, ConversationChildren {
       const branch = edge.asked.workspace?.branch
       return [{ name: edge.name, about: firstLine(edge.asked.brief.objective), ...(branch && { branch }), ...(edge.asked.touches && { touches: edge.asked.touches }), ...(report && { result: resultLine(report) }), ...(waited && { waited }) }]
     })
+    const handoffs = await Promise.all(handedOn.map((edge) => this.handoffOf(edge, input, here)))
     return sharedBlock([
+      ...handoffs.flat(),
       ...personLines(apex.said, about),
       ...siblingLines(siblings, about, input.touches),
       ...(notes ? notesForBrief(notes.read(apex.thread), about, here ? notes.path(apex.thread) : undefined) : []),
     ])
+  }
+
+  /** A start's `context`: the caller's own Fins, whose work Mako sums up for the new one, and the other Threads, attached. */
+  private handedOn(apex: Apex, { context = [] }: Pick<AgentsStartInput, "context">): { fins: ThreadParent[]; threads: AgentContextInput[] } {
+    const fins = new Map<string, ThreadParent>()
+    const threads = context.filter(({ thread }) => {
+      const edge = this.resolve(apex, thread.trim().replace(/^@/, ""), false)
+      if (edge) fins.set(edge.child, edge)
+      return !edge
+    })
+    return { fins: [...fins.values()], threads }
+  }
+
+  /** What a Fin leaves the one started from it (`handoffLines`), from what this host holds of it. `here`: the new one runs on this device. */
+  private async handoffOf(edge: ThreadParent, input: AgentsStartInput, here: boolean): Promise<string[]> {
+    const store = this.store()!
+    const tree = store.worktrees().find((worktree) => worktree.thread === edge.child)
+    const branch = tree?.branch ?? edge.asked.workspace?.branch
+    const state = this.stateOf(edge).kind
+    const pulls = new Map<string, HeldPull["state"] | undefined>((tree && this.deps.heldPulls ? this.deps.heldPulls(tree.repoRoot, tree.branch) : []).map((pull) => [pull.url, pull.state]))
+    for (const { artifacts = [] } of this.reportsOf(edge.child).pulls) for (const { kind, ref } of artifacts) {
+      const pull = kind === "pull-request" ? pullRef(ref) : undefined
+      if (pull && ![...pulls.keys()].some((url) => pullRef(url)?.number === pull.number)) pulls.set(ref, this.deps.heldPullState?.(pullKey(pull)))
+    }
+    return handoffLines({
+      name: edge.name,
+      asked: edge.asked,
+      working: state === "working" || state === "starting",
+      reports: store.reportsOf(edge.child),
+      answerOf: (report) => store.answerOf(report),
+      ...(branch && { branch }),
+      pulls: [...pulls].map(([url, state]) => ({ url, ...(state && { state }) })),
+      files: await this.deps.unlandedFiles?.(edge.child).catch(() => []) ?? [],
+      onIt: branch !== undefined && (input.workspace?.base === branch || input.workspace?.branch === branch),
+      readable: here && !edge.placed,
+    }, this.now())
   }
 
   /** What a Fin found: its last result in its own words, before a turn's end Mako recorded for it. */
@@ -2463,8 +2507,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     return results.find((report) => !report.implicit) ?? results[0]
   }
 
-  private sharedToPlace(apex: Apex, input: AgentsStartInput): Pick<AgentsPlaceInput, "shared"> {
-    const shared = this.sharedFor(apex, input, false)
+  private async sharedToPlace(apex: Apex, input: AgentsStartInput): Promise<Pick<AgentsPlaceInput, "shared">> {
+    const shared = await this.sharedFor(apex, input, this.handedOn(apex, input).fins, false)
     return shared ? { shared } : {}
   }
 
@@ -3342,7 +3386,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...(note && { note }),
       ...(ruled && { rule: ruled.rule }),
     }
-    const attached = this.threadRefs(apex, input.context)
+    const attached = this.threadRefs(apex, this.handedOn(apex, input).threads)
     if ("refused" in attached) return this.refuse(op, attached.refused, attached.why)
     const tree = this.rootOf(apex.thread)
     if ((input.after?.length ?? 0) > AFTER_LIMIT)
@@ -3421,8 +3465,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     const cloud = place === "cloud" ? this.deps.cloudFins : undefined
     if (place === "cloud" && !cloud)
       return this.refuse(op, "place-unavailable", `A ${FIN_WORD} can't be placed in the cloud yet: name one of the person's devices with device:<name>, or leave place out to start it here.`)
-    if (input.context?.length)
-      return this.refuse(op, "conflict", `A Thread can't be attached to a ${FIN_WORD} on another device yet: its transcript is on this one. Put what it needs in the brief, or leave place out.`)
+    if (this.handedOn(apex, input).threads.length)
+      return this.refuse(op, "conflict", `A Thread that isn't your ${FIN_WORD} can't be attached to one on another device yet: its transcript is on this one. Put what it needs in the brief, or leave place out.`)
     // A cloud Fin's Thread is fixed by its op, so every repeat of the start reaches the one Thread.
     const resolved: ResolvedPlace = cloud ? { kind: "away", target: { kind: "cloud", thread: await cloudFinThread(op) }, where: "cloud" } : await places.resolve(place)
     if ("refused" in resolved) return this.refuse(op, resolved.refused, resolved.why)
@@ -3641,7 +3685,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...(input.mode && { mode: input.mode }),
       ...(input.wake && { wake: input.wake }),
       ...this.rulesToPlace(apex.thread),
-      ...this.sharedToPlace(apex, input),
+      ...await this.sharedToPlace(apex, input),
       ...(carried.length && { files: carried }),
       // The person's own instruction files go only to a cloud Fin's machine, and only once they said so.
       ...cloudAway && await this.homeToPlace(),
@@ -6849,8 +6893,10 @@ export class Agents implements AgentOperations, ConversationChildren {
     const workspace = input.workspace
     // A worktree is made from commits: what the checkout it's made from has changed of the instructions is named in the brief.
     const edits = workspace ? await this.deps.instructionEdits?.(cwd).catch(() => undefined) : undefined
-    const attached = this.threadRefs(apex, input.context)
+    const handedOn = this.handedOn(apex, input)
+    const attached = this.threadRefs(apex, handedOn.threads)
     if ("refused" in attached) return this.refuse(op, attached.refused, attached.why)
+    const shared = apex.away ? apex.away.shared : await this.sharedFor(apex, input, handedOn.fins, true)
     const files = apex.away ? arrivedFiles(apex.away.files) : await this.filesFrom(apex, input.files)
     if ("refused" in files) return this.refuse(op, "conflict", files.refused)
     // An API run's work is bound before its harness runs: the binding a placed start carried, or its lead's.
@@ -6860,7 +6906,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...(bound && { apiRun: bound }),
       ...(decided.rerouted?.to?.why === "account" && { account: decided.rerouted.to.account }),
       // A lead Fin starts Fins too: it reads the person's rules with its brief.
-      initialRequest: { id: namedUuid(`${op}\nbrief`), ...await this.withContext([briefText(input.brief, name, input.role, edits, apex.away ? apex.away.shared : this.sharedFor(apex, input, true)), ...(input.role === LEAD_ROLE ? [this.policyLines().join("\n")] : []), pictureNote(files)].filter(Boolean).join("\n\n"), attached), attachments: files },
+      initialRequest: { id: namedUuid(`${op}\nbrief`), ...await this.withContext([briefText(input.brief, name, input.role, edits, shared), ...(input.role === LEAD_ROLE ? [this.policyLines().join("\n")] : []), pictureNote(files)].filter(Boolean).join("\n\n"), attached), attachments: files },
       title: input.title ?? name,
       modeId: childMode(this.deps.modes(harness), tier)?.id ?? accessModeId(tier),
       ...(tuning && { tuning }),

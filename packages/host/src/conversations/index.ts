@@ -860,6 +860,18 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
           .filter(Boolean)
           .map((entry) => (entry.includes(" -> ") ? entry.split(" -> ").at(-1)! : entry))
       },
+      unlandedFiles: async (child) => {
+        const tree = threads.store?.worktrees().find((worktree) => worktree.thread === child)
+        if (!tree) return []
+        const here = existsSync(tree.path) ? tree.path : tree.repoRoot
+        const lines = async (args: string[]) => (await deps.git.output(here, args).catch(() => "")).split("\n").filter(Boolean)
+        // Its own commits alone: a branch that merged its base in holds the base's changes too.
+        const [committed, changed] = await Promise.all([
+          lines(["log", "--first-parent", "--no-merges", "--name-only", "--format=", `${tree.base}..${tree.branch}`, "--not", "--remotes=origin/HEAD"]),
+          here === tree.path ? lines(["status", "--porcelain", "-uall"]) : [],
+        ])
+        return [...new Set([...committed, ...changed.map((line) => line.slice(3).split(" -> ").at(-1)!)])]
+      },
       ...(away && { away }),
       // A device's own record, read fresh from the account's list, for whether an API run's key reaches it.
       ...(away && !deps.machineNotices && {
