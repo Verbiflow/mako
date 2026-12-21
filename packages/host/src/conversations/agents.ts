@@ -1,4 +1,4 @@
-import { ReportActionTargetSchema, ReportDispositionSchema, type ReportAction } from "../contracts/report-actions.js"
+import { pendingReportAction, ReportActionTargetSchema, ReportDispositionSchema, type ReportAction } from "../contracts/report-actions.js"
 import { GlobalInstructionFilesSchema, type GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
 import { harnessCloudRefusal, cloudUnavailableLine, nearestCloudHarness, runsInCloud, type CloudPlacement } from "../contracts/cloud-placement.js"
 import { mapLimit } from "@mako/protocol/map-limit"
@@ -216,6 +216,7 @@ import type { ConversationChildren } from "./live-runtime.js"
 import { macLoad, type MacLoad, type MacReading } from "./mac-capacity.js"
 import { FinMoves } from "./fin-moves.js"
 import type { TurnReply } from "./live-goals.js"
+import { PullFacts } from "./pull-facts.js"
 import { PULL_WATCH_EVERY_MS, PullWatch } from "./pull-watch.js"
 import { MET_WORDS_MAX, pullWaitReports, PullWaits, waitedPull } from "./agent-pull-waits.js"
 import { QuietWatch } from "./fin-quiet.js"
@@ -1162,6 +1163,8 @@ export class Agents implements AgentOperations, ConversationChildren {
   /** The pull requests Fins and turns wait on, and what each outcome does (`PullWaits`). */
   private readonly pullWaits: PullWaits
   readonly pulls: PullWatch
+  /** The pull requests waited on here, as last read, for the wakes that report them. */
+  private readonly pullFacts = new PullFacts(() => this.now())
   private readonly stopPullWatch: () => void
   /** Fins that read as working and do nothing, each tree on one deadline (`QuietWatch`). */
   readonly quiet: QuietWatch
@@ -1348,6 +1351,10 @@ export class Agents implements AgentOperations, ConversationChildren {
         this.decisionsHeard([...this.undecided].flatMap(([child, held]) => (reports.includes(held.report) ? [child] : [])))
       },
       counts: (conversation) => this.counts(conversation),
+      facts: ({ report }) => {
+        const action = report.followUp && this.store()?.reportAction(report.id)
+        return { pulls: this.pullFacts.lines(report), ...(action && pendingReportAction(action) && { settles: { version: action.version, target: action.target } }) }
+      },
       takeLines: (conversation) => this.takeMoved(conversation),
       giveLines: (conversation, lines) => this.giveMoved(conversation, lines),
       current: (notice) => this.current(notice),
@@ -1403,14 +1410,14 @@ export class Agents implements AgentOperations, ConversationChildren {
     // Only while an open Fin has finished: with none, the job holds no timer (`closeFinished` turns it off again).
     this.finishedDemand = deps.jobs.demand("open Fins that finished")
     this.stopFinishedSweep = deps.jobs.every(FINISHED_SWEEP_JOB, FINISHED_SWEEP_MS, async () => { await this.closeFinished() }, { needs: [this.finishedDemand] })
-    const read = deps.readPull
+    const read = deps.readPull && this.pullFacts.keeping(deps.readPull)
     const watching = deps.jobs.demand("pull requests Fins wait on")
     this.pullWaits = new PullWaits({
       store: () => this.store(),
       live: deps.live,
       now: () => this.now(),
       archived: deps.archived,
-      readPull: deps.readPull,
+      readPull: read,
       gatedStarts: () => this.gatedStarts(),
       latestOf: (child) => this.latestOf(child),
       latest: () => this.latest,
