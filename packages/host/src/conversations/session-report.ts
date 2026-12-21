@@ -1059,6 +1059,9 @@ export class SessionPublisher {
   #deadline: { at: number; cancel(): void } | undefined
   #soonAsked = false
   readonly #shown: ((conversation: string) => ConversationShown | undefined) | undefined
+  readonly #shownInputs: ((conversation: string) => readonly unknown[] | undefined) | undefined
+  /** Each conversation's last reading of what a list shows, by the wall clock, and what it was read from (`#sawBatch`). */
+  readonly #shownRead = new Map<string, { at: number; inputs: readonly unknown[]; timer?: NodeJS.Timeout }>()
   /**
    * What a list shows of each conversation as its last batch left it, so a batch that moved it is told from one that
    * didn't: all but its Fins as one string (`base`), and its Fins as the list they were and that list written out.
@@ -1125,6 +1128,11 @@ export class SessionPublisher {
      * is reported on the next turn of the event loop. Without it, every batch waits for the normal deadline.
      */
     shown?: (conversation: string) => ConversationShown | undefined
+    /**
+     * What `shown` is read from, as objects a change replaces: a batch that leaves them all as the last reading found
+     * them, within `FINS_COALESCE_MS` of it, is read once that time is up rather than at once.
+     */
+    shownInputs?: (conversation: string) => readonly unknown[] | undefined
     now?: () => number
     /**
      * Reports on the link the host serves now (`report` with that link), on a change or reconcile deadline.
@@ -1158,6 +1166,7 @@ export class SessionPublisher {
     this.#rows = options.rows
     this.#rowsOf = options.rowsOf
     this.#shown = options.shown
+    this.#shownInputs = options.shownInputs
     this.#now = options.now ?? Date.now
     this.#reportNow = options.reportNow
     this.#sent = options.sent
@@ -1218,6 +1227,8 @@ export class SessionPublisher {
   /** No report may read a store after the host releases it, even if an early callback was already queued. */
   close(): void {
     this.#closed = true
+    for (const { timer } of this.#shownRead.values()) clearTimeout(timer)
+    this.#shownRead.clear()
     this.#unconfirmed.clear()
     this.#cancelDeadline()
     this.#current = undefined
@@ -1817,6 +1828,32 @@ export class SessionPublisher {
     this.event("event", encodeRuntimeEvent(outgoing))
   }
 
+  /**
+   * Whether `conversation`'s batch left what its row is read from as the last reading found it, within
+   * `FINS_COALESCE_MS` of that reading: then one reading follows once that time is up, for every such batch meanwhile.
+   * A conversation streaming read its row, its tree's asks and its Fins for each batch, to find them as they were; its
+   * state, requests, control, roster or tree moving is read at once. Paced by the wall clock, which a test's clock
+   * standing still doesn't stop.
+   */
+  #shownPaced(conversation: string): boolean {
+    const inputs = this.#shownInputs?.(conversation)
+    if (!inputs) return false
+    const last = this.#shownRead.get(conversation)
+    const at = performance.now()
+    if (last && at - last.at < FINS_COALESCE_MS && last.inputs.length === inputs.length && last.inputs.every((value, index) => value === inputs[index])) {
+      last.timer ??= setTimeout(() => {
+        last.timer = undefined
+        last.at = -Infinity
+        if (!this.#closed) this.#sawBatch(conversation, undefined)
+      }, FINS_COALESCE_MS - (at - last.at))
+      last.timer.unref()
+      return true
+    }
+    if (last?.timer) clearTimeout(last.timer)
+    this.#shownRead.set(conversation, { at, inputs })
+    return false
+  }
+
   /** A batch of `conversation` came: its Thread is worked out again, or the whole list for a batch of none. */
   #touch(conversation: string | undefined): void {
     if (conversation) this.#touched.add(conversation)
@@ -1830,6 +1867,7 @@ export class SessionPublisher {
    * same one while its roster stands): an Apex's every batch once wrote all of its Fins, 226 of them, to find none moved.
    */
   #sawBatch(conversation: string, trace: string | undefined): void {
+    if (this.#shownPaced(conversation)) return
     const shown = this.#shown?.(conversation)
     if (!shown) return
     const base = `${shown.state}\0${shown.waitingFor ?? ""}\0${shown.waitingOn ?? ""}\0${shown.title ?? ""}\0${shown.background ?? ""}\0${shown.promptedAt ?? ""}\0${shown.asking ? JSON.stringify(shown.asking) : ""}`

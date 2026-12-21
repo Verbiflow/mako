@@ -241,7 +241,13 @@ conversations?.live`) rather than a domain importing another's files.
   never reads every conversation, Fin, Thread or worktree: who works is kept
   as conversations change (`WorkingSet`), the person's asks of a tree until an
   edge, a report, an answer or a Fin's own ask changes (`Agents.personAsk`),
-  and a roster takes the one entry that moved. `npm run test:flush-costs`
+  and a roster takes the one entry that moved. A Fin's batch that moved only
+  its progress (text, a tool's output) works its entry out once per
+  `PROGRESS_MS` (250 ms), and the session report reads a conversation's row
+  once per `FINS_COALESCE_MS` while its state, requests, control, permissions,
+  roster, edges and asks stand: any of those moving is another object, read at
+  once. Both had run for every batch, to find the same, about 3 s and 2 s of a
+  working bench's 36. `npm run test:flush-costs`
   holds each to what must change it at once and what must not;
   `bench:host-load --scale person --record` says where the thread's time
   went by source (`host-load-sources.ts`), and `npm run bench:host-person`
