@@ -50,13 +50,13 @@ export function benchHostScript(): string {
 
 /**
  * Starts the host on `dataRoot` with the probe loaded, `env` its sealed environment. `mark`: the prefix of the
- * conversations the probe writes frames and tokens for; every conversation when not given.
+ * conversations the probe writes frames and tokens for; every conversation when not given. `script`: another build's host.
  */
-export function startBenchHost({ dataRoot, env, mark }: { dataRoot: string; env: NodeJS.ProcessEnv; mark?: string }): BenchHost {
+export function startBenchHost({ dataRoot, env, mark, script = benchHostScript() }: { dataRoot: string; env: NodeJS.ProcessEnv; mark?: string; script?: string }): BenchHost {
   const { directory, socket } = runtimeLocation(dataRoot)
   mkdirSync(directory, { recursive: true, mode: 0o700 })
   mkdirSync(dataRoot, { recursive: true })
-  const child = spawn(process.execPath, [...HOST_NODE_OPTIONS, "--import", join(import.meta.dirname, "bench-vs-bare-probe.mjs"), benchHostScript()], {
+  const child = spawn(process.execPath, [...HOST_NODE_OPTIONS, "--import", join(import.meta.dirname, "bench-vs-bare-probe.mjs"), script], {
     env: { ...env, MAKO_DATA_ROOT: dataRoot, MAKO_WEB_SOCKET: socket, MAKO_PROD: "1", MAKO_TELEMETRY: "off", ...mark !== undefined && { BENCH_VS_BARE_MARK: mark } },
     stdio: ["ignore", "ignore", "pipe", "pipe"],
   })

@@ -142,6 +142,13 @@ async function shiver(): Promise<void> {
     assert.equal(agentWords(leadBrief.slice(leadBrief.indexOf(fromAgent(YOUR_LEAD))))?.body, "Lead the review of the router port. Two reviewers.", "and its card leaves that out, as the rest of Mako's lines for the Fin")
     const earlier = `${fromAgent(YOUR_LEAD)}\nYou're fin:docs, a Fin: another Thread, your Apex, started you for one piece of work. It reads your reports, not this conversation.\n\nWrite the router's docs.`
     assert.equal(agentWords(earlier)?.body, "Write the router's docs.", "a brief an earlier build wrote reads the same")
+    // The closing lines as builds before late December 2026 worded them.
+    const worded = [
+      "Your final report reads: Outcome / PR / Needs / Cost / Lesson.",
+      "Prove significant work works: for a feature, UI or UX change, or an interaction bug, show it with Mako Control, a recording for anything interactive and a screenshot for a static result, and attach it to your report. Skip proof for questions, chat and small or non-visual changes; a greeting or a quick answer never gets a recording.",
+      "Local done/failed result leaving a next action: include action plus followUp:{ref,version} naming its stable target/version, such as a PR and exact SHA. Informational completion and progress omit followUp; questions/person decisions use their retained ask. Dispatch/handoff retains pending custody; source Apex explicitly resolves, dismisses or supersedes the exact action.",
+    ]
+    assert.equal(agentWords(`${earlier}\n\n${worded.join("\n")}`)?.body, "Write the router's docs.", "and one that closed in older words")
 
     world.say(apex.conversation, "hold while they work")
     await until("the Apex's turn to run", async () => {

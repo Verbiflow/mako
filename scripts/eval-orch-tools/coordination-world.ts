@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { once } from "node:events"
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { z } from "zod"
 import { invokeRuntime } from "@mako/host/transport/connection"
@@ -54,7 +54,7 @@ export type Request = z.infer<typeof Request>
 const Tokens = z.object({ input: z.number(), cacheRead: z.number(), cacheWrite: z.number(), output: z.number() }).loose()
 export type Tokens = z.infer<typeof Tokens>
 export const Snapshot = z.object({
-  session: z.object({ status: z.string(), error: z.string().optional(), settings: z.object({ model: z.string().optional() }).loose().optional(), usage: z.object({ tokens: Tokens.optional(), cost: z.object({ amount: z.number() }).loose().optional() }).loose().optional() }).loose(),
+  session: z.object({ status: z.string(), error: z.string().optional(), settings: z.object({ model: z.string().optional() }).loose().optional(), usage: z.object({ used: z.number().optional(), tokens: Tokens.optional(), cost: z.object({ amount: z.number() }).loose().optional() }).loose().optional() }).loose(),
   requests: z.array(Request).default([]),
   blocks: z.array(Block).default([]),
   nativeAgents: z.object({ agents: z.array(z.object({ child: z.object({ name: z.string().optional(), conversation: z.string().optional(), state: z.object({ kind: z.string() }).loose().optional() }).loose().optional() }).loose()) }).loose().optional(),
@@ -123,14 +123,18 @@ export class CoordinationWorld {
   readonly #client = randomUUID()
   #host: BenchHost | undefined
 
-  private constructor(root: string, home: ScratchHome, env: NodeJS.ProcessEnv) {
+  /** Another build's host to run instead of this checkout's. */
+  readonly #script: string | undefined
+
+  private constructor(root: string, home: ScratchHome, env: NodeJS.ProcessEnv, script?: string) {
     this.root = root
     this.home = home
     this.#env = env
+    this.#script = script
     this.#dataRoot = join(root, "data")
   }
 
-  static async open(options: { root: string; mode: "scripted" | "live"; harnesses: readonly string[]; builds: string; trusted: readonly string[] }): Promise<CoordinationWorld> {
+  static async open(options: { root: string; mode: "scripted" | "live"; harnesses: readonly string[]; builds: string; trusted: readonly string[]; host?: string }): Promise<CoordinationWorld> {
     const { root, mode, harnesses, builds, trusted } = options
     mkdirSync(join(root, "tmp"), { recursive: true })
     const home = seedScratchHome(root, mode === "live" ? readPersonSignIns() : {}, { trusted })
@@ -140,7 +144,7 @@ export class CoordinationWorld {
       GIT_AUTHOR_NAME: "Coordination", GIT_AUTHOR_EMAIL: "coordination@example.invalid", GIT_COMMITTER_NAME: "Coordination", GIT_COMMITTER_EMAIL: "coordination@example.invalid",
     }
     for (const name of ["NVM_BIN", "NVM_DIR", "NVM_INC", "CLAUDE_CODE_OAUTH_TOKEN"]) delete env[name]
-    const world = new CoordinationWorld(root, home, env)
+    const world = new CoordinationWorld(root, home, env, options.host)
     if (mode === "scripted") await world.#standIns(harnesses)
     assertScratchEnvironment(env, "the coordination runs' host")
     await world.start()
@@ -183,7 +187,7 @@ export class CoordinationWorld {
   }
 
   async start(): Promise<void> {
-    this.#host = startBenchHost({ dataRoot: this.#dataRoot, env: this.#env, mark: "no conversation is measured by the probe" })
+    this.#host = startBenchHost({ dataRoot: this.#dataRoot, env: this.#env, mark: "no conversation is measured by the probe", ...this.#script && { script: this.#script } })
     await benchHostReady(this.#host)
     await assertOwnHarnessStores((channel, args) => this.call(channel, ...args), this.#dataRoot)
   }
@@ -258,7 +262,10 @@ console.log(\`\${key} finished\`)
 /** A small Git project of the run's own, with a command that takes `slowSeconds`. */
 export function coordinationProject(path: string, slowSeconds: number, env: NodeJS.ProcessEnv, files: Readonly<Record<string, string>> = {}): void {
   mkdirSync(path, { recursive: true })
-  for (const [name, text] of Object.entries(files)) writeFileSync(join(path, name), text)
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(path, name)), { recursive: true })
+    writeFileSync(join(path, name), text)
+  }
   writeFileSync(join(path, "note.txt"), "A scratch project.\n")
   writeFileSync(join(path, "slow.mjs"), SLOW.replace("SECONDS", String(slowSeconds)))
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Coordination", "-c", "user.email=coordination@example.invalid", ...args], { cwd: path, env, stdio: "ignore" })

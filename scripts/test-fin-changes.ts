@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { frontDoorNote, type FrontDoorChild } from "@mako/host/contracts/agent-tools"
+import { contextLine, frontDoorNote, type FrontDoorChild } from "@mako/host/contracts/agent-tools"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { FROM_AGENTS } from "@mako/host/contracts/children"
 import { CONTEXT_COMPACTED } from "@mako/host/contracts/native-activity"
@@ -163,6 +163,25 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
     await world.settle(300, 20_000, "ignore")
     const taken = world.prompts.filter((prompt) => prompt.conversation === apex.conversation).slice(heardBefore)
     assert.ok(taken.length > 0 && taken[0]!.text.includes("- fin:alpha"), `the first prompt it took after a refused one carries the roster: ${taken.map((prompt) => prompt.text.slice(0, 120)).join(" | ")}`)
+    // Near where its harness compacts, the person's message says so once; after a compaction, once, whoever's turn came
+    // between; a rewound history is neither, and a harness and model Mako hasn't seen compact are told nothing.
+    const holds = (used: number, model = "large") => world.live.observe({ type: "live-session", session: { ...world.live.session(apex.conversation)!, settings: { model }, usage: { used, size: 1_000_000 } } })
+    const roomSaid = (actor?: typeof digestActor) => world.agents.frontDoor(apex.conversation, actor ? { actor } : {}, false).filter((line) => line.includes("compact"))
+    holds(368_000)
+    assert.deepEqual(roomSaid(), [], "nothing before one was ever seen")
+    holds(19_000)
+    assert.deepEqual(roomSaid(digestActor), [], "a Fin's news isn't new work")
+    assert.deepEqual(roomSaid(), [contextLine()])
+    assert.deepEqual(roomSaid(), [], "once")
+    holds(330_000)
+    assert.deepEqual(roomSaid(), [contextLine(38_000)])
+    holds(340_000)
+    assert.deepEqual(roomSaid(), [], "once each time it comes near")
+    world.live.observe({ type: "live-rewound", id: apex.conversation, run: "none" })
+    holds(30_000)
+    assert.deepEqual(roomSaid(), [])
+    holds(340_000, "small")
+    assert.deepEqual(roomSaid(), [])
     const chars = (lines: readonly string[]) => lines.reduce((sum, line) => sum + line.length + 1, 0)
     console.log(`front door: ${chars(before)} characters with every Fin described, ${chars(after)} with one changed of three`)
   } finally {

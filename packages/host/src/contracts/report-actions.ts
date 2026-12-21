@@ -78,5 +78,7 @@ export function settleCall(action: { to: string; report: string; version: number
   return `agents_settle ${JSON.stringify({ to, report, version, target, disposition, clientKey: "<a new key>" })}, or another disposition kind`
 }
 
-/** Shared by the common Fin brief and every harness's orchestration instructions. */
-export const REPORT_FOLLOW_UP_INSTRUCTIONS = "Local done/failed result leaving a next action: include action plus followUp:{ref,version} naming its stable target/version, such as a PR and exact SHA. Informational completion and progress omit followUp; questions/person decisions use their retained ask. Dispatch/handoff retains pending custody; source Apex explicitly resolves, dismisses or supersedes the exact action."
+/** When a report leaves its lead something to do: in every Fin's brief and `agents_report`'s description. */
+export const REPORT_FOLLOW_UP_INSTRUCTIONS = "When finished or failed work leaves something to do, add action and followUp {ref, version}: the thing itself and its exact version, such as a pull request and its commit SHA. It stays open until your lead settles that action. News and progress have no followUp, and a decision goes in question."
+/** The line as briefs written before late December 2026 hold it. */
+export const EARLIER_REPORT_FOLLOW_UP = "Local done/failed result leaving a next action: include action plus followUp:{ref,version} naming its stable target/version, such as a PR and exact SHA. Informational completion and progress omit followUp; questions/person decisions use their retained ask. Dispatch/handoff retains pending custody; source Apex explicitly resolves, dismisses or supersedes the exact action."

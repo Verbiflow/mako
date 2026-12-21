@@ -290,7 +290,7 @@ export interface StatusFacts {
   room: AgentsStatus["room"]
   spend: { models: StatusModelSpend[]; byRole?: StatusRoleSpend[]; threads: number; unread: number }
   harnesses: StatusHarness[]
-  context?: Pick<LiveSessionState, "usage">["usage"]
+  context?: AgentsStatus["context"]
   next?: string
 }
 
@@ -328,8 +328,6 @@ export function statusAnswer(facts: StatusFacts, detail: boolean, now: number): 
   const repositories = new Set(facts.fins.flatMap((fin) => fin.prs ?? []).map((pull) => pull.repository ?? ""))
   const list = listed.map((fin) => finRow(fin, detail, now, repositories.size <= 1))
   const more = facts.fins.length - list.length
-  const usage = facts.context
-  const context = usage?.used !== undefined && usage.size ? { used: usage.used, size: usage.size, left: Math.max(0, Math.round(100 - (usage.used / usage.size) * 100)) } : undefined
   return {
     fins,
     ...(facts.actions && { actions: facts.actions }),
@@ -346,7 +344,7 @@ export function statusAnswer(facts: StatusFacts, detail: boolean, now: number): 
       basis: STATUS_SPEND_BASIS,
     },
     harnesses: facts.harnesses,
-    ...(context && { context }),
+    ...(facts.context && { context: facts.context }),
     ...(facts.next && { next: facts.next }),
   }
 }

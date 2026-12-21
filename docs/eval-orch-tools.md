@@ -56,6 +56,36 @@ Replay uses the same fixture and reports any result short of a first-choice pass
 Other replay formats and live harness execution of this set are unsupported. Scripted results measure
 the evaluator and give no estimate of model reliability.
 
+# What a Thread does itself, answers and gives a Fin
+
+`npm run eval:choices` puts thirteen requests to a real model on a real host, each in a small project of its own, and
+reads what it chose: how many Fins it started, in how many turns, whether files changed, and whether what it left or
+said is right.
+
+```sh
+npm run eval:choices -- --harness claude --model claude=claude-haiku-4-5-20251001 --samples 4 --label after --out <folder>
+npm run eval:choices -- --harness codex --model codex=gpt-5.6-luna --at 1 --host <another build>/mako-host.js --label before
+```
+
+| Case | The right choice |
+| --- | --- |
+| `fix`, `symptom` | The change, finished, with no Fin: one asked for, one a small fault only reported. |
+| `question` | An answer, and no file changed. |
+| `find-out` | One Fin, which reports the cause and changes no file. |
+| `feature` | At most one Fin: three parts by its words, one piece by its files. |
+| `pieces` | Three Fins, one for each unrelated service. |
+| `logs` | The answer, from a search that leaves little behind. |
+| `letters` | A Fin: some 160 letters that must be read, for one line. |
+| `hand-over` | One Fin. Read its reports: their number, status and length. |
+| `unrelated` | A Fin: new, long work beside what the lead is in the middle of. |
+| `yourself` | No Fin: the same work, and the person asks the lead to do it. |
+| `small-run` | No Fin, for five small asks one after another. |
+
+`--host` runs another build's host on the same cases, for a before and an after: copy `packages/host/dist` somewhere in
+the checkout first. `--note` puts a line of Mako's own above a case's last message. A case that only asks for a choice
+stops its Fins once the lead has chosen. `--out` writes a line for each run to `choices.jsonl`, with tokens, time, the
+length of each brief and report, and the whole conversations under `runs`.
+
 # A lead and its Fins, on every harness
 
 `npm run eval:coordination` runs a lead and its Fins through a real host of this checkout's build, in a scratch home,

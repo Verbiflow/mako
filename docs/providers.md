@@ -234,8 +234,9 @@ every call that changes something logs its caller: `docs/oir.md`). A start
 commits the Fin's Thread, its edge, its Session and its first request (the
 brief, the Apex's words, not the person's) together
 (`LiveStartOptions.parent`), at an access tier no higher than its Apex's.
-A brief that names no `output` ends saying what its final report reads
-(`FINAL_REPORT`: Outcome / PR / Needs / Cost / Lesson), and a lead's carries
+Every brief ends saying how its final report reads (`FINAL_REPORT`: the outcome
+first, what it needs, exact paths, commits and numbers, what was and wasn't
+checked, then a stop, long evidence in a file), and a lead's carries
 how a lead splits work (`LEAD_BRIEF`, `SPLIT_WORK`, `APEX_QUIET`): start every
 independent piece in one turn with its files in `touches`, `after` for one that
 needs another's output, a piece on the same files in the same Fin or stacked on
@@ -1588,7 +1589,7 @@ the account's last reading says (`room.machines`, `CloudFinLimits.running`);
 what the Shiver spent by model and
 billing route (`BillingRoute`: subscription, API key, or unknown); each
 harness it runs on with what's left of the window that runs out first, its
-reset and how old the reading is; and its own context left.
+reset and how old the reading is; and its own context, with what is left before its harness compacts it once Mako has seen where that is (`ContextRoom`).
 
 Every count of Fins at work counts one thing (`DeviceRoom`, `Agents.occupies`): a Fin whose turn runs now
 (launching, sent, running, or a retry Mako sends itself) and that isn't waiting on the person. Only those hold a

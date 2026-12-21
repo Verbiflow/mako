@@ -386,6 +386,8 @@ export interface Dependencies {
   workspaceBusy?(id: string, cwd: string): boolean
   /** The person's variables' values this host holds: hidden in every update a conversation takes (`LiveEvents.take`). */
   heldRedaction?(): HeldRedaction | null
+  /** How full each context is, and where its harness compacts (`context-room.ts`). */
+  contextRoom?: Pick<import("./context-room.js").ContextRoom, "observe" | "forget">
   /** The models a harness offers as its catalog last read them; undefined while it hasn't been read. */
   heldModels?(harness: string): readonly SessionModel[] | undefined
   /** This host's start on its data root (`takeHostStart`), which its epoch carries; none, an epoch no window orders. */

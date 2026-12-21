@@ -144,6 +144,7 @@ import {
   type AgentsListInput,
   type AgentsListed,
   type AgentsListResult,
+  type AgentsStatus,
   type AgentsStatusInput,
   type AgentsStatusResult,
   type AgentsReadInput,
@@ -176,6 +177,7 @@ import {
   type ThreadSpend,
   type WaitedReport,
   type FrontDoorChild,
+  contextLine,
   frontDoorNote,
   LEGACY_SHIVER_SCOPE,
 } from "../contracts/agent-tools.js"
@@ -245,6 +247,7 @@ import { arrivedFiles, carriedFiles, filesToSend, tooMuchToCarry } from "./sent-
 import { hostCorrelation, withHostClient } from "../base/host-client.js"
 import { briefGaps } from "./brief-gaps.js"
 import { PeersSaid } from "./peers-said.js"
+import type { ContextRoom } from "./context-room.js"
 import { LeadNotes, notesOfReport, notesOfStart, resultLine } from "./lead-notes.js"
 import { noteLine as sharedLine, notesForBrief, notesSince, personLines, pictureNote, sharedBlock, SHARED_CHARS, siblingLines, type SiblingFacts } from "../contracts/shared-notes.js"
 import { baseBranch, checkedFinSource, type FinSourceStart } from "./fin-source.js"
@@ -655,6 +658,8 @@ export interface AgentsDeps {
   instructionEdits?(folder: string): Promise<InstructionEdits | undefined>
   /** Each lead's shared notes; without it none are kept or read. */
   notes?: LeadNotes
+  /** How full each context is, and where its harness compacts. */
+  contextRoom?: Pick<ContextRoom, "now" | "near" | "takeCompacted">
   /** A Thread's own data folder, which any of its agents may send files from (`filesToSend`). */
   threadData?(thread: string): string | undefined
   /**
@@ -1268,6 +1273,8 @@ export class Agents implements AgentOperations, ConversationChildren {
   private readonly scopeDrift: FinScopeDrift
   /** When each Fin was last given what its lead's shared notes gained (`notesNews`). */
   private readonly notesHeard = new Map<string, number>()
+  /** Conversations told their context is near its harness's compaction, once each time it comes near (`contextNote`). */
+  private readonly nearTold = new Set<string>()
   private readonly peersSaid = new PeersSaid()
   /** Per conversation, the keys of its starts refused for overlap, and when: a retry under one asks nobody (`startRetries`). */
   private readonly overlapRetries = new Map<string, Map<string, number>>()
@@ -2523,9 +2530,32 @@ export class Agents implements AgentOperations, ConversationChildren {
     // A deliberate Apex reads its plan and what needs the person at every turn's start, whoever's message starts it.
     const apex = this.apexes?.turnLines(conversation, whole || forgot) ?? []
     const unwaited = this.unwaited.take(conversation)
-    const lines = [...rules, ...apex, ...door, ...this.landings.news(conversation), ...(roster ? this.peersSaid.take(thread) : []), ...pending, ...this.owedReminder(conversation), ...this.messages.fyiNote(conversation), ...(unwaited ? [unwaited] : [])]
+    // A worker Fin has its one piece of work; new work comes to who leads, or could.
+    const room = person && (open.length > 0 || !store.edges().of(thread)) ? this.contextNote(conversation) : undefined
+    const lines = [...rules, ...apex, ...door, ...this.landings.news(conversation), ...(roster ? this.peersSaid.take(thread) : []), ...pending, ...this.owedReminder(conversation), ...this.messages.fyiNote(conversation), ...(unwaited ? [unwaited] : []), ...(room ? [room] : [])]
     hostLog("agents", "front door", { conversation, children: open.length, chars: lines.reduce((sum, line) => sum + line.length + 1, 0) })
     return lines
+  }
+
+  /** A conversation's context as `agents_status` says it. */
+  private contextOf(conversation: string): AgentsStatus["context"] {
+    const session = this.deps.live.session(conversation)
+    return session ? this.deps.contextRoom?.now(session) : undefined
+  }
+
+  /**
+   * Said once to a Thread near where its harness compacts, or whose harness just did, ahead of new work: a standing
+   * lean says the same from the start (`ORCHESTRATION_INSTRUCTIONS`), and nothing depends on this. Nothing where no
+   * compaction of that harness and model has been seen.
+   */
+  private contextNote(conversation: string): string | undefined {
+    const session = this.deps.live.session(conversation)
+    const left = session ? this.deps.contextRoom?.near(session) : undefined
+    if (left === undefined) this.nearTold.delete(conversation)
+    if (this.deps.contextRoom?.takeCompacted(conversation)) return contextLine()
+    if (left === undefined || this.nearTold.has(conversation)) return undefined
+    this.nearTold.add(conversation)
+    return contextLine(left)
   }
 
   /** The person's rules as an Apex reads them, each target in its catalog's words. */
@@ -4540,7 +4570,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       room: { tree: { running: tree.running, ...(waiting && { waiting }) }, here: this.deviceRoom(root), ...(machines && { machines }), ...(cloudStanding && { cloud: cloudStanding }) },
       spend: { models: spendOf(spent), byRole: spendByRole(roleBuckets), threads: counted, unread },
       harnesses,
-      ...(apex.conversation && !apex.away && { context: live.session(apex.conversation)?.usage }),
+      ...(apex.conversation && !apex.away && { context: this.contextOf(apex.conversation) }),
       ...(atWork && !asks && !oldest && !fins.some(fin => fin.unconfirmed) && { next: AFTER_LIST }),
     }, input.detail === true, now)
   }
