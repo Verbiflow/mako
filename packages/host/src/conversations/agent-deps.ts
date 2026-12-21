@@ -305,6 +305,8 @@ export interface AgentsDeps {
    * alongside `statedWrites` for the soft `outsideTouches` report audit.
    */
   changedFiles?(child: string, cwd: string): Promise<readonly string[] | undefined>
+  /** Repo-relative files a Fin's own worktree changed that its project's default branch doesn't have, uncommitted ones too; undefined for one with no worktree here. */
+  unlandedFiles?(child: string): Promise<readonly string[] | undefined>
   now?(): number
 }
 

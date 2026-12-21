@@ -593,7 +593,7 @@ export class FinViews {
     const mate = this.callers.siblingIn(apex, input.child)?.edge
     if (!mate) return undefined
     if (input.view === "transcript" || input.search !== undefined || input.report !== undefined || input.afterAsk !== undefined || input.afterAction !== undefined)
-      return { refused: "access", why: `fin:${mate.name} is another ${FIN_WORD} of your lead: you read its last result (agents_read with child alone). Ask it for the rest with agents_send, for what only it has.` }
+      return { refused: "access", why: `fin:${mate.name} is another ${FIN_WORD} of your lead: you read its last result (agents_read with child alone). thread_history with thread "fin:${mate.name}" searches the rest.` }
     const report = this.notes.resultOf(mate.child)
     const state = this.states.stateOf(mate)
     const text = report ? [report.summary, ...reportedArtifacts(report.artifacts ?? [])].join("\n") : `No result yet. It is ${state.kind}.`

@@ -24,6 +24,7 @@ import type { FinIndex } from "./fin-index.js"
 import type { FinStates } from "./fin-states.js"
 import type { FinRows } from "./fin-rows.js"
 import { type FinCallers, placingKey } from "./fin-callers.js"
+import type { FinHandoffs } from "./fin-handoff.js"
 import type { FinNotes } from "./fin-notes.js"
 import { NO_CLOUD_FILES, olderForFiles, type ThreadReach } from "./thread-reach.js"
 import type { FinRoom } from "./fin-room.js"
@@ -71,6 +72,7 @@ interface AwayStartsParts {
   states: FinStates
   rows: FinRows
   callers: FinCallers
+  handoffs: FinHandoffs
   notes: FinNotes
   reach: ThreadReach
   room: FinRoom
@@ -91,6 +93,7 @@ export class AwayStarts {
   private readonly states: FinStates
   private readonly rows: FinRows
   private readonly callers: FinCallers
+  private readonly handoffs: FinHandoffs
   private readonly notes: FinNotes
   private readonly reach: ThreadReach
   private readonly room: FinRoom
@@ -111,6 +114,7 @@ export class AwayStarts {
     this.states = parts.states
     this.rows = parts.rows
     this.callers = parts.callers
+    this.handoffs = parts.handoffs
     this.notes = parts.notes
     this.reach = parts.reach
     this.room = parts.room
@@ -171,8 +175,8 @@ export class AwayStarts {
     const cloud = place === "cloud" ? this.deps.cloudFins : undefined
     if (place === "cloud" && !cloud)
       return refuse(op, "place-unavailable", `A ${FIN_WORD} can't be placed in the cloud yet: name one of the person's devices with device:<name>, or leave place out to start it here.`)
-    if (input.context?.length)
-      return refuse(op, "conflict", `A Thread can't be attached to a ${FIN_WORD} on another device yet: its transcript is on this one. Put what it needs in the brief, or leave place out.`)
+    if (this.handoffs.handedOn(apex, input).threads.length)
+      return refuse(op, "conflict", `A Thread can't be attached to a ${FIN_WORD} on another device yet, unless it's a ${FIN_WORD} of yours: its transcript is on this one. Put what it needs in the brief, or leave place out.`)
     // A cloud Fin's Thread is fixed by its op, so every repeat of the start reaches the one Thread.
     const resolved: ResolvedPlace = cloud ? { kind: "away", target: { kind: "cloud", thread: await cloudFinThread(op) }, where: "cloud" } : await places.resolve(place)
     if ("refused" in resolved) return refuse(op, resolved.refused, resolved.why)
@@ -391,7 +395,7 @@ export class AwayStarts {
       ...(input.mode && { mode: input.mode }),
       ...(input.wake && { wake: input.wake }),
       ...this.rulesToPlace(apex.thread),
-      ...this.notes.sharedToPlace(apex, input),
+      ...await this.notes.sharedToPlace(apex, input),
       ...(carried.length && { files: carried }),
       // The person's own instruction files go only to a cloud Fin's machine, and only once they said so.
       ...cloudAway && await this.homeToPlace(),

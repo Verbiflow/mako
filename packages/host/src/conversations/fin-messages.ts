@@ -23,6 +23,7 @@ import { refuse, unknownFin } from "./fin-words.js"
 import type { FinIndex } from "./fin-index.js"
 import type { FinRows } from "./fin-rows.js"
 import type { FinCallers } from "./fin-callers.js"
+import type { FinHandoffs } from "./fin-handoff.js"
 import type { FinNotes } from "./fin-notes.js"
 import type { ThreadReach } from "./thread-reach.js"
 import type { PlacedFins } from "./placed-fins.js"
@@ -77,6 +78,7 @@ interface FinMessagesParts {
   index: FinIndex
   rows: FinRows
   callers: FinCallers
+  handoffs: FinHandoffs
   notes: FinNotes
   reach: ThreadReach
   placed: PlacedFins
@@ -96,6 +98,7 @@ export class FinMessages {
   private readonly index: FinIndex
   private readonly rows: FinRows
   private readonly callers: FinCallers
+  private readonly handoffs: FinHandoffs
   private readonly notes: FinNotes
   private readonly reach: ThreadReach
   private readonly placed: PlacedFins
@@ -119,6 +122,7 @@ export class FinMessages {
     this.index = parts.index
     this.rows = parts.rows
     this.callers = parts.callers
+    this.handoffs = parts.handoffs
     this.notes = parts.notes
     this.reach = parts.reach
     this.placed = parts.placed
@@ -263,10 +267,12 @@ export class FinMessages {
     if (news) text = `${text}\n\n${news}`
     const pictures = pictureNote(attachments)
     if (pictures) text = `${text}\n\n${pictures}`
+    const full = this.handoffs.fullNote(edge, input)
     const sent = await this.reach.withFiles(request, files, () => this.deliveries.deliver(edge, request, text, attachments, { kind: "agent", session: SessionIdSchema.parse(apex.session) }, deliver, false, { closes, ...(passedOnGrants ? { passedOn: passedOnGrants } : { refs: attached }), ...(input.reply === "none" && { notification: true }), ...(input.expects === "answer" && input.reply !== "none" && { expects: "answer" as const }) }))
     if ("refused" in sent) return refuse(op, sent.refused, sent.why)
     this.placed.heardFrom(apex, edge)
-    const answer: AgentsSent = { child: edge.child, name: edge.name, request, ...sent, ...(closes.length && !sent.deduped && { closes }) }
+    if (full) this.handoffs.told(edge)
+    const answer: AgentsSent = { child: edge.child, name: edge.name, request, ...sent, hears: sent.hears + full, ...(closes.length && !sent.deduped && { closes }) }
     this.sent.set(op, answer)
     if (sent.delivery === "steer") this.steered.set(request, { text, attachments })
     if (input.forward) this.routes.forwarded += 1

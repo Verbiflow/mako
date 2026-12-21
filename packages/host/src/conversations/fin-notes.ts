@@ -9,9 +9,7 @@ import type { Apex } from "./queued-starts.js"
 import { firstLine } from "./fin-words.js"
 import type { FinStates } from "./fin-states.js"
 import type { FinCallers } from "./fin-callers.js"
-
-/** How long a finished Fin's result is news to the ones started after it: by then its branch has landed or gone stale. */
-const RECENT_RESULT_MS = 3 * 24 * 60 * 60_000
+import { type FinHandoffs, RECENT_RESULT_MS, resultAmong } from "./fin-handoff.js"
 
 /** What `FinNotes` is built on. */
 interface FinNotesParts {
@@ -20,6 +18,7 @@ interface FinNotesParts {
   now: () => number
   states: FinStates
   callers: FinCallers
+  handoffs: FinHandoffs
 }
 
 /** A lead's shared notes as its Fins hear them: with a start, with a message, and each once. */
@@ -29,6 +28,7 @@ export class FinNotes {
   private readonly now: () => number
   private readonly states: FinStates
   private readonly callers: FinCallers
+  private readonly handoffs: FinHandoffs
   /** When each Fin was last given what its lead's shared notes gained (`notesNews`). */
   private readonly notesHeard = new Map<string, number>()
 
@@ -38,17 +38,21 @@ export class FinNotes {
     this.now = parts.now
     this.states = parts.states
     this.callers = parts.callers
+    this.handoffs = parts.handoffs
   }
 
   /**
-   * What a new Fin reads beneath its brief of its lead's other work: the shared notes that bear on it, the Fins it was
-   * started after with what they found, and those at work beside it. `here`: it runs where the notes file is.
+   * What a new Fin reads beneath its brief of its lead's other work: what the Fins it goes on from leave it
+   * (`FinHandoffs`), the shared notes that bear on it, the Fins it was started after with what they found, and those at
+   * work beside it. `here`: it runs where the notes file is.
    */
-  sharedFor(apex: Apex, input: AgentsStartInput, here: boolean): string {
+  async sharedFor(apex: Apex, input: AgentsStartInput, here: boolean): Promise<string> {
     const about = [input.brief.objective, ...(input.brief.packet?.decisions ?? []), ...(input.brief.packet?.rejected ?? []), ...(input.brief.boundaries ?? []), ...(input.brief.doneWhen ?? []), ...(input.touches ?? [])].join("\n")
     const notes = this.deps.notes
     const after = new Set((input.after ?? []).flatMap((ref) => this.callers.resolve(apex, ref, false)?.child ?? []))
+    const before = this.handoffs.before(apex, input, about)
     const siblings = this.store()!.edges().children(apex.thread).flatMap((edge): SiblingFacts[] => {
+      if (before.includes(edge)) return []
       const waited = after.has(edge.child)
       const ended = this.states.stateOf(edge).kind === "ended"
       const result = waited || ended ? this.resultOf(edge.child) : undefined
@@ -57,21 +61,23 @@ export class FinNotes {
       const branch = edge.asked.workspace?.branch
       return [{ name: edge.name, about: firstLine(edge.asked.brief.objective), ...(branch && { branch }), ...(edge.asked.touches && { touches: edge.asked.touches }), ...(report && { result: resultLine(report) }), ...(waited && { waited }) }]
     })
+    const handedOver = (await Promise.all(before.map((edge) => this.handoffs.lines(edge, input, here)))).flat()
+    const kept = notes ? notesForBrief(notes.read(apex.thread), about, here ? notes.path(apex.thread) : undefined) : []
     return sharedBlock([
+      ...handedOver,
       ...personLines(apex.said, about),
       ...siblingLines(siblings, about, input.touches),
-      ...(notes ? notesForBrief(notes.read(apex.thread), about, here ? notes.path(apex.thread) : undefined) : []),
+      // What a handoff says already isn't said again as a note.
+      ...kept.filter((line) => !handedOver.some((said) => said.endsWith(line.replace(/^- /, "")))),
     ])
   }
 
-  /** What a Fin found: its last result in its own words, before a turn's end Mako recorded for it. */
   resultOf(child: string): Report | undefined {
-    const results = this.store()!.reportsOf(child).filter((report) => report.status === "done").reverse()
-    return results.find((report) => !report.implicit) ?? results[0]
+    return resultAmong(this.store()!.reportsOf(child))
   }
 
-  sharedToPlace(apex: Apex, input: AgentsStartInput): Pick<AgentsPlaceInput, "shared"> {
-    const shared = this.sharedFor(apex, input, false)
+  async sharedToPlace(apex: Apex, input: AgentsStartInput): Promise<Pick<AgentsPlaceInput, "shared">> {
+    const shared = await this.sharedFor(apex, input, false)
     return shared ? { shared } : {}
   }
 

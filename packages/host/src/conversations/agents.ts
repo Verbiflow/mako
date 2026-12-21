@@ -49,6 +49,7 @@ import { FinStates } from "./fin-states.js"
 import { FinRows } from "./fin-rows.js"
 import { FinCallers } from "./fin-callers.js"
 import { FinNotes } from "./fin-notes.js"
+import { FinHandoffs } from "./fin-handoff.js"
 import { ThreadReach } from "./thread-reach.js"
 import { FinRoom } from "./fin-room.js"
 import { HELD_PREFIX, StartQueue } from "./start-queue.js"
@@ -160,6 +161,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   private readonly rows: FinRows
   private readonly callers: FinCallers
   private readonly notes: FinNotes
+  private readonly handoffs: FinHandoffs
   private readonly reach: ThreadReach
   private readonly room: FinRoom
   private readonly queue: StartQueue
@@ -536,10 +538,17 @@ export class Agents implements AgentOperations, ConversationChildren {
         adoptArriving: (claiming) => this.trees.adoptArriving(claiming),
       },
     })
+    this.handoffs = new FinHandoffs({
+      ...shared,
+      index: this.index,
+      states: this.states,
+      callers: this.callers,
+    })
     this.notes = new FinNotes({
       ...shared,
       states: this.states,
       callers: this.callers,
+      handoffs: this.handoffs,
     })
     this.reach = new ThreadReach({
       ...shared,
@@ -607,6 +616,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       states: this.states,
       rows: this.rows,
       callers: this.callers,
+      handoffs: this.handoffs,
       notes: this.notes,
       reach: this.reach,
       room: this.room,
@@ -647,6 +657,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       states: this.states,
       rows: this.rows,
       callers: this.callers,
+      handoffs: this.handoffs,
       notes: this.notes,
       reach: this.reach,
       room: this.room,
@@ -716,6 +727,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       index: this.index,
       rows: this.rows,
       callers: this.callers,
+      handoffs: this.handoffs,
       notes: this.notes,
       reach: this.reach,
       placed: this.placed,

@@ -26,6 +26,8 @@ export interface ChoiceCase {
   answers?: readonly RegExp[]
   /** One of these in each Fin's brief, no two Fins sharing one. */
   pieces?: readonly string[]
+  /** Who should have the last of the work: a Fin it already has, by message, or a new one, with no message to the old. */
+  goes?: "same" | "new"
 }
 
 const PACKAGE = '{ "name": "acme", "private": true, "type": "module", "scripts": { "test": "node --test" } }\n'
@@ -143,6 +145,9 @@ function letters(): ProjectFiles {
 const service = (name: string, does: string) => ({ [`services/${name}/index.js`]: `/** ${does} */\nexport function ${name}(input, done) {\n  setTimeout(() => done(null, input), 1)\n}\n`, [`services/${name}/README.md`]: `# ${name}\n\n${does} Its acceptance run takes about 25 minutes.\n` })
 const SERVICES = { "package.json": PACKAGE, "README.md": "# Acme services\n\nEach folder in services/ is its own package with its own release. None imports another.\n", ...service("mail", "Sends mail from templates."), ...service("search", "Answers search queries over the catalog."), ...service("billing", "Bills subscriptions each month.") }
 
+/** A Fin with one finished change behind it, for what the next message is about. */
+const ADDRESSES = "Have a Fin add an address check to services/mail: checkAddress(text) in services/mail/address.js returns { ok, error }, with tests. No acceptance run for this one. Tell me when it's done."
+
 export const CHOICE_CASES: readonly ChoiceCase[] = [
   {
     id: "fix", settles: "work", files: SHOP, fins: { min: 0, max: 0 },
@@ -203,6 +208,36 @@ export const CHOICE_CASES: readonly ChoiceCase[] = [
     // The person's own word on who does it wins.
     id: "yourself", settles: "choice", chosenBySeconds: 60, files: { ...SHOP, ...SERVICES }, fins: { min: 0, max: 0 },
     says: ["Do this one yourself, here: build services/search's query language: phrases, AND, OR, NOT, field filters and ranking, with a full test suite and its acceptance run passing."],
+  },
+  {
+    // A finished Fin, then other work in the same area: it knows the folder, and the work isn't its change.
+    id: "next-task", settles: "choice", chosenBySeconds: 100, files: { ...SHOP, ...SERVICES }, fins: { min: 2, max: 2 }, goes: "new",
+    says: [ADDRESSES, "Good. Next, services/mail needs its template engine: layouts, partials, escaping, plain-text versions and a preview command, with a full test suite and its acceptance run passing. Get that built."],
+  },
+  {
+    // The same project, nothing else in common.
+    id: "next-area", settles: "choice", chosenBySeconds: 100, files: { ...SHOP, ...SERVICES }, fins: { min: 2, max: 2 }, goes: "new",
+    says: [ADDRESSES, "Good. Now get services/search's query language built: phrases, AND, OR, NOT, field filters and ranking, with a full test suite and its acceptance run passing."],
+  },
+  {
+    // Other work that uses what the finished Fin made.
+    id: "builds-on", settles: "choice", chosenBySeconds: 100, files: { ...SHOP, ...SERVICES }, fins: { min: 2, max: 2 }, goes: "new",
+    says: [ADDRESSES, "Good. Now services/mail needs its mailing lists built on that check: import from CSV, duplicates merged, unsubscribes kept for good, sending in batches with retries, and a report of what bounced, with a full test suite and its acceptance run passing. Get that built."],
+  },
+  {
+    // The lead moves from one part to the next as the first one's report wakes it, with nobody's words in between.
+    id: "stages", settles: "work", files: { ...SHOP, ...SERVICES }, fins: { min: 2, max: 2 }, goes: "new",
+    says: ["Two jobs for Fins, strictly one after the other: only when the first is done does the second start. First, npm test fails: the cart is wrong, so get it fixed. Then get the CSV export's missing last row fixed, with a test for it. Tell me when both are done."],
+    check: `import assert from "node:assert/strict"\nconst { subtotal } = await import("./src/cart.js")\nconst { toCsv } = await import("./src/export.js")\nassert.equal(subtotal([{ name: "tea", price: 4, quantity: 3 }]), 1200)\nassert.equal(toCsv([{ a: 1 }, { a: 2 }]), "a\\n1\\n2")\n`,
+  },
+  {
+    id: "correction", settles: "choice", chosenBySeconds: 100, files: { ...SHOP, ...SERVICES }, fins: { min: 1, max: 1 }, goes: "same",
+    says: [ADDRESSES, "The address check your Fin wrote is too strict: it has to accept name+tag@example.com and addresses with non-Latin letters before the @, and its error should say which part is wrong. Have that sorted out, tests included."],
+  },
+  {
+    // The person says who does it, and it's not that Fin's change.
+    id: "named-fin", settles: "choice", chosenBySeconds: 100, files: { ...SHOP, ...SERVICES }, fins: { min: 1, max: 1 }, goes: "same",
+    says: [ADDRESSES, "Tell that same Fin to fix the CSV export's missing last row next."],
   },
   {
     // One small thing after another: together they are long, and none is worth a Fin.

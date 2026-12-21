@@ -32,6 +32,7 @@ import type { FinIndex } from "./fin-index.js"
 import type { FinStates } from "./fin-states.js"
 import type { FinRows } from "./fin-rows.js"
 import { type FinCallers, placingKey } from "./fin-callers.js"
+import type { FinHandoffs } from "./fin-handoff.js"
 import type { FinNotes } from "./fin-notes.js"
 import { asHost, type ThreadReach } from "./thread-reach.js"
 import type { FinRoom } from "./fin-room.js"
@@ -90,6 +91,7 @@ interface FinStartsParts {
   states: FinStates
   rows: FinRows
   callers: FinCallers
+  handoffs: FinHandoffs
   notes: FinNotes
   reach: ThreadReach
   room: FinRoom
@@ -117,6 +119,7 @@ export class FinStarts {
   private readonly states: FinStates
   private readonly rows: FinRows
   private readonly callers: FinCallers
+  private readonly handoffs: FinHandoffs
   private readonly notes: FinNotes
   private readonly reach: ThreadReach
   private readonly room: FinRoom
@@ -144,6 +147,7 @@ export class FinStarts {
     this.states = parts.states
     this.rows = parts.rows
     this.callers = parts.callers
+    this.handoffs = parts.handoffs
     this.notes = parts.notes
     this.reach = parts.reach
     this.room = parts.room
@@ -526,7 +530,7 @@ export class FinStarts {
       ...(note && { note }),
       ...(ruled && { rule: ruled.rule }),
     }
-    const attached = this.reach.threadRefs(apex, input.context)
+    const attached = this.reach.threadRefs(apex, this.handoffs.handedOn(apex, input).threads)
     if ("refused" in attached) return refuse(op, attached.refused, attached.why)
     const tree = this.index.rootOf(apex.thread)
     if ((input.after?.length ?? 0) > AFTER_LIMIT)
@@ -666,8 +670,9 @@ export class FinStarts {
     const workspace = input.workspace
     // A worktree is made from commits: what the checkout it's made from has changed of the instructions is named in the brief.
     const edits = workspace ? await this.deps.instructionEdits?.(cwd).catch(() => undefined) : undefined
-    const attached = this.reach.threadRefs(apex, input.context)
+    const attached = this.reach.threadRefs(apex, this.handoffs.handedOn(apex, input).threads)
     if ("refused" in attached) return refuse(op, attached.refused, attached.why)
+    const shared = apex.away ? apex.away.shared : await this.notes.sharedFor(apex, input, true)
     const files = apex.away ? arrivedFiles(apex.away.files) : await this.reach.filesFrom(apex, input.files)
     if ("refused" in files) return refuse(op, "conflict", files.refused)
     // An API run's work is bound before its harness runs: the binding a placed start carried, or its lead's.
@@ -677,7 +682,7 @@ export class FinStarts {
       ...(bound && { apiRun: bound }),
       ...(decided.rerouted?.to?.why === "account" && { account: decided.rerouted.to.account }),
       // A lead Fin starts Fins too: it reads the person's rules with its brief.
-      initialRequest: { id: namedUuid(`${op}\nbrief`), ...await this.reach.withContext([briefText(input.brief, name, input.role, edits, apex.away ? apex.away.shared : this.notes.sharedFor(apex, input, true)), ...(input.role === LEAD_ROLE ? [this.models.policyLines().join("\n")] : []), pictureNote(files)].filter(Boolean).join("\n\n"), attached), attachments: files },
+      initialRequest: { id: namedUuid(`${op}\nbrief`), ...await this.reach.withContext([briefText(input.brief, name, input.role, edits, shared), ...(input.role === LEAD_ROLE ? [this.models.policyLines().join("\n")] : []), pictureNote(files)].filter(Boolean).join("\n\n"), attached), attachments: files },
       title: input.title ?? name,
       modeId: childMode(this.deps.modes(harness), tier)?.id ?? accessModeId(tier),
       ...(tuning && { tuning }),

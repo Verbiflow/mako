@@ -1227,7 +1227,8 @@ async function attaching(): Promise<void> {
   assert.ok(!("refused" in started), JSON.stringify(started))
   await f.world.settle(40, 20_000)
   const second = f.world.prompts.find((prompt) => prompt.text.includes("Follow up"))!
-  assert.equal(readMessage(second.text.slice(second.text.indexOf("Follow up"))).items[0]?.kind, "conversation", "its first message carries the item")
+  assert.match(second.text, /Follow up[\s\S]*- fin:labels did the work before yours/, "a Fin of the lead's own is summed up, not attached")
+  assert.equal(readMessage(second.text.slice(second.text.indexOf("Follow up"))).items.length, 0)
   const found = await f.world.agents.list(f.apex.caller, { scope: "threads", query: "login" })
   assert.ok("threads" in found && found.threads[0]?.ref === raw.slice(1), JSON.stringify(found))
   const byName = await f.world.agents.list(f.apex.caller, { scope: "threads", query: "labels" })

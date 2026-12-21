@@ -489,7 +489,7 @@ export interface AgentsSent {
   /** The request the message is in the Fin's conversation: a redirect names it. */
   request: string
   /**
-   * It started the Fin's next turn (an idle or finished Fin: the same Thread, a new task), joined its running turn,
+   * It started the Fin's next turn (an idle or finished Fin: the same Thread, its next turn), joined its running turn,
    * waits for that turn to end, or started the next after Mako stopped it.
    */
   delivery: FinDelivery
@@ -916,8 +916,8 @@ export const FRONT_DOOR_LISTED = 16
 
 /** Standing routing instructions; the live prompt sends them on the control note's reset-aware cadence. */
 export const FRONT_DOOR_GUIDANCE = [
-  "If the message is for one of them (its work, its branch, what it asked or reported), call agents_send {to, forward: true} first, adding text only for what it can't know, and end your turn. A finished one takes it as its next task, in its own Thread; a working one, after its turn unless the message corrects what it's doing now (deliver: steer).",
-  "If it's for you, or about how they stand, answer from this list (agents_status adds spend and each harness's room). If none fits and it's work worth a Thread, use agents_start; otherwise do it yourself.",
+  "If the message names one of them, or corrects, reviews or checks what it did, or answers it, call agents_send {to, forward: true} first, adding only what it can't know, and end your turn. A working one takes it after its turn, unless it corrects its current work (deliver: steer).",
+  "If it's for you, or about how they stand, answer from this list (agents_status adds spend and harness room). Do small work yourself. New work goes to a new one, also where it builds on what a finished one made: Mako hands that over.",
   "If it's an Apex's area (agents_list scope apexes says what each covers and doesn't), hand it to that Apex with agents_send to apex:<name> kind handoff, everything it needs in one message, and tell the person in one line, rather than doing it.",
 ] as const
 
@@ -1000,10 +1000,10 @@ export function ago(at: number, now: number): string {
 const START = [
   `Start a ${FIN_WORD}, an agent the person can steer, for long, independent or reading-heavy work, or a requested agent, subagent, harness or model.`,
   `Use the requested place ("cloud agent" → cloud, or here or device:<name>), harness, model and reasoning ("on high" → high). For a model alone choose its maker's harness. Leave other choices open.`,
-  `Give a self-contained brief and list paths to edit in touches. Give parallel writers separate workspace branches. To choose a local ${FIN_WORD}'s starting point, pair workspace.base with workspace.branch. Existing branches keep their tips. Quick questions and small changes are yours unless asked to delegate.`,
-  `End your turn after background starts: reports wake you. Use mode wait only when your next step can't go on without its result. If still pending after ${WAIT_WORDS}, end your turn. Never poll.`,
-  `Start pieces worth 15+ minutes each in one turn. Link dependencies with after, merge in order and check the whole. One feature or shared file gets one ${FIN_WORD}.`,
-  `Never duplicate its work or run an agent CLI instead. Use agents_move to change its harness. Use thread_move for this Thread. Contact an ${APEX_WORD} through agents_send when asked or when only it can help.`,
+  `Give a self-contained brief, paths to edit in touches, and parallel writers separate workspace branches. To choose a local ${FIN_WORD}'s starting point, pair workspace.base with workspace.branch. Existing branches keep their tips. Quick questions and small changes are yours unless asked to delegate.`,
+  `End your turn after background starts: reports wake you. Use mode wait only when your next step can't go on without its result. Still pending after ${WAIT_WORDS}: end your turn. Never poll.`,
+  `Start pieces worth 15+ minutes each in one turn. Link dependencies with after, merge in order and check the whole. One feature or shared file gets one ${FIN_WORD}; new work, also what builds on it, a new one.`,
+  `Never duplicate its work or run an agent CLI instead. Use agents_move to change its harness, thread_move for this Thread.`,
   APEX_QUIET,
 ].join(" ")
 
@@ -1060,9 +1060,9 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         after: `${FIN_WORD}s (at most ${AFTER_LIMIT}) that must finish first; if one fails, this doesn't start and you're woken.`,
         touches: `Repo-relative paths it will edit (at most ${TOUCHES_LIMIT}); a start that overlaps your working ${FIN_WORD}s' is refused with options.`,
         proceed: "Only after an overlap refusal: why these don't collide.",
-        context: `Threads it refers to, as [{ thread }]: a thread:<harness>:<id> ref, a Thread ID or a ${FIN_WORD}'s name.`,
-        files: "Paths on this computer that go with the brief: screenshots, logs, a spec. A picture is seen as one. Not to the cloud: commit those.",
-        queue: "With no room it waits its turn and starts by itself. false: refuse instead, naming where else.",
+        context: `As [{ thread }]: your ${FIN_WORD}s it goes on from, by name (Mako hands over their findings and branch), or other Threads by ref or ID.`,
+        files: "Paths on this computer that go with the brief: screenshots, logs, a spec. Not to the cloud: commit those.",
+        queue: "With no room it waits, then starts. false: refuse, naming where else.",
         clientKey: `Your key for this start. After a lost reply, agents_read with child start:<clientKey> before deciding.`,
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
@@ -1226,13 +1226,13 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
       name: "agents_send",
       description: [
         `Message a ${FIN_WORD} (fin:<name>), ${APEX_WORD} (apex:<name>) or named Thread (thread:<handle>).`,
-        `For your ${FIN_WORD} pass text or forward: true for the person's message. Use deliver to redirect current work. Another ${FIN_WORD} of your lead takes it as information, on any device.`,
+        `For your ${FIN_WORD} pass text or forward: true for the person's message. A finished one takes only corrections, reviews and checks of its change. Use deliver to redirect current work. Another ${FIN_WORD} of your lead takes it as information, on any device.`,
         "Never ask it to rebase: Mako takes its base in when it must and sends it conflicts.",
-        "For others choose kind. Delivery can wait for the device or turn. Never resend.",
-        `Send everything once. No status checks, thanks, acknowledgments or replies to answers. Limit 3 per hour and 12 per day per ${APEX_WORD}, 3 ${APEX_WORD}es per task.`,
+        "For others choose kind. Send everything once, never again: it can wait for the device or turn.",
+        `No status checks, thanks or replies to answers. Limit 3 per hour and 12 per day per ${APEX_WORD}, 3 ${APEX_WORD}es per task.`,
       ].join(" "),
       fields: {
-        to: `fin:<name> or a ${FIN_WORD}'s Thread ID; apex:<name or handle>; thread:<handle>.`,
+        to: `fin:<name> or its Thread ID, apex:<name or handle>, thread:<handle>.`,
         forward: `true: pass on the person's message this turn answers, as their words (to a ${FIN_WORD}).`,
         text: `Your own words: beneath the person's with forward, else the whole message. To an ${APEX_WORD} or a thread:, at most 4,000 characters.`,
         deliver: `For a working ${FIN_WORD}: queue (default) after its turn, steer when it changes what it's doing now, interrupt when what it's running is wrong. For an ${APEX_WORD} or a thread:, queue, or steer with why.`,
@@ -1243,7 +1243,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         why: `For steer to an ${APEX_WORD} or named Thread, say what in its current work breaks yours.`,
         reply: "none: needs no reply; failures and questions still reach you.",
         expects: `answer: you're waiting on the ${FIN_WORD}'s reply itself, not only a result; it's reminded once if it doesn't.`,
-        context: "Threads this message refers to, as [{ thread }]: refs, Thread IDs or Fins' names.",
+        context: "As [{ thread }]: Threads it refers to, by ref, ID or Fin's name.",
         files: "Paths on this computer that go with the message.",
         note: `One line for every ${FIN_WORD} of this work, later ones too: a rule or a decision. Mako tells them.`,
         clientKey: "Your key for this message: a repeat sends it once.",
