@@ -26,7 +26,7 @@ import { atSize, capturedPage, navigate, press, wheelIntoView, withMotion } from
  *   full, one failed file is tried again alone, and the message goes once it's there. Taken back, both are in the field.
  *
  * Screenshots go to the printed directory, or to the directory given as the first argument; `--port` serves the page
- * on that port (default: any free one).
+ * on that port (default: any free one). `MAKO_PHONE_PART=files` runs the attached files' part alone.
  */
 if (process.versions.electron) {
   const { app } = await import("electron")
@@ -378,14 +378,43 @@ async function checkPhone() {
     await tap('button[aria-label="Take this message back"]')
     await until("document.querySelector('.web-composer-input').value === 'Once more' && document.querySelectorAll('.web-composer .web-attachment').length === 1 && !document.querySelector('[data-held-message]')", "words and file back in the field")
     assert.equal(await evaluate("window.phoneCheck.sent.length"), 1, "taken back, it never went")
-    await tap('button[aria-label="Remove again.mov"]')
-    await until("!document.querySelector('.web-composer .web-attachment')", "the file taken out")
+    // Sent as it is, it goes again; and so does a video with no words after another with none.
+    const send = () => tap(".web-composer [data-send-action]")
+    const heldMessages = (count) => until(`document.querySelectorAll('[data-held-message]').length === ${count} && !document.querySelector('.web-composer .web-attachment')`, `${count} held`)
+    await send()
+    await heldMessages(1)
+    await pick("silent.mov", 12 * 1024 * 1024)
+    await until("document.querySelector('.web-composer [data-file=\"silent.mov\"]')", "a video with no words")
+    await send()
+    await heldMessages(2)
+    await pick("silent-too.mov", 12 * 1024 * 1024)
+    await until("document.querySelector('.web-composer [data-file=\"silent-too.mov\"]')", "another with none")
+    await send()
+    await heldMessages(3)
+    await receiving({ pieceMs: 2 })
+    await until("window.phoneCheck.sent.length === 4 && !document.querySelector('[data-held-message]')", "all three go")
+    // A small picture goes inside its message: two of them, one after the other, with no words either, and a double press
+    // sends the one message once.
+    const twice = () => evaluate("(() => { const button = document.querySelector('.web-composer [data-send-action]'); button.click(); button.click(); return true })()")
+    for (const count of [5, 6]) {
+      await pick("dot.txt", 16, "text/plain")
+      await until("document.querySelector('.web-composer [data-file=\"dot.txt\"]') && !document.querySelector('.web-composer [data-send-action]').disabled", "a small file")
+      await twice()
+      await until(`window.phoneCheck.sent.length === ${count} && !document.querySelector('.web-composer .web-attachment')`, `small file ${count - 4} sent`)
+    }
+    await write("Twice pressed")
+    await twice()
+    await until("window.phoneCheck.sent.length === 7", "a double press sends")
+    await frames(12)
+    const went = await evaluate("window.phoneCheck.sent.map(({ text, files }) => `${text}|${files.length}`)")
+    assert.deepEqual(went, ["What goes wrong here?|1", "Once more|1", "|1", "|1", "|1", "|1", "Twice pressed|0"], "each once, in order")
     await pick("beach.heic", 1024, "image/heic")
     await until("document.querySelector('.web-composer [data-file=\"beach.heic\"]')?.textContent.includes('beach.heic') && !document.querySelector('.web-composer .web-attachment img')", "a photo this browser can't draw shows its name")
-    console.log("Files: on their way from the pick, held with the message, refused in words, tried again and taken back")
+    console.log("Files: on their way from the pick, held with the message, refused in words, tried again, taken back and sent again as it was")
   }
 
   try {
+    if (process.env.MAKO_PHONE_PART === "files") return await checkFiles()
     await phone("dark")
     assert.equal(await evaluate("matchMedia('(pointer: coarse)').matches"), true, "the page reads as under a finger")
 

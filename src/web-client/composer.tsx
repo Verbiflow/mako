@@ -174,7 +174,7 @@ export function Composer({
   const allFiles = useHeldFiles((state) => state.files)
   const attached = useMemo(() => filesAt(allFiles, place), [allFiles, place])
   const [reading, setReading] = useState(0)
-  // The words a press took: a second press before the field empties sends nothing.
+  // The words a press took: a second press before they leave the field sends nothing.
   const taken = useRef<string | undefined>(undefined)
   const alive = useRef(true)
   useEffect(() => {
@@ -253,6 +253,12 @@ export function Composer({
   // A queued message being edited keeps its own files; the draft's wait aside with its words.
   const picked: readonly HeldFile[] = editing ? NO_FILES : attached
   const hasContent = Boolean(text.trim() || dictation.hearing) || picked.length > 0
+  const saves = editing !== undefined
+  // What a press took has left the field: the same words again, or another picture with none, are a new message. A
+  // queued message's words stay in the field while they're saved, so its press holds until that's done.
+  useLayoutEffect(() => {
+    if (!saves) taken.current = undefined
+  }, [text, dictation.hearing, filesKey, saves])
   const suggested = usePromptSuggestion(suggests && !text && !hasContent && !running && !answering && !editing && !straight && !disabled && !dictation.listening)
   const takeSuggestion = () => {
     if (!suggested) return
@@ -528,7 +534,6 @@ export function Composer({
             ref={input}
             value={text}
             onChange={(event) => {
-              taken.current = undefined
               // Typing anything puts the suggestion aside: it doesn't come back when the words go.
               if (suggested && event.target.value) dismissSuggestion(suggested.conversation, suggested.after)
               setText(event.target.value)
