@@ -1,6 +1,6 @@
 import { pendingReportAction, ReportActionTargetSchema, ReportDispositionSchema, type ReportAction, type ReportActionsPage } from "../contracts/report-actions.js"
 import { GlobalInstructionFilesSchema } from "../contracts/cloud-global-instructions.js"
-import { harnessCloudRefusal, cloudUnavailableLine, nearestCloudHarness, runsInCloud, type CloudPlacement } from "../contracts/cloud-placement.js"
+import { cloudUnavailableLine } from "../contracts/cloud-placement.js"
 import { mapLimit } from "@mako/protocol/map-limit"
 import { isTurnStart, liveToolFinished } from "@mako/sessions/live-content"
 import { identifyTool } from "@mako/sessions/tool-identity"
@@ -25,16 +25,15 @@ import { FinRequirementsSchema, type FinRequirement } from "../contracts/fin-req
 import { bindGates, evidence, MergeChecks, sameRequirements } from "./fin-requirements.js"
 import type { MoveTree, TreePlace } from "@mako/protocol/moves"
 import { accessModeId, type AccessTier } from "../contracts/access.js"
-import { type AskAside, type AsideReason, childAccess, childEntry, reportAsk, reportSubject, unwrapReviewed, unwrapReviewedNote, ruleWords, childMode, decisionOn, decisionWords, pullKey, pullRef, modeWithin, waitingStateWords, waitingWords, WAITING_ON_LIMIT, type Brief, type ChildRole, type WaitingOn, PlaceSchema, ORCHESTRATION_VERSION, ReportSchema, type AgentsCancelInput, type AgentsCancelled, type AgentsCapabilities, type AgentsNoticed, type AgentsNoticeCall, type ApexMailAcked, type ApexMailCall, type AgentsNoticeFrom, type AgentsNoticeInput, type AgentsPlaced, type AgentsPlaceInput, type CarriedFile, PlacedRulesSchema, type PlacedRules, type ApexCaller, type ApexFinRelayed, type ApexCloudFinRelayed, type Placed, type PlaceTarget, reportPhase, reportWord, reportRoute, LEAD_ROLE, SHIVER_WORD, STARTED_IT, FIN_WORD, TREE_BUDGET, startRateWords, type AgentCaller, type AgentRefused, type AgentsDiagnostics, type AgentsDirected, type AgentsDirectInput, type AgentsRedirected, type AgentsRedirectInput, type ApexSentBack, type AgentsRespondInput, type ChildStart, type FinDeliver, type FinDelivery, type ChildState, type QueueReason, queuedWords, quietProgress, awaitedAnew, othersOnly, type Report, type FinDeparture, RemoteParentSchema, type ThreadParent, ThreadParentSchema, type TreeBudget, closedFinished, edgeStopped, FINISHED_CLOSE } from "../contracts/agents.js"
+import { type AskAside, type AsideReason, childAccess, childEntry, reportAsk, reportSubject, unwrapReviewed, unwrapReviewedNote, ruleWords, childMode, decisionOn, decisionWords, pullKey, pullRef, modeWithin, waitingStateWords, waitingWords, WAITING_ON_LIMIT, type Brief, type ChildRole, type WaitingOn, PlaceSchema, ORCHESTRATION_VERSION, ReportSchema, type AgentsCancelInput, type AgentsCancelled, type AgentsCapabilities, type AgentsNoticed, type AgentsNoticeCall, type ApexMailAcked, type ApexMailCall, type AgentsNoticeFrom, type AgentsNoticeInput, type AgentsPlaced, type AgentsPlaceInput, type CarriedFile, PlacedRulesSchema, type PlacedRules, type ApexCaller, type ApexFinRelayed, type ApexCloudFinRelayed, type Placed, type PlaceTarget, reportPhase, reportWord, reportRoute, LEAD_ROLE, SHIVER_WORD, STARTED_IT, FIN_WORD, type AgentCaller, type AgentRefused, type AgentsDiagnostics, type AgentsDirected, type AgentsDirectInput, type AgentsRedirected, type AgentsRedirectInput, type ApexSentBack, type AgentsRespondInput, type ChildStart, type FinDeliver, type FinDelivery, type ChildState, type QueueReason, queuedWords, quietProgress, awaitedAnew, othersOnly, type Report, type FinDeparture, RemoteParentSchema, type ThreadParent, ThreadParentSchema, closedFinished, edgeStopped, FINISHED_CLOSE } from "../contracts/agents.js"
 import { variablesCause } from "../contracts/ask-causes.js"
 import { agentWords, answerText, capitalized, COLLIDE_FILES, collisionLine, mergeDecisionPacket, FOCUS_MS, isBrief, apexAsk, briefText, askWords, CHILD_GROUPS, childGroup, childLine, childStateOf, finName, FIN_REPORT_ASK, FIN_STOP_ASK, HANDED_OVER_NOTE, membershipLine, openAsk, type OpenAsk, PASSED_ON_NOTE, passedOn, personsApproval, personsOwn, QUIET_MS, quietLine, rollup, stoodFor, YOUR_LEAD } from "../contracts/children.js"
 import { KeyedAdmission } from "../base/keyed-admission.js"
 import { FinRestarts } from "./fin-restarts.js"
-import type { FinAtWork } from "./fin-cost-sampler.js"
 import { hostCallSchema } from "../contracts/host-call-inputs.js"
 import { resetWords, type BillingRoute, type HarnessLimit, type HarnessStanding } from "../contracts/account-usage.js"
 import { conversationBuckets, harnessRow, spendByRole, spendOf, statusAnswer, threadSpendOf, type SpendBucket, type StatusFinFacts, type TreeThreadSpend } from "./agent-status.js"
-import { deviceRoomWhy, finPolicyNote, freesAsOneEnds, placeFull, roleRule, roleRuleLines, type RoleRuleLines, type DeviceParts, type DeviceRoom, type FinPlaceLimit, finTuningLine, finTuningWords, resolveFinTuning, type FinPolicy, type FinRule, type FinTarget } from "../contracts/fin-tuning.js"
+import { finPolicyNote, freesAsOneEnds, placeFull, roleRule, roleRuleLines, type RoleRuleLines, finTuningLine, finTuningWords, resolveFinTuning, type FinPolicy, type FinRule, type FinTarget } from "../contracts/fin-tuning.js"
 import { cloneableMembers, cloneableRemote, PlaceProjectSchema, unclonableLine, type FolderSource, type PlaceProject } from "../contracts/place-checkout.js"
 import { AFTER_LIMIT, ASK_OPTIONS, ChildStateSchema, isBackgroundProcess, type FinAsk, type NativeAgent } from "../contracts/native-agents.js"
 import { heldWork, HELD_WORK_CEILING_MS, pendingWake, providerHolds, staleWork, WAKE_GRACE_MS } from "../contracts/background-work.js"
@@ -59,8 +58,6 @@ import { settledWithin } from "./continue-on.js"
 import { unsettled } from "./live-transfers.js"
 import { heldReferences } from "./thread-tree.js"
 import type { ConversationChildren } from "./live-runtime.js"
-import { DEVICE_CEILING } from "./fin-capacity.js"
-import { macLoad, type MacLoad } from "./mac-capacity.js"
 import { FinMoves } from "./fin-moves.js"
 import type { TurnReply } from "./live-goals.js"
 import { PullFacts } from "./pull-facts.js"
@@ -73,7 +70,7 @@ import { statedWrites, type ToolEffects } from "@mako/sessions/tool-effects"
 import { FinCollisions, type Mate } from "./fin-collisions.js"
 import { FinScopeDrift } from "./fin-scope-drift.js"
 import { clipped, noteLine } from "./agent-tool-compact.js"
-import { LimitMoves, waitsOnLimit } from "./limit-moves.js"
+import { LimitMoves } from "./limit-moves.js"
 import { APEX_PREFIX, APEX_SENDS_PER_HOUR, ApexMessages, HOUR_MS, REPLY_PREFIX, THREAD_PREFIX } from "./apex-messages.js"
 import { TurnWaits, turnWaitId } from "./turn-waits.js"
 import { isWaitScript, scriptsOf, WaitScripts, type PreparedScripts } from "./wait-scripts.js"
@@ -94,10 +91,9 @@ import { CloudFinFolderSchema, CloudFinStartSchema, cloudFinInputSha256, cloudFi
 import { createHash, randomUUID } from "node:crypto"
 import { TreeEvidenceAskSchema, sameTreeEdge, noticeIdOf, treeNoticeIdentity, TreeEdgeSchema, TreeNoticeDeliverySchema, treeEdgeRefusalText, type TreeEdgeAsk } from "@mako/protocol/tree-notices"
 import { ApexCloudFinCallSchema, ApexFinCallSchema } from "@mako/protocol/apex-cloud"
-import { apiRunUnreachable, ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
+import { ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
 import { agoWords, placeWords, type AccountApex } from "./apex-mail.js"
 import { pullStandingOutcome, pullWakeNote } from "../contracts/pull-waits.js"
-import { localWords } from "@mako/protocol/computer-words"
 import { PollAnswers, type PollReading, turnOf } from "../base/poll-answers.js"
 import { AFTER_LIST, AFTER_READ, AFTER_WAIT_TIMEOUT, FINS_WAKE, unchangedNext } from "../contracts/poll-words.js"
 import type { Apexes } from "./apexes.js"
@@ -113,6 +109,7 @@ import { FinRows } from "./fin-rows.js"
 import { ACCEPT_HINT, FinCallers, NOT_ACCEPTING_HERE, placingKey } from "./fin-callers.js"
 import { FinNotes } from "./fin-notes.js"
 import { asHost, NO_CLOUD_FILES, olderForFiles, ThreadReach } from "./thread-reach.js"
+import { FinRoom } from "./fin-room.js"
 
 /** The standing line of the person's rules for where each Fin runs (`finPolicyNote`), among Mako's note's. */
 export const FIN_ROUTING_LINE = "fin-routing"
@@ -158,8 +155,6 @@ function reportAskId(request: string): string {
 function isPullNote(request: Pick<LiveRequest, "actor">): boolean {
   return request.actor?.kind === "service" && request.actor.name === "pull-watch"
 }
-/** How often what waits looks again, for a limit the person raised or a Fin that ended unseen. */
-const ROOM_EVERY_MS = 10_000
 /** Fins a host left at work come back over this many looks, so what each batch takes is read before the next; a few come back at once, whatever the number. */
 const RESTART_LOOKS = 4
 const RESTART_BATCH_LEAST = 4
@@ -174,8 +169,6 @@ const RECORD_SETTLE_MS = 10_000
  * held them) costs one ask a day.
  */
 const RECORD_REASK_MS = 24 * 60 * 60_000
-/** The job that looks every `ROOM_EVERY_MS`. */
-export const ROOM_WATCH_JOB = "read this device's capacity"
 /** The job that sends kept stops again (`retryStops`), only while one waits. */
 export const STOPS_JOB = "send kept stops again"
 /** How soon a stop its place didn't answer goes again: each miss doubles the wait, and the job looks this often. */
@@ -317,12 +310,6 @@ const QUIET_PREFIX = "quiet:"
 const COLLIDE_PREFIX = "collide:"
 const stored = (id: string) => !id.startsWith(HELD_PREFIX) && !id.startsWith(QUIET_PREFIX) && !id.startsWith(REPLY_PREFIX) && !id.startsWith(COLLIDE_PREFIX)
 
-/**
- * What the tree runs now, and what it started within its short window and within the hour: each `frees` is when enough
- * of those leave their window for one more start.
- */
-type TreeCounts = { running: number; started: number; frees?: number; startedHour: number; freesHour?: number }
-
 /** A `wait` start holding for its Fin: the Apex's conversation whose turn made the call, and how it hears the Fin move. */
 interface Hold {
   child: string
@@ -363,7 +350,6 @@ export class Agents implements AgentOperations, ConversationChildren {
   /** Who watches which Thread now, on any client (`threadWatched`): an Apex watched hears its Fins' results at once. */
   private readonly viewers: ThreadViewers
   private readonly deps: AgentsDeps
-  private readonly budget: TreeBudget
   /** This host's generation as a writer of reports: a report from an older owner is refused (`keepReport`). */
   private readonly generation: number
   /**
@@ -470,9 +456,6 @@ export class Agents implements AgentOperations, ConversationChildren {
   /** On while an open Fin's last report says it finished: only then is there anything for the sweep to come back for. */
   private readonly finishedDemand: JobDemand
   private readonly stopFinishedSweep: () => void
-  private readonly stopRoomWatch: () => void
-  /** On while the room watch has something to read the room for (`roomNeeded`). */
-  private readonly roomDemand: JobDemand
   /** The pull requests Fins' latest reports say they wait on, read until each outcome wakes its Fin. */
   private readonly merges = new MergeChecks()
   /** The pull requests Fins and turns wait on, and what each outcome does (`PullWaits`). */
@@ -510,8 +493,6 @@ export class Agents implements AgentOperations, ConversationChildren {
   private readonly waitScripts: WaitScripts
   /** Fins and top-level Threads at their account's usage limit, the person's click elsewhere, and going back (`LimitMoves`). */
   readonly limitMoves: LimitMoves
-  /** This Mac's load as a start last read it, which every answer carries while it's busy. */
-  private mac: MacLoad | undefined
   /** By Apex, the moves of its Fins its next digest says, once. */
   private readonly movedNotes = new Map<string, string[]>()
   /** Each stacked Fin's base tip it was last told of (`baseMoved`): told once a tip. */
@@ -552,11 +533,11 @@ export class Agents implements AgentOperations, ConversationChildren {
   private readonly callers: FinCallers
   private readonly notes: FinNotes
   private readonly reach: ThreadReach
+  private readonly room: FinRoom
 
   constructor(deps: AgentsDeps) {
     this.deps = deps
     this.polls = deps.polls ?? new PollAnswers()
-    this.budget = { ...TREE_BUDGET, ...deps.budget }
     this.generation = Math.max(1, Math.floor(this.now()))
     this.messages = new ApexMessages({
       store: () => this.store(),
@@ -755,10 +736,6 @@ export class Agents implements AgentOperations, ConversationChildren {
       collided: (a, b, files, first) => this.tellCollision(a, b, files, first),
       ...(deps.collideMs !== undefined && { burstMs: deps.collideMs }),
     })
-    // Only while there's something to read the room for: a Fin here holding a place, or a start waiting for one
-    // (`roomNeeded`). With neither, the job holds no timer, and an idle host reads no load and no process table.
-    this.roomDemand = deps.jobs.demand("Fins at work or starts waiting here")
-    this.stopRoomWatch = deps.jobs.every(ROOM_WATCH_JOB, ROOM_EVERY_MS, () => this.observe(true), { needs: [this.roomDemand] })
     this.stopDemand = deps.jobs.demand("stops other places haven't answered")
     this.stopStopsWatch = deps.jobs.every(STOPS_JOB, STOP_AGAIN_MS, () => this.retryStops(), { needs: [this.stopDemand] })
     // Only while an open Fin has finished: with none, the job holds no timer (`closeFinished` turns it off again).
@@ -908,7 +885,7 @@ export class Agents implements AgentOperations, ConversationChildren {
         watchDecision: (edge) => this.watchDecision(edge),
         standingLastSaid: (child) => this.standingLastSaid(child),
         restate: (edge) => this.restate(edge),
-        watchRoom: () => this.watchRoom(),
+        watchRoom: () => this.room.watchRoom(),
         queuedOf: (thread) => this.queuedOf(thread),
       },
     })
@@ -932,6 +909,19 @@ export class Agents implements AgentOperations, ConversationChildren {
       index: this.index,
       states: this.states,
     })
+    this.room = new FinRoom({
+      ...shared,
+      places: this.places,
+      starts: this.starts,
+      restarts: this.restarts,
+      index: this.index,
+      states: this.states,
+      callers: this.callers,
+      engine: {
+        drain: () => this.drain(),
+        waitsForRoom: (spawn, where) => this.waitsForRoom(spawn, where),
+      },
+    })
   }
 
   /** A Fin no longer waits on what its turn ended on: its entry goes, and the timer that would look at it again. */
@@ -951,7 +941,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (this.stopped) return
     // A host that stops meanwhile resumes nothing: the next one takes up what this one would have.
     if (!(await this.deps.live.readIn(this.resumeReads(store), "read in Fins to resume")) || this.stopped) return
-    await this.observe()
+    await this.room.observe()
     if (!this.stopped) this.resume()
   }
 
@@ -1007,7 +997,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const edges = store.edges()
     // The room watch's demand starts off: a host that comes back to Fins at work, or to starts queued for a full place
     // (here or away), reads the room again from now, as the last host did.
-    this.resumeRoom(edges.all)
+    this.room.resumeRoom(edges.all)
     // A crash can leave a reclassified review's old notice in its Apex's queue. Narrow that digest before it resumes;
     // genuine sibling reports stay in it. Already handed-over input cannot be recalled.
     // Only a queue the last host left unsettled can hold one, and those were read in (`resumeReads`): an Apex with
@@ -2391,7 +2381,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       const files = await this.reach.filesFrom(apex, input.files)
       if ("refused" in files) return refuse(op, "conflict", files.refused)
     }
-    const chosen = input.place === undefined && !input.after?.length && !input.requires && !input.files?.length && fresh ? await this.placeByFacts(apex, input) : undefined
+    const chosen = input.place === undefined && !input.after?.length && !input.requires && !input.files?.length && fresh ? await this.room.placeByFacts(apex, input) : undefined
     const dip = chosen && "dip" in chosen ? chosen.dip : undefined
     let away = chosen
     if (chosen && "place" in chosen) {
@@ -2432,11 +2422,11 @@ export class Agents implements AgentOperations, ConversationChildren {
     let asked = input.harness ?? ruled?.target.harness ?? (apex.conversation ? this.deps.live.session(apex.conversation)?.harness : undefined)
     // On a cloud machine only a harness that runs in the cloud is here (`harnesses`): one named is refused with why, and
     // one only inherited (its Apex's own) goes to the nearest that runs here.
-    const keeps = asked && !this.deps.harnesses().includes(asked) ? this.cloudKept(asked) : undefined
+    const keeps = asked && !this.deps.harnesses().includes(asked) ? this.room.cloudKept(asked) : undefined
     let cloudNote: string | undefined
     if (keeps && asked) {
-      const nearest = await this.nearestCloud(asked)
-      if (input.harness !== undefined || followed || byRole || !nearest) return refuse(op, "unknown-harness", this.cloudWords(asked, keeps, nearest, `${this.deps.harnessLabel(asked)} on one of their devices (place: device:<name>)`))
+      const nearest = await this.room.nearestCloud(asked)
+      if (input.harness !== undefined || followed || byRole || !nearest) return refuse(op, "unknown-harness", this.room.cloudWords(asked, keeps, nearest, `${this.deps.harnessLabel(asked)} on one of their devices (place: device:<name>)`))
       cloudNote = `${cloudUnavailableLine(this.deps.harnessLabel(asked))}, so it runs on ${this.deps.harnessLabel(nearest)}, the person's next harness that does.`
       asked = nearest
     }
@@ -2474,13 +2464,13 @@ export class Agents implements AgentOperations, ConversationChildren {
     // Only this device is read for a start here. The tree's Fins elsewhere are asked how they stand as it goes on, for
     // its Apex's view of them: no other place holds it up.
     void this.reconcilePlaced(this.placedUnder(tree))
-    await Promise.all([this.readMac(), this.observe(), this.starts.recovery])
+    await Promise.all([this.room.readMac(), this.room.observe(), this.starts.recovery])
     // From here to its place or its queue row nothing is awaited: every budget is checked and taken in one step, so two
     // starts deciding together never both take the last of one.
     if (start.cancelled) return refuse(op, "conflict", `${capitalized(STARTED_IT)} stopped it before it started.`)
     // A queued spawn is one the tree has started (`treeCounts`): once the budget would refuse it, it never waits.
-    const counts = this.treeCounts(tree)
-    const rate = this.rateRefusal(counts)
+    const counts = this.room.treeCounts(tree)
+    const rate = this.room.rateRefusal(counts)
     if (rate) {
       const queued = store.queuedSpawns().filter((spawn) => spawn.tree === tree && !store.edges().byOp(spawn.op)).length
       return refuse(op, "budget", `${rate}${queued ? ` ${queued} of those still wait to start.` : ""}`)
@@ -2488,12 +2478,12 @@ export class Agents implements AgentOperations, ConversationChildren {
     // It waits for the Fins it starts after, or for room here, behind every start that waits for it already, unless its
     // Apex would rather be refused (`queue: false`).
     const where = HERE
-    const working = this.working(where)
-    const full = this.full(where, 0, tree)
-    const waiting = this.waitingForRoom(where)
+    const working = this.room.working(where)
+    const full = this.room.full(where, 0, tree)
+    const waiting = this.room.waitingForRoom(where)
     const why = !after.length && (full || waiting > 0) ? "place-full" : undefined
     if (why && input.queue === false)
-      return refuse(op, "budget", `${capitalized(full ?? `${working} ${FIN_WORD}s are at work here`)}.${waitingAhead(waiting)}${start.facts ? ` No other place fits it now: ${start.facts}.` : this.elsewhere(where)} ${dip ? `${dip} ` : ""}Leave queue out to have it start when there's room, or pass after: to start it after one of yours.`)
+      return refuse(op, "budget", `${capitalized(full ?? `${working} ${FIN_WORD}s are at work here`)}.${waitingAhead(waiting)}${start.facts ? ` No other place fits it now: ${start.facts}.` : this.room.elsewhere(where)} ${dip ? `${dip} ` : ""}Leave queue out to have it start when there's room, or pass after: to start it after one of yours.`)
     if (why || after.length) {
       const record: QueuedStart = { lead: apex, input, tier, harness, tuned, ...(why && { why }), ...(after.length && { after }) }
       if (input.requires) {
@@ -2575,10 +2565,10 @@ export class Agents implements AgentOperations, ConversationChildren {
     let harness = wanted
     // The cloud takes only a harness that runs there (`HarnessDefinition.cloud`): one named for it, by the Apex or the
     // person's rule, is refused with why and the nearest that runs there; one the start only inherited goes to that one.
-    const keeps = target.kind === "cloud" && wanted ? this.cloudKept(wanted) : undefined
+    const keeps = target.kind === "cloud" && wanted ? this.room.cloudKept(wanted) : undefined
     if (keeps && wanted) {
-      const nearest = await this.nearestCloud(wanted, offers.harnesses)
-      if (input.harness !== undefined || followed || byRole || !nearest) return refuse(op, "place-unavailable", this.cloudWords(wanted, keeps, nearest))
+      const nearest = await this.room.nearestCloud(wanted, offers.harnesses)
+      if (input.harness !== undefined || followed || byRole || !nearest) return refuse(op, "place-unavailable", this.room.cloudWords(wanted, keeps, nearest))
       harness = nearest
       noted.note = `${cloudUnavailableLine(this.deps.harnessLabel(wanted))}, so it runs on ${this.deps.harnessLabel(nearest)}, the person's next harness that does.`
       hostLog("agents", "a cloud Fin's harness doesn't run in the cloud; it starts on the next that does", { op, from: wanted, to: nearest })
@@ -2608,17 +2598,17 @@ export class Agents implements AgentOperations, ConversationChildren {
     await Promise.all([this.reconcilePlaced(placed.filter(counted)), this.starts.recovery])
     // From here to its place or its queue row nothing is awaited, as for a start here.
     if (start.cancelled) return refuse(op, "conflict", `${capitalized(STARTED_IT)} stopped it before it started.`)
-    const counts = this.treeCounts(tree)
-    const rate = this.rateRefusal(counts)
+    const counts = this.room.treeCounts(tree)
+    const rate = this.room.rateRefusal(counts)
     if (rate) return refuse(op, "budget", rate)
-    const full = this.full(where)
-    const waiting = this.waitingForRoom(where)
+    const full = this.room.full(where)
+    const waiting = this.room.waitingForRoom(where)
     const why = !after.length && (full || waiting > 0) ? "place-full" : undefined
     // It waits for room there unless its Apex would rather be refused, or no Fin that ends makes any: the cloud's spend
     // for the day is reached, or its limits can't be read. It waits for those only when asked to.
-    const frees = !cloud || freesAsOneEnds(this.placeLimit(where))
+    const frees = !cloud || freesAsOneEnds(this.room.placeLimit(where))
     if (why && (input.queue === false || (!frees && input.queue !== true)))
-      return refuse(op, "budget", `${capitalized(full ?? `${name} has ${FIN_WORD}s waiting for room`)}.${waitingAhead(waiting)}${this.elsewhere(where)} ${frees ? `Leave queue out to have it start when ${name} has room` : "Pass queue: true to have it wait"}, or leave place out to start it here.`)
+      return refuse(op, "budget", `${capitalized(full ?? `${name} has ${FIN_WORD}s waiting for room`)}.${waitingAhead(waiting)}${this.room.elsewhere(where)} ${frees ? `Leave queue out to have it start when ${name} has room` : "Pass queue: true to have it wait"}, or leave place out to start it here.`)
     // Its place by the device's own name, so every start there is counted under one key.
     const ruledReasoning = ruled?.settings?.options?.effort ?? ruled?.settings?.options?.reasoning
     const reasoningWord = ruledReasoning !== undefined && ruledReasoning !== true && ruledReasoning !== false ? String(ruledReasoning) : undefined
@@ -3512,8 +3502,8 @@ export class Agents implements AgentOperations, ConversationChildren {
       if (awaiting) awaitingByChild.set(strip.child, awaiting)
     }
     await this.listPlaced(apex, input, strips)
-    const counts = this.treeCounts(this.index.rootOf(apex.thread))
-    const tree = this.treeAnswer(counts)
+    const counts = this.room.treeCounts(this.index.rootOf(apex.thread))
+    const tree = this.room.treeAnswer(counts)
     // Each Fin's change mark, read at one tick of this host's clock: `mark` is this list's, so what changed after it
     // shows next time. A mark this host can't read (another host's, an earlier life's, one ahead) lists them all.
     const now = this.now()
@@ -3602,7 +3592,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       const latest = this.states.latestOf(edge.child)
       const pulls = this.index.openPRsOf(edge)
       const harness = reading.harness ?? this.index.harnessOf(edge)
-      const limit = state.kind === "working" ? this.limitWaitOf(reading.conversation, harness, now) : undefined
+      const limit = state.kind === "working" ? this.room.limitWaitOf(reading.conversation, harness, now) : undefined
       const runsOn = reading.runsOn ? finTuningLine(reading.runsOn) : reading.model ?? edge.asked.model
       // Two cached readings disagree. Neither identifies a turn that ended, so keep its budget slot.
       const missed = this.unconfirmedCloud.get(edge.child)
@@ -3670,11 +3660,11 @@ export class Agents implements AgentOperations, ConversationChildren {
     const harnesses = await Promise.all([...used].map(async ([harness, working]) => harnessRow(harness, await standing(harness), working, now)))
 
     const root = this.index.rootOf(apex.thread)
-    const tree = this.treeCounts(root)
-    const waiting = this.treeWaiting(root)
+    const tree = this.room.treeCounts(root)
+    const waiting = this.room.treeWaiting(root)
     const machines = cloud && !cloud.unavailable && cloud.atOnce !== undefined && cloud.running !== undefined ? { running: cloud.running, of: cloud.atOnce } : undefined
     // Which of its harnesses a cloud Fin can run on, from their declarations: what it reads before naming place: cloud.
-    const cloudStanding = this.cloudStanding()
+    const cloudStanding = this.room.cloudStanding()
     const atWork = fins.some((fin) => fin.state.kind === "working" || fin.state.kind === "starting" || fin.state.kind === "queued")
     // What its Apex must answer: reading on is then what it should do, not ending its turn.
     const asks = fins.some((fin) => (fin.state.kind === "blocked" && fin.state.on !== "person") || (fin.state.kind === "ended" && fin.state.decision?.on === "lead"))
@@ -3693,7 +3683,7 @@ export class Agents implements AgentOperations, ConversationChildren {
           agents_read: oldest.parent === apex.thread ? { child: oldest.child, report: oldest.report } : { child: apex.thread, view: "actions" },
         },
       } }),
-      room: { tree: { running: tree.running, ...(waiting && { waiting }) }, here: this.deviceRoom(root), ...(machines && { machines }), ...(cloudStanding && { cloud: cloudStanding }) },
+      room: { tree: { running: tree.running, ...(waiting && { waiting }) }, here: this.room.deviceRoom(root), ...(machines && { machines }), ...(cloudStanding && { cloud: cloudStanding }) },
       spend: { models: spendOf(spent), byRole: spendByRole(roleBuckets), threads: counted, unread },
       harnesses,
       ...(apex.conversation && !apex.away && { context: this.contextOf(apex.conversation) }),
@@ -3765,14 +3755,6 @@ export class Agents implements AgentOperations, ConversationChildren {
       })
       return { conversations: buckets.flatMap((bucket) => (bucket ? [bucket] : [])), whole: buckets.length > 0 && buckets.every((bucket) => bucket !== undefined) }
     })
-  }
-
-  /** What a working Fin waits on when its turn only waits out its harness's usage limit: nothing of it runs till the reset. */
-  private limitWaitOf(conversation: string | undefined, harness: string, now: number): string | undefined {
-    if (!conversation || this.deps.live.atWork(conversation)) return undefined
-    const reset = this.deps.live.held(conversation)?.requests.find((request) => waitsOnLimit(request))
-    const until = reset?.retry?.until ?? reset?.retry?.at
-    return reset ? `${this.deps.harnessLabel(harness)}'s usage limit${until ? ` resets ${resetWords(until, now)}` : ""}` : undefined
   }
 
   /** A save proves identity only. An upgrade can also leave an idle update which neither side
@@ -4322,7 +4304,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!this.places?.relays() || account === undefined || !read.success)
       return { refused: "access", why: `Only the account relays a cloud lead's call for a ${FIN_WORD} on a cloud machine.` } satisfies AgentRefused
     const { channel, child, caller: called } = read.data
-    if (channel === "mako:agents-capabilities") return this.capabilities()
+    if (channel === "mako:agents-capabilities") return this.room.capabilities()
     if (!called || account !== called.thread) return { refused: "access", why: `The account relays a cloud lead's call for that lead's own Thread alone.` } satisfies AgentRefused
     if (channel === "mako:agents-place" || channel === "mako:agents-cancel") {
       const lead = (parent: { device: string; thread: string; session: string }) => parent.thread === called.thread && parent.session === called.session && parent.device === called.device
@@ -5502,17 +5484,17 @@ export class Agents implements AgentOperations, ConversationChildren {
   /** The host's Fins and budgets, for Diagnostics. */
   diagnostics(): AgentsDiagnostics {
     const store = this.store()
-    if (!store) return { fins: 0, running: 0, followed: 0, queued: 0, notices: 0, budget: this.budget, trees: [], routes: { ...this.routes }, answers: { ...this.answerCounts } }
+    if (!store) return { fins: 0, running: 0, followed: 0, queued: 0, notices: 0, budget: this.room.budget, trees: [], routes: { ...this.routes }, answers: { ...this.answerCounts } }
     const edges = store.edges()
     const roots = new Set([...edges.all.map((edge) => this.index.rootOf(edge.parent)), ...store.queuedSpawns().map((spawn) => spawn.tree), ...[...this.starts.values()].flatMap((start) => (start.launching ? [start.launching.tree] : []))])
-    const trees = [...roots].map((apex) => { const { running, started } = this.treeCounts(apex); return { apex, running, started } })
+    const trees = [...roots].map((apex) => { const { running, started } = this.room.treeCounts(apex); return { apex, running, started } })
     return {
       fins: edges.all.length,
       running: trees.reduce((sum, tree) => sum + tree.running, 0),
       followed: this.runs.following(),
       queued: store.queuedSpawns().length,
       notices: this.wakes.pending(),
-      budget: this.budget,
+      budget: this.room.budget,
       trees,
       routes: { ...this.routes },
       answers: { ...this.answerCounts },
@@ -5529,7 +5511,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.quiet.stop()
     this.collisions.stop()
     this.stopCutChecks()
-    this.stopRoomWatch()
+    this.room.stopRoomWatch()
     this.stopFinishedSweep()
     this.stopStopsWatch()
     this.stopPullWatch()
@@ -5543,18 +5525,6 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   // ── Other places ──
-
-  /**
-   * `mako:agents-capabilities`: what this device offers as a place for Fins, so a caller checks before it places one.
-   * A stand-in for the runtime link's `advertise` frame, whose `slots` these are (`AgentsCapabilities`): once that
-   * lands, the probe carries the harnesses and the version too, room is read from it alone, and this call goes.
-   */
-  capabilities(): AgentsCapabilities {
-    const of = this.deviceLimit().atOnce
-    const used = this.full(HERE) ? of : Math.min(of, this.working(HERE) + this.waitingForRoom(HERE))
-    const cloud = this.cloudStanding()
-    return { orchestration: { version: ORCHESTRATION_VERSION }, slots: { used, of }, harnesses: [...this.deps.harnesses()], ...(cloud && { cloud }), ...(this.deps.verifySource && { committedSource: 1 as const, projectSource: 1 as const }), ...(this.deps.projectCheckoutOf && { projectCheckout: 1 as const }), peers: 1 as const, files: 1 as const, ...(this.deps.deviceMoves && { moves: this.deps.deviceMoves }) }
-  }
 
   /**
    * `mako:agents-place`: a Fin started here for an Apex on another device, as this device starts its own. Its op is
@@ -5768,7 +5738,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (op !== undefined && !known()) {
       // Its Apex stopped that start: its device plainly answers now, so the stop goes, and the Fin is kept as stopped.
       if (this.queuedAway(op)?.away?.stop) await this.cancelAway(op)
-      else if (!this.starts.has(op) && store.queuedSpawns().some((spawn) => spawn.away && spawn.op === op)) await this.askRooms()
+      else if (!this.starts.has(op) && store.queuedSpawns().some((spawn) => spawn.away && spawn.op === op)) await this.room.askRooms()
       await this.starts.get(op)?.answer.catch(() => undefined)
     }
     let edge = known()
@@ -5809,7 +5779,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!from) this.recordLost(edge.child)
     else this.recordHeld(edge.child)
     // A Fin there reported, so its place may have room now: what waits for it asks.
-    if (!kept.deduped) void this.askRooms()
+    if (!kept.deduped) void this.room.askRooms()
     return { heard: true, ...(kept.deduped && { deduped: true as const }) }
   }
 
@@ -6117,33 +6087,6 @@ export class Agents implements AgentOperations, ConversationChildren {
     return { refused: `${label} runs on ${offers}, each above ${allowed} and above this Thread's own ${own}, so a ${FIN_WORD} there would have more access than you. Name a harness that runs on ${allowed}, or leave harness out for the person's next one.` }
   }
 
-  /** Why a cloud machine doesn't run `harness`, as its definition declares; undefined when one does, or nothing declares it. */
-  private cloudKept(harness: string): Extract<CloudPlacement, { kind: "unavailable" }> | undefined {
-    const placement = this.deps.cloud?.(harness)
-    return placement?.kind === "unavailable" ? placement : undefined
-  }
-
-  /** The person's harness nearest `from` that runs in the cloud and is here (and among `offered`, when the cloud says what it runs). */
-  private async nearestCloud(from: string, offered?: readonly string[]): Promise<string | undefined> {
-    const live = this.deps.harnesses()
-    const order = [...((await this.deps.harnessOrder?.().catch(() => undefined)) ?? []), ...live]
-    return nearestCloudHarness(order, (harness) => this.deps.cloud?.(harness), from, (harness) => live.includes(harness) && (!offered || offered.includes(harness)))
-  }
-
-  /** The refusal of `harness` for the cloud: why, then the nearest that runs there, or a device. */
-  private cloudWords(harness: string, keeps: Extract<CloudPlacement, { kind: "unavailable" }>, nearest: string | undefined, device?: string): string {
-    return harnessCloudRefusal(this.deps.harnessLabel(harness), keeps, nearest ? { harness: nearest, label: this.deps.harnessLabel(nearest) } : undefined, device)
-  }
-
-  /** The harnesses here a cloud machine runs, and those it doesn't: what `agents_status` and `mako:agents-capabilities` say. */
-  private cloudStanding(): { runs: string[]; not?: string[] } | undefined {
-    if (!this.deps.cloud) return undefined
-    const live = this.deps.harnesses()
-    const runs = live.filter((harness) => runsInCloud(this.deps.cloud!(harness)))
-    const not = live.filter((harness) => !runs.includes(harness))
-    return { runs, ...(not.length && { not }) }
-  }
-
   /** The first harness after `from` in the person's order that a Fin at `tier` can run on now. */
   private async nextHarness(from: string, tier: AccessTier, cwd: string | undefined): Promise<string | undefined> {
     const live = this.deps.harnesses()
@@ -6188,8 +6131,8 @@ export class Agents implements AgentOperations, ConversationChildren {
         this.deps.live.wakeDue()
       }
       // One resumed may count at work at once or only once its turn is up: it takes one place either way.
-      const before = this.working(HERE)
-      this.restarts.drain((released) => this.full(HERE, Math.max(0, before + released - this.working(HERE))) === undefined, () => this.working(HERE) > 0, Math.max(RESTART_BATCH_LEAST, Math.ceil(this.deviceLimit().atOnce / RESTART_LOOKS)))
+      const before = this.room.working(HERE)
+      this.restarts.drain((released) => this.room.full(HERE, Math.max(0, before + released - this.room.working(HERE))) === undefined, () => this.room.working(HERE) > 0, Math.max(RESTART_BATCH_LEAST, Math.ceil(this.room.deviceLimit().atOnce / RESTART_LOOKS)))
       // Each place's own room: a device's count, or the cloud's plan and spend.
       // Counted once as the drain begins, plus what it starts: a Fin it launched isn't counted again as it comes up.
       // Those the last host left at work here and still to come back have their places kept, ahead of any start.
@@ -6231,10 +6174,10 @@ export class Agents implements AgentOperations, ConversationChildren {
         // First come, first started: once a place is full, a later spawn of another tree doesn't go ahead of this one there.
         const where = placeOf(queued.input.place)
         const started = filled.get(where) ?? 0
-        if (!working.has(where)) working.set(where, this.working(where))
+        if (!working.has(where)) working.set(where, this.room.working(where))
         // Another device's room is its own word: one not asked since this host started waits until it is (`askRooms`).
         if (queued.away && queued.away.target.kind !== "cloud" && !this.places?.room(where)) continue
-        if (this.awayFull(where, started) ?? (queued.away ? undefined : placeFull(this.placeLimit(where), working.get(where)! + started))) continue
+        if (this.room.awayFull(where, started) ?? (queued.away ? undefined : placeFull(this.room.placeLimit(where), working.get(where)! + started))) continue
         filled.set(where, started + 1)
         hostLog("agents", "start released", { op: spawn.op, waitedMs: this.now() - spawn.at, ...(queued.after?.length && { after: queued.after.map((ref) => ref.name).join(" ") }) })
         // Each starts on its own record: one whose harness is slow to come up holds its place, never the queue behind it.
@@ -6348,7 +6291,7 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   private started(edge: ThreadParent, apex: Apex, deduped: boolean): AgentsStarted {
     const state = this.states.stateOf(edge)
-    const counts = this.treeCounts(this.index.rootOf(apex.thread))
+    const counts = this.room.treeCounts(this.index.rootOf(apex.thread))
     const conversation = this.index.conversationOf(edge.child)
     const reading = this.states.childReading(edge)
     const runsOn = reading.runsOn ? finTuningLine(reading.runsOn) : reading.model
@@ -6362,19 +6305,11 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...(edge.tuned?.rule && { rule: ruleWords(edge.tuned.rule) }),
       ...(edge.tuned?.rerouted && { limited: { harness: edge.tuned.rerouted.from, ...(edge.tuned.rerouted.until !== undefined && { until: edge.tuned.rerouted.until }), ...(edge.tuned.rerouted.instead && { instead: edge.tuned.rerouted.instead }) } }),
       ...(edge.tuned?.rerouted?.line && { moved: edge.tuned.rerouted.line }),
-      tree: this.treeAnswer(counts),
-      ...this.placeWords(this.index.rootOf(apex.thread)),
+      tree: this.room.treeAnswer(counts),
+      ...this.room.placeWords(this.index.rootOf(apex.thread)),
       ...(edge.placed && edge.asked.place && { place: edge.asked.place }),
       ...(deduped && { deduped: true as const }),
       next: afterStart(edge.asked.wake ?? "decisions"),
-    }
-  }
-
-  /** This device's Fins at work against its number as `tree` reads them, and its load while it's busy, as every start's answer carries them. */
-  private placeWords(tree: string): Pick<AgentsStarted, "atOnce" | "mac"> {
-    return {
-      atOnce: this.deviceRoom(tree),
-      ...this.mac?.busy && { mac: localWords(`This Mac is busy (${this.mac.why}): it starts anyway, so run builds and test suites one at a time.`) },
     }
   }
 
@@ -6383,7 +6318,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const tree = this.index.rootOf(apex.thread)
     const served = this.servedSpawns(store.queuedSpawns())
     const queued = parseQueued(served.find((spawn) => spawn.op === op))
-    const counts = this.treeCounts(tree)
+    const counts = this.room.treeCounts(tree)
     const where = placeOf(queued?.input.place)
     const line = served.filter((spawn) => spawn.op === op || this.waitsForRoom(spawn, where))
     const ahead = Math.max(0, line.findIndex((spawn) => spawn.op === op))
@@ -6398,10 +6333,10 @@ export class Agents implements AgentOperations, ConversationChildren {
           ? `It starts once ${pending.join(", ")} ${pending.length === 1 ? "finishes" : "finish"}; if one fails or is stopped it doesn't start, and you're woken to decide.`
           : queued?.away && !queued.why && !queued.after?.length
             ? `${placeName(queued.away.target)} hasn't answered its start yet: it's asked again under the same key once it does, and never started twice.`
-            : `${capitalized(this.full(where, 0, tree) ?? "There's room now")}; it starts by itself as soon as there's room (${ahead} ahead).`),
+            : `${capitalized(this.room.full(where, 0, tree) ?? "There's room now")}; it starts by itself as soon as there's room (${ahead} ahead).`),
       ...(pending.length && { after: pending }),
-      tree: this.treeAnswer(counts),
-      ...this.placeWords(tree),
+      tree: this.room.treeAnswer(counts),
+      ...this.room.placeWords(tree),
       ...(deduped && { deduped: true as const }),
       next: afterStart(queued?.input.wake ?? "decisions"),
     }
@@ -8403,10 +8338,10 @@ export class Agents implements AgentOperations, ConversationChildren {
     // A Fin placed elsewhere moves there, by that device's harnesses, accounts and rules (`moveAway`).
     const named = input.all ? undefined : this.callers.resolve(apex, input.child!, true)
     // A Fin in the cloud, or every Fin of a host that is a cloud machine, moves only to a harness that runs there.
-    const keeps = this.cloudKept(input.harness)
+    const keeps = this.room.cloudKept(input.harness)
     if (keeps && (named?.placed?.target.kind === "cloud" || !this.deps.harnesses().includes(input.harness))) {
-      const nearest = await this.nearestCloud(input.harness)
-      return refuse(op, "unknown-harness", this.cloudWords(input.harness, keeps, nearest, "leaving it on the harness it runs on"))
+      const nearest = await this.room.nearestCloud(input.harness)
+      return refuse(op, "unknown-harness", this.room.cloudWords(input.harness, keeps, nearest, "leaving it on the harness it runs on"))
     }
     if (named?.placed) {
       const one = await this.moveAway(apex, named, input)
@@ -8574,49 +8509,6 @@ export class Agents implements AgentOperations, ConversationChildren {
     return `${this.deps.harnessLabel(harness)} is at its limit on ${limit.account}${until === undefined ? "" : ` until ${resetWords(until, this.now())}`}`
   }
 
-  /** This Mac's load now, every tree's working Fins counted; undefined without a reading of it. */
-  private async readMac(): Promise<MacLoad | undefined> {
-    const reading = await this.deps.capacity?.read().catch((error: Error) => {
-      hostWarn("agents", "this Mac's load couldn't be read; a start says nothing of it", { error: errorMessage({ error }) })
-      return undefined
-    })
-    this.mac = reading ? macLoad(reading, this.working(HERE)) : undefined
-    return this.mac
-  }
-
-  /**
-   * The person's Fins at work in one place, every tree's, with the queued starts launching there; on this device, with
-   * the operations it lends too, so its own Fins and another place's borrowed work share one pool.
-   */
-  private working(where: string): number {
-    return this.finsWorking(where) + (where === HERE ? (this.deps.lent?.() ?? 0) : 0)
-  }
-
-  /**
-   * In the cloud, the account's own count of its machines running is the word, with those of this device's Fins it
-   * hasn't counted yet. A cloud Fin whose machine could no longer confirm it, or never answered its stop, isn't one of them: five whose machines had
-   * long been asleep held five of a plan's eight places here for a week (2026-12-20).
-   */
-  private finsWorking(where: string): number {
-    const cloud = where === "cloud"
-    const at = (this.store()?.edges().all ?? []).filter((edge) => placeOf(edge.asked.place) === where && this.states.occupies(edge) &&
-      !(cloud && edge.placed && (edge.placed.unconfirmedAt === (edge.placed.epoch ?? 1) || edge.placed.stop?.unanswered !== undefined))).length
-    return Math.max(at, cloud ? this.deps.cloudLimits?.().running ?? 0 : 0) + this.unwritten((launch) => launch.where === where)
-  }
-
-  /** This device's own Fins at work, without what it lends: what its advertisement says its own work holds. */
-  workingHere(): number {
-    return this.finsWorking(HERE)
-  }
-
-  /** Queued starts launching that have no edge yet, so nothing else counts them. */
-  private unwritten(which: (launch: { where: string; tree: string }) => boolean): number {
-    const edges = this.store()?.edges()
-    let count = 0
-    for (const start of this.starts.values()) if (start.launching && which(start.launching) && !edges?.byOp(start.op)) count += 1
-    return count
-  }
-
   /** A place has more room: its capacity or the cloud's limits rose. What waits goes now. */
   capacityChanged(): void {
     void this.drain()
@@ -8635,7 +8527,7 @@ export class Agents implements AgentOperations, ConversationChildren {
         this.deps.live.stopMark(conversation) === mark && !this.deps.archived?.(conversation)
     }
     this.restarts.hold(conversation, current, kind, resume)
-    this.watchRoom()
+    this.room.watchRoom()
     return true
   }
 
@@ -8647,221 +8539,9 @@ export class Agents implements AgentOperations, ConversationChildren {
     const child = this.index.childOfConversation(conversation)
     const edge = child ? this.store()?.edges().of(child) : undefined
     if (!edge) return true
-    const room = this.full(placeOf(edge.asked.place)) === undefined
+    const room = this.room.full(placeOf(edge.asked.place)) === undefined
     if (!room) this.wakingForRoom.add(conversation)
     return room
-  }
-
-  /** What a place's Fins at once are held to: a device's own count, or the cloud's plan and spend (`placeFull`). */
-  private placeLimit(where: string): FinPlaceLimit {
-    return where === "cloud" ? { place: "cloud", ...this.deps.cloudLimits?.() } : this.deviceLimit()
-  }
-
-  /** This device's number of Fins at once as it stands now, read once for an answer: it moves between reads (`FinCapacity`). */
-  private deviceLimit(): Extract<FinPlaceLimit, { place: "device" }> {
-    const lowered = this.deps.finLowered?.()
-    return { place: "device", atOnce: this.deps.finLimit?.() ?? DEVICE_CEILING, ...(lowered && { lowered }) }
-  }
-
-  /**
-   * This device's Fins at work against its number (`DeviceRoom`), read once for an answer: `agents_status`, a start's
-   * answer and a refused or queued start's words all say this, so what they say at one moment agrees. `tree`: the
-   * asker's, whose own Fins here aren't counted as other Threads'.
-   */
-  private deviceRoom(tree?: string, limit: Extract<FinPlaceLimit, { place: "device" }> = this.deviceLimit()): DeviceRoom {
-    const parts = this.deviceParts(tree)
-    const working = this.working(HERE)
-    const why = deviceRoomWhy(working, limit, parts)
-    return { working, of: limit.atOnce, ...parts, ...(why && { why }) }
-  }
-
-  /** Of this device's Fins at work: those outside `tree`, and what it runs for another place. */
-  private deviceParts(tree: string | undefined): DeviceParts {
-    const lent = this.deps.lent?.() ?? 0
-    const others = tree === undefined ? 0 : (this.store()?.edges().all ?? []).filter((edge) => placeOf(edge.asked.place) === HERE && this.states.occupies(edge) && this.index.rootOf(edge.parent) !== tree).length +
-      this.unwritten((launch) => launch.where === HERE && launch.tree !== tree)
-    return { ...(others && { others }), ...(lent && { lent }) }
-  }
-
-  /** Why a place takes no more now, with `more` already starting there; undefined while it has room. `tree`: the asker's, for its words. */
-  private full(where: string, more: number = 0, tree?: string): string | undefined {
-    return this.awayFull(where, more) ?? (this.places?.room(where) ? undefined
-      : placeFull(this.placeLimit(where), this.working(where) + more, where === HERE ? this.deviceParts(tree) : {}))
-  }
-
-  /**
-   * Why another device takes no more now, by what it last said of itself (`AgentsCapabilities.slots`): its own Fins
-   * and other Apexes' count there, which this device can't see, so its word is the count. What this device is placing
-   * there now, and `more`, come off it. Undefined while it has room, and for a place that was never asked.
-   */
-  private awayFull(where: string, more: number = 0): string | undefined {
-    const room = where === HERE ? undefined : this.places?.room(where)
-    if (!room) return undefined
-    const free = room.slots.of - room.slots.used - this.unwritten((launch) => launch.where === where) - more
-    return free > 0 ? undefined : `the ${room.slots.of} ${FIN_WORD}s ${where.slice("device:".length)} runs at once are at work`
-  }
-
-  /** The places queued starts wait for room in, asked again what they have: one that gained room starts what waits. */
-  private async askRooms(): Promise<void> {
-    const places = this.places
-    if (!places) return
-    const waiting = new Map<string, PlaceTarget>()
-    for (const spawn of this.store()?.queuedSpawns() ?? []) {
-      const queued = parseQueued(spawn)
-      // What waits for room there, and what was on its way there when its device, or this host, stopped answering.
-      if (queued?.away && !queued.away.stop && !queued.refused && !this.starts.has(spawn.op)) waiting.set(placeOf(queued.input.place), queued.away.target)
-    }
-    // The cloud's room is the account's reading, which the look's own drain reads (`observe`).
-    for (const [where, target] of waiting) if (target.kind === "cloud") waiting.delete(where)
-    if (!waiting.size) return
-    const had = new Set([...waiting.keys()].filter((where) => places.room(where) && this.awayFull(where) === undefined))
-    await Promise.all([...waiting].map(([where, target]) => places.capabilities(target, where)))
-    if ([...waiting.keys()].some((where) => !had.has(where) && places.room(where) && this.awayFull(where) === undefined)) void this.drain()
-  }
-
-  /**
-   * Where a start that named no place goes when this device has no room for it: the first place, by facts and in this
-   * order, that has the harness and room and is online. Here first, while it has room; then another of the person's
-   * devices, the one with the most room first, as each says of itself (`mako:agents-capabilities`, which also says it's
-   * online); then the cloud, once cloud Fins are open. This is scheduling, not judgment, so code decides it: the Apex
-   * names a place only for a need. Undefined while here has room; `facts` when nothing else fits, for the refusal.
-   *
-   * `dip`: here had room for it within the last two minutes, and lost it to a shortage that may be over in seconds. It
-   * stays here: another device may lack what its work needs, which only its brief says (one that was to test every
-   * harness went to a device with one, 2026-12-21). `passing`: it moves while here is short for now, which its answer
-   * says, with how to have it wait here instead.
-   */
-  private async placeByFacts(apex: Apex, input: AgentsStartInput): Promise<{ place: string; because: string; passing?: string } | { facts: string } | { dip: string } | undefined> {
-    const full = this.full(HERE)
-    const queued = this.waitingForRoom(HERE)
-    if (!full && queued === 0) return undefined
-    const lowered = this.deviceLimit().lowered
-    const taken = this.working(HERE) + queued
-    if (lowered?.lately !== undefined && taken < lowered.lately)
-      return { dip: `This device had room for it within the last two minutes and is short only for the moment (${lowered.why}).` }
-    const passing = lowered && taken < lowered.normal
-      ? `It went there only because this device is short for now (${lowered.why}); usually it takes ${lowered.normal} at once. If its work needs this device, stop it and start it again with place: here, where it waits for room.`
-      : undefined
-    // A host that reaches no other place has nothing to weigh: its refusal says only what's here.
-    if (!this.deps.away && !this.deps.cloudFins) return undefined
-    const places = this.places
-    const harness = input.harness ?? (apex.conversation ? this.deps.live.session(apex.conversation)?.harness : undefined)
-    const facts: string[] = []
-    const fits: Array<{ place: string; free: number; name: string }> = []
-    const self = places ? await places.self().catch(() => undefined) : undefined
-    // Another device works in its own checkout of the project's Git remote, or, for a project folder of several
-    // repositories with no origin of its own, in its own folder of that project if it sets those up (`awayCheckout`).
-    // With neither, no device fits, whatever its room: Mako never chooses a place only to refuse it as unavailable.
-    const cwd = input.cwd ?? (apex.conversation ? this.deps.live.session(apex.conversation)?.cwd : undefined)
-    const remote = cwd ? await this.deps.remoteOf?.(cwd).catch(() => undefined) : undefined
-    const weighs = Boolean(places && self && this.deps.away)
-    const source: FolderSource | undefined = weighs && !remote && cwd ? await this.deps.folderSource?.(cwd).catch(() => undefined) ?? { kind: "none", why: "no-remote" } : undefined
-    const project = source?.kind === "project" && cloneableMembers(source) !== undefined
-    const devices = weighs && (remote || project) ? await this.deps.away!.devices().catch(() => []) : []
-    if (weighs && !remote && !project) {
-      const line = source && unclonableLine("another device", source)
-      facts.push(`other devices: ${line ? line.charAt(0).toLowerCase() + line.slice(1, -1) : "this project has no Git remote (origin) for them to check out"}`)
-    }
-    // An API run's tree weighs only the places its key allows that accept API runs: it's never put anywhere else.
-    const bound = this.callers.bindingOf(apex)
-    await Promise.all(devices.filter((device) => device.id !== self).map(async (device) => {
-      const where = `device:${device.name}`
-      if (bound && apiRunUnreachable(bound, { kind: "device", id: device.id, name: device.name, ...(device.apiRuns !== undefined && { apiRuns: device.apiRuns }) })) return void facts.push(`${device.name}: not one of this API run's places`)
-      const read = await places!.capabilities({ kind: "device", device: device.id, name: device.name }, where).catch(() => undefined)
-      if (!read || "refused" in read) return void facts.push(`${device.name}: offline`)
-      if (!remote && read.projectCheckout !== 1) return void facts.push(`${device.name}: needs Mako's update to work in a project folder of several repositories`)
-      const free = read.slots.of - read.slots.used - this.unwritten((launch) => launch.where === where)
-      if (harness && !read.harnesses.includes(harness)) return void facts.push(`${device.name}: no ${this.deps.harnessLabel(harness)} signed in`)
-      if (free <= 0 || this.full(where)) return void facts.push(`${device.name}: full (${read.slots.used} of ${read.slots.of})`)
-      fits.push({ place: where, free, name: device.name })
-    }))
-    fits.sort((a, b) => b.free - a.free || a.name.localeCompare(b.name))
-    const best = fits[0]
-    if (best) return { place: best.place, because: `on ${best.name}: here is full (${full ?? "others wait for room"}), and ${best.name} had room for ${best.free} more`, ...(passing && { passing }) }
-    // The cloud only for a harness that runs there: one that doesn't is never sent there by the facts.
-    const keeps = harness ? this.cloudKept(harness) : undefined
-    const cloudBound = bound ? apiRunUnreachable(bound, { kind: "cloud" }) : undefined
-    if (cloudBound) facts.push("cloud: not one of this API run's places")
-    if (this.deps.cloudFins && !keeps && !cloudBound && !this.full("cloud")) return { place: "cloud", because: `in the cloud: here is full (${full ?? "others wait for room"}) and no other device of the person's had room`, ...(passing && { passing }) }
-    const cloud = this.deps.cloudFins ? this.deps.cloudLimits?.() : undefined
-    if (!cloudBound) facts.push(!this.deps.cloudFins ? "cloud: not open to Fins here" : keeps && harness ? `cloud: ${cloudUnavailableLine(this.deps.harnessLabel(harness))}` : cloud?.unavailable ? `cloud: ${CLOUD_CLOSED[cloud.unavailable]}` : "cloud: full")
-    return { facts: facts.join("; ") }
-  }
-
-  /** The places a start may name that have room now, as a refused start offers them: " The cloud has room: pass place: cloud." */
-  private elsewhere(where: string): string {
-    const open = (this.deps.places?.() ?? [HERE]).filter((place) => place !== where && !this.full(place))
-    if (!open.length) return ""
-    const named = open.map((place) => (place === HERE ? "this device" : place === "cloud" ? "the cloud" : place.slice("device:".length)))
-    return ` ${capitalized(named.join(" and "))} ${open.length === 1 ? "has" : "have"} room: pass place: ${open.join(" or ")}.`
-  }
-
-  /** Something holds a place here, or waits for one: the room is read until its next look finds neither. */
-  private watchRoom(): void {
-    this.roomDemand.set(true)
-  }
-
-  /** Whether a host that comes back with these Fins reads the room from now, as the last one did. */
-  private resumeRoom(edges: readonly ThreadParent[]): void {
-    this.roomDemand.set(this.roomNeeded(edges.some((edge) => placeOf(edge.asked.place) === HERE && this.states.occupies(edge))))
-  }
-
-  /**
-   * Whether the room watch has anything to read the room for: a Fin here at work (`atWork`), a start launching
-   * without its edge yet, or one queued for a place. A Fin taking a place turns it on (`childMoved`), as does a start.
-   */
-  private roomNeeded(atWork: boolean): boolean {
-    return atWork || this.restarts.size > 0 || this.unwritten(() => true) > 0 || (this.store()?.queuedSpawns().length ?? 0) > 0
-  }
-
-  /**
-   * This device's Fins at work and their harnesses, for its capacity; with `sample`, each by its conversation too, so
-   * what they cost is read. Only the periodic look samples: a start reads the machine, not every Fin's processes.
-   */
-  private async observe(sample = false): Promise<void> {
-    if (sample) void this.askRooms()
-    const mix: Record<string, number> = {}
-    const fins: FinAtWork[] = []
-    for (const edge of this.store()?.edges().all ?? []) {
-      if (placeOf(edge.asked.place) !== HERE || !this.states.occupies(edge)) continue
-      const conversation = this.index.conversationOf(edge.child)
-      const at = conversation ? this.bindingAtWork(conversation, this.index.harnessOf(edge)) : undefined
-      const harness = at?.harness ?? this.index.harnessOf(edge)
-      mix[harness] = (mix[harness] ?? 0) + 1
-      if (at) fins.push(at)
-    }
-    const working = Object.values(mix).reduce((sum, count) => sum + count, 0)
-    // The look that finds nothing at work and nothing waiting is the last until something is: its reading of none
-    // still goes to the capacity below, so the mix isn't left at the last Fin's.
-    this.roomDemand.set(this.roomNeeded(working > 0))
-    if (this.deps.observeCapacity) await this.deps.observeCapacity(working, mix, sample ? fins : undefined).catch((error: Error) =>
-      hostWarn("agents", "this device's capacity couldn't be read; it keeps its last", { error: errorMessage({ error }) }))
-    // Every end and every rise in a place's room starts what waits at once; each look goes over the line again, so one
-    // no event reached waits seconds, never for good.
-    if (sample && !this.stopped && (this.restarts.size || this.store()?.queuedSpawns().length)) {
-      this.restarts.observed()
-      void this.drain()
-    }
-  }
-
-  /**
-   * Whose processes a Fin's conversation runs on now: its active binding, by the ID its harness's processes are owned
-   * by, on that binding's harness. A switch of harness moves both, so a Fin is measured as the harness it runs on now.
-   */
-  private bindingAtWork(conversation: string, harness: string): FinAtWork {
-    const control = this.deps.live.snapshot(conversation)?.control
-    const binding = control?.bindings.find((each) => each.id === control.activeBindingId)
-    return { conversation: binding?.id ?? conversation, harness: binding?.provider ?? harness }
-  }
-
-  /**
-   * Starts ahead of a new one for room in a place, every tree's, with those the last host left at work here and still to
-   * come back. Only what could go now: one that waits on another Fin, on its Apex's answer or on its device's holds
-   * nobody up, however long it stays.
-   */
-  private waitingForRoom(where: string): number {
-    const queued = this.store()?.queuedSpawns().filter((spawn) => this.waitsForRoom(spawn, where)).length ?? 0
-    return queued + (where === HERE ? this.restarts.size : 0)
   }
 
   private waitsForRoom(spawn: QueuedSpawn, where: string): boolean {
@@ -8872,85 +8552,6 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (!queued.after?.length) return true
     const stand = this.afterStand(queued)
     return !stand.refused && !stand.held && !stand.pending.length
-  }
-
-  /**
-   * A tree's Threads at work now, and those it started against its start rate, each start counted once
-   * whether it's a written edge, a queue row, or a record under way between them (`StartRecord`).
-   */
-  private treeCounts(root: string): TreeCounts {
-    const store = this.store()
-    if (!store) return { running: 0, started: 0, startedHour: 0 }
-    let running = 0
-    // Each start once, at the first time it was asked for: queued, then given its edge, or launching now.
-    const started = new Map<string, number>()
-    const at = (op: string, time: number) => started.set(op, Math.min(started.get(op) ?? time, time))
-    const now = this.now()
-    const visit = (parent: string, depth: number) => {
-      if (depth > 10_000) return
-      for (const edge of store.edges().children(parent)) {
-        at(edge.op, edge.createdAt)
-        if (this.states.occupies(edge)) running += 1
-        visit(edge.child, depth + 1)
-      }
-    }
-    visit(root, 0)
-    for (const spawn of store.queuedSpawns()) if (spawn.tree === root) at(spawn.op, spawn.at)
-    for (const start of this.starts.values()) if (start.launching?.tree === root) at(start.op, now)
-    // A spawn still waiting holds its place in the window, however long it waits: it hasn't started yet.
-    const waiting = new Set(store.queuedSpawns().filter((spawn) => spawn.tree === root && !store.edges().byOp(spawn.op)).map((spawn) => spawn.op))
-    const within = (windowMs: number, limit: number) => {
-      const recent = [...started].filter(([op, time]) => time > now - windowMs || waiting.has(op))
-      // One more fits once all but limit - 1 of them have left: the start that many places from the oldest frees it.
-      const aging = recent.filter(([op]) => !waiting.has(op)).map(([, time]) => time).sort((left, right) => left - right)
-      const freeing = aging[recent.length - limit]
-      return { count: recent.length, ...(freeing !== undefined && { frees: freeing + windowMs }) }
-    }
-    const short = within(this.budget.windowMs, this.budget.started)
-    const hour = within(HOUR_MS, this.budget.hourly)
-    return {
-      running: running + this.unwritten((launch) => launch.tree === root),
-      started: short.count,
-      ...(short.frees !== undefined && { frees: short.frees }),
-      startedHour: hour.count,
-      ...(hour.frees !== undefined && { freesHour: hour.frees }),
-    }
-  }
-
-  /**
-   * A tree's Fins at any depth that show as working with no turn running, so they hold no place (`occupies`): a lead
-   * waiting on its own Fins, a Fin waiting on a wait it armed, a command it left running, its move, or a question to
-   * its lead. They're alive and not at work, so a status counts them apart from `running` rather than leaving them
-   * unsaid. One waiting out a usage limit's reset isn't among them: a status counts it queued, as it waits to run.
-   */
-  private treeWaiting(root: string): number {
-    const store = this.store()
-    if (!store) return 0
-    const now = this.now()
-    let waiting = 0
-    const visit = (parent: string, depth: number) => {
-      if (depth > 10_000) return
-      for (const edge of store.edges().children(parent)) {
-        if (!this.states.occupies(edge) && childGroup(this.states.stateOf(edge)) === "working" && !this.limitWaitOf(this.index.conversationOf(edge.child), this.index.harnessOf(edge), now)) waiting += 1
-        visit(edge.child, depth + 1)
-      }
-    }
-    visit(root, 0)
-    return waiting
-  }
-
-  /** A tree's counts as an answer says them, against its start rate. */
-  private treeAnswer(counts: TreeCounts): AgentsStarted["tree"] {
-    return { running: counts.running, started: counts.started, startedHour: counts.startedHour, of: { ...this.budget } }
-  }
-
-  /** The words refusing a start for its tree's start rate, of whichever window is full and frees last; undefined while both have room. */
-  private rateRefusal(counts: TreeCounts): string | undefined {
-    const full = [
-      ...(counts.startedHour >= this.budget.hourly ? [{ windowMs: HOUR_MS, started: counts.startedHour, frees: counts.freesHour }] : []),
-      ...(counts.started >= this.budget.started ? [{ windowMs: this.budget.windowMs, started: counts.started, frees: counts.frees }] : []),
-    ].sort((left, right) => (right.frees ?? Infinity) - (left.frees ?? Infinity)).at(0)
-    return full && startRateWords(full, full.started, full.frees, this.now())
   }
 
   /**
@@ -9803,6 +9404,16 @@ export class Agents implements AgentOperations, ConversationChildren {
   apiRunHandRefusal(bound: ApiRunBound, name: string): Promise<string | undefined> {
     return this.callers.apiRunHandRefusal(bound, name)
   }
+
+  // ── Room (`FinRoom`) ──
+
+  capabilities(): AgentsCapabilities {
+    return this.room.capabilities()
+  }
+
+  workingHere(): number {
+    return this.room.workingHere()
+  }
 }
 
 /** A listed Fin waiting on its Apex: a question or action open, blocked, or ended with a decision. */
@@ -9930,16 +9541,6 @@ function peerLines(description: string | undefined): Pick<OtherApex, "line" | "c
 function reportsThroughAccount(edge: ThreadParent): boolean {
   return edge.placed !== undefined && (edge.placed.target.kind === "cloud" || edge.placed.recorded === true)
 }
-
-/** Why the cloud takes no Fin now, as a placement's facts say it (`CloudFinLimits.unavailable`). */
-const CLOUD_CLOSED = {
-  "no-cloud": "this account has no cloud plan",
-  policy: "closed to Fins by the account",
-  usage: "today's cloud spend is used up",
-  price: "no price for a Fin there yet",
-  unresolved: "its room couldn't be read",
-  unavailable: "its room couldn't be read",
-} as const
 
 /** A start as its caller asked it, without the reason only Mako fills in. */
 /** Whose words a message is, which only a lead's device says for a Fin it holds (`reachPeer`), never a caller of its own. */
