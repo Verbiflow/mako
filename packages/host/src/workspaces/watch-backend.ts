@@ -1,13 +1,12 @@
 import { hostStopping, untilStopped } from "../base/host-stopping.js"
 import { hostCommand, hostFork } from "../base/host-command.js"
-import type { JobDemand } from "../base/host-jobs.js"
 import type { HostProbes, ProbeOptions, RunningCommand } from "../base/host-stopping.js"
 import type { ChildProcess } from "node:child_process"
 import { z } from "zod"
 import { existsSync } from "node:fs"
 import { readdir, readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
-import { SLOW_DELIVERY_MS, WatcherReplySchema, type DropReason, type PortAddress, type Served, type HistoryMark, type WatchEvent, type WatcherReply, type WatcherRequest, type NativeWatch } from "../contracts/watcher-child.js"
+import { SLOW_DELIVERY_MS, WatcherReplySchema, type DropReason, type PortAddress, type Served, type WatchEvent, type WatcherReply, type WatcherRequest, type NativeWatch } from "../contracts/watcher-child.js"
 import { headlessNodeExecutable } from "../base/headless-node.js"
 import { helperExecArgv } from "../base/helper-options.js"
 import { onLinux, onMac } from "../base/platform.js"
@@ -84,9 +83,7 @@ interface ChildWatch {
 
 /**
  * The watcher child the host's watches and its probes share (`childBackend`, `childProcessReader`): one process where
- * each kept one, 30 to 60 MB of memory apiece on a Mac. A probe takes no part in parcel's lock, which a read of history
- * holds, so the two can share a child where history can't (`childHistory`). The child runs while either holds it and
- * ends once neither does. Every request it carries takes its id from here, so a reply is only ever its asker's.
+ * each kept one, 30 to 60 MB of memory apiece on a Mac. The child runs while either holds it and ends once neither does. Every request it carries takes its id from here, so a reply is only ever its asker's.
  */
 export class SharedWatcherChild {
   readonly script: string
@@ -348,9 +345,6 @@ export function childBackend(script: string | SharedWatcherChild = defaultChildS
         readings.paced(poll, served.spacingMs)
         return
       }
-      case "history":
-        readings.historyRead(served.ms, served.paths, served)
-        return
     }
     servedListener?.served(served)
   }
@@ -482,185 +476,6 @@ export function childBackend(script: string | SharedWatcherChild = defaultChildS
     paced: (poll: symbol, spacingMs: number | undefined) => readings.paced(poll, spacingMs),
     onServed: (listener: ServedListener) => { servedListener = listener },
   })
-}
-
-/** What changed on disk in a stretch of time, from the file system's own history. */
-export interface HistoryOptions {
-  exclude?: readonly string[]
-  /** At most this many paths of each folder one level into a root; a folder that had more is named in `capped`. */
-  perFolder?: number
-}
-
-export interface HistoryRead {
-  paths: string[]
-  lost: string[]
-  /** With `perFolder`: the folders that had more paths than were sent. */
-  capped?: string[]
-}
-
-export interface FileHistory {
-  /** Where the history stands now. */
-  mark(): Promise<HistoryMark>
-  /**
-   * Every path under `roots` changed after `mark` and before the call,
-   * however far the system's history runs behind; `lost` roots had events
-   * dropped, so theirs may be incomplete. Paths
-   * under an `exclude` folder inside a root are never read at all.
-   */
-  since(mark: HistoryMark, roots: readonly string[], options?: HistoryOptions): Promise<HistoryRead>
-  /** fseventsd started over: reads under way end, reported as failed, and the next starts a reader afresh. */
-  recover?(): void
-  /**
-   * A history that hears only what it watches (`LiveHistory`, where the system keeps no journal) starts watching
-   * `roots` now, so a later mark covers them; a system's journal covers everything already.
-   */
-  follow?(roots: readonly string[]): void
-}
-
-/**
- * Whether fseventsd started over since a time, as the host has seen its
- * process id change (`file-events-service.ts`). A read of history across a
- * restart may miss what the daemon held but hadn't written, so every root
- * of it is reported lost. Each answer looks at the daemon again first.
- */
-export interface DaemonRestarts {
-  restartedSince(ms: number): Promise<boolean>
-}
-
-/** A mark's time, parcel's nanoseconds of wall-clock time, in milliseconds. */
-function markMs(mark: HistoryMark): number {
-  return Number(BigInt(mark.at) / 1_000_000n)
-}
-
-/** A mark is asked for on the way to starting an app, so it waits less than a read of history. */
-const MARK_MS = 3_000
-/** A read of history this long is stuck, not slow: fseventsd has stopped answering. */
-const HISTORY_MS = 120_000
-/** A native history wait can stop Node exiting even after SIGTERM; only an actual exit ends retirement. */
-const HISTORY_EXIT_GRACE_MS = 500
-
-/**
- * The file system's history, read in a watcher child of its own: a read
- * holds parcel's FSEvents lock until the system has replayed everything
- * since the mark, which would stall every watch sharing the child, and a
- * stuck read is ended by killing this child alone. Each request that runs
- * out of time ends the child and every request in it; the next starts one.
- * A read whose mark is from before fseventsd last started over (`daemon`)
- * reports every root lost, whatever it found. The child goes after `idleMs`
- * without an ask, or after `kept.idleMs` while `kept.while` is on (someone may ask again soon, and a child started for
- * the ask would answer later); the next ask starts one again. A mark is the system's own position, so a child gone
- * loses none.
- */
-export function childHistory(script = defaultChildScript(), readings = new WatchReadings(), daemon?: DaemonRestarts, idleMs = IDLE_MS, { kept, role = "history" }: { kept?: { idleMs: number; while: Pick<JobDemand, "on" | "onChange"> }; role?: string } = {}): FileHistory {
-  let child: ChildProcess | undefined
-  let nextId = 1
-  let idle: NodeJS.Timeout | undefined
-  const pending = new Map<number, { child: ChildProcess; settle(reply: WatcherReply): void; fail(error: Error): void; timer: NodeJS.Timeout }>()
-  const ending = new WeakSet<ChildProcess>()
-
-  const end = (gone: ChildProcess, error: Error) => {
-    if (child === gone) { child = undefined; clearTimeout(idle) }
-    if (gone.pid !== undefined && gone.exitCode === null && gone.signalCode === null && !ending.has(gone)) {
-      ending.add(gone)
-      // Even an idle, unref'd child belongs to this host until it has really exited.
-      gone.ref()
-      const force = setTimeout(() => {
-        if (gone.exitCode === null && gone.signalCode === null) gone.kill("SIGKILL")
-      }, HISTORY_EXIT_GRACE_MS)
-      gone.once("exit", () => clearTimeout(force))
-      gone.kill("SIGTERM")
-    }
-    for (const [id, request] of pending) {
-      if (request.child !== gone) continue
-      pending.delete(id)
-      clearTimeout(request.timer)
-      request.fail(error)
-    }
-  }
-
-  const running = () => {
-    clearTimeout(idle)
-    if (child) return child
-    const next = hostFork(script, [role], {
-      execPath: headlessNodeExecutable(),
-      execArgv: helperExecArgv(script),
-      env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" },
-      stdio: ["ignore", "ignore", "inherit", "ipc"],
-    })
-    child = next
-    readings.historyReader(next.pid)
-    next.once("exit", () => {
-      if (!child || child === next) readings.historyReader(undefined)
-    })
-    next.on("message", (raw) => {
-      const reply = WatcherReplySchema.safeParse(raw)
-      if (!reply.success || !("id" in reply.data)) return
-      const request = pending.get(reply.data.id)
-      if (!request) return
-      pending.delete(reply.data.id)
-      clearTimeout(request.timer)
-      request.settle(reply.data)
-      if (![...pending.values()].some((other) => other.child === next)) rest()
-    })
-    next.once("exit", () => end(next, new Error("The file system's history reader stopped")))
-    next.once("error", (error) => end(next, error))
-    return next
-  }
-
-  const rest = () => {
-    child?.unref()
-    child?.channel?.unref()
-    clearTimeout(idle)
-    idle = setTimeout(() => {
-      if (pending.size || !child) return
-      end(child, new Error("The file system's history reader was idle"))
-    }, kept?.while.on ? kept.idleMs : idleMs)
-    idle.unref()
-  }
-  // A child resting on the long wait when nobody may ask soon any more goes after the short one, and the other way.
-  kept?.while.onChange(() => {
-    if (child && !pending.size) rest()
-  })
-
-  const ask = (request: WatcherRequest, ms: number) =>
-    new Promise<WatcherReply>((settle, fail) => {
-      const current = running()
-      current.ref()
-      current.channel?.ref()
-      const timer = setTimeout(afterReplies(() => pending.has(request.id), () => end(current, new Error(`The file system's history didn't answer within ${Math.round(ms / 1000)} seconds`)), ms), ms)
-      pending.set(request.id, { child: current, settle, fail, timer })
-      sendToChild(current, request).catch((error: Error) => end(current, error))
-    })
-
-  const failed = (reply: WatcherReply) => new Error(reply.t === "failed" ? reply.message : `Unexpected reply ${reply.t}`)
-
-  return {
-    async mark() {
-      if (!onMac()) throw new Error("The file system's history is read through FSEvents, on macOS only.")
-      // Looked at beside the mark, not before it: a turn's checkpoint waits on the mark, and on a busy Mac the `ps`
-      // this spawns took seconds, past the checkpoint's wait for history, so every send captured afresh. A restart
-      // found only after the mark is dated when it was found, so a later read counts it as after the mark and reports
-      // its roots lost: a whole capture, never a missed change.
-      void daemon?.restartedSince(Date.now()).catch(() => false)
-      const reply = await ask({ t: "mark", id: nextId++ }, MARK_MS)
-      if (reply.t !== "marked") throw failed(reply)
-      return reply.mark
-    },
-    async since(mark, roots, options) {
-      const asked = performance.now()
-      const reply = await ask(
-        { t: "since", id: nextId++, mark, roots: [...roots], exclude: [...(options?.exclude ?? [])], ...(options?.perFolder !== undefined && { perFolder: options.perFolder }) },
-        HISTORY_MS,
-      )
-      if (reply.t !== "history") throw failed(reply)
-      readings.historyRead(performance.now() - asked, reply.paths.length + (reply.unsent ?? 0), { caughtUpMs: reply.caughtUpMs, readMs: reply.readMs })
-      const crossed = daemon ? await daemon.restartedSince(markMs(mark)).catch(() => false) : false
-      return { paths: reply.paths, lost: crossed ? roots.filter((root) => existsSync(root)) : reply.lost, ...(reply.capped && { capped: reply.capped }) }
-    },
-    recover() {
-      if (child) end(child, new Error("macOS's file-change service started over during the read"))
-    },
-  }
 }
 
 /**
@@ -969,7 +784,7 @@ export function probeDelivery(script = defaultChildScript(), beats = 5): Promise
   })
 }
 
-// Each child is started with what it's for as its one argument (`watch`, `probes`, `history`, `checkpoints`,
+// Each child is started with what it's for as its one argument (`watch`, `probes`,
 // `delivery`), which the child doesn't read: a process listing says which of them still runs.
 function defaultChildScript(): string {
   const compiled = fileURLToPath(new URL("./watcher-child-main.js", import.meta.url))

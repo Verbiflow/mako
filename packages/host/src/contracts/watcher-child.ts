@@ -1,30 +1,5 @@
 import { z } from "zod"
 
-/** The folder under the temporary folder where the watcher child keeps the history marks it reads with. */
-export const HISTORY_SCRATCH = "mako-history"
-
-/**
- * A point in the file system's history (FSEvents on macOS), as parcel's
- * snapshot file holds it: the event id, and the time in nanoseconds. Both
- * are past what a double holds exactly, so they stay digits.
- */
-export const HistoryMarkSchema = z.lazy(() => z.object({ id: z.string().regex(/^\d+$/), at: z.string().regex(/^\d+$/) }).strict())
-export type HistoryMark = z.infer<typeof HistoryMarkSchema>
-
-/**
- * The most events a read of history goes back over. FSEvents keeps its history as compressed logs of the whole disk,
- * and fseventsd unpacks every one since the mark for each read, however few of the paths are asked for: on a busy Mac
- * a core for 3 s per 20 million events, 15 s for four hours, more than ten minutes for a day. A checkout asleep for
- * days read them all as it woke, several at a time. Past this a rescan of what's asked for costs less.
- */
-export const HISTORY_EVENTS_MAX = 20_000_000n
-
-/** Whether the history since `mark` holds more than `most` changes, or isn't this history at all: its ids start over with its logs. */
-export function tooFarBack(mark: Pick<HistoryMark, "id">, now: Pick<HistoryMark, "id">, most = HISTORY_EVENTS_MAX): boolean {
-  const events = BigInt(now.id) - BigInt(mark.id)
-  return events < 0n || events > most
-}
-
 /** Native handles whose synchronous creation and close must stay off the host thread. */
 const NativeWatchSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("directory") }),
@@ -42,16 +17,6 @@ export type PortAddress = z.infer<typeof PortAddressSchema>
 export const WatcherRequestSchema = z.lazy(() => z.discriminatedUnion("t", [
   z.object({ t: z.literal("sub"), id: z.number().int(), root: z.string(), ignore: z.array(z.string()), native: NativeWatchSchema.optional() }),
   z.object({ t: z.literal("unsub"), id: z.number().int() }),
-  /** Where the history stands now. */
-  z.object({ t: z.literal("mark"), id: z.number().int() }),
-  /**
-   * Every path under each root changed after `mark`, one root at a time.
-   * `exclude` folders inside a root are left out by fseventsd itself, before
-   * they're sent or stat-ed: at most `MAX_EXCLUDED` of them per root. With
-   * `perFolder`, each folder one level into a root sends at most that many
-   * paths, and one that had more is named in the reply's `capped`.
-   */
-  z.object({ t: z.literal("since"), id: z.number().int(), mark: HistoryMarkSchema, roots: z.array(z.string()), exclude: z.array(z.string()).optional(), perFolder: z.number().int().positive().optional() }),
   /**
    * Every process on the machine as `ps` prints it (`pid ppid pgid rss lstart command`), read here so the spawn and
    * its wait leave the host's loop: the apps' marks and traces ask for it every few seconds while an app runs.
@@ -101,19 +66,6 @@ export type WatchEvent = z.infer<typeof WatchEventSchema>
 export const DropReasonSchema = z.enum(["client", "kernel", "coalesced"])
 export type DropReason = z.infer<typeof DropReasonSchema>
 
-/**
- * A read of history. `lost` roots had events dropped by the system, so their
- * paths may be incomplete. `caughtUpMs` is the wait for the history to hold the read's own
- * sentinel, `readMs` the replays themselves.
- */
-export const HistoryReadSchema = z.object({
-  paths: z.array(z.string()), lost: z.array(z.string()),
-  /** Folders past `perFolder`, and how many paths they left unsent. */
-  capped: z.array(z.string()).optional(), unsent: z.number().int().nonnegative().optional(),
-  caughtUpMs: z.number().nonnegative().optional(), readMs: z.number().nonnegative().optional(),
-})
-export type HistoryRead = z.infer<typeof HistoryReadSchema>
-
 /** A process as `ps` gives it: what a run's look reads of it. */
 const ProcessRowSchema = z.lazy(() => z.object({ pid: z.number().int(), ppid: z.number().int(), pgid: z.number().int(), rssKb: z.number(), startedMs: z.number(), command: z.string() }))
 
@@ -126,7 +78,6 @@ const ServedSchema = z.lazy(() => z.discriminatedUnion("what", [
   z.object({ t: z.literal("served"), what: z.literal("dropped"), tree: z.number().int(), reason: DropReasonSchema.optional() }),
   /** A poll that stands in for a tree's watch, and its pace; without one it stopped. */
   z.object({ t: z.literal("served"), what: z.literal("paced"), poll: z.number().int(), spacingMs: z.number().optional() }),
-  z.object({ t: z.literal("served"), what: z.literal("history"), ms: z.number(), paths: z.number().int(), caughtUpMs: z.number().optional(), readMs: z.number().optional() }),
 ]))
 export type Served = z.infer<typeof ServedSchema>
 
@@ -159,8 +110,6 @@ export const WatcherReplySchema = z.lazy(() => z.union([ServedSchema, z.discrimi
   z.object({ t: z.literal("beat"), lagMs: z.number().nonnegative() }),
   /** A probe's beats, how late each was heard; one never heard within the probe's wait is left out. */
   z.object({ t: z.literal("probed"), id: z.number().int(), lagsMs: z.array(z.number().nonnegative()) }),
-  z.object({ t: z.literal("marked"), id: z.number().int(), mark: HistoryMarkSchema }),
-  HistoryReadSchema.extend({ t: z.literal("history"), id: z.number().int() }),
 ])]))
 export type WatcherReply = z.infer<typeof WatcherReplySchema>
 

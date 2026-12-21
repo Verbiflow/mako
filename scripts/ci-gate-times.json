@@ -8,7 +8,7 @@
   "CASES=grantsAndQuestions,pinsAndStops,callersShareIt,attaching,reading,everyPair MAKO_TEST_HARNESSES=devin tsx scripts/test-fin-move.ts": 24,
   "CASES=grantsAndQuestions,pinsAndStops,callersShareIt,attaching,reading,everyPair MAKO_TEST_HARNESSES=grok tsx scripts/test-fin-move.ts": 24,
   "CASES=grantsAndQuestions,pinsAndStops,callersShareIt,attaching,reading,everyPair MAKO_TEST_HARNESSES=opencode tsx scripts/test-fin-move.ts": 24,
-  "CASES=historyReaderTermination,historyKeptBetweenTurns,sharedChildAndCrash,lateCanary tsx scripts/test-watch-backend.ts": 26,
+  "CASES=sharedChildAndCrash,probesShareTheChild,warmedChild,lateCanary tsx scripts/test-watch-backend.ts": 26,
   "CASES=idleTakesATurn,queueByDefault,steerAcrossHarnesses,refusedSteerQueues,cursorHoldsASteer,interruptGoesFirst,forwardTakesTheChoice npm run test:orch-deliver": 55,
   "CASES=onePath,refusals,landing,reviewed MAKO_TEST_HARNESSES=claude tsx scripts/test-fin-move.ts": 29,
   "CASES=onePath,refusals,landing,reviewed MAKO_TEST_HARNESSES=codex tsx scripts/test-fin-move.ts": 29,

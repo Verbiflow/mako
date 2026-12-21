@@ -1,6 +1,5 @@
 import { hostCommand, hostProbe } from "../base/host-command.js"
-import { appendFile, copyFile, lstat, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { appendFile, copyFile, lstat, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
 import {
@@ -8,7 +7,6 @@ import {
   FileEventsSampleSchema, type FileEventsContext, type FileEventsMeasure, type FileEventsRestart, type FileEventsRestartStep, type FileEventsSample, type FileEventsService, type FileEventsState,
 } from "../contracts/file-events-service.js"
 import type { MethodTable } from "../base/methods.js"
-import type { DaemonRestarts, FileHistory } from "./watch-backend.js"
 import type { DeliveryListener } from "./watch-readings.js"
 
 const execute = hostCommand
@@ -16,8 +14,6 @@ const execute = hostCommand
 const DAY_MS = 24 * 3_600_000
 /** Samples the file keeps: a week. */
 const KEPT_MS = 7 * DAY_MS
-/** A pid looked up this recently answers `restartedSince` without asking `ps` again. */
-const PID_FRESH_MS = 1_000
 /** Beats a median is said from in Diagnostics and a restart's outcome; judging waits for `LAG_BEATS_NEEDED`. */
 const SHOWN_BEATS = 4
 /** How long a restarted fseventsd is waited for before Mako measures it. */
@@ -133,18 +129,16 @@ export interface FileEventsServiceDeps {
   privileged: RunPrivileged
   /** Beats' lags measured now, for after a restart. */
   probe(): Promise<number[]>
-  /** Every watch and history reader starts over with the new daemon. */
+  /** Every watch starts over with the new daemon. */
   recover(): void
-  /** What Mako does now: watches and streams, children started and history reads so far, turns running. */
-  activity(): { watched: number; streams: number; childStarts: number; historyReads: number; turnsRunning: number }
+  /** What Mako does now: watches and streams, children started so far, turns running. */
+  activity(): { watched: number; streams: number; childStarts: number; turnsRunning: number }
   emit(service: FileEventsService): void
   log(message: string, fields: Record<string, string | number | boolean>): void
   /** The rolling history, one sample a line; none in tests that keep it in memory. */
   historyFile?: string
   /** Where each restart's evidence is saved, a folder of its own each. */
   evidenceRoot: string
-  /** Read across the restart, to say whether it kept what was written just before. */
-  history?(): FileHistory | undefined
   uid: number
   /** `EVIDENCE_TEMPORARY` but in tests, where no root makes the folder. */
   evidenceTemporary?: string
@@ -184,10 +178,9 @@ function endOfDay(at: number): number {
  * The read of fseventsd's health, for the notice and Diagnostics: the
  * canary's beats (from `WatchReadings`), the daemon's resident memory read
  * every `tick`, a rolling history sampled every `SAMPLE_EVERY_MS` and at
- * each change, and the restart. It also answers whether the daemon started
- * over since a time, for history reads (`DaemonRestarts`).
+ * each change, and the restart.
  */
-export class FileEventsServiceWatch implements DeliveryListener, DaemonRestarts {
+export class FileEventsServiceWatch implements DeliveryListener {
   private readonly deps: FileEventsServiceDeps
   private readonly now: () => number
   private beats: number[] = []
@@ -195,16 +188,13 @@ export class FileEventsServiceWatch implements DeliveryListener, DaemonRestarts 
   private reading: (DaemonReading & { at: number }) | undefined
   /** The daemon's pid as last seen, by this host or the one before it: another one is a restart. */
   private knownPid: number | undefined
-  private pidAt = -Infinity
   private overMemory = 0
   private state: FileEventsState = "unknown"
   private degraded: FileEventsService["degraded"]
   private samples: FileEventsSample[] = []
   private lastSampleAt = -Infinity
-  private lastTotals: { childStarts: number; historyReads: number } | undefined
+  private lastTotals: { childStarts: number } | undefined
   private wakes = 0
-  /** When Mako saw fseventsd start over: a read of history from before any of these is lost. */
-  private restarts: number[] = []
   private restarting: FileEventsRestartStep | undefined
   private lastRestart: FileEventsRestart | undefined
   private loaded: Promise<void> | undefined
@@ -245,13 +235,6 @@ export class FileEventsServiceWatch implements DeliveryListener, DaemonRestarts 
     this.evaluate()
     if (this.now() - this.lastSampleAt >= SAMPLE_EVERY_MS) await this.sample()
     if (this.state === "degraded") this.publish()
-  }
-
-  async restartedSince(ms: number): Promise<boolean> {
-    if (!this.deps.mac) return false
-    await this.load()
-    if (this.now() - this.pidAt >= PID_FRESH_MS) await this.look(false)
-    return this.restarts.some((at) => at > ms)
   }
 
   snapshot(): FileEventsService {
@@ -312,10 +295,8 @@ export class FileEventsServiceWatch implements DeliveryListener, DaemonRestarts 
   private async restartOnce(): Promise<void> {
     const at = this.now()
     const before = this.measure()
-    const kept = await this.markBefore()
     const outcome = await this.deps.privileged(restartCommand(this.deps.uid, this.deps.evidenceTemporary), PROMPT)
     if (outcome.kind !== "done") {
-      await kept?.(false)
       this.lastRestart = { at, outcome: outcome.kind, before, ...(outcome.kind === "failed" && { message: outcome.message }) }
       this.deps.log(outcome.kind === "cancelled" ? "fseventsd restart cancelled" : "fseventsd restart failed", outcome.kind === "failed" ? { message: outcome.message } : {})
       return
@@ -326,9 +307,8 @@ export class FileEventsServiceWatch implements DeliveryListener, DaemonRestarts 
     })
     const restarted = await this.restartedDaemon(this.knownPid)
     const now = this.now()
-    this.restarts.push(now)
     this.reading = restarted && { ...restarted, at: now }
-    if (restarted) [this.knownPid, this.pidAt] = [restarted.pid, now]
+    if (restarted) this.knownPid = restarted.pid
     this.beats = []
     this.overMemory = 0
     this.silentSince = undefined
@@ -344,10 +324,9 @@ export class FileEventsServiceWatch implements DeliveryListener, DaemonRestarts 
       this.notices.episode = { ...this.notices.episode, acknowledged: true, baseline: { lag: false, memory: false, ...after } }
       await this.saveNotices()
     }
-    const historyKept = await kept?.(true)
-    this.lastRestart = { at, outcome: "restarted", before, after, ...(evidence && { evidence }), ...(historyKept !== undefined && { historyKept }) }
+    this.lastRestart = { at, outcome: "restarted", before, after, ...(evidence && { evidence }) }
     if (evidence) await writeFile(join(evidence, "summary.json"), JSON.stringify({ ...this.lastRestart, samples: this.samples.filter((sample) => sample.at >= at - DAY_MS) }, null, 2)).catch(() => {})
-    this.deps.log("fseventsd restarted", { pid: restarted?.pid ?? 0, ...numbers("before", before), ...numbers("after", after), historyKept: historyKept ?? false })
+    this.deps.log("fseventsd restarted", { pid: restarted?.pid ?? 0, ...numbers("before", before), ...numbers("after", after) })
     await this.sample("restarted")
   }
 
@@ -455,9 +434,7 @@ export class FileEventsServiceWatch implements DeliveryListener, DaemonRestarts 
       if (counted) this.overMemory = over ? this.overMemory + 1 : 0
       this.reading = { ...reading, at }
       this.knownPid = reading.pid
-      this.pidAt = at
       if (known === undefined || known === reading.pid || this.restarting) return
-      this.restarts.push(at)
       this.beats = []
       this.overMemory = over && counted ? 1 : 0
       this.settlingUntil = at + SETTLE_MS
@@ -476,29 +453,6 @@ export class FileEventsServiceWatch implements DeliveryListener, DaemonRestarts 
       const reading = await this.deps.readDaemon().catch(() => undefined)
       if (reading && reading.pid !== previous) return reading
       if (performance.now() >= deadline) return reading
-    }
-  }
-
-  /** A change written after a mark and before the restart: whether the history still has it afterwards. */
-  private async markBefore(): Promise<((read: boolean) => Promise<boolean | undefined>) | undefined> {
-    const history = this.deps.history?.()
-    if (!history) return undefined
-    const mark = await history.mark().catch(() => undefined)
-    if (!mark) return undefined
-    const folder = await mkdtemp(join(tmpdir(), "mako-fseventsd-kept-")).then((made) => realpath(made), () => undefined)
-    if (!folder) return undefined
-    const written = join(folder, "before")
-    await writeFile(written, "")
-    return async (read) => {
-      try {
-        if (!read) return undefined
-        const found = await history.since(mark, [folder])
-        return found.paths.includes(written)
-      } catch {
-        return undefined
-      } finally {
-        await rm(folder, { recursive: true, force: true })
-      }
     }
   }
 
@@ -536,11 +490,10 @@ export class FileEventsServiceWatch implements DeliveryListener, DaemonRestarts 
       watched: activity.watched,
       streams: activity.streams,
       childStarts: activity.childStarts - (this.lastTotals?.childStarts ?? 0),
-      historyReads: activity.historyReads - (this.lastTotals?.historyReads ?? 0),
       turnsRunning: activity.turnsRunning,
       wakes: this.wakes,
     }
-    this.lastTotals = { childStarts: activity.childStarts, historyReads: activity.historyReads }
+    this.lastTotals = { childStarts: activity.childStarts }
     this.wakes = 0
     const sample: FileEventsSample = {
       at,
@@ -592,9 +545,6 @@ export class FileEventsServiceWatch implements DeliveryListener, DaemonRestarts 
         const sample = FileEventsSampleSchema.safeParse(parsed)
         if (sample.success && sample.data.at >= cutoff) kept.push(sample.data)
       }
-      // A restart is wherever the pid changed from one sample to the next.
-      for (let index = 1; index < kept.length; index++)
-        if (kept[index]!.pid !== undefined && kept[index - 1]!.pid !== undefined && kept[index]!.pid !== kept[index - 1]!.pid) this.restarts.push(kept[index]!.at)
       this.samples = [...kept.filter((sample) => sample.at >= this.now() - DAY_MS), ...this.samples]
       // A daemon that started over while no host ran is a restart too, found at the first look.
       this.knownPid ??= [...kept].reverse().find((sample) => sample.pid !== undefined)?.pid

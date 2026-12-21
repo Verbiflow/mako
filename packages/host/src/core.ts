@@ -180,7 +180,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     log: (message, fields) => hostLog("preferences", message, fields),
   })
   declarePreferenceMethods(methods, preferences)
-  const { workspaces, recipeApprovals } = openCoreWorkspaces({ git, preferences, config, probes, projectVariables, environment, recipes, fixtureDesk, store, jobs, shell, emit, conversationsIn, late, watchReadings, watchBackend, liveHistory, watchedTrees, fileEvents, trace })
+  const { workspaces, recipeApprovals } = openCoreWorkspaces({ git, preferences, config, probes, projectVariables, environment, recipes, fixtureDesk, store, jobs, shell, emit, conversationsIn, late, watchBackend, liveHistory, watchedTrees, trace })
   // Who changed what in every checkout a Thread works in. It catches up on its own, after the host is up.
   const unfollowEffects = fixtureDesk ? undefined : liveToolEffects.subscribe((reported) => {
     late.attribution?.effects(reported.conversation, reported.call)

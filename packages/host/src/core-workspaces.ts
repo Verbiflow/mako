@@ -4,7 +4,7 @@ import { PreferenceStore } from "./harnesses/index.js"
 import { hostPlatform, onMac } from "./base/platform.js"
 import { localWords } from "@mako/protocol/computer-words"
 import type { CoreShell } from "./core-parts.js"
-import type { FileEventsServiceWatch, LiveHistory, ProcessReader, ProjectVariables, RecipeAccounts, WatchReadings, WatchedTrees } from "./workspaces/index.js"
+import type { LiveHistory, ProcessReader, ProjectVariables, RecipeAccounts, WatchedTrees } from "./workspaces/index.js"
 import type { Git } from "@mako/git"
 import type { HostConfig } from "./host-config.js"
 import type { HostEnvironment } from "./base/host-environment.js"
@@ -29,19 +29,17 @@ interface CoreWorkspacesParts {
   emit: (event: HostEvent, client?: string) => void
   conversationsIn: (path: string, status: (value: string) => boolean) => string[]
   late: LateParts
-  watchReadings: WatchReadings
   watchBackend: ReturnType<WatchedTrees["over"]>
   liveHistory: LiveHistory | undefined
   watchedTrees: WatchedTrees
-  fileEvents: FileEventsServiceWatch
   trace: (stage: string) => void
 }
 
 /**
- * The workspaces domain (`openWorkspaces`): projects, checkouts, apps and their recipes, file history and watches, with
+ * The workspaces domain (`openWorkspaces`): projects, checkouts, apps and their recipes, and file watches, with
  * the person's approvals of committed recipes it runs them by.
  */
-export function openCoreWorkspaces({ git, preferences, config, probes, projectVariables, environment, recipes, fixtureDesk, store, jobs, shell, emit, conversationsIn, late, watchReadings, watchBackend, liveHistory, watchedTrees, fileEvents, trace }: CoreWorkspacesParts) {
+export function openCoreWorkspaces({ git, preferences, config, probes, projectVariables, environment, recipes, fixtureDesk, store, jobs, shell, emit, conversationsIn, late, watchBackend, liveHistory, watchedTrees, trace }: CoreWorkspacesParts) {
   // The person's approvals of committed recipes, kept with the account's preferences (`recipes.approved`): a cloud
   // machine reads them to run a committed recipe only as they approved it, and never writes them.
   const recipeApprovals = new RecipeApprovals(git, {
@@ -111,13 +109,10 @@ export function openCoreWorkspaces({ git, preferences, config, probes, projectVa
         shares: (checkout, thread) => attribution.sharesOffLoop(checkout, thread),
       }
     },
-    watchReadings,
     watch: watchBackend,
     ...liveHistory && { liveHistory },
     trees: watchedTrees,
-    daemonRestarts: fileEvents,
   })
   trace("harnesses and workspaces opened")
-  late.fileHistory = workspaces.fileHistory
   return { workspaces, recipeApprovals }
 }

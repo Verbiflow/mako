@@ -49,14 +49,13 @@ export { declareRecipeApprovalMethods, RecipeApprovals } from "./recipe-approval
 import { CheckoutHeadService } from "./checkout-heads.js"
 import { PlanBuilds } from "./plan-builds.js"
 import { beginTrace, TraceRefresh } from "./app-probe.js"
-import { childHistory, childProcessReader, type DaemonRestarts, type ProcessReader, type WatchBackend } from "./watch-backend.js"
+import { childProcessReader, type ProcessReader, type WatchBackend } from "./watch-backend.js"
 import { LinkWrites } from "./link-writes.js"
 import type { LiveHistory } from "./live-history.js"
 import type { WatchedTrees } from "./watched-trees.js"
 export { WatchedTrees } from "./watched-trees.js"
 export { threadArchived } from "./thread-scratch.js"
 export { DEFAULT_WORKTREE_RETENTION } from "./worktree-retention.js"
-import { WatchReadings } from "./watch-readings.js"
 import { commandEnvironment, environmentTools, registerEnvironmentTools, type EnvironmentTools } from "./environment-tools.js"
 import { registerVariableTools, type ProjectVariables, type VariableAsking } from "./project-variables.js"
 import { spareInstaller } from "./spare-install.js"
@@ -134,8 +133,8 @@ export type { HostPool } from "./pool.js"
 export { SnapshotBudget } from "./snapshot-budget.js"
 export { WorkspaceSnapshots, type CheckpointComparison } from "./snapshots.js"
 export { applyThreadEnvironment, CLOUD_MACHINE_INSTRUCTIONS, threadEnvironmentInstructions } from "./thread-environment.js"
-export { childBackend, probeDelivery, SharedWatcherChild, type FileHistory } from "./watch-backend.js"
-export { LiveHistory } from "./live-history.js"
+export { childBackend, probeDelivery, SharedWatcherChild } from "./watch-backend.js"
+export { LiveHistory, type FileHistory } from "./live-history.js"
 export { administratorPrompt, declareFileEventsMethods, FileEventsServiceWatch, readFseventsd } from "./file-events-service.js"
 export { childProcessReader, type ProcessReader } from "./watch-backend.js"
 export { ViewHints, declareViewHints } from "./view-hints.js"
@@ -185,8 +184,6 @@ export interface Workspaces {
   whoseApp(app: AppKey): string | undefined
   /** The Worktree Thread an app belongs to, for the Room. */
   appOwner(app: AppKey): { id: string; title: string } | undefined
-  /** What changed on disk while apps ran, for their probes; FSEvents keeps that history, so macOS only. */
-  fileHistory: ReturnType<typeof childHistory>
   close(): Promise<void>
 }
 
@@ -225,14 +222,10 @@ interface WorkspacesDeps {
   cleanup(path: string): Promise<string | undefined> | undefined
   /** Who changed what, once the journal is open: a move into a worktree takes only the Thread's own lines. */
   ledger?: () => MoveLedger | undefined
-  /** What the file system's history reads cost, for Diagnostics. */
-  watchReadings?: WatchReadings
   /** Every native and tree watch shares this host-owned child. */
   watch: WatchBackend
   /** The folders the host's tree watches hear, for the worktrees' summaries to take their file events from. */
   trees?: WatchedTrees
-  /** When fseventsd started over, so a read of history across it is reported lost. */
-  daemonRestarts?: DaemonRestarts
   /** Anywhere but a Mac, what the host's live watches heard, for checkpoints (`LiveHistory`). */
   liveHistory?: LiveHistory
   /** The host's probe child (`childProcessReader`), which reads the apps' processes too; one of its own without it. */
@@ -286,7 +279,6 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       },
     }, recipesRoot: recipes, where: deps.where, recipes: deps.recipes, ...(deps.approvals && { approvals: deps.approvals }), ...(deps.variables && { variables: deps.variables }) })
     : null
-  const fileHistory = childHistory(undefined, deps.watchReadings, deps.daemonRestarts)
   const whoseApp = (app: AppKey): string | undefined => {
     const thread = ThreadIdSchema.safeParse(app)
     if (thread.success) {
@@ -549,7 +541,6 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     approvals: deps.approvals,
     whoseApp,
     appOwner,
-    fileHistory,
     liveHistory: deps.liveHistory,
     close: async () => {
       retention?.close()

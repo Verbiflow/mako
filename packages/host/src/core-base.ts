@@ -239,16 +239,12 @@ export function openCoreBase({ shell, machineLink, trace }: CoreBaseParts) {
     privileged: administratorPrompt,
     probe: () => probeDelivery(),
     pollingLags: () => watchReadings.pollingLags(),
-    recover: () => {
-      watchBackend.recover()
-      late.fileHistory?.recover?.()
-    },
+    recover: () => watchBackend.recover(),
     activity: () => ({ ...watchReadings.totals(), turnsRunning: (late.conversations?.live.summaries() ?? []).filter(({ session }) => session.status === "running").length }),
     emit: (service) => emit({ type: "file-events-service", service }),
     log: (message, fields) => hostLog("watch", message, fields),
     historyFile: join(environment.dataRoot, "file-events", "fseventsd.jsonl"),
     evidenceRoot: crashes.directory,
-    history: () => late.fileHistory,
     uid: process.getuid?.() ?? -1,
     machineBusy: busySinceLastAsk(),
     noticeFile: join(environment.dataRoot, "file-events", "notice.json"),

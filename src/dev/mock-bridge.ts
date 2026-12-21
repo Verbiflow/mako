@@ -4180,7 +4180,6 @@ export function installMockBridge() {
         eventsLastHour: 1_284,
         droppedLastHour: 3,
         droppedBy: { kernel: 3 },
-        history: { readsLastHour: 18, pathsLastHour: 2_406, slowestMs: 1_620 },
       },
       rescans: {
         roots: 4,
@@ -4969,7 +4968,7 @@ function mockFileEventsService(scene: string | null): FileEventsService {
   const now = Date.now()
   const GB = 1024 ** 3
   const MB = 1024 ** 2
-  const context = { watched: 6, streams: 7, childStarts: 0, historyReads: 9, turnsRunning: 2, wakes: 0 }
+  const context = { watched: 6, streams: 7, childStarts: 0, turnsRunning: 2, wakes: 0 }
   // A day of samples, every 15 minutes, of a daemon that has grown for a month and is still growing.
   const degradedDay: FileEventsSample[] = Array.from({ length: 96 }, (_, index) => ({
     at: now - (96 - index) * 15 * 60_000,
@@ -4978,7 +4977,7 @@ function mockFileEventsService(scene: string | null): FileEventsService {
     lagMs: 2_350 + ((index * 37) % 500),
     beats: 6,
     state: "degraded",
-    context: { ...context, turnsRunning: index % 5, historyReads: 6 + (index % 7), wakes: index === 40 ? 1 : 0 },
+    context: { ...context, turnsRunning: index % 5, wakes: index === 40 ? 1 : 0 },
   }))
   if (scene === "fseventsd")
     return {
@@ -5015,7 +5014,6 @@ function mockFileEventsService(scene: string | null): FileEventsService {
         before: { lagMs: 2_600, residentBytes: Math.round(10.5 * GB) },
         after: { lagMs: 54, residentBytes: Math.round(8.2 * MB) },
         evidence: "/Users/mock/Library/Application Support/Mako/crashes/fseventsd-2026-11-03T22-41-07-512Z",
-        historyKept: true,
       },
     }
   }

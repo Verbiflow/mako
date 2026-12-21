@@ -1,4 +1,4 @@
-// Hears file changes for Mako's watcher child on a Mac, and reads what changed from the system's history.
+// Hears file changes for Mako's watcher child on a Mac.
 //
 // FSEvents hands a process its events in a buffer, and drops them ("dropped by the client") once the process doesn't
 // read that buffer fast enough. @parcel/watcher does its work inside the callback that reads it, on one thread for every
@@ -15,9 +15,6 @@
 //                                               by the system itself, there now or not, themselves too; a path inside a folder named one
 //                                               of `quiet`, at any depth, is left out here, but not that folder's own
 //   in   'U' id                                 stop hearing them
-//   in   'M' id                                 where the history stands
-//   in   'H' id root since n excluded...        every path under root changed after event `since`
-//   in   'X' id                                 end that read: it's answered at once, as one that dropped events
 //
 //   out  'R' id                                 the watch began
 //   out  'F' id why                             it couldn't
@@ -25,9 +22,6 @@
 //   out  'D' id reason                          events were dropped: 'c' this process was too slow, 'k' the kernel, 'e' the system folded
 //                                               too many into one, 'r' the root was replaced
 //   out  'G' id                                 the root is gone; its watch ended
-//   out  'M' id event                           the history's newest event
-//   out  'P' id n path...                       some of a read's paths
-//   out  'Q' id complete                        the read ended: 1 when nothing was dropped on the way
 //
 // It exits when its standard input closes, so it never outlives the child that started it.
 
@@ -221,11 +215,11 @@ static CFArrayRef pathArray(char *const *items, uint32_t count) {
 }
 
 /// A stream over `root` on `queue`, started; null when the system refuses it.
-static FSEventStreamRef openStream(char *root, const Strings *excluded, FSEventStreamEventId since, FSEventStreamCallback heard, void *context, dispatch_queue_t queue) {
+static FSEventStreamRef openStream(char *root, const Strings *excluded, FSEventStreamCallback heard, void *context, dispatch_queue_t queue) {
   FSEventStreamContext info = {0, context, NULL, NULL, NULL};
   CFArrayRef watched = pathArray(&root, 1);
   FSEventStreamRef stream = CFArrayGetCount(watched)
-      ? FSEventStreamCreate(NULL, heard, &info, watched, since, 0.001, kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagWatchRoot)
+      ? FSEventStreamCreate(NULL, heard, &info, watched, kFSEventStreamEventIdSinceNow, 0.001, kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagWatchRoot)
       : NULL;
   CFRelease(watched);
   if (!stream) return NULL;
@@ -315,7 +309,7 @@ static void heardLive(ConstFSEventStreamRef stream, void *context, size_t count,
 }
 
 static bool listen(Watch *watch) {
-  watch->stream = openStream(watch->root, &watch->excluded, kFSEventStreamEventIdSinceNow, heardLive, watch, reading);
+  watch->stream = openStream(watch->root, &watch->excluded, heardLive, watch, reading);
   return watch->stream != NULL;
 }
 
@@ -404,110 +398,6 @@ static void stopWatch(uint32_t id) {
   }
 }
 
-// History.
-
-typedef struct Reading {
-  uint32_t id;
-  FSEventStreamRef stream;
-  dispatch_queue_t queue;
-  Paths paths;
-  bool dropped, done;
-  char *root;
-  Strings excluded;
-  struct Reading *next;
-} Reading;
-
-/// Reads under way, looked at and changed on `readingsQueue` only.
-static Reading *readings;
-static dispatch_queue_t readingsQueue;
-
-static Reading *readingOf(uint32_t id) {
-  __block Reading *found = NULL;
-  dispatch_sync(readingsQueue, ^{
-    for (Reading *read = readings; read && !found; read = read->next)
-      if (read->id == id) found = read;
-  });
-  return found;
-}
-
-static void finishReading(Reading *read) {
-  dispatch_sync(readingsQueue, ^{
-    Reading **at = &readings;
-    while (*at && *at != read) at = &(*at)->next;
-    if (*at) *at = read->next;
-  });
-  Buffer frame = {0};
-  for (uint32_t from = 0; from < read->paths.count; from += FRAME_PATHS) {
-    uint32_t upTo = from + FRAME_PATHS < read->paths.count ? from + FRAME_PATHS : read->paths.count;
-    beginFrame(&frame, 'P', read->id);
-    putNumber(&frame, upTo - from);
-    for (uint32_t index = from; index < upTo; index++) {
-      putNumber(&frame, read->paths.heard[index].length);
-      putBytes(&frame, read->paths.text.bytes + read->paths.heard[index].at, read->paths.heard[index].length);
-    }
-    sendFrame(&frame);
-  }
-  free(frame.bytes);
-  sendByte('Q', read->id, read->dropped ? 0 : 1);
-  if (read->stream) closeStream(read->stream);
-  clearPaths(&read->paths);
-  free(read->root);
-  freeStrings(&read->excluded);
-  dispatch_release(read->queue);
-  free(read);
-}
-
-/// Never looks at a path it's told: a look inside another app's container makes macOS ask the person to allow it.
-static void heardPast(ConstFSEventStreamRef stream, void *context, size_t count, void *given, const FSEventStreamEventFlags flags[], const FSEventStreamEventId ids[]) {
-  (void)stream;
-  (void)ids;
-  Reading *read = context;
-  char **paths = given;
-  if (read->done) return;
-  for (size_t index = 0; index < count; index++) {
-    if (flags[index] & (kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagRootChanged | kFSEventStreamEventFlagEventIdsWrapped)) read->dropped = true;
-    if (flags[index] & kFSEventStreamEventFlagHistoryDone) {
-      read->done = true;
-      break;
-    }
-    if ((flags[index] & CHANGED) && !isExcluded(&read->excluded, paths[index])) addPath(&read->paths, paths[index], flags[index]);
-  }
-  if (read->done) dispatch_async(read->queue, ^{ finishReading(read); });
-}
-
-static void startReading(Reading *read, FSEventStreamEventId since) {
-  read->queue = dispatch_queue_create("mako.file-events.history", DISPATCH_QUEUE_SERIAL);
-  dispatch_sync(readingsQueue, ^{
-    read->next = readings;
-    readings = read;
-  });
-  dispatch_async(read->queue, ^{
-    read->stream = openStream(read->root, &read->excluded, since, heardPast, read, read->queue);
-    if (read->stream) return;
-    read->dropped = true;
-    finishReading(read);
-  });
-}
-
-/// Closing the stream ends what the system spends on the read. Requests come on one thread, so the read is found with
-/// its queue still there; on that queue it is looked up again, as it may have finished meanwhile.
-static void stopReading(uint32_t id) {
-  __block dispatch_queue_t queue = NULL;
-  dispatch_sync(readingsQueue, ^{
-    for (Reading *read = readings; read && !queue; read = read->next)
-      if (read->id == id) dispatch_retain(queue = read->queue);
-  });
-  if (!queue) return;
-  dispatch_async(queue, ^{
-    Reading *read = readingOf(id);
-    if (!read || read->done) return;
-    read->done = read->dropped = true;
-    clearPaths(&read->paths);
-    finishReading(read);
-  });
-  dispatch_release(queue);
-}
-
 // Requests.
 
 typedef struct {
@@ -584,28 +474,6 @@ static void perform(const uint8_t *bytes, size_t length) {
       if (request.bad) exit(2);
       dispatch_async(sendingQueue, ^{ stopWatch(id); });
       return;
-    case 'M': {
-      if (request.bad) exit(2);
-      char text[32];
-      snprintf(text, sizeof text, "%llu", (unsigned long long)FSEventsGetCurrentEventId());
-      sendText('M', id, text);
-      return;
-    }
-    case 'H': {
-      Reading *read = must(calloc(1, sizeof *read));
-      read->id = id;
-      read->root = takeString(&request);
-      char *since = takeString(&request);
-      read->excluded = takeStrings(&request);
-      if (request.bad) exit(2);
-      startReading(read, strtoull(since, NULL, 10));
-      free(since);
-      return;
-    }
-    case 'X':
-      if (request.bad) exit(2);
-      stopReading(id);
-      return;
     default:
       exit(2);
   }
@@ -615,7 +483,6 @@ int main(void) {
   dispatch_queue_attr_t prompt = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0);
   reading = dispatch_queue_create("mako.file-events.reading", prompt);
   sendingQueue = dispatch_queue_create("mako.file-events.sending", DISPATCH_QUEUE_SERIAL);
-  readingsQueue = dispatch_queue_create("mako.file-events.readings", DISPATCH_QUEUE_SERIAL);
   writing = dispatch_queue_create("mako.file-events.writing", DISPATCH_QUEUE_SERIAL);
   for (;;) {
     uint32_t length;

@@ -1,17 +1,16 @@
 import parcel, { type AsyncSubscription } from "@parcel/watcher"
 import { execFile, type ChildProcess } from "node:child_process"
 import { z } from "zod"
-import { watch, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
-import { homedir, tmpdir } from "node:os"
-import { basename, dirname, join, resolve } from "node:path"
+import { watch, existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
 import { watchGitMarkersHere } from "./git-marker-native.js"
 import { fileEventsHelper, MacFileEvents, quietOf, type FolderListener } from "./mac-file-events.js"
 import { WriterPortServer } from "./writer-port-server.js"
-import { OTHER_APPS_DATA } from "../base/other-apps-data.js"
 import { onLinux, onWindows } from "../base/platform.js"
 import { membersOnly, parseTable, PS_ARGS, type RunLeader } from "../base/process-table.js"
 import { isProbe } from "../base/probe-programs.js"
-import { CanaryTestSchema, HISTORY_SCRATCH, HistoryMarkSchema, MAX_EXCLUDED, tooFarBack, WatcherRequestSchema, type CanaryTest, type DropReason, type HistoryMark, type HistoryRead, type WatcherReply, type WatcherRequest } from "../contracts/watcher-child.js"
+import { CanaryTestSchema, WatcherRequestSchema, type CanaryTest, type DropReason, type WatcherReply, type WatcherRequest } from "../contracts/watcher-child.js"
 
 /*
  * A Mac's folders are heard through Mako's own helper (`MacFileEvents`), which this child runs, and everything else
@@ -74,7 +73,7 @@ function reply(message: WatcherReply): void {
   if (process.connected) process.send?.(message)
 }
 
-/** What the attribution writer watches and reads through its own port, in this process (`WriterPortServer`). */
+/** What the attribution writer watches through its own port, in this process (`WriterPortServer`). */
 const writer = new WriterPortServer({
   ask: (request) => perform(request),
   tell: (message) => reply(message),
@@ -106,10 +105,8 @@ process.on("message", (raw) => {
       .catch((error) => reply({ t: "failed", id, message: error instanceof Error ? error.message : String(error) }))
     return
   }
-  if (request.data.t === "mark" || request.data.t === "since" || request.data.t === "probe") {
-    const asked = request.data
-    void (asked.t === "mark" ? mark(id) : asked.t === "probe" ? probe(id, asked.beats) : since(asked.mark, asked.roots, asked.exclude ?? [], asked.perFolder).then((found) => reply({ t: "history", id, ...found }))).catch((error) =>
-      reply({ t: "failed", id, message: error instanceof Error ? error.message : String(error) }))
+  if (request.data.t === "probe") {
+    void probe(id, request.data.beats).catch((error) => reply({ t: "failed", id, message: error instanceof Error ? error.message : String(error) }))
     return
   }
   perform(request.data)
@@ -195,174 +192,6 @@ function dropReason(error: Error): DropReason | undefined {
   if (error.message.includes("by the kernel")) return "kernel"
   if (error.message.startsWith("Too many events")) return "coalesced"
   return undefined
-}
-
-/*
- * The file system's history, read through the Mac helper, or parcel's
- * snapshots where there is none. A mark is only an event id and a time, the
- * same for every root, so one serves them all. Other systems' snapshots crawl
- * the whole tree, so history is FSEvents only. Roots are read one at a time:
- * parcel's FSEvents backend holds one lock across a read, and reads in
- * parallel took seconds where one after another took milliseconds.
- */
-/** Where the history stands now. */
-async function markNow(): Promise<HistoryMark> {
-  const mac = fileEvents()
-  if (mac) return { id: await mac.mark(), at: String(BigInt(Date.now()) * 1_000_000n) }
-  const file = snapshotFile()
-  try {
-    await parcel.writeSnapshot(tmpdir(), file, { backend: "fs-events" })
-    const [id, at] = readFileSync(file, "utf8").trim().split(/\s+/)
-    return HistoryMarkSchema.parse({ id, at })
-  } finally {
-    rmSync(file, { force: true })
-  }
-}
-
-/** A read of one root still going after this is ended, and the root is lost: whoever asked rescans it. */
-const HISTORY_READ_MS = 10_000
-
-/** Each read is a core of fseventsd's for as long as it lasts, so a start that wakes many checkouts takes turns. */
-const READS_AT_ONCE = 2
-let reads = 0
-const waitingReads: (() => void)[] = []
-async function readInTurn<Value>(read: () => Promise<Value>): Promise<Value> {
-  if (reads >= READS_AT_ONCE) await new Promise<void>((resolve) => waitingReads.push(resolve))
-  else reads += 1
-  try {
-    return await read()
-  } finally {
-    // The next in line takes this one's place; the count goes down only when nobody waits.
-    const next = waitingReads.shift()
-    if (next) next()
-    else reads -= 1
-  }
-}
-
-/** Every path under `folder` changed after `from`; throws when the system dropped events on the way, or took too long. */
-async function changedSince(folder: string, from: HistoryMark, excluded: string[]): Promise<string[]> {
-  const mac = fileEvents()
-  if (mac) {
-    const found = await mac.since(folder, from.id, excluded, HISTORY_READ_MS)
-    if (!found.complete) throw new Error("The system dropped events of its history, or took too long to read it")
-    return found.paths
-  }
-  const file = snapshotFile()
-  writeFileSync(file, `${from.id}\n${from.at}`)
-  try {
-    return (await parcel.getEventsSince(folder, file, { backend: "fs-events", ignore: excluded })).map((event) => event.path)
-  } finally {
-    rmSync(file, { force: true })
-  }
-}
-
-function snapshotFile(): string {
-  // In a folder of their own, which footprints leave out as Mako's: the temporary folder is a footprint root.
-  const folder = join(tmpdir(), HISTORY_SCRATCH)
-  mkdirSync(folder, { recursive: true })
-  return join(folder, `${process.pid}-${Math.random().toString(36).slice(2)}`)
-}
-
-async function mark(id: number): Promise<void> {
-  if (process.platform !== "darwin") throw new Error("The file system's history is read through FSEvents, on macOS only.")
-  reply({ t: "marked", id, mark: await markNow() })
-}
-
-/**
- * How long a read waiting for its sentinel first waits before replaying the
- * scratch folder again, doubling to `CAUGHT_UP_POLL_MAX_MS`. Each replay is a
- * stream fseventsd registers and answers: at a steady 20 ms, a daemon 2.6 s
- * behind was asked 130 times for every read.
- */
-const CAUGHT_UP_POLL_MS = 20
-const CAUGHT_UP_POLL_MAX_MS = 500
-
-/*
- * FSEvents replays its history only up to the newest id it has committed
- * (FSEventsGetCurrentEventId), and that runs behind the events it has
- * already handed out live: by milliseconds healthy, by seconds on a
- * degraded fseventsd. A change made just
- * before a read can be past the history and yet before a new stream
- * started, so neither the replay nor that stream ever reports it. The ids
- * follow the order changes happen in, so a read first writes a sentinel and
- * waits until a replay of the scratch folder holds it: every change made
- * before the read is in the history from then on. The sentinel is on the
- * temporary folder's volume, where checkouts usually are too. Resolves
- * false when the history dropped events on the way, so a read can't be
- * sure of being complete; a sentinel that never shows is a stuck history,
- * which the host ends by its own deadline.
- */
-async function caughtUp(): Promise<boolean> {
-  const sentinel = snapshotFile()
-  // The history reports real paths: /private/var, not /var.
-  const folder = realpathSync(dirname(sentinel))
-  const reported = join(folder, basename(sentinel))
-  try {
-    const from = await markNow()
-    writeFileSync(sentinel, "")
-    for (let wait = CAUGHT_UP_POLL_MS; !(await changedSince(folder, from, [])).includes(reported); wait = Math.min(wait * 2, CAUGHT_UP_POLL_MAX_MS))
-      await new Promise((resolve) => setTimeout(resolve, wait))
-    return true
-  } catch {
-    return false
-  } finally {
-    rmSync(sentinel, { force: true })
-  }
-}
-
-async function since(from: HistoryMark, roots: readonly string[], exclude: readonly string[], perFolder?: number): Promise<HistoryRead> {
-  if (process.platform !== "darwin") throw new Error("The file system's history is read through FSEvents, on macOS only.")
-  const started = performance.now()
-  if (tooFarBack(from, await markNow()))
-    return { paths: [], lost: roots.filter((root) => existsSync(root)), caughtUpMs: 0, readMs: 0, ...(perFolder !== undefined && { capped: [], unsent: 0 }) }
-  const complete = await caughtUp()
-  const caughtUpMs = performance.now() - started
-  const paths = new Set<string>()
-  const lost: string[] = []
-  // Sent per folder one level into its root, so a busy day's 345,000 changed paths (2026-11-12) aren't all sent to be
-  // parsed and walked on the host's thread for a trace that keeps a few of each folder's.
-  const sent = new Map<string, number>()
-  const capped = new Set<string>()
-  let unsent = 0
-  for (const root of roots) {
-    if (!existsSync(root)) continue
-    // Only folders inside the root: excluding one that holds it would leave the whole read out.
-    // Other apps' containers first, always: replaying a change, the watcher stats the path unless it's left out here,
-    // and a stat in another app's container from Mako's child makes macOS ask the person to let Mako read that app's data.
-    const sealed = OTHER_APPS_DATA.map((folder) => join(homedir(), folder)).filter((folder) => folder.startsWith(`${root}/`))
-    const excluded = [...sealed, ...exclude.filter((folder) => folder.startsWith(`${root}/`) && !sealed.includes(folder))].slice(0, MAX_EXCLUDED)
-    try {
-      for (const path of await readInTurn(() => changedSince(root, from, excluded))) {
-        if (paths.has(path)) continue
-        if (perFolder === undefined) paths.add(path)
-        else {
-          // A folder itself, or a path outside every folder, is always sent; past `perFolder`, a folder's are counted.
-          const folder = folderIn(root, path)
-          if (folder !== undefined && folder !== path) {
-            const count = sent.get(folder) ?? 0
-            if (count >= perFolder) {
-              capped.add(folder)
-              unsent += 1
-              continue
-            }
-            sent.set(folder, count + 1)
-          }
-          paths.add(path)
-        }
-      }
-      if (!complete) lost.push(root)
-    } catch {
-      lost.push(root)
-    }
-  }
-  return { paths: [...paths], lost, caughtUpMs, readMs: performance.now() - started - caughtUpMs, ...(perFolder !== undefined && { capped: [...capped], unsent }) }
-}
-
-/** The folder one level into `root` that holds `path`; undefined for the root itself or a path outside it. */
-function folderIn(root: string, path: string): string | undefined {
-  if (!path.startsWith(`${root}/`)) return undefined
-  const end = path.indexOf("/", root.length + 1)
-  return end < 0 ? path : path.slice(0, end)
 }
 
 /** How long a probe waits for each of its beats. */

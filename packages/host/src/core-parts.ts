@@ -14,7 +14,7 @@ import type { PinnedBuilds } from "./harnesses/index.js"
 import type { HostSecretStore } from "./base/host-secrets.js"
 import type { SessionProofs } from "./base/session-proof.js"
 import type { Attribution } from "./attribution/index.js"
-import type { Automations, FileHistory, WorkspaceMovers } from "./workspaces/index.js"
+import type { Automations, WorkspaceMovers } from "./workspaces/index.js"
 import type { Advertiser } from "./base/advertiser.js"
 import type { CloudAccount, UsageDigestUpload, Lending, MachineSetups, DeviceSlots, DeviceWake } from "./usage/index.js"
 import type { MachineDesktopAnswer } from "./contracts/machine-agent.js"
@@ -197,8 +197,6 @@ export interface LateParts {
   /** Turning the cloud on, as one line: told when what it reads changes. */
   projectSync?: ProjectSync
   turnOn?: CloudTurnOnFollower
-  /** The file system's history, for fseventsd's restart to end reads across it. */
-  fileHistory?: FileHistory
 }
 
 /** Where a cloud machine's Thread's session records are kept at the gateway, as the machine reaches them. */
