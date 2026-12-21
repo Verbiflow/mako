@@ -23,6 +23,7 @@ import { OpenCodeEditInput, openCodeFailedExit, openCodeFileName, openCodeToolDe
 import { z } from "zod"
 import { compactionEvent, compactionFailedEvent, type TranscriptEvent } from "../events.js"
 import type { DatabaseSync, SQLOutputValue } from "node:sqlite"
+import { readPromptAttachments } from "../prompt-attachments.js"
 import { titleFrom, type DecodedBlock, type Thread, type DecodedEntry, type ThreadRef, type TurnUsage, type UnreadRecord } from "../format.js"
 import { normalizeToolOutput } from "../tool-output.js"
 import type {
@@ -714,7 +715,7 @@ function firstUserTitle(
             .all(sessionId)
     for (const row of rows) {
       const data = parseObject(stringValue(row.data))
-      const title = titleFrom(data ? stringValue(data.text) : undefined)
+      const title = titleFrom(data ? readPromptAttachments(stringValue(data.text) ?? "").text : undefined)
       if (title) return title
     }
   } catch {
@@ -920,15 +921,15 @@ function pushCurrent(sink: EntrySink, row: StoredRow, execution: Execution, sess
     return
   }
   if (type === "user") {
-    const text = stringValue(row.data.text)
-    const attachments = fileParts([
+    const { text, attachments: named } = readPromptAttachments(stringValue(row.data.text) ?? "")
+    const attachments = [...fileParts([
       ...(Array.isArray(row.data.content) ? row.data.content : []),
       ...(Array.isArray(row.data.parts) ? row.data.parts : []),
       ...(Array.isArray(row.data.files) ? row.data.files : []),
-    ])
-    if (!text?.trim() && !attachments.length) return
+    ]), ...named]
+    if (!text.trim() && !attachments.length) return
     if (!steers) execution.prompt = row.id
-    sink.push({ kind: "user", id: row.id, at, ...steers && { steeringFor: steers }, text: text ?? "", attachments })
+    sink.push({ kind: "user", id: row.id, at, ...steers && { steeringFor: steers }, text, attachments })
     return
   }
   if (type === "assistant") {
@@ -1010,7 +1011,7 @@ function pushLegacy(
     return
   }
   if (role === "user") {
-    const text = parts
+    const { text, attachments: named } = readPromptAttachments(parts
       .filter(
         (part) =>
           stringValue(part.data.type) === "text" &&
@@ -1019,8 +1020,8 @@ function pushLegacy(
       )
       .map((part) => stringValue(part.data.text) ?? "")
       .filter((value) => value.trim().length > 0)
-      .join("\n")
-    const attachments = fileParts(parts.map((part) => part.data))
+      .join("\n"))
+    const attachments = [...fileParts(parts.map((part) => part.data)), ...named]
     if (text || attachments.length)
       sink.push({ kind: "user", id: message.id, at, text, attachments })
     for (const entry of unknown.values()) sink.place(entry)

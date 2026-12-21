@@ -17,7 +17,7 @@ import { acpPromptBlocks } from "@mako/host/harnesses/acp-prompt"
 import { claudeInputContent } from "@mako/host/harnesses/claude/input"
 import { codexInput } from "@mako/host/harnesses/codex/input"
 import { promptImages, promptText } from "@mako/host/harnesses/cursor/sdk/driver"
-import { promptFiles } from "@mako/host/harnesses/opencode/live-driver"
+import { openCodePrompt } from "@mako/host/harnesses/opencode/live-driver"
 import { stageBytes, stagePart, stagePath } from "@mako/host/workspaces/staging"
 import { headOf } from "@mako/sessions/attachment-sweep"
 import { readPromptAttachments } from "@mako/sessions/prompt-attachments"
@@ -297,7 +297,7 @@ try {
         claude: await claudeInputContent("look", attachments),
         codex: codexInput("look", attachments),
         cursor: { images: promptImages(attachments), text: promptText("look", attachments) },
-        opencode: promptFiles(attachments),
+        opencode: openCodePrompt("look", attachments),
       })
       return named(text)
     }
@@ -318,11 +318,11 @@ try {
     const claude = await claudeInputContent("look", desk)
     assert.ok(Array.isArray(claude) && claude[1]?.type === "image" && claude[1].source.type === "base64" && claude[1].source.data === PNG_1x1.toString("base64"), "Claude: the picture's bytes, read from the kept file")
     assert.deepEqual(promptImages(desk), [], "Cursor: a staged picture goes as a named file")
-    assert.match(promptFiles(desk)[0]!.uri, /^file:\/\//, "OpenCode: a file URL")
+    assert.match(openCodePrompt("look", desk).files[0]!.uri, /^file:\/\//, "OpenCode: a file URL")
     const phone = drivers.retainPrompt(fromPhone())
     assert.equal(acpPromptBlocks("look", phone, { image: true })[1]?.type, "image", "ACP: inline bytes stay an image block")
     assert.deepEqual(promptImages(phone), [{ data: PNG_1x1.toString("base64"), mimeType: "image/png" }])
-    assert.match(promptFiles(phone)[0]!.uri, /^data:image\/png;base64,/)
+    assert.match(openCodePrompt("look", phone).files[0]!.uri, /^data:image\/png;base64,/)
     // Claude's encode, a step at a time, is byte for byte the encode of the whole file.
     const large = join(root, "large.png")
     const bytes = randomBytes(3 * MB + 1234)
@@ -360,7 +360,7 @@ try {
     assert.equal(readPromptAttachments(cursor).text, "look", "and its history reads the person's words alone")
     noBytes(cursor)
     // OpenCode: a file URL for each, which OpenCode reads into the prompt.
-    assert.deepEqual(promptFiles(attached), attached.map(({ name, path }) => ({ name, uri: pathToFileURL(path).href })), "OpenCode: a file URL for each")
+    assert.deepEqual(openCodePrompt("look", attached), { text: "look", files: attached.map(({ name, path }) => ({ name, uri: pathToFileURL(path).href })) }, "OpenCode: a file URL for each")
     // Devin and Antigravity over ACP: a link to each, with its type and size; the words stay the person's.
     const links = acpPromptBlocks("look", attached, { image: true })
     assert.deepEqual(links, [{ type: "text", text: "look" }, ...attached.map(({ name, mimeType, size, path }) => ({ type: "resource_link", name, uri: pathToFileURL(path).href, mimeType, size }))], "ACP: a link to each file")
@@ -370,6 +370,31 @@ try {
     assert.deepEqual(told(grok[0]!.type === "text" ? grok[0]!.text : ""), named.filter(({ name }) => name === "report.pdf"), "and the PDF named in the words")
     assert.equal(readPromptAttachments(grok[0]!.type === "text" ? grok[0]!.text : "").text, "look")
     console.log("PASS: a text file, a CSV, a PDF and source reach each harness as its declaration says, Cursor's SDK and Devin's CLI included")
+  }
+
+  // A recording off a phone, and a log too long for any prompt: every harness is told where each is, none is handed
+  // its bytes, nor a link its own code would read whole into the prompt.
+  {
+    const large: PromptAttachment[] = [
+      { name: "clip.mov", mimeType: "video/quicktime", size: 125 * MB, path: join(root, "0123-clip.mov") },
+      { name: "server.log", mimeType: "text/plain", size: 80 * MB, path: join(root, "0123-server.log") },
+    ]
+    const named = large.map(({ name, mimeType, path }) => ({ name, mimeType, path }))
+    const told = (text: string) => readPromptAttachments(text).attachments.map((each) => ({ name: each.name, mimeType: each.mimeType, path: each.source.kind === "file" ? each.source.path : undefined }))
+    // Neither file exists, so a harness's input that read one would throw here.
+    const claude = await claudeInputContent("look", large)
+    assert.ok(Array.isArray(claude) && claude.length === 1 && claude[0]!.type === "text")
+    assert.deepEqual(told(claude[0]!.type === "text" ? claude[0]!.text : ""), named, "Claude: both named in the words")
+    assert.deepEqual(codexInput("look", large).slice(1).flatMap((input) => input.type === "text" ? told(input.text) : []), named, "Codex: both named")
+    assert.deepEqual(told(promptText("look", large)), named, "Cursor: both named in the words")
+    const opencode = openCodePrompt("look", large)
+    assert.deepEqual(opencode.files, [], "OpenCode: no link, which it would read whole")
+    assert.deepEqual(told(opencode.text), named, "OpenCode: both named in the words")
+    const grok = acpPromptBlocks("look", large, { image: true }, "text")
+    assert.equal(grok.length, 1, "Grok: no link to either")
+    assert.deepEqual(told(grok[0]!.type === "text" ? grok[0]!.text : ""), named, "Grok: both named in the words")
+    assert.deepEqual(acpPromptBlocks("look", large, { image: true }).slice(1).map((block) => block.type), ["resource_link", "resource_link"], "Devin and Antigravity: a link, opened with their own tools")
+    console.log("PASS: a large video and a long log reach every harness as a path, never as bytes")
   }
 
   // The window's state: what's sent crosses as a reference, the message just sent draws from its file, and a preview

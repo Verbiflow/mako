@@ -27,6 +27,9 @@ import { errorMessage } from "../../base/error-message.js"
 import { handOff, preparePrompt, preparePromptAsync, TurnInProgressError, type PromptDispatch } from "../prompt-dispatch.js"
 import { SHUTDOWN_GRACE_MS, type ProviderLiveDriver, type ProviderStartOptions } from "../live-driver.js"
 import { configureOpenCodePrimer } from "./primer-file.js"
+import { isTextFile } from "../../contracts/file-preview.js"
+import { fitsPrompt } from "../../contracts/prompt-attachments.js"
+import { appendPromptAttachments } from "@mako/sessions/prompt-attachments"
 import { instructionText } from "../../contracts/mako-layer.js"
 import { startOpenCodeApi } from "./native-api.js"
 import { dedicatedLease, type OpenCodeLease } from "./server-lease.js"
@@ -194,13 +197,22 @@ export class OpenCodeMessageIds {
   }
 }
 
-export function promptFiles(attachments: readonly PromptAttachment[]): Array<{ uri: string; name?: string }> {
-  return attachments.flatMap(attachment => {
-    if (attachment.data && attachment.mimeType.startsWith("image/"))
-      return [{ uri: `data:${attachment.mimeType};base64,${attachment.data}`, name: attachment.name }]
-    if (attachment.path) return [{ uri: pathToFileURL(attachment.path).href, name: attachment.name }]
-    return []
-  })
+/**
+ * A prompt's words and files as OpenCode takes them. It reads a linked file whole into the prompt, and keeps the bytes
+ * with the message, so only an image, a text or a PDF that fits one is linked. Any other file (a video, an archive, a
+ * long log) is named with its path in the words, which the agent opens with its own tools and the history reads back.
+ */
+export function openCodePrompt(text: string, attachments: readonly PromptAttachment[]): { text: string; files: Array<{ uri: string; name?: string }> } {
+  const files: Array<{ uri: string; name?: string }> = []
+  const named: Array<{ name: string; mimeType: string; path: string }> = []
+  for (const { name, mimeType, size, path, data } of attachments) {
+    const image = mimeType.startsWith("image/")
+    if (data && image) files.push({ uri: `data:${mimeType};base64,${data}`, name })
+    else if (path && (image || (mimeType === "application/pdf" || isTextFile(name, mimeType)) && fitsPrompt({ mimeType, size })))
+      files.push({ uri: pathToFileURL(path).href, name })
+    else if (path) named.push({ name, mimeType, path })
+  }
+  return { text: appendPromptAttachments(text, named), files }
 }
 
 function sameFolder(a: string, b: string): boolean {
@@ -953,7 +965,7 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
         if (live.closed || live.turn) throw new Error("The session changed while preparing the prompt")
         return slashInvocation(text, live.catalog)
       })
-      const files = preparePrompt(dispatch, () => promptFiles(attachments))
+      const said = preparePrompt(dispatch, () => openCodePrompt(slash ? slash.rest : text, attachments))
       const inboxId = slash?.kind === "command" ? undefined : messageIds.next()
       const turn: Turn = { kind: slash?.kind === "command" ? "command" : "prompt", inboxId, enqueued: false, delivered: false, dispatch }
       handOff(dispatch, { kind: "submitted", source: "transport-call", correlationId: inboxId })
@@ -967,11 +979,11 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
       live.nativeStream?.prompted({ text, shown: dispatch.shown, shownAt: dispatch.shownAt, run: inboxId, attachments })
       try {
         if (slash?.kind === "command") {
-          await providerCall(live.api.client.session.command({ sessionID: live.root, name: slash.name, text: slash.rest, files }))
+          await providerCall(live.api.client.session.command({ sessionID: live.root, name: slash.name, ...said }))
           dispatch.report({ kind: "accepted", source: "native-response" })
         } else {
           const skill = slash?.kind === "skill" ? live.catalog.skills.get(slash.name) : undefined
-          const inbox = await providerCall(live.api.client.session.prompt({ sessionID: live.root, id: inboxId, text: skill ? slash!.rest : text, files,
+          const inbox = await providerCall(live.api.client.session.prompt({ sessionID: live.root, id: inboxId, ...said,
             skills: skill ? [{ id: skill.id }] : undefined }))
           dispatch.report({ kind: "accepted", source: "native-response", referenceId: inbox.id })
         }
@@ -997,7 +1009,7 @@ export function createOpenCodeDriver(dependencies: OpenCodeDriverDependencies): 
       const turn = live?.turn
       if (!live?.root || live.closed || live.state.status !== "running" || !turn || turn.kind === "compaction" || live.state.nativeRunId !== input.expectedRunId)
         return { kind: "not-accepted", reason: "The OpenCode turn has already changed" }
-      await providerCall(live.api.client.session.prompt({ sessionID: live.root, id: messageIds.next(), text: input.text, files: promptFiles(input.attachments), delivery: "steer" }))
+      await providerCall(live.api.client.session.prompt({ sessionID: live.root, id: messageIds.next(), ...openCodePrompt(input.text, input.attachments), delivery: "steer" }))
       live.nativeStream?.steered(input.text, input.shown)
       return { kind: "accepted" }
     } },

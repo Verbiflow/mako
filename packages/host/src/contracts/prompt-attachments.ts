@@ -16,6 +16,15 @@ export const INLINE_PROMPT_BYTES = 700 * 1024
 export const PROMPT_FILE_BYTES = 256 * 1024 * 1024
 export const PROMPT_CHUNK = 384 * 1024
 
+/** The most of a text file, and of a PDF, a harness that reads a linked file into its prompt is given a link to. */
+const LINKED_TEXT_BYTES = 256 * 1024
+const LINKED_PDF_BYTES = 20 * 1024 * 1024
+
+/** Whether a file is small enough for a harness that puts a linked file's whole content in its prompt. */
+export function fitsPrompt(file: { mimeType: string; size?: number }): boolean {
+  return (file.size ?? 0) <= (file.mimeType === "application/pdf" ? LINKED_PDF_BYTES : LINKED_TEXT_BYTES)
+}
+
 /** Make the same choice before admission and on a later attempt, leaving room for metadata. */
 export function separatePromptFiles(files: readonly { size?: number }[]) {
   return files.reduce((sum, file) => sum + 4 * Math.ceil((file.size ?? 0) / 3), 0) > INLINE_PROMPT_BYTES - 4096
