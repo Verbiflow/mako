@@ -76,6 +76,24 @@ try {
   assert.ok(inA.has(a.id) && inA.has(e.id), "a held part holds its group's other parts")
   assert.ok(catalog.held(() => false, [group.id]).has(e.id), "a held group holds its parts")
   assert.deepEqual([...catalog.expand([group.id])].sort(), [group.id, a.id, e.id].sort())
+  // A group goes with the last of its parts, never before; one a store kept from before that is swept.
+  const shared = { id: randomUUID(), scope: "/work", createdAt: 10, files: 2, parts: [{ path: "c", id: e.id }, { path: "d", id: leased.id }] }
+  await catalog.saveGroup(shared)
+  await catalog.delete(leased.id)
+  assert.deepEqual(catalog.groupsOf(e.id).map((row) => row.id).sort(), [group.id, shared.id].sort(), "a group with a part left stays")
+  const sole = { id: randomUUID(), scope: "/work", createdAt: 11, files: 1, parts: [{ path: "f", id: f.id }] }
+  await catalog.saveGroup(sole)
+  await catalog.delete(f.id)
+  assert.equal(catalog.group(sole.id), undefined, "a group goes with its last part")
+  assert.equal(db.prepare("SELECT 1 FROM groups WHERE id=?").get(sole.id), undefined, "from the disk too")
+  const insertGroup = other.prepare("INSERT INTO groups VALUES (?, ?)")
+  for (let index = 0; index < 5; index++) {
+    const id = randomUUID()
+    insertGroup.run(id, JSON.stringify({ id, scope: "/work", createdAt: 1, files: 1, parts: [{ path: "gone", id: randomUUID() }] }))
+  }
+  assert.deepEqual([await catalog.sweepGroups(3), await catalog.sweepGroups(3), await catalog.sweepGroups(3)], [3, 2, 0], "leftover groups are swept a few at a time")
+  assert.deepEqual([...catalog.groups()].map((row) => row.id).sort(), [group.id, shared.id].sort(), "and only those with nothing left")
+  await catalog.deleteGroup(shared.id)
   catalog.deleteGroup(group.id)
   assert.ok(!catalog.held((scope) => scope === "/work/a", []).has(e.id))
   console.log("PASS: the checkpoint catalog is read once, follows its own writes, and reads again after anyone else's")

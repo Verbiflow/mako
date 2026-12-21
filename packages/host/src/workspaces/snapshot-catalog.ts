@@ -41,6 +41,8 @@ export const SnapshotGroupSchema = WorkspaceSnapshotSchema.extend({
 })
 export type SnapshotGroup = z.infer<typeof SnapshotGroupSchema>
 
+const deleteGroups = (ids: readonly string[]) => ({ sql: "DELETE FROM groups WHERE id IN (SELECT value FROM json_each(?))", values: [JSON.stringify(ids)] })
+
 /** Each scope's records, newest first, as `ORDER BY createdAt DESC, id DESC` reads them. */
 const newestFirst = (left: SnapshotRecord, right: SnapshotRecord) =>
   right.createdAt - left.createdAt || (right.id < left.id ? -1 : right.id > left.id ? 1 : 0)
@@ -72,8 +74,8 @@ export class SnapshotCatalog {
   #list: SnapshotRecord[] | undefined
   #scopes: Map<string, SnapshotRecord[]> | undefined
   #groups: Map<string, SnapshotGroup> | undefined
-  /** For each id, the part lists of the groups it's in or is. */
-  #edges: Map<string, string[][]> | undefined
+  /** The groups each record is a part of, by the record's id. */
+  #holding: Map<string, SnapshotGroup[]> | undefined
   /** Records a field of their own holds (`retiring`, `retainUntil`), until the first `retainUntil` to pass. */
   #holds: { ids: string[]; until: number } | undefined
 
@@ -98,7 +100,7 @@ export class SnapshotCatalog {
   #derived(): void {
     this.#list = undefined
     this.#scopes = undefined
-    this.#edges = undefined
+    this.#holding = undefined
     this.#holds = undefined
   }
 
@@ -189,23 +191,28 @@ export class SnapshotCatalog {
     return this.#groups
   }
 
-  #edgeMap(): Map<string, string[][]> {
+  /** Every group, one of a workspace of several repositories each. */
+  groups(): Iterable<SnapshotGroup> {
+    return this.#groupMap().values()
+  }
+
+  group(id: string): SnapshotGroup | undefined {
+    return this.#groupMap().get(id)
+  }
+
+  /** The groups a record is a part of. */
+  groupsOf(id: string): readonly SnapshotGroup[] {
     const groups = this.#groupMap()
-    if (!this.#edges) {
-      const edges = new Map<string, string[][]>()
-      const add = (id: string, parts: string[]) => {
-        const list = edges.get(id)
-        if (list) list.push(parts)
-        else edges.set(id, [parts])
+    if (!this.#holding) {
+      const holding = new Map<string, SnapshotGroup[]>()
+      for (const group of groups.values()) for (const part of group.parts) {
+        const list = holding.get(part.id)
+        if (list) list.push(group)
+        else holding.set(part.id, [group])
       }
-      for (const group of groups.values()) {
-        const parts = group.parts.map((part) => part.id)
-        add(group.id, parts)
-        for (const part of parts) add(part, parts)
-      }
-      this.#edges = edges
+      this.#holding = holding
     }
-    return this.#edges
+    return this.#holding.get(id) ?? []
   }
 
   /** The ids, with every part of each group among them. */
@@ -234,23 +241,26 @@ export class SnapshotCatalog {
     const held = new Set(this.#holds.ids)
     for (const id of restoring) held.add(id)
     for (const scope of this.scopes()) if (active(scope)) for (const record of this.scope(scope)) held.add(record.id)
-    const edges = this.#edgeMap(), queue = [...held]
-    for (let index = 0; index < queue.length; index++) for (const parts of edges.get(queue[index]!) ?? []) for (const part of parts) {
-      if (!held.has(part)) { held.add(part); queue.push(part) }
+    const queue = [...held]
+    for (let index = 0; index < queue.length; index++) {
+      const id = queue[index]!, own = this.group(id)
+      for (const group of own ? [own] : this.groupsOf(id)) for (const part of group.parts)
+        if (!held.has(part.id)) { held.add(part.id); queue.push(part.id) }
     }
     return held
   }
 
   /**
-   * One write, applied to the copy with `apply` at once. Committed here, or handed to the writer and settled once it's
+   * One write, its statements in one transaction, applied to the copy with `apply` at once. Committed here, or handed to the writer and settled once it's
    * on the disk; when anyone else changed the catalog meanwhile, the copy is dropped and read again when next asked.
    */
-  #write(sql: string, values: SQLInputValue[], apply: () => void): Promise<void> {
+  #write(statements: CatalogWrite["statements"], apply: () => void): Promise<void> {
     this.#fresh()
     const writer = this.#writer
     if (!writer) {
       const before = this.#seen
-      const changed = Number(this.#db.prepare(sql).run(...values).changes)
+      let changed = 0
+      for (const { sql, values } of statements) changed += Number(this.#db.prepare(sql).run(...values).changes)
       apply()
       const after = this.#stamp()
       // The generation moved by more than this write's rows: another's came between the copy's look and this write.
@@ -263,7 +273,7 @@ export class SnapshotCatalog {
     this.#groupMap()
     apply()
     this.#inflight += 1
-    return writer.write({ statements: [{ sql, values }] }).then(({ before, after }) => {
+    return writer.write({ statements }).then(({ before, after }) => {
       if (before !== this.#seen) this.#stale = true
       this.#seen = after
     }, (error: Error) => {
@@ -280,24 +290,49 @@ export class SnapshotCatalog {
   /** The copy holds what a read would: the record as written, parsed, so nothing a caller changes after reaches it. */
   insert(record: SnapshotRecord): Promise<void> {
     const value = JSON.stringify(record)
-    return this.#write("INSERT INTO snapshots VALUES (?, ?)", [record.id, value], () => this.#set(value))
+    return this.#write([{ sql: "INSERT INTO snapshots VALUES (?, ?)", values: [record.id, value] }], () => this.#set(value))
   }
 
   /** Writes the record anew; one no longer in the catalog stays gone. */
   update(record: SnapshotRecord): Promise<void> {
     const value = JSON.stringify(record)
-    return this.#write("UPDATE snapshots SET value=? WHERE id=?", [value, record.id], () => {
+    return this.#write([{ sql: "UPDATE snapshots SET value=? WHERE id=?", values: [value, record.id] }], () => {
       if (this.#records?.has(record.id)) this.#set(value)
     })
   }
 
+  /** A record goes, and in the same transaction each group it was the last part of: nothing else would remove those. */
   delete(id: string): Promise<void> {
-    return this.#write("DELETE FROM snapshots WHERE id=?", [id], () => {
+    const emptied = this.groupsOf(id).filter((group) => group.parts.every((part) => part.id === id || !this.record(part.id))).map((group) => group.id)
+    return this.#write([{ sql: "DELETE FROM snapshots WHERE id=?", values: [id] }, ...emptied.length ? [deleteGroups(emptied)] : []], () => {
+      this.#forgetGroups(emptied)
       const previous = this.#records?.get(id)
       if (!previous) return
       this.#records!.delete(id)
       this.#changed(previous, undefined)
     })
+  }
+
+  /**
+   * The groups whose every part is gone already: a store from before `delete` took them with their last part (one Mac
+   * kept 11,894 groups, 7,494 of them empty, on 2026-12-21). At most `limit` a call; how many went.
+   */
+  async sweepGroups(limit = 2_000): Promise<number> {
+    // The groups first: a group read before the records can't have a part the records are too old to show.
+    const groups = this.#groupMap(), records = this.#map(), emptied: string[] = []
+    for (const group of groups.values()) {
+      if (group.parts.some((part) => records.has(part.id))) continue
+      emptied.push(group.id)
+      if (emptied.length >= limit) break
+    }
+    if (emptied.length) await this.#write([deleteGroups(emptied)], () => this.#forgetGroups(emptied))
+    return emptied.length
+  }
+
+  #forgetGroups(ids: readonly string[]): void {
+    let went = false
+    for (const id of ids) if (this.#groups?.delete(id)) went = true
+    if (went) this.#holding = undefined
   }
 
   #set(value: string): void {
@@ -310,21 +345,19 @@ export class SnapshotCatalog {
 
   saveGroup(group: SnapshotGroup): Promise<void> {
     const value = JSON.stringify(group)
-    return this.#write("INSERT OR REPLACE INTO groups VALUES (?, ?)", [group.id, value], () => {
+    return this.#write([{ sql: "INSERT OR REPLACE INTO groups VALUES (?, ?)", values: [group.id, value] }], () => {
       if (!this.#groups) return
       this.#groups.set(group.id, SnapshotGroupSchema.parse(JSON.parse(value)))
-      this.#edges = undefined
+      this.#holding = undefined
     })
   }
 
   deleteGroup(id: string): Promise<void> {
-    return this.#write("DELETE FROM groups WHERE id=?", [id], () => {
-      if (this.#groups?.delete(id)) this.#edges = undefined
-    })
+    return this.#write([deleteGroups([id])], () => this.#forgetGroups([id]))
   }
 
   /** A write to a table the copy doesn't hold (`restores`): it leaves the copy as it is. */
   other(sql: string, ...values: SQLInputValue[]): Promise<void> {
-    return this.#write(sql, values, () => {})
+    return this.#write([{ sql, values }], () => {})
   }
 }

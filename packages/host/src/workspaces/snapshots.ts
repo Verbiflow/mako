@@ -1,7 +1,7 @@
 import { mapLimit } from "@mako/protocol/map-limit"
 import { hostWarn } from "../base/host-log.js"
 import { overlapsScopes, SnapshotBudget } from "./snapshot-budget.js"
-import { SnapshotCatalog, SnapshotGroupSchema as GroupSchema, type SnapshotGroup as GroupRecord } from "./snapshot-catalog.js"
+import { SnapshotCatalog, type SnapshotGroup as GroupRecord } from "./snapshot-catalog.js"
 import { SnapshotCatalogWriter } from "./snapshot-catalog-writer.js"
 import type { SnapshotSettlement } from "../contracts/snapshot-budget.js"
 import { createHash, randomUUID } from "node:crypto"
@@ -1067,17 +1067,11 @@ export class WorkspaceSnapshots {
   }
 
   private group(id: string): GroupRecord | undefined {
-    const row = this.db.prepare("SELECT value FROM groups WHERE id=?").get(id)
-    return row ? GroupSchema.parse(JSON.parse(RowSchema.parse(row).value)) : undefined
+    return this.catalog.group(id)
   }
 
   private async saveGroup(group: GroupRecord): Promise<WorkspaceSnapshot> {
     await this.catalog.saveGroup(group)
-    // A group whose repositories' checkpoints are all gone is forgotten with them.
-    for (const row of this.db.prepare("SELECT id, value FROM groups WHERE json_extract(value, '$.scope')=?").all(group.scope)) {
-      const kept = GroupSchema.parse(JSON.parse(RowSchema.parse(row).value))
-      if (kept.parts.every((part) => !this.catalog.record(part.id))) await this.catalog.deleteGroup(kept.id)
-    }
     return this.groupSummary(group)
   }
 
