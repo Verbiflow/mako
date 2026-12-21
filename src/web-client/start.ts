@@ -260,16 +260,23 @@ export async function deviceProjectCheckout(gateway: Gateway, webDeviceId: strin
 /** The steps of a cloud start, as the sheet says them: the Thread made, its machine up and its folder read, the harness started. */
 export type CloudStep = "making" | "preparing" | "starting"
 
+type CloudStart = Loadout & {
+  repository: CloudRepository
+  message: FirstMessage
+  /** Sends the message's large files to the machine, once there is one: until then they wait in this browser. */
+  files?: (owner: Owner) => Promise<PromptAttachment[]>
+}
+
 /**
  * Starts a Thread in the cloud, as a Mac's cloud start does (`CloudConversations.#start`): the Thread made with its
  * repository, its machine's folder read from its boot, then the harness started there with the first message. A
  * machine that couldn't clone the repository fails its boot with why (`folderUnmade`), so nothing starts.
  */
-export function startInCloud(gateway: Gateway, webDeviceId: string, start: Loadout & { repository: CloudRepository; message: FirstMessage }, step: (step: CloudStep) => void): Promise<Started> {
+export function startInCloud(gateway: Gateway, webDeviceId: string, start: CloudStart, step: (step: CloudStep) => void): Promise<Started> {
   return whileBusy(cloudStart(gateway, webDeviceId, start, step))
 }
 
-async function cloudStart(gateway: Gateway, webDeviceId: string, start: Loadout & { repository: CloudRepository; message: FirstMessage }, step: (step: CloudStep) => void): Promise<Started> {
+async function cloudStart(gateway: Gateway, webDeviceId: string, start: CloudStart, step: (step: CloudStep) => void): Promise<Started> {
   step("making")
   const { gatewayHostCalls, sendWithRepeats } = hostCallsRead ?? (await readHostCalls())
   const threadId = `t-${crypto.randomUUID().replaceAll("-", "").slice(0, 16)}`
@@ -277,9 +284,10 @@ async function cloudStart(gateway: Gateway, webDeviceId: string, start: Loadout 
   const calls = gatewayHostCalls(gateway.session, { threadId, actor: { kind: "client", client: "web", deviceId: webDeviceId }, history: true, log: CONSOLE_LOG })
   step("preparing")
   const cwd = bootFolder(await sendWithRepeats("mako:boot", calls.call("mako:boot", []), { threadId, log: CONSOLE_LOG }))
+  const message = start.files ? { ...start.message, attachments: await start.files({ kind: "cloud", threadId }) } : start.message
   step("starting")
   const conversationId = crypto.randomUUID()
-  await sendWithRepeats("mako:live-start", calls.call("mako:live-start", [start.harness, cwd, startOptions(conversationId, start.message, start)]), { threadId, conversationId, log: CONSOLE_LOG })
+  await sendWithRepeats("mako:live-start", calls.call("mako:live-start", [start.harness, cwd, startOptions(conversationId, message, start)]), { threadId, conversationId, log: CONSOLE_LOG })
   return { threadId, conversationId }
 }
 

@@ -1,4 +1,6 @@
 // Explicit isolated fixture for the phone's live Session; never imported by the application entry point.
+import { OwnerUnavailableError } from "@mako/host/contracts/host-connection"
+import { PROMPT_CHUNK } from "@mako/host/contracts/prompt-attachments"
 import type { PrincipalId } from "@mako/host/contracts/thread-identity"
 import { Profiler } from "react"
 import { createRoot } from "react-dom/client"
@@ -14,6 +16,8 @@ import type { LiveRequest, LiveSnapshot } from "@/lib/types"
 import type { SessionSettings } from "@mako/sessions/settings"
 import type { ListedSession } from "@mako/protocol/thread-listing"
 import { listedOwner, listedSummary } from "@mako/host/contracts/listed-conversations"
+import { accountListStore } from "@/web-client/account-list"
+import { startFiles } from "@/web-client/files-client"
 import { WebClient, WebClientContext } from "@/web-client/client"
 import { RemoteAppViews } from "@/web-client/app-views"
 import LiveSession from "@/web-client/live-session"
@@ -101,11 +105,11 @@ const modeAfter = search.get("mode") === "before" ? scene.quiet : scene.raised
 const agents = search.get("agents")
 
 /** What each message went with, as the host was asked to send it: the check's proof that a choice rides the next one. */
-const sent: { text: string; tuning: SessionSettings | undefined }[] = []
+const sent: { text: string; tuning: SessionSettings | undefined; files: string[] }[] = []
 const bridge = window.mako!
 const prompt = bridge.livePrompt
 bridge.livePrompt = (id, requestId, text, attachments, tuning) => {
-  sent.push({ text, tuning })
+  sent.push({ text, tuning, files: (attachments ?? []).map((each) => `${each.name} ${each.upload ? "ahead" : "inside"}`) })
   return prompt(id, requestId, text, attachments, tuning)
 }
 /** Why the owner refuses an access change, while it does: as a launch-time ladder refuses a running Session. */
@@ -213,17 +217,49 @@ const session: WebSession = { row: listed, owner: listedOwner(listed), summary: 
 // already in the store. `LiveSession` asks it only for these.
 const client: WebClient = Object.assign(Object.create(WebClient.prototype), {
   account: { id: "account-check" },
-  gateway: { wake: () => undefined },
+  gateway: { wake: () => undefined, onSignedOut: () => () => undefined },
   conversations: async () => ({ open: () => () => undefined }),
 })
 // The started client's app follower, as its constructor makes it.
 Object.assign(client, { appViews: new RemoteAppViews(client) })
+
+/**
+ * The Session's computer as a phone sends files to it: it takes each piece after `pieceMs`, is off while `off`, and
+ * refuses a file's plan with `refuse`. No bytes are kept.
+ */
+const receiver = { pieceMs: 30, off: false, refuse: "" }
+const receiverChanged = new Set<() => void>()
+accountListStore.set({ rows: [listed], phase: "live", devices: new Map([["00000000-0000-4000-8000-000000000003", { id: "00000000-0000-4000-8000-000000000003", name: "Studio", kind: "desktop", platform: "darwin" }]]) })
+startFiles(client, {
+  account: "account-check",
+  async send(_owner, command) {
+    await new Promise((resolve) => setTimeout(resolve, command.kind === "part" ? receiver.pieceMs : 5))
+    if (receiver.off) throw new OwnerUnavailableError(false)
+    if (command.kind === "limits") return { bytes: 2 * 1024 ** 3 }
+    if (command.kind === "plan") {
+      if (receiver.refuse) throw new Error(receiver.refuse)
+      return { missing: command.hashes.map((_hash, index) => index * PROMPT_CHUNK) }
+    }
+    return command.kind === "part" ? { received: command.offset } : { ready: command.digest }
+  },
+  off: () => receiver.off,
+  changed(listener) {
+    receiverChanged.add(listener)
+    return () => receiverChanged.delete(listener)
+  },
+  idle: () => undefined,
+})
 
 /** Commits of the composer's tree, counted for the re-render check. */
 const renders = { composer: 0 }
 
 const check = {
   renders,
+  /** Changes how the Session's computer takes files (`receiver`), and says so as the account's list would. */
+  receiving(change: Partial<typeof receiver>) {
+    Object.assign(receiver, change)
+    for (const listener of [...receiverChanged]) listener()
+  },
   /** A turn starts (with a message queued behind it) or ends, as the host's batch says. */
   setRunning(running: boolean) {
     const queued: LiveRequest[] = running ? [{ id: "44444444-4444-4444-8444-444444444444", text: "Now check the webhook retries too", attachments: [], status: "dispatching", tuning: requests[2]!.tuning, mode: modeAfter }] : []

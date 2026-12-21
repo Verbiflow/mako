@@ -140,7 +140,7 @@ const client: WebClient = Object.assign(Object.create(WebClient.prototype), {
   account: { id: "account-check", name: "Ada", email: "ada@example.com", image: null, entitlements: ["cloud"] },
   deviceId: "browser-check",
   options: { origin: location.origin, base: "/", build: "fixture" },
-  gateway: { wake: () => undefined, rest },
+  gateway: { wake: () => undefined, onSignedOut: () => () => undefined, rest },
   push: { seen: async () => undefined },
   conversations: async () => ({
     open: (session: WebSession) => {

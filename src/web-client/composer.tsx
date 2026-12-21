@@ -1,8 +1,7 @@
-import { useExit } from "@/components/ui/exit-motion"
 import { dismissSuggestion, usePromptSuggestion } from "@/state/prompt-suggestion"
 import { SuggestionKey } from "@/components/composer/suggestion-key"
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
-import { FileIcon, MicIcon, PencilIcon, PlusIcon, SquareIcon, XIcon } from "lucide-react"
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { MicIcon, PencilIcon, PlusIcon, SquareIcon } from "lucide-react"
 import type { PromptAttachment } from "@mako/host/contracts/providers-acp"
 import { cn } from "@/lib/utils"
 import type { LiveSteering } from "@/lib/types"
@@ -12,8 +11,11 @@ import { COMPOSER_BOX, COMPOSER_COLUMN, COMPOSER_CONTROLS, ComposerStatus } from
 import { useApexStop } from "@/components/composer/stop-apex"
 import { Ticking } from "@/components/ui/ticking"
 import { usePrefs } from "@/state/prefs"
-import { ATTACHMENT_BUDGET, encodedBytes, HeldPreviews, kilobytes, readPicked, type Picked } from "./attachments"
 import { appendHeard, elapsedWords, METER_BARS, splitUnsure, useDictation, type Dictation, type MeterLevels } from "./dictation"
+import { FileTile } from "./file-tiles"
+import { pausesWords } from "./file-words"
+import { filesAt, filesInside, holdBack, holdFile, onItsWay, ownerKey, placeFiles, redrawFile, releaseFiles, sendFiles, sentApart, useHeldFiles, type FilesTo, type HeldFile } from "./held-files"
+import { takesBack } from "./held-messages"
 import { noteSending, openingText, readDraft, settleSending, writeDraft } from "./drafts"
 import { HeldSendContext } from "./held-send"
 import { outboxHolds } from "./outbox"
@@ -34,6 +36,14 @@ export interface Outgoing {
   id: string
   text: string
   attachments: PromptAttachment[]
+}
+
+/** A message whose files go to its computer ahead of it: it leaves the field at once and goes when they're there. */
+export interface HeldOutgoing {
+  id: string
+  text: string
+  files: string[]
+  steer: boolean
 }
 
 /** Sending into a running turn: whether its harness takes a message mid-turn, how it lands, and how it's sent. */
@@ -76,6 +86,9 @@ export function Composer({
   disabled = false,
   sendable = true,
   attach = true,
+  filesGo,
+  onHold,
+  holdsFiles = false,
   header,
   tools,
   status,
@@ -96,8 +109,11 @@ export function Composer({
   suggests = false,
 }: {
   placeholder: string
-  /** Sends a message under `id`; says whether it went. One that didn't comes back into an empty field, or to `onUnsent`. */
-  onSend: (text: string, attachments: PromptAttachment[], id: string) => Promise<boolean>
+  /**
+   * Sends a message under `id`; says whether it went. One that didn't comes back into an empty field, or to `onUnsent`.
+   * `files`: those too large to go inside it, for a composer without `onHold` to send ahead itself.
+   */
+  onSend: (text: string, attachments: PromptAttachment[], id: string, files: string[]) => Promise<boolean>
   running?: boolean
   onStop?: () => void
   stopping?: boolean
@@ -105,6 +121,12 @@ export function Composer({
   /** Whether a message can go yet: the field takes words before (a new Thread's place still being read), Send waits. */
   sendable?: boolean
   attach?: boolean
+  /** Where files too large to go inside a message are sent, from the moment they're picked; unknown, they wait here. */
+  filesGo?: FilesTo
+  /** Takes a message whose files are sent ahead of it (`held-messages.ts`). */
+  onHold?: (message: HeldOutgoing) => void
+  /** Every message with files is held, however small: its computer is off, and the account keeps words alone. */
+  holdsFiles?: boolean
   /** Inside the box, over the field: the Session the words go to, where a Thread has more than one. */
   header?: ReactNode
   /** The control row under the field, between `+` and the mic and send: the harness and model it runs with. */
@@ -146,7 +168,11 @@ export function Composer({
   suggests?: boolean
 }) {
   const [text, setText] = useState(() => (draftKey ? openingText(draftKey, outboxHolds) : ""))
-  const [picked, setPicked] = useState<Picked[]>([])
+  // Its files are kept by place, as its words are by draft: they outlive the screen, and a reload (`held-files.ts`).
+  const own = useId()
+  const place = draftKey ?? own
+  const allFiles = useHeldFiles((state) => state.files)
+  const attached = useMemo(() => filesAt(allFiles, place), [allFiles, place])
   const [reading, setReading] = useState(0)
   // The words a press took: a second press before the field empties sends nothing.
   const taken = useRef<string | undefined>(undefined)
@@ -162,7 +188,6 @@ export function Composer({
   const [focused, setFocused] = useState(false)
   const input = useRef<HTMLTextAreaElement>(null)
   const files = useRef<HTMLInputElement>(null)
-  const [previews] = useState(() => new HeldPreviews())
   const steerByDefault = usePrefs((prefs) => prefs.steerOnEnter)
 
   useLayoutEffect(() => {
@@ -171,26 +196,38 @@ export function Composer({
     node.style.height = "auto"
     node.style.height = `${Math.min(node.scrollHeight, MAX_HEIGHT)}px`
   }, [text])
-  // A chip's picture goes with its attachment (removed, or sent), and every one with the composer.
-  useEffect(() => () => previews.releaseAll(), [previews])
+  // More than fits inside a message starts on its way as it's picked, so Send has little left to wait for.
+  const apart = attached.length > 0 && (holdsFiles || sentApart(attached.map((each) => each.id)))
+  const filesKey = attached.map((each) => each.id).join(" ")
+  const goKey = filesGo && ownerKey(filesGo.owner)
+  const go = useRef(filesGo)
+  useEffect(() => {
+    go.current = filesGo
+  })
+  useEffect(() => {
+    const ids = filesKey ? filesKey.split(" ") : []
+    if (!apart) return
+    if (goKey && go.current) sendFiles(ids, go.current)
+    else holdBack(ids)
+  }, [apart, filesKey, goKey])
+  // A held message taken back: its files are in place already, its words come after what's being written.
+  useEffect(() => (draftKey ? takesBack(draftKey, (words) => setText((current) => [current, words].filter((each) => each.trim()).join("\n\n"))) : undefined), [draftKey])
   // While a queued message is edited, its words are kept under the edit's own key and the field's draft stays as it was.
   useDraft(editing ? editing.draftKey : draftKey, text)
   const history = useFieldHistory(input, (editing ? editing.draftKey : draftKey) ?? "web-composer", text, setText)
 
   // A queued message to edit: its words take the field, and what was being written (words, files, the caret's place)
   // waits aside until it's done, then comes back as it was.
-  const [edited, setEdited] = useState<{ id?: string; aside: string; picked: Picked[]; caret?: number }>({ aside: "", picked: [] })
-  const caretBack = useRef<number | undefined>(undefined)
+  const [edited, setEdited] = useState<{ id?: string; aside: string }>({ aside: "" })
+  // Where the caret last stood in the person's own words, for after an edit.
+  const caret = useRef<number | undefined>(undefined)
   if (editing?.id !== edited.id) {
     if (editing) {
-      setEdited(edited.id === undefined ? { id: editing.id, aside: text, picked, caret: input.current?.selectionStart } : { ...edited, id: editing.id })
+      setEdited(edited.id === undefined ? { id: editing.id, aside: text } : { ...edited, id: editing.id })
       setText(editing.text)
-      setPicked([])
     } else {
-      setEdited({ aside: "", picked: [] })
+      setEdited({ aside: "" })
       setText(edited.aside)
-      setPicked(edited.picked)
-      caretBack.current = edited.caret
     }
   }
   const editingKey = editing?.draftKey
@@ -203,8 +240,7 @@ export function Composer({
     const node = input.current
     if (editingKey !== undefined) node?.focus({ preventScroll: true })
     else if (was !== undefined && node) {
-      const at = Math.min(caretBack.current ?? node.value.length, node.value.length)
-      caretBack.current = undefined
+      const at = Math.min(caret.current ?? node.value.length, node.value.length)
       node.focus({ preventScroll: true })
       node.setSelectionRange(at, at)
     }
@@ -214,7 +250,8 @@ export function Composer({
   const settled = useCallback((words: string) => setText((current) => appendHeard(current, words)), [])
   const dictation = useDictation(settled)
 
-  const over = encodedBytes(picked) > ATTACHMENT_BUDGET
+  // A queued message being edited keeps its own files; the draft's wait aside with its words.
+  const picked: readonly HeldFile[] = editing ? NO_FILES : attached
   const hasContent = Boolean(text.trim() || dictation.hearing) || picked.length > 0
   const suggested = usePromptSuggestion(suggests && !text && !hasContent && !running && !answering && !editing && !straight && !disabled && !dictation.listening)
   const takeSuggestion = () => {
@@ -230,14 +267,14 @@ export function Composer({
   const presentation = sendPresentation({ running, hasContent, editingQueued: saving, canSteer: steering?.canSteer === true, steerByDefault, sendLabel, answering, straight })
   // A file still being read isn't in `picked` yet: the message waits for it rather than going without it.
   const reads = reading === 0 ? undefined : reading === 1 ? "Reading a file" : `Reading ${reading} files`
-  const ready = editing?.standing.kind !== "missing" && hasContent && !over && !disabled && sendable && reads === undefined
+  const ready = editing?.standing.kind !== "missing" && hasContent && !disabled && sendable && reads === undefined
 
   const [held, setHeld] = useState<{ how?: "queue" | "steer" } | undefined>(undefined)
   const send = async (how?: "queue" | "steer", asked = false) => {
     // What's still being heard goes with it, as the person heard it said, listening or settling after a stop.
     const spoken = dictation.hearing
     const full = appendHeard(text, spoken)
-    if ((!full.trim() && picked.length === 0) || over || disabled || !sendable || waiting !== undefined || reads !== undefined || taken.current === full) return
+    if ((!full.trim() && picked.length === 0) || disabled || !sendable || waiting !== undefined || reads !== undefined || taken.current === full) return
     dictation.cancel()
     if (editing) {
       if (!full.trim()) return
@@ -254,10 +291,19 @@ export function Composer({
     setHeld(undefined)
     taken.current = full
     const message = full.trim()
-    const attachments = picked.map((each) => each.attachment)
-    const kept = { text: full, picked }
+    const files = picked.map((each) => each.id)
+    const kept = { text: full }
     const id = crypto.randomUUID()
     const steer = (how ?? presentation.kind) === "steer" && steering?.canSteer === true
+    setProblem(undefined)
+    if (apart && onHold) {
+      onHold({ id, text: message, files, steer })
+      if (draftKey) writeDraft(draftKey, "")
+      history.sent()
+      setText("")
+      afterSend(input.current)
+      return
+    }
     // The field empties at once, free for the next message: this one is on its way, kept under its ID until it's
     // confirmed, and the transcript shows it as it goes.
     if (draftKey) {
@@ -266,44 +312,50 @@ export function Composer({
     }
     history.sent()
     setText("")
-    setPicked([])
+    placeFiles(files, onItsWay(place, id))
     afterSend(input.current)
-    const went = await (steer ? steering.steer(message, attachments, id) : onSend(message, attachments, id)).finally(() => {
-      if (draftKey) settleSending(draftKey, id)
-    })
-    if (went) {
-      previews.release(kept.picked)
-      return
+    let attachments: PromptAttachment[] = []
+    const dispatch = async () => {
+      if (!apart) attachments = await filesInside(files)
+      return steer ? steering.steer(message, attachments, id) : onSend(message, attachments, id, apart ? files : [])
     }
+    const went = await dispatch()
+      .catch((error: Error) => {
+        setProblem(error.message)
+        return false
+      })
+      .finally(() => {
+        if (draftKey) settleSending(draftKey, id)
+      })
+    if (went) return releaseFiles(files)
     // What didn't go comes back into the field if it's still empty, pictures and all; over other words it's kept
     // apart (`onUnsent`), or after them where nothing keeps it apart.
     taken.current = undefined
     if (!alive.current) {
+      placeFiles(files, place)
       // The composer closed meanwhile (another Thread opened): its words go back into its draft, after any kept there.
       if (draftKey) writeDraft(draftKey, [readDraft(draftKey)?.text ?? "", kept.text].filter((each) => each.trim()).join("\n\n"))
       return
     }
     if (!input.current?.value.trim()) {
       setText(kept.text)
-      setPicked((current) => [...kept.picked, ...current])
+      placeFiles(files, place)
     } else if (onUnsent) {
-      previews.release(kept.picked)
+      releaseFiles(files)
       onUnsent({ id, text: message, attachments })
     } else {
       setText((current) => `${current}\n\n${kept.text}`)
-      setPicked((current) => [...kept.picked, ...current])
+      placeFiles(files, place)
     }
   }
 
-  const add = async (list: FileList | null) => {
-    if (!list?.length) return
+  const add = async (list: readonly File[]) => {
+    if (!list.length) return
     setProblem(undefined)
     setReading((count) => count + list.length)
     for (const file of list) {
       try {
-        const next = await readPicked(file)
-        previews.hold(next)
-        setPicked((current) => [...current, next])
+        await holdFile(file, place)
       } catch (error) {
         setProblem(error instanceof Error ? error.message : String(error))
       } finally {
@@ -312,25 +364,14 @@ export function Composer({
     }
   }
 
-  const remove = (each: Picked) => {
-    previews.release([each])
-    setPicked((current) => current.filter((other) => other.id !== each.id))
-  }
-
-  // A picture drawn on before it's sent takes its place, read as any picked file is (`readPicked`).
-  const [drawing, setDrawing] = useState<Picked>()
-  const redraw = async (each: Picked, file: File) => {
+  // A picture drawn on before it's sent takes its place.
+  const [drawing, setDrawing] = useState<HeldFile>()
+  const redraw = async (each: HeldFile, file: File) => {
     setDrawing(undefined)
-    setReading((count) => count + 1)
     try {
-      const next = await readPicked(file)
-      previews.hold(next)
-      setPicked((current) => current.map((other) => (other.id === each.id ? next : other)))
-      previews.release([each])
+      await redrawFile(each.id, file)
     } catch (error) {
       setProblem(error instanceof Error ? error.message : String(error))
-    } finally {
-      setReading((count) => count - 1)
     }
   }
 
@@ -362,36 +403,25 @@ export function Composer({
     dictation.start()
   }
 
-  const budget = encodedBytes(picked)
+  const failed = picked.flatMap((each) => (each.standing.kind === "failed" ? [each.standing.why] : []))
   const attachments =
     picked.length || reading ? (
-      <ul role="list" aria-label="Attachments" className="web-scroll web-attachments flex gap-2 overflow-x-auto">
-        {picked.map((each) => (
-          <AttachmentTile key={each.id} id={each.id}>
-            {each.preview ? (
-              <button type="button" aria-label={`Draw on ${each.attachment.name}`} className="size-full" onClick={() => setDrawing(each)}>
-                <img src={each.preview} alt="" className="size-full object-cover" />
-              </button>
-            ) : (
-              <span className="flex size-full flex-col items-center justify-center gap-1 px-1.5 text-center">
-                <FileIcon className="size-4 text-muted-foreground" />
-                <span className="w-full truncate text-label text-muted-foreground">{each.attachment.name}</span>
-              </span>
-            )}
-            <button type="button" aria-label={`Remove ${each.attachment.name}`} className="web-attachment-remove" onClick={() => remove(each)}>
-              <XIcon className="size-3" strokeWidth={2.5} />
-            </button>
-          </AttachmentTile>
-        ))}
-        {Array.from({ length: reading }, (_, index) => (
-          <li key={`reading-${index}`} className="web-attachment skeleton" aria-label="Reading a file" />
-        ))}
-      </ul>
+      <>
+        <ul role="list" aria-label="Attachments" className="web-scroll web-attachments flex gap-2 overflow-x-auto">
+          {picked.map((each) => (
+            <FileTile key={each.id} file={each} onRemove={() => releaseFiles([each.id])} onOpen={() => setDrawing(each)} />
+          ))}
+          {Array.from({ length: reading }, (_, index) => (
+            <li key={`reading-${index}`} className="web-attachment skeleton" aria-label="Reading a file" />
+          ))}
+        </ul>
+        {failed.length ? null : <FilesPause files={picked} />}
+      </>
     ) : null
-  const markup = drawing?.preview ? (
+  const markup = drawing?.picture ? (
     <ImageMarkupSlot
-      source={drawing.preview}
-      name={drawing.attachment.name}
+      source={drawing.picture}
+      name={drawing.name}
       focusAfter={desk ? () => input.current : undefined}
       onCancel={() => setDrawing(undefined)}
       onDone={(file) => void redraw(drawing, file)}
@@ -408,7 +438,8 @@ export function Composer({
         multiple
         hidden
         onChange={(event) => {
-          void add(event.target.files)
+          // Copied first: the input's own list empties with it, and the same file can then be picked again.
+          void add([...(event.target.files ?? [])])
           event.target.value = ""
         }}
       />
@@ -468,9 +499,9 @@ export function Composer({
           {hold}
         </HeldSendContext>
       ) : null}
-      {over || problem || dictation.failure ? (
+      {failed.length || problem || dictation.failure ? (
         <p role="alert" className="mx-auto w-full max-w-content px-5 pt-1 text-label text-negative">
-          {over ? `Too large to send from a phone yet: ${kilobytes(budget)} of ${kilobytes(ATTACHMENT_BUDGET)}.` : (problem ?? dictation.failure)}
+          {problem ?? failed[0] ?? dictation.failure}
         </p>
       ) : null}
       {/*
@@ -510,6 +541,9 @@ export function Composer({
             placeholder={dictation.listening ? "Listening…" : (suggested?.text ?? placeholder)}
             aria-label="Message"
             className="web-composer-input"
+            onSelect={(event) => {
+              if (!editing) caret.current = event.currentTarget.selectionStart
+            }}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
             onKeyDown={(event) => {
@@ -663,12 +697,10 @@ function useDraft(key: string | undefined, text: string): void {
   }, [key])
 }
 
-/** An attached file's tile: removed, it shrinks away and the rest close up (`exit-motion.ts`). */
-function AttachmentTile({ id, children }: { id: string; children: ReactNode }) {
-  const exit = useExit<HTMLLIElement>(`attachment:${id}`, { motion: "shrink" })
-  return (
-    <li ref={exit} className="web-attachment">
-      {children}
-    </li>
-  )
+const NO_FILES: readonly HeldFile[] = []
+
+/** Under a large file on its way from a phone: sending stops while another app is in front. */
+function FilesPause({ files }: { files: readonly HeldFile[] }) {
+  const words = pausesWords(files)
+  return words ? <p className="px-1 pb-1 text-label text-faint">{words}</p> : null
 }

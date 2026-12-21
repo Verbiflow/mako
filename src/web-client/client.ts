@@ -4,7 +4,7 @@ import { createContext, useContext } from "react"
 import { AccountList } from "./account-list"
 import { reportAttention } from "./attention"
 import type { WebConversations } from "./conversations"
-import { ARCHIVE_PLANS, Gateway, type WebAccount, type WebConnection } from "./gateway"
+import { ARCHIVE_PLANS, HELD_MESSAGES, Gateway, type WebAccount, type WebConnection } from "./gateway"
 import { WebPush } from "./push"
 import { loadReadState } from "./read-state"
 import { loadDismissed } from "./dismissed-asks"
@@ -101,6 +101,9 @@ export class WebClient {
     // code is read only when there's a plan of one to read.
     if (Object.keys(localStorage).some((key) => key.startsWith(ARCHIVE_PLANS)))
       void import("./archive").then(({ settleArchives }) => settleArchives(gateway, client.deviceId)).catch((error) => console.warn("[mako] an archive left under way wasn't settled", error))
+    // A message left on its way by a page before this one carries on with its files, whichever screen opens first.
+    if (localStorage.getItem(HELD_MESSAGES + client.account.id))
+      void import("./files-client").then(({ startFiles }) => startFiles(client)).catch((error) => console.warn("[mako] a message left on its way wasn't carried on with", error))
     return client
   }
 
@@ -144,6 +147,7 @@ export class WebClient {
   async signOut(): Promise<void> {
     this.list.forget()
     await forgetPages(this.account.id).catch(() => undefined)
+    await import("./files-client").then(({ forgetSentFiles }) => forgetSentFiles(this.account.id)).catch(() => undefined)
     this.stop()
     await this.options.signOut()
   }

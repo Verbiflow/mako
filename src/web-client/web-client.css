@@ -876,6 +876,35 @@
   .web-attachment-remove {
     @apply absolute top-1 right-1 flex size-5 items-center justify-center bg-black/65 text-white;
   }
+  /* A finger's room around the small cross, inside the tile. */
+  .web-attachment-remove::before {
+    content: "";
+    @apply absolute -top-1 -right-1 size-7;
+  }
+  .web-attachment-words {
+    @apply pointer-events-none absolute inset-x-0 bottom-0 truncate px-1 pb-1 text-center text-label text-muted-foreground tabular-nums;
+  }
+  .web-attachment-words[data-over-picture] {
+    @apply bg-black/65 pb-0.5 text-white;
+  }
+  .web-attachment-again {
+    @apply absolute inset-0 flex items-center justify-center bg-black/65 text-white;
+  }
+  .web-attachment-bar {
+    @apply absolute inset-x-0 bottom-0 h-0.5 bg-fill-selected;
+  }
+  .web-attachment-bar > span {
+    @apply block size-full origin-left bg-foreground;
+    transition: transform 240ms linear;
+  }
+  /* Over a picture the bar is drawn on its dark band. */
+  .web-attachment-words[data-over-picture] + .web-attachment-bar > span {
+    @apply bg-white;
+  }
+  /* Being read before it's sent: the same bar, quieter. */
+  .web-attachment-bar[data-preparing] > span {
+    @apply opacity-50;
+  }
 
   .web-waiting {
     animation: web-rise 240ms var(--ease-out) both;
@@ -1214,6 +1243,14 @@
 .web-unsent {
   @apply flex items-center gap-2 bg-raised py-1 pr-1 pl-3.5;
   box-shadow: var(--elevation-raised);
+}
+/* A message whose files are still on their way: its words, their tiles and how far they are. */
+.web-held {
+  @apply flex flex-col bg-raised pt-1 pr-1 pb-2 pl-3.5;
+  box-shadow: var(--elevation-raised);
+}
+.web-held .web-attachments {
+  @apply px-0;
 }
 .web-unsent-action {
   @apply h-9 px-3 text-label font-medium;

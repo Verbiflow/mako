@@ -128,7 +128,7 @@ const client: WebClient = Object.assign(Object.create(WebClient.prototype), {
   account: { id: "account-check", name: "Ada", email: "", image: null, entitlements: [] },
   list: { refresh: async () => undefined },
   options: { origin: location.origin, base: "/" },
-  gateway: { wake: () => undefined },
+  gateway: { wake: () => undefined, onSignedOut: () => () => undefined },
   push: { seen: async () => undefined },
   conversations: async () => ({
     open: (session: { row: { conversation: string } }) => {

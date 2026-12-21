@@ -7,7 +7,7 @@ import { FinOfApexNote } from "./apex-fins"
 import { FinAskCard, LimitContinueCard } from "./fin-ask"
 import { FolderWaitCard } from "./folder-wait"
 import { FinsNeedYou } from "@/components/composer/fin-asks"
-import { sendDirect, useAddressee, useThreadAsks } from "@/state/apex-fins"
+import { sendDirect, unaddress, useAddressee, useThreadAsks } from "@/state/apex-fins"
 import { useLeadsFins } from "@/state/fin-pips"
 import type { AgentAsk } from "@mako/host/contracts/agent-asks"
 import { FIN_WORD } from "@mako/host/contracts/agents"
@@ -45,7 +45,10 @@ import { answeredQuestion, answersComplete, asksWords, pickAnswer } from "@/lib/
 import { askBringBack } from "./moves"
 import { shallowEqual } from "@/state/store"
 import { record, type AnsweredRecord } from "./answered"
-import { Composer, type EditingQueued, type Outgoing, type Steering } from "./composer"
+import { Composer, type EditingQueued, type HeldOutgoing, type Outgoing, type Steering } from "./composer"
+import { HeldMessages } from "./file-tiles"
+import { filesTo, useSendsFiles } from "./files-client"
+import { holdMessage } from "./held-messages"
 import { HeldSendContext } from "./held-send"
 import { WebHarnessIcon } from "./harness-icon"
 import { ThreadChips } from "./thread-chips"
@@ -155,6 +158,23 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
     if (switchTo) return sendWithReviewNotes(conversation, id, text, (message) => continueOnHarness(target, switchTo, message, attachments))
     return sendWithReviewNotes(conversation, id, text, (message) => sendMessage(target, id, message, attachments))
   }
+  // Files too large to go inside a message are sent to the Thread's computer as they're picked, and the message goes
+  // once they're there (`held-messages.ts`): while that computer is off they wait on this phone, any size of them.
+  useSendsFiles()
+  const runsOn = useAccountList((state) => state.rows.find((row) => row.conversation === conversation)?.runsOn)
+  const deviceName = useAccountList((state) => (runsOn?.kind === "device" ? state.devices.get(runsOn.deviceId)?.name : undefined))
+  const cloudThread = target.cloudThread
+  const device = runsOn?.kind === "device" ? runsOn.deviceId : undefined
+  const filesGo = useMemo(() => {
+    const to = filesTo(cloudThread ? { kind: "cloud", threadId: cloudThread } : device ? { kind: "mac", deviceId: device } : undefined)
+    return to && deviceName ? { ...to, name: deviceName } : to
+  }, [cloudThread, device, deviceName])
+  const hold = ({ id, text, files, steer }: HeldOutgoing) => {
+    if (!filesGo) return
+    const how = addressee ? { kind: "direct" as const, fin: addressee.fin, name: addressee.name } : switchTo ? { kind: "harness" as const, harness: switchTo } : { kind: steer ? ("steer" as const) : ("message" as const) }
+    holdMessage({ id, conversation, owner: filesGo.owner, name: filesGo.name, text, files, how })
+    if (addressee) unaddress(conversation)
+  }
   const steered = useSteering()
   // A steer carries the waiting comments too: they go with whatever is sent next, never by themselves.
   const steering = useMemo<Steering>(
@@ -168,8 +188,8 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
   const harnessId = useAcp((state) => activeLiveAcp(state)?.harness)
   const switching = useSwitching((state) => state.pending.has(conversation))
   const editing = useEditingQueued(draftKey, send, steering)
-  // Read from its Mac's copy while that Mac is off: a message waits in the account for it, its words alone, so nothing
-  // to attach and no choices to make here, as on the desk.
+  // Read from its Mac's copy while that Mac is off: a message's words wait in the account for it, one with files on
+  // this phone, and there are no choices to make here, as on the desk.
   // Its Mac off, what it is and what brings it back, over the words, as the desk's notice says it.
   const copyLine = useCopyLine()
   const waits = Boolean(copyLine)
@@ -213,6 +233,7 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
           ))}
         </ul>
       ) : null}
+      <HeldMessages conversation={conversation} draftKey={draftKey} />
       <div data-dock-queue className="mx-auto w-full max-w-content px-3">
         <PromptQueue onEdit={editing.begin} />
       </div>
@@ -234,7 +255,10 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
             onWrite={target.cloudThread ? () => void wakeThread(target.cloudThread!, conversation) : undefined}
             onUnsent={(message: Outgoing) => keepUnsent({ ...message, conversation })}
             // A question is answered in words: nothing to attach, and the hint gets the room.
-            attach={!answering && !waits}
+            attach={!answering}
+            filesGo={filesGo}
+            onHold={filesGo && hold}
+            holdsFiles={waits}
             // The Thread's own question can take typed words. Fin cards have a separate field for each answer.
             // A message onto another harness is the switch itself: nothing steers the turn it leaves.
             steering={answering || addressee || switchTo ? undefined : steering}
