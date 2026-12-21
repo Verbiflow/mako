@@ -6,13 +6,41 @@ This page holds the Files view, its index, and watching. It was a section of AGE
 
 Everything the host watches goes through one watcher child
 (`workspaces/watch-backend.ts`): one FSEvents stream per distinct folder and
-ignore list, which parcel shares, plus the child's canary. So a person with
-300 worktrees has one child, not 300. The host's probes (`ps`, `lsof`, the
+ignore list, plus the child's canary. So a person with
+300 worktrees has one child, not 300. On a Mac the child hears its folders
+through a helper of its own, `mako-file-events`
+(`native/file-events-macos/main.c`, `workspaces/mac-file-events.ts`): the
+system hands a process its events in a buffer and drops them ("client") when
+the process empties it too slowly, and @parcel/watcher did its work on the
+thread that empties it, two regular expressions a path, a look at the disk, and
+for a deleted folder a walk of everything heard. The helper's reader only
+notes each path once; another queue looks at the disk and sends. Six worktrees
+checking out 8,000 files twice at once dropped events 185 times and left all six
+to rescan before it; after, none, with four times the paths heard for a third of
+the CPU (`scripts/bench-watch-drops.ts`). A dependency or build folder is left
+out by the system itself where one of its eight places is free, before it
+exists too, so a new worktree's first install is never delivered. Parcel still
+watches everywhere else, and in a checkout whose helper isn't built (`npm run
+build:electron` builds it). The host's probes (`ps`, `lsof`, the
 process table: `childProcessReader`) run in the same child
 (`SharedWatcherChild`), which runs while either holds it: they had a child of
 their own, 30 to 60 MB on a Mac. A probe takes no part in parcel's lock, so
 sharing costs the watches nothing; a probe that runs out of time fails alone
 and leaves the child to the watches, whose canary restarts one that's stuck.
+On a Mac the child also answers the attribution writer itself
+(`workspaces/writer-port-server.ts`, `attribution/watcher-port.ts`). The
+writer runs off the host's thread, but its watches and its reads of FSEvents
+history were relayed over it, and a busy host answered a read after up to
+29 s. The writer now listens on a socket in a private temporary folder; the
+host passes the child its address and a token (`ChildWatchBackend.serve`), once,
+and the child connects. The host is told only which trees are watched there
+(`WatchedTrees` still covers them) and never hears their events. A child that
+ends is started again by the host, connects again, and the writer catches up on
+what it missed from history. If none connects in 30 s, the watches go through
+the host as before. With the host's thread held 2 s at a time, a read of history
+takes 0.15 s instead of 2 s, and an edit is heard in 14 ms
+(`scripts/bench-writer-port.ts`). Elsewhere there is no such history, only what
+the host's own watches heard (`LiveHistory`), so everything stays with the host.
 Every watcher child starts with a 2 MB young generation
 (`HELPER_YOUNG_GENERATION`): a probe's output is a third of a megabyte of
 garbage, and at V8's own sizes the child kept 160 MB of it.
@@ -29,10 +57,14 @@ with nothing lost. That is a fault, not a busy Mac. One a month up held 24 GB
 `sudo killall fseventsd` brought it back to 11.5 ms and a few megabytes, and
 it stayed there through three times the traffic. A silence makes every watch poll
 (`pollTree`) and restarts the child, at most once every 10 minutes. The
-tracker rescans a root for lost events at once after a quiet while, then 2 s
+tracker catches a root up on lost events at once after a quiet while, then 2 s
 after the last, doubling to 10 minutes while losses keep coming; roots take
-turns, and each next rescan rests 19 times as long as the last ran. A watch
-polling because delivery went silent is rescanned once, when it listens
+turns, and each next rescan rests 19 times as long as the last ran. Catching up
+reads what changed under the root from the system's history since a position a
+minute or two old, by when everything before it had been heard, and looks at
+those files alone; it's a rescan of every file only where the history lost
+events too or no such position is known (`LaptopTracker.catchUp`). A watch
+polling because delivery went silent is caught up once, when it listens
 again. A canary later than 5 s tells every watch it's `late`, and each also
 polls every 15 s (`CALM_POLL_MS`): an fseventsd that far behind was seen
 holding one stream's events back for minutes. A change heard as late as the

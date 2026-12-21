@@ -189,6 +189,20 @@ export function runtimeLinkOverSocket(socket: MessageSocket): RuntimeLink {
   }
 }
 
+/** A frame that crossed a client's connection, for whoever counts them (`ClientSessionOptions.carried`). */
+export type CarriedFrame = {
+  way: "sent" | "received"
+  /** The operation a call or its reply is for, or `live` for a conversation's stream. */
+  kind: string
+  /** The call only looked, for no one waiting: a background read or a route lookup. */
+  passive: boolean
+  /** As it was on the wire, before any compression. To measure, never to keep. */
+  data: string
+}
+
+/** How many calls' kinds are remembered for replies that haven't come. A reply past them is counted as `other`. */
+const ASKED_MOST = 1_024
+
 type Connection = {
   socket: Promise<MessageSocket>
   /** When anything last came from the gateway on it, a pong included. */
@@ -197,6 +211,8 @@ type Connection = {
   drop(): void
   calls: Map<string, Array<(reply: Reply) => void>>
   correlations: Map<string, string>
+  /** What each call asked, kept until its reply though its caller gave up, and only while frames are counted. */
+  asked: Map<string, Pick<CarriedFrame, "kind" | "passive">>
   streams: Map<StreamId, Inbox<EventFrame>>
   media: Map<MediaStreamId, Inbox<MediaDelivery>>
   /** SSH streams, whose bytes arrive in `media` too: their sending, and how each hears it opened or ended. */
@@ -303,6 +319,11 @@ export type ClientSessionOptions = {
    * credential, which the next call or subscription does; `forbidden` when the device was removed.
    */
   onClosing?: (endpoint: ClientEndpoint, reason: Problem) => void
+  /**
+   * Told of each call sent, each reply and each live update that arrives, to count them. Pings, subscriptions and
+   * renewals are too small to matter and aren't said. It must not throw.
+   */
+  carried?: (endpoint: ClientEndpoint, frame: CarriedFrame) => void
 }
 
 /**
@@ -337,6 +358,7 @@ export function clientSessionOverSockets(
       },
       calls: new Map(),
       correlations: new Map(),
+      asked: new Map(),
       unsent: new Set(),
       streams: new Map(),
       media: new Map(),
@@ -417,6 +439,14 @@ export function clientSessionOverSockets(
             socket.close(1002, "not a gateway frame")
             return lost()
           }
+          if (options.carried) {
+            if (frame.type === "reply") {
+              const asked = connection.asked.get(frame.reply.id) ?? { kind: "other", passive: false }
+              connection.asked.delete(frame.reply.id)
+              options.carried(endpoint, { way: "received", ...asked, data: text.data })
+            } else if (frame.type === "event" || frame.type === "ephemeral")
+              options.carried(endpoint, { way: "received", kind: "live", passive: false, data: text.data })
+          }
           if (frame.type === "reply") {
             const waiting = connection.calls.get(frame.reply.id) ?? []
             connection.calls.delete(frame.reply.id)
@@ -476,7 +506,8 @@ export function clientSessionOverSockets(
   return {
     async call(operation, signal) {
       signal?.throwIfAborted()
-      const connection = connect(endpointOfTarget(operation.target))
+      const endpoint = endpointOfTarget(operation.target)
+      const connection = connect(endpoint)
       const { id } = operation
       const waiting = connection.calls.get(id) ?? []
       return new Promise<Reply>((resolve, reject) => {
@@ -512,6 +543,11 @@ export function clientSessionOverSockets(
             // Exclude opening and shared credential refresh even on the first lookup.
             if (operation.passive && operation.op === "host.direct-routes") sent = Date.now()
             socket.send(frame)
+            if (!options.carried) return
+            const asked = { kind: operation.op, passive: operation.passive === true }
+            connection.asked.set(id, asked)
+            if (connection.asked.size > ASKED_MOST) connection.asked.delete(connection.asked.keys().next().value!)
+            options.carried(endpoint, { way: "sent", ...asked, data: frame })
           }
           if (!connection.check) return send()
           connection.unsent.add(id)

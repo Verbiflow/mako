@@ -4,7 +4,8 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { ThreadStore } from "../packages/host/src/threads/store.ts"
 import { TurnWaits, type TurnWaitsDeps } from "../packages/host/src/conversations/turn-waits.ts"
-import { turnWaitLine, WAIT_DESCRIPTION_MAX, WAIT_HORIZON_MAX_S, type TurnWait, type TurnWaitItem } from "../packages/host/src/contracts/turn-waits.ts"
+import { WAIT_DESCRIPTION_MAX } from "../packages/host/src/contracts/wait-commands.ts"
+import { turnWaitLine, WAIT_HORIZON_MAX_S, type TurnWait, type TurnWaitItem } from "../packages/host/src/contracts/turn-waits.ts"
 
 /*
  * A turn's wait (`conversations/turn-waits.ts`) on a real Thread store and a fake clock: armed, met item by item,

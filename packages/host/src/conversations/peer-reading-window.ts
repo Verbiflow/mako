@@ -251,11 +251,13 @@ export class PeerReadingWindow {
     job.reopened = undefined
     job.pendingHeads = undefined
     // The first stream frame can arrive after several passive pages. Keep
-    // their proof for the next owner check only within the same epoch.
+    // their proof for the next owner check only within the same epoch. It
+    // outlasts a turn that ends and a listing that moved without new text:
+    // the owner decides on the next head whether it still holds.
     const epochChanged = live ? live.epoch !== row.live?.epoch : row.live && row.live.epoch !== job.prefix?.epoch
-    if (!row.online || !row.busy || row.conversation !== job.row.conversation || epochChanged || !certifiable(row) ||
+    if (!row.online || row.conversation !== job.row.conversation || epochChanged || !certifiable(row) ||
         job.row.revision !== row.revision && row.displayRevision !== undefined &&
-        row.displayRevision <= (job.row.displayRevision ?? Infinity)) job.prefix = undefined
+        row.displayRevision < (job.row.displayRevision ?? Infinity)) job.prefix = undefined
     const previous = job.row
     job.row = row
     this.#jobs.set(id, job)
@@ -889,7 +891,7 @@ export class PeerReadingWindow {
       job.headRead = this.beginRead()
     }
     const enrollment = this.#options.enrollment?.()
-    const mask = row.busy && certifiable(row) && enrollment && !job.recheck && job.reopened !== "spent" ? writtenMaskVersion() : undefined
+    const mask = certifiable(row) && enrollment && !job.recheck && job.reopened !== "spent" ? writtenMaskVersion() : undefined
     const prior = job.prefix
     if (prior && (prior.mask !== mask || prior.enrollment !== enrollment)) job.prefix = undefined
     let proof: PrefixProof | undefined
@@ -914,14 +916,14 @@ export class PeerReadingWindow {
         const reply = await this.#options.read(row, input, controller.signal, multipart ? undefined : attempt.correlationId ?? undefined)
         attempt.stage = "received"
         const frame = LiveHistoryChunkSchema.parse(reply)
-        if (input.kind === "snapshot" && input.prefix && !frame.outputs && frame.next === null) {
+        if (input.kind === "snapshot" && input.prefix && frame.next === null) {
           attempt.priorReturned = attempt.priorAsked && !!(frame.prefix?.prior || frame.shift || frame.prefix?.token === input.prefix)
           resident = frame.resident
           if (!frame.shift) proof = frame.prefix
           else if (!frame.prefix && frame.shift[0] === input.prefix) shift = frame.shift
         }
-        const extra = frame.outputs ? Buffer.byteLength(JSON.stringify(frame.outputs))
-          : proof || shift ? Buffer.byteLength(JSON.stringify(proof ?? shift)) : 0
+        const extra = (frame.outputs ? Buffer.byteLength(JSON.stringify(frame.outputs)) : 0) +
+          (proof || shift ? Buffer.byteLength(JSON.stringify(proof ?? shift)) : 0)
         const bytes = Buffer.byteLength(frame.data) + extra + (resident ? Buffer.byteLength(JSON.stringify(resident)) : 0)
         attempt.frames++
         attempt.bytes += bytes
@@ -934,7 +936,7 @@ export class PeerReadingWindow {
         this.#bytesAt = Math.max(this.#bytesAt, attempt.started, Date.now() - PAGE_INTERVAL) + charge
         this.#next = Math.max(this.#next, this.#bytesAt)
         return frame
-      }, this.#store.requestOutputs(row, enrollment), mask ? undefined : named)
+      }, this.#store.requestOutputs(row, enrollment), mask && row.busy ? undefined : named)
       if (!admitted()) return
       if (shift && page?.identity && page.next && page.next.token !== shift[0])
         proof = { token: page.next.token, prior: shift[0], displaced: shift[1] }
@@ -1117,8 +1119,8 @@ export class PeerReadingWindow {
 
   // Only a leaf Fin's unchanged head can skip its body. A Thread's or a branch's head
   // also carries the roster the index confirms on each listing, which "unchanged" omits.
-  // A head asking for prefix evidence can't ask this too: an owner answering a changed
-  // head gives no evidence when the same request names a current view.
+  // A busy head asks for prefix evidence alone: an owner from before both could be
+  // asked gives no evidence for a changed head when the same request names a view.
   #unchangedFrom(job: Job): PeerView | undefined {
     const { row, view } = job
     if (!view || !row.parent || row.branch || row.finPath || row.rosterOnly) return
@@ -1189,11 +1191,12 @@ export class PeerReadingWindow {
       job.prefix = { epoch, stamp: saved.stamp, token, pages: saved.pages, headBytes: saved.headBytes, native: saved.native, mask, enrollment,
         cursor: page.next?.before }
     // A listing can catch up to a revision we have already saved. Keep our
-    // own proof only if the owner returned that exact token again and no
-    // other writer advanced the saved span. Never adopt one from disk.
-    else if (confirmed && saved && prior && prior.token === token && prior.mask === mask && prior.enrollment === enrollment &&
+    // own proof only if the owner returned that exact token again, or names it
+    // as the one a changed roster replaced, and no other writer advanced the
+    // saved span. Never adopt one from disk.
+    else if (confirmed && saved && prior && (prior.token === token || proof.prior === prior.token) && prior.mask === mask && prior.enrollment === enrollment &&
         saved.stamp === prior.stamp && saved.pages === prior.pages)
-      job.prefix = prior
+      job.prefix = { ...prior, token }
     else if (saved && prior && job.earlier?.input.token === prior.token && saved.pages === prior.pages + 1 && saved.stamp === prior.stamp)
       job.prefix = { ...prior, pages: saved.pages, native: saved.native }
     return saved

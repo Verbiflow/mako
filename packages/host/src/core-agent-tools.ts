@@ -397,12 +397,18 @@ export function openAgentTools({ late, live, projectVariables, config, fixtureDe
   })
   // A proposal the person declines from its card is recorded as declined, and its agent hears so.
   late.agentAsks.declined = async (id, want, ask) => {
+    if (want.kind === "command") await late.conversations?.agents?.waitDeclined(id, ask, want.commands.map(({ command }) => command))
     if (want.kind === "variables") await (want.server ? late.mcpTool?.declined(id, want, ask) : variableAsks?.declined(id, want, ask))
     if (want.kind !== "proposal") return
     if (want.of === "automation") await late.automations?.decide(want.proposal, false, "ask")
     else await proposalCards.decide(want.of, want.proposal, false, "ask")
   }
   late.agentAsks.runs = {
+    command: async (id, want, ask) => {
+      const agents = late.conversations?.agents
+      if (!agents) throw new Error("This host's agents aren't open.")
+      await agents.waitAllowed(id, ask, want.wait)
+    },
     automation: (id, want, ask) => late.automationTool?.allowed(id, want, ask),
     harness: async (_id, want) => late.harnessTool?.allowed(want.action, want.harness),
     setting: async (_id, want) => void (await late.settingsTool?.run(want.setting)),

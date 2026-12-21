@@ -40,6 +40,7 @@ import { gatewayHostCalls } from "@mako/host/transport/gateway-client"
 import { OperationLog } from "@mako/host/transport/operation-log"
 import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
 import { CarriedOperations } from "@mako/host/transport/gateway"
+import { RouteCounts } from "@mako/host/transport/route-counts"
 import { SessionPublisher } from "@mako/host/conversations/session-report"
 
 /*
@@ -352,7 +353,11 @@ function standInGateway(routes: () => DirectRoutes | { runtimeId: string; routes
 
 test("a client reaches the device directly, falls back to the gateway when it stops, and comes back when it starts", bounded, async () => {
   const gateway = standInGateway(() => host.routes())
+  const routeCounts = new RouteCounts({ dataRoot })
+  const counted = routeCounts.session()
   const routed = directRoutedSession(gateway.session, {
+    changed: counted.route,
+    carried: counted.carried,
     learn: async (asked) => {
       const reply = await gateway.session.call({ v: PROTOCOL_VERSION, id: randomUUID(), op: "host.direct-routes", target: { kind: "runtime", runtimeId: asked }, correlationId: randomUUID(), actor: { kind: "client", client: "desktop", deviceId: phone }, attempt: 1, input: Payload.encoded("{\"args\":[]}") })
       return reply.ok ? JSON.parse(reply.value!.text) : undefined
@@ -400,7 +405,14 @@ test("a client reaches the device directly, falls back to the gateway when it st
   const back = await subscription.next(2_000)
   assert.equal(readStreamNotice(back.event.text)?.streamNotice, "reread", "a number from before reads the conversation again")
   subscription.close()
+  // What the listener carried was counted on its route, both ways, and the way there and back was timed.
+  const { times, carried } = routeCounts.reading()
+  assert.deepEqual(carried.map((row) => [row.device, row.route, row.kind]).sort(), [[runtimeId.slice(2), "lan", "boot"], [runtimeId.slice(2), "lan", "live"]])
+  const boot = carried.find((row) => row.kind === "boot")!
+  assert.ok(boot.frames === 2 && boot.sent > 0 && boot.received > 0)
+  assert.ok(times.some((row) => row.route === "lan" && row.ms > 0) && times.some((row) => row.route === "gateway" && row.why === "unreachable"))
   routed.close()
+  counted.close()
 })
 
 test("a repeat stays on the gateway and the log distinguishes a new direct call", bounded, async t => {

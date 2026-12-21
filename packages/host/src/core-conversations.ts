@@ -219,6 +219,24 @@ export async function openCoreConversations({ late, workspaces, controlSessions,
     watchDeviceAsk: (conversation, device, ask, onEnd) => late.remoteControl?.watchAsk(conversation, device, ask, onEnd) ?? Promise.resolve(false),
     checksUnderWay: (conversation) => late.movers?.appTools?.checksUnderWay(conversation) ?? Promise.resolve([]),
     deviceWork: (conversation) => late.remoteControl?.left(conversation) ?? [],
+    // Loaded for a wait on a device's command alone: a host that starts with one armed follows it again.
+    ...(!fixtureDesk && {
+      deviceCall: async (conversation, device, command, signal) => {
+        await control.load("a wait on another device's command")
+        if (!late.remoteControl) throw new Error("This host doesn't reach your other devices.")
+        return late.remoteControl.call(conversation, device, command, signal)
+      },
+    }),
+    commandAsk: {
+      raise: (conversation, want) => {
+        const gate = late.agentAsks
+        if (!gate) throw new Error("This host can't ask for a command yet.")
+        // The newest is the one its Thread waits for: an older one allowed later would run what nothing asks for now.
+        if (!gate.open(conversation).some((open) => isDeepStrictEqual(open.want, want))) gate.retire(conversation, "command")
+        return gate.ask(conversation, want).id
+      },
+      retire: (conversation) => late.agentAsks?.retire(conversation, "command"),
+    },
     ...(owner.start && { start: owner.start }),
     stopping: () => shell.closing(),
     streams,

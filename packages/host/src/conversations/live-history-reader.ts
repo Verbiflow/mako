@@ -343,10 +343,12 @@ export class LiveHistoryReader {
         // A second reader can still ask with the previous token. Keep its cursors valid, but only
         // the new token can confirm this roster. All readers share one pinned history and journal.
         const aliases = [token, ...view.prior ?? []]
-        if (aliases.length === VIEWS_PER_CONVERSATION) this.rememberLoss(aliases.pop()!, "roster-replaced")
-        view.prior = aliases
         this.views.delete(token)
         token = randomUUID()
+        if (aliases.length === VIEWS_PER_CONVERSATION) this.rememberLoss(aliases.pop()!, "roster-replaced")
+        view.prior = aliases
+        // Its history is what it was. What the view proves of it goes on under the new name.
+        if (view.prefix) view.prefix = { ...view.prefix, token }
         view.snapshot = { ...view.snapshot, nativeAgents: snapshot.nativeAgents, fins: snapshot.fins, children: snapshot.children }
       }
     } else {
@@ -365,8 +367,10 @@ export class LiveHistoryReader {
       const { frame, value } = await this.records.read(id, input, remote,
         request => this.readValue(id, request, snapshot, coldOpen, published, path), grant)
       let prefix: Pick<LiveHistoryChunk, "prefix" | "shift" | "resident"> | undefined
-      if (input.kind === "snapshot" && input.passive === "peer" && input.prefix) {
-        if (scope && !input.via && !input.from && !input.outputs && !input.ifCurrent && frame.next === null && frame.data &&
+      const unchanged = !!value && "kind" in value && value.kind === "unchanged"
+      // The evidence speaks for the transcript alone, so files and the check of a held view can come with it.
+      if (input.kind === "snapshot" && input.passive === "peer" && input.prefix && !unchanged) {
+        if (scope && !input.via && !input.from && frame.next === null && frame.data &&
             value && "session" in value && "blocks" in value) {
           prefix = this.prefix(scope, input.prefix, value, path)
         } else path[input.prefix === true ? "headMiss" : "proofMiss"] = !scope ? "scope" : frame.next !== null ? "multipart" : "ineligible"
@@ -377,18 +381,17 @@ export class LiveHistoryReader {
         historyReading(this, input, started, {
           stage: "owner.read", ...path, outcome: empty ? "empty" : "ready",
           reason: !frame.data.length ? "page-limit" : value === null ? "absent" : value === undefined ? "roster-only" :
-            value && "kind" in value && value.kind === "unchanged" ? "unchanged" : frame.next === null ? "single" : "multipart",
+            unchanged ? "unchanged" : frame.next === null ? "single" : "multipart",
           items: page ? page.blocks.length + (page.base?.entries.length ?? 0) : undefined,
         })
       }
-      if (prefix) return { ...frame, ...prefix }
       if (offer && input.kind === "snapshot" && input.outputs && frame.next === null && frame.data.length && frame.data.length <= 128 * 1024 &&
           value && "session" in value && "blocks" in value) {
         // Optional copies can never turn a successful history read into an error.
         const outputs = await offer(value, input.outputs === true ? [] : input.outputs).catch(() => undefined)
-        if (outputs?.length) return { ...frame, outputs }
+        if (outputs?.length) return { ...frame, ...prefix, outputs }
       }
-      return frame
+      return prefix ? { ...frame, ...prefix } : frame
     } catch (error) {
       const message = error instanceof Error ? error.message : undefined
       if (message === HISTORY_VIEW_EXPIRED && "token" in input) {
@@ -455,11 +458,13 @@ export class LiveHistoryReader {
       path.proofMiss = why
       return fresh
     }
-    const prior = this.views.get(asked)
+    // The very history already saved, renamed when its roster alone changed. This page carries the new roster.
+    if (view.prior?.includes(asked)) return { prefix: { token, prior: asked } }
+    const prior = this.views.get(asked) ?? [...this.views.values()].find(each => each.prior?.includes(asked))
     const loss = prior ? undefined : this.gone.get(asked)
     const old = prior?.prefix ?? loss?.proof
     if (!old) return gap(prior?.invalidated ?? loss?.invalidated ?? loss?.why ?? "missing")
-    if (old.token !== asked) return gap("roster-replaced")
+    if (old.token !== asked && !prior?.prior?.includes(asked)) return gap("roster-replaced")
     if (old.scope !== scope) return gap("scope")
     if (!sameMask(old, mask)) return gap("mask")
     const used = prior?.used ?? loss?.proof?.used

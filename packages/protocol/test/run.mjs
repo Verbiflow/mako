@@ -1307,6 +1307,50 @@ describe("direct route selection", () => {
     assert.equal(peer.readyState, 3)
   })
 
+  test("whoever counts frames hears each one on the route that carried it, a late reply's kind included", async (t) => {
+    const seen = { gateway: [], lan: [] }
+    const ends = { gateway: socketPair(), lan: socketPair() }
+    const held = []
+    for (const [name, [, far]] of Object.entries(ends)) far.addEventListener("message", ({ data }) => {
+      if (data === PING) return far.send(PONG)
+      const frame = decodeClientFrame(data)
+      if (frame.type !== "call") return
+      const reply = encodeGatewayClientFrame({ type: "reply", reply: answer(frame.operation, name) })
+      if (frame.operation.op === "host.slow") held.push(reply)
+      else far.send(reply)
+    })
+    const gateway = clientSessionOverSockets(() => ends.gateway[0], { carried: (endpoint, frame) => seen.gateway.push({ endpoint, ...frame }) })
+    const session = directRoutedSession(gateway, {
+      learn: async () => ({ runtimeId: laptop.runtimeId, routes: [lan] }),
+      usable: () => true,
+      open: () => ends.lan[0],
+      carried: (runtimeId, kind, frame) => seen[kind].push({ runtimeId, ...frame }),
+    })
+    t.after(() => session.close())
+    await session.call(call(laptop, { word: "界" }, { op: "host.boot", passive: true }))
+    while (session.routeOf(laptop.runtimeId)?.via !== "direct") await turn()
+    await session.call(call(laptop, {}, { op: "host.live-read" }))
+    // The caller gives up, and the answer still crosses the network.
+    const stop = new AbortController()
+    const slow = session.call(call(laptop, {}, { op: "host.slow" }), stop.signal)
+    while (!held.length) await turn()
+    stop.abort(new Error("enough"))
+    await assert.rejects(slow, /enough/)
+    ends.lan[1].send(held[0])
+    ends.lan[1].send(encodeGatewayClientFrame({ type: "event", event: { v: PROTOCOL_VERSION, stream: sessionStream(laptop.runtimeId, "c"), seq: 1, at: new Date(0).toISOString(), event: Payload.of({}) } }))
+    await turn()
+    const said = (frames) => frames.map(({ way, kind, passive }) => [way, kind, passive])
+    assert.deepEqual(said(seen.gateway), [["sent", "host.boot", true], ["received", "host.boot", true]])
+    assert.deepEqual(seen.gateway[0].endpoint, { kind: "runtime", runtimeId: laptop.runtimeId })
+    assert.match(seen.gateway[0].data, /界/, "the frame as it was on the wire")
+    assert.deepEqual(said(seen.lan), [
+      ["sent", "host.live-read", false], ["received", "host.live-read", false],
+      ["sent", "host.slow", false], ["received", "host.slow", false],
+      ["received", "live", false],
+    ])
+    assert.ok(seen.lan.every((frame) => frame.runtimeId === laptop.runtimeId))
+  })
+
   test("the full UTF-8 frame decides the path before dispatch, and a large reply stays direct", async (t) => {
     const [near, peer] = socketPair()
     const { session, first, gateway } = await start(t, () => near)
