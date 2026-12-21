@@ -86,11 +86,13 @@ function routes(): void {
 function described(): void {
   const start = AGENT_TOOLS.find((tool) => tool.verb === "start")!
   const { properties } = z.looseObject({
-    properties: z.record(z.string(), z.looseObject({ anyOf: z.array(z.looseObject({ const: z.string() })).optional(), description: z.string().optional() })),
+    properties: z.record(z.string(), z.looseObject({ enum: z.array(z.string()).optional(), anyOf: z.array(z.looseObject({ const: z.string() })).optional(), description: z.string().optional() })),
   }).parse(agentToolSchema(start).toJSONSchema())
   const values = (field: string) => properties[field]?.anyOf?.map((choice) => choice.const).sort()
   assert.deepEqual(values("mode"), ["background", "wait"])
-  assert.deepEqual(values("wake"), ["decisions", "finish", "never"])
+  // Models read finish as "wake me when it finishes" and lost their Fins' questions, so it's taken and not offered.
+  assert.deepEqual(properties.wake?.enum?.sort(), ["decisions", "never"])
+  assert.ok(agentToolSchema(start).safeParse({ brief: { objective: "Look" }, wake: "finish" }).success)
   for (const field of ["mode", "wake", "timeoutMs"]) assert.equal(properties[field]?.description, start.mcp.fields[field], `${field} is described to the model`)
   assert.match(start.mcp.description, /mode wait only when your next step can't go on without its result/)
   assert.match(start.mcp.fields.mode!, /Never wait on work that can run while you do other things/)

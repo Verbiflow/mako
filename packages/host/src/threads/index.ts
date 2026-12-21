@@ -34,6 +34,7 @@ export { SessionMemory, SessionHeldError, type ConversationEndpoint, type Conver
 export type { SessionPublication, JournalFacts, MoveBegan, QueuedSpawn, SourceRef, ThreadStore } from "./store.js"
 export type { ApexMessage, KeptAnswer, KeptMark, KeptPullWake } from "./store-rows.js"
 export { realNativePath, SharedMovePlaceError, uniqueName } from "./store.js"
+export { newPeerSends } from "./peer-sends.js"
 export { ThreadTitler } from "./thread-titler.js"
 export { ThreadIndex, cloudRow, listedRow, type CloudThreadIndexItem, type ThreadIndexDeps } from "./thread-index.js"
 export { IssueLinks, ISSUE_WATCH_EVERY_MS, type MentionedIssue } from "./issue-links.js"

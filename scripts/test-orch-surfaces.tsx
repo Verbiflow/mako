@@ -111,6 +111,9 @@ const brief = inTranscript(sheet.child!.conversation!, <AgentWordsCard words={ag
 assert.match(brief, /data-agent-words="Brief"/)
 assert.match(text(brief), /^From Mobile polish · Brief Make the sheet's open and close motion match the iPad's split view\.$/, text(brief))
 assert.doesNotMatch(text(brief), /agents_report|You're (fin|child):/, "the brief's lines for the Fin alone stay out of the card")
+const keptBrief = briefText.replace("call agents_report.", "call agents_report (from a shell, `mako agents report`).")
+assert.notEqual(keptBrief, briefText)
+assert.equal(agentWords(keptBrief)!.body, agentWords(briefText)!.body, "nor do an older brief's")
 const passedText = `${passedOn(YOUR_LEAD)}\nThe sheet still jumps when the keyboard opens in split view.\n\n${PASSED_ON_NOTE}\nIt shows on the 11-inch iPad in landscape, after your last change.`
 const passedCard = inTranscript(sheet.child!.conversation!, <AgentWordsCard words={agentWords(passedText)!} raw={passedText} />)
 assert.match(passedCard, /data-agent-words="Passed on"/)

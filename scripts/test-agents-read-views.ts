@@ -55,7 +55,16 @@ try {
   assert.ok(report.text.includes("b".repeat(64)) && !report.text.includes("a".repeat(64)))
   assert.ok(outcome.text.includes("a".repeat(64)) && !outcome.text.includes("b".repeat(64)), "the same path can name distinct versions")
   const sibling = await world.agents.read(world.caller(slow.conversation), { child: cache.child! })
-  assert.ok("refused" in sibling && !JSON.stringify(sibling).includes("b".repeat(64)), "only the owning tree can read the report")
+  assert.ok(!("refused" in sibling) && sibling.text.includes("a".repeat(64)) && !JSON.stringify(sibling).includes("b".repeat(64)), "another Fin of its lead reads its last result, not the progress after it")
+  const pried = await world.agents.read(world.caller(slow.conversation), { child: cache.child!, view: "transcript" })
+  assert.ok("refused" in pried && !JSON.stringify(pried).includes("tenant"), "nor its transcript")
+  const other = await world.apex("claude", "full")
+  const stranger = await world.agents.start(other.caller, { brief: { objective: "Long work: elsewhere." }, name: "stranger", harness: "codex", cwd: world.root, clientKey: "stranger" })
+  assert.ok(!("refused" in stranger) && stranger.conversation, JSON.stringify(stranger))
+  for (const caller of [other.caller, world.caller(stranger.conversation)]) {
+    const outside = await world.agents.read(caller, { child: cache.child! })
+    assert.ok("refused" in outside && !/tenant|(a{64})|(b{64})/.test(JSON.stringify(outside)), "another lead and its Fins read nothing of it")
+  }
   const none = await world.agents.read(apex.caller, { child: "slow", view: "outcome" })
   assert.ok(!("refused" in none) && none.text.startsWith("No result yet. It is working"), `a Fin with no result says so: ${JSON.stringify(none)}`)
 
@@ -71,6 +80,7 @@ try {
   assert.ok("refused" in empty && empty.refused === "conflict", "and needs words")
   console.log("agents_read: outcome is the latest result without later progress; search finds words in a Fin's whole history")
   world.release(slow.conversation!)
+  world.release(stranger.conversation!)
   world.release(cache.conversation!)
 } finally {
   await world.close()

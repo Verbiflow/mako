@@ -98,7 +98,7 @@ export class WatcherPort {
         return reply.mark
       },
       since: async (mark, roots, options) => {
-        const reply = await this.ask({ t: "since", id: ++this.next, mark, roots: [...roots], ignore: [...(options?.ignore ?? [])], exclude: [...(options?.exclude ?? [])] })
+        const reply = await this.ask({ t: "since", id: ++this.next, mark, roots: [...roots], exclude: [...(options?.exclude ?? [])] })
         if (reply.t !== "history") throw new Error("The watcher answered something else.")
         return reply
       },

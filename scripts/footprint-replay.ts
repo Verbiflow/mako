@@ -1,11 +1,11 @@
-// One turn's footprint on this Mac through the real tracker, history and
+// One turn's footprint on this Mac through the real tracker, file system and
 // rules, while whatever else runs here keeps running:
 //
 //   npx tsx scripts/footprint-replay.ts [--hold <seconds>]
 //
 // Commands write a new `~/.config` folder no call names, a named `/tmp`
 // file, a sibling folder's file, a path only their output mentions and a
-// file in the folder they run in; then it removes them. The history is read
+// file in the folder they run in; then it removes them. Files are looked for
 // only under what the turn claimed, so the `~/.config` file is never read
 // and the rest are kept, each with its basis. Nothing here writes to a
 // host's journal or a store: the journal is a temporary one.
@@ -105,8 +105,6 @@ async function live(): Promise<void> {
   }
   try {
     tracker.activity({ ...turn, kind: "turn", id: "t1", edge: "start", at: clock.now(), cwd: project })
-    // Let the turn's mark be taken before anything is written.
-    await new Promise((resolve) => setTimeout(resolve, 1_000))
     run("c1", `mkdir -p "${dirname(written.config)}" && echo '{}' > "${written.config}"`, [{ kind: "command", command: "configure the tool", cwd: project }])
     run("c2", `echo out > ${written.named}`, [{ kind: "command", command: `echo out > ${written.named}`, cwd: project, named: [written.named] }])
     run("c3", `mkdir -p ../sibling && echo notes > ../sibling/notes.md`, [{ kind: "create", path: written.sibling }])
@@ -121,7 +119,7 @@ async function live(): Promise<void> {
     }
     const [summary] = tracker.footprintTurns(turn.thread)
     if (summary) {
-      console.log(`turn: history read ${summary.read} paths under its claims and left ${summary.ignored} out under checkouts and stores (read ${summary.ms.read} ms, rules ${summary.ms.classify} ms)`)
+      console.log(`turn: ${summary.read} paths changed under its claims, ${summary.ignored} checkouts and stores in them left out (read ${summary.ms.read} ms, rules ${summary.ms.classify} ms)`)
       console.log(`kept ${summary.kept.strong}; left out ${Object.entries(summary.excluded).map(([rule, count]) => `${rule} ${count}`).join(", ") || "nothing"}`)
       for (const group of summary.groups.slice(0, 15)) console.log(`  left out ${String(group.count).padStart(6)}  ${group.rule.padEnd(13)} ${group.folder.replace(home, "~")}${group.why ? `  (${group.why})` : ""}`)
     }

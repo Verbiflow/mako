@@ -71,7 +71,19 @@ holding one stream's events back for minutes. A change heard as late as the
 canary measures is still dated by its
 modification time, and calls are kept that much longer for it to reach
 (`TrackerOptions.deliveryLagMs`). History reads leave Mako's own folders to fseventsd (`exclude`, at most
-eight inside a root). `WatchReadings` counts all of it and logs each change of
+eight inside a root).
+
+A read of the history is dear, and what it costs has nothing to do with what is asked for. FSEvents keeps the whole
+disk's changes in compressed logs, and fseventsd unpacks every one since the mark for each read: a core for 3 s per 20
+million events, which a Mac at work makes in half an hour to two hours. On 2026-12-21 eight checkouts asleep for days were
+asked about as Mako started, and each read ran for 8 to 10 minutes, on after the asker had given up. So the watcher child,
+which every read goes through, answers `lost` at once for a mark more than `HISTORY_EVENTS_MAX` events back
+(`tooFarBack`), runs two reads at a time (`READS_AT_ONCE`) and ends one after 10 s (`HISTORY_READ_MS`; the helper's `X`
+request closes the stream, and fseventsd stops with it). Whoever asked then looks at the files themselves. Turns that
+checkpoint together share a read from the oldest of their marks, and one too far back is left out of it. `app_status`
+reads on from its last look at what an app wrote through links, not from the app's start.
+
+`WatchReadings` counts all of it and logs each change of
 state under `watch`; Settings › Maintenance shows it as Mako's footprint
 (`mako:mako-footprint`, `FootprintReadout`), with Mako's own processes apart
 from the agents it started. Once a 5 s canary deadline on such a Mac muted

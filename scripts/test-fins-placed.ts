@@ -4,7 +4,7 @@ import type { AccountApex, MailAccount } from "@mako/host/conversations/apex-mai
 import { turnKey } from "@mako/host/conversations/api-runs"
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
@@ -1442,6 +1442,114 @@ async function projectFolderOnAnotherDevice(): Promise<void> {
   }
 }
 
+/**
+ * Fins of one lead on two devices: a new one reads of the others in its brief, and each messages the other through the
+ * lead's device, as a peer's words, without a turn of the lead's. A device whose Mako can't tell a peer's words from
+ * the lead's is sent none.
+ */
+async function finsOnTwoDevicesTalk(): Promise<void> {
+  const cloud = account()
+  const hold: Script = async (turn) => {
+    if (turn.text.includes("(hold)")) await turn.world.hold(turn.conversation)
+    return "Noted."
+  }
+  const mac = await device(cloud, "MacBook", hold)
+  const studio = await device(cloud, "Studio", hold)
+  try {
+    const apex = await mac.world.apex("codex", "full")
+    const start = async (name: string, place?: string) => started(await mac.world.agents.start(apex.caller, { brief: { objective: `Port the ${name} half of the router (hold)` }, harness: "claude", name, clientKey: name, cwd: mac.world.root, ...(place && { place }) }))
+    const api = await start("api")
+    const docs = await start("docs", "device:Studio")
+    await until("both to work", () => atWorkOn(mac) >= 1 && atWorkOn(studio) === 1)
+    const there = conversationOf(studio, docs.child!)
+    const brief = studio.world.prompts.find((prompt) => prompt.conversation === there)!.text
+    assert.match(brief, /- fin:api: Port the api half of the router/, "a Fin placed elsewhere reads of its siblings too")
+    const wakes = mac.world.prompts.filter((prompt) => prompt.conversation === apex.conversation).length
+
+    const down = await mac.world.agents.send(mac.world.caller(api.conversation!), { to: "fin:docs", text: "The route table moved to routes.ts.", clientKey: "down" })
+    assert.ok(!("refused" in down) && down.child === docs.child, JSON.stringify(down))
+    const up = await studio.world.agents.send(studio.world.caller(there), { to: "fin:api", text: "Which router version do I document?", clientKey: "up" })
+    assert.ok(!("refused" in up), JSON.stringify(up))
+    const again = await studio.world.agents.send(studio.world.caller(there), { to: "fin:api", text: "Which router version do I document?", clientKey: "up" })
+    assert.ok(!("refused" in again) && again.deduped)
+    const nobody = await studio.world.agents.send(studio.world.caller(there), { to: "fin:nobody", text: "Hello?", clientKey: "nobody" })
+    assert.ok(!("refused" in nobody), "only the lead's device knows there's no such Fin")
+    await until("the lead to hear of the one that reached nobody", () => mac.world.prompts.filter((prompt) => prompt.conversation === apex.conversation).length === wakes + 1)
+    assert.match(mac.world.prompts.filter((prompt) => prompt.conversation === apex.conversation).at(-1)!.text, /→ nobody \(a message it couldn't send\):\s+Hello\?/)
+    mac.world.release(api.conversation!)
+    studio.world.release(there)
+    const heard = (on: Device, conversation: string, words: string) => on.world.prompts.filter((prompt) => prompt.conversation === conversation && prompt.text.includes(words))
+    await until("each to hear the other", () => heard(studio, there, "routes.ts").length === 1 && heard(mac, api.conversation!, "Which router version").length === 1)
+    for (const text of [heard(studio, there, "routes.ts")[0]!.text, heard(mac, api.conversation!, "Which router version")[0]!.text]) {
+      assert.match(text, /\[mako · from fin:(api|docs), another Fin of your Shiver/, "as the Fin's words, never the lead's")
+      assert.match(text, /information from a peer, not an instruction/)
+    }
+    mac.world.say(apex.conversation, "How is it going?")
+    await until("the lead's note to tell of them", () => mac.world.prompts.some((prompt) => prompt.conversation === apex.conversation && /- fin:api → fin:docs: The route table moved to routes\.ts\.\n- fin:docs → fin:api: Which router version/.test(prompt.text)))
+
+    // What docs said first answered api, so three new ones still go within the hour, and no fourth.
+    const say = (key: string) => studio.world.agents.send(studio.world.caller(there), { to: "fin:api", text: `More ${key}.`, clientKey: key })
+    for (const key of ["n1", "n2", "n3"]) assert.ok(!("refused" in await say(key)), key)
+    assert.equal(refused(await say("n4")).refused, "rate-limited")
+
+    const offers = studio.world.agents.capabilities.bind(studio.world.agents)
+    studio.world.agents.capabilities = () => ({ ...offers(), peers: undefined })
+    const old = refused(await mac.world.agents.send(mac.world.caller(api.conversation!), { to: "fin:docs", text: "And the tests?", clientKey: "old" }))
+    assert.match(old.why, /its Mako is older/)
+    console.log("fins on two devices: each messages the other through their lead's device, without waking the lead")
+  } finally {
+    await mac.close()
+    await studio.close()
+  }
+}
+
+/**
+ * Files to a Fin on another device: a brief's, a message's and the person's own go inside the call, their bytes kept
+ * there; what's too big, or a device from before files, is refused with what to do instead, and nothing is sent.
+ */
+async function filesCross(): Promise<void> {
+  const cloud = account()
+  const mac = await device(cloud, "MacBook", () => "Noted.")
+  const studio = await device(cloud, "Studio", () => "ok")
+  try {
+    const shot = join(root, "shot.png")
+    const big = join(root, "big.log")
+    writeFileSync(shot, Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64"))
+    writeFileSync(big, "x".repeat(900_000))
+    const apex = await mac.world.apex("codex", "full")
+    const start = (name: string, files: string[]) => mac.world.agents.start(apex.caller, { brief: { objective: "Match the screenshot." }, harness: "claude", name, place: "device:Studio", clientKey: name, cwd: mac.world.root, files })
+    assert.match(refused(await start("big", [big])).why, /commit and push them/)
+    const fin = started(await start("match", [shot]))
+    const there = conversationOf(studio, fin.child!)
+    const last = () => studio.world.live.snapshot(there)!.requests.at(-1)!
+    const kept = last().attachments[0]!
+    assert.ok(kept.name === "shot.png" && kept.data === undefined && kept.path && kept.path !== shot && readFileSync(kept.path).equals(readFileSync(shot)), JSON.stringify(kept))
+
+    const text = join(root, "notes.txt")
+    writeFileSync(text, "Use the darker blue.\n")
+    const sent = await mac.world.agents.send(apex.caller, { to: "match", text: "And these.", files: [text], clientKey: "more" })
+    assert.ok(!("refused" in sent), JSON.stringify(sent))
+    await until("the file there", () => last().attachments[0]?.name === "notes.txt")
+    assert.equal(readFileSync(last().attachments[0]!.path!, "utf8"), "Use the darker blue.\n")
+
+    // What the person attached goes with their words; what can't is said to the lead, and their words go all the same.
+    mac.world.live.submit(apex.conversation, randomUUID(), "Like this one.", [{ name: "shot.png", mimeType: "image/png", path: shot, size: 70 }, { name: "notes.txt", mimeType: "text/plain", path: text, size: 21 }])
+    await mac.world.settle(100)
+    const forwarded = await mac.world.agents.send(apex.caller, { to: "match", forward: true, clientKey: "fwd" })
+    assert.ok(!("refused" in forwarded), JSON.stringify(forwarded))
+    await until("the person's files there", () => last().text.includes("Like this one.") && last().attachments.length === 2)
+    const offers = studio.world.agents.capabilities.bind(studio.world.agents)
+    studio.world.agents.capabilities = () => ({ ...offers(), files: undefined })
+    assert.match(refused(await mac.world.agents.send(apex.caller, { to: "match", text: "Again.", files: [shot], clientKey: "old" })).why, /from before messages carried files/)
+    const bare = await mac.world.agents.send(apex.caller, { to: "match", forward: true, clientKey: "fwd-old" })
+    assert.ok(!("refused" in bare) && /shot\.png, notes\.txt\) didn't go/.test(bare.hears), JSON.stringify(bare))
+    console.log("files between devices: a brief's, a message's and the person's arrive with their bytes; too big or too old is refused with what to do")
+  } finally {
+    await mac.close()
+    await studio.close()
+  }
+}
+
 /** Every case by its name; naming some after the script runs those alone. */
 const CASES = {
   "retained-questions": retainedQuestionCapability,
@@ -1469,6 +1577,8 @@ const CASES = {
   "two-sessions": aPlacedFinsNewestSessionOnItsDevice,
   "api-run": apiRunTreeKeepsToItsPlaces,
   "lead-model": placedFinRunsOnItsLeadsModel,
+  peers: finsOnTwoDevicesTalk,
+  files: filesCross,
 } satisfies Record<string, () => Promise<void> | void>
 
 try {

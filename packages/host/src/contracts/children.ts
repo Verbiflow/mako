@@ -3,6 +3,7 @@ import { z } from "zod"
 import { localWords } from "@mako/protocol/computer-words"
 import { LISTED_AFTER, LISTED_FINS, LISTED_WAITING_ON, type ListedFin, type ListedFinState } from "@mako/protocol/thread-listing"
 import { LEAD_ROLE, LEAD_WORD, APEX_WORD, ASKS_STARTED_IT, entryState, FIN_WORD, finsWord, SHIVER_WORD, STARTED_IT, UNFINISHED_WORDS, waitingStateWords, type Brief, type ChildRole, type ChildState, type DecisionPacket } from "./agents.js"
+import { withoutShared } from "./shared-notes.js"
 import type { Block } from "./conversation-session.js"
 import { CHILDREN_BINDING, isProviderWork, type ChildLanding, type FinAnswered, type FinAsk, type NativeAgent, type NativeAgentRoster, type WaitingOn } from "./native-agents.js"
 import type { Waiting } from "@mako/protocol/attention"
@@ -187,7 +188,7 @@ const EARLIER_INTRO_TAILS = [
   `${introTail(YOUR_APEX_THEN)} agents_list with scope crew shows it and the other ${FIN_WORD}s it started.`,
   introTail(YOUR_APEX_THEN),
 ]
-const briefClose = (lead: string) => `When you finish, are blocked, or need a decision, call agents_report (from a shell, \`mako agents report\`). Ending your turn without one tells ${lead} how it ended.`
+const briefClose = (lead: string, shell = "") => `When you finish, are blocked, or need a decision, call agents_report${shell}. Ending your turn without one tells ${lead} how it ended.`
 export const BRIEF_CLOSE = briefClose(YOUR_LEAD)
 /**
  * What a Fin hears once when a turn of its ends with no report that stands and nothing that wakes it: as its harness's
@@ -199,8 +200,10 @@ export const FIN_STOP_ASK = `You haven't called agents_report this turn. ${REPOR
 export const FIN_REPORT_ASK = `Mako: your turn ended without agents_report. ${REPORT_ASK_TAIL}`
 /** A brief's lines as builds before the names wrote them, still left out of its card. */
 const LEGACY_INTRO = { head: "You're child:", tail: ", a Thread another Thread started to do one piece of work. It reads your reports, not this conversation." }
-/** `BRIEF_CLOSE` as builds that called the lead an Apex wrote it. */
-const APEX_THEN_BRIEF_CLOSE = briefClose(YOUR_APEX_THEN)
+/** Builds before December 2026 named a shell command too, which isn't on a Fin's PATH: some ran it and lost a step. */
+const SHELL_THEN = " (from a shell, `mako agents report`)"
+/** `BRIEF_CLOSE` as kept briefs still hold it: with the shell command, and with the lead called an Apex. */
+const EARLIER_BRIEF_CLOSES: readonly string[] = [briefClose(YOUR_LEAD, SHELL_THEN), briefClose(YOUR_APEX_THEN, SHELL_THEN)]
 
 /**
  * When an Apex splits work into Fins, and how, said where it decides: `agents_start`'s description and a lead Fin's
@@ -298,7 +301,7 @@ export function instructionEditsLine(edits: InstructionEdits): string {
 }
 
 /** What a Fin's first turn reads: who asked, as an agent's words, and everything it knows of the work; a lead's, how it splits its work. */
-export function briefText(brief: Brief, name: string, role?: ChildRole, edits?: InstructionEdits): string {
+export function briefText(brief: Brief, name: string, role?: ChildRole, edits?: InstructionEdits, shared?: string): string {
   const lines = [
     fromAgent(YOUR_LEAD),
     briefIntro(name),
@@ -317,6 +320,7 @@ export function briefText(brief: Brief, name: string, role?: ChildRole, edits?: 
   if (brief.doneWhen?.length) lines.push("", "Done when:", ...brief.doneWhen.map((item) => `- ${item}`))
   if (brief.boundaries?.length) lines.push("", "Boundaries:", ...brief.boundaries.map((item) => `- ${item}`))
   if (edits?.files.length) lines.push("", instructionEditsLine(edits))
+  if (shared) lines.push("", shared)
   lines.push("", brief.output ? `Your report carries: ${brief.output}` : FINAL_REPORT, PROOF_OF_DONE)
   if (role === LEAD_ROLE) lines.push("", LEAD_BRIEF)
   lines.push("", BRIEF_CLOSE, REPORT_FOLLOW_UP_INSTRUCTIONS)
@@ -325,7 +329,7 @@ export function briefText(brief: Brief, name: string, role?: ChildRole, edits?: 
 
 /** Whether `text` is a brief: it carries the line every brief ends on, as this build or an earlier one wrote it. */
 export function isBrief(text: string): boolean {
-  return text.includes(BRIEF_CLOSE) || text.includes(APEX_THEN_BRIEF_CLOSE)
+  return [BRIEF_CLOSE, ...EARLIER_BRIEF_CLOSES].some((close) => text.includes(close))
 }
 
 /**
@@ -345,7 +349,8 @@ export interface AgentWords {
   reports?: FinReportCard[]
 }
 
-export function agentWords(text: string): AgentWords | undefined {
+export function agentWords(raw: string): AgentWords | undefined {
+  const text = withoutShared(raw)
   const passed = PASSED_ON_HEADER.exec(text)
   if (passed) {
     const rest = text.slice(passed[0].length)
@@ -359,7 +364,7 @@ export function agentWords(text: string): AgentWords | undefined {
   const body = words
     .slice(header[0].length)
     .split("\n")
-    .filter((line) => line !== BRIEF_CLOSE && line !== REPORT_FOLLOW_UP_INSTRUCTIONS && line !== APEX_THEN_BRIEF_CLOSE && line !== FINAL_REPORT && line !== PROOF_OF_DONE && line !== LEAD_BRIEF && !EARLIER_LEAD_BRIEFS.has(line) && !briefIntroLine(line) && !line.startsWith(INSTRUCTION_EDITS_HEAD) && !(line.startsWith(APEX_NOTE_HEAD) && (line.endsWith(APEX_NOTE_TAIL) || line.endsWith(LEGACY_APEX_NOTE_TAIL))))
+    .filter((line) => line !== BRIEF_CLOSE && line !== REPORT_FOLLOW_UP_INSTRUCTIONS && !EARLIER_BRIEF_CLOSES.includes(line) && line !== FINAL_REPORT && line !== PROOF_OF_DONE && line !== LEAD_BRIEF && !EARLIER_LEAD_BRIEFS.has(line) && !briefIntroLine(line) && !line.startsWith(INSTRUCTION_EDITS_HEAD) && !(line.startsWith(APEX_NOTE_HEAD) && (line.endsWith(APEX_NOTE_TAIL) || line.endsWith(LEGACY_APEX_NOTE_TAIL))))
     .join("\n")
     .trim()
   return { from: spoken(header[1]!), body, ...(reports.length && { reports }) }

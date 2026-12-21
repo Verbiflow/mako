@@ -39,11 +39,11 @@ const OUTSIDE = "outside"
  */
 const NOTES = "notes/"
 /** What `NOTES` may hold, and the most each may weigh. */
-const NOTES_FILES = new Set(["PLAN.md", "RULES.md", "FIN-RULES.md", "apex.json", "api-run.json"])
+const NOTES_FILES = new Set(["PLAN.md", "RULES.md", "FIN-RULES.md", "NOTES.md", "apex.json", "api-run.json"])
 const NOTES_BYTES = 64 * 1024
 
 /**
- * A Thread's notes as a move carries them, there and back: its PLAN.md, RULES.md and FIN-RULES.md by name, the
+ * A Thread's notes as a move carries them, there and back: its PLAN.md, RULES.md, FIN-RULES.md and NOTES.md by name, the
  * profile of the deliberate Apex it is, which only the way out takes (the device keeps its own), and the public API
  * run binding its tree has (`ApiRunBound`), which the host it lands on keeps on it, so its key's limits go with it.
  */

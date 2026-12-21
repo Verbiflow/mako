@@ -221,7 +221,7 @@ async function main(): Promise<void> {
         if (settings.history) {
           const host: SystemHistory = {
             mark: () => ask({ kind: "history-mark" }, WriterHistoryMarkSchema),
-            since: (mark, roots, options) => ask({ kind: "history-since", mark, roots: [...roots], options: options ? { ignore: options.ignore ? [...options.ignore] : undefined, exclude: options.exclude ? [...options.exclude] : undefined } : undefined }, WriterHistorySchema),
+            since: (mark, roots, options) => ask({ kind: "history-since", mark, roots: [...roots], options: options ? { exclude: options.exclude ? [...options.exclude] : undefined } : undefined }, WriterHistorySchema),
           }
           const own = () => state.watcher?.history() ?? host
           ports.history = { mark: () => own().mark(), since: (...asked) => own().since(...asked) }

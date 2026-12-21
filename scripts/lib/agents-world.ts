@@ -28,6 +28,8 @@ import { NO_NATIVE_PROMPT_IDENTITY } from "@mako/host/contracts/native-prompt-id
 import type { ProcessReads } from "@mako/host/conversations/agent-runs"
 import { Agents, ROOM_WATCH_JOB, type AgentsDeps } from "@mako/host/conversations/agents"
 import { Apexes } from "@mako/host/conversations/apexes"
+import { LeadNotes } from "@mako/host/conversations/lead-notes"
+import { withoutShared } from "@mako/host/contracts/shared-notes"
 import { continueOn, type ContinueOn } from "@mako/host/conversations/continue-on"
 import { carriedTuning } from "@mako/host/harnesses/harness-models"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
@@ -76,6 +78,7 @@ export interface ScriptedTurn {
   world: AgentsWorld
   conversation: string
   harness: string
+  /** What it was asked, without what Mako says of its lead's other Fins (`sharedBlock`), whose words another script may look for; `prompts` has it whole. */
   text: string
   /** Its Session, the caller its tools speak for. */
   caller: AgentCaller
@@ -571,6 +574,7 @@ export class AgentsWorld {
       ...(this.options.standing && { standing: this.options.standing }),
       ...(this.options.price && { price: this.options.price }),
       archived: (conversation) => this.archived.has(conversation),
+      notes: new LeadNotes(join(this.root, "user")),
     }
     const agents = new Agents(deps)
     this.agents = agents
@@ -871,7 +875,7 @@ export class AgentsWorld {
         const emit = this.emits.get(binding) ?? ((event: LiveDriverEvent) => this.live.observe(event))
         emit({ type: "live-session", session: { ...session, status: "running", nativeRunId: `run-${this.prompts.length}` } })
         const turn = (async () => {
-          const reply = await this.options.script({ world: this, conversation: id, harness, text, caller: this.caller(id) })
+          const reply = await this.options.script({ world: this, conversation: id, harness, text: withoutShared(text), caller: this.caller(id) })
           const end = this.ends.get(id) ?? {}
           this.ends.delete(id)
           emit({ type: "live-update", id: binding, update: { kind: "text", text: reply } })

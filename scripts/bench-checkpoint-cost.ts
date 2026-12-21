@@ -84,7 +84,7 @@ try {
     since: async (mark: HistoryMark, roots: readonly string[], options?: HistoryOptions) => {
       const inside = (path: string, folder: string) => path === folder || path.startsWith(`${folder}/`)
       const changed = heard.filter((change) => change.at > Number(mark.id) && roots.some((each) => inside(change.path, each)) && !options?.exclude?.some((folder) => inside(change.path, folder)))
-      return { paths: [...new Set(changed.map((change) => change.path))], lost: [], ignored: [] }
+      return { paths: [...new Set(changed.map((change) => change.path))], lost: [] }
     },
   }
   let writing = true
