@@ -948,22 +948,46 @@ async function finClockAside(): Promise<void> {
   console.log("clocks: a Fin whose device's clock was a year ahead, then a year behind, closed six hours after its Apex's device heard its result, by that device's clock")
 }
 
-/** A stopped Fin's record isn't brought back by its post: only one that ended as finished, or lapsed, is. */
+/**
+ * A stopped Fin says nothing more: its own device refuses a report made after the stop, keeping and posting none of it.
+ * Nor does a post bring its record back, which only one that ended as finished, or lapsed, does: a report it made
+ * before the stop, which the account had asked to wait, is still posted after it, and the account refuses it.
+ */
 async function stoppedNotBack(): Promise<void> {
-  const world = await placed()
-  const { account, mac, studio, apex, child, report } = world
+  const after = await placed()
   try {
+    const { account, mac, studio, apex, child } = after
     await until("the Fin's record", () => recorded(mac, child))
     const stopped = await mac.world.agents.stop(apex.caller, { child: "sidebar", reason: "not needed" })
     assert.ok(!("refused" in stopped), JSON.stringify(stopped))
     await until("the record's end", () => account.gateway.treeEdges().length === 0 && !recorded(mac, child))
-    assert.deepEqual(account.asks.at(-1)?.ask, { ask: "end", op: world.there.op, why: "stopped" }, "ended, saying its Fin was stopped")
+    assert.deepEqual(account.asks.at(-1)?.ask, { ask: "end", op: after.there.op, why: "stopped" }, "ended, saying its Fin was stopped")
+    await until("the Fin's device to hear the stop", () => studio.world.store.edges().of(child)?.closedAt !== undefined)
+    const kept = studio.world.store.reportsOf(child).length, posts = account.posts.length, calls = direct(account, studio)
+    const late = await studio.world.agents.report(studio.world.caller(after.conversationOf(child)), { status: "done", summary: "Said after the stop.", question: "Decide late?", clientKey: "late" })
+    assert.equal("refused" in late && late.refused, "stale-owner", `a stopped Fin's report is refused where it's made: ${JSON.stringify(late)}`)
+    await studio.world.settle()
+    assert.deepEqual([studio.world.store.reportsOf(child).length, account.posts.length, direct(account, studio)], [kept, posts, calls], "and neither kept, posted nor sent")
+    assert.deepEqual(account.gateway.treeEdges(), [], "its record stays ended")
+  } finally { await after.close() }
+
+  const world = await placed()
+  const { account, mac, studio, apex, child, report } = world
+  try {
+    await until("the Fin's record", () => recorded(mac, child))
+    account.refuse.set(child, "rate")
+    await report("early", "Said before the stop.")
+    await until("the account to ask it to wait", () => account.posts.some((post) => post.answer?.admitted === false && post.answer.reason === "rate"))
+    const stopped = await mac.world.agents.stop(apex.caller, { child: "sidebar", reason: "not needed" })
+    assert.ok(!("refused" in stopped), JSON.stringify(stopped))
+    await until("the record's end", () => account.gateway.treeEdges().length === 0 && !recorded(mac, child))
+    assert.equal(undelivered(studio).length, 1, "its report is still kept to post, past its stop")
     mac.offline()
-    await report("late", "Said after the stop.")
+    account.refuse.delete(child)
     await until("the account to refuse it", () => account.posts.some((post) => post.answer?.admitted === false && post.answer.reason === "forbidden"))
     assert.deepEqual(account.gateway.treeEdges(), [], "a stopped Fin's post brings back nothing")
     assert.equal(direct(account, studio) >= 1 || undelivered(studio).length === 1, true, "it waits for its Apex's device itself")
-    console.log("stopped: a stopped Fin's record ended saying so, and its later post brought nothing back at the account")
+    console.log("stopped: a stopped Fin's record ended saying so, its device refused what it said after, and what it had said before brought nothing back at the account")
   } finally { await world.close() }
 }
 
