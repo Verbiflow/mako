@@ -22,6 +22,8 @@ import { atSize, capturedPage, navigate, press, wheelIntoView, withMotion } from
  *   one sheet: the harness's models, the chosen one's effort levels and nothing for a model without, the access as its
  *   last row. A choice made there goes with the next message; an access change the owner refuses says why. A flick
  *   down closes it.
+ * - A large file attached is on its way at once, and Send holds the message with it: it says when the computer is off or
+ *   full, one failed file is tried again alone, and the message goes once it's there. Taken back, both are in the field.
  *
  * Screenshots go to the printed directory, or to the directory given as the first argument; `--port` serves the page
  * on that port (default: any free one).
@@ -325,6 +327,62 @@ async function checkPhone() {
   await window.loadURL("about:blank")
   await page.debugger.sendCommand("Emulation.setDeviceMetricsOverride", { width: 393, height: 852, deviceScaleFactor: 3, mobile: true })
   await page.debugger.sendCommand("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 })
+
+  /** 10. A large file: on its way from the pick, held with its message, refused in words, tried again, taken back. */
+  async function checkFiles() {
+    await phone("dark")
+    const receiving = (change) => evaluate(`window.phoneCheck.receiving(${JSON.stringify(change)}), true`)
+    const pick = (name, bytes) => evaluate(`(() => {
+      const input = document.querySelector('.web-composer input[type=file]')
+      const carried = new DataTransfer()
+      carried.items.add(new File([crypto.getRandomValues(new Uint8Array(65536)), new Uint8Array(${bytes})], ${JSON.stringify(name)}, { type: 'video/quicktime' }))
+      input.files = carried.files
+      input.dispatchEvent(new Event('change', { bubbles: true }))
+      return true
+    })()`)
+    const words = (part) => until(`(document.querySelector('[data-files-words]')?.textContent ?? '').includes(${JSON.stringify(part)})`, `the held message says ${part}`)
+    const tap = async (selector) => hold(await centre(selector), { held: 4 })
+    const write = async (text) => {
+      await evaluate("document.querySelector('.web-composer-input').focus(), true")
+      await typeText(text)
+    }
+    await receiving({ pieceMs: 250 })
+    await pick("clip.mov", 24 * 1024 * 1024)
+    await until(`document.querySelector('.web-composer [data-file="clip.mov"] [data-standing="sending"], .web-composer [data-file="clip.mov"][data-standing="sending"]')`, "the file on its way before Send")
+    await write("What goes wrong here?")
+    await capture("file-attached-iphone-dark.png")
+    await tap(".web-composer [data-send-action]")
+    await until("document.querySelector('[data-held-message]') && document.querySelector('.web-composer-input').value === ''", "Send takes the message from the field at once")
+    await words("Sending")
+    assert.equal(await evaluate("window.phoneCheck.sent.length"), 0, "nothing goes before its file")
+    await capture("file-held-iphone-dark.png")
+    await receiving({ off: true })
+    await words("Studio")
+    await words("come back")
+    await receiving({ off: false, refuse: "This computer needs more space" })
+    await until("document.querySelector('[data-held-message] [data-standing=\"failed\"]')", "a full disk fails the file")
+    const again = await box('[data-held-message] button[aria-label^="Try "]')
+    assert.ok(again.width >= 44 && again.height >= 44, `Try again is a finger's size: ${JSON.stringify(again)}`)
+    await capture("file-failed-iphone-dark.png")
+    await receiving({ refuse: "", pieceMs: 2 })
+    await tap('[data-held-message] button[aria-label^="Try "]')
+    await until("window.phoneCheck.sent.length === 1 && !document.querySelector('[data-held-message]')", "tried again, the message goes")
+    const [sent] = await evaluate("window.phoneCheck.sent")
+    assert.deepEqual({ text: sent.text, files: sent.files.length }, { text: "What goes wrong here?", files: 1 })
+    await receiving({ pieceMs: 400 })
+    await pick("again.mov", 12 * 1024 * 1024)
+    await write("Once more")
+    await tap(".web-composer [data-send-action]")
+    await until("document.querySelector('[data-held-message]')", "held again")
+    await settled()
+    await tap('button[aria-label="Take this message back"]')
+    await until("document.querySelector('.web-composer-input').value === 'Once more' && document.querySelectorAll('.web-composer .web-attachment').length === 1 && !document.querySelector('[data-held-message]')", "words and file back in the field")
+    assert.equal(await evaluate("window.phoneCheck.sent.length"), 1, "taken back, it never went")
+    await tap('button[aria-label="Remove again.mov"]')
+    await until("!document.querySelector('.web-composer .web-attachment')", "the file taken out")
+    console.log("Files: on their way from the pick, held with the message, refused in words, tried again and taken back")
+  }
+
   try {
     await phone("dark")
     assert.equal(await evaluate("matchMedia('(pointer: coarse)').matches"), true, "the page reads as under a finger")
@@ -487,6 +545,7 @@ async function checkPhone() {
 
     await checkSettings()
     await checkFold()
+    await checkFiles()
   } finally {
     clearTimeout(watchdog)
   }
