@@ -557,7 +557,7 @@ remains, the turn can finish normally. An explicit result still counts.
 
 ### Recovering a start or a decision
 
-A call with no `clientKey` isn't refused: Mako makes one (`keylessCall`), the same for the same words within two
+A call with no `clientKey` isn't refused: Mako makes one (`KeylessCalls`), the same for the same words within two
 minutes, so a retry is one call and a message repeated later is a new one. Devin's models left it out of 21 of 81 calls.
 
 If a start's reply is lost, call `agents_read` with `child: "start:<clientKey>"` from the Session

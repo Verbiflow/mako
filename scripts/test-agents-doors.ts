@@ -18,7 +18,7 @@ import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
 import { hostCallReplay } from "@mako/host/contracts/host-call-policy"
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import { AgentAnswerSchema, declareAgentMethods, registerAgentTools, type AgentAnswer } from "@mako/host/conversations/agent-tools"
-import { keylessCall } from "@mako/host/conversations/keyless-calls"
+import { KeylessCalls } from "@mako/host/conversations/keyless-calls"
 import { compactAnswer } from "@mako/host/conversations/agent-tool-compact"
 import { HostMethods } from "@mako/host/transport/methods"
 import { startWebHost } from "@mako/host/transport/server"
@@ -279,9 +279,10 @@ try {
 
   // A call with no key, as Devin's models often make, isn't refused: Mako makes one, the same for a retry at once.
   const now = Date.now()
-  assert.equal(keylessCall("a", now), keylessCall("a", now + 60_000), "the same call again at once is its retry")
-  assert.notEqual(keylessCall("a", now), keylessCall("b", now))
-  assert.notEqual(keylessCall("a", now), keylessCall("a", now + 180_000), "later it's said again on purpose")
+  const keys = new KeylessCalls()
+  assert.equal(keys.keyFor("a", now), keys.keyFor("a", now + 60_000), "the same call again at once is its retry")
+  assert.notEqual(keys.keyFor("a", now), keys.keyFor("b", now))
+  assert.notEqual(keys.keyFor("a", now), keys.keyFor("a", now + 180_000), "later it's said again on purpose")
   const words = { to: "sidebar", text: "Check the footer too." }
   const wordsSent = await call(thread, "agents_send", words)
   assert.equal(wordsSent.refused, undefined, JSON.stringify(wordsSent))
