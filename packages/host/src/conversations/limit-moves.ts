@@ -35,10 +35,10 @@ interface LimitMovesDeps {
   continueOn: AgentsDeps["continueOn"]
   modes: AgentsDeps["modes"]
   harnessLabel: AgentsDeps["harnessLabel"]
-  /** By Apex, the moves of its Fins its next digest says, once (`Agents.movedNotes`). */
-  movedNotes: Map<string, string[]>
-  /** Each Fin's entry as its tree last heard it (`Agents.entries`): dropped when its limit notice changes. */
-  entries: Map<string, NativeAgent>
+  /** One more line for an Apex's next digest, said once (`Agents.movedNote`). */
+  movedNote(apex: string, line: string): void
+  /** A Fin's entry is read again (`Agents.entryStale`): its limit notice changed. */
+  entryStale(child: string): void
   inTurn(conversation: string): boolean
   conversationOf(thread: string): string | undefined
   frontOf(thread: string, started: string): string | undefined
@@ -255,7 +255,7 @@ export class LimitMoves {
       moved = store.finishFinMove(thread, this.deps.generation, { visited: [placeKey(place), stepKey(step)] })
       // The way back, offered once the place it left has room: at its reset, or at the first reading with room.
       this.keepBack(thread, { harness, ...(step.why === "account" && from && { account: from.name }), ...(model && { model }), words: backWords(step, harness, from, label), to: stepKey(step), until: until ?? now })
-      if (edge) this.deps.movedNotes.set(edge.parent, [...(this.deps.movedNotes.get(edge.parent) ?? []), `"${edge.name}" ${line.charAt(0).toLowerCase()}${line.slice(1)}.`])
+      if (edge) this.deps.movedNote(edge.parent, `"${edge.name}" ${line.charAt(0).toLowerCase()}${line.slice(1)}.`)
       // Its Apex's transcript says it too, where the person reads the Shiver, as a line of its own.
       const apexConversation = edge && this.deps.frontOf(edge.parent, edge.parentSession)
       if (edge && apexConversation) {
@@ -397,7 +397,7 @@ export class LimitMoves {
   noticeChanged(edge: ThreadParent | undefined): void {
     this.deps.asksMoved(edge)
     if (!edge) return
-    this.deps.entries.delete(edge.child)
+    this.deps.entryStale(edge.child)
     this.deps.forget(edge.parent)
     this.deps.childMoved(edge, false)
   }
@@ -674,7 +674,7 @@ export class LimitMoves {
       this.deps.live.recordNote(conversation, `Back on ${back.words}`, "you moved it back: it has room again", true)
       if (edge) {
         const rerouted = store.rerouteEdge(edge.child, undefined) ?? edge
-        this.deps.movedNotes.set(edge.parent, [...(this.deps.movedNotes.get(edge.parent) ?? []), `"${edge.name}" is back on ${back.words}: it has room again.`])
+        this.deps.movedNote(edge.parent, `"${edge.name}" is back on ${back.words}: it has room again.`)
         this.deps.forget(edge.parent)
         this.deps.childMoved(rerouted, false)
       }
