@@ -275,6 +275,26 @@ const cases = {
     refused(await wait(thread, { description: "No job", on: [{ job: "11111111-1111-4111-8111-111111111111" }] }))
     assert.equal(count("bounds"), 0)
   },
+  "a time guessed for the harness's own command ends as that command wakes its agent": async () => {
+    const own = (thread: Thread, kind: "working" | "completed") =>
+      world.live.observe({ type: "live-agent", id: thread.conversation, agent: { nativeId: "own-tests", title: "npm test", work: "command", background: true, stoppable: true, state: { kind } } })
+    const starts = (thread: Thread, status: "running" | "ready") =>
+      world.live.observe({ type: "live-session", session: { ...world.live.snapshot(thread.conversation)!.session, status } })
+    const armedAfterOwnTurn = async (input: Omit<TurnWaitInput, "action">, ends = true) => {
+      const thread = await threadAt("full")
+      own(thread, "working")
+      const armed = outcome(await wait(thread, input), "armed")
+      if (ends) own(thread, "completed")
+      starts(thread, "running")
+      const stands = world.store.armedTurnWaitOf(thread.conversation)?.id === armed.wait
+      starts(thread, "ready")
+      return stands
+    }
+    assert.equal(await armedAfterOwnTurn({ description: "Waiting for the tests", seconds: 300 }), false, "one finished command, one wake")
+    assert.equal(await armedAfterOwnTurn({ description: "Waiting for the tests", seconds: 300 }, false), true, "it still runs, so something else woke the agent")
+    assert.equal(await armedAfterOwnTurn({ description: "Until tomorrow morning", seconds: 300 }), true, "a time that names no work")
+    assert.equal(await armedAfterOwnTurn({ description: "Waiting for the tests", on: [{ passes: step([`until ${at("own-never")}`]) }] }), true, "something of its own to wait on")
+  },
   "a command and a condition on another device": async () => {
     if (windows) return
     const thread = await threadAt("full")

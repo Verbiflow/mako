@@ -187,7 +187,7 @@ import { conversationBuckets, harnessRow, spendByRole, spendOf, statusAnswer, th
 import { signInPause, signInResuming } from "../contracts/sign-in-hold.js"
 import { deviceRoomWhy, FIN_LIMIT, finPolicyNote, placeFull, roleRule, roleRuleLines, type RoleRuleLines, type CloudFinLimits, type DeviceParts, type DeviceRoom, type FinPlaceLimit, FinTuningSourceSchema, finTuningLine, finTuningWords, resolveFinTuning, type FinTuningWords, type FinPolicy, type FinRule, type FinTarget, type FinTuningSource, type RunOut } from "../contracts/fin-tuning.js"
 import { cloneableMembers, cloneableRemote, PlaceProjectSchema, unclonableLine, type FolderSource, type PlaceProject } from "../contracts/place-checkout.js"
-import { AFTER_LIMIT, ASK_OPTIONS, ChildStateSchema, SET_ASIDE_LIMIT, type FinAsk, type NativeAgent, type SetAsideAsk } from "../contracts/native-agents.js"
+import { AFTER_LIMIT, ASK_OPTIONS, ChildStateSchema, isBackgroundProcess, SET_ASIDE_LIMIT, type FinAsk, type NativeAgent, type SetAsideAsk } from "../contracts/native-agents.js"
 import { backgroundWorkText, HELD_WORK_CEILING_MS, pendingWake, providerHolds, staleWork, WAKE_GRACE_MS } from "../contracts/background-work.js"
 import type { PendingAsk } from "../contracts/live-questions.js"
 import { RESTART_RETIRED_MOVE, type ContextTransfer } from "../contracts/conversation-control.js"
@@ -5637,6 +5637,20 @@ export class Agents implements AgentOperations, ConversationChildren {
     return await this.deps.watchDeviceAsk(conversation, item.device, item.ask, (words) => {
       this.turnWaits.metWhere((each, wait) => wait.conversation === conversation && each.kind === "device" && each.device === item.device && each.ask === item.ask, words)
     }).catch(() => false)
+  }
+
+  /**
+   * A conversation's turn began. One its harness began itself, on a background command that ended since its agent armed
+   * a wait on a time alone for such work ("Waiting for the tests"), is what that wait guessed at: the wait ends, so one
+   * finished command wakes its agent once. A time that names no work stays, and so does a wait on something of its own.
+   */
+  turnStarted(conversation: string): void {
+    const held = this.deps.live.held(conversation)
+    if (!held || turnOf(held.requests) !== undefined) return
+    const wait = this.store()?.armedTurnWaitOf(conversation)
+    if (!wait || wait.items.length || wait.armedBy !== undefined || !guessesWork(wait.description)) return
+    if (!held.nativeAgents?.agents.some((agent) => isBackgroundProcess(agent) && (agent.settledAt ?? 0) >= wait.createdAt)) return
+    this.turnWaits.cancel(wait.id, "replaced")
   }
 
   /** What the armed waits wait on that this host watches itself, watched again as it starts: its end was the last host's to hear. */

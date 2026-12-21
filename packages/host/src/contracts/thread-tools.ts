@@ -624,7 +624,7 @@ export const AFTER_WAIT = {
   alreadyDone: "Everything it names is done already: go on in this turn.",
   asked: "Asked the person to allow it: nothing has run. End your turn: once they allow it, Mako runs it and wakes you when it's over, and it tells you if they don't.",
   /** A wait on a time alone, whose words name something that ends by itself: the guess it makes needless, next time. */
-  guessed: "End your turn now: Mako wakes this Thread at that time. If it's a command or something you could check, wait on that instead of a guessed time: on: [{run: \"npm test\"}] starts it and wakes you as it ends, and {passes: \"test -f done\"} once a script exits 0.",
+  guessed: "End your turn now: Mako wakes this Thread at that time, or your harness does sooner if a command it runs in the background ends, which ends this wait too. If it's a command or something you could check, wait on that instead of a guessed time: on: [{run: \"npm test\"}] starts it and wakes you as it ends, and {passes: \"test -f done\"} once a script exits 0.",
 } as const
 
 /** Words of a wait on a time alone that say it guesses when a command, a build or a job will be over. */

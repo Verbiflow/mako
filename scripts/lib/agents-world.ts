@@ -436,6 +436,7 @@ export class AgentsWorld {
       threads: this.store,
       agents: () => this.agents,
       settled: (id) => this.agents?.moved(id),
+      turnStarted: (id) => this.agents?.turnStarted(id),
       ...(this.options.restoreWorktree && { restoreWorktree: (id: string, cwd: string) => (existsSync(cwd) ? undefined : this.options.restoreWorktree?.(id, cwd)?.then(() => undefined)) }),
       autoContinueDelayMs: this.options.autoContinueDelayMs ?? 10,
       ...(this.options.conversationMemory && { conversationMemory: this.options.conversationMemory }),

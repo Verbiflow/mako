@@ -605,6 +605,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     turnStarted: (id) => {
       pullRequestCredit.turnStarted(id)
       deps.turnStarted?.(id)
+      agents?.turnStarted(id)
     },
     steered: (id, steer) => deps.steered?.(id, steer),
     turnEnded: (id, cwd) => {
