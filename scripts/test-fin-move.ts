@@ -589,7 +589,7 @@ async function reviewed(): Promise<void> {
     let reading = false
     let release = () => {}
     const gate = new Promise<void>((done) => { release = done })
-    Object.assign(f.world.agents, { tuningOf: async () => {
+    Object.assign(f.world.agents["models"], { tuningOf: async () => {
       reading = true
       await gate
       return { source: "harness" }

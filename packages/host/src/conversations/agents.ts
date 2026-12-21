@@ -25,15 +25,15 @@ import { FinRequirementsSchema } from "../contracts/fin-requirements.js"
 import { MergeChecks, sameRequirements } from "./fin-requirements.js"
 import type { MoveTree, TreePlace } from "@mako/protocol/moves"
 import { accessModeId, type AccessTier } from "../contracts/access.js"
-import { type AskAside, type AsideReason, childAccess, reportAsk, reportSubject, unwrapReviewed, unwrapReviewedNote, ruleWords, childMode, decisionOn, decisionWords, pullKey, pullRef, modeWithin, waitingStateWords, waitingWords, WAITING_ON_LIMIT, type Brief, type ChildRole, type WaitingOn, PlaceSchema, ORCHESTRATION_VERSION, ReportSchema, type AgentsCancelInput, type AgentsCancelled, type AgentsCapabilities, type AgentsNoticed, type AgentsNoticeCall, type ApexMailAcked, type ApexMailCall, type AgentsNoticeFrom, type AgentsNoticeInput, type AgentsPlaced, type AgentsPlaceInput, type CarriedFile, PlacedRulesSchema, type PlacedRules, type ApexCaller, type ApexFinRelayed, type ApexCloudFinRelayed, type Placed, type PlaceTarget, reportPhase, reportWord, reportRoute, LEAD_ROLE, SHIVER_WORD, STARTED_IT, FIN_WORD, type AgentCaller, type AgentRefused, type AgentsDiagnostics, type AgentsDirected, type AgentsDirectInput, type AgentsRedirected, type AgentsRedirectInput, type ApexSentBack, type AgentsRespondInput, type ChildStart, type FinDeliver, type FinDelivery, type ChildState, queuedWords, quietProgress, awaitedAnew, othersOnly, type Report, type FinDeparture, RemoteParentSchema, type ThreadParent, ThreadParentSchema, closedFinished, edgeStopped, FINISHED_CLOSE } from "../contracts/agents.js"
+import { type AskAside, type AsideReason, childAccess, reportAsk, reportSubject, unwrapReviewed, unwrapReviewedNote, ruleWords, childMode, decisionOn, decisionWords, pullKey, pullRef, waitingStateWords, waitingWords, WAITING_ON_LIMIT, type Brief, type ChildRole, type WaitingOn, PlaceSchema, ORCHESTRATION_VERSION, ReportSchema, type AgentsCancelInput, type AgentsCancelled, type AgentsCapabilities, type AgentsNoticed, type AgentsNoticeCall, type ApexMailAcked, type ApexMailCall, type AgentsNoticeFrom, type AgentsNoticeInput, type AgentsPlaced, type AgentsPlaceInput, type CarriedFile, PlacedRulesSchema, type PlacedRules, type ApexCaller, type ApexFinRelayed, type ApexCloudFinRelayed, type Placed, type PlaceTarget, reportPhase, reportWord, reportRoute, LEAD_ROLE, SHIVER_WORD, STARTED_IT, FIN_WORD, type AgentCaller, type AgentRefused, type AgentsDiagnostics, type AgentsDirected, type AgentsDirectInput, type AgentsRedirected, type AgentsRedirectInput, type ApexSentBack, type AgentsRespondInput, type ChildStart, type FinDeliver, type FinDelivery, type ChildState, queuedWords, quietProgress, awaitedAnew, othersOnly, type Report, type FinDeparture, RemoteParentSchema, type ThreadParent, ThreadParentSchema, closedFinished, edgeStopped, FINISHED_CLOSE } from "../contracts/agents.js"
 import { variablesCause } from "../contracts/ask-causes.js"
 import { agentWords, answerText, capitalized, COLLIDE_FILES, collisionLine, mergeDecisionPacket, FOCUS_MS, isBrief, apexAsk, briefText, askWords, CHILD_GROUPS, childGroup, childLine, childStateOf, finName, FIN_REPORT_ASK, FIN_STOP_ASK, HANDED_OVER_NOTE, membershipLine, openAsk, type OpenAsk, PASSED_ON_NOTE, passedOn, personsApproval, personsOwn, QUIET_MS, quietLine, rollup, stoodFor, YOUR_LEAD } from "../contracts/children.js"
 import { KeyedAdmission } from "../base/keyed-admission.js"
 import { FinRestarts } from "./fin-restarts.js"
 import { hostCallSchema } from "../contracts/host-call-inputs.js"
-import { resetWords, type BillingRoute, type HarnessLimit, type HarnessStanding } from "../contracts/account-usage.js"
+import type { BillingRoute, HarnessStanding } from "../contracts/account-usage.js"
 import { conversationBuckets, harnessRow, spendByRole, spendOf, statusAnswer, threadSpendOf, type SpendBucket, type StatusFinFacts, type TreeThreadSpend } from "./agent-status.js"
-import { finPolicyNote, freesAsOneEnds, roleRule, roleRuleLines, type RoleRuleLines, finTuningLine, finTuningWords, resolveFinTuning, type FinPolicy, type FinRule, type FinTarget } from "../contracts/fin-tuning.js"
+import { freesAsOneEnds, roleRuleLines, type RoleRuleLines, finTuningLine } from "../contracts/fin-tuning.js"
 import { cloneableMembers, cloneableRemote, PlaceProjectSchema, unclonableLine, type FolderSource, type PlaceProject } from "../contracts/place-checkout.js"
 import { AFTER_LIMIT, ASK_OPTIONS, ChildStateSchema, isBackgroundProcess, type FinAsk, type NativeAgent } from "../contracts/native-agents.js"
 import { heldWork, HELD_WORK_CEILING_MS, pendingWake, providerHolds, staleWork, WAKE_GRACE_MS } from "../contracts/background-work.js"
@@ -98,7 +98,7 @@ import { PollAnswers, type PollReading, turnOf } from "../base/poll-answers.js"
 import { AFTER_LIST, AFTER_READ, AFTER_WAIT_TIMEOUT, FINS_WAKE, unchangedNext } from "../contracts/poll-words.js"
 import type { Apexes } from "./apexes.js"
 import { apexDescription, descriptionParts, type ApexStandingLines, type ApexStart } from "../contracts/apexes.js"
-import type { AgentsDeps, Delivered, FinChoices, OtherApexRef } from "./agent-deps.js"
+import type { AgentsDeps, Delivered, OtherApexRef } from "./agent-deps.js"
 import { type Apex, type CloudAway, HERE, parseQueued, placeOf, type QueuedStart, startRecord, type StartRecord, type Tuned } from "./queued-starts.js"
 import { answeredBy, answeredTurns, cutBrief, handedOver, isTurnWaitNote, madePaused, makoSent, pausedForFin, sentAs, settingsIn, type SteerDelivered, takenAs, TURN_WAIT_ACTOR } from "./fin-requests.js"
 import { type Answerer, APEX_ANSWER_MS, CUT_CONTINUE, CUT_OPTIONS, CUT_STOP, cutOf, cutReportId, nativeAsk, passedId, permissionAnswer, personOnly, personsId, sameWords } from "./fin-asks.js"
@@ -111,6 +111,7 @@ import { FinNotes } from "./fin-notes.js"
 import { asHost, NO_CLOUD_FILES, olderForFiles, ThreadReach } from "./thread-reach.js"
 import { FinRoom } from "./fin-room.js"
 import { HELD_PREFIX, StartQueue } from "./start-queue.js"
+import { FinModels, type Ruled } from "./fin-models.js"
 
 /** The standing line of the person's rules for where each Fin runs (`finPolicyNote`), among Mako's note's. */
 export const FIN_ROUTING_LINE = "fin-routing"
@@ -127,8 +128,6 @@ const ASKS_KEPT_MS = 1_000
  * (`progressOnly`): the pace the account's report already gives a Fin's step (`FINS_COALESCE_MS`).
  */
 export const PROGRESS_MS = 250
-/** How long a start waits to read whether a harness's account is at its limit before taking it as having room. */
-const LIMIT_READ_MS = 3_000
 /**
  * A Fin's turn that ended on progress, with nothing it waits on that will wake it, in the words of its report
  * (`Report.unfinished`), which every surface heads "ended without a result": its last words lead, the whole reply follows.
@@ -219,13 +218,6 @@ interface Crossing {
 /** What a start placed elsewhere says beside its answer: the harness the cloud took in place of the one it inherited. */
 interface StartNote {
   note?: string
-}
-
-/** The person's rule a spawn follows, or their choice for work no rule fits: where it sends the Fin, and its words. */
-interface Ruled {
-  target: FinTarget
-  who: string
-  rule: { n?: number; when: string }
 }
 
 /**
@@ -512,6 +504,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   private readonly reach: ThreadReach
   private readonly room: FinRoom
   private readonly queue: StartQueue
+  private readonly models: FinModels
 
   constructor(deps: AgentsDeps) {
     this.deps = deps
@@ -565,7 +558,7 @@ export class Agents implements AgentOperations, ConversationChildren {
         harnesses: () => deps.harnesses(),
         fits: (harness, tier) => childMode(deps.modes(harness), tier) !== undefined,
         signedIn: async (harness, cwd) => !cwd || ((await deps.finChoices?.(harness, cwd))?.models.length ?? 0) > 0,
-        spent: async (harness) => (await this.limitOf(harness)) !== undefined,
+        spent: async (harness) => (await this.models.limitOf(harness)) !== undefined,
       }),
       continueOn: deps.continueOn,
       modes: deps.modes,
@@ -578,8 +571,8 @@ export class Agents implements AgentOperations, ConversationChildren {
       rootOf: (thread) => this.index.rootOf(thread),
       settingsOf: (conversation) => this.states.settingsOf(conversation),
       tierOfConversation: (conversation) => this.states.tierOfConversation(conversation),
-      tuningOf: (apex, harness, input) => this.tuningOf(apex, harness, input),
-      limitOf: (harness) => this.limitOf(harness),
+      tuningOf: (apex, harness, input) => this.models.tuningOf(apex, harness, input),
+      limitOf: (harness) => this.models.limitOf(harness),
       forget: (thread) => this.rows.forget(thread),
       childMoved: (edge, progressOnly) => this.rows.childMoved(edge, progressOnly),
       asksMoved: (edge) => this.asksMoved(edge),
@@ -919,6 +912,10 @@ export class Agents implements AgentOperations, ConversationChildren {
         queuedAway: (op) => this.queuedAway(op),
         launch: (op, queued, start) => this.launch(op, queued, start),
       },
+    })
+    this.models = new FinModels({
+      ...shared,
+      callers: this.callers,
     })
   }
 
@@ -1584,7 +1581,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     // The layers (`Apexes.standing`): each said once and again when it changes; nothing at all for one with none.
     // The person's rules for where each Fin runs go the same way: the journal keeps what a transcript heard, so a
     // restart doesn't say them again and a compaction or rewind does.
-    const routing = this.policyLines().join("\n")
+    const routing = this.models.policyLines().join("\n")
     // The turn about to start: past the budget, its words choose which lessons it reads (`RuleReading.words`).
     const words = (requests.find((request) => request.status === "dispatching") ?? requests.at(-1))?.text
     const layered = { ...this.apexes?.standing(conversation, read, words), ...(routing || read.has(FIN_ROUTING_LINE)) && { [FIN_ROUTING_LINE]: routing || NO_FIN_ROUTING } }
@@ -1622,18 +1619,6 @@ export class Agents implements AgentOperations, ConversationChildren {
     return forFins || apexFins || roleRules?.length
       ? { rules: { ...(forFins && { forFins }), ...(apexFins && { apexFins }), ...(roleRules?.length && { roleRules }) } }
       : {}
-  }
-
-  /**
-   * The person's rule for a Fin's role (`roleRule`), with its number: this device's rules, else the ones that reached
-   * this Apex when it was placed here (a cloud machine keeps none), which have no number here.
-   */
-  private roleRuleOf(apex: Apex, role: ChildRole | undefined, policy: FinPolicy | undefined): { rule: FinRule; n?: number } | undefined {
-    const own = roleRule(policy, role)
-    if (own) return own
-    const placed = this.store()?.edges().of(apex.thread)?.remote?.rules?.roleRules
-    const rule = role ? placed?.find((each) => each.role === role) : undefined
-    return rule && { rule }
   }
 
   /**
@@ -1690,18 +1675,6 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (left === undefined || this.nearTold.has(conversation)) return undefined
     this.nearTold.add(conversation)
     return contextLine(left)
-  }
-
-  /** The person's rules as an Apex reads them, each target in its catalog's words. */
-  private policyLines(): string[] {
-    const policy = this.deps.finPolicy?.()
-    if (!policy) return []
-    return finPolicyNote(policy, (target) => {
-      const label = this.deps.harnessLabel(target.harness)
-      const catalog = this.deps.catalogOf?.(target.harness)
-      const words = catalog && target.settings ? finTuningWords(catalog, target.settings) : undefined
-      return words ? `${label} · ${finTuningLine(words)}` : target.settings?.model ? `${label} · ${target.settings.model}` : `${label}, on the model the person uses there`
-    })
   }
 
   /**
@@ -2405,7 +2378,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       return refuse(op, "unknown-rule", policy?.rules.length
         ? `The person has ${policy.rules.length} rule${policy.rules.length === 1 ? "" : "s"}, so there's no rule ${input.rule}: ${policy.rules.map((rule, index) => `${index + 1}. ${rule.when}`).join(" ")}`
         : "The person has no rules for Fins: leave rule out.")
-    const byRole = followed || input.harness !== undefined || input.model !== undefined ? undefined : this.roleRuleOf(apex, input.role, policy)
+    const byRole = followed || input.harness !== undefined || input.model !== undefined ? undefined : this.models.roleRuleOf(apex, input.role, policy)
     const otherwise = !followed && !byRole && input.harness === undefined && input.model === undefined ? policy?.otherwise : undefined
     const ruled: Ruled | undefined = followed
       ? { target: followed.target, who: `Your rule ${input.rule}`, rule: { n: input.rule!, when: followed.when } }
@@ -2428,17 +2401,17 @@ export class Agents implements AgentOperations, ConversationChildren {
     const own = this.states.tierOf(apex)
     const allowed = childAccess(own, input.access)
     if (!allowed) return refuse(op, "access", `A ${FIN_WORD} runs at most at its lead's access: this Thread is on ${own}, so ${input.access} is refused.`)
-    const fit = await this.fitAccess(apex, asked, allowed, own, input, ruled)
+    const fit = await this.models.fitAccess(apex, asked, allowed, own, input, ruled)
     if ("refused" in fit) return refuse(op, "access", fit.refused)
     // A Fin starts where it was asked, its account at its limit or not: Mako never moves work by itself. One on an
     // account that's out waits for the reset in its tree's notice, where the person's click takes it elsewhere.
     const harness = fit.harness
     const fitted = fit
-    const held = await this.heldStart(harness)
+    const held = await this.models.heldStart(harness)
     const mode = childMode(this.deps.modes(harness), fitted.tier)
     if (!mode) return refuse(op, "access", `${this.deps.harnessLabel(harness)} runs on ${offered(this.deps.modes(harness))}, each above ${fitted.tier}, the most this ${FIN_WORD} may have. Start it on another harness.`)
     const tier = mode.tier
-    const decided: Tuned | { refused: string } = await this.tuningOf(apex, harness, input, ruled)
+    const decided: Tuned | { refused: string } = await this.models.tuningOf(apex, harness, input, ruled)
     if ("refused" in decided) return refuse(op, "unknown-model", decided.refused)
     const note = [cloudNote, fitted.note, held, decided.note].filter(Boolean).join(" ")
     const tuned: Tuned = {
@@ -2551,7 +2524,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const followed = input.rule === undefined ? undefined : policy?.rules[input.rule - 1]
     if (input.rule !== undefined && !followed)
       return refuse(op, "unknown-rule", policy?.rules.length ? `The person has ${policy.rules.length} rule${policy.rules.length === 1 ? "" : "s"}, so there's no rule ${input.rule}.` : "The person has no rules for Fins: leave rule out.")
-    const byRole = followed || input.harness !== undefined || input.model !== undefined ? undefined : this.roleRuleOf(apex, input.role, policy)
+    const byRole = followed || input.harness !== undefined || input.model !== undefined ? undefined : this.models.roleRuleOf(apex, input.role, policy)
     const otherwise = !followed && !byRole && input.harness === undefined && input.model === undefined ? policy?.otherwise : undefined
     const ruled = followed?.target ?? byRole?.rule.target ?? otherwise
     const wanted = input.harness ?? ruled?.harness ?? (apex.conversation ? this.deps.live.session(apex.conversation)?.harness : undefined)
@@ -5803,7 +5776,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       // keeps a record of it, and never to a conversation here.
       ...(apex.away && { remote: { device: apex.away.device, ...(apex.away.conversation && { conversation: apex.away.conversation }), access: apex.away.access, ...(apex.away.records && { account: true as const }), ...(apex.away.rules && { rules: apex.away.rules }) } }),
     }
-    const decided = queued.tuned ?? await this.tuningOf(apex, harness, input)
+    const decided = queued.tuned ?? await this.models.tuningOf(apex, harness, input)
     if ("refused" in decided) return refuse(op, "unknown-model", decided.refused)
     parent.tuned = { source: decided.source, ...(decided.settings?.model && decided.words && { model: decided.settings.model, words: decided.words }), ...(decided.note && { note: decided.note }), ...(decided.rerouted && { rerouted: decided.rerouted }), ...(decided.rule && { rule: decided.rule }) }
     const tuning = decided.settings
@@ -5821,7 +5794,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...(bound && { apiRun: bound }),
       ...(decided.rerouted?.to?.why === "account" && { account: decided.rerouted.to.account }),
       // A lead Fin starts Fins too: it reads the person's rules with its brief.
-      initialRequest: { id: namedUuid(`${op}\nbrief`), ...await this.reach.withContext([briefText(input.brief, name, input.role, edits, apex.away ? apex.away.shared : this.notes.sharedFor(apex, input, true)), ...(input.role === LEAD_ROLE ? [this.policyLines().join("\n")] : []), pictureNote(files)].filter(Boolean).join("\n\n"), attached), attachments: files },
+      initialRequest: { id: namedUuid(`${op}\nbrief`), ...await this.reach.withContext([briefText(input.brief, name, input.role, edits, apex.away ? apex.away.shared : this.notes.sharedFor(apex, input, true)), ...(input.role === LEAD_ROLE ? [this.models.policyLines().join("\n")] : []), pictureNote(files)].filter(Boolean).join("\n\n"), attached), attachments: files },
       title: input.title ?? name,
       modeId: childMode(this.deps.modes(harness), tier)?.id ?? accessModeId(tier),
       ...(tuning && { tuning }),
@@ -5870,109 +5843,6 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.rows.childMoved(edge, false)
     this.notes.noteStart(apex, input, edge.child)
     return this.started(edge, apex, false)
-  }
-
-  /**
-   * What a Fin runs on (`resolveFinTuning`): what the spawn named, held to its
-   * harness's catalog, else what the person uses there. The Apex's own model
-   * counts only on the Apex's harness. Its folder doesn't change the catalog,
-   * so the Apex's is read.
-   */
-  private async tuningOf(apex: Apex, harness: string, input: Pick<AgentsStartInput, "cwd" | "model" | "reasoning" | "fast">, ruled?: Ruled): Promise<Tuned | { refused: string }> {
-    const cwd = input.cwd ?? (apex.conversation ? this.deps.live.session(apex.conversation)?.cwd : undefined)
-    const choices: FinChoices = (cwd && await this.deps.finChoices?.(harness, cwd).catch((error) => {
-      hostWarn("agents", "a Fin's catalog couldn't be read; its choice isn't held to it", { harness, error: errorMessage({ error }) })
-      return undefined
-    })) || { models: [] }
-    // An Apex elsewhere counts as one here does: by its harness and model there, as its placed start said them.
-    const lead = this.callers.leadTuning(apex)
-    const apexSettings = lead?.harness === harness ? lead.settings : undefined
-    const decided = resolveFinTuning({
-      label: this.deps.harnessLabel(harness),
-      models: choices.models,
-      asked: { ...(input.model && { model: input.model }), ...(input.reasoning && { reasoning: input.reasoning }), ...(input.fast !== undefined && { fast: input.fast }) },
-      // A rule's model is for its own harness: one named instead, or a harness at its limit, runs on its own choices.
-      ...(ruled?.target.settings && ruled.target.harness === harness && { rule: { who: ruled.who, settings: ruled.target.settings } }),
-      ...(choices.chosen && { chosen: choices.chosen }),
-      ...(apexSettings && { apex: apexSettings }),
-      ...(choices.used && { used: choices.used }),
-      ...(choices.recommended && { recommended: choices.recommended }),
-    })
-    if ("refused" in decided) return decided
-    const note = decided.notes.join(" ")
-    hostLog("agents", "a Fin's model decided", { harness, source: decided.source, ...(decided.settings?.model && { model: decided.settings.model }), ...(note && { passedOver: true }) })
-    const words = finTuningWords(choices.models, decided.settings)
-    return { ...(decided.settings && { settings: decided.settings }), ...(words && { words }), source: decided.source, ...(note && { note }) }
-  }
-
-  /**
-   * What a Fin's start says when `harness`'s account in use is at its limit: it starts there anyway and waits for the
-   * reset, and its tree's notice offers the person the click to another account, model or harness. Mako never picks
-   * one by itself, at a start or mid-run (`docs/multiple-accounts.md`). Undefined with room, or a limit that can't be
-   * read in `LIMIT_READ_MS`.
-   */
-  private async heldStart(harness: string): Promise<string | undefined> {
-    const limit = await this.limitOf(harness)
-    if (!limit) return undefined
-    const label = this.deps.harnessLabel(harness)
-    const until = limit.until ?? undefined
-    hostLog("agents", "a Fin starts on an account at its limit; it waits for the reset or the person", { harness, ...(until !== undefined && { until }) })
-    const instead = limit.instead ? ` ${limit.instead}, another ${label} account, has room: the person can move it there with one click in its tree's notice.` : " The person can move it with one click in its tree's notice."
-    return `${this.spentWords(harness, limit)}, so this ${FIN_WORD} waits for ${until === undefined ? "room" : "the reset"} before it runs.${instead}`
-  }
-
-  /**
-   * Where a Fin asked on `allowed` runs when `asked` offers no mode at or below
-   * it, as Cursor offers only full: a start that named no harness, model or
-   * rule goes to the person's next harness that offers `allowed`; otherwise,
-   * or with none, it runs on `asked`'s least mode above `allowed` within its
-   * Apex's own access (`modeWithin`). The start's note says which. Refused
-   * only when every mode of the harness is wider than the Apex's own.
-   */
-  private async fitAccess(apex: Apex, asked: string, allowed: AccessTier, own: AccessTier, input: Pick<AgentsStartInput, "cwd" | "harness" | "model">, ruled: Ruled | undefined): Promise<{ harness: string; tier: AccessTier; note?: string } | { refused: string }> {
-    const modes = this.deps.modes(asked)
-    if (childMode(modes, allowed)) return { harness: asked, tier: allowed }
-    const label = this.deps.harnessLabel(asked)
-    const offers = offered(modes)
-    if (input.harness === undefined && input.model === undefined && !ruled) {
-      const next = await this.nextHarness(asked, allowed, input.cwd ?? (apex.conversation ? this.deps.live.session(apex.conversation)?.cwd : undefined))
-      if (next) {
-        hostLog("agents", "a Fin's harness runs above its access; it starts on the next", { from: asked, to: next, access: allowed })
-        return { harness: next, tier: allowed, note: `${label} runs only on ${offers}, above the ${allowed} it was asked on, so it runs on ${this.deps.harnessLabel(next)}, the person's next harness, on ${allowed}.` }
-      }
-    }
-    const wider = modeWithin(modes, allowed, own)
-    if (wider) {
-      hostLog("agents", "a Fin's harness runs above its access; it runs on the harness's nearest", { harness: asked, asked: allowed, access: wider.tier })
-      return { harness: asked, tier: wider.tier, note: `${label} runs only on ${offers}, so it runs on ${wider.tier} rather than the ${allowed} it was asked on, within this Thread's own ${own}.` }
-    }
-    return { refused: `${label} runs on ${offers}, each above ${allowed} and above this Thread's own ${own}, so a ${FIN_WORD} there would have more access than you. Name a harness that runs on ${allowed}, or leave harness out for the person's next one.` }
-  }
-
-  /** The first harness after `from` in the person's order that a Fin at `tier` can run on now. */
-  private async nextHarness(from: string, tier: AccessTier, cwd: string | undefined): Promise<string | undefined> {
-    const live = this.deps.harnesses()
-    const order = (await this.deps.harnessOrder?.().catch(() => undefined)) ?? live
-    for (const harness of [...order, ...live]) {
-      if (harness === from || !live.includes(harness) || !childMode(this.deps.modes(harness), tier)) continue
-      const signedIn = cwd ? ((await this.deps.finChoices?.(harness, cwd).catch(() => undefined))?.models.length ?? 0) > 0 : true
-      if (signedIn && !(await this.limitOf(harness))) return harness
-    }
-    return undefined
-  }
-
-  private async limitOf(harness: string): Promise<HarnessLimit | undefined> {
-    if (!this.deps.limited) return undefined
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const late = new Promise<undefined>((done) => { timer = setTimeout(() => done(undefined), LIMIT_READ_MS) })
-    try {
-      return await Promise.race([this.deps.limited(harness).catch((error) => {
-        hostWarn("agents", "a harness's limit couldn't be read; it's taken as having room", { harness, error: errorMessage({ error }) })
-        return undefined
-      }), late])
-    } finally {
-      clearTimeout(timer)
-    }
   }
 
   /**
@@ -8019,10 +7889,10 @@ export class Agents implements AgentOperations, ConversationChildren {
     // Owned from here, before anything is waited for: a Stop, a stop of the Fin or a turn that comes meanwhile declines it.
     const edges = input.all ? this.store()!.edges().children(apex.thread) : [named].flatMap((edge) => edge ?? [])
     const intents = new Map(edges.map((edge) => [edge.child, this.intentOf(edge)]))
-    const limit = await this.limitOf(input.harness)
+    const limit = await this.models.limitOf(input.harness)
     if (limit) {
       const instead = limit.instead ? ` ${limit.instead}, another ${this.deps.harnessLabel(input.harness)} account, has room: the person can switch to it in Settings › Accounts.` : ""
-      return refuse(op, "limited", `${this.spentWords(input.harness, limit)}, so a ${FIN_WORD} moved there would stop at once.${instead} Name another harness, or move it after the reset.`)
+      return refuse(op, "limited", `${this.models.spentWords(input.harness, limit)}, so a ${FIN_WORD} moved there would stop at once.${instead} Name another harness, or move it after the reset.`)
     }
     if (!input.all) {
       const edge = edges[0]
@@ -8097,11 +7967,11 @@ export class Agents implements AgentOperations, ConversationChildren {
     const own = this.states.tierOf(apex)
     const allowed = childAccess(own, edge.asked.access) ?? own
     const asked = { harness: input.harness, ...(session.cwd && { cwd: session.cwd }) }
-    const fit = await this.fitAccess(apex, input.harness, allowed, own, asked, undefined)
+    const fit = await this.models.fitAccess(apex, input.harness, allowed, own, asked, undefined)
     if ("refused" in fit) return { refused: "access", why: fit.refused }
     const mode = childMode(this.deps.modes(input.harness), fit.tier)
     if (!mode) return { refused: "access", why: `${label} runs on ${offered(this.deps.modes(input.harness))}, each above ${fit.tier}, the most this ${FIN_WORD} may have. Move it to another harness.` }
-    const decided = await this.tuningOf(apex, input.harness, { ...asked, ...(input.model && { model: input.model }), ...(input.reasoning && { reasoning: input.reasoning }), ...(input.fast !== undefined && { fast: input.fast }) })
+    const decided = await this.models.tuningOf(apex, input.harness, { ...asked, ...(input.model && { model: input.model }), ...(input.reasoning && { reasoning: input.reasoning }), ...(input.fast !== undefined && { fast: input.fast }) })
     if ("refused" in decided) return { refused: "unknown-model", why: decided.refused }
     const moveId = namedUuid(`${op}\n${edge.child}`)
     const note = [fit.note, decided.note].filter(Boolean).join(" ")
@@ -8149,7 +8019,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const harness = input.harness
     const label = this.deps.harnessLabel(harness)
     const cwd = this.deps.live.session(conversation)?.cwd
-    const decided = await this.tuningOf(apex, harness, { ...(cwd && { cwd }), ...(input.model && { model: input.model }), ...(input.reasoning && { reasoning: input.reasoning }), ...(input.fast !== undefined && { fast: input.fast }) })
+    const decided = await this.models.tuningOf(apex, harness, { ...(cwd && { cwd }), ...(input.model && { model: input.model }), ...(input.reasoning && { reasoning: input.reasoning }), ...(input.fast !== undefined && { fast: input.fast }) })
     if ("refused" in decided) return { refused: "unknown-model", why: decided.refused }
     if (!decided.settings) return { refused: "unknown-model", why: `${label} offers no model choice to change ${name} to.` }
     const moveId = namedUuid(`${op}\n${edge.child}`)
@@ -8168,12 +8038,6 @@ export class Agents implements AgentOperations, ConversationChildren {
       child: edge.child, name, from: harness, harness, state: "moved", ...(runsOn && { runsOn }), ...(decided.note && { note: decided.note }),
       hears: `${name} stays in its ${label} session and runs on ${runsOn ?? "the new choice"} from its next turn.`,
     }
-  }
-
-  /** A harness's account at its limit, in the words a start's refusal and a move's both say it. */
-  private spentWords(harness: string, limit: HarnessLimit): string {
-    const until = limit.until ?? undefined
-    return `${this.deps.harnessLabel(harness)} is at its limit on ${limit.account}${until === undefined ? "" : ` until ${resetWords(until, this.now())}`}`
   }
 
   /**
