@@ -9341,8 +9341,16 @@ export class Agents implements AgentOperations, ConversationChildren {
     return this.finsWorking(where) + (where === HERE ? (this.deps.lent?.() ?? 0) : 0)
   }
 
+  /**
+   * In the cloud, the account's own count of its machines running is the word, with those of this device's Fins it
+   * hasn't counted yet. A cloud Fin whose machine could no longer confirm it isn't one of them: five whose machines had
+   * long been asleep held five of a plan's eight places here for a week (2026-12-20).
+   */
   private finsWorking(where: string): number {
-    return (this.store()?.edges().all ?? []).filter((edge) => placeOf(edge.asked.place) === where && this.occupies(edge)).length + this.unwritten((launch) => launch.where === where)
+    const cloud = where === "cloud"
+    const at = (this.store()?.edges().all ?? []).filter((edge) => placeOf(edge.asked.place) === where && this.occupies(edge) &&
+      !(cloud && edge.placed && edge.placed.unconfirmedAt === (edge.placed.epoch ?? 1))).length
+    return Math.max(at, cloud ? this.deps.cloudLimits?.().running ?? 0 : 0) + this.unwritten((launch) => launch.where === where)
   }
 
   /** This device's own Fins at work, without what it lends: what its advertisement says its own work holds. */
