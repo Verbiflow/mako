@@ -138,6 +138,7 @@ async function main(): Promise<void> {
   const ports: WriterPorts = {
     context: askContext,
     readBack: result => { void send({ type: "read-back", result }).catch(() => {}) },
+    compacting: on => { void send({ type: "compacting", on }).catch(() => {}) },
     settledThrough: through => { void send({ type: "settled", through }).catch(() => {}) },
     deliveryLagMs: () => state.watcher?.lagMs() ?? state.lag,
     async repository(root) {

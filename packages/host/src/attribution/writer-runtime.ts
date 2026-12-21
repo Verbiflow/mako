@@ -251,7 +251,8 @@ export async function openWriter(settings: WriterSettings, ports: WriterPorts) {
     own: async () => {
       adoptJournal(folder, [...otherFormats(settings.userRoot, folder).map(other => other.journal), join(settings.dataRoot, "attribution", "journal.sqlite"),
         ...(settings.defaultDataRoot && resolve(settings.userRoot) !== resolve(settings.dataRoot) ? [join(settings.defaultDataRoot, "attribution", "journal.sqlite")] : [])])
-      const vacuumed = await vacuumIfSparse(journalFile)
+      ports.compacting?.(true)
+      const vacuumed = await vacuumIfSparse(journalFile).finally(() => ports.compacting?.(false))
       if (!vacuumed.ok) hostWarn("attribution", "the record of changes could not be compacted; it keeps its free pages", { error: vacuumed.error, ms: vacuumed.ms })
       else if (vacuumed.vacuumed) hostLog("attribution", "the record of changes compacted", { before: vacuumed.bytes, after: vacuumed.after, ms: vacuumed.ms })
       return openLocal(folder)

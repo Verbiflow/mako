@@ -5,7 +5,7 @@ import { workerLimits } from "../base/worker-limits.js"
 /** Free pages worth a compaction as the owner opens the journal: at least this many bytes, and this share of the file. */
 const VACUUM_MIN_FREE_BYTES = 256 * 1024 * 1024
 const VACUUM_MIN_FREE_SHARE = 0.25
-const VACUUM_TIMEOUT_MS = 30 * 60_000
+export const VACUUM_TIMEOUT_MS = 30 * 60_000
 
 const VacuumedSchema = z.lazy(() => z.union([
   z.object({ ok: z.literal(true), vacuumed: z.literal(false), bytes: z.number(), freeBytes: z.number(), why: z.string() }),
