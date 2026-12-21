@@ -108,7 +108,7 @@ function hookRoute(call: HookCall, thread: CallThread): CallRoute {
 }
 
 /** A refusal as every hook's answer spells one: `decision: "block"` and PreToolUse's `permissionDecision`. */
-function refusal(reason: string): JsonObject {
+export function gateRefusal(reason: string): JsonObject {
   return { decision: "block", reason, hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny", permissionDecisionReason: reason } }
 }
 
@@ -140,14 +140,14 @@ export function spawnGateRefusal(spawns: NativeSpawnTools | undefined, tool: str
 export function callGateAnswer(event: "pre" | "post" | "before", call: HookCall | undefined, thread: LaunchCalls, conversation: string, notes?: CallNotes, spawns?: NativeSpawnTools): JsonObject {
   if (!call) return {}
   const spawned = event === "post" ? undefined : spawnGateRefusal(spawns, call.tool_name, SpawnArguments.parse(call.tool_input), conversation)
-  if (spawned) return refusal(thread.limit ?? spawned)
+  if (spawned) return gateRefusal(thread.limit ?? spawned)
   // An Apex's own bookkeeping and a tree's talk within itself through Mako's tools ask nobody, whatever the access (`asksNobody`).
   const mako = mcpToolName(call.tool_name ?? "")
   if (!thread.limit && event !== "post" && mako?.server === MAKO_THREAD_SERVER && asksNobody(mako.tool, AskedCallSchema.catch({}).parse(call.tool_input), thread.startRetries)) return { hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "allow" } }
   const route = deliveredRoute(thread, hookRoute(call, thread))
   if (route.kind === "deny" && event !== "post") {
     hostLog("routing", "native call denied", { tool: call.tool_name, conversation, family: route.family, rule: route.rule })
-    return refusal(route.message)
+    return gateRefusal(route.message)
   }
   if (route.kind === "warn" && event !== "pre") {
     const noted = !notes || notes.first(conversation, route.rule)

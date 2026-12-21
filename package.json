@@ -503,6 +503,7 @@
     "test:model-trace-live": "tsx --tsconfig tsconfig.scripts.json scripts/test-model-trace-opencode-live.ts",
     "test:native-routing": "tsx scripts/test-native-routing.ts && tsx scripts/test-mako-layer.ts",
     "test:steer-harness-turn": "tsx --tsconfig tsconfig.scripts.json scripts/test-steer-harness-turn.ts",
+    "test:codex-gate:live": "tsx scripts/test-codex-gate-live.ts",
     "test:native-calls": "tsx scripts/test-native-calls.ts && tsx scripts/test-cursor-shell-folder.ts",
     "test:primer": "tsx scripts/test-primer.ts && tsx scripts/test-instruction-reach.ts && tsx --tsconfig tsconfig.app.json scripts/test-primer-delivery.ts && tsx --tsconfig tsconfig.app.json scripts/test-codex-primer-cadence.ts",
     "test:native-routing-live": "tsx scripts/test-native-routing-live.ts",
