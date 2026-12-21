@@ -10,7 +10,7 @@ import { AgentsWorld, type Script } from "./lib/agents-world.ts"
 
 /**
  * A Fin stacked on another's branch (`workspace.base`) hears once when that branch moves under it: new commits, or a
- * rebase or force-push, read from Git's refs when the base Fin's turn ends (`Agents.baseMoved`). Before this, nothing
+ * rebase or force-push, read from Git's refs when the base Fin's turn ends (`FinDeliveries.baseMoved`). Before this, nothing
  * woke it: no wake on a local branch's move existed (verified on main at the time of the design, and here first).
  */
 

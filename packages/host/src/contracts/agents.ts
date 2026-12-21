@@ -750,7 +750,7 @@ export const ReportSchema = z.lazy(() => z.object({
   supersedes: z.array(z.string().min(1).max(600)).max(8).optional(),
   /** One line it learned that other Fins of its lead need, kept in the lead's shared notes (`contracts/shared-notes.ts`). */
   note: z.string().max(400).optional(),
-  /** Its Apex's messages this report answers, by request ID: each reply owed for them is settled (`Agents.owedOf`). */
+  /** Its Apex's messages this report answers, by request ID: each reply owed for them is settled (`FinOwed.owedOf`). */
   answers: z.array(z.string().min(1).max(200)).max(8).optional(),
   /** Who decides a done report's question (`decisionOn`): its Apex when absent, or the person. */
   decides: z.enum(["apex", "person"]).optional(),
@@ -826,7 +826,7 @@ export const NoticeSchema = z.lazy(() => z.object({
   quiet: z.object({ since: z.number(), forMs: z.number(), step: z.string().max(400).optional(), running: z.literal(true).optional() }).optional(),
   /**
    * Not a report: a message its Apex sent, which the Fin's harness took at `at`, still unanswered after `turns` of its
-   * turns ended, a reminder among them (`Agents.owedOf`). Its report is the digest's words alone, kept nowhere.
+   * turns ended, a reminder among them (`FinOwed.owedOf`). Its report is the digest's words alone, kept nowhere.
    */
   unanswered: z.object({ request: z.string(), at: z.number(), turns: z.number(), line: z.string().max(400) }).optional(),
   /**

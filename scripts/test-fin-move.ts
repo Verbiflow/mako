@@ -757,7 +757,7 @@ async function reviewed(): Promise<void> {
     let armed = true
     let release = () => {}
     const gate = new Promise<void>((done) => { release = done })
-    Object.assign(f.world.agents, { resumeAccount: async () => {
+    Object.assign(f.world.agents["deliveries"], { resumeAccount: async () => {
       if (armed) {
         armed = false
         entered = true
