@@ -6,10 +6,10 @@ import {
   readdir,
   readFile,
   rm,
-  symlink,
 } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
+import { linkEntry } from "../../base/links.js"
 import { publishFile } from "../../base/published-files.js"
 import type { McpServer } from "@agentclientprotocol/sdk"
 import { removeRetiredMakoMcp } from "../../tools/index.js"
@@ -50,7 +50,7 @@ export async function prepareDevinMcp(
     const entries = await readdir(source, { withFileTypes: true })
     for (const entry of entries) {
       if (entry.name !== "devin")
-        await symlink(join(source, entry.name), join(root, entry.name))
+        await linkEntry(join(source, entry.name), join(root, entry.name))
     }
     const directory = join(root, "devin")
     await mkdir(directory, { mode: 0o700 })
@@ -63,7 +63,7 @@ export async function prepareDevinMcp(
     const written = new Set(["mcp_config.json", ...ownConfig ? ["config.json"] : []])
     for (const entry of nativeEntries) {
       if (!written.has(entry.name))
-        await symlink(
+        await linkEntry(
           join(source, "devin", entry.name),
           join(directory, entry.name)
         )

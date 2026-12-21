@@ -1,17 +1,10 @@
 import { createHash } from "node:crypto"
 import { createReadStream, type BigIntStats } from "node:fs"
-import { appendFile, link, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, rmdir, symlink, unlink } from "node:fs/promises"
-import { basename, dirname, join, relative, resolve } from "node:path"
+import { appendFile, link, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, rmdir, unlink } from "node:fs/promises"
+import { basename, dirname, join, relative } from "node:path"
+import { entryAt, linkDirectory } from "../../base/links.js"
 import { publishFile } from "../../base/published-files.js"
 import { withFileLock } from "../../base/file-lock.js"
-
-async function entry(path: string) {
-  try { return await lstat(path, { bigint: true }) }
-  catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined
-    throw error
-  }
-}
 
 function sameFile(a: BigIntStats | undefined, b: BigIntStats): boolean {
   return Boolean(a?.isFile() && a.dev === b.dev && a.ino === b.ino)
@@ -23,18 +16,18 @@ function recoveryFolder(dir: string) {
 
 /** Keep independent databases together with their sidecars, even if this account never launched. */
 export async function removeWindowsAccount(home: string, dir: string, directories: readonly string[], index: string) {
-  const account = await entry(dir)
+  const account = await entryAt(dir)
   if (!account) return
-  if (!account.isDirectory() || (await entry(home) && relative(await realpath(home), await realpath(dir)) === ""))
+  if (!account.isDirectory() || (await entryAt(home) && relative(await realpath(home), await realpath(dir)) === ""))
     throw new Error("Choose a separate folder for this Codex account.")
-  const shared = await entry(join(home, index))
+  const shared = await entryAt(join(home, index))
   let keep = false
   for (const item of await readdir(dir, { withFileTypes: true })) {
     const path = join(dir, item.name)
     const name = item.name.toLowerCase()
     if (item.isSymbolicLink()) await unlink(path)
     else if (directories.includes(name) || (!name.startsWith("auth.json") && /\.sqlite(?:-|$)/.test(name))
-      || (name === index && (!shared || !sameFile(await entry(path), shared)))) keep = true
+      || (name === index && (!shared || !sameFile(await entryAt(path), shared)))) keep = true
     else await rm(path, { recursive: true, force: true })
   }
   if (keep) await rename(dir, join(await recoveryFolder(dir), "stores"))
@@ -70,7 +63,7 @@ async function adopt(from: string, to: string): Promise<void> {
     const source = join(from, item.name)
     const target = join(to, item.name)
     if (item.isDirectory()) {
-      const found = await entry(target)
+      const found = await entryAt(target)
       if (found && !found.isDirectory()) continue
       if (!found) await mkdir(target)
       await adopt(source, target)
@@ -95,7 +88,7 @@ export async function shareWindowsStores(
   home: string, dir: string, directories: readonly string[], index: string,
   mergeNames: (own: string, shared: string) => Promise<void>,
 ): Promise<void> {
-  const account = await entry(dir)
+  const account = await entryAt(dir)
   if (!account?.isDirectory() || relative(await realpath(dir), await realpath(home)) === "")
     throw new Error("Choose a separate folder for this Codex account.")
 
@@ -110,10 +103,10 @@ export async function shareWindowsStores(
   // to the native lock file. Windows may refuse a link while SQLite has that file open.
   await withFileLock(join(home, ".mako-codex-stores.lock"), async () => {
     const lock = join(home, index + ".lock")
-    const prior = await entry(lock)
+    const prior = await entryAt(lock)
     if (prior && (!prior.isFile() || prior.size !== 0n)) throw new Error("Codex's session index lock must be an empty file.")
     const ownLock = join(dir, index + ".lock")
-    const localLock = await entry(ownLock)
+    const localLock = await entryAt(ownLock)
     const joined = prior && sameFile(localLock, prior)
     // rollout/src/session_index.rs locks this persistent empty file across appends and rewrites.
     // On Windows the exclusive SQLite transaction takes a byte range inside Codex's whole-file
@@ -122,10 +115,10 @@ export async function shareWindowsStores(
       const shared = join(home, index)
       const own = join(dir, index)
       const marker = join(dir, ".mako-session-index")
-      const baseline = (await entry(marker))?.isFile() ? await readFile(marker, "utf8") : undefined
-      const local = await entry(own)
+      const baseline = (await entryAt(marker))?.isFile() ? await readFile(marker, "utf8") : undefined
+      const local = await entryAt(own)
       const conflict = () => new Error(`Codex session names diverged. Reconcile ${own} and ${shared} so their contents match, then try again.`)
-      const previous = await entry(shared)
+      const previous = await entryAt(shared)
       if ((joined || baseline !== undefined) && Boolean(previous) !== Boolean(local)) throw conflict()
       if (!previous) await appendFile(shared, "", { flag: "wx" })
       const names = previous ?? await lstat(shared, { bigint: true })
@@ -167,7 +160,7 @@ export async function shareWindowsStores(
     for (const name of directories) {
       const target = join(home, name)
       const at = join(dir, name)
-      const found = await entry(at)
+      const found = await entryAt(at)
       if (found?.isSymbolicLink()) {
         const current = await realpath(at).catch(() => undefined)
         if (current && relative(current, await realpath(target)) === "") continue
@@ -177,7 +170,7 @@ export async function shareWindowsStores(
         if ((await readdir(at)).length) await preserve(at)
         else await rmdir(at)
       } else if (found) await preserve(at)
-      await symlink(resolve(target), at, "junction")
+      await linkDirectory(target, at)
     }
   })
 }

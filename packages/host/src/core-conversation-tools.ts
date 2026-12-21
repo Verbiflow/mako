@@ -320,7 +320,7 @@ export async function openConversationTools({ methods, deviceInventory, publicat
     // A hook that names its event (agy's) also gets a note for the model's next request, and a Fin's turn about to end
     // with no report is sent back once to make one.
     const delivery = providerHost.liveDrivers.toolDelivery.get(binding)
-    return conversationGateAnswer(event, body, { thread: delivery?.calls(thread) ?? thread, conversation: conversationId, binding, notes: callNotes, pending: pendingNotes, holds: writeHolds, finStop: () => late.conversations?.agents?.finStop(conversationId), ...spawns && { spawns }, builds: { gate: buildLane, waitMs } })
+    return conversationGateAnswer(event, body, { thread: delivery?.calls(thread) ?? thread, conversation: conversationId, binding, notes: callNotes, pending: pendingNotes, holds: writeHolds, finStop: () => late.conversations?.agents?.finStop(conversationId), keptNotes: () => late.conversations?.agents?.keptNotes(conversationId), ...spawns && { spawns }, builds: { gate: buildLane, waitMs } })
   }, (conversationId, steps) => emit({ type: "tool-steps", conversationId, steps }), (conversationId) => workspaces.environments?.launchedWith(conversationId)?.scratchDir,
   mcpProxy, { heard: (call) => toolRefusals.heard(call), harnessOf: (conversationId) => live.session(conversationId)?.harness })
   return { mcpProxy, workspaceMovers, turnMedia, lifecycle, archiveInCloud, machineArtifacts }

@@ -667,6 +667,7 @@ export const STEPS = [
   [1, "tsx scripts/test-host-warmup.ts"],
   [3, "tsx scripts/test-led-notes.ts"],
   [3, "tsx scripts/test-shared-notes.ts"],
+  [3, "tsx scripts/test-kept-notes.ts"],
   [2, "tsx scripts/test-sent-files.ts"],
   [7, "tsx scripts/test-multi-harness-views.ts"],
   [1, "tsx scripts/test-opencode-installation.ts"],
@@ -946,7 +947,7 @@ const CASE_SPLITS = {
   // orch-comms took 63 s, plainThreads nearly half of it.
   "tsx scripts/test-orch-comms.ts": ["CASES=compactAnswers,finishedLines,wholeReports,replyDigest,doors,digestTwins,manyReports,shiver,apexes,apexesKept", "CASES=plainThreads"],
   // cut-question took 69 s, an ending a host and a world of its own.
-  "tsx scripts/test-cut-question.ts": ["MAKO_CUT_ENDINGS=continued,unverified", "MAKO_CUT_ENDINGS=asked,verified"],
+  "tsx scripts/test-cut-question.ts": ["MAKO_CUT_ENDINGS=continued,unverified", "MAKO_CUT_ENDINGS=asked,verified", "MAKO_CUT_ENDINGS=closing,stranded"],
 }
 
 /**

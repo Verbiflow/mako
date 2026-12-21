@@ -61,7 +61,7 @@ interface ClaudeCallHooks {
  * `builds`, when given, is where a build the shell is about to run waits first for room on the machine (`BuildGate`),
  * and where its slot frees once the call returns.
  */
-export function claudeCallHooks(bounds: CallBounds, routing?: ClaudeRouting, beforeTool?: (signal: AbortSignal, mayWrite: boolean) => Promise<void> | undefined, builds?: { gate: BuildGate; conversation: string }): ClaudeCallHooks {
+export function claudeCallHooks(bounds: CallBounds, routing?: ClaudeRouting, beforeTool?: (signal: AbortSignal, mayWrite: boolean) => Promise<void> | undefined, builds?: { gate: BuildGate; conversation: string }, keptNotes?: () => string | undefined): ClaudeCallHooks {
   const build = (name: string, tool: ToolInput | undefined) => {
     const line = builds && name === "Bash" ? tool?.command : undefined
     return builds && line ? { ...builds, line } : undefined
@@ -95,7 +95,9 @@ export function claudeCallHooks(bounds: CallBounds, routing?: ClaudeRouting, bef
         ranMs: input.duration_ms,
         detached: tool?.run_in_background === true,
       })
-      return {}
+      // A subagent has a context of its own.
+      const kept = input.agent_id ? undefined : keptNotes?.()
+      return kept ? { hookSpecificOutput: { hookEventName: input.hook_event_name, additionalContext: kept } } : {}
     },
   }
 }

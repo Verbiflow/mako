@@ -1,19 +1,12 @@
 import type { BigIntStats } from "node:fs"
-import { link, lstat, mkdir, mkdtemp, realpath, rename, rm, symlink, unlink } from "node:fs/promises"
-import { dirname, join, relative, resolve } from "node:path"
+import { lstat, mkdir, mkdtemp, rename, rm } from "node:fs/promises"
+import { dirname, join } from "node:path"
 import { AGY_CLI_DATA, AGY_RUNS } from "@mako/sessions"
 import { onWindows } from "../../base/platform.js"
+import { entryAt, linkFile } from "../../base/links.js"
 import { withFileLock } from "../../base/file-lock.js"
 
 export const SIGN_IN_FILE = "antigravity-oauth-token"
-
-export async function entryAt(path: string) {
-  try { return await lstat(path, { bigint: true }) }
-  catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") return undefined
-    throw error
-  }
-}
 
 // The run and account folders hold credentials. Only their individual entries may point elsewhere.
 export async function privateDirectory(path: string): Promise<void> {
@@ -34,29 +27,6 @@ export async function accountRuns(gemini: string, account: string): Promise<stri
 export async function preparing<T>(gemini: string, account: string, work: () => Promise<T>): Promise<T> {
   if (!onWindows()) return work()
   return withFileLock(join(await accountRuns(gemini, account), ".prepare"), work)
-}
-
-async function pointsTo(at: string, target: string): Promise<boolean> {
-  const actual = await realpath(at).catch(() => undefined)
-  return actual !== undefined && relative(actual, await realpath(target)) === ""
-}
-
-// A junction needs no Windows symlink privilege. Its readlink spelling can differ from the path
-// supplied to symlink, particularly for a launch pointing through an account's own junction.
-export async function linkDirectory(target: string, at: string): Promise<void> {
-  if ((await entryAt(at))?.isSymbolicLink()) {
-    if (await pointsTo(at, target)) return
-    await unlink(at)
-  }
-  try { await symlink(resolve(target), at, onWindows() ? "junction" : "dir") }
-  catch (error) {
-    if (!(error instanceof Error && "code" in error && error.code === "EEXIST" && (await entryAt(at))?.isSymbolicLink() && await pointsTo(at, target))) throw error
-  }
-}
-
-export async function linkFile(target: string, at: string): Promise<void> {
-  if (onWindows()) await link(target, at)
-  else await symlink(resolve(target), at)
 }
 
 // A hard link shares writes, but replacing either name by rename separates them. Record the

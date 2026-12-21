@@ -200,11 +200,16 @@ async function findSkillDirectories(
   return directories
 }
 
-/** The folders a project's skills are read from for `cwd`: it and each folder above it, up to its repository's root. */
+/**
+ * The folders a project's skills are read from for `cwd`: it and each folder above it, up to its repository's root. With
+ * no repository, up to the person's home and never it: the skills there are the person's own, not a project's.
+ */
 export function workspaceBases(cwd: string): string[] {
   const bases: string[] = []
+  const home = homedir()
   let current = resolve(cwd)
-  while (true) {
+  // `relative` compares as the platform does: Windows takes `c:\users` and `C:\Users` for one folder.
+  while (relative(home, current) !== "") {
     bases.push(current)
     if (existsSync(join(current, ".git"))) break
     const parent = dirname(current)

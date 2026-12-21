@@ -248,6 +248,7 @@ import { hostCorrelation, withHostClient } from "../base/host-client.js"
 import { briefGaps } from "./brief-gaps.js"
 import { PeersSaid } from "./peers-said.js"
 import type { ContextRoom } from "./context-room.js"
+import { KeptNotes } from "./kept-notes.js"
 import { LeadNotes, notesOfReport, notesOfStart, resultLine } from "./lead-notes.js"
 import { noteLine as sharedLine, notesForBrief, notesSince, personLines, pictureNote, sharedBlock, SHARED_CHARS, siblingLines, type SiblingFacts } from "../contracts/shared-notes.js"
 import { baseBranch, checkedFinSource, type FinSourceStart } from "./fin-source.js"
@@ -656,10 +657,10 @@ export interface AgentsDeps {
   deviceMoves?: number
   /** The instruction files `folder` has changed and not committed, which a Fin's worktree made from it lacks (`instructionEdits`). */
   instructionEdits?(folder: string): Promise<InstructionEdits | undefined>
-  /** Each lead's shared notes; without it none are kept or read. */
+  /** Each Thread's notes; without it none are kept or read. */
   notes?: LeadNotes
   /** How full each context is, and where its harness compacts. */
-  contextRoom?: Pick<ContextRoom, "now" | "near" | "takeCompacted">
+  contextRoom?: Pick<ContextRoom, "now" | "near">
   /** A Thread's own data folder, which any of its agents may send files from (`filesToSend`). */
   threadData?(thread: string): string | undefined
   /**
@@ -1273,6 +1274,10 @@ export class Agents implements AgentOperations, ConversationChildren {
   private readonly scopeDrift: FinScopeDrift
   /** When each Fin was last given what its lead's shared notes gained (`notesNews`). */
   private readonly notesHeard = new Map<string, number>()
+  /** Conversations compacted since their last prompt from the person (`contextNote`). */
+  private readonly justCompacted = new Set<string>()
+  /** What a Thread hears of its own notes once its context is compacted. */
+  private readonly kept: KeptNotes | undefined
   /** Conversations told their context is near its harness's compaction, once each time it comes near (`contextNote`). */
   private readonly nearTold = new Set<string>()
   private readonly peersSaid = new PeersSaid()
@@ -1392,6 +1397,18 @@ export class Agents implements AgentOperations, ConversationChildren {
       forget: (thread) => this.forget(thread),
       childMoved: (edge, progressOnly) => this.childMoved(edge, progressOnly),
       asksMoved: (edge) => this.asksMoved(edge),
+    })
+    this.kept = deps.notes && new KeptNotes({
+      notes: deps.notes,
+      threadOf: (conversation) => this.store()?.journalPlacement(conversation)?.thread,
+      snapshot: (conversation) => deps.live.held(conversation) ?? deps.live.snapshot(conversation) ?? undefined,
+      ledBy: (thread, session) => {
+        const parent = this.store()?.edges().of(thread)?.parent
+        return parent !== undefined && this.store()?.sessionPlacement(SessionIdSchema.parse(session))?.thread === parent
+      },
+      pullsOf: (thread) => this.heldPullsOf(thread),
+      ...(deps.heldPullState && { stateOf: (key) => deps.heldPullState!(key) }),
+      now: () => this.now(),
     })
     this.runs = new AgentRuns({
       store: deps.store,
@@ -2532,7 +2549,10 @@ export class Agents implements AgentOperations, ConversationChildren {
     const unwaited = this.unwaited.take(conversation)
     // A worker Fin has its one piece of work; new work comes to who leads, or could.
     const room = person && (open.length > 0 || !store.edges().of(thread)) ? this.contextNote(conversation) : undefined
-    const lines = [...rules, ...apex, ...door, ...this.landings.news(conversation), ...(roster ? this.peersSaid.take(thread) : []), ...pending, ...this.owedReminder(conversation), ...this.messages.fyiNote(conversation), ...(unwaited ? [unwaited] : []), ...(room ? [room] : [])]
+    const harness = this.deps.live.session(conversation)?.harness
+    if (harness) this.kept?.prompted(conversation, harness)
+    const kept = this.kept?.take(conversation)
+    const lines = [...rules, ...(kept ? kept.split("\n") : []), ...apex, ...door, ...this.landings.news(conversation), ...(roster ? this.peersSaid.take(thread) : []), ...pending, ...this.owedReminder(conversation), ...this.messages.fyiNote(conversation), ...(unwaited ? [unwaited] : []), ...(room ? [room] : [])]
     hostLog("agents", "front door", { conversation, children: open.length, chars: lines.reduce((sum, line) => sum + line.length + 1, 0) })
     return lines
   }
@@ -2545,14 +2565,14 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   /**
    * Said once to a Thread near where its harness compacts, or whose harness just did, ahead of new work: a standing
-   * lean says the same from the start (`ORCHESTRATION_INSTRUCTIONS`), and nothing depends on this. Nothing where no
-   * compaction of that harness and model has been seen.
+   * lean says the same from the start (`ORCHESTRATION_INSTRUCTIONS`), and nothing depends on this. Nothing of what's
+   * left where no compaction of that harness and model has been seen.
    */
   private contextNote(conversation: string): string | undefined {
     const session = this.deps.live.session(conversation)
     const left = session ? this.deps.contextRoom?.near(session) : undefined
     if (left === undefined) this.nearTold.delete(conversation)
-    if (this.deps.contextRoom?.takeCompacted(conversation)) return contextLine()
+    if (this.justCompacted.delete(conversation)) return contextLine()
     if (left === undefined || this.nearTold.has(conversation)) return undefined
     this.nearTold.add(conversation)
     return contextLine(left)
@@ -7828,6 +7848,10 @@ export class Agents implements AgentOperations, ConversationChildren {
    * wait counts from when that continuation settled without going on. Counted from the cut, the question was once
    * written while a verification still ran past the wait, and the turn then went on: the question was dropped as
    * stale (`AgentWakes.notice`), a stored report its Apex never heard.
+   *
+   * Nor while this host closes to quit or update (`AgentsDeps.exiting`): it cut the turn itself and left it for the next
+   * host to continue. A close that outlasted the wait once had it ask, and the next host went on with the turn. An exit
+   * that's called off continues it here, so the wait counts from then.
    */
   private watchCut(conversation: string): void {
     // Read from memory, or from its journal's summary: a host starting with a hundred Fins on disk read each in to learn it,
@@ -7836,7 +7860,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const snapshot = this.deps.live.snapshot(conversation)
     const last = snapshot?.requests.filter((request) => request.status !== "queued" && request.status !== "held" && request.status !== "canceled").at(-1)
     if (!snapshot || (last?.status !== "interrupted" && last?.status !== "uncertain") || !last.interruption || last.interruption.reason === "stopped" || last.interruption.reason === "steered") return
-    const continuing = continuationUnsettled(snapshot, last.id)
+    const continuing = continuationUnsettled(snapshot, last.id) || this.deps.exiting?.() === true
     const armed = this.cutChecks.get(conversation)
     // Armed as things stand: its wait goes on. A continuation that settled since the look was set starts the wait anew,
     // from now (a snapshot moves as it settles, `moved`); one that set out since makes the look wait for it.
@@ -7845,7 +7869,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const timer = setTimeout(() => {
       this.cutChecks.delete(conversation)
       // Still on its way: looked at again, so a continuation that settled without a snapshot moving is still noticed.
-      if (continuing) this.watchCut(conversation)
+      if (continuing || this.deps.exiting?.()) this.watchCut(conversation)
       else this.checkCut(conversation)
     }, STRANDED_AFTER_MS)
     timer.unref()
@@ -9269,11 +9293,25 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   /** A Fin's open pull requests from what this host holds: its worktree branches' as last read, and its reports' (`finPullRequests`). */
   private openPRsOf(edge: ThreadParent): FinPullRequest[] {
-    const store = this.store()!
-    const held = this.deps.heldPulls
-      ? store.worktrees().filter((worktree) => worktree.thread === edge.child).flatMap((worktree) => this.deps.heldPulls!(worktree.repoRoot, worktree.branch))
-      : []
-    return finPullRequests(held, this.reportsOf(edge.child).pulls, this.deps.heldPullState)
+    return finPullRequests(this.heldPullsOf(edge.child), this.reportsOf(edge.child).pulls, this.deps.heldPullState)
+  }
+
+  /** The pull requests of a Thread's own branches, as last read. */
+  private heldPullsOf(thread: string): HeldPull[] {
+    const { heldPulls } = this.deps
+    if (!heldPulls) return []
+    return (this.store()?.worktrees() ?? []).filter((worktree) => worktree.thread === thread).flatMap((worktree) => heldPulls(worktree.repoRoot, worktree.branch))
+  }
+
+  /** Its harness compacted a conversation's context: its notes take what it was told, and it hears what they held (`KeptNotes`). */
+  compacted(conversation: string, how: "said" | "seen"): void {
+    this.justCompacted.add(conversation)
+    this.kept?.compacted(conversation, how)
+  }
+
+  /** What a compacted conversation has to hear of its notes, once: on its next tool call, else with its next message. */
+  keptNotes(conversation: string): string | undefined {
+    return this.kept?.take(conversation)
   }
 
   /**

@@ -236,6 +236,8 @@ interface NamedHookContext {
   holds: Pick<WriteHolds, "beforeWrite" | "beforeTool">
   /** The words that send a Fin back to report before its turn ends (`Agents.finStop`), or undefined to let it end. */
   finStop?: () => string | undefined
+  /** What a Thread whose context was just compacted hears of its notes, once (`Agents.keptNotes`). */
+  keptNotes?: () => string | undefined
   /** The harness's tools that can start agents, as its `nativeRouting` declares them, each refused; without it they go. */
   spawns?: NativeSpawnTools
   /** The build lane, where builds wait for room before they run (`gateBuild`); without it they go at once. */
@@ -271,6 +273,8 @@ export async function namedHookAnswer(body: JsonValue, context: NamedHookContext
       await gateBuild(context.builds, "post", call, answer, context.conversation)
       const note = Note.safeParse(answer).data
       if (note) context.pending.add(agent, note.hookSpecificOutput.additionalContext)
+      const kept = run.rootConversationId === undefined || run.rootConversationId === run.conversationId ? context.keptNotes?.() : undefined
+      if (kept) context.pending.add(agent, kept)
       return undefined
     }
     case "PostInvocation": {
@@ -300,8 +304,18 @@ export async function conversationGateAnswer(event: "pre" | "post" | "before" | 
   const answer = callGateAnswer(event, call, context.thread, context.conversation, context.notes, context.spawns)
   // A build waits for its slot first, so the checkpoint that follows holds the workspace as it runs.
   await gateBuild(context.builds, event, call, answer, context.conversation)
-  return heldAnswer(context.holds, event, call, answer, context.binding)
+  return heldAnswer(context.holds, event, call, withKeptNotes(event, answer, context.keptNotes), context.binding)
 }
 
+/** The answer to a call that goes, with what the Thread has to hear of its notes: only where a hook's words reach the model. */
+function withKeptNotes(event: "pre" | "post" | "before", answer: JsonObject, keptNotes: NamedHookContext["keptNotes"]): JsonObject {
+  if (event === "pre" || gateDenies(answer)) return answer
+  const kept = keptNotes?.()
+  if (!kept) return answer
+  const said = Note.safeParse(answer).data?.hookSpecificOutput.additionalContext
+  return { ...answer, hookSpecificOutput: { hookEventName: event === "before" ? "PreToolUse" : "PostToolUse", ...HookOutput.parse(answer.hookSpecificOutput), additionalContext: said ? `${said}\n\n${kept}` : kept } }
+}
+
+const HookOutput = z.lazy(() => z.object({}).loose().catch({}))
 const Note = z.lazy(() => z.object({ hookSpecificOutput: z.object({ additionalContext: z.string() }) }))
 const Refusal = z.lazy(() => z.object({ reason: z.string() }))
