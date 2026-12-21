@@ -226,8 +226,8 @@ try {
       await world.settle(100)
       const id = fin.conversation!
       let worked = 0
-      const childMoved = world.agents["childMoved"].bind(world.agents)
-      world.agents["childMoved"] = (...args) => { worked += 1; childMoved(...args) }
+      const childMoved = world.agents["rows"]["childMoved"].bind(world.agents["rows"])
+      world.agents["rows"]["childMoved"] = (...args) => { worked += 1; childMoved(...args) }
       const step = (text: string) => {
         world.live.observe({ type: "live-update", id, update: { kind: "text", text } })
         world.live.snapshot(id)

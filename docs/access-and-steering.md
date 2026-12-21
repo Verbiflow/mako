@@ -412,7 +412,7 @@ A plain Thread is one conversation and owns the Fins it started: asking it for i
 its digests and waits, and every `agents_*` call reach only its own (`docs/one-conversation.md`, "Who owns Fins"). An
 Apex is one identity over its conversations: any of them sees the whole tree, but only its newest is live
 (`ThreadStore.liveSession`). Starting it afresh (`+`) hands it the tree (`handTree` rewrites each edge's
-`parentSession`), and the earlier ones are history, never woken. `Agents.frontOf` routes by this rule: a plain Thread's
+`parentSession`), and the earlier ones are history, never woken. `FinIndex.frontOf` routes by this rule: a plain Thread's
 Fin to the Session that started it, an Apex's to its live one. A fork is a plain Thread with no Fins. A Thread made an
 Apex keeps its Fins where they are; an Apex made a plain Thread keeps them in its live conversation, and its earlier
 ones become Threads beside it (`splitApex`). A Thread that leads Fins of its own files under an Apex as a lead Fin, its
@@ -1071,7 +1071,7 @@ session never keeps and a move or a harness switch leaves behind, so a Thread
 named only there was listed as "Codex session" on the phone while its Mac said
 its name. The store's name goes with the Thread when it moves. A Fin keeps the
 title its Apex started it under (`agents_start`'s `title`) the same way, and its
-row reads its Thread's name first (`Agents.childReading`), whether or not its
+row reads its Thread's name first (`FinStates.childReading`), whether or not its
 conversation is loaded: on 2026-12-10 a Fin started as "Preview images for
 environments + actors" read "previews", its name, after its host restarted. A
 Fin given no title starts under its name, which names nothing, so a generated
@@ -1576,7 +1576,7 @@ window all the same is marked (`kept-here`'s `tree`) and said once, with no
 notice and no Retry, since asking again changes nothing. The release reads a
 Thread's Fins from their engine, never the roster a conversation holds, which
 only its newest Session hears move; and the engine tells an Apex's
-conversations of a Fin's entry by what they last heard (`Agents.told`), not
+conversations of a Fin's entry by what they last heard (`FinRows.told`), not
 by what a reader since made of it. An Apex isn't at work for the Fins open in its roster
 (`workingThreads`), and a Mac going away leaves a Thread its tree keeps as it
 is, unpaused and out of its note. A continue made of an Apex all the same is

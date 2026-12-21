@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { FROM_AGENTS } from "@mako/host/contracts/children"
 import type { LiveRequest } from "@mako/host/contracts/live-conversations"
-import { answeredTurns } from "@mako/host/conversations/agents"
+import { answeredTurns } from "@mako/host/conversations/fin-requests"
 import { AgentsWorld, type Script } from "./lib/agents-world.ts"
 
 /**
