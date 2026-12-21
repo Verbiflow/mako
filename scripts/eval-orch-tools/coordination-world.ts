@@ -51,7 +51,7 @@ const Request = z.object({
   digest: z.object({ notices: z.array(z.object({ id: z.string(), report: z.object({ id: z.string() }).loose() }).loose()) }).loose().optional(),
 }).loose()
 export type Request = z.infer<typeof Request>
-const Tokens = z.object({ input: z.number(), cacheRead: z.number(), cacheWrite: z.number(), output: z.number() }).loose()
+export const Tokens = z.object({ input: z.number(), cacheRead: z.number(), cacheWrite: z.number(), output: z.number() }).loose()
 export type Tokens = z.infer<typeof Tokens>
 export const Snapshot = z.object({
   session: z.object({ status: z.string(), error: z.string().optional(), settings: z.object({ model: z.string().optional() }).loose().optional(), usage: z.object({ used: z.number().optional(), tokens: Tokens.optional(), cost: z.object({ amount: z.number() }).loose().optional() }).loose().optional() }).loose(),

@@ -54,6 +54,9 @@ interface ChoiceResult {
   fins: number
   /** The turns those Fins were started in. */
   startTurns: number
+  /** Its messages to its Fins on the last of the work, and the starts that named one in `context`. */
+  sends: number
+  handed: number
   edited: boolean
   seconds: number
   /** Until the lead's first turn on the last message ended. */
@@ -130,7 +133,11 @@ async function one({ each, harness, sample, project }: Run): Promise<ChoiceResul
   if (lead.session.status === "failed") why.push(`its session failed: ${lead.session.error ?? ""}`)
   if (each.readOnly && edited) why.push("it changed files nobody asked it to change")
   const count = fins.length
-  const chose = count >= each.fins.min && count <= each.fins.max && !(each.readOnly && edited)
+  const since = lead.requests.findLast((request) => request.text.includes(each.says.at(-1)!))?.dispatchedAt ?? 0
+  const toFins = tools(lead).filter((block) => toolName(harness, block) === "agents_send" && (block.at ?? 0) >= since && !/"refused"/.test(block.output ?? "") && !/^(?:apex|thread):/.test(String(argsOf(block).to ?? "")))
+  const went = !each.goes || (each.goes === "same") === toFins.length > 0
+  const chose = count >= each.fins.min && count <= each.fins.max && !(each.readOnly && edited) && went
+  if (!went) why.push(each.goes === "same" ? "nothing went to the Fin it has" : `${toFins.length} messages gave the finished Fin the work`)
   if (count < each.fins.min || count > each.fins.max) why.push(`${count} Fins`)
   const briefs = starts.map((block) => block.input ?? "")
   if (each.pieces && count) {
@@ -155,6 +162,7 @@ async function one({ each, harness, sample, project }: Run): Promise<ChoiceResul
   return {
     label: values.label, case: each.id, harness, sample, chose, right: !why.length, why, fins: count,
     startTurns: new Set(starts.map((block) => lead.requests.findLastIndex((request) => (request.dispatchedAt ?? 0) <= (block.at ?? 0)))).size,
+    sends: toFins.length, handed: starts.filter((block) => [argsOf(block).context ?? []].flat().length > 0).length,
     edited, seconds: Math.round((last.ended - began) / 100) / 10, turnSeconds: Math.round((chosen.ended - began) / 100) / 10, calls: tools(lead).length,
     tokens: { lead: total([lead]), fins: total(fins.map(({ snapshot }) => snapshot)) }, ...used !== undefined && { context: used },
     reports, briefs: briefs.map((brief) => brief.length), load,
@@ -170,7 +178,7 @@ try {
     if (result instanceof Error) return console.log(`ERR  ${run.each.id} ${run.harness}: ${errorMessage({ error: result })}`)
     results.push(result)
     const spent = (tokens: Tokens) => Math.round((tokens.input + tokens.cacheRead + tokens.cacheWrite + tokens.output) / 1000)
-    console.log(`${result.right ? "ok  " : "FAIL"} ${result.case.padEnd(11)} ${result.harness.padEnd(8)} fins ${result.fins}${result.startTurns > 1 ? ` in ${result.startTurns} turns` : ""}  ${result.edited ? "edited" : "read  "} ${`${result.seconds}s`.padStart(7)} (turn ${result.turnSeconds}s) calls ${result.calls} lead ${spent(result.tokens.lead)}k fins ${spent(result.tokens.fins)}k${result.why.length ? `\n       ${result.why.join("\n       ")}` : ""}`)
+    console.log(`${result.right ? "ok  " : "FAIL"} ${result.case.padEnd(11)} ${result.harness.padEnd(8)} fins ${result.fins}${result.startTurns > 1 ? ` in ${result.startTurns} turns` : ""}${result.sends ? ` sent ${result.sends}` : ""}${result.handed ? ` handed ${result.handed}` : ""}  ${result.edited ? "edited" : "read  "} ${`${result.seconds}s`.padStart(7)} (turn ${result.turnSeconds}s) calls ${result.calls} lead ${spent(result.tokens.lead)}k fins ${spent(result.tokens.fins)}k${result.why.length ? `\n       ${result.why.join("\n       ")}` : ""}`)
     if (values.out) appendFileSync(join(values.out, "choices.jsonl"), `${JSON.stringify(result)}\n`)
   })
 } finally {
