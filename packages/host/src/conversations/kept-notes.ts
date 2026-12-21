@@ -36,12 +36,22 @@ export class KeptNotes {
   /** The harness each conversation last took a prompt on. */
   readonly #harness = new Map<string, string>()
 
+  /** How each conversation's last compaction was known. */
+  readonly #heardOf = new Map<string, "said" | "seen">()
+
   constructor(deps: KeptNotesDeps) {
     this.#deps = deps
   }
 
-  /** Its harness compacted its context. */
-  compacted(conversation: string): void {
+  /**
+   * Its harness compacted its context: `said` by it, or only `seen`, as a context that suddenly holds much less. Most
+   * say so, and then the drop beside it is the same compaction; one that never does is known by the drop alone.
+   */
+  compacted(conversation: string, how: "said" | "seen"): void {
+    const before = this.#heardOf.get(conversation)
+    if (how === "seen" && before === "said") return
+    this.#heardOf.set(conversation, how)
+    if (how === "said" && before === "seen") return
     this.#keep(conversation, false)
   }
 

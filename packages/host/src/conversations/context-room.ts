@@ -46,8 +46,6 @@ interface Seen {
 export class ContextRoom {
   readonly #file: string
   readonly #seen = new Map<string, Seen>()
-  /** Conversations compacted since they were last asked about (`takeCompacted`). */
-  readonly #compacted = new Set<string>()
   readonly #now: () => number
   #points: Map<string, number[]> | undefined
 
@@ -66,7 +64,6 @@ export class ContextRoom {
     if (used !== undefined && used === same?.used) return false
     const full = compactedFrom ?? same?.used
     const dropped = same !== undefined && full !== undefined && full >= LEAST && (used === undefined || used <= full * DROP)
-    if (dropped) this.#compacted.add(conversation)
     if (dropped && (askedAt() ?? 0) < same.at) this.#learn(pointKey(session), full)
     if (used === undefined) this.#seen.delete(conversation)
     else this.#seen.set(conversation, { native, used, at: this.#now() })
@@ -76,12 +73,6 @@ export class ContextRoom {
   /** Its history was rewound, or it closed: the next reading follows from nothing. */
   forget(conversation: string): void {
     this.#seen.delete(conversation)
-    this.#compacted.delete(conversation)
-  }
-
-  /** Whether its context was compacted, whoever asked, since this was last read. */
-  takeCompacted(conversation: string): boolean {
-    return this.#compacted.delete(conversation)
   }
 
   now(session: Reading): ContextRoomNow | undefined {

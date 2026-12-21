@@ -197,7 +197,7 @@ export class LiveEvents {
       dependencies.agents?.()?.active?.(id)
     }
     if (event.type === "live-session") {
-      if (!replaying && dependencies.contextRoom?.observe(id, event.session, () => compactionAskedAt(resident.snapshot))) dependencies.agents?.()?.compacted?.(id)
+      if (!replaying && dependencies.contextRoom?.observe(id, event.session, () => compactionAskedAt(resident.snapshot))) dependencies.agents?.()?.compacted?.(id, "seen")
       const previousStatus = resident.snapshot.session.status
       const usageBefore = usageMark(resident.snapshot.session.usage)
       const finishedRequest = resident.snapshot.requests.find(
@@ -440,7 +440,10 @@ export class LiveEvents {
     for (const update of prepared) {
       if (dispatching && update.kind === "user") continue
       // What the harness kept of its history may have dropped Mako's note.
-      if (update.kind === "event" && update.label === CONTEXT_COMPACTED) this.forgotNote(resident, true)
+      if (update.kind === "event" && update.label === CONTEXT_COMPACTED) {
+        this.forgotNote(resident, true)
+        this.access.dependencies.agents?.()?.compacted?.(resident.snapshot.session.id, "said")
+      }
       resident.steps?.observe(update)
       if (queueLiveUpdate(resident, update) === "full") {
         this.access.keep(resident)

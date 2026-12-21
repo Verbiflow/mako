@@ -333,7 +333,7 @@ export interface ConversationChildren {
   /** The words that send a Fin back to report before its turn ends, where its harness asks (`Agents.finStop`), or undefined to let it end. */
   finStop?(conversation: string): string | undefined
   /** Its harness compacted the conversation's context (`Agents.compacted`). */
-  compacted?(conversation: string): void
+  compacted?(conversation: string, how: "said" | "seen"): void
   /** What a compacted conversation has to hear of its notes, once (`Agents.keptNotes`). */
   keptNotes?(conversation: string): string | undefined
   /** A start made its Thread a deliberate Apex (`LiveStartOptions.apex`): its profile and files are written before it runs. */

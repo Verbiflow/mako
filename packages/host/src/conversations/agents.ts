@@ -660,7 +660,7 @@ export interface AgentsDeps {
   /** Each Thread's notes; without it none are kept or read. */
   notes?: LeadNotes
   /** How full each context is, and where its harness compacts. */
-  contextRoom?: Pick<ContextRoom, "now" | "near" | "takeCompacted">
+  contextRoom?: Pick<ContextRoom, "now" | "near">
   /** A Thread's own data folder, which any of its agents may send files from (`filesToSend`). */
   threadData?(thread: string): string | undefined
   /**
@@ -1272,6 +1272,8 @@ export class Agents implements AgentOperations, ConversationChildren {
   private readonly scopeDrift: FinScopeDrift
   /** When each Fin was last given what its lead's shared notes gained (`notesNews`). */
   private readonly notesHeard = new Map<string, number>()
+  /** Conversations compacted since their last prompt from the person (`contextNote`). */
+  private readonly justCompacted = new Set<string>()
   /** What a Thread hears of its own notes once its context is compacted. */
   private readonly kept: KeptNotes | undefined
   /** Conversations told their context is near its harness's compaction, once each time it comes near (`contextNote`). */
@@ -2561,14 +2563,14 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   /**
    * Said once to a Thread near where its harness compacts, or whose harness just did, ahead of new work: a standing
-   * lean says the same from the start (`ORCHESTRATION_INSTRUCTIONS`), and nothing depends on this. Nothing where no
-   * compaction of that harness and model has been seen.
+   * lean says the same from the start (`ORCHESTRATION_INSTRUCTIONS`), and nothing depends on this. Nothing of what's
+   * left where no compaction of that harness and model has been seen.
    */
   private contextNote(conversation: string): string | undefined {
     const session = this.deps.live.session(conversation)
     const left = session ? this.deps.contextRoom?.near(session) : undefined
     if (left === undefined) this.nearTold.delete(conversation)
-    if (this.deps.contextRoom?.takeCompacted(conversation)) return contextLine()
+    if (this.justCompacted.delete(conversation)) return contextLine()
     if (left === undefined || this.nearTold.has(conversation)) return undefined
     this.nearTold.add(conversation)
     return contextLine(left)
@@ -9280,8 +9282,9 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /** Its harness compacted a conversation's context: its notes take what it was told, and it hears what they held (`KeptNotes`). */
-  compacted(conversation: string): void {
-    this.kept?.compacted(conversation)
+  compacted(conversation: string, how: "said" | "seen"): void {
+    this.justCompacted.add(conversation)
+    this.kept?.compacted(conversation, how)
   }
 
   /** What a compacted conversation has to hear of its notes, once: on its next tool call, else with its next message. */

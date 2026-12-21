@@ -167,6 +167,7 @@ const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
     // between; a rewound history is neither, and a harness and model Mako hasn't seen compact are told nothing.
     const holds = (used: number, model = "large") => world.live.observe({ type: "live-session", session: { ...world.live.session(apex.conversation)!, settings: { model }, usage: { used, size: 1_000_000 } } })
     const roomSaid = (actor?: typeof digestActor) => world.agents.frontDoor(apex.conversation, actor ? { actor } : {}, false).filter((line) => line.includes("compact"))
+    assert.deepEqual(roomSaid(), [contextLine()], "the compaction its harness announced above")
     holds(368_000)
     assert.deepEqual(roomSaid(), [], "nothing before one was ever seen")
     holds(19_000)

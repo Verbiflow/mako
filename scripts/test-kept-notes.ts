@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { LOSS_HEAD, notesAfterLoss, parseSharedNotes, withSharedNotes } from "@mako/host/contracts/shared-notes"
+import { CONTEXT_COMPACTED } from "@mako/sessions/events"
 import { conversationGateAnswer, PendingNotes } from "@mako/host/harnesses/call-gate"
 import { CallNotes } from "@mako/host/harnesses/call-notes"
 import { WriteHolds } from "@mako/host/harnesses/write-holds"
@@ -66,10 +67,24 @@ try {
   assert.ok(!due!.includes("legacy folder"), "what was said since the last one isn't repeated")
   assert.equal(world.agents.keptNotes(one.conversation), undefined, "said once")
 
-  // With no tool call to say it on, the next message carries it.
+  // Its harness says so and its context shrinks: one compaction, whichever came first, and from then on its word alone counts.
+  await say(one.conversation, "Ship it on Thursday, not before that.")
+  const announce = () => world.live.observe({ type: "live-update", id: one.conversation, update: { kind: "event", label: CONTEXT_COMPACTED } })
   compact(one.conversation)
+  announce()
+  assert.ok(!world.agents.keptNotes(one.conversation)!.includes("Thursday"))
+  announce()
+  compact(one.conversation)
+  assert.match(world.agents.keptNotes(one.conversation)!, /Thursday/)
+  assert.equal(world.agents.keptNotes(one.conversation), undefined)
+  await say(one.conversation, "Leave the vendored fonts alone too.")
+  announce()
+  assert.ok(world.agents.keptNotes(one.conversation))
+
+  // With no tool call to say it on, the next message carries it.
+  announce()
   await say(one.conversation, "Go on with the next part now.")
-  assert.match(heard.at(-1)!, /Leave the legacy folder as it is, please\./)
+  assert.match(heard.at(-1)!, /Leave the vendored fonts alone too\./)
 
   // A Fin's are what its lead told it.
   const started = await world.agents.start(one.caller, { brief: { objective: "Port the router to the new sockets" }, harness: "codex", name: "router", clientKey: "r", cwd: world.root })
