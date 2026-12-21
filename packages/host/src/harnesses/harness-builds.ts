@@ -100,47 +100,47 @@ export const HARNESS_BUILDS: HarnessBuilds = {
       }
     },
     "opencode": {
-      "version": "2.5.1",
+      "version": "2.6.6",
       "targets": {
         "darwin-arm64": {
-          "url": "https://registry.npmjs.org/@opencode/cli-darwin-arm64/-/cli-darwin-arm64-2.5.1.tgz",
-          "sha256": "fec6baef922b37ce0e6f9b8bc01fa15a745091ac4ca780d2edde19173070ea47",
-          "size": 118247088,
+          "url": "https://registry.npmjs.org/@opencode/cli-darwin-arm64/-/cli-darwin-arm64-2.6.6.tgz",
+          "sha256": "08a7c7af136ef19a66bae71e0353fa8dd07170d9c2a3692d0508f74a62040a24",
+          "size": 114320474,
           "archive": "tar.gz",
           "executable": "package/bin/opencode"
         },
         "darwin-x64": {
-          "url": "https://registry.npmjs.org/@opencode/cli-darwin-x64/-/cli-darwin-x64-2.5.1.tgz",
-          "sha256": "923c53f35fdad4338743ebe688d6d32e6e1483d41d6f92c7d2d35916446fc86d",
-          "size": 118510321,
+          "url": "https://registry.npmjs.org/@opencode/cli-darwin-x64/-/cli-darwin-x64-2.6.6.tgz",
+          "sha256": "5c4492c10b15225190df89feee74f3fb8dcd585b90e531ad4586cf048b2ef14e",
+          "size": 114561322,
           "archive": "tar.gz",
           "executable": "package/bin/opencode"
         },
         "linux-x64": {
-          "url": "https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.5.1.tgz",
-          "sha256": "1619d2272a1431b2fe3404a630d916b358979af24de908b1edf01048f849e308",
-          "size": 133651831,
+          "url": "https://registry.npmjs.org/@opencode/cli-linux-x64/-/cli-linux-x64-2.6.6.tgz",
+          "sha256": "9523a559ceaedf0479e3c41e4ab9c1e35d4ad979b63d9389266e9a1b064638a5",
+          "size": 129744532,
           "archive": "tar.gz",
           "executable": "package/bin/opencode"
         },
         "linux-arm64": {
-          "url": "https://registry.npmjs.org/@opencode/cli-linux-arm64/-/cli-linux-arm64-2.5.1.tgz",
-          "sha256": "c9d41425539eb25d55270ef97ab8ea24275f533d34d2eb08ce7101fb41207b14",
-          "size": 131421417,
+          "url": "https://registry.npmjs.org/@opencode/cli-linux-arm64/-/cli-linux-arm64-2.6.6.tgz",
+          "sha256": "c501695409f4150bcb26d4af4aca28692785c0927cc3a93a29c0c1eeb0ba2b44",
+          "size": 127506764,
           "archive": "tar.gz",
           "executable": "package/bin/opencode"
         },
         "win32-x64": {
-          "url": "https://registry.npmjs.org/@opencode/cli-windows-x64/-/cli-windows-x64-2.5.1.tgz",
-          "sha256": "ebc2a0355029c800ebff92fa7233c214540d55e5b3ddfa9197411fc107d63e39",
-          "size": 135801749,
+          "url": "https://registry.npmjs.org/@opencode/cli-windows-x64/-/cli-windows-x64-2.6.6.tgz",
+          "sha256": "4197093059d2dc0201da380a6f62b5485b67d2add8a6bfec0d0ca5543a63d16c",
+          "size": 131900489,
           "archive": "tar.gz",
           "executable": "package/bin/opencode.exe"
         },
         "win32-arm64": {
-          "url": "https://registry.npmjs.org/@opencode/cli-windows-arm64/-/cli-windows-arm64-2.5.1.tgz",
-          "sha256": "c5077b0cf6ab82e739e2315f7b3e62102c95863eec4ad6620a895be9b1e27614",
-          "size": 128483571,
+          "url": "https://registry.npmjs.org/@opencode/cli-windows-arm64/-/cli-windows-arm64-2.6.6.tgz",
+          "sha256": "9affc626f7ae37d063598d9de59b93c6ff162f1c34cbc6fbad910e8485493d41",
+          "size": 124583371,
           "archive": "tar.gz",
           "executable": "package/bin/opencode.exe"
         }
