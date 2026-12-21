@@ -483,6 +483,10 @@ Session. See [restoring older record bundles](../packages/sessions/README.md#res
 - A cold eviction is reversible from the account.
 - `npx tsx scripts/storage-dry-run.ts` reads a Mac's real stores and prints what each kind holds and what would go. It writes nothing. It judges a Thread's last work by its journals, as the host does, not by when its records were last captured.
 
+Session records take one trade of durability for speed: a power cut can take back about the last second of
+captures, which the next start takes again from the harnesses' own files; a crash takes back nothing
+(`docs/daemons.md`).
+
 ## Where each store's rules live
 
 - `workspaces/worktree-retention.ts`, `thread-worktrees.ts`, `worktree-rebuildable.ts`: worktrees.
