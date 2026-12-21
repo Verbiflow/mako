@@ -2,6 +2,7 @@ import { STOP_GRACE_MS, StoppableWorker } from "../base/worker-stop.js"
 import { postToWriter } from "./writer-messages.js"
 import { fileURLToPath } from "node:url"
 import { existsSync } from "node:fs"
+import { VACUUM_TIMEOUT_MS } from "./journal-vacuum.js"
 import { hostLog, hostWarn, hostError } from "../base/host-log.js"
 import type { AttributionDeps, CataloguedSession } from "./index.js"
 import type { BackfillResult } from "./backfill.js"
@@ -139,11 +140,12 @@ export class AttributionWriter {
     void ready.catch(() => {})
     const exit = new Promise<void>(resolve => child.once("exit", () => resolve()))
     const generation: Generation = { child, ready, accept, fail, exit, pending: new Map(), subscriptions: new Map(), context: { version: 0, byPath: new Map(), running: "" }, closed: false, started: false, privateReason }
-    const timer = setTimeout(() => {
+    // Compacting the file before it opens has its own limit: ended at this one, it began again at every start.
+    const openWithin = (ms: number) => setTimeout(() => {
       this.retire(generation, new Error("The record of changes' writer took too long to open."))
       void child.stop(this.timing.stopMs)
-    }, this.timing.startMs)
-    timer.unref()
+    }, ms).unref()
+    let timer = openWithin(this.timing.startMs)
     child.on("message", message => {
       const parsed = FromWriterSchema.safeParse(message)
       if (!parsed.success || generation.closed) return
@@ -181,6 +183,10 @@ export class AttributionWriter {
           return
         case "settled":
           this.said.settled?.(reply.through)
+          return
+        case "compacting":
+          clearTimeout(timer)
+          timer = openWithin(this.timing.startMs + (reply.on ? VACUUM_TIMEOUT_MS : 0))
           return
         case "host-request":
           void this.host(generation, reply.request).then(

@@ -76,6 +76,8 @@ export interface WriterPorts {
   readBack?(result: BackfillResult | undefined): void
   /** Every change made by `through` has its author for good (`TrackerOptions.settledThrough`). */
   settledThrough?(through: number): void
+  /** Whether the journal's file is being compacted before it opens: half a minute for 1.5 GB, and longer on a slower disk. */
+  compacting?(on: boolean): void
 }
 
 /** What the writer's worker holds: its JavaScript heap, its typed arrays (an awake root's stat cache is columns of them), and the roots behind them. */
@@ -177,6 +179,7 @@ export const FromWriterSchema = z.lazy(() => z.discriminatedUnion("type", [
   z.object({ type: z.literal("host-request"), id: Id, request: WriterHostRequestSchema }),
   z.object({ type: z.literal("read-back"), result: BackfillSchema }),
   z.object({ type: z.literal("settled"), through: z.number() }),
+  z.object({ type: z.literal("compacting"), on: z.boolean() }),
 ]))
 export type FromWriter = z.infer<typeof FromWriterSchema>
 export type WriterReply = Extract<FromWriter, { type: "reply" }>
