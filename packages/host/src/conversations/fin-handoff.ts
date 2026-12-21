@@ -68,7 +68,7 @@ const FILE = /\/?[\w@.-]+(?:\/[\w@.-]+)+\.\w+/g
 
 /**
  * Whether a brief goes on from a Fin's work, by what it names: the Fin, its branch or pull request, or a file the Fin
- * edited or reported. Leads name those in every brief that builds on another's work, and hardly ever fill in `context`.
+ * edited or reported. Leads name those in every brief that builds on another's work, and some models never fill in `context`.
  * Only what can't be taken for ordinary words counts.
  */
 export function goesOnFrom(brief: string, fin: FinMarks): boolean {

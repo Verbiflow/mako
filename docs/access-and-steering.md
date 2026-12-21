@@ -549,14 +549,16 @@ answered and decisions kept, its pull requests with their state, its branch with
 to search its history. It never holds a transcript. Built from the 48 such messages above that weren't about the same
 change, it comes to a median of 515 tokens and at most 1,027. A Fin gets one for each of the lead's Fins in `context`,
 and for up to two that finished in the last three days when its brief names one of theirs: the Fin, its branch, its pull
-request or a file it edited or reported (`goesOnFrom`). That second way is the one that works: in every live start that
-built on another's work the lead named such a file or branch, and none filled in `context`. A Fin on another device or in
-the cloud gets the same block, and asks its lead for more, since the history is on the lead's device.
+request or a file it edited or reported (`goesOnFrom`). Leads need both ways: Grok 4.6 named the Fin in `context` in all
+eight live starts that called for it, gpt-5.6-luna and Haiku 4.5 in none, though their briefs named such a file or
+branch. A Fin on another device or in the cloud gets the same block, and asks its lead for more, since the history is on
+the lead's device.
 
 **What it's worth.** `npm run eval:choices` and `npm run eval:fresh-fins` ([eval-orch-tools.md](eval-orch-tools.md)) in
-December 2026. New work after a finished Fin went to a new one in 0 of 8 runs before and 6 of 9 after on gpt-5.6-luna, and
-in every run both times on Haiku 4.5. A correction went to its Fin in all 4 runs before and after on luna, and in all 5
-before and 4 after on Haiku. GROKLINE
+December 2026. New work after a finished Fin went to a new one in 0 of 8 runs before and 6 of 9 after on gpt-5.6-luna,
+and in every run both times on Haiku 4.5. A correction went to its Fin in all 4 runs before and after on luna, and in
+all 5 before and 4 after on Haiku. On Grok 4.6 new work went to a new one in 0 of 8 before and 8 of 8 after, and a
+correction to its Fin in 3 of 4 before and 4 of 4 after.
 
 A second task after a Fin had read some 100k tokens (70k on luna), given to that Fin, to a new one with the handoff and
 to a new one told nothing:
