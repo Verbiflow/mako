@@ -19,25 +19,6 @@ and a fresh read. A failed read starts no timer. New demand can retry after five
 after thirty seconds checks for edits that haven't appeared in this window's list. Text never waits for it.
 `npx tsx --tsconfig tsconfig.app.json scripts/test-prompt-versions.ts` exercises these cases.
 
-## The built-in runtime's session tree is not a tree
-
-It is a parent-linked chain: every entry is a child of the previous one, so
-nesting depth grows once per _entry_, not once per branch. A real session is
-345 entries nested 334 deep, with 7 user turns and 45 model/thinking changes.
-
-This has bitten twice. Rendered as written it is a staircase that runs off the
-right edge. **Serialized as written it exceeds Electron's contextBridge clone
-depth of 1000** and the window dies with a recursion error. The wire format is
-therefore a flat `TreeNode[]` carrying `parentId` and `childIds`; never
-reintroduce nesting.
-
-`src/lib/thread.ts` is the translation: it collects user turns from the whole
-tree, folds settings into the turn they applied to, and expresses real branch
-points as alternate "takes" rather than as indentation. Turns are gathered from
-the entire tree and not just the live path, because navigating away leaves
-earlier turns on an abandoned branch and those are exactly the ones worth
-rewinding to — sessions exist whose live path contains no messages at all.
-
 ## Code in an answer being written
 
 A visible fence colours one or more finished lines at a time. The open line stays plain. Markdown adds a newline
@@ -56,8 +37,7 @@ highlighter can fill in the rest. The existing 100,000-character limit still bou
 
 ## The transcript is grouped by exchange
 
-Built-in sessions, native-store threads, and live ACP/app-server sessions all
-project into `ChatMessage` and render through `conversation-timeline.tsx`.
+Native-store threads and live ACP/app-server sessions all project into `ChatMessage` and render through `conversation-timeline.tsx`.
 Provider-specific headers, permissions, and modes may wrap that timeline; they
 must not introduce another transcript renderer.
 
@@ -374,22 +354,13 @@ when the window hides or closes and before Quit or an update
 stringified and stored whole on every key; it moves over once, on first read.
 `tsx scripts/test-draft-persistence.ts` holds the writes, the flushes and the move.
 
-Restoring a refused send is where this gets subtle, and the trap is timing.
-`session.prompt()` does not resolve when the prompt is _accepted_; it awaits
-`_runAgentPrompt` and the whole `continue()` loop, so an awaited `send` settles
-minutes later, when the answer is done. Restoring a draft on that promise
-overwrites the paragraph the user has since typed — losing work in the name of
-saving it — and can paint it into whatever session is on screen by then.
-Rejection is a _preflight_ fact (no model, no key), so read it from the
-built-in runtime's `PromptOptions.preflightResult` and settle in one tick, while the composer is
-still provably empty. Anything that repaints the textarea later must first
-check that the draft is still empty and the session has not changed; otherwise
-leave the text in `drafts` and say so.
-
-The same rule covers the quieter losses: `buildPrompt` silently omits an
-attachment that is still `pending`, so sending mid-staging drops a file with no
-notice, and `clear()` revokes preview URLs — which is why detaching for a
-possible restore is separate from discarding for good.
+Restoring a refused send is where this gets subtle, and the trap is timing. A
+send can settle long after the composer cleared; restoring a draft then would
+overwrite the paragraph the person has since typed, losing work in the name of
+saving it, or paint it into whatever session is on screen by then. Anything
+that repaints the textarea later must first check that the draft is still
+empty and the session has not changed; otherwise leave the text in `drafts`
+and say so.
 
 A queued message is edited in the composer, never in its row of "Up next"
 (`src/state/queued-edit.ts`, on the desk, in a laptop's browser and on the

@@ -675,8 +675,8 @@ A build is recorded in `src/state/plan-builds.ts` once it is confirmed: an
 carrying the plan's implement request (from the card or the composer). The
 card then reads "Built in this session" or "Built in another session", Build
 becomes "Build again", and an open building session gets "Open build
-session". The record lives in the host (`electron/plan-builds.ts`,
-`userData/plan-builds.json`, newest 200 plans); recording is idempotent and
+session". The record lives in the host (`packages/host/src/workspaces/plan-builds.ts`,
+`<data root>/plan-builds.json`, newest 200 plans); recording is idempotent and
 every window hears of a change through the `plan-builds` host event. A desk's
 old `localStorage` record is handed to the host once, then deleted.
 

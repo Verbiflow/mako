@@ -11,7 +11,6 @@ import { once } from "node:events"
 import { mkdtemp, rm } from "node:fs/promises"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
-import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { createInterface } from "node:readline"
 import { duplexPair } from "node:stream"
@@ -33,8 +32,9 @@ import { encodeRuntimeEvent, readEventLine, type RuntimeEvent } from "@mako/host
 import { cpuBetween, type CpuSample } from "@mako/host/usage/process-cpu"
 import { HostProfiler } from "@mako/host/usage/host-profile"
 import { ranOut, ticksSet } from "./lib/ran-out.ts"
+import { testScratch } from "./lib/test-scratch.mjs"
 
-const scratch = await mkdtemp(join(tmpdir(), "mako-machine-runtime-"))
+const scratch = testScratch("mako-machine-runtime-")
 after(() => rm(scratch, { recursive: true, force: true }))
 
 const RUNTIME = "m-0123456789abcdef.g1"
@@ -744,7 +744,7 @@ test("what the machine's Thread borrows reaches the agent as the gateway pushes 
 })
 
 test("the sign-ins the agent gives are installed one set at a time, the newest last, and what became of each is in the runtime's state", async () => {
-  const agent = machineAgent({ dataRoot: await mkdtemp(join(tmpdir(), "mako-machine-sign-ins-")) })
+  const agent = machineAgent({ dataRoot: testScratch("mako-machine-sign-ins-") })
   await agent.until("the host's hello", () => agent.messages.some((message) => message.type === "hello" && message.protocol >= 2))
   const signIn = (harness: "claude" | "codex" | "grok") => ({ harness, label: null, expiresAt: null, payload: { key: harness } })
   agent.tell({ type: "sign-ins", secrets: "/run/mako/secrets/host", signIns: [signIn("claude")] })
@@ -766,7 +766,7 @@ test("the sign-ins the agent gives are installed one set at a time, the newest l
 })
 
 test("the workspace the agent gives opens once however often it's given, and one that failed is tried again", async () => {
-  const agent = machineAgent({ dataRoot: await mkdtemp(join(tmpdir(), "mako-machine-workspace-")) })
+  const agent = machineAgent({ dataRoot: testScratch("mako-machine-workspace-") })
   await agent.until("the host's hello", () => agent.messages.some((message) => message.type === "hello" && message.protocol >= 3))
   const opens = () => agent.workspaces.length
   agent.tell({ type: "workspace", path: "/home/node/work/missing" })
@@ -786,7 +786,7 @@ test("the workspace the agent gives opens once however often it's given, and one
 })
 
 test("the carried files the agent placed reach the host by name, and a move's arrival asks for them again and waits for the answer", async () => {
-  const agent = machineAgent({ dataRoot: await mkdtemp(join(tmpdir(), "mako-machine-carried-")) })
+  const agent = machineAgent({ dataRoot: testScratch("mako-machine-carried-") })
   await agent.until("the host's hello", () => agent.messages.some((message) => message.type === "hello" && message.protocol >= 7))
   agent.tell({ type: "carried-files", files: [{ path: ".env", names: ["SHOP_TOKEN"] }] })
   await agent.until("the names given to the host", () => agent.carried.length === 1)
@@ -815,7 +815,7 @@ test("the carried files the agent placed reach the host by name, and a move's ar
 })
 
 test("before a pull request the host asks the agent whether it goes as the person, and an unanswered ask is unknown, never off", async () => {
-  const agent = machineAgent({ dataRoot: await mkdtemp(join(tmpdir(), "mako-machine-person-")) })
+  const agent = machineAgent({ dataRoot: testScratch("mako-machine-person-") })
   const asked = agent.runtime.githubPerson()
   await agent.until("the agent asked", () => agent.messages.some((message) => message.type === "github-person-refresh"))
   const request = agent.messages.findLast((message) => message.type === "github-person-refresh")
@@ -836,7 +836,7 @@ test("before a pull request the host asks the agent whether it goes as the perso
 })
 
 test("at its agents' first computer use the host asks the agent for the desktop, which an older agent can't give, and the Desktop switch can refuse", async () => {
-  const agent = machineAgent({ dataRoot: await mkdtemp(join(tmpdir(), "mako-machine-desktop-")) })
+  const agent = machineAgent({ dataRoot: testScratch("mako-machine-desktop-") })
   const { DESKTOP_AGENT_OLDER, DESKTOP_OFF } = await import("@mako/host/contracts/machine-agent")
   // An agent that never said how its desktop stands predates desktops: refused at once, nothing asked.
   assert.deepEqual(await agent.runtime.desktop(), { refused: DESKTOP_AGENT_OLDER })
@@ -872,7 +872,7 @@ test("at its agents' first computer use the host asks the agent for the desktop,
 })
 
 test("a base's folder is prepared when the agent asks, and the host says so either way", async () => {
-  const agent = machineAgent({ dataRoot: await mkdtemp(join(tmpdir(), "mako-machine-prepare-")) })
+  const agent = machineAgent({ dataRoot: testScratch("mako-machine-prepare-") })
   agent.tell({ type: "prepare", path: "/home/node/work/repo" })
   await agent.until("prepared", () => agent.messages.some((message) => message.type === "prepared" && message.path === "/home/node/work/repo"))
   const done = agent.messages.find((message) => message.type === "prepared" && message.path === "/home/node/work/repo")
@@ -893,7 +893,7 @@ test("a base's folder is prepared when the agent asks, and the host says so eith
 
 test("the recipe's refresh runs as the workspace opens and as the machine wakes, and the state says how it went", async () => {
   let at = Date.now()
-  const agent = machineAgent({ dataRoot: await mkdtemp(join(tmpdir(), "mako-machine-refresh-")), now: () => at })
+  const agent = machineAgent({ dataRoot: testScratch("mako-machine-refresh-"), now: () => at })
   agent.tell({ type: "workspace", path: "/home/node/work/broken" })
   await agent.until("the refresh said", () => agent.state()?.refresh !== undefined)
   assert.deepEqual(agent.refreshed, ["/home/node/work/broken the workspace opened"])
@@ -906,7 +906,7 @@ test("the recipe's refresh runs as the workspace opens and as the machine wakes,
 })
 
 test("the harness a machine boots for has its start run ahead, said in the host's own log", async () => {
-  const agent = machineAgent({ dataRoot: await mkdtemp(join(tmpdir(), "mako-machine-prefetch-")) })
+  const agent = machineAgent({ dataRoot: testScratch("mako-machine-prefetch-") })
   agent.tell({ type: "prefetch", harness: "codex" })
   await agent.until("the start run ahead", () => agent.messages.some((message) => message.type === "log" && message.message === "a start was run ahead"))
   const said = agent.messages.find((message) => message.type === "log" && message.message === "a start was run ahead")
@@ -920,7 +920,7 @@ test("the harness a machine boots for has its start run ahead, said in the host'
 test("the start run ahead goes on to its signed-in stage once that harness's sign-in is installed, whichever comes first", async () => {
   const signIn = (harness: "claude" | "codex" | "grok") => ({ harness, label: null, expiresAt: null, payload: { key: harness } })
   const settle = () => new Promise((resolve) => setTimeout(resolve, 60))
-  const first = machineAgent({ dataRoot: await mkdtemp(join(tmpdir(), "mako-machine-signed-in-")) })
+  const first = machineAgent({ dataRoot: testScratch("mako-machine-signed-in-") })
   first.tell({ type: "prefetch", harness: "codex" })
   await first.until("the start run ahead", () => first.prefetched.length === 1)
   await settle()
@@ -932,7 +932,7 @@ test("the start run ahead goes on to its signed-in stage once that harness's sig
   first.tell({ type: "sign-ins", secrets: "/run/mako/secrets/host", signIns: [signIn("codex")] })
   await first.until("the stage asked again for the new sign-in", () => first.signedIn.length === 2)
 
-  const second = machineAgent({ dataRoot: await mkdtemp(join(tmpdir(), "mako-machine-signed-in-")) })
+  const second = machineAgent({ dataRoot: testScratch("mako-machine-signed-in-") })
   second.tell({ type: "sign-ins", secrets: "/run/mako/secrets/host", signIns: [signIn("grok"), signIn("claude")] })
   await second.until("installed", () => second.state()?.signIns.length === 2)
   second.tell({ type: "prefetch", harness: "grok" })
@@ -949,7 +949,7 @@ test("each harness launch says what used the machine's CPU while it ran, the bus
     { at: 0, busy: 1_000, byName: new Map([["devin", 50], ["node:host-main.js", 400], ["git", 10]]), threads: new Map([["MainThread", 300], ["V8Worker", 100]]) },
     { at: 1_200, busy: 1_190, byName: new Map([["devin", 111], ["node:host-main.js", 440], ["git", 32], ["sleep", 1]]), threads: new Map([["MainThread", 330], ["V8Worker", 110]]) },
   ]
-  const agent = machineAgent({ dataRoot: await mkdtemp(join(tmpdir(), "mako-machine-cpu-")), sampleCpu: async () => samples.shift() })
+  const agent = machineAgent({ dataRoot: testScratch("mako-machine-cpu-"), sampleCpu: async () => samples.shift() })
   hostLog("provider-startup", "phase", { provider: "devin", conversation: "0123456789abcdef", attempt: "a1", phase: "launch", state: "started" })
   hostLog("provider-startup", "phase", { provider: "devin", conversation: "0123456789abcdef", attempt: "a1", phase: "launch", state: "done", durationMs: 1200 })
   await agent.until("the launch's CPU", () => agent.messages.some((message) => message.type === "log" && message.message === "cpu while a harness started"))
@@ -972,7 +972,7 @@ test("the host's own CPU over a window is taken apart by the file that spent it"
 })
 
 test("a start's lines go to the agent for its timeline: phases as they end, the machine's own, warnings; nothing else", async () => {
-  const agent = machineAgent({ dataRoot: await mkdtemp(join(tmpdir(), "mako-machine-timeline-")) })
+  const agent = machineAgent({ dataRoot: testScratch("mako-machine-timeline-") })
   hostLog("provider-startup", "phase", { provider: "codex", phase: "handshake", state: "started" })
   hostLog("provider-startup", "phase", { provider: "codex", phase: "handshake", state: "done", durationMs: 812 })
   hostLog("threads", "catalog placed in Threads", { rows: 0 })

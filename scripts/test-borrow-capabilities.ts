@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { mkdirSync, realpathSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { serveRuntime, type Advertisement } from "@mako/protocol"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
@@ -16,6 +15,7 @@ import { setupFromFacts } from "@mako/host/control/simulators/setup-facts"
 import { LocalSimulatorHost, localDriving } from "@mako/host/control/simulators/local-host"
 import { PINNED_TOOLS, toolEntry, toolsRoot } from "@mako/host/control/simulators/tools"
 import { setupStep } from "@mako/host/contracts/simulator-setup"
+import { testScratch } from "./lib/test-scratch.mjs"
 
 /**
  * What a device advertises to borrowing's brokers: what it can serve, probed from the device and never a value, and its
@@ -23,7 +23,7 @@ import { setupStep } from "@mako/host/contracts/simulator-setup"
  * hourly; its own broker routes a need over capable devices to it by what it said.
  */
 
-const root = realpathSync(mkdtempSync(join(tmpdir(), "mako-borrow-capabilities-")))
+const root = realpathSync(testScratch("mako-borrow-capabilities-"))
 const ios = (name: string, runtime = "iOS 26.1", form: "phone" | "tablet" = "phone") => ({ hostId: "local", id: `${name}-udid`, name, platform: "ios" as const, runtime, form, state: "shutdown" as const })
 const ready: SimulatorFacts = { ios: { ready: true }, xcode: "26.1", simulators: [ios("Mako iPhone 17 Pro"), ios("Mako iPad Air", "iOS 26.1", "tablet")] }
 

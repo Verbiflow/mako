@@ -19,7 +19,7 @@ ORCA, Codex, Zed, Superset, OpenCode, macOS Harness, CUA, and Browser Use.
 Study material, never imported or edited.
 
 Prior art worth knowing: ORCA's sidebar flattens groups into a `header | item`
-row list with a user-selectable group-by, which is what `rail-rows.ts` follows.
+row list with a user-selectable group-by, which is what the rail's grouping follows (`railGrouping`).
 Codex's "backtrack" (Esc-Esc) navigates your past prompts to fork from one,
 which is what the turn navigator and each prompt's Edit and Fork controls are
 for. There is no separate History or Context sidebar: rewind and fork live on
@@ -141,9 +141,9 @@ of an older build) is waited out, `CLI_HOLD_MS` at most, unless something
 answers on the host's socket, which is a host and refuses at once; `status`
 itself takes no lock (`device-cli.ts`), since a reading must never turn a
 starting host away, as one polled with `status` inside a container did.
-`createHost(config, owner)` in `create-host.ts` is the host. Its `start()` opens
-each domain in `electron/domains/` in dependency order, declares every method,
-then listens on the socket; its `stop()` releases everything in one fixed
+`createHost(config, owner)` in `create-host.ts` is the host. Its `start()` listens
+on the socket, then loads the core's domains of `packages/host/src/` (`CORE`),
+their modules imported in dependency order (`CORE_IMPORTS`); its `stop()` releases everything in one fixed
 order. Before draining host calls, `HostStopping` cancels outside work: the
 owners registered together in `core.ts`, provider children, commands and
 HTTP requests (including response bodies). Keep local commits and stores

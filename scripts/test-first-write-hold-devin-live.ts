@@ -5,7 +5,8 @@ import "./lib/scratch-git.mjs"
 // model's `write` doesn't run: the file isn't there and the model hears no result. Once the hold lets go, the file is
 // written. A read runs no hook and never waits.
 //
-//   npm run test:first-write-hold-devin-live [-- --evidence <dir>]
+//   npx tsx --tsconfig tsconfig.scripts.json scripts/test-first-write-hold-devin-live.ts [--evidence <dir>]
+//   npm run test:first-write-hold-live runs every harness's
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { existsSync, readFileSync } from "node:fs"

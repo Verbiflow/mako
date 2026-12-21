@@ -4,12 +4,12 @@ import { execFileSync } from "node:child_process"
 import { Git } from "@mako/git"
 import { borrowSealContext } from "@mako/protocol/borrow"
 import { CheckoutBorrowing } from "@mako/host/workspaces/checkout-borrowing"
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { aesSealer, fileSecrets, secretGrantId, type SecretKey } from "@mako/host/base/secrets"
 import { GrantedSecrets, secretRef } from "@mako/host/base/secret-grants"
 import { openedSecrets } from "@mako/host/base/host-secrets"
+import { testScratch } from "./lib/test-scratch.mjs"
 
 /**
  * The Mac's secret store as borrowing's vault on the device: records read in either format and written in the one
@@ -18,7 +18,7 @@ import { openedSecrets } from "@mako/host/base/host-secrets"
  * records by name and version, never by value.
  */
 
-const root = mkdtempSync(join(tmpdir(), "mako-secret-grants-"))
+const root = testScratch("mako-secret-grants-")
 const dataKey = randomBytes(32)
 const key: SecretKey = { available: async () => true, key: async () => dataKey }
 const store = fileSecrets(join(root, "secrets"), aesSealer(key))

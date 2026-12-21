@@ -183,7 +183,7 @@ keeps each Cursor SDK process, managed MCP server, browser native host and
 daemon out of the Dock. Never launch a headless script through the main
 Mako/Electron executable when the Helper is available.
 Every harness process (agents, app servers, SDK children, model discovery)
-starts through `spawnProviderProcess` (`providers/provider-process.ts`), which
+starts through `spawnProviderProcess` (`harnesses/provider-process.ts`), which
 refuses a folder that no longer exists with `MissingWorkingDirectoryError`
 before spawning. Node reports that case only as `ENOENT` on the executable, and
 a picker left open on a deleted worktree once retried Claude discovery there every

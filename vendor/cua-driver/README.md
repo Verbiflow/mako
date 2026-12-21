@@ -280,26 +280,23 @@ daemon and keeps its supersession notices only for a daemon without it; it
 refuses a daemon whose `contract_version` is not `0.8.x`.
 
 The patch applies on top of `release.patch` +24 (it builds on +24's retained
-transports, so not to the upstream base alone). Evidence:
-[driver-snapshots](../../docs/audits/2026-10-12/driver-snapshots/README.md).
+transports, so not to the upstream base alone).
 
 +24 releases input a dead daemon left held on macOS: each
 key or button press is journaled beside the socket before it is posted, the
 next daemon on that socket posts the missing releases to the same process (pid
 and start time), and SIGTERM or clean shutdown releases held input and deletes
 the journal. +24 also stops confirming typed text merely because the field
-already contained it. See the
-[driver-death evidence](../../docs/local-control-map.md#lc-08--lc-14--uncertainty-ownership-and-independent-targets).
+already contained it.
 +22 retains recording context through right/double-click
 blocking workers. +23 retains connected implicit sessions across SDK idle cleanup;
-named TTL, explicit end and transport-close cleanup remain enforced. See
-[media and lifecycle evidence](../../docs/local-control-media-fixes.md).
+named TTL, explicit end and transport-close cleanup remain enforced.
 The earlier +21 release adds bounded attached-sheet
 discovery shared by observation and exact input validation. It still requires the
 sheet's own CGWindowID; no title, geometry or parent-window substitution is allowed.
 Mac +21 is signed and installed for new launches; exact file selection and
 cancellation pass through the CLI. Incomplete panel coverage and cross-process
-dialogs remain gates; see [the evidence](../../docs/local-control-file-sheet-evidence.md). Mac lossless values
+dialogs remain gates. Mac lossless values
 and keyboard changes are retained. Linux adds
 exact values and coverage, retained accessibility objects for semantic input,
 modal refusal and focus checks before foreground input. Non-actionable rows can
@@ -312,15 +309,12 @@ receipts; continuation requires observation. This is reactive recovery, with
 23–99 ms between the fixture's activation notifications. Physical typing and
 general proactive prevention remain unproven. Wayland drag duration is now
 honored; four packaged scale/rotation/load workflows pass with forty hidden jobs.
-See the [current evidence](../../docs/audits/2026-09-23/local-control-focus15/README.md).
 
 +mako.14 fixes fractional-scale pointer coordinates and rotated/mirrored native
 screenshots on Wayland. It uses compositor logical geometry and lossless pixel
 transforms. Eleven packaged Sway workflows pass, including combined 150% scale
 and 90° rotation. This does not extend acceptance to untested compositor families
-or prove general Mac focus-steal prevention. Direct Mac comparisons and rejected
-approaches are recorded in the
-[continuation report](../../docs/audits/2026-09-23/local-control-focus14/README.md).
+or prove general Mac focus-steal prevention.
 
 This release adds owned exact-window recording: ScreenCaptureKit on macOS and
 XComposite on X11. Physical cursors are excluded. Actual native click, move, drag and scroll
@@ -345,10 +339,9 @@ retains playable partial video. The helper and installer ship with the Linux
 package. Sway hidden capture/video and other compositors remain unverified. Linux x64
 passes complete jobs and X11 recording under OrbStack translation.
 Native AMD +19 acceptance covers X11 jobs/gestures/recording, Sway scale and
-rotation and standalone lifecycle; see [platform validation](../../docs/local-control-native-validation.md).
+rotation and standalone lifecycle.
 Linux +24 is packaged for ARM64 and x64 and passes the same suites on ARM64 (plus
-labwc/Weston/KWin, GNOME 46 and the CLI/lifecycle jobs) and on translated x64
-([evidence](../../docs/audits/2026-09-26/linux24/README.md)). Native x64 has not
+labwc/Weston/KWin, GNOME 46 and the CLI/lifecycle jobs) and on translated x64. Native x64 has not
 rerun on +24. The held-input journal is macOS-only.
 
 `node scripts/package-control-driver.mjs <checkout>` signs the Mac build and checks
@@ -370,9 +363,7 @@ recording, covered video and interruption retention pass on Linux x64, alongside
 30 complete save jobs and 400/400 tagged concurrent keystrokes. The shared X11
 encoder regression also passed; an intermittent unmanaged-window setup failure
 remains documented separately.
-See the [current wayfinder](../../docs/local-control-map.md) and
-[current acceptance evidence](../../docs/audits/2026-09-22/local-control-acceptance13/README.md)
-for live results and remaining gates. These are locally signed builds, not a
+These are locally signed builds, not a
 notarized public release.
 
 ## Historical prototype
@@ -416,8 +407,6 @@ Mako and `@mako/control`. This selects an isolated daemon; it does not install
 or update CuaDriver.app. The test checks raw values through public MCP calls
 against an independently written Cocoa state file.
 
-Acceptance evidence and remaining gates:
-[background-control-fixes](../../docs/audits/2026-09-22/background-control-fixes/README.md).
 Release integration, signed packaging, multiple native windows, hidden windows,
 popups and concurrent foreground typing remain required before broader keyboard
 support is enabled. Patch provenance is upstream Cua (MIT); preserve its license
