@@ -14,7 +14,7 @@ import { SessionIdSchema, ThreadIdSchema } from "../contracts/thread-identity.js
 import type { ApexMessage, ThreadStore } from "../threads/index.js"
 import { noteLine } from "./agent-tool-compact.js"
 import type { AgentWakes, Notice, ParentReady } from "./agent-wakes.js"
-import type { Agents } from "./agents.js"
+import type { Apexes } from "./apexes.js"
 import type { Apex } from "./queued-starts.js"
 import type { AgentsDeps, Delivered, Live, OtherApexRef } from "./agent-deps.js"
 import { ApexMailOutbox, fyiLines, heldWords, mailHeader, mailRefusedWords, placeWords, sentBackMail, type AccountApex } from "./apex-mail.js"
@@ -53,7 +53,7 @@ interface ApexMessagesDeps {
   apiRunHanded?: AgentsDeps["apiRunHanded"]
   archived?: AgentsDeps["archived"]
   harnessLabel: AgentsDeps["harnessLabel"]
-  apexes(): Agents["apexes"]
+  apexes(): Pick<Apexes, "healthMoved" | "tell"> | undefined
   wakes: Pick<AgentWakes, "notice" | "noticeWhen">
   /** What each send answered, by its op, so a repeat answers the first (`Agents.sent`, shared with sends to Fins). */
   sent: Map<string, AgentsSent>
