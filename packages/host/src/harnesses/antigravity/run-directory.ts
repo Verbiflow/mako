@@ -11,7 +11,8 @@ import { onWindows } from "../../base/platform.js"
 import { parseTable, parseWindowsTable, PS_ARGS, WINDOWS_TABLE_SCRIPT } from "../../base/process-table.js"
 import { windowsPowerShell } from "../../base/system-tools.js"
 import { publishFile } from "../../base/published-files.js"
-import { accountRuns, entryAt, versionOf, keepRefresh, linkDirectory, linkFile, preparing, privateDirectory, SIGN_IN_FILE } from "./links.js"
+import { entryAt, linkDirectory, linkFile } from "../../base/links.js"
+import { accountRuns, versionOf, keepRefresh, preparing, privateDirectory, SIGN_IN_FILE } from "./links.js"
 import { AGY_SHARED_ENTRIES } from "./account-directory.js"
 
 /**
