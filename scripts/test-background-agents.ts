@@ -25,7 +25,8 @@ import { END_CONFIRM_MS, lastStep, PROCESS_READS, type ProcessReads } from "@mak
 import { FROM_AGENTS } from "@mako/host/conversations/agent-wakes"
 import { namedUuid } from "@mako/host/conversations/cloud-moves"
 import type { LiveRequest } from "@mako/host/contracts/live-conversations"
-import { Agents, ROOM_WATCH_JOB } from "@mako/host/conversations/agents"
+import { Agents } from "@mako/host/conversations/agents"
+import { ROOM_WATCH_JOB } from "@mako/host/conversations/fin-room"
 import { settingsIn } from "@mako/host/conversations/fin-requests"
 import { macLoad } from "@mako/host/conversations/mac-capacity"
 import { uploadScope } from "@mako/host/conversations/session-uploads"
@@ -1761,7 +1762,7 @@ async function finReadingsLoadNothing(): Promise<void> {
     const listed = await next.agents.list(apex.caller, {})
     assert.ok("tree" in listed && listed.children.length === 1, JSON.stringify(listed))
     assert.equal(next.live.loaded(fin), false, "listing it leaves it there")
-    await next.agents["observe"](true)
+    await next.agents["room"]["observe"](true)
     assert.equal(next.live.loaded(fin), false, "and so does a look at this device's capacity")
     next.live.summaries()
     assert.equal(next.live.loaded(fin), false, "and a roster")

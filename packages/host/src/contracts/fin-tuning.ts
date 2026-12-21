@@ -220,7 +220,7 @@ export function cloudWords(limits: CloudFinLimits): string {
 
 /**
  * This device's Fins at work against how many it runs at once, as every answer says them: `agents_status` `room.here`,
- * a start's `atOnce`, and a refused or queued start's words, all read from one count (`Agents.deviceRoom`).
+ * a start's `atOnce`, and a refused or queued start's words, all read from one count (`FinRoom.deviceRoom`).
  *
  * A Fin is at work while a turn of it runs: launching, sent, running, or a retry Mako sends by itself, and it isn't
  * waiting on the person. Only those hold a place, here or in a tree. One that shows as working with no turn running

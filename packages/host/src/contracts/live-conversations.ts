@@ -374,7 +374,7 @@ export interface LiveRequest {
    */
   actor?: Actor
   /**
-   * The threads the host checked and let this message attach (`Agents.reachOf`), as their refs. An agent's text is never
+   * The threads the host checked and let this message attach (`ThreadReach.reachOf`), as their refs. An agent's text is never
    * read as a grant, whatever it spells out: this is what its message gives its receiver. A person's chips are theirs.
    */
   grants?: string[]
