@@ -54,9 +54,10 @@ for (const file of kept)
  * `probe-programs.ts`, the list of probes the host routes to its probe child and the child runs, out of
  * `host-command.ts` so the child reads the same list without loading the host's command module. 127 files:
  * `base/crash.ts` reads a report with `base/json-values.ts` (1.5 KB) rather than its own copy of the same four
- * helpers, so the bytes fell as the count rose by one.
+ * helpers, so the bytes fell as the count rose by one. 917,000: `PROVIDER_MARK`, which main leaves out of the
+ * environment it starts the installed host with, and the reap that ends an earlier host's agent with its whole group.
  */
-const BUDGET = { files: 127, bytes: 916_000 }
+const BUDGET = { files: 127, bytes: 917_000 }
 const bytes = [...parent.keys()].reduce((total, file) => total + (inputs[file]?.bytes ?? 0), 0)
 const over = parent.size > BUDGET.files || bytes > BUDGET.bytes
 if (over)

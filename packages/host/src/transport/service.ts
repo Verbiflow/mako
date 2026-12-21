@@ -3,7 +3,7 @@ import { spawn } from "node:child_process"
 import { mkdir, open, readFile, rename, stat, writeFile, type FileHandle } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
-import { appDataFor } from "../base/host-environment.js"
+import { appDataFor, PROVIDER_MARK } from "../base/host-environment.js"
 import { headlessNodeExecutable } from "../base/headless-node.js"
 import { LOG_MAX_BYTES } from "@mako/sessions/process-log"
 import { HOST_NODE_OPTIONS } from "../base/process-warnings.js"
@@ -125,7 +125,11 @@ export function hostCommand(input: Pick<RuntimeLaunch, "executable" | "args" | "
   return {
     executable: headlessNodeExecutable(input.executable),
     args: [...HOST_NODE_OPTIONS, entry],
-    env: { ...input.env, MAKO_HOST_EXECUTABLE: input.executable, ELECTRON_RUN_AS_NODE: "1" },
+    env: {
+      ...input.env, MAKO_HOST_EXECUTABLE: input.executable, ELECTRON_RUN_AS_NODE: "1",
+      // The installed Mako is the person's though an agent opened it; a checkout's host ends with its agent.
+      ...!input.args[0] && { [PROVIDER_MARK]: undefined },
+    },
   }
 }
 

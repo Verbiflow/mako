@@ -12,6 +12,7 @@ import type { MakoComputerPermissions } from "@mako/host/contracts/mcp-skills-in
 import { desktopAskHint, linuxDesktop } from "@mako/control-runtime/desktop"
 import { fileResponse, localFile } from "@mako/host/workspaces/file-response"
 import { onMac, onWindows } from "@mako/host/base/platform"
+import { PROVIDER_MARK } from "@mako/host/base/host-environment"
 import { hostCommand } from "@mako/host/transport/service"
 import { HOST_HEAP_GROWTH, HOST_NODE_OPTIONS, HOST_YOUNG_GENERATION } from "@mako/host/base/process-warnings"
 import { AgentViewsApp, NO_DESKTOP_WINDOWS } from "@mako/host/control/agent-views"
@@ -47,6 +48,10 @@ try {
   const checkout = hostCommand({ executable: process.execPath, args: ["/src/mako"], env: {} })
   assert.equal(checkout.executable, process.execPath)
   assert.deepEqual(checkout.args, [...HOST_NODE_OPTIONS, "/src/mako/dist-electron/entry.js"])
+  // What carries an agent's mark ends with the agent (`ProviderGroups`): a test's host does, the person's Mako never.
+  const marked = { [PROVIDER_MARK]: "an-agent" }
+  assert.equal(hostCommand({ executable: electron, args: [], env: marked }).env[PROVIDER_MARK], undefined, "an installed Mako an agent's command opened isn't the agent's")
+  assert.equal(hostCommand({ executable: process.execPath, args: ["/src/mako"], env: marked }).env[PROVIDER_MARK], "an-agent", "a checkout's host an agent started is")
   // `mako-host`, as a machine starts it, gives Node the same options on its first line.
   const program = (await readFile("packages/host/src/mako-host.ts", "utf8")).split("\n")[0]
   assert.equal(program, `#!/usr/bin/env -S node ${HOST_NODE_OPTIONS.join(" ")}`)
