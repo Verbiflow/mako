@@ -23,7 +23,11 @@ import { programErrorText } from "../packages/control/src/program/runtime"
 import { driveRefusal } from "../packages/control-runtime/src/native-drive"
 
 // The desk preloads its lazy panels when idle; a static render has no idle time.
-Reflect.set(globalThis, "window", { requestIdleCallback: () => 0, cancelIdleCallback: () => undefined })
+// `whenIdle` reads the global, not `window`'s: without it the preload ran a moment later and imported the panel,
+// whose `?worker` import only Vite resolves.
+const noIdle = { requestIdleCallback: () => 0, cancelIdleCallback: () => undefined }
+Object.assign(globalThis, noIdle)
+Reflect.set(globalThis, "window", noIdle)
 installBuiltins()
 
 /** Tags and classes that lay out as a box rather than flowing in a line of text. */
