@@ -34,8 +34,8 @@ import { heavy } from "../base/heavy-packages.js"
  * process lifecycle — stays here.
  */
 
+import { endStoppedTurn } from "../base/followed-child.js"
 import { closeProviderProcess, endProviderProcess, killedForMemory, MEMORY_KILL, providerProcessGone, spawnProviderProcess } from "./provider-process.js"
-import { CommandGroups } from "../base/command-groups.js"
 import { homedir } from "node:os"
 import { acpPromptBlocks } from "./acp-prompt.js"
 import { acpReadable, acpWritable, inWireOrder, screenSessionUpdates } from "./acp-stream.js"
@@ -362,7 +362,6 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       stalls: 0,
       turnWatchInput: { locate: () => located(), env, launchedAt },
       openCalls: new Set(),
-      ...source.commandGroups && child.pid && { commandGroups: { groups: new CommandGroups(child.pid, { ...dependencies.commandGroups && { ledger: dependencies.commandGroups } }), commands: new Set<string>() } },
       workingAgents: new Set(),
       waitingSteers: [],
       wentOn: [],
@@ -941,10 +940,6 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     live.stall?.dispose()
     live.compaction?.dispose()
     live.startup.abort()
-    // Its commands' own groups, which its exit leaves running when it didn't close its session (`commandGroups`).
-    void live.commandGroups?.groups.end().then((groups) => {
-      if (groups.length) hostLog("acp", "ended the commands the agent left running", { harness, conversation: live.id, pid: live.child.pid, groups: groups.join(",") })
-    })
     hostLog("acp", "exited", {
       harness,
       conversation: live.id,
@@ -1312,8 +1307,8 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       hostWarn("acp", "Background work was not ended", { harness: live.harness, conversation: live.id, error: errorMessage({ error }) })
     }
     // What the agent ran and stopped holding when its turn was cancelled, left under init in its group (`commandGroups`).
-    const orphans = await live.commandGroups?.groups.endOrphans().catch(() => [])
-    if (orphans?.length) hostLog("acp", "ended what the stopped turn left running", { harness: live.harness, conversation: live.id, processes: orphans.join(",") })
+    const orphans = source.commandGroups ? await endStoppedTurn(live.child).catch(() => []) : []
+    if (orphans.length) hostLog("acp", "ended what the stopped turn left running", { harness: live.harness, conversation: live.id, processes: orphans.join(",") })
   }
 
   async function liveClose(id: string): Promise<void> {

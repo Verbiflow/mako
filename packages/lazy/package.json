@@ -9,7 +9,8 @@
   "exports": {
     ".": "./dist/index.js",
     "./private-pipe": "./dist/private-pipe.js",
-    "./atomic-file": "./dist/atomic-file.js"
+    "./atomic-file": "./dist/atomic-file.js",
+    "./clone-file": "./dist/clone-file.js"
   },
   "engines": {
     "node": ">=24"

@@ -17,6 +17,7 @@ import type { CheckoutBorrowing } from "./checkout-borrowing.js"
 import { errorMessage } from "../base/error-message.js"
 import { hostWarn } from "../base/host-log.js"
 import { mapLimit } from "@mako/protocol/map-limit"
+import { cloneFile } from "@mako/lazy/clone-file"
 
 const execute = hostCommand
 
@@ -30,8 +31,6 @@ export function isSpareCheckout(path: string): boolean {
 }
 /** A clone takes seconds; one staged longer ago than this was left by a host that stopped. */
 export const CARRYING_STALE_MS = 60 * 60_000
-/** Smaller files are copied in-process; cloning only pays for itself past the cost of starting `cp`. */
-const CLONE_FROM_BYTES = 1024 * 1024
 
 /**
  * One `clonefile(2)` per folder: APFS clones the whole tree in the kernel.
@@ -593,10 +592,7 @@ async function placeLink(repoRoot: string, checkout: string, entry: string, stag
 async function copyInto(from: string, info: Awaited<ReturnType<typeof lstat>>, to: string, keepLink: boolean): Promise<void> {
   if (info.isSymbolicLink() && keepLink) await symlink(await readlink(from), to)
   else if (info.isSymbolicLink()) await copyFile(from, to, constants.COPYFILE_EXCL)
-  else if (info.isFile() && info.size < CLONE_FROM_BYTES) await copyFile(from, to, constants.COPYFILE_EXCL)
-  // Node's FICLONE never clones on macOS (libuv copies the bytes there); `cp -c` does.
-  else if (info.isFile() && onMac()) await execute("/bin/cp", ["-c", "-n", from, to])
-  else if (info.isFile()) await copyFile(from, to, constants.COPYFILE_FICLONE | constants.COPYFILE_EXCL)
+  else if (info.isFile()) await cloneFile(from, to)
   else if (info.isDirectory()) {
     const [cloned] = await cloneTrees([[from, to]], false)
     if (!cloned) await cp(from, to, { recursive: true, verbatimSymlinks: true, force: false, errorOnExist: true })

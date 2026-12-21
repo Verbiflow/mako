@@ -90,6 +90,9 @@ interface HostEnvironmentInput {
 const ManifestSchema = BuildMetadataSchema.extend({ name: z.string().min(1), productName: z.string().min(1).optional(), version: z.string().min(1) })
 const ProfileSchema = z.string().regex(/^[a-zA-Z0-9_.-]{1,80}$/, "A Mako profile name is letters, digits, dots, dashes and underscores, up to 80")
 
+/** Marks what a provider started (`ProviderGroups`); no KEY, SECRET or TOKEN in it, which a shell policy drops. */
+export const PROVIDER_MARK = "MAKO_STARTED_BY"
+
 /** Electron's `appData`: the per-user folder applications keep their data in. */
 export function appDataFor(platform: NodeJS.Platform, home: string, env: NodeJS.ProcessEnv): string {
   if (platform === "darwin") return join(home, "Library", "Application Support")

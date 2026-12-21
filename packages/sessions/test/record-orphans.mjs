@@ -447,6 +447,26 @@ try {
     await holdsAll(folder, "after a sweep")
   }
 
+  // A busy store adds versions during every sweep. With nothing to drop, one look finishes the sweep all the same; asking for a still store made it start over each pass.
+  {
+    const folder = join(root, "busy")
+    await cp(base, folder, { recursive: true })
+    const peer = new DatabaseSync(join(folder, "records.sqlite"))
+    const store = new RecordStore(folder, stores)
+    let looks = 0
+    const report = await store.repack({ quietMs: 3_600_000, sweep: true, step(step) {
+      if (step !== "scanned") return
+      looks += 1
+      peer.exec("UPDATE meta SET value = CAST(CAST(value AS INTEGER) + 1 AS TEXT) WHERE key = 'versions-added'")
+    } })
+    assert.equal(report.orphans.sweep, true)
+    assert.equal(looks, 1, "a version added during the look can only name more chunks")
+    assert.ok(peer.prepare("SELECT value FROM meta WHERE key = 'orphans swept'").get(), "and the sweep is marked done, so the next pass doesn't sweep again")
+    peer.close()
+    await store.close()
+    await holdsAll(folder, "after a sweep of a busy store")
+  }
+
   // A store a newer Mako raised: the readout reads it and writes nothing; capture and repack refuse.
   {
     const folder = join(root, "newer")

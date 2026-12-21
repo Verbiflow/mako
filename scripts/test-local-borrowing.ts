@@ -180,6 +180,8 @@ try {
     let now = clock + 60 * 60_000
     const renewing = new LocalBorrowing({ ...options, folder: many, now: () => now }); brokers.push(renewing)
     await renewing.leases()
+    // The first change over a snapshot another writer left also encodes that one, to tell whether anything changes.
+    await renewing.tick()
     const stringify = JSON.stringify
     let wholeWrites = 0
     // SAFETY: this intrinsic observer forwards the original argument tuple after counting a whole-state encode.
@@ -227,7 +229,49 @@ try {
     assert.ok((await stat(before)).size < 2 * EVENTS_ROTATE_BYTES, "the one set aside before stays")
   }
 
-  console.log("local borrowing: compact legacy snapshots, unchanged cache, old-reader/writer compatibility, durable revocation IDs, foreign invalidation, failed save and interrupted append, thousands renewed in one write, ended leases let go, a bounded log")
+  // A working Mac says its room every few seconds, over a snapshot of megabytes. Only what a change changed is written, and every broker over the folder reads it.
+  {
+    const quiet = join(root, "quiet")
+    await mkdir(quiet)
+    const [one, two] = [broker(quiet), broker(quiet)]
+    await one.grant(grant("standing"))
+    const lease = await one.borrow(need())
+    assert.ok("lease" in lease)
+    const inode = async (name: string) => (await stat(join(quiet, name)).catch(() => undefined))?.ino
+    const room = (used: number) => ({ used, of: 4 })
+    const devicesOf = async () => (await new BorrowingSnapshot(quiet, "local").read()).state.devices["mac"]?.slots
+    await one.advertise([], room(0))
+    const snapshot = await inode("state.json")
+    await one.tick()
+    await two.tick()
+    assert.equal(await inode("state.json"), snapshot, "a change that changes nothing writes nothing")
+    for (const used of [1, 2, 3]) {
+      await one.advertise([], room(used))
+      const said = await inode("devices.json")
+      await two.advertise([], room(used))
+      assert.equal(await inode("devices.json"), said, "the same room said by the folder's other broker isn't written again")
+      assert.deepEqual(await devicesOf(), room(used), "a host starting now reads the room last said")
+    }
+    assert.equal(await inode("state.json"), snapshot, "a room said leaves the snapshot alone")
+    await two.release(lease.lease.id)
+    assert.notEqual(await inode("state.json"), snapshot)
+    // SAFETY: the broker writes this snapshot whole, by rename, as a `BorrowingState`.
+    const snapshotNow = async () => JSON.parse(await readFile(join(quiet, "state.json"), "utf8")) as BorrowingState
+    assert.deepEqual((await snapshotNow()).state.devices["mac"]?.slots, room(3), "a change to the rest writes the snapshot whole, for a host that reads it alone")
+    // An older host writes the snapshot and knows nothing of the file beside it, which then says nothing.
+    await one.advertise([], room(1))
+    const older = await snapshotNow()
+    older.state.devices["mac"]!.slots = room(2)
+    await writeFile(join(quiet, "state.json"), JSON.stringify(older))
+    assert.deepEqual(await devicesOf(), room(2), "the snapshot an older host wrote says the room itself")
+    await one.tick()
+    // One cut short reads as nothing said over the snapshot.
+    await one.advertise([], room(4))
+    await writeFile(join(quiet, "devices.json"), "{")
+    assert.deepEqual(await devicesOf(), room(2))
+  }
+
+  console.log("local borrowing: compact legacy snapshots, unchanged cache, old-reader/writer compatibility, durable revocation IDs, foreign invalidation, failed save and interrupted append, thousands renewed in one write, ended leases let go, a bounded log, only what changed written")
 } finally {
   await Promise.allSettled(brokers.map(b => b.close()))
   await rm(root, { recursive: true, force: true })

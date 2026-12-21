@@ -9,6 +9,7 @@ import { invokeRuntime, probeRuntime, subscribeRuntime } from "@mako/host/transp
 import { runtimeLocation } from "@mako/host/transport/service"
 import { HOST_NODE_OPTIONS } from "@mako/host/base/process-warnings"
 import { heldBy, slices, timeIn } from "./lib/cpu-slices.ts"
+import { diskWriteReader, grown, megabytes, ownProcesses } from "./lib/process-disk-writes.ts"
 import { readResident, unmeasured, type ResidentMemory } from "./lib/host-load-memory.ts"
 import { claudeSessionPath, makeWorld, PERSON, TODAY, type WorldScale } from "./lib/host-load-world.ts"
 import { recordedRun, SeriesSchema, threadProfile, ThreadRecordingSchema, type Phase } from "./lib/host-load-holds.ts"
@@ -151,6 +152,9 @@ const { values } = parseArgs({
     rest: { type: "string", default: "0" },
     // The most descriptors on journals the host may hold at rest for each conversation it keeps in memory (`--rest`).
     "max-journal-files": { type: "string" },
+    // The most megabytes the host and its session reader may write over the measured seconds, as the system counts them
+    // for each process (`lib/process-disk-writes.ts`): a file written whole counts whole however little of it changed.
+    "max-writes-mb": { type: "string" },
   },
 })
 /** The harness the timed sends go through (`--harness`). */
@@ -791,6 +795,8 @@ if (model) {
       if (snapshots && snapshotAt.has(n)) await heapSnapshot(snapshots, `after send ${n}`)
     }
   })()
+  const writes = diskWriteReader(join(world.root, "disk-writes"))
+  const writtenBefore = writes?.(ownProcesses(Number(hostPid)))
   say(`probing for ${values.seconds} s`)
   const probedFrom = Date.now()
   const reportsFrom = cloud?.reported?.()
@@ -887,6 +893,7 @@ if (model) {
     await (await import("@mako/host/transport/connection")).runtimeRequest({ socket, path: "/health", read: (body: string) => JSON.parse(body), timeoutMs: 30_000 }).catch(() => ({})),
   )
   const probedTo = Date.now()
+  const written = writes && writtenBefore && grown(writtenBefore, writes(ownProcesses(Number(hostPid))))
   for (const timer of timers) clearInterval(timer)
   await Promise.all(outputProbes.map(async (output, index) => {
     const marker = `host-load window ${index} final append\n`
@@ -982,7 +989,7 @@ if (model) {
   const report = {
     scale: values.scale, host: hostScript, seconds: Number(values.seconds), fins: fins.length, windows, windowCalls, windowFailures,
     ...record && { world: worldSaid, start, ...quiet && { quiet }, phases, working: { fins: workingCount, steps: [...workSteps.values()].reduce((sum, steps) => sum + steps, 0) }, ...burst && { burst }, ...recorded && { recorded }, ...sources && { sources }, ...slowCommits && { slowCommits }, ...threads && { threads } },
-    measuredWindow: { from: probedFrom, to: probedTo }, use, outputs, ...storagePlans.length && { storagePlans },
+    measuredWindow: { from: probedFrom, to: probedTo }, ...written !== undefined && { writtenMb: megabytes(written) }, use, outputs, ...storagePlans.length && { storagePlans },
     ...values["tool-heavy"] && { toolWorkload: { callsPerTurn: TOOL_CALLS, requestedTurns: TOOL_TURNS, steps: Object.fromEntries(toolSteps), completed: [...completedTools] } },
     ...answers, ...model && { sendSamples: sends, sendDetails }, eventLoop: health.eventLoop, peakMb: unread ? null : peakMb, ...rest && { rest }, memoryReadings: memory.readings, memoryMisses: memory.misses,
     nodeArgs, ...idle && { idle }, ...reportsFrom && reportsTo && { account: accountRate(reportsFrom, reportsTo, (probedTo - probedFrom) / 60_000) }, ...snapshotsTaken.length && { snapshots: snapshotsTaken }, ...rss && { rss }, ...gc && { gc },
@@ -1019,6 +1026,8 @@ if (model) {
   if (journalLimit !== undefined && !rest) failures.push("--max-journal-files reads the host at rest: give --rest <seconds>")
   if (journalLimit !== undefined && rest && rest.perConversation > journalLimit)
     failures.push(`at rest the host held ${rest.journalFiles} descriptors on journals for ${rest.conversations} conversations in memory (${rest.perConversation} each), past ${journalLimit}: a journal nothing uses keeps its connection open (LiveJournal.sleep)`)
+  if (values["max-writes-mb"] !== undefined && written !== undefined && written > Number(values["max-writes-mb"]) * 1_000_000)
+    failures.push(`the host and its session reader wrote ${megabytes(written)} MB, past ${values["max-writes-mb"]} MB: something writes more than what changed (docs/storage.md, "What Mako writes")`)
   failures.push(...overBudget)
   const row = (name: string, result: { p50: number | null; p99: number | null; max: number | null }, limit: string) => `| ${name} | ${result.p50} | ${result.p99} | ${result.max} | ${limit} |`
   const table = [
@@ -1037,6 +1046,7 @@ if (model) {
     `Host peak resident memory: ${unread ? `unmeasured (${unread})` : `${peakMb} MB`}${peakLimit ? `, fails past ${peakLimit} MB` : ""}.`,
     ...rest ? [`At rest after ${rest.seconds} s: ${rest.rssMb} MB resident, ${rest.files} open files, ${rest.journalFiles} on journals for ${rest.conversations} conversations in memory (${rest.perConversation} each)${journalLimit !== undefined ? `, fails past ${journalLimit}` : ""}.`] : [],
     ...Object.entries(use).flatMap(([stretch, used]) => used ? [`Host ${stretch} (${used.seconds} s): ${Math.round(used.hostCpuShare * 1000) / 10}% of a core, loop utilization ${used.loopUtilization}, ${used.holdsOver100ms} holds of 100 ms or more.`] : []),
+    written === undefined ? "Disk writes: unmeasured here." : `The host and its session reader wrote ${megabytes(written)} MB in ${Math.round((probedTo - probedFrom) / 1000)} s${values["max-writes-mb"] === undefined ? "" : `, fails past ${values["max-writes-mb"]} MB`}.`,
     `Loop held in slices of 50 ms or more: ${report.slices ? `${report.slices.count} slices, ${report.slices.totalMs} ms` : "not profiled"}.`,
     ...failures.map((failure) => `- **${failure}**`),
   ].join("\n")

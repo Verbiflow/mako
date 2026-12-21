@@ -62,7 +62,11 @@ the grant is handed out (a harness that doesn't wait for a slow server, Grok,
 would leave it unconnected for the turn), in the Thread's checkout, with the
 default environment on the login shell's PATH (an app opened from the Finder
 has launchd's, where `node` or `uvx` isn't found) and its own variables only,
-stopping it with the grant. A missing
+stopping it with the grant, and with it everything it started: `HostStdioTransport`
+(`tools/stdio-server.ts`) starts it as a harness is started (`spawnFollowed`), where the
+SDK's transport ends only the process it spawned and left the server behind an `npx`,
+or a server's browser, running. For that it also gets one variable of Mako's, a random
+mark (`MAKO_STARTED_BY`) that grants nothing. A missing
 value is answered as an MCP error naming it. A harness connects to them as its
 session opens, before its first turn (Grok, OpenCode, agy): the handshake and the
 listings go on the grant alone, and a call needs the binding's turn, as on `mako`. `npm run test:mcp`

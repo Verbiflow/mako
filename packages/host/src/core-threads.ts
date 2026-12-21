@@ -1,4 +1,4 @@
-import { boundTreeOf } from "./conversations/index.js"
+import { boundTreeOf, observedDriverEvents } from "./conversations/index.js"
 import { join } from "node:path"
 import { hostLabel } from "./host-config.js"
 import { CommandGroupLedger, endLeftCommandGroups } from "./base/command-groups.js"
@@ -69,7 +69,9 @@ export async function openCoreThreads({ environment, shell, unknown, mismatches,
   // A liveness check of one of this host's own running children is answered from its record, with no process listing.
   shell.stopping.spawnedAt = (pid) => children.observedStart(pid)
   // What decoders and spawners report is this host's from here until it stops.
-  const unfollow = [unknown.follow(), mismatches.follow(), children.follow()]
+  const unfollow = [unknown.follow(), mismatches.follow(), children.follow(),
+    // An agent that reports anything may have started something: what it started is noted while it can be traced to it.
+    observedDriverEvents.subscribe(() => shell.stopping.groups?.note())]
   // Agents an earlier host left running are ended before this one starts any.
   await children.reap().catch((error) => {
     hostWarn("children", "reap failed", { error: error instanceof Error ? error.message : String(error) })

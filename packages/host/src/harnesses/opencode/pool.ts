@@ -1,10 +1,11 @@
-import { createHash } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { realpathSync } from "node:fs"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { OpenCodeEvent } from "@opencode/client"
 import { z } from "zod"
+import { PROVIDER_MARK } from "../../base/host-environment.js"
 import { environmentForExecutable } from "../../base/executable.js"
 import { hostWarn } from "../../base/host-log.js"
 import { errorMessage } from "../../base/error-message.js"
@@ -248,7 +249,8 @@ export class OpenCodePool {
     try {
       const signal = input.signal ?? new AbortController().signal
       const { api, host, events, pluginFolder } = await abortable(server.ready, signal)
-      host.register(input.folder, input.conversation)
+      const part = randomUUID()
+      host.register(input.folder, { ...input.conversation, env: { ...input.conversation.env, [PROVIDER_MARK]: part } })
       const registered = leaving
       leaving = () => {
         host.release(input.folder)
@@ -276,7 +278,7 @@ export class OpenCodePool {
         leaving()
         return undefined
       }
-      return this.#lease(server, api, host, events, watch, pluginFolder, input, leaving)
+      return this.#lease(server, api, host, events, watch, pluginFolder, input, part, leaving)
     } catch (error) {
       leaving()
       throw error
@@ -341,7 +343,7 @@ export class OpenCodePool {
     }
   }
 
-  #lease(server: Shared, api: OpenCodeApi, host: RelayHost, events: OpenCodeEventFanout, watch: OpenCodeApi["watch"], pluginFolder: string, input: OpenCodeLeaseInput, leaving: () => void): OpenCodeLease {
+  #lease(server: Shared, api: OpenCodeApi, host: RelayHost, events: OpenCodeEventFanout, watch: OpenCodeApi["watch"], pluginFolder: string, input: OpenCodeLeaseInput, part: string, leaving: () => void): OpenCodeLease {
     const folder = input.folder
     const route = new OpenCodeEventRoute(folder)
     const ended = new AbortController()
@@ -358,7 +360,11 @@ export class OpenCodePool {
         const signal = AbortSignal.timeout(LEAVE_MS)
         const location = { directory: folder }
         if (root) await api.client.session.interrupt({ sessionID: root }, { signal }).catch(() => {})
-        await Promise.all([...added].map((name) => api.client.mcp.remove({ server: name, location }, { signal }).catch(() => {})))
+        await api.endPart(part, async () => {
+          await Promise.all([...added].map((name) => api.client.mcp.remove({ server: name, location }, { signal }).catch(() => {})))
+          // The folder's own MCP servers would stay for as long as the server runs for others.
+          await api.client.debug.location.evict({ location }, { signal }).catch(() => {})
+        })
       }
       watch.dispose()
       ended.abort(new Error("The conversation left its OpenCode server"))
