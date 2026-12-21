@@ -27,7 +27,10 @@ export function eventFanOut({ shell, web, spent, late }: EventFanOutParts): (eve
     const limits = spent(event)
     if (limits) emit(limits)
     if (event.type === "account-usage-spent") late.usageDigest?.spent()
-    if (event.type === "workspace-moves") late.conversations?.live.workspaceSettled()
+    if (event.type === "workspace-moves") {
+      late.conversations?.live.workspaceSettled()
+      late.conversations?.agents?.moveSettled()
+    }
     // A row's change can move only its own session's file: only conversations bound to it look again.
     if (event.type === "threads") late.conversations?.live.discoverNativePaths()
     else if (event.type === "thread-ref") late.conversations?.live.discoverNativePaths({ harness: event.ref.harness, nativeId: event.ref.nativeId })

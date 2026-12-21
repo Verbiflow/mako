@@ -250,6 +250,31 @@ export interface CutFacts {
   interruption?: { reason: InterruptionReason } | undefined
 }
 
+/** What `workTakenAt` reads of a request. */
+export interface WorkFacts {
+  status: LiveRequest["status"]
+  createdAt?: number | undefined
+  dispatchedAt?: number | undefined
+  notification?: boolean | undefined
+  preserveQuestions?: boolean | undefined
+}
+
+/** Whether a message gives its Fin something to report on: a note for its information or an answer to one of its questions doesn't. */
+export const takesWork = (request: WorkFacts): boolean => !request.notification && !request.preserveQuestions
+
+/**
+ * When a conversation last took up work, or was sent some that still waits: its newest request that is any and neither
+ * was canceled nor failed before it was sent.
+ */
+export function workTakenAt(requests: readonly WorkFacts[]): number | undefined {
+  let newest: WorkFacts | undefined
+  for (let index = requests.length - 1; index >= 0 && !newest; index -= 1) {
+    const request = requests[index]!
+    if (request.status !== "canceled" && takesWork(request) && !(request.status === "failed" && request.dispatchedAt === undefined)) newest = request
+  }
+  return newest && (newest.status === "queued" || newest.status === "held" ? newest.createdAt : newest.dispatchedAt ?? newest.createdAt)
+}
+
 /**
  * Whether the last request that ran (not queued, held or canceled) was cut short in a way its turn may be stranded by
  * (`strandedTurn`'s first test): interrupted or uncertain, for a reason that isn't a Stop or a steer. What a host
