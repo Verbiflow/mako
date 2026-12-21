@@ -121,8 +121,9 @@ async function burst(): Promise<void> {
 }
 
 /**
- * An Apex with three Fins, "a", "b" and "c", each at work until `finish` lets it end with its reply as its result. "a"
- * has finished and its Apex has heard it, at once; "b" has finished since and its result is held for "c", still at work.
+ * An Apex with four Fins, "a" to "d", each at work until `finish` lets it end with its reply as its result. "a" has
+ * finished and its Apex has heard it, at once. The Apex waits for all of "b" and "d", and "b" has finished since: its
+ * result is held for "d", still at work.
  */
 async function heldFor(name: string, holdMs: number, fail?: string) {
   const fins = new Map<string, string>()
@@ -145,8 +146,8 @@ async function heldFor(name: string, holdMs: number, fail?: string) {
   })
   const apex = await w.apex("codex")
   const children = new Map<string, string>()
-  for (const fin of ["a", "b", "c"]) children.set(fin, started(await w.agents.start(apex.caller, { brief: { objective: `Check part ${fin}` }, harness: "claude", name: fin, clientKey: fin, cwd: w.root })).child!)
-  await until(`${name}: every Fin at work`, () => fins.size === 3 && [...fins.values()].every((conversation) => w.live.session(conversation)?.status === "running"))
+  for (const fin of ["a", "b", "c", "d"]) children.set(fin, started(await w.agents.start(apex.caller, { brief: { objective: `Check part ${fin}` }, harness: "claude", name: fin, clientKey: fin, cwd: w.root })).child!)
+  await until(`${name}: every Fin at work`, () => fins.size === 4 && [...fins.values()].every((conversation) => w.live.session(conversation)?.status === "running"))
   const finish = (fin: string) => w.release(fins.get(fin)!)
   const wakes = () => wakesOf(w, apex.conversation)
   const waiting = () => (w.live.held(apex.conversation)?.requests ?? []).filter((request) => request.digest && (request.status === "queued" || request.status === "held"))
@@ -155,6 +156,8 @@ async function heldFor(name: string, holdMs: number, fail?: string) {
   await until(`${name}: the first result's wake`, () => wakes().length === 1, 3_000)
   assert.ok(wakes()[0]!.at - first < 1_500, `${name}: the first result goes at once: ${wakes()[0]!.at - first} ms`)
   await until(`${name}: the Apex's turn on it to end`, () => w.live.session(apex.conversation)?.status !== "running")
+  const armed = await w.agents.turnWait(apex.caller, { on: [{ fin: "b" }, { fin: "d" }], returnWhen: "all", description: "Waiting for b and d", clientKey: "bd" })
+  assert.ok("outcome" in armed && armed.outcome === "armed", JSON.stringify(armed))
   const before = Date.now()
   finish("b")
   await until(`${name}: the second result to wait in its Apex's queue`, () => waiting().length === 1)
@@ -166,12 +169,12 @@ async function heldFor(name: string, holdMs: number, fail?: string) {
 }
 
 /**
- * Results that ask nothing, after the first: held in the Apex's queue for the Fins still at work, and sent as one
+ * A result of an all-wait that gives the Apex nothing to act on: held in the Apex's queue for the rest, and sent as one
  * digest by what ends the hold, on the real queue with its hold shortened. Meanwhile the Fin reads as done to the
  * person and to its Apex's own reads, and its edge isn't closed.
  */
 async function heldResults(): Promise<void> {
-  // The last Fin finishes: both results go as one digest. Until then the held one woke nobody, and read as done.
+  // A Fin the wait doesn't name finishes: both results go as one digest. Until then the held one woke nobody, and read as done.
   {
     const f = await heldFor("held-tree-quiet", 60_000)
     try {
@@ -185,11 +188,12 @@ async function heldResults(): Promise<void> {
       assert.equal(f.w.store.undeliveredReports().length, 0, "its report is its digest's, in the queue")
       const at = Date.now()
       f.finish("c")
-      await until("the held result and the last one to go", () => f.wakes().length === 2, 5_000)
-      assert.ok(f.wakes()[1]!.at - at < 1_500, `as the last Fin finishes, not at the hold's time: ${f.wakes()[1]!.at - at} ms`)
+      await until("the held result and the next one to go", () => f.wakes().length === 2, 5_000)
+      assert.ok(f.wakes()[1]!.at - at < 1_500, `with the next result, not at the hold's time: ${f.wakes()[1]!.at - at} ms`)
       assert.match(f.wakes()[1]!.text, /2 finished:[\s\S]*"b"[\s\S]*"c"/, "one digest for both")
+      f.finish("d")
       await f.w.settle()
-      assert.equal(f.wakes().length, 2, "three results, two digests")
+      assert.equal(f.wakes().length, 2, "d's result goes with the wait's note: four results, two digests")
       assert.equal(f.waiting().length, 0)
     } finally {
       await f.w.close()
@@ -205,6 +209,7 @@ async function heldResults(): Promise<void> {
       assert.ok(f.wakes()[1]!.at - at < 1_500, `at once: ${f.wakes()[1]!.at - at} ms`)
       assert.match(f.wakes()[1]!.text, /"b"/, "with the held result")
       assert.match(f.wakes()[1]!.text, /"c" \([^)]*\) failed/, "and the failure")
+      f.finish("d")
       await f.w.settle()
       assert.equal(f.wakes().length, 2)
     } finally {
@@ -221,6 +226,7 @@ async function heldResults(): Promise<void> {
       assert.match(turn, /Done: b checked its part\./, "their turn carries the held result")
       assert.equal(f.w.live.snapshot(f.apex.conversation)!.requests.find((request) => request.id === f.held.id)?.joinedInto !== undefined, true, "folded into their message")
       f.finish("c")
+      f.finish("d")
       await f.w.settle()
       assert.equal(f.wakes().filter((wake) => /Done: b checked its part\./.test(wake.text)).length, 0, "and no digest says it again")
     } finally {
@@ -243,6 +249,7 @@ async function heldResults(): Promise<void> {
   for (const how of ["restart", "crashed"] as const) {
     const f = await heldFor(`held-${how}`, 6_000)
     try {
+      const ended = Date.now()
       await f.w[how]()
       const kept = f.w.live.snapshot(f.apex.conversation)!.requests.find((request) => request.id === f.held.id)!
       assert.equal(kept.status, "held", `${how}: still held`)
@@ -250,8 +257,11 @@ async function heldResults(): Promise<void> {
       await until(`${how}: the held result to go`, () => f.wakes().some((wake) => /"b"/.test(wake.text)), 10_000)
       const went = f.wakes().find((wake) => /"b"/.test(wake.text))!
       assert.ok(went.at >= f.held.at && went.at - f.held.at < 1_000, `${how}: at its time: ${went.at - f.held.at} ms after`)
-      // The last Fin's turn, which the exit cut, went on in this host: it ends now.
-      f.finish("c")
+      // The other Fins' turns, which the exit cut, go on in this host, after a crash one behind the other: they end now.
+      for (const fin of ["c", "d"]) {
+        await until(`${how}: ${fin} back at work`, () => f.w.prompts.some((prompt) => prompt.conversation === f.fins.get(fin) && prompt.at >= ended))
+        f.finish(fin)
+      }
       await f.w.settle(2_600, 30_000)
       assert.equal(f.wakes().filter((wake) => /Done: b checked its part\./.test(wake.text)).length, 1, `${how}: heard once`)
       assert.equal(f.w.store.undeliveredReports().length, 0)
