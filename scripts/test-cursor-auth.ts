@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import {
+  CURSOR_SDK_AUTH_REFUSED_MS,
   CURSOR_SDK_AUTH_RETRY_MS,
   CURSOR_SDK_AUTH_TTL_MS,
   CursorSdkAuth,
@@ -272,9 +273,20 @@ try {
     assert.equal((await auth.childEnv()).CURSOR_API_KEY, KEY_BAD, "the child still gets the key; the rejection is Cursor's to make")
     await auth.status()
     assert.equal(fake.spawned.length, 1, "a rejection is not re-asked at once")
-    clock += CURSOR_SDK_AUTH_RETRY_MS
+    // An open window goes on asking each minute, and Cursor would say the same of the same key every time.
+    for (let minute = 0; minute < 30; minute++) {
+      clock += 60_000
+      assert.deepEqual((await auth.status()).state, status.state)
+    }
+    assert.equal(fake.spawned.length, 1, "nor while the key is the one it refused")
+    await auth.status(true)
+    assert.equal(fake.spawned.length, 2, "the person's own refresh asks Cursor again")
+    clock += CURSOR_SDK_AUTH_REFUSED_MS
     await auth.status()
-    assert.equal(fake.spawned.length, 2, "…but sooner than a verified answer")
+    assert.equal(fake.spawned.length, 3, "and so does an hour, in case the refusal was Cursor's mistake")
+    await store.save({ version: 1, apiKey: KEY_GOOD, method: "pasted", savedAt: "" })
+    clock += CURSOR_SDK_AUTH_RETRY_MS
+    assert.equal((await auth.status()).state.status, "signed-in", "another key is seen at the next check, long before that")
   }
   {
     const { auth } = make({ env: { CURSOR_API_KEY: KEY_BAD } })
