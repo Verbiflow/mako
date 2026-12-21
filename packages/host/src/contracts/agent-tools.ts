@@ -811,7 +811,7 @@ export interface AgentToolDefinition {
   /** Inputs the door fills in; the MCP schema leaves them out. */
   filled: readonly (keyof AgentToolFilled)[]
   mcp: AgentToolProjection
-  /** Values a field still takes from older builds' agents, each to the value it means: accepted, never advertised. */
+  /** Values a field still takes, as from older builds' agents, each to the value it means: accepted, never advertised. */
   aliases?: Readonly<Record<string, Readonly<Record<string, string>>>>
 }
 
@@ -1032,6 +1032,8 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     channel: "mako:agents-start",
     replay: "replay",
     filled: ["cwd", "placedBecause"],
+    // Models read finish as "wake me when it finishes": their Fins' questions went to the person, and they never heard.
+    aliases: { wake: { finish: "finish" } },
     mcp: {
       name: "agents_start",
       description: START,
@@ -1049,7 +1051,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         title: "A few words the person sees for it.",
         role: `worker (default), reviewer, verifier, researcher, or lead: a ${FIN_WORD} that starts its own.`,
         mode: "background (default): returns at once. wait: only when your next step needs its result. Never wait on work that can run while you do other things.",
-        wake: "Leave out: its result, a block or a question wakes you (decisions). finish: only its result. never: nothing. With either, its questions go to the person, not to you.",
+        wake: "decisions (default): its result, a block or a question wakes you. never: nothing, and its questions go to the person.",
         timeoutMs: `For wait: at most ${WAIT_LIMIT_MS} (the default).`,
         requires: "Optional, all required. Each fin must be your existing local Fin and finish. decision uses an exact report ID, option label and by person (desk selection) or apex (agents_answer with ask and exact label). file matches ref and lowercase sha256 on one final file artifact. commit requires a full lowercase SHA in its final commit artifact. merge requires a github.com PR URL in its final artifacts and GitHub verification of the exact merged head. A mismatch stops this start. Use a new clientKey to retry.",
         after: `${FIN_WORD}s (at most ${AFTER_LIMIT}) that must finish first; if one fails, this doesn't start and you're woken.`,

@@ -1138,7 +1138,7 @@ question, then answers `pending`; a timeout never stops the Fin, and the
 result it waited for starts the Apex's next turn, never steered
 (`settledOnly`, after `RESULT_COALESCE_MS`), in full. `wake: decisions` (the
 default) wakes the Apex for results and questions, `finish` for results
-only, `never` for none unless it waited; a question its Apex doesn't hear is
+only (taken, but not offered to models, which read it as "wake me when it finishes" and lost their Fins' questions), `never` for none unless it waited; a question its Apex doesn't hear is
 the person's, never dropped. A Fin's turn an exit or an update cut short
 always continues in the next host (`LeftTurn.always`), and its messages the
 exit paused go on: its Apex's, and Mako's own notes (a wait that fired, an ask
