@@ -9,12 +9,14 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { Json } from "@mako/protocol"
 import { type CloudFinAnswer, type CloudFinPlace, type CloudFinPlaced, type CloudFinReservation, type CloudFinStart, cloudFinThread } from "@mako/protocol/cloud-fins"
+import { HostJobs } from "@mako/host/base/host-jobs"
 import { ORCHESTRATION_VERSION } from "@mako/host/contracts/agents"
 import { cloudAvailable, cloudMakoLacks } from "@mako/host/contracts/cloud-placement"
 import type { AgentsStartResult } from "@mako/host/contracts/agent-tools"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import type { PlaceLink } from "@mako/host/conversations/agent-places"
-import type { CloudFins } from "@mako/host/conversations/agents"
+import { RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
+import { type CloudFins, STOP_AGAIN_MS, STOP_ANSWER_BY_MS, STOPS_JOB } from "@mako/host/conversations/agents"
 import { type FinSourceStart, sealFinSource } from "@mako/host/conversations/fin-source"
 import { processHostConfig } from "@mako/host/host-config"
 import { AgentsWorld } from "./lib/agents-world"
@@ -371,6 +373,99 @@ try {
     console.log("project folder: its machine makes the folder's own path with each repository at its place, or the start is refused with what lets it start")
   }
 
+  // A stop of a Fin whose machine never answers: sent again ever later for an hour, then no more. Its Apex is told once
+  // that nobody confirmed it, it's recorded as stopped nowhere, and it holds none of the cloud's places. Once the
+  // machine is heard from the stop goes to it, and only its answer closes the Fin.
+  {
+    const cloud = account()
+    let now = Date.now()
+    let machine: "silent" | "up" = "silent"
+    let child = ""
+    let sent = 0
+    const base = cloudHost([])
+    const away: PlaceLink = {
+      ...base,
+      call: async (target, channel, args) => {
+        if (channel === "mako:agents-stop") {
+          sent += 1
+          if (machine === "silent") throw new RuntimeDisconnectedError(true)
+          return { stopped: ["parser"] }
+        }
+        if (channel === "mako:agents-list") {
+          if (machine === "silent") throw new RuntimeDisconnectedError(true)
+          return { children: [{ child, name: "parser", state: { kind: "working", since: 1 }, said: { owner: 1, seq: 1 } }] }
+        }
+        return base.call(target, channel, args)
+      },
+    }
+    let look: (() => void | Promise<void>) | undefined
+    const every = HostJobs.prototype.every
+    HostJobs.prototype.every = function (this: HostJobs, name, everyMs, run, options) {
+      if (name === STOPS_JOB) look = run
+      return every.call(this, name, everyMs, run, options)
+    }
+    const host = new AgentsWorld({ root: join(root, "stop-unanswered"), script: () => "Noted.", noRoomWatch: true, away, remoteOf: async () => REMOTE, cloudFins: cloud.fins, cloudLimits: () => ({ atOnce: 1, running: 0 }), now: () => now })
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 5))
+    const paused = () => host.jobs.list().find((job) => job.name === STOPS_JOB)?.paused
+    const pass = async (ms: number) => {
+      for (const end = now + ms; now < end; ) {
+        // A paused job runs nothing, however long it is.
+        if (paused()) return void (now = end)
+        now += STOP_AGAIN_MS
+        await look!()
+        await settle()
+      }
+    }
+    const notes = () => host.prompts.filter((prompt) => prompt.text.includes("fin:parser was never confirmed stopped"))
+    try {
+      const apex = await host.apex("claude")
+      assert.equal(paused(), true, "with no stop kept, nothing looks for one")
+      child = started(await host.agents.start(apex.caller, { ...START, cwd: host.root })).child!
+      const edge = () => host.store.edges().of(child)!
+      const answer = await host.agents.stop(apex.caller, { child: "parser", reason: "not needed" })
+      assert.ok(!("refused" in answer) && answer.stopped.length === 0 && /within the hour you're told/.test(answer.pending?.[0]?.why ?? ""), JSON.stringify(answer))
+      assert.equal(paused(), false, "a kept stop is looked at by itself, whatever else the host does")
+      await pass(STOP_ANSWER_BY_MS - 5 * 60_000)
+      assert.ok(sent >= 5 && sent <= 8, `an hour's sends back off: ${sent}`)
+      assert.equal(edge().placed?.stop?.unanswered, undefined, "and it isn't given up on before the hour")
+      await pass(10 * 60_000)
+      assert.ok(edge().placed?.stop?.unanswered, "past it, it is")
+      assert.equal(edge().closedAt, undefined, "and it isn't recorded as stopped, since nobody knows")
+      for (let turn = 0; turn < 400 && !notes().length; turn += 1) await settle()
+      assert.equal(notes().length, 1, "its Apex is told")
+      assert.match(notes()[0]!.text, /whether it still runs there isn't known/)
+      const status = await host.agents.status(apex.caller, {})
+      assert.match(JSON.stringify(status), /hasn't answered since, so whether it still runs there isn't known/, "and agents_status says it")
+      assert.equal(started(await host.agents.start(apex.caller, { ...START, name: "next", clientKey: "next", cwd: host.root })).state, "working", "it holds none of the cloud's places: the plan's only one takes the next Fin")
+      for (let turn = 0; turn < 400 && !paused(); turn += 1) await pass(STOP_AGAIN_MS)
+      const over = sent
+      await pass(24 * 60 * 60_000)
+      assert.equal(sent, over, "a day later nothing more was sent")
+      assert.equal(paused(), true, "and nothing looks")
+      await host.restart()
+      await settle()
+      await pass(60 * 60_000)
+      assert.deepEqual([sent, notes().length], [over, 1], "nor after a restart, which tells its Apex nothing again")
+      // Its Apex stops it again: a new stop, sent at once and waited for as the first was.
+      const again = await host.agents.stop(apex.caller, { child: "parser" })
+      assert.ok(!("refused" in again) && again.pending?.length === 1)
+      assert.equal(sent, over + 1)
+      assert.equal(edge().placed?.stop?.unanswered, undefined)
+      await pass(2 * 60 * 60_000)
+      assert.ok(edge().placed?.stop?.unanswered, "which ends the same way")
+      // The machine is up again and says it holds the Fin: the stop goes, and its answer closes it.
+      machine = "up"
+      await host.agents.list(apex.caller, {})
+      for (let turn = 0; turn < 400 && edge().closedAt === undefined; turn += 1) await settle()
+      assert.ok(edge().closedAt, "its machine heard from, the stop reached it and it says it stopped")
+      assert.deepEqual([edge().placed?.stop, edge().placed?.working], [undefined, false])
+      console.log(`stop, never answered: ${over} sends in its hour, then none for a day; its Apex was told once, nothing said it stopped, and it went once the machine was heard from`)
+    } finally {
+      HostJobs.prototype.every = every
+      await host.close()
+    }
+  }
+
   // A stop before the start was made: the account's cancel settles it, and nothing is placed.
   {
     const cloud = account()
@@ -410,6 +505,37 @@ try {
       assert.ok(!link.some((call) => call.startsWith("mako:agents-place")), "nothing was placed")
       assert.equal(host.store.queuedSpawns().length, 0)
       console.log("stop, made: a cloud start made into its machine is retired by the account and stopped at its cloud Thread")
+    } finally {
+      await host.close()
+    }
+  }
+
+  // The same, its machine never answering: once the account says the reservation settled there's no machine left, so the
+  // stop is over without one.
+  {
+    const cloud = account()
+    const cancel = cloud.fins.cancel
+    let settled = false
+    cloud.fins.cancel = async (start) => {
+      const answer = await cancel(start)
+      return answer.ok && settled ? { ...answer, reservation: { ...answer.reservation, phase: "settled" } } : answer
+    }
+    const base = cloudHost([])
+    const host = new AgentsWorld({ root: join(root, "stop-settled"), script: () => "Noted.", noRoomWatch: true, remoteOf: async () => REMOTE, cloudFins: cloud.fins, away: { ...base, call: async (target, channel, args) => {
+      if (channel === "mako:agents-cancel") throw new RuntimeDisconnectedError(true)
+      return base.call(target, channel, args)
+    } } })
+    try {
+      const apex = await host.apex("claude")
+      cloud.always.add("start")
+      assert.equal(started(await host.agents.start(apex.caller, { ...START, cwd: host.root })).state, "queued")
+      const waits = await host.agents.stop(apex.caller, { child: "parser" })
+      assert.ok(!("refused" in waits) && waits.stopped.length === 0 && waits.pending?.length === 1, "retiring isn't stopped")
+      assert.equal(host.store.queuedSpawns().length, 1)
+      settled = true
+      assert.deepEqual(await host.agents.stop(apex.caller, { child: "parser" }), { stopped: ["parser"] })
+      assert.equal(host.store.queuedSpawns().length, 0)
+      console.log("stop, machine retired: a start whose machine never answered its stop is settled once the account says that machine is gone")
     } finally {
       await host.close()
     }

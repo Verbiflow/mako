@@ -1311,10 +1311,22 @@ is refused there whenever it arrives, then stops the Fin if the start made
 one and answers it, and only that answer retires the row; the Apex's device
 keeps the Fin it then hears of, stopped. A device that can't be reached
 leaves the stop where it is: `agents_stop` answers `pending` with why and
-never `stopped`, and the stop goes again on the room watch, when the device
-is next heard from and when this host starts. A Stop of a placed Fin that
-has its edge is kept the same way on the edge (`Placed.stop`) until its
-device answers or its Apex sends it on. Whether a placed Fin is at work is
+never `stopped`. A Stop of a placed Fin that has its edge is kept the same
+way on the edge (`Placed.stop`) until its device answers or its Apex sends it
+on. Kept stops go again on a job of their own (`STOPS_JOB`), which runs only
+while one waits: 30 seconds after a miss, then twice as long after each, to a
+minute at most for a device and an hour for the cloud, where each send may
+wake a machine; and at once when that place is heard from, this device's link
+comes back, or this host starts. A cloud machine that hasn't answered a Fin's
+stop within an hour is given up on (`Placed.stop.unanswered`): the stop isn't
+sent by the clock again, the Fin holds none of the cloud's places here, and
+its Apex is told once that the stop was never confirmed. Its edge stays open,
+since nobody knows whether the Fin stopped, and `agents_status` says so. The
+stop still goes if that machine is heard from, and `agents_stop` sends it
+anew. Before 2026-12-21 one such stop was sent every ten seconds for a week. A
+cloud start with no edge needs no such end: the account retires its machine,
+and once it says the reservation settled there's nothing left to stop.
+`scripts/test-fins-cloud.ts` holds these. Whether a placed Fin is at work is
 kept on its Apex's edge too (`Placed.working`), never in memory, so a host
 that restarts still counts it against its tree: its start, and each message
 and answer that reaches it, set it, with a count (`Placed.epoch`) the Fin's
