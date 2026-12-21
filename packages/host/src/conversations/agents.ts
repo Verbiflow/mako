@@ -1,14 +1,14 @@
 import { pendingReportAction, ReportActionTargetSchema, ReportDispositionSchema, type ReportAction } from "../contracts/report-actions.js"
-import { GlobalInstructionFilesSchema, type GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
+import { GlobalInstructionFilesSchema } from "../contracts/cloud-global-instructions.js"
 import { harnessCloudRefusal, cloudUnavailableLine, nearestCloudHarness, runsInCloud, type CloudPlacement } from "../contracts/cloud-placement.js"
 import { mapLimit } from "@mako/protocol/map-limit"
 import type { ThreadRef } from "@mako/sessions"
 import { isTurnStart, liveToolFinished } from "@mako/sessions/live-content"
 import { identifyTool } from "@mako/sessions/tool-identity"
-import { SessionSettingsSchema, type SessionModel, type SessionSettings } from "@mako/sessions/settings"
+import { SessionSettingsSchema, type SessionSettings } from "@mako/sessions/settings"
 import { writeMessage } from "@mako/sessions/context-wire"
 import { findThreadReference, parseThreadToken, referenceItems, threadReferenceId, threadToken } from "@mako/sessions/thread-references"
-import type { HostJobs, JobDemand } from "../base/host-jobs.js"
+import type { JobDemand } from "../base/host-jobs.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { baseStanding, branchSince, checkoutSince } from "../base/checkout-since.js"
 import { cutAccount } from "./cut-account.js"
@@ -16,258 +16,107 @@ import { personWaiting } from "./session-report.js"
 import { noteLineMark } from "../base/control-launch.js"
 import type { ReminderCadence } from "./control-cadence.js"
 import { agentMessageOrder } from "./agent-message-order.js"
-import type { AgentToolRole, WaitSubscription } from "../contracts/agent-tools.js"
+import { type AgentToolRole, type WaitSubscription, afterStart, APEX_DIGEST_FINS, WAIT_LIMIT_MS, LIST_ENDED_FOR_MS, type AgentOperations, type AgentsApexes, type AgentsShiver, type OtherApex, type AgentStrip, type ShiverMate, type AgentsLinkInput, type AgentsLinkResult, type AgentsListInput, type AgentsListed, type AgentsListResult, type AgentsStatus, type AgentsStatusInput, type AgentsStatusResult, type AgentsReadInput, type AgentsReadResult, type AgentsReportInput, type AgentsSettleInput, type AgentsSettleResult, type AgentsReportResult, type AgentsAnswered, type AgentsAnswerInput, type AgentsAnswerResult, type AgentContextInput, type AgentMoved, type AgentNotMoved, type AgentsMoved, type AgentsMoveInput, type AgentsMoveResult, type AgentsThreads, type AgentsSendInput, type AgentsSendResult, type AgentsSent, type AgentsStarted, type AgentsStartInput, type AgentsStartResult, type AgentsStopInput, type AgentsStopResult, type AgentsWaitInput, type AgentsWaitResult, type StartWaited, type ThreadSpend, type WaitedReport, type FrontDoorChild, contextLine, frontDoorNote, LEGACY_SHIVER_SCOPE } from "../contracts/agent-tools.js"
 import type { Waiting } from "../contracts/notifications.js"
 import { finResumedText, worktreeRemadeText, worktreeRemadeWords } from "../contracts/resume-account.js"
 import type { WorktreeRestored } from "../contracts/thread-worktrees.js"
-import { isLimitAsk, type AccountContinuation, type FallbackAccount, type FallbackConnection } from "../contracts/fin-fallback.js"
+import { isLimitAsk } from "../contracts/fin-fallback.js"
 import { errorMessage } from "../base/error-message.js"
 import { insideOf, under, within } from "../base/path-style.js"
 import { meetings, overlapWhy, touchesRefusal, touchPath, type OverlapMate } from "../contracts/fin-overlap.js"
 import { inServiceOrder, NOW_MS, personWroteAt, priorityOf, type PriorityClass } from "../contracts/leases.js"
 import { z } from "zod"
 import { FinRequirementsSchema, type FinRequirement } from "../contracts/fin-requirements.js"
-import { bindGates, evidence, GateSchema, MergeChecks, sameRequirements, type Gate } from "./fin-requirements.js"
+import { bindGates, evidence, MergeChecks, sameRequirements } from "./fin-requirements.js"
 import type { MoveTree, TreePlace } from "@mako/protocol/moves"
-import { ACCESS_TIER_NAMES, accessModeId, sessionAccessTier, type AccessTier } from "../contracts/access.js"
-import {
-  asideWords,
-  type AskAside,
-  type AsideReason,
-  childAccess,
-  childEntry,
-  sameChildEntry,
-  reportAsk,
-  reportSubject,
-  unwrapReviewed,
-  unwrapReviewedNote,
-  ruleWords,
-  childMode,
-  childState,
-  childSince,
-  decisionOn,
-  decisionWords,
-  finPullRequests,
-  pullKey,
-  pullRef,
-  idleFor,
-  modeWithin,
-  waitingStateWords,
-  waitingWords,
-  WAITING_ON_LIMIT,
-  type FinPullRequest,
-  type Brief,
-  type ChildRole,
-  type WaitingOn,
-  PlaceSchema,
-  ORCHESTRATION_VERSION,
-  ReportSchema,
-  type AgentsCancelInput,
-  type AgentsCancelled,
-  type AgentsCapabilities,
-  type AgentsNoticed,
-  type AgentsNoticeCall,
-  type ApexMailAcked,
-  type ApexMailCall,
-  type AgentsNoticeFrom,
-  type AgentsNoticeInput,
-  type AgentsPlaced,
-  type AgentsPlaceInput,
-  type CarriedFile,
-  PlacedRulesSchema,
-  type PlacedRules,
-  type ApexCaller,
-  type ApexFinRelayed,
-  type ApexCloudFinRelayed,
-  type Placed,
-  type PlaceTarget,
-  PlaceTargetSchema,
-  reportPhase,
-  reportWord,
-  reportRoute,
-  LEAD_ROLE,
-  APEX_WORD,
-  SHIVER_WORD,
-  STARTED_IT,
-  FIN_WORD,
-  TREE_BUDGET,
-  startRateWords,
-  type AgentCaller,
-  type AgentRefused,
-  type AgentsDiagnostics,
-  type AgentsDirected,
-  type AgentsDirectInput,
-  type AgentsRedirected,
-  type AgentsRedirectInput,
-  type ApexSentBack,
-  type AgentsRespondInput,
-  type ChildJournal,
-  type ChildStart,
-  type FinDeliver,
-  type FinDelivery,
-  type ChildState,
-  type ChildThread,
-  type QueueReason,
-  FinReroutedSchema,
-  type FinRerouted,
-  queuedWords,
-  quietProgress,
-  awaitedAnew,
-  othersOnly,
-  type Report,
-  type FinDeparture,
-  RemoteParentSchema,
-  type ThreadParent,
-  ThreadParentSchema,
-  type TreeBudget,
-  turnFailedAt,
-  closedFinished,
-  edgeStopped,
-  FINISHED_CLOSE,
-  type HeldPull,
-  listedUnderApex,
-} from "../contracts/agents.js"
-import type { LiveAction } from "../contracts/live-actions.js"
-import {
-  afterStart,
-  APEX_DIGEST_FINS,
-  WAIT_LIMIT_MS,
-  LIST_ENDED_FOR_MS,
-  type AgentOperations,
-  type AgentsApexes,
-  type AgentsShiver,
-  type OtherApex,
-  type AgentStrip,
-  type ShiverMate,
-  type AgentsLinkInput,
-  type AgentsLinkResult,
-  type AgentsListInput,
-  type AgentsListed,
-  type AgentsListResult,
-  type AgentsStatus,
-  type AgentsStatusInput,
-  type AgentsStatusResult,
-  type AgentsReadInput,
-  type AgentsReadResult,
-  type AgentsReportInput,
-  type AgentsSettleInput,
-  type AgentsSettleResult,
-  type AgentsReportResult,
-  type AgentsAnswered,
-  type AgentsAnswerInput,
-  type AgentsAnswerResult,
-  type AgentContextInput,
-  type AgentMoved,
-  type AgentNotMoved,
-  type AgentsMoved,
-  type AgentsMoveInput,
-  type AgentsMoveResult,
-  type AgentsThreads,
-  type AgentsSendInput,
-  type AgentsSendResult,
-  type AgentsSent,
-  type AgentsStarted,
-  type AgentsStartInput,
-  type AgentsStartResult,
-  type AgentsStopInput,
-  type AgentsStopResult,
-  type AgentsWaitInput,
-  type AgentsWaitResult,
-  type StartWaited,
-  type ThreadSpend,
-  type WaitedReport,
-  type FrontDoorChild,
-  contextLine,
-  frontDoorNote,
-  LEGACY_SHIVER_SCOPE,
-} from "../contracts/agent-tools.js"
+import { accessModeId, sessionAccessTier, type AccessTier } from "../contracts/access.js"
+import { asideWords, type AskAside, type AsideReason, childAccess, childEntry, sameChildEntry, reportAsk, reportSubject, unwrapReviewed, unwrapReviewedNote, ruleWords, childMode, childState, childSince, decisionOn, decisionWords, finPullRequests, pullKey, pullRef, idleFor, modeWithin, waitingStateWords, waitingWords, WAITING_ON_LIMIT, type FinPullRequest, type Brief, type ChildRole, type WaitingOn, PlaceSchema, ORCHESTRATION_VERSION, ReportSchema, type AgentsCancelInput, type AgentsCancelled, type AgentsCapabilities, type AgentsNoticed, type AgentsNoticeCall, type ApexMailAcked, type ApexMailCall, type AgentsNoticeFrom, type AgentsNoticeInput, type AgentsPlaced, type AgentsPlaceInput, type CarriedFile, PlacedRulesSchema, type PlacedRules, type ApexCaller, type ApexFinRelayed, type ApexCloudFinRelayed, type Placed, type PlaceTarget, reportPhase, reportWord, reportRoute, LEAD_ROLE, APEX_WORD, SHIVER_WORD, STARTED_IT, FIN_WORD, TREE_BUDGET, startRateWords, type AgentCaller, type AgentRefused, type AgentsDiagnostics, type AgentsDirected, type AgentsDirectInput, type AgentsRedirected, type AgentsRedirectInput, type ApexSentBack, type AgentsRespondInput, type ChildJournal, type ChildStart, type FinDeliver, type FinDelivery, type ChildState, type ChildThread, type QueueReason, queuedWords, quietProgress, awaitedAnew, othersOnly, type Report, type FinDeparture, RemoteParentSchema, type ThreadParent, ThreadParentSchema, type TreeBudget, turnFailedAt, closedFinished, edgeStopped, FINISHED_CLOSE, type HeldPull, listedUnderApex } from "../contracts/agents.js"
 import { variablesCause } from "../contracts/ask-causes.js"
-import { agentWords, answerText, capitalized, COLLIDE_FILES, collisionLine, mergeDecisionPacket, sharingWords, FOCUS_MS, isBrief, apexAsk, briefText, askWords, CHILD_GROUPS, childGroup, childLine, childStateOf, finName, FIN_REPORT_ASK, FIN_STOP_ASK, HANDED_OVER_NOTE, membershipLine, openAsk, type OpenAsk, PASSED_ON_NOTE, passedOn, personsApproval, personsOwn, QUIET_MS, quietLine, rollup, stoodFor, YOUR_LEAD, type InstructionEdits } from "../contracts/children.js"
+import { agentWords, answerText, capitalized, COLLIDE_FILES, collisionLine, mergeDecisionPacket, sharingWords, FOCUS_MS, isBrief, apexAsk, briefText, askWords, CHILD_GROUPS, childGroup, childLine, childStateOf, finName, FIN_REPORT_ASK, FIN_STOP_ASK, HANDED_OVER_NOTE, membershipLine, openAsk, type OpenAsk, PASSED_ON_NOTE, passedOn, personsApproval, personsOwn, QUIET_MS, quietLine, rollup, stoodFor, YOUR_LEAD } from "../contracts/children.js"
 import { KeyedAdmission } from "../base/keyed-admission.js"
 import { FinRestarts } from "./fin-restarts.js"
 import type { FinAtWork } from "./fin-cost-sampler.js"
 import { hostCallSchema } from "../contracts/host-call-inputs.js"
 import { resetWords, type BillingRoute, type HarnessLimit, type HarnessStanding } from "../contracts/account-usage.js"
-import { conversationBuckets, harnessRow, spendByRole, spendOf, statusAnswer, threadSpendOf, type Price, type SpendBucket, type StatusFinFacts, type TreeThreadSpend } from "./agent-status.js"
+import { conversationBuckets, harnessRow, spendByRole, spendOf, statusAnswer, threadSpendOf, type SpendBucket, type StatusFinFacts, type TreeThreadSpend } from "./agent-status.js"
 import { signInPause, signInResuming } from "../contracts/sign-in-hold.js"
-import { deviceRoomWhy, finPolicyNote, freesAsOneEnds, placeFull, roleRule, roleRuleLines, type RoleRuleLines, type CloudFinLimits, type DeviceParts, type DeviceRoom, type FinPlaceLimit, FinTuningSourceSchema, finTuningLine, finTuningWords, resolveFinTuning, type FinTuningWords, type FinPolicy, type FinRule, type FinTarget, type FinTuningSource, type RunOut } from "../contracts/fin-tuning.js"
+import { deviceRoomWhy, finPolicyNote, freesAsOneEnds, placeFull, roleRule, roleRuleLines, type RoleRuleLines, type DeviceParts, type DeviceRoom, type FinPlaceLimit, finTuningLine, finTuningWords, resolveFinTuning, type FinPolicy, type FinRule, type FinTarget } from "../contracts/fin-tuning.js"
 import { cloneableMembers, cloneableRemote, PlaceProjectSchema, unclonableLine, type FolderSource, type PlaceProject } from "../contracts/place-checkout.js"
 import { AFTER_LIMIT, ASK_OPTIONS, ChildStateSchema, isBackgroundProcess, SET_ASIDE_LIMIT, type FinAsk, type NativeAgent, type SetAsideAsk } from "../contracts/native-agents.js"
 import { backgroundWorkText, heldWork, HELD_WORK_CEILING_MS, pendingWake, providerHolds, staleWork, WAKE_GRACE_MS } from "../contracts/background-work.js"
 import type { PendingAsk } from "../contracts/live-questions.js"
 import { RESTART_RETIRED_MOVE, type ContextTransfer } from "../contracts/conversation-control.js"
 import type { LiveRequest, LiveSnapshot, LiveStartOptions } from "../contracts/live-conversations.js"
-import type { LivePermissionResponse, LiveSessionMode, PromptAttachment } from "../contracts/providers-acp.js"
+import type { PromptAttachment } from "../contracts/providers-acp.js"
 import { isMakoNote, SessionIdSchema, ThreadIdSchema, type Actor, type SessionId, type ThreadId } from "../contracts/thread-identity.js"
 import { threadHandle } from "../contracts/thread-handles.js"
 import { projectFolder } from "../contracts/worktree-paths.js"
 import { continuationsSpent, continueTurnPrompt, crashedChildTurn, CUT_BY, RESTART_CHAIN, STRANDED_AFTER_MS, strandedTurn, takesWork, workTakenAt } from "../contracts/turn-continuation.js"
-import { newPeerSends, uniqueName, type KeptAnswer, type KeptMark, type QueuedSpawn, type ThreadCatalog, type ThreadStore } from "../threads/index.js"
-import { AgentRuns, lastStep, type ProcessReads, type RunEnd } from "./agent-runs.js"
+import { newPeerSends, uniqueName, type KeptAnswer, type KeptMark, type QueuedSpawn, type ThreadStore } from "../threads/index.js"
+import { AgentRuns, lastStep, type RunEnd } from "./agent-runs.js"
 import { holdOf, keepsLine, nextInLine } from "../contracts/request-hold.js"
 import { foldList, foldShiver } from "./agent-list-fold.js"
 import { FinChanges, type ChangeFacts } from "./fin-changes.js"
-import type { ThreadHistoryTools } from "./thread-history.js"
 import { readWithArtifacts, reportedArtifacts } from "./report-artifacts.js"
 import { finTranscript } from "./fin-transcript.js"
 import { AgentWakes, DIGEST_WAITS, firstParagraph, FROM_AGENTS, fromAgent, type Notice, type ParentReady, type ResultNeed } from "./agent-wakes.js"
 import { ThreadViewers } from "./thread-viewers.js"
 import { cloudRuntimeOf, namedUuid } from "./cloud-moves.js"
 import { carriedDigest } from "../contracts/delivery-retry.js"
-import { settledWithin, type ContinueOn } from "./continue-on.js"
+import { settledWithin } from "./continue-on.js"
 import { unsettled } from "./live-transfers.js"
-import type { LiveConversations } from "./live-conversations.js"
 import { heldReferences, treeEdges } from "./thread-tree.js"
 import type { ConversationChildren } from "./live-runtime.js"
 import { DEVICE_CEILING } from "./fin-capacity.js"
-import { macLoad, type MacLoad, type MacReading } from "./mac-capacity.js"
+import { macLoad, type MacLoad } from "./mac-capacity.js"
 import { FinMoves } from "./fin-moves.js"
 import type { TurnReply } from "./live-goals.js"
 import { PullFacts } from "./pull-facts.js"
-import { landable, PullLandings, type PullLander } from "./pull-landings.js"
+import { landable, PullLandings } from "./pull-landings.js"
 import { PULL_WATCH_EVERY_MS, PullWatch } from "./pull-watch.js"
 import { MET_WORDS_MAX, pullWaitReports, PullWaits, waitedPull } from "./agent-pull-waits.js"
 import { QuietWatch } from "./fin-quiet.js"
 import { UnwaitedWork, type LeftWork } from "./unwaited-work.js"
-import { statedWrites } from "@mako/sessions/tool-effects"
+import { statedWrites, type ToolEffects } from "@mako/sessions/tool-effects"
 import { FinCollisions, type Mate } from "./fin-collisions.js"
 import { FinScopeDrift } from "./fin-scope-drift.js"
 import { clipped, noteLine } from "./agent-tool-compact.js"
 import { LimitMoves, waitsOnLimit } from "./limit-moves.js"
 import { APEX_PREFIX, APEX_SENDS_PER_HOUR, ApexMessages, HOUR_MS, REPLY_PREFIX, THREAD_PREFIX } from "./apex-messages.js"
-import type { ToolEffects } from "@mako/sessions/tool-effects"
 import { TurnWaits, turnWaitId } from "./turn-waits.js"
-import { isWaitScript, scriptsOf, WaitScripts, type PreparedScripts, type WaitCommand, type WaitScriptsDeps } from "./wait-scripts.js"
+import { isWaitScript, scriptsOf, WaitScripts, type PreparedScripts } from "./wait-scripts.js"
 import { commandWords } from "../contracts/wait-commands.js"
 import { SHIVER_STEPS_MAX, SHIVER_WAIT, shiverWaitNote, shiverWaitSeconds, metLines, turnWaitItemKey, turnWaitItemWords, turnWaitDescription, turnWaitLine, turnWaitMovedNote, WAIT_CONDITION_LIFE_S, type ShiverFin, type TurnWait, type TurnWaitCancel, type TurnWaitItem, type TurnWaitLine, type TurnWaitMet } from "../contracts/turn-waits.js"
 import { AFTER_WAIT, guessesWork, type TurnWaitInput, type TurnWaitResult } from "../contracts/thread-tools.js"
-import { AgentPlaces, placeName, type AwayRefused, type NoticePost, type OutboxNotice, type PlacedAsk, type PlaceLink, type ResolvedPlace, type TreeAccount } from "./agent-places.js"
+import { AgentPlaces, placeName, type AwayRefused, type OutboxNotice, type PlacedAsk, type ResolvedPlace } from "./agent-places.js"
 import { ownWords } from "../contracts/own-words.js"
 import { arrivedFiles, carriedFiles, filesToSend, tooMuchToCarry } from "./sent-files.js"
 import { hostCorrelation, withHostClient } from "../base/host-client.js"
 import { briefGaps } from "./brief-gaps.js"
 import { PeersSaid } from "./peers-said.js"
-import type { ContextRoom } from "./context-room.js"
 import { KeptNotes } from "./kept-notes.js"
-import { LeadNotes, notesOfReport, notesOfStart, resultLine } from "./lead-notes.js"
+import { notesOfReport, notesOfStart, resultLine } from "./lead-notes.js"
 import { noteLine as sharedLine, notesForBrief, notesSince, personLines, pictureNote, sharedBlock, SHARED_CHARS, siblingLines, type SiblingFacts } from "../contracts/shared-notes.js"
-import { baseBranch, checkedFinSource, type FinSourceStart } from "./fin-source.js"
-import { CommittedFinSourceSchema, type CommittedFinSource } from "../contracts/fin-source.js"
-import { CloudFinFolderSchema, CloudFinStartSchema, cloudFinInputSha256, cloudFinThread, type CloudFinAnswer, type CloudFinPlace, type CloudFinPlaced, type CloudFinStart } from "@mako/protocol/cloud-fins"
-import { ContinueRepositorySchema } from "@mako/protocol/continues"
+import { baseBranch, checkedFinSource } from "./fin-source.js"
+import type { CommittedFinSource } from "../contracts/fin-source.js"
+import { CloudFinFolderSchema, CloudFinStartSchema, cloudFinInputSha256, cloudFinThread, type CloudFinAnswer, type CloudFinPlaced } from "@mako/protocol/cloud-fins"
 import { createHash, randomUUID } from "node:crypto"
 import { TreeEvidenceAskSchema, sameTreeEdge, noticeIdOf, treeNoticeIdentity, TreeEdgeSchema, TreeNoticeDeliverySchema, treeEdgeRefusalText, type TreeEdgeAsk } from "@mako/protocol/tree-notices"
-import { ApexCloudFinCallSchema, ApexFinCallSchema, type ApexFinCall } from "@mako/protocol/apex-cloud"
+import { ApexCloudFinCallSchema, ApexFinCallSchema } from "@mako/protocol/apex-cloud"
 import { apiRunUnreachable, ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
 import { boundTreeOf, turnKey } from "./api-runs.js"
-import { agoWords, placeWords, type AccountApex, type MailAccount } from "./apex-mail.js"
-import { pullStandingOutcome, pullWakeNote, type PullReading } from "../contracts/pull-waits.js"
-import type { PullTarget as ReadTarget } from "../git/index.js"
+import { agoWords, placeWords, type AccountApex } from "./apex-mail.js"
+import { pullStandingOutcome, pullWakeNote } from "../contracts/pull-waits.js"
 import { localWords } from "@mako/protocol/computer-words"
 import { PollAnswers, turnOf } from "../base/poll-answers.js"
 import { AFTER_LIST, AFTER_READ, AFTER_WAIT_TIMEOUT, FINS_WAKE, unchangedNext } from "../contracts/poll-words.js"
 import type { Apexes } from "./apexes.js"
 import { apexDescription, descriptionParts, type ApexStandingLines, type ApexStart } from "../contracts/apexes.js"
+import type { AgentsDeps, Delivered, FinChoices, OtherApexRef } from "./agent-deps.js"
+import { type AfterRef, type Apex, type CloudAway, HERE, type LeadTuning, parseQueued, placeOf, queuedLead, type QueuedStart, startRecord, type StartRecord, type Tuned } from "./queued-starts.js"
+import { answeredBy, answeredTurns, cutBrief, handedOver, inputsOf, isTurnWaitNote, madePaused, makoSent, pausedForFin, type ReportMark, sentAs, settingsIn, type SteerDelivered, takenAs, TURN_WAIT_ACTOR } from "./fin-requests.js"
+import { type Answerer, APEX_ANSWER_MS, CUT_CONTINUE, CUT_OPTIONS, CUT_STOP, cutOf, cutReportId, nativeAsk, passedId, permissionAnswer, personOnly, personsId, sameWords, theirsLine } from "./fin-asks.js"
+import { closed, cloudWords, firstLine, offered, refuse, stopReason, unknownFin, waitingAhead } from "./fin-words.js"
 
 /** The standing line of the person's rules for where each Fin runs (`finPolicyNote`), among Mako's note's. */
 export const FIN_ROUTING_LINE = "fin-routing"
@@ -313,29 +162,10 @@ function unfinishedSummary(words: string): string {
 const SWITCH_WAIT_MS = WAIT_LIMIT_MS / 2
 /** Who tells a stacked Fin its base branch moved (`Agents.baseMoved`): Mako, as it tells an Apex of its Shiver, drawn as its line. */
 const BASE_WATCH_ACTOR: Actor = { kind: "service", name: "apex" }
-/** What a turn took: the request that began it and those steered into it, unless they were refused. */
-function inputsOf(request: string, actions: readonly LiveAction[] | undefined): string[] {
-  const steered = (actions ?? []).flatMap(({ input, state }) => {
-    if (input.kind === "compact" || input.requestId !== request || state.kind === "failed" || state.kind === "not-accepted") return []
-    return [input.kind === "steer-queued" ? input.queuedRequestId : input.id]
-  })
-  return [request, ...steered]
-}
-
-const TURN_WAIT_ACTOR: Actor = { kind: "service", name: "turn-wait" }
-
-function firstLine(text: string): string {
-  const line = text.trim().split("\n", 1)[0] ?? ""
-  return line.length > 300 ? `${line.slice(0, 299)}…` : line
-}
 
 /** The ID of Mako's ask to report after the turn `request` began (`askToReport`): one per turn, the same after a restart. */
 function reportAskId(request: string): string {
   return namedUuid(`report-ask\n${request}`)
-}
-
-function isTurnWaitNote(request: Pick<LiveRequest, "actor">): boolean {
-  return request.actor?.kind === "service" && request.actor.name === "turn-wait"
 }
 
 /** Whether a message is Mako's note of a pull request's outcome. */
@@ -360,15 +190,6 @@ const RECORD_SETTLE_MS = 10_000
 const RECORD_REASK_MS = 24 * 60 * 60_000
 /** The job that looks every `ROOM_EVERY_MS`. */
 export const ROOM_WATCH_JOB = "read this device's capacity"
-/** How long an ask its Apex may answer waits on the Apex alone before the person is asked too. */
-export const APEX_ANSWER_MS = 60_000
-/**
- * How long after a Fin reports a decision its Apex may go without hearing it before the person is asked anyway: the
- * stretch Mako lets a working Apex go before it steers in what waits (`FOCUS_MS`), and the minute an Apex has to answer
- * (`APEX_ANSWER_MS`). Three minutes. A decision's minute starts when its Apex hears it (`decisionHeardAt`), and this
- * bounds how long that can take, so none waits behind a turn that runs for an hour.
- */
-export const DECISION_HEARD_BY_MS = FOCUS_MS + APEX_ANSWER_MS
 /** The job that sends kept stops again (`retryStops`), only while one waits. */
 export const STOPS_JOB = "send kept stops again"
 /** How soon a stop its place didn't answer goes again: each miss doubles the wait, and the job looks this often. */
@@ -426,16 +247,6 @@ interface Attaching {
   expects?: "answer"
 }
 
-/** A steer the harness took, as `inputDelivered` reads it. */
-type SteerDelivered = Pick<LiveRequest, "id" | "text" | "actor"> & Partial<Pick<LiveRequest, "digest" | "continues" | "goal" | "preserveQuestions">>
-
-/** What a message into a child's Thread became, and when the child hears it. */
-export interface Delivered extends Pick<AgentsSent, "continuity"> {
-  delivery: FinDelivery
-  hears: string
-  deduped?: true
-}
-
 /** How long a finished Fin's result is news to the ones started after it: by then its branch has landed or gone stale. */
 const RECENT_RESULT_MS = 3 * 24 * 60 * 60_000
 
@@ -443,45 +254,9 @@ const RECENT_RESULT_MS = 3 * 24 * 60 * 60_000
 const STEER_WAIT_MS = 3_000
 const STEER_ANSWER_MS = 2_000
 
-/** A top-level Thread of the person's another may message (`topThreads`), with the conversation that speaks for it. */
-export interface OtherApexRef {
-  thread: string
-  conversation: string
-  title?: string
-}
-
-/** A message Mako's exit or a crash paused, which the next host resumes for a Fin: never a Stop's, which waits for a deliberate resume. */
-function madePaused(request: LiveRequest): boolean {
-  const hold = holdOf(request)
-  return hold?.kind === "paused" && hold.by === "mako"
-}
-
-function pausedForFin(request: LiveRequest): boolean {
-  return madePaused(request) && (request.actor?.kind === "agent" || request.continues?.auto === true || makoSent(request))
-}
-
-/**
- * A message Mako itself sent (a service's: a wait that fired, an ask to report, a pull request's outcome, a moved base,
- * a goal's next step), which nobody but Mako would send on. Paused by an exit and left so, it held every message behind
- * it, the person's too, for good: a turn-wait note the host quit while handing over (2026-12-10).
- */
-function makoSent(request: Pick<LiveRequest, "actor">): boolean {
-  return request.actor?.kind === "service"
-}
-
 /** Entries `agents_read` reads of a transcript, whose calls it folds (`finTranscript`), and the characters it returns at most. */
 const READ_ENTRIES = 120
 const READ_CHARS = 8_000
-
-/**
- * The brief/digest identity a cut turn still reconciles against its native transcript (`LiveDispatch`). Task briefs
- * remain retained context for a new continuation; digests keep their report payload, since an admitted but unheard
- * notification otherwise has no delivery left. Neither a Stop nor a native receipt is bypassed.
- */
-function cutBrief(op: string | undefined, cut: LiveRequest): string | undefined {
-  const root = cut.continues?.brief ?? (cut.digest || (op !== undefined && cut.id === namedUuid(`${op}\nbrief`)) ? cut.id : undefined)
-  return cut.nativeDelivery?.evidence.kind !== "accepted" ? root : undefined
-}
 
 /** A message on its way to a Fin, and whether a Stop came meanwhile; `worktree`, what became of a worktree Mako had retired from under it, for its sender's receipt. */
 interface Crossing {
@@ -489,294 +264,9 @@ interface Crossing {
   worktree?: string
 }
 
-export type Live = Pick<
-  LiveConversations,
-  "session" | "held" | "nativeIds" | "atWork" | "resumeHeld" | "stopHolds" | "rewriteWaiting" | "rewordWaiting" | "retimeLimitWait" | "adoptPin" | "wakeDue" | "snapshot" | "editQueued" | "switchSettled" | "stopMark" | "pinnedAccount" | "submit" | "act" | "cancel" | "continueTurn" | "leftUnsettled" | "leftSignInHold" | "turnCut" | "tookWorkAt" | "strandedRequest" | "waitingOn" | "workOf" | "pendingAsk" | "permission" | "steersAtStep" | "steering" | "interrupt" | "turnReply" | "childrenChanged" | "connectedSession" | "recordDirect" | "recordNote" | "switching" | "readIn" | "listed"
-> & Partial<Pick<LiveConversations, "holdAttachments" | "waitChanged" | "expect" | "idleChanged">>
-
 /** What a start placed elsewhere says beside its answer: the harness the cloud took in place of the one it inherited. */
 interface StartNote {
   note?: string
-}
-
-/** What starting a Fin in the cloud asks of the account and this device (`AgentsDeps.cloudFins`). */
-export interface CloudFins {
-  /** The harnesses the cloud's machines run, as the cloud says. */
-  harnesses(): Promise<readonly string[]>
-  /**
-   * The Fin's folder as a committed, pushed source (`captureFinSource`), or with `start`, the pushed tip of the
-   * workspace branch it's asked to work on, or with none of its base, in each of the folder's repositories; throws,
-   * saying why, when it isn't one.
-   */
-  capture(folder: string, start: FinSourceStart | undefined): Promise<CommittedFinSource>
-  reserve(start: CloudFinStart): Promise<CloudFinAnswer>
-  start(place: CloudFinPlace): Promise<CloudFinPlaced>
-  cancel(start: CloudFinStart): Promise<CloudFinAnswer>
-}
-
-/**
- * A cloud start's own record, kept on its row before anything leaves: the start, what its machine clones, its source.
- * `at`: a project folder's, the folder its first repository has here, which its machine clones it at, the others
- * beside it (`CloudFinPlace.folder`); `folder`, where the account said the machine made it.
- */
-type CloudAway = { start: CloudFinStart; repository: { url: string; branch?: string }; source: CommittedFinSource; at?: string; folder?: string }
-
-export interface AgentsDeps {
-  /** Which reads of the agents tools repeat the caller's last answer (`PollAnswers`); one of its own when absent. */
-  polls?: PollAnswers
-  /** `thread_history`'s tools, for `agents_read`'s `search` of one Fin; absent until the host builds them. */
-  history?: () => ThreadHistoryTools | undefined
-  store(): ThreadStore | undefined
-  catalog: Pick<ThreadCatalog, "nativePath" | "ref" | "page" | "activity" | "subscribe" | "announce"> & Partial<Pick<ThreadCatalog, "readRef">>
-  jobs: HostJobs
-  live: Live
-  /** This Thread continues on that harness (`continueOn`): a Fin's move and its relaunch both. */
-  continueOn: ContinueOn
-  /** Every conversation on this device, as an `@` picker offers them, and each one's transcript: what `context` attaches. */
-  references?: Pick<ThreadCatalog, "list" | "transcriptArtifact">
-  /** Starts a conversation as `mako:live-start` does: its worktree, its profile and its mode. */
-  startLive(harness: string, cwd: string, options: LiveStartOptions): Promise<void>
-  /** The harnesses a Fin can run on: those with a live driver here (on a cloud machine, those that run in the cloud). */
-  harnesses(): readonly string[]
-  /**
-   * Whether a cloud machine runs `harness` (`HarnessDefinition.cloud`): the one declaration every cloud placement here
-   * reads. A harness without it is never chosen for the cloud; named for it, it's refused with why and the nearest that
-   * runs there. Absent (a test's world), nothing is held back.
-   */
-  cloud?(harness: string): CloudPlacement
-  /** Whether `harness` has a CLI a Thread's shell can run, so a Session of it can be one started there. */
-  runs(harness: string): boolean
-  harnessLabel(harness: string): string
-  /** The modes `harness`'s live driver declares, each with its access tier; undefined for one that declares none. */
-  modes(harness: string): readonly LiveSessionMode[] | undefined
-  /**
-   * Who waits on a conversation's move into its worktree that hasn't happened yet: its agent, which asked and carries on
-   * from Mako's word of how it went, or the person, who chose it.
-   */
-  movePending?(conversation: string): "agent" | "person" | undefined
-  /**
-   * Whether a Fin whose turn ends with no report is asked once to make one (`finStop`, `askToReport`): yes unless
-   * false, which a test's world sets so a script written for one turn per Fin keeps its subject.
-   */
-  reportAsks?: boolean
-  /** Whether the person archived a conversation's Thread: a Fin's work ends there for good, until they restore it. */
-  archived?(conversation: string): boolean
-  /** What a Fin of `harness` in `cwd` may run on: the harness's catalog, Mako's pick for it, and the person's own choices there. */
-  finChoices?(harness: string, cwd: string): Promise<FinChoices>
-  /** `harness`'s catalog as this host last read it, for a Fin's row; undefined before it's read. */
-  catalogOf?(harness: string): readonly SessionModel[] | undefined
-  /** `harness`'s account in use when it's at its limit (`HarnessAccounts.limited`); undefined while it has room. */
-  limited?(harness: string): Promise<HarnessLimit | undefined>
-  /**
-   * `harness`'s account in use, or `account` (one a conversation is pinned to), as memory holds it (`HarnessAccounts.heldStanding`):
-   * how it's billed and its last reading of limits. Never a read of its usage; `agents_status` says it has none without it.
-   */
-  standing?(harness: string, account?: string): Promise<HarnessStanding>
-  /** What tokens of `model` cost at API prices where the harness said no cost (`priceEstimate`); undefined for a model with no price. */
-  price?: Price
-  /** The harnesses in the person's order (Settings › Models), most preferred first: where a Fin goes when its Apex's harness is at its limit. */
-  harnessOrder?(): Promise<readonly string[]>
-  /** The person's rules for which work goes to which harness and model (Settings › Models). */
-  finPolicy?(): FinPolicy | undefined
-  /**
-   * A harness's accounts in the person's order as a Fin's fallback order reads them (`HarnessAccounts.standing`):
-   * with it, a Fin whose account runs out starts on, or goes on at, the next step of its order (`FinMoves`).
-   */
-  accounts?(harness: string, on?: string, all?: boolean): Promise<readonly FallbackAccount[]>
-  /** The limit `account` is out on, as every line names it ("5-hour limit", `HarnessAccounts.limitWindow`). */
-  limitWindow?(harness: string, account: string, model?: string, until?: number): Promise<string | undefined>
-  /** The person's model connections as `harness`'s declared routes take them. */
-  connections?(harness: string): Promise<readonly FallbackConnection[]>
-  /** Whether `harness`'s session goes on under another account (`ProviderLiveDriver.accountContinuation`). */
-  accountContinuation?(harness: string): AccountContinuation | undefined
-  /** When a plan runs out mid-work (`RunOut`, Settings › Models); absent, ask. */
-  runOut?(): RunOut
-  budget?: Partial<TreeBudget>
-  /** The host is closing its conversations to quit, restart or update: what waits is the next host's to start. */
-  exiting?(): boolean
-  /** How many of the person's Fins run at once on this device, every tree's: its capacity (`FinCapacity`); `DEVICE_CEILING` without it. */
-  finLimit?(): number
-  /** While `finLimit` is below what this device's hardware gives, that number and why (`FinCapacity.lowered`), for a refused start's words. */
-  finLowered?(): { normal: number; why: string; lately?: number } | undefined
-  /** Operations this device runs for another place's Threads under borrowing's leases: each takes a Fin's place here. */
-  lent?(): number
-  /** Reads the machine for its capacity, with the Fins at work here and their harnesses, as what waits is looked at. */
-  observeCapacity?(working: number, mix: Readonly<Record<string, number>>, fins?: readonly { conversation: string; harness: string }[]): Promise<void>
-  /** The places a start may name (`here`, `device:<name>`, `cloud`); only `here` until placement lands. */
-  places?(): readonly string[]
-  /** How this host reaches the person's other devices (`PlaceLink`); without it a Fin starts here only. */
-  away?: PlaceLink
-  /**
-   * On a device: its own record in the account, read fresh, as a place an API run's tree may reach (`apiRunUnreachable`):
-   * a Fin of such a tree is placed or moved here only if its key names this device and it accepts API runs. Undefined
-   * where the record can't be read. A cloud machine has none: the cloud is a place a key names.
-   */
-  apiRunHere?(): Promise<{ id: string; name: string; apiRuns?: boolean } | undefined>
-  /**
-   * On a cloud machine: where the notices of a Fin here go, the account, in place of its Apex's device's runtime
-   * (`NoticePost`). A device gives none, and sends each to that runtime itself.
-   */
-  post?: NoticePost
-  /**
-   * On a device: the account, for its trees (`TreeAccount`). With it this device keeps a record there of each Fin it
-   * places elsewhere, and posts there the notices of a Fin here whose Apex's device does the same, so a Fin's report
-   * reaches its Apex with the two devices never on at once. Without it every notice goes from device to device.
-   */
-  tree?: TreeAccount
-  /**
-   * Mail to the person's Apexes on other hosts, through the account (`MailAccount`): with it, `agents_send` reaches an
-   * Apex on another device or in the cloud, and this host answers what they send its Apexes. Without it, `apex:`
-   * reaches this host's Threads alone.
-   */
-  mail?: MailAccount
-  /** The person's Apexes the account lists on other devices and in the cloud (`AccountApex`); none without it. */
-  accountApexes?(): readonly AccountApex[]
-  /**
-   * The grant this device gave a cloud Apex for a relayed call on its Fin here (`DeviceTrustHost.check`), under the
-   * person's protection mode; written down in Settings › Devices either way. Absent, nothing is checked.
-   */
-  relayedTrust?(call: ApexFinCall, label: string): Promise<{ run: true } | { run: false; refusal: string; why: string }>
-  /** That list read again where it's read over the network (a cloud machine's), before a send or a list needs it. */
-  readAccountApexes?(): Promise<void>
-  /** The Git remote `cwd`'s repository is a checkout of (its `origin`), which a Fin placed elsewhere works in a checkout of; undefined for a folder with none. */
-  remoteOf?(cwd: string): Promise<string | undefined>
-  /** A checkout of `remote` on this device for a Fin placed here: one it has, or a clone it makes; refused with why. */
-  checkoutOf?(remote: string): Promise<{ folder: string } | { refused: string }>
-  /**
-   * What another device clones for `cwd` (`FolderSource`): with no origin there, a project folder's members, so a Fin
-   * placed elsewhere from a project folder works in that device's folder of the same project, as a new Thread's start does.
-   */
-  folderSource?(cwd: string): Promise<FolderSource>
-  /** The project identity the account knows `cwd` by, sent with its members so the device finds its own folder of it. */
-  projectIdentity?(cwd: string): Promise<string | undefined>
-  /** This device's folder of a project folder for a Fin placed here (`PlacedCheckouts.findSameProject`): its own, or its repositories cloned. */
-  projectCheckoutOf?(project: PlaceProject): Promise<{ folder: string } | { refused: string }>
-  /** Verify an already prepared private checkout and return the source's confined cwd before its brief is started. */
-  verifySource?(folder: string, source: CommittedFinSource): Promise<string>
-  /** The version of moves between devices this host takes (`AgentsCapabilities.moves`); absent on a cloud machine. */
-  deviceMoves?: number
-  /** The instruction files `folder` has changed and not committed, which a Fin's worktree made from it lacks (`instructionEdits`). */
-  instructionEdits?(folder: string): Promise<InstructionEdits | undefined>
-  /** Each Thread's notes; without it none are kept or read. */
-  notes?: LeadNotes
-  /** How full each context is, and where its harness compacts. */
-  contextRoom?: Pick<ContextRoom, "now" | "near">
-  /** A Thread's own data folder, which any of its agents may send files from (`filesToSend`). */
-  threadData?(thread: string): string | undefined
-  /**
-   * The most access a Fin started here from another device may have: without it, `PLACED_CEILING` on a device, and its
-   * lead's on a cloud machine, which the account made for that Fin alone.
-   */
-  placedCeiling?(): AccessTier
-  /**
-   * On a device: what the account's runs say binds the tree of a placed Fin's lead, by where the lead runs and its
-   * Thread there (`@mako/protocol/device-runs`'s `ApiRunBoundAsk`); null where no run has it; undefined from a gateway
-   * that can't say (the start's own binding then holds, at this device's ceiling). Throws where the account can't be
-   * read. A start that brings an API run's binding is held to this answer, never to the binding it brought.
-   */
-  apiRunBound?(lead: { device: string; thread: string; handed?: { key: string; mail: string } }): Promise<{ bound: ApiRunBound; access: AccessTier } | null | undefined>
-  /**
-   * Tells the account that `sender`, of an API run's tree, sent `apex` work on this device in the message `mail`
-   * (`API_RUN_HANDED_PATH`), so a Fin that message's answering turn places on another device is held to the run's key.
-   * Its words where the account wouldn't take it; throws where it can't be reached.
-   */
-  apiRunHanded?(handed: { sender: string; apex: string; mail: string; key: string; via?: string }): Promise<string | undefined>
-  /** What bounds the cloud's Fins (the person's plan and spend ceiling), once Fins start there; nothing without it. */
-  cloudLimits?(): CloudFinLimits
-  /**
-   * Starting Fins in the cloud, once that's open: no shipping wiring gives it yet, so `place: cloud` is refused as it
-   * always was. With it, a start is reserved by the account, made into its cloud Thread on a machine of its own, and
-   * placed there with its committed source, all under its one op (`CloudFins`).
-   */
-  cloudFins?: CloudFins
-  /** The person's own instruction files, once they said they go to cloud machines: a cloud Fin's start carries them. */
-  globalInstructions?(): Promise<readonly GlobalInstructionFile[] | undefined>
-  /** A cloud machine writes the instruction files a Fin's start carried under its home (`placeGlobalInstructions`); absent elsewhere. */
-  carryHome?(files: readonly GlobalInstructionFile[]): Promise<void>
-  /** This Mac's cores, memory and load (`MacCapacity`): a start's answer says when it's busy, and it starts anyway. */
-  capacity?: { read(): Promise<MacReading> }
-  processes?: ProcessReads
-  /** `APEX_ANSWER_MS`, shorter in tests. */
-  apexAnswerMs?: number
-  /** `WAKE_GRACE_MS`: how long a Fin's ended held work has to start its harness's turn before nothing woke it; shorter in tests. */
-  wakeGraceMs?: number
-  /** `FOCUS_MS`: how long a working Apex's turn runs before what waits for its end is steered in once; shorter in tests. */
-  focusMs?: number
-  /** `HOLD_RESULTS_MS`: how long an all-wait's results wait for the rest; shorter in tests. */
-  holdMs?: number
-  /** How long a working Fin may show no activity before its Apex hears it (`QuietWatch`); `QUIET_MS` without it. */
-  quietMs?: number
-  /** How long a collision's notice waits for the rest of its burst (`FinCollisions`); `COLLIDE_BURST_MS` without it. */
-  collideMs?: number
-  /**
-   * The pull requests whose head is `branch` in `repoRoot`, as this host last read them (the worktree summaries'),
-   * without asking GitHub; none before any were read.
-   */
-  heldPulls?(repoRoot: string, branch: string): readonly HeldPull[]
-  /** How the pull request `key` names (`pullKey`) stood in those same readings, whatever its branch; undefined for one in none. */
-  heldPullState?(key: string): HeldPull["state"] | undefined
-  /**
-   * Makes again the worktree Mako retired from under a finished Fin, before a message reaches its conversation
-   * (`ThreadWorktreeService.restoreRetired`), and says how it went; undefined when it had none retired.
-   */
-  restoreWorktree?(conversation: string): Promise<WorktreeRestored | undefined> | undefined
-  /** Runs `run` once after `ms` on an unreferenced timer, and returns what cancels it: a test's fake clock instead. */
-  later?(ms: number, run: () => void): () => void
-  /** One pull request a Fin waits on, as GitHub says it stands now (`readPull`); without it nothing is watched. */
-  readPull?(target: ReadTarget): Promise<PullReading | null>
-  /** Merges on GitHub for a lead's `land`, and leaves a merge queue; without it that disposition is refused. */
-  landing?: PullLander
-  /** A conversation's app check under way, heard as it ends (`EnvironmentTools.watchCheck`); false when none is. */
-  watchCheck?(conversation: string, tier: "quick" | "full", onEnd: (words: string) => void): Promise<boolean>
-  /** Reads the person's answer to a call of the conversation's on a device until it comes (`RemoteControl.watchAsk`); false when no such ask waits. */
-  watchDeviceAsk?(conversation: string, device: string, ask: string, onEnd: (words: string) => void): Promise<boolean>
-  /** The commands and scripts this host runs for waits (`WaitRuns`); without it a wait runs none here. */
-  waitRuns?: WaitScriptsDeps["runs"]
-  /** The servers agents left running by hand (`KeptServers`), which end with their Thread. */
-  leftServers?: { end(of: { thread: string } | { session: string }, why: string): Promise<void> }
-  /** One operation of the conversation's Thread on another of the person's devices (`RemoteControl.call`). */
-  deviceCall?: WaitScriptsDeps["device"]
-  /**
-   * What a wait would run, asked of the person for a Thread whose access asks before a command (`AgentAskGate`): one ask
-   * at a time, the newest. `retire`: its Thread doesn't wait for it any more.
-   */
-  commandAsk?: {
-    raise(conversation: string, want: { kind: "command"; why: string; commands: WaitCommand[]; wait: string }): string
-    retire(conversation: string): void
-  }
-  /** The conversation's app checks running or waiting for a build slot now, each with when it began (`EnvironmentTools.checksUnderWay`). */
-  checksUnderWay?(conversation: string): Promise<readonly { tier: "quick" | "full"; since: number }[]>
-  /** What the conversation's Thread left running on other devices: commands and transfers (`RemoteControl.left`). */
-  deviceWork?(conversation: string): readonly LeftWork[]
-  /**
-   * Repo-relative files a Fin modified in its own worktree (e.g. `git status --porcelain`), catching shell writes
-   * alongside `statedWrites` for the soft `outsideTouches` report audit.
-   */
-  changedFiles?(child: string, cwd: string): Promise<readonly string[] | undefined>
-  now?(): number
-}
-
-/** What a Fin of one harness may run on (`AgentsDeps.finChoices`). */
-interface FinChoices {
-  /** Its catalog; empty while it hasn't been read. */
-  models: readonly SessionModel[]
-  /** Mako's pick for the harness (`HarnessDefaults.work`). */
-  recommended?: SessionSettings
-  /** The person's Settings › Models choice for it. */
-  chosen?: SessionSettings
-  /** The model the person last started or sent with on it. */
-  used?: SessionSettings
-}
-
-/** A spawn's model, decided as it's admitted: what it starts with, where that came from, and any choice passed over. */
-export interface Tuned {
-  settings?: SessionSettings
-  /** Its model in words, from the catalog of the folder it was decided in, which may list models no other folder does. */
-  words?: FinTuningWords
-  source: FinTuningSource
-  note?: string
-  rerouted?: FinRerouted
-  rule?: { n?: number; when: string }
 }
 
 /** The person's rule a spawn follows, or their choice for work no rule fits: where it sends the Fin, and its words. */
@@ -784,12 +274,6 @@ interface Ruled {
   target: FinTarget
   who: string
   rule: { n?: number; when: string }
-}
-
-/** Whether a harness took a request: `prepared` and `uncertain` say it may not have, and a refusal that it didn't. */
-function handedOver(request: LiveRequest): boolean {
-  const evidence = request.nativeDelivery?.evidence.kind
-  return request.status === "completed" || evidence === "submitted" || evidence === "accepted"
 }
 
 /** A request waiting out a limit, which a move can take over: a Stop's latch leaves it where it is. */
@@ -807,22 +291,6 @@ const OWN_CHANGES_MS = 30 * 60_000
 const OVERLAP_RETRY_MS = 15 * 60_000
 /** Keys held for that per conversation: past it the oldest goes. */
 const OVERLAP_RETRIES_KEPT = 32
-
-/** An Apex resolved in the store: its Session, its Thread, and its conversation here. */
-export interface Apex {
-  session: string
-  thread: string
-  conversation?: string
-  source?: CommittedFinSource
-  sourceRoot?: string
-  /** The person's message the turn that starts a Fin answers, kept with a start that waits (`saidFor`). */
-  said?: string
-  /**
-   * It runs on another device and calls for the Fins it placed here (`ApexCaller`): its device, its conversation there,
-   * its access as this device bounds it, and the person's message its turn answers.
-   */
-  away?: { device: string; conversation?: string; access: AccessTier; forwards?: string; epoch?: number; records?: true; relayed?: true; rules?: PlacedRules; shared?: string; files?: CarriedFile[]; lead?: LeadTuning }
-}
 
 /**
  * The most access a Fin started from another device runs at on a device: the person's decision of 2026-11-06 (B2, "Auto
@@ -849,42 +317,6 @@ function asHost<Result>(files: readonly PromptAttachment[], run: () => Result): 
   return files.some((file) => file.path) ? withHostClient("app", run, false, hostCorrelation()) : run()
 }
 
-/** An Apex's harness and model where it runs, as its placed start says them (`AgentsPlaceInput.lead`). */
-type LeadTuning = NonNullable<AgentsPlaceInput["lead"]>
-
-/** What a spawn waiting for room keeps, so the host that drains it starts what was asked. */
-export interface QueuedStart {
-  /** Its Apex, under the key queued spawns were stored with. */
-  lead: Apex
-  input: AgentsStartInput
-  tier: AccessTier
-  harness: string
-  /** Absent from a build before models were decided at admission: decided at its start. */
-  tuned?: Tuned
-  /** Its place was full as it was asked for. Absent: it waits only on `after`, or on its device's answer. */
-  why?: Extract<QueueReason, "place-full">
-  /** The Apex's Fins it starts after, each once it has finished: a Fin by its Thread, or a spawn queued too by its op. */
-  after?: AfterRef[]
-  /** Why it couldn't start once released: it stays, saying so, until its Apex has heard (`tellHeld`). */
-  refused?: string
-  /** The request named to tell its Apex why it can't start, kept here since a notice has no report row (`heldIn`). */
-  wake?: string
-  /**
-   * It starts in another place: where its start is sent, and the Git remote its checkout there is of. `sent` once its
-   * start left for that place, written before the call: from then, whether a Fin runs there is that place's to say.
-   * `stop` once its Apex stopped it with that unsaid, kept until that place answers (`cancelAway`).
-   */
-  away?: { target: PlaceTarget; remote?: string; project?: PlaceProject; sent?: number; stop?: { at: number; why: string }; cloud?: CloudAway }
-}
-
-interface AfterRef {
-  /** A gate has no plain child or op. Older hosts treat it as unavailable, never as ordinary after. */
-  gate?: Gate
-  name: string
-  child?: string
-  op?: string
-}
-
 /** How a spawn's `after` stands: the names still to finish, and the first that won't, which holds it. */
 interface AfterStand {
   evidence?: string
@@ -895,35 +327,6 @@ interface AfterStand {
 
 const CarriedQuestionsSchema = z.lazy(() => z.object({ questions: z.array(ReportSchema) }))
 
-/** Whose a queued start is: the Apex that asked, by Session, Thread and conversation. */
-const QueuedByApexSchema = z.lazy(() => z.object({
-  session: z.string(),
-  thread: z.string(),
-  conversation: z.string().optional(),
-  source: CommittedFinSourceSchema.optional(),
-  sourceRoot: z.string().optional(),
-  said: z.string().optional(),
-  away: z.object({ device: z.string(), conversation: z.string().optional(), access: z.enum(ACCESS_TIER_NAMES), forwards: z.string().optional(), records: z.literal(true).optional(), rules: PlacedRulesSchema.optional(), shared: z.string().optional(), files: z.array(z.object({ name: z.string(), mimeType: z.string(), size: z.number(), data: z.string() })).optional() }).optional(),
-}))
-const QueuedStartSchema = z.object({
-  lead: QueuedByApexSchema,
-  input: hostCallSchema("mako:agents-start").def.items[1],
-  tier: z.enum(ACCESS_TIER_NAMES),
-  harness: z.string(),
-  tuned: z.object({
-    settings: SessionSettingsSchema.optional(),
-    source: FinTuningSourceSchema,
-    note: z.string().optional(),
-    rerouted: FinReroutedSchema.optional(),
-    rule: z.object({ n: z.number().optional(), when: z.string() }).optional(),
-  }).optional(),
-  // Hosts until 2026-12-21 also held a start for its tree's running count, which nothing counts any more: it waits for its place.
-  why: z.enum(["tree-running", "place-full"]).transform(() => "place-full" as const).optional(),
-  after: z.array(z.object({ name: z.string(), gate: GateSchema.optional(), child: z.string().optional(), op: z.string().optional() })).optional(),
-  refused: z.string().optional(),
-  wake: z.string().optional(),
-  away: z.object({ target: PlaceTargetSchema, remote: z.string().optional(), project: PlaceProjectSchema.optional(), sent: z.number().optional(), stop: z.object({ at: z.number(), why: z.string() }).optional(), cloud: z.object({ start: CloudFinStartSchema, repository: ContinueRepositorySchema, source: CommittedFinSourceSchema, at: z.string().optional(), folder: z.string().optional() }).optional() }).optional(),
-}) satisfies z.ZodType<QueuedStart>
 /** A placement's rules as they arrived from another device: kept only when they read as `PlacedRules` and say something. */
 function placedRules(input: AgentsPlaceInput["rules"]): PlacedRules | undefined {
   const rules = PlacedRulesSchema.safeParse(input).data
@@ -941,33 +344,6 @@ function cloudRefusal(reason: string): AgentRefused["refused"] {
   return reason === "slots" || reason === "spend" ? "budget" : reason === "conflict" || reason === "cancelled" || reason === "missing" || reason === "generation" || reason === "thread" ? "conflict" : "place-unavailable"
 }
 
-function cloudWords(reason: string): string {
-  const words = {
-    slots: "The person's plan runs as many cloud machines at once as it allows; one frees when a cloud Fin ends.",
-    spend: "Today's cloud spend and reservations reached the person's ceiling.",
-    policy: "The account has no cloud plan this start can run under.",
-    usage: "The account's cloud usage couldn't be confirmed, so nothing is started on it.",
-    price: "The cloud's price couldn't be confirmed, so nothing is started on it.",
-    unresolved: "The account has a cloud start it couldn't settle yet, so nothing more is started on it.",
-    "no-cloud": "The person's plan doesn't include the cloud.",
-    conflict: "The account holds this start's key for other work: start it again under another clientKey.",
-    cancelled: "This start was cancelled.",
-  }
-  // SAFETY: `reason in words` was just checked, so it names one of the table's keys.
-  return reason in words ? words[reason as keyof typeof words] : `The account refused the cloud start (${reason}).`
-}
-
-/** What a queued start's record still says when it no longer parses whole (an older Mako's): whose it is, and its name. */
-const QueuedLeadSchema = z.lazy(() => z.object({
-  lead: QueuedByApexSchema,
-  input: z.object({ name: z.string().optional(), title: z.string().optional() }).optional().catch(undefined),
-  harness: z.string().optional().catch(undefined),
-  wake: z.string().optional().catch(undefined),
-}))
-
-/** Where a Fin runs, as its limit counts it: `here` (this device), `device:<name>` or `cloud`. */
-const HERE = "here"
-const placeOf = (place: string | undefined) => place ?? HERE
 
 /** A device lists its Fins together. Each cloud Thread has a separate owner, even under the same parent. */
 function placedTargets(edges: readonly ThreadParent[]): ThreadParent[] {
@@ -982,30 +358,6 @@ function placedTargets(edges: readonly ThreadParent[]): ThreadParent[] {
   return [...targets.values()]
 }
 
-/** The starts queued for a place's room ahead of a refused one, as its words say them. */
-const waitingAhead = (waiting: number) => (waiting ? ` ${waiting} queued ${waiting === 1 ? "start waits" : "starts wait"} for room ahead of it.` : "")
-
-
-/**
- * A start under way (`Agents.starts`): one per Apex and client key, from its call's first step until it settles.
- * `name` is reserved once it launches, `launching` holds its place and its tree's, and `cancelled` is its stop.
- */
-interface StartRecord {
-  op: string
-  thread: string
-  /** The name it was asked for, which a stop by name finds it by before it has one of its own. */
-  asked?: string
-  name?: string
-  /** What it said it would edit, and the branch it asked for: another start's overlap reads them before its edge is written. */
-  touches?: readonly string[]
-  branch?: string
-  launching?: { where: string; tree: string }
-  requires?: FinRequirement[]
-  /** Where else it could have gone, as the facts read when no place was named and here had none (`placeByFacts`). */
-  facts?: string
-  cancelled: boolean
-  answer: Promise<AgentsStartResult>
-}
 
 /** A device's word on a Fin's standing, as every device orders them: the host that said it, by its generation, and its count of sayings (`Placed.said`). */
 type SaidMark = NonNullable<Placed["said"]>
@@ -1047,9 +399,6 @@ interface Hold {
   check(): void
   end(): void
 }
-
-/** What answers whether a report settles a question its Apex asked (`answeredBy`): all of a report that asks. */
-type ReportMark = Pick<Report, "at" | "status" | "handoff" | "awaits" | "answers">
 
 /**
  * What the engine keeps of one Fin's reports, so nothing reads them again while none is new: the pull requests their
@@ -11935,58 +11284,6 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 }
 
-/** A start that doesn't go, with why, for its caller and the log both. */
-function refuse(op: string, refused: AgentRefused["refused"], why: string): AgentRefused {
-  hostLog("agents", "start refused", { op, refused, why })
-  return { refused, why }
-}
-
-/** A stop's reason as its edge keeps it. `FINISHED_CLOSE` is Mako's alone to write: a stop that says those very words is still a stop. */
-function stopReason(why: string): string {
-  const reason = why.slice(0, 2000)
-  return reason === FINISHED_CLOSE ? `${reason.slice(0, 1990)} (stopped)` : reason
-}
-
-function startRecord(op: string, thread: string, name?: string): StartRecord {
-  return { op, thread, ...(name && { asked: name }), cancelled: false, answer: Promise.resolve({ refused: "unavailable", why: "" }) }
-}
-
-// The scheduler, roster and pull watch inspect the same queue many times per commit. The store
-// replaces its row objects on a write, so only decoding is shared. Evidence is always checked live.
-const decodedStarts = new WeakMap<QueuedSpawn, QueuedStart>()
-function parseQueued(spawn: QueuedSpawn | undefined): QueuedStart | undefined {
-  if (!spawn) return undefined
-  const held = decodedStarts.get(spawn)
-  if (held) return held
-  try {
-    const parsed = QueuedStartSchema.parse(JSON.parse(spawn.record))
-    if (parsed.input.requires && !parsed.after?.some(ref => ref.gate)) return undefined
-    decodedStarts.set(spawn, parsed)
-    return parsed
-  } catch {
-    return undefined
-  }
-}
-
-/**
- * What a conversation runs with now: the last model asked of its active binding, else what that binding's session says.
- * A request that ran on another binding says nothing of it: after a move it's the source's model, not this one.
- */
-export function settingsIn(snapshot: Pick<LiveSnapshot, "requests"> & { session: Pick<LiveSnapshot["session"], "settings">; control?: Pick<NonNullable<LiveSnapshot["control"]>, "activeBindingId" | "bindings"> }): SessionSettings | undefined {
-  const active = snapshot.control?.activeBindingId
-  const here = (request: LiveRequest) => !active || (request.nativeRun?.bindingId ?? request.targetBindingId ?? active) === active
-  const chosen = snapshot.requests.filter((request) => request.tuning?.model && here(request)).at(-1)?.tuning
-  const binding = snapshot.control?.bindings.find((candidate) => candidate.id === active)
-  return chosen ?? snapshot.session.settings ?? binding?.tuning
-}
-
-function queuedLead(record: string): z.infer<typeof QueuedLeadSchema> | undefined {
-  try {
-    return QueuedLeadSchema.parse(JSON.parse(record))
-  } catch {
-    return undefined
-  }
-}
 
 /** A listed Fin waiting on its Apex: a question or action open, blocked, or ended with a decision. */
 function needsApex(strip: AgentStrip): boolean {
@@ -12004,47 +11301,8 @@ function stripChange(strip: AgentStrip): ChangeFacts {
   return { state: strip.state, unconfirmed: strip.unconfirmed, ...(strip.report && { report: { status: strip.report.status, at: strip.report.at } }), ...(strip.openPRs && { pulls: strip.openPRs }), questions: strip.pendingQuestions ?? 0, actions: strip.pendingActions ?? 0, owes: strip.owes ?? 0 }
 }
 
-/**
- * Whether a Fin's reports since it took its Apex's question `request` at `at` answer it: any but progress, or progress
- * that hands work on, waits on someone else, or names it in `answers` (`docs/delivery-queue.md` rule 17).
- */
-function answeredBy(reports: readonly ReportMark[], request: string, at: number): boolean {
-  return reports.some((report) => report.at >= at && (report.status !== "progress" || report.handoff || report.awaits || report.answers?.includes(request)))
-}
-
-/**
- * How many of a Fin's turns its model answered since it took a message (`taken`): the turn it went in and those after,
- * each `completed`. One a limit, a failure or a stop cut owes nothing it couldn't answer, so it doesn't count toward a
- * reminder or its Apex's line.
- */
-export function answeredTurns(requests: readonly LiveRequest[], taken: { at: number; into: string }): number {
-  return requests.filter((each) => each.status === "completed" && (each.id === taken.into || (each.dispatchedAt ?? -1) >= taken.at)).length
-}
-
-/**
- * When a Fin's harness took `request`, and the turn it went in: its own turn once handed over, the turn it was folded into
- * (`joinedInto`) once that was, or the running turn a steer of it reached (`steer-queued`, accepted). Undefined while
- * it hasn't been taken.
- */
-function takenAs(request: LiveRequest, requests: readonly LiveRequest[], actions: readonly LiveAction[]): { at: number; into: string } | undefined {
-  if (request.status === "canceled") {
-    if (request.joinedInto !== undefined) {
-      const carrier = requests.find((each) => each.id === request.joinedInto)
-      return carrier && handedOver(carrier) ? { at: carrier.dispatchedAt ?? carrier.createdAt ?? 0, into: carrier.id } : undefined
-    }
-    const steer = actions.find((action) => action.input.kind === "steer-queued" && action.input.queuedRequestId === request.id && action.state.kind === "accepted")
-    return steer?.input.kind === "steer-queued" ? { at: steer.createdAt, into: steer.input.requestId } : undefined
-  }
-  return handedOver(request) ? { at: request.dispatchedAt ?? request.createdAt ?? 0, into: request.id } : undefined
-}
-
 function unconfirmedDelivery(name: string): Delivered {
   return { delivery: "queued", continuity: "uncertain", hears: `Delivery to ${name} is unconfirmed. Check its report. Mako will not send it again.` }
-}
-
-/** The message a request ID went as: the one it was folded into when it went (`LiveRequest.joined`), else its own. */
-function sentAs(requests: readonly LiveRequest[], id: string): LiveRequest | undefined {
-  return requests.find((request) => request.joined?.some((joined) => joined.id === id)) ?? requests.find((request) => request.id === id)
 }
 
 function waitingItem(item: WaitingOn): WaitingOn {
@@ -12059,19 +11317,6 @@ function waitedReport(report: Report): WaitedReport {
   return { status: report.status, ...(report.unfinished && { unfinished: true as const }), summary: report.summary, ...(report.artifacts?.length && { artifacts: report.artifacts }), ...(report.question && { question: report.question }), ...(report.decides && { decides: report.decides }) }
 }
 
-/** Who answers a Fin's ask: its Apex, within its access, or the person, whose ask it is. */
-type Answerer = { kind: "apex"; apex: Apex } | { kind: "person"; selected?: string }
-
-/** The tiers a harness's modes run on, in words: "full", "ask, edits, full". */
-function offered(modes: readonly LiveSessionMode[] | undefined): string {
-  return (modes ?? []).flatMap((mode) => mode.access ? [mode.access] : []).join(", ")
-}
-
-/** The report that tells an Apex its Fin's ask `line` is the person's too. */
-function personsId(child: string, line: string): string {
-  return `report:${child}:to-person:${namedUuid(line)}`
-}
-
 /** A wait in words: "a minute", "2 minutes", "30 seconds". */
 function waitWords(ms: number): string {
   if (ms >= 60_000) {
@@ -12082,102 +11327,15 @@ function waitWords(ms: number): string {
   return seconds === 1 ? "a second" : `${seconds} seconds`
 }
 
-/** How an Apex answers a cut turn's question (`reportCut`); any other words go to the Fin as its next message. */
-const CUT_CONTINUE = "Continue"
-const CUT_STOP = "Stop"
-const CUT_OPTIONS = [
-  { label: CUT_CONTINUE, detail: "Mako continues its turn where it was cut, telling it what moved in its checkout and on its branch since." },
-  { label: CUT_STOP, detail: "It pauses, its Thread and work kept; a message resumes it." },
-] as const
-
-/** The question a cut turn, or a followed run's unexplained end (`run:<startedAt>`), is to its Apex: one per cut. */
-function cutReportId(child: string, cut: string): string {
-  return `report:${child}:cut:${cut}`
-}
 
 /** Whether Mako's continuation of the cut turn `cut` is still on its way: a reconnect not yet committed or failed (`unsettled`). */
 function continuationUnsettled(snapshot: Pick<LiveSnapshot, "control">, cut: string): boolean {
   return snapshot.control?.transfers.some((transfer) => transfer.continues?.requestId === cut && unsettled(transfer)) ?? false
 }
 
-/** The cut a cut turn's question names, from its id: a request, or `run:<startedAt>`. */
-function cutOf(child: string, reportId: string): string | undefined {
-  const prefix = `report:${child}:cut:`
-  return reportId.startsWith(prefix) ? reportId.slice(prefix.length) : undefined
-}
-
-/** The report that leaves an ask to the person, one per ask. */
-function passedId(child: string, ask: string): string {
-  return `report:${child}:person:${namedUuid(ask)}`
-}
-
-function sameWords(a: string, b: string): boolean {
-  return a.trim().toLowerCase() === b.trim().toLowerCase()
-}
-
 /** The Fins a wait leaves out: with no result coming from them, what reads one or gives it work. */
 function idleWords(names: readonly string[]): string {
   return `${names.join(", ")} ${names.length === 1 ? "isn't" : "aren't"} at work, so no result is coming: read ${names.length === 1 ? "its report" : "their reports"} with agents_read, or send work with agents_send.`
-}
-
-/** What only the person answers, whatever its Apex's access: a proposal approved where it's shown, a value they type. */
-function personOnly(ask: FinAsk | undefined): boolean {
-  return Boolean(ask?.review || ask?.provide)
-}
-
-/** A line ended as a sentence, so another can follow it: "Approve: npm test" becomes "Approve: npm test." */
-function closed(line: string): string {
-  const trimmed = line.trimEnd()
-  return /[.?!:]$/.test(trimmed) ? trimmed : `${trimmed}.`
-}
-
-/**
- * Why an ask is the person's, said to them in a plain sentence after its line: "Only you can approve this." for what no
- * Apex gives, else whose it would have been and why it isn't ("It's yours to answer, since the Thread that started it
- * isn't on full access."). It once read "(yours to answer: only the person gives it)", which the person found clumsy.
- */
-function theirsLine(ask: FinAsk | undefined, why: string): string {
-  if (personOnly(ask)) return ask?.review ? "Only you can approve this." : "Only you can provide this."
-  return `It's yours to answer, since ${why}.`
-}
-
-/** A harness's ask as a Fin's: an approval's options, or its one open question's. */
-function nativeAsk(pending: PendingAsk): FinAsk {
-  const options = pending.kind === "approval"
-    ? pending.options.map((option) => ({ label: option.name.slice(0, 200) }))
-    : pending.questions.length === 1
-      ? pending.questions[0].options.map((option) => ({ label: option.label.slice(0, 200), ...(option.description && { detail: option.description.slice(0, 600) }) }))
-      : []
-  return { kind: pending.kind, id: pending.request, ...(options.length && { options: options.filter((option) => option.label).slice(0, ASK_OPTIONS) }), ...(pending.named && { named: true as const }), ...(pending.review && { review: pending.review }), ...(pending.provide && { provide: pending.provide }) }
-}
-
-/**
- * An answer as its harness takes it: an approval's option (one named by its
- * label, else its allow-once or refuse-once by `allow`), or the one open
- * question's answer, an option's value when it names one.
- */
-function permissionAnswer(pending: PendingAsk, input: Pick<AgentsAnswerInput, "answer" | "allow">): LivePermissionResponse | AgentRefused {
-  const words = input.answer?.trim()
-  if (pending.kind === "approval") {
-    const named = words ? pending.options.find((option) => sameWords(option.name, words)) : undefined
-    const by = (kind: "allow" | "reject") => pending.options.find((option) => option.kind === `${kind}_once`) ?? pending.options.find((option) => option.kind?.startsWith(kind))
-    const option = named ?? (input.allow === undefined ? undefined : by(input.allow ? "allow" : "reject"))
-    if (!option) return { refused: "conflict", why: `It asks for an approval: say allow: true or false, or name one of its options: ${pending.options.map((each) => each.name).join(", ")}.` }
-    const feedback = !named && input.allow === false && words && pending.feedbackOption === option.optionId ? words : undefined
-    return { kind: "choice", optionId: option.optionId, ...(feedback && { feedback }) }
-  }
-  if (pending.questions.length !== 1)
-    return { refused: "conflict", why: `It asks ${pending.questions.length} questions at once, which only its Thread answers: leave them to the person with person: true.` }
-  const question = pending.questions[0]
-  if (!words) return { refused: "conflict", why: "Its question needs an answer: one of its options by its label, or your own words." }
-  const picked = question.options.find((option) => sameWords(option.label, words))
-  if (!picked && question.options.length && !question.allowOther)
-    return { refused: "conflict", why: `Its question takes one of its options: ${question.options.map((option) => option.label).join(", ")}.` }
-  return { kind: "answers", answers: { [question.id]: [picked ? picked.value ?? picked.label : words] } }
-}
-
-function unknownFin(ref: string): AgentRefused {
-  return { refused: "unknown-child", why: `No ${FIN_WORD} of this Thread is named ${ref}. agents_list shows them.` }
 }
 
 /**
