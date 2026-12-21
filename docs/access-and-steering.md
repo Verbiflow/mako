@@ -425,6 +425,50 @@ the transcript then rather than at its hour. Each Fin's result woke its Apex alr
 Shiver finished while no host ran. On 2026-12-10 "Waiting for the Shiver · until 7:28 PM" stood under a Shiver whose
 one Fin was done. `test-shiver-wait.ts` (in `test:turn-waits`) holds it.
 
+### What a Fin starts with
+
+A Fin reads its brief and nothing of its lead's conversation, so what the brief leaves out is lost until someone
+notices. In December 2026 we read 594 starts and the 5,079 messages that followed them. 328 Fins were written to again
+by their lead. Of 60 early corrections sorted by hand, 18 were about who owned what between Fins or the interface
+between them, 11 about main or a dependency moving, 9 a standing rule of the person's the brief hadn't said, 6 a fact
+the lead already held (an input's path, the wrong base, a trap of the environment), and 16 new work or a resume. 55 of
+403 briefs for Fins that edit had no `doneWhen`; 28% of all boundary lines were an earlier brief's, word for word. So
+Mako supplies what it already knows, and asks the lead only for what it can't:
+
+- **The brief's field** (`agents_start`, `brief`) says what's always needed (the objective, with why and the person's
+  own words, and `doneWhen`) and what to add when it applies, and to name files, commits and Threads rather than paste
+  them.
+- **Beneath the brief** (`sharedBlock` in `contracts/shared-notes.ts`), one bounded block: the person's message the
+  start came from unless the brief quotes it (`personLines`), what the Fins it waited for (`after`) found, up to five
+  Fins at work beside it with their branches and paths, nearest first (`siblingLines`), and the shared notes that share
+  its subject (`notesForBrief`). It says it's information and that the brief wins. The brief's card leaves it out
+  (`withoutShared`). A Fin on another device gets the same block with its start (`AgentsPlaceInput.shared`).
+- **The start's answer** names what the brief lacks in `gaps` (`briefGaps`) and refuses nothing: a Fin that edits with no
+  `doneWhen`, one with no `touches` beside others at work, or a path of this computer in a brief for another device.
+- **Files** go with a brief or a message by path (`files`), as a person's attachments do on every harness: a PNG, JPEG,
+  GIF or WebP is seen as a picture, any other is opened by its path. Mako reads them for the agent with no approval
+  asked, so `filesToSend` holds them to what the sender may read: with full access any file, below it the Thread's own
+  folder and its Threads' data, and never a file of keys. At most ten, 50 MB each and 20 MB a picture, copied as they
+  were. To another device they go inside the call, about 500 KB in all, to a host that says `files` in its
+  capabilities. The cloud, an older host, an Apex on another device and a Fin writing to a sibling by way of another
+  device refuse them, saying to commit and push instead.
+
+**Shared notes.** Each lead has one `NOTES.md` in `<user root>/apexes/<thread>/`, an Apex's beside its plan and rules,
+and Mako alone writes it (`LeadNotes`), from what passes through it anyway: a brief's `packet` decisions, a boundary
+three briefs repeated word for word, a question's answer, a finished report's files, and the one line `note` on
+`agents_report` or `agents_send`. No agent is asked to maintain it, and one with nothing to say isn't written. It keeps
+each fact once and drops the oldest. A Fin at work reads what's new and bears on it beneath the next message it gets
+(`notesSince`); a note alone wakes nobody. The file moves with its Thread (`move-carry.ts`). It doesn't make a plain
+Thread the keeper of a plan (`Apexes.keeperOf`).
+
+**Fin to Fin.** Fins of one lead write to each other by name on any device. Only the lead's device knows them all, so a
+Fin elsewhere sends its words up as a progress report that hands them on, and that device passes them to the sibling
+(`Agents.passPeerOn`) without waking the lead, or wakes it when it can't. A place that can't tell a peer's words from
+the lead's (`AgentsCapabilities.peers`) is sent none. The message says who wrote it and that it instructs nobody; it
+closes none of the Fin's questions. The lead reads who said what in its next note (`PeersSaid`). A Fin reads a sibling's
+last result with `agents_read`, never its transcript, questions or follow-ups. `test:shared-notes`, `test:sent-files`
+and `test:fins-placed` hold all of this.
+
 ### Notes and answers to a Fin
 
 A Fin can ask several questions in one turn. The Inbox on the desk and phone and the Shiver show each question

@@ -196,7 +196,9 @@ never "lead" as a noun. Three things follow, each its own:
   Overview's header, the avatar and the Apexes section. A leading Thread that
   kept notes when every lead did keeps reading and writing them
   (`Apexes.keeperOf`, `ledRole`), and Make this an Apex adopts them where they
-  are; a Thread that starts leading now keeps none.
+  are; a Thread that starts leading now keeps none. Every lead has the NOTES.md
+  Mako writes for its Fins (`docs/access-and-steering.md`, "What a Fin starts
+  with").
 Every Thread's harness has its own subagent and workflow tools refused and
 pointed at `agents_start` (#1588), Apex, leading Thread, Fin or neither.
 Data structures still say parent and child (`thread_parents`, `ChildState`),
@@ -1680,7 +1682,7 @@ whole as JSON over what a newer build added, a field this build knows and left o
 description of what it handles (a first line of at most 140 characters, then at most 600 of what it covers and
 doesn't, `descriptionParts`), its first line again as `purpose` for builds before descriptions (one that changed it
 wins, `apexDescription`), `from: new|thread`, `seenAt`, and `needsSaid`) and its files in
-`<user root>/apexes/<thread>/` (`PLAN.md`, `RULES.md`, `FIN-RULES.md`), which every window and the phone read through
+`<user root>/apexes/<thread>/` (`PLAN.md`, `RULES.md`, `FIN-RULES.md`, and the `NOTES.md` Mako writes), which every window and the phone read through
 this host (`mako:apex-*`). A profile from before descriptions takes its line as its description once, as the host
 opens (`Apexes.migrate`). There are no kinds: what it's for is its description, read whole in its role line, and every
 device's list carries it (`ListedApex.description`, link version 34; before it, the line alone). The profile holds no
