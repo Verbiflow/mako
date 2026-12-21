@@ -43,8 +43,8 @@ export interface HandoffFacts {
   branch?: string
   /** Its pull requests, each as last read. */
   pulls: readonly { url: string; state?: HeldPull["state"] }[]
-  /** What it changed that hasn't landed, by path in its repository. */
-  files: readonly string[]
+  /** What it changed that hasn't landed, by path in its repository; undefined where this host can't tell. */
+  files?: readonly string[]
   /** The new Fin starts from its branch or works on it. */
   onIt: boolean
   /** The new Fin runs where the old one's history is. */
@@ -99,14 +99,15 @@ export function handoffLines(facts: HandoffFacts, now: number): string[] {
     ...(asked.brief.packet?.rejected ?? []).map((text) => `Rejected: ${cut(text, SETTLED)}`),
     ...said.flatMap((report) => (report.note ? [cut(report.note, SETTLED)] : [])),
   ].slice(-SETTLED_LINES)
-  const landed = facts.pulls.length > 0 && facts.pulls.every((pull) => pull.state === "merged")
+  // A branch that landed, or that it changed nothing on, is no news.
+  const landed = files?.length === 0 || facts.pulls.length > 0 && facts.pulls.every((pull) => pull.state === "merged")
   return [
     `- fin:${name} did the work before yours${facts.working ? " and is still at it" : ""}. Go on from what it found and settled: don't redo it. It was asked: ${cut(asked.brief.objective, ASKED)}`,
     ...(result ? [`- It reported ${result.status} ${ago(result.at, now)}: ${cut(result.summary, RESULT)}`] : []),
     ...results.slice(0, -1).slice(-EARLIER_RESULTS).map((report) => `- Before that, ${ago(report.at, now)}: ${cut(report.summary, EARLIER)}`),
     ...settled.map((line) => `- Settled with it: ${line}`),
     ...(pulls.length ? [`- Its pull requests: ${pulls.join(", ")}`] : []),
-    ...(branch && !landed ? [`- Its change is on branch ${branch}, ${facts.onIt ? "which you start from" : `not landed yet: if your work uses it, merge ${facts.readable ? "that branch" : `origin/${branch}`} into yours first`}.${files.length ? ` It changed ${files.slice(0, FILES).join(", ")}${files.length > FILES ? ` and ${files.length - FILES} more` : ""}.` : ""}`] : []),
+    ...(branch && !landed ? [`- ${files ? `Its change is on branch ${branch}, not landed yet` : `It worked on branch ${branch}`}${facts.onIt ? ", which you start from" : `: if your work uses it, merge ${facts.readable ? "that branch" : `origin/${branch}`} into yours first`}.${files ? ` It changed ${files.slice(0, FILES).join(", ")}${files.length > FILES ? ` and ${files.length - FILES} more` : ""}.` : ""}`] : []),
     facts.readable
       ? `- For more, agents_read child ${name} gives its report, and thread_history with thread ${name} searches what it did: search for what you need, never read it whole.`
       : `- For more, ask your lead: its history is on another device.`,
@@ -169,6 +170,7 @@ export class FinHandoffs {
     const store = this.parts.store()!
     const branch = this.branchOf(edge)
     const state = states.stateOf(edge).kind
+    const files = await deps.unlandedFiles?.(edge.child).catch(() => undefined)
     const pulls = new Map(index.heldPullsOf(edge.child).map((pull): [string, HeldPull["state"] | undefined] => [pull.url, pull.state]))
     for (const { artifacts = [] } of index.reportsOf(edge.child).pulls) for (const { kind, ref } of artifacts) {
       const pull = kind === "pull-request" ? pullRef(ref) : undefined
@@ -182,7 +184,7 @@ export class FinHandoffs {
       answerOf: (report) => store.answerOf(report),
       ...(branch && { branch }),
       pulls: [...pulls].map(([url, state]) => ({ url, ...(state && { state }) })),
-      files: await deps.unlandedFiles?.(edge.child).catch(() => []) ?? [],
+      ...(files && { files }),
       onIt: branch !== undefined && (input.workspace?.base === branch || input.workspace?.branch === branch),
       readable: here && !edge.placed,
     }, now())

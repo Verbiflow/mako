@@ -866,7 +866,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       },
       unlandedFiles: async (child) => {
         const tree = threads.store?.worktrees().find((worktree) => worktree.thread === child)
-        if (!tree) return []
+        if (!tree) return undefined
         const here = existsSync(tree.path) ? tree.path : tree.repoRoot
         const lines = async (args: string[]) => (await deps.git.output(here, args).catch(() => "")).split("\n").filter(Boolean)
         // Its own commits alone: a branch that merged its base in holds the base's changes too.

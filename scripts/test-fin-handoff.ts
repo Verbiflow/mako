@@ -15,7 +15,7 @@ const now = Date.parse("2026-12-20T10:00:00Z")
 const report = (id: string, status: "done" | "progress", summary: string, more: object = {}) => ({ id, child: "t", status, summary, at: now - 3_600_000, ownerGeneration: 1, ...more }) as HandoffFacts["reports"][number]
 const facts = (more: Partial<HandoffFacts> = {}): HandoffFacts => ({
   name: "parser", asked: { brief: { objective: "Port the parser" } } as HandoffFacts["asked"], working: false,
-  reports: [report("r1", "done", "Ported.")], answerOf: () => undefined, pulls: [], files: [], onIt: false, readable: true, ...more,
+  reports: [report("r1", "done", "Ported.")], answerOf: () => undefined, pulls: [], onIt: false, readable: true, ...more,
 })
 
 // Everything it's told is a fact Mako holds: a Fin with only a result leaves only that, and where the rest is.
@@ -35,7 +35,10 @@ for (const line of ["- Before that, 1h ago: Read the grammar.", "- Settled with 
   assert.ok(whole.includes(line), `${line}\n--\n${whole}`)
 // One that landed is in main: its branch no longer matters. One the new Fin starts from is said to be there.
 assert.ok(!handoffLines(facts({ branch: "parser", pulls: [{ url: "https://github.com/acme/app/pull/12", state: "merged" }] }), now).join("\n").includes("on branch"))
-assert.match(handoffLines(facts({ branch: "parser", onIt: true }), now).join("\n"), /Its change is on branch parser, which you start from\./)
+assert.match(handoffLines(facts({ branch: "parser", onIt: true, files: ["a.ts"] }), now).join("\n"), /Its change is on branch parser, not landed yet, which you start from\. It changed a\.ts\./)
+// One that changed nothing on its branch has none to merge; where that isn't known, only the branch is said.
+assert.ok(!handoffLines(facts({ branch: "parser", files: [] }), now).join("\n").includes("on branch"))
+assert.match(handoffLines(facts({ branch: "parser", readable: false }), now).join("\n"), /It worked on branch parser: if your work uses it, merge origin\/parser into yours first\.\n/)
 assert.match(handoffLines(facts({ working: true, readable: false }), now).join("\n"), /still at it[\s\S]*ask your lead/)
 // However much it said and settled, a new Fin reads about 900 tokens at most.
 const long = "word ".repeat(4_000)
