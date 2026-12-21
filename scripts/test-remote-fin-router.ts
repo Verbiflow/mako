@@ -693,7 +693,8 @@ for (const change of ["clock", "display revision", "activity", "listed Fin"]) te
   const shorter = restore()
   shorter.reconcile("account", () => ({ ...next, fins: next.fins!.slice(0, -1) }), () => false)
   assert.equal([...shorter.suspended()].length, 0)
-  assert.ok(agents.slice(-3).every(agent => retired.includes(agent.child.thread)))
+  const withdrawn = new Set<string>(retired)
+  assert.ok(agents.slice(-3).every(agent => withdrawn.has(agent.child.thread)))
   retired.length = 0
   const revoked = restore()
   revoked.reconcile(undefined, () => undefined, () => false)

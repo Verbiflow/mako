@@ -2722,9 +2722,9 @@ for (const kind of ["Thread", "Fin"] as const) test(`a ${kind} keeps its earlier
   })
   const append = () => {
     const revision = source.revision + 1
-    const { path, size, sha256 } = shown(revision)
+    const { path, sha256 } = shown(revision)
     const next: LiveSnapshot = { ...source, revision, blocks: [...source.blocks, { type: "tool", id: "show" + revision, status: "completed",
-      at: Date.now(), details: [{ type: "media", via: "show", files: [{ path, size, digest: sha256 }] }] }] }
+      at: Date.now(), details: [{ type: "media", via: "show", files: [{ path, digest: sha256 }] }] }] }
     advancePrefix(source, next, source.blocks.length)
     source = next
   }
