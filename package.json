@@ -480,7 +480,7 @@
     "test:steer-notices": "tsx --tsconfig tsconfig.app.json scripts/test-steer-notices.ts",
     "test:queued-edit-ui": "node scripts/test-queued-edit-ui.mjs",
     "test:fin-decisions": "tsx scripts/test-fin-decisions.ts",
-    "test:turn-waits": "tsx scripts/test-turn-waits.ts && tsx scripts/test-fin-result-ends-wait.ts && tsx scripts/test-fin-requirements.ts && tsx --tsconfig tsconfig.scripts.json scripts/test-shiver-requirements.ts && tsx scripts/test-stopped-fin-wait.ts && tsx scripts/test-turn-waits-engine.ts && tsx scripts/test-shiver-wait.ts && esbuild scripts/test-turn-wait-line.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --log-level=warning --outfile=node_modules/.tmp/test-turn-wait-line.mjs && node --max-old-space-size=256 node_modules/.tmp/test-turn-wait-line.mjs",
+    "test:turn-waits": "tsx scripts/test-turn-waits.ts && tsx scripts/test-wait-runs.ts && tsx scripts/test-wait-scripts.ts && tsx scripts/test-fin-result-ends-wait.ts && tsx scripts/test-fin-requirements.ts && tsx --tsconfig tsconfig.scripts.json scripts/test-shiver-requirements.ts && tsx scripts/test-stopped-fin-wait.ts && tsx scripts/test-turn-waits-engine.ts && tsx scripts/test-shiver-wait.ts && esbuild scripts/test-turn-wait-line.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --log-level=warning --outfile=node_modules/.tmp/test-turn-wait-line.mjs && node --max-old-space-size=256 node_modules/.tmp/test-turn-wait-line.mjs",
     "test:mako-instructions": "tsx scripts/test-mako-instructions.ts",
     "test:agents-status": "tsx scripts/test-agents-status.ts",
     "test:unwaited-work": "tsx scripts/test-unwaited-work.ts",
