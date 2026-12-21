@@ -62,6 +62,8 @@ interface ApexMessagesDeps {
   conversationFor(thread: string): string | undefined
   ready(conversation: string): ParentReady
   queuedDelivery(conversation: string, name: string, ready: ParentReady, why?: string): Delivered
+  /** The files the sender named, held to what it may read (`filesToSend`). */
+  filesFrom(sender: Apex, paths: readonly string[] | undefined): Promise<PromptAttachment[] | { refused: string }>
   steerInto(conversation: string, name: string, request: string, text: string, attachments: PromptAttachment[]): Promise<Delivered | { why: string }>
   bindingOf(apex: Apex): ApiRunBound | undefined
   apiRunRefusalFor(bound: ApiRunBound | undefined, target: { kind: "device"; device: string; name: string } | { kind: "cloud" }): Promise<string | undefined>
@@ -129,6 +131,8 @@ export class ApexMessages {
     const own = input.text?.trim()
     if (input.forward) return this.deps.refuse(op, "conflict", `forward passes the person's message on to a ${FIN_WORD}: to another Thread, write everything it needs as text.`)
     if (!own) return this.deps.refuse(op, "conflict", "A message needs text: everything the other Thread needs, in one message.")
+    const files = await this.deps.filesFrom(sender, input.files)
+    if ("refused" in files) return this.deps.refuse(op, "conflict", `${files.refused} Nothing was sent.`)
     if (input.deliver === "interrupt") return this.deps.refuse(op, "conflict", `Another Thread's turn is its own to end: queue (the default), or steer with why when its current work will break yours.`)
     const now = this.deps.now()
     const by = askBy(input.by, now)
@@ -143,6 +147,7 @@ export class ApexMessages {
       await this.deps.readAccountApexes?.()
       const remote = this.remoteApexNamed(sender, ref)
       if (remote && "refused" in remote) return remote
+      if (remote && files.length) return this.deps.refuse(op, "unsupported", `Files don't go to a Thread on another device yet: commit and push them, and name the commit. Nothing was sent.`)
       if (remote) {
         const away = bound && (await this.deps.apiRunRefusalFor(bound, remote.place.kind === "cloud" ? { kind: "cloud" } : { kind: "device", device: remote.place.device, name: remote.place.name ?? remote.name }))
         if (away) return this.deps.refuse(op, "place-unavailable", `${APEX_PREFIX}${remote.name} runs on ${placeWords(remote)}: ${away} Nothing was sent.`)
@@ -188,6 +193,7 @@ export class ApexMessages {
     const harness = this.deps.live.session(conversation)?.harness
     const record = { request, sender: { thread: ThreadIdSchema.parse(sender.thread), session: SessionIdSchema.parse(sender.session) }, thread: ThreadIdSchema.parse(target.thread), conversation, label: `"${target.title ?? target.thread}" (${harness ? this.deps.harnessLabel(harness) : "Thread"})`, fin: { name: target.title ?? target.thread, ...(harness && { harness }) }, at: now, mail, ...(bound && { bound }) }
     let sent: Delivered
+    if (kind === "fyi" && files.length) return this.deps.refuse(op, "conflict", "An fyi waits as words alone: name the files' paths in it, or send it as a handoff. Nothing was sent.")
     if (kind === "fyi") {
       // An fyi wakes nobody: it's kept for its recipient's next turn to read, whoever starts that turn.
       const { existed } = store.keepApexMessage({ ...record, notification: true, mail: { ...mail, text: own.slice(0, 4_000) } })
@@ -200,8 +206,9 @@ export class ApexMessages {
         // Kept before it's sent: a host that stops between the two has counted it, and its repeat sends it.
         const { existed } = store.keepApexMessage({ ...record, ...(input.reply === "none" && { notification: true as const }) })
         queueMicrotask(() => this.deps.apexes()?.healthMoved())
+        if (files.length) await this.deps.live.holdAttachments?.(request, files)
         try {
-          this.deps.live.submit(conversation, request, text, [], undefined, undefined, undefined, { kind: "agent", session }, input.reply === "none" ? { notification: true } : {})
+          this.deps.live.submit(conversation, request, text, files, undefined, undefined, undefined, { kind: "agent", session }, input.reply === "none" ? { notification: true } : {})
         } catch (error) {
           if (!existed) store.dropApexMessage(request)
           throw error
@@ -210,7 +217,7 @@ export class ApexMessages {
         sent = queued
         if (ready !== "idle" && input.deliver === "steer") {
           const running = this.deps.live.held(conversation)?.requests.find((asked) => asked.status === "dispatching")?.id
-          const steered = await this.deps.steerInto(conversation, name, request, text, [])
+          const steered = await this.deps.steerInto(conversation, name, request, text, files)
           if ("why" in steered) sent = { ...queued, hears: `${name} hears it when its current turn ends, as its next message: ${steered.why}` }
           else {
             sent = steered

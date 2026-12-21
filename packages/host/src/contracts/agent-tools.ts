@@ -1,7 +1,7 @@
 import { REPORT_FOLLOW_UP_INSTRUCTIONS } from "./report-actions.js"
 import type { ReportAction, ReportActionTarget, ReportActionsPage, ReportDisposition } from "./report-actions.js"
 import type { AccessTier } from "./access.js"
-import { type AgentsCancelInput, type AgentsCancelled, type AgentsCapabilities, type AgentsNoticed, type AgentsNoticeCall, type ApexFinRelayed, type ApexCloudFinRelayed, type ApexMailAcked, type ApexMailCall, type AgentsPlaced, type AgentsPlaceInput, APEX_WORD, decisionWords, UNFINISHED_WORDS, FIN_WORD, SHIVER_WORD, waitingStateWords, waitingWords, type FinPullRequest, type WaitingOn, type AgentCaller, type AgentRefused, type Artifact, type Brief, type ChildOrigin, type ChildRole, type ChildState, type FinDeliver, type FinDelivery, type ReportStatus, type StartMode, type WakeOn } from "./agents.js"
+import { type CarriedFile, type AgentsCancelInput, type AgentsCancelled, type AgentsCapabilities, type AgentsNoticed, type AgentsNoticeCall, type ApexFinRelayed, type ApexCloudFinRelayed, type ApexMailAcked, type ApexMailCall, type AgentsPlaced, type AgentsPlaceInput, APEX_WORD, decisionWords, UNFINISHED_WORDS, FIN_WORD, SHIVER_WORD, waitingStateWords, waitingWords, type FinPullRequest, type WaitingOn, type AgentCaller, type AgentRefused, type Artifact, type Brief, type ChildOrigin, type ChildRole, type ChildState, type FinDeliver, type FinDelivery, type ReportStatus, type StartMode, type WakeOn } from "./agents.js"
 import { APEX_QUIET, type ChildGroup, type Rollup } from "./children.js"
 import type { BillingRoute } from "./account-usage.js"
 import type { BilledUnits } from "./usage-ledger.js"
@@ -56,6 +56,8 @@ export interface AgentsStartInput extends DoorFilled {
   timeoutMs?: number
   /** The caller's own Fins, by name or Thread, queued ones too, that it starts after: once each has finished. */
   after?: string[]
+  /** Files on this computer that go with the brief, by path: a picture as one, any other for the Fin to open. */
+  files?: string[]
   /** All must hold, in addition to ordinary completion. */
   requires?: FinRequirement[]
   /**
@@ -471,6 +473,10 @@ export interface AgentsSendInput {
   note?: string
   /** From a lead's device alone: the Fin of its whose words these are (`Agents.reachPeer`). */
   peer?: string
+  /** Files on this computer that go with the message, by path. */
+  files?: string[]
+  /** From a lead's device alone: those files' bytes, for a Fin that has none of its paths. */
+  carried?: CarriedFile[]
   /** A repeat with the same key is the same message. */
   clientKey: string
 }
@@ -820,6 +826,8 @@ export interface AgentToolFilled {
   cwd?: string
   /** Whose words a message passed between devices is: no door knows one either. */
   peer?: string
+  /** Files between devices: Mako reads them from the paths an agent names. */
+  carried?: CarriedFile[]
   /** Mako's own reason for a place it chose (`DoorFilled.placedBecause`): no door knows one, so the model's schema leaves it out. */
   placedBecause?: string
 }
@@ -1047,6 +1055,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         touches: `Repo-relative paths it will edit (at most ${TOUCHES_LIMIT}); a start that overlaps your working ${FIN_WORD}s' is refused with options.`,
         proceed: "Only after an overlap refusal: why these don't collide.",
         context: `Threads it refers to, as [{ thread }]: a thread:<harness>:<id> ref, a Thread ID or a ${FIN_WORD}'s name.`,
+        files: "Paths on this computer that go with the brief: screenshots, logs, a spec. A picture is seen as one. Not to the cloud: commit those.",
         queue: "true: wait for room when its place is full. Absent: a full place refuses, naming where else.",
         clientKey: `Your key for this start. After a lost reply use agents_read with child start:<clientKey> before deciding what to do.`,
       },
@@ -1206,7 +1215,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
     verb: "send",
     channel: "mako:agents-send",
     replay: "replay",
-    filled: ["peer"],
+    filled: ["peer", "carried"],
     mcp: {
       name: "agents_send",
       description: [
@@ -1228,6 +1237,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
         reply: "none: needs no reply; failures and questions still reach you.",
         expects: `answer: you need the ${FIN_WORD}'s answer, not only a result; it's reminded once if it doesn't.`,
         context: "Threads this message refers to, as [{ thread }]: refs, Thread IDs or Fins' names.",
+        files: "Paths on this computer that go with the message.",
         note: `One line that holds for every ${FIN_WORD} of this work, later ones too: a rule or a decision. Mako keeps it and tells them.`,
         clientKey: "Your key for this message: a repeat sends it once.",
       },

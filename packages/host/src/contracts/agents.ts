@@ -1468,6 +1468,8 @@ export interface AgentsCapabilities {
   projectCheckout?: 1
   /** This host reads whose words a message is (`AgentsSendInput.peer`), so a lead's device may pass on one Fin's to another. */
   peers?: 1
+  /** This host takes files with a placed start and a message (`CarriedFile`). */
+  files?: 1
   /** How many Fins this device runs at once, and how many are at work or on their way now, as `advertise` says them. */
   slots: { used: number; of: number }
   /** The harnesses a Fin can run on here. */
@@ -1495,6 +1497,14 @@ interface PlaceWorkspace {
   folder?: string
   /** Requires an already prepared folder; a source-aware host verifies it before the first brief. */
   source?: CommittedFinSource
+}
+
+/** A file that goes with a brief or a message to another device: its bytes, in base64, since its path means nothing there. */
+export interface CarriedFile {
+  name: string
+  mimeType: string
+  size: number
+  data: string
 }
 
 /**
@@ -1542,6 +1552,8 @@ export interface AgentsPlaceInput {
    * its brief. Optional: a device from before sends none, and a host from before starts it on its brief alone.
    */
   shared?: string
+  /** The files its brief came with, to a host that says `files`. */
+  files?: CarriedFile[]
   /**
    * To a cloud Fin's machine: the person's own instruction files by their path under the home folder, once they said
    * they go (`contracts/cloud-global-instructions.ts`). The machine writes them under its home; any other host ignores them.

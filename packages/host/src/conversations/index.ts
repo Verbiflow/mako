@@ -888,6 +888,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       ...(deps.account && !deps.machineNotices && { deviceMoves: DEVICE_MOVES_VERSION }),
       instructionEdits: (folder) => instructionEdits(deps.git, folder),
       notes: new LeadNotes(environment.userRoot),
+      threadData: (thread) => ThreadIdSchema.safeParse(thread).success ? workspaces.threadData?.path(ThreadIdSchema.parse(thread)) : undefined,
       // Cloud Fins, through the account a device is signed in to (a proof host's own account first), or on a cloud
       // machine through the account on the machine's credential: a Fin there with no room for it goes to a machine of
       // its own, held by the account to the Thread's key where it's an API run's.
