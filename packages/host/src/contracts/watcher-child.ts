@@ -11,6 +11,20 @@ export const HISTORY_SCRATCH = "mako-history"
 export const HistoryMarkSchema = z.lazy(() => z.object({ id: z.string().regex(/^\d+$/), at: z.string().regex(/^\d+$/) }).strict())
 export type HistoryMark = z.infer<typeof HistoryMarkSchema>
 
+/**
+ * The most events a read of history goes back over. FSEvents keeps its history as compressed logs of the whole disk,
+ * and fseventsd unpacks every one since the mark for each read, however few of the paths are asked for: on a busy Mac
+ * a core for 3 s per 20 million events, 15 s for four hours, more than ten minutes for a day. A checkout asleep for
+ * days read them all as it woke, several at a time. Past this a rescan of what's asked for costs less.
+ */
+export const HISTORY_EVENTS_MAX = 20_000_000n
+
+/** Whether the history since `mark` is too long to read, or not this history at all: its ids start over with its logs. */
+export function tooFarBack(mark: HistoryMark, now: Pick<HistoryMark, "id">): boolean {
+  const events = BigInt(now.id) - BigInt(mark.id)
+  return events < 0n || events > HISTORY_EVENTS_MAX
+}
+
 /** Native handles whose synchronous creation and close must stay off the host thread. */
 const NativeWatchSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("directory") }),

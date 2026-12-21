@@ -17,6 +17,7 @@
 //   in   'U' id                                 stop hearing them
 //   in   'M' id                                 where the history stands
 //   in   'H' id root since n excluded...        every path under root changed after event `since`
+//   in   'X' id                                 end that read: it's answered at once, as one that dropped events
 //
 //   out  'R' id                                 the watch began
 //   out  'F' id why                             it couldn't
@@ -405,7 +406,7 @@ static void stopWatch(uint32_t id) {
 
 // History.
 
-typedef struct {
+typedef struct Reading {
   uint32_t id;
   FSEventStreamRef stream;
   dispatch_queue_t queue;
@@ -413,9 +414,28 @@ typedef struct {
   bool dropped, done;
   char *root;
   Strings excluded;
+  struct Reading *next;
 } Reading;
 
+/// Reads under way, looked at and changed on `readingsQueue` only.
+static Reading *readings;
+static dispatch_queue_t readingsQueue;
+
+static Reading *readingOf(uint32_t id) {
+  __block Reading *found = NULL;
+  dispatch_sync(readingsQueue, ^{
+    for (Reading *read = readings; read && !found; read = read->next)
+      if (read->id == id) found = read;
+  });
+  return found;
+}
+
 static void finishReading(Reading *read) {
+  dispatch_sync(readingsQueue, ^{
+    Reading **at = &readings;
+    while (*at && *at != read) at = &(*at)->next;
+    if (*at) *at = read->next;
+  });
   Buffer frame = {0};
   for (uint32_t from = 0; from < read->paths.count; from += FRAME_PATHS) {
     uint32_t upTo = from + FRAME_PATHS < read->paths.count ? from + FRAME_PATHS : read->paths.count;
@@ -457,12 +477,35 @@ static void heardPast(ConstFSEventStreamRef stream, void *context, size_t count,
 
 static void startReading(Reading *read, FSEventStreamEventId since) {
   read->queue = dispatch_queue_create("mako.file-events.history", DISPATCH_QUEUE_SERIAL);
+  dispatch_sync(readingsQueue, ^{
+    read->next = readings;
+    readings = read;
+  });
   dispatch_async(read->queue, ^{
     read->stream = openStream(read->root, &read->excluded, since, heardPast, read, read->queue);
     if (read->stream) return;
     read->dropped = true;
     finishReading(read);
   });
+}
+
+/// Closing the stream ends what the system spends on the read. Requests come on one thread, so the read is found with
+/// its queue still there; on that queue it is looked up again, as it may have finished meanwhile.
+static void stopReading(uint32_t id) {
+  __block dispatch_queue_t queue = NULL;
+  dispatch_sync(readingsQueue, ^{
+    for (Reading *read = readings; read && !queue; read = read->next)
+      if (read->id == id) dispatch_retain(queue = read->queue);
+  });
+  if (!queue) return;
+  dispatch_async(queue, ^{
+    Reading *read = readingOf(id);
+    if (!read || read->done) return;
+    read->done = read->dropped = true;
+    clearPaths(&read->paths);
+    finishReading(read);
+  });
+  dispatch_release(queue);
 }
 
 // Requests.
@@ -559,6 +602,10 @@ static void perform(const uint8_t *bytes, size_t length) {
       free(since);
       return;
     }
+    case 'X':
+      if (request.bad) exit(2);
+      stopReading(id);
+      return;
     default:
       exit(2);
   }
@@ -568,6 +615,7 @@ int main(void) {
   dispatch_queue_attr_t prompt = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0);
   reading = dispatch_queue_create("mako.file-events.reading", prompt);
   sendingQueue = dispatch_queue_create("mako.file-events.sending", DISPATCH_QUEUE_SERIAL);
+  readingsQueue = dispatch_queue_create("mako.file-events.readings", DISPATCH_QUEUE_SERIAL);
   writing = dispatch_queue_create("mako.file-events.writing", DISPATCH_QUEUE_SERIAL);
   for (;;) {
     uint32_t length;

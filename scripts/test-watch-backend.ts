@@ -4,7 +4,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, wr
 import { mock } from "node:test"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { WatchEvent } from "@mako/host/contracts/watcher-child"
+import { HISTORY_EVENTS_MAX, type WatchEvent } from "@mako/host/contracts/watcher-child"
 import { childBackend, childHistory, childProcessReader, probeDelivery, SharedWatcherChild, type FileHistory, type WatchListener } from "@mako/host/workspaces/watch-backend"
 import { WatchReadings } from "@mako/host/workspaces/watch-readings"
 import { FileEventsServiceWatch } from "@mako/host/workspaces/file-events-service"
@@ -565,9 +565,27 @@ async function probesShareTheChild(): Promise<void> {
   }
 }
 
+/**
+ * A read costs fseventsd every event on the disk since its mark: on 2026-12-21 nine checkouts asleep for days asked as
+ * Mako started, and each read ran for 8 to 10 minutes. One from too far back, or of another history, isn't made.
+ */
+async function historyTooFarBack() {
+  if (process.platform !== "darwin") return
+  const folder = realpathSync(caseFolder("too-far-back")), history = childHistory()
+  const now = await history.mark()
+  const back = (events: bigint) => ({ ...now, id: String(BigInt(now.id) - events) })
+  const asked = performance.now()
+  for (const mark of [{ ...now, id: "1" }, back(HISTORY_EVENTS_MAX + 1n), back(-1_000_000_000n)])
+    assert.deepEqual((await history.since(mark, [folder, join(folder, "gone")])).lost, [folder], "the folder there is left to a rescan")
+  assert.ok(performance.now() - asked < 5_000, "at once")
+  writeFileSync(join(folder, "a.ts"), "")
+  const reads = await Promise.all(Array.from({ length: 6 }, () => history.since(now, [folder])))
+  for (const read of reads) assert.deepEqual([read.paths.includes(join(folder, "a.ts")), read.lost], [true, []], "reads that take turns all answer")
+}
+
 // Each case on its own folders and children, so CI can run them on separate shards (`CASES`, scripts/lib/cases.ts).
 try {
-  await runCases([historyReaderTermination, historyKeptBetweenTurns, markBesideDaemonLook, sharedChildAndCrash, probesShareTheChild, warmedChild, lateCanary, silentCanary, degradedFseventsd, deadRootBeside])
+  await runCases([historyReaderTermination, historyKeptBetweenTurns, markBesideDaemonLook, sharedChildAndCrash, probesShareTheChild, warmedChild, lateCanary, silentCanary, degradedFseventsd, deadRootBeside, historyTooFarBack])
   // Only something else holding this process open lets an unref'd timer fire.
   setTimeout(() => {
     console.error("the watcher child still holds the process open with no watch left")
