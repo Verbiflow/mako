@@ -1,8 +1,9 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mkdtemp, rm } from "node:fs/promises"
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { z } from "zod"
 import { test, type TestContext } from "node:test"
 import { withHostClient } from "@mako/host/base/host-client"
 import { Payload } from "@mako/protocol"
@@ -142,7 +143,8 @@ async function desk(t: TestContext, independent = false) {
   const locations = agents.flatMap(({ child }) => finLocation(row, agents, child.thread) ?? [])
   return { listeners, notify, lookups, rows, key, locations, operations, updates, removed, state, row, own, agents, parent, first, events, copies, calls, bridge, watched, mac, get router() { return router },
     change(event: AccountListHeard["event"]) { hear({ seq: ++seq, event }) },
-    restart: async () => { await router.dispose(); router = await launch() },
+    /** `meanwhile` is what another build does to the files between the two hosts. */
+    restart: async (meanwhile?: (folder: string) => Promise<void>) => { await router.dispose(); await meanwhile?.(root); router = await launch() },
     off: () => owner.close(),
     back: async () => { owner = await serve(); hear("linked") },
     batch(revision: number) {
@@ -207,6 +209,31 @@ test("a cold first click after restart can read the owner's verified roster with
   assert.equal(d.router.finAuthorized(saved), false)
   assert.equal(d.router.has(d.first.conversation), false)
   assert.equal(d.router.has(d.agents[124]!.child.conversation), false)
+})
+
+test("Fin routes are kept apart from the conversations, and what an older build wrote since is what counts", async (t) => {
+  const d = await desk(t)
+  const Kept = z.looseObject({ finRoutes: SavedFinRoutes.optional(), finRoutesApart: z.boolean().optional() })
+  const conversations = async (folder: string) => Kept.parse(JSON.parse(await readFile(join(folder, "conversations.json"), "utf8")))
+  d.router.finRoster(d.key, d.locations, { revision: 1 })
+  let routes: z.infer<typeof SavedFinRoutes> | undefined
+  await d.restart(async (folder) => {
+    routes = SavedFinRoutes.parse(JSON.parse(await readFile(join(folder, "fin-routes.json"), "utf8")))
+    const kept = await conversations(folder)
+    assert.equal(kept.finRoutes, undefined, "the conversations aren't written again with every route")
+    // As an older build leaves them: in the conversations, and nothing beside it that counts.
+    await writeFile(join(folder, "conversations.json"), JSON.stringify({ ...kept, finRoutesApart: undefined, finRoutes: routes }))
+    await writeFile(join(folder, "fin-routes.json"), JSON.stringify({ version: 1, routes: [] }))
+  })
+  d.off()
+  d.change({ type: "device-quiet", deviceId: d.mac, since: d.row.activityAt })
+  assert.equal((await d.bridge.remoteFin(d.parent, d.first.thread))?.session.id, d.first.conversation, "an older build's routes are read where it kept them")
+  await d.restart(async (folder) => {
+    const kept = await conversations(folder)
+    await writeFile(join(folder, "conversations.json"), JSON.stringify({ ...kept, finRoutesApart: undefined, finRoutes: undefined }))
+    await writeFile(join(folder, "fin-routes.json"), JSON.stringify(routes))
+  })
+  assert.equal((await d.bridge.remoteFin(d.parent, d.first.thread).catch(() => undefined))?.session.id, undefined, "routes an older build has since let go don't come back")
 })
 
 test("a confirmed live lookup persists independently of whether its native copy has arrived", async (t) => {

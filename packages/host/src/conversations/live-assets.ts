@@ -3,15 +3,15 @@ import { createHash, randomUUID } from "node:crypto"
 import {
   accessSync,
   constants,
-  copyFileSync,
   chmodSync,
   existsSync,
   mkdirSync,
   utimesSync,
 } from "node:fs"
-import { chmod, copyFile, lstat, mkdir, open, rename, rm, utimes, type FileHandle } from "node:fs/promises"
+import { chmod, lstat, mkdir, open, rename, rm, utimes, type FileHandle } from "node:fs/promises"
 import { basename, join, relative, isAbsolute } from "node:path"
 import { writeFileAtomicallySync } from "@mako/lazy/atomic-file"
+import { cloneFile, cloneFileSync } from "@mako/lazy/clone-file"
 import type { AttachmentContent } from "@mako/sessions"
 import type { PromptAttachment } from "../contracts/providers-acp.js"
 import type { LiveUpdate } from "@mako/sessions/live-content"
@@ -327,7 +327,7 @@ export class LiveAssets {
     if (digest && await this.reused(path)) return path
     const temporary = join(this.root, `${randomUUID()}.tmp`)
     try {
-      await copyFile(source, temporary, constants.COPYFILE_FICLONE)
+      await cloneFile(source, temporary)
       await chmod(temporary, 0o600)
       await rename(temporary, path)
       this.did({ kind: "clone", path })
@@ -440,7 +440,7 @@ export class LiveAssets {
       const path = join(this.root, `${randomUUID()}-${storedName(attachment.name)}`)
       this.did({ kind: "sync", path })
       try {
-        copyFileSync(attachment.source.path, path, constants.COPYFILE_FICLONE)
+        cloneFileSync(attachment.source.path, path)
       } catch (error) {
         // A file the harness named that is gone or can't be read is an attachment Mako can't show, not a
         // conversation it can't save: that would stop the turn (`storageFailed`).

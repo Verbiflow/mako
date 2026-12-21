@@ -103,7 +103,7 @@ const BATCH_BYTES = 256 * 1024 * 1024
 /** Chunks moved in one turn of the switch. */
 const SWITCH_ROWS = 2048
 
-type RepackStep = "dropping" | "dropped" | "copied" | "placed" | "switched" | "trimming"
+type RepackStep = "scanned" | "dropping" | "dropped" | "copied" | "placed" | "switched" | "trimming"
 
 export interface RepackOptions {
   /** A session is grouped once no version of it is newer than this. */
@@ -414,8 +414,11 @@ class Repack {
     counts.scanned = true
     counts.sweep = sweep
     // Imports can name an existing chunk without claiming it. If a version
-    // arrived since the scan, look again once. A busy store keeps the rest
-    // for the next pass rather than scanning all its versions over and over.
+    // arrived since the scan and there's something to drop, look again once.
+    // A busy store keeps the rest for the next pass rather than scanning all
+    // its versions over and over. With nothing to drop the look is done
+    // whatever arrived: asking for a still store then made a busy Mac's
+    // daily sweep start again every ten minutes, for hours.
     for (let attempt = 0; attempt < 2; attempt++) {
       const scanned = Date.now()
       const versions = this.meta(VERSIONS_ADDED)
@@ -428,6 +431,7 @@ class Repack {
       counts.running = 0
       counts.waiting = 0
       counts.scanMs += Date.now() - scanned
+      this.options.step?.("scanned")
       // Keep the judge's pack-order sort local to a page. The pending set is
       // already indexed by hash, so advancing needs no offset or second copy.
       if (remaining > PAGE) {
@@ -449,9 +453,10 @@ class Repack {
           // Don't make a long capture that started between pages restart
           // with each new drop generation. Its intent goes with its stamp.
           if ((left < remaining || attempt > 0) && started.get(lastIntent)) return "yield"
-          if (this.meta(VERSIONS_ADDED) !== versions) return "changed"
           const judging = Date.now()
           const page = observed === dataVersion() ? prepared : this.judgePage(standings, cutoff)
+          // A version added since the scan can only name more chunks: it matters to a page that drops some, and to no other.
+          if (page.drops && this.meta(VERSIONS_ADDED) !== versions) return "changed"
           this.dropPage(page.tally, now)
           this.report.droppedBytes += page.bytes
           if (last) {
@@ -491,7 +496,7 @@ class Repack {
         bytes += chunk.stored
       } else if (chunk.verdict === "waiting" && chunk.since === null) first.run(chunk.hash)
     }
-    return { tally, bytes }
+    return { tally, bytes, drops: tally.forgotten + tally.abandoned + tally.unnamed > 0 }
   }
 
   private dropPage(tally: Record<OrphanVerdict, number>, now: number): void {

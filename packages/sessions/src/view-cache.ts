@@ -1,7 +1,8 @@
-import { constants, rmSync } from "node:fs"
+import { rmSync } from "node:fs"
 import { createHash, randomUUID } from "node:crypto"
-import { copyFile, link, mkdir, readdir, rename, rm, stat, utimes } from "node:fs/promises"
+import { link, mkdir, readdir, rename, rm, stat, utimes } from "node:fs/promises"
 import { join } from "node:path"
+import { cloneFile } from "@mako/lazy/clone-file"
 import { onWindows } from "./platform.js"
 import { makoUserRoot } from "./mako-root.js"
 import { DatabaseSync, type SQLOutputValue, type StatementSync } from "node:sqlite"
@@ -367,10 +368,10 @@ function storedBody(value: SQLOutputValue | undefined): Uint8Array {
   return value
 }
 
-/** Writes `entries` into `db`, one row each, from `seq`: the whole form, and the brief one when a page would trim it. Returns the characters they hold. */
-function* insertEntries(db: DatabaseSync, entries: readonly Entry[], seq: number): Steps<number> {
+/** Writes `entries` into `db`, one row each, from `seq`: the whole form, and the brief one when a page would trim it. `before` are the same decode's entries `db` holds already. Returns the characters `entries` hold. */
+function* insertEntries(db: DatabaseSync, entries: readonly Entry[], seq: number, before: readonly Entry[] = []): Steps<number> {
   const insert = db.prepare("INSERT INTO entries (seq, id, type, chars, brief_chars, body, brief) VALUES (?, ?, ?, ?, ?, ?, ?)")
-  const seen = new Set<string>()
+  const seen = new Set(before.flatMap((entry) => entry.id ?? []))
   let chars = 0
   for (const entry of entries) {
     const [brief] = trimToolOutput([entry], BRIEF_CHARS)
@@ -420,7 +421,7 @@ class ViewReader extends DatabaseSync {
     } catch (error) {
       if (error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "EEXIST")) throw error
       // Some volumes cannot make hard links. Keep the same private name and copy off the daemon's event loop.
-      await copyFile(file, snapshot, constants.COPYFILE_EXCL | constants.COPYFILE_FICLONE)
+      await cloneFile(file, snapshot)
     }
     try {
       return new ViewReader(file, snapshot)
@@ -493,13 +494,33 @@ function* build(db: DatabaseSync, meta: Omit<ViewMeta, "total" | "chars">, threa
   }
 }
 
-/** Replaces `db`'s entries from `from` on with `tail`'s, and its meta with `meta`, in a copy nothing reads until it's written. */
+/** How many of `entries` are, one after another from `seq`, what `db` holds already, whole. */
+function* heldAlready(db: DatabaseSync, entries: readonly Entry[], seq: number): Steps<number> {
+  const at = db.prepare("SELECT id, body FROM entries WHERE seq = ?")
+  let held = 0
+  for (const entry of entries) {
+    const row = at.get(seq + held)
+    // The id as `insertEntries` kept it: a repeat within a decode is unnamed, so it's written again.
+    if (!row || row["id"] !== (entry.id ?? null) || !encodeBody(entry).equals(storedBody(row["body"]))) break
+    held += 1
+    yield
+  }
+  return held
+}
+
+/**
+ * Replaces `db`'s entries from `from` on with `tail`'s, and its meta with `meta`, in a copy nothing reads until it's
+ * written. A decode starts again at the turn in progress, so most of what it reads is held as it was: those entries stay,
+ * and only what follows them is written.
+ */
 function* extend(db: DatabaseSync, meta: Omit<ViewMeta, "total" | "chars">, kept: ViewMeta, from: number, tail: ThreadTail): Steps<ViewMeta> {
   db.exec("BEGIN")
   try {
-    const dropped = Number(db.prepare("SELECT COALESCE(SUM(chars), 0) AS chars FROM entries WHERE seq >= ?").get(from)?.["chars"] ?? 0)
-    db.prepare("DELETE FROM entries WHERE seq >= ?").run(from)
-    const chars = yield* insertEntries(db, tail.entries, from)
+    const held = yield* heldAlready(db, tail.entries, from)
+    const start = from + held
+    const dropped = Number(db.prepare("SELECT COALESCE(SUM(chars), 0) AS chars FROM entries WHERE seq >= ?").get(start)?.["chars"] ?? 0)
+    db.prepare("DELETE FROM entries WHERE seq >= ?").run(start)
+    const chars = yield* insertEntries(db, tail.entries.slice(held), start, tail.entries.slice(0, held))
     const full: ViewMeta = { ...meta, total: from + tail.entries.length, chars: kept.chars - dropped + chars }
     db.prepare("UPDATE meta SET value = ? WHERE key = 'view'").run(JSON.stringify(full))
     db.exec("COMMIT")
@@ -779,7 +800,7 @@ export class ViewCache {
     const file = this.file(path)
     const temporary = `${file}.${randomUUID()}.tmp`
     try {
-      if (mode === "extend") await copyFile(file, temporary, constants.COPYFILE_FICLONE)
+      if (mode === "extend") await cloneFile(file, temporary)
       const db = new DatabaseSync(temporary)
       try {
         db.exec("PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF")

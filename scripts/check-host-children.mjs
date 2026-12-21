@@ -24,7 +24,6 @@ const hostApproved = [
   ["workspaces/editors.ts", "openInExternalEditor", "spawn", "the person's launched editor outlives Mako"],
   ["harnesses/cursor/sdk/shell-folder.ts", "guardShellFolder", "load", "installed inside the SDK child; its shell spawns belong to the provider's process group"],
   ["harnesses/cursor/sdk/shell-folder.ts", "guardShellFolder", "spawn", "wraps the SDK child's original spawn without changing its owner"],
-  ["harnesses/cursor/sdk/fork.ts", "cloneFile", "execFileSync", "synchronous APFS clone is finished before a stop can run"],
   ["base/windows-helper.ts", "windowsHelperSync", "execFileSync", "the Windows helper's bounded synchronous answer (a folder's trust while a launch resolves its program)"],
   ["base/windows-helper.ts", "windowsHelperLines", "execFile", "the Windows helper's bounded answer, run by whole path; a stop never needs to wait on it"],
   ["base/windows-helper.ts", "windowsUserSid", "execFile", "Windows' whoami by whole path, bounded, where the helper is missing"],
@@ -37,6 +36,8 @@ const hostApproved = [
 const approved = [
   ...hostApproved.map(([file, ...rest]) => [`packages/host/src/${file}`, ...rest]),
   ["packages/lazy/src/private-pipe.ts", "restrictPipes", "execFile", "the Windows helper narrowing a listening pipe's DACL, by whole path and bounded; standalone servers have no host scope"],
+  ["packages/lazy/src/clone-file.ts", "run", "execFile", "`cp -c` of one file or folder, by whole path: a stop that lands first leaves a temporary file, as one in the middle of a copy does"],
+  ["packages/lazy/src/clone-file.ts", "runSync", "execFileSync", "synchronous APFS clone is finished before a stop can run"],
   ["packages/git/src/process-runner.ts", "inspect", "execFile", "bounded reaping helpers outside the cancelled scope"],
   ["packages/git/src/process-runner.ts", "spawnOwned", "spawn", "isolated group with confirmed cleanup; host scope injected into Git"],
   ["packages/git/src/process-runner.ts", "forkOwned", "fork", "isolated IPC group with confirmed cleanup"],

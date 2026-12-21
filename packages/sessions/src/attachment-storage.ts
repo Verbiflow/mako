@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto"
-import { constants, createReadStream } from "node:fs"
+import { createReadStream } from "node:fs"
 import {
   copyFile,
   link,
@@ -10,6 +10,7 @@ import {
   writeFile,
 } from "node:fs/promises"
 import { basename, join } from "node:path"
+import { cloneFile } from "@mako/lazy/clone-file"
 import type { AttachmentContent } from "./content.js"
 import type { Thread } from "./format.js"
 import { entryAttachments, type Entry } from "./entries.js"
@@ -92,7 +93,7 @@ export async function keepFileCopy(path: string, root: string, extension: string
   await mkdir(root, { recursive: true })
   const temporary = join(root, `${randomUUID()}.tmp`)
   try {
-    await copyFile(path, temporary, constants.COPYFILE_FICLONE)
+    await cloneFile(path, temporary)
     const digest = await fileDigest(temporary)
     const kept = join(root, `${digest}${extension}`)
     if (!(await intact(kept, digest))) await publish(temporary, kept, digest)

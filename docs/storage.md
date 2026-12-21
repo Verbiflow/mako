@@ -479,6 +479,46 @@ For these transcript files, recovery reads the last saved content and preserves
 the version history. Without that content, recovery stops before writing the
 Session. See [restoring older record bundles](../packages/sessions/README.md#restoring-older-record-bundles).
 
+## What Mako writes
+
+macOS keeps a count of what each app writes and files a "disk writes" report past 2, 8, 34 and 137 GB in a day
+(`/Library/Logs/DiagnosticReports`). Two things about them mislead. The count is of file-backed memory dirtied, so
+a temporary file counts though it is removed before it reaches the disk. And it is the app's whole process group's
+(`Resource Coalition`): the host, its session reader, and every agent, build and test a Thread runs. The report names
+whichever process happened to write as the line was passed. Its own share is in the samples (`Steps`, each 10 MB).
+
+A write is right when it is in proportion to what changed. What wasn't, and what holds it now:
+
+- **The sweep for chunks no version names** (`record-orphans.ts`) listed eleven million names in a temporary table.
+  Hashes come in no order, so nearly each one wrote a page: about 45 GB a look. A version added meanwhile made it
+  look again and then leave the sweep to the next pass, ten minutes later, so a busy Mac swept for hours. The names
+  are kept in a fixed amount of memory (`NameFilter`), and a version added since only matters to a page that drops
+  something, because it can only name more chunks.
+- **A growing session's view** (`view-cache.ts`) was copied whole for each addition. The copy is a clone, and entries
+  held already as they are stay.
+- **Clones.** Node's `COPYFILE_FICLONE` is a clone only on Linux: on macOS it writes every byte and says nothing.
+  `@mako/lazy/clone-file` starts `cp -c` there. Use it for any copy that needn't be written again.
+- **The borrowing record** (`borrowing-snapshot.ts`) is written only when it changed. What a device says of itself, its
+  room above all, is in `devices.json`, which names the very `state.json` it was said over and counts over no other.
+- **The remembered cloud conversations** keep Fin routes in `cloud/fin-routes.json`. `conversations.json` says so
+  (`finRoutesApart`): without that, an older build wrote it since, and the routes it holds are the ones that count.
+- **The worktree summaries** (`worktree-summary-cache.ts`) only spare a new host some reading, so they are saved every
+  five minutes and as the host stops.
+
+None of these gives up durability: what was written before a caller was answered still is, by the same rename or commit.
+
+`npm run test:disk-writes` holds it: each stretch does what a Mac does all day over stores as large as a person's, then
+a real host runs with its windows open, and each fails past what its changes are worth by the system's own count for the
+process. To see which code writes, load the recorder into any host:
+
+```sh
+npm run bench:host-load -- --scale tiny-person --working 3 --account \
+  --node-arg=--import="$PWD/scripts/lib/disk-writes-recorder.mjs" --host-env MAKO_DISK_WRITES_OUT=<folder>
+```
+
+It leaves one JSON file a thread, with bytes by file, by kind (`file`, `copy`, SQLite's `log` and `checkpoint`) and by
+call site. The bench itself says what the host and its session reader wrote in all, and `--max-writes-mb` fails past it.
+
 ## Safety
 
 - Nothing in use, uncommitted, or kept on purpose goes.

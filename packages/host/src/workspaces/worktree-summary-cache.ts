@@ -9,10 +9,11 @@ import { hostWarn } from "../base/host-log.js"
 /** The format this build writes; a newer one is left as it is (`jsonStoreAccess`). */
 const VERSION = 1
 /**
- * Changes are written this long after the first of them: with Threads at work something changes every few seconds,
- * and the file is every answer held, written whole. What a host that dies loses of the last half minute it reads again.
+ * Changes are written this long after the first of them, and as the host stops: with Threads at work something changes
+ * every few seconds, and the file is every answer held, written whole. At half a minute that was 3 MB for a hundred
+ * worktrees, over 250 MB an hour. What a host that dies loses of the last minutes it reads again.
  */
-const SAVE_DELAY_MS = 30_000
+const SAVE_DELAY_MS = 5 * 60_000
 const KNOWN = ["version", "landings", "counts", "trees", "worktrees", "pulls", "points"]
 
 // Objects are read loose throughout: a field a newer build added stays on what's held, and goes back to the file.

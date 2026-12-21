@@ -1,7 +1,7 @@
-import { constants } from "node:fs"
-import { copyFile, mkdir, readFile, realpath, rename, rm, stat } from "node:fs/promises"
+import { mkdir, readFile, realpath, rename, rm, stat } from "node:fs/promises"
 import { createHash, randomUUID } from "node:crypto"
 import { basename, dirname, extname, join, relative, sep } from "node:path"
+import { cloneFile } from "@mako/lazy/clone-file"
 
 /**
  * What a kept page takes along from beside it: the files it links to draw
@@ -77,7 +77,7 @@ export async function keepPage(page: string, copy: string, digest: string, root:
   const staging = `${folder}.${randomUUID()}.tmp`
   try {
     await mkdir(staging, { recursive: true })
-    await copyFile(copy, join(staging, basename(page)), constants.COPYFILE_FICLONE)
+    await cloneFile(copy, join(staging, basename(page)))
     const from = await realpath(dirname(page))
     let bytes = 0
     for (const asset of await pageAssets(page)) {
@@ -86,7 +86,7 @@ export async function keepPage(page: string, copy: string, digest: string, root:
       const info = await stat(source).catch(() => undefined)
       if (!info?.isFile() || (bytes += info.size) > MAX_BYTES) continue
       await mkdir(dirname(join(staging, asset)), { recursive: true })
-      await copyFile(source, join(staging, asset), constants.COPYFILE_FICLONE)
+      await cloneFile(source, join(staging, asset))
     }
     await rename(staging, folder).catch(async (error: NodeJS.ErrnoException) => {
       // Another check kept the same page first: its folder stands.
