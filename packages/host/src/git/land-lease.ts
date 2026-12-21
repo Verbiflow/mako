@@ -192,14 +192,21 @@ function landWaitWords(holder: LandHolder): string {
   return `Waits to land: ${holder.label} is landing #${holder.pull} into this base (since ${since} UTC). Call pull_request_merge again once it has landed; then bring its change into this branch first.`
 }
 
+/** Another lander has the base now: nothing was merged, and the same call works once it's done. */
+export class LandWaitError extends Error {
+  override readonly name = "LandWaitError"
+}
+
 /** What one merge's turn at its base reads. */
 interface LandingInput {
   git: Git
   leases: LandBook
   conversation: string
   label: string
-  /** The checkout the merge is called from: its branch is the pull request's. */
+  /** The checkout the merge is called from: its branch is the pull request's, unless `tip` names the head to land. */
   root: string
+  /** The pull request's head, landed by its number from a checkout that may be on another branch. */
+  tip?: string
   /** Whether the base lands through GitHub's merge queue (`mergeQueueRequired`). */
   queue(root: string, repository: string, base: string): Promise<boolean>
 }
@@ -215,9 +222,9 @@ export function landing(input: LandingInput): Landing {
       if (await input.queue(root, repository, pull.base)) return { queue: true }
       const key = landKey(repository, pull.base)
       const took = await leases.claim(key, { conversation, label, pull: pull.number })
-      if ("by" in took) throw new Error(landWaitWords(took.by))
+      if ("by" in took) throw new LandWaitError(landWaitWords(took.by))
       const before = took.landed
-      if (before?.commit && !(await holds(git, root, before.commit))) {
+      if (before?.commit && !(await holds(git, root, before.commit, pull.number, input.tip))) {
         await leases.free(key, conversation)
         throw new Error(`#${pull.number} doesn't have #${before.pull}, which ${before.label} landed into ${pull.base} since: its checks passed against a ${pull.base} that's gone. Bring ${pull.base} in (worktree_update), push, let its checks pass, then merge.`)
       }
@@ -231,15 +238,17 @@ export function landing(input: LandingInput): Landing {
   }
 }
 
-/** Whether this checkout's branch holds `commit`; true when Git can't say, which never blocks a merge on a guess. */
-async function holds(git: Git, root: string, commit: string): Promise<boolean> {
+/** Whether `tip`, else this checkout's branch, holds `commit`; true when Git can't say, which never blocks a merge on a guess. */
+async function holds(git: Git, root: string, commit: string, number: number, tip?: string): Promise<boolean> {
   try {
-    await git.output(root, ["cat-file", "-e", `${commit}^{commit}`])
+    // A head landed by its number may never have been in this checkout.
+    if (tip) await git.output(root, ["cat-file", "-e", `${tip}^{commit}`]).catch(() => git.output(root, ["fetch", "--quiet", "origin", `refs/pull/${number}/head`]))
+    for (const each of tip ? [commit, tip] : [commit]) await git.output(root, ["cat-file", "-e", `${each}^{commit}`])
   } catch {
     return true
   }
   try {
-    await git.output(root, ["merge-base", "--is-ancestor", commit, "HEAD"])
+    await git.output(root, ["merge-base", "--is-ancestor", commit, tip ?? "HEAD"])
     return true
   } catch {
     return false
