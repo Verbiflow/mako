@@ -28,13 +28,14 @@ function spoken(text: string): string {
 
 type Said = Parameters<AgentsWorld["agents"]["report"]>[1]
 const asks = { question: "Main or next?", options: [{ label: "Main" }, { label: "Next" }] }
-const reports: Record<string, Omit<Said, "clientKey">> = {
+const reports = {
   failed: { status: "failed", summary: "The build broke." },
   blocked: { status: "blocked", summary: "No branch to use.", ...asks },
   question: { status: "needs-input", summary: "The branch isn't named.", ...asks },
   decision: { status: "done", summary: "Ready to land.", decides: "apex", ...asks },
   done: { status: "done", summary: "All checked." },
-}
+} satisfies Record<string, Omit<Said, "clientKey">>
+
 /** An Apex with three Fins, each at work until `finish` lets it report, as done unless told otherwise. */
 async function open(name: string, holdMs = 60_000) {
   const fins = new Map<string, string>()
