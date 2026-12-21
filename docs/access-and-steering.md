@@ -2784,35 +2784,21 @@ index, and the answers that only configuration changes (`CheckoutFacts`), kept
 per checkout until a config file's stamp differs. `test-checkpoint-reuse.ts`
 holds the process counts and `test-checkpoint-order.ts` the lock's span.
 
-A turn's checkpoint follows on from the repository's last one when FSEvents'
-history says what changed since (`WorkspaceSnapshots.sinceLast`): only those
-paths are read. The message never waits for it (`docs/hot-path.md`, "A message
-and its checkpoint"). History only
-avoids a whole capture, so a mark or read slower than `CHECKPOINT_HISTORY_MS` is
-bypassed. Checkpoints read it in a child of their own
-(`Workspaces.checkpointHistory`) that stays up between turns: in the child the
-journal's footprints and the apps' probes share, a read holds parcel's FSEvents
-lock for seconds when its mark is hours back, and a turn's mark waited behind
-it, and a child started for the turn's mark took longer than the wait (60 to
-90 ms on an idle Mac, seconds on a loaded one, against 1 ms from a child that's
-up). It stays 15 minutes after its last ask while a turn may come soon, a
-client subscribed or agents at work (`WorkspacesDeps.turnsNear`), and goes
-after 30 s as the other children do once neither holds: it is 25 MB, a mark is
-FSEvents' own position, and a child gone loses none. Each watcher child is
-started with what it's for as its argument (`watch`, `probes`, `history`,
-`checkpoints`, `delivery`), so a process listing says which still runs. Turns
-asking while a read is under way go as one read after it, from the oldest of
-their marks (`changedSince`), so a wave of turns across worktrees doesn't queue
-read by read. A capture's Git reads go ahead of the host's other reads until its
-checkpoint holds the workspace (`RunOptions.urgent`). `bench-checkpoint-load.ts`
-measures how long turns wait at the scale of several worktrees and a project
-folder under load.
+On a Mac a turn's checkpoint reads the working tree with Git each time: warm, that takes
+a few hundred milliseconds, and the message never waits for it (`docs/hot-path.md`,
+"A message and its checkpoint"). It followed FSEvents' history until 2026-12-21, at a
+cost to the whole computer and with nothing gained (`docs/files.md`). A capture's Git
+reads go ahead of the host's other reads until its checkpoint holds the workspace
+(`RunOptions.urgent`). Each watcher child is started with what it's for as its
+argument (`watch`, `delivery`), so a process listing says which still runs.
 
-Where the system keeps no journal of file changes (Linux, so every cloud
-machine, and Windows), the history is what the host's live watches heard
+Elsewhere (Linux, so every cloud machine, and Windows) a turn's checkpoint
+follows on from the repository's last one, reading only the paths that changed
+since (`WorkspaceSnapshots.sinceLast`), which the host's live watches heard
 (`LiveHistory`, `workspaces/live-history.ts`): a repository a checkpoint is
 taken of is watched from then on, through the watcher child, its Git-ignored
-folders and `.git` left out. Before it, every turn there read the whole
+folders and `.git` left out. This only avoids a whole capture, so an answer
+slower than `CHECKPOINT_HISTORY_MS` is bypassed. Before it, every turn there read the whole
 tree; on a woken machine, a cold page cache's read of Mako's 6,738 files held
 the turn 4.7 s before its model was asked (42 ms warm). A root reads as lost,
 and its turn captures whole, unless its watch was live at the mark and
