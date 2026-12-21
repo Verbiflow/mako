@@ -93,7 +93,7 @@ const settled = () => delay(50)
   await settled()
   assert.deepEqual(await kept(root), ["100-1000.json"], "the provider's record is named by its pid and start")
   const record = JSON.parse(await readFile(join(root, "runtime", "command-groups", "100-1000.json"), "utf8"))
-  assert.deepEqual(record, { host: process.pid, leader: { pid: 100, startedMs: 1_000 }, groups: [{ pgid: 200, members: ["200:2000"] }] })
+  assert.deepEqual(record, { host: process.pid, leader: { pid: 100, startedMs: 1_000 }, groups: [{ pgid: 200, members: ["200:2000"] }, { pgid: 100, members: ["101:1100"] }] }, "and what it holds in its own group, which nothing ends once the host is gone")
   rows = [row(200, 1, 200, 2_000)]
   assert.deepEqual(await groups.end(), [200])
   assert.deepEqual(await kept(root), [], "ended, its record goes")

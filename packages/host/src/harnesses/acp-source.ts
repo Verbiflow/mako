@@ -319,10 +319,9 @@ export interface ProviderAcpSource extends ProviderCapability, AcpDecoderHooks<A
   /** Provider evidence of background commands, and how Stop ends them. Required when Stop ends background work. */
   observeBackground?(): AcpBackgroundObserver
   /**
-   * For an agent whose commands outlive it: each leads a process group of its own, which the agent's process dying (a
-   * crash, a kill) leaves running, and what a cancelled turn's script started stays in the agent's own group under
-   * init. While its commands run Mako notes the groups they lead and ends them once the process exits; after Stop it
-   * ends what the agent left in its own group (`CommandGroups`). `via` is the run that showed it.
+   * For an agent that leaves what a cancelled turn's script started running under init, in the agent's own group: after
+   * Stop Mako ends that (`CommandGroups.endOrphans`). What any provider leaves as it exits ends for all of them
+   * (`ProviderGroups`). `via` is the run that showed it.
    */
   commandGroups?: { via: string }
   /**

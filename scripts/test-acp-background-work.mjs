@@ -44,7 +44,7 @@ async function check() {
   const { createDevinAcpSource } = await import(join(repo, "packages/host/dist/harnesses/devin/acp.js"))
   const { createAcpEngine } = await import(join(repo, "packages/host/dist/harnesses/acp.js"))
   const { antigravityAcp } = await import(join(repo, "packages/host/dist/harnesses/antigravity/acp.js"))
-  const observers = { grok: createGrokAcpSource().observeBackground, devin: createDevinAcpSource(nativeStores).observeBackground, antigravity: antigravityAcp.observeBackground, "antigravity-unwatched": antigravityAcp.observeBackground }
+  const observers = { grok: createGrokAcpSource().observeBackground, devin: createDevinAcpSource(nativeStores).observeBackground, antigravity: antigravityAcp.observeBackground }
   const running = (pid) => {
     try {
       process.kill(pid, 0)
@@ -61,13 +61,12 @@ async function check() {
       provider,
       available: () => true,
       observeBackground: observers[agent],
-      ...agent === "antigravity" && { commandGroups: antigravityAcp.commandGroups },
       launch: async () => ({
         command: process.execPath,
         args: [join(repo, "scripts/fixtures/acp-background-agent.mjs")],
         configureEnvironment(env) {
           env.ELECTRON_RUN_AS_NODE = "1"
-          env.ACP_BACKGROUND_FIXTURE = agent.replace(/-unwatched$/, "")
+          env.ACP_BACKGROUND_FIXTURE = agent
         },
       }),
     }, { processes: providerHost.discovery, servesMcp: () => false, appRoot: repo, approvalRoot: join(root, "approval-evidence") })
@@ -156,18 +155,14 @@ async function check() {
     const { execFile } = await import("node:child_process")
     return new Promise((done, failed) => execFile("ps", ["-o", "ppid=", "-p", String(pid)], (error, stdout) => error ? failed(error) : done(Number(stdout.trim()))))
   }
-  for (const agent of ["antigravity-unwatched", "antigravity"]) {
-    const conversation = await open(agent)
+  {
+    const conversation = await open("antigravity")
     await conversation.until("the running count", () => conversation.session()?.backgroundTasks === 1)
     // Mako reads the agent's table a second after its command call.
     await delay(2_500)
     process.kill(await parent(conversation.background), "SIGKILL")
     await conversation.until("the agent's exit", () => conversation.session()?.status === "failed")
-    if (agent === "antigravity-unwatched") {
-      await delay(1_000)
-      assert.ok(running(conversation.background), "without commandGroups the daemon outlives the agent")
-      process.kill(conversation.background, "SIGKILL")
-    } else await conversation.until("the daemon to end with the agent", () => !running(conversation.background))
+    await conversation.until("the daemon to end with the agent", () => !running(conversation.background))
   }
-  console.log("PASS: A daemon command agy left running in its own group ends when agy is killed (commandGroups); undeclared, it outlives agy")
+  console.log("PASS: A daemon command agy left running in its own group ends when agy is killed")
 }

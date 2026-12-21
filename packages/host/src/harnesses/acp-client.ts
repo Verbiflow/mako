@@ -212,7 +212,6 @@ export function acpClient(context: AcpClientContext) {
     try {
       live.stall?.progress()
       reportBackground(background?.sessionUpdate?.(params))
-      followCommandGroups(live, params.update)
       announceProviderTurn(providerTurns?.updateCause?.(params))
       // Before the child filter: a subagent's reading is never transcript, and its spend is the conversation's.
       if (params.update.sessionUpdate === "usage_update") {
@@ -387,21 +386,6 @@ function followCalls(live: Pick<AcpLive, "openCalls">, update: SessionNotificati
   if (update.sessionUpdate !== "tool_call" && update.sessionUpdate !== "tool_call_update") return
   if (update.status === "completed" || update.status === "failed") live.openCalls.delete(update.toolCallId)
   else if (update.sessionUpdate === "tool_call" || update.status) live.openCalls.add(update.toolCallId)
-}
-
-/**
- * Has the agent's table read again while one of its commands may be starting or running: a command call that is
- * open, or background work it reports running.
- */
-function followCommandGroups(live: Pick<AcpLive, "commandGroups" | "state">, update: SessionNotification["update"]): void {
-  const watch = live.commandGroups
-  if (!watch) return
-  if (update.sessionUpdate === "tool_call" || update.sessionUpdate === "tool_call_update") {
-    if (update.status === "completed" || update.status === "failed") watch.commands.delete(update.toolCallId)
-    else if (update.kind === "execute") watch.commands.add(update.toolCallId)
-    if (watch.commands.has(update.toolCallId)) return watch.groups.note()
-  }
-  if ((live.state.backgroundTasks ?? 0) > 0) watch.groups.note()
 }
 
 /** A compaction that ends while one Mako asked for is pending is that one. */

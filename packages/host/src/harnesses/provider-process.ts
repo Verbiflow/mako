@@ -1,9 +1,10 @@
 import { HostFailureError } from "../contracts/provider-failure.js"
 import type { ProviderFailureEvidence } from "../contracts/provider-failure-evidence.js"
-import { hostSpawnTree, closeHostChild, endHostChildWithParent } from "../base/host-command.js"
+import { closeHostChild } from "../base/host-command.js"
 import type { ChildProcess, ChildProcessWithoutNullStreams, SpawnOptions } from "node:child_process"
 import type { EventEmitter } from "node:events"
 import { statSync } from "node:fs"
+import { noteBeforeEnd, spawnFollowed, type FollowedAs } from "../base/followed-child.js"
 import { hostWarn } from "../base/host-log.js"
 import { hostStopping } from "../base/host-stopping.js"
 import { oomKills } from "../base/memory-kills.js"
@@ -11,7 +12,6 @@ import { errorMessage } from "../base/error-message.js"
 import type { FailureBoundary } from "../contracts/error-message.js"
 import { onWindows } from "../base/platform.js"
 import { signalProcessTree } from "../base/process-tree.js"
-import { trackProviderPid, untrackProviderPid } from "../base/provider-children.js"
 import { endChildInput } from "@mako/sessions/child-input"
 
 /**
@@ -41,26 +41,19 @@ type ProviderSpawnOptions = Omit<SpawnOptions, "stdio" | "cwd"> & { cwd?: string
  * discovery probe. Every harness launches through here, so a missing folder
  * fails the same way for each of them, naming the folder, a long-lived
  * process is recorded for reaping from the moment it exists, and what it
- * leaves behind when it exits (its pipes, its process group) is ended.
+ * leaves behind when it exits is ended: its pipes, its process group, and
+ * the groups its commands and MCP servers lead (`ProviderGroups`).
  */
 export function spawnProviderProcess(
   command: string,
   args: readonly string[],
   options: ProviderSpawnOptions,
-  tracked?: { kind: string; owner: string; session?: string | null }
+  tracked?: FollowedAs
 ): ChildProcessWithoutNullStreams {
   if (options.cwd !== undefined && !workingDirectoryExists(options.cwd))
     throw new MissingWorkingDirectoryError(options.cwd)
-  // Its whole tree is the host's: on Windows in a job that ends with it, or with a host that is killed.
-  const child = hostSpawnTree(command, args, { ...options, stdio: ["pipe", "pipe", "pipe"] })
-  endHostChildWithParent(child)
+  const child = spawnFollowed(command, args, options, tracked)
   watchMemoryKill(child)
-  const pid = child.pid
-  if (tracked && pid) trackProviderPid({ pid, executable: child.spawnfile, ...tracked })
-  // The runner owns the single exit listener, leaving an SDK room for its own.
-  child.once("close", () => {
-    if (tracked && pid) void closeHostChild(child).then(() => untrackProviderPid(pid), () => {})
-  })
   return child
 }
 
@@ -180,6 +173,9 @@ const ending = new WeakMap<ChildProcess, Promise<ProviderProcessEnd>>()
  * `outlived` starts over. Never rejects, so it can run in the background; what holds a place on this process uses
  * `closeProviderProcess`.
  *
+ * What the provider started is noted before it's asked to go: its MCP servers and commands lead groups of their own,
+ * and once it's gone nothing says they were its (`ProviderGroups`).
+ *
  * A loop held past the grace (a Mac waking from sleep runs every due timer at once) is not the process outliving
  * anything: it may well have exited meanwhile, with Node yet to read it. Each step is timed from the one before, the
  * verdict needs the grace since SIGKILL on the clock, and it waits for one turn of the loop's polling, where Node
@@ -239,9 +235,15 @@ export function endProviderProcess(child: ChildProcess, first: "input" | "SIGTER
         escalate(step + 1)
       }, graceMs)
     }
-    if (first === "input") endChildInput(child)
-    else signal("SIGTERM")
-    escalate(0)
+    const begin = () => {
+      if (settled) return
+      if (first === "input") endChildInput(child)
+      else signal("SIGTERM")
+      escalate(0)
+    }
+    const noted = noteBeforeEnd(child)
+    if (noted) void noted.then(begin)
+    else begin()
   })
   ending.set(child, ended)
   return ended

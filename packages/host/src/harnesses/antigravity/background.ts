@@ -13,7 +13,7 @@ import type { NativeAgentObservation } from "../../contracts/native-agents.js"
  *   session's worker, on a terminal of its own whose session it leads. When agy goes (a SIGKILL, or its stdin's end
  *   as its host is killed) that terminal closes: a command that doesn't ignore SIGHUP ends with it, one that does
  *   (`nohup`, a server that daemonizes) runs on under init, and a `session/load` after that replays the call `failed`.
- *   Mako ends it as agy exits, or the next host does where agy outlived its host or died with it (`commandGroups`).
+ *   Mako ends it as agy exits, or the next host does where agy outlived its host or died with it, as for every harness (`ProviderGroups`).
  * - One without `IsDaemon` that goes on in the background holds its turn open until it ends, then wakes the model in
  *   that turn, so it is the turn's work: `session/cancel` during it answers the prompt `cancelled` and ends it.
  * - A `schedule` with a `CronExpression` and `IsDaemon` returns at once and the turn ends, its call `in_progress`; each
