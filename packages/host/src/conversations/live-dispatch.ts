@@ -702,7 +702,7 @@ export class LiveDispatch {
         const guidance = leads && (person || heard?.lines.has("front-door-guidance"))
           ? `For messages from the person:\n${FRONT_DOOR_GUIDANCE.join("\n")}` : undefined
         const standing = !asWritten && (instructions || Object.keys(rules).length || guidance || heard)
-          ? standingLines(heard, at, { ...instructions?.standing, ...rules, "front-door-guidance": guidance }, forgot ? undefined : instructions?.opening)
+          ? standingLines(heard, at, { ...instructions?.standing, ...rules, "front-door-guidance": guidance }, instructions?.held ?? (forgot ? undefined : instructions?.opening))
           : undefined
         const reminders = { heard: forgot ? undefined : heard?.reminders, next: new Set<string>() }
         if (standing) {

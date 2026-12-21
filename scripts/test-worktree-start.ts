@@ -254,8 +254,8 @@ let pullEvaluations = 0
 const pulls = async (): Promise<WorktreeBranchPull[]> => {
   pullEvaluations++
   return [
-    { number: 9, title: "Here", url: "https://example.test/9", branch: moved.branch, state: "merged", head: movedTip, checks: "passed" },
-    { number: 7, title: "Fork", url: "https://example.test/7", branch: "patch-1", state: "open", head: "abc", checks: "running" },
+    { number: 9, title: "Here", url: "https://example.test/acme/app/pull/9", branch: moved.branch, state: "merged", head: movedTip, checks: "passed" },
+    { number: 7, title: "Fork", url: "https://example.test/acme/app/pull/7", branch: "patch-1", state: "open", head: "abc", checks: "running" },
   ]
 }
 const summaryOf = async (path: string) => (await service.summaries(pulls)).find((summary) => summary.path === path)
@@ -269,6 +269,8 @@ assert.equal((await summaryOf(moved.path))?.landing.kind, "open", "a commit afte
 assert.equal(pullEvaluations, 1, "a commit on a branch whose pull request is merged asks GitHub nothing new within the minute")
 assert.equal((await service.summaries()).find((summary) => summary.path === moved.path)?.pull?.number, 9, "within the minute the last answer stands")
 assert.equal(pullEvaluations, 1, "an unchanged-head repeat reuses the mapping; this counter is not network requests")
+assert.deepEqual(["acme/app#9", "acme/app#7", "acme/app#8", "acme/other#9"].map((key) => service.heldPullState(key)), ["merged", "open", undefined, undefined],
+  "what a Fin's report names is told as last read, whatever its branch, by repository and number")
 
 // Update from main: what the start point has comes in as a merge; a conflict is left for resolving.
 const upId = placed()

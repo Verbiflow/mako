@@ -827,6 +827,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       }),
       cloudLimits: () => cloudFinLimits(deps.account?.()?.heldCloudFinLimits?.() ?? machineFins?.held()),
       heldPulls: (repoRoot, branch) => workspaces.worktrees?.heldPulls(repoRoot, branch) ?? [],
+      heldPullState: (key) => workspaces.worktrees?.heldPullState(key),
       restoreWorktree: (conversation) => {
         const cwd = live.session(conversation)?.cwd
         return cwd === undefined || existsSync(cwd) ? undefined : remakeWorktree(conversation, cwd)

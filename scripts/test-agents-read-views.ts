@@ -2,13 +2,59 @@ import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { compactAnswer } from "@mako/host/conversations/agent-tool-compact"
+import { finTranscript } from "@mako/host/conversations/fin-transcript"
+import { readWithArtifacts } from "@mako/host/conversations/report-artifacts"
+import type { Entry } from "@mako/sessions/entries"
 import { AgentsWorld, type Script } from "./lib/agents-world.ts"
 
 /**
  * `agents_read`'s outcome view and search (`npm run test:agents-doors`): `view: "outcome"` is a Fin's latest result and
  * how it stands, without the progress it reported after it or a transcript; `search` finds words in its whole history
- * through `thread_history`'s search of its Thread, a page at a time.
+ * through `thread_history`'s search of its Thread, a page at a time. Its transcript says what each call did, a cut
+ * keeps the end that matters and says so, and a follow-up is said once.
  */
+{
+  const ran = (command: string, status = "completed"): Entry => ({ type: "tool", id: command, name: "Bash", input: JSON.stringify({ command }), status })
+  const text = finTranscript([
+    { type: "user", text: "Fix the cache." },
+    ...Array.from({ length: 9 }, (_, index) => ran(`step ${index}`)),
+    { type: "thinking", text: "Hm." },
+    ran("npm test", "failed"),
+    { type: "text", text: "One test fails." },
+    { type: "tool", id: "read", name: "Read", input: JSON.stringify({ file_path: "/work/src/cache.ts" }), status: "completed" },
+  ], "claude")
+  const lines = text.split("\n")
+  assert.equal(lines.length, 4, text)
+  assert.equal(lines[0], "user: Fix the cache.")
+  assert.match(lines[1]!, /^did: 4 earlier calls · .*step 4.* · .*npm test.*\(failed\)$/, "a run of calls is one line: the newest, what each did, and what failed")
+  assert.equal(lines[2], "agent: One test fails.")
+  assert.match(lines[3]!, /^did: .*cache\.ts/)
+
+  const long = Array.from({ length: 200 }, (_, index) => `Line ${index} of the report.`).join("\n")
+  const report = readWithArtifacts(long, [], 1_000, "start")
+  assert.ok(report.truncated && report.text.length <= 1_000)
+  assert.ok(report.text.startsWith("Line 0 of the report.") && /\n\[\d+ characters cut here\. .*maxChars/.test(report.text), "a report keeps its start, where its result is, and says it was cut")
+  const newest = readWithArtifacts(long, [], 1_000, "end")
+  assert.ok(newest.text.length <= 1_000 && newest.text.endsWith("Line 199 of the report.") && /^\[\d+ characters cut here.*\]\nLine \d+ of/.test(newest.text), "a transcript keeps its newest words, from the start of a line")
+  assert.equal(readWithArtifacts("Short.", [], 1_000, "start").text, "Short.")
+
+  const now = 1_800_000_000_000
+  const action = { report: "report:a", child: "fin", parent: "lead", owner: "lead", target: { ref: "pr", version: "sha" }, action: "Merge it.", version: 1, at: now - 60_000, updatedAt: now - 60_000, disposition: { kind: "pending" } }
+  const question = "Merge it now, or after the release?"
+  const said = compactAnswer("agents_read", {
+    child: "fin", name: "cache", state: { kind: "ended", outcome: "done", decision: { question, on: "lead", ask: { kind: "report", id: "report:a" } } },
+    actions: { items: [action, { ...action, report: "report:b", owner: "other", disposition: { kind: "dispatch" } }], total: 2 }, followUp: action,
+    pending: { asks: [{ id: "report:a", question, on: "lead" }] }, text: `done:\nReady.\nQuestion: ${question}`,
+  }, now)
+  assert.deepEqual(said["actions"], { items: [
+    { report: "report:a", target: action.target, action: "Merge it.", version: 1, ago: "1m" },
+    { report: "report:b", target: action.target, action: "Merge it.", version: 1, owner: "other", disposition: { kind: "dispatch" }, ago: "1m" },
+  ], total: 2 }, "what settling one takes, and who holds it only where it isn't the reader")
+  assert.ok(!("followUp" in said), "the follow-up in the list isn't said twice")
+  assert.ok("followUp" in compactAnswer("agents_read", { child: "fin", followUp: action }, now), "one no list holds is")
+}
+
 const root = mkdtempSync(join(tmpdir(), "mako-agents-read-views-"))
 const evidence = (letter: string) => [{ kind: "file" as const, ref: "/tmp/cache.txt", sha256: letter.repeat(64) }]
 const script: Script = async (turn) => {

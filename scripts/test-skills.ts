@@ -107,6 +107,19 @@ try {
     false
   )
 
+  // An installer keeps one copy and links it into a harness's folder: listed where that harness follows links, and only right in its root.
+  const elsewhere = join(directory, "kept")
+  const linked = await writeSkill(elsewhere, "linked-in", "Kept elsewhere.", "# Linked")
+  const linkRoot = join(directory, "link-root")
+  await writeSkill(linkRoot, "own", "Its own.", "# Own")
+  await symlink(linked, join(linkRoot, "linked-in"))
+  await symlink(elsewhere, join(linkRoot, "own", "more"))
+  await symlink(join(elsewhere, "gone"), join(linkRoot, "broken"))
+  const linkNames = async (followsLinks: boolean) =>
+    (await discoverSkillRecords([{ provider: "claude", account: "default", scope: "user", root: linkRoot, followsLinks }])).map((skill) => skill.name).toSorted()
+  assert.deepEqual(await linkNames(false), ["own"])
+  assert.deepEqual(await linkNames(true), ["linked-in", "own"])
+
   const selected = reviews.find((skill) =>
     skill.origins.some((origin) => origin.provider === "agents")
   )

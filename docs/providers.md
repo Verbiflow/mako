@@ -774,7 +774,8 @@ mates' view and the `apexes` digest say how long it has been idle
 (`idleFor`, seconds, only while it isn't working) and its open pull requests
 (`openPRs`, `finPullRequests`): its worktree branch's as the worktree
 summaries last read them (`ThreadWorktreeService.heldPulls`) and those its
-reports name, with no read of GitHub of their own. A Fin that reads as
+reports name, as those same readings hold them (`heldPullState`), so one
+merged or closed since is left out, with no read of GitHub of their own. A Fin that reads as
 working and does nothing is named to its Apex: the live engine's activity in
 its conversation (each stamp of `activityAt`, a turn or a steer its harness
 takes, its own report) moves its last moment, a map write, and its tree waits

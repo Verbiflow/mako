@@ -83,6 +83,7 @@ export function makoNote(sources: MakoNoteSources) {
     ]
     return {
       opening: slot && !perTurn ? delivery?.takeOpening() : undefined,
+      held: slot && !perTurn ? delivery?.held : undefined,
       ...perTurn && { turnInstructions: blocks },
       standing: {
         machine: sources.cloudMachine ? CLOUD_MACHINE_INSTRUCTIONS : undefined,

@@ -80,6 +80,7 @@ async function fixture(name: string, options: {
   apexAnswerMs?: number
   later?: FakeClock["later"]
   heldPulls?: AgentsWorld["options"]["heldPulls"]
+  heldPullState?: AgentsWorld["options"]["heldPullState"]
 }): Promise<Fixture> {
   const heard: LivePermissionResponse[] = []
   const wakes: string[] = []
@@ -98,7 +99,7 @@ async function fixture(name: string, options: {
     if (DECISION.test(spoken)) await options.onDecision?.(turn.world, turn.caller, spoken)
     return "ok"
   }
-  const world = new AgentsWorld({ root: join(root, name), script, ...(options.apexAnswerMs !== undefined && { apexAnswerMs: options.apexAnswerMs }), ...(options.later && { later: options.later }), ...(options.heldPulls && { heldPulls: options.heldPulls }) })
+  const world = new AgentsWorld({ root: join(root, name), script, ...(options.apexAnswerMs !== undefined && { apexAnswerMs: options.apexAnswerMs }), ...(options.later && { later: options.later }), ...(options.heldPulls && { heldPulls: options.heldPulls }), ...(options.heldPullState && { heldPullState: options.heldPullState }) })
   const apex = await world.apex(options.harness ?? "claude", options.access)
   const started = await world.agents.start(apex.caller, { brief: { objective: "Run the tests" }, harness: options.finHarness, name: "tests", clientKey: "tests", cwd: world.root })
   assert.ok(!("refused" in started) && started.conversation)
@@ -925,10 +926,11 @@ try {
     const asked: { repoRoot: string; branch: string }[] = []
     const { world, apex, thread, state } = await fixture("facts", {
       access: "full", finHarness: "codex", later: new FakeClock().later,
+      heldPullState: (key) => (key === "acme/app#366" ? "merged" : key === "acme/app#367" ? "draft" : undefined),
       heldPulls: (repoRoot, branch) => (asked.push({ repoRoot, branch }), branch === "fix/swipe" ? held : []),
       asks: async (world, conversation) => void await world.agents.report(world.caller(conversation), {
         ...MERGE, decides: "person",
-        artifacts: [...MERGE.artifacts, { kind: "pull-request", ref: "https://git.example.com/acme/app/pull/365" }],
+        artifacts: [...MERGE.artifacts, ...[365, 366, 367].map((number) => ({ kind: "pull-request" as const, ref: `https://git.example.com/acme/app/pull/${number}` }))],
         waitingOn: [{ kind: "pull-request", ref: "#412", until: "checks" }, { kind: "person", what: "merge" }],
       }),
     })
@@ -940,7 +942,7 @@ try {
     assert.equal(strip.waiting, "waiting on #412 checks, the person to merge", "the strip says what it waits on")
     assert.deepEqual(strip.state.kind === "ended" && strip.state.waitingOn, [{ kind: "pull-request", ref: "#412", number: 412, until: "checks" }, { kind: "person", what: "merge" }], "its state carries them typed, the number read from the ref")
     assert.ok(Number.isInteger(strip.idleFor) && strip.idleFor! >= 0, "a finished Fin says how long it's been idle")
-    assert.deepEqual(strip.openPRs, [{ repository: "acme/app", number: 371, url: "https://git.example.com/acme/app/pull/371", state: "open" }, { repository: "acme/app", number: 365, url: "https://git.example.com/acme/app/pull/365", state: "reported" }], "its branch's open one as last read, and the one only its report names")
+    assert.deepEqual(strip.openPRs, [{ repository: "acme/app", number: 371, url: "https://git.example.com/acme/app/pull/371", state: "open" }, { repository: "acme/app", number: 365, url: "https://git.example.com/acme/app/pull/365", state: "reported" }, { repository: "acme/app", number: 367, url: "https://git.example.com/acme/app/pull/367", state: "draft" }], "its branch's open one as last read, those only its report names as last read too, and none merged since")
     assert.deepEqual(asked.at(-1), { repoRoot: "/repo", branch: "fix/swipe" }, "read from its own worktree's branch")
     const sibling = await world.agents.start(apex.caller, { brief: { objective: "Write the docs" }, harness: "claude", name: "docs", clientKey: "docs", cwd: world.root })
     assert.ok(!("refused" in sibling) && sibling.conversation)
@@ -948,7 +950,7 @@ try {
     assert.ok("shiver" in shiver)
     const mate = shiver.shiver.find((each) => each.name === "tests")!
     assert.ok(Number.isInteger(mate.idleFor))
-    assert.equal(mate.openPRs?.length, 2, "its Shiver mates read them too")
+    assert.equal(mate.openPRs?.length, 3, "its Shiver mates read them too")
     const note = world.agents.frontDoor(apex.conversation, {}).join("\n")
     assert.match(note, /- fin:tests · Codex · done; the person decides: Merge #371\? \(Merge · Leave open, recommends Merge\) · waiting on #412 checks, the person to merge · asked:/)
     assert.doesNotMatch(note, /idleFor|openPRs/, "the front door stays short")
