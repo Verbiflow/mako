@@ -40,6 +40,8 @@ export const ReceiptSchema = z.lazy(() => z.object({
    * `stash` is an earlier version's move through a stash.
    */
   moving: z.union([z.object({ id: z.string().uuid() }), z.object({ stash: z.string(), files: z.number() })]).optional(),
+  /** Why a move left the Thread's changes in its source checkout, until one brings them (`WorktreeChangeMoves.finishMove`). */
+  unmoved: z.string().optional(),
   /** What the person changed in the worktree since its agent last heard, in sentences its next turn opens with. */
   untold: z.array(z.string()).optional(),
   /** The branch existed before the Thread: it works on it, and nothing Mako does deletes it. */

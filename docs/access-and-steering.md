@@ -425,6 +425,18 @@ the transcript then rather than at its hour. Each Fin's result woke its Apex alr
 Shiver finished while no host ran. On 2026-12-10 "Waiting for the Shiver · until 7:28 PM" stood under a Shiver whose
 one Fin was done. `test-shiver-wait.ts` (in `test:turn-waits`) holds it.
 
+### No Fin stops without word
+
+A Fin's turn ends in one of three ways: it reported, something Mako knows of will wake it (its own Fins, a wait, its
+move, work its harness left running), or its end is written as its report. What it waits on is looked at again when
+that ends: a move's end is heard through `Agents.moveSettled`, and one that sent the Fin nothing is reported as
+unfinished. A report counts for a turn only if it was made after the turn took up its work (`Agents.saidIn`): a message
+that waited behind the turn that reported done, or was steered in after that report, has an end of its own to say. Until
+then the Fin reads as working or idle, never as done from the earlier report (`ChildThread.tookWorkAt`). What a stopped
+host kept only in memory is read again as the next one starts: a last turn that ended after the Fin's last report, with
+nothing coming, is reported then (`Agents.endUnsaid`). A harness that can't start fails its message before any turn
+began, and that failure is the Fin's report too (`Agents.startFailed`). `npm run test:silent-stops` holds these.
+
 ### Notes and answers to a Fin
 
 A Fin can ask several questions in one turn. The Inbox on the desk and phone and the Shiver show each question
@@ -538,6 +550,31 @@ match says which part: a stale version names the current one, a settled action s
 that returned (`ReportActionMismatchError`, `test-report-custody.ts`). Only a clientKey reused for a different
 disposition is refused as one. A `followUp` on a report that isn't done or failed, or without `action`, says which.
 Dispatch, handoff, deferral and a custodian's result all leave the action pending.
+
+#### Landing without a turn
+
+A source that has read a change and would merge it once GitHub is green says so once: `agents_settle` with
+`{kind: "land", method?}`, from any harness, on full access. The action's target must be a pull request
+(`owner/name#number` or its URL) at its whole head commit. Mako then watches it with every other pull request
+(`PullLandings`, `pull-landings.ts`), merges it by the rules `pull_request_merge` merges by ([git.md](git.md)) at
+exactly that head, and resolves the action. The source isn't woken: its next turn, whoever starts it, says what
+landed, and until then its reminders count the landing instead of listing the action as work.
+
+It goes back to the source at once, with why, whenever it won't land by itself: a check that failed, was cancelled or
+never ran, a requested change, GitHub's refusal, a closed pull request, the merge queue taking it out (with the
+queue's reason and its failed checks), or GitHub unreadable for 15 minutes. **A newer commit always goes back**: it isn't the
+one that was read. So does a new report from the Fin. A base another Thread is landing into isn't a refusal: Mako
+takes its turn when it's free.
+
+GitHub is asked once. `merging` is written before the request, and after it what the pull request then is decides,
+never a second request: merged at that head is landed whatever the answer said, and one still open five minutes later
+goes back as unknown. A host that restarts takes each landing up where it was. The landing is kept as a field beside
+a `pending` disposition (`LandingSchema`), so an older build reads the action as pending.
+
+The Fin's row says "Lands #12 when its checks pass", then "Merging #12" or "#12 is in the merge queue", with Cancel
+always shown, on the phone too. Cancel stops it at once while it waits, takes it out of the merge queue when GitHub
+still allows that, and otherwise says why it's too late. The source hears that the person stopped it. Settling the
+action any other way ends the landing the same way. Tests: `npm run test:pull-landings`, `test-shiver-card.tsx`.
 
 `wait` leaves a Fin that isn't at work out of a wait on other things and waits on the rest, naming the Fin it left
 out (`notWaitedOn`); a wait on such Fins alone is refused, as one that could never end. Its `clientKey` is optional:

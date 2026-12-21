@@ -10,7 +10,7 @@ import { declareThreadScratchMethods } from "./thread-scratch-methods.js"
 import { AppOutputHints } from "./app-output-hints.js"
 import type { BuildSlots } from "./build-slots.js"
 import { sessionAccessTier } from "../contracts/access.js"
-import { closedFinished } from "../contracts/agents.js"
+import { closedFinished, edgeStopped } from "../contracts/agents.js"
 import type { GitHubPerson } from "../contracts/github-person.js"
 import type { PullRequestsAs } from "../contracts/github-authorship.js"
 import type { Git } from "@mako/git"
@@ -78,7 +78,7 @@ import { declareProjectMethods, ProjectFolders } from "./project-folders.js"
 import { makeChatProject, type ChatProjectRequest } from "./chat-projects.js"
 import { declareThreadAppMethods } from "./app-methods.js"
 import { declareProjectSettingsMethods, ProjectSettingsStore, type ProjectSettingsDeps } from "./project-settings.js"
-import { DiffComments, diffCommentTools, forgetGitHubReads, listBranchPulls, listPullHeads, pullRequestTools, registerDiffCommentTools, registerPullRequestTools, type LandBook } from "../git/index.js"
+import { DiffComments, diffCommentTools, forgetGitHubReads, listBranchPulls, listPullHeads, pullRequestTools, registerDiffCommentTools, registerPullRequestTools, type LandBook, type PullRequestTools } from "../git/index.js"
 import type { MakoTools } from "../tools/index.js"
 import type { WorkspaceConversations } from "./conversations.js"
 import type { AgentHost } from "./agent-host.js"
@@ -593,6 +593,8 @@ export interface WorkspaceMovers {
   outputHints: AppOutputHints | undefined
   /** The `mako` server's tools: the Thread's worktree, its app and recipe, its pull request and its diff's comments. */
   agentTools: MakoTools[]
+  /** The pull request tools themselves, for a merge Mako makes for a lead (`PullLandings`). */
+  pulls: PullRequestTools
   /** The comments on each conversation's and folder's diff, which windows read and write (`declareDiffCommentMethods`). */
   diffComments: DiffComments
 }
@@ -653,6 +655,11 @@ export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers 
     worktrees,
     threadOf: (id) => store?.journalPlacement(id)?.thread,
     archived: (id) => deps.lifecycle.controls({ kind: "live", id }).archived,
+    stopped: (id) => {
+      const thread = store?.journalPlacement(id)?.thread
+      const edge = thread ? store?.edges().of(thread) : undefined
+      return edge !== undefined && edgeStopped(edge)
+    },
     archive: (id) => emit({ type: "thread-archives", snapshot: deps.lifecycle.archive({ id: crypto.randomUUID(), target: { kind: "live", id }, archived: true }) }),
     moved: (event) => emit(event),
     launch: deps.launch,
@@ -665,6 +672,7 @@ export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers 
   }
   const moves = new WorkspaceMoves({
     file: join(deps.dataRoot, "workspace-moves.json"),
+    asked: join(deps.dataRoot, "workspace-moves-asked.json"),
     source: (id) => moveSource(live, id),
     companions: (id) => worktreeMoves?.companions(id) ?? [],
     place: (id, cwd) => moveablePlace(git, worktrees, id, worktreeMoves?.project(id) ?? cwd),
@@ -674,8 +682,11 @@ export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers 
     follow: async (id, told, lead, haste) => { await worktreeMove().carry(id, { lead: false, tell: told, after: lead, ...haste && { haste } }) },
     announce: (state) => emit({ type: "workspace-moves", moves: state }),
     tier: (id) => sessionAccessTier(live.session(id)),
-    failed: (id, message) => {
-      hostWarn("moves", "a workspace move failed", { conversation: id, error: message })
+    takeUp: (id, at) => worktreeMove().takeUp(id, at),
+    failed: (id, message, asked) => {
+      hostWarn("moves", "a workspace move failed", { conversation: id, error: message, asked })
+      // Its agent goes on from what it hears; the person's own move is theirs to try again.
+      if (asked) return worktreeMove().stays(id, message).catch((error: Error) => hostWarn("moves", "an agent couldn't be told its move failed", { conversation: id, error: error.message }))
       emit({ type: "notice", level: "error", message: "The Thread didn't move to its own branch; it goes on where it was." })
     },
   })
@@ -763,7 +774,8 @@ export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers 
     deps.jobs.every("trace and measure running thread apps", SAMPLER_UNWATCHED_MS, tick, { needs: [appsRunning] })
   }
   const diffComments = new DiffComments({ root: join(deps.dataRoot, "diff-comments"), emit })
-  return { worktreeMoves, moves, leaves, appTools, sampler, outputHints, diffComments, agentTools: agentTools(deps, moves, leaves, appTools, diffComments) }
+  const { tools, pulls } = agentTools(deps, moves, leaves, appTools, diffComments)
+  return { worktreeMoves, moves, leaves, appTools, sampler, outputHints, diffComments, agentTools: tools, pulls }
 }
 
 /** Where the apps' sampler is kept once made, for the tools made before it. */
@@ -779,7 +791,7 @@ function worktreesChanged(worktrees: Workspaces["worktrees"], emit: (event: Host
   emit({ type: "github-changed" })
 }
 
-function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs, land, pullRequestCredit, pullOpened, variables, hidden }: WorkspaceMoversDeps, moves: WorkspaceMoves, leaves: WorktreeLeaves, appTools: EnvironmentTools | undefined, comments: DiffComments): MakoTools[] {
+function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs, land, pullRequestCredit, pullOpened, variables, hidden }: WorkspaceMoversDeps, moves: WorkspaceMoves, leaves: WorktreeLeaves, appTools: EnvironmentTools | undefined, comments: DiffComments) {
   const { worktrees } = workspaces
   const cwd = (id: string) => live.session(id)?.cwd
   const changed = () => worktreesChanged(worktrees, emit)
@@ -811,13 +823,14 @@ function agentTools({ git, workspaces, live, store, emit, person, pullRequestsAs
     },
   })
   const commented = diffCommentTools({ comments, git, cwd, harness: (id) => live.session(id)?.harness, place })
-  return [
+  const tools: MakoTools[] = [
     (server, conversationId) => registerWorkspaceTools(server, workspace, conversationId),
     ...(appTools ? [(server, conversationId) => registerEnvironmentTools(server, appTools, conversationId)] satisfies MakoTools[] : []),
     (server, conversationId) => registerPullRequestTools(server, pulls, conversationId, (id) => sessionAccessTier(live.session(id)) === "full"),
     (server, conversationId) => registerDiffCommentTools(server, commented, conversationId),
     ...(variables ? [(server, conversationId) => registerVariableTools(server, { onMachine: variables.onMachine, cwd, thread: (id) => store?.journalPlacement(id)?.thread, variables: variables.projects, asks: variables.asks }, conversationId)] satisfies MakoTools[] : []),
   ]
+  return { tools, pulls }
 }
 
 interface WorkspaceMethodsDeps {

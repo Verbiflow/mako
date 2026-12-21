@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { MERGE_METHODS } from "./git-actions.js"
 import { ThreadIdSchema } from "./thread-identity.js"
 
 /** An explicit immutable target, never inferred from report prose or delivery. */
@@ -11,10 +12,37 @@ export const ReportDispositionSchema = z.lazy(() => z.discriminatedUnion("kind",
   z.object({ kind: z.literal("dismiss"), reason: z.string().trim().min(1).max(600) }).strict(),
   z.object({ kind: z.literal("defer"), reason: z.string().trim().min(1).max(600), resume: z.string().trim().min(1).max(600) }).strict(),
   z.object({ kind: z.literal("supersede"), report: z.string().min(1).max(600), reason: z.string().trim().min(1).max(600) }).strict(),
+  /** Mako merges the target's pull request at exactly its version once its checks pass (`LandingSchema`), then resolves it. */
+  z.object({ kind: z.literal("land"), method: z.enum(MERGE_METHODS).optional() }).strict(),
   z.object({ kind: z.literal("dispatch"), to: z.string().min(1).max(200), request: z.string().min(1).max(200) }).strict(),
   z.object({ kind: z.literal("handoff"), to: z.string().min(1).max(200), request: z.string().min(1).max(200) }).strict(),
 ]))
 export type ReportDisposition = z.infer<typeof ReportDispositionSchema>
+
+/**
+ * A pending action Mako is landing for its lead. It stays in the action's own record, beside a disposition older builds
+ * read as pending, so a restart, another build or a second host finds it there. `merging` is written before GitHub is
+ * asked, and nothing is ever asked twice.
+ */
+export const LandingSchema = z.lazy(() => z.object({
+  phase: z.enum([
+    /** Its checks haven't passed yet, or another lander has its base. */
+    "waiting",
+    /** GitHub was asked to merge it. */
+    "merging",
+    /** In its base's merge queue. */
+    "queued",
+    /** It didn't land: `why` is on its way to the lead, whose action it is again. */
+    "returned",
+  ]),
+  method: z.enum(MERGE_METHODS).optional(),
+  /** When the lead asked for it. */
+  since: z.number(),
+  /** When it came to this phase. */
+  at: z.number(),
+  why: z.string().max(1_000).optional(),
+}))
+export type Landing = z.infer<typeof LandingSchema>
 
 /** Follow-through belongs to this report and target, independently of the report outbox. */
 export const ReportActionSchema = z.lazy(() => z.object({
@@ -30,6 +58,7 @@ export const ReportActionSchema = z.lazy(() => z.object({
   at: z.number(),
   updatedAt: z.number(),
   disposition: z.union([z.object({ kind: z.literal("pending") }), ReportDispositionSchema]),
+  landing: LandingSchema.optional(),
 }))
 export type ReportAction = z.infer<typeof ReportActionSchema>
 export interface ReportActionsPage { items: ReportAction[]; total: number; next?: string }

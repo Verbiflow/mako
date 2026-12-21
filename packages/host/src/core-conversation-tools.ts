@@ -202,6 +202,12 @@ export async function openConversationTools({ methods, deviceInventory, publicat
   })
   if (workspaceMovers.outputHints) shell.stopping.register("app output watches", () => workspaceMovers.outputHints!.close())
   late.movers = workspaceMovers
+  // Once its Fins are taken up: an agent whose move a stopped host left hears where it is, and goes on.
+  void opened.resumed.then(() => {
+    if (shell.stopping.signal.aborted) return
+    workspaceMovers.moves.resume()
+    late.threadMoves?.resume()
+  })
   const history = threadHistoryTools({
     saved: async (id, harness) => late.desktopHistory?.reference(id, harness),
     project: {

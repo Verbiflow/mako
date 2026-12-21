@@ -3779,6 +3779,7 @@ export function installMockBridge() {
     },
     pauseAllState: async () => mockPaused,
     agentsFirst: async () => true,
+    agentsLandCancel: async () => ({ stopped: true }),
     liveStopAgent: async (id: string, nativeId: string) => {
       const snapshot = liveSnapshots.get(id)
       const agent = snapshot?.nativeAgents?.agents.find((candidate) => candidate.nativeId === nativeId && candidate.stoppable && (candidate.state.kind === "working" || candidate.state.kind === "waiting"))

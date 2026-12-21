@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { GitHubCliMissing, GitHubReads, GitHubRateLimitError, GitHubRepositoryLookupError, GitHubSignInLocked, githubAnonymous, githubRateLimit, githubResource } from "./github-reads.js"
-import { hostLog } from "../base/host-log.js"
+import { hostLog, hostWarn } from "../base/host-log.js"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
 import { isJsonObject, booleanValue, numberValue, stringValue, objectValue } from "../base/json-values.js"
 import { findExecutable } from "../base/executable.js"
@@ -1331,6 +1331,30 @@ export async function queuePull(cwd: string, number: number, target: QueueTarget
   if (current.entry.queued) return {}
   if (!parsed.success) throw new Error(uncertain)
   throw new Error(await notQueuedWords(cwd, number, target, undefined, runner))
+}
+
+const DEQUEUE_MUTATION = "mutation($id: ID!) { dequeuePullRequest(input: { id: $id }) { mergeQueueEntry { id } } }"
+
+/**
+ * Takes an open pull request out of its base's merge queue. What it comes back with is read after asking, since GitHub
+ * refuses once it's merging the group: `out`, still `queued`, `merged` meanwhile, or `unknown` when it can't be read.
+ */
+export async function unqueuePull(cwd: string, repository: string, number: number, env?: Readonly<Record<string, string>>, runner: GitHubRunner = (at, args) => gh(at, args, env)): Promise<"out" | "queued" | "merged" | "unknown"> {
+  const read = async () => {
+    const value: JsonValue = JSON.parse(await runner(cwd, ["pr", "view", String(number), "--repo", repository, "--json", "id,state"]))
+    return isJsonObject(value) ? { id: stringValue(value.id), state: stringValue(value.state) } : {}
+  }
+  try {
+    const { id, state } = await read()
+    if (state === "MERGED") return "merged"
+    if (id) await runner(cwd, ["api", "graphql", "-f", `id=${id}`, "-f", `query=${DEQUEUE_MUTATION}`]).catch((cause) => { hostWarn("pull-requests", "GitHub kept a pull request in its merge queue", { pull: `${repository}#${number}`, why: ghFailure(cause).message }) })
+    forgetGitHubReads()
+    if ((await read()).state === "MERGED") return "merged"
+    const entry = await readQueueEntry(cwd, repository, number, runner)
+    return entry ? entry.entry.queued ? "queued" : "out" : "unknown"
+  } catch {
+    return "unknown"
+  }
 }
 
 /** Read the current blockers after a refusal. A refusal alone gives no reason to change the branch. */

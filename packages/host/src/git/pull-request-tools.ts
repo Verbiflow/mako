@@ -3,8 +3,9 @@ import { readFile } from "node:fs/promises"
 import { basename, join, relative, resolve, sep } from "node:path"
 import { z } from "zod"
 import { MERGE_METHODS, PULL_REQUEST_WRITING, type MergeMethod } from "../contracts/git-actions.js"
-import { mergePullRequest, namedStatus, openedSentence, openPullRequest, plural, pullRequestReport, rerunFailedChecks, type Landing, type PersonOf, type PullRequestDraft, type PullRequestReport } from "./pull-requests.js"
-import { mergeQueueRequired } from "./github.js"
+import { landPullRequest, mergePullRequest, namedStatus, openedSentence, openPullRequest, plural, pullRequestReport, rerunFailedChecks, type Landing, type PersonOf, type PullRequestDraft, type PullRequestReport } from "./pull-requests.js"
+import { mergeQueueRequired, unqueuePull } from "./github.js"
+import { githubRepository } from "../contracts/projects.js"
 import { landing, LandLeases, type LandBook } from "./land-lease.js"
 import { authorWords, MAKO_GITHUB_APP } from "../contracts/github-person.js"
 import { PULL_REQUESTS_AS, PULL_REQUESTS_FALLBACK_SENTENCE, type PullRequestsAs } from "../contracts/github-authorship.js"
@@ -112,6 +113,21 @@ export interface PullRequestTools {
   open(conversationId: string, draft: PullRequestDraft & { repository?: string }): Promise<string>
   merge(conversationId: string, options?: { method?: MergeMethod; repository?: string; as?: "app" }): Promise<string>
   rerun(conversationId: string, options?: { repository?: string }): Promise<string>
+  /** Lands a pull request by its repository and number, only at `head`, as `lander`'s merge: queued, or merged. */
+  land(pull: LandedPull, head: string, method?: MergeMethod): Promise<{ queued: boolean }>
+  /** Takes one out of its base's merge queue; what came of it, as GitHub says after. */
+  unqueue(pull: LandedPull): Promise<"out" | "queued" | "merged" | "unknown">
+}
+
+/** A pull request landed without a turn (`PullLandings`): whose merge it is, and whose checkouts may be of its repository. */
+export interface LandedPull {
+  /** `owner/name`. */
+  repository: string
+  number: number
+  /** The conversation that said to land it: the base's turn is its. */
+  lander: string
+  /** Conversations whose folders are looked in for a checkout of the repository, in order. */
+  near: readonly string[]
 }
 
 
@@ -203,6 +219,17 @@ export function pullRequestTools(deps: Deps): PullRequestTools {
       ? `Several of this project's repositories have an open pull request; nothing was merged. Pass repository to merge one at a time, the one the others depend on first:\n${lines}`
       : `None of this project's repositories has an open pull request:\n${lines}`)
   }
+  /** A checkout of `repository` among the folders the conversations near it edit in. */
+  const checkoutOf = async ({ repository, near }: LandedPull): Promise<string> => {
+    for (const conversation of near) {
+      const place = await deps.place(conversation).catch(() => undefined)
+      for (const { root } of place?.repositories ?? []) {
+        const remote = githubRepository(await deps.git.output(root, ["remote", "get-url", "origin"]).catch(() => ""))
+        if (remote && `${remote.owner}/${remote.name}`.toLowerCase() === repository.toLowerCase()) return root
+      }
+    }
+    throw new Error(`No checkout of ${repository} is open here to land it from.`)
+  }
   const leases = deps.land ?? new LandLeases(deps.now)
   const landingFor = (conversationId: string, root: string): Landing =>
     landing({ git: deps.git, leases, conversation: conversationId, label: deps.title?.(conversationId) ?? "another Thread", root, queue: mergeQueueRequired })
@@ -247,6 +274,18 @@ export function pullRequestTools(deps: Deps): PullRequestTools {
         : ""
       const fallback = result.author?.as === "person" ? "" : await fallbackNote(conversationId)
       return `${place.repositories.length > 1 ? `${one.name}: ` : ""}${openedSentence(result)}.${fallback}${left}`
+    },
+    async land(pull, head, method) {
+      const root = await checkoutOf(pull)
+      const turn = landing({ git: deps.git, leases, conversation: pull.lander, label: deps.title?.(pull.lander) ?? "another Thread", root, tip: head, queue: mergeQueueRequired })
+      const landed = await landPullRequest(root, { number: pull.number, head, ...(method && { method }) }, turn, deps.person)
+      deps.changed()
+      return landed
+    },
+    async unqueue(pull) {
+      const left = await unqueuePull(await checkoutOf(pull), pull.repository, pull.number)
+      deps.changed()
+      return left
     },
     async merge(conversationId, { method, repository, as } = {}) {
       const place = await deps.place(conversationId)

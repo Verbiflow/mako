@@ -39,6 +39,7 @@ export const HOST_CHANNELS = [
   "mako:agents-direct",
   "mako:agents-first",
   "mako:agents-go-back",
+  "mako:agents-land-cancel",
   "mako:agents-limit-places",
   "mako:agents-link",
   "mako:agents-list",

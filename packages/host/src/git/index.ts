@@ -32,9 +32,9 @@ export { ghAnswer, GitHubRateLimitError, LIMIT_CHECK_EVERY_MS, type GitHubAnswer
 export { discoverRepositories, MAX_PROJECT_REPOSITORIES, projectRepositories } from "./repository-discovery.js"
 export { checkoutStatuses, type CheckoutStatuses } from "./checkout-status.js"
 export { editPull, forgetGitHubReads, githubApi, openPullsFrom, githubStatus, listBranchPulls, listPullHeads, readPull, PullReadError, RequiredChecks, type GitHubRunner, type PullTarget } from "./github.js"
-export { machinePullRequestsAs, pullRequestTools, registerPullRequestTools, type PullRequestTools, type ReachableRepository, type RepositoryPlace } from "./pull-request-tools.js"
+export { machinePullRequestsAs, pullRequestTools, registerPullRequestTools, type LandedPull, type PullRequestTools, type ReachableRepository, type RepositoryPlace } from "./pull-request-tools.js"
 export { DiffComments, DiffCommentMissing, declareDiffCommentMethods, diffCommentTools, registerDiffCommentTools, type DiffCommentTools } from "./diff-comments.js"
-export { AccountLandLeases, LandLeases, type LandAccount, type LandBook } from "./land-lease.js"
+export { AccountLandLeases, LandLeases, LandWaitError, type LandAccount, type LandBook } from "./land-lease.js"
 export { githubIssueSource, readIssue } from "./github-issues.js"
 export { registerIssueTools, type IssueToolDeps } from "./issue-tools.js"
 
