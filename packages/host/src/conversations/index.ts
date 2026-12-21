@@ -807,6 +807,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       accountContinuation: (harness) => host.liveDrivers.get(harness)?.accountContinuation,
       runOut: () => deps.finDefaults?.reading().onRunOut ?? "ask",
       harnessOrder: personHarnessOrder,
+      exiting: () => deps.admission.closed || deps.stopping?.() === true,
       ...(deps.lent && { lent: deps.lent }),
       ...(deps.finCapacity && {
         finLimit: () => deps.finCapacity!.atOnce(),

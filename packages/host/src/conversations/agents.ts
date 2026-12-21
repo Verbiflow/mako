@@ -549,6 +549,8 @@ export interface AgentsDeps {
   /** When a plan runs out mid-work (`RunOut`, Settings › Models); absent, ask. */
   runOut?(): RunOut
   budget?: Partial<TreeBudget>
+  /** The host is closing its conversations to quit, restart or update: what waits is the next host's to start. */
+  exiting?(): boolean
   /** How many of the person's Fins run at once on this device, every tree's: its capacity or their own number (`FinCapacity`); `FIN_LIMIT` without it. */
   finLimit?(): number
   /** While `finLimit` is below what this device's hardware gives, that number and why (`FinCapacity.lowered`), for a refused start's words. */
@@ -6379,8 +6381,9 @@ export class Agents implements AgentOperations, ConversationChildren {
    */
   private async drain(): Promise<void> {
     const store = this.store()
-    // Nothing waiting goes until the places the last host left are counted (`resume`).
-    if (!store || this.stopped || !this.starts.isRecovered) return
+    // Nothing waiting goes until the places the last host left are counted (`resume`), nor as this one goes: each Fin it
+    // closes frees a place, and a start taken then was cut before its brief, or lost its line as refused.
+    if (!store || this.stopped || !this.starts.isRecovered || this.deps.exiting?.()) return
     // An end during a drain is looked at by another, after it: a Fin that was to start after it doesn't wait for the watch.
     if (this.draining) return void (this.drainAgain = true)
     this.draining = true
