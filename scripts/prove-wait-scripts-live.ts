@@ -9,7 +9,6 @@ import { parseArgs } from "node:util"
 import { createServer } from "vite"
 import { z } from "zod"
 import { accessModeId } from "@mako/host/contracts/access"
-import { DeskClients } from "@mako/host/base/desk-clients"
 import type { JsonObject } from "@mako/host/contracts/json"
 import { invokeRuntime } from "@mako/host/transport/connection"
 import { webHostProxy } from "../electron/web-dev-proxy.mjs"
@@ -127,7 +126,7 @@ for (const harness of harnesses) {
     host = startBenchHost({ dataRoot: join(folder, "data"), env: { ...home.env, MAKO_SECRET_KEY_FILE: join(folder, "secret-key") } })
     await benchHostReady(host)
     if (values.desk) {
-      desk = await createServer({ cacheDir: join(folder, "vite"), envFile: false, plugins: [webHostProxy(host.socket, { clients: new DeskClients() })], root: process.cwd(), logLevel: "error",
+      desk = await createServer({ cacheDir: join(folder, "vite"), envFile: false, plugins: [webHostProxy(host.socket)], root: process.cwd(), logLevel: "error",
         define: { "import.meta.env.MAKO_MANUAL_RELOAD": "true", "import.meta.env.MAKO_SHARED_RUNTIME": "true", "import.meta.env.MAKO_CLIENT_PROFILE": JSON.stringify("proof"), "import.meta.env.MAKO_SOURCE_ROOT": JSON.stringify(process.cwd()) },
         server: { host: "127.0.0.1", port: Number(values.desk), strictPort: true } })
       await desk.listen()
@@ -135,9 +134,9 @@ for (const harness of harnesses) {
     }
     const client = randomUUID()
     const call = (channel: string, ...args: unknown[]) => invokeRuntime(host!.socket, client, channel, args, 1, { timeoutMs: 120_000 })
-    const start = async (mode: string, text: string) => {
+    const start = async (mode: string, title: string, text: string) => {
       const id = randomUUID()
-      await call("mako:live-start", harness, project, { conversationId: id, modeId: mode, title: "Wait on the build", initialRequest: { id: randomUUID(), text, attachments: [] } })
+      await call("mako:live-start", harness, project, { conversationId: id, modeId: mode, title, initialRequest: { id: randomUUID(), text, attachments: [] } })
       return id
     }
     const snapshot = async (id: string) => SnapshotSchema.parse(await call("mako:live-snapshot", id))
@@ -149,7 +148,7 @@ for (const harness of harnesses) {
       }
     }
     await call("mako:open-tab", { cwd: project })
-    const thread = await start(FULL.get(harness) ?? accessModeId("full"), "Build it, then tell me once it's deployed. WAIT-ON-THE-BUILD")
+    const thread = await start(FULL.get(harness) ?? accessModeId("full"), "Wait on the build", "Build it, then tell me once it's deployed. WAIT-ON-THE-BUILD")
     await line(thread, "Waiting for the build")
     const told = await hears('the wait "Waiting for the build" is over', "that the build ended")
     assert.ok(heard.some(({ text }) => /finished, exit 0, after /.test(text) && text.includes("built 339 modules")), "with its code and output")
@@ -159,7 +158,7 @@ for (const harness of harnesses) {
     const deployed = Date.now()
     writeFileSync(join(project, "deployed"), "")
     row.conditionMs = await hears('the wait "Waiting for the deploy" is over', "that it's deployed") - deployed
-    const asks = await start(ASKS.get(harness) ?? accessModeId("ask"), "Migrate it. WAIT-WITH-LEAVE")
+    const asks = await start(ASKS.get(harness) ?? accessModeId("ask"), "Migrate the data", "Migrate it. WAIT-WITH-LEAVE")
     const ask = await (async () => {
       for (const deadline = Date.now() + 60_000; ; await pause(100)) {
         const { control, permissions } = await snapshot(asks)
