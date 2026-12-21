@@ -263,15 +263,15 @@ export function openSessions({ methods, views, records, unknown, streams, catalo
         fins: (conversation) => listedFins(late.conversations?.agents?.roster(conversation)),
       })
     },
-    // What `shown` reads, as objects a change replaces: its conversation's state and requests, its tree's asks and its Fins.
+    // What `shown` reads of the conversation itself, as objects a change replaces. Its tree's edges, asks and Fins are
+    // left out: they wait at most the same FINS_COALESCE_MS its Fins do, and asking the store for them at every batch
+    // cost what the readings saved.
     shownInputs: (id) => {
       const live = late.conversations?.live
       const session = live?.session(id)
       if (!live || !session) return undefined
       const held = live.held(id)
-      const store = threads.store
-      return [session.status, session.title, held?.requests, held?.control, held?.permissions, held?.nativeAgents, live.workOf(id)?.status,
-        store?.edges(), store?.asksStamp(), late.conversations?.agents?.roster(id)]
+      return [session.status, session.title, held?.requests, held?.control, held?.permissions, held?.nativeAgents, live.workOf(id)?.status]
     },
     // Changes and reconcile deadlines report on the link this host serves then: a Mac's account link, or a cloud
     // machine's runtime link.

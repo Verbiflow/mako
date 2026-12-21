@@ -244,10 +244,11 @@ conversations?.live`) rather than a domain importing another's files.
   and a roster takes the one entry that moved. A Fin's batch that moved only
   its progress (text, a tool's output) works its entry out once per
   `PROGRESS_MS` (250 ms), and the session report reads a conversation's row
-  once per `FINS_COALESCE_MS` while its state, requests, control, permissions,
-  roster, edges and asks stand: any of those moving is another object, read at
-  once. Both had run for every batch, to find the same, about 3 s and 2 s of a
-  working bench's 36. `npm run test:flush-costs`
+  once per `FINS_COALESCE_MS` while its own state, requests, control,
+  permissions and roster stand: any of those moving is another object, handled
+  at once. Both had run for every batch, to find the same. The report's check
+  asks the store nothing: a check that read the tree's edges and roster at
+  every batch cost what it saved. `npm run test:flush-costs`
   holds each to what must change it at once and what must not;
   `bench:host-load --scale person --record` says where the thread's time
   went by source (`host-load-sources.ts`), and `npm run bench:host-person`

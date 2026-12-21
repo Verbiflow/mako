@@ -1832,7 +1832,7 @@ export class SessionPublisher {
    * Whether `conversation`'s batch left what its row is read from as the last reading found it, within
    * `FINS_COALESCE_MS` of that reading: then one reading follows once that time is up, for every such batch meanwhile.
    * A conversation streaming read its row, its tree's asks and its Fins for each batch, to find them as they were; its
-   * state, requests, control, roster or tree moving is read at once. Paced by the wall clock, which a test's clock
+   * own state, requests, control, permissions or roster moving is read at once. Paced by the wall clock, which a test's clock
    * standing still doesn't stop.
    */
   #shownPaced(conversation: string): boolean {
