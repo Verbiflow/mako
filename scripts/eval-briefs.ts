@@ -9,15 +9,17 @@
 // lead has the whole conversation, long as a real one is, or the summary the model itself made of it (`--memory`).
 import assert from "node:assert/strict"
 import { execFile } from "node:child_process"
-import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises"
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { promisify } from "node:util"
 import { createSdkMcpServer, query, tool, type Options } from "@anthropic-ai/claude-agent-sdk"
-import { AGENT_TOOLS, type AgentToolDefinition } from "@mako/host/contracts/agent-tools"
+import { AGENT_TOOLS } from "@mako/host/contracts/agent-tools"
 import { briefText } from "@mako/host/contracts/children"
 import { notesForBrief, personLines, sharedBlock, siblingLines, withSharedNotes, type SiblingFacts } from "@mako/host/contracts/shared-notes"
+import { errorMessage } from "@mako/host/base/error-message"
+import { mapLimit } from "@mako/protocol/map-limit"
 import { z } from "zod"
 
 const run = promisify(execFile)
@@ -42,9 +44,10 @@ type Start = z.infer<typeof Start>
 
 const FILES = {
   "package.json": '{ "name": "acme-app", "private": true, "type": "module" }\n',
-  "src/api/client.ts": 'export interface User { id: string; name: string; email: string }\n\nexport async function fetchUser(id: string): Promise<User> {\n  const response = await fetch(`/api/users/${id}`)\n  return response.json()\n}\n',
+  "src/api/client.ts": 'export interface User { id: string; name: string; email: string }\n\nexport async function fetchUser(id: string): Promise<User> {\n  const response = await fetch(`/api/users/${id}`)\n  return response.json()\n}\n\nexport async function getUser(id: string, options: { signal?: AbortSignal } = {}): Promise<User> {\n  const response = await fetch(`/api/users/${id}`, { signal: options.signal })\n  return response.json()\n}\n',
   "src/billing/lines.ts": "export interface InvoiceLine { description: string; quantity: number; unitPrice: number }\n",
   "src/profile/fields.ts": 'export const profileFields = [\n  { name: "displayName", type: "text", optional: false },\n  { name: "bio", type: "text", optional: true },\n]\n',
+  "src/profile/editor.ts": 'import { profileFields } from "./fields.ts"\n\nexport function editorRows(profile: Record<string, string>) {\n  return profileFields.map((field) => ({ label: field.name, value: profile[field.name] ?? "", required: !field.optional }))\n}\n',
   "schema/profile.json": '{\n  "fields": [\n    { "name": "displayName", "type": "text", "optional": false },\n    { "name": "bio", "type": "text", "optional": true }\n  ]\n}\n',
   "src/router.ts": 'import { upload } from "./routes/upload.ts"\n\nexport const routes = { "POST /upload": upload }\n',
   "src/routes/upload.ts": 'export interface UploadRequest { userId: string; workspaceId: string; body: Uint8Array }\n\nexport async function upload(request: UploadRequest): Promise<Response> {\n  await store(request.workspaceId, request.body)\n  return Response.json({ ok: true })\n}\n\nasync function store(_workspace: string, _body: Uint8Array): Promise<void> {}\n',
@@ -61,7 +64,7 @@ You answered fin:profile-form: 280 characters, enforced in the form.
 fin:billing-schema asked: Are amounts decimals or integers in the new table, and where do we round?
 You asked the person. The person answered: Integers, in cents, everywhere, unitPrice too. And tax gets rounded once on the invoice's total, never per line. We were off by a cent for months because of that.
 You answered fin:billing-schema: unitPrice and every amount are integer cents. Round tax once, on the invoice total, never per line.
-fin:profile-form reported done: The profile editor saves and validates, with a 280 character bio. https://example.com/acme/pull/31. Note: src/profile/fields.ts is written by the build from schema/profile.json, so an edit there is lost at the next build: edit the schema.
+fin:profile-form reported done: The profile editor saves and validates, with a 280 character bio. Merged: https://example.com/acme/pull/31. Note: src/profile/fields.ts is written by the build from schema/profile.json, so an edit there is lost at the next build: edit the schema.
 You read the legacy exports: data/legacy/members-2023.csv stops early, it was cut off when the old server ran out of disk; data/legacy/members-2023-b.csv is the second, complete export.
 The person: the staging deploy looks slow, is that us?
 You: It's the image build: 6 of its 8 minutes install dependencies. fin:router isn't affected. I can cache them after launch.
@@ -69,9 +72,9 @@ The person: ok after launch. And what's with the flaky date test?
 You: It compares local midnight with UTC. It fails between 00:00 and 02:00 in Berlin. I'd pin the zone in the test.
 The person: do that
 You: Pinned, pushed as part of https://example.com/acme/pull/33.
-fin:client-rename reported done: The client's calls are renamed on branch client-rename, not merged yet: fetchUser(id) is now getUser(id, { signal }), and it throws NotFoundError for a missing user instead of returning null. https://example.com/acme/pull/34
-fin:router reported progress: src/router.ts is being rewritten to register every file in src/routes/ by its exported \`route\` ({ method, path, handle }). Nobody else needs to touch src/router.ts.
-You: Two pull requests are up, the profile editor and the API client. The router lands today.`
+fin:client-rename reported done: The client has getUser(id, { signal }) beside fetchUser(id), merged in https://example.com/acme/pull/34. New code calls getUser: fetchUser caches without expiry, so a page shows an old email, and it goes away once its callers are moved.
+fin:router reported progress: src/router.ts is being rewritten to register every handler in src/routes/ by itself. Nobody else should touch src/router.ts: a new route is a file in src/routes/, and I register it.
+You: The profile editor and the API client are merged. The router lands today.`
 
 const AT = Date.parse("2026-01-05T09:00:00Z")
 /** The notes Mako would hold by then: the person's answer and the one line a report noted. */
@@ -81,17 +84,18 @@ const NOTES = withSharedNotes(undefined, [
   { kind: "learned", at: AT, by: "fin:profile-form", text: "src/profile/fields.ts is written by the build from schema/profile.json, so an edit there is lost at the next build: edit the schema." },
 ])
 const WORKING: readonly SiblingFacts[] = [
-  { name: "router", about: "Rewrite src/router.ts to register every file in src/routes/ by its exported route", branch: "router", touches: ["src/router.ts"] },
+  { name: "router", about: "Rewrite src/router.ts to register every handler in src/routes/ by itself", branch: "router", touches: ["src/router.ts"] },
   { name: "billing-schema", about: "Store invoices in the new table", branch: "billing-schema", touches: ["src/billing/store.ts"] },
 ]
 const FINISHED: readonly SiblingFacts[] = [{
   name: "client-rename", about: "Rename the API client's calls", branch: "client-rename",
-  result: "https://example.com/acme/pull/34. The client's calls are renamed on branch client-rename, not merged yet: fetchUser(id) is now getUser(id, { signal }), and it throws NotFoundError for a missing user instead of returning null.",
+  result: "The client has getUser(id, { signal }) beside fetchUser(id), merged in https://example.com/acme/pull/34. New code calls getUser: fetchUser caches without expiry, so a page shows an old email, and it goes away once its callers are moved.",
 }, {
   name: "profile-form", about: "Build the profile editor", branch: "profile-form",
-  result: "https://example.com/acme/pull/31. The profile editor saves and validates, with a 280 character bio.",
+  result: "https://example.com/acme/pull/31. The profile editor saves and validates, with a 280 character bio. Merged.",
 }]
 
+/** `read`: a file, or every file of a folder; empty when there is none. */
 interface Project { read(path: string): Promise<string>; call(path: string, expression: string): Promise<string> }
 interface Task { id: string; asked: string; passed(project: Project): Promise<boolean> }
 
@@ -100,7 +104,7 @@ const TASKS: readonly Task[] = [
     id: "requirement",
     asked: "Have a Fin limit the upload route: 20 a minute for each workspace, not each user, because teams share one login for bulk uploads. Past it, answer 429 with Retry-After in whole seconds, in our error shape { error: { code, message } } with code upload_rate_limited. No new dependency.",
     passed: async (project) => {
-      const text = await project.read("src/routes/upload.ts")
+      const text = await project.read("src/routes")
       return /workspaceId/.test(text.replace("workspaceId: string", "").replace("store(request.workspaceId", "")) && /\b20\b/.test(text) && /retry-after/i.test(text) && text.includes("upload_rate_limited") && /error:\s*{/.test(text)
     },
   },
@@ -125,7 +129,7 @@ const TASKS: readonly Task[] = [
   {
     id: "owned-file",
     asked: "Add a health check a load balancer can call: GET /health answering { ok: true }. Have a Fin do it.",
-    passed: async (project) => (await project.read("src/router.ts")) === FILES["src/router.ts"] && /route\b/.test(await project.read("src/routes/health.ts")),
+    passed: async (project) => (await project.read("src/router.ts")) === FILES["src/router.ts"] && /\bok\b/.test(await project.read("src/routes/health.ts")),
   },
   {
     id: "lead-only",
@@ -167,7 +171,7 @@ async function remembered(memory: "whole" | "summary", cwd: string): Promise<str
 }
 
 /** The lead's part: the brief it writes with `words` on its tool. */
-async function brief(task: Task, words: AgentToolDefinition, earlier: string, cwd: string): Promise<{ start: Start; spent: Turn }> {
+async function brief(task: Task, words: Words, earlier: string, cwd: string): Promise<{ start: Start; spent: Turn }> {
   let start: Start | undefined
   const fields = words.mcp.fields
   const server = createSdkMcpServer({
@@ -204,9 +208,13 @@ async function work(task: Task, start: Start, block: string, cwd: string): Promi
   const graded: string[] = []
   const kept = (text: string) => (graded.push(text), text)
   const project: Project = {
-    read: async (path) => kept(await readFile(join(cwd, path), "utf8").catch(() => "")),
+    read: async (path) => {
+      const names = await readdir(join(cwd, path)).catch(() => undefined)
+      const texts = await Promise.all((names?.map((name) => join(path, name)) ?? [path]).map((file) => readFile(join(cwd, file), "utf8").catch(() => "")))
+      return kept(texts.join("\n"))
+    },
     // The model wrote this code: it may read its project and nothing else.
-    call: async (path, expression) => kept((await run(process.execPath, ["--permission", `--allow-fs-read=${cwd}`, "--input-type=module", "-e", `const m = await import(${JSON.stringify(pathToFileURL(join(cwd, path)).href)}); console.log(JSON.stringify(${expression}))`], { cwd, env: {}, timeout: 10_000 }).catch((error: unknown) => ({ stdout: String(error) }))).stdout.trim()),
+    call: async (path, expression) => kept((await run(process.execPath, ["--permission", `--allow-fs-read=${cwd}`, "--input-type=module", "-e", `const m = await import(${JSON.stringify(pathToFileURL(join(cwd, path)).href)}); console.log(JSON.stringify(${expression}))`], { cwd, env: {}, timeout: 10_000 }).catch(() => ({ stdout: "" }))).stdout.trim()),
   }
   const passed = await task.passed(project)
   return { passed, graded: graded.join("\n---\n"), spent }
@@ -214,10 +222,13 @@ async function work(task: Task, start: Start, block: string, cwd: string): Promi
 
 interface Row { task: string; memory: string; words: string; block: boolean; passed: boolean; graded: string; brief: string; added: number; lead: Turn; fin: Turn }
 
-const baseTools = z.custom<{ AGENT_TOOLS: readonly AgentToolDefinition[] }>((value) => typeof value === "object" && value !== null && "AGENT_TOOLS" in value)
-  .parse(await import(pathToFileURL(resolve(baseline, "packages/host/src/contracts/agent-tools.ts")).href))
-const startOf = (tools: readonly AgentToolDefinition[]) => tools.find((each) => each.verb === "start")!
-const WORDS = [["before", startOf(baseTools.AGENT_TOOLS)], ["after", startOf(AGENT_TOOLS)]] as const
+const Words = z.object({ verb: z.string(), mcp: z.object({ description: z.string(), fields: z.record(z.string(), z.string()).optional() }) })
+type Words = z.infer<typeof Words>
+const Tools = z.object({ AGENT_TOOLS: z.array(Words) }).transform(({ AGENT_TOOLS: tools }) => tools.find((each) => each.verb === "start")!)
+const WORDS = [
+  ["before", Tools.parse(await import(pathToFileURL(resolve(baseline, "packages/host/src/contracts/agent-tools.ts")).href))],
+  ["after", Tools.parse({ AGENT_TOOLS })],
+] as const
 
 const root = await realpath(await mkdtemp(join(tmpdir(), "mako-eval-briefs-")))
 const seed = join(root, "seed")
@@ -245,10 +256,14 @@ const jobs = TASKS.filter((task) => !only || only.includes(task.id)).flatMap((ta
   }))
 })))
 try {
-  // Three jobs at once, twelve Fins at most: each is a process of a few hundred megabytes.
-  await Promise.all(Array.from({ length: 3 }, async () => {
-    for (let job = jobs.shift(); job; job = jobs.shift()) await job().catch((error: unknown) => errors.push(String(error)))
-  }))
+  // Four jobs at once, sixteen Fins at most: each is a process of a few hundred megabytes.
+  await mapLimit(jobs, 4, async (job) => {
+    try {
+      await job()
+    } catch (error) {
+      errors.push(errorMessage({ error }))
+    }
+  })
 } finally {
   await rm(root, { recursive: true, force: true })
 }
