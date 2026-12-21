@@ -98,6 +98,7 @@ import { PlacedCheckouts } from "./placed-checkouts.js"
 import { cloneableRemote, PlaceCheckoutInputSchema, type FolderSource, type PlaceCheckout, type PlaceCheckoutInput } from "../contracts/place-checkout.js"
 import { folderSource } from "./folder-source.js"
 import { PlaceReachInputSchema, type DeviceMoveCheck, type PlaceReach, type PlaceReachInput } from "../contracts/device-move-check.js"
+import { ContextRoom } from "./context-room.js"
 import { LeadNotes } from "./lead-notes.js"
 import { captureFinSource, instructionEdits, verifyFinSource } from "./fin-source.js"
 import type { AgentCaller, AgentRefused, AgentsDirectInput, AgentsRespondInput, AgentsRedirectInput } from "../contracts/agents.js"
@@ -543,8 +544,10 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     ? watchWarmProviders({ jobs: deps.jobs, capacity: { warm: capacity.warm.bind(capacity), look: capacity.look.bind(capacity), subscribeMemoryPressure: capacity.subscribeMemoryPressure.bind(capacity) }, live: () => live })
     : undefined
   let suggestions: PromptSuggestions | undefined
+  const contextRoom = new ContextRoom(join(dataRoot, "compaction-points.json"))
   const live: LiveConversations = new LiveConversations({
     listed,
+    contextRoom,
     ...warmProviders,
     ...keepAccountsFresh({ jobs: deps.jobs, accounts: host.accounts, live: () => live }),
     agents: () => agents,
@@ -900,6 +903,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       ...(deps.account && !deps.machineNotices && { deviceMoves: DEVICE_MOVES_VERSION }),
       instructionEdits: (folder) => instructionEdits(deps.git, folder),
       notes: new LeadNotes(environment.userRoot),
+      contextRoom,
       threadData: (thread) => ThreadIdSchema.safeParse(thread).success ? workspaces.threadData?.path(ThreadIdSchema.parse(thread)) : undefined,
       // Cloud Fins, through the account a device is signed in to (a proof host's own account first), or on a cloud
       // machine through the account on the machine's credential: a Fin there with no room for it goes to a machine of

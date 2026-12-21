@@ -712,8 +712,8 @@ export interface AgentsStatus {
   more?: number
   spend: StatusSpend
   harnesses: StatusHarness[]
-  /** This Apex's own context: tokens in its window, of how many, and the percent left. */
-  context?: { used: number; size: number; left: number }
+  /** This Apex's own context: its tokens, and where its harness compacts with the percent left before then, once Mako has seen it. */
+  context?: { used: number; compactsAt?: number; left?: number }
   next?: string
 }
 export type AgentsStatusResult = AgentsStatus | AgentRefused
@@ -947,6 +947,12 @@ export function frontDoorNote(fins: readonly FrontDoorChild[], now: number, incl
     ...(unchanged.length ? [`Unchanged since the last note (${ago(seenAt!, now)}): ${named.join(", ")}${unchanged.length > named.length ? ` and ${unchanged.length - named.length} more` : ""} (agents_list has each).`] : []),
     ...(includeGuidance ? FRONT_DOOR_GUIDANCE : []),
   ]
+}
+
+/** What a Thread hears once near its harness's next compaction (`left` tokens before it), and after one (`contextNote`). */
+export function contextLine(left?: number): string {
+  const head = left === undefined ? "Your harness just compacted your context: what you worked out before it is now a summary." : `Your harness compacts your context in about ${Math.max(1, Math.round(left / 1000))}k tokens.`
+  return `${head} Give new work that stands alone to a ${FIN_WORD}, with what's decided in its brief.`
 }
 
 function frontDoorLine(fin: FrontDoorChild, now: number): string {

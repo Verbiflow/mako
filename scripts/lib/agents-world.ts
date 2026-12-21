@@ -28,6 +28,7 @@ import { NO_NATIVE_PROMPT_IDENTITY } from "@mako/host/contracts/native-prompt-id
 import type { ProcessReads } from "@mako/host/conversations/agent-runs"
 import { Agents, ROOM_WATCH_JOB, type AgentsDeps } from "@mako/host/conversations/agents"
 import { Apexes } from "@mako/host/conversations/apexes"
+import { ContextRoom } from "@mako/host/conversations/context-room"
 import { LeadNotes } from "@mako/host/conversations/lead-notes"
 import { withoutShared } from "@mako/host/contracts/shared-notes"
 import { continueOn, type ContinueOn } from "@mako/host/conversations/continue-on"
@@ -361,6 +362,7 @@ export interface Heard {
  */
 export class AgentsWorld {
   readonly root: string
+  readonly contextRoom: ContextRoom
   readonly options: WorldOptions
   /** Every prompt a driver was sent, in order: a turn lost or run twice shows here. */
   readonly prompts: { conversation: string; harness: string; text: string; at: number; settings?: SessionSettings }[] = []
@@ -399,6 +401,7 @@ export class AgentsWorld {
 
   constructor(options: WorldOptions) {
     this.root = options.root
+    this.contextRoom = new ContextRoom(join(this.root, "compaction-points.json"))
     this.options = options
     // A world opened on a store a host left (a test's next process after a kill) is a host after another, as `restart` is.
     this.restartedSinceSettle = existsSync(join(options.root, "threads.sqlite"))
@@ -417,6 +420,7 @@ export class AgentsWorld {
       return [harness, admission ? withExecutionAdmission(driver, admission) : driver]
     }))
     const live = new LiveConversations({
+      contextRoom: this.contextRoom,
       ...(this.options.stopping && { stopping: this.options.stopping }),
       ...(this.options.ownerCheck && { ownerCheck: this.options.ownerCheck }),
       workMoved: (conversation) => this.options.workMoved?.(conversation),
@@ -575,6 +579,7 @@ export class AgentsWorld {
       ...(this.options.price && { price: this.options.price }),
       archived: (conversation) => this.archived.has(conversation),
       notes: new LeadNotes(join(this.root, "user")),
+      contextRoom: this.contextRoom,
     }
     const agents = new Agents(deps)
     this.agents = agents

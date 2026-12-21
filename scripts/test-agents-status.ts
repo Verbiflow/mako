@@ -78,7 +78,7 @@ const large: StatusFacts = {
     ],
     byRole: [{ role: "worker", fins: 117, usd: 29, tokens: 2_320_900 }, { role: "apex", fins: 1, usd: 0.5, tokens: 10_000 }],
   },
-  context: { used: 95_000, size: 200_000 },
+  context: { used: 95_000, compactsAt: 160_000, left: 41 },
 }
 const small: StatusFacts = {
   fins: [
@@ -136,7 +136,7 @@ for (const role of AGENT_TOOL_ROLES) {
     assert.doesNotMatch(compact, /Previous checks|byRole|"prs"|Extra high/)
     assert.deepEqual(answer.actions, large.actions)
     assert.deepEqual(answer.room, large.room)
-    assert.deepEqual(answer.context, { ...large.context, left: 53 })
+    assert.deepEqual(answer.context, large.context)
     assert.deepEqual(answer.harnesses, large.harnesses.map(({ account: _account, ...room }) => room))
     assert.deepEqual(answer.spend, { models: large.spend.models, threads: 118, unread: 5, usd: 29.5, basis: "API prices, excludes billed units" })
     assert.deepEqual(JSON.parse(full), { ...answers.full, harnesses: answer.harnesses })
@@ -506,7 +506,7 @@ try {
   assert.deepEqual([claudeRoom.left, claudeRoom.window, claudeRoom.route, claudeRoom.account], [38, "5h", "subscription", "me@example.com"])
   assert.equal(status.harnesses.find((each) => each.harness === "codex")?.working, 2, "two Fins at work on Codex")
   assert.equal(claudeRoom.working, 0, "the one waiting out Claude's limit isn't at work")
-  assert.deepEqual(status.context, { used: 50_000, size: 200_000, left: 75 }, "the Apex's own context")
+  assert.deepEqual(status.context, { used: 50_000 }, "the Apex's own context, with no word of what's left before a compaction nobody has seen")
   assert.ok(status.next, "Fins at work: their reports wake it")
 
   // The composer meter's popover reads the same spend for the Apex's Thread: by model as agents_status sums it, by Fin.

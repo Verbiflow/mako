@@ -1,6 +1,6 @@
 import { carriedUsage } from "../harnesses/index.js"
 import { limitKind } from "../contracts/limit-cooldown.js"
-import type { LiveBatch, LiveDriverEvent, LiveRequest } from "../contracts/live-conversations.js"
+import type { LiveBatch, LiveDriverEvent, LiveRequest, LiveSnapshot } from "../contracts/live-conversations.js"
 import { GoalObservationSchema } from "../contracts/live-goals.js"
 import { CONTEXT_COMPACTED, type NativeActivity, type NativeActivityObservation } from "../contracts/native-activity.js"
 import { disconnectNativeAgents, endWithTurns, isActiveNativeAgent, NativeAgentObservationSchema, observeNativeAgent, type TurnEnd } from "../contracts/native-agents.js"
@@ -54,6 +54,15 @@ function unheardDigest(request: LiveRequest): boolean {
 function unheardFolded(request: LiveRequest, requests: readonly LiveRequest[]): boolean {
   return request.digest !== undefined && !request.digest.heard && request.joinedInto !== undefined &&
     requests.some((carrier) => carrier.id === request.joinedInto && carrier.status === "dispatching")
+}
+
+/** When the person last asked for a compaction, from Mako's own button or as a message that is the harness's command. */
+function compactionAskedAt({ control, requests }: LiveSnapshot): number | undefined {
+  const asked: number[] = [
+    ...(control?.actions ?? []).flatMap((action) => action.input.kind === "compact" ? [action.createdAt] : []),
+    ...requests.flatMap((request) => /^\/compact\b/.test(request.text) ? [request.dispatchedAt ?? request.createdAt ?? 0] : []),
+  ]
+  return asked.length ? Math.max(...asked) : undefined
 }
 
 /** What drivers report, taken into the conversation each binding belongs to. */
@@ -183,6 +192,7 @@ export class LiveEvents {
       dependencies.agents?.()?.active?.(id)
     }
     if (event.type === "live-session") {
+      if (!replaying) dependencies.contextRoom?.observe(id, event.session, () => compactionAskedAt(resident.snapshot))
       const previousStatus = resident.snapshot.session.status
       const usageBefore = usageMark(resident.snapshot.session.usage)
       const finishedRequest = resident.snapshot.requests.find(
@@ -328,6 +338,7 @@ export class LiveEvents {
         resident.snapshot = { ...resident.snapshot, ...turnSpendAt(resident.snapshot, bindingId, { ended: false, ownTurn: false, gone }) }
     } else if (event.type === "live-rewound") {
       this.forgotNote(resident)
+      dependencies.contextRoom?.forget(id)
       this.access.nativeRewound(resident, event.run)
     } else if (event.type === "live-goal") {
       this.access.goalObserved(resident, event.goal === null ? null : GoalObservationSchema.parse(event.goal))
