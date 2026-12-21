@@ -69,7 +69,7 @@ Each pass checks eligibility again and leaves anything needing approval alone.
 | Installed packages | A finished Fin's checkout that uncommitted work keeps loses its `node_modules`/`.venv` after the quiet days. | |
 | Scratch | Registered scratch three quiet days after its Thread finishes, or once it's archived. | An agent-made `scratch` nothing registered, with its Thread's other data. |
 | Thread data | A Thread's folder from before scratch had a place of its own, once the Thread is archived, or is a Fin that finished under closed Apexes and stayed quiet. Looked at hourly. | A finished personal Thread's, a Thread this Mac no longer lists, and a folder's shared app data. |
-| Rewind checkpoints | The oldest settled ones past the 8 GiB budget. This includes checkpoints of removed worktrees and moved branches. Looked at ten minutes after Mako starts, hourly, after turns settle and before each checkpoint; a store over its budget is brought under it in passes seconds apart. | |
+| Rewind checkpoints | The oldest settled ones past the 8 GiB budget. This includes checkpoints of removed worktrees and moved branches, and those a worktree took before it was made again at the same path. Looked at ten minutes after Mako starts, hourly, after turns settle and before each checkpoint; a store over its budget is brought under it in passes seconds apart. | |
 | Update builds | A private build copy no build used for two weeks. | |
 
 The worktree plan checks the quiet days before asking Git. A recent Thread, checkout or file
@@ -109,6 +109,11 @@ A Thread's quiet time is when work last moved in its conversations, as their jou
 never a journal file's time: hosts rewrite journals as they open, checkpoint and migrate them. On 2026-12-18, 509 of one
 Mac's ~650 journals had been rewritten within two days, so only 27 of ~141 quiet checkouts were candidates and no
 registered scratch aged out. Worktrees and scratch read the same quiet time.
+
+A registered folder is told from one put in its place by its inode and its disk's number. A computer can number its
+disk otherwise after a restart, so a folder with the registered inode that was made before its record was last written
+is still the Thread's. On 2026-12-19 a Mac's restart had 516 of them refused: agents started without a scratch folder,
+and no scratch was removed.
 
 A Fin made from another Thread's worktree records that worktree as its source. Once that one is gone, the Fin's
 checkout couldn't retire ("Restore the original project before retiring this checkout."). The cold pass points it at

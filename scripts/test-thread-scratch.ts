@@ -112,6 +112,20 @@ try {
     assert.equal(recovered.entries.find(row => row.thread === abandoned)?.removed, true, "restart retires completed ownership of a finished run")
   } finally { restarted.close() }
 
+  // The computer restarted and numbers its disk otherwise: the folder is still the Thread's, by its inode and its age.
+  const kept = ThreadIdSchema.parse(randomUUID())
+  const keptPath = await scratch.ensure(kept), keptNote = join(registry, `${kept}.json`)
+  const registered = JSON.parse(await readFile(keptNote, "utf8"))
+  const renumbered = { ...registered, usedAt: Date.now(), identity: { ...registered.identity, device: "1" } }
+  await writeFile(keptNote, JSON.stringify(renumbered))
+  assert.doesNotMatch((await scratch.preview()).entries.find(row => row.thread === kept)!.reason, /replaced/)
+  assert.equal(await scratch.ensure(kept), keptPath)
+  assert.deepEqual(JSON.parse(await readFile(keptNote, "utf8")).identity, registered.identity, "and the record takes the disk's new number")
+  // One made after the record was last written is another folder, whatever its inode.
+  await writeFile(keptNote, JSON.stringify({ ...renumbered, usedAt: Date.now() - 86_400_000 }))
+  await assert.rejects(scratch.ensure(kept), /replaced/)
+  await rm(keptNote); await rm(keptPath, { recursive: true })
+
   const recreated = await scratch.ensure(thread)
   const before = (await inspect()).generation
   assert.ok(before)

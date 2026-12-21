@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import type { BigIntStats } from "node:fs"
 import { lstat, mkdir, readFile, readdir, realpath, rename, rm, rmdir } from "node:fs/promises"
 import { dirname, join, sep } from "node:path"
 import { z } from "zod"
@@ -19,6 +20,19 @@ const RecordSchema = z.lazy(() => z.object({
   identity: z.object({ device: z.string().regex(/^\d+$/), inode: z.string().regex(/^\d+$/) }).strict().optional(),
 }).strict())
 type Record = z.infer<typeof RecordSchema>
+function identityOf(folder: BigIntStats): NonNullable<Record["identity"]> {
+  return { device: String(folder.dev), inode: String(folder.ino) }
+}
+/**
+ * Whether `folder` is the one registered. A disk's number can change when the computer restarts: a Mac's went from
+ * 16777233 to 16777232 on 2026-12-19, and 516 Threads' folders were taken for replaced ones. A folder with the
+ * registered inode under another disk number is still it when it was made before the record was last written, since the
+ * folder was looked at then; one made since is a replacement.
+ */
+function sameFolder(record: Record, folder: BigIntStats): boolean {
+  if (record.identity?.inode !== String(folder.ino)) return false
+  return record.identity.device === String(folder.dev) || (folder.birthtimeMs > 0n && folder.birthtimeMs <= BigInt(Math.trunc(record.usedAt)))
+}
 const OwnerReceiptSchema = z.lazy(() => z.object({ pid: z.number().int().positive().max(2_147_483_647) }))
 class ScratchRefused extends Error {}
 /** A guard the person may waive (Settings › Maintenance, "Needs your OK"): a waiting period, or an ancestor still open. */
@@ -128,13 +142,13 @@ export class ThreadScratch {
     return record
   }
 
-  async #identity(thread: ThreadId): Promise<NonNullable<Record["identity"]>> {
+  async #folder(thread: ThreadId): Promise<BigIntStats> {
     const root = await realpath(this.#deps.root), path = this.path(thread)
     const expected = join(root, thread, this.kind)
     const info = await lstat(path, { bigint: true })
     if (!info.isDirectory() || info.isSymbolicLink() || await realpath(path) !== expected)
       throw new ScratchRefused("The scratch root or its parent is linked or no longer owned here.")
-    return { device: String(info.dev), inode: String(info.ino) }
+    return info
   }
 
   async #locked<T>(thread: ThreadId, work: () => Promise<T>): Promise<T> {
@@ -194,10 +208,12 @@ export class ThreadScratch {
         await mkdir(dirname(path), { recursive: true, mode: 0o700 })
         if (await realpath(dirname(path)) !== join(await realpath(this.#deps.root), thread)) throw new ScratchRefused("Scratch parent is linked.")
         await mkdir(path, { mode: 0o700 })
-        record.identity = await this.#identity(thread)
+        record.identity = identityOf(await this.#folder(thread))
       }
-      if (record.retiring || !record.identity || JSON.stringify(await this.#identity(thread)) !== JSON.stringify(record.identity))
+      const folder = await this.#folder(thread)
+      if (record.retiring || !sameFolder(record, folder))
         throw new ScratchRefused("Scratch acquisition is incomplete or its folder was replaced.")
+      record.identity = identityOf(folder)
       record.usedAt = this.#now()
       await this.#publish(this.#note(thread), record)
       return this.path(thread)
@@ -236,7 +252,7 @@ export class ThreadScratch {
       }
       if (!record?.identity) throw new ScratchRefused("No complete ownership record; legacy and incomplete scratch are kept.")
       entry.generation = record.generation; entry.usedAt = record.usedAt
-      if (JSON.stringify(await this.#identity(thread)) !== JSON.stringify(record.identity)) throw new ScratchRefused("The owned scratch folder was replaced.")
+      if (!sameFolder(record, await this.#folder(thread))) throw new ScratchRefused("The owned scratch folder was replaced.")
       if (settings.kept.includes(thread) || await lstat(join(entry.path, ".keep")).then(() => true, (error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return false; throw error }))
         throw new ScratchRefused("Explicitly kept.")
       const owner = this.#deps.owner(thread)
@@ -258,7 +274,7 @@ export class ThreadScratch {
       if (await this.#receiptHeld(entry.path)) throw new ScratchRefused("A scratch receipt's process is live or its absence is unknown.")
       entry.privateBytes = await this.#deps.privateBytes(entry.path)
       if (JSON.stringify(this.#deps.owner(thread)) !== JSON.stringify(owner) || JSON.stringify(await this.#record(thread)) !== JSON.stringify(record) ||
-        JSON.stringify(await this.#identity(thread)) !== JSON.stringify(record.identity)) throw new ScratchRefused("The Thread or scratch changed during inspection.")
+        !sameFolder(record, await this.#folder(thread))) throw new ScratchRefused("The Thread or scratch changed during inspection.")
       if (this.kind === "data" && !waive && !archived && this.#deps.ancestorsClosed?.(thread) !== true) throw new ScratchRefused("An ancestor reopened during inspection.")
       if ((this.#deps.archived?.(thread) === true) !== archived) throw new ScratchRefused("The Thread or scratch changed during inspection.")
       if (waits && !waive) throw new ScratchWaits(waits)
@@ -341,7 +357,7 @@ export class ThreadScratch {
       if (this.kind === "data" && !waive && this.#deps.archived?.(planned.thread) !== true && this.#deps.ancestorsClosed?.(planned.thread) !== true) throw new ScratchRefused("An ancestor reopened after retirement intent; the generation is kept for review.")
       await rename(planned.path, retired)
       const info = await lstat(retired, { bigint: true })
-      if (String(info.dev) !== record.identity.device || String(info.ino) !== record.identity.inode || !info.isDirectory() || info.isSymbolicLink())
+      if (!sameFolder(record, info) || !info.isDirectory() || info.isSymbolicLink())
         throw new ScratchRefused("Scratch retirement identity is unknown; it is kept for review.")
       // The registered generation only: never an app or legacy Thread folder. Nested links are not followed.
       await rm(retired, { recursive: true, force: false })
