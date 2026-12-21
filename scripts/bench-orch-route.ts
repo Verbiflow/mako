@@ -41,7 +41,7 @@ const children: string[] = []
 const threads: string[] = []
 const world = new AgentsWorld({
   root,
-  budget: { running: 2 * MANY, started: 4 * MANY },
+  budget: { started: 4 * MANY },
   script: async (turn) => {
     if (children.includes(turn.conversation) || turn.text.startsWith(FROM_AGENTS)) return "Done."
     const to = marker.exec(turn.text)?.[1]

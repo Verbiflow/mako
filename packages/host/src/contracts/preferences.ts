@@ -1,7 +1,7 @@
 import { PROJECT_THREADS, projectListFits, RAIL_DENSITIES, RAIL_GROUPINGS, RAIL_SCOPES, RAIL_SORTS } from "./rail-choices.js"
 import type { Preferences, PreferencesAnswer } from "@mako/protocol/preferences"
 import { z } from "zod"
-import { CloudSpendCeilingSchema, FinCeilingSchema, FinDefaultsSchema, FinRuleSchema, FinTargetSchema, ROLE_RULES_CHARS, FIN_RULES_LIMIT, RunOutSchema, type RoleRules } from "./fin-tuning.js"
+import { CloudSpendCeilingSchema, FinDefaultsSchema, FinRuleSchema, FinTargetSchema, ROLE_RULES_CHARS, FIN_RULES_LIMIT, RunOutSchema, type RoleRules } from "./fin-tuning.js"
 import type { JsonValue } from "./json.js"
 import type { McpListServer } from "./mcp-skills-integrations.js"
 import { SettingsPreferenceSchema } from "@mako/sessions/settings"
@@ -66,8 +66,8 @@ export type AccountMcpList = Record<string, { server: McpListServer | null; at: 
  * account keeps them as JSON and never reads them; these schemas are what every surface reads them by. A value this
  * build can't read (a newer Mako's, say) is read as none, never as an error, and never written over unread.
  *
- * Each device keeps the rest for itself: its own number of Fins at once, the model it last used on each harness, its
- * editor, layout and the like. The keyboard's chords and each harness's model defaults follow the account (2026-11-29:
+ * Each device keeps the rest for itself: the model it last used on each harness, its editor, layout and the like. A name
+ * no build reads any more stays in the account unread (`fins.ceiling`, the Fins at once the person set until 2026-12-21). The keyboard's chords and each harness's model defaults follow the account (2026-11-29:
  * a second Mac shouldn't need setting up again).
  */
 export const PREFERENCE_SCHEMAS = {
@@ -88,8 +88,6 @@ export const PREFERENCE_SCHEMAS = {
   "fins.forFins": z.string().trim().max(ROLE_RULES_CHARS),
   "fins.forLeads": z.string().trim().max(ROLE_RULES_CHARS),
   "fins.forApexes": z.string().trim().max(ROLE_RULES_CHARS),
-  /** Fins at once across every place. */
-  "fins.ceiling": FinCeilingSchema,
   /** A day's cloud spend, in cents: the ceiling the account holds its cloud machines to (`CLOUD_SPEND_DEFAULT_CENTS`). */
   "cloud.dailySpendCents": CloudSpendCeilingSchema,
   /** When a plan runs out mid-work: continue on the next tool, wait for the reset, or ask (`RunOut`). */

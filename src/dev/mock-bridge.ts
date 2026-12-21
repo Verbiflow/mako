@@ -1309,8 +1309,7 @@ export function installMockBridge() {
       }),
     },
     ...(new URLSearchParams(globalThis.location?.search).has("memory") && { roleRulesAt: { forApexes: Date.now() - 8 * 86_400_000, forFins: Date.now() - 2 * 86_400_000 } }),
-    capacity: { atOnce: 17, auto: 17, why: "14 cores, 36 GB · a Fin ≈ 0.35 core, 0.8 GB · room for 1 build", measured: false },
-    ceiling: 64,
+    capacity: { atOnce: 17, why: "14 cores, 36 GB · a Fin ≈ 0.35 core, 0.8 GB · room for 1 build", measured: false },
     // The account's default cloud plan: 8 at once, its daily spend the person's ceiling (`cloud.dailySpendCents`).
     cloud: { atOnce: 8, running: 2, dailySpendCents: CLOUD_SPEND_DEFAULT_CENTS, spentTodayCents: 340, reservedTodayCents: 38 },
     onRunOut: "ask",
@@ -1610,17 +1609,6 @@ export function installMockBridge() {
     },
     saveRoleRules: async (role, text) => {
       finChoices = { ...finChoices, policy: { ...finChoices.policy, [role]: text.trim() || undefined } }
-      return finChoices
-    },
-    setFinLimit: async (limit) => {
-      const next = { ...finChoices }
-      if (limit === null) delete next.limit
-      else next.limit = limit
-      finChoices = next
-      return finChoices
-    },
-    setFinCeiling: async (ceiling) => {
-      finChoices = { ...finChoices, ceiling }
       return finChoices
     },
     chooseRunOut: async (choice) => {

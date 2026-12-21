@@ -734,8 +734,6 @@ const replays = [
   "mako:thread-titles-import",
   /** Choosing a task's model a second time is the same choice. */
   "mako:utility-choice",
-  /** This device limit can repeat. Replaying account preferences, including other Fin settings, could reach a new sign-in. */
-  "mako:fin-limit-set",
   /** `Telemetry.choose`: the same choice saved twice is one choice. */
   "mako:telemetry-choose",
   /** `ThreadWorktreeService.want`: stamps the project wanted and tops its spares up to a fixed count. */

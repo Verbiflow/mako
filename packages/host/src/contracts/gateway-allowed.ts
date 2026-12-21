@@ -140,7 +140,6 @@ const ALLOWED: readonly string[] = [
   "mako:wake-send",
   "mako:wake-hold",
   "mako:fin-defaults",
-  "mako:fin-limit-set",
   // The browser's Pull requests page: a project's lists, asked of the computer that runs it, and one pull request
   // opened. They read the named folders' Git remotes and GitHub, nothing else of the folders, and change nothing.
   "mako:project-board",

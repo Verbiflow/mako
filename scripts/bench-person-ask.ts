@@ -65,7 +65,6 @@ const held = new Promise<void>((resolve) => (release = resolve))
 const world = new AgentsWorld({
   root,
   finLimit: () => 64,
-  finCeiling: () => 64,
   script: async (turn) => {
     if (turn.text.startsWith(FROM_AGENTS) || !turn.text.includes("You're fin:")) return "ok"
     const part = Number(/part-(\d+)/.exec(turn.text)?.[1] ?? 0)

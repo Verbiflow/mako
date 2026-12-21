@@ -121,18 +121,18 @@ test("an edit is in effect at once and sent; offline it's kept, and sent once th
   assert.equal(cloud.held().theme?.value, "light")
   assert.equal(announced.at(-1)?.theme, "light")
   cloud.state.reachable = false
-  await host.set("fins.ceiling", 12)
-  assert.equal(host.value("fins.ceiling"), 12, "in effect while offline")
-  assert.equal(cloud.held()["fins.ceiling"], undefined)
+  await host.set("cloud.dailySpendCents", 12)
+  assert.equal(host.value("cloud.dailySpendCents"), 12, "in effect while offline")
+  assert.equal(cloud.held()["cloud.dailySpendCents"], undefined)
   // A host started again reads what it kept: the edit still unsent.
   const again = store(root, cloud)
-  assert.equal(again.value("fins.ceiling"), 12)
+  assert.equal(again.value("cloud.dailySpendCents"), 12)
   cloud.state.reachable = true
   await again.sync()
-  assert.equal(cloud.held()["fins.ceiling"]?.value, 12, "sent once it could be")
-  const sent = cloud.writes.filter((each) => each["fins.ceiling"]).length
+  assert.equal(cloud.held()["cloud.dailySpendCents"]?.value, 12, "sent once it could be")
+  const sent = cloud.writes.filter((each) => each["cloud.dailySpendCents"]).length
   await again.sync()
-  assert.equal(cloud.writes.filter((each) => each["fins.ceiling"]).length, sent, "and not again")
+  assert.equal(cloud.writes.filter((each) => each["cloud.dailySpendCents"]).length, sent, "and not again")
 })
 
 test("restarting offline with a different account keeps the first account's pending edits for its return", async () => {
@@ -255,11 +255,11 @@ test("late writes, queued checks and updates from a previous sign-in cannot chan
   const pending = host.setAndConfirm("theme", "light")
   await entered.promise
   const move = host.syncForMove()
-  host.change("fins.ceiling", 12)
+  host.change("cloud.dailySpendCents", 12)
   host.bind(b.end)
   await host.sync()
   assert.throws(() => bound().change("mcp.list", {}), /account changed/)
-  host.heard(a.elsewhere("fins.ceiling", 19, 3), false)
+  host.heard(a.elsewhere("cloud.dailySpendCents", 19, 3), false)
   release.resolve()
   assert.equal(await pending, false)
   await assert.rejects(move, /account changed/)
@@ -267,9 +267,9 @@ test("late writes, queued checks and updates from a previous sign-in cannot chan
   assert.deepEqual(b.writes, [])
   assert.equal(b.state.reads, 1)
   host.bind({ ...a.end })
-  assert.equal(host.value("fins.ceiling"), 12)
+  assert.equal(host.value("cloud.dailySpendCents"), 12)
   await host.sync()
-  assert.equal(a.held()["fins.ceiling"]?.value, 12)
+  assert.equal(a.held()["cloud.dailySpendCents"]?.value, 12)
 })
 
 test("one profile's Fin settings cannot fill another account's empty model choices or role rules", async () => {
@@ -311,16 +311,15 @@ test("a desktop edit arriving after an account switch cannot reach the next owne
   host.bind(b.end)
   await assert.rejects(methods.invoke("mako:preference-set", ["cloud.dailySpendCents", 3550, scope]), /account changed/)
   await assert.rejects(methods.invoke("mako:fin-role-rules-save", ["forFins", "Old draft", scope]), /account changed/)
-  await assert.rejects(methods.invoke("mako:fin-ceiling-set", [5, scope]), /account changed/)
   await assert.rejects(methods.invoke("mako:fin-default-choose", ["codex", null, scope]), /account changed/)
   await assert.rejects(methods.invoke("mako:fin-policy-save", [{ rules: [] }, scope]), /account changed/)
   await assert.rejects(methods.invoke("mako:fin-on-run-out", ["wait", scope]), /account changed/)
   await host.sync()
   assert.deepEqual(host.values(), {})
   assert.deepEqual(b.writes, [])
-  await methods.invoke("mako:fin-ceiling-set", [5, host.owner])
+  await methods.invoke("mako:fin-on-run-out", ["wait", host.owner])
   await host.sync()
-  assert.equal(b.held()["fins.ceiling"]?.value, 5)
+  assert.equal(b.held()["limits.onRunOut"]?.value, "wait")
   host.bind(undefined)
   await assert.rejects(methods.invoke("mako:preference-set", ["cloud.dailySpendCents", 3550, scope]), /account changed/)
   assert.deepEqual(host.values(), {})
@@ -349,11 +348,11 @@ test("a replay after a gap shares one queued read, even as another read finishes
   const pending = holdRead(cloud)
   host.heard(cloud.elsewhere("theme", "light", 3), false)
   await pending.entered
-  for (let i = 4; i <= 100; i++) host.heard(cloud.elsewhere("fins.ceiling", i, i), false)
+  for (let i = 4; i <= 100; i++) host.heard(cloud.elsewhere("cloud.dailySpendCents", i, i), false)
   pending.release()
   await host.syncForMove()
   assert.equal(cloud.state.reads, 4, "initial read, gap repair, one queued refresh and the move's own check")
-  assert.equal(host.value("fins.ceiling"), 100)
+  assert.equal(host.value("cloud.dailySpendCents"), 100)
   assert.equal(host.value("theme"), "light")
   assert.deepEqual(host.value("harnessOrder"), ["codex", "claude"])
   host.heard({ account: "ana", preferences: { theme: { value: "dark", at: 1, op: "old" } }, revision: 1 }, false)
@@ -364,14 +363,14 @@ test("a first sync settles each preference by its newest edit: this Mac's older 
   const cloud = account()
   const t = Date.now()
   cloud.elsewhere("theme", "light", t - 1_000)
-  cloud.elsewhere("fins.ceiling", 20, t - 50_000)
+  cloud.elsewhere("cloud.dailySpendCents", 20, t - 50_000)
   const host = store(scratch(), cloud)
   host.offer("theme", "dark", t - 60_000)
-  host.offer("fins.ceiling", 8, t - 10_000)
+  host.offer("cloud.dailySpendCents", 8, t - 10_000)
   host.offer("fins.forFins", "Keep PRs small", 0)
   await host.sync()
   assert.equal(host.value("theme"), "light", "chosen elsewhere later: the account's stays")
-  assert.equal(host.value("fins.ceiling"), 8, "chosen here later: this Mac's wins")
+  assert.equal(host.value("cloud.dailySpendCents"), 8, "chosen here later: this Mac's wins")
   assert.equal(host.value("fins.forFins"), "Keep PRs small", "unknown time fills what the account held nothing for")
   host.offer("theme", "dark", Date.now())
   await host.sync()
@@ -390,25 +389,25 @@ test("Fin settings follow the account: read from it and written to it; their fil
   const fins = new FinDefaultsStore(file, preferences)
   fins.offerFromFile()
   // Every Fin setting offered at once, in one write and one announcement: a write each held a new host's start 80 ms.
-  assert.deepEqual(JSON.parse(readFileSync(preferences.file(), "utf8")).offered.sort(), ["fins.ceiling", "fins.chosen", "fins.forApexes", "fins.forFins", "fins.forLeads", "fins.rules", "limits.onRunOut"])
+  assert.deepEqual(JSON.parse(readFileSync(preferences.file(), "utf8")).offered.sort(), ["fins.chosen", "fins.forApexes", "fins.forFins", "fins.forLeads", "fins.rules", "limits.onRunOut"])
   assert.equal(announced.length, 1, "the offers are announced together")
   await preferences.sync()
   assert.deepEqual(cloud.held()["fins.chosen"]?.value, { codex: { model: "gpt-5" } }, "the file's choices fill what the account held nothing for")
   assert.equal(cloud.held()["fins.chosen"]?.at, 0, "offered at an unknown time: the file's time says nothing of when they were chosen")
   assert.equal(cloud.held()["fins.forFins"]?.value, "Ask before deleting", "never replacing a choice the account holds, however fresh the file")
-  assert.equal(cloud.held()["fins.ceiling"]?.value, 30)
+  assert.equal(JSON.stringify(cloud.held()).includes("ceiling"), false, "a number of Fins at once an older build kept is offered to nobody")
   assert.equal(cloud.held()["limits.onRunOut"]?.value, "ask", "an older build's switch off, before the choice existed, is ask")
   assert.equal(cloud.held()["fins.moveOnLimit"], undefined, "and the switch itself isn't written")
 
-  // Another device chose a ceiling later: in effect here; the file isn't written for it.
+  // Another device chose a rule later: in effect here; the file isn't written for it.
   const before = readFileSync(file, "utf8")
-  preferences.heard(cloud.elsewhere("fins.ceiling", 16, Date.now()), false)
+  preferences.heard(cloud.elsewhere("fins.forFins", "Keep PRs small", Date.now()), false)
   let readings = 0
   fins.followAccount(() => readings++)
   assert.equal(readings, 1, "every window reads the Fin settings again")
-  assert.equal(fins.reading().ceiling, 16)
+  assert.equal(fins.reading().policy.forFins, "Keep PRs small")
   assert.equal(readFileSync(file, "utf8"), before, "nothing mirrored into the file")
-  assert.equal(fins.reading().limit, 4, "this device's own number stays its own")
+  assert.deepEqual(fins.reading().used, { claude: { model: "sonnet" } }, "what this device's own Sessions used stays its own")
 
   // A change here goes to the account.
   fins.saveRoleRules("forApexes", "Ask before merging")
@@ -416,13 +415,13 @@ test("Fin settings follow the account: read from it and written to it; their fil
   assert.equal(cloud.held()["fins.forApexes"]?.value, "Ask before merging")
 
   // Another program changes the file later: nothing is read back as an edit, whatever the file's time says.
-  writeFileSync(file, `${JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), ceiling: 40 })}\n`)
+  writeFileSync(file, `${JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), ceiling: 40, policy: { rules: [], forFins: "Big PRs" } })}\n`)
   const later = Date.now() + 60_000
   utimesSync(file, later / 1000, later / 1000)
   fins.followAccount(() => readings++)
   await preferences.sync()
-  assert.equal(cloud.held()["fins.ceiling"]?.value, 16, "the account's stays")
-  assert.equal(fins.reading().ceiling, 16)
+  assert.equal(cloud.held()["fins.forFins"]?.value, "Keep PRs small", "the account's stays")
+  assert.equal(fins.reading().policy.forFins, "Keep PRs small")
   // A session start writes only what's this device's own, and keeps the rest of the file as it found it.
   fins.use("claude", { model: "opus" })
   assert.equal(JSON.parse(readFileSync(file, "utf8")).ceiling, 40, "left as found for a build that reads it")
@@ -430,21 +429,21 @@ test("Fin settings follow the account: read from it and written to it; their fil
 
 test("a file an older build mirrored the account into is never offered or read back, and keeps its mark", async () => {
   const cloud = account()
-  cloud.elsewhere("fins.ceiling", 12, Date.now() - 1_000)
+  cloud.elsewhere("fins.forFins", "Keep PRs small", Date.now() - 1_000)
   const root = scratch()
   const file = join(root, "fin-defaults.json")
   const mirrored = JSON.stringify({ chosen: {}, rules: { rules: [] }, ceiling: 12 })
-  writeFileSync(file, `${JSON.stringify({ version: 1, chosen: {}, used: {}, policy: { rules: [] }, ceiling: 99, preferencesMirror: mirrored, preferencesOwner: "someone" })}\n`)
+  writeFileSync(file, `${JSON.stringify({ version: 1, chosen: {}, used: {}, policy: { rules: [], forFins: "Big PRs" }, ceiling: 99, preferencesMirror: mirrored, preferencesOwner: "someone" })}\n`)
   const preferences = store(root, cloud)
   const fins = new FinDefaultsStore(file, preferences)
   fins.offerFromFile()
   fins.followAccount(() => {})
   await preferences.sync()
-  assert.equal(cloud.held()["fins.ceiling"]?.value, 12, "a ceiling that differs from the mark is no edit")
+  assert.equal(cloud.held()["fins.forFins"]?.value, "Keep PRs small", "a rule that differs from the mark is no edit")
   assert.deepEqual(cloud.writes, [], "nothing sent")
-  fins.setLimit(3)
+  fins.use("claude", { model: "opus" })
   const kept = JSON.parse(readFileSync(file, "utf8"))
-  assert.deepEqual([kept.preferencesMirror, kept.ceiling, kept.limit], [mirrored, 99, 3], "this device's own number changes, and nothing else")
+  assert.deepEqual([kept.preferencesMirror, kept.ceiling, kept.used.claude.model], [mirrored, 99, "opus"], "what this device used changes, and nothing else")
 })
 
 test("when a plan runs out: one choice on the account, and the switch older builds read is neither written nor read", async () => {
@@ -720,8 +719,8 @@ test("an oversized value is refused where it's edited, with why, and the rest st
   })
   assert.equal(host.value("keybindings"), undefined, "never in effect")
   assert.deepEqual(Object.keys(JSON.parse(readFileSync(host.file(), "utf8")).unsent), [], "and never waiting to be sent")
-  await host.set("fins.ceiling", 9)
-  assert.equal(cloud.held()["fins.ceiling"]?.value, 9, "the next edit goes through")
+  await host.set("cloud.dailySpendCents", 9)
+  assert.equal(cloud.held()["cloud.dailySpendCents"]?.value, 9, "the next edit goes through")
   const refusal = lines.find((line) => line.fields.outcome === "refused")
   assert.equal(refusal?.fields.key, "keybindings")
   assert.ok(!JSON.stringify(lines).includes("xxxx"), "no value in the log")
@@ -751,16 +750,16 @@ test("an oversized edit an older build left unsent is refused by itself, so an a
 
 test("the account refuses one edit by name: it's dropped and said, the others are kept, and the log names each outcome", async () => {
   const cloud = account()
-  refusingEach(cloud, { "fins.ceiling": "The account keeps at most 64 preferences" })
+  refusingEach(cloud, { "cloud.dailySpendCents": "The account keeps at most 64 preferences" })
   const announced: PreferenceSnapshot[] = []
   const { host, lines } = logged(scratch(), cloud, announced)
   await host.sync()
   await host.set("theme", "light")
-  await host.set("fins.ceiling", 7)
+  await host.set("cloud.dailySpendCents", 7)
   assert.equal(cloud.held().theme?.value, "light")
-  assert.equal(host.value("fins.ceiling"), undefined, "back to what the account holds")
+  assert.equal(host.value("cloud.dailySpendCents"), undefined, "back to what the account holds")
   const refused = announced.at(-1)?.refused
-  assert.deepEqual(refused?.map(({ name, reason }) => [name, reason]), [["fins.ceiling", "The account keeps at most 64 preferences"]])
+  assert.deepEqual(refused?.map(({ name, reason }) => [name, reason]), [["cloud.dailySpendCents", "The account keeps at most 64 preferences"]])
   const sent = lines.filter((line) => line.fields.outcome === "sent")
   assert.ok(sent.every((line) => /^[0-9a-f-]{36}$/.test(String(line.fields.correlationId)) && String(line.fields.keys ?? "") !== ""))
   const refusal = lines.find((line) => line.fields.outcome === "refused")
@@ -811,12 +810,12 @@ test("an edit traced across devices: the same op from the edit, through the acco
   assert.ok(b.lines.some((line) => line.fields.outcome === "re-read"))
   // An edit here that lost to a later one elsewhere says which won.
   cloud.state.reachable = false
-  await a.host.set("fins.ceiling", 3)
+  await a.host.set("cloud.dailySpendCents", 3)
   cloud.state.reachable = true
-  const later = cloud.elsewhere("fins.ceiling", 5, Date.now() + 1_000)
+  const later = cloud.elsewhere("cloud.dailySpendCents", 5, Date.now() + 1_000)
   await a.host.sync()
-  assert.equal(a.host.value("fins.ceiling"), 5)
-  assert.ok(a.lines.some((line) => line.fields.outcome === "conflict" && line.fields.key === "fins.ceiling" && line.fields.kept === later.preferences["fins.ceiling"]!.op))
+  assert.equal(a.host.value("cloud.dailySpendCents"), 5)
+  assert.ok(a.lines.some((line) => line.fields.outcome === "conflict" && line.fields.key === "cloud.dailySpendCents" && line.fields.kept === later.preferences["cloud.dailySpendCents"]!.op))
 })
 
 test("edits the account already holds a later one of are dropped when the file is read, not resent forever", async () => {
@@ -842,12 +841,12 @@ test("the original shared preferences file is carried into the account's own, th
   // The packaged cloud's account, from a build before each account had its own file.
   const root = scratch()
   const legacy = join(root, "preferences.json")
-  writeFileSync(legacy, JSON.stringify({ version: 1, account: "ana", revision: 0, held: { theme: { value: "dark", at: 5, op: "a" } }, unsent: { "fins.ceiling": { value: 11, at: Date.now(), op: "offline" } }, offered: [] }))
+  writeFileSync(legacy, JSON.stringify({ version: 1, account: "ana", revision: 0, held: { theme: { value: "dark", at: 5, op: "a" } }, unsent: { "cloud.dailySpendCents": { value: 11, at: Date.now(), op: "offline" } }, offered: [] }))
   const cloud = account()
   const host = store(root, cloud)
   assert.equal(host.value("theme"), "dark", "read from the original until the account answers")
   await host.sync()
-  assert.equal(cloud.held()["fins.ceiling"]?.value, 11, "its unsent edit was sent")
+  assert.equal(cloud.held()["cloud.dailySpendCents"]?.value, 11, "its unsent edit was sent")
   assert.equal(existsSync(legacy), false, "and the original is gone: an older build reads the account instead of what it held then")
   // An older build wrote the original again, with an edit made since: carried, then removed.
   writeFileSync(legacy, JSON.stringify({ version: 1, account: "ana", revision: 0, held: {}, unsent: { theme: { value: "light", at: Date.now() + 10, op: "older-build" } }, offered: [] }))

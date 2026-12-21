@@ -29,6 +29,7 @@ import { loadFileEvents, useFileEvents } from "@/state/file-events"
 import { StoreFormatLine } from "@/components/shell/store-format-line"
 import { changedStores } from "@/lib/store-formats"
 import { loadStoreFormats, useStoreFormats } from "@/state/store-formats"
+import { loadFinDefaults, useFinDefaults } from "@/state/fin-defaults"
 import { localWords } from "@mako/protocol/computer-words"
 
 /**
@@ -428,8 +429,10 @@ function BackgroundWorkReadout({ work }: { work: NonNullable<ProviderResidencySn
   )
 }
 
-/** The Fins Threads started here, the trees nearest their budgets, and where the person's messages went. */
+/** The Fins Threads started here, how many this device runs at once and why, the busiest trees, and where the person's messages went. */
 export function FinsReadout({ agents }: { agents: AgentsDiagnostics }) {
+  const capacity = useFinDefaults((state) => state.reading?.capacity)
+  useEffect(() => void loadFinDefaults(), [])
   const fullest = [...agents.trees].sort((a, b) => b.running - a.running || b.started - a.started).slice(0, 5)
   return (
     <div data-agents-diagnostics="" className="mt-2 bg-raised px-3 py-2">
@@ -439,8 +442,15 @@ export function FinsReadout({ agents }: { agents: AgentsDiagnostics }) {
         {agents.followed ? ` (${agents.followed} in a process Mako didn't start)` : ""} · {agents.queued} queued ·{" "}
         {agents.notices} reports not yet delivered
       </p>
+      {capacity ? (
+        <p className="mt-1 text-label leading-relaxed text-faint">
+          {localWords("This Mac")} runs {capacity.atOnce} at once now{capacity.usual === undefined ? "" : `, not its usual ${capacity.usual}: ${capacity.pressure ?? "it has less left"}`} · {capacity.why}
+          {capacity.measured ? "" : " · defaults so far"}
+          {capacity.lent?.length ? ` · ${capacity.lent.length} lent: ${capacity.lent.join(", ")}` : ""}
+        </p>
+      ) : null}
       <p className="mt-1 text-label leading-relaxed text-faint">
-        Each Thread and its {FIN_WORD}s run at most {agents.budget.running} at once and start at most {agents.budget.started} in any {Math.round((agents.budget.windowMs ?? 600_000) / 60_000)} minutes{agents.budget.hourly ? <>, {agents.budget.hourly} in any hour</> : null}.{" "}
+        Each Thread and its {FIN_WORD}s start at most {agents.budget.started} in any {Math.round((agents.budget.windowMs ?? 600_000) / 60_000)} minutes{agents.budget.hourly ? <>, {agents.budget.hourly} in any hour</> : null}.{" "}
         {fullest.map((tree) => `${tree.running} running, ${tree.started} started`).join(" · ")}
       </p>
       <p className="mt-1 text-label leading-relaxed text-faint">

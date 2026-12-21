@@ -836,11 +836,12 @@ async function directAskedAgain(): Promise<void> {
   } finally { await world.close() }
 }
 
-/** The tree's bound on open Fins, as the protocol states it, is the host's own: a start rate over the close and the running budget. */
+/** The tree's bound on open Fins, as the protocol states it, covers the host's own: its start rate over the close, with room for those started earlier and still at work. */
 async function boundIsTheHosts(): Promise<void> {
   const hours = Math.ceil((FINISHED_CLOSE_MS + FINISHED_SWEEP_MS) / HOUR_MS)
-  assert.equal(TREE_FINS_OPEN, TREE_BUDGET.hourly * hours + TREE_BUDGET.running, "starts in the close and the sweep's hours, and those at work")
-  console.log(`bound: a tree has at most ${TREE_FINS_OPEN} Fins on record: ${TREE_BUDGET.hourly} starts an hour over ${hours} hours, and ${TREE_BUDGET.running} at work`)
+  const starts = TREE_BUDGET.hourly * hours
+  assert.ok(TREE_FINS_OPEN > starts, "starts in the close and the sweep's hours, and room for those at work from before")
+  console.log(`bound: a tree has at most ${TREE_FINS_OPEN} Fins on record: ${TREE_BUDGET.hourly} starts an hour over ${hours} hours, and ${TREE_FINS_OPEN - starts} at work from before`)
 }
 
 /** A Fin's own report as the person's message on its device makes it: done, asking nothing, or asking its Apex. */
@@ -1078,7 +1079,8 @@ async function cloudApexControls(): Promise<void> {
 
 /**
  * A start that names no place, on a device with no room: it goes to the person's other device that has the harness and
- * room, and its answer says where and why; with that device off, it's refused with what each place is now.
+ * room, and its answer says where and why; with that device off it waits here, or is refused with what each place is now
+ * when its Apex would rather.
  */
 async function placedByFacts(): Promise<void> {
   const account = accountOf()
@@ -1092,7 +1094,7 @@ async function placedByFacts(): Promise<void> {
     await studio.online()
     // A project with no Git remote fits no other device: Mako never chooses one only to refuse it as unavailable.
     noRemote = true
-    const local = await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the menu." }, harness: "codex", name: "menu", clientKey: "no-remote", cwd: mac.world.root })
+    const local = await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the menu." }, harness: "codex", name: "menu", queue: false, clientKey: "no-remote", cwd: mac.world.root })
     assert.ok("refused" in local && local.refused === "budget" && local.why.includes("No other place fits it now: other devices: another device doesn't have this project yet, and its repository has no remote another device can clone"), JSON.stringify(local))
     noRemote = false
     const fin = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the sidebar." }, harness: "codex", name: "sidebar", clientKey: "auto", cwd: mac.world.root }))
@@ -1104,8 +1106,10 @@ async function placedByFacts(): Promise<void> {
     assert.equal(said.child ? mac.world.store.edges().of(said.child)?.asked.placedBecause : undefined, undefined, "a caller's own placedBecause is dropped")
     assert.deepEqual(started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the sidebar." }, harness: "codex", name: "sidebar", clientKey: "auto", cwd: mac.world.root })).child, fin.child, "a repeat is the same Fin")
     studio.offline()
-    const refused = await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the footer." }, harness: "codex", name: "footer", clientKey: "auto-2", cwd: mac.world.root })
+    const refused = await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the footer." }, harness: "codex", name: "footer", queue: false, clientKey: "auto-2", cwd: mac.world.root })
     assert.ok("refused" in refused && refused.refused === "budget" && refused.why.includes("No other place fits it now: Studio: offline") && refused.why.includes("Studio: offline") && refused.why.includes("cloud: not open to Fins here"), JSON.stringify(refused))
+    const waits = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the footer." }, harness: "codex", name: "footer", clientKey: "auto-2", cwd: mac.world.root }))
+    assert.equal(waits.state, "queued", "any other start waits here")
     console.log("placed by facts: no room here sends a Fin to the device with room, and says why; none fits, and the refusal says what each place is")
   } finally {
     await mac.close()
