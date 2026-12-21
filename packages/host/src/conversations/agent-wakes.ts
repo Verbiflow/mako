@@ -2,7 +2,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { errorMessage } from "../base/error-message.js"
 import { decisionWords, FIN_WORD, reportAsk, reportPhase, reportWord, UNFINISHED_WORDS, waitingWords, type Notice, type Report } from "../contracts/agents.js"
 import { appendFinReports, FIN_REPORTS_MAX, type FinReportCard } from "../contracts/fin-reports.js"
-import type { ReportAction } from "../contracts/report-actions.js"
+import { settleCall, type ReportAction } from "../contracts/report-actions.js"
 import { FROM_AGENTS } from "../contracts/children.js"
 import { collisionLine, FOCUS_MS, HOLD_RESULTS_MS, quietLine, scopeDriftLine, WAKE_COALESCE_MS } from "../contracts/children.js"
 import { SessionIdSchema, type Actor } from "../contracts/thread-identity.js"
@@ -558,6 +558,8 @@ function roomEach(texts: readonly number[]): number {
 export function digest(notices: readonly Notice[], counts: string, facts?: (notice: Notice) => ReportFacts): string {
   const room = roomEach(notices.map((notice) => notice.report.summary.trim().length))
   let clipped = false
+  /** Whether a settle call was written in full; the ones after it only name their action. */
+  let settleShown = false
   /** A report's words under its heading, whole when there's room; none when `shown` said all of them. */
   const body = (text: string, shown?: string): string[] => {
     const said = text.trim()
@@ -579,7 +581,11 @@ export function digest(notices: readonly Notice[], counts: string, facts?: (noti
     artifactLines(lines, report)
     for (const pull of known?.pulls ?? []) lines.push(`    ${pull}`)
     if (report.action && !report.question) lines.push(`    action: ${report.action}`)
-    if (known?.settles) lines.push(`    once done, agents_settle ${JSON.stringify({ to: notice.fin.name, report: report.id, ...known.settles })} with your disposition and clientKey`)
+    if (known?.settles) {
+      const settles = { to: notice.fin.name, report: report.id, ...known.settles }
+      lines.push(`    once done, ${settleShown ? `agents_settle ${JSON.stringify(settles)}, disposition and clientKey as above` : settleCall(settles)}`)
+      settleShown = true
+    }
     auditLines(lines, report)
   }
   const results = notices.filter((notice) => notice.settledOnly)

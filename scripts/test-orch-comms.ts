@@ -8,6 +8,7 @@ import { z } from "zod"
 import { AGENT_TOOLS, LEGACY_SHIVER_SCOPE, ORCHESTRATION_INSTRUCTIONS, type AgentsApexes, type AgentsShiver } from "@mako/host/contracts/agent-tools"
 import type { AgentCaller, Report } from "@mako/host/contracts/agents"
 import { agentWords, LEAD_BRIEF, apexNote, FINAL_REPORT, FROM_AGENTS, fromAgent, fromApex, YOUR_LEAD } from "@mako/host/contracts/children"
+import { ReportDispositionSchema } from "@mako/host/contracts/report-actions"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { threadHandle } from "@mako/host/contracts/thread-handles"
 import { agentToolSchema, agentToolText } from "@mako/host/conversations/agent-tools"
@@ -79,8 +80,13 @@ function wholeReports(): void {
   const { text } = readFinReports(digest([ready], "0 working.", () => ({ pulls: [`#7 at 10:00:00 UTC: open, head ${followUp.version} · all 3 checks passed`], settles: { version: 2, target: followUp } })))
   assert.match(text, /\n {4}Fixed the parser\.\n\n {4}Why it broke[^\n]+\n\n {4}Not tested: Windows\.\n/, "every paragraph, in its order")
   assert.match(text, /\n {4}#7 at 10:00:00 UTC: open, head a{40} · all 3 checks passed\n {4}action: Merge it\.\n/, "its pull request as last read, then its action")
-  const settle = text.match(/agents_settle (\{.*\}) with your disposition and clientKey/)?.[1]
-  assert.deepEqual(JSON.parse(settle!), { to: "docs", report: "report:ready", version: 2, target: followUp }, "the exact action to settle")
+  const { disposition, clientKey, ...settles } = JSON.parse(text.match(/once done, agents_settle (\{.*\}), or another disposition kind\n/)![1]!)
+  assert.deepEqual(settles, { to: "docs", report: "report:ready", version: 2, target: followUp }, "the exact action to settle")
+  assert.equal(ReportDispositionSchema.parse(disposition).kind, "resolve", "a disposition the tool takes as written: a model told only to add one sends a bare word")
+  assert.ok(clientKey, "and a place for its key")
+  const both = digest([ready, notice("Another.", { id: "report:next", action: "Merge it.", followUp })], "0 working.", () => ({ pulls: [], settles: { version: 2, target: followUp } }))
+  assert.equal(both.match(/"disposition":/g)?.length, 1, "the shape is written once a wake")
+  assert.match(both, /agents_settle \{"to":"docs","report":"report:next","version":2,"target":\{[^}]*\}\}, disposition and clientKey as above\n/, "and the next names its own action")
   assert.doesNotMatch(digest([ready], "0 working.", () => ({ pulls: [] })), /agents_settle/, "one settled already isn't offered again")
   assert.match(text, /\nEach report is whole here\. Reply to the person/)
   assert.doesNotMatch(text, /agents_read/, "nothing left to read")

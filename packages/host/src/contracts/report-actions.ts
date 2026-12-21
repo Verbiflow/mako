@@ -67,5 +67,16 @@ export function pendingReportAction(action: ReportAction): boolean {
   return ["pending", "defer", "reclaim", "dispatch", "handoff"].includes(action.disposition.kind)
 }
 
+/**
+ * The whole `agents_settle` call for an action, as a wake offers it. The disposition is written out because a model told
+ * only to add one sends a bare word, which is refused and costs another call. Finished work is the usual answer; the
+ * words beside it leave the other kinds open.
+ */
+export function settleCall(action: { to: string; report: string; version: number; target: ReportActionTarget }): string {
+  const { to, report, version, target } = action
+  const disposition: ReportDisposition = { kind: "resolve", evidence: "<what shows it's done>" }
+  return `agents_settle ${JSON.stringify({ to, report, version, target, disposition, clientKey: "<a new key>" })}, or another disposition kind`
+}
+
 /** Shared by the common Fin brief and every harness's orchestration instructions. */
 export const REPORT_FOLLOW_UP_INSTRUCTIONS = "Local done/failed result leaving a next action: include action plus followUp:{ref,version} naming its stable target/version, such as a PR and exact SHA. Informational completion and progress omit followUp; questions/person decisions use their retained ask. Dispatch/handoff retains pending custody; source Apex explicitly resolves, dismisses or supersedes the exact action."
