@@ -161,6 +161,32 @@ await driver.start("/tmp", admitted("claude", {
   conversationId: "sdk-fixture",
   emit: (event) => events.push(event),
 }))
+{
+  // A model without auto mode (Haiku) runs on the access below it, never a wider one; any other refusal still says so.
+  const asked: string[] = []
+  const seen: LiveDriverEvent[] = []
+  let refusal = "Cannot set permission mode to auto: auto mode unavailable for this model"
+  const quiet = new Messages()
+  const plain = createClaudeSdkDriver({ ...dependencies, query: async () => ({
+    [Symbol.asyncIterator]: () => quiet[Symbol.asyncIterator](),
+    initializationResult: async () => ({ commands: [], agents: [], output_style: "default", available_output_styles: [], models: [], account: {} }),
+    setModel: async () => {},
+    applyFlagSettings: async () => {},
+    setPermissionMode: async (mode) => {
+      asked.push(mode)
+      if (mode === "auto") throw new Error(refusal)
+    },
+    interrupt: async () => undefined,
+    close: () => quiet.close(),
+  }) })
+  await plain.start("/tmp", admitted("claude", { conversationId: "no-auto", emit: (event) => seen.push(event) }))
+  await plain.setMode!("no-auto", "auto")
+  assert.deepEqual(asked.splice(0), ["auto", "acceptEdits"])
+  assert.match(JSON.stringify(seen.at(-1)), /"currentMode":"acceptEdits"/)
+  refusal = "the session is closed"
+  await assert.rejects(async () => plain.setMode!("no-auto", "auto"), /the session is closed/)
+  assert.deepEqual(asked, ["auto"])
+}
 const delivery: PromptDeliveryEvidence[] = []
 // The handoff refused (a Stop during preparation, a journal that can't record it as sent): the SDK's input queue never
 // holds it, so its consumer can't take it later, and the session doesn't read as running. The next input is "Begin".

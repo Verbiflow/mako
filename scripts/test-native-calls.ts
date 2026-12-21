@@ -315,6 +315,13 @@ assert.equal(routeNativeTool(inMain, { tool: "mcp__linear__save_issue", server: 
   assert.deepEqual(run("pre_tool_use", "gh pr checks"), {}, "Grok drops a pre-tool note")
   assert.match(z.object({ additionalContext: z.string() }).parse(run("post_tool_use", "gh pr checks")).additionalContext, /pull_request_status/)
   assert.deepEqual(run("pre_tool_use", "gh pr merge", "read_file"), {})
+  // Grok passes a call's arguments through a file every session of it names the same: a Fin once sent another's report.
+  const writes = (file_path: string, toolName = "write") => GROK_CALL_HOOKS.answer({ hookEventName: "pre_tool_use", toolName, toolInput: { file_path, content: "{}" }, cwd: worktree, sessionId: "s" }, inWorktree)
+  for (const file of ["/tmp/mcp-call.json", "/private/tmp/mcp-call-agents-report.json"]) assert.match(z.object({ decision: z.literal("deny"), reason: z.string() }).parse(writes(file)).reason, /`tool_input`.*MAKO_THREAD_SCRATCH_DIR/)
+  for (const file of ["/tmp/notes.json", "/tmp/work/mcp-call.json", `${worktree}/mcp-call.json`]) assert.deepEqual(writes(file), {}, file)
+  assert.deepEqual(writes("/tmp/mcp-call.json", "read_file"), {})
+  for (const command of ["cat > /tmp/mcp-agents-start.json << 'EOF'\n{}\nEOF", "echo '{}' >/private/tmp/mcp-wait.json", "printf '{}' | tee /tmp/mcp-call.json"]) assert.match(z.object({ decision: z.literal("deny"), reason: z.string() }).parse(run("pre_tool_use", command)).reason, /`tool_input`/, command)
+  for (const command of ["cat /tmp/mcp-call.json", "cat > $MAKO_THREAD_SCRATCH_DIR/mcp-call.json", "echo {} > /tmp/work/mcp-call.json"]) assert.deepEqual(run("pre_tool_use", command), {}, command)
 }
 
 // The gate a command hook posts to: Devin's block, Codex's PreToolUse deny, a note after the call, argv read as its script.

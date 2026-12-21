@@ -506,6 +506,8 @@
     "test:native-routing-live": "tsx scripts/test-native-routing-live.ts",
     "test:native-routing-cursor": "tsx --tsconfig tsconfig.app.json scripts/test-native-routing-cursor.ts",
     "eval:orch-tools": "tsx scripts/eval-orch-tools/run.ts",
+    "eval:coordination": "tsx --tsconfig tsconfig.scripts.json scripts/eval-orch-tools/coordination.ts",
+    "eval:coordination:compare": "tsx --tsconfig tsconfig.scripts.json scripts/eval-orch-tools/coordination-compare.ts",
     "eval:orch-tools:live": "tsx --tsconfig tsconfig.app.json scripts/eval-orch-tools/run.ts --live",
     "test:native-agents": "tsx scripts/test-native-agents.ts && tsx scripts/test-roster-turn-ends.ts && tsx scripts/test-background-work.ts && tsx scripts/test-background-agents.ts && tsx scripts/test-codex-agent-status.ts && tsx scripts/test-grok-agents.ts && tsx scripts/test-devin-agents.ts && tsx --tsconfig tsconfig.scripts.json scripts/test-antigravity-subagents.ts && tsx scripts/test-child-residency.ts && npm run test:opencode-agents",
     "test:opencode-agents": "tsgo -p tsconfig.electron.json && tsx scripts/test-opencode-agents.ts",

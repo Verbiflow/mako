@@ -136,6 +136,36 @@ async function queueByDefault(): Promise<void> {
   }
 }
 
+/** A Fin that goes straight on to a message isn't told as failed or stopped short: its lead once sent the same work again. */
+async function goingOnIsNoEnd(): Promise<void> {
+  const { world, apex, fin, work, release, prompts } = await team("interrupted", "codex", ["claude"], { cancelling: (id) => world.endWith(id, { lastStop: "cancelled" }) })
+  try {
+    await work()
+    const thread = world.store.journalPlacement(fin.claude!)!.thread
+    const before = world.store.reportsOf(thread, 0).length
+    const answer = sent(await world.agents.send(apex.caller, { to: "claude", text: "Drop that: do the notes.", deliver: "interrupt", clientKey: "stop" }))
+    assert.equal(answer.delivery, "interrupt")
+    await until("the new work to start", () => prompts(fin.claude!).at(-1)?.includes("Drop that: do the notes.") === true)
+    await release()
+    const reports = world.store.reportsOf(thread, 0).slice(before)
+    assert.deepEqual(reports.map(({ status }) => status), ["done"], `one end, the new work's: ${JSON.stringify(reports)}`)
+    // The same for a turn that ended on progress while the message it waited for was queued behind it.
+    await work()
+    await world.agents.report(world.caller(fin.claude!), { status: "progress", summary: "Waiting for the word.", waitingOn: [{ kind: "other", text: "the word" }], clientKey: "waiting" })
+    sent(await world.agents.send(apex.caller, { to: "claude", text: "The word is plum.", clientKey: "word" }))
+    const waiting = world.store.reportsOf(thread, 0).length
+    await release()
+    assert.ok(prompts(fin.claude!).at(-1)?.includes("The word is plum."))
+    assert.deepEqual(world.store.reportsOf(thread, 0).slice(waiting).map(({ status, unfinished }) => unfinished ? "unfinished" : status), ["done"], "it was never told as ended without a result")
+    // Stopped with nothing after it, the Fin's lead does hear that it ended.
+    await work()
+    await world.live.cancel(fin.claude!)
+    await until("the stopped turn's end", () => world.store.reportsOf(thread, 0).at(-1)?.status === "failed")
+  } finally {
+    await world.close()
+  }
+}
+
 /**
  * Messages an Apex queues behind a long turn go as one turn when it ends, in order, not one a turn: land-2 (2026-11-16)
  * took ten in ten turns and read its Apex's newest last. A repeat finds the message it joined; a notification goes apart.
@@ -607,7 +637,7 @@ async function siblingsMessageDirectly(): Promise<void> {
 }
 
 try {
-  await runCases([siblingsMessageDirectly, notificationDoesNotReportCompletion, notificationsAcrossApexes, oldQueuedKeepsNewerInstructions, aRowCountsItsTurn, idleTakesATurn, queueByDefault, queuedJoinOneTurn, apexMessagesNeverFold, theInboxCarrier, foldUndoneOnStop, foldAfterTurnInProgress, steerAsATurnBegins, steerAcrossHarnesses, refusedSteerQueues, cursorHoldsASteer, interruptGoesFirst, forwardTakesTheChoice], (name) => console.log(`ok ${name}`))
+  await runCases([siblingsMessageDirectly, notificationDoesNotReportCompletion, notificationsAcrossApexes, oldQueuedKeepsNewerInstructions, aRowCountsItsTurn, idleTakesATurn, queueByDefault, goingOnIsNoEnd, queuedJoinOneTurn, apexMessagesNeverFold, theInboxCarrier, foldUndoneOnStop, foldAfterTurnInProgress, steerAsATurnBegins, steerAcrossHarnesses, refusedSteerQueues, cursorHoldsASteer, interruptGoesFirst, forwardTakesTheChoice], (name) => console.log(`ok ${name}`))
 } finally {
   rmSync(root, { recursive: true, force: true })
 }

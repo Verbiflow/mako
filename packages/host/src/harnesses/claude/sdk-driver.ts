@@ -60,6 +60,7 @@ import { askClaudeSideQuestion } from "./side-questions.js"
 import { ProviderStartupWatch, STARTUP_TOTAL_MS, stderrDetail } from "../provider-startup.js"
 import type { ProviderLaunchTrace } from "../provider-launch.js"
 import { hostLog, hostWarn } from "../../base/host-log.js"
+import { errorMessage } from "../../contracts/error-message.js"
 import { CLAUDE_AUTH_LOG, claudeAuthDiagnostics } from "./auth-diagnostics.js"
 import type { ClaudeCredentialState } from "./accounts.js"
 import { claudeStopReason, claudeUncheckedActions } from "./sdk-notices.js"
@@ -102,6 +103,8 @@ const STOP_KEPT_MS = 2_000
  * process is ended here, by Claude's own driver, rather than let go by the host.
  */
 const INTERRUPT_MS = 5_000
+/** How the CLI refuses auto mode for a model without it: "Cannot set permission mode to auto: auto mode unavailable for this model". */
+const AUTO_UNAVAILABLE = /auto mode unavailable/i
 
 /** Past Mako's own pipe release, so the SDK's stream can still report the exit first. */
 const PROCESS_EXIT_GRACE_MS = 1_500
@@ -1234,8 +1237,15 @@ export function createClaudeSdkDriver(
       const mode = ClaudeModeSchema.parse(modeId)
       const left = ClaudeModeSchema.safeParse(live.state.currentMode).data
       if (mode === "plan" && left && left !== "plan") live.permissions.planReturn = left
-      await providerCall(live.query.setPermissionMode(mode))
-      engine.patch(live, { currentMode: mode })
+      const set = await providerCall(live.query.setPermissionMode(mode)).then(() => mode, async (error) => {
+        // Haiku has no auto mode, which only the CLI knows of the model it runs: a Fin its lead started on `auto` failed
+        // before its first turn. It runs on the nearest access below, never on a wider one.
+        if (mode !== "auto" || !AUTO_UNAVAILABLE.test(errorMessage({ error }))) throw error
+        hostLog("claude-sdk", "auto mode unavailable for the model; Accept edits instead", { conversation: id })
+        await providerCall(live.query.setPermissionMode("acceptEdits"))
+        return "acceptEdits" as const
+      })
+      engine.patch(live, { currentMode: set })
     },
     async cancel(id) {
       const live = requireLive(id)

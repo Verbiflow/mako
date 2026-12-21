@@ -5412,6 +5412,12 @@ export class Agents implements AgentOperations, ConversationChildren {
   private async answerOnce(by: Answerer, edge: ThreadParent, op: string, input: Pick<AgentsAnswerInput, "answer" | "allow" | "person" | "ask">): Promise<AgentsAnswered | AgentRefused> {
     const open = this.openQuestion(edge, input.ask)
     if (!input.ask && !open && this.pendingReports(edge).length > 1) return { refused: "conflict", why: `${edge.name} has several pending report questions. agents_read lists their exact IDs; pass ask to answer only one.` }
+    // An ID copied a letter wrong, or answered already: what does wait is named, so the lead's next call can answer it.
+    if (!open?.ask && input.ask) {
+      const reports = this.pendingReports(edge)
+      const waiting = reports.length ? reports.map((report) => report.id) : [this.openQuestion(edge)?.ask?.id].filter((id) => id !== undefined)
+      if (waiting.length) return { refused: "conflict", why: `${edge.name} has no open question ${input.ask}. It waits on ${waiting.join(" and ")}: answer with that exact ID as ask.` }
+    }
     if (!open?.ask)
       return { refused: "conflict", why: `${edge.name} isn't waiting on a question, an approval or a decision: agents_send gives it a message.` }
     const { ask } = open
@@ -7106,6 +7112,12 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.turnReported(edge, conversation, request, ended, reply)
   }
 
+  /** Whether a message goes next, or already runs, after a turn that ended; one a Stop holds doesn't. */
+  private goesOn(conversation: string, ended: string): boolean {
+    const requests = this.deps.live.snapshot(conversation)?.requests ?? []
+    return requests.slice(requests.findIndex(({ id }) => id === ended) + 1).some(({ status, pause }) => (status === "queued" || status === "dispatching") && pause === undefined)
+  }
+
   /** The end of a Fin's turn as its report: what `turnEnded` writes once nothing more goes on in it. */
   private turnReported(edge: ThreadParent, conversation: string, request: string, ended: LiveRequest, reply: TurnReply, ask = true): void {
     const store = this.store()!
@@ -7168,6 +7180,10 @@ export class Agents implements AgentOperations, ConversationChildren {
     // The turn it was asked about leads: a turn that only answered the ask adds nothing its Apex needs.
     const text = (asked ? this.deps.live.turnReply(conversation, asked.id)?.text.trim() ?? "" : "") || reply.text.trim() || (said && ended.status === "completed" ? said.summary.trim() : "")
     if (ended.status === "completed" && ended.notification) return this.childMoved(edge, false)
+    // A turn stopped for the message that takes its place (`agents_send` with interrupt, or the person's) is no failure,
+    // and one that said what it waits on hasn't stopped short while a message waits to start it: the Fin goes on, and
+    // that turn's own end is the news. Told of a failure or a stop, a lead sent the same work again and it was done twice.
+    if ((ended.status === "interrupted" || (ended.status === "completed" && word?.status === "progress")) && this.goesOn(conversation, ended.id)) return this.childMoved(edge, false)
     // Before its end is written for it, the Fin is asked once to report: its harness asked already where it asks before
     // a turn ends (`finStop`), else Mako's note does, as its next turn.
     if (ask && this.deps.reportAsks !== false && ended.status === "completed" && !asked && this.askToReport(edge, conversation, ended)) return
