@@ -27,6 +27,12 @@ export interface CursorSdkSpawnOptions {
 export const CURSOR_SDK_AUTH_TTL_MS = 10 * 60_000
 /** A rejected or failed probe is re-asked sooner: the user may be fixing it. */
 export const CURSOR_SDK_AUTH_RETRY_MS = 30_000
+/**
+ * How long Cursor's refusal of a key stands while the same key is all there is. A refused key doesn't come back by
+ * itself: fixing it saves another, which the check after `CURSOR_SDK_AUTH_RETRY_MS` sees without asking Cursor. An open
+ * window asks every minute, and each question to Cursor is a process: 150 in 2.5 hours on one Mac (2026-12-21).
+ */
+export const CURSOR_SDK_AUTH_REFUSED_MS = 60 * 60_000
 
 /**
  * Where the key the SDK runs under comes from, in the order they are tried.
@@ -95,6 +101,8 @@ interface ResolvedKey {
 export class CursorSdkAuth {
   private snapshot: CursorSdkAuthSnapshot | null = null
   private inflight: Promise<CursorSdkAuthSnapshot> | null = null
+  /** The key Cursor last refused when asked, and when. */
+  private refused: { apiKey: string; at: number } | undefined
   /** The children its checks started and haven't closed: `stop` ends them. */
   private readonly probes = new Set<CursorSdkProbeClient>()
   private readonly stopping = new AbortController()
@@ -171,7 +179,7 @@ export class CursorSdkAuth {
       if (now - this.snapshot.checkedAt < ttl) return this.snapshot
     }
     if (this.inflight) return this.inflight
-    this.inflight = untilStopped(this.probe(on), this.stopping.signal).finally(() => {
+    this.inflight = untilStopped(this.probe(force, on), this.stopping.signal).finally(() => {
       this.inflight = null
     })
     return this.inflight
@@ -342,7 +350,7 @@ export class CursorSdkAuth {
     return state
   }
 
-  private async probe(on?: { client: CursorSdkProbeClient; apiKey: string | undefined }): Promise<CursorSdkAuthSnapshot> {
+  private async probe(force: boolean, on?: { client: CursorSdkProbeClient; apiKey: string | undefined }): Promise<CursorSdkAuthSnapshot> {
     const env = await this.options.env()
     let resolved: ResolvedKey
     try {
@@ -354,6 +362,9 @@ export class CursorSdkAuth {
     this.stopping.signal.throwIfAborted()
     // A running child answers only for the key it runs under.
     const running = on && on.apiKey === resolved.apiKey ? on.client : undefined
+    const { refused } = this
+    if (!force && !running && refused && refused.apiKey === resolved.apiKey && this.now() - refused.at < CURSOR_SDK_AUTH_REFUSED_MS)
+      return this.record({ status: "signed-out", problem: { source: resolved.source, message: rejectionText(resolved.source) } })
     try {
       if (resolved.apiKey) {
         const identity = await this.verify({ ...env, CURSOR_API_KEY: resolved.apiKey }, running)
@@ -378,6 +389,7 @@ export class CursorSdkAuth {
       this.stopping.signal.throwIfAborted()
       if (error instanceof CursorSdkError && error.kind === "authentication") {
         hostWarn("cursor-sdk", "Cursor rejected the key", { source: resolved.source, error: error.message })
+        if (resolved.apiKey) this.refused = { apiKey: resolved.apiKey, at: this.now() }
         return this.record({
           status: "signed-out",
           problem: { source: resolved.source, message: rejectionText(resolved.source) },
@@ -404,6 +416,7 @@ export class CursorSdkAuth {
     const snapshot = { state, checkedAt: this.now() }
     const changed = JSON.stringify(this.snapshot?.state) !== JSON.stringify(state)
     this.snapshot = snapshot
+    if (state.status === "signed-in") this.refused = undefined
     if (changed) for (const listener of this.listeners) listener(snapshot)
     return snapshot
   }
