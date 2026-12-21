@@ -37,7 +37,9 @@ export interface TreeWatch {
 /**
  * The quiet folders of `root` that exist now, most expensive first: its own,
  * then those of the packages directly inside it or inside `packages/`,
- * `apps/` and similar. At most eight, the most FSEvents excludes.
+ * `apps/` and similar. At most eight, the most FSEvents excludes; with room
+ * left, its own that don't exist yet: an exclusion holds for a folder made
+ * later, so a new worktree's first install is never delivered at all.
  */
 export function quietFoldersOf(root: string): string[] {
   const found: string[] = []
@@ -58,7 +60,8 @@ export function quietFoldersOf(root: string): string[] {
     packages.push(...entries.slice(0, MAX_PACKAGES - packages.length))
   }
   for (const folder of packages) add(join(folder, "node_modules"))
-  return found
+  const later = QUIET_FOLDERS.map((name) => join(root, name)).filter((folder) => !found.includes(folder))
+  return [...found, ...later].slice(0, MAX_EXCLUSIONS)
 }
 
 /** The machine's temporary folders as real paths: this process's `$TMPDIR` and the shared `/tmp` (`/private/tmp` on a Mac). */
@@ -91,8 +94,9 @@ export function holdsTemporaryFolder(real: string): boolean {
  * inside any of them. Node's recursive `fs.watch` can do neither; an
  * `npm install` delivered every file it wrote, to be filtered here.
  *
- * A quiet folder created after the watch starts (the first install) makes it
- * start over so the folder is excluded too. The filesystem root, the home
+ * A quiet folder created after the watch starts and not excluded yet (the
+ * first install of a package in it) makes it start over so the folder is
+ * excluded too. The filesystem root, the home
  * folder, the Chats folder and the temporary folders (or a folder holding
  * one, see `holdsTemporaryFolder`) aren't watched: their churn is never one
  * project's.
@@ -210,7 +214,7 @@ export function watchTree(
           if (!QUIET.test(path)) paths.push(path)
           else if (event.type === "create" && !excluded.includes(event.path) && isQuietFolder(path)) appeared = true
         }
-        if (appeared && onMac() && quietFoldersOf(real).join("\0") !== excluded.join("\0")) start()
+        if (appeared && onMac() && quietFoldersOf(real).some((folder) => !excluded.includes(folder))) start()
         if (paths.length) onChange(paths)
       },
     })
