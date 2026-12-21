@@ -116,7 +116,7 @@ class World {
   }
 
   /** The records and groups on the disk, each group by its parts. */
-  rows(): { records: Set<string>; groups: Map<string, string[]> } {
+  rows() {
     const db = new DatabaseSync(join(this.storage, "snapshots.sqlite"), { readOnly: true })
     try {
       const records = new Set(db.prepare("SELECT id FROM snapshots").all().map((row) => String(row["id"])))
