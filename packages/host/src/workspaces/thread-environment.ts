@@ -219,6 +219,13 @@ export class ThreadEnvironments {
     return this.resolve(conversationId, title, cwd, false)
   }
 
+  /** What the conversation's agent has in its own shell, for a command Mako runs on that agent's behalf (`WaitRuns`). */
+  async forShell(conversationId: string, cwd: string): Promise<ThreadEnvironment | undefined> {
+    const environment = await this.resolve(conversationId, undefined, cwd, true)
+    if (environment?.thread && this.dependencies.threadData) environment.threadDataDir = this.dependencies.threadData.path(environment.thread)
+    return environment
+  }
+
   private async resolve(conversationId: string, title: string | undefined, cwd: string | undefined, agent: boolean): Promise<ThreadEnvironment | undefined> {
     const { store } = this.dependencies
     const placed = store.journalPlacement(conversationId)

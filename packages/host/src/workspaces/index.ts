@@ -29,6 +29,8 @@ import { onWindows } from "../base/platform.js"
 import type { ThreadStore, ThreadLifecycle } from "../threads/index.js"
 import { portListening, ThreadEnvironments } from "./thread-environment.js"
 import { ThreadProcesses } from "./thread-processes.js"
+import { WaitRuns } from "./wait-runs.js"
+export { pause, tail, type WaitRuns, type WaitTry } from "./wait-runs.js"
 import { SAMPLER_TICK_MS, SAMPLER_UNWATCHED_MS, ThreadAppSampler } from "./app-sampler.js"
 import type { MoveLedger } from "./worktree-move.js"
 export type { PlannedCheckout } from "./thread-worktrees.js"
@@ -160,6 +162,8 @@ export interface Workspaces {
   environments: ThreadEnvironments | null
   /** Each running app's records, so any host sees and stops the processes another host started. */
   processes: ThreadProcesses | null
+  /** The commands and conditions Threads wait on, beside the Thread store as their waits are. */
+  waitRuns: WaitRuns | null
   /** Beside the Thread store, so every profile sharing the store shares its worktrees. */
   worktrees: ThreadWorktreeService | null
   /** What the person set for each project in Settings › Projects & Git (the branch its new Threads start from). */
@@ -337,6 +341,10 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
         if (stopped.length) hostLog("threads", "stopped apps unused for six hours", { threads: stopped.join(", ") })
       })
   }
+  const waitRuns = environments && shared && !deps.readOnly
+    ? new WaitRuns({ root: join(shared, "wait-commands"), environment: (conversation, cwd) => environments.forShell(conversation, cwd) })
+    : null
+  if (waitRuns) void waitRuns.open(deps.jobs).catch((error: Error) => hostWarn("waits", "the commands Threads wait on weren't read", { error: error.message }))
   const borrowing = shared ? CheckoutBorrowing.open(git, deps.readOnly ? undefined : join(shared, "borrowing")) : undefined
   if (borrowing && !deps.readOnly) deps.jobs.every("keep what worktrees borrowed", 60 * 60_000, () => borrowing.keep())
   // What the person set for each project in Settings › Projects & Git, beside the Thread store so every profile reads the same.
@@ -539,6 +547,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
     planBuilds,
     environments,
     processes,
+    waitRuns,
     worktrees,
     projectSettings: worktrees && projectSettings ? {
       git,

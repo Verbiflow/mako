@@ -402,6 +402,8 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     "provider discovery": () => providerHost.discovery.stop(),
     "live conversations": () => opened.stop(),
     "Git commands": () => git.close(),
+    // Their commands go on, for the next host to follow.
+    "commands Threads wait on": () => workspaces.waitRuns?.close(),
     "application updates": () => application.dispose(),
     "cloud continuations": () => cloudContinues?.close(),
     "cloud calls": () => late.cloud?.stop(),

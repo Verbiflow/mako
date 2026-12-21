@@ -544,6 +544,27 @@ export class ThreadProcesses {
     }))
   }
 
+  /**
+   * How a run ended, or nothing while its command goes on: its exit code, or none when something killed it before it
+   * could leave one. Read from the wrapper's exit file and its process alone, so it's cheap enough to ask often, and a
+   * child the command left behind doesn't hold its end back as `whenGone` does.
+   */
+  async endOf(app: AppKey, key: string): Promise<{ code?: number; at: number } | undefined> {
+    const run = (await this.runs(app))[key]
+    if (!run) return { at: this.now() }
+    // Its process first: it writes the exit before it goes, so one that's gone has left all it ever will.
+    const alive = processExists(run.pid)
+    const path = this.file(app, key, "exit")
+    const code = Number.parseInt(await readFile(path, "utf8").catch(() => ""), 10)
+    if (Number.isInteger(code)) return { code, at: (await stat(path).catch(() => undefined))?.mtimeMs ?? this.now() }
+    return alive ? undefined : { at: this.now() }
+  }
+
+  /** The file a run writes its output to. */
+  logOf(app: AppKey, key: string): string {
+    return this.file(app, key, "log")
+  }
+
   /** Waits until every named run is up or over, or until `timeoutMs`; whichever comes first. */
   async settle(app: AppKey, keys: string[], timeoutMs: number, steadyMs = STEADY_MS): Promise<RunStatus[]> {
     const began = this.now()
