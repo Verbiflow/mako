@@ -34,6 +34,8 @@ import {
   savedNativeRows,
   connectDaemon,
   connectDaemonPort,
+  daemonSocketPath,
+  onDemandCatalogPaths,
   daemonMemoryUnsafe,
   MAX_DAEMON_RSS,
   ChildSidecars,
@@ -56,6 +58,7 @@ import {
   type ThreadPageOptions,
   type ThreadRef,
 } from "@mako/sessions"
+import { pagedThread } from "@mako/sessions/paged-thread"
 import type {
   CatalogWorkerData,
   CatalogWorkerMessage,
@@ -150,43 +153,6 @@ const CATALOG_WORKER_STEADY_MS = 10 * 60_000
 
 type TranscriptArtifact = ThreadFileContext
 const MAX_TRANSCRIPT_ARTIFACTS = 32
-
-/** Content a page of a whole read carries, so the sync daemon, in its 128 MB heap, holds one page of a session at a time and never the session. */
-const WHOLE_READ_PAGE = { maxChars: 4 * 1024 * 1024 } as const satisfies ThreadPageOptions
-/** A session read a page at a time that moves this often while it's read is opened whole instead. */
-const WHOLE_READ_ATTEMPTS = 3
-
-/** What a page was read from: two pages with the same stamp are of one decode. */
-function pageStamp(page: ThreadPage): string {
-  return JSON.stringify([page.total, page.ref.bytes, page.ref.updatedAt, page.ref.revision, page.checkpoint, page.translator])
-}
-
-/**
- * The whole session from a reader in another process, a page at a time,
- * newest first. Every page must be of the decode the newest was; a session
- * that moves while it's read is read again.
- */
-export async function pagedThread(reader: Pick<DaemonClient, "page" | "open">, path: string): Promise<Thread | null> {
-  for (let attempt = 0; attempt < WHOLE_READ_ATTEMPTS; attempt++) {
-    const newest = await reader.page(path, undefined, Number.MAX_SAFE_INTEGER, WHOLE_READ_PAGE)
-    if (!newest) return null
-    const stamp = pageStamp(newest)
-    const pages = [newest.entries]
-    let start = newest.start
-    while (start > 0) {
-      const page = await reader.page(path, start, Number.MAX_SAFE_INTEGER, WHOLE_READ_PAGE)
-      if (!page || page.start >= start || pageStamp(page) !== stamp) break
-      pages.push(page.entries)
-      start = page.start
-    }
-    if (start > 0) continue
-    const thread: Thread = { ref: newest.ref, entries: pages.reverse().flat() }
-    if (newest.checkpoint !== undefined) thread.checkpoint = newest.checkpoint
-    if (newest.unread) thread.unread = newest.unread
-    return thread
-  }
-  return reader.open(path)
-}
 
 /** Where transcripts are written in a user root (`HostEnvironment.userRoot`), each in a folder named for its digest. */
 function transcriptsRoot(userRoot: string): string {
@@ -414,6 +380,8 @@ export interface ThreadCatalog {
    * `children` lists them, opened without taking the viewer's follow.
    */
   childSource: ChildSource
+  /** Where the reader this catalog takes everything from listens, while it's a process of its own; undefined for this host's own worker or in-process catalog. */
+  reader(): string | undefined
   open(path: string): Promise<Thread | null>
   /**
    * Live entries for the thread open in the viewer.
@@ -615,6 +583,8 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
   let discoveredSource: SessionCatalog | DaemonClient | null = null
   /** Who serves `daemon`: the user's detached daemon or this host's own worker thread. */
   let daemonKind: "process" | "shared" | "worker" | null = null
+  /** The socket `daemon` was reached at, when it's a process of its own. */
+  let daemonAt: string | undefined
   /** Each reader this host adopted and lost, and why (Settings › Maintenance). */
   const readers = new ReaderHistory()
   /** Why this host closed a reader it served from, when it did: the loss is recorded with that, not `closed here`. */
@@ -989,7 +959,7 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
         client.close()
         return false
       }
-      const adopted = await adoptClient(client, "process", signal)
+      const adopted = await adoptClient(client, "process", signal, daemonSocketPath())
       if (!adopted) return false
       monitorDaemon(client)
       client.onClose(() => {
@@ -1019,7 +989,8 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
   async function adoptClient(
     client: DaemonClient,
     kind: "process" | "shared" | "worker",
-    signal: AbortSignal
+    signal: AbortSignal,
+    at?: string
   ): Promise<boolean> {
     if (signal.aborted || stopping) {
       client.close()
@@ -1027,6 +998,7 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     }
     daemon = client
     daemonKind = kind
+    daemonAt = at
     // The worker's pid is this host's own, and its loss is recorded once by `runCatalogWorker`, with its exit code.
     const pid = kind === "worker" ? undefined : client.stats.pid
     readers.note("adopted", kind, { pid })
@@ -1321,7 +1293,7 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
         writer: deps.writer,
         onExit: (exit) => readers.note("exited", "shared", { pid: exit.pid, reason: exit.signal ? `signal ${exit.signal}` : `code ${exit.code}` }),
       })
-      if (client && await adoptClient(client, "shared", signal)) {
+      if (client && await adoptClient(client, "shared", signal, onDemandCatalogPaths(identity).socket)) {
         hostLog("threads", "shared catalog connected", { pid: client.stats.pid })
         client.onClose(() => {
           if (daemon !== client) return
@@ -2011,6 +1983,7 @@ export function threadCatalog(deps: ThreadCatalogDeps): ThreadCatalog {
     original: threadOriginal,
     children: threadChildren,
     childSource,
+    reader: () => (daemon ? daemonAt : undefined),
     open: openThread,
     follow: followThread,
     unfollow: unfollowThread,

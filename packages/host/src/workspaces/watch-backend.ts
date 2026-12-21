@@ -7,7 +7,7 @@ import { z } from "zod"
 import { existsSync } from "node:fs"
 import { readdir, readFile } from "node:fs/promises"
 import { fileURLToPath } from "node:url"
-import { SLOW_DELIVERY_MS, WatcherReplySchema, type DropReason, type HistoryMark, type WatchEvent, type WatcherReply, type WatcherRequest, type NativeWatch } from "../contracts/watcher-child.js"
+import { SLOW_DELIVERY_MS, WatcherReplySchema, type DaemonSeen, type DropReason, type PortAddress, type Served, type HistoryMark, type WatchEvent, type WatcherReply, type WatcherRequest, type NativeWatch } from "../contracts/watcher-child.js"
 import { headlessNodeExecutable } from "../base/headless-node.js"
 import { helperExecArgv } from "../base/helper-options.js"
 import { onLinux, onMac } from "../base/platform.js"
@@ -43,6 +43,16 @@ export type ChildWatchBackend = WatchBackend & {
   paced(poll: symbol, spacingMs: number | undefined): void
   /** Starts the child before its first watch, let go after `IDLE_MS` if none comes: a window's first tab waits for its watch. */
   warm(): void
+  /** Has the child answer the attribution writer at `at` itself (`WriterPortServer`), each child that runs until this is closed; `daemon` is what's known of fseventsd as one starts. */
+  serve(at: PortAddress, daemon: () => DaemonSeen): { close(): void }
+  /** Hears of the trees the child watches for the writer. One child's end closes all of its. */
+  onServed(listener: ServedListener): void
+}
+
+export interface ServedListener {
+  served(served: Served): void
+  /** Nothing is delivered to them (true), or it is again (false). */
+  muted(muted: boolean): void
 }
 
 /** No watch for this long lets the child go; the next one starts it again. */
@@ -196,6 +206,13 @@ export function childBackend(script: string | SharedWatcherChild = defaultChildS
   /** Children this backend ended itself, and why, for the line their exit writes. */
   const ended = new WeakMap<ChildProcess, "idle" | "silence" | "recovery">()
 
+  /** Where the child is to answer the writer, by request id. */
+  const serving = new Map<number, { at: PortAddress; daemon: () => DaemonSeen }>()
+  /** The trees it watches there now, and the polls that stand in for some. */
+  const trees = new Map<number, string>()
+  const polls = new Map<number, symbol>()
+  let servedListener: ServedListener | undefined
+
   const post = (request: WatcherRequest) => {
     // A child gone as it's told ends as its `exit` says, and the next watch starts another.
     if (child) sendToChild(child, request).catch(() => {})
@@ -207,7 +224,7 @@ export function childBackend(script: string | SharedWatcherChild = defaultChildS
   // Native Git markers were persistent:false. Pending readiness and all other watches still hold their caller.
   const keepsAlive = () => {
     for (const watch of watches.values()) if (watch.pending || watch.native?.kind !== "git-markers") return true
-    return false
+    return serving.size > 0
   }
 
   const forget = (id: number) => {
@@ -217,7 +234,7 @@ export function childBackend(script: string | SharedWatcherChild = defaultChildS
     readings.unwatched(id)
     post({ t: "unsub", id })
     hold(keepsAlive())
-    if (watches.size) return
+    if (watches.size || serving.size) return
     idleLater()
   }
 
@@ -225,7 +242,7 @@ export function childBackend(script: string | SharedWatcherChild = defaultChildS
   const idleLater = () => {
     clearTimeout(idle)
     idle = setTimeout(() => {
-      if (watches.size || !child) return
+      if (watches.size || serving.size || !child) return
       const going = child
       child = undefined
       muted = false
@@ -259,6 +276,7 @@ export function childBackend(script: string | SharedWatcherChild = defaultChildS
     if (muted !== ok) return
     muted = !ok
     for (const watch of watches.values()) if (!watch.pending) watch.listener.muted(muted)
+    servedListener?.muted(muted)
     if (muted && !recycled && child && Date.now() - recycledAt >= RECYCLE_EVERY_MS) {
       recycled = true
       recycledAt = Date.now()
@@ -273,6 +291,7 @@ export function childBackend(script: string | SharedWatcherChild = defaultChildS
   const onReply = (reply: WatcherReply) => {
     if (reply.t === "delivery") return onDelivery(reply.ok, reply.lagMs)
     if (reply.t === "beat") return readings.beat(reply.lagMs)
+    if (reply.t === "served") return onServed(reply)
     if (!("id" in reply)) return
     const watch = watches.get(reply.id)
     if (!watch) return
@@ -306,6 +325,42 @@ export function childBackend(script: string | SharedWatcherChild = defaultChildS
     }
   }
 
+  const onServed = (served: Served) => {
+    switch (served.what) {
+      case "opened":
+        trees.set(served.tree, served.root)
+        readings.watched(served.tree, served.root, served.ignore, false)
+        break
+      case "closed":
+        trees.delete(served.tree)
+        readings.unwatched(served.tree)
+        break
+      case "heard":
+        readings.heard(served.count)
+        break
+      case "dropped":
+        readings.dropped(trees.get(served.tree) ?? "", served.reason)
+        break
+      case "paced": {
+        const poll = polls.get(served.poll) ?? Symbol("served")
+        if (served.spacingMs === undefined) polls.delete(served.poll)
+        else polls.set(served.poll, poll)
+        readings.paced(poll, served.spacingMs)
+        return
+      }
+      case "history":
+        readings.historyRead(served.ms, served.paths, served)
+        return
+    }
+    servedListener?.served(served)
+  }
+
+  /** The child is gone, and what it heard for the writer with it. */
+  const unserved = () => {
+    for (const tree of trees.keys()) onServed({ t: "served", what: "closed", tree })
+    for (const poll of polls.keys()) onServed({ t: "served", what: "paced", poll })
+  }
+
   const giveUp = () => {
     clearTimeout(restart)
     restart = undefined
@@ -323,20 +378,23 @@ export function childBackend(script: string | SharedWatcherChild = defaultChildS
   const lost = (gone: ChildProcess) => {
     if (child !== gone) return
     child = undefined
+    unserved()
     // Nothing to watch again: let go, so a child the probes start next isn't held for watches that are gone.
-    if (!watches.size) return shared.release(holder)
+    if (!watches.size && !serving.size) return shared.release(holder)
     if (stopping?.aborted) return giveUp()
     crashes = Date.now() - startedAt >= STABLE_MS ? 1 : crashes + 1
     if (crashes >= MAX_CRASHES) return giveUp()
     restart = setTimeout(() => {
       restart = undefined
-      if (watches.size) {
+      if (watches.size || serving.size) {
         try { start("crash") } catch { giveUp() }
       }
     }, 250 * 2 ** (crashes - 1))
   }
 
   const start = (why: ChildStart) => {
+    // Whatever child came before heard nothing more from here on.
+    unserved()
     const next = shared.hold(holder)
     child = next
     startedAt = Date.now()
@@ -358,6 +416,7 @@ export function childBackend(script: string | SharedWatcherChild = defaultChildS
       limitReadiness(id, watch)
       post({ t: "sub", id, root: watch.root, ignore: watch.ignore, ...watch.native && { native: watch.native } })
     }
+    for (const [id, { at, daemon }] of serving) post({ t: "serve", id, at, daemon: daemon() })
     hold(keepsAlive())
   }
 
@@ -385,7 +444,7 @@ export function childBackend(script: string | SharedWatcherChild = defaultChildS
   // Streams registered with the fseventsd that's gone may never hear again: a new child registers each with the new one.
   const recover = () => {
     if (stopping?.aborted) { giveUp(); return }
-    if (!child || !watches.size) return
+    if (!child || !(watches.size || serving.size)) return
     const stale = child
     child = undefined
     ended.set(stale, "recovery")
@@ -393,7 +452,7 @@ export function childBackend(script: string | SharedWatcherChild = defaultChildS
     try { start("recovery") } catch { giveUp() }
   }
   const warm = () => {
-    if (child || restart || watches.size || stopping?.aborted) return
+    if (child || restart || watches.size || serving.size || stopping?.aborted) return
     try {
       start("first")
     } catch {
@@ -401,7 +460,28 @@ export function childBackend(script: string | SharedWatcherChild = defaultChildS
     }
     idleLater()
   }
-  return Object.assign(backend, { recover, warm, paced: (poll: symbol, spacingMs: number | undefined) => readings.paced(poll, spacingMs) })
+  const serve = (at: PortAddress, daemon: () => DaemonSeen) => {
+    const id = shared.nextId()
+    clearTimeout(idle)
+    serving.set(id, { at, daemon })
+    if (child) {
+      hold(true)
+      post({ t: "serve", id, at, daemon: daemon() })
+    } else if (!restart && !stopping?.aborted) start("first")
+    return {
+      close() {
+        if (!serving.delete(id)) return
+        post({ t: "unserve", id })
+        hold(keepsAlive())
+        if (!watches.size && !serving.size) idleLater()
+      },
+    }
+  }
+  return Object.assign(backend, {
+    recover, warm, serve,
+    paced: (poll: symbol, spacingMs: number | undefined) => readings.paced(poll, spacingMs),
+    onServed: (listener: ServedListener) => { servedListener = listener },
+  })
 }
 
 /** What changed on disk in a stretch of time, from the file system's own history. */

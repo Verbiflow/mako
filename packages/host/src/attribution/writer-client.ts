@@ -2,12 +2,11 @@ import { STOP_GRACE_MS, StoppableWorker } from "../base/worker-stop.js"
 import { postToWriter } from "./writer-messages.js"
 import { fileURLToPath } from "node:url"
 import { existsSync } from "node:fs"
-import { locate } from "@mako/git"
+import { VACUUM_TIMEOUT_MS } from "./journal-vacuum.js"
 import { hostLog, hostWarn, hostError } from "../base/host-log.js"
 import type { AttributionDeps, CataloguedSession } from "./index.js"
 import type { BackfillResult } from "./backfill.js"
 import { FromWriterSchema, WriterSnapshotSchema, WriterCommandResults, type WriterReply, type WriterStateMessage, type WriterCommandResult, type WriterHostResult, type ToWriter, type WriterCommand, type WriterHostRequest, type WriterSettings, type WriterSnapshot, type WriterContextChange } from "./writer-protocol.js"
-import { kept } from "../base/path-style.js"
 
 const ASK_MS = 30_000
 const PROBE_MS = 5_000
@@ -22,8 +21,8 @@ interface Generation {
   fail(error: Error): void
   pending: Map<number, Pending>
   subscriptions: Map<number, Subscription>
-  /** Each repository root the writer opened, with how its Git folder is watched (`watchGitDir`), when it is. */
-  repositories: Map<string, { watchHead?(moved: () => void): { close(): void } }>
+  /** The watcher child answering this writer itself, until it's retired. */
+  port?: { close(): void }
   context: SentContext
   closed: boolean
   started: boolean
@@ -140,12 +139,13 @@ export class AttributionWriter {
     // A late startup failure is consumed even when the host began closing before joining ready.
     void ready.catch(() => {})
     const exit = new Promise<void>(resolve => child.once("exit", () => resolve()))
-    const generation: Generation = { child, ready, accept, fail, exit, pending: new Map(), subscriptions: new Map(), repositories: new Map(), context: { version: 0, byPath: new Map(), running: "" }, closed: false, started: false, privateReason }
-    const timer = setTimeout(() => {
+    const generation: Generation = { child, ready, accept, fail, exit, pending: new Map(), subscriptions: new Map(), context: { version: 0, byPath: new Map(), running: "" }, closed: false, started: false, privateReason }
+    // Compacting the file before it opens has its own limit: ended at this one, it began again at every start.
+    const openWithin = (ms: number) => setTimeout(() => {
       this.retire(generation, new Error("The record of changes' writer took too long to open."))
       void child.stop(this.timing.stopMs)
-    }, this.timing.startMs)
-    timer.unref()
+    }, ms).unref()
+    let timer = openWithin(this.timing.startMs)
     child.on("message", message => {
       const parsed = FromWriterSchema.safeParse(message)
       if (!parsed.success || generation.closed) return
@@ -183,6 +183,10 @@ export class AttributionWriter {
           return
         case "settled":
           this.said.settled?.(reply.through)
+          return
+        case "compacting":
+          clearTimeout(timer)
+          timer = openWithin(this.timing.startMs + (reply.on ? VACUUM_TIMEOUT_MS : 0))
           return
         case "host-request":
           void this.host(generation, reply.request).then(
@@ -228,6 +232,7 @@ export class AttributionWriter {
     generation.pending.clear()
     for (const subscription of generation.subscriptions.values()) { subscription.closed = true; release(subscription) }
     generation.subscriptions.clear()
+    generation.port?.close()
     if (this.generation === generation) this.state = undefined
     generation.cleanup = generation.child.stop(this.timing.stopMs).then(() => {})
     void generation.cleanup.catch(() => {})
@@ -244,15 +249,10 @@ export class AttributionWriter {
     if (generation.closed || this.closed) throw new Error("The writing owner has stopped.")
     switch (request.kind) {
       case "context": return this.context(generation, request.have)
-      case "repository": {
-        const found = await locate(this.deps.git, request.root).catch(() => null)
-        if (generation.closed) throw new Error("The writing owner has stopped.")
-        // Git names a Windows folder its own way (`C:/site`); the record keeps it as Windows does.
-        if (!found || kept(found.root) !== kept(request.root)) return null
-        const watchGitDir = this.deps.watchGitDir
-        const repository = { ...(watchGitDir && { watchHead: (moved: () => void) => watchGitDir(request.root, moved) }) }
-        generation.repositories.set(request.root, repository)
-        return { watchHead: Boolean(repository.watchHead) }
+      case "watcher-port": {
+        generation.port?.close()
+        generation.port = this.deps.watcherPort?.(request.at)
+        return generation.port !== undefined
       }
       case "history-mark": return this.deps.history?.mark()
       case "history-since": return this.deps.history?.since(request.mark, request.roots, request.options)
@@ -272,7 +272,7 @@ export class AttributionWriter {
         }
         const watching = request.kind === "watch"
           ? this.deps.watch(request.root, paths => event("changed", paths), () => event("gone"), why => event("dropped", undefined, why))
-          : this.repository(generation, request.root).watchHead?.(() => event("head"))
+          : this.deps.watchGitDir?.(request.root, () => event("head"))
         if (!watching) { generation.subscriptions.delete(request.subscription); return false }
         subscription.close = () => watching.close()
         if (subscription.closed || generation.closed) { release(subscription); return false }
@@ -284,16 +284,11 @@ export class AttributionWriter {
   }
 
   private context(generation: Generation, have: number): WriterContextChange {
-    const told = contextChange(generation.context, have, { rows: this.deps.catalogued?.() ?? [], running: this.deps.running?.() ?? {}, stores: this.deps.stores() })
+    const told = contextChange(generation.context, have, { rows: this.deps.catalogued?.() ?? [], running: this.deps.running?.() ?? {}, stores: this.deps.stores(), reader: this.deps.reader?.() })
     generation.context = told.sent
     return told.change
   }
 
-  private repository(generation: Generation, root: string): { watchHead?(moved: () => void): { close(): void } } {
-    const repository = generation.repositories.get(root)
-    if (!repository) throw new Error("The writing owner asked for a repository it hasn't opened.")
-    return repository
-  }
 }
 
 /** The context a writer was last sent: the catalog's rows as they were then, by path, and what else it holds. */
@@ -303,6 +298,7 @@ export interface SentContext {
   byPath: Map<string, CataloguedSession>
   running: string
   stores?: readonly string[]
+  reader?: string
 }
 
 /**
@@ -311,17 +307,17 @@ export interface SentContext {
  * to send, and of another list only the rows that are other objects are. Each is cut to what the writer reads
  * before it crosses.
  */
-export function contextChange(sent: SentContext, have: number, now: { rows: readonly CataloguedSession[]; running: Readonly<Record<string, { status: string }>>; stores: readonly string[] }) {
+export function contextChange(sent: SentContext, have: number, now: { rows: readonly CataloguedSession[]; running: Readonly<Record<string, { status: string }>>; stores: readonly string[]; reader?: string }) {
   const ran = JSON.stringify(now.running)
-  if (have === sent.version && sent.version > 0 && now.rows === sent.rows && now.stores === sent.stores && ran === sent.running) return { change: { same: true } satisfies WriterContextChange, sent }
+  if (have === sent.version && sent.version > 0 && now.rows === sent.rows && now.stores === sent.stores && now.reader === sent.reader && ran === sent.running) return { change: { same: true } satisfies WriterContextChange, sent }
   // A writer holding another version (a new one, or one whose answer was lost) is sent everything.
   const whole = have !== sent.version || sent.version === 0
   const byPath = new Map(now.rows.map(row => [row.path, row]))
   const sessions = now.rows.filter(row => whole || sent.byPath.get(row.path) !== row).map(reduced)
   const removed = whole ? [] : [...sent.byPath.keys()].filter(path => !byPath.has(path))
   const version = Math.max(sent.version, have) + 1
-  const change: WriterContextChange = { version, whole, sessions, removed, running: { ...now.running }, stores: [...now.stores] }
-  return { change, sent: { version, rows: now.rows, byPath, running: ran, stores: now.stores } satisfies SentContext }
+  const change: WriterContextChange = { version, whole, sessions, removed, running: { ...now.running }, stores: [...now.stores], ...(now.reader !== undefined && { reader: now.reader }) }
+  return { change, sent: { version, rows: now.rows, byPath, running: ran, stores: now.stores, reader: now.reader } satisfies SentContext }
 }
 
 /** A catalogued session as the writer reads it (`CataloguedSession`): its own fields, never the rest of the catalog's row. */

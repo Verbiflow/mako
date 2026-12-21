@@ -32,7 +32,7 @@ function dependencies(root: string, watch: TreeWatcher = () => ({ ready: Promise
 }
 
 function settings(deps: AttributionDeps) {
-  return { dataRoot: deps.dataRoot, userRoot: deps.userRoot, label: deps.label, hostPid: process.pid, home: deps.dataRoot, temporary: [], own: [deps.dataRoot], history: false, children: false, catalogued: false, running: false }
+  return { dataRoot: deps.dataRoot, userRoot: deps.userRoot, label: deps.label, hostPid: process.pid, home: deps.dataRoot, temporary: [], own: [deps.dataRoot], history: false, children: false, catalogued: false, running: false, heads: false, watcherPort: false }
 }
 
 async function until(check: () => boolean): Promise<void> {

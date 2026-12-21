@@ -16,7 +16,7 @@ import { CLOUD_FIN_START_PATH, CLOUD_FINS_PATH, CloudFinAnswerSchema, type Cloud
 import { APEX_MAIL_PATH, ApexMailAnswerSchema, type ApexMailAnswer } from "@mako/protocol/apex-mail"
 import { TREE_EVIDENCE_PATH, TreeEvidenceAskSchema, TreeEvidenceSchema, type TreeEvidenceAsk, TREE_EDGES_PATH, TREE_NOTICES_PATH, TreeEdgeAnswerSchema, TreeEdgeAskSchema, TreeNoticeAnswerSchema, type TreeEdgeAnswer, type TreeEdgeAsk, type TreeNoticeAnswer } from "@mako/protocol/tree-notices"
 import { SOURCE_PROJECT_PATH, SourceProjectReceiptSchema, type SourceProjectCommand } from "@mako/protocol/source-project"
-import { OperationLog } from "../transport/index.js"
+import { OperationLog, type RouteCounts } from "../transport/index.js"
 import { safeCorrelation } from "../contracts/correlation.js"
 import { hostCorrelation } from "../base/host-client.js"
 import { LogFold } from "../base/log-fold.js"
@@ -402,6 +402,8 @@ export type CloudAccountOptions = {
   url: string | undefined
   /** False: every call to another device goes through the gateway, never a direct route (`MAKO_DIRECT_ROUTES=0`, a fixture desk). */
   direct?: boolean
+  /** Counts the time on each route to the account's other devices, and what went over it. */
+  routeCounts?: Pick<RouteCounts, "session">
   /** Resolves when the OS listener is unavailable or stops. */
   watchNetwork?: (changed: () => void, signal: AbortSignal) => Promise<void>
   /** Where the device credential is kept: a `mako-sign-in` record, one per data root. */
@@ -2739,6 +2741,7 @@ export class CloudAccounts {
    */
   session(changed?: (runtime: string, state: DirectRouteState) => void): ClientSessionOverSockets & { operationLog?: OperationLog } {
     const cloud = this.#require()
+    const counts = this.#options.routeCounts?.session()
     const sockets = clientSessionOverSockets(
       // Saying the live form its followers read (`CloudConversations`, which relays it to windows that read it too).
       async (endpoint) => new WebSocket(new URL(clientEndpointPath(endpoint, LIVE_FORM), cloud), subprotocols(await this.#connectionToken())),
@@ -2750,6 +2753,7 @@ export class CloudAccounts {
           if (ending === "removed") void this.#removed()
           else if (ending === "expired") this.#token = undefined
         },
+        ...(counts && { carried: (endpoint, frame) => { if (endpoint.kind === "runtime") counts.carried(endpoint.runtimeId, "gateway", frame) } }),
       }
     )
     const operationLog = new OperationLog("gateway-client")
@@ -2766,10 +2770,20 @@ export class CloudAccounts {
       session: { credential: this.#credential(), heartbeatMs: PING_MS },
       changed: (runtimeId, state) => {
         this.#options.log?.("another device is reached another way", { stage: "route", route: state.via, ...routeFields(state) })
+        counts?.route(runtimeId, state)
         changed?.(runtimeId, state)
       },
+      ...(counts && { carried: counts.carried }),
     })
-    const session = routed ?? gateway
+    const reached = routed ?? gateway
+    // Signing out closes this one, not what its caller holds, so what goes with it ends here.
+    const session: ClientSessionOverSockets = {
+      ...reached,
+      close: () => {
+        counts?.close()
+        reached.close()
+      },
+    }
     // The host closes the account before calls finish draining. A follower keeping its session must
     // not reopen a socket after the account has closed all the ones it owns.
     const active = () => {

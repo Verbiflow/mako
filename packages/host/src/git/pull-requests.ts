@@ -245,7 +245,8 @@ export interface Landing {
 /**
  * Merge the branch's open pull request on GitHub, only when the shared guard allows, with a method the repository
  * allows. On a cloud machine it goes as the person while they open pull requests as themselves, as opening does.
- * With `landing`, it takes its turn at the base first, or joins the base's merge queue.
+ * With `landing`, it takes its turn at the base first, or joins the base's merge queue. Either way only the head whose
+ * checks were read merges: a push while it waits its turn is refused.
  */
 export async function mergePullRequest(cwd: string, method?: MergeMethod, personOf?: PersonOf, asApp = false, landing?: Landing): Promise<{ pull: PullRequest; method: MergeMethod; author?: PullRequestAuthor; queued?: { position?: number } }> {
   forgetGitHubReads()
@@ -253,27 +254,50 @@ export async function mergePullRequest(cwd: string, method?: MergeMethod, person
   const acting = await actingAs(personOf, asApp, status.repo)
   const snapshot = await pullSnapshot(cwd)
   if (snapshot?.pull.state !== "open") throw new Error("This branch has no open pull request. pull_request_open opens one.")
-  const { pull, id, headRefOid } = snapshot
+  const { method: chosen, queued } = await mergeRead(cwd, snapshot, status.repo, acting, method, landing)
+  // A queue entry confirms this pull. Resolving the branch again could name a different pull or lose that confirmation.
+  return { pull: queued ? snapshot.pull : (await pullForBranch(cwd)) ?? snapshot.pull, method: chosen, ...acting && { author: acting.author }, ...queued && { queued } }
+}
+
+/**
+ * Lands an open pull request by its number, only at `head` and by every rule `mergePullRequest` merges by: what Mako
+ * does for a lead that settled a Fin's follow-up with `land` (`PullLandings`). `cwd` is any checkout of its repository.
+ */
+export async function landPullRequest(cwd: string, { number, head, method }: { number: number; head: string; method?: MergeMethod }, landing: Landing, personOf?: PersonOf): Promise<{ queued: boolean }> {
+  forgetGitHubReads()
+  const status = await ready(cwd)
+  const acting = await actingAs(personOf, false, status.repo)
+  const snapshot = await pullSnapshot(cwd, number)
+  if (!snapshot) throw new Error(`GitHub didn't return #${number}.`)
+  if (snapshot.headRefOid !== head) throw new Error(`#${number} has a newer commit than ${head}, the one to land.`)
+  try {
+    return { queued: (await mergeRead(cwd, snapshot, status.repo, acting, method, landing)).queued !== undefined }
+  } finally {
+    forgetGitHubReads()
+  }
+}
+
+/** Merges the pull request `read` says, at the head its checks were read on, or adds it to its base's merge queue. */
+async function mergeRead(cwd: string, read: NonNullable<Awaited<ReturnType<typeof pullSnapshot>>>, repository: string | undefined, acting: Awaited<ReturnType<typeof actingAs>>, method: MergeMethod | undefined, landing: Landing | undefined): Promise<{ method: MergeMethod; queued?: { position?: number } }> {
+  const { pull, id, headRefOid } = read
   const reason = pullMergeReason(pull)
   if (reason) throw new Error(`#${pull.number} can't merge yet. ${reason}.`)
   const allowed = (await mergeMethods(cwd)) ?? [...MERGE_METHODS]
   const chosen = method ?? allowed[0]
   if (!chosen) throw new Error("This repository allows no merge method.")
   if (!allowed.includes(chosen)) throw new Error(`This repository doesn't allow ${chosen} merges. It allows: ${allowed.join(", ")}.`)
-  const repository = status.repo
   // The person's own merge (the Git sidebar) takes no turn, but a base with a merge queue is joined there too.
   const turn = landing && repository ? await landing.begin(pull, repository) : { queue: Boolean(repository && await mergeQueueRequired(cwd, repository, pull.base)) }
   let merged = false
   let queued: { position?: number } | undefined
   try {
-    if (turn.queue) queued = await queuePull(cwd, pull.number, { repository: repository ?? "", base: pull.base, id, headRefOid }, acting?.env).catch((error: Error) => { throw personProblemOf(error, acting, status.repo) ?? error })
-    else await mergePull(cwd, pull.number, chosen, acting?.env).catch((error: Error) => { throw personProblemOf(error, acting, status.repo) ?? error })
+    if (turn.queue) queued = await queuePull(cwd, pull.number, { repository: repository ?? "", base: pull.base, id, headRefOid }, acting?.env).catch((error: Error) => { throw personProblemOf(error, acting, repository) ?? error })
+    else await mergePull(cwd, pull.number, chosen, headRefOid, acting?.env).catch((error: Error) => { throw personProblemOf(error, acting, repository) ?? error })
     merged = !turn.queue
   } finally {
     if (landing && repository) await landing.end(pull, repository, merged)
   }
-  // A queue entry confirms this pull. Resolving the branch again could name a different pull or lose that confirmation.
-  return { pull: queued ? pull : (await pullForBranch(cwd)) ?? pull, method: chosen, ...acting && { author: acting.author }, ...queued && { queued } }
+  return { method: chosen, ...queued && { queued } }
 }
 
 /** The commit GitHub has for the branch: its copy on origin's, else `HEAD`. */

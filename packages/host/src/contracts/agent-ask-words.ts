@@ -120,6 +120,15 @@ export function agentAskWords(want: AgentAskWant, name: string): AgentAskWords {
       return { title, description: "as one of its Fins", detail: `It becomes one of ${want.name}'s Fins, history and all, and works under its rules. Undo takes it back out.`, allow: "File it", keep: "Keep it on its own" }
     case "unfile":
       return { title, description: "a Thread of its own again", detail: "It leaves the Thread it was filed under and keeps its history and reports.", allow: "Take it out", keep: "Keep it filed" }
+    case "command":
+      return {
+        title,
+        description: want.why,
+        // Each command whole: a line cuts a long one, and nothing is allowed that its card doesn't show.
+        detail: want.commands.map(({ command, passes, cwd }) => `${passes ? "Tried until it passes" : "Runs once"}, in ${cwd}:\n${command}`).join("\n\n"),
+        allow: "Run it",
+        keep: "Don't run it",
+      }
     case "variables":
       return {
         title,

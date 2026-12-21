@@ -217,10 +217,13 @@ export const STEPS = [
   [74, "npm run test:agents-wake"],
   [3, "npm run test:fins-reach-released-apex"],
   [68, "npm run test:fin-pull-waits"],
+  // A lead's `land`: merged once at the head it read, or handed back with why, from every harness and across a restart.
+  [16, "npm run test:pull-landings"],
   // The mako server's instructions fit Claude's 4,096-character cut, every rule inside it.
   [1, "npm run test:mako-instructions"],
   // A turn's wait: armed, met, timed and fired once through restarts, a cancel racing it and a sleep.
-  [1, "npm run test:turn-waits"],
+  // What one runs, on real processes: a command to its end, a condition until it passes, under each access.
+  [45, "npm run test:turn-waits"],
   [12, "npm run test:fin-resume"],
   [31, "npm run test:git-helper"],
   [32, "npm run test:fin-reopen"],

@@ -140,6 +140,8 @@ const mocks = {
     export const defaultCatalog = () => s.catalog();
     export const PROTOCOL_VERSION = 31; export const threadIdentity = ref => ref.path;
     export const connectDaemon = () => s.connect();
+    export const daemonSocketPath = () => '/fixture/syncd.sock';
+    export const onDemandCatalogPaths = () => ({ socket: '/fixture/reader.sock' });
     export const daemonMemoryUnsafe = () => false;
     export const MAX_DAEMON_RSS = 1024 * 1024 * 1024;
     export { buildTranscript, transcriptNote, writeTranscript } from ${JSON.stringify(fileURLToPath(new URL("../packages/sessions/dist/transcript-builder.js", import.meta.url)))};
@@ -178,7 +180,8 @@ try {
       },
     ],
   })
-  const { threadCatalog, pagedThread } = await import(pathToFileURL(outfile).href)
+  const { threadCatalog } = await import(pathToFileURL(outfile).href)
+  const { pagedThread } = await import("@mako/sessions/paged-thread")
 
   // A whole read from another process comes a page at a time, newest first,
   // every page of one decode: a session that moves while it's read is read

@@ -86,7 +86,7 @@ const delivering = new Map<string, WatchListener>()
 const treeBackend = trees.over(Object.assign(async (watched: string, _ignore: readonly string[], listener: WatchListener) => {
   delivering.set(watched, listener)
   return { unsubscribe: async () => { delivering.delete(watched) } }
-}, { recover: () => {}, warm: () => {}, paced: () => {} }))
+}, { recover: () => {}, warm: () => {}, paced: () => {}, serve: () => ({ close() {} }), onServed: () => {} }))
 const quietListener: WatchListener = { events: () => {}, dropped: () => {}, gone: () => {}, muted: () => {} }
 const windowsRoot = "C:\\Checkout\\Site"
 const watching = await treeBackend(windowsRoot, [], quietListener)

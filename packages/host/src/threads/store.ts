@@ -1,6 +1,6 @@
-import { TurnWaitSchema, type TurnWait, type TurnWaitCancel } from "../contracts/turn-waits.js"
+import { TurnWaitSchema, type TurnWait, type TurnWaitCancel, type TurnWaitMet } from "../contracts/turn-waits.js"
 import { ApiRunBoundSchema, type ApiRunBound } from "@mako/protocol/device-runs"
-import { ReportActionSchema, ReportActionTargetSchema, ReportDispositionSchema, pendingReportAction, type ReportAction, type ReportActionTarget, type ReportActionsPage, type ReportDisposition } from "../contracts/report-actions.js"
+import { ReportActionSchema, ReportActionTargetSchema, ReportDispositionSchema, pendingReportAction, type Landing, type ReportAction, type ReportActionTarget, type ReportActionsPage, type ReportDisposition } from "../contracts/report-actions.js"
 import { createHash, randomUUID } from "node:crypto"
 import { existsSync, mkdirSync, renameSync } from "node:fs"
 import { FileLockBusyError, withFileLock, withFileLockSync } from "../base/file-lock.js"
@@ -1851,12 +1851,16 @@ export class ThreadStore {
   reportActionReminders(thread: string) {
     this.syncVersion()
     if (!this.sql("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_report_actions'").get())
-      return { total: 0, delegated: 0, deferred: 0, items: [] }
-    const scope = "(parent_thread = ? OR json_extract(record, '$.owner') = ?) AND pending = 1"
-    const counts = ReminderCounts.parse(this.sql(`SELECT count(*) AS total,
-      count(*) FILTER (WHERE parent_thread <> ?) AS delegated,
-      count(*) FILTER (WHERE json_extract(record, '$.disposition.kind') = 'defer') AS deferred
-      FROM agent_report_actions WHERE ${scope}`).get(thread, thread, thread))
+      return { total: 0, delegated: 0, deferred: 0, landing: 0, items: [] }
+    const mine = "(parent_thread = ? OR json_extract(record, '$.owner') = ?) AND pending = 1"
+    // What Mako is landing asks nothing of anyone until it's handed back (`LandingSchema`).
+    const landing = "coalesce(json_extract(record, '$.landing.phase'), 'returned') <> 'returned'"
+    const scope = `${mine} AND NOT (${landing})`
+    const counts = ReminderCounts.parse(this.sql(`SELECT count(*) FILTER (WHERE NOT (${landing})) AS total,
+      count(*) FILTER (WHERE parent_thread <> ? AND NOT (${landing})) AS delegated,
+      count(*) FILTER (WHERE json_extract(record, '$.disposition.kind') = 'defer') AS deferred,
+      count(*) FILTER (WHERE ${landing}) AS landing
+      FROM agent_report_actions WHERE ${mine}`).get(thread, thread, thread))
     const rows = counts.total ? this.sql(`SELECT record FROM agent_report_actions WHERE ${scope}
       ORDER BY json_extract(record, '$.updatedAt') DESC, rowid DESC LIMIT 8`).all(thread, thread) : []
     return { ...counts, items: rows.map(row => ReportActionSchema.parse(JSON.parse(RecordRowSchema.parse(row).record))) }
@@ -1908,19 +1912,49 @@ export class ThreadStore {
       if (current.version !== input.version) throw mismatch(`${input.report} is at version ${current.version}, not ${input.version}: settle it again with version ${current.version}.`)
       if (current.target.ref !== target.ref || current.target.version !== target.version)
         throw mismatch(`${input.report}'s target is ref ${JSON.stringify(current.target.ref)} at version ${JSON.stringify(current.target.version)}; pass exactly that as target.`)
+      if (current.landing?.phase === "merging") throw mismatch(`Mako is merging ${current.target.ref} now: what comes of it settles this, or brings it back to you.`)
       if (disposition.kind === "supersede") {
         const next = this.reportAction(disposition.report)
         const position = this.sql("SELECT 1 AS newer FROM agent_report_actions a, agent_report_actions b WHERE a.report = ? AND b.report = ? AND b.rowid > a.rowid").get(input.report, disposition.report)
         if (!next || next.parent !== current.parent || next.child !== current.child || !pendingReportAction(next) || !position)
           throw mismatch(`supersede names a newer follow-up of the same Fin that's still pending; ${disposition.report} isn't one. To close this one without a successor, use resolve or dismiss.`)
       }
-      const action = ReportActionSchema.parse({ ...current, version: current.version + 1, updatedAt: input.at, disposition,
+      // What lands stays pending, under the lead that asked, with the landing beside it; any other disposition ends one.
+      const landing = disposition.kind === "land" ? { phase: "waiting" as const, ...(disposition.method && { method: disposition.method }), since: input.at, at: input.at } : undefined
+      const action = ReportActionSchema.parse({ ...current, version: current.version + 1, updatedAt: input.at, disposition: landing ? { kind: "pending" } : disposition, landing,
+        ...(landing && { owner: current.parent, custody: undefined }),
         ...((disposition.kind === "dispatch" || disposition.kind === "handoff") && { owner: disposition.to, custody: disposition }),
         ...(disposition.kind === "reclaim" && { owner: current.parent, custody: undefined }) })
       const record = JSON.stringify(action)
       this.sql("UPDATE agent_report_actions SET pending = ?, record = ? WHERE report = ?").run(pendingReportAction(action) ? 1 : 0, record, input.report)
       this.sql("INSERT INTO agent_report_action_ops (op, fingerprint, record) VALUES (?, ?, ?)").run(input.op, fingerprint, record)
       return { action }
+    })
+  }
+
+  /** The actions Mako is landing, or has yet to hand back to their leads, oldest first. */
+  landings(): (ReportAction & { landing: Landing })[] {
+    this.syncVersion()
+    if (!this.sql("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_report_actions'").get()) return []
+    return this.sql("SELECT record FROM agent_report_actions WHERE pending = 1 AND json_extract(record, '$.landing.phase') IS NOT NULL ORDER BY rowid").all().flatMap((row) => {
+      const action = ReportActionSchema.parse(JSON.parse(RecordRowSchema.parse(row).record))
+      return action.landing ? [{ ...action, landing: action.landing }] : []
+    })
+  }
+
+  /**
+   * Moves a landing on from `from`, unless something else moved it first: to another phase, back to its lead's plain
+   * pending action (`next` null), or settled by the merge it made (`landed`, its evidence). Undefined when it had moved.
+   */
+  moveLanding(from: ReportAction & { landing: Landing }, next: Landing | null | { landed: string }, at: number): ReportAction | undefined {
+    return this.write(() => {
+      const current = this.reportAction(from.report)
+      if (!current?.landing || current.version !== from.version || current.landing.phase !== from.landing.phase || current.landing.at !== from.landing.at) return undefined
+      const landed = next && "landed" in next ? next.landed : undefined
+      const action = ReportActionSchema.parse({ ...current, updatedAt: at, landing: next && !("landed" in next) ? next : undefined,
+        ...(landed !== undefined && { version: current.version + 1, disposition: { kind: "resolve", evidence: landed } }) })
+      this.sql("UPDATE agent_report_actions SET pending = ?, record = ? WHERE report = ?").run(pendingReportAction(action) ? 1 : 0, JSON.stringify(action), from.report)
+      return action
     })
   }
 
@@ -2445,7 +2479,7 @@ export class ThreadStore {
    * restart; and when `fire` answers a firing for the wait as it now stands (the item completed it), claims it in the
    * same write, so no host stops between the two with a wait met and still armed.
    */
-  noteTurnWaitMet(id: string, key: string, met: { at: number; words: string }, fire?: (wait: TurnWait) => NonNullable<TurnWait["fired"]> | undefined): { wait: TurnWait | undefined; claimed: boolean } {
+  noteTurnWaitMet(id: string, key: string, met: TurnWaitMet, fire?: (wait: TurnWait) => NonNullable<TurnWait["fired"]> | undefined): { wait: TurnWait | undefined; claimed: boolean } {
     return this.write(() => {
       const held = this.sql("SELECT record FROM turn_waits WHERE id = ?").get(id)
       if (!held) return { wait: undefined, claimed: false }

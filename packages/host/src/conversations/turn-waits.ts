@@ -5,13 +5,13 @@ import {
   turnWaitMet,
   turnWaitNote,
   WAIT_HORIZON_MAX_S,
-  WAIT_DESCRIPTION_MAX,
-  WAIT_ITEMS_MAX,
   WAIT_LATE_MS,
   type TurnWait,
   type TurnWaitCancel,
   type TurnWaitItem,
+  type TurnWaitMet,
 } from "../contracts/turn-waits.js"
+import { WAIT_DESCRIPTION_MAX, WAIT_ITEMS_MAX } from "../contracts/wait-commands.js"
 import { namedUuid } from "./cloud-moves.js"
 
 /** What `TurnWaits` keeps its waits in: the Thread store's `turn_waits` (`ThreadStore`). */
@@ -19,7 +19,7 @@ interface TurnWaitStore {
   armTurnWait(wait: TurnWait): { wait: TurnWait; replaced: TurnWait[]; existed: boolean }
   turnWait(id: string): TurnWait | undefined
   armedTurnWaits(): TurnWait[]
-  noteTurnWaitMet(id: string, key: string, met: { at: number; words: string }, fire?: (wait: TurnWait) => NonNullable<TurnWait["fired"]> | undefined): { wait: TurnWait | undefined; claimed: boolean }
+  noteTurnWaitMet(id: string, key: string, met: TurnWaitMet, fire?: (wait: TurnWait) => NonNullable<TurnWait["fired"]> | undefined): { wait: TurnWait | undefined; claimed: boolean }
   claimTurnWait(id: string, fired: NonNullable<TurnWait["fired"]>): { wait: TurnWait | undefined; claimed: boolean }
   markTurnWaitDelivered(id: string, at: number): void
   cancelTurnWait(id: string, at: number, by: TurnWaitCancel): { wait: TurnWait | undefined; ended?: "cancelled" | "retired" }
@@ -42,6 +42,15 @@ export interface TurnWaitsDeps {
   timer(at: number, fire: () => void): () => void
   /** A conversation's armed wait changed (armed, met, fired, ended): its waiting line reads it again. */
   changed?(conversation: string): void
+  /** Someone ended a wait before it fired: what it started and still waits on ends with it. */
+  ended?(wait: TurnWait, by: TurnWaitCancel): void
+  /** What more its note says of an item still pending: a command still running, a condition's last try. */
+  standing?(wait: TurnWait, item: TurnWaitItem): string | undefined
+}
+
+/** A wait's id: the same call of the same conversation again finds it. */
+export function turnWaitId(conversation: string, clientKey: string): string {
+  return namedUuid(`mako turn wait\0${conversation}\0${clientKey}`)
 }
 
 /** What arming asks for: `seconds` or `at` (epoch ms), never both; `items` and a time may go together, the time then the cap. */
@@ -56,7 +65,7 @@ interface ArmTurnWait {
   seconds?: number
   at?: number
   /** Items the caller found met already as it arms, by `turnWaitItemKey`. */
-  met?: Readonly<Record<string, { at: number; words: string }>>
+  met?: Readonly<Record<string, TurnWaitMet>>
   /** Mako's own Shiver check-in (`SHIVER_WAIT`), not the agent's. */
   armedBy?: "mako"
   /** The head whose failure mid-run the agent heard: on it, its checks are met once all finished (`TurnWait.failedOn`). */
@@ -69,7 +78,7 @@ interface ArmTurnWait {
 type ArmTurnWaitResult =
   | { refused: "never" | "too-long" | "invalid"; why: string }
   /** Everything it names is met already, so nothing was armed: the turn goes on. */
-  | { alreadyDone: true; met: Record<string, { at: number; words: string }> }
+  | { alreadyDone: true; met: Record<string, TurnWaitMet> }
   | { wait: TurnWait; replaced: TurnWait[]; existed: boolean }
 
 /**
@@ -97,18 +106,13 @@ export class TurnWaits {
     if (!store) return { refused: "invalid", why: "Mako's Thread store isn't open, so nothing can wait." }
     const now = this.deps.now()
     const items = [...(input.items ?? [])]
+    const refused = this.refusal(input, items.length)
+    if (refused) return refused
     // Words the person reads while it waits: a long one is cut to fit, not refused. Refused, an agent's raw schema error
     // came back and the wait was asked again (2026-12-07).
     const said = input.description.trim()
     const description = said.length > WAIT_DESCRIPTION_MAX ? `${said.slice(0, WAIT_DESCRIPTION_MAX - 1).trimEnd()}…` : said
-    if (!description) return { refused: "invalid", why: "Say in a few words what the wait is for, such as \"Waiting for CI on #412\"." }
-    if (items.length > WAIT_ITEMS_MAX) return { refused: "invalid", why: `A wait names at most ${WAIT_ITEMS_MAX} things.` }
-    if (input.seconds !== undefined && input.at !== undefined) return { refused: "invalid", why: "Pass seconds or at, not both." }
-    if (input.seconds !== undefined && !(input.seconds >= 1)) return { refused: "invalid", why: "seconds is at least 1." }
-    if (input.at !== undefined && input.at <= now) return { refused: "never", why: "That time has passed already." }
-    const endsBy = input.seconds !== undefined ? now + input.seconds * 1000 : input.at
-    if (endsBy !== undefined && endsBy - now > WAIT_HORIZON_MAX_S * 1000) return { refused: "too-long", why: "A wait ends within 7 days." }
-    if (!items.length && endsBy === undefined) return { refused: "never", why: "A wait names something to wait on, a time, or both." }
+    const endsBy = this.endsBy(input)
     const keys = new Set<string>()
     for (const item of items) {
       const key = turnWaitItemKey(item)
@@ -119,7 +123,7 @@ export class TurnWaits {
     const met = Object.fromEntries(Object.entries(input.met ?? {}).filter(([key]) => keys.has(key)))
     if (items.length && turnWaitMet({ items, returnWhen, met })) return { alreadyDone: true, met }
     const armed = store.armTurnWait({
-      id: namedUuid(`mako turn wait\0${input.conversation}\0${input.clientKey}`),
+      id: turnWaitId(input.conversation, input.clientKey),
       thread: input.thread,
       conversation: input.conversation,
       ...(input.originRequest && { originRequest: input.originRequest }),
@@ -140,12 +144,30 @@ export class TurnWaits {
     return armed
   }
 
+  /** Why a wait of `count` things as `input` says can't be armed: asked first by a start that runs a command, too. */
+  refusal(input: Pick<ArmTurnWait, "description" | "seconds" | "at">, count: number): Extract<ArmTurnWaitResult, { refused: string }> | undefined {
+    const now = this.deps.now()
+    if (!input.description.trim()) return { refused: "invalid", why: "Say in a few words what the wait is for, such as \"Waiting for CI on #412\"." }
+    if (count > WAIT_ITEMS_MAX) return { refused: "invalid", why: `A wait names at most ${WAIT_ITEMS_MAX} things.` }
+    if (input.seconds !== undefined && input.at !== undefined) return { refused: "invalid", why: "Pass seconds or at, not both." }
+    if (input.seconds !== undefined && !(input.seconds >= 1)) return { refused: "invalid", why: "seconds is at least 1." }
+    if (input.at !== undefined && input.at <= now) return { refused: "never", why: "That time has passed already." }
+    const endsBy = this.endsBy(input)
+    if (endsBy !== undefined && endsBy - now > WAIT_HORIZON_MAX_S * 1000) return { refused: "too-long", why: "A wait ends within 7 days." }
+    if (!count && endsBy === undefined) return { refused: "never", why: "A wait names something to wait on, a time, or both, such as on: [{passes: \"test -f done\"}] or seconds: 300." }
+    return undefined
+  }
+
+  private endsBy(input: Pick<ArmTurnWait, "seconds" | "at">): number | undefined {
+    return input.seconds !== undefined ? this.deps.now() + input.seconds * 1000 : input.at
+  }
+
   /** One of a wait's items is met: kept, and, when that completes the wait, claimed in the same write and sent. */
-  met(id: string, item: TurnWaitItem, words: string): void {
+  met(id: string, item: TurnWaitItem, words: string, output?: string): void {
     const store = this.deps.store()
     if (!store || this.stopped) return
     const at = this.deps.now()
-    const { wait, claimed } = store.noteTurnWaitMet(id, turnWaitItemKey(item), { at, words }, (now) => turnWaitMet(now) ? this.firing(now, "met", at) : undefined)
+    const { wait, claimed } = store.noteTurnWaitMet(id, turnWaitItemKey(item), { at, words, ...(output && { output }) }, (now) => turnWaitMet(now) ? this.firing(now, "met", at) : undefined)
     if (!wait) return
     if (claimed) return this.fired(wait)
     if (wait.state === "armed") this.deps.changed?.(wait.conversation)
@@ -168,6 +190,7 @@ export class TurnWaits {
     const { wait, ended } = store.cancelTurnWait(id, this.deps.now(), by)
     if (wait && ended) {
       hostLog("waits", ended, { wait: id, conversation: wait.conversation, by })
+      this.deps.ended?.(wait, by)
       this.deps.changed?.(wait.conversation)
       this.schedule()
     }
@@ -296,7 +319,7 @@ export class TurnWaits {
       why,
       ...(lateMs > WAIT_LATE_MS && { lateMs }),
       request: namedUuid(`mako turn wait\0${wait.id}\0fired`),
-      text: turnWaitNote(wait, why, at),
+      text: turnWaitNote(wait, why, at, (item) => this.deps.standing?.(wait, item)),
     }
   }
 

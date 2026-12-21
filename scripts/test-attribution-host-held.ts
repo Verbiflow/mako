@@ -1,16 +1,21 @@
 import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
-import { execFileSync } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
+import { once } from "node:events"
 import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
+import { z } from "zod"
 import { Git } from "@mako/git"
 import { HostJobs } from "@mako/host/base/host-jobs"
 import { followHostLog, type HostLogFields } from "@mako/host/base/host-log"
 import { openAttribution } from "@mako/host/attribution/index"
 import { JournalStore } from "@mako/host/attribution/journal-store"
 import { sharedJournalFolder } from "@mako/host/attribution/shared-journal"
+import { fileEventsHelper } from "@mako/host/workspaces/mac-file-events"
+import { childBackend, childHistory } from "@mako/host/workspaces/watch-backend"
+import { watchTree } from "@mako/host/workspaces/tree-watcher"
 import { removeScratch } from "./lib/remove-scratch.mjs"
 
 /*
@@ -91,6 +96,70 @@ test("the writing owner journals while the host's thread is held, without waitin
     } finally { store.close() }
   } finally {
     unfollow()
+    await owner.close()
+    removeScratch(folder)
+  }
+})
+
+const Took = z.array(z.number())
+/** Another process' edits: it writes a file every 700 ms, waits for each to be journaled, and prints how long each took. */
+const EDITOR = `
+import { writeFileSync } from "node:fs"
+import { DatabaseSync } from "node:sqlite"
+const [root, journal, edits] = process.argv.slice(1)
+const db = new DatabaseSync(journal, { readOnly: true })
+const held = db.prepare("SELECT COUNT(*) AS found FROM entries WHERE path = ?")
+const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
+await sleep(200)
+const took = []
+for (let edit = 0; edit < Number(edits); edit++) {
+  const path = "src/edited-" + edit + ".ts"
+  const written = performance.now()
+  writeFileSync(root + "/" + path, "export const edited = " + edit + "\\n")
+  while (!held.get(path).found && performance.now() - written < 20000) await sleep(5)
+  took.push(Math.round(performance.now() - written))
+}
+console.log(JSON.stringify(took))
+`
+
+/*
+ * From an edit on disk to its place in the journal while the host's thread is held for the whole of it: the watcher
+ * child tells the writer itself (`WatcherPort`), so none of it waits on the host.
+ */
+test("an edit made while the host's thread is held is journaled before the host gets its thread back", { skip: process.platform === "darwin" && fileEventsHelper() ? false : "the writer's own port to the watcher is macOS's" }, async () => {
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), "mako-attribution-port-held-")))
+  const repo = join(folder, "repo")
+  mkdirSync(join(repo, "src"), { recursive: true })
+  const git = (...args: string[]) => execFileSync("git", ["-c", "user.email=test@example.com", "-c", "user.name=Test", ...args], { cwd: repo, stdio: "ignore" })
+  git("init", "-q", "-b", "main")
+  git("commit", "-q", "--allow-empty", "-m", "base")
+  const runner = new Git()
+  const backend = childBackend()
+  const relayed: string[] = []
+  const owner = await openAttribution({
+    dataRoot: join(folder, "data"), userRoot: join(folder, "user"), label: "held-host", git: runner, jobs: new HostJobs(),
+    watch: (root, changed, gone, dropped) => { relayed.push(root); return watchTree(runner, backend, root, changed, gone, dropped) },
+    history: childHistory(), watcherPort: (at) => backend.serve(at, () => ({ restarts: [] })),
+    stores: () => [], placement: () => undefined, session: () => undefined, catalogued: () => [], running: () => ({}),
+  })
+  try {
+    assert.equal(owner.failure(), undefined)
+    await owner.track(repo)
+    await owner.settled()
+    assert.deepEqual(relayed, [], "the checkout is watched over the writer's own port")
+    const editor = spawn(process.execPath, ["--input-type=module", "-e", EDITOR, repo, join(sharedJournalFolder(join(folder, "user")), "journal.sqlite"), "5"], { stdio: ["ignore", "pipe", "inherit"] })
+    let said = ""
+    editor.stdout.on("data", (chunk: Buffer) => { said += chunk.toString() })
+    const closed = once(editor, "close")
+    // Held in one piece, for longer than all the edits together take.
+    const end = performance.now() + 6_000
+    while (performance.now() < end) { /* the host's thread held */ }
+    await closed
+    const took = Took.parse(JSON.parse(said))
+    console.log(`edit to journal with the host's thread held: ${took.join(", ")} ms`)
+    assert.equal(took.length, 5)
+    assert.ok(took.reduce((sum, ms) => sum + ms, 0) < 5_000, "every edit was journaled before the host had its thread back")
+  } finally {
     await owner.close()
     removeScratch(folder)
   }

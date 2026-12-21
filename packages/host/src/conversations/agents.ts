@@ -4,6 +4,8 @@ import { harnessCloudRefusal, cloudUnavailableLine, nearestCloudHarness, runsInC
 import { mapLimit } from "@mako/protocol/map-limit"
 import type { ThreadRef } from "@mako/sessions"
 import type { Entry } from "@mako/sessions/entries"
+import { isTurnStart, liveToolFinished } from "@mako/sessions/live-content"
+import { identifyTool } from "@mako/sessions/tool-identity"
 import { SessionSettingsSchema, type SessionModel, type SessionSettings } from "@mako/sessions/settings"
 import { writeMessage } from "@mako/sessions/context-wire"
 import { findThreadReference, parseThreadToken, referenceItems, threadReferenceId, threadToken } from "@mako/sessions/thread-references"
@@ -187,8 +189,8 @@ import { conversationBuckets, harnessRow, spendByRole, spendOf, statusAnswer, th
 import { signInPause, signInResuming } from "../contracts/sign-in-hold.js"
 import { deviceRoomWhy, finPolicyNote, freesAsOneEnds, placeFull, roleRule, roleRuleLines, type RoleRuleLines, type CloudFinLimits, type DeviceParts, type DeviceRoom, type FinPlaceLimit, FinTuningSourceSchema, finTuningLine, finTuningWords, resolveFinTuning, type FinTuningWords, type FinPolicy, type FinRule, type FinTarget, type FinTuningSource, type RunOut } from "../contracts/fin-tuning.js"
 import { cloneableMembers, cloneableRemote, PlaceProjectSchema, unclonableLine, type FolderSource, type PlaceProject } from "../contracts/place-checkout.js"
-import { AFTER_LIMIT, ASK_OPTIONS, ChildStateSchema, SET_ASIDE_LIMIT, type FinAsk, type NativeAgent, type SetAsideAsk } from "../contracts/native-agents.js"
-import { backgroundWorkText, HELD_WORK_CEILING_MS, pendingWake, providerHolds, staleWork, WAKE_GRACE_MS } from "../contracts/background-work.js"
+import { AFTER_LIMIT, ASK_OPTIONS, ChildStateSchema, isBackgroundProcess, SET_ASIDE_LIMIT, type FinAsk, type NativeAgent, type SetAsideAsk } from "../contracts/native-agents.js"
+import { backgroundWorkText, heldWork, HELD_WORK_CEILING_MS, pendingWake, providerHolds, staleWork, WAKE_GRACE_MS } from "../contracts/background-work.js"
 import type { PendingAsk } from "../contracts/live-questions.js"
 import { RESTART_RETIRED_MOVE, type ContextTransfer } from "../contracts/conversation-control.js"
 import type { LiveRequest, LiveSnapshot, LiveStartOptions } from "../contracts/live-conversations.js"
@@ -218,6 +220,7 @@ import { macLoad, type MacLoad, type MacReading } from "./mac-capacity.js"
 import { FinMoves } from "./fin-moves.js"
 import type { TurnReply } from "./live-goals.js"
 import { PullFacts } from "./pull-facts.js"
+import { landable, PullLandings, type PullLander } from "./pull-landings.js"
 import { PULL_WATCH_EVERY_MS, PullWatch } from "./pull-watch.js"
 import { MET_WORDS_MAX, pullWaitReports, PullWaits, waitedPull } from "./agent-pull-waits.js"
 import { QuietWatch } from "./fin-quiet.js"
@@ -229,9 +232,11 @@ import { clipped, noteLine } from "./agent-tool-compact.js"
 import { LimitMoves, waitsOnLimit } from "./limit-moves.js"
 import { APEX_PREFIX, APEX_SENDS_PER_HOUR, ApexMessages, HOUR_MS, REPLY_PREFIX, THREAD_PREFIX } from "./apex-messages.js"
 import type { ToolEffects } from "@mako/sessions/tool-effects"
-import { TurnWaits } from "./turn-waits.js"
-import { SHIVER_STEPS_MAX, SHIVER_WAIT, shiverWaitNote, shiverWaitSeconds, turnWaitItemKey, turnWaitItemWords, turnWaitDescription, turnWaitLine, turnWaitMovedNote, type ShiverFin, type TurnWait, type TurnWaitItem, type TurnWaitLine } from "../contracts/turn-waits.js"
-import { AFTER_WAIT, type TurnWaitInput, type TurnWaitResult } from "../contracts/thread-tools.js"
+import { TurnWaits, turnWaitId } from "./turn-waits.js"
+import { isWaitScript, scriptsOf, WaitScripts, type PreparedScripts, type WaitCommand, type WaitScriptsDeps } from "./wait-scripts.js"
+import { commandWords } from "../contracts/wait-commands.js"
+import { SHIVER_STEPS_MAX, SHIVER_WAIT, shiverWaitNote, shiverWaitSeconds, metLines, turnWaitItemKey, turnWaitItemWords, turnWaitDescription, turnWaitLine, turnWaitMovedNote, WAIT_CONDITION_LIFE_S, type ShiverFin, type TurnWait, type TurnWaitCancel, type TurnWaitItem, type TurnWaitLine, type TurnWaitMet } from "../contracts/turn-waits.js"
+import { AFTER_WAIT, guessesWork, type TurnWaitInput, type TurnWaitResult } from "../contracts/thread-tools.js"
 import { AgentPlaces, placeName, type AwayRefused, type NoticePost, type OutboxNotice, type PlacedAsk, type PlaceLink, type ResolvedPlace, type TreeAccount } from "./agent-places.js"
 import { baseBranch, checkedFinSource, type FinSourceStart } from "./fin-source.js"
 import { CommittedFinSourceSchema, type CommittedFinSource } from "../contracts/fin-source.js"
@@ -695,10 +700,24 @@ export interface AgentsDeps {
   later?(ms: number, run: () => void): () => void
   /** One pull request a Fin waits on, as GitHub says it stands now (`readPull`); without it nothing is watched. */
   readPull?(target: ReadTarget): Promise<PullReading | null>
+  /** Merges on GitHub for a lead's `land`, and leaves a merge queue; without it that disposition is refused. */
+  landing?: PullLander
   /** A conversation's app check under way, heard as it ends (`EnvironmentTools.watchCheck`); false when none is. */
   watchCheck?(conversation: string, tier: "quick" | "full", onEnd: (words: string) => void): Promise<boolean>
   /** Reads the person's answer to a call of the conversation's on a device until it comes (`RemoteControl.watchAsk`); false when no such ask waits. */
   watchDeviceAsk?(conversation: string, device: string, ask: string, onEnd: (words: string) => void): Promise<boolean>
+  /** The commands and scripts this host runs for waits (`WaitRuns`); without it a wait runs none here. */
+  waitRuns?: WaitScriptsDeps["runs"]
+  /** One operation of the conversation's Thread on another of the person's devices (`RemoteControl.call`). */
+  deviceCall?: WaitScriptsDeps["device"]
+  /**
+   * What a wait would run, asked of the person for a Thread whose access asks before a command (`AgentAskGate`): one ask
+   * at a time, the newest. `retire`: its Thread doesn't wait for it any more.
+   */
+  commandAsk?: {
+    raise(conversation: string, want: { kind: "command"; why: string; commands: WaitCommand[]; wait: string }): string
+    retire(conversation: string): void
+  }
   /** The conversation's app checks running or waiting for a build slot now, each with when it began (`EnvironmentTools.checksUnderWay`). */
   checksUnderWay?(conversation: string): Promise<readonly { tier: "quick" | "full"; since: number }[]>
   /** What the conversation's Thread left running on other devices: commands and transfers (`RemoteControl.left`). */
@@ -1195,6 +1214,8 @@ export class Agents implements AgentOperations, ConversationChildren {
   /** The pull requests Fins and turns wait on, and what each outcome does (`PullWaits`). */
   private readonly pullWaits: PullWaits
   readonly pulls: PullWatch
+  /** The pull requests Mako lands for leads (`PullLandings`). */
+  readonly landings: PullLandings
   /** The pull requests waited on here, as last read, for the wakes that report them. */
   private readonly pullFacts = new PullFacts(() => this.now())
   private readonly stopPullWatch: () => void
@@ -1216,6 +1237,8 @@ export class Agents implements AgentOperations, ConversationChildren {
   private readonly notFins = new Set<string>()
   /** Turns' waits (`wait`): armed in the store, met by Fins' results and ends and pull requests' outcomes, fired once. */
   readonly turnWaits: TurnWaits
+  /** What those waits run and follow: commands, and scripts tried until they pass. */
+  private readonly waitScripts: WaitScripts
   /** Fins and top-level Threads at their account's usage limit, the person's click elsewhere, and going back (`LimitMoves`). */
   readonly limitMoves: LimitMoves
   /** This Mac's load as a start last read it, which every answer carries while it's busy. */
@@ -1471,8 +1494,37 @@ export class Agents implements AgentOperations, ConversationChildren {
       turnWaits: () => this.turnWaits,
       refresh: () => this.pulls.refresh(),
     })
+    this.landings = new PullLandings({
+      store: () => this.store(),
+      now: () => this.now(),
+      ...(read && deps.landing && { lander: deps.landing, reading: read }),
+      conversations: ({ child, parent }) => {
+        const lead = this.leadConversation(child, parent)
+        const fin = this.conversationOf(child)
+        return { ...(lead && { lead }), near: [fin, lead].filter((each) => each !== undefined) }
+      },
+      barred: async ({ child, parent }) => {
+        const lead = this.leadConversation(child, parent)
+        if (!lead || this.apexStopped(parent) || this.deps.archived?.(lead)) return "its lead is stopped or archived"
+        if (!this.deps.live.held(lead)) await this.deps.live.readIn([lead], "read in an Apex whose Fin's pull request lands")
+        return this.tierOfConversation(lead) === "full" ? undefined : "you aren't on full access any more, and only full access lands without the person"
+      },
+      tell: async ({ child, parent }, request, text) => {
+        const lead = this.leadConversation(child, parent)
+        // One that was stopped or archived takes no notes: its action still says it.
+        if (!lead || this.apexStopped(parent) || this.deps.archived?.(lead)) return
+        if (!this.deps.live.held(lead) && !(await this.deps.live.readIn([lead], "read in an Apex whose Fin's pull request didn't land"))) throw new Error("its Apex's conversation couldn't be read in")
+        await this.noteFromMako(lead, namedUuid(request), text)
+      },
+      changed: (child) => {
+        const edge = this.store()?.edges().of(child)
+        if (edge) this.childMoved(edge, false)
+        this.pulls.refresh()
+      },
+      read: (pull, when) => this.pulls.hasten(pull, when === "now"),
+    })
     this.pulls = new PullWatch({
-      waits: () => (read ? this.pullWaits.waits() : []),
+      waits: () => (read ? [...this.pullWaits.waits(), ...this.landings.waits()] : []),
       read: (target) => read!(target),
       fire: (wait, outcome, note, head) => this.pullWaits.outcome(wait, outcome, note, head),
       watching: (on) => watching.set(on),
@@ -1490,8 +1542,20 @@ export class Agents implements AgentOperations, ConversationChildren {
       },
       changed: (conversation) => {
         this.pulls.refresh()
+        this.waitScripts.settle(conversation)
         this.deps.live.waitChanged?.(conversation)
       },
+      ended: (wait, by) => this.waitScripts.ended(wait, by),
+      standing: (wait, item) => this.waitScripts.standing(wait, item),
+    })
+    this.waitScripts = new WaitScripts({
+      waits: () => this.turnWaits,
+      wait: (id) => this.store()?.turnWait(id),
+      ...(deps.waitRuns && { runs: deps.waitRuns }),
+      ...(deps.deviceCall && { device: deps.deviceCall }),
+      tier: (conversation) => this.tierOfConversation(conversation),
+      cwd: (conversation) => this.deps.live.session(conversation)?.cwd,
+      now: () => this.now(),
     })
     this.places = deps.away && new AgentPlaces({
       link: deps.away,
@@ -1691,7 +1755,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.turnWaits.start()
     // A check-in whose Shiver finished while no host ran has nothing left to check on (`checkInsPast`).
     for (const thread of new Set(store.armedTurnWaits().filter((wait) => wait.armedBy === "mako").map((wait) => wait.thread))) this.checkInsPast(thread)
-    this.rewatchChecks()
+    this.rewatchWaits()
     this.pulls.refresh()
     for (const apex of new Set(edges.all.map((edge) => edge.parent))) {
       // A stopped Fin's wait for it to resume (`resumeFin`).
@@ -2361,7 +2425,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     // A deliberate Apex reads its plan and what needs the person at every turn's start, whoever's message starts it.
     const apex = this.apexes?.turnLines(conversation, whole || forgot) ?? []
     const unwaited = this.unwaited.take(conversation)
-    const lines = [...rules, ...apex, ...door, ...pending, ...this.owedReminder(conversation), ...this.messages.fyiNote(conversation), ...(unwaited ? [unwaited] : [])]
+    const lines = [...rules, ...apex, ...door, ...this.landings.news(conversation), ...pending, ...this.owedReminder(conversation), ...this.messages.fyiNote(conversation), ...(unwaited ? [unwaited] : [])]
     hostLog("agents", "front door", { conversation, children: open.length, chars: lines.reduce((sum, line) => sum + line.length + 1, 0) })
     return lines
   }
@@ -2469,7 +2533,7 @@ export class Agents implements AgentOperations, ConversationChildren {
    */
   async archived(conversation: string): Promise<boolean> {
     // Its own wait ends with it, a Fin's or not.
-    this.turnWaits.cancelOf(conversation, "archive")
+    this.endWaits(conversation, "archive")
     this.unwaited.forget(conversation)
     this.apexArchived(conversation)
     const child = this.childOfConversation(conversation)
@@ -2544,7 +2608,7 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /**
-   * A turn that ended with an app check, a device's command or transfer, or a Fin that never wakes it still running,
+   * A turn that ended with an app check, a wait's command, a device's command or transfer, or a Fin that never wakes it still running,
    * and no wait of its agent's armed: what it left is said once at its next turn's start (`UnwaitedWork`). A Fin under
    * the default `wake` isn't counted: its result wakes its Apex anyway. Nothing is read that the turn's end doesn't
    * already hold, but the conversation's check runs.
@@ -2565,7 +2629,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       return [{ key: `fin:${edge.child}:${this.latest.get(edge.child)?.id ?? "start"}`, words: `fin:${edge.name}, started with wake: never (wait on {fin: "${edge.name}"})` }]
     })
     // What's held already is kept at once, so a next turn dispatched straight after hears it; the checks follow.
-    const held = [...this.deps.deviceWork?.(conversation) ?? [], ...fins]
+    const held = [...this.deps.deviceWork?.(conversation) ?? [], ...this.waitScripts.left(conversation), ...fins]
     if (held.length) this.unwaited.left(conversation, held)
     const checks = await this.deps.checksUnderWay?.(conversation).catch(() => []) ?? []
     // A wait armed while the check was read covers what the turn left.
@@ -4677,6 +4741,18 @@ export class Agents implements AgentOperations, ConversationChildren {
     const store = this.store()!
     const op = `report-action:${apex.thread}:${input.clientKey}`
     let disposition = parsed.data
+    if (disposition.kind === "land") {
+      const pull = landable(target.data)
+      const why = "why" in pull ? pull.why
+        : !this.deps.readPull || !this.deps.landing ? "this host can't merge on GitHub"
+        : this.tierOf(apex) !== "full" ? "only full access lands without the person. Ask them, or wait for their merge"
+        : undefined
+      if (why) return { refused: "conflict", why: `Mako can't land it: ${why}. Nothing changed.` }
+    } else if (!store.hasReportActionOperation(op) && this.landsExactly(edge, input)) {
+      // Settling it any other way ends its landing first, out of the merge queue too, or says it's too late to.
+      const ended = await this.landings.withdraw(input.report, "lead")
+      if ("late" in ended) return { refused: "conflict", why: `${ended.late} Nothing changed.` }
+    }
     if (disposition.kind === "dispatch" || disposition.kind === "handoff") {
       const next = this.resolve(apex, disposition.to, false)
       const there = next && this.conversationOf(next.child)
@@ -4701,10 +4777,18 @@ export class Agents implements AgentOperations, ConversationChildren {
       // Custody handed to a Fin closed as finished is work it owns again: it's open while it holds any.
       const owner = disposition.kind === "dispatch" || disposition.kind === "handoff" ? store.edges().of(disposition.to) : undefined
       if (owner && closedFinished(owner)) this.reopen(owner, "custody of an action")
-      return resolved
+      if (disposition.kind !== "land") return resolved
+      if (!resolved.deduped) this.landings.begun(resolved.action)
+      return { ...resolved, landing: `Mako merges ${target.data.ref} at ${target.data.version} once its checks pass, then resolves this without waking you. You hear at once if it can't: a failed or missing check, a conflict, a requested change, a newer commit, or the merge queue taking it out. Go on with other work; don't wait on it.` }
     } catch (error) {
       return { refused: "conflict", why: `Disposition changed nothing: ${errorMessage({ error })}` }
     }
+  }
+
+  /** Whether a settle names, exactly as it stands, an action Mako is landing: only then does it end the landing. */
+  private landsExactly(edge: ThreadParent, { report, version, target }: AgentsSettleInput): boolean {
+    const action = this.store()!.reportAction(report)
+    return action?.landing !== undefined && action.child === edge.child && action.version === version && action.target.ref === target.ref && action.target.version === target.version
   }
 
   /** What was actually registered, from the kept report, its current owner, configured reader and durable claims. */
@@ -5141,6 +5225,8 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...questions,
     ] : []
     const actions = this.store()!.reportActionReminders(thread)
+    const landing = `Mako is landing ${actions.landing} pull request${actions.landing === 1 ? "" : "s"} for you; you hear only if one can't land.`
+    if (actions.landing && fresh(landing)) note.push(landing)
     if (!actions.total) return note
     const custody = new Set<string>()
     const changed = actions.items.flatMap(action => {
@@ -5585,8 +5671,9 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   /**
    * `wait`: a turn's wait (`contracts/turn-waits.ts`), started, cancelled or read. An agent waits in its own Thread on
-   * its Fins, pull requests and a time; one that could never end is refused (a Fin stopped or finished, a pull request
-   * closed, or merged when it waits for checks or a review). It's kept in the Thread store and wakes the Thread once.
+   * its Fins, pull requests, commands, conditions and a time; one that could never end is refused (a Fin stopped or
+   * finished, a pull request closed, or merged when it waits for checks or a review). It's kept in the Thread store and
+   * wakes the Thread once.
    */
   async turnWait(caller: AgentCaller, input: TurnWaitInput): Promise<TurnWaitResult> {
     const store = this.store()
@@ -5606,35 +5693,69 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
     if (action === "cancel") {
       const armed = store.armedTurnWaitOf(conversation)
+      const stopped = armed?.items.filter((item) => item.kind === "process" && armed.met[turnWaitItemKey(item)] === undefined).map(turnWaitItemWords)
       if (armed) this.turnWaits.cancel(armed.id, caller.kind === "person" ? "person" : "agent")
-      return { outcome: "cancelled", ...(armed && { wait: armed.id }) }
+      this.deps.commandAsk?.retire(conversation)
+      return { outcome: "cancelled", ...(armed && { wait: armed.id }), ...(stopped?.length && { stopped }) }
     }
+    const scripts = scriptsOf(input.on ?? [])
+    if (!scripts.length) return this.startWait(caller, apex, { conversation, thread }, input)
+    // What a wait runs has its Thread's access, which only its own agent's call stands for.
+    if (caller.kind !== "agent") return { refused: "access", why: "Only a Thread's own agent waits on a command or a condition: call it from its mako tools, or from its shell." }
+    if (input.clientKey === undefined) return this.startWait(caller, apex, { conversation, thread }, input)
+    // The same call again never runs its command twice: under way, it's the first one's answer; armed, the wait it armed.
+    const known = store.turnWait(turnWaitId(conversation, input.clientKey))
+    if (known) return this.waitArmed(known, [], [])
+    return this.waitScripts.once(JSON.stringify([conversation, input.clientKey, input.on]), () => this.startWait(caller, apex, { conversation, thread }, input))
+  }
+
+  /**
+   * The person allowed what a wait asked to run (`commandAsk`): it runs and the wait is armed, as its agent's own call
+   * would. Its agent, whose turn has ended, hears only what the wait itself won't tell it: that it's over already, or
+   * why it couldn't be armed.
+   */
+  async waitAllowed(conversation: string, ask: string, call: string): Promise<void> {
+    const placed = this.store()?.journalPlacement(conversation)
+    if (!placed) throw new Error("Mako doesn't know that conversation here.")
+    const caller: AgentCaller = { kind: "agent", session: placed.session }
+    const [, wait] = hostCallSchema("mako:turn-wait").parse([caller, JSON.parse(call)])
+    const apex = this.apexOf(caller)
+    const answer = "refused" in apex ? { refused: apex.refused, why: apex.why } : await this.startWait(caller, apex, { conversation, thread: placed.thread }, wait, true)
+    const said = `"${wait.description ?? "your wait"}"`
+    if ("refused" in answer) await this.noteFromMako(conversation, namedUuid(`mako wait asked\0${ask}\0refused`), `Mako: the person allowed ${said}, and it couldn't start: ${answer.why}`)
+    else if (answer.outcome === "already-done") await this.noteFromMako(conversation, namedUuid(`mako wait asked\0${ask}\0done`), `Mako: the person allowed ${said}, and it's over already.\n${answer.met.join("\n")}`)
+  }
+
+  /** The person didn't allow what a wait asked to run: nothing ran, and its agent hears so. */
+  async waitDeclined(conversation: string, ask: string, commands: readonly string[]): Promise<void> {
+    await this.noteFromMako(conversation, namedUuid(`mako wait asked\0${ask}\0declined`), `Mako: the person didn't allow ${commands.map((command) => `“${commandWords(command)}”`).join(", ")}, so nothing ran and nothing waits. Go on without it, or ask them.`)
+  }
+
+  /** Arms a start's wait, running what it names once the rest of it stands. `allowed`: the person allowed what it runs. */
+  private async startWait(caller: AgentCaller, apex: Apex | undefined, { conversation, thread }: { conversation: string; thread: string }, input: TurnWaitInput, allowed = false): Promise<TurnWaitResult> {
     // A check or PR read can outlive the turn that made the call. Never lend its wait to a later turn.
     const originRequest = caller.kind === "agent" ? turnOf(this.deps.live.held(conversation)?.requests) : undefined
-    // Pull requests are read first, the only await; the Fins are checked after, with nothing between their check and
-    // the arm, so a Fin that ends while a read is pending can't leave a wait that never ends.
-    const items: TurnWaitItem[] = []
-    const met: Record<string, { at: number; words: string }> = {}
-    const pulls = new Map<number, Extract<TurnWaitItem, { kind: "pull" }>>()
+    // Pull requests are read first and scripts run next, the only awaits; the Fins are checked after, with nothing
+    // between their check and the arm, so a Fin that ends while a read is pending can't leave a wait that never ends.
+    const met: Record<string, TurnWaitMet> = {}
     const asked = input.on ?? []
-    const checks = new Map<number, Extract<TurnWaitItem, { kind: "check" }>>()
+    const found = new Map<number, TurnWaitItem>()
     for (const [index, on] of asked.entries()) {
       if (!("check" in on)) continue
       const item: Extract<TurnWaitItem, { kind: "check" }> = { kind: "check", tier: on.check, ...(on.target && { target: on.target }) }
       if (!(await this.watchCheck(conversation, item)))
         return { refused: "never", why: `No ${on.check} check of this Thread's app is running or waiting for a build slot: run app_check with tier "${on.check}" first, then wait on it.` }
-      checks.set(index, item)
+      found.set(index, item)
     }
-    const devices = new Map<number, Extract<TurnWaitItem, { kind: "device" }>>()
     for (const [index, on] of asked.entries()) {
-      if (!("device" in on)) continue
+      if (!("ask" in on)) continue
       const item: Extract<TurnWaitItem, { kind: "device" }> = { kind: "device", device: on.device, ask: on.ask }
       if (!(await this.watchDeviceAsk(conversation, item)))
         return { refused: "never", why: `No ask ${on.ask} of this Thread's waits on ${on.device} now: make the call again, and wait on the ask it names.` }
-      devices.set(index, item)
+      found.set(index, item)
     }
     for (const [index, on] of asked.entries()) {
-      if ("fin" in on || "check" in on || "device" in on) continue
+      if (!("pull" in on)) continue
       const ref = pullRef(on.pull)
       if (!ref) return { refused: "invalid", why: `${on.pull} isn't a pull request: name it as owner/name#412, #412 or its URL.` }
       const item: Extract<TurnWaitItem, { kind: "pull" }> = { kind: "pull", pull: pullKey(ref), ...(on.until && { until: on.until }) }
@@ -5648,34 +5769,43 @@ export class Agents implements AgentOperations, ConversationChildren {
       // agent hears so now, with the queue's reason, instead of waiting on it.
       const standing = reading ? pullStandingOutcome(reading, item.until) : undefined
       if (reading && standing) met[turnWaitItemKey(item)] = { at: this.now(), words: clipped(pullWakeNote(item.pull, reading.url, standing).slice(`Mako: PR ${item.pull} `.length), MET_WORDS_MAX) }
-      pulls.set(index, item)
+      found.set(index, item)
     }
-    const idle: string[] = []
-    for (const [index, on] of asked.entries()) {
-      const pull = pulls.get(index) ?? checks.get(index) ?? devices.get(index)
-      if (pull) {
-        items.push(pull)
-        continue
-      }
-      if (!("fin" in on)) continue
-      if (!apex) return { refused: "invalid", why: `Wait on a ${FIN_WORD} from its lead's own Thread.` }
-      const edge = this.resolve(apex, on.fin, false)
-      if (!edge) return { refused: "unknown-fin", why: `${on.fin} isn't a ${FIN_WORD} of this Thread: agents_list names them.` }
-      if (edge.closedAt !== undefined || this.stateOf(edge).kind === "ended") {
-        idle.push(edge.name)
-        continue
-      }
-      items.push({ kind: "fin", fin: edge.child, name: edge.name })
-    }
-    // A Fin with no result coming is left out of a wait on other things, which goes on without it; alone, it's refused.
-    const idleWords = (names: readonly string[]) =>
-      `${names.join(", ")} ${names.length === 1 ? "isn't" : "aren't"} at work, so no result is coming: read ${names.length === 1 ? "its report" : "their reports"} with agents_read, or send work with agents_send.`
-    if (idle.length && !items.length) return { refused: "never", why: idleWords(idle) }
     let at: number | undefined
     if (input.at !== undefined) {
       at = Date.parse(input.at)
       if (!Number.isFinite(at)) return { refused: "invalid", why: `${input.at} isn't a time: give it as ISO 8601, such as 2026-11-16T09:00:00-08:00.` }
     }
+    const scripts = scriptsOf(asked)
+    // One tried until it passes always has an end, so one that never does still wakes its agent.
+    const seconds = input.seconds ?? (at === undefined && scripts.some(([, on]) => "passes" in on) ? WAIT_CONDITION_LIFE_S : undefined)
+    const description = input.description ?? ""
+    const planned = this.waitNames(apex, asked, found)
+    if ("refused" in planned) return planned
+    let prepared: PreparedScripts | undefined
+    if (scripts.length) {
+      const refused = this.turnWaits.refusal({ description, ...(seconds !== undefined && { seconds }), ...(at !== undefined && { at }) }, asked.length)
+      if (refused) return refused
+      const twice = scripts.find(([, on]) => "run" in on && on.device === undefined && this.runsInShell(conversation, on.run))?.[1]
+      if (twice && "run" in twice) return { refused: "invalid", why: `“${commandWords(twice.run)}” is running already, started in your shell, so it wasn't started again. Stop that one first and call this again, or wait with {passes: "<script>"} on what it leaves.` }
+      const held = await this.waitScripts.check(conversation, scripts, allowed)
+      if (held && "refused" in held) return held
+      if (held) {
+        if (!this.deps.commandAsk) return { refused: "access", why: "This Thread's access asks before a command, and this host can't ask for a wait's: run it in your shell instead." }
+        return { outcome: "asked", ask: this.deps.commandAsk.raise(conversation, { kind: "command", why: description, commands: held.ask, wait: JSON.stringify(input) }), next: AFTER_WAIT.asked }
+      }
+      const running = await this.waitScripts.prepare(conversation, thread, scripts, { allowed, description })
+      if ("refused" in running) return running
+      prepared = running
+      for (const [index, item] of running.items) found.set(index, item)
+      Object.assign(met, running.met)
+    }
+    const named = this.waitNames(apex, asked, found)
+    if ("refused" in named) {
+      await prepared?.abandon()
+      return named
+    }
+    const { items, idle } = named
     // A wait on the same checks Mako waits on for the rest of a run (`armSettles`) keeps its head: the failure it heard
     // already doesn't wake it again.
     const settling = this.store()?.armedTurnWaitOf(conversation)
@@ -5686,26 +5816,65 @@ export class Agents implements AgentOperations, ConversationChildren {
       originRequest,
       // Without a key a start can't be told from its retry, so it's a wait of its own.
       clientKey: input.clientKey ?? randomUUID(),
-      description: input.description ?? "",
+      description,
       items,
       ...(input.returnWhen && { returnWhen: input.returnWhen }),
-      ...(input.seconds !== undefined && { seconds: input.seconds }),
+      ...(seconds !== undefined && { seconds }),
       ...(at !== undefined && { at }),
       ...(failedOn !== undefined && { failedOn }),
       met,
     })
-    if ("refused" in armed) return { refused: armed.refused, why: armed.why }
-    if ("alreadyDone" in armed) return { outcome: "already-done", met: Object.values(armed.met).map((each) => each.words), next: AFTER_WAIT.alreadyDone }
+    if ("refused" in armed) {
+      await prepared?.abandon()
+      return { refused: armed.refused, why: armed.why }
+    }
+    if ("alreadyDone" in armed) {
+      const said = items.flatMap((item): string[] => {
+        const over = armed.met[turnWaitItemKey(item)]
+        if (over) return isWaitScript(item) ? metLines([[item, over]]) : [over.words]
+        return item.kind === "process" ? [`${turnWaitItemWords(item)} is still running: wait on {job: "${item.job}"${item.device ? `, device: "${item.device}"` : ""}}.`] : []
+      })
+      return { outcome: "already-done", met: said, next: AFTER_WAIT.alreadyDone }
+    }
     hostLog("agents", "turn wait", { conversation, wait: armed.wait.id, items: items.length, existed: armed.existed })
+    if (prepared) {
+      this.waitScripts.watch(armed.wait)
+      // A check or an ask that ended while a script was tried, before there was a wait to meet.
+      this.rewatch(armed.wait, "as this wait was armed")
+    }
+    return this.waitArmed(armed.wait, armed.replaced, idle, !items.length && caller.kind === "agent" && guessesWork(description))
+  }
+
+  private waitArmed(wait: TurnWait, replaced: readonly TurnWait[], idle: readonly string[], guessed = false): TurnWaitResult {
     return {
       outcome: "armed",
-      wait: armed.wait.id,
-      waitsOn: armed.wait.items.map(turnWaitItemWords),
-      ...(armed.wait.endsBy !== undefined && { endsBy: new Date(armed.wait.endsBy).toISOString() }),
-      ...(armed.replaced.length && { replaced: armed.replaced.map(turnWaitDescription) }),
+      wait: wait.id,
+      waitsOn: wait.items.map(turnWaitItemWords),
+      ...(wait.endsBy !== undefined && { endsBy: new Date(wait.endsBy).toISOString() }),
+      ...(replaced.length && { replaced: replaced.map(turnWaitDescription) }),
       ...(idle.length && { notWaitedOn: [idleWords(idle)] }),
-      next: AFTER_WAIT.armed,
+      next: guessed ? AFTER_WAIT.guessed : AFTER_WAIT.armed,
     }
+  }
+
+  /**
+   * The things a wait names in their order, `found` holding those read already, its Fins looked up now. A Fin with no
+   * result coming is left out of a wait on other things, which goes on without it; alone, it's refused.
+   */
+  private waitNames(apex: Apex | undefined, asked: NonNullable<TurnWaitInput["on"]>, found: ReadonlyMap<number, TurnWaitItem>): Extract<TurnWaitResult, { refused: string }> | { items: TurnWaitItem[]; idle: string[] } {
+    const items: TurnWaitItem[] = []
+    const idle: string[] = []
+    for (const [index, on] of asked.entries()) {
+      const item = found.get(index)
+      if (item) items.push(item)
+      if (!("fin" in on)) continue
+      if (!apex) return { refused: "invalid", why: `Wait on a ${FIN_WORD} from its lead's own Thread.` }
+      const edge = this.resolve(apex, on.fin, false)
+      if (!edge) return { refused: "unknown-fin", why: `${on.fin} isn't a ${FIN_WORD} of this Thread: agents_list names them.` }
+      if (edge.closedAt !== undefined || this.stateOf(edge).kind === "ended") idle.push(edge.name)
+      else items.push({ kind: "fin", fin: edge.child, name: edge.name })
+    }
+    return idle.length === asked.length && idle.length ? { refused: "never", why: idleWords(idle) } : { items, idle }
   }
 
   /**
@@ -5728,23 +5897,60 @@ export class Agents implements AgentOperations, ConversationChildren {
     }).catch(() => false)
   }
 
-  /** The armed waits' app checks, watched again by a host that starts: their runs' exits were the last host's to hear. */
-  private rewatchChecks(): void {
-    for (const wait of this.store()?.armedTurnWaits() ?? [])
-      for (const item of wait.items) {
-        if (wait.met[turnWaitItemKey(item)] !== undefined) continue
-        // An ask on a device is read again where it stands; one gone while Mako was stopped ends its wait.
-        if (item.kind === "device") {
-          void this.watchDeviceAsk(wait.conversation, item).then((watching) => {
-            if (!watching) this.turnWaits.met(wait.id, item, `the ask on ${item.device} ended while Mako was stopped: make the call again to ask once more`)
-          })
-          continue
-        }
-        if (item.kind !== "check") continue
-        void this.watchCheck(wait.conversation, item).then((watching) => {
-          if (!watching) this.turnWaits.met(wait.id, item, `the ${item.tier} check ended while Mako was stopped; app_check with tier "${item.tier}" reads how`)
+  /**
+   * Whether the conversation's agent has this very command running in its own shell: a call of this turn that hasn't
+   * ended, or one its harness keeps in the background. Codex's models start a long command there first and name it to
+   * `wait` as it goes on, which ran a build, or a deploy, twice.
+   */
+  private runsInShell(conversation: string, command: string): boolean {
+    const held = this.deps.live.held(conversation)
+    if (!held) return false
+    const wanted = command.trim()
+    if (heldWork(held.nativeAgents, this.now()).some((agent) => agent.detail?.trim() === wanted)) return true
+    for (let index = held.blocks.length - 1; index >= 0; index -= 1) {
+      const block = held.blocks[index]
+      if (block?.type === "tool" && !liveToolFinished(block.status) &&
+        identifyTool({ harness: held.session.harness, name: block.name, input: block.input, acpKind: block.toolKind, title: block.title }).command?.trim() === wanted) return true
+      if (isTurnStart(block)) return false
+    }
+    return false
+  }
+
+  /**
+   * A conversation's turn began. One its harness began itself, on a background command that ended since its agent armed
+   * a wait on a time alone for such work ("Waiting for the tests"), is what that wait guessed at: the wait ends, so one
+   * finished command wakes its agent once. A time that names no work stays, and so does a wait on something of its own.
+   */
+  turnStarted(conversation: string): void {
+    const held = this.deps.live.held(conversation)
+    if (!held || turnOf(held.requests) !== undefined) return
+    const wait = this.store()?.armedTurnWaitOf(conversation)
+    if (!wait || wait.items.length || wait.armedBy !== undefined || !guessesWork(wait.description)) return
+    if (!held.nativeAgents?.agents.some((agent) => isBackgroundProcess(agent) && (agent.settledAt ?? 0) >= wait.createdAt)) return
+    this.turnWaits.cancel(wait.id, "replaced")
+  }
+
+  /** What the armed waits wait on that this host watches itself, watched again as it starts: its end was the last host's to hear. */
+  private rewatchWaits(): void {
+    for (const wait of this.store()?.armedTurnWaits() ?? []) {
+      this.waitScripts.watch(wait)
+      this.rewatch(wait, "while Mako was stopped")
+    }
+  }
+
+  /** Watches a wait's app checks and asks on devices again; one that's gone was over `meanwhile`, which its wait hears. */
+  private rewatch(wait: TurnWait, meanwhile: string): void {
+    for (const item of wait.items) {
+      if (wait.met[turnWaitItemKey(item)] !== undefined) continue
+      if (item.kind === "device")
+        void this.watchDeviceAsk(wait.conversation, item).then((watching) => {
+          if (!watching) this.turnWaits.met(wait.id, item, `the ask on ${item.device} ended ${meanwhile}: make the call again to ask once more`)
         })
-      }
+      if (item.kind === "check")
+        void this.watchCheck(wait.conversation, item).then((watching) => {
+          if (!watching) this.turnWaits.met(wait.id, item, `the ${item.tier} check ended ${meanwhile}; app_check with tier "${item.tier}" reads how`)
+        })
+    }
   }
 
   /**
@@ -5752,18 +5958,17 @@ export class Agents implements AgentOperations, ConversationChildren {
    * on arrival are answered, the same however often the handover is asked (`since`, the move's start).
    */
   waitsDeparting(conversation: string, since: number): string[] {
-    return this.turnWaits.departing(conversation, since).map(turnWaitMovedNote)
+    const ended = this.turnWaits.departing(conversation, since)
+    this.endWaits(conversation, "move")
+    return ended.map(turnWaitMovedNote)
   }
 
-  /** The move that ended the conversation's waits didn't happen: they're armed again, and their checks watched again. */
+  /** The move that ended the conversation's waits didn't happen: they're armed again, and what they wait on watched again. */
   waitsStayed(conversation: string, since: number): void {
-    for (const wait of this.turnWaits.stayed(conversation, since))
-      for (const item of wait.items) {
-        if (item.kind !== "check" || wait.met[turnWaitItemKey(item)] !== undefined) continue
-        void this.watchCheck(conversation, item).then((watching) => {
-          if (!watching) this.turnWaits.met(wait.id, item, `the ${item.tier} check ended while this Thread was moving; app_check with tier "${item.tier}" reads how`)
-        })
-      }
+    for (const wait of this.turnWaits.stayed(conversation, since)) {
+      this.waitScripts.watch(wait)
+      this.rewatch(wait, "while this Thread was moving")
+    }
   }
 
   /**
@@ -5845,7 +6050,14 @@ export class Agents implements AgentOperations, ConversationChildren {
 
   /** The person's Stop, or their archive, of a conversation's Thread ends the wait its turn armed. */
   threadStopped(conversation: string, by: "stop" | "archive"): void {
+    this.endWaits(conversation, by)
+  }
+
+  /** Its Thread ended or left: the conversation's waits end, with the commands they run and what they asked to run. */
+  private endWaits(conversation: string, by: TurnWaitCancel): void {
     this.turnWaits.cancelOf(conversation, by)
+    this.waitScripts.departed(conversation, by)
+    this.deps.commandAsk?.retire(conversation)
   }
 
   async wait(caller: AgentCaller, input: AgentsWaitInput): Promise<AgentsWaitResult> {
@@ -5926,6 +6138,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.stopStopsWatch()
     this.stopPullWatch()
     this.turnWaits.stop()
+    this.waitScripts.close()
     for (const cancel of this.unanswered.values()) cancel()
     this.unanswered.clear()
     for (const held of this.undecided.values()) held.cancel()
@@ -6731,6 +6944,16 @@ export class Agents implements AgentOperations, ConversationChildren {
     return true
   }
 
+  /**
+   * Cancel on the row of a Fin whose pull request Mako is landing: the person's, on any of their devices. Its lead
+   * hears; `late` says why it couldn't be stopped.
+   */
+  async cancelLanding(conversation: string, nativeId: string): Promise<{ stopped: true } | { late: string }> {
+    const child = this.roster(conversation).find((each) => each.nativeId === nativeId)?.child
+    const report = child && this.landings.report(child.thread)
+    return report ? this.landings.withdraw(report, "person") : { late: "It isn't landing any more." }
+  }
+
   private started(edge: ThreadParent, apex: Apex, deduped: boolean): AgentsStarted {
     const state = this.stateOf(edge)
     const counts = this.treeCounts(this.rootOf(apex.thread))
@@ -7529,6 +7752,8 @@ export class Agents implements AgentOperations, ConversationChildren {
       if (this.leadQuestions(helper).length) this.childMoved(helper, false)
     }
     if (report.status === "done" || report.status === "failed") this.finishedDemand.set(true)
+    // Before the report's own wake, which says so.
+    if (!report.implicit && report.status !== "progress") this.landings.superseded(edge.child)
     if (heard || quietProgress(report)) store.markReportsDelivered([report.id], this.now())
     else this.noticeOf(edge, kept.report, undefined, "off-the-call")
     this.childMoved(edge, false)
@@ -7756,7 +7981,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     hostLog("agents", "end", { op: edge.op, child: edge.child, outcome: "stopped", why })
     this.finMet(edge.child, `stopped: ${why}`)
     // The Fin's own wait ends with its work.
-    if (conversation) this.turnWaits.cancelOf(conversation, why === "the person archived it" ? "archive" : "stop")
+    if (conversation) this.endWaits(conversation, why === "the person archived it" ? "archive" : "stop")
     this.childMoved(closed, false)
     // Its own queued Fins now wait for it to resume.
     this.queueRefresh()
@@ -8292,8 +8517,9 @@ export class Agents implements AgentOperations, ConversationChildren {
     const notice = this.limitMoves.noticeOn(edge)
     // Only the owning host can answer retained reports. A placed Fin is opened on its own device.
     const questions = edge.placed || closedFinished(edge) ? [] : this.otherPersonQuestions(edge, openAsk(childStateOf(made)))
-    const entry = made.child && (notice || questions.length)
-      ? { ...made, child: { ...made.child, ...(notice && { limitNotice: notice }), ...(questions.length && { questions }) } }
+    const landing = this.landings.of(edge.child)
+    const entry = made.child && (notice || questions.length || landing)
+      ? { ...made, child: { ...made.child, ...(notice && { limitNotice: notice }), ...(questions.length && { questions }), ...(landing && { landing }) } }
       : made
     this.entries.set(edge.child, entry)
     return entry
@@ -10192,6 +10418,12 @@ export class Agents implements AgentOperations, ConversationChildren {
     return (this.store()?.queuedSpawns() ?? []).flatMap((spawn) => parseQueued(spawn)?.lead.thread ?? [])
   }
 
+  /** The conversation of the lead `parent` has over `child`, while it still leads it. */
+  private leadConversation(child: string, parent: string): string | undefined {
+    const edge = this.store()?.edges().of(child)
+    return edge?.parent === parent ? this.frontOf(edge.parent, edge.parentSession) : undefined
+  }
+
   /** Whether this Apex is a Fin that was stopped, and not resumed since. */
   private apexStopped(thread: string): boolean {
     return edgeStopped(this.store()?.edges().of(thread))
@@ -11275,6 +11507,11 @@ function passedId(child: string, ask: string): string {
 
 function sameWords(a: string, b: string): boolean {
   return a.trim().toLowerCase() === b.trim().toLowerCase()
+}
+
+/** The Fins a wait leaves out: with no result coming from them, what reads one or gives it work. */
+function idleWords(names: readonly string[]): string {
+  return `${names.join(", ")} ${names.length === 1 ? "isn't" : "aren't"} at work, so no result is coming: read ${names.length === 1 ? "its report" : "their reports"} with agents_read, or send work with agents_send.`
 }
 
 /** What only the person answers, whatever its Apex's access: a proposal approved where it's shown, a value they type. */

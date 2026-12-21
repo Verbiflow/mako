@@ -30,6 +30,7 @@ const hostApproved = [
   ["base/windows-helper.ts", "windowsUserSid", "execFile", "Windows' whoami by whole path, bounded, where the helper is missing"],
   ["base/process-tree.ts", "taskkillTree", "execFile", "Windows' bounded taskkill of a tree being stopped; a stop is when it runs, so it can't be in the stop scope"],
   ["workspaces/watcher-child-main.ts", "readTable", "execFile", "the watcher child's bounded ps for the host's app looks; it ends with the child, which the host's hostFork owns"],
+  ["workspaces/mac-file-events.ts", "startHelper", "spawn", "the watcher child's file events helper, which ends when its input closes with the child, which the host's hostFork owns"],
   ["workspaces/watcher-child-main.ts", "runProbe", "execFile", "the host's probes (ps, lsof, sysctl: hostProbe) run in the probe child; each ends with the child, which the host's hostFork owns"],
 ]
 const approved = [

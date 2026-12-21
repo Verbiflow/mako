@@ -36,6 +36,9 @@ function outputBytes(file: z.infer<typeof Output>) {
   if (file.previewUrl?.startsWith(prefix)) return Buffer.from(file.previewUrl.slice(prefix.length), "base64")
 }
 
+/** A file a page proves, resolved before the write that saves both. */
+interface Incoming { account: string; sha: string; name: string; bytes: Uint8Array; mime: string | null; show: boolean }
+
 /** Counts from the existing write transaction. No extra reads to measure depth. */
 export interface SaveStats {
   nativeDecision?: "nativeRetained" | "nativeClipped"
@@ -547,7 +550,7 @@ export class PeerReadingStore {
   // Replace the head. Rows it gave up move below it, joining the next page when
   // they fit. Undefined starts a new generation; false lost a race to a writer.
   #overBase(id: string, row: PeerReadingRow, held: Head, cursor: { blocks: number; base: number }, version: number,
-    size: number, first: string, body: string, moved: number, now: number) {
+    size: number, first: string, body: string, moved: number, now: number, incoming: readonly Incoming[]) {
     const head = Stored.parse(this.#db.prepare("SELECT tail,body FROM page_bodies WHERE id=? ORDER BY tail LIMIT 1").get(id))
     if (!head) return
     const old = Entries.parse(JSON.parse(head.body))
@@ -583,11 +586,12 @@ export class PeerReadingStore {
       this.#db.prepare("DELETE FROM page_bodies WHERE id=? AND tail IN (?,?)").run(id, head.tail, joined ?? head.tail)
       this.#db.prepare("INSERT INTO page_bodies VALUES(?,?,?)").run(id, origin, body)
       if (rows) this.#db.prepare("INSERT INTO page_bodies VALUES(?,?,?)").run(id, below, rows)
+      this.#attach(id, row, incoming, now)
       return true
     })
     if (!ok) return false
     this.#receipts.delete(row.device)
-    this.#floor = 0
+    if (!incoming.length) this.#floor = 0
     return { stamp, pages, total }
   }
 
@@ -705,13 +709,14 @@ export class PeerReadingStore {
     }
     // The owner certified every earlier live block below this exact boundary.
     // Replace the head and any displaced entries. A new stamp retires all open readers and
-    // neither explicit nor passive file references can cross this change.
+    // neither explicit nor passive file references can cross this change. Files this very
+    // page proves are saved with it.
     const count = prefix?.displaced ?? 0
     const tailInfo = prefix?.native
     // Either head can hold fewer than PAGE_ITEMS entries when long messages fill
     // the owner's character budget first. Count the saved head's own entries.
     const top = prefix && first && identity?.epoch && held?.epoch === identity.epoch && identity.revision > held.version &&
-      held.stamp === prefix.stamp && held.pages === prefix.pages && (held.pages > 1 || count > 0) && !page.outputs && page.next
+      held.stamp === prefix.stamp && held.pages === prefix.pages && (held.pages > 1 || count > 0) && page.next
       ? Stored.parse(this.#db.prepare("SELECT tail,body FROM page_bodies WHERE id=? ORDER BY tail LIMIT 1").get(id)) : undefined
     const above = top ? Entries.parse(JSON.parse(top.body)).length : 0
     // Native rows replace the covered live prefix. The saved total counts
@@ -740,6 +745,7 @@ export class PeerReadingStore {
         const complete = !clip && !!held.complete && shift?.drop === undefined
         const bounded = !clip && !!held.bounded && shift?.drop === undefined
         const cursor = complete ? { blocks: 0, base: 0 } : { blocks: shift?.blocks ?? boundary, base: shift?.base ?? span.base }
+        const incoming = this.#offered(row, page, now, enrollment)
         const ok = this.#write(() => {
           const updated = this.#db.prepare(`UPDATE copies SET stamp=?, at=?, activity=?, first=?, revision=?, version=?, bytes=?, bounded=?, complete=?,
             pages=?, total=?, blocks=?, base=? WHERE id=? AND stamp=? AND pages=? AND retired=0
@@ -761,11 +767,13 @@ export class PeerReadingStore {
             // head of a different length moves its own position, never another page's.
             this.#db.prepare("UPDATE page_bodies SET tail=?, body=? WHERE id=? AND tail=?").run(top.tail + above - page.entries.length, body, id, top.tail)
           }
+          this.#attach(id, row, incoming, now)
           return true
         })
         if (!ok) return skip("stamp")
         this.#receipts.delete(row.device)
-        this.#floor = 0
+        if (!incoming.length) this.#floor = 0
+        this.#acknowledge(id, row, incoming, now, enrollment)
         if (stats) {
           stats.reused = true
           if (tailInfo) stats.nativeDecision = clip ? "nativeClipped" : "nativeRetained"
@@ -780,13 +788,15 @@ export class PeerReadingStore {
     }
     if (prefix?.cursor && first && identity?.epoch && held?.epoch === identity.epoch && identity.revision > held.version &&
         held.stamp === prefix.stamp && held.pages === prefix.pages && held.pages > 1 && !held.reclaiming && !count &&
-        !page.outputs && page.next && prefix.resident?.[0] === blocks && prefix.resident[1] <= held.base &&
+        page.next && prefix.resident?.[0] === blocks && prefix.resident[1] <= held.base &&
         blocks === prefix.cursor.blocks && (held.complete || held.blocks === blocks) && bytes <= PAGE_BYTES) {
       if (!this.room(false)) return skip("disk")
+      const incoming = this.#offered(row, page, now, enrollment)
       const kept = this.#overBase(id, row, held, prefix.cursor, identity.revision, page.entries.length, first, body,
-        base - prefix.cursor.base, now)
+        base - prefix.cursor.base, now, incoming)
       if (kept === false) return skip("stamp")
       if (kept) {
+        this.#acknowledge(id, row, incoming, now, enrollment)
         if (stats) {
           stats.reused = true
           stats.pages = kept.pages
@@ -819,8 +829,7 @@ export class PeerReadingStore {
     const version = reuse?.stamp ?? previous?.stamp ?? randomUUID()
     // Resolve existing bytes before replacing a head cascades its final reference. A passive
     // copy can fill empty space, never evict a file someone opened.
-    const incoming = identity && enrollment && page.outputs && row.activity >= now - SYNC_WINDOW_MS && row.activity > this.#floor &&
-        (!reuse || this.room(false)) ? this.#incoming(row, enrollment, page.outputs, reuse && id) : []
+    const incoming = identity && (!reuse || this.room(false)) ? this.#offered(row, page, now, enrollment, reuse && id) : []
     let reclaim = false
     const written = this.#write(() => {
       // A second window can replace or withdraw the copy while we prepare
@@ -865,12 +874,7 @@ export class PeerReadingStore {
         if (!updated.changes) return false
       } else return false
       if (!reuse && !reclaim) this.#db.prepare("INSERT INTO pages VALUES (?,?,?)").run(id, tail, body)
-      for (const file of incoming) {
-        this.#db.prepare("INSERT OR IGNORE INTO output_bytes VALUES (?,?,?)").run(file.account, file.sha, file.bytes)
-        this.#db.prepare("INSERT INTO outputs VALUES (?,?,?,?,?,?,NULL)").run(id, file.name, file.account, file.sha, file.mime, now)
-        this.#db.prepare("INSERT INTO passive VALUES (?,?,?)").run(id, file.name, row.activity)
-      }
-      if (incoming.length) this.#trim(false)
+      this.#attach(id, row, incoming, now)
       return true
     })
     if (!written) return skip("stamp")
@@ -878,13 +882,7 @@ export class PeerReadingStore {
       this.#receipts.delete(row.device)
       if (!incoming.length) this.#floor = 0
     }
-    if (enrollment && incoming.some(file => file.show)) {
-      const known = incoming.filter(file => file.show && this.#db.prepare("SELECT 1 FROM outputs WHERE id=? AND name=?").get(id, file.name))
-        .map(file => file.sha)
-      this.#receipts.delete(row.device)
-      if (known.length) this.#receipts.set(row.device, { account: row.account, enrollment, known, until: now + 60_000 })
-      if (this.#receipts.size > 8) this.#receipts.delete(this.#receipts.keys().next().value!)
-    }
+    this.#acknowledge(id, row, incoming, now, enrollment)
     if (stats) {
       stats.reused = !!reuse
       stats.pages = reuse?.pages ?? pages
@@ -906,9 +904,33 @@ export class PeerReadingStore {
     return { stamp: version, next, native, reclaim: reclaim || undefined, pages: reuse?.pages ?? pages, headBytes: identity && (!reuse || reuse.pages === 1) ? bytes : undefined }
   }
 
-  #incoming(row: PeerReadingRow, enrollment: string, outputs: NonNullable<PeerPage["outputs"]>, reuse?: string) {
+  #offered(row: PeerReadingRow, page: PeerPage, now: number, enrollment?: string, reuse?: string): Incoming[] {
+    return enrollment && page.outputs && row.activity >= now - SYNC_WINDOW_MS && row.activity > this.#floor
+      ? this.#incoming(row, enrollment, page.outputs, reuse) : []
+  }
+
+  /** Inside the write that saves the page these files were proven on. */
+  #attach(id: string, row: PeerReadingRow, incoming: readonly Incoming[], now: number): void {
+    for (const file of incoming) {
+      this.#db.prepare("INSERT OR IGNORE INTO output_bytes VALUES (?,?,?)").run(file.account, file.sha, file.bytes)
+      this.#db.prepare("INSERT INTO outputs VALUES (?,?,?,?,?,?,NULL)").run(id, file.name, file.account, file.sha, file.mime, now)
+      this.#db.prepare("INSERT INTO passive VALUES (?,?,?)").run(id, file.name, row.activity)
+    }
+    if (incoming.length) this.#trim(false)
+  }
+
+  #acknowledge(id: string, row: PeerReadingRow, incoming: readonly Incoming[], now: number, enrollment?: string): void {
+    if (!enrollment || !incoming.some(file => file.show)) return
+    const known = incoming.filter(file => file.show && this.#db.prepare("SELECT 1 FROM outputs WHERE id=? AND name=?").get(id, file.name))
+      .map(file => file.sha)
+    this.#receipts.delete(row.device)
+    if (known.length) this.#receipts.set(row.device, { account: row.account, enrollment, known, until: now + 60_000 })
+    if (this.#receipts.size > 8) this.#receipts.delete(this.#receipts.keys().next().value!)
+  }
+
+  #incoming(row: PeerReadingRow, enrollment: string, outputs: NonNullable<PeerPage["outputs"]>, reuse?: string): Incoming[] {
     const account = digest(row.account)
-    const files: { account: string; sha: string; name: string; bytes: Uint8Array; mime: string | null; show: boolean }[] = []
+    const files: Incoming[] = []
     for (const output of outputs) {
       const name = digest([enrollment, output.path])
       // A settled recheck can fill holes. It never replaces or renews a prior grant.

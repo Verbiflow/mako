@@ -13,7 +13,7 @@ const SETTLED: ReadonlySet<ChildGroup> = new Set(["idle", "done"])
 /**
  * What needs the person and what's live (needs you, working, queued, failed) as headed groups, then the settled ones
  * as one "24 done · 1 idle" line, their groups under it once it's open. A done Fin with a decision still open, its
- * Apex's to make, is never folded: it stays listed under its own Done heading.
+ * Apex's to make, or whose pull request Mako is landing, is never folded: it stays listed under its own Done heading.
  */
 export function buildRows(children: readonly NativeAgent[], settledOpen: boolean): ShiverRow[] {
   const needs: ShiverRow[] = []
@@ -30,7 +30,7 @@ export function buildRows(children: readonly NativeAgent[], settledOpen: boolean
       for (const question of personQuestions(agent)) needs.push({ kind: "child", agent, group: next, question })
       continue
     }
-    const out = SETTLED.has(next) && !openAsk(state) && !waitsOutside(state) ? settled : live
+    const out = SETTLED.has(next) && !openAsk(state) && !waitsOutside(state) && !agent.child?.landing ? settled : live
     if (out === settled && (next === "done" || next === "idle")) counts[next] += 1
     let heading = headings.get(out)
     if (heading?.group !== next) {

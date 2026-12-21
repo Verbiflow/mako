@@ -23,6 +23,7 @@ import {
 import { TurnChangesSchema, type TurnChanges } from "../contracts/turn-changes.js"
 import { compress, decompress } from "./content.js"
 import { StatCache } from "./stat-cache.js"
+import { JournalLayout, laidOut, layOut, PINNED_REFS } from "./journal-layout.js"
 import { FootprintTurnSchema, type FootprintTurn } from "./footprint.js"
 import { decodeMap, encodeMap, type Run } from "./line-map.js"
 
@@ -208,7 +209,6 @@ const WorkedRow = z.object({ checkout: z.string().nullable(), cwd: z.string().nu
 const WorkedKeyRow = WorkedRow.extend({ session: z.string(), kind: z.string(), id: z.string() })
 const ThreadRow = z.lazy(() => z.object({ thread: z.string() }))
 const NullableThreadRow = z.lazy(() => z.object({ thread: z.string().nullable() }))
-const NullableRootRow = z.lazy(() => z.object({ root: z.string().nullable() }))
 const FolderAtRow = z.lazy(() => z.object({ folder: z.string(), at: z.number() }))
 const OpenWorkRow = z.lazy(() => z.object({ checkout: z.string().nullable(), cwd: z.string().nullable() }))
 const VersionRow = z.lazy(() => z.object({ seq: z.number(), map: z.instanceof(Uint8Array) }))
@@ -267,6 +267,7 @@ const CarriedVersionRow = z.lazy(() => z.object({ count: z.number(), through: z.
 const CarriedStampRow = z.lazy(() => z.object({ through: z.number(), at: z.number() }))
 const DataVersionRow = z.lazy(() => z.object({ data_version: z.number() }))
 const KeyCountRow = z.lazy(() => z.object({ key: z.string(), count: z.number() }))
+const PinnedRow = z.lazy(() => z.object({ path: z.string(), ref: z.string() }))
 const PathRow = z.lazy(() => z.object({ path: z.string() }))
 const EntryPathRow = z.lazy(() => z.object({ seq: z.number(), root: z.string(), path: z.string(), from_path: z.string().nullable(), kind: z.enum(["create", "modify", "delete", "rename"]) }))
 const EvidenceCountRow = z.lazy(() => z.object({ evidence: z.enum(["strong", "weak"]), count: z.number() }))
@@ -445,7 +446,7 @@ export function collectPlan(db: DatabaseSync, retainAfter: number, budget: numbe
   if (own) db.exec("BEGIN")
   try {
     const before = size()
-    db.exec(`CREATE TEMP TABLE IF NOT EXISTS live_refs (ref TEXT PRIMARY KEY) WITHOUT ROWID; DELETE FROM live_refs; INSERT OR IGNORE INTO live_refs ${LIVE_REFS};`)
+    db.exec(`CREATE TEMP TABLE IF NOT EXISTS live_refs (ref TEXT PRIMARY KEY) WITHOUT ROWID; DELETE FROM live_refs; INSERT OR IGNORE INTO live_refs ${LIVE_REFS} UNION ${laidOut(db) ? PINNED_REFS : "SELECT ref FROM stats WHERE ref IS NOT NULL"};`)
     const limit = Number.isFinite(most) ? most : -1
     const refs = db.prepare(`SELECT ref, length(data) AS bytes FROM blobs WHERE ref NOT IN (SELECT ref FROM live_refs) AND ref NOT IN (
       SELECT before FROM entries WHERE at >= ?1 AND before IS NOT NULL UNION SELECT after FROM entries WHERE at >= ?1 AND after IS NOT NULL) ORDER BY at LIMIT ?2`)
@@ -467,12 +468,10 @@ export function collectPlan(db: DatabaseSync, retainAfter: number, budget: numbe
   }
 }
 
-/** Content behind an uncommitted line: never collected. */
+/** Content behind an uncommitted line, never collected; nor is what the stat cache keeps (`collectPlan`). */
 const LIVE_REFS = `SELECT base FROM files WHERE base IS NOT NULL UNION SELECT current FROM files WHERE current IS NOT NULL
     UNION SELECT e.before FROM entries e JOIN files f ON f.root = e.root AND f.path = e.path AND e.seq > f.base_seq WHERE e.before IS NOT NULL
-    UNION SELECT e.after FROM entries e JOIN files f ON f.root = e.root AND f.path = e.path AND e.seq > f.base_seq WHERE e.after IS NOT NULL
-    UNION SELECT ref FROM stats WHERE ref IS NOT NULL`
-/** The same, without the stat cache's (a million rows): what a drop checks again, the stat cache's being in `touched`. */
+    UNION SELECT e.after FROM entries e JOIN files f ON f.root = e.root AND f.path = e.path AND e.seq > f.base_seq WHERE e.after IS NOT NULL`
 /**
  * Indexes added since the journal's format was named, for reads that scanned a table whole. Outside `MIGRATION`, as
  * `CHANGE_TRACKING` is and for its reason; a journal without them (an older owner's) reads the same, only slower.
@@ -709,6 +708,8 @@ export class JournalStore {
   private checkpointsTracked = false
   private readonly readOnly: boolean
   private readonly statements = new Map<string, StatementSync>()
+  /** The tables beneath `stats` and `commits`, in a journal a build that knows them has owned (`journal-layout.ts`). */
+  private readonly layout: JournalLayout | undefined
 
   private constructor(path: string, db: DatabaseSync, id: string, device: string, readOnly = false) {
     this.readOnly = readOnly
@@ -716,6 +717,7 @@ export class JournalStore {
     this.db = db
     this.id = id
     this.device = device
+    this.layout = laidOut(db) ? new JournalLayout(db, (sql) => this.statement(sql), (run) => this.transaction(run)) : undefined
   }
 
   /** Open or create the journal at `path`; a read-only open never creates or migrates. */
@@ -744,7 +746,7 @@ export class JournalStore {
     // The clock becomes visible with every trigger installed, including to older writers sharing this journal.
     db.exec("BEGIN IMMEDIATE")
     try { db.exec(CHECKPOINT_CHANGES); db.exec("COMMIT") }
-    catch (error) { db.exec("ROLLBACK"); db.close(); throw error }
+    catch (error) { if (db.isTransaction) db.exec("ROLLBACK"); db.close(); throw error }
     const meta = new Map(db.prepare("SELECT key, value FROM meta").all().map((row) => MetaRow.parse(row)).map((row) => [row.key, row.value]))
     let id = meta.get("journal")
     if (!id || meta.get("schema") !== SCHEMA_VERSION) {
@@ -757,6 +759,7 @@ export class JournalStore {
       set.run("device", options.device)
       set.run("created", String(Date.now()))
     }
+    try { layOut(db) } catch (error) { db.close(); throw error }
     return new JournalStore(path, db, id, meta.get("device") ?? options.device)
   }
 
@@ -773,7 +776,8 @@ export class JournalStore {
       this.db.exec("COMMIT")
       return result
     } catch (error) {
-      this.db.exec("ROLLBACK")
+      // SQLite has ended the transaction itself on a full disk: rolling back again would hide what went wrong.
+      if (this.db.isTransaction) this.db.exec("ROLLBACK")
       throw error
     }
   }
@@ -1080,19 +1084,58 @@ export class JournalStore {
     return this.statement("SELECT 1 FROM stats WHERE root=? AND path=?").get(root, path) !== undefined
   }
 
+  /** Put a root's clean files into lists roots share, those of a journal from before them included: as it wakes, before `stats`, and as it sleeps. */
+  foldClean(root: string): void {
+    this.layout?.fold(root)
+  }
+
+  /** The files a root holds as HEAD has them, all at once: a baseline's thousands, in the caller's transaction. */
+  saveClean(root: string, paths: Iterable<string>): void {
+    this.owned().setClean(root, paths)
+  }
+
+  /** The paths of a root whose stat cache keeps their content. */
+  pinned(root: string): { path: string; ref: ContentRef }[] {
+    return this.statement("SELECT path, ref FROM stat_rows WHERE root=? AND ref IS NOT NULL").all(root).map((row) => PinnedRow.parse(row))
+  }
+
+  /** Let go of the content kept for `paths` of a sleeping root, which its HEAD has. */
+  unpin(root: string, paths: readonly string[]): void {
+    this.transaction(() => {
+      for (const path of paths) this.statement("UPDATE stat_rows SET ref=NULL WHERE root=? AND path=?").run(root, path)
+    })
+    this.foldClean(root)
+  }
+
+  /** One step of moving the journal's rows into the smaller layout; true once all are (`journal-layout.ts`). */
+  compactStep(): boolean {
+    return this.owned().step(() => {
+      this.statements.clear()
+      this.db.exec(MIGRATION)
+      this.db.exec(CHANGE_TRACKING)
+      this.db.exec(ADDED_INDEXES)
+      this.db.exec(RECENCY)
+    })
+  }
+
+  private owned(): JournalLayout {
+    if (!this.layout) throw new Error("Only the journal's owner writes it.")
+    return this.layout
+  }
+
   saveStat(root: string, path: string, row: StatRow): void {
     if (row.ref) this.touched?.add(row.ref)
-    this.statement("INSERT OR REPLACE INTO stats (root, path, dev, ino, size, mode, mtime_ns, ctime_ns, ref, checked_ns) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(root, path, row.dev, row.ino, row.size, row.mode, row.mtimeNs, row.ctimeNs, row.ref, row.checkedNs)
+    if (!row.ref && this.owned().listed(root, path)) return this.owned().forgetRow(root, path)
+    this.owned().saveRow(root, path, row)
   }
 
   deleteStat(root: string, path: string): void {
-    this.statement("DELETE FROM stats WHERE root=? AND path=?").run(root, path)
+    this.owned().deleteStat(root, path)
   }
 
   forgetRoot(root: string): void {
     this.transaction(() => {
-      this.statement("DELETE FROM stats WHERE root=?").run(root)
+      this.owned().dropRoot(root)
       this.statement("DELETE FROM files WHERE root=?").run(root)
       this.statement("UPDATE roots SET active=0 WHERE id=?").run(root)
     })
@@ -1399,8 +1442,7 @@ export class JournalStore {
 
   /** `ref`: the file's content as committed, so a later base with the same content finds who wrote its lines. */
   saveCommit(root: string, oid: string, path: string, at: number, authors: Int32Array, ref: ContentRef): void {
-    this.statement("INSERT OR REPLACE INTO commits (root, oid, path, at, authors, ref) VALUES (?, ?, ?, ?, ?, ?)")
-      .run(root, oid, path, at, new Uint8Array(authors.buffer, authors.byteOffset, authors.byteLength), ref)
+    this.owned().saveCommit({ root, oid, path, at, authors, ref })
   }
 
   /** Who last wrote each line of the file as a commit has it, by journal entry; 0 for lines from before tracking, -1 unknown. */
@@ -1421,6 +1463,7 @@ export class JournalStore {
 
   /** How many paths each root's stat cache holds, counted where they're kept: loading each cache to count it took 25 s on a 4.4 million row journal. */
   statCounts(): Map<string, number> {
+    if (this.layout) return this.layout.counts()
     return new Map(this.statement("SELECT root, count(*) AS count FROM stats GROUP BY root").all().map((row) => {
       const { root, count } = RootCountRow.parse(row)
       return [root, count]
@@ -1432,7 +1475,7 @@ export class JournalStore {
     return {
       entries: count("SELECT count(*) AS count FROM entries"),
       files: count("SELECT count(*) AS count FROM files"),
-      stats: count("SELECT count(*) AS count FROM stats"),
+      stats: [...this.statCounts().values()].reduce((sum, held) => sum + held, 0),
       activity: count("SELECT count(*) AS count FROM activity"),
       footprint: count("SELECT count(*) AS count FROM footprint"),
       unsettled: count("SELECT count(*) AS count FROM entries WHERE settled=0"),
@@ -1795,16 +1838,23 @@ export class JournalStore {
 
   /** The first root after `after` the stat cache holds rows of. */
   nextStatRoot(after: string): string | undefined {
-    return NullableRootRow.parse(this.statement("SELECT min(root) AS root FROM stats WHERE root > ?").get(after)).root ?? undefined
+    return this.owned().nextRoot(after)
   }
 
   /**
-   * Drop up to `limit` stat rows of a root no longer tracked (let go, or never stored); how many went. A tracked
+   * Drop the stat cache of a root no longer tracked (let go, or never stored); how many paths went. A tracked
    * root's stay, asleep or not: its wake compares each file against them, and without them would read every file as new.
    */
-  dropStrayStats(root: string, limit: number): number {
+  dropStrayStats(root: string): number {
     if (this.statement("SELECT 1 FROM roots WHERE id=? AND active=1").get(root)) return 0
-    return Number(this.statement("DELETE FROM stats WHERE (root, path) IN (SELECT root, path FROM stats WHERE root=? LIMIT ?)").run(root, limit).changes)
+    const held = Count.parse(this.statement("SELECT count(*) AS count FROM stats WHERE root=?").get(root)).count
+    this.transaction(() => this.owned().dropRoot(root))
+    return held
+  }
+
+  /** Drop up to `limit` of the lists of clean files no root names any more. */
+  dropUnusedLists(limit: number): number {
+    return this.owned().dropUnusedLists(limit)
   }
 
   /** Whether `footprint` is keyed by its primary key alone (`beginCompactFootprint`). */

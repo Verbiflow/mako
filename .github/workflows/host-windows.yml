@@ -25,6 +25,7 @@ on:
       - packages/host/src/stop.ts
       - packages/host/src/mako-host.ts
       - packages/host/src/workspaces/thread-processes.ts
+      - packages/host/src/workspaces/wait-runs.ts
       - packages/client/src/**
       - packages/lazy/src/**
       - packages/control-runtime/src/**
@@ -55,6 +56,8 @@ on:
       - scripts/test-idle-helpers.mjs
       - scripts/measure-idle-processes.mjs
       - scripts/test-control-activation.mjs
+      - scripts/test-wait-runs.ts
+      - scripts/test-wait-scripts.ts
       - scripts/test-windows-launch.ts
       - scripts/test-windows-pipes.ts
       - electron/secret-key-link.ts
@@ -124,6 +127,9 @@ jobs:
       - name: A Thread's app run, started, found, named as its port's owner and stopped with its tree
         if: success() || failure()
         run: npx tsx scripts/windows-host/prove-thread-app.ts
+      - name: The commands and scripts a Thread waits on, to their end, stopped with their tree and across a restart
+        if: success() || failure()
+        run: npx tsx scripts/test-wait-runs.ts && npx tsx scripts/test-wait-scripts.ts
       - name: Mako's hooks for agy, its batch file run by cmd /c as agy runs it, against Mako's conversation server
         if: success() || failure()
         run: npx tsx --tsconfig tsconfig.scripts.json scripts/test-antigravity-hooks.ts

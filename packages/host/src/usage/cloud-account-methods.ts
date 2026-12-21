@@ -63,7 +63,7 @@ import type { DomainSecrets } from "../base/host-secrets.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { CloudHarnesses } from "../contracts/cloud-harnesses.js"
 import type { MethodTable } from "../base/methods.js"
-import { CarriedOperations, DirectRoutesHost, type DirectRoutesHostOptions, type GatewayHostOptions, type HostMethods, PortRelay, hostOperationHandler, serveHostThroughGateway } from "../transport/index.js"
+import { CarriedOperations, DirectRoutesHost, type DirectRoutesHostOptions, type GatewayHostOptions, type HostMethods, PortRelay, RouteCounts, hostOperationHandler, serveHostThroughGateway } from "../transport/index.js"
 import { appPorts } from "./app-ports.js"
 import { presentMachine, type MachineCapability } from "../base/machine.js"
 import { onMac } from "../base/platform.js"
@@ -438,6 +438,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   removed,
   peerRemoved,
   liveVersions,
+  deviceQuiet,
   banners,
   deviceTrust,
   directRoutes,
@@ -467,6 +468,8 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   peerRemoved?: (deviceId: string) => void
   /** Each device's Mako as it said it lately, by device, which `mako:cloud-devices` lists in place of the account's record. */
   liveVersions?: () => ReadonlyMap<string, string> | undefined
+  /** Whether the account holds another device quiet: asleep, off or signed out, so on no route whatever this one tries. */
+  deviceQuiet?: (deviceId: string) => boolean
   signedIn?: () => void
   signedOut?: () => void
   finLimitsChanged?: () => void
@@ -571,8 +574,10 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     if (state.status === "signed-in" && state.runtime !== "off") void direct.start({ runtimeId: `d-${state.device.id}`, account: state.account.id }).catch((error: Error) => hostLog("direct", "the direct routes didn't start", { error: error.message }))
     else void direct.stop(state.status === "signed-in" ? "no runtime" : "signed out")
   }
+  const routeCounts = fixture ? undefined : new RouteCounts({ dataRoot, quiet: deviceQuiet })
   const cloud = new CloudAccounts({
     url: cloudUrl(environment),
+    routeCounts,
     onPreferencesAccount: (account) => preferences?.bind(account && {
       ...account, legacy: !!environment.build.makoCloud && new URL(environment.build.makoCloud).origin === account.origin,
     }),
@@ -1006,7 +1011,8 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
       attention?.stop()
       sync?.stop()
       await direct?.stop("the host stops")
-      return cloud.close()
+      await cloud.close()
+      await routeCounts?.close()
     },
   }
 }

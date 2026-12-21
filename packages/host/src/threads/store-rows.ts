@@ -46,7 +46,7 @@ export const ThreadPlaceRowSchema = z.lazy(() => z.object({ place: z.number(), i
 export const OperationRowSchema = z.lazy(() => z.object({ kind: z.string(), digest: z.string(), result: z.string() }))
 export const PlacementSchema = z.lazy(() => z.object({ thread: ThreadIdSchema, session: SessionIdSchema }))
 export const CountSchema = z.lazy(() => z.object({ count: z.number() }))
-export const ReminderCounts = z.lazy(() => z.object({ total: z.number(), delegated: z.number(), deferred: z.number() }))
+export const ReminderCounts = z.lazy(() => z.object({ total: z.number(), delegated: z.number(), landing: z.number(), deferred: z.number() }))
 export const ReportPositionSchema = z.lazy(() => z.object({ position: z.number() }))
 export const FirstJournalSchema = z.lazy(() => z.object({ count: z.number(), first: z.number().nullable() }))
 export const VersionSchema = z.lazy(() => z.object({ data_version: z.number() }))

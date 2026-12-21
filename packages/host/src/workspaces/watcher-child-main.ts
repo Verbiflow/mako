@@ -5,18 +5,29 @@ import { watch, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, 
 import { homedir, tmpdir } from "node:os"
 import { basename, dirname, join, resolve } from "node:path"
 import { watchGitMarkersHere } from "./git-marker-native.js"
+import { fileEventsHelper, MacFileEvents, quietOf, type FolderListener } from "./mac-file-events.js"
+import { WriterPortServer } from "./writer-port-server.js"
 import { OTHER_APPS_DATA } from "../base/other-apps-data.js"
 import { onLinux, onWindows } from "../base/platform.js"
 import { membersOnly, parseTable, PS_ARGS, type RunLeader } from "../base/process-table.js"
 import { isProbe } from "../base/probe-programs.js"
-import { CanaryTestSchema, HISTORY_SCRATCH, HistoryMarkSchema, MAX_EXCLUDED, WatcherRequestSchema, type CanaryTest, type DropReason, type HistoryMark, type WatcherReply, type WatcherRequest } from "../contracts/watcher-child.js"
+import { CanaryTestSchema, HISTORY_SCRATCH, HistoryMarkSchema, MAX_EXCLUDED, WatcherRequestSchema, type CanaryTest, type DropReason, type HistoryMark, type HistoryRead, type WatcherReply, type WatcherRequest } from "../contracts/watcher-child.js"
 
 /*
- * @parcel/watcher's FSEvents backend races its own callback thread on
- * unsubscribe and when a watched root is deleted (still so in 2.6.0), which
- * corrupts the heap of whatever process hosts it. It runs here so that a
- * crash costs a restart of this child, not the app.
+ * A Mac's folders are heard through Mako's own helper (`MacFileEvents`), which this child runs, and everything else
+ * through @parcel/watcher: other systems, a checkout whose helper isn't built, and an ignore list the helper can't take.
+ * Parcel's FSEvents backend races its own callback thread on unsubscribe and when a watched root is deleted (still so
+ * in 2.6.0), which corrupts the heap of whatever process hosts it. It runs here so that a crash costs a restart of
+ * this child, not the app.
  */
+let macEvents: MacFileEvents | undefined
+/** The helper, started at the first use; undefined where there is none. Its end is this child's, which the host starts again. */
+function fileEvents(): MacFileEvents | undefined {
+  if (macEvents) return macEvents
+  const helper = fileEventsHelper()
+  if (helper) macEvents = new MacFileEvents(helper, () => process.exit(1))
+  return macEvents
+}
 
 /*
  * Every parcel subscribe and unsubscribe starts once the one before it has settled. On Linux they share parcel's
@@ -40,18 +51,49 @@ function subscribeInTurn(folder: string, callback: Parameters<typeof parcel.subs
   return inTurn(() => parcel.subscribe(folder, callback, { ...LINUX_BACKEND, ...options })).then((subscription) => ({ unsubscribe: () => inTurn(() => subscription.unsubscribe()) }))
 }
 
+/** Hears changes under `folder` but for what `ignore` names, through the Mac helper where it can and parcel where it can't. */
+async function hear(folder: string, listener: FolderListener, ignore: readonly string[] = []): Promise<AsyncSubscription> {
+  const quiet = quietOf(ignore)
+  const mac = quiet && fileEvents()
+  if (!mac) {
+    return subscribeInTurn(folder, (error, events) => {
+      if (error) listener.dropped(dropReason(error))
+      else if (events.length) listener.events(events.map(({ path, type }) => ({ path, type })))
+    }, { ignore: [...ignore] })
+  }
+  const watching = await mac.subscribe(folder, listener, quiet)
+  return { unsubscribe: async () => watching.unsubscribe() }
+}
+
 const subscriptions = new Map<number, Promise<AsyncSubscription | undefined>>()
 /** Subscriptions still settling: a first inotify crawl holds parcel's lock, so the canary waits. */
 const settling = new Set<number>()
 
 function reply(message: WatcherReply): void {
+  if (writer.took(message)) return
   if (process.connected) process.send?.(message)
 }
+
+/** What the attribution writer watches and reads through its own port, in this process (`WriterPortServer`). */
+const writer = new WriterPortServer({
+  ask: (request) => perform(request),
+  tell: (message) => reply(message),
+  ...(fileEventsHelper() && { history: { mark: markNow, since } }),
+  processes: readTable,
+})
 
 process.on("message", (raw) => {
   const request = WatcherRequestSchema.safeParse(raw)
   if (!request.success) return
   const { id } = request.data
+  if (request.data.t === "serve") {
+    writer.serve(id, request.data.at, request.data.daemon)
+    return
+  }
+  if (request.data.t === "unserve") {
+    writer.unserve(id)
+    return
+  }
   if (request.data.t === "run") {
     runProbe(request.data)
     return
@@ -68,11 +110,17 @@ process.on("message", (raw) => {
   }
   if (request.data.t === "mark" || request.data.t === "since" || request.data.t === "probe") {
     const asked = request.data
-    void (asked.t === "mark" ? mark(id) : asked.t === "probe" ? probe(id, asked.beats) : since(id, asked.mark, asked.roots, asked.ignore, asked.exclude ?? [], asked.perFolder)).catch((error) =>
+    void (asked.t === "mark" ? mark(id) : asked.t === "probe" ? probe(id, asked.beats) : since(asked.mark, asked.roots, asked.ignore, asked.exclude ?? [], asked.perFolder).then((found) => reply({ t: "history", id, ...found }))).catch((error) =>
       reply({ t: "failed", id, message: error instanceof Error ? error.message : String(error) }))
     return
   }
-  if (request.data.t === "unsub") {
+  perform(request.data)
+})
+
+/** A watch begun or ended: the host's, or one the writer's port asked for, whose ids are below zero (`LocalWatches`). */
+function perform(asked: Extract<WatcherRequest, { t: "sub" | "unsub" }>): void {
+  const { id } = asked
+  if (asked.t === "unsub") {
     const subscription = subscriptions.get(id)
     subscriptions.delete(id)
     settling.delete(id)
@@ -81,7 +129,6 @@ process.on("message", (raw) => {
     return
   }
   settling.add(id)
-  const asked = request.data
   const native = asked.native
   const opening = native ? Promise.resolve().then(async () => {
     if (!subscriptions.has(id)) return undefined
@@ -118,14 +165,15 @@ process.on("message", (raw) => {
     }
     directory.on("error", fail)
     return { unsubscribe: async () => { close() } }
-  }) : subscribeInTurn(asked.root, (error, events) => {
-      if (!subscriptions.has(id)) return
-      if (error) {
-        const reason = dropReason(error)
-        reply({ t: "dropped", id, ...(reason && { reason }) })
-      }
-      else if (events.length) reply({ t: "events", id, events: events.map(({ path, type }) => ({ path, type })) })
-    }, { ignore: asked.ignore })
+  }) : hear(asked.root, {
+      events: (events) => { if (subscriptions.has(id)) reply({ t: "events", id, events }) },
+      dropped: (reason) => { if (subscriptions.has(id)) reply({ t: "dropped", id, ...(reason && { reason }) }) },
+      gone: () => {
+        if (!subscriptions.delete(id)) return
+        reply({ t: "failed", id, message: `${asked.root} is gone` })
+        if (!subscriptions.size) stopCanary()
+      },
+    }, asked.ignore)
   const subscription = opening.then((current) => {
       settling.delete(id)
       if (subscriptions.has(id)) {
@@ -141,7 +189,7 @@ process.on("message", (raw) => {
       return undefined
     })
   subscriptions.set(id, subscription)
-})
+}
 
 /** Who dropped events, from parcel's messages for FSEvents' rescan flags; other backends' errors say nothing. */
 function dropReason(error: Error): DropReason | undefined {
@@ -152,13 +200,44 @@ function dropReason(error: Error): DropReason | undefined {
 }
 
 /*
- * The file system's history, read through parcel's snapshots. On FSEvents a
- * snapshot is only an event id and a time, the same for every root, so one
- * mark serves them all. Other backends' snapshots crawl the whole tree, so
- * history is FSEvents only. Roots are read one at a time: parcel's FSEvents
- * backend holds one lock across a read, and reads in parallel took seconds
- * where one after another took milliseconds.
+ * The file system's history, read through the Mac helper, or parcel's
+ * snapshots where there is none. A mark is only an event id and a time, the
+ * same for every root, so one serves them all. Other systems' snapshots crawl
+ * the whole tree, so history is FSEvents only. Roots are read one at a time:
+ * parcel's FSEvents backend holds one lock across a read, and reads in
+ * parallel took seconds where one after another took milliseconds.
  */
+/** Where the history stands now. */
+async function markNow(): Promise<HistoryMark> {
+  const mac = fileEvents()
+  if (mac) return { id: await mac.mark(), at: String(BigInt(Date.now()) * 1_000_000n) }
+  const file = snapshotFile()
+  try {
+    await parcel.writeSnapshot(tmpdir(), file, { backend: "fs-events" })
+    const [id, at] = readFileSync(file, "utf8").trim().split(/\s+/)
+    return HistoryMarkSchema.parse({ id, at })
+  } finally {
+    rmSync(file, { force: true })
+  }
+}
+
+/** Every path under `folder` changed after `from`; throws when the system dropped events on the way. */
+async function changedSince(folder: string, from: HistoryMark, excluded: string[]): Promise<string[]> {
+  const mac = fileEvents()
+  if (mac) {
+    const found = await mac.since(folder, from.id, excluded)
+    if (!found.complete) throw new Error("The system dropped events of its history")
+    return found.paths
+  }
+  const file = snapshotFile()
+  writeFileSync(file, `${from.id}\n${from.at}`)
+  try {
+    return (await parcel.getEventsSince(folder, file, { backend: "fs-events", ignore: excluded })).map((event) => event.path)
+  } finally {
+    rmSync(file, { force: true })
+  }
+}
+
 function snapshotFile(): string {
   // In a folder of their own, which footprints leave out as Mako's: the temporary folder is a footprint root.
   const folder = join(tmpdir(), HISTORY_SCRATCH)
@@ -168,14 +247,7 @@ function snapshotFile(): string {
 
 async function mark(id: number): Promise<void> {
   if (process.platform !== "darwin") throw new Error("The file system's history is read through FSEvents, on macOS only.")
-  const file = snapshotFile()
-  try {
-    await parcel.writeSnapshot(tmpdir(), file, { backend: "fs-events" })
-    const [eventId, at] = readFileSync(file, "utf8").trim().split(/\s+/)
-    reply({ t: "marked", id, mark: HistoryMarkSchema.parse({ id: eventId, at }) })
-  } finally {
-    rmSync(file, { force: true })
-  }
+  reply({ t: "marked", id, mark: await markNow() })
 }
 
 /**
@@ -203,32 +275,28 @@ const CAUGHT_UP_POLL_MAX_MS = 500
  * which the host ends by its own deadline.
  */
 async function caughtUp(): Promise<boolean> {
-  const mark = snapshotFile()
   const sentinel = snapshotFile()
   // The history reports real paths: /private/var, not /var.
   const folder = realpathSync(dirname(sentinel))
   const reported = join(folder, basename(sentinel))
   try {
-    await parcel.writeSnapshot(folder, mark, { backend: "fs-events" })
+    const from = await markNow()
     writeFileSync(sentinel, "")
-    for (let wait = CAUGHT_UP_POLL_MS; !(await parcel.getEventsSince(folder, mark, { backend: "fs-events" })).some((event) => event.path === reported); wait = Math.min(wait * 2, CAUGHT_UP_POLL_MAX_MS))
+    for (let wait = CAUGHT_UP_POLL_MS; !(await changedSince(folder, from, [])).includes(reported); wait = Math.min(wait * 2, CAUGHT_UP_POLL_MAX_MS))
       await new Promise((resolve) => setTimeout(resolve, wait))
     return true
   } catch {
     return false
   } finally {
     rmSync(sentinel, { force: true })
-    rmSync(mark, { force: true })
   }
 }
 
-async function since(id: number, from: HistoryMark, roots: string[], ignore: readonly string[], exclude: readonly string[], perFolder?: number): Promise<void> {
+async function since(from: HistoryMark, roots: readonly string[], ignore: readonly string[], exclude: readonly string[], perFolder?: number): Promise<HistoryRead> {
   if (process.platform !== "darwin") throw new Error("The file system's history is read through FSEvents, on macOS only.")
   const started = performance.now()
   const complete = await caughtUp()
   const caughtUpMs = performance.now() - started
-  const file = snapshotFile()
-  writeFileSync(file, `${from.id}\n${from.at}`)
   const paths = new Set<string>()
   const lost: string[] = []
   const folders = new Map(ignore.map((folder, index) => [folder, index]))
@@ -238,44 +306,40 @@ async function since(id: number, from: HistoryMark, roots: string[], ignore: rea
   const sent = new Map<string, number>()
   const capped = new Set<string>()
   let unsent = 0
-  try {
-    for (const root of roots) {
-      if (!existsSync(root)) continue
-      // Only folders inside the root: excluding one that holds it would leave the whole read out.
-      // Other apps' containers first, always: replaying a change, the watcher stats the path unless it's left out here,
-      // and a stat in another app's container from Mako's child makes macOS ask the person to let Mako read that app's data.
-      const sealed = OTHER_APPS_DATA.map((folder) => join(homedir(), folder)).filter((folder) => folder.startsWith(`${root}/`))
-      const excluded = [...sealed, ...exclude.filter((folder) => folder.startsWith(`${root}/`) && !sealed.includes(folder))].slice(0, MAX_EXCLUDED)
-      try {
-        for (const event of await parcel.getEventsSince(root, file, { backend: "fs-events", ignore: excluded })) {
-          if (paths.has(event.path)) continue
-          const at = folders.size ? ignoredBy(folders, event.path) : -1
-          if (at >= 0) ignored[at]! += 1
-          else if (perFolder === undefined) paths.add(event.path)
-          else {
-            // A folder itself, or a path outside every folder, is always sent; past `perFolder`, a folder's are counted.
-            const folder = folderIn(root, event.path)
-            if (folder !== undefined && folder !== event.path) {
-              const count = sent.get(folder) ?? 0
-              if (count >= perFolder) {
-                capped.add(folder)
-                unsent += 1
-                continue
-              }
-              sent.set(folder, count + 1)
+  for (const root of roots) {
+    if (!existsSync(root)) continue
+    // Only folders inside the root: excluding one that holds it would leave the whole read out.
+    // Other apps' containers first, always: replaying a change, the watcher stats the path unless it's left out here,
+    // and a stat in another app's container from Mako's child makes macOS ask the person to let Mako read that app's data.
+    const sealed = OTHER_APPS_DATA.map((folder) => join(homedir(), folder)).filter((folder) => folder.startsWith(`${root}/`))
+    const excluded = [...sealed, ...exclude.filter((folder) => folder.startsWith(`${root}/`) && !sealed.includes(folder))].slice(0, MAX_EXCLUDED)
+    try {
+      for (const path of await changedSince(root, from, excluded)) {
+        if (paths.has(path)) continue
+        const at = folders.size ? ignoredBy(folders, path) : -1
+        if (at >= 0) ignored[at]! += 1
+        else if (perFolder === undefined) paths.add(path)
+        else {
+          // A folder itself, or a path outside every folder, is always sent; past `perFolder`, a folder's are counted.
+          const folder = folderIn(root, path)
+          if (folder !== undefined && folder !== path) {
+            const count = sent.get(folder) ?? 0
+            if (count >= perFolder) {
+              capped.add(folder)
+              unsent += 1
+              continue
             }
-            paths.add(event.path)
+            sent.set(folder, count + 1)
           }
+          paths.add(path)
         }
-        if (!complete) lost.push(root)
-      } catch {
-        lost.push(root)
       }
+      if (!complete) lost.push(root)
+    } catch {
+      lost.push(root)
     }
-  } finally {
-    rmSync(file, { force: true })
   }
-  reply({ t: "history", id, paths: [...paths], lost, ignored, caughtUpMs, readMs: performance.now() - started - caughtUpMs, ...(perFolder !== undefined && { capped: [...capped], unsent }) })
+  return { paths: [...paths], lost, ignored, caughtUpMs, readMs: performance.now() - started - caughtUpMs, ...(perFolder !== undefined && { capped: [...capped], unsent }) }
 }
 
 /** The folder one level into `root` that holds `path`; undefined for the root itself or a path outside it. */
@@ -315,15 +379,18 @@ async function probe(id: number, beats: number): Promise<void> {
   const lagsMs: number[] = []
   let subscription: AsyncSubscription | undefined
   try {
-    subscription = await subscribeInTurn(folder, (error, events) => {
-      if (error) return
-      for (const event of events) {
-        const hear = heard.get(event.path)
-        if (!hear) continue
-        heard.delete(event.path)
-        if (test?.lagMs) setTimeout(hear, test.lagMs)
-        else hear()
-      }
+    subscription = await hear(folder, {
+      events: (events) => {
+        for (const event of events) {
+          const arrived = heard.get(event.path)
+          if (!arrived) continue
+          heard.delete(event.path)
+          if (test?.lagMs) setTimeout(arrived, test.lagMs)
+          else arrived()
+        }
+      },
+      dropped: () => {},
+      gone: () => {},
     })
     for (let index = 0; index < beats; index++) {
       const path = join(folder, `beat-${index}`)
@@ -402,10 +469,14 @@ function startCanary(): void {
   }
   const current: Canary = { folder, heard: 0, misses: 0, waited: 0, lags: [], subscription: Promise.resolve(undefined) }
   canary = current
-  current.subscription = subscribeInTurn(folder, (error, events) => {
-      if (error || !events.length || (test?.deafWhile && existsSync(test.deafWhile))) return
-      if (test?.lagMs) setTimeout(() => heard(current), test.lagMs)
-      else heard(current)
+  current.subscription = hear(folder, {
+      events: () => {
+        if (test?.deafWhile && existsSync(test.deafWhile)) return
+        if (test?.lagMs) setTimeout(() => heard(current), test.lagMs)
+        else heard(current)
+      },
+      dropped: () => {},
+      gone: () => {},
     })
     .then((subscription) => {
       if (canary === current) beat(current)

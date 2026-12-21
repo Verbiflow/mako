@@ -72,6 +72,25 @@ opened.forEach((row, index) => index && assert.ok(rank(row.group) >= rank(opened
 assert.equal(opened[0]!.group, "needs", "a need stands first")
 assert.equal(opened.filter((row) => row.group === "idle").length, 1, "the idle Fin stands under Idle, not Done")
 
+// A finished Fin whose pull request Mako is landing stays listed, says so in place of its line, and offers Cancel without
+// a hover, on a phone too; once GitHub is merging it's too late, and Cancel is gone.
+{
+  const landing = (phase: "waiting" | "merging" | "queued") => scene.map((agent) => (agent.child?.name === "swipe" ? { ...agent, child: { ...agent.child, landing: { pull: "#371", phase } } } : agent))
+  for (const [phase, words, cancels] of [["waiting", "Lands #371 when its checks pass", true], ["queued", "#371 is in the merge queue", true], ["merging", "Merging #371", false]] as const) {
+    const fins = roster(landing(phase))
+    assert.ok(buildRows(fins, false).some((row) => row.kind === "child" && row.group === "done" && row.agent.child?.name === "swipe"), `${phase}: never folded with the settled`)
+    const swipe = byName(fins, "swipe")
+    for (const compact of [false, true]) {
+      const row = renderToStaticMarkup(<ShiverLineRow agent={swipe} onOpen={() => undefined} {...(compact ? { lands: APEX_CONVERSATION, compact } : { conversation: APEX_CONVERSATION })} />)
+      assert.ok(text(row).includes(words), `${phase}: ${text(row)}`)
+      assert.equal(row.includes("data-land-cancel"), cancels, `${phase}${compact ? " on a phone" : ""}: Cancel ${cancels ? "shows" : "is too late"}`)
+      assert.ok(!row.includes("springs back"), "in place of its report's line")
+    }
+  }
+  assert.ok(!renderToStaticMarkup(<ShiverLineRow agent={byName(landing("waiting"), "swipe")} onOpen={() => undefined} compact />).includes("data-land-cancel"), "a window that can't act on its Fins offers none")
+  roster(scene)
+}
+
 // Forty Fins: every one counted and every one reachable, with no cutoff however many there are.
 const forty = benchApexes(1, 40).snapshots[0]!.nativeAgents!.agents
 assert.equal(roster(forty).length, 40)
