@@ -863,7 +863,7 @@ export class AgentsWorld {
           const before = this.live.snapshot(id)?.session ?? session
           const spent = this.options.spend?.({ world: this, conversation: id, harness, text, caller: this.caller(id) })
           const ended = { ...before, id: binding, ...(spent && { usage: metered(before.usage, spent) }) }
-          emit({ type: "live-session", session: end.fail ? { ...ended, status: "failed", lastStop: end.lastStop ?? "failed", error: end.fail, failureEvidence: end.failureEvidence ?? providerTextEvidence(end.fail) } : { ...ended, status: "ready", lastStop: undefined, error: undefined, failureEvidence: undefined } })
+          emit({ type: "live-session", session: end.fail ? { ...ended, status: "failed", lastStop: end.lastStop ?? "failed", error: end.fail, failureEvidence: end.failureEvidence ?? providerTextEvidence(end.fail) } : { ...ended, status: "ready", lastStop: end.lastStop, error: undefined, failureEvidence: undefined } })
         })()
         this.running.add(turn)
         void turn.finally(() => this.running.delete(turn))

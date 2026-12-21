@@ -6699,6 +6699,12 @@ export class Agents implements AgentOperations, ConversationChildren {
     this.turnReported(edge, conversation, request, ended, reply)
   }
 
+  /** Whether a message goes next, or already runs, after a turn that ended; one a Stop holds doesn't. */
+  private goesOn(conversation: string, ended: string): boolean {
+    const requests = this.deps.live.snapshot(conversation)?.requests ?? []
+    return requests.slice(requests.findIndex(({ id }) => id === ended) + 1).some(({ status, pause }) => (status === "queued" || status === "dispatching") && pause === undefined)
+  }
+
   /** The end of a Fin's turn as its report: what `turnEnded` writes once nothing more goes on in it. */
   private turnReported(edge: ThreadParent, conversation: string, request: string, ended: LiveRequest, reply: TurnReply, ask = true): void {
     const store = this.store()!
@@ -6780,6 +6786,9 @@ export class Agents implements AgentOperations, ConversationChildren {
         at: this.now(),
       })
     }
+    // A turn stopped for the message that takes its place (`agents_send` with interrupt, or the person's) is no failure:
+    // the Fin is on that work already, whose own end is the news. Told it had failed, a lead sent the same work again.
+    if (ended.status === "interrupted" && this.goesOn(conversation, ended.id)) return this.childMoved(edge, false)
     const done = ended.status === "completed" && text.length > 0
     this.keepReport(edge, {
       id: `report:${edge.child}:${request}`,
