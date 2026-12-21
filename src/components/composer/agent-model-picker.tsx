@@ -539,12 +539,8 @@ export function ModelList({
 }) {
   useHarnessIdentity()
   const [query, setQuery] = useState("")
-  const favorites = usePrefs((prefs) => prefs.favoriteModels)
   const yours = useModelOrder()
-  const models = useMemo(
-    () => rankModels(profile?.models ?? [], query, favorites, harness),
-    [favorites, harness, profile?.models, query]
-  )
+  const models = useMemo(() => rankModels(profile?.models ?? [], query), [profile?.models, query])
   const searchable = (profile?.models.length ?? 0) > 8
   const failure = loadFailure ?? profile?.configurationError ?? profile?.error
   const list = useRef<HTMLDivElement>(null)

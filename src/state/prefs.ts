@@ -54,7 +54,6 @@ export interface Prefs {
    */
   apexCompanions: PreferenceStringMap
   /** `provider/id` keys, most recent first. */
-  favoriteModels: string[]
   recentModels: string[]
   showThinking: boolean
   denseTools: boolean
@@ -216,7 +215,6 @@ const defaults: Prefs = {
   surfaceHeights: {},
   lastCompanion: "changes",
   apexCompanions: {},
-  favoriteModels: [],
   recentModels: [],
   showThinking: true,
   denseTools: false,
@@ -489,10 +487,6 @@ function parsePrefs(value: JsonValue): Prefs | null {
     surfaceHeights: readNumberRecord(value.surfaceHeights),
     lastCompanion: readLastCompanion(value),
     apexCompanions: readStringRecord(value.apexCompanions),
-    favoriteModels: readStringList(
-      value.favoriteModels,
-      defaults.favoriteModels
-    ),
     recentModels: readStringList(value.recentModels, defaults.recentModels),
     showThinking: readBoolean(value.showThinking, defaults.showThinking),
     denseTools: readBoolean(value.denseTools, defaults.denseTools),

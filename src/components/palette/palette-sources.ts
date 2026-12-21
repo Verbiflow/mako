@@ -105,18 +105,16 @@ export function useCommandItems(open: boolean): PaletteItem[] {
   }, [open, list, keybindings, agentCommands])
 }
 
-/** Every authenticated model: favourites, then recent, then the rest; listed for a query or in Switch model. */
+/** Every authenticated model: recent first, then the rest; listed for a query or in Switch model. */
 export function useModelItems(open: boolean): PaletteItem[] {
   const models = useSession((state) => state.models)
   const active = useSession((state) => state.meta?.model)
-  const favorites = usePrefs((prefs) => prefs.favoriteModels)
   const recent = usePrefs((prefs) => prefs.recentModels)
   return useMemo(() => {
     if (!open) return []
     return models.map((model, index): PaletteItem => {
       const key = modelKey(model.provider, model.id)
       const current = active?.provider === model.provider && active.id === model.id
-      const favorite = favorites.indexOf(key)
       const used = recent.indexOf(key)
       return {
         id: `model:${key}`,
@@ -124,10 +122,10 @@ export function useModelItems(open: boolean): PaletteItem[] {
         title: model.name,
         fields: fieldsOf(model.name, model.id, model.provider),
         primary: 2,
-        meta: [harnessLabel(model.provider), current ? "current" : favorite >= 0 ? "favourite" : undefined].filter(Boolean).join(" · "),
+        meta: [harnessLabel(model.provider), current ? "current" : undefined].filter(Boolean).join(" · "),
         icon: { kind: "glyph", name: "model" },
         queryOnly: true,
-        suggested: favorite >= 0 ? favorite : used >= 0 ? 100 + used : 1000 + index,
+        suggested: used >= 0 ? used : 1000 + index,
         verb: "Switch",
         run: () => {
           noteModelUse(key)
@@ -135,7 +133,7 @@ export function useModelItems(open: boolean): PaletteItem[] {
         },
       }
     })
-  }, [open, models, active, favorites, recent])
+  }, [open, models, active, recent])
 }
 
 type ThreadStatusKind = ReturnType<typeof threadStatus>["kind"]
