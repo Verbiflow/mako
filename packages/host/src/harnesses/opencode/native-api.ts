@@ -2,7 +2,8 @@ import { hostCommand } from "../../base/host-command.js"
 import { isLaunchedProgram } from "../../base/process-liveness.js"
 import { hostFetch } from "../../base/host-stopping.js"
 import type { PrefetchLaunch } from "../start-prefetch.js"
-import { endProviderPart } from "../../base/followed-child.js"
+import type { StartedFor } from "../../base/command-groups.js"
+import { endProviderPart, shareProvider } from "../../base/followed-child.js"
 import { closeProviderProcess, killedForMemory, spawnProviderProcess } from "../provider-process.js"
 import { randomBytes } from "node:crypto"
 import { ClientError, OpenCode, type OpenCodeClient } from "@opencode/client"
@@ -62,6 +63,8 @@ export interface OpenCodeApi {
   exited: Promise<{ code: number | null; signal: NodeJS.Signals | null; memory: boolean }>
   stderr(): string
   close(): Promise<void>
+  /** A conversation, `owner`'s, runs on it from here, as `part` of its mark. */
+  share(part: string, owner: StartedFor): void
   /** Runs `leave`, by which it lets go of one of its conversations, and ends what that one, `part` of its mark, started. */
   endPart(part: string, leave: () => Promise<void>): Promise<void>
 }
@@ -204,7 +207,7 @@ async function startServer(input: StartInput): Promise<OpenCodeApi> {
       server = input.servers.add(info.pid)
     }
     server?.answers(client)
-    return { client, watch, newWatch, info, signal: lifetime.signal, exited, stderr: () => stderr, close, endPart: (part, leave) => endProviderPart(child, part, leave) }
+    return { client, watch, newWatch, info, signal: lifetime.signal, exited, stderr: () => stderr, close, share: (part, owner) => shareProvider(child, part, owner), endPart: (part, leave) => endProviderPart(child, part, leave) }
   } catch (error) {
     // Nothing else can reach a server this start couldn't end; what the start reports is why it failed.
     await close().catch(() => input.unclosed?.(close))

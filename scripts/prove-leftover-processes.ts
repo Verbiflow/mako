@@ -33,13 +33,15 @@ import { scriptedWindsurf } from "./scripted-windsurf.ts"
  *   npx tsx --tsconfig tsconfig.scripts.json scripts/prove-leftover-processes.ts [--harnesses claude,codex,…] [--mild] [--out <file>]
  *
  * With `--mild` the stand-ins obey SIGTERM, as most servers do, and only outlive their input and SIGHUP. With `--quick`
- * the shell that starts the command leaves at once instead of a second later.
+ * the shell that starts the command leaves at once instead of a second later. With `--serves` the command listens on a
+ * port of its own choosing, as a dev server does: it's kept (`KeptServers`) when the harness is killed or the host stops
+ * or is killed, and ends when its Thread is closed or archived.
  *
  * Build first (`npm run build:electron`). `MAKO_PROOF_BUILDS=<folder>` reuses copies an earlier run placed. Cursor's model
  * sits behind Cursor's service, so it has no sealed run; its process is ended by the same code (`test-provider-tree.ts`).
  */
 const HARNESSES = ["claude", "codex", "grok", "opencode", "devin", "antigravity"]
-const { values } = parseArgs({ options: { harnesses: { type: "string", default: HARNESSES.join(",") }, out: { type: "string" }, mild: { type: "boolean", default: false }, quick: { type: "boolean", default: false }, keep: { type: "boolean", default: false } } })
+const { values } = parseArgs({ options: { harnesses: { type: "string", default: HARNESSES.join(",") }, out: { type: "string" }, mild: { type: "boolean", default: false }, quick: { type: "boolean", default: false }, serves: { type: "boolean", default: false }, keep: { type: "boolean", default: false } } })
 const harnesses = values.harnesses.split(",").filter(Boolean)
 for (const harness of harnesses) assert.ok(HARNESSES.includes(harness), `${harness} has no sealed run here`)
 
@@ -86,6 +88,8 @@ function configureServer(harness: string, home: string, args: string[]): void {
   }
 }
 
+/** Below the ports the system hands out, each command's its own (`--serves`), also beside another run of this script. */
+let servedPort = 22_000 + ((process.pid * 97) % 20_000)
 /** How many of each ending's stand-ins still ran. */
 interface Reading { harness: string; ending: string; provider: number; server: number; helper: number; command: number }
 const readings: Reading[] = []
@@ -109,7 +113,7 @@ async function measure(harness: string): Promise<void> {
     const turn = [...waiting].find((each) => heard.includes(each))
     if (!turn) return { text: "It runs." }
     waiting.delete(turn)
-    return { call: { ...shellCall(harness, `nohup ${JSON.stringify(process.execPath)} ${JSON.stringify(SERVER)} ${JSON.stringify(log)} ${mine}-${turn} command >/dev/null 2>&1 & ${values.quick ? "" : "sleep 1; "}echo started`), id: `call_${turn.replaceAll("-", "_")}` } }
+    return { call: { ...shellCall(harness, `nohup ${JSON.stringify(process.execPath)} ${JSON.stringify(SERVER)} ${JSON.stringify(log)} ${mine}-${turn} command${values.serves ? ` ${servedPort += 1}` : ""} >/dev/null 2>&1 & ${values.quick ? "" : "sleep 1; "}echo started`), id: `call_${turn.replaceAll("-", "_")}` } }
   }
   const model = harness === "devin" ? await scriptedWindsurf({ reply, allowsMcp: true }) : await scriptedModel({ reply, answers: SCRIPTED_GETS, aside: "Leftover proof" })
   const home = seedScratchHome(folder, {}, { keep: values.keep })
@@ -221,6 +225,8 @@ async function measure(harness: string): Promise<void> {
     clear()
     await open()
     const orphaned = await session()
+    // A host reads what its agents let go of at most every five seconds, and a killed one reads nothing more.
+    if (values.serves) await delay(5_000)
     await hostEnds("SIGKILL")
     await delay(SETTLE_MS)
     read("host killed", orphaned)

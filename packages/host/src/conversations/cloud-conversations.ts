@@ -456,6 +456,8 @@ function peerRead(channel: string): boolean {
 /** The calls whose answer is a file its owner read, with the URLs it signed. */
 const FILE_READS: ReadonlySet<string> = new Set(["mako:read-live-file", "mako:read-file"])
 
+/** An app's view with servers agents left running there (`KeptServerView`). */
+const KeptServersSchema = z.lazy(() => z.object({ servers: z.array(z.object({ ports: z.tuple([z.number().int()], z.number().int()) }).loose()) }).loose())
 /** An app's view with an address, as `mako:thread-app` answers for a running one. */
 const ReadyAddressSchema = z.lazy(() => z.object({ kind: z.literal("ready"), address: z.object({ host: z.string(), port: z.number().int() }) }).loose())
 
@@ -3248,9 +3250,11 @@ export class CloudConversations {
       this.#saveSoon()
     }
     // A device's loopback address points at the wrong computer here. Only cloud machines have a preview route.
-    if (entry.runtime) return encodeRuntimeValue(ready.success ? { ...ready.data, address: undefined } : view)
-    if (!ready.success) return encodeRuntimeValue(view)
-    return encodeRuntimeValue({ ...ready.data, address: await this.#previews.address(entry.threadId, ready.data.address.port) })
+    const reached = async (port: number) => (entry.runtime ? undefined : this.#previews.address(entry.threadId, port))
+    const servers = KeptServersSchema.safeParse(view)
+    const beside = servers.success && { servers: await Promise.all(servers.data.servers.map(async (server) => ({ ...server, address: await reached(server.ports[0]) }))) }
+    if (ready.success) return encodeRuntimeValue({ ...ready.data, ...beside, address: await reached(ready.data.address.port) })
+    return encodeRuntimeValue(servers.success ? { ...servers.data, ...beside } : view)
   }
 
   /**

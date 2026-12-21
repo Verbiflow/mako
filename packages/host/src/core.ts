@@ -159,7 +159,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const machineLink = () => gatewayLink
   const linkMachine = (link: MachineGatewayLink | null) => { gatewayLink = link }
   const { loginPath, unknown, mismatches, commandGroups, providerHost, conversationFiles, emit, atWork, late, control, git, web, folderProjects, pinnedRoot, records, probes, recipes, watchReadings, watchBackend, liveHistory, watchedTrees, fileEvents, views, streams, accountProject, viewHints, accountProjects, deviceTrust, ownCapabilities, renditions, owned, machine, watchChild, staged, conversationsOpened, workspaceClients, writeHolds, machinePeers, machineRunner, linkMentionedIssues, admission, conversationsOpen, folderProject, toolRefusals, withHost, ready, machineWorkspace, workspace } = openCoreBase({ shell, machineLink, trace })
-  const { projectVariables, store, watchedOrAtWork, conversationsIn, harnesses, catalog, threads, tools, children, variableValues, controlSessions, cloudMachine, apiRunOfConversation, pinApiRun, simulatorTools, simulatorAgent, borrowedSimulators, appUpdates, pinnedBuilds, linuxUpdates, unfollow } = await openCoreThreads({ environment, shell, unknown, mismatches, trace, commandGroups, fixtureDesk, config, providerHost, conversationFiles, emit, atWork, machineLink, late, control, git, web, secrets, folderProjects, pinnedRoot, records })
+  const { keptServers, projectVariables, store, watchedOrAtWork, conversationsIn, harnesses, catalog, threads, tools, children, variableValues, controlSessions, cloudMachine, apiRunOfConversation, pinApiRun, simulatorTools, simulatorAgent, borrowedSimulators, appUpdates, pinnedBuilds, linuxUpdates, unfollow } = await openCoreThreads({ environment, shell, unknown, mismatches, trace, commandGroups, fixtureDesk, config, providerHost, conversationFiles, emit, atWork, machineLink, late, control, git, web, secrets, folderProjects, pinnedRoot, records })
   // The preferences that follow the person's account (theme, Fin settings, harness order): the account's, kept here
   // too so this Mac works without the network, and alone on a Mac that isn't signed in. What reads one (the Fin
   // settings, the harness order) hears every change.
@@ -180,7 +180,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
     log: (message, fields) => hostLog("preferences", message, fields),
   })
   declarePreferenceMethods(methods, preferences)
-  const { workspaces, recipeApprovals } = openCoreWorkspaces({ git, preferences, config, probes, projectVariables, environment, recipes, fixtureDesk, store, jobs, shell, emit, conversationsIn, late, watchBackend, liveHistory, watchedTrees, trace })
+  const { workspaces, recipeApprovals } = openCoreWorkspaces({ keptServers, git, preferences, config, probes, projectVariables, environment, recipes, fixtureDesk, store, jobs, shell, emit, conversationsIn, late, watchBackend, liveHistory, watchedTrees, trace })
   // Who changed what in every checkout a Thread works in. It catches up on its own, after the host is up.
   const unfollowEffects = fixtureDesk ? undefined : liveToolEffects.subscribe((reported) => {
     late.attribution?.effects(reported.conversation, reported.call)

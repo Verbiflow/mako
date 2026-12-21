@@ -9,7 +9,7 @@ import { PinnedBuilds } from "./harnesses/index.js"
 import { NativeUnknown } from "./base/native-unknown.js"
 import { StreamMismatches } from "./base/stream-mismatches.js"
 import { detachedSecrets } from "./base/host-secrets.js"
-import { ConversationFiles, ProjectVariables } from "./workspaces/index.js"
+import { ConversationFiles, KeptServers, ProjectVariables, threadArchived } from "./workspaces/index.js"
 import { ProviderChildren, readMakoProcesses } from "./base/provider-children.js"
 import { commonDirOf } from "@mako/git"
 import { type MachineGatewayLink, macIdleSeconds } from "./usage/index.js"
@@ -77,6 +77,16 @@ export async function openCoreThreads({ environment, shell, unknown, mismatches,
     hostWarn("children", "reap failed", { error: error instanceof Error ? error.message : String(error) })
   })
   trace("earlier agents reaped")
+  // Before the sweep below looks: what an earlier host kept isn't ended by it.
+  const keptServers = fixtureDesk ? undefined : new KeptServers({
+    root: join(environment.userRoot, "kept-servers"),
+    archived: (thread) => {
+      const id = ThreadIdSchema.safeParse(thread)
+      return id.success && threads.store !== null && threadArchived(threads.store, late.archivedHere, id.data)
+    },
+  })
+  if (shell.stopping.groups) shell.stopping.groups.servers = keptServers
+  if (commandGroups) commandGroups.servers = keptServers
   if (commandGroups) endLeftCommandGroups(commandGroups, shell.jobs)
   const threads = openThreads({
     environment,
@@ -217,5 +227,5 @@ export async function openCoreThreads({ environment, shell, unknown, mismatches,
         repositoryOf: async (folder) => (await folderRepository(git, folder)).url,
       })
   if (config.machineAgentFd !== undefined && onLinux()) variableValues.followPlaced()
-  return { projectVariables, store, watchedOrAtWork, conversationsIn, harnesses, catalog, threads, tools, children, variableValues, controlSessions, cloudMachine, apiRunOfConversation, pinApiRun, simulatorTools, simulatorAgent, borrowedSimulators, appUpdates, pinnedBuilds, linuxUpdates, unfollow }
+  return { keptServers, projectVariables, store, watchedOrAtWork, conversationsIn, harnesses, catalog, threads, tools, children, variableValues, controlSessions, cloudMachine, apiRunOfConversation, pinApiRun, simulatorTools, simulatorAgent, borrowedSimulators, appUpdates, pinnedBuilds, linuxUpdates, unfollow }
 }

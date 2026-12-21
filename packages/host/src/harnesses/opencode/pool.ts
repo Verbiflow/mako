@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { OpenCodeEvent } from "@opencode/client"
 import { z } from "zod"
+import { startedFor } from "../../base/started-for.js"
 import { PROVIDER_MARK } from "../../base/host-environment.js"
 import { environmentForExecutable } from "../../base/executable.js"
 import { hostWarn } from "../../base/host-log.js"
@@ -353,6 +354,8 @@ export class OpenCodePool {
     const exited = new Promise<OpenCodeLeaseEnd>((resolve) => { end = resolve })
     void api.exited.then(end)
     let left: Promise<void> | undefined
+    const owner = startedFor(input.conversation.env)
+    if (owner) api.share(part, owner)
     const leave = (reason?: string) => left ??= (async () => {
       // From here its plugin answers nothing for the folder: a turn still running can't call a tool or reach its model.
       host.release(folder)

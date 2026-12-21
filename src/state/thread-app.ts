@@ -25,6 +25,7 @@ export type {
   AppPrepareView,
   AppProbeView,
   AppProcessView,
+  KeptServerView,
   RecipeApprovalView,
   RoomApp,
   RoomFit,
@@ -36,6 +37,8 @@ export type {
 interface ThreadAppDriver {
   start(cwd: string): void
   stop(cwd: string): void
+  /** Stops a server an agent left running (`KeptServerView`). */
+  stopServer(cwd: string, server: string): void
   restart(cwd: string): void
   /** `steps` runs only those of a check's named steps. */
   runCheck(cwd: string, tier: "quick" | "full", steps?: string[]): void

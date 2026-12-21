@@ -34,7 +34,7 @@ export function declareThreadAppMethods(methods: MethodTable, apps: DeskApp | un
     return desk().view(cwd, target)
   })
   methods.handle("mako:thread-app-start", (cwd: string, target?: string): Promise<AppActionOutcome> => desk().start(cwd, target))
-  methods.handle("mako:thread-app-stop", (cwd: string): Promise<void> => desk().stop(cwd))
+  methods.handle("mako:thread-app-stop", (cwd: string, server?: string): Promise<void> => server === undefined ? desk().stop(cwd) : desk().stopApps([server]))
   methods.handle("mako:thread-app-restart", (cwd: string, target?: string): Promise<AppActionOutcome> => desk().restart(cwd, target))
   methods.handle("mako:thread-app-check", (cwd: string, tier: "quick" | "full", target?: string, steps?: string[]): Promise<AppActionOutcome> =>
     desk().check(cwd, tier, target, steps))

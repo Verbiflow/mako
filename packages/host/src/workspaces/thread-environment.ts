@@ -4,8 +4,8 @@ import { mkdir } from "node:fs/promises"
 import { connect } from "node:net"
 import { basename, join } from "node:path"
 import { hostWarn } from "../base/host-log.js"
-import { SESSION_PROOF_VARIABLE, SESSION_VARIABLE } from "../contracts/agent-tools.js"
-import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
+import { SESSION_PROOF_VARIABLE } from "../contracts/agent-tools.js"
+import { SESSION_VARIABLE, ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import { worktreeCheckout, worktreeSlug } from "../contracts/thread-worktrees.js"
 import {
   AppKeySchema,

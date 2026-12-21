@@ -14,6 +14,7 @@
 // asleep (a cloud Thread's machine asleep, its app paused running; Run or Open wakes it),
 // asleep-stopped (the same, the app stopped when it fell asleep), waking (asleep, a call waking it),
 // away (another device's Thread while that device is offline, its app last seen running; nothing to run), and
+// servers (stopped, with a server an agent left running beside it; `servers-two` has two in a project with no recipe), and
 // rail (running, with four of the api project's Threads in worktrees whose
 // apps run, start, crash and wait, for the sidebar's marks and the Inbox's Room).
 import { toast } from "sonner"
@@ -432,6 +433,10 @@ export function installMockThreadApp(): void {
       cancel()
       put({ phase: "stopped", processes: [{ name: "web", state: "stopped", port: PORT }] })
     },
+    stopServer: (cwd, server) => {
+      const view = threadAppStore.get().byCwd[cwd]
+      if (view) putThreadApp(cwd, { ...view, servers: view.servers?.filter((each) => each.id !== server) })
+    },
     runCheck: (_cwd, tier, steps) => runCheck(tier, steps),
     makeRoom: () => {
       roomMade = true
@@ -516,7 +521,14 @@ export function installMockThreadApp(): void {
   }
 
   const minutes = (count: number) => Date.now() - count * 60_000
+  const leftServer = { id: "server-4210-1", command: "npm run dev", ports: [5173], startedAt: minutes(42), memoryBytes: 188 * MB, thread: "Rail re-render audit", address: { host: "localhost", port: 5173 } }
   switch (scenario) {
+    case "servers":
+      putThreadApp(CWD, { ...ready("stopped"), servers: [leftServer] })
+      break
+    case "servers-two":
+      putThreadApp(CWD, { kind: "none", project: "mako", root: CWD, servers: [leftServer, { ...leftServer, id: "server-4300-1", command: "python3 -m http.server 8000 --directory docs/public-audits/2026-12-21", ports: [8000], memoryBytes: 14 * MB, address: { host: "localhost", port: 8000 } }] })
+      break
     case "setup":
     case "setup-here":
       putThreadApp(CWD, { kind: "none", project: "mako", root: CWD })

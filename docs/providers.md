@@ -3387,14 +3387,33 @@ OpenCode's shared server runs on when one of its conversations leaves. Each conv
 mark with a part of their own, so its commands end as it leaves, the server unloads the folder with the person's MCP
 servers for it, and what those servers left behind ends a few seconds later (`endPart`).
 
+One thing goes on: a server its agent left running by hand, such as `nohup npm run dev &`. Mako closes an idle harness
+minutes after a turn, so before 2026-12-21 a server left for the person to open was gone when they did. As a provider
+goes, `KeptServers` (`workspaces/kept-servers.ts`) is asked about each process the provider no longer held in its last
+reading (an MCP server and what it runs are still held, so they never count). It keeps one that listens on a port below
+those the system hands out, with the script it runs under and all that started. A port the system picked is a tool's
+daemon or a test's leftover, and one with `--remote-debugging-…` is a tool's browser: those end. Each is a file in
+`~/.mako/kept-servers/`, so it outlives the host too, and a host that starts reads the ledger the same way for one that
+was killed. A provider that exits before any reading keeps nothing, and neither does a server started in the last five
+seconds before a crash. On OpenCode's shared server each conversation's part of the mark says whose a server is, also
+when that shared server crashes (`share`). A stopping host has closed its Thread store by then and keeps the server; the
+next one's idle look ends it if its Thread was archived. Codex has nothing to keep: it ends such a command itself with
+the shell that started it, before its turn is over.
+
+It ends when its Thread is closed, archived or moved to another device, when its Fin is stopped, when the worktree it
+works in is removed, or once nobody has connected to it and its Thread has been idle for six hours. Until then
+the strip shows it beside the app with Stop, the Room and the phone list it, and `app_status` names it for `app_stop`
+(an agent stops only its own Thread's). On Windows a server still ends with its harness: the job object that ends the
+rest can't let one process go.
+
 What stays out of reach: macOS doesn't show the environment of its own programs (`/bin/sleep`, `/bin/bash`), so one of
-those left by a shell that was gone before a reading runs on. A process that both left the harness's tree and dropped
-its environment does too. An app that macOS opened is never ended, though its opener's environment, mark included, may
+those left by a shell that was gone before a reading runs on, unless something it started carries the mark. A process
+that both left the harness's tree and dropped its environment does too. An app that macOS opened is never ended, though its opener's environment, mark included, may
 have been handed to it. An installed Mako starts its host without the mark for the same reason (`hostCommand`); a
 checkout's host that an agent started for a test keeps it and ends with that agent.
 
-`scripts/test-provider-tree.ts` covers each ending with a stand-in harness; `scripts/prove-leftover-processes.ts` runs
-the real ones.
+`scripts/test-provider-tree.ts` covers each ending with a stand-in harness and `scripts/test-kept-servers.ts` what is
+kept; `scripts/prove-leftover-processes.ts` runs the real ones, with `--serves` for a command that is a server.
 
 ## Processes a conversation runs
 

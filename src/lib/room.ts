@@ -52,7 +52,8 @@ export function roomDetail(app: RoomApp, now: number): string {
     parts.push(app.waitingSince === undefined ? "waiting for memory" : `waiting for memory for ${upFor(now - app.waitingSince)}`)
     return parts.join(" · ")
   }
-  if (app.kind === "spare") parts.push(app.thread ? "installing, from before this Thread took the checkout" : "installing ahead")
+  if (app.kind === "server") parts.push(`${app.runs.join(", ")}, left running by its agent`)
+  else if (app.kind === "spare") parts.push(app.thread ? "installing, from before this Thread took the checkout" : "installing ahead")
   else if (app.runs.length) parts.push(app.runs.join(", "))
   if (app.state === "crashed") parts.push("crashed")
   else if (app.upAt !== undefined) parts.push(`up ${upFor(now - app.upAt)}`)
