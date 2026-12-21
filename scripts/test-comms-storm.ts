@@ -37,7 +37,7 @@ const AFTER_MS = 20_000
 const THINK_MS = 10_000
 
 type Invariant = "apexSteersPerMinute" | "apexThinkShare" | "apexTurnsAfter" | "resultWaitMaxMs" | "finBacklogTurnsNoPerson" | "finBacklogTurns" | "apexInboxTurns" |
-  "neededResultWaitMs" | "paceTurns" | "paceTurnsMaxMinute" | "unneededHeld" | "waitedOneTurn" | "allWaitHeldFirst" | "afterStartMs" | "afterResultHeld" | "checkInListShare" | "checkInNoteShare"
+  "neededResultWaitMs" | "paceTurns" | "waitedOneTurn" | "allWaitHeldFirst" | "afterStartMs" | "afterResultWaitMs" | "checkInListShare" | "checkInNoteShare"
 type Bound = { max: number } | { min: number }
 interface Measure { name: Invariant; value: number; target: string; ok: boolean }
 
@@ -61,29 +61,23 @@ const INVARIANTS = {
   /** Turns an Apex takes, once its turn ends, to hear the person's message and a Fin's result that came meanwhile. */
   apexInboxTurns: { max: 1 },
   /**
-   * The longest a result its Apex needs now waits for it, in ms, while other results are held for the Fins still at
-   * work: one a wait names, the last of an all-wait, one answering the Apex's message, one the person watches arrive.
-   * Within the burst's window and a turn's start, never the hold.
+   * The longest a result waits for an idle Apex, in ms, while other Fins are at work, whatever it says: only the first
+   * of an all-wait is held. Within the burst's window and a turn's start, never the hold.
    */
   neededResultWaitMs: { max: 5_000 },
   /**
-   * The Apex's turns while its eight Fins finish around it: one for the first result, one for each result it needed
-   * (the waited one, the all-wait's last, the answer, the watched one) and one for the last Fin's. Each needed result
-   * carries what was held before it, so none is a turn of its own.
+   * The Apex's turns while its eight Fins finish nine results around it, some seconds apart: one each, but one for the
+   * two of the all-wait.
    */
-  paceTurns: { max: 6 },
-  /** The most of those turns in any minute: within the minute's budget (`WAKES_PER_MINUTE`). */
-  paceTurnsMaxMinute: { max: 6 },
-  /** 1 when the results it didn't need were still held for the others, and went together with the last one's. */
-  unneededHeld: { min: 1 },
-  /** 1 when a waited-for result, the wait's note and what was held reached the Apex as one turn. */
+  paceTurns: { max: 8 },
+  /** 1 when a waited-for result and the wait's note reached the Apex as one turn. */
   waitedOneTurn: { min: 1 },
   /** 1 when the first result of an all-wait was held for the wait, and went with the result that ended it. */
   allWaitHeldFirst: { min: 1 },
   /** From a Fin's result to the first turn of the Fin started `after` it, in ms: Mako's to start, never the digest's. */
   afterStartMs: { max: 2_000 },
-  /** 1 when that result, which asks its Apex nothing, stayed held for the Fins still at work meanwhile. */
-  afterResultHeld: { min: 1 },
+  /** From that result to its Apex hearing it, in ms, other Fins still at work. */
+  afterResultWaitMs: { max: 5_000 },
   /** A second `agents_list` (with the first's mark) as a share of the first's characters, one Fin of 30 changed. */
   checkInListShare: { max: 0.25 },
   /** The front door's second note as a share of the first's characters, one Fin of 30 changed. */
@@ -257,18 +251,16 @@ async function inbox(): Promise<void> {
   }
 }
 
-/** How long results that ask nothing are held in `needed`: the five minutes scaled down, so a held result shows as one. */
+/** How long an all-wait's first result is held in `needed`: the five minutes scaled down, so a held result shows as one. */
 const NEEDED_HOLD_MS = 60_000
 /** How long `needed` watches for a result it expects held, to say it wasn't heard. */
 const HELD_LOOK_MS = 3_000
 
 /**
- * An idle Apex with eight Fins finishing a few seconds apart, the results that ask nothing held for the others
- * (`HOLD_RESULTS_MS`, here `NEEDED_HOLD_MS`). Some of them its Apex needs now: one it waits on, the last of two it
- * waits on together, one answering the message it sent, one finishing while the person looks at its Thread. Each of
- * those should reach it within seconds; the rest should stay held and go together. Measured: the longest a needed
- * result waits, the Apex's turns over the run and in its busiest minute, and whether the ones it didn't need were
- * still held.
+ * An idle Apex with eight Fins finishing a few seconds apart: some it waits on, one answers a message it sent, one
+ * finishes while the person looks at its Thread, the rest only inform it. Each reaches it within seconds; only the first
+ * of two it waits on together is held for the second (`HOLD_RESULTS_MS`, here `NEEDED_HOLD_MS`). Measured: the longest
+ * any other result waits, and the Apex's turns over the run.
  */
 async function needed(): Promise<void> {
   const PACE = 8
@@ -336,14 +328,15 @@ async function needed(): Promise<void> {
       await delay(HELD_LOOK_MS)
       return heardAt(label, since) === undefined
     }
-    // The first result of a run wakes the Apex at once; the next, asking nothing, is held for the six still at work.
+    // Results that only inform it, six others still at work.
     await neededResult("first", "1", `"pace-1"`)
     await apexAtRest()
-    const heldSecond = await heldResult("2", `"pace-2"`)
-    // A wait on one Fin: its result reaches the Apex at once, with what was held and the wait's note, as one turn.
+    await neededResult("second", "2", `"pace-2"`)
+    await apexAtRest()
+    // A wait on one Fin: its result reaches the Apex at once, with the wait's note, as one turn.
     const armed = await world.agents.turnWait(apex.caller, { on: [{ fin: "pace-3" }], description: "Waiting for pace 3", clientKey: "w3" })
     assert.ok("outcome" in armed && armed.outcome === "armed", JSON.stringify(armed))
-    const waitedTurn = await neededResult("waited", "3", `"pace-3"`)
+    await neededResult("waited", "3", `"pace-3"`)
     const waitTurns = apexTurns().filter((prompt) => prompt.text.includes(`"pace-3"`) || prompt.text.includes("Waiting for pace 3")).length
     await apexAtRest()
     // A wait on two together: the first of them isn't what it waits for, the second is.
@@ -363,28 +356,21 @@ async function needed(): Promise<void> {
     await neededResult("watched", "6", `"pace-6"`)
     world.agents.threadWatched("window-1", apex.conversation, false)
     await apexAtRest()
-    // Nobody looks and nothing waits: the next is held again, and goes with the last Fin's.
-    const heldSeventh = await heldResult("7", `"pace-7"`)
-    const lastTurn = await neededResult("last", "8", `"pace-8"`)
+    await neededResult("seventh", "7", `"pace-7"`)
+    await apexAtRest()
+    await neededResult("last", "8", `"pace-8"`)
     const ended = Date.now()
     await world.settle(500, 30_000, "ignore")
-    const times = apexTurns().filter((prompt) => prompt.at <= ended).map((prompt) => prompt.at)
-    const turns = times.length
+    const turns = apexTurns().filter((prompt) => prompt.at <= ended).length
     const minutes = (ended - began) / 60_000
-    const busiestMinute = Math.max(0, ...times.map((at) => times.filter((other) => other >= at && other < at + 60_000).length))
-    const needs = ["waited", "allWait", "answer", "watched"].map((name) => latencies[name] ?? Infinity)
     const summary = {
-      latencies, turns, busiestMinute, minutes: Math.round(minutes * 100) / 100,
-      heldSecond, heldFirstOfAll, heldSeventh,
-      waitedCarriesHeld: waitedTurn.includes(`"pace-2"`), waitTurns,
-      allCarriesFirst: allTurn.includes(`"pace-4"`), lastCarriesHeld: lastTurn.includes(`"pace-7"`),
+      latencies, turns, minutes: Math.round(minutes * 100) / 100,
+      heldFirstOfAll, waitTurns, allCarriesFirst: allTurn.includes(`"pace-4"`),
     }
     console.log(`NEEDED ${JSON.stringify(summary)}`)
-    record("neededResultWaitMs", Math.max(...needs))
+    record("neededResultWaitMs", Math.max(...Object.values(latencies)))
     record("paceTurns", turns)
-    record("paceTurnsMaxMinute", busiestMinute)
-    record("unneededHeld", Number(heldSecond && heldSeventh && summary.lastCarriesHeld))
-    record("waitedOneTurn", Number(waitTurns === 1 && summary.waitedCarriesHeld))
+    record("waitedOneTurn", Number(waitTurns === 1))
     record("allWaitHeldFirst", Number(heldFirstOfAll && summary.allCarriesFirst))
   } finally {
     await world.close()
@@ -393,8 +379,8 @@ async function needed(): Promise<void> {
 
 /**
  * A Fin started `after` another: Mako starts it the moment the one before finishes, whatever its Apex hears when. That
- * result asks the Apex nothing (the next step started by itself), so it stays held for the Fins still at work like any
- * other. Measured: how long from the result to the next Fin's first turn, and that the result was still held then.
+ * result reaches the Apex at once like any other. Measured: how long from the result to the next Fin's first turn, and
+ * to the Apex hearing it.
  */
 async function afterChain(): Promise<void> {
   const gates = new Map<string, () => void>()
@@ -436,11 +422,12 @@ async function afterChain(): Promise<void> {
     open("base")
     await until("the next Fin started", () => started.has("next"), 20_000)
     const startMs = started.get("next")! - finished.get("base")!
-    await delay(HELD_LOOK_MS)
-    const held = !world.prompts.some((prompt) => prompt.conversation === apex.conversation && prompt.at >= since && prompt.text.includes(`"base"`))
-    console.log(`AFTER ${JSON.stringify({ startMs, held })}`)
+    const heard = () => world.prompts.find((prompt) => prompt.conversation === apex.conversation && prompt.at >= since && prompt.text.includes(`"base"`))
+    await until("the Apex hearing base's result", () => heard() !== undefined)
+    const waitMs = heard()!.at - finished.get("base")!
+    console.log(`AFTER ${JSON.stringify({ startMs, waitMs })}`)
     record("afterStartMs", startMs)
-    record("afterResultHeld", Number(held))
+    record("afterResultWaitMs", waitMs)
     open("next")
     open("slow")
     await world.settle(500, 60_000, "ignore")

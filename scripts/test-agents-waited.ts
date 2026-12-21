@@ -102,7 +102,7 @@ async function alone(what: string, said: Omit<Said, "clientKey">): Promise<void>
   }
 }
 
-/** The wait's news comes while another Fin's result is held: both go with the note, in one turn. */
+/** The news that ends an all-wait comes while its other result is held: both go with the note, in one turn. */
 async function joiningHeld(what: string, said: Omit<Said, "clientKey">): Promise<void> {
   const f = await open(`one-turn-held-${what}`)
   try {
@@ -110,9 +110,9 @@ async function joiningHeld(what: string, said: Omit<Said, "clientKey">): Promise
     f.finish("a")
     await until(`${what}: the first result's turn`, () => f.turns().length === first + 1)
     await until(`${what}: that turn's end`, () => f.w.live.session(f.apex.conversation)?.status !== "running")
+    await f.wait(["b", "c"], "all")
     f.finish("b")
     await until(`${what}: the second result held`, () => f.held().length === 1)
-    await f.wait(["c"], "any")
     const at = f.finish("c", said)
     await until(`${what}: the Apex's turn on both`, () => f.turns().length > first + 1, 3_000)
     const took = f.turns()[first + 1]!.at - at
@@ -120,7 +120,7 @@ async function joiningHeld(what: string, said: Omit<Said, "clientKey">): Promise
     await f.quiet()
     const heard = f.turns().slice(first + 1)
     assert.equal(heard.length, 1, `${what}, joining a held result: one turn:\n${heard.map((turn) => turn.text).join("\n---\n")}`)
-    for (const words of ["b checked its part.", said.summary, "Waiting for c"]) assert.ok(heard[0]!.text.includes(words), `${what}: carries "${words}"`)
+    for (const words of ["b checked its part.", said.summary, "Waiting for b and c"]) assert.ok(heard[0]!.text.includes(words), `${what}: carries "${words}"`)
   } finally {
     await f.w.close()
   }
@@ -162,16 +162,22 @@ async function allWait(how: "running" | "restart" | "crashed"): Promise<void> {
   }
 }
 
-/** The first of an all-wait fails: that goes at once, however many others it still waits for. */
-async function allWaitFails(): Promise<void> {
-  const f = await open("all-wait-fails")
+/**
+ * The first of an all-wait fails or leaves the Apex something to do: that goes at once, however many others it still
+ * waits for, and the wait stays armed for them.
+ */
+async function allWaitNow(what: string, said: Omit<Said, "clientKey">): Promise<void> {
+  const f = await open(`all-wait-now-${what}`)
   try {
     const before = f.turns().length
     await f.wait(["a", "b"], "all")
-    const at = f.finish("a", reports.failed)
-    await until("the failure", () => f.turns().length > before, 3_000)
+    const at = f.finish("a", said)
+    await until(what, () => f.turns().length > before, 3_000)
     assert.ok(f.turns()[before]!.at - at < 1_000, `at once: ${f.turns()[before]!.at - at} ms`)
-    assert.ok(f.turns()[before]!.text.includes("The build broke."))
+    assert.ok(f.turns()[before]!.text.includes(said.summary))
+    f.finish("b")
+    await until(`${what}: the rest of the wait`, () => f.turns().slice(before).some((turn) => turn.text.includes("Waiting for a and b") && turn.text.includes("b checked its part.")), 5_000)
+    assert.equal(f.turns().slice(before).length, 2, `${what}: one turn for it, one for the rest`)
   } finally {
     await f.w.close()
   }
@@ -180,7 +186,10 @@ async function allWaitFails(): Promise<void> {
 try {
   await Promise.all(Object.entries(reports).map(([what, said]) => alone(what, said)))
   await Promise.all(Object.entries(reports).map(([what, said]) => joiningHeld(what, said)))
-  await Promise.all([allWait("running"), allWait("restart"), allWait("crashed"), allWaitFails()])
+  await Promise.all([allWait("running"), allWait("restart"), allWait("crashed"),
+    allWaitNow("failure", reports.failed),
+    allWaitNow("action", { status: "done", summary: "Ready to land.", action: "Merge it.", followUp: { ref: "acme/app#7", version: "head-1" } }),
+    allWaitNow("commit", { status: "done", summary: "Fixed it.", artifacts: [{ kind: "commit", ref: "1a2b3c4" }] })])
   console.log(`agents waited: a wait and the news that ends it are one turn (${latencies.join(", ")}); an all-wait's results are one turn, held through a restart and a crash`)
 } finally {
   rmSync(root, { recursive: true, force: true })
