@@ -206,6 +206,7 @@ export async function openConversationTools({ methods, deviceInventory, publicat
   void opened.resumed.then(() => {
     if (shell.stopping.signal.aborted) return
     workspaceMovers.moves.resume()
+    late.threadMoves?.resume()
   })
   const history = threadHistoryTools({
     saved: async (id, harness) => late.desktopHistory?.reference(id, harness),

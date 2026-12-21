@@ -55,13 +55,16 @@ function deviceNamed(name: string): { here: true } | { device: string; name: str
   return { why: `No device of this account is named ${name}. Its other devices: build-box.` }
 }
 
-function world(conversations: Record<string, Conversation>, options: { refusal?: string; tree?: Record<string, string>; machine?: boolean; signedOut?: boolean; kept?: Map<string, AgentAsk[]>; check?: DeviceMoveCheck; keyNamesCloud?: boolean } = {}) {
+function world(conversations: Record<string, Conversation>, options: { refusal?: string; tree?: Record<string, string>; machine?: boolean; signedOut?: boolean; kept?: Map<string, AgentAsk[]>; check?: DeviceMoveCheck; keyNamesCloud?: boolean; keeps?: string; fails?: string; asked?: string } = {}) {
+  const told: Array<{ id: string; text: string }> = []
   const calls: Array<{ kind: "move"; id: string; move: string; handOff?: ThreadHandOff; to?: MoveTarget } | { kind: "back" | "continue"; id: string; move: string } | { kind: "take"; id: string; move: string; to: { device: string; name: string } }> = []
   // What `LiveAsks` keeps in each conversation's control: a new tool over the same map is a host after a restart.
   const kept = options.kept ?? new Map<string, AgentAsk[]>()
   const moves: HostMoves = {
     move: async (id, move, handOff, to) => {
       calls.push({ kind: "move", id, move, ...(handOff && { handOff }), ...(to && { to }) })
+      if (options.fails) throw new Error(options.fails)
+      if (options.keeps) return { kind: "kept-here", reason: options.keeps }
       return to ? { kind: "moved", cloudThread: "", device: { id: to.device, ...to.name && { name: to.name } } } : { kind: "moved", cloudThread: "t-cloud" }
     },
     refusal: async () => options.refusal,
@@ -109,10 +112,12 @@ function world(conversations: Record<string, Conversation>, options: { refusal?:
       return undefined
     },
     handOffAfterMs: 0,
+    tell: async (id, _key, text) => void told.push({ id, text }),
+    ...options.asked && { asked: options.asked },
   }
   const tool = new ThreadMoveTool(deps)
   gate.runs = { move: (id, want) => tool.allowed(id, want) }
-  return { tool, gate, calls, kept, conversations }
+  return { tool, gate, calls, kept, conversations, told }
 }
 
 {
@@ -170,6 +175,44 @@ function world(conversations: Record<string, Conversation>, options: { refusal?:
   await tick()
   assert.deepEqual(calls.map((call) => ({ kind: call.kind, id: call.id, handOff: "handOff" in call ? call.handOff : undefined })), [{ kind: "move", id: "b", handOff: undefined }])
   assert.equal(tool.pending("b"), false)
+}
+
+{
+  // A turn that ended to move goes on from Mako's word when the Thread stays: nothing else would start its next one.
+  const waiting = { session: "s-b", place: "here" as const, tier: "full" as const }
+  for (const [options, why] of [[{ keeps: "The cloud is full." }, /The cloud is full\./], [{ fails: "The network went." }, /The network went\./], [{ keeps: "" }, undefined]] as const) {
+    const { tool, told } = world({ b: { ...waiting } }, options)
+    await tool.move(agent("s-b"), { to: "cloud", clientKey: "k" })
+    await tick()
+    assert.equal(told.length, why ? 1 : 0, JSON.stringify(told))
+    if (why) assert.match(told[0]!.text, why)
+  }
+  // A handoff that's kept goes on in the turn it paused, so nothing is said.
+  const kept = world({ b: { ...waiting, worktree: true } }, { keeps: "The cloud is full." })
+  await kept.tool.move(agent("s-b"), { to: "cloud", clientKey: "k" })
+  await tick()
+  assert.deepEqual([kept.calls.length, kept.told.length], [1, 0])
+}
+
+{
+  // A host that stops while the move waits for the turn's end: the next one says so, once.
+  const home = mkdtempSync(join(tmpdir(), "mako-asked-move-"))
+  try {
+    const asked = join(home, "asked.json")
+    const first = world({ b: { session: "s-b", place: "here", tier: "full", busy: true } }, { asked })
+    await first.tool.move(agent("s-b"), { to: "cloud", clientKey: "k" })
+    const next = world({ b: { session: "s-b", place: "here", tier: "full" } }, { asked })
+    next.tool.resume()
+    await tick()
+    assert.equal(next.calls.length, 0, "the move isn't made unasked")
+    assert.match(next.told[0]?.text ?? "", /Mako restarted before it could/)
+    const third = world({ b: { session: "s-b", place: "here", tier: "full" } }, { asked })
+    third.tool.resume()
+    await tick()
+    assert.equal(third.told.length, 0)
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
 }
 
 {

@@ -153,6 +153,8 @@ export function openAgentTools({ late, live, projectVariables, config, fixtureDe
       return named.here ? { here: true as const } : { device: named.device.id, name: named.device.name }
     },
     gate: late.agentAsks,
+    tell: tellAgent,
+    asked: join(environment.dataRoot, "thread-moves-asked.json"),
   })
   // Rename, Archive and Restore for an agent's `thread` and `mako thread`, through the calls the app's menu makes.
   late.threadActs = new ThreadActTool({
