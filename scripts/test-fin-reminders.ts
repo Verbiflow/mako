@@ -74,7 +74,9 @@ try {
   const cards = readFinReports(burst).reports
   assert.deepEqual(cards.map(card => card.report).sort(), [question, ...results].map(r => r.id).sort())
   const large = measure("28 actions and one question", burst)
-  assert.ok(large.bytes < 16_000 && large.tokens < 6_000)
+  // Each report carries its action and the call that settles it, about 400 bytes: far less than the model call that
+  // reading one back would take. This bounds what else a crowded wake says.
+  assert.ok(large.bytes < 28_000 && large.tokens < 10_500)
   assert.equal(burst.match(/ · action /g)?.length, 8)
   assert.ok(burst.includes(results.at(-1)!.followUp!.target.version))
   const repeat = await send("Continue.")
@@ -120,7 +122,8 @@ try {
   const latest = await report(28)
   await world.settle(100)
   const wake = last()
-  assert.ok(measure("Next wake", wake).tokens < 600)
+  // Random IDs move this by some 40 tokens a run.
+  assert.ok(measure("Next wake", wake).tokens < 700)
   assert.deepEqual(readFinReports(wake).reports.map(card => card.report), [latest.id])
   const again = await send("Continue.")
   measure("Unchanged after wake", again)
