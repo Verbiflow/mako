@@ -28,6 +28,7 @@ import type { NoticePost, PlaceLink, TreeAccount } from "./agent-places.js"
 import type { ContextRoom } from "./context-room.js"
 import type { LeadNotes } from "./lead-notes.js"
 import type { FinSourceStart } from "./fin-source.js"
+import type { UnlandedWork } from "./fin-unlanded.js"
 import type { CommittedFinSource } from "../contracts/fin-source.js"
 import type { CloudFinAnswer, CloudFinPlace, CloudFinPlaced, CloudFinStart } from "@mako/protocol/cloud-fins"
 import type { ApexFinCall } from "@mako/protocol/apex-cloud"
@@ -305,8 +306,8 @@ export interface AgentsDeps {
    * alongside `statedWrites` for the soft `outsideTouches` report audit.
    */
   changedFiles?(child: string, cwd: string): Promise<readonly string[] | undefined>
-  /** Repo-relative files a Fin's own worktree changed that its project's default branch doesn't have, uncommitted ones too; undefined for one with no worktree here. */
-  unlandedFiles?(child: string): Promise<readonly string[] | undefined>
+  /** What a Fin's own worktree changed that its project's main branch doesn't have (`unlandedWork`). */
+  unlanded?(child: string): Promise<UnlandedWork | undefined>
   now?(): number
 }
 

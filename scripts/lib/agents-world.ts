@@ -240,6 +240,8 @@ export interface WorldOptions {
   now?: () => number
   /** Repo-relative files a Fin changed (e.g. git status in its worktree). */
   changedFiles?: AgentsDeps["changedFiles"]
+  /** What a Fin's own worktree holds that hasn't landed (`AgentsDeps.unlanded`). */
+  unlanded?: AgentsDeps["unlanded"]
   /**
    * What makes a retired worktree again for a conversation about to run in a folder that's gone, as the host wires
    * `ThreadWorktreeService.restoreRetired` to both the live engine's starts and the engine's deliveries.
@@ -562,6 +564,7 @@ export class AgentsWorld {
       ...(this.options.checksUnderWay && { checksUnderWay: this.options.checksUnderWay }),
       ...(this.options.now && { now: this.options.now }),
       ...(this.options.changedFiles && { changedFiles: this.options.changedFiles }),
+      ...(this.options.unlanded && { unlanded: this.options.unlanded }),
       ...(this.options.away && { away: this.options.away }),
       ...(this.options.apiRunHere && { apiRunHere: this.options.apiRunHere }),
       ...(this.options.apiRunBound && { apiRunBound: this.options.apiRunBound }),
