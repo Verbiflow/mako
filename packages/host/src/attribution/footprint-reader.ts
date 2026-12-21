@@ -1,4 +1,5 @@
 import type { ActivityMark, FootprintBasis, FootprintEntry, ReportedCall, TrackerFileStat, TrackerPorts } from "@mako/protocol"
+import { mapLimit } from "@mako/protocol/map-limit"
 import { contentRef, READ_LIMIT, secretPath } from "./content.js"
 import {
   classify,
@@ -18,19 +19,22 @@ import type { JournalStore } from "./journal-store.js"
 import { within } from "./paths.js"
 import { otherAppsData } from "../base/other-apps-data.js"
 import { rootLinks } from "./ports.js"
-import { insideOf, separatorOf } from "../base/path-style.js"
+import { insideOf, separatorOf, under } from "../base/path-style.js"
 
 /*
  * Reads each turn's footprint when it ends. Every path the rules can keep
  * lies at or under one of the turn's own claims: a path its calls named, a
  * path its commands' output mentioned, or a folder it ran in outside every
- * checkout. So the system's history is read only under the claims that are
- * folders, and a claim that is a file is asked for its times; the home
- * folder's churn is never read (40 turns on one Mac once read 751,000 of its
- * paths, serially across every Thread, to keep no row). A turn with no claim
- * folder reads no history at all. Each turn reads on its own: in short
- * segments while it runs (`SEGMENT_MS`), each claim folder from where its
- * last read stood, and once more when it ends, before the rules decide.
+ * checkout. A claim that is a file is asked for its times. One that is a
+ * folder is walked once, at the turn's end, for the files whose times say
+ * they changed since the turn began: what a footprint is for is carrying
+ * those files with a Thread, so a file already gone is nothing to find.
+ *
+ * Until 2026-12-21 it read the system's history of each folder, every two
+ * minutes while a turn ran. fseventsd unpacks every change on the disk for
+ * each such read, and much of what it said wasn't the turn's: one that
+ * listed `/opt/homebrew` was given 21,897 files a database server wrote
+ * there. 96% of the rows one Mac had kept named a file already gone.
  */
 
 export interface FootprintOptions {
@@ -47,16 +51,10 @@ export interface FootprintOptions {
   others?(thread: string, since: number): readonly { folder: string; why: string }[] | Promise<readonly { folder: string; why: string }[]>
   /** Native ids of every other session on this machine, lowercase, not `thread`'s own, with whose they are. */
   sessions?(thread: string): ReadonlyMap<string, string> | Promise<ReadonlyMap<string, string>>
-  /** Links whose targets the history reports, as [link, target]; the file system's top-level links by default. */
+  /** Links a claim is followed through, as [link, target], so one file has one path; the file system's top-level links by default. */
   links?: readonly (readonly [string, string])[]
-  /**
-   * Each path's verdict as a turn's read decides it, for a replay or a test;
-   * the host passes none. Only paths under the turn's claims are read, and
-   * those a read left out under a checkout or a store are only counted.
-   */
+  /** Each path's verdict as a turn's read decides it, for a replay or a test; the host passes none. */
   explain?(turn: { thread: string; turn: string }, path: string, verdict: PathVerdict): void
-  /** How often a running turn's claim folders are read, for a test that can't wait `SEGMENT_MS`. */
-  segmentMs?: number
 }
 
 /** What became of one changed path: kept with a basis, or left out by a rule. */
@@ -73,7 +71,7 @@ export interface FootprintReaderDeps {
 
 /**
  * What a turn's calls said, gathered as they report, so pruned evidence
- * never loses a name, and what the history reported under its claims.
+ * never loses a name, and what changed under its claims.
  */
 interface Trail {
   thread: string
@@ -85,25 +83,9 @@ interface Trail {
   mentioned: Set<string>
   cwds: Set<string>
   paths: Set<string>
-  writers: Map<string, readonly number[]>
-  /** Where the history stood when the turn started: a folder first claimed later is read from here. */
-  mark: Promise<string | null>
-  /**
-   * Each claim folder with the mark its next read starts at; null when that
-   * mark couldn't be taken. A read runs to the history's present, not to
-   * the next mark, so a change between the two can be read twice: a path
-   * seen again, never a write lost.
-   */
-  folders: Map<string, Promise<string | null>>
-  /** Claims already looked at, so a read while the turn runs stats only the new ones. */
-  seen: Set<string>
   /** The stores, asked for once a turn: each asking crosses to the host process. */
   stores?: Promise<readonly string[]>
-  /** The turn's reads, one after another, so its last is in before it is decided. */
-  reads: Promise<void>
-  /** The next read while the turn runs. */
-  timer?: ReturnType<typeof setTimeout>
-  /** Paths the reads left out under a checkout or a store inside a claim folder, and what the rules left out. */
+  /** The checkouts and stores the walk left out inside a claim folder, and what the rules left out. */
   exclusions: Exclusions
   ignored: number
   complete: boolean
@@ -112,18 +94,12 @@ interface Trail {
 
 /** Paths a trail holds at most of each kind. */
 const MAX_NAMED = 4096
-/** Changed paths a trail holds at most; past them its footprint is marked incomplete. */
-const MAX_PATHS = 50_000
+/** Files and folders a turn's walk looks at most; past them its footprint is marked incomplete. */
+const WALK_MAX = 20_000
+/** Files stat-ed at once. */
+const PARALLEL = 16
 /** A finished turn's names still explain other Threads' paths this long. */
 const KEEP_ENDED_MS = 120_000
-/**
- * While a turn runs its claim folders are read at least this often, as well
- * as at its end. FSEvents replays every event on the volume since a mark:
- * on a busy Mac a minute is a few hundred milliseconds of fseventsd, an hour
- * five seconds, and past about two hours a read fails. Short segments, each
- * folder read from where its last read stood, keep every read small.
- */
-export const SEGMENT_MS = 120_000
 /** Excluded groups kept per turn. */
 const GROUPS_KEPT = 40
 const LOG_EVERY_MS = 10_000
@@ -133,7 +109,7 @@ const trailKey = (session: string, turn: string) => `${session}\u0000${turn}`
 export class FootprintReader {
   private readonly deps: FootprintReaderDeps
   private readonly trails = new Map<string, Trail>()
-  private readonly reads = new Map<Promise<void>, Trail | undefined>()
+  private readonly reads = new Map<Promise<void>, Trail>()
   private unlogged: FootprintTurn[] = []
   private logged = 0
   private closed = false
@@ -144,7 +120,7 @@ export class FootprintReader {
     this.links = deps.options.links ?? rootLinks()
   }
 
-  /** A path a call gave, as the history reports it: `/tmp/out.txt` is `/private/tmp/out.txt` on macOS. */
+  /** A path a call gave, by the one name it's kept under: `/tmp/out.txt` is `/private/tmp/out.txt` on macOS. */
   private canonical(path: string): string {
     for (const [link, target] of this.links) if (within(link, path)) return target + path.slice(link.length)
     return path
@@ -158,15 +134,12 @@ export class FootprintReader {
     if (this.closed) return
     if (mark.kind === "turn" && mark.edge === "start") {
       const key = trailKey(mark.session, mark.id)
-      clearTimeout(this.trails.get(key)?.timer)
       const trail: Trail = {
         thread: mark.thread, session: mark.session, turn: mark.id, start: mark.at, named: new Map(), mentioned: new Set(), cwds: new Set(),
-        paths: new Set(), writers: new Map(), mark: this.deps.ports.events.mark().catch(() => null), folders: new Map(), seen: new Set(),
-        reads: Promise.resolve(), exclusions: new Exclusions(), ignored: 0, complete: true, readMs: 0,
+        paths: new Set(), exclusions: new Exclusions(), ignored: 0, complete: true, readMs: 0,
       }
       if (mark.cwd) trail.cwds.add(this.canonical(mark.cwd))
       this.trails.set(key, trail)
-      this.arm(trail)
       return
     }
     const trail = this.trailOf(mark.session, mark.kind === "turn" ? mark.id : mark.turn)
@@ -177,45 +150,19 @@ export class FootprintReader {
     }
     if (mark.kind === "turn" && mark.edge === "end" && trail && trail.end === undefined) {
       trail.end = mark.at
-      this.track(this.cut(trail).then(() => this.decide(trail)), trail)
+      this.track(this.read(trail).then(() => this.decide(trail)), trail)
     }
   }
 
   /**
-   * A read under way, for `settled`; a failure is logged, never thrown. `deciding` is the ended turn whose footprint the
-   * read writes: the one read a wait scoped to that turn's folders stands behind.
+   * A read under way, for `settled`; a failure is logged, never thrown. `trail` is the ended turn whose footprint it
+   * writes: the one read a wait scoped to that turn's folders stands behind.
    */
-  private track(work: Promise<unknown>, deciding?: Trail): void {
+  private track(work: Promise<unknown>, trail: Trail): void {
     const done: Promise<void> = work
       .then(() => undefined, (error: Error) => this.deps.log("a footprint could not be read", { error: error.message }))
       .finally(() => this.reads.delete(done))
-    this.reads.set(done, deciding)
-  }
-
-  /** The turn's next read while it runs, a segment from now. */
-  private arm(trail: Trail): void {
-    if (this.closed) return
-    trail.timer = setTimeout(() => {
-      if (trail.end === undefined && !this.closed) this.track(this.cut(trail))
-    }, this.deps.options.segmentMs ?? SEGMENT_MS)
-    trail.timer.unref?.()
-  }
-
-  /**
-   * End the turn's segment: read its claim folders after the reads it
-   * already has under way, and start the next segment while it still runs.
-   * Resolves once this read is in. Turns never wait on each other's reads.
-   */
-  private cut(trail: Trail): Promise<void> {
-    clearTimeout(trail.timer)
-    trail.timer = undefined
-    const last = trail.end !== undefined
-    if (!last) this.arm(trail)
-    trail.reads = trail.reads.then(() => this.read(trail, last)).catch((error: Error) => {
-      trail.complete = false
-      this.deps.log("a footprint segment could not be read", { error: error.message })
-    })
-    return trail.reads
+    this.reads.set(done, trail)
   }
 
   /** Everything the turn said that a path of its footprint can lie at or under. */
@@ -235,77 +182,71 @@ export class FootprintReader {
   }
 
   /**
-   * Look at the turn's claims: a folder becomes a claim folder, read from
-   * the turn's start, and at the turn's end a file whose times say it
-   * changed since the start joins the changed paths. Left alone, without a
-   * stat: a container, anything a checkout or a store holds, another app's
-   * data (macOS would ask the person), and what a claim folder already
-   * holds, which that folder's history reports. While the turn runs only
-   * claims not yet looked at are; at its end every one that is no folder is
-   * looked at again, for a file's times and for a folder made since.
+   * The turn's changed files: a claim whose own times say it changed since the turn began, and those of the files in
+   * each folder it named or ran in. A folder its output only mentioned isn't walked: a listing says nothing of what's
+   * inside. Left alone, without a stat: a container, anything a checkout or a store holds, and another app's data
+   * (macOS would ask the person). A turn with no such claim touches nothing.
    */
-  private async look(trail: Trail, last: boolean, held: FolderRules): Promise<void> {
-    const { roots } = this.deps.options
-    const fresh = new Set(this.claims(trail).filter((path) => !trail.folders.has(path) && (last || !trail.seen.has(path))))
-    const since = BigInt(trail.start) * 1_000_000n
-    const changed = (stat: TrackerFileStat) => stat.mtimeNs >= since || stat.ctimeNs >= since
-    // Shortest first, so a folder is known before the claims inside it.
-    for (const path of [...fresh].sort((a, b) => a.length - b.length)) {
-      trail.seen.add(path)
-      if (container(path, roots) || this.sealed(path) || held.find(path) || holds(trail.folders, path)) continue
-      const stat = await this.statOf(trail, path)
-      if (stat?.kind === "directory") trail.folders.set(path, trail.mark)
-      else if (last && stat?.kind === "file" && changed(stat)) this.changed(trail, path)
-    }
-  }
-
-  private changed(trail: Trail, path: string): void {
-    if (trail.paths.size < MAX_PATHS) trail.paths.add(path)
-    else if (!trail.paths.has(path)) trail.complete = false
-  }
-
-  /**
-   * One read for a turn: each of its claim folders' history since that
-   * folder's last read, with the checkouts and stores inside it left out in
-   * the reader and counted. A turn with no claim folder reads nothing, and
-   * takes no mark. A read that fails, or a mark that couldn't be taken,
-   * leaves the footprint incomplete, and the folder goes on from the next mark.
-   */
-  private async read(trail: Trail, last: boolean): Promise<void> {
-    if (!trail.folders.size && !this.claims(trail).length) return
-    const held = await this.held(trail)
-    await this.look(trail, last, new FolderRules(held))
-    // A claim folder inside another is covered by the outer one's read.
-    const folders = [...trail.folders.keys()].filter((folder) => !holds(trail.folders, parent(folder)))
-    if (!folders.length) return
+  private async read(trail: Trail): Promise<void> {
+    const claims = new Set(this.claims(trail))
+    if (!claims.size) return
     const started = performance.now()
-    const events = this.deps.ports.events
-    // The next segment's mark is taken before this one is read, so nothing falls between the two.
-    const next = last ? undefined : await events.mark().catch(() => null)
-    for (const folder of folders) {
-      const from = await trail.folders.get(folder)
-      if (next !== undefined) trail.folders.set(folder, Promise.resolve(next))
-      const inside = [...new Map(held.filter((item) => within(folder, item.folder)).map((item) => [item.folder, item])).values()]
-      const found = from ? await events.since(from, folder, { ignore: inside.map((item) => item.folder) }).catch(() => null) : null
-      if (!found) {
-        trail.complete = false
-        continue
-      }
-      trail.complete &&= found.complete
-      for (const path of found.paths) this.changed(trail, path)
-      for (const [path, pids] of found.writers ?? []) trail.writers.set(path, pids)
-      found.ignored?.forEach((count, at) => {
-        const item = inside[at]
-        if (!item || !count) return
-        trail.ignored += count
-        trail.exclusions.add(item.rule, item.folder, count, item.why)
-      })
-    }
+    const held = new FolderRules(await this.held(trail))
+    const own = this.ownFolders(trail)
+    const folders = new Set<string>()
+    const looked = [...claims].filter((path) => !container(path, this.deps.options.roots) && !this.sealed(path) && !held.find(path))
+    await mapLimit(looked, PARALLEL, async (path) => {
+      const stat = await this.statOf(trail, path)
+      if (stat?.kind === "directory" && (own.has(path) || trail.named.has(path)) && this.walkable(path)) folders.add(path)
+      else if (stat?.kind === "file" && changedSince(stat, trail.start)) trail.paths.add(path)
+    })
+    const budget = { left: WALK_MAX }
+    // A claim folder inside another is walked with the outer one.
+    for (const folder of [...folders].sort()) if (!holds(folders, parent(folder))) await this.walk(trail, folder, held, budget)
     trail.readMs += performance.now() - started
   }
 
   /**
-   * Another app's data, never stat-ed, read or read for history: its container under the home folder, or its own
+   * Whether a claimed folder is one a turn's files are looked for in: under the home or a temporary folder, and no
+   * cache or package store. A system folder or an installed app a turn only looked at changes on its own.
+   */
+  private walkable(folder: string): boolean {
+    const { home, roots } = this.deps.options
+    return roots.some((root) => within(root, folder)) && !staticNoise(folder, home, roots)
+  }
+
+  /** The files under a claimed folder changed since the turn began, with the checkouts and stores inside it left out and counted. */
+  private async walk(trail: Trail, folder: string, held: FolderRules, budget: { left: number }): Promise<void> {
+    const { home, roots } = this.deps.options
+    const left = new Map<string, RuleFolder>()
+    const skip = (inside: string) => {
+      const path = under(folder, inside)
+      const rule = held.find(path)
+      if (rule) left.set(rule.folder, rule)
+      if (rule || this.sealed(path) || staticNoise(path, home, roots)) return true
+      if (budget.left <= 0) {
+        trail.complete = false
+        return true
+      }
+      budget.left -= 1
+      return false
+    }
+    const files = await this.deps.ports.fs.walk(folder, skip).catch((error: Error) => {
+      this.unreadable(trail, folder, error)
+      return []
+    })
+    for (const rule of left.values()) {
+      trail.ignored += 1
+      trail.exclusions.add(rule.rule, rule.folder, 1, rule.why)
+    }
+    await mapLimit(files.map((file) => under(folder, file)), PARALLEL, async (path) => {
+      const stat = await this.statOf(trail, path)
+      if (stat && changedSince(stat, trail.start)) trail.paths.add(path)
+    })
+  }
+
+  /**
+   * Another app's data, never stat-ed, read or walked: its container under the home folder, or its own
    * folder in a temporary one (`com.electron.wispr-flow.ShipIt.QHgtYIUi`, an update it stages there). A turn that only
    * listed the temporary folder once read another app's update package as its own footprint.
    */
@@ -361,24 +302,23 @@ export class FootprintReader {
   }
 
   /**
-   * Every history read under way. With `folders`, only the footprints being written for turns that ran in or around
+   * Every footprint being read. With `folders`, only the footprints being written for turns that ran in or around
    * them: a count or a checkpoint of one checkout never waits on another Thread's read, which with many Threads at
    * work is always under way (27 scoped waits gave up after 15 s in 16 minutes, 2026-11-17).
    */
   async settled(folders?: readonly string[]): Promise<void> {
     const around = folders?.map((folder) => this.canonical(folder))
-    const waited = () => [...this.reads].filter(([, deciding]) => !around || (deciding !== undefined &&
-      [...deciding.cwds].some((cwd) => around.some((folder) => within(folder, cwd) || within(cwd, folder))))).map(([read]) => read)
+    const waited = () => [...this.reads].filter(([, trail]) => !around ||
+      [...trail.cwds].some((cwd) => around.some((folder) => within(folder, cwd) || within(cwd, folder)))).map(([read]) => read)
     for (let reads = waited(); reads.length; reads = waited()) await Promise.all(reads)
   }
 
   close(): void {
     this.closed = true
-    for (const trail of this.trails.values()) clearTimeout(trail.timer)
   }
 
   /**
-   * A turn's footprint from what its reads gathered: every path through the
+   * A turn's footprint from what its read gathered: every path through the
    * rules, the kept ones saved. The stores, the other sessions' folders and
    * their ids each cross to the host process, so each is asked for once.
    */
@@ -394,7 +334,6 @@ export class FootprintReader {
     const folders = [...await this.held(trail), ...others]
     const exclusions = trail.exclusions
     const started = performance.now()
-    const processes = this.deps.ports.processes
     const input: FootprintInput = {
       home,
       roots,
@@ -402,8 +341,6 @@ export class FootprintReader {
       turn: evidence,
       others: this.othersNamed(trail),
       sessions: await this.deps.options.sessions?.(trail.thread),
-      writers: trail.writers,
-      ours: processes ? (pid) => processes.session(pid) === trail.session : undefined,
     }
     const rules = new FolderRules(folders)
     const at = this.now()
@@ -551,6 +488,12 @@ class Turn {
     this.started = performance.now()
   }
 }
+/** Whether a file's times say it was written, made or put there since `at`. */
+function changedSince(stat: TrackerFileStat, at: number): boolean {
+  const since = BigInt(at) * 1_000_000n
+  return stat.mtimeNs >= since || stat.ctimeNs >= since
+}
+
 /** A bundle id as a folder name: reverse DNS under a common top-level domain, three parts or more (`com.apple.Safari`, `com.electron.app.ShipIt.x`). */
 const BUNDLE_ID = /^(?:com|org|net|io|dev|app|co|me|ai|us|uk|de|fr|jp|group)\.[A-Za-z0-9-]+\.[A-Za-z0-9._-]+$/
 
@@ -569,7 +512,7 @@ export function otherAppsTemporary(path: string, roots: readonly string[]): stri
 }
 
 /** Whether `path` is one of `folders` or inside one: one lookup per folder on the way up. */
-function holds(folders: ReadonlyMap<string, unknown>, path: string): boolean {
+function holds(folders: ReadonlySet<string>, path: string): boolean {
   if (!folders.size) return false
   const sep = separatorOf(path)
   for (let end = path.length; end > 0; end = path.lastIndexOf(sep, end - 1)) if (folders.has(end === path.length ? path : path.slice(0, end))) return true

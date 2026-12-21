@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
-import type { ActivityMark, HistorySince } from "@mako/protocol"
+import type { ActivityMark } from "@mako/protocol"
 import { FakeClock, FakeEventSource, FakeFileSystem } from "@mako/protocol/attribution-conformance"
 import { classify, type FootprintInput, type RuleFolder, type TurnEvidence } from "@mako/host/attribution/footprint"
 import type { PathVerdict } from "@mako/host/attribution/footprint-reader"
@@ -16,8 +16,8 @@ import { removeScratch } from "./lib/remove-scratch.mjs"
 
 /*
  * The footprint outside the checkouts: each rule in its order, and turns
- * read end to end through the tracker on fakes: the history read only under
- * what a turn named, mentioned or ran in, and never anywhere else. On
+ * read end to end through the tracker on fakes: files looked for only under
+ * what a turn named or ran in, and never anywhere else. On
  * macOS, the watcher child's history read leaves folders out and counts them.
  */
 
@@ -91,34 +91,24 @@ test("a path filed under another session's id is that session's, unless the turn
   assert.equal(decided(`/h/.memory/anchors/claude-${theirs}.json`, { turn }), "kept folder")
 })
 
-test("where the platform names writers, the writer decides before any name", () => {
-  const writers = new Map([["/h/.config/a.json", [7]], ["/h/.config/b.json", [9]]])
-  const ours = (pid: number) => pid === 7
-  const turn: TurnEvidence = { ...none, named: new Map([["/h/.config/b.json", "write"]]) }
-  assert.equal(outcome("/h/.config/a.json", { writers, ours }), "kept writer")
-  assert.equal(outcome("/h/.config/b.json", { writers, ours, turn }), "out other-writer")
-  // A path with no writer named falls through to the other rules.
-  assert.equal(outcome("/h/.config/c.json", { writers, ours }), "kept window")
-})
-
 const described = (verdict: PathVerdict | undefined) => (!verdict ? "not read" : "rule" in verdict ? `out ${verdict.rule}` : `kept ${verdict.kept}`)
 
-/** An event source that remembers every history read, and can fail the reads under a folder. */
-class CountedEvents extends FakeEventSource {
-  readonly reads: { mark: string; root: string }[] = []
+/** A file system that remembers the folders walked, and can fail the walks of one. */
+class CountedFiles extends FakeFileSystem {
+  readonly walked: string[] = []
   readonly broken = new Set<string>()
-  override async since(mark: string, root: string, options?: { ignore?: readonly string[] }): Promise<HistorySince | null> {
-    this.reads.push({ mark, root })
-    if (this.broken.has(root)) return null
-    return super.since(mark, root, options)
+  override async walk(root: string, skip: (path: string) => boolean): Promise<string[]> {
+    this.walked.push(root)
+    if (this.broken.has(root)) throw new Error("EACCES")
+    return super.walk(root, skip)
   }
 }
 
-/** A tracker on fakes with a footprint whose containers are `/h` and `/private/tmp`, the history reads it made and the verdicts they gave. */
-async function footprintWorld(over: { segmentMs?: number } = {}) {
+/** A tracker on fakes with a footprint whose containers are `/h` and `/private/tmp`, the folders it walked and the verdicts that gave. */
+async function footprintWorld() {
   const clock = new FakeClock()
-  const events = new CountedEvents()
-  const fs = new FakeFileSystem(clock, events)
+  const events = new FakeEventSource()
+  const fs = new CountedFiles(clock, events)
   const storage = mkdtempSync(join(tmpdir(), "mako-footprint-test-"))
   const verdicts = new Map<string, PathVerdict>()
   const tracker = await LaptopTracker.open(
@@ -130,7 +120,6 @@ async function footprintWorld(over: { segmentMs?: number } = {}) {
         stores: () => ["/h/.harness", "/h/proj/.store"],
         others: () => [{ folder: "/h/proj/other", why: "codex session 9f2c" }],
         explain: (_turn, path, verdict) => verdicts.set(path, verdict),
-        ...over,
       },
     },
   )
@@ -140,19 +129,17 @@ async function footprintWorld(over: { segmentMs?: number } = {}) {
     await tracker.close()
     removeScratch(storage)
   }
-  /** The folders whose history was read, each once, in order. */
-  const readRoots = () => [...new Set(events.reads.map((read) => read.root))].sort()
-  return { clock, fs, events, tracker, reader, verdicts, mark, close, readRoots }
+  return { clock, fs, events, tracker, reader, verdicts, mark, close }
 }
 
-test("a turn with no claims outside its checkout reads no history, whatever else the machine changes", async () => {
+test("a turn with no claims outside its checkout walks no folder, whatever else the machine changes", async () => {
   const world = await footprintWorld()
   const { clock, fs, events, tracker, reader, verdicts, mark } = world
   try {
     fs.write("/h/work/app/a.ts", "one")
     await tracker.track({ id: "app", path: "/h/work/app", kind: "attached" })
     await tracker.settled()
-    events.reads.length = 0
+    fs.walked.length = 0
     clock.advance(1_000)
     reader.activity(mark("T1", { kind: "turn", id: "t1", edge: "start", cwd: "/h/work/app" }))
     reader.activity(mark("T1", { kind: "call", id: "c1", edge: "start", turn: "t1", cwd: "/h/work/app", named: ["/h/work/app/a.ts"] }))
@@ -165,7 +152,7 @@ test("a turn with no claims outside its checkout reads no history, whatever else
     reader.activity(mark("T1", { kind: "call", id: "c1", edge: "end", turn: "t1" }))
     reader.activity(mark("T1", { kind: "turn", id: "t1", edge: "end" }))
     await reader.settled()
-    assert.deepEqual(events.reads, [], "no history read")
+    assert.deepEqual(fs.walked, [], "nothing walked")
     assert.equal(verdicts.size, 0)
     assert.deepEqual(tracker.footprint("T1"), [])
     const [summary] = tracker.footprintTurns("T1")
@@ -179,7 +166,7 @@ test("a turn with no claims outside its checkout reads no history, whatever else
   }
 })
 
-test("a named file changed during the turn is kept as written and one it only read as read, with no history read", async () => {
+test("a named file changed during the turn is kept as written and one it only read as read, with nothing walked", async () => {
   const world = await footprintWorld()
   const { clock, fs, events, tracker, reader, mark } = world
   try {
@@ -196,7 +183,7 @@ test("a named file changed during the turn is kept as written and one it only re
     reader.activity(mark("T1", { kind: "call", id: "c1", edge: "end", turn: "t1" }))
     reader.activity(mark("T1", { kind: "turn", id: "t1", edge: "end" }))
     await reader.settled()
-    assert.deepEqual(events.reads, [], "a file's own times say whether it changed")
+    assert.deepEqual(fs.walked, [], "a file's own times say whether it changed")
     const kept = tracker.footprint("T1").map((entry) => ({ path: entry.path, access: entry.access, basis: entry.basis, evidence: entry.evidence, size: entry.size })).sort((a, b) => a.path.localeCompare(b.path))
     assert.deepEqual(kept, [
       { path: "/h/docs/read.md", access: "read", basis: "named", evidence: "strong", size: undefined },
@@ -208,7 +195,7 @@ test("a named file changed during the turn is kept as written and one it only re
   }
 })
 
-test("a folder the turn ran in, outside every checkout, has its changed files kept, read only from that folder's history", async () => {
+test("a folder the turn ran in, outside every checkout, has its changed files kept, and only that folder is walked", async () => {
   const world = await footprintWorld()
   const { clock, fs, events, tracker, reader, verdicts, mark } = world
   try {
@@ -225,20 +212,19 @@ test("a folder the turn ran in, outside every checkout, has its changed files ke
     clock.advance(1_000)
     reader.activity(mark("T1", { kind: "turn", id: "t1", edge: "end" }))
     await reader.settled()
-    assert.deepEqual(events.reads.map((read) => read.root), ["/h/scratch"])
+    assert.deepEqual(fs.walked, ["/h/scratch"])
     assert.equal(described(verdicts.get("/h/scratch/build/out.o")), "kept cwd")
     assert.equal(described(verdicts.get("/h/notes.txt")), "not read")
     assert.equal(described(verdicts.get("/private/tmp/zz/many/f0.txt")), "not read")
     const kept = tracker.footprint("T1").map((entry) => ({ path: entry.path, access: entry.access, basis: entry.basis, evidence: entry.evidence, size: entry.size }))
-    // A file removed in the folder is the turn's write too, with nothing left to carry.
+    // A file removed in the folder leaves nothing to carry, and no row.
     assert.deepEqual(kept.sort((a, b) => a.path.localeCompare(b.path)), [
       { path: "/h/scratch/build/out.o", access: "write", basis: "cwd", evidence: "strong", size: 3 },
-      { path: "/h/scratch/seed.txt", access: "write", basis: "cwd", evidence: "strong", size: undefined },
     ])
     const [summary] = tracker.footprintTurns("T1")
-    assert.equal(summary?.read, 2)
-    assert.deepEqual(summary?.kept, { strong: 2, weak: 0 })
-    assert.deepEqual(summary?.bases, { cwd: 2 })
+    assert.equal(summary?.read, 1)
+    assert.deepEqual(summary?.kept, { strong: 1, weak: 0 })
+    assert.deepEqual(summary?.bases, { cwd: 1 })
     assert.deepEqual(summary?.excluded, {})
   } finally {
     await world.close()
@@ -252,11 +238,11 @@ test("what a claim folder holds is decided by rule: checkouts and stores inside 
     fs.write("/h/proj/app/src/a.ts", "one")
     await tracker.track({ id: "app", path: "/h/proj/app", kind: "attached" })
     await tracker.settled()
-    world.events.reads.length = 0
+    fs.walked.length = 0
     clock.advance(1_000)
     reader.activity(mark("T1", { kind: "turn", id: "t1", edge: "start", cwd: "/h/proj" }))
     reader.activity(mark("T2", { kind: "turn", id: "u1", edge: "start" }))
-    // A folder named inside the folder the turn runs in is read with it, not again.
+    // A folder named inside the folder the turn runs in is walked with it, not again.
     reader.activity(mark("T1", { kind: "call", id: "c1", edge: "start", turn: "t1", named: ["/h/.config/tool", "/h/proj/gen", "/h/elsewhere/shared.txt"] }))
     reader.activity(mark("T2", { kind: "call", id: "d1", edge: "start", turn: "u1", named: ["/h/proj/shared"] }))
     fs.write("/h/.config/tool/state.json", "{}")
@@ -275,7 +261,7 @@ test("what a claim folder holds is decided by rule: checkouts and stores inside 
     reader.activity(mark("T1", { kind: "turn", id: "t1", edge: "end" }))
     await reader.settled()
 
-    assert.deepEqual(world.readRoots().filter((root) => root !== "/h/proj/app"), ["/h/.config/tool", "/h/proj"])
+    assert.deepEqual(fs.walked, ["/h/.config/tool", "/h/proj"])
     const verdict = (path: string) => described(verdicts.get(path))
     assert.equal(verdict("/h/.config/tool/state.json"), "kept folder")
     assert.equal(verdict("/h/elsewhere/shared.txt"), "kept named")
@@ -284,7 +270,7 @@ test("what a claim folder holds is decided by rule: checkouts and stores inside 
     assert.equal(verdict("/h/proj/other/b.ts"), "out other-session")
     assert.equal(verdict("/h/proj/shared/out.json"), "out other-thread")
     assert.equal(verdict("/h/proj/state.db-wal"), "out bookkeeping")
-    // A checkout and a store inside the folder never cross from the history: only counted.
+    // A checkout and a store inside the folder are never walked: only counted.
     assert.equal(verdict("/h/proj/app/src/a.ts"), "not read")
     assert.equal(verdict("/h/proj/.store/s.jsonl"), "not read")
     assert.equal(verdict("/h/.harness/s.jsonl"), "not read")
@@ -304,71 +290,77 @@ test("what a claim folder holds is decided by rule: checkouts and stores inside 
   }
 })
 
-test("a folder first claimed late in a long turn still gets changes from before the claim, and a folder read once goes on from where that read stood", async () => {
-  // Segments of 25 ms, so the turn's folders are read while it runs.
-  const world = await footprintWorld({ segmentMs: 25 })
-  const { clock, fs, events, tracker, reader, mark } = world
+test("a folder first claimed late in a long turn still gets changes from before the claim, in one walk at the turn's end", async () => {
+  const world = await footprintWorld()
+  const { clock, fs, tracker, reader, mark } = world
   try {
-    fs.write("/h/one/seed.txt", "x")
+    fs.write("/h/late/seed.txt", "x")
     clock.advance(1_000)
     reader.activity(mark("T1", { kind: "turn", id: "t1", edge: "start", cwd: "/h/one" }))
     fs.write("/h/one/a1.txt", "x")
-    // Written in a folder the turn has not claimed yet.
     fs.write("/h/late/b0.txt", "x")
-    while (!events.reads.length) await new Promise((done) => setTimeout(done, 5))
-    await reader.settled()
-    assert.ok(events.reads.every((read) => read.root === "/h/one"), "only the claimed folder is read so far")
+    clock.advance(3_600_000)
     reader.activity(mark("T1", { kind: "call", id: "c1", edge: "start", turn: "t1", cwd: "/h/late" }))
-    fs.write("/h/one/a2.txt", "x")
     fs.write("/h/late/b1.txt", "x")
-    clock.advance(1_000)
+    await reader.settled()
+    assert.deepEqual(fs.walked, [], "nothing is read while the turn runs")
     reader.activity(mark("T1", { kind: "turn", id: "t1", edge: "end" }))
     await reader.settled()
-    assert.deepEqual(tracker.footprint("T1").map((entry) => entry.path).sort(), ["/h/late/b0.txt", "/h/late/b1.txt", "/h/one/a1.txt", "/h/one/a2.txt"])
-    const of = (root: string) => events.reads.filter((read) => read.root === root).map((read) => Number(read.mark))
-    const [started] = of("/h/one")
-    assert.equal(of("/h/late")[0], started, "the late folder is read from the turn's start")
-    assert.ok(of("/h/one").at(-1)! > started!, "the first folder's last read starts after its first")
-    assert.deepEqual(of("/h/one"), [...of("/h/one")].sort((a, b) => a - b), "and never goes back")
+    assert.deepEqual(tracker.footprint("T1").map((entry) => entry.path).sort(), ["/h/late/b0.txt", "/h/late/b1.txt", "/h/one/a1.txt"])
+    assert.deepEqual(fs.walked, ["/h/late", "/h/one"])
     assert.equal(tracker.footprintTurns("T1")[0]?.complete, true)
   } finally {
     await world.close()
   }
 })
 
-test("a history read that fails, or one that lost events, says the footprint is incomplete", async () => {
+test("a system folder, an installed app, a cache and a folder only mentioned are never walked, though a file named in one is kept", async () => {
   const world = await footprintWorld()
-  const { clock, fs, events, tracker, reader, mark } = world
+  const { clock, fs, tracker, reader, mark } = world
   try {
-    fs.write("/h/scratch/seed.txt", "x")
     clock.advance(1_000)
-    events.broken.add("/h/scratch")
-    reader.activity(mark("T1", { kind: "turn", id: "t1", edge: "start", cwd: "/h/scratch" }))
-    fs.write("/h/scratch/out.txt", "x")
+    reader.activity(mark("T1", { kind: "turn", id: "t1", edge: "start" }))
+    reader.activity(mark("T1", {
+      kind: "call", id: "c1", edge: "start", turn: "t1",
+      named: ["/opt/tools", "/Applications/Example.app", "/h/Library/Caches/tool", "/h/site/node_modules", "/opt/tools/etc/mine.conf", "/h/site"], mentioned: ["/h/listed"],
+    }))
+    // A server the machine runs writes in a folder the turn listed.
+    fs.write("/opt/tools/var/db/base/1", "x")
+    fs.write("/opt/tools/etc/mine.conf", "x")
+    fs.write("/Applications/Example.app/Contents/x", "x")
+    fs.write("/h/Library/Caches/tool/x", "x")
+    fs.write("/h/site/node_modules/dep/index.js", "x")
+    fs.write("/h/site/page.html", "x")
+    fs.write("/h/listed/x", "x")
+    clock.advance(1_000)
     reader.activity(mark("T1", { kind: "turn", id: "t1", edge: "end" }))
     await reader.settled()
-    assert.equal(events.reads.length, 1, "the history was asked")
-    assert.equal(tracker.footprintTurns("T1").find((item) => item.turn === "t1")?.complete, false)
+    assert.deepEqual(fs.walked, ["/h/site"])
+    assert.deepEqual(tracker.footprint("T1").map((entry) => entry.path).sort(), ["/h/site/page.html", "/opt/tools/etc/mine.conf"])
+  } finally {
+    await world.close()
+  }
+})
+
+test("a folder that can't be walked, or one past what a turn looks at, says the footprint is incomplete", async () => {
+  const world = await footprintWorld()
+  const { clock, fs, tracker, reader, mark } = world
+  const turn = async (id: string, change: () => void) => {
+    clock.advance(1_000)
+    reader.activity(mark("T1", { kind: "turn", id, edge: "start", cwd: "/h/scratch" }))
+    change()
+    reader.activity(mark("T1", { kind: "turn", id, edge: "end" }))
+    await reader.settled()
+    return tracker.footprintTurns("T1").find((item) => item.turn === id)?.complete
+  }
+  try {
+    fs.broken.add("/h/scratch")
+    assert.equal(await turn("t1", () => fs.write("/h/scratch/out.txt", "x")), false)
     assert.deepEqual(tracker.footprint("T1"), [])
-
-    // Events dropped mid-turn: the history answers, and says it lost some.
-    events.broken.clear()
-    clock.advance(1_000)
-    reader.activity(mark("T1", { kind: "turn", id: "t2", edge: "start", cwd: "/h/scratch" }))
-    events.drop()
-    fs.write("/h/scratch/lost.txt", "x")
-    events.restore()
-    reader.activity(mark("T1", { kind: "turn", id: "t2", edge: "end" }))
-    await reader.settled()
-    assert.equal(tracker.footprintTurns("T1").find((item) => item.turn === "t2")?.complete, false)
-
-    // A turn after, with nothing lost, is whole again.
-    clock.advance(1_000)
-    reader.activity(mark("T1", { kind: "turn", id: "t3", edge: "start", cwd: "/h/scratch" }))
-    fs.write("/h/scratch/whole.txt", "x")
-    reader.activity(mark("T1", { kind: "turn", id: "t3", edge: "end" }))
-    await reader.settled()
-    assert.equal(tracker.footprintTurns("T1").find((item) => item.turn === "t3")?.complete, true)
+    fs.broken.clear()
+    assert.equal(await turn("t2", () => fs.write("/h/scratch/whole.txt", "x")), true)
+    for (let index = 0; index < 20_001; index++) fs.write(`/h/scratch/f${index}`, "x")
+    assert.equal(await turn("t3", () => {}), false)
   } finally {
     await world.close()
   }
@@ -435,7 +427,7 @@ test("another app's container is never stat-ed or read, even when a call named i
     reader.activity(mark("T1", { kind: "call", id: "c1", edge: "end", turn: "t1" }))
     reader.activity(mark("T1", { kind: "turn", id: "t1", edge: "end" }))
     await reader.settled()
-    // A container is no claim: nothing under it is read from the history, so nothing is decided.
+    // A container is no claim: nothing under it is walked, so nothing is decided.
     for (const path of [chat, notes, read1]) assert.equal(described(verdicts.get(path)), "not read")
     assert.ok(touched.includes("/h/work/app/a.ts"), "the stats were heard")
     assert.deepEqual(touched.filter((path) => /\/library\//i.test(path)), [])
@@ -447,7 +439,7 @@ test("another app's container is never stat-ed or read, even when a call named i
 
 test("another app's folder in a temporary folder is never claimed, stat-ed or read, though a command listed it", async () => {
   const world = await footprintWorld()
-  const { fs, events, tracker, reader, verdicts, mark, readRoots } = world
+  const { fs, tracker, reader, verdicts, mark } = world
   const touched: string[] = []
   const stat = fs.stat.bind(fs)
   fs.stat = async (path) => (touched.push(path), stat(path))
@@ -456,17 +448,16 @@ test("another app's folder in a temporary folder is never claimed, stat-ed or re
     const update = "/private/tmp/com.electron.example-notes.ShipIt.Q1w2E3/Example Notes.app/Contents/Resources/app.asar"
     reader.activity(mark("T1", { kind: "turn", id: "t1", edge: "start", cwd: "/h/work/app" }))
     await reader.settled()
-    reader.activity(mark("T1", { kind: "call", id: "c1", edge: "start", turn: "t1", mentioned: ["/private/tmp/com.electron.example-notes.ShipIt.Q1w2E3", "/private/tmp/build-1"] }))
+    reader.activity(mark("T1", { kind: "call", id: "c1", edge: "start", turn: "t1", named: ["/private/tmp/build-1"], mentioned: ["/private/tmp/com.electron.example-notes.ShipIt.Q1w2E3"] }))
     fs.write(update, "an update another app staged")
     fs.write("/private/tmp/build-1/out.txt", "the turn's own output")
     reader.activity(mark("T1", { kind: "call", id: "c1", edge: "end", turn: "t1" }))
     reader.activity(mark("T1", { kind: "turn", id: "t1", edge: "end" }))
     await reader.settled()
     assert.deepEqual(touched.filter((path) => path.includes("ShipIt")), [], "another app's folder is never stat-ed")
-    assert.deepEqual(readRoots().filter((path) => path.includes("ShipIt")), [], "nor its history read")
+    assert.deepEqual(fs.walked, ["/private/tmp/build-1"], "nor walked")
     assert.equal(described(verdicts.get(update)), "not read")
     assert.deepEqual(tracker.footprint("T1").map((entry) => entry.path), ["/private/tmp/build-1/out.txt"])
-    assert.ok(events.reads.length > 0)
   } finally {
     await world.close()
   }
@@ -503,7 +494,7 @@ test("another app's temporary folder is one named by its bundle id, right under 
   assert.equal(otherAppsTemporary("/h/com.example.app/x", roots), undefined)
 })
 
-test("a path a call names through a link is the path the history reports", async () => {
+test("a path a call names through a link is kept by the one name it has", async () => {
   const clock = new FakeClock()
   const events = new FakeEventSource()
   const fs = new FakeFileSystem(clock, events)
@@ -524,33 +515,6 @@ test("a path a call names through a link is the path the history reports", async
     assert.equal(described(verdicts.get("/private/tmp/out.txt")), "kept named")
     assert.equal(described(verdicts.get("/private/tmp/scratch/build.log")), "kept cwd")
     assert.deepEqual(tracker.footprint("T1").map((entry) => entry.path).sort(), ["/private/tmp/out.txt", "/private/tmp/scratch/build.log"])
-  } finally {
-    await tracker.close()
-    removeScratch(storage)
-  }
-})
-
-test("where the platform names writers, a Thread's own process keeps a path no call named, in a folder the turn claimed", async () => {
-  const clock = new FakeClock()
-  const events = new FakeEventSource()
-  const fs = new FakeFileSystem(clock, events)
-  const storage = mkdtempSync(join(tmpdir(), "mako-footprint-test-"))
-  const verdicts = new Map<string, PathVerdict>()
-  const tracker = await LaptopTracker.open(
-    { fs, events, clock, storage, device: "test", processes: { session: (pid) => (pid === 7 ? "S1" : undefined) } },
-    { footprint: { home: HOME, roots: ROOTS, stores: () => [], explain: (_turn, path, verdict) => verdicts.set(path, verdict) } },
-  )
-  try {
-    const turn = { thread: "T1", session: "S1" }
-    tracker.activity({ ...turn, kind: "turn", id: "t1", edge: "start", at: clock.now(), cwd: "/h/.config" })
-    fs.write("/h/.config/mine.json", "{}")
-    events.changed("/h/.config/mine.json", 7)
-    fs.write("/h/.config/theirs.json", "{}")
-    events.changed("/h/.config/theirs.json", 9)
-    tracker.activity({ ...turn, kind: "turn", id: "t1", edge: "end", at: clock.now() })
-    await tracker.settled()
-    assert.equal(described(verdicts.get("/h/.config/mine.json")), "kept writer")
-    assert.equal(described(verdicts.get("/h/.config/theirs.json")), "out other-writer")
   } finally {
     await tracker.close()
     removeScratch(storage)

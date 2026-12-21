@@ -7,9 +7,8 @@ import { folderOf, insideOf, separatorOf } from "../base/path-style.js"
  * A turn's footprint: what it changed outside every tracked root, and why
  * each path is the Thread's. A path is kept only on the turn's own word: one
  * its calls named, one its commands' output mentioned, or one in a folder it
- * named or ran in (or, where the platform names writers, one its processes
- * wrote). The reader reads the system's history only under those claims, so
- * the rest of a busy Mac's churn never reaches the rules. Each path that
+ * named or ran in. The reader looks only under those claims, so the rest of
+ * a busy Mac's churn never reaches the rules. Each path that
  * does is put through them in a fixed order and the first that decides says
  * why: kept with a basis, or left out by a rule. What no rule explains is
  * `window`: linked to the turn only by when it changed, which the reader
@@ -23,8 +22,6 @@ export const EXCLUSION_RULES = [
   "tracked",
   /** A harness's own store or Mako's data. */
   "store",
-  /** The platform named the writer, and it isn't one of the Thread's processes. */
-  "other-writer",
   /** A lock, a database journal or a temporary copy beside a file. */
   "bookkeeping",
   /** In the folder of another session that was active during the turn, or under another session's id. */
@@ -37,6 +34,8 @@ export const EXCLUSION_RULES = [
   "baseline",
   "gone",
   "capped",
+  /** In summaries saved while a platform's word on who wrote a path was read. */
+  "other-writer",
   /** Under a claim, yet no rule ties it to the turn: counted, never kept. */
   "unclaimed",
 ] as const
@@ -71,9 +70,6 @@ export interface FootprintInput {
   others: ReadonlySet<string>
   /** Other sessions' native ids, lowercase, with whose they are: a tool filing things under a session's id writes for that session. */
   sessions?: ReadonlyMap<string, string>
-  /** Which processes wrote each path, where the platform says; `ours` says whether one is the Thread's. */
-  writers?: ReadonlyMap<string, readonly number[]>
-  ours?(pid: number): boolean
 }
 
 export type Classified =
@@ -208,11 +204,6 @@ export class FolderRules {
 export function classify(path: string, input: FootprintInput, rules: FolderRules = new FolderRules(input.folders)): Classified {
   const folder = rules.find(path)
   if (folder?.rule === "tracked" || folder?.rule === "store") return { path, kept: false, rule: folder.rule, group: folder.folder, why: folder.why }
-  const writers = input.writers?.get(path)
-  if (writers?.length && input.ours) {
-    if (writers.some((pid) => input.ours!(pid))) return { path, kept: true, basis: "writer", access: "write" }
-    return { path, kept: false, rule: "other-writer", group: parent(path), why: `written by process ${writers[0]}` }
-  }
   if (input.turn.named.has(path)) return { path, kept: true, basis: "named", access: "write" }
   if (input.turn.mentioned.has(path)) return { path, kept: true, basis: "output", access: "write" }
   if (BOOKKEEPING.test(path.slice(path.lastIndexOf(separatorOf(path)) + 1))) return { path, kept: false, rule: "bookkeeping", group: parent(path) }
@@ -273,14 +264,14 @@ export class Exclusions {
 
 const ExcludedGroupSchema = z.lazy(() => z.object({ rule: z.enum(EXCLUSION_RULES), folder: z.string(), count: z.number(), why: z.string().optional() }))
 
-/** One turn's footprint as read: the window, what the history returned under its claims, what was kept and what each rule left out. */
+/** One turn's footprint as read: the window, what changed under its claims, what was kept and what each rule left out. */
 export const FootprintTurnSchema = z.lazy(() => z.object({
   thread: z.string(),
   session: z.string(),
   turn: z.string().optional(),
   start: z.number(),
   end: z.number(),
-  /** Paths the history returned, and those the reader left out under checkouts and stores inside a claim folder. */
+  /** Paths that changed, and the checkouts and stores left out inside a claim folder; older summaries count the paths under them. */
   read: z.number(),
   ignored: z.number(),
   complete: z.boolean(),
@@ -291,7 +282,7 @@ export const FootprintTurnSchema = z.lazy(() => z.object({
   excluded: z.record(z.string(), z.number()),
   /** The biggest groups of excluded paths, by rule and folder. */
   groups: z.array(ExcludedGroupSchema),
-  /** Milliseconds: the history read (in the reader, off the host's thread) and the rules, stats and writes on it. */
+  /** Milliseconds: the look for changed files, and the rules, stats and writes on it. */
   ms: z.object({ read: z.number(), classify: z.number() }),
 }))
 export type FootprintTurn = z.infer<typeof FootprintTurnSchema>
