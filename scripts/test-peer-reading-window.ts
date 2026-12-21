@@ -1251,6 +1251,64 @@ for (const pages of [1, 2, 4]) test(`all 58 overflow Fins finish during parent r
   assert.ok(index.get(root.account, row, first.thread))
 })
 
+// One Thread listed a hundred Fins and had 86 more. Each minute it worked, its listing
+// carried a new activity time, and every one of the 86 finished copies was read again.
+test("a working parent's listings never send its finished overflow Fins again", async t => {
+  const advance = clock(t)
+  const path = folder(t)
+  const owner = new LiveHistoryReader()
+  const root = listed()
+  const at = new Date().toISOString()
+  const children = Array.from({ length: 186 }, listed)
+  const agents = finAgents(children).map(agent => ({ ...agent, startedAt: Date.now(), observedAt: Date.now() }))
+  const roster = peerSnapshot(root, owner.capture({ ...snapshot(root), nativeAgents: { limited: false, agents } }))!.roster!
+  const fins = children.slice(0, 100).map(child => ({
+    thread: child.thread, name: "Fin", startedAt: at, harness: child.harness, state: { kind: "idle" as const },
+  }))
+  let row: ListedSession = {
+    thread: root.thread, session: root.session, conversation: root.conversation, harness: root.harness,
+    createdAt: at, activityAt: at, listedAt: at, generation: 1, displayRevision: 1, state: "working",
+    runsOn: { kind: "device", deviceId: root.device }, fins,
+  }
+  const calls = { heads: 0, earlier: 0, bytes: 0 }
+  const cache = open(t, path, {
+    authorized: () => true,
+    read: async (key, input) => {
+      calls[input.kind === "snapshot" ? "heads" : "earlier"]++
+      const frame = await owner.read(key.conversation, input, async () => snapshot({ ...root, ...key }, PAGE_ITEMS + 1))
+      calls.bytes += Buffer.byteLength(frame.data)
+      return frame
+    },
+  })
+  const removed: string[] = []
+  const index = new PeerFinIndex(() => {}, () => {}, {
+    update: key => cache.update(key), suspend: key => cache.suspend(key),
+    remove: key => { removed.push(key.thread); cache.remove(key) },
+  })
+  index.record(root.account, row, roster, true)
+  for (let i = 0; i < 400; i++) await advance(500)
+  const first = { ...calls }
+  assert.deepEqual([first.heads, first.earlier], [186, 186])
+  for (let minute = 1; minute <= 10; minute++) {
+    const now = new Date().toISOString()
+    row = { ...row, listedAt: now, activityAt: now, changedAt: now, displayRevision: minute + 1,
+      state: minute % 3 ? "working" : "idle", title: "Step " + minute,
+      // A listed Fin takes up work or settles, which also moves it within the list.
+      fins: minute % 4 ? fins : [{ ...fins[1]!, state: { kind: "working" } }, fins[0]!, ...fins.slice(2)] }
+    index.reconcile(root.account, () => row, () => true)
+    assert.equal(index.get(root.account, row, children[100]!.thread), undefined)
+    index.record(root.account, row, roster, true)
+    for (let i = 0; i < 120; i++) await advance(500)
+  }
+  t.diagnostic(JSON.stringify({ first, again: { heads: calls.heads - first.heads, earlier: calls.earlier - first.earlier, bytes: calls.bytes - first.bytes } }))
+  const overflow = new Set(children.slice(100).map(child => child.thread))
+  assert.deepEqual(removed.filter(thread => overflow.has(thread)), [])
+  // Only the listed Fin whose own state moved is checked again.
+  assert.ok(calls.heads - first.heads <= 4, `${calls.heads - first.heads} heads`)
+  assert.equal(calls.earlier, first.earlier)
+  assert.ok(index.get(root.account, row, children.at(-1)!.thread))
+})
+
 test("large pages stay paced and pass the old byte ceiling", async (t) => {
   const advance = clock(t)
   const path = folder(t)

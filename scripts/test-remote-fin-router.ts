@@ -570,7 +570,7 @@ test("verified work and waits survive a week without making old or settled Fins 
   assert.ok(d.updates.every((row) => row.activity === old))
 })
 
-for (const change of ["clock", "display revision"]) test(`a new ${change} suspends overflow identities until fresh proof of unchanged work and placement`, t => {
+for (const change of ["clock", "display revision", "activity", "listed Fin"]) test(`a new ${change} suspends overflow identities until fresh proof of unchanged work and placement`, t => {
   t.mock.timers.enable({ apis: ["Date"], now: 1_800_000_000_000 })
   const at = new Date().toISOString()
   const agents = finsAsChildren(Array.from({ length: 103 }, (_, i) => ({
@@ -580,7 +580,12 @@ for (const change of ["clock", "display revision"]) test(`a new ${change} suspen
     thread: randomUUID(), session: randomUUID(), conversation: randomUUID(), harness: "codex", state: "idle",
     createdAt: at, activityAt: at, listedAt: at, generation: 1, runsOn: { kind: "device", deviceId: randomUUID() }, fins: listedFins(agents),
   }
-  const next = change === "clock" ? { ...row, listedAt: new Date(Date.now() + 1).toISOString() } : { ...row, displayRevision: 2 }
+  const later = new Date(Date.now() + 1).toISOString()
+  const [head, ...others] = row.fins!
+  const next: ListedSession = change === "clock" ? { ...row, listedAt: later } : change === "display revision" ? { ...row, displayRevision: 2 }
+    : change === "activity" ? { ...row, listedAt: later, activityAt: later, changedAt: later, state: "working", displayRevision: 2 }
+    // Work moves a Fin within the listed hundred.
+    : { ...row, listedAt: later, fins: [...others, { ...head!, state: { kind: "working" } }] }
   const roster = agents.map(({ child }) => finLocation(row, agents, child.thread)!)
   const paused: string[] = []
   const retired: string[] = []
@@ -620,6 +625,12 @@ for (const change of ["clock", "display revision"]) test(`a new ${change} suspen
   gone.record("account", next, roster.slice(0, -1), true)
   assert.equal(gone.get("account", next, last), undefined)
   assert.deepEqual(retired, [last])
+  retired.length = 0
+  // With room to spare the listing names every Fin, so the ones it omits have gone.
+  const shorter = restore()
+  shorter.reconcile("account", () => ({ ...next, fins: next.fins!.slice(0, -1) }), () => false)
+  assert.equal([...shorter.suspended()].length, 0)
+  assert.ok(agents.slice(-3).every(agent => retired.includes(agent.child.thread)))
   retired.length = 0
   const revoked = restore()
   revoked.reconcile(undefined, () => undefined, () => false)

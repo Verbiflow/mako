@@ -254,13 +254,19 @@ path. An independent listing, withdrawal, move, conflict or refusal retires depe
 routes and their open copies. A refusal during a nested read can concern any hop, so
 the viewer retires that direct branch.
 
-A change to the listing time or the parent’s display revision suspends Fins beyond the first
-hundred. The desktop immediately closes their views, cancels pending reads and withholds their
-history and outputs, even across restart. If only those fields changed, an unexpired copy can
-wait on disk. A fresh complete parent roster must confirm the same placement, membership and
-unchanged idle work before the desktop can reuse it. An older or incomplete answer cannot
-release it. A withdrawal, conflicting placement, changed work or lost grant retires the old
-copy. Reconfirmation never extends the original activity time.
+A listing holds at most a hundred Fins. Any change to a full one suspends the Fins beyond them:
+the listing time, the parent’s display revision, its activity or state, or a listed Fin that
+starts or settles. The desktop immediately closes their views, cancels pending reads and withholds
+their history and outputs, even across restart. An unexpired copy waits on disk. A fresh complete
+parent roster must confirm the same placement and unchanged idle work for that Fin before the
+desktop can reuse its copy. An older or incomplete answer cannot release it. A withdrawal,
+conflicting placement, changed work or lost grant retires the old copy. A listing with fewer than
+a hundred names every Fin, so one it omits is withdrawn at once. Reconfirmation never extends the
+original activity time.
+
+Before this, only a change to the listing time or display revision kept the copies. A working
+parent also sends a new activity time each minute, so every listing deleted them. One Thread with
+186 Fins had its 86 finished ones read again from the start each minute, about 26 MB a time.
 
 While suspended, an idle Fin with no children can keep its next page cursor in memory, off
 the read queue. After confirmation it keeps its place in the rotation and can continue from
