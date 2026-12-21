@@ -501,6 +501,10 @@ applies only to the attempt shown when the press began. If its device is unreach
 Mako keeps one pending stop across restarts. Further attempts leave that record
 unchanged until the device answers.
 
+A Fin that was stopped can't report: `agents_report` refuses it (`stale-owner`) on the Fin's own device,
+and nothing of the report is kept or sent. A report it made before the stop is still sent. One that
+finished isn't stopped, and its new report opens it again.
+
 When a local supervisor finishes, the nearest surviving Thread sees its helpers' unanswered
 decisions at the next prompt. Use the helper's exact Thread ID as `to` and the report ID as
 `ask` with `agents_answer`. The same question appears under the original Fin in the Inbox.
