@@ -1,6 +1,8 @@
+import { win32 } from "node:path"
 import { hostCommand } from "./host-command.js"
 import { windowsPowerShell } from "./system-tools.js"
 import { windowsHelper, windowsHelperLines } from "./windows-helper.js"
+import { windowsProcessRows } from "./windows-machine.js"
 
 /** A process Windows runs, and when it started (0 where Windows doesn't say). */
 interface WindowsProcess {
@@ -9,12 +11,19 @@ interface WindowsProcess {
 }
 
 /**
- * The processes running as any of `names` (`codex.exe`), matched whole and without case as Windows matches them: one
- * CIM query of `Win32_Process`. Throws when the answer isn't whole, so no caller reads part of it as all of it.
+ * The processes running as any of `names` (`codex.exe`), matched whole and without case as Windows matches them: from
+ * the host's own reader, or without one by a CIM query of `Win32_Process`, which costs a PowerShell. Throws when the
+ * answer isn't whole, so no caller reads part of it as all of it.
  */
 export async function windowsProcessesNamed(names: readonly string[], signal: AbortSignal): Promise<WindowsProcess[]> {
   if (!names.length) return []
   if (names.some((name) => !/^[\w.-]+$/.test(name))) throw new Error("A process name the query can't hold")
+  const rows = await windowsProcessRows()
+  signal.throwIfAborted()
+  if (rows) {
+    const wanted = new Set(names.map((name) => name.toLowerCase()))
+    return rows.flatMap(({ pid, startedMs, executable }) => wanted.has(win32.basename(executable).toLowerCase()) ? [{ pid, startedMs }] : [])
+  }
   const filter = names.map((name) => `Name='${name}'`).join(" OR ")
   const script = [
     "$ErrorActionPreference = 'Stop'",

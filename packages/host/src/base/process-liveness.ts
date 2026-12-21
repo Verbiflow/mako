@@ -5,6 +5,7 @@ import { readFile, readlink, realpath } from "node:fs/promises"
 import { basename, isAbsolute } from "node:path"
 import { onLinux, onMac, onWindows } from "./platform.js"
 import { windowsPowerShell } from "./system-tools.js"
+import { windowsProcessRows } from "./windows-machine.js"
 
 const run = hostCommand
 const START_TOLERANCE_MS = 30_000
@@ -23,11 +24,13 @@ const USER_HZ = 100
  * When `pid` started, to the second, as `ps -o lstart` reports it: on Linux
  * read from /proc as ps itself computes it (boot time plus the process's
  * start in ticks, truncated to seconds), which spares the host a child
- * process on each launch and liveness check.
+ * process on each launch and liveness check. `fresh` is for Windows, whose
+ * reading may be up to a second old (`windowsProcess`).
  */
 export async function processStartedAt(
   pid: number,
-  signal: AbortSignal
+  signal: AbortSignal,
+  fresh = false
 ): Promise<number> {
   if (onLinux()) {
     const [stat, system] = await Promise.all([readFile(`/proc/${pid}/stat`, { encoding: "utf8", signal }), readFile("/proc/stat", { encoding: "utf8", signal })])
@@ -38,7 +41,7 @@ export async function processStartedAt(
       throw new Error("Process start time is unreadable")
     return (bootSeconds + Math.floor(ticks / USER_HZ)) * 1_000
   }
-  if (onWindows()) return (await windowsProcess(pid, signal)).startedAt
+  if (onWindows()) return (await windowsProcess(pid, signal, fresh)).startedAt
   // Batched with every other pid asked about this turn, in the host's probe child.
   const probes = hostStopping()?.probes
   if (probes) return probes.startedAt(pid, signal)
@@ -73,12 +76,29 @@ async function processExecutables(
   throw new Error("Process executable identity is unavailable on this platform")
 }
 
+/** A process on Windows: when it started, and its program by its whole path, empty where that can't be read. */
+interface WindowsIdentity {
+  startedAt: number
+  executable: string
+}
+
 /**
  * A process's start and executable on Windows, which has no `/proc`, `ps` or `lsof`: read together, in one look, from
- * CIM's `Win32_Process` through Windows PowerShell, which every Windows has. A start of 0 or no executable (another
- * account's process, or a protected one) is unreadable.
+ * the host's reader (`windowsProcessRows`), whose one list answers every pid asked about in a second. A PowerShell each
+ * was a third of a second of processor time, and a host with three Claude sessions open started one for each about
+ * every ten seconds. Outside a host, or without its helper, CIM's `Win32_Process` through Windows PowerShell says the same.
+ * `fresh` never takes a list from before the ask, for a caller about to end the process or to record it.
  */
-async function windowsProcess(pid: number, signal: AbortSignal): Promise<{ startedAt: number; executable: string }> {
+async function windowsProcess(pid: number, signal: AbortSignal, fresh = false): Promise<WindowsIdentity> {
+  let rows = await windowsProcessRows(fresh)
+  // One missing from a list a moment old may have started since.
+  if (rows && !fresh && !rows.some((row) => row.pid === pid)) rows = await windowsProcessRows(true)
+  signal.throwIfAborted()
+  if (rows) {
+    const row = rows.find((candidate) => candidate.pid === pid)
+    if (!row || row.startedMs <= 0) throw new Error("Process start time is unreadable")
+    return { startedAt: row.startedMs, executable: isAbsolute(row.executable) ? row.executable : "" }
+  }
   const script = `$p = Get-CimInstance Win32_Process -Filter "ProcessId=${Math.trunc(pid)}"; if ($p) { [Console]::Out.Write([string]([DateTimeOffset]$p.CreationDate).ToUnixTimeMilliseconds() + "|" + $p.ExecutablePath) }`
   const { stdout } = await run(windowsPowerShell(), ["-NoProfile", "-NonInteractive", "-Command", script], { maxBuffer: 16_384, timeout: 10_000, signal, windowsHide: true })
   const cut = stdout.indexOf("|")
@@ -104,7 +124,7 @@ export async function isLaunchedProgram(child: ChildProcess, pid: number, signal
 export async function observeProcessIdentity(pid: number, signal: AbortSignal) {
   if (onWindows()) {
     // One look reads both, so no recycled pid can come between them.
-    const { startedAt, executable } = await windowsProcess(pid, signal)
+    const { startedAt, executable } = await windowsProcess(pid, signal, true)
     if (!executable) throw new Error("Process executable identity is not ready")
     return { startedAt, executable: await realpath(executable).catch(() => executable) }
   }

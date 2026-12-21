@@ -36,11 +36,12 @@ const PC: WindowsMemory = { availableBytes: 14 * GB, physicalBytes: 32 * GB, com
   assert.deepEqual(parseWindowsMemory(["memory 100 200 300 400"]), { availableBytes: 100, physicalBytes: 200, commitAvailableBytes: 300, commitLimitBytes: 400 })
   for (const said of [undefined, [], ["failed memory 5"], ["memory 1 2 3"], ["memory 0 0 0 0"]]) assert.equal(parseWindowsMemory(said), undefined)
   const started = Date.UTC(2026, 11, 21)
-  const lines = [`process 40 4 2048 4096 25000000 ${(started + 11_644_473_600_000) * 1e4} C:\\Program Files\\a b.exe --x "y z"`, `process 8 0 0 0 0 0 `, "done"]
+  const lines = [`process 40 4 2048 4096 25000000 ${(started + 11_644_473_600_000) * 1e4} C:\\Program Files\\a b.exe\t"C:\\Program Files\\a b.exe" --x "y z"`, `process 8 0 0 0 0 0 Registry\tRegistry`, "done"]
   const rows = parseWindowsProcesses(lines)!
-  assert.deepEqual(rows[0], { pid: 40, ppid: 4, workingSetBytes: 2048, privateBytes: 4096, cpuSeconds: 2.5, startedMs: started, command: 'C:\\Program Files\\a b.exe --x "y z"' })
+  assert.deepEqual(rows[0], { pid: 40, ppid: 4, workingSetBytes: 2048, privateBytes: 4096, cpuSeconds: 2.5, startedMs: started, executable: "C:\\Program Files\\a b.exe", command: '"C:\\Program Files\\a b.exe" --x "y z"' })
   assert.equal(rows.length, 2, "a process Windows won't describe is still listed")
   assert.equal(parseWindowsProcesses(lines.slice(0, -1)), undefined, "a list cut short is none")
+  assert.equal(parseWindowsProcesses(["process 40 4 2048 4096 25000000 0 no tab", "done"]), undefined, "nor is one with a line it can't read")
   assert.equal(parseWindowsProcesses(["failed processes 5"]), undefined)
   assert.deepEqual(windowsTable(rows, started + 10_000)[0], { pid: 40, ppid: 4, rssKb: 2, cpuPercent: 25, cpuSeconds: 2.5, command: rows[0]!.command })
 }
@@ -91,6 +92,7 @@ async function readMachine() {
   const listed = performance.now() - at
   assert.ok(rows, "the helper lists the processes")
   assert.ok(rows.some((row) => row.pid === process.pid && row.ppid === process.ppid), "it lists this process under its parent")
+  assert.equal(rows.find((row) => row.pid === process.pid)!.executable.toLowerCase(), process.execPath.toLowerCase(), "and its program by its whole path")
   assert.equal(rows.filter((row) => row.ppid === process.pid && row.command.endsWith(" machine")).length, 1, "one helper has answered every reading")
   // A child holding 300 MB reads as holding it, by the table and by its footprint.
   const holder = spawn(process.execPath, ["-e", "const b = Buffer.alloc(300 * 1024 ** 2, 1); console.log('held'); setInterval(() => b[0]++, 1000)"], { stdio: ["ignore", "pipe", "ignore"] })

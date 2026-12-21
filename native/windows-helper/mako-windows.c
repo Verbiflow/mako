@@ -595,11 +595,18 @@ static void job_children(Row *rows, size_t count, DWORD helper) {
   HeapFree(GetProcessHeap(), 0, members);
 }
 
-/** A process's command line on one line, or its image's name where Windows won't say it to this user. */
+/**
+ * A process's program by its whole path, a tab, and its command line on one line. Where Windows won't say one to this
+ * user, its image's name stands in, which names no folder.
+ */
 static void print_command(QueryProcess query, const Row *row) {
   static BYTE buffer[64 * 1024 + 16];
+  static wchar_t path[32768];
   HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, row->pid);
   ULONG size = 0;
+  DWORD named = 32768;
+  if (process && QueryFullProcessImageNameW(process, 0, path, &named)) wprintf(L"%.*ls\t", (int)named, path);
+  else wprintf(L"%.*ls\t", (int)(row->entry->image.length / sizeof(wchar_t)), row->entry->image.text ? row->entry->image.text : L"");
   if (process) {
     LONG status = query ? query(process, PROCESS_COMMAND_LINE_CLASS, buffer, sizeof(buffer) - sizeof(wchar_t), &size) : -1;
     CloseHandle(process);

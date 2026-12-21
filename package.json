@@ -505,6 +505,7 @@
     "test:steer-harness-turn": "tsx --tsconfig tsconfig.scripts.json scripts/test-steer-harness-turn.ts",
     "test:memory-hold": "tsx scripts/test-memory-hold.ts",
     "test:windows-machine": "tsx scripts/test-windows-machine.ts",
+    "test:windows-starts": "tsx scripts/test-windows-starts.ts",
     "test:windows-priority": "tsx scripts/test-windows-priority.ts",
     "test:codex-gate:live": "tsx scripts/test-codex-gate-live.ts",
     "test:native-calls": "tsx scripts/test-native-calls.ts && tsx scripts/test-powershell-calls.ts && tsx scripts/test-cursor-shell-folder.ts",

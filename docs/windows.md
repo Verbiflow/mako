@@ -101,7 +101,7 @@ measured there, a lower one for agents gained nothing
 **Memory.** Windows refuses an allocation once the commit charge (memory and
 page files together) reaches its limit, however much memory is free, so both
 are read. `mako-windows machine` stays up while the host reads the
-machine, and for 30 s after, and answers a line for a line: a memory reading takes under 0.1 ms and the whole
+machine, and for 45 s after, and answers a line for a line: a memory reading takes under 0.1 ms and the whole
 process list about 15 ms (`base/windows-machine.ts`). Memory reads short with
 less than a sixth of either left and critically short with less than a twelfth
 (`windowsMemoryPressure`). With that, fewer Fins start, idle providers are let
@@ -117,8 +117,19 @@ holds one call and refuses two, one of which then runs with the override the
 refusal gave. Until 2026-12-21 no Codex call on Windows
 reached Mako's gate.
 
-`npm run test:windows-machine` and `npm run test:windows-priority` ask the real
-helper when run on Windows.
+**What a look starts.** Which sessions other programs hold open is looked at
+every few seconds while any is, and each look checks that the process a session
+names is still the one that opened it. That reads the same `mako-windows machine`,
+once for every session (`processStartedAt`, `windowsProcessesNamed`). Until
+2026-12-21 it started a PowerShell for each session at each look: 20 a minute
+on a host nobody was using, with three sessions open, at a third of a second of
+processor time each. A PowerShell still answers what is read once for an event,
+never on a timer: an OpenCode server's launch, Antigravity's running
+folders, what holds a control registration, the port an app listens on and an
+app's processes.
+
+`npm run test:windows-machine`, `npm run test:windows-starts` and
+`npm run test:windows-priority` ask the real helper when run on Windows.
 
 ## Session files
 
