@@ -5,18 +5,18 @@ import { notSaved } from "@/lib/quiet-retry"
 import { targetLine } from "./agent-reads"
 import { FinRules } from "./fin-rules"
 import { RoleRules } from "./role-rules"
-import { AlertCircleIcon, CheckIcon, ChevronDownIcon, MinusIcon, PlusIcon, ZapIcon } from "lucide-react"
+import { AlertCircleIcon, CheckIcon, ChevronDownIcon, ZapIcon } from "lucide-react"
 import type { ResolvedSetting, SessionSettings } from "@mako/sessions/settings"
-import { CLOUD_SPEND_DEFAULT_CENTS, cloudWords, FIN_CEILING, FIN_CEILING_MAX, FIN_LIMIT, FIN_LIMIT_MAX, finTuningLine, finTuningWords, resolveFinTuning, type FinTuningSource } from "@mako/host/contracts/fin-tuning"
+import { CLOUD_SPEND_DEFAULT_CENTS, cloudWords, finTuningLine, finTuningWords, resolveFinTuning, type FinTuningSource } from "@mako/host/contracts/fin-tuning"
 import { ModelList, ModelOptionRows, ModelSummary, type ModelChoice } from "@/components/composer/agent-model-picker"
-import { Field, IconAction, Segmented } from "@/components/ui/kit"
+import { Field } from "@/components/ui/kit"
 import { Menu, MenuContent, MenuItem, MenuLabel, MenuTrigger } from "@/components/ui/menu"
 import { HarnessIcon } from "@/components/ui/provider-icon"
 import { harnessLabel, useHarnessIdentity } from "@/lib/harness-label"
 import { cn } from "@/lib/utils"
 import type { HarnessProfile } from "@/lib/types"
 import { harnessDefaults } from "@/state/composer-settings"
-import { chooseFinDefault, loadFinDefaults, setFinCeiling, setFinLimit, useFinDefaults } from "@/state/fin-defaults"
+import { chooseFinDefault, loadFinDefaults, useFinDefaults } from "@/state/fin-defaults"
 import { setCloudSpend, spendCents, spendDollars, spendToSave, useCloudSpend } from "@/state/cloud-spend"
 import { useHarnessOrder } from "@/state/harness-order"
 import { providers, useProviders } from "@/state/providers"
@@ -40,7 +40,6 @@ export function FinsSection() {
   const failed = useFinDefaults((state) => state.failed)
   return (
     <div key={scope.generation} className="flex flex-col gap-8">
-      <FinLimit />
       <FinRules order={order} profiles={profiles} />
       <RoleRules target={(target) => targetLine(target, profiles)} />
       <section className="flex flex-col gap-3">
@@ -61,66 +60,29 @@ export function FinsSection() {
       </div>
       {failed ? <p className="text-label text-caution">{localWords("This Mac's choices for Fins couldn't be read. Reopen Settings to try again.")}</p> : null}
       </section>
+      <CloudFins />
     </div>
   )
 }
 
 /**
- * How many Fins run at once, one line per place: this Mac's capacity, from its hardware and what a Fin costs here,
- * or the person's own number; the cloud's, by their plan, with their ceiling on its daily spend; and their ceiling
- * across every place.
+ * What bounds the cloud's Fins: the person's plan, and their ceiling on a day's spend, the one number here they set.
+ * How many run at once on this Mac is its own to decide (`fin-capacity.ts`), so Settings has no row for it.
  */
-export function FinLimit() {
+export function CloudFins() {
   const scope = usePreferenceScope()
-  const reading = useFinDefaults((state) => state.reading)
-  if (!reading) return null
-  const capacity = reading.capacity
-  const own = reading.limit
-  const atOnce = own ?? capacity?.atOnce ?? FIN_LIMIT
-  const ceiling = reading.ceiling ?? FIN_CEILING
-  const saved = (save: () => Promise<void>) => void save().catch((error: Error) => notSaved("That number wasn't saved", { error }, { retry: save }))
-  const saveLimit = (next: number | null) => saved(() => setFinLimit(next))
-  const saveCeiling = (next: number) => saved(() => setFinCeiling(next, scope))
-  const based = capacity ? [capacity.pressure ?? capacity.why, ...capacity.measured ? [] : ["defaults so far"]].join(" · ") : undefined
-  // Another place's operations this Mac runs take Fins' places from the same number.
-  const lending = capacity?.lent?.length ? `${capacity.lent.length} lent: ${capacity.lent.join(", ")}` : undefined
-  const detail = [own !== undefined ? `Your number${capacity ? ` · Auto would be ${capacity.auto}` : ""}` : based ?? "Its capacity", lending].filter(Boolean).join(" · ")
+  const cloud = useFinDefaults((state) => state.reading?.cloud)
+  if (!cloud || cloud.unavailable === "no-cloud") return null
   return (
-    <section className="flex flex-col gap-3" aria-label="Fins at once">
-      <div>
-        <h3 className="text-ui font-medium">Fins at once</h3>
-        <p className="mt-0.5 text-label text-muted-foreground">
-          How many of your Fins run at the same time in each place, across every Thread. Past it, a Thread that starts
-          one waits for one to end only when it asks to.
-        </p>
-      </div>
+    <section className="flex flex-col gap-3" aria-label="Fins in the cloud">
+      <h3 className="text-ui font-medium">Fins in the cloud</h3>
       <div role="list" className="flex flex-col gap-px">
-        <PlaceRow
-          place={localWords("This Mac")}
-          detail={detail}
-          caution={Boolean(capacity?.pressure) && own === undefined}
-        >
-          <Segmented
-            label={localWords("How this Mac's number is set")}
-            value={own === undefined ? "auto" : "fixed"}
-            options={[{ value: "auto", label: "Auto" }, { value: "fixed", label: "Fixed" }]}
-            onChange={(next) => saveLimit(next === "auto" ? null : atOnce)}
-          />
-          {own === undefined ? <span className="tabular w-[5.5rem] text-right text-ui font-medium">{atOnce}</span> : <Stepper label={localWords("This Mac's Fins at once")} value={own} most={FIN_LIMIT_MAX} onChange={saveLimit} />}
-        </PlaceRow>
-        {reading.cloud ? (
-          <PlaceRow place="Cloud" detail="A machine per Fin, so your plan and daily spend ceiling set it">
-            <span className="text-ui font-medium">{cloudWords(reading.cloud)}</span>
-          </PlaceRow>
-        ) : null}
-        {reading.cloud && reading.cloud.unavailable !== "no-cloud" ? (
-          <PlaceRow place="Cloud spend a day" detail="Your ceiling for Fins, automations and API runs there, each UTC day">
-            <CloudSpend scope={scope} />
-          </PlaceRow>
-        ) : null}
-        <PlaceRow place="Across every place" detail="A safety net over each place's own number">
-          <Stepper label="Fins at once across every place" value={ceiling} most={FIN_CEILING_MAX} onChange={saveCeiling} />
-        </PlaceRow>
+        <CloudRow title="Your plan" detail="A machine per Fin, so your plan and daily spend ceiling set how many run">
+          <span className="text-ui font-medium">{cloudWords(cloud)}</span>
+        </CloudRow>
+        <CloudRow title="Cloud spend a day" detail="Your ceiling for Fins, automations and API runs there, each UTC day">
+          <CloudSpend scope={scope} />
+        </CloudRow>
       </div>
     </section>
   )
@@ -167,28 +129,14 @@ function CloudSpend({ scope }: { scope: PreferenceScope }) {
   )
 }
 
-function PlaceRow({ place, detail, caution, children }: { place: string; detail: string; caution?: boolean; children: ReactNode }) {
+function CloudRow({ title, detail, children }: { title: string; detail: string; children: ReactNode }) {
   return (
     <div role="listitem" className="flex items-center gap-3 bg-shell/55 px-3 py-2.5">
       <div className="min-w-0 flex-1">
-        <p className="text-ui font-medium">{place}</p>
-        <p className={cn("truncate text-label", caution ? "text-caution" : "text-faint")}>{detail}</p>
+        <p className="text-ui font-medium">{title}</p>
+        <p className="truncate text-label text-faint">{detail}</p>
       </div>
       <div className="flex shrink-0 items-center gap-3">{children}</div>
-    </div>
-  )
-}
-
-function Stepper({ label, value, most, onChange }: { label: string; value: number; most: number; onChange: (next: number) => void }) {
-  return (
-    <div role="group" aria-label={label} className="flex shrink-0 items-center gap-1">
-      <IconAction label="One fewer" disabled={value <= 1} onClick={() => onChange(value - 1)}>
-        <MinusIcon />
-      </IconAction>
-      <output aria-live="polite" className="tabular w-7 text-center text-ui font-medium">{value}</output>
-      <IconAction label="One more" disabled={value >= most} onClick={() => onChange(value + 1)}>
-        <PlusIcon />
-      </IconAction>
     </div>
   )
 }

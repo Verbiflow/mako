@@ -4,19 +4,20 @@ import assert from "node:assert/strict"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { availableParallelism, tmpdir } from "node:os"
 import { join } from "node:path"
-import { CapacityGovernor, cloudCapacity, deviceCapacity, PRIOR_COST, DEVICE_CEILING } from "@mako/host/conversations/fin-capacity"
+import { CapacityGovernor, cloudCapacity, deviceCapacity, memoryKept, PRIOR_COST, DEVICE_CEILING, roomNow, type MachineLook } from "@mako/host/conversations/fin-capacity"
 import { FinRestarts } from "@mako/host/conversations/fin-restarts"
-import { FinCapacity, pressureOf } from "@mako/host/conversations/fin-capacity-host"
+import { FinCapacity } from "@mako/host/conversations/fin-capacity-host"
 import { placeFull } from "@mako/host/contracts/fin-tuning"
 import { FinCostModel } from "@mako/host/conversations/fin-cost"
 import { FinCostSampler } from "@mako/host/conversations/fin-cost-sampler"
 import type { ProcessRow } from "@mako/host/usage/mako-footprint"
 import { MacCapacity, type MacReading } from "@mako/host/conversations/mac-capacity"
+import { replay, TRACES, type Point } from "./lib/fin-capacity-traces.ts"
 
 /**
  * A Fin's capacity (`npm run test:fin-capacity`): each machine's number from its hardware and what a Fin costs there,
- * the governor that lowers it only under sustained pressure, the cost each machine learns of its own Fins, the cloud's
- * sandboxes, and the device's number as the person's own one replaces it. Fake hardware, readings and clock only.
+ * what the machine has left now lowering it a step at a time, whole days of a machine replayed against it, the cost each
+ * machine learns of its own Fins, and the cloud's sandboxes. Fake hardware, readings and clock only.
  */
 const GB = 1024 ** 3
 
@@ -41,139 +42,100 @@ const GB = 1024 ** 3
   assert.equal(deviceCapacity({ cores: 14, memoryBytes: 36 * GB }, { ...PRIOR_COST, cores: 0.25 }).atOnce, 24)
 }
 
-// ── The governor: one busy minute moves nothing; sustained pressure lowers it a Fin a minute to a floor; relief brings it back.
+const MAC = { cores: 14, memoryBytes: 36 * GB }
+
+// ── What one look finds room for: the Fins at work and as many more as what's left fits.
 {
-  const governor = new CapacityGovernor()
-  let now = 0
-  const tick = (pressed: boolean, minutes: number) => {
-    for (let at = 0; at < minutes * 6; at += 1) {
-      now += 10_000
-      governor.read(now, { memory: pressed })
-      governor.allow(now, 17)
-    }
-  }
-  tick(false, 10)
-  assert.equal(governor.allow(now, 17).atOnce, 17)
-  tick(true, 1)
-  tick(false, 5)
-  assert.equal(governor.allow(now, 17).atOnce, 17, "one busy minute never squeezes it")
-  tick(true, 7)
-  assert.equal(governor.allow(now, 17).atOnce, 17, "seven minutes of pressure is still only becoming sustained")
-  tick(true, 3)
-  const early = governor.allow(now, 17)
-  assert.ok(early.atOnce >= 13 && early.atOnce < 17, `sustained pressure lowers it a Fin a minute: ${early.atOnce}`)
-  assert.match(early.why ?? "", /^\d+ now, not 17: memory pressure for \d+ min$/)
-  tick(true, 60)
-  assert.equal(governor.allow(now, 17).atOnce, 9, "never below half")
-  tick(false, 4)
-  assert.equal(governor.allow(now, 17).atOnce, 9, "relief must hold before it comes back")
-  tick(false, 30)
-  assert.equal(governor.allow(now, 17).atOnce, 17, "and then it's back")
-  assert.equal(governor.allow(now, 17).why, undefined)
-  const small = new CapacityGovernor()
-  for (let at = 0; at < 600; at += 1) {
-    small.read(at * 10_000, { thermal: true })
-    small.allow(at * 10_000, 2)
-  }
-  assert.equal(small.allow(6_000_000, 2).atOnce, 1, "a small machine keeps at least one")
+  const base = deviceCapacity(MAC)
+  const room = (look: Partial<MachineLook>) => roomNow(base, MAC, { working: 0, ...look })
+  assert.deepEqual(room({}), { atOnce: 17 }, "what can't be read lowers nothing")
+  assert.deepEqual(room({ freeBytes: 30 * GB, busyCores: 4, diskFreeBytes: 200 * GB }), { atOnce: 17 })
+  assert.equal(memoryKept(MAC.memoryBytes), 2.25 * GB)
+  // 6.25 GB free is 4 past what's kept: five more at 0.8 GB each.
+  assert.deepEqual(room({ working: 6, freeBytes: 6.25 * GB }), { atOnce: 11, by: "memory" })
+  // A Fin that started and took what it was counted for doesn't move the number.
+  assert.deepEqual(room({ working: 7, freeBytes: 5.45 * GB }), { atOnce: 11, by: "memory" })
+  assert.deepEqual(room({ working: 10, freeBytes: 1 * GB }), { atOnce: 8, by: "memory" }, "less left than is kept takes fewer than are at work")
+  assert.deepEqual(room({ working: 10, freeBytes: 0 }), { atOnce: 7, by: "memory" })
+  assert.deepEqual(room({ working: 16, freeBytes: 0, memory: "critical" }), { atOnce: 5, by: "pressure" }, "the system's own word weighs more than what's free")
+  assert.deepEqual(room({ working: 10, memory: "warning" }), { atOnce: 9, by: "pressure" })
+  assert.deepEqual(room({ working: 3, diskFreeBytes: 7 * GB }), { atOnce: 5, by: "disk" }, "a gigabyte of disk for each more")
+  assert.deepEqual(room({ busyCores: 9 }), { atOnce: 17 }, "five idle cores are room, whatever keeps the rest busy")
+  assert.deepEqual(room({ busyCores: 14 }), { atOnce: 9, by: "cpu" }, "no core idle takes it to half, never lower: a Fin that thinks needs next to none")
+  assert.deepEqual(room({ hot: true }), { atOnce: 9, by: "hot" })
+  assert.deepEqual(roomNow(deviceCapacity({ cores: 8, memoryBytes: 8 * GB }), { cores: 8, memoryBytes: 8 * GB }, { working: 0, freeBytes: 0 }), { atOnce: 1, by: "memory" }, "one always runs")
 }
 
-// ── Pressure from one reading.
+// ── The number moves there a step at a time: never far on one reading, down in seconds, back within a minute.
 {
-  const hardware = { cores: 14, memoryBytes: 36 * GB }
-  const reading = (over: Partial<MacReading> = {}): MacReading => ({ cores: 14, memoryBytes: 36 * GB, busyCores: 4, ...over })
-  assert.deepEqual(pressureOf(reading(), 2, hardware), { memory: false, thermal: false, person: false, disk: false })
-  assert.equal(pressureOf(reading({ busyCores: 13.5 }), 2, hardware).person, true, "the person's own work past their reserve, with no idle core to spare")
-  assert.equal(pressureOf(reading({ busyCores: 14 }), 13, hardware).person, false, "cores the Fins were measured to take aren't the person's")
-  assert.equal(pressureOf({ cores: 14, memoryBytes: 36 * GB }, 0, hardware).person, false, "no reading of the cores presses nothing")
-  // The Mac as it stood on 2026-11-05, measured: 1 Fin at work, 9 cores busy, 5 idle, the load average at 18.
-  assert.equal(pressureOf(reading({ busyCores: 9 }), 1, hardware).person, false, "idle cores are room, whatever keeps the rest busy")
-  // Fins mostly wait on their models: a full Mac presses however many there are, unless their own processes filled it.
-  for (const [each, pressed] of [[0.05, true], [14 / 8, false]] as const) {
-    let at = 0
-    const fins = Array.from({ length: 8 }, (_, index) => ({ conversation: `fin-${index}`, harness: "claude" }))
-    const capacity = new FinCapacity({
-      read: async () => reading({ busyCores: 14 }),
-      costs: new FinCostModel(),
-      sampler: new FinCostSampler({
-        table: async () => fins.map((_, index) => ({ pid: 10 + index, ppid: 1, rssKb: 1024, cpuPercent: 0, cpuSeconds: (each * at) / 1000, command: "/opt/claude/claude" })),
-        owned: () => fins.map(({ conversation }, index) => ({ pid: 10 + index, owner: conversation })),
-        now: () => at,
-      }),
-      own: () => undefined,
-      hardware: () => hardware,
-      now: () => at,
-    })
-    for (; at < 30 * 60_000; at += 10_000) await capacity.observe(8, { claude: 8 }, fins)
-    assert.equal(/your own work is busy/.test(capacity.reading().pressure ?? ""), pressed, `8 Fins taking ${each} core each on a full Mac`)
+  const base = deviceCapacity(MAC)
+  const governor = new CapacityGovernor()
+  let now = 0
+  const look = (over: Partial<MachineLook>, looks = 1) => {
+    for (let at = 0; at < looks; at += 1) governor.look((now += 10_000), base, MAC, { working: 0, ...over })
+    return governor.allow(now, base)
   }
-  // A Fin measured filling the Mac has gone, a shell-linked one holds its place, and other work fills the Mac: what the
-  // gone one took doesn't excuse it, whether the next look read no Fins at work or could read nothing.
-  for (const after of ["gone", "unreadable"] as const) {
-    let at = 0
-    let gone = false
-    const fin = [{ conversation: "fin", harness: "claude" }]
-    const capacity = new FinCapacity({
-      read: async () => reading({ busyCores: 14 }),
-      costs: new FinCostModel(),
-      sampler: new FinCostSampler({
-        table: async () => {
-          if (gone && after === "unreadable") throw new Error("ps failed")
-          return [{ pid: 10, ppid: 1, rssKb: 1024, cpuPercent: 0, cpuSeconds: (14 * at) / 1000, command: "/opt/claude/claude" }]
-        },
-        owned: () => gone ? [] : [{ pid: 10, owner: "fin" }],
-        now: () => at,
-      }),
-      own: () => undefined,
-      hardware: () => hardware,
-      now: () => at,
-    })
-    for (; at < 60_000; at += 10_000) await capacity.observe(1, { claude: 1 }, fin)
-    assert.equal(capacity.reading().pressure, undefined, "while it fills the Mac, nothing presses")
-    gone = true
-    for (; at < 31 * 60_000; at += 10_000) await capacity.observe(1, { claude: 1 }, fin)
-    assert.match(capacity.reading().pressure ?? "", /your own work is busy/, `the Fin's cores don't outlast it: ${after}`)
+  assert.deepEqual(governor.allow(0, base), { atOnce: 17 }, "before any look, its usual number")
+  assert.deepEqual(look({}), { atOnce: 17 })
+  assert.deepEqual(look({ memory: "critical" }), { atOnce: 10, lowered: { why: "memory pressure", lately: 17 } }, "one critical reading leaves more than half")
+  assert.deepEqual(look({}), { atOnce: 13, lowered: { why: "recovering from memory pressure", lately: 17 } })
+  assert.equal(look({}, 3).atOnce, 17, "and it's back in half a minute")
+  assert.equal(look({}).lowered, undefined)
+  // Short for good: at the number the reading gives in half a minute, and held there.
+  assert.equal(look({ memory: "critical" }, 3).atOnce, 5)
+  assert.equal(governor.allow(now, base).lowered?.lately, 17, "which may still be a dip: it took its usual number a moment ago")
+  assert.equal(look({ memory: "critical" }, 8).lowered?.lately, 17)
+  assert.equal(look({ memory: "critical" }, 4).lowered?.lately, 5, "past two minutes it's no dip")
+  assert.equal(look({ memory: "critical" }, 45).atOnce, 5, "steady while it lasts")
+  assert.equal(look({}).lowered?.lately, 17, "and as it eases, what it has room for again counts")
+  assert.equal(look({}, 5).atOnce, 17, "back within a minute")
+  // A burst of starts looks at one reading together: it counts once.
+  for (let at = 0; at < 20; at += 1) governor.look(now, base, MAC, { working: 0, memory: "critical" })
+  assert.equal(governor.allow(now, base).atOnce, 17)
+  // The cores are averaged: a type check that fills them for ten seconds moves little, minutes of it take it to half.
+  assert.ok(look({ busyCores: 14 }).atOnce >= 16)
+  assert.equal(look({ busyCores: 14 }, 60).atOnce, 9)
+  // With nobody looking, what the last look said is no longer so.
+  assert.equal(governor.allow(now + 59_000, base).atOnce, 9)
+  assert.deepEqual(governor.allow(now + 60_000, base), { atOnce: 17 }, "a device idle since a bad reading offers its usual number")
+  // A machine of two never goes to one on one reading, however bad.
+  const small = deviceCapacity({ cores: 2, memoryBytes: 8 * GB, headless: true })
+  assert.equal(small.atOnce, 2)
+  const two = new CapacityGovernor()
+  two.look(0, small, { cores: 2, memoryBytes: 8 * GB }, { working: 2, freeBytes: 0, memory: "critical", busyCores: 2, hot: true })
+  assert.equal(two.allow(0, small).atOnce, 2)
+}
+
+// ── Machines over time (`lib/fin-capacity-traces.ts`): the number as the host reads it, with Fins starting by it.
+{
+  const runs = new Map<string, Point[]>()
+  for (const trace of TRACES) {
+    const points = await replay(trace, ({ read, now, sampler }) => new FinCapacity({ read, costs: new FinCostModel(), hardware: () => trace.hardware, now, sampler }))
+    runs.set(trace.name, points)
+    for (const [at, point] of points.entries()) if (at > 0)
+      assert.ok(point.number >= Math.floor(points[at - 1]!.number / 2), `${trace.name}: at ${point.s} s one look took it from ${points[at - 1]!.number} to ${point.number}`)
   }
-  // A look that measures nothing keeps the last reading while it's fresh: a window too short says nothing of the Fins.
-  {
-    let at = 0
-    const fin = [{ conversation: "fin", harness: "claude" }]
-    const capacity = new FinCapacity({
-      read: async () => reading({ busyCores: 14 }),
-      costs: new FinCostModel(),
-      sampler: new FinCostSampler({
-        table: async () => [{ pid: 10, ppid: 1, rssKb: 1024, cpuPercent: 0, cpuSeconds: (14 * at) / 1000, command: "/opt/claude/claude" }],
-        owned: () => [{ pid: 10, owner: "fin" }],
-        now: () => at,
-      }),
-      own: () => undefined,
-      hardware: () => hardware,
-      now: () => at,
-    })
-    for (; at < 15 * 60_000; at += 10_000) {
-      await capacity.observe(1, { claude: 1 }, fin)
-      await capacity.observe(1, { claude: 1 }, fin)
-    }
-    assert.equal(capacity.reading().pressure, undefined, "a second look at once doesn't forget what the Fin took")
-  }
-  // What capacity reads over minutes of that Mac: nothing presses, so the number stays the machine's own.
-  {
-    let at = 0
-    const capacity = new FinCapacity({
-      read: async () => reading({ busyCores: 9 }),
-      costs: new FinCostModel(undefined),
-      own: () => undefined,
-      hardware: () => hardware,
-      now: () => at,
-    })
-    const base = capacity.atOnce()
-    for (; at < 15 * 60_000; at += 10_000) await capacity.observe(1, {})
-    assert.equal(capacity.atOnce(), base, "five idle cores cut nothing")
-  }
-  assert.equal(pressureOf(reading({ memoryPressure: true }), 0, hardware).memory, true)
-  assert.equal(pressureOf(reading({ swapFreeBytes: 100 * 1024 ** 2 }), 0, hardware).memory, true)
-  assert.equal(pressureOf(reading({ hot: true }), 0, hardware).thermal, true)
-  assert.equal(pressureOf(reading({ diskFreeBytes: 5 * GB }), 0, hardware).disk, true)
+  const run = (name: string) => runs.get(name)!
+  const numbers = (name: string, from = 0, to = Infinity) => run(name).filter((point) => point.s >= from * 60 && point.s < to * 60).map((point) => point.number)
+  const waited = (name: string) => run(name).reduce((sum, point) => sum + point.waiting, 0)
+  const leastFree = (name: string) => Math.min(...run(name).map((point) => point.freeGb))
+  assert.deepEqual([...new Set(numbers("idle Mac"))], [17], "an idle machine stands at its usual number")
+  // Readings that say nothing of the machine's room never hold a Fin up.
+  for (const name of ["many thinking Fins, swap file growing", "several builds", "one short reading"]) assert.equal(waited(name), 0, name)
+  assert.ok(Math.min(...numbers("one short reading")) >= 17, "one short reading on a Mac of light Fins leaves room for more than ever ran")
+  // A spike lowers it for as long as it lasts, and it's back within a minute.
+  const spike = "a memory spike"
+  const usual = numbers(spike, 9, 10)[0]!
+  assert.ok(Math.min(...numbers(spike, 10, 12)) < usual / 3, "it takes the number down")
+  assert.ok(Math.min(...numbers(spike)) >= 8, `never near one: ${Math.min(...numbers(spike))}`)
+  assert.ok(numbers(spike, 13.2).every((number) => number >= usual), "and gives it back")
+  // Memory short for good: nothing starts past what fits, and as the Fins at work end fewer take their place.
+  const short = run("memory short for good")
+  assert.ok(short.filter((point) => point.s >= 25 * 60).every((point) => point.number <= 5 && point.working <= 5), "it settles at a few")
+  // A small machine and a big one stay with memory to spare, and never go to one.
+  assert.ok(leastFree("a small 8 GB machine") >= 0.5 && Math.min(...numbers("a small 8 GB machine")) >= 2)
+  assert.ok(leastFree("a headless Linux box") > 20 && Math.min(...numbers("a headless Linux box")) > 40)
+  for (const [name, points] of runs) console.log(`fin capacity: ${name}: ${Math.min(...points.map((point) => point.number))} to ${Math.max(...points.map((point) => point.number))} at once, ${Math.round(waited(name) / 6)} Fin-minutes waited, ${leastFree(name).toFixed(1)} GB least free`)
 }
 
 // ── A reading is the CPU time really spent since the last one: what isn't busy is idle, whatever the load average says.
@@ -278,90 +240,59 @@ const GB = 1024 ** 3
   assert.equal(cloudCapacity({ planSandboxes: 32, sandboxCentsPerHour: 20, dailySpendCents: 2_000, spentTodayCents: 2_500, runningSandboxes: 3 }), 3, "past it, only what runs")
 }
 
-// ── The device's number: its capacity, the governor under pressure, and the person's own number in place of both.
+// ── The device's number: its capacity, and why while it has less left.
 {
   let now = 0
-  let own: number | undefined
-  let reading: MacReading = { cores: 14, memoryBytes: 36 * GB, busyCores: 2 }
-  const capacity = new FinCapacity({
-    read: async () => reading,
-    costs: new FinCostModel(),
-    own: () => own,
-    hardware: () => ({ cores: 14, memoryBytes: 36 * GB }),
-    now: () => now,
-  })
-  await capacity.observe(0, {})
-  assert.equal(capacity.atOnce(), 17)
-  assert.deepEqual(capacity.reading(), { atOnce: 17, auto: 17, why: "14 cores, 36 GB · a Fin ≈ 0.35 core, 0.8 GB · room for 1 build", measured: false })
-  own = 30
-  assert.equal(capacity.atOnce(), 30, "the person's own number wins")
-  assert.equal(capacity.reading().auto, 17)
-  own = undefined
-  reading = { ...reading, memoryPressure: true }
-  for (let at = 0; at < 60; at += 1) {
-    now += 10_000
-    await capacity.observe(5, { claude: 5 })
-  }
-  const pressed = capacity.reading()
-  assert.equal(pressed.atOnce, 1, "a memory warning still holds after the slow governor reacts")
-  assert.match(pressed.pressure ?? "", /memory pressure/)
-  // A refused start says the usual number, why it's lower and how it comes back, never "5 of the 1".
-  assert.deepEqual(capacity.lowered(), { normal: 17, why: "memory pressure; it takes one more every 10 seconds once that clears" })
-  assert.equal(placeFull({ place: "device", atOnce: 1, lowered: capacity.lowered()! }, 5),
-    "5 Fins are at work on this device, and it takes 1 at once for now, not its usual 17: memory pressure; it takes one more every 10 seconds once that clears. 4 past it: Fins already at work keep going when the number drops, and a Fin given new work goes on without waiting for room; a new start waits until fewer are at work")
-  reading = { ...reading, memoryPressure: false }
-  now += 10_000
-  await capacity.observe(5, { claude: 5 })
-  assert.match(capacity.lowered()?.why ?? "", /recovering from memory pressure/)
-  own = 3
-  assert.equal(capacity.lowered()?.normal, 3, "the person's own number is the usual one a shortage lowers")
-  own = undefined
-  const fixed = new FinCapacity({ read: async () => reading, costs: new FinCostModel(), own: () => 3, fixed: 8 })
-  assert.equal(fixed.atOnce(), 8, "MAKO_FIN_SLOTS sets a test host's whatever else")
-  assert.equal(fixed.lowered(), undefined)
-}
-
-// A shortage takes effect on the first reading. Starts that share a reading cannot reopen the floodgates.
-for (const pressure of [{ memoryPressure: true }, { swapFreeBytes: 100 * 1024 ** 2 }, { diskFreeBytes: 5 * GB }]) {
-  let now = 0
-  const hardware = { cores: 64, memoryBytes: 256 * GB }
-  let reading: MacReading = { ...hardware, ...pressure }
-  const capacity = new FinCapacity({ read: async () => reading, costs: new FinCostModel(), own: () => 3, hardware: () => hardware, now: () => now })
+  let reading: MacReading = { ...MAC, busyCores: 2, freeBytes: 20 * GB }
+  const capacity = new FinCapacity({ read: async () => reading, costs: new FinCostModel(), hardware: () => MAC, now: () => now })
   let wakes = 0
   capacity.subscribe(() => { wakes += 1 })
-  await capacity.observe(10, {})
-  assert.equal(capacity.atOnce(), 1)
-  assert.equal(capacity.builds(), 1)
-  reading = hardware
-  now += 10_000
-  for (let i = 0; i < 10; i += 1) await capacity.observe(1, {})
-  assert.equal(capacity.atOnce(), 2)
-  assert.equal(wakes, 1)
-  now += 10_000
-  await capacity.observe(1, {})
-  assert.equal(capacity.atOnce(), 3, "the person's lower limit still holds")
-}
-
-// A large compiler launched outside a managed app check still spends the build reserve.
-for (const build of [true, false]) {
-  let now = 0
-  const hardware = { cores: 14, memoryBytes: 36 * GB }
-  const capacity = new FinCapacity({
-    read: async () => hardware,
-    costs: new FinCostModel(),
-    own: () => undefined,
-    hardware: () => hardware,
-    now: () => now,
-    sampler: { sample: async () => [{ harness: "test", cores: 1, memoryBytes: 6 * GB, build }] },
+  const look = async (working: number, looks = 1) => {
+    for (let at = 0; at < looks; at += 1) {
+      now += 10_000
+      await capacity.observe(working, working ? { claude: working } : {})
+    }
+  }
+  await look(0)
+  assert.deepEqual(capacity.reading(), { atOnce: 17, why: "14 cores, 36 GB · a Fin ≈ 0.35 core, 0.8 GB · room for 1 build", measured: false })
+  assert.equal(capacity.lowered(), undefined)
+  wakes = 0
+  // Swap nearly gone says nothing while the disk has room: macOS makes the next swap file as it needs one.
+  reading = { ...reading, swapFreeBytes: 100 * 1024 ** 2, diskFreeBytes: 200 * GB }
+  await look(5, 6)
+  assert.equal(capacity.atOnce(), 17)
+  reading = { ...reading, diskFreeBytes: 9 * GB }
+  await look(5, 6)
+  assert.equal(capacity.atOnce(), 5, "with no disk left to grow it, memory is short")
+  reading = { ...reading, diskFreeBytes: 200 * GB, memoryPressure: "warning" }
+  await look(5, 6)
+  assert.deepEqual(capacity.reading(), { atOnce: 9, usual: 17, pressure: "memory pressure", why: "14 cores, 36 GB · a Fin ≈ 0.35 core, 0.8 GB · room for 1 build", measured: false })
+  assert.equal(capacity.builds(), 1, "builds go one at a time meanwhile")
+  // A waiting or refused start says the usual number and why it's lower.
+  assert.deepEqual(capacity.lowered(), { normal: 17, why: "memory pressure", lately: 10 })
+  assert.equal(placeFull({ place: "device", atOnce: 9, lowered: capacity.lowered()! }, 11),
+    "11 Fins are at work on this device, and it takes 9 at once for now, not its usual 17: memory pressure. 2 past it: Fins already at work keep going when the number drops, and a Fin given new work goes on without waiting for room; a new start waits until fewer are at work")
+  wakes = 0
+  reading = { ...reading, memoryPressure: "normal" }
+  await look(5)
+  assert.equal(capacity.lowered()?.why, "recovering from memory pressure")
+  assert.equal(wakes, 1, "what waits hears each rise")
+  await look(5, 4)
+  assert.equal(capacity.lowered(), undefined)
+  // A Fin's own compiler taking gigabytes leaves the number alone while the machine has the room, and only then.
+  const heavy = new FinCapacity({
+    read: async () => reading, costs: new FinCostModel(), hardware: () => MAC, now: () => now,
+    sampler: { sample: async () => [{ harness: "test", cores: 1, memoryBytes: 6 * GB, build: true }] },
   })
-  await capacity.observe(1, { test: 1 }, [{ conversation: "worker", harness: "test" }])
-  assert.equal(capacity.atOnce(), 1)
-  now += 10_000
-  await capacity.observe(1, { test: 1 })
-  assert.equal(capacity.atOnce(), 1, "a start shares the recent process reading")
-  now += 10_000
-  await capacity.observe(0, {})
-  assert.equal(capacity.atOnce(), 2, "the last compiler released its place")
+  await heavy.observe(1, { test: 1 }, [{ conversation: "worker", harness: "test" }])
+  assert.ok(heavy.atOnce() >= 17, "20 GB free is room, whatever a build took")
+  // A reading that fails lowers nothing and raises nothing.
+  const blind = new FinCapacity({ read: async () => { throw new Error("sysctl failed") }, costs: new FinCostModel(), hardware: () => MAC, now: () => now })
+  await blind.observe(3, { claude: 3 })
+  assert.equal(blind.atOnce(), 17)
+  const fixed = new FinCapacity({ read: async () => reading, costs: new FinCostModel(), fixed: 8 })
+  assert.equal(fixed.atOnce(), 8, "MAKO_FIN_SLOTS sets a test host's whatever else")
+  assert.equal(fixed.lowered(), undefined)
 }
 
 // Ten siblings left both a cut turn and paused work. Only a free place admits a restart.
@@ -376,7 +307,7 @@ for (const build of [true, false]) {
     queue.hold(id, current, "turn", () => { running += 1; sent.push(id) })
     queue.hold(id, current, "paused", () => { sent.push("paused " + id) })
   }
-  const drain = () => queue.drain(() => running < 2, () => running > 0)
+  const drain = (batch = 1) => queue.drain(() => running < 2, () => running > 0, batch)
   drain()
   drain()
   assert.deepEqual(sent, ["0", "paused 0"])
@@ -397,6 +328,17 @@ for (const build of [true, false]) {
   }
   assert.equal(new Set(sent).size, 18)
   assert.equal(sent.length, 18)
+  // A look lets a batch back, as many as there's room for: what they take is read before the next.
+  const back: string[] = []
+  for (let i = 0; i < 10; i += 1) queue.hold(`b${i}`, () => true, "turn", () => { back.push(`b${i}`) })
+  const batch = () => queue.drain((released) => back.length + released < 40, () => true, 4)
+  queue.observed()
+  batch()
+  batch()
+  assert.deepEqual(back, ["b0", "b1", "b2", "b3"], "four at one look, however often what waits is gone over")
+  queue.observed()
+  batch()
+  assert.equal(back.length, 8)
 }
 
 // ── What a Fin costs here is learned from its processes, read only on the looks that pass the Fins at work.
@@ -413,7 +355,7 @@ for (const build of [true, false]) {
     read: async () => ({ cores: 14, memoryBytes: 36 * GB, busyCores: 2 }),
     costs,
     sampler: new FinCostSampler({ table, owned: () => [{ pid: 10, owner: "codex-fin" }], now: () => now }),
-    own: () => undefined,
+   
     hardware: () => ({ cores: 14, memoryBytes: 36 * GB }),
     now: () => now,
   })
@@ -433,7 +375,7 @@ for (const build of [true, false]) {
   assert.deepEqual(costs.of("claude"), PRIOR_COST, "a harness not at work isn't read")
 }
 
-console.log("fin capacity: each machine's number from its hardware and its Fins' cost, steady under one busy minute")
+console.log("fin capacity: each machine's number from its hardware, its Fins' cost and what it has left, a step at a time")
 
 // Account readings include held spend; unknown policy/usage cannot become unlimited local admission.
 {

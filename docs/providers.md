@@ -318,7 +318,14 @@ with its reason. With no place named and no room here, a start goes to the
 first place the facts say fits (`placeByFacts`): another of the person's
 online devices with the harness and room, the most room first, as each says
 of itself (`mako:agents-capabilities`), else the cloud once it has room; its
-answer says where and why (`placedBecause`). Nothing fitting, the refusal
+answer says where and why (`placedBecause`). A dip moves nothing: while this
+device took one more within the last two minutes, or has room for it again
+and is climbing back (`Allowed.lately`), the start waits here and its answer
+says the shortage is of the moment. Another device may lack what the work
+needs, and only its brief says so: on 2026-12-21 a brief to test every
+harness left on a dip of seconds for a device with one. A shortage that lasts
+does move it, and the answer's note says that was the only reason, with
+`place: here` to wait instead. A start already waiting here stays here. Nothing fitting, the refusal
 says what each place is ("Studio: offline", "cloud: closed to Fins by the
 account"). A proof's host still opens cloud Fins on its own account
 (`MAKO_CLOUD_FIN_PROOF=open`, `HostConfig.cloudFinProof`), and a host
@@ -336,17 +343,33 @@ starts one as its lead does), and makes it into its own
 cloud Thread (`cloudFinThread(op)`), then is placed there through
 `mako:agents-place`, each step repeated under its op after a lost answer, and a
 stop asks the account first (`scripts/test-fins-cloud.ts`, in
-`test:fins-placed`). It never waits unasked:
-past its place's bound or a tree's running budget, a start is refused with
-the count unless it passes `queue: true`, when it waits behind every spawn
-that waits for that place ("Queued: 3 ahead, your limit of Fins at once is
-in use"). Each place has its own bound (`placeFull`). A device runs its
-capacity (`fin-capacity.ts`): its cores and memory, less a reserve for the
-person (a seventh of the cores and a fifth of memory where they work at it,
-less on a headless box), less room for a few builds, divided by what a Fin
-costs there, its light cores and memory outside builds, learned per harness
+`test:fins-placed`). When its place has no
+room, a start waits there and starts by itself, behind every start that waits
+for the same place ("Queued: 3 ahead, waiting for room"); `queue: false` is
+refused instead, with the count and the places that have room. Waiting is the
+default because a refused agent only ever asked again with `queue: true`
+(nine times in the week to 2026-12-20). The one start still refused unasked
+is one to the cloud once its day's spend is reached or its limits can't be
+read, since no Fin that ends makes room there (`freesAsOneEnds`).
+
+Room belongs to the place a Fin runs in, and nobody sets it. No count goes
+across places: a full cloud never holds back a start here, nor a busy Mac one
+in the cloud. This device decides its own number, every other device says its
+own (`slots`), and the cloud has the person's plan and daily spend. Builds
+until 2026-12-21 had a number the person set per device, a ceiling over every
+place and a running limit per tree; what a file or an account still holds of
+those is read by nothing, and an older window's call to set one is refused as
+unknown.
+
+A device's usual number (`deviceCapacity`, `fin-capacity.ts`) is its cores and
+memory, less a reserve for the person (a seventh of the cores and a fifth of
+memory where they work at it, less on a headless box), less room for a few
+builds, divided by what a Fin costs there: its light cores and memory outside
+builds, and the share of its time a build runs. Costs are learned per harness
 on that machine (`FinCostModel`, 75th percentiles moving over days, priors
-from 2026-11-03: 0.35 core, 0.8 GB, builds 6 cores and 3 GB). Memory is the
+from 2026-11-03: 0.35 core, 0.8 GB, builds 6 cores and 3 GB), and weighed by
+the harnesses it has run over time, not by who is at work this minute, so the
+number doesn't swing as Fins come and go. Memory is the
 physical footprint of the Fin's process tree (`physicalFootprints`:
 `ri_phys_footprint` on macOS, `Pss` on Linux), which counts a shared binary
 once; summed resident sizes, which version 1 of `fin-cost.json` stored, read
@@ -354,26 +377,41 @@ two to three times higher (a Claude Fin about 0.3 GB against 0.13 GB). A
 version 1 file's memory estimates are scaled once, per harness, by its first
 reading's footprint over its resident sum; its cores are kept. That is 17 on
 a 14-core, 36 GB Mac, 2 on a 2 vCPU 8 GB box, and at most `DEVICE_CEILING`
-(64). When memory or swap runs short or disk falls below the worktree
-reserve, admission immediately limits this device to one Fin and one
-managed build. The same holds when sampled build processes inside
-harnesses exceed the memory reserved for builds. A lower user limit still holds. A healthy reading opens at
-most one more place per ten seconds. A restarting host reads pressure
-before releasing local Fins. Their exit and crash continuations reacquire
-a place, one per room reading while busy, or immediately when idle.
+(64).
+
+What the machine has left lowers that number (`roomNow`): the Fins at work,
+and as many more as free memory past a sixteenth of the machine's, and free
+disk past 5 GB, still fit. Whoever holds the rest (the person's apps, their
+own Threads, warm providers, a build) reads the same in free memory. The
+system's own memory warning halves the number and its critical level quarters
+it; busy cores, averaged over a minute, and heat take it to half at the
+lowest, since a thinking Fin needs next to no CPU. `CapacityGovernor` moves
+the number there by the time that passed, never by how many starts looked: at
+most to 55% in one 10 s look, and up a sixth of the usual a look, so a single
+bad reading costs a machine some places and never all but one, a real
+shortage closes within half a minute, and it's back about a minute after. A
+running Fin is never stopped.
+Free swap says nothing by itself: macOS adds a swap file whenever the ones it
+has fill up, so it counts as gone only when the disk has no room for the next
+(`swapSpent`). Until 2026-12-21 little free swap, or one Fin's build passing
+the memory kept for builds, set the number to 1 with many GB free, and it came
+back one place every 10 s; replayed on the same readings, that spent up to 35
+minutes at 1 where this one spends none (`scripts/lib/fin-capacity-traces.ts`,
+which `test-fin-capacity.ts` holds the number to).
+A start reads none of this from the process table: free memory and the CPU's
+own counters, held for 5 s, are all it waits for, and what each Fin costs is
+read on the engine's look alone.
+A restarting host brings its Fins back before it starts anything that waited,
+a few at a time between looks, as far as there's room, and keeps the places of
+those still to come. Their exit and crash continuations reacquire
+a place the same way.
 Stop and closure still win, and ordinary Threads need no Fin place.
 When the account replays changes to cloud Fin limits, all changes during
 one pending read share a single follow-up. The earlier answer stays out of
 the cache. Signing out cancels the follow-up.
-The slower `CapacityGovernor` also responds to sustained pressure (memory
-pressure or swap, heat, the person's own work, disk; a 5-minute average,
-held 3 minutes, then a Fin a minute, never below half) and brings it back
-after relief holds 5 minutes; running Fins are never touched. A machine's
-work is CPU time really spent since the last reading (`coresBusy`), never the
-load average, and the person's own work, the busy cores the Fins' own
-processes weren't measured to take, presses only while it leaves fewer idle
-cores than their reserve: on 2026-11-05 six short `git status` at a time
-held this 14-core Mac's load at 18 with 5 cores idle. Every Mako app check holds
+A machine's work is CPU time really spent since the last reading
+(`coresBusy`), never the load average: on 2026-11-05 six short `git status` at
+a time held this 14-core Mac's load at 18 with 5 cores idle. Every Mako app check holds
 one of the builds capacity keeps room for (`BuildSlots`). A build or test run
 an agent starts from its own shell goes through the build lane at its call's
 gate instead (below). What's shared (the
@@ -397,40 +435,42 @@ gone (`untilGone`, `strays`), and one that outlives SIGKILL keeps the slot
 while a waiting check says so. What a stop has seen is kept beside the run's
 record (`<key>.stopping`), so the next host counts it and goes on with the stop. A check the last host left holds its slot by
 those same two rules, and finding it ends nothing. It's counted before any
-slot goes out, and a read of it that fails holds them all (`recoverSlots`). The person
-can fix a number per device instead of Auto (Settings › Models), and
+slot goes out, and a read of it that fails holds them all (`recoverSlots`).
 `FinCapacity` reads the machine on the engine's 10 s tick, which runs only
 while a Fin here holds a place or a start waits (`roomNeeded`, a `HostJobs`
-demand): an idle host reads no load and no process table. A start refused because
-this device is full says its usual number and why it's lower now, and how it comes back
-(`FinCapacity.lowered`, `placeFull`): "6 Fins are at work on this device, and it takes 1
-at once for now, not its usual 7: memory pressure; it takes one more every 10 seconds
-once that clears. 5 past it: …". A memory, swap or disk shortage drops the number to 1 on the first
-reading and gives back one place per healthy 10 s look; the slower governor only lowers it
-to half (`test-fin-capacity.ts`). The one other
+demand): an idle host reads no load and no process table. A start that finds
+this device full says its number, and when that's lower for now, its usual one
+and why (`FinCapacity.lowered`, `placeFull`): "6 Fins are at work on this
+device, and it takes 4 at once for now, not its usual 17: little memory left".
+The one other
 reader is the warm providers' watch, which reads memory pressure alone while
 more than two idle providers are warm (`FinCapacity.look`). The cloud, a
 machine per Fin, is bounded by the plan and the daily spend ceiling only
-(`cloudCapacity`, `AgentsDeps.cloudLimits`), for when placement lands. Until
+(`cloudCapacity`, `AgentsDeps.cloudLimits`), and counted by the account's own
+word of the machines running. A cloud Fin whose machine could no longer
+confirm it holds none of those places: five asleep since 2026-12-13 had held
+five of eight for a week. Until
 billing installs a plan, every account with the cloud has the gateway's
 default: 8 sandboxes, and a day's spend at the person's ceiling
 (`cloud.dailySpendCents`, Settings › Models' "Cloud spend a day", $20 unless they
-set one, `CLOUD_SPEND_DEFAULT_CENTS`), which the account reads at each start. Over
-every place the person's ceiling (`FIN_CEILING`, 64) is a safety net, and a
-tree's running budget (32) caps one Apex's fan-out. Finished Fins cost
-nothing, so no limit counts a tree's starts over its life; a start rate
+set one, `CLOUD_SPEND_DEFAULT_CENTS`), which the account reads at each start. What a
+tree is still held to is its start rate, not how many it runs, and finished Fins
+cost nothing, so nothing counts its starts over its life. The rate
 (`TREE_BUDGET`: 48 in any 10 minutes and 120 in any hour, queued starts
 counted) only stops an agent starting Fins in a loop, even one paced under
 the short window, refused with when it frees
-(`startRateWords`). A refused start names
-the places a start may name that have room. This Mac's load also shows in
+(`startRateWords`). This Mac's load also shows in
 the start's answer when it's busy (`macLoad`, `mac`) beside the device's
 number (`atOnce`). `MAKO_FIN_SLOTS` fixes the number, as a test's host does.
 What waits goes the moment a place frees, by event, never a timer: a Fin
 that stops holding one (its turn ended, it stopped, failed, was archived or
 waits on its own Fins) or a place whose number rose (`capacityChanged`)
-starts the first waiter that fits, first come first started, one whose
-`after` isn't done passed over. Every start is one record per Apex and
+starts the first waiter that fits, first come first started in its place's
+line. One that can't go yet, whose `after` isn't done, whose Apex is stopped or
+which waits for an answer, is passed over and counts ahead of nobody. As the
+host quits, nothing that waits starts: each Fin it closes frees a place, and
+until 2026-12-21 a start took it and was cut before its brief
+(`test:fin-queue`). Every start is one record per Apex and
 client key (`StartRecord`), made before its call awaits anything: the same
 key again joins it, and the record alone holds its name, its place and its
 stop until it settles; a stop marks it, and `mako:live-start` writes no
@@ -1005,53 +1045,42 @@ paid for nothing (`bench:orch-wake-latency`: 2,006 ms to 37). What follows is
 ONE digest: at the end of the Apex's turn on the first, or `WAKE_COALESCE_MS`
 after the last digest went (`RESULT_COALESCE_MS` for a result it waited on)
 when that turn is already over, its provider waking through that wait when it
-sleeps (`AgentWakes.start`). Once it was woken within `HOLD_RESULTS_MS` (5
-minutes), a result that asks nothing (done, no question or decision, not a
-`wait` start's) and that its Apex doesn't need now is held in that unsent
-digest while another of its Fins is working, starting or queued, while the
-Apex is idle or in a turn its Fins' news started. Its Apex needs it now
+sleeps (`AgentWakes.start`). Nothing waits longer than that to save a turn:
+a result was once held up to five minutes for the other Fins still at work.
+Replayed over the 1,033 waking reports of the week to 2026-12-20, that left
+185 of 423 results their Apex could act on waiting over a minute, against 96
+without it, each of those for a turn the Apex was in. With them going at
+once, holding what only informs 30 or 45 seconds saved none of 526 wakes, 60
+seconds one and five minutes eleven, so nothing holds it either. The one exception is
+what the Apex asked for: a result of a `wait` on all of several Fins that
+gives it nothing to act on is held in the unsent digest for the rest of that
+wait, `HOLD_RESULTS_MS` (5 minutes) at most, while another of its Fins is
+working, starting or queued and the Apex is idle or in a turn its Fins' news
+started (`waitsForOthers`). One to act on goes at once and never waits behind
+a slow sibling: one with an `action` or `followUp`, or a pull request, commit
+or branch among its artifacts (`givesWork`); the wait stays armed for the
+rest, whose note says the wait is over. So does one the Apex needs now
 (`ResultNeed`, `Agents.resultNeed`), read from what Mako keeps and never from
-a reply's words, when a turn wait it armed ends with it (one naming the Fin
-with nothing else still to come: `returnWhen` any, or the last of an all; or
-one this very result met and fired, as when the Apex's conversation had to be
-read in before the notice, `noticeOf`), when it answers a message the Apex
-sent that Fin (one its report names in `answers`, or one its harness took
-since its last result that said it expects an answer or that it answered
-within `HOLD_RESULTS_MS`; its brief is none, and neither is more work given
-in a message, whose result comes later than that: any message counted once,
-so 736 of 1,033 waking reports in the week to 2026-12-20 were exempt and the
-hold rarely held), or while the person watches the
-Apex's Thread on any client (`ThreadViewers`: a desk window visible and
-focused on it, `bindThreadWatched`, or its screen open in a focused browser
-or phone, `useThreadWatched`, each saying so through `mako:thread-watched`
-at once and each minute, passive, lapsing 150 s after the last word). Such a
-result goes within its window and takes everything held with it. Whatever a
-wait ends with, a failure or a question too, goes with that wait's note,
-queued in the same step, which carries it and the held ones as one turn
-(`foldQueued`); `RESULT_COALESCE_MS` is only the most it waits if no note
-comes. A failure or a question went ahead of its note before, and the note
-was a second turn saying it again (`scripts/test-agents-waited.ts`). A look
-beginning sends what was held at once. A result an all-wait still waits past
-is held for the others even when nothing woke the Apex lately (`together`):
-it said it goes on once they are all in. What's held goes as one digest when a
-report that asks or went wrong joins it, with the person's next message
-(`foldQueued`), when none of its Fins is at work, when a turn of the Apex's
+a reply's words: a turn wait ends with it (one naming the Fin with nothing
+else still to come: `returnWhen` any, or the last of an all; or one this very
+result met and fired, as when the Apex's conversation had to be read in
+before the notice, `noticeOf`), a start is queued `after` its Fin, or the
+person watches the Apex's Thread on any client (`ThreadViewers`: a desk
+window visible and focused on it, `bindThreadWatched`, or its screen open in
+a focused browser or phone, `useThreadWatched`, each saying so through
+`mako:thread-watched` at once and each minute, passive, lapsing 150 s after
+the last word). Whatever a wait ends with, a failure or a question too, goes
+with that wait's note, queued in the same step, which carries it and the held
+ones as one turn (`foldQueued`); `RESULT_COALESCE_MS` is only the most it
+waits if no note comes. A failure or a question went ahead of its note
+before, and the note was a second turn saying it again
+(`scripts/test-agents-waited.ts`). What's held goes as one digest when
+anything else joins it, with the person's next message (`foldQueued`), when
+the person looks, when none of its Fins is at work, when a turn of the Apex's
 own ends, or `HOLD_RESULTS_MS` after the first was held; the hold is the
 digest's own time in the queue (`RequestWake.since`), so a restart keeps it.
-Twelve Fins finishing over ten minutes are three digests, twelve before
-(`test:wake-queue`). A Fin started `after` another is Mako's to start the
-moment that one finishes (`drain`), never the digest's, and that result
-stays held: the step it unblocked started by itself, and the Apex hears it
-with the next digest (`test:comms-storm`'s `afterStartMs`). The five minutes
-stay: with needed results no longer held, the cap bounds only how stale a
-result the Apex didn't need gets, and on four shapes of a Shiver finishing
-(`test:wake-queue`'s `HOLD-CAPS`) ten minutes saved one digest in ten
-minutes at twice the staleness, two minutes gave back most of the saving,
-and a cap scaled by the Fins at work saved no more than ten minutes did
-while a burst with stragglers left results as stale as it. Capy, by
-comparison, holds nothing by time: a wake drains every pending input and its
-captain paces itself with a ten-minute `wait`. Mako's digest drains the same
-way, and the hold is its pacing for an Apex that didn't arm a wait. Some wait the window even so: reports a previous
+A Fin started `after` another is Mako's to start the moment that one finishes
+(`drain`), never the digest's (`test:comms-storm`'s `afterStartMs`). Some wait the window even so: reports a previous
 host left unheard (a receipt read back as the Apex is taken up, a steer its
 harness had, takes them back rather than the Apex hearing them twice), and a
 digest for an Apex moving off a harness that ran out (sent at once, it knocks
@@ -1079,12 +1108,9 @@ holds both ways this can go wrong: a 30-Fin storm around a working Apex
 free, the longest a result waits), a Fin's backlog after a long turn (the
 turns it takes to hear it all), an Apex's inbox (the person's message and a
 Fin's result that came during its turn), an idle Apex's paced Fins (the
-longest a result it needs waits while the others are held: one its wait
-names, the last of an all-wait, one answering its message, one the person
-watches, one waited while its conversation was out of memory; its turns over
-the run and in its busiest minute; that what it didn't need stayed held), an
-`after` chain (how soon the next Fin starts, and that the result stayed
-held) and an Apex's second check-in (what a
+longest any result waits but the first of an all-wait, and the Apex's turns
+over the run), an `after` chain (how soon the next Fin starts, and the Apex
+hears the result) and an Apex's second check-in (what a
 list and a note cost once one Fin of 30 changed); targets Mako misses are in its
 `EXPECTED_FAILING`. A steer the harness doesn't take goes as the Apex's next turn,
 never dropped. The digest is an entry in the Apex's own queue
@@ -1173,7 +1199,7 @@ carries the harnesses and the version too) and refuses with why when it isn't
 connected (`place-unavailable`), when its Mako has no such call or speaks
 another version (`unsupported`), or when it lacks the harness. Admission is
 a start's here, against that place's room by the device's own word
-(`awayFull`): full, it's refused with the count, or with `queue: true` waits
+(`awayFull`): full, it waits (or with `queue: false` is refused with the count)
 on the Apex's device and is asked again on the room watch and when a Fin
 there reports. Then one call, `mako:agents-place`, settled there by the
 Apex's own op (`start:{apexSession}:{clientKey}`), carries the brief, the
@@ -1278,10 +1304,22 @@ is refused there whenever it arrives, then stops the Fin if the start made
 one and answers it, and only that answer retires the row; the Apex's device
 keeps the Fin it then hears of, stopped. A device that can't be reached
 leaves the stop where it is: `agents_stop` answers `pending` with why and
-never `stopped`, and the stop goes again on the room watch, when the device
-is next heard from and when this host starts. A Stop of a placed Fin that
-has its edge is kept the same way on the edge (`Placed.stop`) until its
-device answers or its Apex sends it on. Whether a placed Fin is at work is
+never `stopped`. A Stop of a placed Fin that has its edge is kept the same
+way on the edge (`Placed.stop`) until its device answers or its Apex sends it
+on. Kept stops go again on a job of their own (`STOPS_JOB`), which runs only
+while one waits: 30 seconds after a miss, then twice as long after each, to a
+minute at most for a device and an hour for the cloud, where each send may
+wake a machine; and at once when that place is heard from, this device's link
+comes back, or this host starts. A cloud machine that hasn't answered a Fin's
+stop within an hour is given up on (`Placed.stop.unanswered`): the stop isn't
+sent by the clock again, the Fin holds none of the cloud's places here, and
+its Apex is told once that the stop was never confirmed. Its edge stays open,
+since nobody knows whether the Fin stopped, and `agents_status` says so. The
+stop still goes if that machine is heard from, and `agents_stop` sends it
+anew. Before 2026-12-21 one such stop was sent every ten seconds for a week. A
+cloud start with no edge needs no such end: the account retires its machine,
+and once it says the reservation settled there's nothing left to stop.
+`scripts/test-fins-cloud.ts` holds these. Whether a placed Fin is at work is
 kept on its Apex's edge too (`Placed.working`), never in memory, so a host
 that restarts still counts it against its tree: its start, and each message
 and answer that reaches it, set it, with a count (`Placed.epoch`) the Fin's
@@ -1323,16 +1361,16 @@ report leaves the work unconfirmed. A verified idle update changes the
 cached standing once. It cannot answer a question, replay a brief or
 start queued work.
 
-Each place is also asked how the tree's Fins stand (`listAway`) before
-any start in that tree is admitted,
-when the Apex lists them and when its device is back, so work the Apex's
-device never sent counts against the running budget before admission.
+Each place is also asked how the tree's Fins stand (`listAway`) with any
+start in that tree, when the Apex lists them and when its device is back, so
+work the Apex's device never sent is counted. Only a start to the cloud waits
+for the answer, of the Fins there: no other place holds up a start here.
 A device answers for its Fins together. Each open cloud Thread answers for
 its own Fin. Lists and reads from a device use passive calls, so a sleeping
 machine stays asleep. If the owner cannot confirm a reading, `unconfirmed`
 explains why the state is the last one held here. A failed check of a
-working cloud Fin stays unconfirmed across a restart and still counts
-against the budget. Only one direct row for that Fin with a newer mark
+working cloud Fin stays unconfirmed across a restart, still shows as working,
+and takes none of the cloud's room. Only one direct row for that Fin with a newer mark
 can confirm the list. Regaining confirmation counts as a change for a
 list's `since` mark.
 
@@ -1521,8 +1559,8 @@ list it reads row by row: its Fins counted as every surface counts them
 and why each queued one waits (`StatusWait`: a slot, the limit, its device,
 Fins it starts after, or a start held for it to decide); the Fins that aren't
 idle or done named, at most `STATUS_LISTED`, with location, age, quiet time,
-questions and failures. It includes its tree's running
-budget and this device's Fins at once (`room`); once Fins may start in the cloud, the
+questions and failures. It includes how many of its tree's
+Fins run and this device's Fins at once (`room`); once Fins may start in the cloud, the
 account's machines running of how many its plan and spend ceiling allow, as
 the account's last reading says (`room.machines`, `CloudFinLimits.running`);
 what the Shiver spent by model and

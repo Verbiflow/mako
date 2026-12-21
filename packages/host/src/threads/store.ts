@@ -340,7 +340,7 @@ function runKey(harness: string, nativeId: string): string {
   return `${harness}\n${nativeId}`
 }
 
-/** A spawn the tree's running budget holds until a running child ends (`ThreadStore.queuedSpawns`). */
+/** A spawn that waits for room in its place, or for the Fins it starts after (`ThreadStore.queuedSpawns`). */
 export interface QueuedSpawn {
   op: string
   /** The root of the tree whose budget it waits on. */
@@ -2534,7 +2534,7 @@ export class ThreadStore {
     return kept
   }
 
-  /** Spawns waiting on a tree's running budget, oldest first. */
+  /** Spawns waiting for room in their places, oldest first. */
   queuedSpawns(): QueuedSpawn[] {
     this.syncVersion()
     // Read once a commit: every roster asked for reads them, and a Fin's every batch asks for its Apex's.

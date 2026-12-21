@@ -172,7 +172,7 @@ try {
     const profiles = join(folder, "provider-profiles.json")
     const defaults = join(folder, "fin-defaults.json")
     const store = new FinDefaultsStore(defaults)
-    store.setLimit(2)
+    store.use("cursor", { model: "one" })
     let release: () => void = () => undefined
     const gate = new Promise<void>((resolve) => { release = resolve })
     let entered: () => void = () => undefined
@@ -187,12 +187,12 @@ try {
       await streaming
       // The same host's synchronous save, in the same folder, while the other is stalled. It is refused if it would
       // have to wait at all (`waitMs: 0` is no busy wait), so a save that lands never waited on anyone.
-      publishFileSync(defaults, JSON.stringify({ version: 1, chosen: {}, used: {}, policy: { rules: [] }, limit: 4 }), { waitMs: 0 })
-      assert.equal(JSON.parse(readFileSync(defaults, "utf8")).limit, 4)
+      publishFileSync(defaults, JSON.stringify({ version: 1, chosen: {}, used: { cursor: { model: "two" } }, policy: { rules: [] } }), { waitMs: 0 })
+      assert.equal(JSON.parse(readFileSync(defaults, "utf8")).used.cursor.model, "two")
       // The real store's save takes the default wait; had it met a holder it would fail with FileLockBusyError.
-      store.setLimit(3)
-      assert.equal(store.reading().limit, 3)
-      assert.equal(JSON.parse(readFileSync(defaults, "utf8")).limit, 3, "the save reached the disk, not only the cache")
+      store.use("cursor", { model: "three" })
+      assert.equal(store.reading().used.cursor?.model, "three")
+      assert.equal(JSON.parse(readFileSync(defaults, "utf8")).used.cursor.model, "three", "the save reached the disk, not only the cache")
       // And the stalled write's own file is free to a synchronous writer too: nothing is locked until its rename.
       assert.doesNotThrow(() => withFileLockSync(`${profiles}.mako-place-lock`, () => undefined, { waitMs: 0 }), "a write still staging holds its file's lock")
       publishFileSync(profiles, "{\"sync\":true}", { waitMs: 0 })

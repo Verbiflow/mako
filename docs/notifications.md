@@ -272,7 +272,7 @@ Electron the OS idle time. The host computes one plan per outcome:
 One piece of this heartbeat exists already, for another use: every client
 says which Thread it shows while visible and focused (`mako:thread-watched`,
 each minute, lapsing after 150 s; `ThreadViewers` in the host), and an Apex
-watched that way hears its Fins' results at once instead of held for the
+watched that way hears an all-wait's results at once instead of held for the
 others (`providers.md`). The outbox's "focused on the subject" can read it.
 
 An outbox row is created only in step 3, with a **hold** of 20 seconds. If a

@@ -138,7 +138,7 @@ export interface WorldOptions {
   capacity?: AgentsDeps["capacity"]
   /** What this device's capacity hears from the engine's looks (`AgentsDeps.observeCapacity`). */
   observeCapacity?: AgentsDeps["observeCapacity"]
-  /** The person's limit of Fins at once (`AgentsDeps.finLimit`); `FIN_LIMIT` without it. */
+  /** How many Fins this device runs at once (`AgentsDeps.finLimit`); `DEVICE_CEILING` without it. */
   finLimit?: () => number
   /** While that number is below its usual one, the usual one and why (`AgentsDeps.finLowered`). */
   finLowered?: AgentsDeps["finLowered"]
@@ -148,8 +148,6 @@ export interface WorldOptions {
   cancelling?: (conversation: string) => Promise<void> | void
   /** Runs as a Fin's start prepares its worktree and profile, before its edge is written (`mako:live-start`). */
   preparing?: (options: LiveStartOptions) => Promise<void> | void
-  /** The person's ceiling across every place (`AgentsDeps.finCeiling`). */
-  finCeiling?: () => number
   /** Operations this device lends another place's Threads (`AgentsDeps.lent`). */
   lent?: () => number
   /** Takes up what the last host left as the host does, each conversation read in a slice at a time first (`resumed`); at once without it. */
@@ -403,6 +401,7 @@ export class AgentsWorld {
 
   /** Opens the host: the store, the conversations and the engine, and what the last host left. */
   open(): void {
+    this.exiting = false
     this.store = new ThreadStore(join(this.root, "threads.sqlite"), { now: () => Date.now(), ...(this.options.oneConversation && { oneConversation: true }) })
     this.jobs = this.options.noRoomWatch ? new WithoutRoomWatch() : new HostJobs()
     const admission = this.options.accounts ? this.admission() : undefined
@@ -519,8 +518,8 @@ export class AgentsWorld {
       ...(this.options.observeCapacity && { observeCapacity: this.options.observeCapacity }),
       ...(this.options.finLimit && { finLimit: this.options.finLimit }),
       ...(this.options.finLowered && { finLowered: this.options.finLowered }),
-      ...(this.options.finCeiling && { finCeiling: this.options.finCeiling }),
       ...(this.options.lent && { lent: this.options.lent }),
+      exiting: () => this.exiting,
       ...(this.options.processes && { processes: this.options.processes }),
       ...(this.options.apexAnswerMs !== undefined && { apexAnswerMs: this.options.apexAnswerMs }),
       ...(this.options.wakeGraceMs !== undefined && { wakeGraceMs: this.options.wakeGraceMs }),
@@ -628,6 +627,7 @@ export class AgentsWorld {
 
   /** Closes the host as Mako's exit does: running turns are cut short and left for the next host, their scripts never answering. */
   async close(): Promise<void> {
+    this.exiting = true
     this.holds.clear()
     this.running.clear()
     await this.live.closeForExit()
@@ -717,6 +717,8 @@ export class AgentsWorld {
   /** Holds a conversation's current turn until `release`: a script awaits this to stay running. */
   /** Whether a restart or crash came since the last settle, which then waits out what the new host's timers start. */
   private restartedSinceSettle = false
+  /** This host is closing its conversations, as one that quits does (`AgentsDeps.exiting`). */
+  private exiting = false
   /** The person's messages `say` sent that the host hasn't taken yet. */
   private readonly sending = new Set<Promise<unknown>>()
 

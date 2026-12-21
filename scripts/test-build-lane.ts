@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { BUILD_WAIT_MOST_MS, buildWaitOf, buildWaitUrl, type BuildGate, type BuildPass, type BuildWait } from "@mako/host/contracts/build-gate"
-import { BUILD_HOLD_MOST_MS, BUILD_LOOK_MS, BuildLane, buildFits, buildLeave, type BuildHolding, type BuildRoom } from "@mako/host/conversations/build-lane"
-import { PRIOR_COST } from "@mako/host/conversations/fin-capacity"
+import { BUILD_HOLD_MOST_MS, BUILD_LOOK_MS, BuildLane, buildFits, type BuildHolding, type BuildRoom } from "@mako/host/conversations/build-lane"
+import { memoryKept, PRIOR_COST } from "@mako/host/conversations/fin-capacity"
 import { FinCapacity } from "@mako/host/conversations/fin-capacity-host"
 import { FinCostModel } from "@mako/host/conversations/fin-cost"
 import { buildCommand } from "@mako/host/conversations/fin-cost-sampler"
@@ -49,7 +49,7 @@ for (const [line, expected] of [
 {
   const peak = 4 * GB
   const at = (freeGb: number | undefined, running: BuildRoom["running"], more: Partial<BuildRoom> = {}): BuildRoom => ({
-    ...(freeGb !== undefined && { freeBytes: freeGb * GB }), peakBytes: peak, leaveBytes: buildLeave(36 * GB), pressed: false, slots: 2, running, ...more,
+    ...(freeGb !== undefined && { freeBytes: freeGb * GB }), peakBytes: peak, leaveBytes: memoryKept(36 * GB), pressed: false, slots: 2, running, ...more,
   })
   const table: [what: string, room: BuildRoom, fits: boolean][] = [
     ["the only build, on a machine with nothing free", at(0.5, []), true],
@@ -64,8 +64,8 @@ for (const [line, expected] of [
     ["a third where free memory can't be read, past capacity's slots", at(undefined, [{}, {}]), false],
   ]
   for (const [what, room, fits] of table) assert.equal(buildFits(room), fits, what)
-  assert.equal(buildLeave(36 * GB), 2.25 * GB, "a sixteenth of 36 GB is left free")
-  assert.equal(buildLeave(8 * GB), GB, "and at least 1 GB")
+  assert.equal(memoryKept(36 * GB), 2.25 * GB, "a sixteenth of 36 GB is left free")
+  assert.equal(memoryKept(8 * GB), GB, "and at least 1 GB")
 }
 
 /** A clock and timers the test moves by hand. */
@@ -106,7 +106,7 @@ function world(freeGb: number) {
   const lane = new BuildLane({
     room: async (holders: readonly BuildHolding[]) => {
       machine.looks += 1
-      return { freeBytes: machine.freeBytes, peakBytes: 4 * GB, leaveBytes: buildLeave(36 * GB), pressed: machine.pressed, slots: 2, running: [...holders.map(() => ({})), ...Array.from({ length: machine.others }, () => ({}))] }
+      return { freeBytes: machine.freeBytes, peakBytes: 4 * GB, leaveBytes: memoryKept(36 * GB), pressed: machine.pressed, slots: 2, running: [...holders.map(() => ({})), ...Array.from({ length: machine.others }, () => ({}))] }
     },
     others: () => machine.others,
     waits: (conversation, wait) => (wait ? rows.set(conversation, wait) : rows.delete(conversation)),
@@ -241,9 +241,9 @@ function world(freeGb: number) {
 {
   let now = 1_000_000
   let reading: MacReading = { cores: 14, memoryBytes: 36 * GB }
-  const capacity = new FinCapacity({ read: async () => reading, costs: new FinCostModel(), own: () => undefined, hardware: () => ({ cores: 14, memoryBytes: 36 * GB }), now: () => now })
+  const capacity = new FinCapacity({ read: async () => reading, costs: new FinCostModel(), hardware: () => ({ cores: 14, memoryBytes: 36 * GB }), now: () => now })
   assert.deepEqual(capacity.buildReading(), { peakBytes: PRIOR_COST.buildMemoryBytes, slots: 1, totalBytes: 36 * GB, pressed: false }, "before anything is measured: the prior peak")
-  reading = { ...reading, memoryPressure: true }
+  reading = { ...reading, memoryPressure: "warning" }
   await capacity.look()
   assert.equal(capacity.buildReading().pressed, true, "a reading short of memory holds the next build")
   now += 30_000

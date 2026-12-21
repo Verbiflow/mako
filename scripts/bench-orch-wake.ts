@@ -7,7 +7,7 @@ import { AgentsWorld } from "./lib/agents-world.ts"
 
 /*
  * What a burst of reports costs an Apex (`npm run bench:orch-wake`): one idle
- * apex starts CHILDREN children, more than the tree's running budget, so the
+ * apex starts CHILDREN children, more than the device runs at once, so the
  * rest queue and start as others end; each child's turn reports EACH times
  * over a few seconds, 300 reports in all. Every report has its own number,
  * taken as it's made. The Apex's wakes are its prompts: how many there are,
@@ -24,8 +24,9 @@ const GAP_MS = { min: 150, spread: 450 }
 const root = mkdtempSync(join(tmpdir(), "mako-orch-wake-"))
 let made = 0
 const world = new AgentsWorld({
-  // More starts at once than a tree's guard against a spawning loop lets through (48 in ten minutes): the rest queue.
+  // More starts at once than a tree's guard against a spawning loop lets through (48 in ten minutes), and more than the device runs: the rest queue.
   budget: { started: CHILDREN, hourly: CHILDREN },
+  finLimit: () => 32,
   root,
   script: async (turn) => {
     if (turn.text.startsWith(FROM_AGENTS)) return "Noted."

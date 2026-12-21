@@ -71,7 +71,7 @@ const release = (folder: string, file = "go") => writeFileSync(join(folder, file
 {
   let reading: MacReading = { cores: 14, memoryBytes: 36 * GB, busyCores: 2 }
   let now = 0
-  const capacity = new FinCapacity({ read: async () => reading, costs: new FinCostModel(), own: () => undefined, hardware: () => ({ cores: 14, memoryBytes: 36 * GB }), now: () => now })
+  const capacity = new FinCapacity({ read: async () => reading, costs: new FinCostModel(), hardware: () => ({ cores: 14, memoryBytes: 36 * GB }), now: () => now })
   let heard = 0
   capacity.subscribe(() => (heard += 1))
   assert.equal(capacity.builds(), 1, "before a reading, the room capacity keeps")
@@ -82,11 +82,11 @@ const release = (folder: string, file = "go") => writeFileSync(join(folder, file
   now += 10_000
   await capacity.observe(0, {})
   assert.equal(capacity.builds(), 1, "a busy one doesn't")
-  reading = { ...reading, busyCores: 2, memoryPressure: true }
+  reading = { ...reading, busyCores: 2, memoryPressure: "warning" }
   now += 10_000
   await capacity.observe(0, {})
   assert.equal(capacity.builds(), 1, "nor one under pressure, from the first reading of it")
-  assert.equal(new FinCapacity({ read: async () => reading, costs: new FinCostModel(), own: () => undefined, hardware: () => ({ cores: 64, memoryBytes: 256 * GB, headless: true }) }).builds(), 4, "a big box keeps room for four")
+  assert.equal(new FinCapacity({ read: async () => reading, costs: new FinCostModel(), hardware: () => ({ cores: 64, memoryBytes: 256 * GB, headless: true }) }).builds(), 4, "a big box keeps room for four")
 }
 
 // ── A heavy suite from a shell, while every slot is in use.
