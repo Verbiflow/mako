@@ -246,6 +246,8 @@ After a restart, the replay checks the restored routes against SQLite before
 advancing the clock. The `restoredFins` already on disk count as zero wait,
 even if they never receive another snapshot. Each of the `firstFinPending`
 unresolved Fins contributes its age at the cutoff, a lower bound.
+`missingFinP95` and `missingFinMax` use only the Fins that needed a first
+page when the replay began. Both are zero if all pages were already present.
 `expirations` groups sampled owner misses by reason. `openP95` times
 separate newest-page probes on a working Fin every twenty seconds, using the
 desktop foreground observer, real owner and a synthetic link outside the
