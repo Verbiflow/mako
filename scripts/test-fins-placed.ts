@@ -1475,7 +1475,7 @@ async function finsOnTwoDevicesTalk(): Promise<void> {
     const nobody = await studio.world.agents.send(studio.world.caller(there), { to: "fin:nobody", text: "Hello?", clientKey: "nobody" })
     assert.ok(!("refused" in nobody), "only the lead's device knows there's no such Fin")
     await until("the lead to hear of the one that reached nobody", () => mac.world.prompts.filter((prompt) => prompt.conversation === apex.conversation).length === wakes + 1)
-    assert.match(mac.world.prompts.filter((prompt) => prompt.conversation === apex.conversation).at(-1)!.text, /→ nobody \(a message it couldn't send\):\n\s+Hello\?/)
+    assert.match(mac.world.prompts.filter((prompt) => prompt.conversation === apex.conversation).at(-1)!.text, /→ nobody \(a message it couldn't send\):\s+Hello\?/)
     mac.world.release(api.conversation!)
     studio.world.release(there)
     const heard = (on: Device, conversation: string, words: string) => on.world.prompts.filter((prompt) => prompt.conversation === conversation && prompt.text.includes(words))
