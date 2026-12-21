@@ -74,6 +74,12 @@ export type FinDecision = z.infer<typeof FinDecisionSchema>
 
 /** The most set-aside questions a Fin's entry carries: its newest, as its history's quiet lines. */
 export const SET_ASIDE_LIMIT = 3
+/** A Fin's pull request as its row says it while Mako lands it (`PullLandings`): `pull` is its short name, "#12". */
+const ChildLandingSchema = z.lazy(() => z.object({ pull: z.string().max(40), phase: z.enum(["waiting", "merging", "queued"]) }))
+export type ChildLanding = z.infer<typeof ChildLandingSchema>
+/** What came of the person's Cancel on a landing: stopped, or why it's too late, in words for them. */
+export type LandCancelled = { stopped: true } | { late: string }
+
 /**
  * A question of the person's a Fin asked and then went on from without an answer (`AskAside`): out of Needs you, the
  * counts and the Inbox, it's a quiet line of the Fin's history ("Asked: … · went on without an answer"), and an
@@ -202,6 +208,8 @@ export const NativeAgentObservationSchema = z.object({
       moved: z.string().max(512).optional(),
       /** A file it changed that another open Thread of its Shiver changed too, in one folder: "Also editing agents.ts with tests" (`sharingWords`). */
       sharing: z.string().max(512).optional(),
+      /** Its pull request, which Mako lands for its lead: its row says so, with Cancel. */
+      landing: ChildLandingSchema.optional(),
       /** Why its Apex started it though it overlapped another Fin's files (`ChildSpec.proceed`): its row's tip says it. */
       proceed: z.string().max(300).optional(),
       /** Where it runs when that isn't its Apex's device (`place: device:<name>`): its row says the device. */

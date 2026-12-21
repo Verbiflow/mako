@@ -103,6 +103,16 @@ export class PullWatch {
     return waits
   }
 
+  /** `key` is read at the next tick, whatever its cadence; `now`, a tick follows at once, after one under way. */
+  hasten(key: string, now: boolean): void {
+    this.refresh()
+    const watched = this.watched.get(key)
+    if (!watched) return
+    watched.dueAt = this.deps.now()
+    watched.everyMs = PULL_WATCH_EVERY_MS
+    if (now) void (this.ticking ?? Promise.resolve()).then(() => this.tick())
+  }
+
   /** Reads each pull request that's due, one at a time, and fires the waits its reading answers. */
   tick(): Promise<void> {
     this.ticking ??= this.run().finally(() => {

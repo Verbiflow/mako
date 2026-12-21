@@ -218,6 +218,7 @@ import { macLoad, type MacLoad, type MacReading } from "./mac-capacity.js"
 import { FinMoves } from "./fin-moves.js"
 import type { TurnReply } from "./live-goals.js"
 import { PullFacts } from "./pull-facts.js"
+import { landable, PullLandings, type PullLander } from "./pull-landings.js"
 import { PULL_WATCH_EVERY_MS, PullWatch } from "./pull-watch.js"
 import { MET_WORDS_MAX, pullWaitReports, PullWaits, waitedPull } from "./agent-pull-waits.js"
 import { QuietWatch } from "./fin-quiet.js"
@@ -692,6 +693,8 @@ export interface AgentsDeps {
   later?(ms: number, run: () => void): () => void
   /** One pull request a Fin waits on, as GitHub says it stands now (`readPull`); without it nothing is watched. */
   readPull?(target: ReadTarget): Promise<PullReading | null>
+  /** Merges on GitHub for a lead's `land`, and leaves a merge queue; without it that disposition is refused. */
+  landing?: PullLander
   /** A conversation's app check under way, heard as it ends (`EnvironmentTools.watchCheck`); false when none is. */
   watchCheck?(conversation: string, tier: "quick" | "full", onEnd: (words: string) => void): Promise<boolean>
   /** Reads the person's answer to a call of the conversation's on a device until it comes (`RemoteControl.watchAsk`); false when no such ask waits. */
@@ -1190,6 +1193,8 @@ export class Agents implements AgentOperations, ConversationChildren {
   /** The pull requests Fins and turns wait on, and what each outcome does (`PullWaits`). */
   private readonly pullWaits: PullWaits
   readonly pulls: PullWatch
+  /** The pull requests Mako lands for leads (`PullLandings`). */
+  readonly landings: PullLandings
   /** The pull requests waited on here, as last read, for the wakes that report them. */
   private readonly pullFacts = new PullFacts(() => this.now())
   private readonly stopPullWatch: () => void
@@ -1466,8 +1471,37 @@ export class Agents implements AgentOperations, ConversationChildren {
       turnWaits: () => this.turnWaits,
       refresh: () => this.pulls.refresh(),
     })
+    this.landings = new PullLandings({
+      store: () => this.store(),
+      now: () => this.now(),
+      ...(read && deps.landing && { lander: deps.landing, reading: read }),
+      conversations: ({ child, parent }) => {
+        const lead = this.leadConversation(child, parent)
+        const fin = this.conversationOf(child)
+        return { ...(lead && { lead }), near: [fin, lead].filter((each) => each !== undefined) }
+      },
+      barred: async ({ child, parent }) => {
+        const lead = this.leadConversation(child, parent)
+        if (!lead || this.apexStopped(parent) || this.deps.archived?.(lead)) return "its lead is stopped or archived"
+        if (!this.deps.live.held(lead)) await this.deps.live.readIn([lead], "read in an Apex whose Fin's pull request lands")
+        return this.tierOfConversation(lead) === "full" ? undefined : "you aren't on full access any more, and only full access lands without the person"
+      },
+      tell: async ({ child, parent }, request, text) => {
+        const lead = this.leadConversation(child, parent)
+        // One that was stopped or archived takes no notes: its action still says it.
+        if (!lead || this.apexStopped(parent) || this.deps.archived?.(lead)) return
+        if (!this.deps.live.held(lead) && !(await this.deps.live.readIn([lead], "read in an Apex whose Fin's pull request didn't land"))) throw new Error("its Apex's conversation couldn't be read in")
+        await this.noteFromMako(lead, namedUuid(request), text)
+      },
+      changed: (child) => {
+        const edge = this.store()?.edges().of(child)
+        if (edge) this.childMoved(edge, false)
+        this.pulls.refresh()
+      },
+      read: (pull, when) => this.pulls.hasten(pull, when === "now"),
+    })
     this.pulls = new PullWatch({
-      waits: () => (read ? this.pullWaits.waits() : []),
+      waits: () => (read ? [...this.pullWaits.waits(), ...this.landings.waits()] : []),
       read: (target) => read!(target),
       fire: (wait, outcome, note, head) => this.pullWaits.outcome(wait, outcome, note, head),
       watching: (on) => watching.set(on),
@@ -2335,7 +2369,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     // A deliberate Apex reads its plan and what needs the person at every turn's start, whoever's message starts it.
     const apex = this.apexes?.turnLines(conversation, whole || forgot) ?? []
     const unwaited = this.unwaited.take(conversation)
-    const lines = [...rules, ...apex, ...door, ...pending, ...this.owedReminder(conversation), ...this.messages.fyiNote(conversation), ...(unwaited ? [unwaited] : [])]
+    const lines = [...rules, ...apex, ...door, ...this.landings.news(conversation), ...pending, ...this.owedReminder(conversation), ...this.messages.fyiNote(conversation), ...(unwaited ? [unwaited] : [])]
     hostLog("agents", "front door", { conversation, children: open.length, chars: lines.reduce((sum, line) => sum + line.length + 1, 0) })
     return lines
   }
@@ -4634,6 +4668,18 @@ export class Agents implements AgentOperations, ConversationChildren {
     const store = this.store()!
     const op = `report-action:${apex.thread}:${input.clientKey}`
     let disposition = parsed.data
+    if (disposition.kind === "land") {
+      const pull = landable(target.data)
+      const why = "why" in pull ? pull.why
+        : !this.deps.readPull || !this.deps.landing ? "this host can't merge on GitHub"
+        : this.tierOf(apex) !== "full" ? "only full access lands without the person. Ask them, or wait for their merge"
+        : undefined
+      if (why) return { refused: "conflict", why: `Mako can't land it: ${why}. Nothing changed.` }
+    } else if (!store.hasReportActionOperation(op) && this.landsExactly(edge, input)) {
+      // Settling it any other way ends its landing first, out of the merge queue too, or says it's too late to.
+      const ended = await this.landings.withdraw(input.report, "lead")
+      if ("late" in ended) return { refused: "conflict", why: `${ended.late} Nothing changed.` }
+    }
     if (disposition.kind === "dispatch" || disposition.kind === "handoff") {
       const next = this.resolve(apex, disposition.to, false)
       const there = next && this.conversationOf(next.child)
@@ -4658,10 +4704,18 @@ export class Agents implements AgentOperations, ConversationChildren {
       // Custody handed to a Fin closed as finished is work it owns again: it's open while it holds any.
       const owner = disposition.kind === "dispatch" || disposition.kind === "handoff" ? store.edges().of(disposition.to) : undefined
       if (owner && closedFinished(owner)) this.reopen(owner, "custody of an action")
-      return resolved
+      if (disposition.kind !== "land") return resolved
+      if (!resolved.deduped) this.landings.begun(resolved.action)
+      return { ...resolved, landing: `Mako merges ${target.data.ref} at ${target.data.version} once its checks pass, then resolves this without waking you. You hear at once if it can't: a failed or missing check, a conflict, a requested change, a newer commit, or the merge queue taking it out. Go on with other work; don't wait on it.` }
     } catch (error) {
       return { refused: "conflict", why: `Disposition changed nothing: ${errorMessage({ error })}` }
     }
+  }
+
+  /** Whether a settle names, exactly as it stands, an action Mako is landing: only then does it end the landing. */
+  private landsExactly(edge: ThreadParent, { report, version, target }: AgentsSettleInput): boolean {
+    const action = this.store()!.reportAction(report)
+    return action?.landing !== undefined && action.child === edge.child && action.version === version && action.target.ref === target.ref && action.target.version === target.version
   }
 
   /** What was actually registered, from the kept report, its current owner, configured reader and durable claims. */
@@ -5098,6 +5152,8 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...questions,
     ] : []
     const actions = this.store()!.reportActionReminders(thread)
+    const landing = `Mako is landing ${actions.landing} pull request${actions.landing === 1 ? "" : "s"} for you; you hear only if one can't land.`
+    if (actions.landing && fresh(landing)) note.push(landing)
     if (!actions.total) return note
     const custody = new Set<string>()
     const changed = actions.items.flatMap(action => {
@@ -6688,6 +6744,16 @@ export class Agents implements AgentOperations, ConversationChildren {
     return true
   }
 
+  /**
+   * Cancel on the row of a Fin whose pull request Mako is landing: the person's, on any of their devices. Its lead
+   * hears; `late` says why it couldn't be stopped.
+   */
+  async cancelLanding(conversation: string, nativeId: string): Promise<{ stopped: true } | { late: string }> {
+    const child = this.roster(conversation).find((each) => each.nativeId === nativeId)?.child
+    const report = child && this.landings.report(child.thread)
+    return report ? this.landings.withdraw(report, "person") : { late: "It isn't landing any more." }
+  }
+
   private started(edge: ThreadParent, apex: Apex, deduped: boolean): AgentsStarted {
     const state = this.stateOf(edge)
     const counts = this.treeCounts(this.rootOf(apex.thread))
@@ -7435,6 +7501,8 @@ export class Agents implements AgentOperations, ConversationChildren {
       if (this.leadQuestions(helper).length) this.childMoved(helper, false)
     }
     if (report.status === "done" || report.status === "failed") this.finishedDemand.set(true)
+    // Before the report's own wake, which says so.
+    if (!report.implicit && report.status !== "progress") this.landings.superseded(edge.child)
     if (heard || quietProgress(report)) store.markReportsDelivered([report.id], this.now())
     else this.noticeOf(edge, kept.report, undefined, "off-the-call")
     this.childMoved(edge, false)
@@ -8186,8 +8254,9 @@ export class Agents implements AgentOperations, ConversationChildren {
     const notice = this.limitMoves.noticeOn(edge)
     // Only the owning host can answer retained reports. A placed Fin is opened on its own device.
     const questions = edge.placed || closedFinished(edge) ? [] : this.otherPersonQuestions(edge, openAsk(childStateOf(made)))
-    const entry = made.child && (notice || questions.length)
-      ? { ...made, child: { ...made.child, ...(notice && { limitNotice: notice }), ...(questions.length && { questions }) } }
+    const landing = this.landings.of(edge.child)
+    const entry = made.child && (notice || questions.length || landing)
+      ? { ...made, child: { ...made.child, ...(notice && { limitNotice: notice }), ...(questions.length && { questions }), ...(landing && { landing }) } }
       : made
     this.entries.set(edge.child, entry)
     return entry
@@ -10084,6 +10153,12 @@ export class Agents implements AgentOperations, ConversationChildren {
   /** Every parent with a spawn held now. */
   private holdingThreads(): string[] {
     return (this.store()?.queuedSpawns() ?? []).flatMap((spawn) => parseQueued(spawn)?.lead.thread ?? [])
+  }
+
+  /** The conversation of the lead `parent` has over `child`, while it still leads it. */
+  private leadConversation(child: string, parent: string): string | undefined {
+    const edge = this.store()?.edges().of(child)
+    return edge?.parent === parent ? this.frontOf(edge.parent, edge.parentSession) : undefined
   }
 
   /** Whether this Apex is a Fin that was stopped, and not resumed since. */

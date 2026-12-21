@@ -215,6 +215,13 @@ export async function openCoreConversations({ late, workspaces, controlSessions,
     // What a Thread's Apex is judged from: the list as it last went to the account, or made now on a Mac with none.
     belongingThreads: () => belongingThreadsOf(late.sessions?.named() ?? withThreadNames(sessions.inventory() ?? [], (harness) => harnessLabel(providerHost, harness))),
     elsewhere: (id) => late.cloudConversations?.has(id) ?? false,
+    landing: {
+      land: async (pull, head, method) => {
+        if (!late.movers) throw new Error("This host is still starting.")
+        return late.movers.pulls.land(pull, head, method)
+      },
+      unqueue: async (pull) => late.movers?.pulls.unqueue(pull) ?? "unknown",
+    },
     watchCheck: (conversation, tier, onEnd) => late.movers?.appTools?.watchCheck(conversation, tier, onEnd) ?? Promise.resolve(false),
     watchDeviceAsk: (conversation, device, ask, onEnd) => late.remoteControl?.watchAsk(conversation, device, ask, onEnd) ?? Promise.resolve(false),
     checksUnderWay: (conversation) => late.movers?.appTools?.checksUnderWay(conversation) ?? Promise.resolve([]),
