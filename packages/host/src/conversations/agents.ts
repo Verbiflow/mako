@@ -178,7 +178,7 @@ import {
   LEGACY_SHIVER_SCOPE,
 } from "../contracts/agent-tools.js"
 import { variablesCause } from "../contracts/ask-causes.js"
-import { agentWords, answerText, capitalized, COLLIDE_FILES, collisionLine, mergeDecisionPacket, sharingWords, FOCUS_MS, HOLD_RESULTS_MS, isBrief, apexAsk, briefText, askWords, CHILD_GROUPS, childGroup, childLine, childStateOf, finName, FIN_REPORT_ASK, FIN_STOP_ASK, HANDED_OVER_NOTE, membershipLine, openAsk, type OpenAsk, PASSED_ON_NOTE, passedOn, personsApproval, personsOwn, QUIET_MS, quietLine, rollup, stoodFor, YOUR_LEAD, type InstructionEdits } from "../contracts/children.js"
+import { agentWords, answerText, capitalized, COLLIDE_FILES, collisionLine, mergeDecisionPacket, sharingWords, FOCUS_MS, isBrief, apexAsk, briefText, askWords, CHILD_GROUPS, childGroup, childLine, childStateOf, finName, FIN_REPORT_ASK, FIN_STOP_ASK, HANDED_OVER_NOTE, membershipLine, openAsk, type OpenAsk, PASSED_ON_NOTE, passedOn, personsApproval, personsOwn, QUIET_MS, quietLine, rollup, stoodFor, YOUR_LEAD, type InstructionEdits } from "../contracts/children.js"
 import { KeyedAdmission } from "../base/keyed-admission.js"
 import { FinRestarts } from "./fin-restarts.js"
 import type { FinAtWork } from "./fin-cost-sampler.js"
@@ -665,7 +665,7 @@ export interface AgentsDeps {
   wakeGraceMs?: number
   /** `FOCUS_MS`: how long a working Apex's turn runs before what waits for its end is steered in once; shorter in tests. */
   focusMs?: number
-  /** `HOLD_RESULTS_MS`: how long results that ask nothing wait for the Fins still at work; shorter in tests. */
+  /** `HOLD_RESULTS_MS`: how long an all-wait's results wait for the rest; shorter in tests. */
   holdMs?: number
   /** How long a working Fin may show no activity before its Apex hears it (`QuietWatch`); `QUIET_MS` without it. */
   quietMs?: number
@@ -9981,13 +9981,14 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /**
-   * Why the Apex `conversation` needs this result now (`ResultNeed`), so it isn't held for the Fins still at work: a
-   * wait it armed ends with it, the Fin answers a message the Apex sent it, or the person watches the Apex's Thread.
-   * Each read from what Mako keeps (the wait, the Fin's journal, a window's word), never from what a reply says.
+   * Why the Apex `conversation` needs this result now (`ResultNeed`), so it isn't held for the rest of an all-wait:
+   * a wait it armed ends with it, a start is queued until its Fin is done, or the person watches the Apex's Thread.
+   * Each read from what Mako keeps (the wait, the spawns, a window's word), never from what a reply says.
    */
   resultNeed(conversation: string, notice: Notice): ResultNeed | undefined {
     if (this.waitEnds(conversation, notice.report)) return "its wait ends"
-    if (this.answersApex(notice.report)) return "it answers the Apex"
+    const edge = this.store()?.edges().of(notice.report.child)
+    if (edge && this.waitingAfter(edge).length) return "a start waits for it"
     if (this.viewers.watched(conversation)) return "the person is looking"
     return undefined
   }
@@ -10019,38 +10020,8 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /**
-   * Whether this result answers a message its Apex sent the Fin (`agents_send`): the report names one in `answers`, or
-   * the Fin's harness took one since its last result that said it expects an answer, or that it answered within
-   * `HOLD_RESULTS_MS`. A quick reply is one its Apex may be sitting idle for; more work given in a message is a brief like
-   * the first, and its result, longer in coming than the hold can keep it, waits for the others as any result does. Any
-   * message counted before, however old, so most results of a busy Shiver were never held. Its brief is none: every Fin
-   * has one, and its result is what a hold is for. Read from the Fin's journal and the store, so a restart reads it the same.
-   * The person's message to a Fin is no Apex's: their own message to the Apex already sends what's held (`foldQueued`).
-   */
-  private answersApex(report: Report): boolean {
-    if (report.answers?.length) return true
-    const store = this.store()
-    const edge = store?.edges().of(report.child)
-    const conversation = edge ? this.conversationOf(edge.child) : undefined
-    // In memory only: a Fin that just reported is, and one that isn't would be a journal read on the loop for a notice.
-    const snapshot = conversation ? this.deps.live.held(conversation) : undefined
-    if (!store || !edge || !snapshot) return false
-    const since = store.reportsOf(edge.child)
-      .filter((each) => each.id !== report.id && each.at <= report.at && (each.status === "done" || each.status === "failed"))
-      .reduce((latest, each) => Math.max(latest, each.at), Number.NEGATIVE_INFINITY)
-    const actions = snapshot.control?.actions ?? []
-    return snapshot.requests.some((request) => {
-      if (request.actor?.kind !== "agent" || request.digest || request.continues || request.goal || isBrief(request.text)) return false
-      if (store.sessionPlacement(request.actor.session)?.thread !== edge.parent) return false
-      const taken = takenAs(request, snapshot.requests, actions)
-      if (taken === undefined || taken.at <= since || taken.at > report.at) return false
-      return request.expects === "answer" || report.at - taken.at <= HOLD_RESULTS_MS
-    })
-  }
-
-  /**
    * Whether a Fin of the Apex `conversation` other than `but` is working, starting, or queued and able to start: the
-   * ones a result that asks nothing is held for (`AgentWakes`). A start that waits on a Fin that failed never goes.
+   * ones an all-wait's result is held for (`AgentWakes`). A start that waits on a Fin that failed never goes.
    */
   private finsAtWork(conversation: string, but?: string): boolean {
     const store = this.store()

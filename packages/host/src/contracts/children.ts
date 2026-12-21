@@ -34,15 +34,14 @@ export const FOCUS_MS = 2 * 60_000
 /** An idle Apex waits this long after a notice for the others of its burst, then wakes once for all of them. */
 export const WAKE_COALESCE_MS = 2_000
 /**
- * A result that asks its Apex nothing, after the first of a run of them, waits for the others still at work, and they go
- * as one digest: at the latest this long after the first one held (`AgentWakes`). Twelve Fins finishing over ten
- * minutes were twelve digests and twelve turns of their Apex before this, each a turn's tokens and a block of its chat.
+ * A result of a `wait` on all of several Fins that gives their Apex nothing to act on waits for the rest, which that
+ * Apex asked to hear together: at the latest this long after the first one held (`AgentWakes`). No other result is held.
  */
 export const HOLD_RESULTS_MS = 5 * 60_000
 /**
  * A window that shows a Thread, visible and focused, says so this often while it does (`mako:thread-watched`,
  * `ThreadViewers`), as a usage surface says it's shown: while the person watches an Apex's Thread, its results go to it
- * within the burst's window, never held for the Fins still at work.
+ * within the burst's window, never held for the rest of an all-wait.
  */
 export const THREAD_WATCHED_MS = 60_000
 /** What a window said of a Thread lapses this long after, two of its minutes and a half: one gone without a word stops counting. */

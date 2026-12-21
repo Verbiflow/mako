@@ -103,69 +103,6 @@ function notice(status: "done" | "blocked" | "failed" | "progress" = "done", mar
   return { id: `notice:${report.child}:${report.id}`, report, label: `"fin-${reports}" (Claude)`, fin: { name: `fin-${reports}`, harness: "claude" }, from: randomUUID(), ...marks }
 }
 
-
-/**
- * Twelve Fins finishing fifty seconds apart, over ten minutes, under an idle Apex whose turn on a digest takes
- * `turnMs`: the digests its queue sends, each with how many results it carried. The queue is the fake's, stepped a
- * second at a time: a digest goes once its Apex is idle and its time has come, and a turn's end is said as the host
- * says it. `holds` false leaves out what says a Fin is still at work, so nothing is ever held: the rule before.
- */
-function twelveFins(holds: boolean, turnMs: number): number[] {
-  return pacedFins({ holds, turnMs, finishes: Array.from({ length: 12 }, (_, i) => (i + 1) * 50_000) }).sent
-}
-
-/**
- * Fins finishing at `finishes` (ms) under an idle Apex whose turn on a digest takes `turnMs`, results held up to
- * `holdMs` (or as `holdFor` says, by the Fins still at work): the digests its queue sends, each with how many results
- * it carried, and the longest any result waited between its report and its digest going.
- */
-/** What a paced run sent: each digest's count of results, and the longest a result waited for its digest. */
-interface PacedRun { sent: number[]; longestMs: number }
-
-function pacedFins(run: { holds: boolean; turnMs: number; finishes: number[]; holdMs?: number; holdFor?: (working: number) => number }): PacedRun {
-  const { finishes } = run
-  let clock = 0
-  let busyUntil = -1
-  let onNews = false
-  const fins = finishes.map(() => notice())
-  const reported = new Map<string, number>()
-  const f = fakes(() => (clock < busyUntil ? "queue" : "idle"), () => clock)
-  const working = () => finishes.filter((at) => at > clock).length
-  const deps: AgentWakesDeps = {
-    ...f.deps,
-    ...(run.holds && { working: (_conversation, but) => finishes.some((at, i) => at > clock && fins[i]!.report.child !== but), onNews: () => onNews }),
-    ...(run.holdMs !== undefined && { holdMs: run.holdMs }),
-  }
-  let wakes = new AgentWakes(deps)
-  const sent: number[] = []
-  let longestMs = 0
-  for (; clock <= 60 * 60_000; clock += 1_000) {
-    if (busyUntil === clock) {
-      onNews = false
-      wakes.settled("apex", false)
-    }
-    const at = finishes.indexOf(clock)
-    if (at >= 0) {
-      // A cap that scales with the Fins still at work is read as each result comes.
-      if (run.holdFor) wakes = new AgentWakes({ ...deps, holdMs: run.holdFor(working()) })
-      reported.set(fins[at]!.id, clock)
-      wakes.notice("apex", fins[at]!)
-      // Its own turn ends with its report, so its Fin's state moves: the host reads its Apex's unsent digests again.
-      wakes.refresh("apex")
-    }
-    const next = f.entries.find((entry) => entry.sent === undefined && !entry.canceled)
-    if (next && clock >= busyUntil && (next.hold === undefined || (timed(next.hold)?.at ?? Infinity) <= clock)) {
-      next.sent = clock
-      sent.push(next.notices.length)
-      for (const each of next.notices) longestMs = Math.max(longestMs, clock - reported.get(each.id)!)
-      busyUntil = clock + run.turnMs
-      onNews = true
-    }
-  }
-  assert.equal(sent.reduce((sum, count) => sum + count, 0), finishes.length, "every result reached the Apex, once")
-  return { sent, longestMs }
-}
-
 /** The write gaps a digest crosses: its claim and its row as it starts, its row and its claim as a notice joins it. */
 const GAPS = ["digest start assigned", "digest admitted", "digest joined", "digest join assigned", "wake"] as const
 
@@ -438,15 +375,16 @@ try {
     assert.ok(f.open()!.text.includes("grok moved"), "a steer not taken: it goes in the digest instead")
   }
   {
-    // Results that ask nothing, minutes apart: the first of a run goes at once, and the ones after it are held in the
-    // one unsent digest for the Fins still at work, `HOLD_RESULTS_MS` at most from the first held.
+    // Results that only inform an Apex which waits for all of several Fins (`together`): held in the one unsent digest for
+    // the rest, `HOLD_RESULTS_MS` at most from the first held. No other result is held, however lately it was woken.
     let clock = 9_000_000
     let ready: ParentReady = "idle"
     let working = true
     let onNews = false
+    let together = false
     const needed = new Map<string, ResultNeed>()
     const f = fakes(() => ready, () => clock)
-    const deps: AgentWakesDeps = { ...f.deps, working: () => working, onNews: () => onNews, needs: (_conversation, each) => needed.get(each.id) }
+    const deps: AgentWakesDeps = { ...f.deps, working: () => working, onNews: () => onNews, together: () => together, needs: (_conversation, each) => needed.get(each.id) }
     const wakes = new AgentWakes(deps)
     const heldUntil = () => f.open()?.hold
     /** The digest that waits goes, as the queue would send it, and its turn is over a moment later. */
@@ -454,13 +392,16 @@ try {
       f.open()!.sent = clock
       clock += 30_000
     }
-    wakes.notice("apex", notice())
-    assert.equal(heldUntil(), undefined, "the first result of a run goes at once, whoever still works")
-    goes()
+    for (const which of ["the first result", "the next, half a minute on", "and the one after"]) {
+      wakes.notice("apex", notice())
+      assert.equal(heldUntil(), undefined, `${which} goes at once, whoever still works, when the Apex waits for no others`)
+      goes()
+    }
+    together = true
     const since = clock
     const second = notice()
     wakes.notice("apex", second)
-    assert.deepEqual(heldUntil(), { at: since + HOLD_RESULTS_MS, since }, "the next is held for the Fins still at work")
+    assert.deepEqual(heldUntil(), { at: since + HOLD_RESULTS_MS, since }, "the first of an all-wait is held for the rest")
     assert.ok(f.delivered.includes(second.report.id), "heard by the store once it's in the queue, as any digest's report")
     clock += 60_000
     wakes.notice("apex", notice())
@@ -485,8 +426,13 @@ try {
       assert.equal(f.open()!.hold, undefined, `${what}: it goes now`)
       assert.equal(f.open()!.notices.length, count, `${what}: with everything that was held`)
     }
-    // A report that asks, or that went wrong, takes them along.
+    // A result to act on, a report that asks, or one that went wrong takes them along: none waits behind a slow sibling.
     const asking: [string, Notice][] = [
+      ["a result with an action", notice("done", {}, { action: "Merge it." })],
+      ["a result with a follow-up", notice("done", {}, { action: "Merge it.", followUp: { ref: "acme/app#7", version: "head-1" } })],
+      ["a result with a pull request", notice("done", {}, { artifacts: [{ kind: "file", ref: "notes.md" }, { kind: "pull-request", ref: "https://github.com/acme/app/pull/7" }] })],
+      ["a result with a commit", notice("done", {}, { artifacts: [{ kind: "commit", ref: "1a2b3c4" }] })],
+      ["a result with a branch", notice("done", {}, { artifacts: [{ kind: "branch", ref: "fix" }] })],
       ["a failure", notice("failed")],
       ["an end without a result", notice("failed", {}, { unfinished: true })],
       ["a question", notice("blocked")],
@@ -513,9 +459,9 @@ try {
       assert.ok(hold === undefined || (hold !== "paused" && hold.since === undefined && hold.at <= clock + WAKE_COALESCE_MS), `${what} is never held past its window: ${JSON.stringify(hold)}`)
       clock += 29_000
     }
-    // Nor a result its Apex needs now: a wait it armed ends with it, it answers the Apex's message, or the person
+    // Nor a result its Apex needs now: a wait it armed ends with it, a start is queued until its Fin is done, or the person
     // watches the Apex's Thread. Each goes within its window and takes what was held with it.
-    for (const why of ["its wait ends", "it answers the Apex", "the person is looking"] as const) {
+    for (const why of ["its wait ends", "a start waits for it", "the person is looking"] as const) {
       goes()
       const alone = notice()
       needed.set(alone.id, why)
@@ -540,27 +486,12 @@ try {
       wakes.notice("apex", ending)
       assert.deepEqual(heldUntil(), { at: clock + RESULT_COALESCE_MS }, `${what} a wait ends with waits its short window for the wait's note`)
     }
-    // The first of an all-wait is held though nothing woke the Apex before it; whatever asks isn't, nor is it once none works.
-    {
-      const g = fakes(() => "idle", () => clock)
-      const waiting = new AgentWakes({ ...g.deps, working: () => working, together: () => true })
-      working = true
-      const first = notice()
-      waiting.notice("apex", first)
-      assert.deepEqual(g.open()!.hold, { at: clock + HOLD_RESULTS_MS, since: clock }, "the first of an all-wait is held for the rest, to the same limit")
-      waiting.notice("apex", notice("failed"))
-      assert.equal(g.open()!.hold, undefined, "and goes at once with a failure")
-      g.open()!.sent = clock
-      clock += HOLD_RESULTS_MS
-      waiting.notice("apex", notice("blocked"))
-      assert.equal(g.open()!.hold, undefined, "a question an all-wait still waits past goes at once")
-      g.open()!.sent = clock
-      clock += HOLD_RESULTS_MS
-      working = false
-      waiting.notice("apex", notice())
-      assert.equal(g.open()!.hold, undefined, "with none of its Fins at work there is nothing to hold it for")
-      waiting.dispose()
-    }
+    // A result the all-wait doesn't name isn't held, and takes along what is.
+    again()
+    together = false
+    wakes.notice("apex", notice())
+    freed("a result that isn't the all-wait's", 3)
+    together = true
     // Someone begins watching the Apex's Thread: what was held goes at once, before any new result.
     again()
     wakes.watched("apex")
@@ -586,13 +517,10 @@ try {
     await pause(0)
     freed("a question its running turn took", 2)
     steering.dispose()
-    // Past the bound since the Apex was last woken, a result is the first of a run again.
     goes()
     ready = "idle"
     working = true
-    clock += HOLD_RESULTS_MS
     wakes.notice("apex", notice())
-    assert.equal(heldUntil(), undefined, "a result long after the last digest goes at once")
     // During a turn its Fins' news started, a result is held as while idle; during a turn of its own it waits for that
     // turn's end, unheld, as before.
     goes()
@@ -626,64 +554,19 @@ try {
       const steered: string[] = []
       const g = fakes(() => "steer", () => 5_000_000)
       g.entries.push({ id: "sent", text: "", notices: [], hold: undefined, sent: 5_000_000 - 1_000 })
-      const focused = new AgentWakes({ ...g.deps, working: () => true, onNews: () => true, focusMs: 30, steerQueued: (_conversation, _id, request) => { steered.push(request); return Promise.resolve(true) } })
+      const focused = new AgentWakes({ ...g.deps, working: () => true, together: () => true, onNews: () => true, focusMs: 30, steerQueued: (_conversation, _id, request) => { steered.push(request); return Promise.resolve(true) } })
       focused.notice("apex", notice())
       assert.notEqual(heldSince(g.open()!.hold), undefined, "held in a turn its Fins' news started")
       await pause(90)
       assert.deepEqual(steered, [], "a held digest isn't steered into the turn")
       focused.dispose()
     }
-    // With nothing to say a Fin is still at work, nothing is held: the rule as it was.
-    {
-      const g = fakes(() => "idle", () => clock)
-      const plain = new AgentWakes(g.deps)
-      plain.notice("apex", notice())
-      g.open()!.sent = clock
-      clock += 30_000
-      plain.notice("apex", notice())
-      assert.equal(g.open()!.hold, undefined)
-    }
-    // Twelve Fins finishing over ten minutes, fifty seconds apart: a digest and a turn each before, three now, the
-    // first result's at once, then the results of the next five minutes, then the rest as the last Fin finishes.
-    assert.deepEqual(twelveFins(false, 20_000), Array.from({ length: 12 }, () => 1), "before: twelve digests")
-    assert.deepEqual(twelveFins(true, 20_000), [1, 7, 4], "now: three")
-    // The same with an Apex whose turn on a digest outlasts the gap between results: before, each turn's end sent what
-    // came during it, so nearly one a result still.
-    assert.equal(twelveFins(false, 60_000).length, 11, "before, a slow Apex: eleven")
-    assert.deepEqual(twelveFins(true, 60_000), [1, 7, 4], "now: three")
-    console.log("wakes: results that ask nothing are held for the Fins still at work after the first, and go as one digest when a Fin asks or fails, none is at work, a turn of the Apex's own ends, or five minutes passed; twelve Fins over ten minutes are 3 digests, 12 before")
-    console.log("wakes: a result the Apex needs now (its wait ends, it answers the Apex, the person watches) is never held and takes the held ones along; a look beginning frees them")
-  }
-  {
-    // The cap itself (`HOLD_RESULTS_MS`): what other caps would cost, on four spreads of a Shiver finishing, now that a
-    // result the Apex needs isn't held by it. Fewer digests is fewer turns; the longest wait is how stale a result it
-    // didn't need gets. A cap that scales with the Fins still at work (a minute each, ten at most) is the alternative.
-    const minutes = (count: number, every: number, from = 1) => Array.from({ length: count }, (_, i) => Math.round((from + i * every) * 60_000 / 1_000) * 1_000)
-    const spreads = {
-      "12 Fins, 50 s apart": Array.from({ length: 12 }, (_, i) => (i + 1) * 50_000),
-      "30 Fins over 10 min": minutes(30, 1 / 3),
-      "25 Fins in 2 min, 5 over 30 min": [...minutes(25, 0.08), ...minutes(5, 6, 6)],
-      "6 Fins, 2 quick then 4 over 45 min": [60_000, 120_000, ...minutes(4, 8, 20)],
-    } satisfies Record<string, number[]>
-    const caps = {
-      "2 min": { holdMs: 2 * 60_000 },
-      "5 min": { holdMs: 5 * 60_000 },
-      "10 min": { holdMs: 10 * 60_000 },
-      "1 min a Fin at work": { holdFor: (working: number) => Math.min(10, Math.max(1, working)) * 60_000 },
-    } satisfies Record<string, Pick<Parameters<typeof pacedFins>[0], "holdMs" | "holdFor">>
-    const table: Record<string, Record<string, string>> = {}
-    for (const [spread, finishes] of Object.entries(spreads)) {
-      const none = pacedFins({ holds: false, turnMs: 20_000, finishes })
-      table[spread] = { "no hold": `${none.sent.length} digests, ${Math.round(none.longestMs / 1000)} s` }
-      for (const [cap, how] of Object.entries(caps)) {
-        const run = pacedFins({ holds: true, turnMs: 20_000, finishes, ...how })
-        table[spread]![cap] = `${run.sent.length} digests, ${Math.round(run.longestMs / 1000)} s`
-      }
-    }
-    console.log(`HOLD-CAPS ${JSON.stringify(table)}`)
-    const digests = (spread: string, cap: string) => Number.parseInt(table[spread]![cap]!, 10)
-    // Five minutes takes most of what ten would, at half the staleness; two gives back much of the saving.
-    for (const spread of Object.keys(spreads)) assert.ok(digests(spread, "5 min") <= digests(spread, "2 min"), `${spread}: five minutes holds at least as well as two`)
+    // With no other Fin at work there is nothing to hold one for.
+    working = false
+    wakes.notice("apex", notice())
+    assert.equal(heldSince(heldUntil()), undefined)
+    console.log("wakes: only results of an all-wait that give the Apex nothing to act on are held, and go as one digest when anything else comes, none is at work, a turn of the Apex's own ends, or five minutes passed")
+    console.log("wakes: a result the Apex needs now (its wait ends, a start waits for it, the person watches) is never held and takes the held ones along; a look beginning frees them")
   }
   {
     // Who watches which Thread: a window's word holds for its lease and lapses without another; "stopped" ends it at
@@ -714,7 +597,7 @@ try {
   }
   {
     // Why the engine says an Apex needs a result now (`Agents.resultNeed`), from what it keeps: its turn waits as they
-    // stand (armed, part met, fired by this very result), a window's look, and a report naming what it answers.
+    // stand (armed, part met, fired by this very result), a window's look, and a start queued after the Fin.
     const gates = new Map<string, () => void>()
     const script: Script = async (turn) => {
       const part = /Part (\w+)/.exec(turn.text)?.[1]
@@ -725,11 +608,11 @@ try {
     const world = new AgentsWorld({ root: join(root, "needs"), script })
     try {
       const apex = await world.apex("claude", "full")
-      for (const name of ["a", "b"]) {
+      for (const name of ["a", "b", "c"]) {
         const started = await world.agents.start(apex.caller, { brief: { objective: `Part ${name}: check it.` }, harness: "codex", name, clientKey: name, cwd: world.root })
         assert.ok(!("refused" in started), JSON.stringify(started))
       }
-      await until("both Fins at work", () => gates.size === 2)
+      await until("every Fin at work", () => gates.size === 3)
       const thread = world.store.journalPlacement(apex.conversation)!.thread
       const child = (name: string) => world.store.edges().children(thread).find((edge) => edge.name === name)!.child
       const result = (name: string, at: number, said: Partial<Notice["report"]> = {}): Notice => {
@@ -742,7 +625,7 @@ try {
         assert.ok("outcome" in armed && armed.outcome === "armed", JSON.stringify(armed))
         return armed.wait
       }
-      assert.equal(need("a"), undefined, "with no wait, no look and no message, nothing needs it")
+      assert.equal(need("a"), undefined, "with no wait, no look and no start queued, nothing needs it")
       await arm(["a"], "any", "one")
       assert.equal(need("a"), "its wait ends", "a wait on the one Fin ends with its result")
       assert.equal(need("b"), undefined, "another Fin's result ends nothing")
@@ -756,28 +639,18 @@ try {
       assert.equal(need("a", Date.now() + 60_000), "the person is looking", "while someone watches the Apex's Thread")
       world.agents.threadWatched("window", apex.conversation, false)
       assert.equal(need("a", Date.now() + 60_000), undefined, "and not once they stopped")
-      assert.equal(need("a", Date.now() + 60_000, { answers: ["request-1"] }), "it answers the Apex", "a report naming the Apex's message it answers")
       // b finishes: its result fires the wait first, and a notice read after it (an Apex read in, `noticeOf`) still counts.
       const reported = Date.now()
       gates.get("b")!()
       await until("b's result fired the wait", () => world.store.turnWait(both)?.state === "fired")
       assert.equal(need("b", reported), "its wait ends", "a wait this result fired still counts it")
       assert.equal(need("b", Date.now() + 60_000), undefined, "a later result of the same Fin doesn't")
-      // A message the Apex sent the Fin: a quick reply is what it may sit idle for, and so is one it said it expects,
-      // however long it takes. More work given in a message is a brief like the first, and its result waits as that did.
-      const send = async (name: string, part: string, expects?: "answer") => {
-        const sent = await world.agents.send(apex.caller, { to: `fin:${name}`, text: `Part ${part}: check it too.`, clientKey: part, ...(expects && { expects }) })
-        assert.ok(!("refused" in sent), JSON.stringify(sent))
-        await until(`${name} at work on ${part}`, () => gates.has(part))
-      }
-      await send("a", "more")
-      assert.equal(need("a"), "it answers the Apex", "a reply within the hold's length")
-      assert.equal(need("a", Date.now() + HOLD_RESULTS_MS + 1_000), undefined, "the result of work given in a message long before is held as any other")
-      assert.equal(need("a", Date.now() + HOLD_RESULTS_MS + 1_000, { answers: ["request-1"] }), "it answers the Apex", "unless it says what it answers")
-      await send("b", "asked", "answer")
-      assert.equal(need("b", Date.now() + HOLD_RESULTS_MS + 1_000), "it answers the Apex", "or the Apex said it expects an answer")
+      const queued = await world.agents.start(apex.caller, { brief: { objective: "Go on from b." }, harness: "codex", name: "next", clientKey: "next", cwd: world.root, after: ["c"] })
+      assert.ok(!("refused" in queued), JSON.stringify(queued))
+      assert.equal(need("c"), "a start waits for it", "a start queued until the Fin is done")
+      assert.equal(need("b", Date.now() + 60_000), undefined, "and none waits for another")
       for (const open of gates.values()) open()
-      console.log("wakes: the engine needs a result now when a wait ends with it (armed, the last of an all, or fired by it), while someone watches, or when it answers the Apex: soon after its message, or as either said")
+      console.log("wakes: the engine needs a result now when a wait ends with it (armed, the last of an all, or fired by it), while someone watches, or while a start is queued after its Fin")
     } finally {
       await world.close()
     }

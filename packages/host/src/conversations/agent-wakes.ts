@@ -21,11 +21,11 @@ const DECISION_CHARS = 600
 export type { Notice } from "../contracts/agents.js"
 
 /**
- * Why an Apex needs a result that asks it nothing now, rather than with its other Fins' results: a wait it armed ends
- * with it (`wait` on the Fin, or the last of an all-wait), it answers a message the Apex sent that Fin, or the person
- * is watching the Apex's Thread (`ThreadViewers`). Each is a structured fact, never the words of a reply.
+ * Why an Apex needs a result now though it waits for all of several and this one only informs: a wait it armed ends with
+ * it (`wait` on the Fin, or the last of an all-wait), a start is queued until its Fin is done, or the person is watching
+ * the Apex's Thread (`ThreadViewers`). Each is a structured fact, never the words of a reply.
  */
-export type ResultNeed = "its wait ends" | "it answers the Apex" | "the person is looking"
+export type ResultNeed = "its wait ends" | "a start waits for it" | "the person is looking"
 
 /** What an Apex's conversation can take now; `paused`: it's a Fin its Apex stopped, which hears its own Fins once resumed. */
 export type ParentReady = "steer" | "queue" | "idle" | "paused" | "gone"
@@ -36,7 +36,7 @@ interface OpenDigest {
   notices: readonly Notice[]
   /** What it carries beside them (`takeLines`), which every rewrite of it keeps. */
   lines?: readonly string[]
-  /** Held for the Fins still at work (`HOLD_RESULTS_MS`): when its first result was held (`RequestWake.since`). */
+  /** Held for the rest of an all-wait (`HOLD_RESULTS_MS`): when its first result was held (`RequestWake.since`). */
   held?: number
 }
 
@@ -49,18 +49,19 @@ export interface AgentWakesDeps {
   awaited?(notice: Notice): boolean
   /** Whether the Apex's conversation is moving to another harness or account for now (a usage limit's move). */
   moving?(conversation: string): boolean
-  /** Whether a Fin of the Apex other than `but` is working, starting or queued to start: a result that asks nothing waits for those. */
+  /** Whether a Fin of the Apex other than `but` is working, starting or queued to start: an all-wait's result waits for those. */
   working?(conversation: string, but?: string): boolean
-  /** Whether the turn the Apex runs is its Fins' news alone, a digest's own: a result is held through it as while it's idle. */
+  /** Whether the turn the Apex runs is its Fins' news alone, a digest's own: an all-wait's result is held through it as while it's idle. */
   onNews?(conversation: string): boolean
   /**
-   * Why the Apex needs this result now, if it does (`ResultNeed`): a result that asks nothing is then never held for
-   * the Fins still at work, and frees what was held for them. Asked only of a result that would otherwise be held.
+   * Why the Apex needs this result now, if it does (`ResultNeed`): it is then never held for the rest of an all-wait,
+   * and frees what was held for them.
    */
   needs?(conversation: string, notice: Notice): ResultNeed | undefined
   /**
    * Whether the Apex waits for this result together with others still to come (an armed `wait` on all of them): it said
-   * it goes on once they are all in, so even the first of a run is held for the rest, `HOLD_RESULTS_MS` at most.
+   * it goes on once they are all in, so one that only informs is held for the rest, `HOLD_RESULTS_MS` at most. The one
+   * reason a result is ever held.
    */
   together?(conversation: string, notice: Notice): boolean
   /** The digests waiting unsent in the Apex's queue, oldest first: the newest is the one a new notice joins. */
@@ -69,13 +70,13 @@ export interface AgentWakesDeps {
   carried(conversation: string, notice: string): boolean
   /**
    * Puts the digest in the Apex's queue under `request`, as the agent `actor`'s words: held until `at` when given (the
-   * burst's window, or with `since` the Fins still at work), paused when the Apex is a stopped Fin. The minute's budget
+   * burst's window, or with `since` the rest of an all-wait), paused when the Apex is a stopped Fin. The minute's budget
    * is the queue's, as it sends. A request taken once already is the same one.
    */
   admit(conversation: string, request: string, text: string, notices: readonly Notice[], actor: Extract<Actor, { kind: "agent" }>, hold: { at: number; since?: number } | "paused" | undefined, lines?: readonly string[]): void
   /**
    * The unsent digest `request` says `text` now, carrying `notices` and `lines`; false when it went meanwhile. `free`:
-   * one held for the Fins still at work is held no longer, and goes now.
+   * one held for the rest of an all-wait is held no longer, and goes now.
    */
   rewrite(conversation: string, request: string, text: string, notices: readonly Notice[], lines?: readonly string[], free?: boolean): boolean
   /** Joins the digest to the running turn at its next step, resolving whether the harness took it; false when no turn could take one. */
@@ -100,7 +101,7 @@ export interface AgentWakesDeps {
   now?(): number
   /** How long a working Apex's turn runs before what waits for its end is steered in once (`FOCUS_MS`); a test shortens it. */
   focusMs?: number
-  /** How long results that ask nothing wait for the Fins still at work (`HOLD_RESULTS_MS`); a test shortens it. */
+  /** How long an all-wait's results that only inform wait for the rest (`HOLD_RESULTS_MS`); a test shortens it. */
   holdMs?: number
 }
 
@@ -113,15 +114,20 @@ function asksApex(notice: Notice): boolean {
   return ((status === "blocked" || status === "needs-input") && owner !== "person") || notice.decision === "lead" || Boolean(handoff) || Boolean(awaits)
 }
 
+/** Whether a result leaves its Apex something to do: an action it names, or work to review, merge or build on (a pull request, a commit, a branch). */
+function givesWork({ action, followUp, artifacts }: Report): boolean {
+  return Boolean(action?.trim()) || followUp !== undefined || (artifacts?.some(({ kind }) => kind === "pull-request" || kind === "commit" || kind === "branch") ?? false)
+}
+
 /**
- * A result that asks its Apex nothing: a done report with no question and no decision, which no `wait` start waited
- * for (`settledOnly`). A failure, an end without a result, a question, a handoff, a wait on someone, another Apex's
- * reply and Mako's own notices (a quiet Fin, an unanswered message, two changing one file) are none of them. What
- * starts `after` it Mako starts itself.
+ * A result that only informs its Apex: a done report with no question, no decision and nothing to act on (`givesWork`),
+ * which no `wait` start waited for (`settledOnly`). A failure, an end without a result, a question, a handoff, a wait
+ * on someone, another Apex's reply and Mako's own notices (a quiet Fin, an unanswered message, two changing one file)
+ * are none of them.
  */
-function asksNothing(notice: Notice): boolean {
+function onlyInforms(notice: Notice): boolean {
   const { report } = notice
-  return report.status === "done" && !report.question?.trim() && !notice.decision && !notice.settledOnly && !notice.reply && !notice.quiet && !notice.unanswered && !notice.collision && !notice.scopeDrift
+  return report.status === "done" && !givesWork(report) && !report.question?.trim() && !notice.decision && !notice.settledOnly && !notice.reply && !notice.quiet && !notice.unanswered && !notice.collision && !notice.scopeDrift
 }
 
 /** A Fin's own result or question, which ends a turn wait on that Fin; never progress, a reply, or a notice Mako makes itself. */
@@ -141,10 +147,10 @@ function endsTurn(notice: Notice): boolean {
  * held until `WAKE_COALESCE_MS` after the last digest went (`RESULT_COALESCE_MS`
  * for a result the Apex waited for, `settledOnly`, which also goes first and in
  * full). So a burst is two wakes, the first report's and everything else's,
- * never one a report. Nor one a result when they come minutes apart: once the
- * Apex heard one, a result that asks nothing is held in the unsent digest for
- * the Fins still at work, `HOLD_RESULTS_MS` at most, and what ends the hold
- * sends them together (`waitsForOthers`, `release`). Queued for a busy
+ * never one a report. Nothing waits longer to save a turn: a result is held
+ * only for an Apex that armed a `wait` on all of several Fins, only when it
+ * gives the Apex nothing to act on, and `HOLD_RESULTS_MS` at most
+ * (`waitsForOthers`, `release`). Queued for a busy
  * Apex's turn end; steered into the running turn at its next step where the
  * harness takes that, and admitted when it doesn't; paused for a stopped Fin
  * until it's resumed. Past `WAKES_PER_MINUTE` a digest waits for the minute's
@@ -227,17 +233,19 @@ export class AgentWakes {
       this.narrow(conversation, open, rest)
       hostLog("agents", "stale end not reported", { conversation, reports: open.notices.filter((notice) => !rest.includes(notice)).map((notice) => notice.report.id).join(" ") })
     }
-    // Results held for the Fins still at work have none to wait for once the last of them stopped working, however it did.
+    // Results held for the rest of an all-wait have none to wait for once the last of them stopped working, however it did.
     if (held && !this.deps.working?.(conversation)) this.release(conversation, "none of its Fins is at work")
   }
 
   /**
-   * Whether a result waits for the others, to go with theirs as one digest: it asks nothing (`asksNothing`), a Fin of
-   * its Apex other than its own is still working, starting or queued, and its Apex doesn't need it now (`needs`). Its
-   * own Fin reads as working until the turn it reported from ends, so it isn't asked about.
+   * Whether a result waits for the others, to go with theirs as one digest: its Apex waits for all of them
+   * (`together`), it only informs (`onlyInforms`), a Fin of its Apex other than its own is still working, starting or
+   * queued, and its Apex doesn't need it now (`needs`). One to act on goes at once, never behind a slow sibling: the
+   * wait stays armed for the rest. Its own Fin reads as working until the turn it reported from ends, so it isn't asked
+   * about.
    */
   private waitsForOthers(conversation: string, notice: Notice): boolean {
-    return asksNothing(notice) && this.deps.working?.(conversation, notice.report.child) === true && this.need(conversation, notice) === undefined
+    return onlyInforms(notice) && this.deps.together?.(conversation, notice) === true && this.deps.working?.(conversation, notice.report.child) === true && this.need(conversation, notice) === undefined
   }
 
   /** Why the Apex needs a result now (`ResultNeed`), asked once a notice: logged where it frees or skips the hold. */
@@ -252,7 +260,7 @@ export class AgentWakes {
   }
 
   /**
-   * Someone began watching the Apex's Thread (`ThreadViewers`): what was held for its Fins still at work goes now, as
+   * Someone began watching the Apex's Thread (`ThreadViewers`): what was held for the rest of an all-wait goes now, as
    * one digest, and what comes while they watch goes within the burst's window.
    */
   watched(conversation: string): void {
@@ -261,7 +269,7 @@ export class AgentWakes {
   }
 
   /**
-   * The results held for the Fins still at work go now, as one digest said as the tree stands: a Fin asked or failed,
+   * The results held for the rest of an all-wait go now, as one digest said as the tree stands: a Fin asked or failed,
    * none is at work any more, or a turn of the Apex's own ended. The person's message takes them along in the queue
    * (`foldQueued`), and their time (`HOLD_RESULTS_MS` from the first held) is the queue's to keep, across a restart too.
    */
@@ -366,8 +374,8 @@ export class AgentWakes {
    * digest, the store's claim, its receipt) are each idempotent and read again on recovery (`carried`).
    */
   private join(conversation: string, open: OpenDigest, notice: Notice): void {
-    // A digest held for the Fins still at work stays held only while what joins it waits for them too: a failure, a
-    // question, a waited-for result or the last Fin's result frees it, and they go together.
+    // A digest held for the rest of an all-wait stays held only while what joins it waits for them too: any other news
+    // frees it, and they go together.
     const free = open.held !== undefined && !this.waitsForOthers(conversation, notice)
     // A digest carries at most `FIN_REPORTS_MAX`; past that the notice starts the next one, held with it or going behind it.
     if (open.notices.length >= FIN_REPORTS_MAX) {
@@ -396,7 +404,7 @@ export class AgentWakes {
     hostLog("agents", "wake", { conversation, request: open.id, how: "joined", coalesced: notices.length })
   }
 
-  /** A digest of its own in the Apex's queue, held for its burst's window; `heldSince`: behind a full one held for the Fins still at work, until its time. */
+  /** A digest of its own in the Apex's queue, held for its burst's window; `heldSince`: behind a full one held for the rest of an all-wait, until its time. */
   private start(conversation: string, notices: Notice[], ready: ParentReady, heldSince?: number): void {
     const now = this.now()
     const request = notices[0].wake ?? namedUuid(`wake:${conversation}:${notices.map((notice) => notice.report.id).join("\n")}`)
@@ -419,14 +427,11 @@ export class AgentWakes {
     // Never past its window from now: a last digest that reads as sent later than now (a clock set back since) holds the
     // next no longer than the window, so a digest held for an idle Apex always goes.
     const due = Math.min(Math.max(last === undefined ? now : last + window, leftOver || moving ? now + WAKE_COALESCE_MS : 0, awaited ? now + RESULT_COALESCE_MS : 0), now + WAKE_COALESCE_MS)
-    // The first result of a run goes as above, so an Apex hears at once that its Fins began to finish. Once it was woken
-    // within `HOLD_RESULTS_MS`, a result that asks nothing is held for the Fins still at work, while it's idle or in a
-    // turn its Fins' news started: every one a digest and a turn was twelve of each for twelve Fins over ten minutes.
+    // What only informs an Apex that waits for all of several Fins is held for the rest, while it's idle or in a turn its
+    // Fins' news started. Every other result goes as above: holding what only informs 30 or 60 seconds for the Fins
+    // still at work saved 0 and 1 of 526 wakes over a week's 1,033 reports, and made the Apex later for it.
     const bound = this.deps.holdMs ?? HOLD_RESULTS_MS
-    // Asked in the order of what each costs: most reports are a first, or ask something, and read nothing more for this.
-    // One the Apex waits for with others is held from the first: it asked to go on once they are all in.
-    const since = heldSince ?? (notices.every(asksNothing) && ((last !== undefined && now - last < bound) || notices.every((notice) => this.deps.together?.(conversation, notice) === true)) &&
-      (ready === "idle" || ((ready === "steer" || ready === "queue") && this.deps.onNews?.(conversation) === true)) &&
+    const since = heldSince ?? ((ready === "idle" || ((ready === "steer" || ready === "queue") && this.deps.onNews?.(conversation) === true)) &&
       notices.every((notice) => this.waitsForOthers(conversation, notice)) ? now : undefined)
     const hold = ready === "paused" ? "paused" : since !== undefined ? { at: since + bound, since } : ready === "idle" && due > now ? { at: due } : undefined
     const lines = this.deps.takeLines?.(conversation) ?? []
@@ -459,7 +464,7 @@ export class AgentWakes {
       this.focus.delete(conversation)
       if (this.stopped || this.deps.ready(conversation) !== "steer" || !this.deps.steerQueued) return
       const open = this.open(conversation)
-      // One held for the Fins still at work isn't for this turn: what ends its hold sends it.
+      // One held for the rest of an all-wait isn't for this turn: what ends its hold sends it.
       if (!open?.notices.length || open.held !== undefined) return
       // The digest itself goes into the turn, taken from the queue in the journal's one write; what arrives meanwhile
       // starts a digest of its own, and one the harness refuses stays queued for the turn's end.
