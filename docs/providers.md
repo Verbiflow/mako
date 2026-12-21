@@ -3360,6 +3360,42 @@ its open files are listed under `node`. Store writes are seeded from
 `scripts/test-thread-activity.ts` covers the promotion, settle, and identity
 rules.
 
+## What a harness started ends with it
+
+A harness's process leads a process group that ends with it, but most of what it starts isn't in that group. Measured
+on Mako's pinned builds with an MCP server that ignores SIGTERM and outlives its input
+(`scripts/prove-leftover-processes.ts`), before this was handled every harness but Antigravity left something running
+each time its session closed: Codex the server and the server's helper process, Claude Code the helper and a command
+started with `nohup … &`. They ran until the machine restarted.
+
+`spawnFollowed` (`base/followed-child.ts`) starts every harness process and every stdio server the host starts itself.
+Mako knows what such a process started in two ways, and signals nothing it can't show to be one or the other:
+
+- **By descent.** `ProviderGroups` (`base/command-groups.ts`) reads the process table for the groups a provider's
+  descendants lead and notes their members by pid and start time. One reading, about 30 ms of a processor, serves every
+  provider. It's taken after a provider starts, after providers report something (every 5 s at most) and before one is
+  asked to go. A host whose agents are idle reads nothing.
+- **By mark.** Each provider starts with a random `MAKO_STARTED_BY`, which what it starts inherits. A shell that ran
+  `nohup x &` is often gone before any reading, and then only the mark says where `x` came from. It's looked for once a
+  provider has exited, among processes init holds.
+
+Once the provider exits, each group found gets SIGTERM, and SIGKILL 2 s later. A host's stop waits for that. The notes
+and the mark are kept in `runtime/command-groups/` while the provider runs, so when a host is killed the next one ends
+what it left (`CommandGroupLedger.sweep`). On Windows a job object does all of this.
+
+OpenCode's shared server runs on when one of its conversations leaves. Each conversation's shells carry the server's
+mark with a part of their own, so its commands end as it leaves, the server unloads the folder with the person's MCP
+servers for it, and what those servers left behind ends a few seconds later (`endPart`).
+
+What stays out of reach: macOS doesn't show the environment of its own programs (`/bin/sleep`, `/bin/bash`), so one of
+those left by a shell that was gone before a reading runs on. A process that both left the harness's tree and dropped
+its environment does too. An app that macOS opened is never ended, though its opener's environment, mark included, may
+have been handed to it. An installed Mako starts its host without the mark for the same reason (`hostCommand`); a
+checkout's host that an agent started for a test keeps it and ends with that agent.
+
+`scripts/test-provider-tree.ts` covers each ending with a stand-in harness; `scripts/prove-leftover-processes.ts` runs
+the real ones.
+
 ## Processes a conversation runs
 
 Each harness's own process is most of what a conversation costs in memory, so a launch starts no more of them than
@@ -3404,8 +3440,9 @@ because OpenCode reads it from nowhere else: any process of the same user can re
 it opens OpenCode's API, not the relay. The plugin fails closed: a tool call it can't check is refused, and a folder
 whose plugin doesn't report all three hooks within 30 s, or an older build, gets one server per conversation as
 before. One event stream per server is routed to each conversation by its session tree and folder
-(`OpenCodeEventRoute`). Leaving interrupts the conversation's turn, removes the MCP servers it added and frees the
-folder; a server nobody runs on stays 30 s for the next one, and ends with the host. A conversation whose stream or
+(`OpenCodeEventRoute`). Leaving interrupts the conversation's turn, removes the MCP servers it added, has the server
+unload the folder with the person's own MCP servers in it (`debug.location.evict`), ends what its shells left running
+and frees the folder; a server nobody runs on stays 30 s for the next one, and ends with the host. A conversation whose stream or
 stop can't be trusted leaves, and its server takes nobody new and closes once the rest have left. A crash ends every
 conversation on it, and each resumes on a new server. `npx tsx scripts/prove-opencode-pool-live.ts --opencode
 <opencode>` proves this on the real build against the scripted model, with a person's stdio MCP server configured:
