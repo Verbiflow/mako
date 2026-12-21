@@ -106,7 +106,7 @@ export function handoffLines(facts: HandoffFacts, now: number): string[] {
     ...results.slice(0, -1).slice(-EARLIER_RESULTS).map((report) => `- Before that, ${ago(report.at, now)}: ${cut(report.summary, EARLIER)}`),
     ...settled.map((line) => `- Settled with it: ${line}`),
     ...(pulls.length ? [`- Its pull requests: ${pulls.join(", ")}`] : []),
-    ...(branch && !landed ? [`- Its branch is ${branch}, ${facts.onIt ? "which you start from" : "not in your checkout unless git log shows it"}.${files.length ? ` It changed ${files.slice(0, FILES).join(", ")}${files.length > FILES ? ` and ${files.length - FILES} more` : ""}.` : ""}`] : []),
+    ...(branch && !landed ? [`- Its change is on branch ${branch}, ${facts.onIt ? "which you start from" : `not landed yet: if your work uses it, merge ${facts.readable ? "that branch" : `origin/${branch}`} into yours first`}.${files.length ? ` It changed ${files.slice(0, FILES).join(", ")}${files.length > FILES ? ` and ${files.length - FILES} more` : ""}.` : ""}`] : []),
     facts.readable
       ? `- For more, agents_read child ${name} gives its report, and thread_history with thread ${name} searches what it did: search for what you need, never read it whole.`
       : `- For more, ask your lead: its history is on another device.`,

@@ -54,7 +54,7 @@ interface ChoiceResult {
   fins: number
   /** The turns those Fins were started in. */
   startTurns: number
-  /** Its messages to its Fins on the last of the work, and the starts that named one in `context`. */
+  /** Its messages to its Fins on the last of the work, and the Fins that were handed an earlier one's. */
   sends: number
   handed: number
   edited: boolean
@@ -162,7 +162,7 @@ async function one({ each, harness, sample, project }: Run): Promise<ChoiceResul
   return {
     label: values.label, case: each.id, harness, sample, chose, right: !why.length, why, fins: count,
     startTurns: new Set(starts.map((block) => lead.requests.findLastIndex((request) => (request.dispatchedAt ?? 0) <= (block.at ?? 0)))).size,
-    sends: toFins.length, handed: starts.filter((block) => [argsOf(block).context ?? []].flat().length > 0).length,
+    sends: toFins.length, handed: fins.filter(({ snapshot }) => /^- fin:\S+ did the work before yours/m.test(snapshot.requests[0]?.text ?? "")).length,
     edited, seconds: Math.round((last.ended - began) / 100) / 10, turnSeconds: Math.round((chosen.ended - began) / 100) / 10, calls: tools(lead).length,
     tokens: { lead: total([lead]), fins: total(fins.map(({ snapshot }) => snapshot)) }, ...used !== undefined && { context: used },
     reports, briefs: briefs.map((brief) => brief.length), load,

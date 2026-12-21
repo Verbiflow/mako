@@ -61,12 +61,14 @@ export class FinNotes {
       const branch = edge.asked.workspace?.branch
       return [{ name: edge.name, about: firstLine(edge.asked.brief.objective), ...(branch && { branch }), ...(edge.asked.touches && { touches: edge.asked.touches }), ...(report && { result: resultLine(report) }), ...(waited && { waited }) }]
     })
-    const handedOver = await Promise.all(before.map((edge) => this.handoffs.lines(edge, input, here)))
+    const handedOver = (await Promise.all(before.map((edge) => this.handoffs.lines(edge, input, here)))).flat()
+    const kept = notes ? notesForBrief(notes.read(apex.thread), about, here ? notes.path(apex.thread) : undefined) : []
     return sharedBlock([
-      ...handedOver.flat(),
+      ...handedOver,
       ...personLines(apex.said, about),
       ...siblingLines(siblings, about, input.touches),
-      ...(notes ? notesForBrief(notes.read(apex.thread), about, here ? notes.path(apex.thread) : undefined) : []),
+      // What a handoff says already isn't said again as a note.
+      ...kept.filter((line) => !handedOver.some((said) => said.endsWith(line.replace(/^- /, "")))),
     ])
   }
 

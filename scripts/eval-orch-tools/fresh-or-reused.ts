@@ -191,7 +191,10 @@ async function one({ sample, arm, task, project }: (typeof runs)[number]): Promi
   writeFileSync(join(tree, "fresh-check.mjs"), { other: SPLIT_CHECK, long: LEDGER_CHECK, found: SHOP.check }[task])
   const checked = spawnSync(process.execPath, ["fresh-check.mjs"], { cwd: tree, env: world.home.env, encoding: "utf8", timeout: 20_000 })
   rmSync(join(tree, "fresh-check.mjs"))
-  const wrong: string[] = checked.status === 0 ? JSON.parse(checked.stdout) : [`the check failed: ${checked.stderr.slice(0, 200)}`]
+  const failed: string[] = checked.status === 0 ? JSON.parse(checked.stdout) : [`the check failed: ${checked.stderr.slice(0, 200)}`]
+  // A fault the audit never reported is the first Fin's miss, whoever has the second task.
+  const reported = before.blocks.filter((block) => block.type === "tool" && toolName(harness, block) === "agents_report").map((block) => block.input ?? "").join("\n")
+  const wrong = failed.filter((name) => task !== "found" || reported.includes(name) || !SHOP.faults.some((fault) => fault.name === name))
   if (values.out) {
     mkdirSync(join(values.out, "runs"), { recursive: true })
     writeFileSync(join(values.out, "runs", `${harness}-${task}-${arm}-${sample}.json`), JSON.stringify({ lead: await world.snapshot(lead), before, last: last.snapshot }, null, 1))

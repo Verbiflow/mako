@@ -31,11 +31,11 @@ const whole = handoffLines(facts({
   answerOf: (id) => (id === "r1" ? { answer: "Keep them" } : undefined),
   branch: "parser", pulls: [{ url: "https://github.com/acme/app/pull/12", state: "open" }], files: ["src/parse.ts", "src/lex.ts"],
 }), now).join("\n")
-for (const line of ["- Before that, 1h ago: Read the grammar.", "- Settled with it: Drop tabs? → Keep them", "- Settled with it: Keep the old names", "- Settled with it: Rejected: A generated parser", "- Settled with it: Tabs are two columns wide", "- Its pull requests: https://github.com/acme/app/pull/12 (open)", "- Its branch is parser, not in your checkout unless git log shows it. It changed src/parse.ts, src/lex.ts."])
+for (const line of ["- Before that, 1h ago: Read the grammar.", "- Settled with it: Drop tabs? → Keep them", "- Settled with it: Keep the old names", "- Settled with it: Rejected: A generated parser", "- Settled with it: Tabs are two columns wide", "- Its pull requests: https://github.com/acme/app/pull/12 (open)", "- Its change is on branch parser, not landed yet: if your work uses it, merge that branch into yours first. It changed src/parse.ts, src/lex.ts."])
   assert.ok(whole.includes(line), `${line}\n--\n${whole}`)
 // One that landed is in main: its branch no longer matters. One the new Fin starts from is said to be there.
-assert.ok(!handoffLines(facts({ branch: "parser", pulls: [{ url: "https://github.com/acme/app/pull/12", state: "merged" }] }), now).join("\n").includes("Its branch"))
-assert.match(handoffLines(facts({ branch: "parser", onIt: true }), now).join("\n"), /Its branch is parser, which you start from\./)
+assert.ok(!handoffLines(facts({ branch: "parser", pulls: [{ url: "https://github.com/acme/app/pull/12", state: "merged" }] }), now).join("\n").includes("on branch"))
+assert.match(handoffLines(facts({ branch: "parser", onIt: true }), now).join("\n"), /Its change is on branch parser, which you start from\./)
 assert.match(handoffLines(facts({ working: true, readable: false }), now).join("\n"), /still at it[\s\S]*ask your lead/)
 // However much it said and settled, a new Fin reads about 900 tokens at most.
 const long = "word ".repeat(4_000)
@@ -70,13 +70,14 @@ try {
     return world.prompts.find((prompt) => prompt.conversation === started.conversation)!.text
   }
   reports.set("Measure the gateway", [{ status: "done", summary: "The idle timer is 30s.", artifacts: [{ kind: "pull-request", ref: "https://github.com/acme/app/pull/7" }], note: "Restart it with the drain flag", clientKey: "r1" }])
-  await start("codex", "measure", { objective: "Measure the gateway", packet: { rejected: ["Polling the socket"] } })
+  await start("codex", "measure", { objective: "Measure the gateway", packet: { decisions: ["The gateway keeps one timer"], rejected: ["Polling the socket"] } })
 
   // Named in `context` on any harness, the old Fin's work is summed up beneath the brief, once, with no transcript.
   for (const [harness, thread] of [["claude", "fin:measure"], ["codex", "measure"], ["opencode", "@fin:measure"]] as const) {
     const brief = await start(harness, `tune-${harness}`, { objective: "Tune the gateway" }, { context: [{ thread }] })
     assert.match(brief, /- fin:measure did the work before yours\. .*It was asked: Measure the gateway/)
     for (const words of ["The idle timer is 30s.", "Rejected: Polling the socket", "Restart it with the drain flag", "https://github.com/acme/app/pull/7", "thread_history with thread measure"]) assert.ok(brief.includes(words), `${words}\n--\n${brief}`)
+    assert.equal(brief.split("The gateway keeps one timer").length, 2, "a decision the notes keep too is said once")
     assert.ok(!brief.includes("finished before you"), "and not once more among its siblings")
     assert.ok(!/<conversation|transcript bundle/i.test(brief), brief)
   }

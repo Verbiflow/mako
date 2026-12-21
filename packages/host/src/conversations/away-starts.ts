@@ -176,7 +176,7 @@ export class AwayStarts {
     if (place === "cloud" && !cloud)
       return refuse(op, "place-unavailable", `A ${FIN_WORD} can't be placed in the cloud yet: name one of the person's devices with device:<name>, or leave place out to start it here.`)
     if (this.handoffs.handedOn(apex, input).threads.length)
-      return refuse(op, "conflict", `A Thread that isn't your ${FIN_WORD} can't be attached to one on another device yet: its transcript is on this one. Put what it needs in the brief, or leave place out.`)
+      return refuse(op, "conflict", `A Thread can't be attached to a ${FIN_WORD} on another device yet, unless it's a ${FIN_WORD} of yours: its transcript is on this one. Put what it needs in the brief, or leave place out.`)
     // A cloud Fin's Thread is fixed by its op, so every repeat of the start reaches the one Thread.
     const resolved: ResolvedPlace = cloud ? { kind: "away", target: { kind: "cloud", thread: await cloudFinThread(op) }, where: "cloud" } : await places.resolve(place)
     if ("refused" in resolved) return refuse(op, resolved.refused, resolved.why)
