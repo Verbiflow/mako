@@ -1346,7 +1346,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       apexes: () => this.apexes,
       wakes: { notice: (conversation, notice) => this.wakes.notice(conversation, notice), noticeWhen: (ready, conversation, notice) => this.wakes.noticeWhen(ready, conversation, notice) },
       sent: this.sent,
-      refuse: (op, refused, why) => this.refuse(op, refused, why),
+      refuse,
       handleOf: (thread, length) => this.handleOf(thread, length),
       frontOf: (thread, started) => this.frontOf(thread, started),
       conversationOf: (thread) => this.conversationOf(thread),
@@ -3253,24 +3253,24 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (input.requires !== undefined) {
       const needs = FinRequirementsSchema.safeParse(input.requires)
       if (!needs.success || needs.data.length + (input.after?.length ?? 0) > AFTER_LIMIT)
-        return this.refuse(input.clientKey, "conflict", "Use 1–8 requirements, at most 20 including after. Use full lowercase commit IDs and canonical https://github.com/owner/repo/pull/123 URLs.")
-      if (apex.away || place !== HERE) return this.refuse(input.clientKey, "unsupported", "Evidence requires the local host. Start this Fin here with local prerequisites.")
+        return refuse(input.clientKey, "conflict", "Use 1–8 requirements, at most 20 including after. Use full lowercase commit IDs and canonical https://github.com/owner/repo/pull/123 URLs.")
+      if (apex.away || place !== HERE) return refuse(input.clientKey, "unsupported", "Evidence requires the local host. Start this Fin here with local prerequisites.")
       input.requires = needs.data
     }
-    if (!place) return this.refuse(input.clientKey, "place-unavailable", "place is here, device:<name> or cloud.")
+    if (!place) return refuse(input.clientKey, "place-unavailable", "place is here, device:<name> or cloud.")
     const op = `start:${apex.session}:${input.clientKey}`
     // Asked by a turn answering an API run's message: the start keeps that binding, so it launches bound even after the
     // turn ends.
     const turnBound = this.apiRunOf(apex.thread) ? undefined : this.bindingOf(apex)
     if (turnBound) store.keepApiRun(placingKey(op), turnBound)
     const bounds = touchesRefusal(input)
-    if (bounds) return this.refuse(op, "conflict", bounds)
+    if (bounds) return refuse(op, "conflict", bounds)
     // A repeat of a start that went ahead answers its Fin, whatever has started since; a refusal is never its key's answer.
     if (!store.edges().byOp(op) && !store.queuedSpawns().some((spawn) => spawn.op === op)) {
       const overlap = this.startOverlap(apex, input, op)
       if (overlap && input.proceed === undefined) {
         this.keepRetry(apex, input.clientKey)
-        return this.refuse(op, "overlap", overlap.why)
+        return refuse(op, "overlap", overlap.why)
       }
       if (overlap) hostLog("agents", "start overlap proceed", { op, proceed: input.proceed, files: overlap.files.join(" "), with: overlap.with.join(" ") })
     }
@@ -3280,7 +3280,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     // Named files are read now, so a path that can't go is said while the lead can still name another.
     if (fresh && input.files?.length) {
       const files = await this.filesFrom(apex, input.files)
-      if ("refused" in files) return this.refuse(op, "conflict", files.refused)
+      if ("refused" in files) return refuse(op, "conflict", files.refused)
     }
     const chosen = input.place === undefined && !input.after?.length && !input.requires && !input.files?.length && fresh ? await this.placeByFacts(apex, input) : undefined
     const dip = chosen && "dip" in chosen ? chosen.dip : undefined
@@ -3304,13 +3304,13 @@ export class Agents implements AgentOperations, ConversationChildren {
     const waitingStart = store.queuedSpawns().find(spawn => spawn.op === op)
     if (waitingStart) {
       if (!sameRequirements(parseQueued(waitingStart)?.input.requires, input.requires))
-        return this.refuse(op, "conflict", "This clientKey already names a different start. Stop the queued Fin and use a fresh key to change its requirements.")
+        return refuse(op, "conflict", "This clientKey already names a different start. Stop the queued Fin and use a fresh key to change its requirements.")
       return this.queuedAnswer(op, apex, true)
     }
     const policy = this.deps.finPolicy?.()
     const followed = input.rule === undefined ? undefined : policy?.rules[input.rule - 1]
     if (input.rule !== undefined && !followed)
-      return this.refuse(op, "unknown-rule", policy?.rules.length
+      return refuse(op, "unknown-rule", policy?.rules.length
         ? `The person has ${policy.rules.length} rule${policy.rules.length === 1 ? "" : "s"}, so there's no rule ${input.rule}: ${policy.rules.map((rule, index) => `${index + 1}. ${rule.when}`).join(" ")}`
         : "The person has no rules for Fins: leave rule out.")
     const byRole = followed || input.harness !== undefined || input.model !== undefined ? undefined : this.roleRuleOf(apex, input.role, policy)
@@ -3327,27 +3327,27 @@ export class Agents implements AgentOperations, ConversationChildren {
     let cloudNote: string | undefined
     if (keeps && asked) {
       const nearest = await this.nearestCloud(asked)
-      if (input.harness !== undefined || followed || byRole || !nearest) return this.refuse(op, "unknown-harness", this.cloudWords(asked, keeps, nearest, `${this.deps.harnessLabel(asked)} on one of their devices (place: device:<name>)`))
+      if (input.harness !== undefined || followed || byRole || !nearest) return refuse(op, "unknown-harness", this.cloudWords(asked, keeps, nearest, `${this.deps.harnessLabel(asked)} on one of their devices (place: device:<name>)`))
       cloudNote = `${cloudUnavailableLine(this.deps.harnessLabel(asked))}, so it runs on ${this.deps.harnessLabel(nearest)}, the person's next harness that does.`
       asked = nearest
     }
     if (!asked || !this.deps.harnesses().includes(asked))
-      return this.refuse(op, "unknown-harness", `No harness named ${asked ?? "(none)"} runs here: ${this.deps.harnesses().join(", ")}.`)
+      return refuse(op, "unknown-harness", `No harness named ${asked ?? "(none)"} runs here: ${this.deps.harnesses().join(", ")}.`)
     const own = this.tierOf(apex)
     const allowed = childAccess(own, input.access)
-    if (!allowed) return this.refuse(op, "access", `A ${FIN_WORD} runs at most at its lead's access: this Thread is on ${own}, so ${input.access} is refused.`)
+    if (!allowed) return refuse(op, "access", `A ${FIN_WORD} runs at most at its lead's access: this Thread is on ${own}, so ${input.access} is refused.`)
     const fit = await this.fitAccess(apex, asked, allowed, own, input, ruled)
-    if ("refused" in fit) return this.refuse(op, "access", fit.refused)
+    if ("refused" in fit) return refuse(op, "access", fit.refused)
     // A Fin starts where it was asked, its account at its limit or not: Mako never moves work by itself. One on an
     // account that's out waits for the reset in its tree's notice, where the person's click takes it elsewhere.
     const harness = fit.harness
     const fitted = fit
     const held = await this.heldStart(harness)
     const mode = childMode(this.deps.modes(harness), fitted.tier)
-    if (!mode) return this.refuse(op, "access", `${this.deps.harnessLabel(harness)} runs on ${offered(this.deps.modes(harness))}, each above ${fitted.tier}, the most this ${FIN_WORD} may have. Start it on another harness.`)
+    if (!mode) return refuse(op, "access", `${this.deps.harnessLabel(harness)} runs on ${offered(this.deps.modes(harness))}, each above ${fitted.tier}, the most this ${FIN_WORD} may have. Start it on another harness.`)
     const tier = mode.tier
     const decided: Tuned | { refused: string } = await this.tuningOf(apex, harness, input, ruled)
-    if ("refused" in decided) return this.refuse(op, "unknown-model", decided.refused)
+    if ("refused" in decided) return refuse(op, "unknown-model", decided.refused)
     const note = [cloudNote, fitted.note, held, decided.note].filter(Boolean).join(" ")
     const tuned: Tuned = {
       ...decided,
@@ -3355,26 +3355,26 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...(ruled && { rule: ruled.rule }),
     }
     const attached = this.threadRefs(apex, input.context)
-    if ("refused" in attached) return this.refuse(op, attached.refused, attached.why)
+    if ("refused" in attached) return refuse(op, attached.refused, attached.why)
     const tree = this.rootOf(apex.thread)
     if ((input.after?.length ?? 0) > AFTER_LIMIT)
-      return this.refuse(op, "conflict", `A start waits on at most ${AFTER_LIMIT} ${FIN_WORD}s; it names ${input.after!.length}. Name the last of a chain instead of each one.`)
+      return refuse(op, "conflict", `A start waits on at most ${AFTER_LIMIT} ${FIN_WORD}s; it names ${input.after!.length}. Name the last of a chain instead of each one.`)
     // What it starts after is read as the call made it; one of those that ends meanwhile is the queue's to tell (`tellHeld`).
     const after = this.afterOf(apex, input.after ?? [], input.requires)
-    if ("refused" in after) return this.refuse(op, after.refused, after.why)
+    if ("refused" in after) return refuse(op, after.refused, after.why)
     // Only this device is read for a start here. The tree's Fins elsewhere are asked how they stand as it goes on, for
     // its Apex's view of them: no other place holds it up.
     void this.reconcilePlaced(this.placedUnder(tree))
     await Promise.all([this.readMac(), this.observe(), this.starts.recovery])
     // From here to its place or its queue row nothing is awaited: every budget is checked and taken in one step, so two
     // starts deciding together never both take the last of one.
-    if (start.cancelled) return this.refuse(op, "conflict", `${capitalized(STARTED_IT)} stopped it before it started.`)
+    if (start.cancelled) return refuse(op, "conflict", `${capitalized(STARTED_IT)} stopped it before it started.`)
     // A queued spawn is one the tree has started (`treeCounts`): once the budget would refuse it, it never waits.
     const counts = this.treeCounts(tree)
     const rate = this.rateRefusal(counts)
     if (rate) {
       const queued = store.queuedSpawns().filter((spawn) => spawn.tree === tree && !store.edges().byOp(spawn.op)).length
-      return this.refuse(op, "budget", `${rate}${queued ? ` ${queued} of those still wait to start.` : ""}`)
+      return refuse(op, "budget", `${rate}${queued ? ` ${queued} of those still wait to start.` : ""}`)
     }
     // It waits for the Fins it starts after, or for room here, behind every start that waits for it already, unless its
     // Apex would rather be refused (`queue: false`).
@@ -3384,12 +3384,12 @@ export class Agents implements AgentOperations, ConversationChildren {
     const waiting = this.waitingForRoom(where)
     const why = !after.length && (full || waiting > 0) ? "place-full" : undefined
     if (why && input.queue === false)
-      return this.refuse(op, "budget", `${capitalized(full ?? `${working} ${FIN_WORD}s are at work here`)}.${waitingAhead(waiting)}${start.facts ? ` No other place fits it now: ${start.facts}.` : this.elsewhere(where)} ${dip ? `${dip} ` : ""}Leave queue out to have it start when there's room, or pass after: to start it after one of yours.`)
+      return refuse(op, "budget", `${capitalized(full ?? `${working} ${FIN_WORD}s are at work here`)}.${waitingAhead(waiting)}${start.facts ? ` No other place fits it now: ${start.facts}.` : this.elsewhere(where)} ${dip ? `${dip} ` : ""}Leave queue out to have it start when there's room, or pass after: to start it after one of yours.`)
     if (why || after.length) {
       const record: QueuedStart = { lead: apex, input, tier, harness, tuned, ...(why && { why }), ...(after.length && { after }) }
       if (input.requires) {
         const stand = this.afterStand(record)
-        if (stand.refused || stand.held) return this.refuse(op, "conflict", stand.refused ?? "The prerequisite stopped or failed. Review its result and start again.")
+        if (stand.refused || stand.held) return refuse(op, "conflict", stand.refused ?? "The prerequisite stopped or failed. Review its result and start again.")
       }
       this.changeQueue((held) => held.queueSpawn({ op, tree, record: JSON.stringify(record), at: this.now() }))
       hostLog("agents", "start queued", { op, ...(why && { why }), ...(after.length && { after: after.map((ref) => ref.name).join(" ") }), working, ...(full && { full }), waiting, place: where })
@@ -3424,20 +3424,20 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (kept) return this.started(kept, apex, true)
     const held = this.queuedAway(op)
     if (held?.away?.stop)
-      return this.refuse(op, "conflict", `It was stopped, and the stop waits for ${placeName(held.away.target)} to answer. Start it again under another clientKey if it should run.`)
+      return refuse(op, "conflict", `It was stopped, and the stop waits for ${placeName(held.away.target)} to answer. Start it again under another clientKey if it should run.`)
     if (store.queuedSpawns().some((spawn) => spawn.op === op)) return this.queuedAnswer(op, apex, true)
     const places = this.places
     if (!places || apex.away)
-      return this.refuse(op, "place-unavailable", `This device reaches no other place of the person's now (it isn't signed in to Mako), so a ${FIN_WORD} starts here only. Leave place out.`)
+      return refuse(op, "place-unavailable", `This device reaches no other place of the person's now (it isn't signed in to Mako), so a ${FIN_WORD} starts here only. Leave place out.`)
     // The cloud is a place only once its starts are open (`AgentsDeps.cloudFins`); until then it's refused as it always was.
     const cloud = place === "cloud" ? this.deps.cloudFins : undefined
     if (place === "cloud" && !cloud)
-      return this.refuse(op, "place-unavailable", `A ${FIN_WORD} can't be placed in the cloud yet: name one of the person's devices with device:<name>, or leave place out to start it here.`)
+      return refuse(op, "place-unavailable", `A ${FIN_WORD} can't be placed in the cloud yet: name one of the person's devices with device:<name>, or leave place out to start it here.`)
     if (input.context?.length)
-      return this.refuse(op, "conflict", `A Thread can't be attached to a ${FIN_WORD} on another device yet: its transcript is on this one. Put what it needs in the brief, or leave place out.`)
+      return refuse(op, "conflict", `A Thread can't be attached to a ${FIN_WORD} on another device yet: its transcript is on this one. Put what it needs in the brief, or leave place out.`)
     // A cloud Fin's Thread is fixed by its op, so every repeat of the start reaches the one Thread.
     const resolved: ResolvedPlace = cloud ? { kind: "away", target: { kind: "cloud", thread: await cloudFinThread(op) }, where: "cloud" } : await places.resolve(place)
-    if ("refused" in resolved) return this.refuse(op, resolved.refused, resolved.why)
+    if ("refused" in resolved) return refuse(op, resolved.refused, resolved.why)
     if (resolved.kind === "here") {
       const here = { ...input }
       delete here.place
@@ -3446,19 +3446,19 @@ export class Agents implements AgentOperations, ConversationChildren {
     const { target, where } = resolved
     // An API run's tree goes only where its key allows, and to a device only while it accepts API runs.
     const unreachable = await this.apiRunRefusalFor(store.apiRun(placingKey(op)) ?? this.bindingOf(apex), target)
-    if (unreachable) return this.refuse(op, "place-unavailable", `${unreachable} Leave place out to start it here.`)
+    if (unreachable) return refuse(op, "place-unavailable", `${unreachable} Leave place out to start it here.`)
     const name = placeName(target)
     const offers = cloud ? { harnesses: await cloud.harnesses() } : await places.capabilities(target, where)
-    if ("refused" in offers) return this.refuse(op, offers.refused, offers.why)
+    if ("refused" in offers) return refuse(op, offers.refused, offers.why)
     if (input.files?.length) {
       const files = await this.filesFrom(apex, input.files)
       const why = "refused" in files ? files.refused : cloud ? NO_CLOUD_FILES : !("files" in offers && offers.files) ? olderForFiles(name) : tooMuchToCarry(files, name)
-      if (why) return this.refuse(op, "conflict", why)
+      if (why) return refuse(op, "conflict", why)
     }
     const policy = this.deps.finPolicy?.()
     const followed = input.rule === undefined ? undefined : policy?.rules[input.rule - 1]
     if (input.rule !== undefined && !followed)
-      return this.refuse(op, "unknown-rule", policy?.rules.length ? `The person has ${policy.rules.length} rule${policy.rules.length === 1 ? "" : "s"}, so there's no rule ${input.rule}.` : "The person has no rules for Fins: leave rule out.")
+      return refuse(op, "unknown-rule", policy?.rules.length ? `The person has ${policy.rules.length} rule${policy.rules.length === 1 ? "" : "s"}, so there's no rule ${input.rule}.` : "The person has no rules for Fins: leave rule out.")
     const byRole = followed || input.harness !== undefined || input.model !== undefined ? undefined : this.roleRuleOf(apex, input.role, policy)
     const otherwise = !followed && !byRole && input.harness === undefined && input.model === undefined ? policy?.otherwise : undefined
     const ruled = followed?.target ?? byRole?.rule.target ?? otherwise
@@ -3469,28 +3469,28 @@ export class Agents implements AgentOperations, ConversationChildren {
     const keeps = target.kind === "cloud" && wanted ? this.cloudKept(wanted) : undefined
     if (keeps && wanted) {
       const nearest = await this.nearestCloud(wanted, offers.harnesses)
-      if (input.harness !== undefined || followed || byRole || !nearest) return this.refuse(op, "place-unavailable", this.cloudWords(wanted, keeps, nearest))
+      if (input.harness !== undefined || followed || byRole || !nearest) return refuse(op, "place-unavailable", this.cloudWords(wanted, keeps, nearest))
       harness = nearest
       noted.note = `${cloudUnavailableLine(this.deps.harnessLabel(wanted))}, so it runs on ${this.deps.harnessLabel(nearest)}, the person's next harness that does.`
       hostLog("agents", "a cloud Fin's harness doesn't run in the cloud; it starts on the next that does", { op, from: wanted, to: nearest })
     }
     if (!harness || !offers.harnesses.includes(harness))
-      return this.refuse(op, "unknown-harness", `${name} runs no harness named ${harness ?? "(none)"}: it has ${offers.harnesses.join(", ") || "none"}.`)
+      return refuse(op, "unknown-harness", `${name} runs no harness named ${harness ?? "(none)"}: it has ${offers.harnesses.join(", ") || "none"}.`)
     const own = this.tierOf(apex)
     const tier = childAccess(own, input.access)
-    if (!tier) return this.refuse(op, "access", `A ${FIN_WORD} runs at most at its lead's access: this Thread is on ${own}, so ${input.access} is refused.`)
+    if (!tier) return refuse(op, "access", `A ${FIN_WORD} runs at most at its lead's access: this Thread is on ${own}, so ${input.access} is refused.`)
     const cwd = input.cwd ?? (apex.conversation ? this.deps.live.session(apex.conversation)?.cwd : undefined)
     const remote = cwd ? await this.deps.remoteOf?.(cwd).catch(() => undefined) : undefined
     // A cloud start's checkout is its source's, read below. On a device, a project folder of several repositories has no
     // origin of its own: the device works in its own folder of the same project, or clones each repository into a new
     // one, as a new Thread started there from this folder does (`PlacedCheckouts.findSameProject`).
     const away = !remote && !cloud ? await this.awayCheckout(name, cwd, "projectCheckout" in offers && offers.projectCheckout === 1) : undefined
-    if (away && "refused" in away) return this.refuse(op, "place-unavailable", away.refused)
+    if (away && "refused" in away) return refuse(op, "place-unavailable", away.refused)
     const tree = this.rootOf(apex.thread)
     if ((input.after?.length ?? 0) > AFTER_LIMIT)
-      return this.refuse(op, "conflict", `A start waits on at most ${AFTER_LIMIT} ${FIN_WORD}s; it names ${input.after!.length}. Name the last of a chain instead of each one.`)
+      return refuse(op, "conflict", `A start waits on at most ${AFTER_LIMIT} ${FIN_WORD}s; it names ${input.after!.length}. Name the last of a chain instead of each one.`)
     const after = this.afterOf(apex, input.after ?? [])
-    if ("refused" in after) return this.refuse(op, after.refused, after.why)
+    if ("refused" in after) return refuse(op, after.refused, after.why)
     // A device just said its own count (`capabilities`); the cloud's machines are asked of this tree's Fins there first,
     // so work this device didn't send them counts. Those in other places are asked as this goes on.
     const placed = this.placedUnder(tree)
@@ -3498,10 +3498,10 @@ export class Agents implements AgentOperations, ConversationChildren {
     void this.reconcilePlaced(placed.filter((edge) => !counted(edge)))
     await Promise.all([this.reconcilePlaced(placed.filter(counted)), this.starts.recovery])
     // From here to its place or its queue row nothing is awaited, as for a start here.
-    if (start.cancelled) return this.refuse(op, "conflict", `${capitalized(STARTED_IT)} stopped it before it started.`)
+    if (start.cancelled) return refuse(op, "conflict", `${capitalized(STARTED_IT)} stopped it before it started.`)
     const counts = this.treeCounts(tree)
     const rate = this.rateRefusal(counts)
-    if (rate) return this.refuse(op, "budget", rate)
+    if (rate) return refuse(op, "budget", rate)
     const full = this.full(where)
     const waiting = this.waitingForRoom(where)
     const why = !after.length && (full || waiting > 0) ? "place-full" : undefined
@@ -3509,7 +3509,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     // for the day is reached, or its limits can't be read. It waits for those only when asked to.
     const frees = !cloud || freesAsOneEnds(this.placeLimit(where))
     if (why && (input.queue === false || (!frees && input.queue !== true)))
-      return this.refuse(op, "budget", `${capitalized(full ?? `${name} has ${FIN_WORD}s waiting for room`)}.${waitingAhead(waiting)}${this.elsewhere(where)} ${frees ? `Leave queue out to have it start when ${name} has room` : "Pass queue: true to have it wait"}, or leave place out to start it here.`)
+      return refuse(op, "budget", `${capitalized(full ?? `${name} has ${FIN_WORD}s waiting for room`)}.${waitingAhead(waiting)}${this.elsewhere(where)} ${frees ? `Leave queue out to have it start when ${name} has room` : "Pass queue: true to have it wait"}, or leave place out to start it here.`)
     // Its place by the device's own name, so every start there is counted under one key.
     const ruledReasoning = ruled?.settings?.options?.effort ?? ruled?.settings?.options?.reasoning
     const reasoningWord = ruledReasoning !== undefined && ruledReasoning !== true && ruledReasoning !== false ? String(ruledReasoning) : undefined
@@ -3528,12 +3528,12 @@ export class Agents implements AgentOperations, ConversationChildren {
     let cloudAway: CloudAway | undefined
     if (cloud && target.kind === "cloud") {
       // Its source is its folder's: an Apex with none has nothing to start from, and is told so rather than of an "undefined".
-      if (!cwd) return this.refuse(op, "place-unavailable", `A ${FIN_WORD} in the cloud starts from its project's committed, pushed source, and this Thread has no folder to take it from. Pass cwd, or leave place out to start it here.`)
+      if (!cwd) return refuse(op, "place-unavailable", `A ${FIN_WORD} in the cloud starts from its project's committed, pushed source, and this Thread has no folder to take it from. Pass cwd, or leave place out to start it here.`)
       const folder = cwd
       const made = await this.cloudAway(op, apex, asked, tier, harness, target.thread, folder).catch((error) => ({ refused: errorMessage({ error }) }))
       const { branch, base } = asked.workspace ?? {}
       if ("refused" in made)
-        return this.refuse(op, "place-unavailable", branch
+        return refuse(op, "place-unavailable", branch
           ? `A ${FIN_WORD} in the cloud on the branch ${branch} starts from that branch's pushed tip in each repository of ${folder}, and it has none: ${made.refused}. Push ${branch} in each, with anything uncommitted or unpushed on it here, or leave place out to start it here.`
           : base
             ? `A ${FIN_WORD} in the cloud from the base ${base} starts from the pushed tip of the branch ${baseBranch(base)} in each repository of ${folder}, and it has none: ${made.refused}. Its machine clones a branch, so a tag or a commit can't be its base: name a branch pushed in each repository, push what ${baseBranch(base)} has here, or leave place out to start it here.`
@@ -3542,7 +3542,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
     const origin = remote ?? cloudAway?.repository.url
     const project = away?.project
-    if (!origin && !project) return this.refuse(op, "place-unavailable", `A ${FIN_WORD} on ${name} works in its own checkout of this Thread's project, and this Thread's folder has nothing ${name} can clone.`)
+    if (!origin && !project) return refuse(op, "place-unavailable", `A ${FIN_WORD} on ${name} works in its own checkout of this Thread's project, and this Thread's folder has nothing ${name} can clone.`)
     const record: QueuedStart = { lead: apex, input: asked, tier, harness, away: { target, ...(origin ? { remote: origin } : { project }), ...(cloudAway && { cloud: cloudAway }) }, ...(why && { why }), ...(after.length && { after }) }
     // Recorded before anything goes to the other device: a host that dies with the call on its way finds the start
     // here and asks again under the same op, so a Fin started there is never left without its Apex's record of it.
@@ -3559,7 +3559,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     // Its Apex stopped it meanwhile: its record is the stop's now, settled once that device answers (`cancelAway`).
     if (start.cancelled || this.queuedAway(op)?.away?.stop) {
       this.lostPlacings.delete(op)
-      return "refused" in answer ? answer : this.refuse(op, "conflict", `${capitalized(STARTED_IT)} stopped it before it started.`)
+      return "refused" in answer ? answer : refuse(op, "conflict", `${capitalized(STARTED_IT)} stopped it before it started.`)
     }
     // No answer came, so whether it started there isn't known: its record stays, and it's asked again once that device answers.
     if ("refused" in answer && this.lostPlacings.delete(op))
@@ -3609,11 +3609,11 @@ export class Agents implements AgentOperations, ConversationChildren {
     const began = performance.now()
     // A cloud machine has no device of its own: the account relays its starts, and says where they came from itself.
     const self = this.places?.relays() ? "" : await this.places?.self()
-    if (!this.places || self === undefined) return this.refuse(op, "place-unavailable", `This device isn't signed in to Mako now, so it can't reach ${placeName(target)}.`)
+    if (!this.places || self === undefined) return refuse(op, "place-unavailable", `This device isn't signed in to Mako now, so it can't reach ${placeName(target)}.`)
     const others = [...this.starts.values()].flatMap((other) => (other !== start && other.thread === apex.thread && other.name ? [other.name] : []))
     const name = uniqueName(input.name ?? input.title ?? input.brief.objective, new Set([...store.edges().children(apex.thread).map((edge) => edge.name), ...others]))
     start.name = name
-    if (start.cancelled) return this.refuse(op, "conflict", `${capitalized(STARTED_IT)} stopped it before it started.`)
+    if (start.cancelled) return refuse(op, "conflict", `${capitalized(STARTED_IT)} stopped it before it started.`)
     // A cloud start is reserved, then made into its cloud Thread on its own machine, before it's placed there.
     const cloudAway = queued.away!.cloud
     let folder: string | undefined
@@ -3625,10 +3625,10 @@ export class Agents implements AgentOperations, ConversationChildren {
       const made = await this.makeCloud(op, cloudAway, harness, this.listedThreadOf(apex.thread))
       if (!("folder" in made)) return made
       folder = made.folder
-      if (start.cancelled) return this.refuse(op, "conflict", `${capitalized(STARTED_IT)} stopped it before it started.`)
+      if (start.cancelled) return refuse(op, "conflict", `${capitalized(STARTED_IT)} stopped it before it started.`)
     }
     const files = await this.filesFrom(apex, input.files)
-    if ("refused" in files) return this.refuse(op, "conflict", files.refused)
+    if ("refused" in files) return refuse(op, "conflict", files.refused)
     const carried = await carriedFiles(files)
     // Written before the call leaves: from here whether a Fin runs there is that device's to say, so a stop asks it.
     this.keepAway(op, (away) => ({ ...away, sent: away.sent ?? this.now() }))
@@ -3666,18 +3666,18 @@ export class Agents implements AgentOperations, ConversationChildren {
       // Asked again only once that device answers what it offers: until then nothing is known of it.
       this.places.forget(input.place ?? "")
       this.lostPlacings.add(op)
-      return this.refuse(op, "unavailable", `${placeName(target)} didn't answer the start: ${placed.lost}`)
+      return refuse(op, "unavailable", `${placeName(target)} didn't answer the start: ${placed.lost}`)
     }
     if ("refused" in placed) {
       // Full by its own count, whatever it last said: nothing more goes there until it says it has room.
       if (placed.refused === "budget") this.places.filled(input.place ?? "")
-      return this.refuse(op, placed.refused, placed.why)
+      return refuse(op, placed.refused, placed.why)
     }
     // Stopped while its start was on its way: no edge is written for it here, and the stop kept with its record ends
     // the Fin there (`cancelAway`).
     if (start.cancelled || this.queuedAway(op)?.away?.stop) {
       void this.cancelAway(op)
-      return this.refuse(op, "conflict", `${capitalized(STARTED_IT)} stopped it before it started.`)
+      return refuse(op, "conflict", `${capitalized(STARTED_IT)} stopped it before it started.`)
     }
     const edge = this.keepPlacedEdge(op, queued, placed)
     this.places.took(input.place ?? "")
@@ -3695,10 +3695,10 @@ export class Agents implements AgentOperations, ConversationChildren {
    */
   private async makeCloud(op: string, away: CloudAway, harness: string, apex: string): Promise<AgentsStartResult | { folder: string }> {
     const cloud = this.deps.cloudFins
-    if (!cloud) return this.refuse(op, "place-unavailable", `${capitalized(FIN_WORD)}s don't start in the cloud from this device now. Leave place out to start it here.`)
+    if (!cloud) return refuse(op, "place-unavailable", `${capitalized(FIN_WORD)}s don't start in the cloud from this device now. Leave place out to start it here.`)
     const lost = (step: string, why: string) => {
       this.lostPlacings.add(op)
-      return this.refuse(op, "unavailable", `The account didn't answer the cloud start's ${step}: ${why}`)
+      return refuse(op, "unavailable", `The account didn't answer the cloud start's ${step}: ${why}`)
     }
     let reserved: CloudFinAnswer
     try {
@@ -3706,11 +3706,11 @@ export class Agents implements AgentOperations, ConversationChildren {
     } catch (error) {
       return lost("reservation", errorMessage({ error }))
     }
-    if (!reserved.ok) return this.refuse(op, cloudRefusal(reserved.reason), cloudWords(reserved.reason))
+    if (!reserved.ok) return refuse(op, cloudRefusal(reserved.reason), cloudWords(reserved.reason))
     // A cloud from before project folders makes nothing for one: its reservation is given back, and the start refused.
     if (away.at && !reserved.limits.folders) {
       await cloud.cancel(away.start).catch((error) => hostWarn("agents", "a cloud start's reservation wasn't given back; it ends with its lease", { op, error: errorMessage({ error }) }))
-      return this.refuse(op, "place-unavailable", `Mako's cloud doesn't start a ${FIN_WORD} from a folder of several repositories yet. ${oneRepository(away.source)}`)
+      return refuse(op, "place-unavailable", `Mako's cloud doesn't start a ${FIN_WORD} from a folder of several repositories yet. ${oneRepository(away.source)}`)
     }
     let made: CloudFinPlaced
     try {
@@ -3718,8 +3718,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     } catch (error) {
       return lost("start", errorMessage({ error }))
     }
-    if (!made.ok) return this.refuse(op, cloudRefusal(made.reason), made.detail)
-    if (away.at && made.folder !== away.at) return this.refuse(op, "unavailable", `The cloud made its machine's checkout at ${made.folder}, not at ${away.at}, so its project's repositories can't be placed beside it.`)
+    if (!made.ok) return refuse(op, cloudRefusal(made.reason), made.detail)
+    if (away.at && made.folder !== away.at) return refuse(op, "unavailable", `The cloud made its machine's checkout at ${made.folder}, not at ${away.at}, so its project's repositories can't be placed beside it.`)
     const folder = made.folder
     this.keepAway(op, (kept) => (kept.cloud ? { ...kept, cloud: { ...kept.cloud, folder } } : kept))
     return { folder }
@@ -5065,7 +5065,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     // Its lead's device passes on another Fin's words (`reachPeer`): they're that Fin's, never the lead's.
     if (apex.away && input.peer && own) {
       const peers = await this.deliverPeer(edge, request, input.peer, own, input, arrivedFiles(input.carried), SessionIdSchema.parse(apex.session))
-      if ("refused" in peers) return this.refuse(op, peers.refused, peers.why)
+      if ("refused" in peers) return refuse(op, peers.refused, peers.why)
       this.heardFrom(apex, edge)
       this.sent.set(op, peers)
       return peers
@@ -5076,21 +5076,21 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (input.forward) {
       // An Apex on another device sends the person's words with its call: their message is in its conversation there.
       const asked = apex.away ? (apex.away.forwards === undefined ? undefined : { text: apex.away.forwards, attachments: [] }) : this.personsMessage(apex)
-      if (!asked) return this.refuse(op, "unavailable", "No message from the person is in this Thread to pass on: send your own words as text instead.")
+      if (!asked) return refuse(op, "unavailable", "No message from the person is in this Thread to pass on: send your own words as text instead.")
       text = `${passedOn(YOUR_LEAD)}\n${"id" in asked ? ownWords(asked) : asked.text}${own ? `\n\n${PASSED_ON_NOTE}\n${own}` : ""}`
       attachments = asked.attachments
       passedOnGrants = "id" in asked ? heldReferences([asked]).map((reference) => reference.ref) : []
     } else {
-      if (!own) return this.refuse(op, "conflict", "A message needs text, or forward: true to pass on the person's.")
+      if (!own) return refuse(op, "conflict", "A message needs text, or forward: true to pass on the person's.")
       text = `${fromAgent(YOUR_LEAD)}\n${own}`
     }
     // Nothing is awaited for a message with no files: a sleeping Fin starts waking as it's sent, before a Stop can cross it.
     const files = apex.away ? arrivedFiles(input.carried) : input.files?.length ? await this.filesFrom(apex, input.files) : []
-    if ("refused" in files) return this.refuse(op, "conflict", files.refused)
+    if ("refused" in files) return refuse(op, "conflict", files.refused)
     attachments = [...attachments, ...files]
     const deliver = input.deliver ?? "queue"
     const attached = this.threadRefs(apex, input.context)
-    if ("refused" in attached) return this.refuse(op, attached.refused, attached.why)
+    if ("refused" in attached) return refuse(op, attached.refused, attached.why)
     // What it asked that its Apex heard is closed by this message once it takes it (`asideByMessage`): the Fin is told
     // so with the message, so a question this doesn't settle is asked again rather than dropped.
     const open = this.pendingReports(edge).filter(report => this.reachedApex(edge, report))
@@ -5103,7 +5103,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const pictures = pictureNote(attachments)
     if (pictures) text = `${text}\n\n${pictures}`
     const sent = await this.withFiles(request, files, () => this.deliver(edge, request, text, attachments, { kind: "agent", session: SessionIdSchema.parse(apex.session) }, deliver, false, { closes, ...(passedOnGrants ? { passedOn: passedOnGrants } : { refs: attached }), ...(input.reply === "none" && { notification: true }), ...(input.expects === "answer" && input.reply !== "none" && { expects: "answer" as const }) }))
-    if ("refused" in sent) return this.refuse(op, sent.refused, sent.why)
+    if ("refused" in sent) return refuse(op, sent.refused, sent.why)
     this.heardFrom(apex, edge)
     const answer: AgentsSent = { child: edge.child, name: edge.name, request, ...sent, ...(closes.length && !sent.deduped && { closes }) }
     this.sent.set(op, answer)
@@ -5120,17 +5120,17 @@ export class Agents implements AgentOperations, ConversationChildren {
    * with the call, in words; a Thread can't be attached across devices yet.
    */
   private async sendAway(apex: Apex, edge: ThreadParent, input: AgentsSendInput, op: string, began: number): Promise<AgentsSendResult> {
-    if (input.context?.length) return this.refuse(op, "conflict", `A Thread can't be attached to a message for a ${FIN_WORD} on another device yet: its transcript is on this one. Say what it needs in the text.`)
+    if (input.context?.length) return refuse(op, "conflict", `A Thread can't be attached to a message for a ${FIN_WORD} on another device yet: its transcript is on this one. Say what it needs in the text.`)
     const asked = input.forward ? this.personsMessage(apex) : undefined
-    if (input.forward && !asked) return this.refuse(op, "unavailable", "No message from the person is in this Thread to pass on: send your own words as text instead.")
-    if (!input.forward && !input.text?.trim()) return this.refuse(op, "conflict", "A message needs text, or forward: true to pass on the person's.")
+    if (input.forward && !asked) return refuse(op, "unavailable", "No message from the person is in this Thread to pass on: send your own words as text instead.")
+    if (!input.forward && !input.text?.trim()) return refuse(op, "conflict", "A message needs text, or forward: true to pass on the person's.")
     if (input.note?.trim()) this.deps.notes?.add(edge.parent, [{ kind: "everyone", at: this.now(), by: "lead", text: input.note }])
     const files = await this.filesFrom(apex, input.files)
-    if ("refused" in files) return this.refuse(op, "conflict", files.refused)
+    if ("refused" in files) return refuse(op, "conflict", files.refused)
     // What the person attached goes too where it can; their words go either way.
     const persons = asked?.attachments ?? []
     const why = files.length + persons.length ? await this.whyNoFiles(edge, [...persons, ...files]) : undefined
-    if (why && files.length) return this.refuse(op, "conflict", why)
+    if (why && files.length) return refuse(op, "conflict", why)
     const carried = why ? [] : await carriedFiles([...persons, ...files])
     // The person's words are theirs alone: what Mako adds goes beneath the lead's.
     const news = input.text?.trim() ? this.notesNews(edge, input.text) : ""
@@ -5142,7 +5142,7 @@ export class Agents implements AgentOperations, ConversationChildren {
         this.forget(edge.parent)
         if (kept) this.childMoved(kept, false)
       }
-      return this.refuse(op, sent.refused, sent.why)
+      return refuse(op, sent.refused, sent.why)
     }
     if (why && persons.length) sent.hears = `${sent.hears} What the person attached (${persons.map((file) => file.name).join(", ")}) didn't go: ${why}`
     this.sent.set(op, sent)
@@ -6470,24 +6470,24 @@ export class Agents implements AgentOperations, ConversationChildren {
     let source: CommittedFinSource | undefined
     if (input.workspace.source) {
       try { source = checkedFinSource(input.workspace.source) }
-      catch { return this.refuse(input.op, "conflict", "The Fin's committed source manifest is invalid.") }
+      catch { return refuse(input.op, "conflict", "The Fin's committed source manifest is invalid.") }
       if (!input.workspace.folder || input.workspace.remote !== undefined || input.workspace.branch !== undefined || input.workspace.base !== undefined)
-        return this.refuse(input.op, "conflict", "Committed source requires its prepared folder, without another remote, branch or base.")
+        return refuse(input.op, "conflict", "Committed source requires its prepared folder, without another remote, branch or base.")
     }
     const kept = store.edges().byOp(input.op)
     if (kept) {
       if (kept.parent !== apex.thread || kept.parentSession !== apex.session || kept.remote?.device !== caller.device ||
           !this.visibleToParent(apex, kept))
-        return this.refuse(input.op, "conflict", "That placement belongs to another parent.")
-      return kept.source?.sha256 === source?.sha256 ? this.placedAnswer(kept, true) : this.refuse(input.op, "conflict", "That placement already has a different source.")
+        return refuse(input.op, "conflict", "That placement belongs to another parent.")
+      return kept.source?.sha256 === source?.sha256 ? this.placedAnswer(kept, true) : refuse(input.op, "conflict", "That placement already has a different source.")
     }
     // An older save can restore the journal without the incoming edge or the run's limits.
     // The journal proves the start was used. It cannot authorize another brief or a new parent.
     if (store.journalPlacement(namedUuid(input.op)))
-      return this.refuse(input.op, "conflict", "The original start has a conversation here, but its parent record is missing. Check the reports already received by the parent.")
+      return refuse(input.op, "conflict", "The original start has a conversation here, but its parent record is missing. Check the reports already received by the parent.")
     // Its Apex stopped it before it got here (`cancel`): whenever it arrives, it doesn't run.
     const stopped = `${capitalized(STARTED_IT)} stopped this start before it reached this device, so it doesn't run here.`
-    if (store.startCancelled(input.op)) return this.refuse(input.op, "conflict", stopped)
+    if (store.startCancelled(input.op)) return refuse(input.op, "conflict", stopped)
     // A Fin of an API run's tree: this device must be one its key names that accepts API runs, and the Fin is bound
     // before its harness runs (`launch`), so it and every Fin under it go only where the key allows. Its lead is the
     // person's own Thread on its device, which only that turn's work was bound for, so nothing is kept for it here.
@@ -6495,12 +6495,12 @@ export class Agents implements AgentOperations, ConversationChildren {
     let runAccess: { key: string } | undefined
     if (input.bound !== undefined) {
       const claimed = ApiRunBoundSchema.safeParse(input.bound).data
-      if (!claimed) return this.refuse(input.op, "conflict", "The API run's binding that came with this start can't be read, so it doesn't start here.")
+      if (!claimed) return refuse(input.op, "conflict", "The API run's binding that came with this start can't be read, so it doesn't start here.")
       const checked = await this.checkedBound(input.parent, claimed)
-      if ("refused" in checked) return this.refuse(input.op, "place-unavailable", `${checked.refused}, so a ${FIN_WORD} of the API run (key "${claimed.name}") doesn't start here.`)
+      if ("refused" in checked) return refuse(input.op, "place-unavailable", `${checked.refused}, so a ${FIN_WORD} of the API run (key "${claimed.name}") doesn't start here.`)
       const bound = checked.bound
       const here = await this.apiRunRefusedHere(bound)
-      if (here) return this.refuse(input.op, "place-unavailable", `${capitalized(here)}, so a ${FIN_WORD} of the API run (key "${bound.name}") doesn't start here.${here === NOT_ACCEPTING_HERE ? ACCEPT_HINT : ""}`)
+      if (here) return refuse(input.op, "place-unavailable", `${capitalized(here)}, so a ${FIN_WORD} of the API run (key "${bound.name}") doesn't start here.${here === NOT_ACCEPTING_HERE ? ACCEPT_HINT : ""}`)
       // Kept by the start's op, so a start that waits for room here, even past a restart, launches bound.
       store.keepApiRun(placingKey(input.op), bound)
       // The run's own access, as the account says it, in place of this device's ceiling for the person's own Fins.
@@ -6515,30 +6515,30 @@ export class Agents implements AgentOperations, ConversationChildren {
     const lead = input.lead && SessionSettingsSchema.safeParse(input.lead.settings).data
     if (input.lead && lead?.model) this.ledWith(caller, { harness: input.lead.harness, settings: lead })
     const asked = childAccess(input.parent.access, input.access)
-    if (!asked) return this.refuse(input.op, "access", `A ${FIN_WORD} runs at most at its lead's access: its lead is on ${input.parent.access}, so ${input.access} is refused.`)
+    if (!asked) return refuse(input.op, "access", `A ${FIN_WORD} runs at most at its lead's access: its lead is on ${input.parent.access}, so ${input.access} is refused.`)
     const access = childAccess(ceiling, asked) ?? ceiling
     let folder = input.workspace.folder
     if (source) {
-      if (!this.deps.verifySource) return this.refuse(input.op, "unsupported", "This host cannot verify committed Fin sources.")
+      if (!this.deps.verifySource) return refuse(input.op, "unsupported", "This host cannot verify committed Fin sources.")
       try { folder = await this.deps.verifySource(folder!, source) }
-      catch { return this.refuse(input.op, "conflict", "The prepared checkout does not match the Fin's committed source.") }
+      catch { return refuse(input.op, "conflict", "The prepared checkout does not match the Fin's committed source.") }
     }
     const project = folder || input.workspace.remote ? undefined : PlaceProjectSchema.safeParse(input.workspace.project).data
     if (project) {
       if (!project.members.every((member) => cloneableRemote(member.remote)))
-        return this.refuse(input.op, "place-unavailable", `A repository of ${project.name} has a remote that's a folder on another computer, so it can't be cloned here.`)
+        return refuse(input.op, "place-unavailable", `A repository of ${project.name} has a remote that's a folder on another computer, so it can't be cloned here.`)
       const found = this.deps.projectCheckoutOf ? await this.deps.projectCheckoutOf(project).catch((error) => ({ refused: errorMessage({ error }) })) : { refused: "this device keeps no projects folder to clone it into" }
-      if ("refused" in found) return this.refuse(input.op, "place-unavailable", `This device has no folder of ${project.name} and couldn't set one up: ${found.refused}`)
+      if ("refused" in found) return refuse(input.op, "place-unavailable", `This device has no folder of ${project.name} and couldn't set one up: ${found.refused}`)
       folder = found.folder
     }
     if (!folder) {
       const remote = input.workspace.remote
-      if (!remote) return this.refuse(input.op, "place-unavailable", `A ${FIN_WORD} placed here works in a checkout of its project, and its lead named no remote or project folder to clone.`)
+      if (!remote) return refuse(input.op, "place-unavailable", `A ${FIN_WORD} placed here works in a checkout of its project, and its lead named no remote or project folder to clone.`)
       const found = this.deps.checkoutOf ? await this.deps.checkoutOf(remote).catch((error) => ({ refused: errorMessage({ error }) })) : { refused: "this device keeps no projects folder to clone it into" }
-      if ("refused" in found) return this.refuse(input.op, "place-unavailable", `This device has no checkout of ${remote} and couldn't make one: ${found.refused}`)
+      if ("refused" in found) return refuse(input.op, "place-unavailable", `This device has no checkout of ${remote} and couldn't make one: ${found.refused}`)
       folder = found.folder
     }
-    if (store.startCancelled(input.op)) return this.refuse(input.op, "conflict", stopped)
+    if (store.startCancelled(input.op)) return refuse(input.op, "conflict", stopped)
     // The person's own instruction files, on a cloud machine: under its home before the Fin's harness starts.
     const home = input.home && this.deps.carryHome ? GlobalInstructionFilesSchema.safeParse(input.home).data : undefined
     if (home?.length) await this.deps.carryHome!(home).catch((error) => hostWarn("agents", "a placed Fin's instruction files couldn't be written", { op: input.op, error: errorMessage({ error }) }))
@@ -6565,7 +6565,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if ("refused" in started) return started
     const edge = started.child ? store.edges().of(started.child) : undefined
     if (!edge) return { refused: "budget", why: started.why ?? "This device has no room for it now." }
-    if (edge.source?.sha256 !== source?.sha256) return this.refuse(input.op, "conflict", "That placement already has a different source.")
+    if (edge.source?.sha256 !== source?.sha256) return refuse(input.op, "conflict", "That placement already has a different source.")
     const lowered = access === asked ? undefined : runAccess ? `It runs on ${access} here: the API run (key "${runAccess.key}") runs at ${ceiling}.` : `It runs on ${access} here: this device holds ${FIN_WORD}s started from other devices to ${ceiling}.`
     return this.placedAnswer(edge, started.deduped === true, [lowered, started.note].filter(Boolean).join(" "))
   }
@@ -6842,7 +6842,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const name = uniqueName(input.name ?? input.title ?? input.brief.objective, new Set([...store.edges().children(apex.thread).map((edge) => edge.name), ...others]))
     start.name = name
     const cwd = input.cwd ?? (apex.conversation ? this.deps.live.session(apex.conversation)?.cwd : undefined)
-    if (!cwd) return this.refuse(op, "unavailable", "There's no folder to start it in: name one, or start it from a Thread that has one.")
+    if (!cwd) return refuse(op, "unavailable", "There's no folder to start it in: name one, or start it from a Thread that has one.")
     const conversationId = namedUuid(op)
     const parent: ChildStart = {
       parent: ThreadIdSchema.parse(apex.thread),
@@ -6873,16 +6873,16 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...(apex.away && { remote: { device: apex.away.device, ...(apex.away.conversation && { conversation: apex.away.conversation }), access: apex.away.access, ...(apex.away.records && { account: true as const }), ...(apex.away.rules && { rules: apex.away.rules }) } }),
     }
     const decided = queued.tuned ?? await this.tuningOf(apex, harness, input)
-    if ("refused" in decided) return this.refuse(op, "unknown-model", decided.refused)
+    if ("refused" in decided) return refuse(op, "unknown-model", decided.refused)
     parent.tuned = { source: decided.source, ...(decided.settings?.model && decided.words && { model: decided.settings.model, words: decided.words }), ...(decided.note && { note: decided.note }), ...(decided.rerouted && { rerouted: decided.rerouted }), ...(decided.rule && { rule: decided.rule }) }
     const tuning = decided.settings
     const workspace = input.workspace
     // A worktree is made from commits: what the checkout it's made from has changed of the instructions is named in the brief.
     const edits = workspace ? await this.deps.instructionEdits?.(cwd).catch(() => undefined) : undefined
     const attached = this.threadRefs(apex, input.context)
-    if ("refused" in attached) return this.refuse(op, attached.refused, attached.why)
+    if ("refused" in attached) return refuse(op, attached.refused, attached.why)
     const files = apex.away ? arrivedFiles(apex.away.files) : await this.filesFrom(apex, input.files)
-    if ("refused" in files) return this.refuse(op, "conflict", files.refused)
+    if ("refused" in files) return refuse(op, "conflict", files.refused)
     // An API run's work is bound before its harness runs: the binding a placed start carried, or its lead's.
     const bound = store.apiRun(placingKey(op)) ?? this.bindingOf(apex)
     const options: LiveStartOptions = {
@@ -6901,34 +6901,34 @@ export class Agents implements AgentOperations, ConversationChildren {
       }),
       parent,
     }
-    if (start.cancelled) return this.refuse(op, "conflict", `${capitalized(STARTED_IT)} stopped it before it started.`)
+    if (start.cancelled) return refuse(op, "conflict", `${capitalized(STARTED_IT)} stopped it before it started.`)
     this.starting.add(op)
     this.forget(apex.thread)
     try {
       if (apex.source) {
         if (!apex.sourceRoot || !this.deps.verifySource || await this.deps.verifySource(apex.sourceRoot, apex.source) !== cwd)
           throw new Error("The Fin's committed source is no longer prepared.")
-        if (start.cancelled) return this.refuse(op, "conflict", `${capitalized(STARTED_IT)} stopped it before it started.`)
+        if (start.cancelled) return refuse(op, "conflict", `${capitalized(STARTED_IT)} stopped it before it started.`)
       }
       // Workspace preparation can yield while an earlier result is superseded.
       if (input.requires) {
         const stand = this.afterStand(queued)
-        if (stand.held || stand.refused || stand.pending.length) return this.refuse(op, "conflict", stand.refused ?? "The required evidence changed before launch. Check the latest report and retry.")
+        if (stand.held || stand.refused || stand.pending.length) return refuse(op, "conflict", stand.refused ?? "The required evidence changed before launch. Check the latest report and retry.")
       }
       await asHost(files, () => this.deps.startLive(harness, cwd, options))
     } catch (error) {
       if (!store.edges().byOp(op)) {
         this.starting.delete(op)
         this.forget(apex.thread)
-        if (start.cancelled) return this.refuse(op, "conflict", `${capitalized(STARTED_IT)} stopped it before it started.`)
-        return this.refuse(op, "unavailable", `It didn't start: ${errorMessage({ error })}`)
+        if (start.cancelled) return refuse(op, "conflict", `${capitalized(STARTED_IT)} stopped it before it started.`)
+        return refuse(op, "unavailable", `It didn't start: ${errorMessage({ error })}`)
       }
       hostWarn("agents", "a start reply failed after its Fin was recorded", { op, error: errorMessage({ error }) })
     } finally {
       this.starting.delete(op)
     }
     const edge = store.edges().byOp(op)
-    if (!edge) return this.refuse(op, "unavailable", `Its Thread was made without its edge; it was not started as a ${FIN_WORD}.`)
+    if (!edge) return refuse(op, "unavailable", `Its Thread was made without its edge; it was not started as a ${FIN_WORD}.`)
     // Stopped while its edge was being written: it ends now, as a stop would have.
     if (start.cancelled) {
       if (!edge.resumed && !edgeStopped(edge)) await this.end(edge, `${STARTED_IT} stopped it before it started`)
@@ -7376,11 +7376,6 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (conversation) this.wakes.withdraw(conversation, `notice:${child}:${report.id}`)
     store.markReportsDelivered([report.id], this.now())
     return outcome
-  }
-
-  private refuse(op: string, refused: AgentRefused["refused"], why: string): AgentRefused {
-    hostLog("agents", "start refused", { op, refused, why })
-    return { refused, why }
   }
 
   // ── Ends and reports ──
@@ -9738,28 +9733,28 @@ export class Agents implements AgentOperations, ConversationChildren {
     const kept = this.sent.get(op)
     if (kept) return kept.child === sibling.child ? { ...kept, deduped: true } : { refused: "conflict", why: "This send key already addressed another Fin." }
     const name = `fin:${sibling.name}`
-    if (input.forward) return this.refuse(op, "conflict", `forward passes the person's message on, which only your lead has: write what ${name} needs as text.`)
-    if (input.deliver === "interrupt") return this.refuse(op, "conflict", `Another ${FIN_WORD}'s turn is its own to end: queue (the default), or steer when what it's doing now is wrong.`)
+    if (input.forward) return refuse(op, "conflict", `forward passes the person's message on, which only your lead has: write what ${name} needs as text.`)
+    if (input.deliver === "interrupt") return refuse(op, "conflict", `Another ${FIN_WORD}'s turn is its own to end: queue (the default), or steer when what it's doing now is wrong.`)
     const words = input.text?.trim()
-    if (!words) return this.refuse(op, "conflict", "A message needs text.")
-    if (edgeStopped(sibling)) return this.refuse(op, "access", `${name} is stopped: only your lead or the person sends it on. Report what it should do to your lead with agents_report (handoff).`)
-    if (sibling.placed && !await this.takesPeers(sibling)) return this.refuse(op, "unsupported", `${name} runs on ${placeName(sibling.placed.target)}, which can't take another ${FIN_WORD}'s message now (it's offline, or its Mako is older): hand the work to your lead with agents_report (handoff).`)
+    if (!words) return refuse(op, "conflict", "A message needs text.")
+    if (edgeStopped(sibling)) return refuse(op, "access", `${name} is stopped: only your lead or the person sends it on. Report what it should do to your lead with agents_report (handoff).`)
+    if (sibling.placed && !await this.takesPeers(sibling)) return refuse(op, "unsupported", `${name} runs on ${placeName(sibling.placed.target)}, which can't take another ${FIN_WORD}'s message now (it's offline, or its Mako is older): hand the work to your lead with agents_report (handoff).`)
     const files = await this.filesFrom(sender, input.files)
-    if ("refused" in files) return this.refuse(op, "conflict", files.refused)
+    if ("refused" in files) return refuse(op, "conflict", files.refused)
     const cant = files.length && sibling.placed ? await this.whyNoFiles(sibling, files) : undefined
-    if (cant) return this.refuse(op, "conflict", cant)
+    if (cant) return refuse(op, "conflict", cant)
     const store = this.store()!
     const now = this.now()
     const request = namedUuid(op)
     const counted = store.finSendsSince({ request, sender: own.child, thread: sibling.child, at: now, since: now - HOUR_MS })
     if (!counted.existed && !counted.answers && counted.recent.length >= APEX_SENDS_PER_HOUR) {
       const minutes = Math.max(1, Math.ceil((counted.recent[0] + HOUR_MS - now) / 60_000))
-      return this.refuse(op, "rate-limited", `${name} had ${APEX_SENDS_PER_HOUR} messages from you in the last hour; the next can go in ${minutes} min. If it can't wait, report it to your lead.`)
+      return refuse(op, "rate-limited", `${name} had ${APEX_SENDS_PER_HOUR} messages from you in the last hour; the next can go in ${minutes} min. If it can't wait, report it to your lead.`)
     }
     store.addFinMessage({ request, sender: own.child, thread: sibling.child, at: now })
     if (input.note?.trim() && !own.remote) this.deps.notes?.add(own.parent, [{ kind: "learned", at: now, by: `fin:${own.name}`, text: input.note }])
     const sent = await this.reachPeer(own, sibling, op, words, input, files, began)
-    if ("refused" in sent) return this.refuse(op, sent.refused, sent.why)
+    if ("refused" in sent) return refuse(op, sent.refused, sent.why)
     this.sent.set(op, sent)
     hostLog("agents", "send sibling", { op, from: own.child, to: sibling.child, request: sent.request, delivery: sent.delivery, ms: Math.round(performance.now() - began) })
     return sent
@@ -10047,27 +10042,27 @@ export class Agents implements AgentOperations, ConversationChildren {
     const keeps = this.cloudKept(input.harness)
     if (keeps && (named?.placed?.target.kind === "cloud" || !this.deps.harnesses().includes(input.harness))) {
       const nearest = await this.nearestCloud(input.harness)
-      return this.refuse(op, "unknown-harness", this.cloudWords(input.harness, keeps, nearest, "leaving it on the harness it runs on"))
+      return refuse(op, "unknown-harness", this.cloudWords(input.harness, keeps, nearest, "leaving it on the harness it runs on"))
     }
     if (named?.placed) {
       const one = await this.moveAway(apex, named, input)
-      return "refused" in one ? this.refuse(op, one.refused, one.why) : { moved: [one] }
+      return "refused" in one ? refuse(op, one.refused, one.why) : { moved: [one] }
     }
     if (!this.deps.harnesses().includes(input.harness))
-      return this.refuse(op, "unknown-harness", `No harness named ${input.harness} runs here: ${this.deps.harnesses().join(", ")}.`)
+      return refuse(op, "unknown-harness", `No harness named ${input.harness} runs here: ${this.deps.harnesses().join(", ")}.`)
     // Owned from here, before anything is waited for: a Stop, a stop of the Fin or a turn that comes meanwhile declines it.
     const edges = input.all ? this.store()!.edges().children(apex.thread) : [named].flatMap((edge) => edge ?? [])
     const intents = new Map(edges.map((edge) => [edge.child, this.intentOf(edge)]))
     const limit = await this.limitOf(input.harness)
     if (limit) {
       const instead = limit.instead ? ` ${limit.instead}, another ${this.deps.harnessLabel(input.harness)} account, has room: the person can switch to it in Settings › Accounts.` : ""
-      return this.refuse(op, "limited", `${this.spentWords(input.harness, limit)}, so a ${FIN_WORD} moved there would stop at once.${instead} Name another harness, or move it after the reset.`)
+      return refuse(op, "limited", `${this.spentWords(input.harness, limit)}, so a ${FIN_WORD} moved there would stop at once.${instead} Name another harness, or move it after the reset.`)
     }
     if (!input.all) {
       const edge = edges[0]
       if (!edge) return unknownFin(input.child!)
       const one = await this.moveOne(apex, edge, input, op, intents.get(edge.child)!)
-      return "refused" in one ? this.refuse(op, one.refused, one.why) : { moved: [one] }
+      return "refused" in one ? refuse(op, one.refused, one.why) : { moved: [one] }
     }
     const each = await Promise.all(edges.map(async (edge) => ({ edge, moved: await this.moveOne(apex, edge, input, op, intents.get(edge.child)!) })))
     const moved: AgentMoved[] = []
@@ -11938,6 +11933,12 @@ export class Agents implements AgentOperations, ConversationChildren {
   private now(): number {
     return this.deps.now?.() ?? Date.now()
   }
+}
+
+/** A start that doesn't go, with why, for its caller and the log both. */
+function refuse(op: string, refused: AgentRefused["refused"], why: string): AgentRefused {
+  hostLog("agents", "start refused", { op, refused, why })
+  return { refused, why }
 }
 
 /** A stop's reason as its edge keeps it. `FINISHED_CLOSE` is Mako's alone to write: a stop that says those very words is still a stop. */
