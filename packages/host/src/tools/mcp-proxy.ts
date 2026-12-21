@@ -2,7 +2,6 @@ import { createHash } from "node:crypto"
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { Readable } from "node:stream"
 import type { JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js"
-import type { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { errorMessage } from "../base/error-message.js"
 import { heavy } from "../base/heavy-packages.js"
 import { hostLog } from "../base/host-log.js"
@@ -11,6 +10,7 @@ import type { McpListServer } from "../contracts/mcp-skills-integrations.js"
 import { throughMako, type McpList } from "./mcp-list.js"
 import { deviceTools } from "./device-mcp.js"
 import type { McpOAuth } from "./mcp-oauth.js"
+import { HostStdioTransport } from "./stdio-server.js"
 
 /**
  * The servers on Mako's list that name secrets, served to every harness through the binding's own endpoint
@@ -51,7 +51,7 @@ export interface McpProxyDeps {
 
 /** One grant's running stdio server, and the requests it hasn't answered yet. */
 interface Running {
-  transport: StdioClientTransport
+  transport: HostStdioTransport
   answers: Map<string | number, (message: JSONRPCMessage) => void>
   /** It answered an `initialize`: another one is a client starting over. */
   initialized: boolean
@@ -248,10 +248,10 @@ export class McpProxy {
     const started = (async (): Promise<Running> => {
       const values = await list.values(server, leaseOf(grant, conversationId, server))
       if ("missing" in values) throw new MissingValues(values.missing)
-      const { StdioClientTransport, getDefaultEnvironment } = await heavy.mcpStdioClient.load("a stdio server on Mako's list")
+      const { getDefaultEnvironment } = await heavy.mcpStdioClient.load("a stdio server on Mako's list")
       const cwd = this.#deps.cwd(conversationId)
       const path = await this.#deps.path?.()
-      const transport = new StdioClientTransport({ command: server.command, args: server.args, env: { ...getDefaultEnvironment(), ...(path && { PATH: path }), ...values.values }, stderr: "ignore", ...(cwd && { cwd }) })
+      const transport = new HostStdioTransport({ name: server.name, command: server.command, args: server.args, env: { ...getDefaultEnvironment(), ...(path && { PATH: path }), ...values.values }, ...(cwd && { cwd }) })
       const running: Running = { transport, answers: new Map(), initialized: false }
       transport.onmessage = (message) => {
         if ("id" in message && message.id !== undefined && !("method" in message)) {
