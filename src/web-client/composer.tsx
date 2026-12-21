@@ -1,6 +1,6 @@
 import { dismissSuggestion, usePromptSuggestion } from "@/state/prompt-suggestion"
 import { SuggestionKey } from "@/components/composer/suggestion-key"
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
+import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react"
 import { MicIcon, PencilIcon, PlusIcon, SquareIcon } from "lucide-react"
 import type { PromptAttachment } from "@mako/host/contracts/providers-acp"
 import { cn } from "@/lib/utils"
@@ -14,7 +14,7 @@ import { usePrefs } from "@/state/prefs"
 import { appendHeard, elapsedWords, METER_BARS, splitUnsure, useDictation, type Dictation, type MeterLevels } from "./dictation"
 import { FileTile } from "./file-tiles"
 import { pausesWords } from "./file-words"
-import { filesAt, filesInside, holdBack, holdFile, onItsWay, ownerKey, placeFiles, redrawFile, releaseFiles, sendFiles, sentApart, useHeldFiles, type FilesTo, type HeldFile } from "./held-files"
+import { filesAt, filesInside, heldFile, holdBack, holdFile, onItsWay, ownerKey, placeFiles, redrawFile, releaseFiles, sendFiles, sentApart, useHeldFiles, type FilesTo, type HeldFile } from "./held-files"
 import { takesBack } from "./held-messages"
 import { noteSending, openingText, readDraft, settleSending, writeDraft } from "./drafts"
 import { HeldSendContext } from "./held-send"
@@ -32,6 +32,17 @@ const MAX_HEIGHT = 180
 const DRAFT_WRITE_MS = 250
 
 /** A message as it left the field, under the ID every try of it carries. */
+/**
+ * Sends a message under `id`; says whether it went. One that didn't comes back into an empty field, or to `onUnsent`.
+ * `files`: those too large to go inside it, for a composer without `onHold` to send ahead itself.
+ */
+export type Sends = (text: string, attachments: PromptAttachment[], id: string, files: string[]) => Promise<boolean>
+
+/** A press made for the person elsewhere: an answer to New's offer of an Apex sends what stands in the field, as Send does. */
+export interface ComposerHandle {
+  send(sends: Sends): void
+}
+
 export interface Outgoing {
   id: string
   text: string
@@ -107,13 +118,10 @@ export function Composer({
   stopFor,
   foldStatus = false,
   suggests = false,
+  ref,
 }: {
   placeholder: string
-  /**
-   * Sends a message under `id`; says whether it went. One that didn't comes back into an empty field, or to `onUnsent`.
-   * `files`: those too large to go inside it, for a composer without `onHold` to send ahead itself.
-   */
-  onSend: (text: string, attachments: PromptAttachment[], id: string, files: string[]) => Promise<boolean>
+  onSend: Sends
   running?: boolean
   onStop?: () => void
   stopping?: boolean
@@ -166,6 +174,7 @@ export function Composer({
   foldStatus?: boolean
   /** The field offers the Thread's suggested next prompt while it's empty (`usePromptSuggestion`): a Thread's dock only. */
   suggests?: boolean
+  ref?: Ref<ComposerHandle>
 }) {
   const [text, setText] = useState(() => (draftKey ? openingText(draftKey, outboxHolds) : ""))
   // Its files are kept by place, as its words are by draft: they outlive the screen, and a reload (`held-files.ts`).
@@ -213,7 +222,7 @@ export function Composer({
   // A held message taken back: its files are in place already, its words come after what's being written.
   useEffect(() => (draftKey ? takesBack(draftKey, (words) => setText((current) => [current, words].filter((each) => each.trim()).join("\n\n"))) : undefined), [draftKey])
   // While a queued message is edited, its words are kept under the edit's own key and the field's draft stays as it was.
-  useDraft(editing ? editing.draftKey : draftKey, text)
+  const emptyDraft = useDraft(editing ? editing.draftKey : draftKey, text)
   const history = useFieldHistory(input, (editing ? editing.draftKey : draftKey) ?? "web-composer", text, setText)
 
   // A queued message to edit: its words take the field, and what was being written (words, files, the caret's place)
@@ -276,7 +285,7 @@ export function Composer({
   const ready = editing?.standing.kind !== "missing" && hasContent && !disabled && sendable && reads === undefined
 
   const [held, setHeld] = useState<{ how?: "queue" | "steer" } | undefined>(undefined)
-  const send = async (how?: "queue" | "steer", asked = false) => {
+  const send = async (how?: "queue" | "steer", asked = false, sends = onSend) => {
     // What's still being heard goes with it, as the person heard it said, listening or settling after a stop.
     const spoken = dictation.hearing
     const full = appendHeard(text, spoken)
@@ -304,7 +313,7 @@ export function Composer({
     setProblem(undefined)
     if (apart && onHold) {
       onHold({ id, text: message, files, steer })
-      if (draftKey) writeDraft(draftKey, "")
+      emptyDraft()
       history.sent()
       setText("")
       afterSend(input.current)
@@ -314,7 +323,7 @@ export function Composer({
     // confirmed, and the transcript shows it as it goes.
     if (draftKey) {
       noteSending(draftKey, id, kept.text)
-      writeDraft(draftKey, "")
+      emptyDraft()
     }
     history.sent()
     setText("")
@@ -323,7 +332,7 @@ export function Composer({
     let attachments: PromptAttachment[] = []
     const dispatch = async () => {
       if (!apart) attachments = await filesInside(files)
-      return steer ? steering.steer(message, attachments, id) : onSend(message, attachments, id, apart ? files : [])
+      return steer ? steering.steer(message, attachments, id) : sends(message, attachments, id, apart ? files : [])
     }
     const went = await dispatch()
       .catch((error: Error) => {
@@ -333,7 +342,8 @@ export function Composer({
       .finally(() => {
         if (draftKey) settleSending(draftKey, id)
       })
-    if (went) return releaseFiles(files)
+    // Files a held message took (`holdMessage`) are its own by now, and stay until it went.
+    if (went) return releaseFiles(files.filter((each) => heldFile(each)?.place === onItsWay(place, id)))
     // What didn't go comes back into the field if it's still empty, pictures and all; over other words it's kept
     // apart (`onUnsent`), or after them where nothing keeps it apart.
     taken.current = undefined
@@ -354,6 +364,8 @@ export function Composer({
       placeFiles(files, place)
     }
   }
+
+  useImperativeHandle(ref, () => ({ send: (sends) => void send(undefined, false, sends) }))
 
   const add = async (list: readonly File[]) => {
     if (!list.length) return
@@ -676,9 +688,11 @@ function MeterBars({ levels }: { levels: MeterLevels }) {
 
 /**
  * Keeps a composer's words under `key` as they're written: a quarter second after the last key, and at once when the
- * page is hidden or goes (an app switcher, a reload) or the composer closes (another Thread opened).
+ * page is hidden or goes (an app switcher, a reload) or the composer closes (another Thread opened). What it returns
+ * empties the draft at once, as a message leaves the field: the screen can close before the empty field is drawn, and
+ * then keeps nothing.
  */
-function useDraft(key: string | undefined, text: string): void {
+function useDraft(key: string | undefined, text: string): () => void {
   const latest = useRef(text)
   useEffect(() => {
     latest.current = text
@@ -699,6 +713,10 @@ function useDraft(key: string | undefined, text: string): void {
       window.removeEventListener("pagehide", flush)
       flush()
     }
+  }, [key])
+  return useCallback(() => {
+    latest.current = ""
+    if (key) writeDraft(key, "")
   }, [key])
 }
 

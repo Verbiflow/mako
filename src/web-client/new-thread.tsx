@@ -27,7 +27,7 @@ import { useAccountList } from "./account-list"
 import { useWebClient } from "./client"
 import { webGitHubCloud } from "./github-cloud"
 import { ConnectGitHub } from "@/components/github/connect-github"
-import { Composer } from "./composer"
+import { Composer, type ComposerHandle } from "./composer"
 import { newDraftKey } from "./drafts"
 import { FilesGoing } from "./file-tiles"
 import { filesTo, useSendsFiles } from "./files-client"
@@ -158,7 +158,9 @@ export function StartForm({ onStarted, adding: target, startIn, desk = false }: 
   const filesGo = useMemo(() => filesTo(addingOwner ?? (routedDevice ? { kind: "mac", deviceId: routedDevice } : undefined)), [addingOwner, routedDevice])
   // A message one of the person's Apexes handles: offered to it before a new Thread starts (`webRoute`), once per message.
   const apexes = useEveryWebApex()
-  const [routing, setRouting] = useState<{ text: string; attachments: PromptAttachment[]; files: string[]; to: Awaited<ReturnType<typeof webRoute>> } | null>(null)
+  const [routing, setRouting] = useState<Awaited<ReturnType<typeof webRoute>>>([])
+  // Its words and files are back in the field meanwhile, so what the person answers sends them from there.
+  const composer = useRef<ComposerHandle>(null)
   useEffect(() => {
     if (routedDevice) void loadWebApexes(client, routedDevice)
   }, [client, routedDevice])
@@ -268,9 +270,9 @@ export function StartForm({ onStarted, adding: target, startIn, desk = false }: 
   const problem = issue ?? failure ?? (stale ? "The checkout changed. Choose the project again." : undefined)
   const ready = online && !issue && project !== undefined && harness !== undefined && status === undefined
 
-  const sendToApex = async (apex: Awaited<ReturnType<typeof webRoute>>[number], text: string, attachments: PromptAttachment[], files: string[]): Promise<boolean> => {
+  const sendToApex = async (apex: (typeof routing)[number], text: string, attachments: PromptAttachment[], files: string[]): Promise<boolean> => {
     if (!apex.conversation) return false
-    setRouting(null)
+    setRouting([])
     if (files.length && filesGo) {
       holdMessage({ id: crypto.randomUUID(), conversation: apex.conversation, owner: filesGo.owner, name: filesGo.name, text, files, how: { kind: "message" } })
       onStarted({ conversationId: apex.conversation, threadId: apex.thread }, apex.name)
@@ -292,11 +294,11 @@ export function StartForm({ onStarted, adding: target, startIn, desk = false }: 
     }
   }
 
-  const start = (text: string, attachments: PromptAttachment[], _id: string, files: string[]): Promise<boolean> => begin(text, attachments, files, false)
   const begin = async (text: string, inside: PromptAttachment[], files: string[], asked: boolean): Promise<boolean> => {
     if (!ready || !place || !project || !harness) return false
     if (!text && !inside.length && !files.length) return false
     setFailure(undefined)
+    setRouting([])
     const stop = new AbortController()
     /** The files as the first message names them, once they're all on its computer. */
     const carried = async (to: FilesTo | undefined): Promise<PromptAttachment[]> => {
@@ -321,7 +323,7 @@ export function StartForm({ onStarted, adding: target, startIn, desk = false }: 
         const to = await webRoute(client, place.deviceId, text, project, apexes, source)
         setStatus(undefined)
         if (to.length) {
-          setRouting({ text, attachments: inside, files, to })
+          setRouting(to)
           return false
         }
       }
@@ -379,7 +381,7 @@ export function StartForm({ onStarted, adding: target, startIn, desk = false }: 
   // project (both fixed when adding to a Thread) and the access level in words, full access in the caution hue.
   const choose = (next: string, folder?: string) => {
     if (status) return
-    setRouting(null)
+    setRouting([])
     setFailure(undefined)
     if (next !== chosenPlace) {
       // Keep an explicit harness and model until the new catalog confirms they are available.
@@ -436,21 +438,21 @@ export function StartForm({ onStarted, adding: target, startIn, desk = false }: 
         </p>
       ) : problem ? (
         <StartFailed message={problem} />
-      ) : routing ? (
-        <div data-web-route={routing.to.length === 1 ? "one" : "two"} className="web-start-line flex flex-wrap items-center gap-2 text-label text-muted-foreground">
+      ) : routing.length ? (
+        <div data-web-route={routing.length === 1 ? "one" : "two"} className="web-start-line flex flex-wrap items-center gap-2 text-label text-muted-foreground">
           <ApexMark className="size-3.5" />
-          <span className="min-w-0 flex-1">{routing.to.length === 1 ? `${routing.to[0]!.name} covers this.` : "Two of your Apexes cover this. Which one?"}</span>
-          {routing.to.map((apex) => (
-            <button key={apex.thread} type="button" data-web-route-to={apex.name} onClick={() => void sendToApex(apex, routing.text, routing.attachments, routing.files)} className="pressable flex h-9 items-center bg-foreground px-3 text-label text-background">
+          <span className="min-w-0 flex-1">{routing.length === 1 ? `${routing[0]!.name} covers this.` : "Two of your Apexes cover this. Which one?"}</span>
+          {routing.map((apex) => (
+            <button key={apex.thread} type="button" data-web-route-to={apex.name} onClick={() => composer.current?.send((text, attachments, _id, files) => sendToApex(apex, text, attachments, files))} className="pressable flex h-9 items-center bg-foreground px-3 text-label text-background">
               Send to {apex.name}
             </button>
           ))}
-          <button type="button" data-web-route-new onClick={() => { setRouting(null); void begin(routing.text, routing.attachments, routing.files, true).then((went) => went && releaseFiles(routing.files)) }} className="pressable flex h-9 items-center px-3 text-label text-foreground">
+          <button type="button" data-web-route-new onClick={() => composer.current?.send((text, attachments, _id, files) => begin(text, attachments, files, true))} className="pressable flex h-9 items-center px-3 text-label text-foreground">
             New Thread
           </button>
         </div>
       ) : null}
-      <Composer autoFocus placeholder="Ask anything" tools={how} status={where} sendable={ready} onSend={start} filesGo={filesGo} sendLabel="Start" desk={desk} draftKey={newDraftKey(client.account.id, adding ? `add:${adding.row.thread}` : "thread")} />
+      <Composer ref={composer} autoFocus placeholder="Ask anything" tools={how} status={where} sendable={ready} onSend={(text, attachments, _id, files) => begin(text, attachments, files, false)} filesGo={filesGo} sendLabel="Start" desk={desk} draftKey={newDraftKey(client.account.id, adding ? `add:${adding.row.thread}` : "thread")} />
       <PlaceSheet anchor={chip} open={picking === "place"} onDismiss={() => setPicking(undefined)} all={all} chosen={chosenPlace} now={placesAt} onPick={choose} />
       <ProjectSheet anchor={chip} open={picking === "project"} onDismiss={() => setPicking(undefined)} place={place} all={all} live={list.phase === "live"} locations={locations} resolving={Boolean(lookup && answer?.lookup !== lookup)} retry={lookup && answer?.lookup === lookup && !answer.trees ? () => setRetry((count) => count + 1) : undefined} hosted={hosted} chosen={project} onPick={choose} />
       <AccessSheet
