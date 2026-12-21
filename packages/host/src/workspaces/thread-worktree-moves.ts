@@ -5,9 +5,10 @@ import { pathInside } from "../contracts/worktree-paths.js"
 import type { MovedPaths } from "../contracts/file-references.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { LiveSnapshot } from "../contracts/live-conversations.js"
+import type { Actor } from "../contracts/thread-identity.js"
 import { moveIntoWorktree, type ConversationMoveDeps, type MovedConversation } from "./conversation-move.js"
 import type { WorkspaceConversations } from "./conversations.js"
-import type { MoveHaste, WorkspaceMoveHold, WorkspaceMoveTarget } from "../contracts/workspace-moves.js"
+import type { MoveHaste, MoveOutcome, WorkspaceMoveHold, WorkspaceMoveTarget } from "../contracts/workspace-moves.js"
 import { outcomeSentences } from "./worktree-move.js"
 import type { MoveSource, WorkspaceMoves } from "./moves.js"
 import type { PlannedCheckout } from "./thread-worktrees.js"
@@ -26,6 +27,8 @@ export interface ThreadWorktreeMoveDeps {
   /** The Thread a conversation's journal is placed in. */
   threadOf(conversationId: string): string | undefined
   archived(conversationId: string): boolean
+  /** Whether it's a Fin that was stopped: nothing of Mako's starts its turns again. */
+  stopped?(conversationId: string): boolean
   /** Archive a conversation a move forked from. */
   archive(conversationId: string): void
   moved(event: WorkspaceMoved): void
@@ -38,6 +41,12 @@ export interface ThreadWorktreeMoveDeps {
 
 /** How long the notice waits for the paths that changed; the agent is told without them past this. */
 const MOVED_PATHS_MS = 3_000
+
+/** Who tells an agent how its move went. */
+const MOVES_ACTOR: Actor = { kind: "service", name: "workspace" }
+
+/** Whether a message came from here: an agent hearing where its move left it. */
+const toldOfMove = (actor: Actor | undefined): boolean => actor?.kind === "service" && actor.name === "workspace"
 
 /**
  * The part of a move's notice that a root's change doesn't say: the old
@@ -52,16 +61,20 @@ export function movedPathsNotice(paths: MovedPaths): string {
   return lines.join("\n")
 }
 
+/** The settings its last finished turn ran on. */
+const lastTuning = ({ requests }: LiveSnapshot): SessionSettings | undefined => requests.filter((request) => request.status === "completed").at(-1)?.tuning
+
 /**
  * A conversation as `WorkspaceMoves` weighs it: busy with a turn, or waiting
  * on what else holds its move. One that is only on disk runs nothing, so it
  * isn't read in to be asked.
  */
-export function moveSource(conversations: Pick<WorkspaceConversations, "session" | "loaded" | "snapshot" | "relocation">, id: string): MoveSource | undefined {
+export function moveSource(conversations: Pick<WorkspaceConversations, "session" | "loaded" | "snapshot" | "relocation" | "turnCut">, id: string): MoveSource | undefined {
   const stored = conversations.session(id)
   if (!stored || stored.status === "closed") return undefined
   const source: MoveSource = { cwd: stored.cwd, harness: stored.harness, busy: false }
   if (stored.title) source.title = stored.title
+  if (conversations.turnCut(id)) source.cut = true
   if (!conversations.loaded(id)) return source
   const snapshot = conversations.snapshot(id)
   if (!snapshot || snapshot.session.status === "closed") return undefined
@@ -143,8 +156,8 @@ export class ThreadWorktreeMoves {
   }
 
   /** Move one conversation into its Thread's worktree (`conversation-move.ts`); `bring` takes the changes that stay otherwise too. */
-  move(id: string, input: ForkInput | undefined, project?: string, bring = false, haste?: MoveHaste, waitTurn = false): Promise<MovedConversation> {
-    return moveIntoWorktree(this.deps, id, input, project, bring, haste, waitTurn)
+  move(id: string, input: ForkInput | undefined, project?: string, bring = false, haste?: MoveHaste, waitTurn = false, partly = false): Promise<MovedConversation> {
+    return moveIntoWorktree(this.deps, id, input, project, bring, haste, waitTurn, partly)
   }
 
   /**
@@ -178,7 +191,8 @@ export class ThreadWorktreeMoves {
       move: true,
     } satisfies ForkInput)
     // With no answer to fork from, it can still go as itself.
-    const { conversation, moved, outcome, relocated } = await this.move(id, input, how.lead ? this.project(id) : undefined, how.bring, how.haste, how.waitTurn).catch((error: Error) => {
+    // An agent that hears where it is hears too that its changes couldn't come, and goes on; anyone else's move fails.
+    const { conversation, moved, outcome, relocated, unmoved } = await this.move(id, input, how.lead ? this.project(id) : undefined, how.bring, how.haste, how.waitTurn, how.tell).catch((error: Error) => {
       if (input) throw error
       if (how.asItself) throw new Error(`It couldn't go onto its own branch as the same session. ${error.message}`)
       throw new Error(how.lead
@@ -195,23 +209,55 @@ export class ThreadWorktreeMoves {
       this.deps.moved(event)
     }
     if (!how.tell) return conversation
-    const came = outcome ? ` ${outcomeSentences(outcome).join(" ")}` : moved ? ` The ${moved === 1 ? "uncommitted file" : `${moved} uncommitted files`} from the project folder came with you.` : ""
-    const [tuning, paths] = await Promise.all([
-      this.deps.launch(conversation.session.harness, conversation.session.cwd, last?.tuning),
-      this.movedPaths(id, source.session.cwd, conversation.session.cwd),
-    ])
-    const changed = paths ? `\n\n${movedPathsNotice(paths)}\n\n` : " "
-    this.deps.conversations.submit(
-      conversation.session.id,
-      randomUUID(),
-      `You're on this Thread's own branch now${branch ? `, ${branch}` : ""}, in ${conversation.session.cwd}.${came}${changed}Work there from now on, and carry on where you left off.`,
-      [],
-      tuning,
-      undefined,
-      undefined,
-      { kind: "service", name: "workspace" }
-    )
+    await this.arrived(conversation, { from: source.session.cwd, moved, outcome, unmoved, tuning: last?.tuning })
     return conversation
+  }
+
+  /** Tells the agent it's in the worktree now, what came with it and what didn't, and to carry on there. */
+  private async arrived({ session }: LiveSnapshot, { from, moved = 0, outcome, unmoved, tuning }: { from?: string; moved?: number; outcome?: MoveOutcome; unmoved?: string; tuning?: SessionSettings }): Promise<void> {
+    const { id, cwd, harness } = session
+    const branch = this.deps.worktrees.ofConversation(id)?.branch
+    const came = unmoved ? ` None of the project folder's uncommitted changes came with you, and they're there as they were: ${unmoved} If any are yours, worktree_bring with stayed: true tries again.`
+      : outcome ? ` ${outcomeSentences(outcome).join(" ")}` : moved ? ` The ${moved === 1 ? "uncommitted file" : `${moved} uncommitted files`} from the project folder came with you.` : ""
+    const paths = from === undefined ? undefined : await this.movedPaths(id, from, cwd)
+    const changed = paths ? `\n\n${movedPathsNotice(paths)}\n\n` : " "
+    await this.tell(id, harness, cwd, `You're on this Thread's own branch now${branch ? `, ${branch}` : ""}, in ${cwd}.${came}${changed}Work there from now on, and carry on where you left off.`, tuning)
+  }
+
+  /**
+   * An agent that ended its turn to move hears that it didn't, why, and what to do: nothing else would start its next
+   * turn, and a Fin left there read as done while its lead waited.
+   */
+  async stays(id: string, why: string): Promise<void> {
+    const snapshot = this.deps.conversations.snapshot(id)
+    if (!snapshot || this.deps.archived(id)) return
+    const { cwd, harness } = snapshot.session
+    await this.tell(id, harness, cwd, `You weren't moved onto this Thread's own branch: ${why} You're still in ${cwd}, and your changes are as you left them. Carry on where you left off: call worktree_move again if the work needs its own branch, or do it here if it doesn't. If neither works, say what stops you; a Fin reports it with agents_report as blocked.`, lastTuning(snapshot))
+  }
+
+  /**
+   * A host stopped with this agent's move, asked for at `at`, not yet answered. Told already, nothing is said again. One
+   * that got into its worktree goes on there, whatever of its changes was left coming now; any other hears it stayed.
+   */
+  async takeUp(id: string, at: number): Promise<void> {
+    const snapshot = this.deps.conversations.snapshot(id)
+    if (!snapshot || this.deps.archived(id)) return
+    if (snapshot.requests.some(({ actor, createdAt }) => toldOfMove(actor) && (createdAt ?? 0) >= at)) return
+    await this.deps.worktrees.attach(id)
+    const checkout = this.deps.worktrees.threadCheckout(id)
+    if (!checkout || !pathInside(checkout.path, snapshot.session.cwd)) return this.stays(id, "Mako restarted before the move was made.")
+    const came = await this.deps.worktrees.moveChanges(id).then((outcome) => ({ outcome }), (error: Error) => ({ unmoved: error.message }))
+    await this.arrived(snapshot, { ...came, tuning: lastTuning(snapshot) })
+  }
+
+  private async tell(id: string, harness: string, cwd: string, text: string, tuning: SessionSettings | undefined): Promise<void> {
+    if (this.deps.stopped?.(id)) return
+    // The next turn starts whatever becomes of its settings: without them it runs on the session's own.
+    const settings = await this.deps.launch(harness, cwd, tuning).catch((error: Error) => {
+      this.deps.warn("an agent heard of its move without its last turn's settings", { conversation: id, reason: error.message })
+      return undefined
+    })
+    this.deps.conversations.submit(id, randomUUID(), text, [], settings, undefined, undefined, MOVES_ACTOR)
   }
 
   /** What changed for the moved conversation's paths, or nothing when that isn't known in time. */

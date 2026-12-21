@@ -205,7 +205,7 @@ export interface WorldOptions {
   /** The person's rules for Fins, as they stand when read. */
   policy?: () => FinPolicy
   /** Whether a conversation asked to move into its worktree and hasn't yet. */
-  movePending?: (conversation: string) => boolean
+  movePending?: (conversation: string) => "agent" | "person" | undefined
   /**
    * A harness's steering as its real driver declares it, in place of the world's (Claude and OpenCode at the next
    * step, the rest none). `holds`: each steer waits for `answerSteer`, as Cursor holds one while its subagent runs.
@@ -935,7 +935,7 @@ export function noConversations(shown: (conversation: string) => void): AgentsDe
   }
   return {
     session: () => undefined, held: () => undefined, atWork: () => false, resumeHeld: none, stopHolds: () => 0, rewriteWaiting: () => false, wakeDue: () => [], snapshot: () => null, editQueued: none, switchSettled: none, stopMark: () => 0, pinnedAccount: () => undefined, submit: none,
-    act: async () => none(), switching: () => false, cancel: async () => {}, continueTurn: none, leftUnsettled: () => false, leftSignInHold: () => false, turnCut: () => false, strandedRequest: () => undefined, waitingOn: () => undefined, workOf: () => undefined, pendingAsk: () => undefined, permission: async () => none(), steersAtStep: () => false, steering: () => undefined, interrupt: none,
+    act: async () => none(), switching: () => false, cancel: async () => {}, continueTurn: none, leftUnsettled: () => false, leftSignInHold: () => false, turnCut: () => false, tookWorkAt: () => undefined, strandedRequest: () => undefined, waitingOn: () => undefined, workOf: () => undefined, pendingAsk: () => undefined, permission: async () => none(), steersAtStep: () => false, steering: () => undefined, interrupt: none,
     turnReply: () => undefined, connectedSession: () => null, nativeIds: () => [], childrenChanged: shown, recordDirect: () => false, recordNote: () => false, rewordWaiting: () => false, retimeLimitWait: () => [], adoptPin: () => {}, readIn: async () => true, listed: () => [],
   }
 }

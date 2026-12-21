@@ -3,6 +3,8 @@ import { mkdirSync, readFileSync } from "node:fs"
 import { dirname } from "node:path"
 import { z } from "zod"
 import { writeFileAtomicallySync } from "@mako/lazy/atomic-file"
+import { AskedMoves } from "../base/asked-moves.js"
+import { errorMessage } from "../base/error-message.js"
 import { accessTierInfo, type AccessTier } from "../contracts/access.js"
 import type { ForkInput } from "../contracts/conversation-control.js"
 import type { MoveHaste, MoveShares, WorkspaceMoveAnswer, WorkspaceMoveHold, WorkspaceMoveRequest, WorkspaceMoves as WorkspaceMovesState } from "../contracts/workspace-moves.js"
@@ -15,6 +17,8 @@ export interface MoveSource {
   busy: boolean
   /** What else keeps it from moving as it is, read after its title; see `LiveConversations.relocation`. */
   waiting?: string
+  /** Its last turn was cut short and hasn't gone on yet. */
+  cut?: true
 }
 
 type MovePlace = { project: string; joins?: string; changed: number; shares?: MoveShares } | { refused: string }
@@ -22,6 +26,8 @@ type MovePlace = { project: string; joins?: string; changed: number; shares?: Mo
 interface Deps {
   /** Where "Always allow" is remembered. */
   file: string
+  /** Where the agents still owed word of a move they asked for are kept (`AskedMoves`); in memory alone without it. */
+  asked?: string
   source(conversationId: string): MoveSource | undefined
   /** The Thread's other open Sessions in the same checkout, which move with this one. */
   companions(conversationId: string): string[]
@@ -42,7 +48,13 @@ interface Deps {
   /** `haste`: a handoff's, carried from the Session the move began with (`MoveHaste`). */
   follow(conversationId: string, told: boolean, lead: string, haste?: MoveHaste): Promise<void>
   announce(state: WorkspaceMovesState): void
-  failed(conversationId: string, message: string): void
+  /**
+   * A Session didn't move. `asked`: its agent asked for the move and ended its turn on it, so it has to be told to go on,
+   * which is done once this returns.
+   */
+  failed(conversationId: string, message: string, asked: boolean): void | Promise<void>
+  /** Tell an agent how the move it asked for at `at` went, when a stopped host left it unsaid (`ThreadWorktreeMoves.takeUp`). */
+  takeUp?(conversationId: string, at: number): Promise<void>
   /** How long a handoff's move (`moveNow`) waits for what its Sessions are finishing; 15 s unless a test says otherwise. */
   settleMs?: number
   /**
@@ -90,16 +102,24 @@ export class WorkspaceMoves {
   private readonly declined = new Set<string>()
   private readonly moving = new Set<string>()
   private readonly settling = new Set<() => void>()
+  /** The agents that asked to move and haven't heard how it went. */
+  private readonly asked: AskedMoves
+  /** Whether what the last host left may be told now (`resume`). */
+  private resumed = false
   private readonly deps: Deps
   private alwaysAllowed: string[]
 
   constructor(deps: Deps) {
     this.deps = deps
+    this.asked = new AskedMoves(deps.asked)
     this.alwaysAllowed = remembered(deps.file)
   }
 
   state(): WorkspaceMovesState {
-    for (const id of this.requests.keys()) if (!this.deps.source(id)) this.drop(id)
+    for (const id of this.requests.keys()) if (!this.deps.source(id)) {
+      this.drop(id)
+      this.asked.heard(id)
+    }
     return { requests: [...this.requests.values()], alwaysAllowed: [...this.alwaysAllowed] }
   }
 
@@ -107,7 +127,33 @@ export class WorkspaceMoves {
   answerFor(conversationId: string): "asking" | "allowed" | "declined" | "moving" | undefined {
     if (this.moving.has(conversationId)) return "moving"
     if (this.declined.has(conversationId)) return "declined"
-    return this.requests.get(conversationId)?.state
+    // One the last host left is still to be answered, so its Fin reads as waiting on it and not as done.
+    return this.requests.get(conversationId)?.state ?? (this.asked.isLeft(conversationId) ? "allowed" : undefined)
+  }
+
+  /** Who waits on a move of this conversation still to go: its agent, which ends its turn on it, or the person alone. */
+  pending(conversationId: string): "agent" | "person" | undefined {
+    const answer = this.answerFor(conversationId)
+    if (!answer || answer === "declined") return undefined
+    return this.asked.owed(conversationId) ? "agent" : "person"
+  }
+
+  /** The conversations a stopped host left are open again: each agent whose move it never finished hears where it is. */
+  resume(): void {
+    this.resumed = true
+    for (const [id] of this.asked.left()) this.takeUp(id)
+  }
+
+  /** Once nothing runs in it, and a turn the last host cut short has gone on and ended. */
+  private takeUp(conversationId: string): void {
+    const left = this.resumed && !this.moving.has(conversationId) ? this.asked.left().find(([id]) => id === conversationId) : undefined
+    if (!left) return
+    const source = this.deps.source(conversationId)
+    if (source && (source.busy || source.waiting || source.cut)) return
+    if (!source || !this.deps.takeUp) return this.asked.heard(conversationId)
+    this.moving.add(conversationId)
+    void this.deps.takeUp(...left).then(() => this.asked.heard(conversationId), (error) => this.unmoved([conversationId], errorMessage({ error })))
+      .finally(() => this.release([conversationId]))
   }
 
   /** The agent asked; returns what the tool tells it. */
@@ -130,6 +176,7 @@ export class WorkspaceMoves {
       this.requests.set(conversationId, request)
       this.announce()
     }
+    this.asked.asks(conversationId)
     const where = request.joins ? `into this Thread's worktree, on ${request.joins}` : "into a new worktree for this Thread, on a branch of its own"
     const carried = request.joins ? "" : carriedText(request)
     const others = request.companions ?? 0
@@ -149,6 +196,11 @@ export class WorkspaceMoves {
       this.drop(request.conversationId)
       // The person calling off their own queued move declines nothing the agent asked.
       if (!request.chosen) this.declined.add(request.conversationId)
+      // An agent already told it would move ended its turn on that, so it hears that it won't.
+      if (!request.chosen && request.state === "allowed") {
+        this.moving.add(request.conversationId)
+        void this.unmoved([request.conversationId], "The user called the move off.").finally(() => this.release([request.conversationId]))
+      } else this.asked.heard(request.conversationId)
       this.announce()
       return
     }
@@ -246,6 +298,7 @@ export class WorkspaceMoves {
   /** A conversation changed: an allowed move whose turns have all ended goes ahead, and a move waiting on it looks again. */
   settled(conversationId: string): void {
     for (const wake of this.settling) wake()
+    if (this.asked.isLeft(conversationId)) this.takeUp(conversationId)
     for (const request of this.requests.values())
       if (request.state === "allowed" && (request.conversationId === conversationId || this.deps.companions(request.conversationId).includes(conversationId)))
         this.go(request.conversationId)
@@ -266,16 +319,21 @@ export class WorkspaceMoves {
       return
     }
     const input = this.inputs.get(conversationId)
-    this.drop(conversationId)
     if (!source) {
+      this.drop(conversationId)
+      this.asked.heard(conversationId)
       this.announce()
       return
     }
     const told = this.take([conversationId, ...companions])
-    void this.deps.move(conversationId, { bring: request?.bring ?? false, tell: !request?.chosen, ...input && { input } }).then(
-      (lead) => this.follow(conversationId, lead, companions, told),
-      (error) => {
-        this.deps.failed(conversationId, error instanceof Error ? error.message : String(error))
+    void this.deps.move(conversationId, { bring: request?.bring ?? false, tell: told.has(conversationId), ...input && { input } }).then(
+      (lead) => {
+        this.asked.heard(conversationId)
+        return this.follow(conversationId, lead, companions, told)
+      },
+      async (error) => {
+        if (!told.has(conversationId)) await this.deps.failed(conversationId, errorMessage({ error }), false)
+        await this.unmoved(told, errorMessage({ error }))
         this.release([conversationId, ...companions])
       })
   }
@@ -331,9 +389,11 @@ export class WorkspaceMoves {
     try {
       moved = await carry(told.has(conversationId))
     } catch (error) {
-      this.release([conversationId, ...companions])
+      // Whoever pressed the move hears the error; an agent that had asked for it too waits on Mako's word.
+      void this.unmoved(told, errorMessage({ error })).finally(() => this.release([conversationId, ...companions]))
       throw error
     }
+    this.asked.heard(conversationId)
     return { moved, following: this.follow(conversationId, moved.session.id, companions, told, haste) }
   }
 
@@ -375,6 +435,14 @@ export class WorkspaceMoves {
     return told
   }
 
+  /** These Sessions' agents asked to move and didn't: each goes on from the word it gets now. They read as moving until then. */
+  private async unmoved(ids: Iterable<string>, message: string): Promise<void> {
+    for (const id of ids) {
+      await this.deps.failed(id, message, true)
+      this.asked.heard(id)
+    }
+  }
+
   private release(ids: readonly string[]): void {
     for (const id of ids) this.moving.delete(id)
     this.announce()
@@ -382,11 +450,15 @@ export class WorkspaceMoves {
 
   /** The companions follow the Session the move began with, one at a time; one that can't is reported, and the rest still go. */
   private async follow(from: string, lead: string, companions: readonly string[], told: ReadonlySet<string>, haste?: MoveHaste): Promise<void> {
+    // The Session they follow has arrived and may be at work there: its next turn's end doesn't wait on theirs.
+    this.release([from])
     try {
       for (const id of companions)
-        await this.deps.follow(id, told.has(id), lead, haste).catch((error) => this.deps.failed(id, error instanceof Error ? error.message : String(error)))
+        await this.deps.follow(id, told.has(id), lead, haste).then(
+          () => this.asked.heard(id),
+          (error) => told.has(id) ? this.unmoved([id], errorMessage({ error })) : this.deps.failed(id, errorMessage({ error }), false))
     } finally {
-      this.release([from, ...companions])
+      this.release(companions)
     }
   }
 

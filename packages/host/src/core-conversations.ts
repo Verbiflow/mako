@@ -104,10 +104,7 @@ interface CoreConversationsParts {
 export async function openCoreConversations({ late, workspaces, controlSessions, control, environment, providerHost, preferences, harnesses, preferenceListeners, config, checkoutRepositories, children, deviceInventory, publicationOwner, enrollment, threads, reportWindow, reportedRows, shell, rulesRoot, rulesEdited, rulesAccount, variableValues, sessions, owner, streams, writeHolds, fixtureDesk, machinePeers, machineLink, machineRunner, deviceTrust, finDefaults, machineRules, globalInstructions, carryHome, finCapacity, lent, buildSlots, methods, cloudConversations, cloudMachine, git, telemetry, emit, tools, linkMentionedIssues, movesUnderWay, admission, trace, conversationsOpen, recipes, followedChanged }: CoreConversationsParts) {
   const workspaceSettled = () => late.conversations?.live.workspaceSettled()
   workspaces.refresh.settled = workspaceSettled
-  const movePending = (id: string) => {
-    const answer = late.movers?.moves.answerFor(id)
-    return answer === "asking" || answer === "allowed" || answer === "moving"
-  }
+  const movePending = (id: string) => late.movers?.moves.pending(id)
   const residency = new ControlResidency({
     sessions: controlSessions,
     grants: () => late.agentServers,
@@ -402,7 +399,7 @@ export async function openCoreConversations({ late, workspaces, controlSessions,
     watchedElsewhere: id => sessions.watching(id),
     workspaceBusy: (id, cwd) => {
       const thread = threads.store?.journalPlacement(id)?.thread
-      return Boolean((thread && movesUnderWay.of(thread)) || movePending(id) || workspaces.refresh.running(cwd))
+      return Boolean((thread && movesUnderWay.of(thread)) || movePending(id) !== undefined || workspaces.refresh.running(cwd))
     },
     archived: (id) => late.archivedHere?.(id) ?? false,
     // Each turn's changes, counted by the attribution journal once it opens.

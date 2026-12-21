@@ -136,6 +136,8 @@ try {
   const announced: WorkspaceMovesState[] = []
   const moved: string[] = []
   const failures: string[] = []
+  /** The agents that had asked for a move that failed, who are told so. */
+  const toldFailed: string[] = []
   const companions = new Map<string, string[]>()
   const followers: [id: string, told: boolean, lead: string][] = []
   let holdFollow: Promise<void> | undefined
@@ -159,7 +161,10 @@ try {
       if (id === "stuck") throw new Error("“Stuck” stayed in the main checkout")
     },
     announce: (state: WorkspaceMovesState) => announced.push(state),
-    failed: (_id: string, message: string) => failures.push(message),
+    failed: (id: string, message: string, asked: boolean) => {
+      failures.push(message)
+      if (asked) toldFailed.push(id)
+    },
   }
   const moves = new WorkspaceMoves(deps)
   assert.match(await moves.ask("c"), /^Asked the user\..*into a new worktree for this Thread, on a branch of its own, taking only this Thread's own changes among the 2 files uncommitted in this checkout/s)
@@ -240,7 +245,18 @@ try {
   moves.answer(moves.state().requests.find((candidate) => candidate.conversationId === "broken")!.id, "allow")
   await delay(0)
   assert.deepEqual(failures, ["prepare failed"])
+  assert.deepEqual(toldFailed, ["broken"], "its agent ended its turn to move, so it hears that it didn't")
   assert.equal(moves.answerFor("broken"), undefined)
+  // So does one whose allowed move the person calls off: it was told it would move.
+  sources.set("called-off", { cwd: project, harness: "claude", busy: true })
+  await moves.ask("called-off")
+  const off = moves.state().requests.find((candidate) => candidate.conversationId === "called-off")!
+  moves.answer(off.id, "allow")
+  assert.equal(moves.pending("called-off"), "agent")
+  moves.answer(off.id, "deny")
+  await delay(0)
+  assert.deepEqual(toldFailed, ["broken", "called-off"])
+  assert.equal(moves.pending("called-off"), undefined)
 
   // The whole Thread moves: once the asker's turn and every companion's have ended, the asker first, then each companion.
   moved.length = 0

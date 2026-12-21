@@ -2054,7 +2054,7 @@ async function waitingFins(): Promise<void> {
   let moving = false
   const w = new AgentsWorld({
     root: join(root, "waiting-fins"),
-    movePending: () => moving,
+    movePending: () => moving ? "agent" : undefined,
     script: async (turn) => {
       if (turn.text.includes("You're fin:capy")) {
         for (const name of ["one", "two"]) {

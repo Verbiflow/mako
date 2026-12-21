@@ -357,7 +357,7 @@ export interface ConversationsDeps {
   /** A conversation's work moved (running, waiting, finishing, none), with or without a batch (`LiveConversations.noteWork`). */
   workMoved?(conversationId: string): void
   /** Whether a conversation's agent asked to move into its worktree and the move hasn't happened yet. */
-  movePending?(conversationId: string): boolean
+  movePending?(conversationId: string): "agent" | "person" | undefined
   /** Whether the person archived a conversation's Thread, which ends a Fin's work for good. */
   archived?(conversationId: string): boolean
   /** The attribution journal, for counting each turn's changes; undefined until it opens. */

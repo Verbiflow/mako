@@ -198,7 +198,7 @@ import type { LivePermissionResponse, LiveSessionMode, PromptAttachment } from "
 import { isMakoNote, SessionIdSchema, ThreadIdSchema, type Actor, type SessionId, type ThreadId } from "../contracts/thread-identity.js"
 import { threadHandle } from "../contracts/thread-handles.js"
 import { projectFolder } from "../contracts/worktree-paths.js"
-import { continuationsSpent, continueTurnPrompt, crashedChildTurn, CUT_BY, RESTART_CHAIN, STRANDED_AFTER_MS, strandedTurn } from "../contracts/turn-continuation.js"
+import { continuationsSpent, continueTurnPrompt, crashedChildTurn, CUT_BY, RESTART_CHAIN, STRANDED_AFTER_MS, strandedTurn, takesWork, workTakenAt } from "../contracts/turn-continuation.js"
 import { uniqueName, type KeptAnswer, type KeptMark, type QueuedSpawn, type ThreadCatalog, type ThreadStore } from "../threads/index.js"
 import { AgentRuns, lastStep, type ProcessReads, type RunEnd } from "./agent-runs.js"
 import { holdOf, keepsLine, nextInLine } from "../contracts/request-hold.js"
@@ -475,7 +475,7 @@ interface Crossing {
 
 export type Live = Pick<
   LiveConversations,
-  "session" | "held" | "nativeIds" | "atWork" | "resumeHeld" | "stopHolds" | "rewriteWaiting" | "rewordWaiting" | "retimeLimitWait" | "adoptPin" | "wakeDue" | "snapshot" | "editQueued" | "switchSettled" | "stopMark" | "pinnedAccount" | "submit" | "act" | "cancel" | "continueTurn" | "leftUnsettled" | "leftSignInHold" | "turnCut" | "strandedRequest" | "waitingOn" | "workOf" | "pendingAsk" | "permission" | "steersAtStep" | "steering" | "interrupt" | "turnReply" | "childrenChanged" | "connectedSession" | "recordDirect" | "recordNote" | "switching" | "readIn" | "listed"
+  "session" | "held" | "nativeIds" | "atWork" | "resumeHeld" | "stopHolds" | "rewriteWaiting" | "rewordWaiting" | "retimeLimitWait" | "adoptPin" | "wakeDue" | "snapshot" | "editQueued" | "switchSettled" | "stopMark" | "pinnedAccount" | "submit" | "act" | "cancel" | "continueTurn" | "leftUnsettled" | "leftSignInHold" | "turnCut" | "tookWorkAt" | "strandedRequest" | "waitingOn" | "workOf" | "pendingAsk" | "permission" | "steersAtStep" | "steering" | "interrupt" | "turnReply" | "childrenChanged" | "connectedSession" | "recordDirect" | "recordNote" | "switching" | "readIn" | "listed"
 > & Partial<Pick<LiveConversations, "waitChanged" | "expect" | "idleChanged">>
 
 /** What a start placed elsewhere says beside its answer: the harness the cloud took in place of the one it inherited. */
@@ -533,8 +533,11 @@ export interface AgentsDeps {
   harnessLabel(harness: string): string
   /** The modes `harness`'s live driver declares, each with its access tier; undefined for one that declares none. */
   modes(harness: string): readonly LiveSessionMode[] | undefined
-  /** Whether a conversation's agent asked to move into its worktree and the move hasn't happened yet: it carries on there. */
-  movePending?(conversation: string): boolean
+  /**
+   * Who waits on a conversation's move into its worktree that hasn't happened yet: its agent, which asked and carries on
+   * from Mako's word of how it went, or the person, who chose it.
+   */
+  movePending?(conversation: string): "agent" | "person" | undefined
   /**
    * Whether a Fin whose turn ends with no report is asked once to make one (`finStop`, `askToReport`): yes unless
    * false, which a test's world sets so a script written for one turn per Fin keeps its subject.
@@ -1092,9 +1095,11 @@ export class Agents implements AgentOperations, ConversationChildren {
    * Fins whose turn ended while their own work went on, with that turn: its reply is their report once nothing is left.
    * `work` names what their harness held then (`pendingWake`), so a process that ends with it still pending is said;
    * `woke`, that its harness started a turn of its own since, on that work; `quiet`, when that work was first seen
-   * ended with no such turn yet (`WAKE_GRACE_MS`).
+   * ended with no such turn yet (`WAKE_GRACE_MS`). `move` is who waited on its move into its worktree, if one was to go.
    */
-  private readonly awaiting = new Map<string, { conversation: string; request: string; work?: string; woke?: true; quiet?: number }>()
+  private readonly awaiting = new Map<string, { conversation: string; request: string; work?: string; woke?: true; quiet?: number; move?: "agent" | "person" }>()
+  /** Messages whose senders wait to hear whether their Fin's session opened (`reopening`): a failure is their answer, not a report. */
+  private readonly reopeningFor = new Set<string>()
   /** By Fin, what cancels the timer that looks again once its held work's end has had `WAKE_GRACE_MS` to wake it. */
   private readonly graces = new Map<string, () => void>()
   /** The turns whose harness asked its Fin to report before they ended (`finStop`): their end is the report, never asked again. */
@@ -1719,6 +1724,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       if ((last?.status !== "done" && last?.status !== "failed") || (conversation && (this.deps.live.leftUnsettled(conversation) || this.deps.live.leftSignInHold(conversation)))) this.resumePaused(edge)
       // Whatever the last host left of it, a cut turn nothing picks up reaches its Apex.
       if (conversation && !this.restarts.has(conversation)) this.watchCut(conversation)
+      if (conversation && !edge.placed) this.endUnsaid(edge, conversation, last)
       // One at work as this host starts is watched from the last activity its journal kept: a turn hung across a
       // restart is named as one hung before it would be (`QuietWatch`).
       if (conversation && !edge.placed && this.deps.live.atWork(conversation))
@@ -1772,6 +1778,26 @@ export class Agents implements AgentOperations, ConversationChildren {
     void this.drain()
     // Fins that finished long ago, under a host that didn't close them or while none ran, close now.
     this.sweepFinished()
+  }
+
+  /**
+   * A Fin whose last turn ended under a host that stopped before its Apex heard so: what it waited on (its own Fins, its
+   * move, a command it left running) was in that host's memory. That end is read again: it waits on what still goes on,
+   * else it's reported, by its reply alone, as a start asks nobody for a turn.
+   */
+  private endUnsaid(edge: ThreadParent, conversation: string, last: Report | undefined): void {
+    const since = Math.max(last?.at ?? 0, edge.createdAt)
+    const held = this.deps.live.held(conversation)
+    // Read as the start read every Fin, and let go of since: read again only for a turn after its last report.
+    const requests = (held ?? ((this.deps.live.tookWorkAt(conversation) ?? 0) > since ? this.deps.live.snapshot(conversation) : undefined))?.requests
+    if (!requests || this.restarts.has(conversation) || this.deps.live.atWork(conversation) || this.deps.archived?.(conversation)) return
+    const newest = requests.filter((request) => request.status !== "canceled").at(-1)
+    if (!newest || (newest.status !== "completed" && newest.status !== "failed") || newest.signIn || !takesWork(newest)) return
+    if ((newest.dispatchedAt ?? newest.createdAt ?? 0) <= since) return
+    // A later message its harness never took was refused where it was sent, and its last report still stands.
+    if (last && newest.status === "failed" && newest.dispatchedAt === undefined) return
+    this.stopAsked.add(newest.id)
+    this.turnEnded(edge, conversation, newest.id)
   }
 
   /**
@@ -2708,7 +2734,24 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (edge.closedAt === undefined) {
       this.limitMoves.limitMove(edge, conversation)
       this.watchCut(conversation)
+      this.startFailed(edge, conversation)
     }
+  }
+
+  /**
+   * A Fin whose harness couldn't start, for its brief or a message already queued: the message fails before any turn
+   * began, so no turn's end says so (`settled`), and its Apex would hear nothing. That failure is its end. One that goes
+   * again by itself, or waits for a sign-in or its folder, isn't failed, and one whose sender waits on the reopening is
+   * refused there instead (`reopening`). Reported once, under the message's own ID.
+   */
+  private startFailed(edge: ThreadParent, conversation: string): void {
+    if (edge.placed || this.deps.live.session(conversation)?.status !== "failed" || this.deps.live.atWork(conversation) || this.deps.live.switching(conversation)) return
+    const newest = this.deps.live.held(conversation)?.requests.filter((request) => request.status !== "canceled").at(-1)
+    if (newest?.status !== "failed" || newest.nativeDelivery?.evidence.kind !== "not-accepted" || this.reopeningFor.has(newest.id)) return
+    // From before it was a Fin (a Thread taken since), or already behind a later report.
+    if (!isBrief(newest.text) && (newest.createdAt ?? 0) < edge.createdAt) return
+    if ((this.latest.get(edge.child)?.at ?? -1) >= (newest.createdAt ?? 0)) return
+    this.turnEnded(edge, conversation, newest.id)
   }
 
   /**
@@ -7074,7 +7117,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     // What it said this turn stands, unless its last word was progress on nothing that will wake it: then the turn's end
     // is said, and its Apex hears it. A Fin that said "ready for your review" as progress and ended its turn woke nobody
     // (loop-holds on #810, 2026-11-15).
-    const said = store.reportsOf(edge.child, (from.createdAt ?? 0) - 1).filter((report) => !report.implicit).at(-1)
+    const said = this.saidIn(edge, conversation, from)
     // A turn that armed a wake paused here. Its text may be a promise or empty. Neither is a result for
     // dependents, even if the wake fired and queued its note before the turn ended.
     const wait = ended.status === "completed" && (!said || said.status === "progress") ? store.turnWaitFrom(conversation, request) : undefined
@@ -7101,7 +7144,8 @@ export class Agents implements AgentOperations, ConversationChildren {
     const waits = ended.status === "completed" ? this.waitsOn(edge.child, conversation) : undefined
     if (waits) {
       const work = this.heldWork(conversation)
-      this.awaiting.set(edge.child, { conversation, request, ...(work && { work }) })
+      const move = this.deps.movePending?.(conversation)
+      this.awaiting.set(edge.child, { conversation, request, ...(work && { work }), ...(move && { move }) })
       // Work nothing says the end of is believed for `HELD_WORK_CEILING_MS`: past it, its end is looked at again.
       this.ceilings.get(edge.child)?.()
       this.ceilings.delete(edge.child)
@@ -7160,6 +7204,21 @@ export class Agents implements AgentOperations, ConversationChildren {
   }
 
   /**
+   * The Fin's own last report on what a turn took up: made since the turn began, not since its message was sent, which
+   * may have waited behind a turn that ended on an earlier result, and since the last message steered into it.
+   */
+  private saidIn(edge: ThreadParent, conversation: string, turn: LiveRequest): Report | undefined {
+    const snapshot = this.deps.live.held(conversation) ?? this.deps.live.snapshot(conversation)
+    const steered = (snapshot?.requests ?? []).flatMap((request) => {
+      if (request.status !== "canceled" || !takesWork(request)) return []
+      const taken = takenAs(request, snapshot!.requests, snapshot!.control?.actions ?? [])
+      return taken?.into === turn.id ? [taken.at] : []
+    })
+    const since = Math.max(turn.dispatchedAt ?? turn.createdAt ?? 0, ...steered)
+    return this.store()!.reportsOf(edge.child, since - 1).filter((report) => !report.implicit).at(-1)
+  }
+
+  /**
    * Whether `request` is Mako's ask to report (`askToReport`) and the Fin has since said a result or a question (from a
    * shell, or while the ask waited): an ask held across a restart, or behind other work, is moot then, and its handoff
    * drops it. Progress answers nothing: the ask was made because the progress it had said was all it said.
@@ -7214,7 +7273,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (this.deps.reportAsks === false || !store || !edge || edgeStopped(edge) || edge.placed) return undefined
     const running = ((this.deps.live.held(conversation) ?? this.deps.live.snapshot(conversation))?.requests ?? []).filter((request) => request.status === "dispatching").at(-1)
     if (!running || running.notification || this.stopAsked.has(running.id) || this.reportAskOf(conversation, running)) return undefined
-    const said = store.reportsOf(edge.child, (running.createdAt ?? 0) - 1).filter((report) => !report.implicit).at(-1)
+    const said = this.saidIn(edge, conversation, running)
     if (said && !this.progressLeftUnwatched(said, conversation)) return undefined
     if (this.waitsOn(edge.child, conversation) || store.turnWaitFrom(conversation, running.id) || store.armedTurnWaitOf(conversation)) return undefined
     // Asked as its turn ends, the session still reads as running: what its harness holds is read as at the turn's end.
@@ -7441,7 +7500,42 @@ export class Agents implements AgentOperations, ConversationChildren {
       })
       return
     }
+    if (held.move) return this.moveOver(edge, held)
     this.turnEnded(edge, held.conversation, held.request)
+  }
+
+  /** A move into a worktree ended, or a new one waits: a Fin whose turn ended on one that's over is looked at again. */
+  moveSettled(): void {
+    for (const [child, { conversation, move }] of Array.from(this.awaiting)) {
+      const edge = move && !this.deps.movePending?.(conversation) ? this.store()?.edges().of(child) : undefined
+      if (edge) this.checkAwaiting(edge)
+    }
+  }
+
+  /**
+   * A Fin whose turn ended on a move that's over now. Mako's word of how it went, or anything else sent since, is its
+   * next turn, with an end of its own. With none, that turn's end is its last: its reply is its result, unless its agent
+   * had asked to move and so stopped short of one. Nothing continued it then, and its Apex hears that.
+   */
+  private moveOver(edge: ThreadParent, held: { conversation: string; request: string; move?: "agent" | "person" }): void {
+    const reply = this.deps.live.turnReply(held.conversation, held.request)
+    const current = this.conversationOf(edge.child) ?? held.conversation
+    const sent = reply?.request?.createdAt ?? 0
+    const after = this.deps.live.snapshot(current)?.requests.some((request) => request.id !== held.request && request.status !== "canceled" && (request.createdAt ?? 0) > sent)
+    if (after) return
+    const actor = reply?.request?.actor
+    const told = actor?.kind === "service" && actor.name === "workspace"
+    if (held.move !== "agent" || told) return this.turnEnded(edge, held.conversation, held.request)
+    this.keepReport(edge, {
+      id: `report:${edge.child}:${held.request}:move-ended`,
+      child: ThreadIdSchema.parse(edge.child),
+      status: "failed",
+      unfinished: true,
+      summary: `Its move into its own worktree ended and nothing sent it on; a message does. ${unfinishedSummary(reply?.text ?? "")}`.slice(0, 16_000),
+      implicit: true,
+      ownerGeneration: this.generation,
+      at: this.now(),
+    })
   }
 
   /** A run Mako stopped outlived its kill: its Fin's row says so (`stuckWords`), and it keeps its place. */
@@ -8195,6 +8289,16 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
   }
 
+  /** When a Fin last took up work, as a turn or steered into one, or was sent some that still waits: from memory, else from its journal's summary. */
+  private workTaken(conversation: string, held: LiveSnapshot | undefined): number | undefined {
+    if (!held) return this.deps.live.tookWorkAt(conversation)
+    const actions = held.control?.actions ?? []
+    const steered = actions.some(({ input }) => input.kind === "steer-queued")
+      ? held.requests.flatMap((request) => request.status === "canceled" && takesWork(request) ? takenAs(request, held.requests, actions)?.at ?? [] : []) : []
+    const taken = workTakenAt(held.requests)
+    return steered.length ? Math.max(taken ?? 0, ...steered) : taken
+  }
+
   /** What the Fin's Thread shows now, from whatever runs its current turn: one source at a time. */
   private liveReading(edge: ThreadParent): ChildThread {
     if (edge.placed) return this.placedReading(edge)
@@ -8223,6 +8327,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     const waits = ownerWait || resetWait || signedInWait || (!busy && !waiting && last?.status === "completed" ? this.waitsOn(edge.child, conversation) : undefined)
     const working = busy || waits !== undefined
     const workSince = waits ? held?.activityAt : last && (last.dispatchedAt ?? last.createdAt)
+    const tookWorkAt = this.workTaken(conversation, held)
     const thread = this.store()?.thread(edge.child)
     const title = thread?.title ?? session.title
     // A reading is taken of every Fin there is, on every look: it holds to what memory has, and never reads a journal in.
@@ -8251,6 +8356,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       ...(waiting && { waiting: this.waitingOf(edge, waiting.line, live.pendingAsk(conversation)) }),
       ...(!working && last?.status === "failed" && { ended: { outcome: "failed" as const, ...(last.error && { reason: last.error }), at: turnFailedAt(last, held?.activityAt, edge.createdAt) } }),
       ...(!working && last?.status === "interrupted" && last.interruption?.reason === "stopped" && { ended: { outcome: "stopped" as const, at: last.interruption.at } }),
+      ...(tookWorkAt !== undefined && { tookWorkAt }),
       startedAt: edge.createdAt,
       ...(held?.activityAt && { updatedAt: held.activityAt }),
     }
@@ -10515,7 +10621,12 @@ export class Agents implements AgentOperations, ConversationChildren {
     }
     if (!opening() && !transferOf() && requestOf()?.status !== "uncertain") return delivered
     const deadline = Date.now() + SWITCH_WAIT_MS
-    while (opening() && Date.now() < deadline && !this.stopped) await new Promise((resolve) => setTimeout(resolve, 25))
+    this.reopeningFor.add(request)
+    try {
+      while (opening() && Date.now() < deadline && !this.stopped) await new Promise((resolve) => setTimeout(resolve, 25))
+    } finally {
+      this.reopeningFor.delete(request)
+    }
     const transfer = transferOf()
     const asked = requestOf()
     if (transfer?.state.kind === "uncertain" || asked?.status === "uncertain")

@@ -2,6 +2,8 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import type { MethodTable } from "../base/methods.js"
 import { machineCall, NOT_THE_PERSON } from "../base/host-client.js"
+import { AskedMoves } from "../base/asked-moves.js"
+import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import type { AccessTier } from "../contracts/access.js"
 import type { AgentCaller } from "../contracts/agents.js"
@@ -72,6 +74,10 @@ export interface ThreadMoveToolDeps {
    * Thread. Its binding goes with it (`Apexes.carriedNotes`), so it keeps its key's limits where it lands.
    */
   apiRunRefusal?(conversationId: string, to: MoveTarget | "cloud" | "here"): Promise<string | undefined>
+  /** Mako's note to an agent, once per `key`: it ended its turn to move and the Thread stayed. */
+  tell?(conversationId: string, key: string, text: string): Promise<void>
+  /** Where the agents that ended their turns to move are kept (`AskedMoves`); in memory alone without it. */
+  asked?: string
   /** How long after an agent's answer its handoff starts, so the answer reaches it first. */
   handOffAfterMs?: number
 }
@@ -91,9 +97,20 @@ export class ThreadMoveTool {
   readonly #deps: ThreadMoveToolDeps
   /** Moves of Threads in the main checkout, waiting for their turns to end. */
   readonly #afterTurn = new Map<string, Pending>()
+  /** The agents behind those moves, who go on from Mako's word if the Thread stays. */
+  readonly #asked: AskedMoves
 
   constructor(deps: ThreadMoveToolDeps) {
     this.#deps = deps
+    this.#asked = new AskedMoves(deps.asked)
+  }
+
+  /** What the last host left is taken up: an agent whose move waited for its turn's end when that host stopped hears it didn't go. */
+  resume(): void {
+    for (const [id, at] of this.#asked.left()) {
+      if (this.#deps.place(id) === "here") this.#stayed(id, `restart\0${at}`, "Mako restarted before it could.")
+      this.#asked.heard(id)
+    }
   }
 
   async move(caller: AgentCaller, input: ThreadsMoveInput): Promise<ThreadsMoveResult> {
@@ -191,7 +208,14 @@ export class ThreadMoveTool {
     const pending = this.#afterTurn.get(conversationId)
     if (!pending || this.#deps.busy(conversationId)) return
     this.#afterTurn.delete(conversationId)
+    this.#asked.heard(conversationId)
     this.#start(pending.conversationId, pending.move, undefined, pending.to)
+  }
+
+  /** The agent ended its turn to go on where the Thread moved: it stayed, so nothing else would start its next turn. */
+  #stayed(conversationId: string, move: string, why: string): void {
+    void this.#deps.tell?.(conversationId, `thread move stayed\0${conversationId}\0${move}`, `This Thread didn't move: ${why} It's still here, with everything as you left it. Carry on here, or call thread_move again if it should still go and nothing above stands in the way.`)
+      .catch((error: Error) => hostWarn("thread-moves", "an agent couldn't be told its Thread stayed", { conversation: conversationId, error: error.message }))
   }
 
   /** Whether a move of this conversation's Thread waits: on the person, or on its turns. */
@@ -214,17 +238,30 @@ export class ThreadMoveTool {
       return { outcome: "handing-off", move, next: name ? AFTER_MOVE.handingOffTo(name) : AFTER_MOVE.handingOff }
     }
     this.#afterTurn.set(conversationId, { conversationId, move, ...to && { to } })
+    this.#asked.asks(conversationId)
     this.settled(conversationId)
     return { outcome: "after-turn", move, next: name ? AFTER_MOVE.afterTurnTo(name) : AFTER_MOVE.afterTurn }
   }
 
   #start(conversationId: string, move: string, handOff?: ThreadHandOff, to?: MoveTarget): void {
+    // A handoff's turn goes on here when it's kept; one that ended to move hears it stayed.
+    const stayed = (why: string) => { if (!handOff) this.#stayed(conversationId, move, why) }
     const moves = this.#deps.moves()
-    if (!moves) return logMoveDiagnostic(() => hostWarn("thread-moves", "an agent's move found this Mac signed out of the cloud", { op: "host.thread-move", correlationId: moveCorrelation(move), outcome: "failed", stage: "dispatch", ...moveDiagnosticReason({ error: localWords("Moving to the cloud needs this Mac signed in to Mako Cloud.") }) }))
+    if (!moves) {
+      const why = localWords("Moving to the cloud needs this Mac signed in to Mako Cloud.")
+      stayed(why)
+      return logMoveDiagnostic(() => hostWarn("thread-moves", "an agent's move found this Mac signed out of the cloud", { op: "host.thread-move", correlationId: moveCorrelation(move), outcome: "failed", stage: "dispatch", ...moveDiagnosticReason({ error: why }) }))
+    }
     // Its steps reach the window as the app's own move's do (`thread-move-step`).
     void Promise.resolve().then(() => moves.move(conversationId, move, handOff, to)).then(
-      (outcome) => logMoveDiagnostic(() => hostLog("thread-moves", "an agent's move ended", { op: "host.thread-move", correlationId: moveCorrelation(move), stage: "move-result", outcome: outcome.kind, ...outcome.kind === "kept-here" && moveDiagnosticReason({ error: outcome.reason }) })),
-      (error) => logMoveDiagnostic(() => hostWarn("thread-moves", "an agent's move failed", { op: "host.thread-move", correlationId: moveCorrelation(move), outcome: "failed", stage: "move-call", ...moveDiagnosticReason({ error }) })),
+      (outcome) => {
+        if (outcome.kind === "kept-here") stayed(outcome.reason)
+        logMoveDiagnostic(() => hostLog("thread-moves", "an agent's move ended", { op: "host.thread-move", correlationId: moveCorrelation(move), stage: "move-result", outcome: outcome.kind, ...outcome.kind === "kept-here" && moveDiagnosticReason({ error: outcome.reason }) }))
+      },
+      (error) => {
+        stayed(errorMessage({ error }))
+        logMoveDiagnostic(() => hostWarn("thread-moves", "an agent's move failed", { op: "host.thread-move", correlationId: moveCorrelation(move), outcome: "failed", stage: "move-call", ...moveDiagnosticReason({ error }) }))
+      },
     )
   }
 

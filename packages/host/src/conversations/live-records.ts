@@ -21,7 +21,7 @@ import { closeCutOffCalls, recordCutOffCalls } from "./interrupted-turn.js"
 import { clearAutoContinue } from "./live-auto-continue.js"
 import { uncertainPaging } from "./peer-history-prefix.js"
 import { JournalReaders } from "./journal-readers.js"
-import { cutLast, strandedTurn } from "../contracts/turn-continuation.js"
+import { cutLast, strandedTurn, workTakenAt } from "../contracts/turn-continuation.js"
 import { JournalWriter } from "./journal-writer.js"
 import { ColdJournal, LiveJournal, askedListing, bindingMetadata, journalIds, listJournal, storedFirstRequest, storedQueue, storedRequest, turnIndexWhole, type ListedJournal } from "./live-journal.js"
 import { backfillMemory } from "./live-ledger.js"
@@ -180,6 +180,8 @@ export class LiveRecords {
    * for (`Agents.watchCut`), from each journal's summary and kept as each is let go, so starting reads none in for it.
    */
   private readonly cutAtRest = new Set<string>()
+  /** When each conversation on disk last took up work (`workTakenAt`), kept as `cutAtRest` is: a Fin sent back to work since its report isn't done. */
+  private readonly workAtRest = new Map<string, number>()
   /** The exact request a cut report still describes. A cold line lasts only until its next load. */
   private readonly stranded = new WeakMap<LiveSummary, string | null>()
   /** Conversations `sweep` let go this host life; `load` puts each back as it was. */
@@ -266,9 +268,10 @@ export class LiveRecords {
     if ("error" in read) throw new Error(read.error)
     const { found } = read
     if (!found) return undefined
-    const { ancestry, threadSession, unsettled, cut, nativeBindings, pin, lastMoved, ...summary } = found
+    const { ancestry, threadSession, unsettled, cut, tookWorkAt, nativeBindings, pin, lastMoved, ...summary } = found
     if (unsettled) this.unsettled.add(id)
     if (cut) this.cutAtRest.add(id)
+    if (tookWorkAt !== undefined) this.workAtRest.set(id, tookWorkAt)
     if (ancestry) this.forks.set(id, { parentId: ancestry.parentId, point: ancestry.point, createdAt: summary.createdAt, ...ancestry.firstRequest && { firstRequest: ancestry.firstRequest } })
     dependencies.memory?.rememberBindings(id, nativeBindings, summary.createdAt)
     backfillMemory(dependencies.memory, dependencies.root, id, summary.session)
@@ -420,6 +423,12 @@ export class LiveRecords {
   turnCut(id: string): boolean {
     const resident = this.residents.get(id)
     return resident ? cutLast(resident.snapshot.requests) : this.cutAtRest.has(id)
+  }
+
+  /** When `id` last took up work, or was sent some that waits (`workTakenAt`): from memory when it's there, else from its journal's summary. */
+  tookWorkAt(id: string): number | undefined {
+    const resident = this.residents.get(id)
+    return resident ? workTakenAt(resident.snapshot.requests) : this.workAtRest.get(id)
   }
 
   /** A cut alone is insufficient. A continuation, a queued message or a sign-in hold can supersede the report. */
@@ -936,6 +945,9 @@ export class LiveRecords {
     this.stranded.set(summary, strandedTurn(snapshot.requests)?.id ?? null)
     if (cutLast(snapshot.requests)) this.cutAtRest.add(id)
     else this.cutAtRest.delete(id)
+    const tookWorkAt = workTakenAt(snapshot.requests)
+    if (tookWorkAt === undefined) this.workAtRest.delete(id)
+    else this.workAtRest.set(id, tookWorkAt)
     const reviewed = this.hooks.reviewed?.(snapshot)
     this.unloaded.set(id, {
       review: reviewed === undefined ? undefined : { from: reviewed, through: snapshot.revision },

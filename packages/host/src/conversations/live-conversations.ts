@@ -2559,6 +2559,11 @@ export class LiveConversations {
     return this.records.turnCut(id)
   }
 
+  /** When `id` last took up work or was sent some that waits (`workTakenAt`), without reading its journal in when it's on disk. */
+  tookWorkAt(id: string): number | undefined {
+    return this.records.tookWorkAt(id)
+  }
+
   /** The turn a Fin still needs help continuing, without opening its transcript. */
   strandedRequest(id: string): string | undefined {
     return this.records.strandedRequest(id)

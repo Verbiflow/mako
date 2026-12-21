@@ -425,6 +425,18 @@ the transcript then rather than at its hour. Each Fin's result woke its Apex alr
 Shiver finished while no host ran. On 2026-12-10 "Waiting for the Shiver · until 7:28 PM" stood under a Shiver whose
 one Fin was done. `test-shiver-wait.ts` (in `test:turn-waits`) holds it.
 
+### No Fin stops without word
+
+A Fin's turn ends in one of three ways: it reported, something Mako knows of will wake it (its own Fins, a wait, its
+move, work its harness left running), or its end is written as its report. What it waits on is looked at again when
+that ends: a move's end is heard through `Agents.moveSettled`, and one that sent the Fin nothing is reported as
+unfinished. A report counts for a turn only if it was made after the turn took up its work (`Agents.saidIn`): a message
+that waited behind the turn that reported done, or was steered in after that report, has an end of its own to say. Until
+then the Fin reads as working or idle, never as done from the earlier report (`ChildThread.tookWorkAt`). What a stopped
+host kept only in memory is read again as the next one starts: a last turn that ended after the Fin's last report, with
+nothing coming, is reported then (`Agents.endUnsaid`). A harness that can't start fails its message before any turn
+began, and that failure is the Fin's report too (`Agents.startFailed`). `npm run test:silent-stops` holds these.
+
 ### Notes and answers to a Fin
 
 A Fin can ask several questions in one turn. The Inbox on the desk and phone and the Shiver show each question

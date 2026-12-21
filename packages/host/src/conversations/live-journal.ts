@@ -50,7 +50,7 @@ import { RunSnapshotsSchema } from "../contracts/workspace-snapshots.js"
 import { RequestChangesSchema } from "../contracts/turn-changes.js"
 import { TurnUndoneSchema } from "../contracts/turn-review.js"
 import { ACCOUNT_SWITCH_WAITS, INTERRUPTION_REASONS, JOINED_MAX, MAX_INTERRUPTED_CALLS, savedReason, type LiveRequest, type LiveSnapshot, type LiveSummary } from "../contracts/live-conversations.js"
-import { cutLast, type CutFacts } from "../contracts/turn-continuation.js"
+import { cutLast, workTakenAt, type CutFacts, type WorkFacts } from "../contracts/turn-continuation.js"
 import { BILLING_UNITS } from "../contracts/usage-ledger.js"
 import { ActorSchema } from "../contracts/thread-identity.js"
 import { laterPrompt, personPromptedAt, type PromptedRequest } from "../contracts/worked-at.js"
@@ -604,8 +604,16 @@ const BlockRowSchema = z.lazy(() => z.object({ id: z.number().int(), value: z.st
 const RowAtSchema = z.lazy(() => z.object({ at: z.number().int(), value: z.string() }))
 const RowKeysSchema = z.lazy(() => z.object({ keys: z.string() }))
 /** A request's status and why it was cut short, as `LiveJournal.cut` reads them. */
-type CutRow = z.infer<typeof CutRowSchema>
-const CutRowSchema = z.lazy(() => z.object({ status: z.enum(["queued", "held", "canceled", "dispatching", "completed", "failed", "uncertain", "interrupted"]), reason: z.enum(INTERRUPTION_REASONS).nullable() }))
+type NewestRow = z.infer<typeof NewestRowSchema>
+const NewestRowSchema = z.lazy(() => z.object({
+  status: z.enum(["queued", "held", "canceled", "dispatching", "completed", "failed", "uncertain", "interrupted"]),
+  reason: z.enum(INTERRUPTION_REASONS).nullable(),
+  created: z.number().nullable(),
+  dispatched: z.number().nullable(),
+  /** A note for its information, or an answer (`takesWork`). */
+  aside: z.number().nullable(),
+}))
+const NEWEST_FACTS = "json_extract(value, '$.status') AS status, json_extract(value, '$.interruption.reason') AS reason, json_extract(value, '$.createdAt') AS created, json_extract(value, '$.dispatchedAt') AS dispatched, coalesce(json_extract(value, '$.notification'), json_extract(value, '$.preserveQuestions')) AS aside"
 
 /**
  * Whether `next` is `previous` with requests added after it and none moved: the rows' insertion order still says the
@@ -1550,33 +1558,40 @@ export class LiveJournal implements Sleeper {
     const wakeAt = sooner(this.wakeAt(), transferWakeAt)
     const promptedAt = laterPrompt(this.requestedAt(), steeredAt)
     const unsettled = this.unsettled()
-    const cut = this.cut()
+    const { cut, tookWorkAt } = this.newest()
     const hasSignInHold = this.db.prepare(`SELECT 1 FROM requests WHERE value LIKE '%"signIn":%' AND json_extract(value, '$.signIn') IS NOT NULL AND json_extract(value, '$.status') != 'canceled' LIMIT 1`).get() !== undefined
     const folderHold = HeldFolderRowSchema.parse(this.db.prepare(`SELECT json_extract(value, '$.folder.path') AS path FROM requests WHERE value LIKE '%"folder":%' AND json_extract(value, '$.folder.path') IS NOT NULL AND json_extract(value, '$.status') = 'held' LIMIT 1`).get())?.path
-    return { ...summary, lastMoved: this.moved, revision: Math.max(summary.revision, this.revision()), ...wakeAt !== undefined && { wakeAt }, ...promptedAt !== undefined && { promptedAt }, ...unsettled && { unsettled }, ...cut && { cut }, ...hasSignInHold && { hasSignInHold: true }, ...folderHold !== undefined && { folderHold } }
+    return { ...summary, lastMoved: this.moved, revision: Math.max(summary.revision, this.revision()), ...wakeAt !== undefined && { wakeAt }, ...promptedAt !== undefined && { promptedAt }, ...unsettled && { unsettled }, ...cut && { cut }, ...tookWorkAt !== undefined && { tookWorkAt }, ...hasSignInHold && { hasSignInHold: true }, ...folderHold !== undefined && { folderHold } }
   }
 
   /**
-   * Whether the last request that ran here was cut short as `cutLast` reads it: what a starting host watches a Fin for,
-   * learned without reading the journal in. The requests are read newest first, in the queue's order where the journal
-   * keeps one, and only their status and reason, until one that ran.
+   * What a starting host asks of the newest requests here, learned without reading the journal in: whether the last that
+   * ran was cut short (`cutLast`), what it watches a Fin for, and when work was last taken up (`workTakenAt`), which a
+   * Fin's report is read against. They're read newest first, in the queue's order where the journal keeps one, and only
+   * these facts of each, until both are known.
    */
-  private cut(): true | undefined {
-    const facts = this.db.prepare("SELECT json_extract(value, '$.status') AS status, json_extract(value, '$.interruption.reason') AS reason FROM requests WHERE id = ?")
-    const newest: CutFacts[] = []
-    const ran = (read: CutRow | undefined) => {
+  private newest() {
+    const facts = this.db.prepare(`SELECT ${NEWEST_FACTS} FROM requests WHERE id = ?`)
+    const newest: (CutFacts & WorkFacts)[] = []
+    let ran = false
+    let worked = false
+    const enough = (read: NewestRow | undefined) => {
       if (!read) return false
-      newest.unshift({ status: read.status, ...read.reason && { interruption: { reason: read.reason } } })
-      return read.status !== "queued" && read.status !== "held" && read.status !== "canceled"
+      const request = { status: read.status, ...read.reason && { interruption: { reason: read.reason } }, createdAt: read.created ?? undefined, dispatchedAt: read.dispatched ?? undefined, notification: Boolean(read.aside) }
+      newest.unshift(request)
+      ran ||= read.status !== "queued" && read.status !== "held" && read.status !== "canceled"
+      worked ||= workTakenAt([request]) !== undefined
+      return ran && worked
     }
     const order = this.ordered ? this.db.prepare("SELECT keys FROM request_order WHERE id=1").get() : undefined
     const keys = order ? KeyListSchema.safeParse(JSON.parse(RowKeysSchema.parse(order).keys)).data : undefined
     if (keys) {
-      for (let index = keys.length - 1; index >= 0; index--) if (ran(CutRowSchema.safeParse(facts.get(keys[index])).data)) break
+      for (let index = keys.length - 1; index >= 0; index--) if (enough(NewestRowSchema.safeParse(facts.get(keys[index])).data)) break
     } else {
-      for (const row of this.db.prepare("SELECT json_extract(value, '$.status') AS status, json_extract(value, '$.interruption.reason') AS reason FROM requests ORDER BY rowid DESC").iterate()) if (ran(CutRowSchema.safeParse(row).data)) break
+      for (const row of this.db.prepare(`SELECT ${NEWEST_FACTS} FROM requests ORDER BY rowid DESC`).iterate()) if (enough(NewestRowSchema.safeParse(row).data)) break
     }
-    return cutLast(newest) ? true : undefined
+    const tookWorkAt = workTakenAt(newest)
+    return { ...cutLast(newest) && { cut: true as const }, ...tookWorkAt !== undefined && { tookWorkAt } }
   }
 
   /** Whether a message here was waiting, paused or running as the journal was last written; only rows that name such a status are parsed. */
