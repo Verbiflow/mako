@@ -71,6 +71,27 @@ try {
   for (const deadline = performance.now() + 15_000; invalidations === afterFirst; await new Promise(resolve => setTimeout(resolve, 25))) {
     if (performance.now() > deadline) throw new Error("An existing remote ref rewrite never invalidated the repository")
   }
+  // A fetch writes a file for each branch it moves. Windows read every summary again when told, so a burst is told
+  // at once and then once a second while it lasts, however many of the repository's checkouts are roots of others' worktrees.
+  for (let index = 0; index < 8; index++) {
+    const other = randomUUID(), path = join(root, "worktrees", `other-${index}`), from = join(root, "worktrees", `from-${index}`)
+    command(repo, "worktree", "add", "-q", "-b", `from-${index}`, from); command(repo, "worktree", "add", "-q", "-b", `other-${index}`, path)
+    const { thread } = store.registerJournal({ conversationId: other, createdAt: Date.now(), bindings: [], harness: "codex" }, { kind: "service", name: "migration" })
+    store.attachWorktree({ path, thread, repoRoot: from, project: repo, branch: `other-${index}`, base: head })
+  }
+  await host.run(() => service.summaries(listBranchPulls))
+  const elsewhere = join(root, "elsewhere")
+  execFileSync("git", ["clone", "-q", origin, elsewhere])
+  await new Promise(resolve => setTimeout(resolve, 2_500))
+  const quiet = invalidations
+  for (let round = 0; round < 2; round++) {
+    const refs = Array.from({ length: 60 }, (_, index) => `${head}:refs/heads/burst-${round}/${index}`)
+    execFileSync("git", ["push", "-q", "origin", ...refs], { cwd: elsewhere })
+  }
+  await promisify(execFile)("git", ["fetch", "-q", "origin"], { cwd: repo })
+  await new Promise(resolve => setTimeout(resolve, 4_000))
+  const told = invalidations - quiet
+  assert.ok(told >= 1 && told <= 3, `a fetch of 120 branches told windows ${told} times`)
   console.log("GitHub refs: stale-head per-number fallback and actual next-summary HEAD refresh, shell push and in-place remote-ref invalidation passed")
 } finally {
   if (previous === undefined) delete process.env.GH_PATH; else process.env.GH_PATH = previous
