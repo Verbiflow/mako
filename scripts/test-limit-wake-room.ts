@@ -33,7 +33,6 @@ async function run(root: string, harness: string, stops: boolean): Promise<void>
   const beta = { conversation: "" }
   const world: AgentsWorld = new AgentsWorld({
     root,
-    budget: { running: 1, started: 10 },
     finLimit: () => 1,
     accounts: { [harness]: [{ name: "default" }] },
     selected: { [harness]: "default" },

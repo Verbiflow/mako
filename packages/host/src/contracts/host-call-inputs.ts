@@ -2978,7 +2978,6 @@ const inputs = {
         })
         .optional(),
     ]),
-  "mako:fin-ceiling-set": () => z.tuple([z.number(), z.string().optional()]),
   "mako:fin-default-choose": () =>
     z.tuple([
       z.string(),
@@ -2994,7 +2993,6 @@ const inputs = {
       z.string().optional(),
     ]),
   "mako:fin-defaults": () => z.tuple([]),
-  "mako:fin-limit-set": () => z.tuple([z.union([z.null(), z.number()])]),
   "mako:fin-on-run-out": () =>
     z.tuple([
       z.union([z.literal("ask"), z.literal("wait"), z.literal("continue")]),
@@ -6544,10 +6542,8 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:files-find", "workspaces"],
   ["mako:files-folders", "workspaces"],
   ["mako:files-grep", "workspaces"],
-  ["mako:fin-ceiling-set", "harnesses"],
   ["mako:fin-default-choose", "harnesses"],
   ["mako:fin-defaults", "harnesses"],
-  ["mako:fin-limit-set", "harnesses"],
   ["mako:fin-on-run-out", "harnesses"],
   ["mako:fin-policy-save", "harnesses"],
   ["mako:fin-role-rules-save", "harnesses"],

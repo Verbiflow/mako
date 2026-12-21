@@ -63,7 +63,7 @@ const large: StatusFacts = {
     prs: [{ number: 400 + i, repository: "example/app", state: "reported", url: `https://github.com/example/app/pull/${400 + i}` }],
     spent: { usd: 0.25, tokens: 20_000 },
   })),
-  room: { tree: { running: 11, of: 32 }, here: { working: 6, of: 8 }, machines: { running: 0, of: 5 }, cloud: { runs: ["codex", "claude"], not: ["cursor"] } },
+  room: { tree: { running: 11 }, here: { working: 6, of: 8 }, machines: { running: 0, of: 5 }, cloud: { runs: ["codex", "claude"], not: ["cursor"] } },
   actions: { total: 28, oldest: { owner, report, version: 3, agents_read: { child, report } } },
   harnesses: [
     { harness: "codex", working: 6, account: "fixture@example.com", route: "subscription", left: 14, window: "5h", resets: "in 1h", read: "2m ago" },
@@ -85,7 +85,7 @@ const small: StatusFacts = {
     { name: "check", harness: "codex", startedAt: NOW, state: { kind: "blocked", on: "lead", question: "Which release?" } },
     { name: "build", harness: "codex", startedAt: NOW, state: { kind: "ended", outcome: "failed", reason: "Outcome unknown" }, report: { status: "failed", line: "Outcome unknown. Do not retry.", at: NOW } },
   ],
-  room: { tree: { running: 1, of: 32 } }, spend: { threads: 3, unread: 0, models: [] }, harnesses: [],
+  room: { tree: { running: 1 } }, spend: { threads: 3, unread: 0, models: [] }, harnesses: [],
 }
 const StatusArgs = z.object({ detail: z.boolean().optional() })
 const ToolResult = z.object({ content: ToolText, isError: z.boolean().optional() })
@@ -254,7 +254,7 @@ for (const role of AGENT_TOOL_ROLES) {
     ...Array.from({ length: 5 }, (_, index) => fin(`done-${index}`, { kind: "ended", outcome: "done" }, { spent: { usd: 0.5, tokens: 1000 } })),
   ]
   const spend = { models: [], threads: 3, unread: 0 }
-  const compact = statusAnswer({ fins: facts, room: { tree: { running: 2, of: 32 } }, spend, harnesses: [] }, false, NOW)
+  const compact = statusAnswer({ fins: facts, room: { tree: { running: 2 } }, spend, harnesses: [] }, false, NOW)
   assert.deepEqual(compact.fins, { total: 15, needs: 1, working: 2, queued: 5, idle: 1, failed: 1, done: 5 }, "every Fin counted once, a limit's wait as queued")
   assert.deepEqual(compact.waits, { slot: 1, after: 1, device: 1, held: 1, limit: 1 }, "each queued Fin by why it waits")
   assert.deepEqual(compact.list.map((row) => row.name), ["decide", "build", "asks-apex", "slot", "after", "device", "held", "limited", "broke"], "what needs someone first, then work, waits and failures; idle and done ones are counted")
@@ -272,14 +272,14 @@ for (const role of AGENT_TOOL_ROLES) {
   assert.equal(compact.spend.basis, STATUS_SPEND_BASIS)
   assert.equal("usd" in row("decide"), false, "a compact row carries no spend")
 
-  const detail = statusAnswer({ fins: facts, room: { tree: { running: 2, of: 32 } }, spend, harnesses: [] }, true, NOW)
+  const detail = statusAnswer({ fins: facts, room: { tree: { running: 2 } }, spend, harnesses: [] }, true, NOW)
   assert.equal(detail.list.length, 15, "detail names every Fin")
   assert.equal(detail.more, undefined)
   assert.deepEqual(detail.list.find((each) => each.name === "decide")!.prs, ["#12 https://github.com/acme/app/pull/12"], "with its PR's link")
   assert.equal(detail.list.find((each) => each.name === "done-0")!.usd, 0.5)
 
   const many = Array.from({ length: 20 }, (_, index) => fin(`w-${index}`, { kind: "working" }))
-  const capped = statusAnswer({ fins: many, room: { tree: { running: 20, of: 32 } }, spend, harnesses: [] }, false, NOW)
+  const capped = statusAnswer({ fins: many, room: { tree: { running: 20 } }, spend, harnesses: [] }, false, NOW)
   assert.equal(capped.list.length, STATUS_LISTED)
   assert.equal(capped.more, 20 - STATUS_LISTED)
   console.log("parts: counts, waits, the compact list and detail")
@@ -490,7 +490,7 @@ try {
   assert.equal(row("done"), undefined, "a done Fin is counted, not named")
   assert.equal(status.more, 1)
   assert.equal(row("busy-1")?.on, "codex · GPT")
-  assert.deepEqual(status.room, { tree: { running: 2, of: 32 }, here: { working: 2, of: 2 }, machines: { running: 3, of: 3 } }, "the account's machines as its last reading says them")
+  assert.deepEqual(status.room, { tree: { running: 2 }, here: { working: 2, of: 2 }, machines: { running: 3, of: 3 } }, "the account's machines as its last reading says them")
   // Spend: the Apex's and the limited Fin's Claude turns at $0.40 each, as Claude reported; each Codex turn's 22,000 tokens at Mako's price.
   const claude = status.spend.models.find((each) => each.harness === "claude")!
   const codex = status.spend.models.find((each) => each.harness === "codex")!

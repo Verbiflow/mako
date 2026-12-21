@@ -1271,14 +1271,12 @@ export function modeWithin(ladder: readonly LiveSessionMode[] | undefined, tier:
 }
 
 /**
- * The tree's budgets, held by its authority: the top Apex's host in 8.1. No depth: cycles are refused instead. What a
- * tree runs at once is the resource limit; how fast it starts Fins only guards against an agent spawning in a loop.
- * Finished Fins cost nothing, so no limit counts them over the tree's life: a tree that had started 100 over two
+ * The tree's start rate, held by its authority: the top Apex's host in 8.1. No depth: cycles are refused instead. It
+ * only guards against an agent spawning in a loop; how many run at once is each place's own to decide
+ * (`fin-capacity.ts`), whichever trees they're of. Finished Fins cost nothing, so no limit counts them over the tree's life: a tree that had started 100 over two
  * weeks once refused every new Fin (2026-11-15).
  */
 export interface TreeBudget {
-  /** Threads running at once across the tree. */
-  running: number
   /** Threads started (or waiting to start) within any `windowMs`. */
   started: number
   windowMs: number
@@ -1288,11 +1286,11 @@ export interface TreeBudget {
 export const HOUR_MS = 60 * 60_000
 /**
  * 48 starts in any 10 minutes and 120 in any hour: four times the busiest 10 minutes this Mac's trees had over two
- * weeks (11), nearly four times the busiest hour (31), and room for a whole fan-out at the running limit. A loop
+ * weeks (11), nearly four times the busiest hour (31), and room for a whole fan-out. A loop
  * starting one every few seconds meets the first in minutes, and one paced under it meets the second within the hour,
  * rather than going on at 288 an hour.
  */
-export const TREE_BUDGET: TreeBudget = { running: 32, started: 48, windowMs: 10 * 60_000, hourly: 120 }
+export const TREE_BUDGET: TreeBudget = { started: 48, windowMs: 10 * 60_000, hourly: 120 }
 
 /** Why a start was refused for one of its tree's start windows, and when enough of its starts leave it for one more. */
 export function startRateWords(window: { windowMs: number }, started: number, frees: number | undefined, now: number): string {

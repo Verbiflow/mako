@@ -138,7 +138,7 @@ export interface WorldOptions {
   capacity?: AgentsDeps["capacity"]
   /** What this device's capacity hears from the engine's looks (`AgentsDeps.observeCapacity`). */
   observeCapacity?: AgentsDeps["observeCapacity"]
-  /** The person's limit of Fins at once (`AgentsDeps.finLimit`); `FIN_LIMIT` without it. */
+  /** How many Fins this device runs at once (`AgentsDeps.finLimit`); `DEVICE_CEILING` without it. */
   finLimit?: () => number
   /** While that number is below its usual one, the usual one and why (`AgentsDeps.finLowered`). */
   finLowered?: AgentsDeps["finLowered"]
@@ -148,8 +148,6 @@ export interface WorldOptions {
   cancelling?: (conversation: string) => Promise<void> | void
   /** Runs as a Fin's start prepares its worktree and profile, before its edge is written (`mako:live-start`). */
   preparing?: (options: LiveStartOptions) => Promise<void> | void
-  /** The person's ceiling across every place (`AgentsDeps.finCeiling`). */
-  finCeiling?: () => number
   /** Operations this device lends another place's Threads (`AgentsDeps.lent`). */
   lent?: () => number
   /** Takes up what the last host left as the host does, each conversation read in a slice at a time first (`resumed`); at once without it. */
@@ -513,7 +511,6 @@ export class AgentsWorld {
       ...(this.options.observeCapacity && { observeCapacity: this.options.observeCapacity }),
       ...(this.options.finLimit && { finLimit: this.options.finLimit }),
       ...(this.options.finLowered && { finLowered: this.options.finLowered }),
-      ...(this.options.finCeiling && { finCeiling: this.options.finCeiling }),
       ...(this.options.lent && { lent: this.options.lent }),
       exiting: () => this.exiting,
       ...(this.options.processes && { processes: this.options.processes }),

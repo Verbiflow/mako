@@ -11,7 +11,6 @@ import { buildCommand } from "./fin-cost-sampler.js"
  * Everything decided here is pure or driven by the host's clock and readings, so a test world replays it.
  */
 
-const GB = 1024 ** 3
 const MINUTE = 60_000
 
 /** How often a waiting build looks at the machine again, besides each time a slot frees. */
@@ -28,7 +27,7 @@ export interface BuildRoom {
   freeBytes?: number
   /** One build's peak here, as this machine measured it (`FinCost.buildMemoryBytes`). */
   peakBytes: number
-  /** Left free past the builds, so the system never compresses to fit one (`buildLeave`). */
+  /** Left free past the builds, so the system never compresses to fit one (`memoryKept`). */
   leaveBytes: number
   /** The machine reads short of memory now: swap nearly gone or the system's own pressure. */
   pressed: boolean
@@ -36,11 +35,6 @@ export interface BuildRoom {
   slots: number
   /** The builds running now, each with what its processes hold where that was measured. */
   running: readonly { usedBytes?: number }[]
-}
-
-/** What's left free past the builds: a sixteenth of memory, at least 1 GB. */
-export function buildLeave(totalBytes: number): number {
-  return Math.max(GB, totalBytes / 16)
 }
 
 /**

@@ -419,10 +419,6 @@ export function createMakoBridge(transport: BridgeTransport) {
     saveFinPolicy: (policy: FinPolicy, scope?: string) => invokeTrustedHost<FinChoicesReading>("mako:fin-policy-save", policy, ...scopeArgument(scope)),
     /** The person's standing rules for every agent of one role, saved alone: everything else in the policy stays. */
     saveRoleRules: (role: RoleRules, text: string, scope?: string) => invokeTrustedHost<FinChoicesReading>("mako:fin-role-rules-save", role, text, ...scopeArgument(scope)),
-    /** This device's own number of Fins at once, 1 to `FIN_LIMIT_MAX`, or with null its capacity (Auto). */
-    setFinLimit: (limit: number | null) => invokeTrustedHost<FinChoicesReading>("mako:fin-limit-set", limit),
-    /** The person's Fins at once across every place, 1 to `FIN_CEILING_MAX`. */
-    setFinCeiling: (ceiling: number, scope?: string) => invokeTrustedHost<FinChoicesReading>("mako:fin-ceiling-set", ceiling, ...scopeArgument(scope)),
     /** When a plan runs out mid-work, for every Thread, Apex and Fin: Settings › Models' row (the desk's or the web's). */
     chooseRunOut: (choice: RunOut, scope?: string) => invokeTrustedHost<FinChoicesReading>("mako:fin-on-run-out", choice, ...scopeArgument(scope)),
     planBuilds: () => invokeTrustedHost<PlanBuilds>("mako:plan-builds"),

@@ -20,6 +20,8 @@ interface FinCostSample {
 const BUILD_CORES = 1.5
 /** Readings before a harness's own estimate counts in full; until then it's blended with `PRIOR_COST`. */
 const TRUSTED_AFTER = 60
+/** The Fins' worth of this machine's own history that `cost` weighs beside the harnesses at work now. */
+const HISTORY_FINS = 6
 /** How far each reading moves an estimate: about a few days of readings at one every 10 s while Fins work. */
 const STEP = 0.002
 
@@ -83,18 +85,25 @@ export class FinCostModel {
     this.#dirty = true
   }
 
-  /** What a Fin costs here, weighted by `mix` (each harness's share of the Fins at work); every harness read, evenly, without one. */
-  cost(mix?: Readonly<Record<string, number>>): FinCost {
-    const weights = Object.entries(mix ?? Object.fromEntries([...this.#harnesses.keys()].map((harness) => [harness, 1]))).filter(([, weight]) => weight > 0)
-    const total = weights.reduce((sum, [, weight]) => sum + weight, 0)
+  /**
+   * What a Fin costs here: each harness weighted by its Fins at work (`mix`) and, as `HISTORY_FINS` more, by its share
+   * of every reading this machine took. The history is what the next Fin likely runs on, and it steadies the number:
+   * by the mix alone, one Fin of a heavy harness ending doubled a Mac's number and the next one starting halved it.
+   */
+  cost(mix: Readonly<Record<string, number>> = {}): FinCost {
+    const read = [...this.#harnesses.values()].reduce((sum, held) => sum + held.light + held.builds, 0)
+    const weights = new Map(Object.entries(mix).filter(([, weight]) => weight > 0))
+    for (const [harness, held] of this.#harnesses) if (read) weights.set(harness, (weights.get(harness) ?? 0) + (HISTORY_FINS * (held.light + held.builds)) / read)
+    const total = [...weights.values()].reduce((sum, weight) => sum + weight, 0)
     if (!total) return PRIOR_COST
-    const sum: FinCost = { cores: 0, memoryBytes: 0, buildCores: 0, buildMemoryBytes: 0 }
+    const sum: FinCost = { cores: 0, memoryBytes: 0, buildCores: 0, buildMemoryBytes: 0, buildShare: 0 }
     for (const [harness, weight] of weights) {
       const one = this.of(harness)
       sum.cores += (one.cores * weight) / total
       sum.memoryBytes += (one.memoryBytes * weight) / total
       sum.buildCores += (one.buildCores * weight) / total
       sum.buildMemoryBytes += (one.buildMemoryBytes * weight) / total
+      sum.buildShare += (one.buildShare * weight) / total
     }
     return sum
   }
@@ -111,6 +120,7 @@ export class FinCostModel {
       memoryBytes: blend(held.memory.value, PRIOR_COST.memoryBytes, light),
       buildCores: blend(held.buildCores.value, PRIOR_COST.buildCores, builds),
       buildMemoryBytes: blend(held.buildMemory.value, PRIOR_COST.buildMemoryBytes, builds),
+      buildShare: blend(held.builds / Math.max(1, held.light + held.builds), PRIOR_COST.buildShare, light),
     }
   }
 

@@ -178,8 +178,8 @@ function storeKeeps(): void {
 }
 
 /** Each child does `does` with its brief; an Apex's turns start what the test asks and end. */
-function world(name: string, does: Script, budget?: { running: number; started: number; windowMs?: number; hourly?: number }) {
-  return new AgentsWorld({ root: join(root, name), script: does, ...(budget && { budget: { windowMs: 10 * 60_000, ...budget } }) })
+function world(name: string, does: Script, budget?: { started: number; windowMs?: number; hourly?: number }, finLimit?: () => number) {
+  return new AgentsWorld({ root: join(root, name), script: does, ...(budget && { budget: { windowMs: 10 * 60_000, ...budget } }), ...(finLimit && { finLimit }) })
 }
 
 async function startsAndWakes(): Promise<void> {
@@ -270,18 +270,19 @@ async function finLimit(): Promise<void> {
   assert.deepEqual(macLoad({ cores: 14, memoryBytes: 36 * GB, busyCores: 9 }, 1), { why: "14 cores, 36 GB, 9 cores busy" }, "five idle cores are room for another Fin")
   assert.deepEqual(macLoad({ cores: 14, memoryBytes: 36 * GB }, 0), { why: "14 cores, 36 GB" }, "no reading of its cores yet says nothing of them")
   assert.equal(macLoad({ cores: 14, memoryBytes: 36 * GB, busyCores: 14 }, 8).busy, true, "a full Mac is said whatever a count of Fins would account for")
-  assert.equal(macLoad({ cores: 14, memoryBytes: 36 * GB, busyCores: 0, swapFreeBytes: 100 * 1024 ** 2 }, 0).busy, true, "a Mac out of swap is busy")
+  assert.equal(macLoad({ cores: 14, memoryBytes: 36 * GB, busyCores: 0, swapFreeBytes: 100 * 1024 ** 2, diskFreeBytes: 4 * GB }, 0).busy, true, "a Mac out of swap, with no disk to grow it on, is busy")
+  assert.equal(macLoad({ cores: 14, memoryBytes: 36 * GB, busyCores: 0, swapFreeBytes: 100 * 1024 ** 2, diskFreeBytes: 200 * GB }, 0).busy, undefined, "macOS adds swap as it needs it: little free now says nothing")
 
   // Each place has its own bound: a device its count, the cloud the person's plan and spend, never a device's count.
   assert.equal(placeFull({ place: "device", atOnce: 16 }, 15), undefined)
   assert.equal(placeFull({ place: "device", atOnce: 16 }, 16), "16 of the 16 Fins this device runs at once are at work")
   assert.equal(placeFull({ place: "cloud" }, 500), undefined, "a cloud with no plan bound holds nothing: each Fin has a machine of its own")
-  assert.equal(placeFull({ place: "cloud", atOnce: 40 }, 40), "40 of the 40 cloud Fins the person's plan runs at once are at work")
+  assert.equal(placeFull({ place: "cloud", atOnce: 40 }, 40), "40 of the 40 machines the person's cloud plan runs at once are at work")
   assert.equal(placeFull({ place: "cloud", atOnce: 40, dailySpendCents: 2_000, spentTodayCents: 2_000 }, 3), "today's cloud spend reached the person's ceiling of $20.00")
   assert.equal(cloudWords({}), "By your plan")
   assert.equal(cloudWords({ atOnce: 8, dailySpendCents: 2_000 }), "8 at once · $20.00 a day")
 
-  // A busy Mac and a limit of two: the Mac only warns, and the limit refuses unless the Apex asks to wait.
+  // A busy Mac and a limit of two: the Mac only warns, and past the limit a start waits, or is refused if its Apex would rather.
   let working = 0
   const w = new AgentsWorld({
     root: join(root, "fin-limit"),
@@ -299,12 +300,12 @@ async function finLimit(): Promise<void> {
     const two = await w.agents.start(apex.caller, { brief, name: "two", clientKey: "2", cwd: w.root })
     assert.ok(!("refused" in two) && two.state !== "queued", JSON.stringify(two))
     await waitFor(() => working === 2, "both Fins at work")
-    const refused = await w.agents.start(apex.caller, { brief, name: "three", clientKey: "3-refused", cwd: w.root })
-    assert.ok("refused" in refused && refused.refused === "budget", "past the limit a start is refused, never queued unasked")
-    assert.equal(refused.why, "2 of the 2 Fins this device runs at once are at work. Pass queue: true to start it when one ends, or after: to start it after one of yours.")
+    const refused = await w.agents.start(apex.caller, { brief, name: "three", queue: false, clientKey: "3-refused", cwd: w.root })
+    assert.ok("refused" in refused && refused.refused === "budget", "past the limit a start that would rather be refused is")
+    assert.equal(refused.why, "2 of the 2 Fins this device runs at once are at work. Leave queue out to have it start when there's room, or pass after: to start it after one of yours.")
     const heard = w.events.length
-    const three = await w.agents.start(apex.caller, { brief, name: "three", queue: true, clientKey: "3", cwd: w.root })
-    assert.ok(!("refused" in three) && three.state === "queued" && !three.child, "with queue it waits")
+    const three = await w.agents.start(apex.caller, { brief, name: "three", clientKey: "3", cwd: w.root })
+    assert.ok(!("refused" in three) && three.state === "queued" && !three.child, "unless told otherwise it waits")
     // The sidebar, pips and Shiver card read the Apex's conversation: it hears a spawn held as it hears a Fin start.
     await waitFor(() => w.events.slice(heard).some((event) => JSON.stringify(event).includes("Queued: 0 ahead, waiting for room")), "the Apex's conversation to hear the spawn queued")
     const listed = await w.agents.list(apex.caller, {})
@@ -312,7 +313,7 @@ async function finLimit(): Promise<void> {
     assert.deepEqual(listed.children.map((strip) => [strip.name, strip.state.kind]), [["one", "working"], ["two", "working"], ["three", "queued"]], "agents_list shows a queued Fin")
     const read = await w.agents.read(apex.caller, { child: "fin:three" })
     assert.ok(!("refused" in read) && read.state.kind === "queued" && /waiting for room/.test(read.text), `agents_read reads a queued Fin: ${JSON.stringify(read)}`)
-    assert.equal(three.why, "2 of the 2 Fins this device runs at once are at work; it starts when one ends (0 ahead).")
+    assert.equal(three.why, "2 of the 2 Fins this device runs at once are at work; it starts by itself as soon as there's room (0 ahead).")
     assert.deepEqual(three.atOnce, { working: 2, of: 2 }, "the answer carries the limit")
     const four = await w.agents.start(other.caller, { brief, name: "four", queue: true, clientKey: "4", cwd: w.root })
     assert.ok(!("refused" in four) && four.state === "queued" && /\(1 ahead\)/.test(four.why ?? ""), `another tree's spawn waits behind it: first come, first started: ${JSON.stringify(four)}`)
@@ -355,26 +356,6 @@ async function finLimit(): Promise<void> {
     await lender.agents.stop(apex.caller, { child: "all" })
   } finally {
     await lender.close()
-  }
-
-  // The person's ceiling across every place holds over a place with room.
-  let held = 0
-  const capped = new AgentsWorld({
-    root: join(root, "fin-ceiling"),
-    script: (turn) => turn.text.includes("You're fin:") ? (held++, turn.world.hold(turn.conversation).then(() => (held--, "stopped"))) : "ok",
-    finLimit: () => 10,
-    finCeiling: () => 1,
-  })
-  try {
-    const apex = await capped.apex("claude")
-    const first = await capped.agents.start(apex.caller, { brief: { objective: "Hold" }, name: "first", clientKey: "1", cwd: capped.root })
-    assert.ok(!("refused" in first) && first.state !== "queued")
-    await waitFor(() => held === 1, "the first Fin at work")
-    const second = await capped.agents.start(apex.caller, { brief: { objective: "Hold" }, name: "second", clientKey: "2", cwd: capped.root })
-    assert.ok("refused" in second && second.why.startsWith("1 of the person's 1 Fins at once across every place are at work."), JSON.stringify(second))
-    await capped.agents.stop(apex.caller, { child: "all" })
-  } finally {
-    await capped.close()
   }
 }
 
@@ -1012,7 +993,7 @@ async function afterOrder(): Promise<void> {
 }
 
 async function refusals(): Promise<void> {
-  const w = world("refusals", (turn) => turn.text.includes("You're fin:") ? turn.world.hold(turn.conversation).then(() => "stopped") : "ok", { running: 2, started: 3 })
+  const w = world("refusals", (turn) => turn.text.includes("You're fin:") ? turn.world.hold(turn.conversation).then(() => "stopped") : "ok", { started: 3 }, () => 2)
   try {
     const apex = await w.apex("opencode")
     const brief = { objective: "Hold" }
@@ -1027,11 +1008,11 @@ async function refusals(): Promise<void> {
     const one = await w.agents.start(apex.caller, { brief, name: "one", clientKey: "1", cwd: w.root })
     const two = await w.agents.start(apex.caller, { brief, name: "two", clientKey: "2", cwd: w.root })
     assert.ok(!("refused" in one) && !("refused" in two))
-    const unasked = await w.agents.start(apex.caller, { brief, name: "three", clientKey: "3-unasked", cwd: w.root })
-    assert.ok("refused" in unasked && unasked.refused === "budget" && /runs 2 Fins at once, its running limit of 2; it frees when one ends\. Pass queue: true/.test(unasked.why), "past the running budget a spawn is refused unless it asks to wait")
-    const three = await w.agents.start(apex.caller, { brief, name: "three", queue: true, clientKey: "3", cwd: w.root })
-    assert.ok(!("refused" in three) && three.state === "queued" && !three.child, "past the running budget a spawn that asks to wait queues")
-    assert.match(three.why ?? "", /runs 2 of its 2 at once/)
+    const unasked = await w.agents.start(apex.caller, { brief, name: "three", queue: false, clientKey: "3-unasked", cwd: w.root })
+    assert.ok("refused" in unasked && unasked.refused === "budget" && unasked.why.startsWith("2 of the 2 Fins this device runs at once are at work. Leave queue out"), "with no room a spawn that would rather be refused is")
+    const three = await w.agents.start(apex.caller, { brief, name: "three", clientKey: "3", cwd: w.root })
+    assert.ok(!("refused" in three) && three.state === "queued" && !three.child, "and any other queues")
+    assert.match(three.why ?? "", /it starts by itself as soon as there's room \(0 ahead\)/)
     assert.equal(w.agents.roster(apex.conversation).length, 3, "a queued spawn shows, saying why")
     const four = await w.agents.start(apex.caller, { brief, name: "four", clientKey: "4", cwd: w.root })
     assert.ok("refused" in four && four.refused === "budget", "past the start rate a spawn is refused, with the count, a queued one counted")
@@ -1062,7 +1043,7 @@ async function refusals(): Promise<void> {
  */
 async function startRate(): Promise<void> {
   const windowMs = 1_500
-  const w = world("start-rate", () => "done", { running: 32, started: 3, windowMs, hourly: 10 })
+  const w = world("start-rate", () => "done", { started: 3, windowMs, hourly: 10 })
   try {
     const apex = await w.apex("opencode")
     const start = (key: string) => w.agents.start(apex.caller, { brief: { objective: "Finish" }, name: key, clientKey: key, cwd: w.root })
@@ -1167,7 +1148,7 @@ async function accessFits(): Promise<void> {
 }
 
 async function stopAllUnqueues(): Promise<void> {
-  const w = world("unqueues", (turn) => turn.text.includes("You're fin:") ? turn.world.hold(turn.conversation).then(() => "stopped") : "ok", { running: 1, started: 10 })
+  const w = world("unqueues", (turn) => turn.text.includes("You're fin:") ? turn.world.hold(turn.conversation).then(() => "stopped") : "ok", { started: 10 }, () => 1)
   try {
     const apex = await w.apex("grok")
     const brief = { objective: "Hold" }

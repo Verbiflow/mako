@@ -80,7 +80,7 @@ function world(name: string) {
     },
     startFin: async (caller: AgentCaller, input: AgentsStartInput): Promise<AgentsStartResult> => {
       fins.push({ caller, input })
-      return { child: "fin-thread", name: input.name ?? "fin", conversation: `fin:${input.clientKey}`, state: "working", tree: { running: 1, started: 1, of: { running: 32, started: 48 } }, next: "" }
+      return { child: "fin-thread", name: input.name ?? "fin", conversation: `fin:${input.clientKey}`, state: "working", tree: { running: 1, started: 1, of: { started: 48 } }, next: "" }
     },
     sessionOf: (thread) => (thread === MOBILE ? "session-mobile" : thread === BACKEND ? "session-backend" : undefined),
     now: () => clock.now,
