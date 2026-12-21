@@ -188,7 +188,7 @@ async function allWaitNow(what: string, said: Omit<Said, "clientKey">): Promise<
 
 /**
  * A result to act on reaches an Apex on any harness at once while it's idle, and as its next turn the moment a turn of
- * its own ends, with other Fins still at work; whether the harness takes a message mid-turn changes neither.
+ * its own ends, with other Fins still at work, whole and with what settles its action; whether the harness takes a message mid-turn changes neither.
  */
 async function onHarness(harness: string): Promise<string> {
   const f = await open(`on-${harness}`, 60_000, harness)
@@ -198,7 +198,7 @@ async function onHarness(harness: string): Promise<string> {
       await until(`${harness}: ${words}`, () => f.turns().some((turn) => turn.text.includes(words)), 5_000)
       return f.turns().find((turn) => turn.text.includes(words))!.at - since
     }
-    const ready = (fin: string) => ({ status: "done" as const, summary: `${fin} is ready to land.`, action: "Merge it." })
+    const ready = (fin: string) => ({ status: "done" as const, summary: `${fin} is ready to land.\n\nIts last paragraph.`, action: "Merge it.", followUp: { ref: "acme/app#7", version: fin } })
     const idle = await next("a", f.finish("a", ready("a")))
     await f.quiet()
     f.w.say(f.apex.conversation, "Think it through.")
@@ -210,7 +210,12 @@ async function onHarness(harness: string): Promise<string> {
     f.w.release(f.apex.conversation)
     const after = await next("b", Date.now())
     await f.quiet()
-    for (const fin of ["a", "b"]) assert.equal(f.turns().filter((turn) => turn.text.includes(`${fin} is ready to land.`)).length, 1, `${harness}: ${fin} heard once`)
+    for (const fin of ["a", "b"]) {
+      const heard = f.turns().filter((turn) => turn.text.includes(`${fin} is ready to land.`))
+      assert.equal(heard.length, 1, `${harness}: ${fin} heard once`)
+      assert.match(heard[0]!.text, /\n {4}Its last paragraph\.\n/, `${harness}: its whole report`)
+      assert.ok(heard[0]!.text.includes(`"version":1,"target":{"ref":"acme/app#7","version":"${fin}"}}`), `${harness}: and what settles its action`)
+    }
     assert.ok(idle < 1_000 && after < 1_000, `${harness}: idle ${idle} ms, after its turn ${after} ms`)
     return `${harness} ${idle}/${after} ms`
   } finally {
