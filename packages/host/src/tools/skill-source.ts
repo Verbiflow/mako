@@ -15,6 +15,11 @@ export interface ProviderSkillSource {
    */
   readsUniversalRoot: boolean
   /**
+   * Whether the CLI loads a skill whose folder in its own root is a link to one elsewhere, by the same live check:
+   * skill installers keep one copy in `~/.agents/skills` and link it into each harness's folder.
+   */
+  followsLinks?: boolean
+  /**
    * Whether it loads a project's `.agents/skills` though not the person's (`readsUniversalRoot` when absent), by the
    * same live check: Antigravity does.
    */

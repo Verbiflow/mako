@@ -67,6 +67,11 @@ account, sends every skill the account lacks once. A look runs when the account 
 `skills-sync` area (`docs/tracing.md`): one `skills-sync look` line with why it ran and the skills it uploaded, wrote,
 removed and kept here, and Settings › Diagnostics shows when it last worked and why it fails.
 
+A skill whose folder is a link belongs to the place it links to, such as a repository, so it stays off the account.
+Where an installer keeps the folder in `~/.agents/skills` and links it into a harness's own, the kept folder goes up.
+The registry follows such a link right in the root of a harness that does (`followsLinks`, Claude Code): without it,
+Mako told Claude of skills "it doesn't load itself" that were already in its own list.
+
 **Every harness gets them.** Codex, Cursor, OpenCode, Grok and Devin read `~/.agents/skills` and
 `<repo>/.agents/skills` themselves (`readsUniversalRoot: true`). For the other two:
 

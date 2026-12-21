@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto"
 import { constants, existsSync } from "node:fs"
-import { access, lstat, readdir, readFile } from "node:fs/promises"
+import { access, lstat, readdir, readFile, stat } from "node:fs/promises"
 import { homedir } from "node:os"
 import {
   delimiter,
@@ -44,6 +44,8 @@ export interface SkillRoot {
   account: string
   scope: SkillScope
   root: string
+  /** Its harness loads a skill whose folder here is a link to one elsewhere (`ProviderSkillSource.followsLinks`). */
+  followsLinks?: boolean
 }
 
 interface SkillFiles {
@@ -172,6 +174,7 @@ async function readSkill(
 
 async function findSkillDirectories(
   root: string,
+  followsLinks = false,
   depth = 0
 ): Promise<string[]> {
   if (depth > MAX_SCAN_DEPTH) return []
@@ -186,10 +189,11 @@ async function findSkillDirectories(
     directories.push(root)
   }
   for (const entry of entries) {
-    if (!entry.isDirectory() || entry.name.startsWith(".")) continue
-    directories.push(
-      ...(await findSkillDirectories(join(root, entry.name), depth + 1))
-    )
+    if (entry.name.startsWith(".")) continue
+    const path = join(root, entry.name)
+    // Only a link right in the root is followed, so no link inside a skill leads a scan elsewhere or around again.
+    const linked = followsLinks && depth === 0 && entry.isSymbolicLink() && (await stat(path).catch(() => undefined))?.isDirectory()
+    if (entry.isDirectory() || linked) directories.push(...(await findSkillDirectories(path, followsLinks, depth + 1)))
   }
   return directories
 }
@@ -247,7 +251,7 @@ export async function discoverSkillRecords(
 ): Promise<SkillRecord[]> {
   const discovered: DiscoveredSkill[] = []
   for (const root of roots) {
-    for (const directory of await findSkillDirectories(root.root)) {
+    for (const directory of await findSkillDirectories(root.root, root.followsLinks)) {
       const skill = await readSkill(directory, {
         provider: root.provider,
         account: root.account,
@@ -288,6 +292,7 @@ export function skillRegistry(harnesses: ToolHarnesses): SkillRegistry {
           account: account.name,
           scope: "user",
           root,
+          followsLinks: source.followsLinks,
         })
       }
     }
@@ -304,6 +309,7 @@ export function skillRegistry(harnesses: ToolHarnesses): SkillRegistry {
           account: "default",
           scope: "workspace",
           root: join(base, source.workspaceFolder, "skills"),
+          followsLinks: source.followsLinks,
         })
       }
     }
