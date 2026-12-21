@@ -12,6 +12,7 @@ import { type CloudFinAnswer, type CloudFinPlace, type CloudFinPlaced, type Clou
 import { ORCHESTRATION_VERSION } from "@mako/host/contracts/agents"
 import { cloudAvailable, cloudMakoLacks } from "@mako/host/contracts/cloud-placement"
 import type { AgentsStartResult } from "@mako/host/contracts/agent-tools"
+import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import type { PlaceLink } from "@mako/host/conversations/agent-places"
 import type { CloudFins } from "@mako/host/conversations/agents"
 import { type FinSourceStart, sealFinSource } from "@mako/host/conversations/fin-source"
@@ -104,8 +105,8 @@ const refused = (answer: AgentsStartResult) => {
 const CLOUD_OF = (harness: string) => (harness === "cursor" ? cloudMakoLacks("Not proven on a machine.") : cloudAvailable("test", "test"))
 const START = { brief: { objective: "Fix the parser." }, harness: "codex", name: "parser", place: "cloud", clientKey: "k1" }
 
-async function world(name: string, fins?: CloudFins, link: string[] = []) {
-  return new AgentsWorld({ root: join(root, name), script: () => "Noted.", noRoomWatch: true, away: cloudHost(link), remoteOf: async () => REMOTE, ...(fins && { cloudFins: fins }) })
+async function world(name: string, fins?: CloudFins, link: string[] = [], room: Partial<ConstructorParameters<typeof AgentsWorld>[0]> = {}) {
+  return new AgentsWorld({ root: join(root, name), script: () => "Noted.", noRoomWatch: true, away: cloudHost(link), remoteOf: async () => REMOTE, ...(fins && { cloudFins: fins }), ...room })
 }
 
 try {
@@ -133,6 +134,32 @@ try {
       assert.deepEqual([answer.refused, answer.why], ["place-unavailable", "A Fin can't be placed in the cloud yet: name one of the person's devices with device:<name>, or leave place out to start it here."])
       assert.equal(host.store.queuedSpawns().length, 0)
       console.log("closed: place: cloud is refused as it ships, and nothing is recorded or sent")
+    } finally {
+      await host.close()
+    }
+  }
+
+  // The cloud's room is its own: a device with none of its own sends a Fin there, five Fins whose machines last couldn't
+  // be reached hold none of a plan's five places, and five the account counts at work there do.
+  {
+    const cloud = account()
+    let running = 0
+    const host = await world("own-room", cloud.fins, [], { finLimit: () => 0, cloudLimits: () => ({ atOnce: 5, running }) })
+    try {
+      const apex = await host.apex("claude")
+      const first = started(await host.agents.start(apex.caller, { ...START, cwd: host.root }))
+      assert.equal(first.state, "working", "this device being full holds back no start in the cloud")
+      const edge = host.store.edges().of(first.child!)!
+      for (let index = 0; index < 5; index += 1) {
+        const child = ThreadIdSchema.parse(randomUUID())
+        host.store.keepEdge({ ...edge, child, name: `asleep-${index}`, op: `${edge.op}-asleep-${index}`, createdAt: Date.now() - 7 * 24 * 3_600_000, placed: { target: { kind: "cloud", thread: child }, working: true, epoch: 1, unconfirmedAt: 1 } })
+      }
+      assert.equal(started(await host.agents.start(apex.caller, { ...START, name: "second", clientKey: "k2", cwd: host.root })).state, "working", "nor do Fins whose machines can't be reached")
+      running = 5
+      const waits = started(await host.agents.start(apex.caller, { ...START, name: "third", clientKey: "k3", cwd: host.root }))
+      assert.equal(waits.state, "queued", `machines the account counts at work do: ${JSON.stringify(waits)}`)
+      assert.match(waits.why ?? "", /machines the person's cloud plan runs at once are at work; it starts by itself as soon as there's room/)
+      console.log("own room: a full device sent Fins to the cloud, unreachable machines held none of its places, and past the plan's number a start waited there")
     } finally {
       await host.close()
     }
