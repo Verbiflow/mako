@@ -241,9 +241,11 @@ can include Fins served through the separate foreground path. For all
 pulses, `finInclusiveP95` counts every update covered by either path and
 the current ages of `pulsesPending` updates still missing on disk.
 `oldestFin` and `headPendingMs` give the oldest unresolved update ages.
-`firstFinP95` measures time from the initial listing to first observed Fin
-saves, counting each of the
-`firstFinPending` unresolved Fins at the cutoff. Those ages are lower bounds.
+`firstFinP95` measures time from the listing to each Fin's first saved page.
+After a restart, the replay checks the restored routes against SQLite before
+advancing the clock. The `restoredFins` already on disk count as zero wait,
+even if they never receive another snapshot. Each of the `firstFinPending`
+unresolved Fins contributes its age at the cutoff, a lower bound.
 `expirations` groups sampled owner misses by reason. `openP95` times
 separate newest-page probes on a working Fin every twenty seconds, using the
 desktop foreground observer, real owner and a synthetic link outside the
