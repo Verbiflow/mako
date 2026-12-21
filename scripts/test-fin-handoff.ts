@@ -119,7 +119,8 @@ try {
   assert.deepEqual(await read(), left)
   assert.equal(git(app.path, "status", "--porcelain"), status)
   // A project folder of several repositories: each file by its place in the folder that holds them all.
-  const [web, api] = ["web", "api"].map((name) => tree(join("shop", name), join("shop", name), join(root, "shop"))) as [typeof app, typeof app]
+  const inShop = (name: string) => tree(join("shop", name), join("shop", name), join(root, "shop"))
+  const [web, api] = [inShop("web"), inShop("api")]
   writeFileSync(join(api.path, "src/a.ts"), "two\n")
   assert.deepEqual(await unlandedWork(new Git(), [web, api]), { folder: join(root, "trees", "shop"), gone: false, committed: [], uncommitted: ["api/src/a.ts"] })
   // Broken, it isn't read as clean.
