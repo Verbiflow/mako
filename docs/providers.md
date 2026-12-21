@@ -320,7 +320,14 @@ with its reason. With no place named and no room here, a start goes to the
 first place the facts say fits (`placeByFacts`): another of the person's
 online devices with the harness and room, the most room first, as each says
 of itself (`mako:agents-capabilities`), else the cloud once it has room; its
-answer says where and why (`placedBecause`). Nothing fitting, the refusal
+answer says where and why (`placedBecause`). A dip moves nothing: while this
+device took one more within the last two minutes, or has room for it again
+and is climbing back (`Allowed.lately`), the start waits here and its answer
+says the shortage is of the moment. Another device may lack what the work
+needs, and only its brief says so: on 2026-12-21 a brief to test every
+harness left on a dip of seconds for a device with one. A shortage that lasts
+does move it, and the answer's note says that was the only reason, with
+`place: here` to wait instead. A start already waiting here stays here. Nothing fitting, the refusal
 says what each place is ("Studio: offline", "cloud: closed to Fins by the
 account"). A proof's host still opens cloud Fins on its own account
 (`MAKO_CLOUD_FIN_PROOF=open`, `HostConfig.cloudFinProof`), and a host
@@ -1537,11 +1544,19 @@ questions and actions go with every prompt already. The marks live for
 the host's life, so after a restart every Fin reads as changed once
 (`test-fin-changes.ts`). An Apex of 30 Fins checking in again after one
 reported read 5% of its first list and 29% of its first note (`test:comms-storm`'s
-check-in). A finished Fin's digest line
-(`finishedLine`) is its report's first paragraph past any heading, on one
-line, at most `FINISHED_CHARS`, with how many more characters the
-report holds (`agents_read` gives them), and every artifact by its ref with
-its label beside it. A supplied SHA-256 accompanies the file in the wake
+check-in). A digest carries every report whole, with
+what acting on it takes, so its Apex acts on the wake alone: every artifact by
+its ref with its label beside it; each pull request as this host last read it
+for a wait, with the time of that reading (`PullFacts`; a wake never waits on
+GitHub, and one nobody waited on isn't said); the action left to do; and the
+exact `to`, `report`, `version` and `target` that `agents_settle` takes once
+it's done. One report has up to `RESULT_CHARS` (8,000; the longest of 1,033 in
+a week was 7,386) and a digest `NOTE_CHARS` (24,000), which long reports share
+equally once the short ones are in (`roomEach`); a cut one says how much more
+`agents_read` gives. In that week Apexes read back a Fin the wake had just
+named 284 times, each a model call on some 180,000 tokens of context whose
+answer averaged 3,900 characters; whole reports add about 1,000 to a wake. The
+note is the same on every harness, mid-turn or as the next turn. A supplied SHA-256 accompanies the file in the wake
 and in `agents_read`. Paths refer to the host that reported them. Verify
 the bytes of an independently authorized copy against the reported hash.
 A report grants no access to a file. If the references would crowd out the

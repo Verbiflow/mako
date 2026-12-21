@@ -35,7 +35,7 @@ import type { NativeAgent, NativeAgentRoster } from "@mako/host/contracts/native
 import type { Notice } from "@mako/host/contracts/agents"
 import { SessionIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { settleRequest, usageMark } from "@mako/host/conversations/live-settlement"
-import { finishedLine } from "@mako/host/conversations/agent-wakes"
+import { digestLine } from "@mako/protocol/digest-line"
 import { deliverLiveUpdates, drawnWhileOpening, type LiveUpdate } from "@mako/sessions/live-content"
 import type { Entry } from "@mako/sessions/entries"
 import { identifyTool } from "@mako/sessions/tool-identity"
@@ -401,7 +401,7 @@ for (const harness of (await readdir(FIXTURE_ROOT)).sort()) {
   const reported = events.filter((event) => event.type === "fin.reported")
   const lines = reported.map((event) => (event.type === "fin.reported" ? event.line : ""))
   const notices = owner.requests.flatMap((request) => request.digest?.notices ?? [])
-  if (!isDeepStrictEqual(lines, notices.map((notice) => finishedLine(notice.report)))) fail(where, `reports read ${JSON.stringify(lines)}, not their digest lines`)
+  if (!isDeepStrictEqual(lines, notices.map((notice) => digestLine(notice.report.summary, notice.report.status)))) fail(where, `reports read ${JSON.stringify(lines)}, not their reports' lines`)
   const statuses = events.filter((event) => event.type === "run.status").map((event) => (event.type === "run.status" ? `${event.status}${event.waiting ? `:${event.waiting.on}` : ""}` : ""))
   const wantStatus = ["running", "running:fins", "needs_input:answer", "running:fins", "running", "completed"]
   if (!isDeepStrictEqual(statuses, wantStatus)) fail(where, `statuses read ${statuses.join(" > ")}; want ${wantStatus.join(" > ")}`)

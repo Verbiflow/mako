@@ -934,7 +934,7 @@ const CASE_SPLITS = {
   // fin-move took 52 s for one harness: the moves and their reviews, then grants, pins, attaching, reading and the pairs.
   ...Object.fromEntries(["claude", "codex", "cursor", "grok", "opencode", "devin"].map((harness) => [`MAKO_TEST_HARNESSES=${harness} tsx scripts/test-fin-move.ts`, ["CASES=onePath,refusals,landing,reviewed", "CASES=grantsAndQuestions,pinsAndStops,callersShareIt,attaching,reading,everyPair"]])),
   // orch-comms took 63 s, plainThreads nearly half of it.
-  "tsx scripts/test-orch-comms.ts": ["CASES=compactAnswers,finishedLines,replyDigest,doors,digestTwins,manyReports,shiver,apexes,apexesKept", "CASES=plainThreads"],
+  "tsx scripts/test-orch-comms.ts": ["CASES=compactAnswers,finishedLines,wholeReports,replyDigest,doors,digestTwins,manyReports,shiver,apexes,apexesKept", "CASES=plainThreads"],
   // cut-question took 69 s, an ending a host and a world of its own.
   "tsx scripts/test-cut-question.ts": ["MAKO_CUT_ENDINGS=continued,unverified", "MAKO_CUT_ENDINGS=asked,verified"],
 }

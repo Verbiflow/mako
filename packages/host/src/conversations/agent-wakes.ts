@@ -2,21 +2,20 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { errorMessage } from "../base/error-message.js"
 import { decisionWords, FIN_WORD, reportAsk, reportPhase, reportWord, UNFINISHED_WORDS, waitingWords, type Notice, type Report } from "../contracts/agents.js"
 import { appendFinReports, FIN_REPORTS_MAX, type FinReportCard } from "../contracts/fin-reports.js"
+import type { ReportAction } from "../contracts/report-actions.js"
 import { FROM_AGENTS } from "../contracts/children.js"
 import { collisionLine, FOCUS_MS, HOLD_RESULTS_MS, quietLine, scopeDriftLine, WAKE_COALESCE_MS } from "../contracts/children.js"
 import { SessionIdSchema, type Actor } from "../contracts/thread-identity.js"
 import { reportedArtifacts } from "./report-artifacts.js"
 import { namedUuid } from "./cloud-moves.js"
-import { digestLine } from "@mako/protocol/digest-line"
 
 export { DIGEST_WAITS, FROM_AGENTS, fromAgent, HOLD_RESULTS_MS, WAKE_COALESCE_MS, WAKES_PER_MINUTE } from "../contracts/children.js"
 
 /** A result the Apex waited for goes after this: the Apex asked for it, so only what settles with it joins it. */
 export const RESULT_COALESCE_MS = 250
-/** The most of a waited-for result its wake carries; `agents_read` gives the rest. */
+/** The most of one report its wake carries, and of all of them together; `agents_read` gives the rest. */
 const RESULT_CHARS = 8_000
-/** What a decision's report says beside its question, at most: the rest is `agents_read`'s. */
-const DECISION_CHARS = 600
+const NOTE_CHARS = 24_000
 
 export type { Notice } from "../contracts/agents.js"
 
@@ -38,6 +37,14 @@ interface OpenDigest {
   lines?: readonly string[]
   /** Held for the rest of an all-wait (`HOLD_RESULTS_MS`): when its first result was held (`RequestWake.since`). */
   held?: number
+}
+
+/** What a host knows of a report beside its words (`AgentWakesDeps.facts`). */
+export interface ReportFacts {
+  /** Each pull request it names, as last read. */
+  pulls: readonly string[]
+  /** What `agents_settle` takes for its follow-up, while that's still pending. */
+  settles?: Pick<ReportAction, "version" | "target">
 }
 
 export interface AgentWakesDeps {
@@ -92,6 +99,8 @@ export interface AgentWakesDeps {
   delivered(reports: readonly string[], at: number): void
   /** The digest's last line: how the Apex's Fins stand now. */
   counts(conversation: string): string
+  /** What the host knows that acting on a report needs: its pull requests as last read, its follow-up's exact version. */
+  facts?(notice: Notice): ReportFacts
   /** What rides the next digest and wakes nobody by itself (a Fin's move): handed over once, to go in that digest. */
   takeLines?(conversation: string): string[]
   /** Lines no digest ended up carrying, for the next one. */
@@ -314,7 +323,7 @@ export class AgentWakes {
 
   /** The digest's words: its notices, then what rides with them, then how the Fins stand. */
   private words(conversation: string, notices: readonly Notice[], lines: readonly string[]): string {
-    return digest(notices, [...lines, this.deps.counts(conversation)].join("\n"))
+    return digest(notices, [...lines, this.deps.counts(conversation)].join("\n"), this.deps.facts)
   }
 
   /** `open` keeps only `rest`, and all it carried; with nothing left it's gone, and its lines wait for the next digest. */
@@ -529,8 +538,50 @@ export class AgentWakes {
 
 const DECIDES = new Set<Report["status"]>(["blocked", "needs-input"])
 
-/** The digest in its fixed shape: the results waited for, in full; other Apexes' replies, in full; then decisions; then what finished; then how the rest stand. */
-export function digest(notices: readonly Notice[], counts: string): string {
+/** How much of each text goes when they share `NOTE_CHARS`: all of a short one, and the long ones an equal part of what those leave. */
+function roomEach(texts: readonly number[]): number {
+  let room = NOTE_CHARS
+  let left = texts.length
+  for (const length of [...texts].sort((a, b) => a - b)) {
+    if (length * left > room) return Math.min(RESULT_CHARS, Math.floor(room / left))
+    room -= length
+    left -= 1
+  }
+  return RESULT_CHARS
+}
+
+/**
+ * The digest in its fixed shape: the results waited for; other Apexes' replies; then decisions; then what finished;
+ * then how the rest stand. Each report whole, with what acting on it needs (`facts`), so its Apex acts on the wake
+ * alone: reading one back is a model call on its whole context, for less than the report's own words cost here.
+ */
+export function digest(notices: readonly Notice[], counts: string, facts?: (notice: Notice) => ReportFacts): string {
+  const room = roomEach(notices.map((notice) => notice.report.summary.trim().length))
+  let clipped = false
+  /** A report's words under its heading, whole when there's room; none when `shown` said all of them. */
+  const body = (text: string, shown?: string): string[] => {
+    const said = text.trim()
+    if (!said || (shown !== undefined && said.replace(/\s+/g, " ") === shown.replace(/\s+/g, " ").trim())) return []
+    const whole = said.length <= room
+    if (!whole) clipped = true
+    return (whole ? said : `${said.slice(0, room).trimEnd()}… (+${(said.length - room).toLocaleString("en-US")} chars: agents_read)`).split("\n").map((line) => (line.trim() ? `    ${line}` : ""))
+  }
+  /** An entry and its report's words: on its line when they are one line, else whole under it. */
+  const entry = (heading: string, text: string) => {
+    const [first, ...more] = body(text)
+    if (more.length) lines.push(`${heading}:`, first!, ...more)
+    else lines.push(`${heading}:${first ? ` ${first.trim()}` : ""}`)
+  }
+  /** What a report leaves to do and what the host knows of it: its artifacts, pull requests as last read, and its action with what settles it. */
+  const acting = (notice: Notice) => {
+    const { report } = notice
+    const known = facts?.(notice)
+    artifactLines(lines, report)
+    for (const pull of known?.pulls ?? []) lines.push(`    ${pull}`)
+    if (report.action && !report.question) lines.push(`    action: ${report.action}`)
+    if (known?.settles) lines.push(`    once done, agents_settle ${JSON.stringify({ to: notice.fin.name, report: report.id, ...known.settles })} with your disposition and clientKey`)
+    auditLines(lines, report)
+  }
   const results = notices.filter((notice) => notice.settledOnly)
   const replies = notices.filter((notice) => notice.reply)
   const fins = notices.filter((notice) => !notice.settledOnly && !notice.reply && !notice.quiet && !notice.unanswered && !notice.collision && !notice.scopeDrift)
@@ -558,12 +609,10 @@ export function digest(notices: readonly Notice[], counts: string): string {
     lines.push(results.length === 1 ? "The result you waited for:" : `The ${results.length} results you waited for:`)
     for (const notice of results) {
       const { label, report, decision } = notice
-      const summary = report.summary.trim() || (report.status === "done" ? "It finished." : "It failed.")
-      const text = summary.length > RESULT_CHARS ? `${summary.slice(0, RESULT_CHARS)}… (agents_read gives the rest)` : summary
-      lines.push(`  • ${label} ${reportWord(report)}:`, ...text.split("\n").map((line) => `    ${line}`))
-      cards.push(card(notice, opening(report.summary) || (report.status === "done" ? "It finished." : "It failed.")))
-      artifactLines(lines, report)
-      auditLines(lines, report)
+      const ended = report.status === "done" ? "It finished." : "It failed."
+      lines.push(`  • ${label} ${reportWord(report)}:`, ...body(report.summary.trim() || ended))
+      cards.push(card(notice, opening(report.summary) || ended))
+      acting(notice)
       if (decision && report.question) lines.push(`    ${decisionWords({ question: report.question, on: decision, ask: reportAsk(report) })}`)
     }
   }
@@ -572,9 +621,7 @@ export function digest(notices: readonly Notice[], counts: string): string {
     for (const notice of replies) {
       const { label, report } = notice
       cards.push(card(notice, opening(report.summary)))
-      const said = report.summary.trim()
-      const text = said.length > RESULT_CHARS ? `${said.slice(0, RESULT_CHARS)}… (+${(said.length - RESULT_CHARS).toLocaleString("en-US")} chars)` : said
-      lines.push(`  • ${label} ${report.status === "done" ? "replied" : "failed"}:`, ...text.split("\n").map((line) => `    ${line}`))
+      lines.push(`  • ${label} ${report.status === "done" ? "replied" : "failed"}:`, ...body(report.summary))
     }
     lines.push("  Don't reply to a reply unless it asks you something.")
   }
@@ -585,7 +632,8 @@ export function digest(notices: readonly Notice[], counts: string): string {
       if (notice.decision) {
         lines.push(`  • ${label} ${decidedLine(report, "lead")}`)
         cards.push(card(notice, report.question ?? reportPhase(report) ?? "it leaves a decision."))
-        artifactLines(lines, report)
+        lines.push(...body(report.summary, report.question))
+        acting(notice)
         continue
       }
       const asked = report.question ?? reportPhase(report) ?? "it asks for a decision."
@@ -593,13 +641,12 @@ export function digest(notices: readonly Notice[], counts: string): string {
       lines.push(`  • ${label} is ${report.status === "blocked" ? "blocked" : "asking"}: ${asked}${waiting ? ` · ${waiting}` : ""}`)
       cards.push(card(notice, asked))
       // What it said beside the question: why it asks, as a cut turn's what cut it and what it had in flight.
-      const said = report.summary.replace(/\s+/g, " ").trim()
-      if (report.question && said && said !== report.question.trim()) lines.push(`    ${said.length > DECISION_CHARS ? `${said.slice(0, DECISION_CHARS - 1)}…` : said}`)
-      if (report.artifacts?.some(item => item.sha256)) artifactLines(lines, report)
+      lines.push(...body(report.summary, asked))
+      acting(notice)
       if (report.options?.length)
         lines.push(`    options: ${report.options.map((option, index) => `${option.label}${index === report.recommended ? " (recommended)" : ""}`).join(" · ")}`)
     }
-    lines.push("  agents_answer answers each, or leaves it to the person with person: true.")
+    lines.push("  agents_answer {to, answer, clientKey} answers each (with ask, its report's ID, when a Fin asks several), or person: true leaves it to the person.")
     lines.push("  A message with agents_send closes it instead, and the Fin is told; left alone, it goes to the person.")
   }
   if (persons.length) {
@@ -610,7 +657,8 @@ export function digest(notices: readonly Notice[], counts: string): string {
         const asked = report.question ?? reportPhase(report) ?? "it waits on the person."
         lines.push(`  • ${label}: ${asked}`)
         cards.push(card(notice, asked))
-        if (report.artifacts?.some(item => item.sha256)) artifactLines(lines, report)
+        lines.push(...body(report.summary, asked))
+        acting(notice)
         continue
       }
       // An escalated decision is still the Apex's to answer; one the Fin left to the person, or its spawn hears only as a result, is theirs.
@@ -619,7 +667,8 @@ export function digest(notices: readonly Notice[], counts: string): string {
         : "It's the person's: they answer it from their Inbox. Don't answer it."
       lines.push(`  • ${label} ${decidedLine(report, "person")}. ${why}`)
       cards.push(card(notice, report.question ?? reportPhase(report) ?? "it leaves a decision."))
-      artifactLines(lines, report)
+      lines.push(...body(report.summary, report.question))
+      acting(notice)
     }
   }
   if (finished.length) {
@@ -628,25 +677,22 @@ export function digest(notices: readonly Notice[], counts: string): string {
       const { label, report } = notice
       const heading = `  • ${label} ${reportWord(report)}`
       const result = card(notice, opening(report.summary) || (report.status === "done" ? "It finished." : "It failed."))
-      // Host-inferred endings keep the explanation next to the status. An explicit report can have more paragraphs.
-      if (!report.implicit) {
-        const more = report.summary.trim().length > result.line.length
-        headings.set(lines.length, more ? `${heading} (more in agents_read)` : heading)
-      }
-      lines.push(`${heading}: ${finishedLine(report)}`)
+      const rest = body(report.summary, result.line)
+      // One paragraph stays on its heading's line, and is its card's alone once the cards fit, unless the host inferred it.
+      if (!rest.length && !report.implicit) headings.set(lines.length, heading)
+      lines.push(rest.length ? `${heading}:` : `${heading}: ${result.line}`, ...rest)
       cards.push(result)
-      artifactLines(lines, report)
-      auditLines(lines, report)
+      acting(notice)
     }
   }
   if (unfinished.length) {
     lines.push(`${unfinished.length} ${UNFINISHED_WORDS} (agents_send sends one on; or take its reply as its result):`)
     for (const notice of unfinished) {
       const { label, report } = notice
-      lines.push(`  • ${label}: ${finishedLine(report)}`)
+      entry(`  • ${label}`, report.summary.trim() || "Its turn ended without a result.")
       if (notice.holds?.length) lines.push(`    Still waiting to start after it: ${notice.holds.join(", ")} (they start once it reports done; agents_stop on it drops them).`)
       cards.push(card(notice, opening(report.summary) || "Its turn ended without a result."))
-      artifactLines(lines, report)
+      acting(notice)
     }
   }
   if (handoffs.length) {
@@ -654,11 +700,9 @@ export function digest(notices: readonly Notice[], counts: string): string {
     for (const notice of handoffs) {
       const { label, report } = notice
       const handoff = report.handoff!
-      const said = (handoff.text ?? report.summary).trim()
-      const text = said.length > RESULT_CHARS ? `${said.slice(0, RESULT_CHARS)}… (agents_read gives the rest)` : said
-      lines.push(`  • ${label} → ${handoff.to}${handoff.text ? " (a message it couldn't send)" : ""}:`, ...text.split("\n").map((line) => `    ${line}`))
+      entry(`  • ${label} → ${handoff.to}${handoff.text ? " (a message it couldn't send)" : ""}`, handoff.text ?? report.summary)
       cards.push(card(notice, opening(report.summary)))
-      if (report.artifacts?.some(item => item.sha256)) artifactLines(lines, report)
+      acting(notice)
     }
     lines.push(`  agents_send to each passes it on.`)
   }
@@ -667,9 +711,9 @@ export function digest(notices: readonly Notice[], counts: string): string {
     for (const notice of awaiting) {
       const { label, report } = notice
       const waiting = waitingWords(report.waitingOn)
-      lines.push(`  • ${label}: ${finishedLine(report)}${waiting ? ` · ${waiting}` : ""}`)
+      entry(`  • ${label}${waiting ? ` · ${waiting}` : ""}`, report.summary)
       cards.push(card(notice, opening(report.summary) || waiting || "it waits on someone else."))
-      artifactLines(lines, report)
+      acting(notice)
     }
     lines.push("  Nothing wakes it until that happens: ask for the review or tell the person, unless it's already under way.")
   }
@@ -677,9 +721,9 @@ export function digest(notices: readonly Notice[], counts: string): string {
     lines.push(`${answering.length} ${answering.length === 1 ? "answers" : "answer"} your message:`)
     for (const notice of answering) {
       const { label, report } = notice
-      lines.push(`  • ${label}: ${finishedLine(report)}`)
+      entry(`  • ${label}`, report.summary)
       cards.push(card(notice, opening(report.summary) || "It answered your message."))
-      artifactLines(lines, report)
+      acting(notice)
     }
   }
   if (unanswered.length) {
@@ -722,7 +766,7 @@ export function digest(notices: readonly Notice[], counts: string): string {
   lines.push(counts)
   lines.push((results.length || replies.length) && !decisions.length && !persons.length && !finished.length && !handoffs.length && !awaiting.length && !answering.length && !unanswered.length && !quiets.length && !collisions.length && !drifts.length
     ? "Go on with it: reply to the person, start more work, or end your turn."
-    : "agents_read gives a report in full. Reply to the person, start more work, or end your turn.")
+    : `${clipped ? "agents_read gives a clipped report in full. " : unfinished.length || quiets.length || unanswered.length ? "" : "Each report is whole here. "}Reply to the person, start more work, or end your turn.`)
   return appendFinReports(lines.join("\n"), cards, headings.size
     ? () => lines.map((line, index) => headings.get(index) ?? line).join("\n")
     : undefined)
@@ -771,26 +815,13 @@ function auditLines(lines: string[], report: Report): void {
   }
 }
 
-/**
- * A done report's decision as its digest line says it (`decisionWords`), with how much of its report
- * `agents_read` gives: "done; decide: Merge #371? (Merge · Leave open, recommends Merge) (+412 chars: agents_read)".
- */
+/** A done report's decision as its digest line says it (`decisionWords`): "done; decide: Merge #371? (Merge · Leave open, recommends Merge)". */
 export function decidedLine(report: Report, on: "lead" | "person"): string {
   const decided = decisionWords({ question: report.question ?? reportPhase(report) ?? "it leaves a decision.", on, ask: reportAsk(report) })
   const waiting = waitingWords(report.waitingOn)
-  const words = waiting ? `${decided} · ${waiting}` : decided
-  const more = report.summary.trim().length
-  return more ? `${words} (+${more.toLocaleString("en-US")} chars: agents_read)` : words
+  return waiting ? `${decided} · ${waiting}` : decided
 }
 
-/**
- * A finished report as its digest line says it: its first paragraph past any heading, on one line, at most
- * `DIGEST_LINE_CHARS`, and how much more `agents_read` gives when there is more.
- */
-export function finishedLine(report: Report): string {
-  return digestLine(report.summary, report.status)
-}
-
-/** Words as a line of a digest carries them, read the same in a run's public events (`@mako/protocol/digest-line`). */
+/** Words in one line, read the same in a run's public events (`@mako/protocol/digest-line`). */
 export { firstParagraph } from "@mako/protocol/digest-line"
 

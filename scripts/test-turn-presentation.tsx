@@ -314,7 +314,7 @@ assert.equal(relativeTo(undefined, "/work/app/x"), "/work/app/x")
 {
   const asked = "Are we running these evals on the remote machines or here?\n\nMainly the remote ones, of course"
   const report = { report: "report:fin-1:done", fin: "fin-1", name: "render", harness: "codex", status: "done", line: "The comparison records are verified." }
-  const news = `${FROM_AGENTS}\n1 finished:\n  • "render" (Codex) done: The comparison records are verified.\nagents_read gives a report in full.\n\n<mako-reports>\n${JSON.stringify({ version: 1, reports: [report] })}\n</mako-reports>`
+  const news = `${FROM_AGENTS}\n1 finished:\n  • "render" (Codex) done: The comparison records are verified.\nEach report is whole here. Reply to the person, start more work, or end your turn.\n\n<mako-reports>\n${JSON.stringify({ version: 1, reports: [report] })}\n</mako-reports>`
   const sent = `${asked}${foldedSeparator("fins", at(-40))}${news}`
   const exchange = exchangesOf([{ kind: "user", text: sent, at: at(0) }, text("t", "I'll check where each run went.")], false).at(-1)!
   const html = draw(exchange)
