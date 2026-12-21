@@ -178,7 +178,8 @@ try {
       },
     ],
   })
-  const { threadCatalog, pagedThread } = await import(pathToFileURL(outfile).href)
+  const { threadCatalog } = await import(pathToFileURL(outfile).href)
+  const { pagedThread } = await import("@mako/sessions/paged-thread")
 
   // A whole read from another process comes a page at a time, newest first,
   // every page of one decode: a session that moves while it's read is read
