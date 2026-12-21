@@ -336,17 +336,33 @@ starts one as its lead does), and makes it into its own
 cloud Thread (`cloudFinThread(op)`), then is placed there through
 `mako:agents-place`, each step repeated under its op after a lost answer, and a
 stop asks the account first (`scripts/test-fins-cloud.ts`, in
-`test:fins-placed`). It never waits unasked:
-past its place's bound or a tree's running budget, a start is refused with
-the count unless it passes `queue: true`, when it waits behind every spawn
-that waits for that place ("Queued: 3 ahead, your limit of Fins at once is
-in use"). Each place has its own bound (`placeFull`). A device runs its
-capacity (`fin-capacity.ts`): its cores and memory, less a reserve for the
-person (a seventh of the cores and a fifth of memory where they work at it,
-less on a headless box), less room for a few builds, divided by what a Fin
-costs there, its light cores and memory outside builds, learned per harness
+`test:fins-placed`). When its place has no
+room, a start waits there and starts by itself, behind every start that waits
+for the same place ("Queued: 3 ahead, waiting for room"); `queue: false` is
+refused instead, with the count and the places that have room. Waiting is the
+default because a refused agent only ever asked again with `queue: true`
+(nine times in the week to 2026-12-20). The one start still refused unasked
+is one to the cloud once its day's spend is reached or its limits can't be
+read, since no Fin that ends makes room there (`freesAsOneEnds`).
+
+Room belongs to the place a Fin runs in, and nobody sets it. No count goes
+across places: a full cloud never holds back a start here, nor a busy Mac one
+in the cloud. This device decides its own number, every other device says its
+own (`slots`), and the cloud has the person's plan and daily spend. Builds
+until 2026-12-21 had a number the person set per device, a ceiling over every
+place and a running limit per tree; what a file or an account still holds of
+those is read by nothing, and an older window's call to set one is refused as
+unknown.
+
+A device's usual number (`deviceCapacity`, `fin-capacity.ts`) is its cores and
+memory, less a reserve for the person (a seventh of the cores and a fifth of
+memory where they work at it, less on a headless box), less room for a few
+builds, divided by what a Fin costs there: its light cores and memory outside
+builds, and the share of its time a build runs. Costs are learned per harness
 on that machine (`FinCostModel`, 75th percentiles moving over days, priors
-from 2026-11-03: 0.35 core, 0.8 GB, builds 6 cores and 3 GB). Memory is the
+from 2026-11-03: 0.35 core, 0.8 GB, builds 6 cores and 3 GB), and weighed by
+the harnesses it has run over time, not by who is at work this minute, so the
+number doesn't swing as Fins come and go. Memory is the
 physical footprint of the Fin's process tree (`physicalFootprints`:
 `ri_phys_footprint` on macOS, `Pss` on Linux), which counts a shared binary
 once; summed resident sizes, which version 1 of `fin-cost.json` stored, read
@@ -354,26 +370,41 @@ two to three times higher (a Claude Fin about 0.3 GB against 0.13 GB). A
 version 1 file's memory estimates are scaled once, per harness, by its first
 reading's footprint over its resident sum; its cores are kept. That is 17 on
 a 14-core, 36 GB Mac, 2 on a 2 vCPU 8 GB box, and at most `DEVICE_CEILING`
-(64). When memory or swap runs short or disk falls below the worktree
-reserve, admission immediately limits this device to one Fin and one
-managed build. The same holds when sampled build processes inside
-harnesses exceed the memory reserved for builds. A lower user limit still holds. A healthy reading opens at
-most one more place per ten seconds. A restarting host reads pressure
-before releasing local Fins. Their exit and crash continuations reacquire
-a place, one per room reading while busy, or immediately when idle.
+(64).
+
+What the machine has left lowers that number (`roomNow`): the Fins at work,
+and as many more as free memory past a sixteenth of the machine's, and free
+disk past 5 GB, still fit. Whoever holds the rest (the person's apps, their
+own Threads, warm providers, a build) reads the same in free memory. The
+system's own memory warning halves the number and its critical level quarters
+it; busy cores, averaged over a minute, and heat take it to half at the
+lowest, since a thinking Fin needs next to no CPU. `CapacityGovernor` moves
+the number there by the time that passed, never by how many starts looked: at
+most to 55% in one 10 s look, and up a sixth of the usual a look, so a single
+bad reading costs a machine some places and never all but one, a real
+shortage closes within half a minute, and it's back about a minute after. A
+running Fin is never stopped.
+Free swap says nothing by itself: macOS adds a swap file whenever the ones it
+has fill up, so it counts as gone only when the disk has no room for the next
+(`swapSpent`). Until 2026-12-21 little free swap, or one Fin's build passing
+the memory kept for builds, set the number to 1 with many GB free, and it came
+back one place every 10 s; replayed on the same readings, that spent up to 35
+minutes at 1 where this one spends none (`scripts/lib/fin-capacity-traces.ts`,
+which `test-fin-capacity.ts` holds the number to).
+A start reads none of this from the process table: free memory and the CPU's
+own counters, held for 5 s, are all it waits for, and what each Fin costs is
+read on the engine's look alone.
+A restarting host brings its Fins back before it starts anything that waited,
+a few at a time between looks, as far as there's room, and keeps the places of
+those still to come. Their exit and crash continuations reacquire
+a place the same way.
 Stop and closure still win, and ordinary Threads need no Fin place.
 When the account replays changes to cloud Fin limits, all changes during
 one pending read share a single follow-up. The earlier answer stays out of
 the cache. Signing out cancels the follow-up.
-The slower `CapacityGovernor` also responds to sustained pressure (memory
-pressure or swap, heat, the person's own work, disk; a 5-minute average,
-held 3 minutes, then a Fin a minute, never below half) and brings it back
-after relief holds 5 minutes; running Fins are never touched. A machine's
-work is CPU time really spent since the last reading (`coresBusy`), never the
-load average, and the person's own work, the busy cores the Fins' own
-processes weren't measured to take, presses only while it leaves fewer idle
-cores than their reserve: on 2026-11-05 six short `git status` at a time
-held this 14-core Mac's load at 18 with 5 cores idle. Every Mako app check holds
+A machine's work is CPU time really spent since the last reading
+(`coresBusy`), never the load average: on 2026-11-05 six short `git status` at
+a time held this 14-core Mac's load at 18 with 5 cores idle. Every Mako app check holds
 one of the builds capacity keeps room for (`BuildSlots`). A build or test run
 an agent starts from its own shell goes through the build lane at its call's
 gate instead (below). What's shared (the
@@ -397,40 +428,42 @@ gone (`untilGone`, `strays`), and one that outlives SIGKILL keeps the slot
 while a waiting check says so. What a stop has seen is kept beside the run's
 record (`<key>.stopping`), so the next host counts it and goes on with the stop. A check the last host left holds its slot by
 those same two rules, and finding it ends nothing. It's counted before any
-slot goes out, and a read of it that fails holds them all (`recoverSlots`). The person
-can fix a number per device instead of Auto (Settings › Models), and
+slot goes out, and a read of it that fails holds them all (`recoverSlots`).
 `FinCapacity` reads the machine on the engine's 10 s tick, which runs only
 while a Fin here holds a place or a start waits (`roomNeeded`, a `HostJobs`
-demand): an idle host reads no load and no process table. A start refused because
-this device is full says its usual number and why it's lower now, and how it comes back
-(`FinCapacity.lowered`, `placeFull`): "6 Fins are at work on this device, and it takes 1
-at once for now, not its usual 7: memory pressure; it takes one more every 10 seconds
-once that clears. 5 past it: …". A memory, swap or disk shortage drops the number to 1 on the first
-reading and gives back one place per healthy 10 s look; the slower governor only lowers it
-to half (`test-fin-capacity.ts`). The one other
+demand): an idle host reads no load and no process table. A start that finds
+this device full says its number, and when that's lower for now, its usual one
+and why (`FinCapacity.lowered`, `placeFull`): "6 Fins are at work on this
+device, and it takes 4 at once for now, not its usual 17: little memory left".
+The one other
 reader is the warm providers' watch, which reads memory pressure alone while
 more than two idle providers are warm (`FinCapacity.look`). The cloud, a
 machine per Fin, is bounded by the plan and the daily spend ceiling only
-(`cloudCapacity`, `AgentsDeps.cloudLimits`), for when placement lands. Until
+(`cloudCapacity`, `AgentsDeps.cloudLimits`), and counted by the account's own
+word of the machines running. A cloud Fin whose machine could no longer
+confirm it holds none of those places: five asleep since 2026-12-13 had held
+five of eight for a week. Until
 billing installs a plan, every account with the cloud has the gateway's
 default: 8 sandboxes, and a day's spend at the person's ceiling
 (`cloud.dailySpendCents`, Settings › Models' "Cloud spend a day", $20 unless they
-set one, `CLOUD_SPEND_DEFAULT_CENTS`), which the account reads at each start. Over
-every place the person's ceiling (`FIN_CEILING`, 64) is a safety net, and a
-tree's running budget (32) caps one Apex's fan-out. Finished Fins cost
-nothing, so no limit counts a tree's starts over its life; a start rate
+set one, `CLOUD_SPEND_DEFAULT_CENTS`), which the account reads at each start. What a
+tree is still held to is its start rate, not how many it runs, and finished Fins
+cost nothing, so nothing counts its starts over its life. The rate
 (`TREE_BUDGET`: 48 in any 10 minutes and 120 in any hour, queued starts
 counted) only stops an agent starting Fins in a loop, even one paced under
 the short window, refused with when it frees
-(`startRateWords`). A refused start names
-the places a start may name that have room. This Mac's load also shows in
+(`startRateWords`). This Mac's load also shows in
 the start's answer when it's busy (`macLoad`, `mac`) beside the device's
 number (`atOnce`). `MAKO_FIN_SLOTS` fixes the number, as a test's host does.
 What waits goes the moment a place frees, by event, never a timer: a Fin
 that stops holding one (its turn ended, it stopped, failed, was archived or
 waits on its own Fins) or a place whose number rose (`capacityChanged`)
-starts the first waiter that fits, first come first started, one whose
-`after` isn't done passed over. Every start is one record per Apex and
+starts the first waiter that fits, first come first started in its place's
+line. One that can't go yet, whose `after` isn't done, whose Apex is stopped or
+which waits for an answer, is passed over and counts ahead of nobody. As the
+host quits, nothing that waits starts: each Fin it closes frees a place, and
+until 2026-12-21 a start took it and was cut before its brief
+(`test:fin-queue`). Every start is one record per Apex and
 client key (`StartRecord`), made before its call awaits anything: the same
 key again joins it, and the record alone holds its name, its place and its
 stop until it settles; a stop marks it, and `mako:live-start` writes no
@@ -1165,7 +1198,7 @@ carries the harnesses and the version too) and refuses with why when it isn't
 connected (`place-unavailable`), when its Mako has no such call or speaks
 another version (`unsupported`), or when it lacks the harness. Admission is
 a start's here, against that place's room by the device's own word
-(`awayFull`): full, it's refused with the count, or with `queue: true` waits
+(`awayFull`): full, it waits (or with `queue: false` is refused with the count)
 on the Apex's device and is asked again on the room watch and when a Fin
 there reports. Then one call, `mako:agents-place`, settled there by the
 Apex's own op (`start:{apexSession}:{clientKey}`), carries the brief, the
@@ -1315,16 +1348,16 @@ report leaves the work unconfirmed. A verified idle update changes the
 cached standing once. It cannot answer a question, replay a brief or
 start queued work.
 
-Each place is also asked how the tree's Fins stand (`listAway`) before
-any start in that tree is admitted,
-when the Apex lists them and when its device is back, so work the Apex's
-device never sent counts against the running budget before admission.
+Each place is also asked how the tree's Fins stand (`listAway`) with any
+start in that tree, when the Apex lists them and when its device is back, so
+work the Apex's device never sent is counted. Only a start to the cloud waits
+for the answer, of the Fins there: no other place holds up a start here.
 A device answers for its Fins together. Each open cloud Thread answers for
 its own Fin. Lists and reads from a device use passive calls, so a sleeping
 machine stays asleep. If the owner cannot confirm a reading, `unconfirmed`
 explains why the state is the last one held here. A failed check of a
-working cloud Fin stays unconfirmed across a restart and still counts
-against the budget. Only one direct row for that Fin with a newer mark
+working cloud Fin stays unconfirmed across a restart, still shows as working,
+and takes none of the cloud's room. Only one direct row for that Fin with a newer mark
 can confirm the list. Regaining confirmation counts as a change for a
 list's `since` mark.
 
@@ -1513,8 +1546,8 @@ list it reads row by row: its Fins counted as every surface counts them
 and why each queued one waits (`StatusWait`: a slot, the limit, its device,
 Fins it starts after, or a start held for it to decide); the Fins that aren't
 idle or done named, at most `STATUS_LISTED`, with location, age, quiet time,
-questions and failures. It includes its tree's running
-budget and this device's Fins at once (`room`); once Fins may start in the cloud, the
+questions and failures. It includes how many of its tree's
+Fins run and this device's Fins at once (`room`); once Fins may start in the cloud, the
 account's machines running of how many its plan and spend ceiling allow, as
 the account's last reading says (`room.machines`, `CloudFinLimits.running`);
 what the Shiver spent by model and
