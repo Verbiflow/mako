@@ -457,8 +457,8 @@ Mako supplies what it already knows, and asks the lead only for what it can't:
   was right 1 time in 7 without the line and 6 in 9 with it. Devin's SWE-2 Flash sees none either and measures them
   unasked. Codex and OpenCode were right each time either way, with no step more.
 
-**Shared notes.** Each lead has one `NOTES.md` in `<user root>/apexes/<thread>/`, an Apex's beside its plan and rules,
-and Mako alone writes it (`LeadNotes`), from what passes through it anyway: a brief's `packet` decisions, a boundary
+**Shared notes.** A Thread with something worth keeping has one `NOTES.md` in `<user root>/apexes/<thread>/`, an Apex's
+beside its plan and rules, and Mako alone writes it (`LeadNotes`), from what passes through it anyway: a brief's `packet` decisions, a boundary
 three briefs repeated word for word, a question's answer, a finished report's files, and the one line `note` on
 `agents_report` or `agents_send`. No agent is asked to maintain it, and one with nothing to say isn't written. It keeps
 each fact once and drops the oldest. A Fin at work reads what's new and bears on it beneath the next message it gets
@@ -521,6 +521,31 @@ The first two rows are the gain; the samples are too small to call the next two 
 than the lean where it applies: alone on the older build it took the lead near compaction from 0 to 4 of 4 on Haiku.
 Two wordings changed nothing and were left out: to answer a question and change nothing, and to say in a brief whether
 findings or a finished change is wanted.
+
+### What a Thread keeps through a compaction
+
+A harness's summary keeps what was just said and loses what the summary before it held. In 204 compactions on Claude Code
+(two weeks to December 21, 2026), a message of the person's was still there after the next one 93% of the time and after
+two 65%; a pull request 96%, then 43% after three and 8% after five. Answers to questions stayed. 201 of the 204 came in
+the middle of a turn, and the agent then worked on for a median of 52 records before the next prompt.
+
+So a compaction makes the Thread's notes (`KeptNotes`, `conversations/kept-notes.ts`), and nothing is written before one:
+
+- **Kept**: what the person or its lead told it since the last one (secrets out, 400 characters each, none under 24),
+  and its branches' pull requests. A Fin's report adds the ones it names to its lead's.
+- **Given back** (`notesAfterLoss`): what the notes held before this compaction, newest first within 1,500 characters
+  and read oldest first, then the last eight pull requests with how each stands now, and the file's path. A first
+  compaction gives back only pull requests, since its summary still holds the rest. A Thread that goes on in another
+  harness gets them all with its first message there.
+- **When**: once, with its next tool call that Mako's hook hears, any on Claude Code and mostly shell commands elsewhere;
+  otherwise, as on Cursor, with its next message (`Agents.frontDoor`). Claude Code's hook reads `ProviderStartOptions.keptNotes`, Grok's
+  goes over ACP, and the others post to the call gate.
+- **Known by** the harness's own word for it, "Context compacted". One that never says so is known by its context
+  suddenly holding much less (`ContextRoom`), which misses a compaction that left a lot and a model with no known window.
+
+KEPT-NUMBERS
+
+`test:kept-notes` holds it.
 
 ### No Fin stops without word
 

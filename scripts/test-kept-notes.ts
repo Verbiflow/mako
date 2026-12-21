@@ -6,6 +6,7 @@ import { LOSS_HEAD, notesAfterLoss, parseSharedNotes, withSharedNotes } from "@m
 import { CONTEXT_COMPACTED } from "@mako/sessions/events"
 import { conversationGateAnswer, PendingNotes } from "@mako/host/harnesses/call-gate"
 import { CallNotes } from "@mako/host/harnesses/call-notes"
+import { GROK_CALL_HOOKS } from "@mako/host/harnesses/grok/call-hooks"
 import { WriteHolds } from "@mako/host/harnesses/write-holds"
 import { AgentsWorld, type Script } from "./lib/agents-world.ts"
 
@@ -109,6 +110,8 @@ try {
   assert.equal(said, 0, "a subagent's own context lost nothing")
   await conversationGateAnswer("hook", { hookEventName: "PostToolUse", ...named }, context)
   assert.deepEqual(await conversationGateAnswer("hook", { hookEventName: "PostInvocation", ...named }, context), { injectSteps: [{ systemMessage: { systemMessage: "kept" } }] })
+  assert.deepEqual(GROK_CALL_HOOKS.withWords!({}, "kept"), { additionalContext: "kept" })
+  assert.deepEqual(GROK_CALL_HOOKS.withWords!({ additionalContext: "a route" }, "kept"), { additionalContext: "a route\n\nkept" })
   await world.close()
   console.log("kept notes: written at a compaction, what the one before held given back once, on a call or with the next message")
 } finally {

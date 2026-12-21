@@ -86,6 +86,7 @@ export const GROK_CALL_HOOKS: AcpCallHooks = {
     const command = run?.toolName === GROK_SHELL ? run.toolInput?.command : undefined
     return command ? { command, before: run?.hookEventName === "pre_tool_use" } : undefined
   },
+  withWords: (answer, words) => ({ ...answer, additionalContext: typeof answer.additionalContext === "string" ? `${answer.additionalContext}\n\n${words}` : words }),
   writes: {
     via: "Mako's `pre_tool_use` client hook for every Grok tool, answered over ACP (`_x.ai/hooks/run`), which Grok awaits before the tool runs (its subagents' tools too); only on a launch serving Mako's tools in a folder Grok trusts and reports none of the person's hooks, plugins, MCP or LSP servers for (`grok inspect --json`).",
     holds(params, answer) {
