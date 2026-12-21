@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import { z } from "zod"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
+import { SESSION_VARIABLE } from "../contracts/agent-tools.js"
 import { hostProbe } from "./host-command.js"
 import { errorMessage } from "./error-message.js"
 import type { ProbeOptions } from "./host-stopping.js"
@@ -15,6 +16,34 @@ import { markedProcesses } from "./marked-processes.js"
 import { onLinux, onMac, onWindows } from "./platform.js"
 import { START_READING_TOLERANCE_MS } from "./process-liveness.js"
 import { parseTable, TableIndex, type Row, type RunLeader } from "./process-table.js"
+
+/** The Thread and Session a provider was started for, as its launch environment names them, and when. */
+export interface StartedFor {
+  thread: string
+  session: string
+  since: number
+}
+
+/** Who a launch with `env` is for: nobody's when it isn't a Thread's. */
+export function startedFor(env: NodeJS.ProcessEnv | undefined): StartedFor | undefined {
+  const thread = env?.MAKO_THREAD_ID
+  const session = env?.[SESSION_VARIABLE]
+  return thread && session ? { thread, session, since: Date.now() } : undefined
+}
+
+/**
+ * Keeps a server an agent left running with `nohup … &`, which outlives the provider it was started from
+ * (`KeptServers`). Everything else a provider leaves ends with it.
+ */
+export interface LeftServers {
+  /**
+   * A provider goes, or one conversation leaves it. `left`: what it had let go of before that, so an MCP server it held
+   * is never among them; `rows` is the whole table. What it keeps is in `kept` from then on.
+   */
+  keep(left: { owner: StartedFor; left: readonly Row[]; rows: readonly Row[] }): Promise<void>
+  /** Every process kept now, as `pid:startedMs`. */
+  kept(): Promise<ReadonlySet<string>>
+}
 
 /** What a test replaces: the table, the signal, and the waits. */
 interface CommandGroupsOptions {
@@ -32,6 +61,10 @@ interface CommandGroupsOptions {
   marked?: typeof carrying
   /** Where the noted groups are kept, so the next host ends them when this one dies before the provider's exit is heard. */
   ledger?: CommandGroupLedger
+  /** The Thread the provider was started for; without one, nothing it leaves is kept. */
+  owner?: StartedFor
+  /** What keeps a server its agent left running, once composition gives the host one. */
+  servers?: () => LeftServers | undefined
 }
 
 /**
@@ -54,12 +87,16 @@ interface CommandGroupsOptions {
  * A shell that ran `nohup x &` can be gone before any reading, and then no parent ties `x` to the provider. What does is
  * its environment: a provider starts with a mark of its own (`PROVIDER_MARK`), which what it starts inherits, so as it
  * exits what still carries it is found too (`carrying`).
+ *
+ * One thing a provider leaves goes on: a server its agent detached by hand (`LeftServers`).
  */
 export class CommandGroups {
   /** Each noted group's members, as `pid:startedMs`. */
   private readonly groups: NotedGroups = new Map()
   /** What the provider's own group holds besides it: the runner ends those with it, and the next host if this one can't. */
   private own = new Set<string>()
+  /** What of the noted groups the last reading found under no process of the provider's: its agent let go of it. */
+  private detached = new Set<string>()
   private leaderStarted: number | undefined
   /** No earlier than this did it start anything, for one that exited before the table was read. */
   private readonly since = Date.now() - START_READING_TOLERANCE_MS
@@ -93,7 +130,9 @@ export class CommandGroups {
     if (this.leaderStarted === undefined) this.leaderStarted = leader.startedMs
     else if (leader.startedMs !== this.leaderStarted) return
     this.own = new Set()
+    const held = new Set<string>()
     for (const row of index.members({ pid: this.leader, startedMs: this.leaderStarted })) {
+      held.add(identity(row))
       if (row.pgid === this.leader) {
         if (row.pid !== this.leader) this.own.add(identity(row))
       } else noteMember(this.groups, row)
@@ -106,6 +145,7 @@ export class CommandGroups {
       for (const id of ids) if (!running.has(`${group}/${id}`)) ids.delete(id)
       if (!ids.size) this.groups.delete(group)
     }
+    this.detached = new Set([...this.groups.values()].flatMap((ids) => [...ids].filter((id) => !held.has(id))))
     this.keep()
   }
 
@@ -113,26 +153,31 @@ export class CommandGroups {
   private keep(): void {
     const ledger = this.options.ledger
     if (!ledger || this.leaderStarted === undefined) return
-    this.kept ??= ledger.keep({ pid: this.leader, startedMs: this.leaderStarted }, this.options.mark)
-    this.kept.set(this.own.size ? new Map([...this.groups, [this.leader, this.own]]) : this.groups)
+    this.kept ??= ledger.keep({ pid: this.leader, startedMs: this.leaderStarted }, this.options.mark, this.options.owner)
+    this.kept.set(this.own.size ? new Map([...this.groups, [this.leader, this.own]]) : this.groups, this.detached)
   }
 
   /**
    * The provider exited: ends every noted group that still holds one of its noted members, and those that what is left
-   * of them has started since. Resolves once each is gone, or warns of those still there after SIGKILL.
+   * of them has started since, but for a server its agent left running. Resolves once each is gone, or warns of those
+   * still there after SIGKILL.
    */
   async end(): Promise<number[]> {
     if (this.ended) return []
     this.ended = true
     const rows = await this.table().catch(() => undefined)
+    const attached = attachedOf(this.groups, this.detached)
     if (rows) await addMarked(this.groups, rows, this.options.mark, this.leaderStarted ?? this.since, this.options.marked)
+    // One that was never read says nothing of what it had let go of.
+    const spared = await sparedServers(this.options.servers?.(), this.groups, rows, this.leader, attached, this.leaderStarted === undefined ? undefined : this.options.owner)
     const groups = this.groups.size ? await this.terminate((now) => {
-      spread(this.groups, now, new TableIndex(now, process.pid), this.leader)
-      return heldGroups(this.groups, now)
+      const index = new TableIndex(now, process.pid)
+      spread(this.groups, now, index, this.leader)
+      return heldTargets(this.groups, now, index, spared)
     }) : []
     // Ended, or still there past SIGKILL, which the next host would only signal again.
     await this.kept?.remove()
-    return groups.map((group) => -group)
+    return groups.map(Math.abs)
   }
 
   /**
@@ -169,9 +214,10 @@ export class CommandGroups {
    * One of several conversations leaves a provider that runs on for the others (OpenCode's shared server). `leave` has
    * the provider let go of what it runs for it. Then this ends what that conversation's shells left running, by its part
    * of the mark (`<mark>.<part>`), and a while later what the servers `leave` ended had started and left: held by the
-   * provider before, by init now, and carrying the mark with no other conversation's part.
+   * provider before, by init now, and carrying the mark with no other conversation's part. A server the agent of
+   * `owner`, the Thread that conversation is, had let go of before is kept.
    */
-  async endPart(part: string, leave: () => Promise<void>): Promise<number[]> {
+  async endPart(part: string, leave: () => Promise<void>, owner?: StartedFor): Promise<number[]> {
     const { mark, marked = carrying } = this.options
     const held = (rows: readonly Row[]) => {
       this.observe(rows)
@@ -181,23 +227,26 @@ export class CommandGroups {
     const before = new Set(held(await this.table().catch(() => [])).map(identity))
     await leave()
     if (!mark) return []
-    const end = async (find: (rows: readonly Row[]) => Promise<Row[]>) => {
+    const end = async (find: (rows: readonly Row[]) => Promise<Row[]>, startedFor?: StartedFor) => {
       const groups: NotedGroups = new Map()
-      for (const row of await find(await this.table().catch(() => []))) noteMember(groups, row)
-      return groups.size ? this.terminate((now) => heldGroups(groups, now)) : []
+      const rows = await this.table().catch(() => [])
+      for (const row of await find(rows)) noteMember(groups, row)
+      if (!groups.size) return []
+      const spared = await sparedServers(this.options.servers?.(), groups, rows, this.leader, before, startedFor)
+      return this.terminate((now) => heldTargets(groups, now, new TableIndex(now, process.pid), spared))
     }
     const shells = await end((rows) => {
       const known = new Set(held(rows).map((row) => row.pid))
       return marked(rows.filter((row) => row.startedMs >= (this.leaderStarted ?? this.since) && row.pgid !== this.leader && (onLinux() || row.ppid === 1 || known.has(row.pid))), `${mark}.${part}`)
-    })
+    }, owner)
     await delay(this.options.leftMs ?? LEFT_BY_SERVERS_MS)
     // The provider ended meanwhile, and everything it started with it.
-    if (this.ended) return shells.map((group) => -group)
+    if (this.ended) return shells.map(Math.abs)
     const left = await end((rows) => {
       const known = new Set(held(rows).map((row) => row.pid))
       return marked(rows.filter((row) => before.has(identity(row)) && !known.has(row.pid)), mark)
     })
-    return [...shells, ...left].map((group) => -group)
+    return [...shells, ...left].map(Math.abs)
   }
 
   private terminate(targets: (rows: readonly Row[]) => number[]): Promise<number[]> {
@@ -230,18 +279,31 @@ function spread(groups: NotedGroups, rows: readonly Row[], index: TableIndex, le
       for (const child of index.descendants(row)) if (child.pgid !== leader) noteMember(groups, child)
 }
 
-/** Notes the group of each process that carries `mark`: one the provider started whose parents are gone. */
+/**
+ * Notes the group of each process that carries `mark`: one the provider started whose parents are gone, or are programs
+ * of macOS's own, whose environment it doesn't show (`nohup sh run.sh &`). Those are noted with it, up to init.
+ */
 async function addMarked(groups: NotedGroups, rows: readonly Row[], mark: string | undefined, since: number, find = carrying): Promise<void> {
   if (!mark) return
-  // On a Mac a process whose parent runs is known by it; Linux may have others than init take orphans in.
-  const started = rows.filter((row) => row.startedMs >= since && (onLinux() || row.ppid === 1) && !groups.get(row.pgid)?.has(identity(row)))
-  for (const row of await find(started, mark, true).catch(() => [])) noteMember(groups, row)
+  const started = rows.filter((row) => row.startedMs >= since && !groups.get(row.pgid)?.has(identity(row)))
+  const from = parentsIn(started)
+  for (const row of await find(started, mark, true).catch(() => [])) for (const each of [row, ...from(row)]) noteMember(groups, each)
+}
+
+/** Each process's ancestors among `rows`, the nearest first. */
+function parentsIn(rows: readonly Row[]): (row: Row) => Row[] {
+  const byPid = new Map(rows.map((row) => [row.pid, row]))
+  return (row) => {
+    const parents: Row[] = []
+    for (let at = byPid.get(row.ppid); at && at !== row && !parents.includes(at); at = byPid.get(at.ppid)) parents.push(at)
+    return parents
+  }
 }
 
 /**
  * Those of `rows` whose environment holds `mark`, exactly or, with `parts`, any part of it (`endPart`). An app opened
  * through macOS is left out though it carries the mark (an editor's command hands its whole environment to the window
- * it opens): it's the person's, and holds their work.
+ * it opens): it's the person's, and holds their work, as do its own helpers.
  */
 async function carrying(rows: readonly Row[], mark: string, parts = false): Promise<Row[]> {
   if (!rows.length) return []
@@ -250,11 +312,14 @@ async function carrying(rows: readonly Row[], mark: string, parts = false): Prom
     const value = values.get(row.pid)
     return value === mark || (parts && value?.startsWith(`${mark}.`) === true)
   })
-  const opened = found.filter((row) => row.ppid === 1 && row.pgid === row.pid)
-  if (!opened.length || !onMac()) return found
-  const { stdout } = await probe("ps", ["-o", "pid=,comm=", "-p", opened.map((row) => row.pid).join(",")])
+  const from = parentsIn(rows)
+  /** What init holds of each: itself, or the oldest of its parents. */
+  const top = (row: Row) => from(row).at(-1) ?? row
+  const opened = new Set(found.map(top).filter((row) => row.ppid === 1 && row.pgid === row.pid).map((row) => row.pid))
+  if (!opened.size || !onMac()) return found
+  const { stdout } = await probe("ps", ["-o", "pid=,comm=", "-p", [...opened].join(",")])
   const apps = new Set(stdout.split("\n").filter((line) => /\.app\/Contents\/MacOS\//.test(line)).map((line) => Number.parseInt(line, 10)))
-  return found.filter((row) => !apps.has(row.pid))
+  return found.filter((row) => !apps.has(top(row).pid))
 }
 
 /** The groups this host and what started it are in, which nothing here signals whatever a record says. */
@@ -270,11 +335,55 @@ function heldGroups(groups: ReadonlyMap<number, ReadonlySet<string>>, rows: read
   return [...groups].filter(([group, ids]) => rows.some((row) => row.pgid === group && ids.has(identity(row)))).map(([group]) => -group)
 }
 
+/** What of the noted groups its provider still held when it was last read: all but what its agent had let go of. */
+function attachedOf(groups: NotedGroups, detached: ReadonlySet<string>): Set<string> {
+  return new Set([...groups.values()].flatMap((ids) => [...ids].filter((id) => !detached.has(id))))
+}
+
+/**
+ * Has `servers` keep what is a server among what the provider's agent had let go of, and answers everything kept, which
+ * nothing here ends: `groups` can hold a server kept from an earlier conversation of a shared provider. `attached` is
+ * what the provider held itself until it went.
+ */
+async function sparedServers(servers: LeftServers | undefined, groups: NotedGroups, rows: readonly Row[] | undefined, leader: number, attached: ReadonlySet<string>, owner: StartedFor | undefined): Promise<ReadonlySet<string>> {
+  if (!servers || !rows || !groups.size) return NONE_KEPT
+  try {
+    if (owner) {
+      spread(groups, rows, new TableIndex(rows, process.pid), leader)
+      // All of a held group ends, so one in it that was never noted itself may be the server.
+      const held = new Set(heldGroups(groups, rows).map(Math.abs))
+      const left = rows.filter((row) => row.pgid !== leader && held.has(row.pgid) && !attached.has(identity(row)))
+      if (left.length) await servers.keep({ owner, left, rows })
+    }
+    return await servers.kept()
+  } catch (error) {
+    hostWarn("provider", "couldn't see whether an agent left a server running", { thread: owner?.thread, error: errorMessage({ error }) })
+    return NONE_KEPT
+  }
+}
+
+const NONE_KEPT: ReadonlySet<string> = new Set()
+
+/**
+ * What to signal of the noted groups: each group still held (`heldGroups`), or, for one a kept server is in, only its
+ * other processes, by pid. What a kept server started since is its own.
+ */
+function heldTargets(groups: ReadonlyMap<number, ReadonlySet<string>>, rows: readonly Row[], index: TableIndex, kept: ReadonlySet<string>): number[] {
+  const held = heldGroups(groups, rows)
+  if (!kept.size || !held.length) return held
+  const spared = new Set(rows.filter((row) => kept.has(identity(row))).flatMap((row) => [row, ...index.descendants(row)]).map((row) => row.pid))
+  return held.flatMap((target) => {
+    const members = rows.filter((row) => row.pgid === -target)
+    if (!members.some((row) => spared.has(row.pid))) return [target]
+    return members.filter((row) => !spared.has(row.pid)).map((row) => row.pid)
+  })
+}
+
 /**
  * SIGTERM to each target `targets` names (a pid, or a group as its negative), then SIGKILL to those still named a
  * grace later: each reading names only what is still the provider's, so a pid used again is never signalled.
  */
-async function terminate(table: () => Promise<Row[]>, targets: (rows: readonly Row[]) => number[], send: (target: number, signal: NodeJS.Signals) => void, grace: number): Promise<number[]> {
+export async function terminate(table: () => Promise<Row[]>, targets: (rows: readonly Row[]) => number[], send: (target: number, signal: NodeJS.Signals) => void, grace: number): Promise<number[]> {
   const named = async () => {
     const rows = await table().catch(() => undefined)
     if (!rows) return undefined
@@ -318,6 +427,8 @@ export class ProviderGroups {
   private reading: Promise<Row[]> | undefined
   private next: Promise<Row[]> | undefined
   private readonly options: ProviderGroupsOptions
+  /** What keeps the servers agents leave running, once composition makes it. */
+  servers: LeftServers | undefined
 
   constructor(options: ProviderGroupsOptions = {}) {
     this.options = options
@@ -328,10 +439,10 @@ export class ProviderGroups {
     return this.running.size
   }
 
-  /** Notes what the provider `pid`, just started with `mark` and leading its own group, starts from now on. */
-  follow(pid: number, mark?: string): void {
+  /** Notes what the provider `pid`, just started with `mark` and leading its own group, starts from now on, for `owner`. */
+  follow(pid: number, mark?: string, owner?: StartedFor): void {
     if (onWindows()) return
-    this.running.set(pid, new CommandGroups(pid, { ...this.options, ...mark && { mark }, table: () => this.table() }))
+    this.running.set(pid, new CommandGroups(pid, { ...this.options, ...mark && { mark }, ...owner && { owner }, servers: () => this.servers, table: () => this.table() }))
     clearTimeout(this.timer)
     this.timer = undefined
     this.readAt = Number.NEGATIVE_INFINITY
@@ -404,13 +515,16 @@ const KeptRecord = z.lazy(() => z.object({
   leader: z.object({ pid: z.number().int().positive(), startedMs: z.number() }),
   /** What everything the provider started carries (`PROVIDER_MARK`). */
   mark: z.string().optional(),
+  /** The Thread it was started for, and what its agent had let go of: a server among that is kept. */
+  owner: z.object({ thread: z.string(), session: z.string(), since: z.number() }).optional(),
+  detached: z.array(z.string()).optional(),
   groups: z.array(z.object({ pgid: z.number().int().positive(), members: z.array(z.string()) })),
 }))
 type KeptRecord = z.infer<typeof KeptRecord>
 
 /** One provider's noted groups as the ledger keeps them: written as they change, removed once ended or gone. */
 interface KeptGroups {
-  set(groups: ReadonlyMap<number, ReadonlySet<string>>): void
+  set(groups: ReadonlyMap<number, ReadonlySet<string>>, detached: ReadonlySet<string>): void
   remove(): Promise<void>
 }
 
@@ -433,6 +547,8 @@ interface CommandGroupLedgerOptions {
 export class CommandGroupLedger {
   readonly folder: string
   private readonly options: CommandGroupLedgerOptions
+  /** What keeps the servers agents leave running, once composition makes it. */
+  servers: LeftServers | undefined
   /** What was there when this host first looked: the earlier hosts' records, never this one's. */
   private earlier: Promise<string[]> | undefined
 
@@ -442,7 +558,7 @@ export class CommandGroupLedger {
   }
 
   /** A provider's record, written each time its groups change, in order, and removed once it ended them. */
-  keep(leader: RunLeader, mark?: string): KeptGroups {
+  keep(leader: RunLeader, mark?: string, owner?: StartedFor): KeptGroups {
     const path = join(this.folder, `${leader.pid}-${leader.startedMs}.json`)
     const host = this.options.host ?? process.pid
     let last = ""
@@ -453,9 +569,9 @@ export class CommandGroupLedger {
       return writing
     }
     return {
-      set: (groups) => {
+      set: (groups, detached) => {
         if (removed) return
-        const record: KeptRecord = { host, leader, ...mark && { mark }, groups: [...groups].map(([pgid, members]) => ({ pgid, members: [...members].sort() })) }
+        const record: KeptRecord = { host, leader, ...mark && { mark }, ...owner && { owner }, ...detached.size && { detached: [...detached].sort() }, groups: [...groups].map(([pgid, members]) => ({ pgid, members: [...members].sort() })) }
         // Its mark alone says what to look for, once a host has died with it.
         const text = groups.size || mark ? JSON.stringify(record) : ""
         if (text === last) return
@@ -504,13 +620,16 @@ export class CommandGroupLedger {
         continue
       }
       const groups = new Map(record.groups.map(({ pgid, members }) => [pgid, new Set(members)]))
+      const attached = attachedOf(groups, new Set(record.detached))
       await addMarked(groups, rows, record.mark, record.leader.startedMs, this.options.marked)
+      const spared = await sparedServers(this.servers, groups, rows, 0, attached, record.owner)
       const groupsEnded = await terminate(table, (now) => {
-        spread(groups, now, new TableIndex(now, process.pid), 0)
-        return heldGroups(groups, now)
+        const index = new TableIndex(now, process.pid)
+        spread(groups, now, index, 0)
+        return heldTargets(groups, now, index, spared)
       }, this.options.kill ?? signal, this.options.graceMs ?? GRACE_MS)
-      if (groupsEnded.length) hostLog("provider", "ended what an earlier host's provider left running", { provider: record.leader.pid, groups: groupsEnded.map((group) => -group).join(",") })
-      ended.push(...groupsEnded.map((group) => -group))
+      if (groupsEnded.length) hostLog("provider", "ended what an earlier host's provider left running", { provider: record.leader.pid, groups: groupsEnded.map(Math.abs).join(",") })
+      ended.push(...groupsEnded.map(Math.abs))
       await rm(path, { force: true })
     }
     this.earlier = Promise.resolve(left)
@@ -541,7 +660,7 @@ function keptRecord(text: string): KeptRecord | undefined {
 }
 
 /** The table without command lines, which nothing here reads and which take most of a reading's time. */
-async function readTable(): Promise<Row[]> {
+export async function readTable(): Promise<Row[]> {
   const { stdout } = await probe("ps", [...PS_GROUP_ARGS], { env: { ...process.env, LC_ALL: "C" }, maxBuffer: 32 * 1024 * 1024, timeout: TABLE_MS })
   const rows = parseTable(stdout)
   // An empty reading is one that failed, never a machine with no processes.
@@ -550,20 +669,20 @@ async function readTable(): Promise<Row[]> {
 }
 
 /** `hostProbe`, for what is asked as the host stops too: its probes have ended then, and it starts no others. */
-const probe: typeof hostProbe = (file, args, options) =>
+export const probe: typeof hostProbe = (file, args, options) =>
   hostStopping()?.signal.aborted ? readAsStopping(file, args, options) : hostProbe(file, args, options)
 
 /** A cleanup's reading can't join the scope it cleans up for (`HostStopping`); its timeout bounds it. */
 function readAsStopping(file: string, args: readonly string[], options: ProbeOptions = {}): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    execFile(file, args, { timeout: TABLE_MS, ...options, encoding: "utf8" }, (error, stdout, stderr) => error ? reject(error) : resolve({ stdout, stderr }))
+    execFile(file, args, { timeout: TABLE_MS, ...options, encoding: "utf8" }, (error, stdout, stderr) => error ? reject(Object.assign(error, { stdout, stderr })) : resolve({ stdout, stderr }))
   })
 }
 
 const TABLE_MS = 5_000
 const PS_GROUP_ARGS = ["-A", "-o", "pid=,ppid=,pgid=,rss=,lstart="] as const
 
-function signal(target: number, name: NodeJS.Signals): void {
+export function signal(target: number, name: NodeJS.Signals): void {
   try {
     process.kill(target, name)
   } catch {
@@ -571,7 +690,7 @@ function signal(target: number, name: NodeJS.Signals): void {
   }
 }
 
-const identity = (row: Row) => `${row.pid}:${row.startedMs}`
+export const identity = (row: Row) => `${row.pid}:${row.startedMs}`
 
 /** How soon after a provider's report the table is read: a command's process starts as its call is reported. */
 const NOTE_AFTER_MS = 500

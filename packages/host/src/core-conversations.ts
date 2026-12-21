@@ -314,6 +314,7 @@ export async function openCoreConversations({ late, workspaces, controlSessions,
       launchedWith: (conversationId) => {
         const launched = workspaces.environments?.launchedWith(conversationId)
         if (launched) void workspaces.processes?.touch(launched.app).catch(() => {})
+        if (launched?.thread) workspaces.keptServers?.touch(launched.thread)
         return launched
       },
       delivery: (bindingId) => providerHost.liveDrivers.toolDelivery.get(bindingId),

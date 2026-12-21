@@ -1,0 +1,280 @@
+import assert from "node:assert/strict"
+import type { ChildProcess } from "node:child_process"
+import { once } from "node:events"
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync, cpSync, mkdirSync } from "node:fs"
+import { createServer } from "node:net"
+import { tmpdir } from "node:os"
+import { join, resolve } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
+import { z } from "zod"
+import { CommandGroupLedger, ProviderGroups } from "@mako/host/base/command-groups"
+import { endProviderPart } from "@mako/host/base/followed-child"
+import { PROVIDER_MARK } from "@mako/host/base/host-environment"
+import { HostStopping } from "@mako/host/base/host-stopping"
+import type { Row } from "@mako/host/base/process-table"
+import { closeProviderProcess, spawnProviderProcess } from "@mako/host/harnesses/provider-process"
+import { KeptServers, serverName } from "@mako/host/workspaces/kept-servers"
+
+/**
+ * A server an agent left running with `nohup … &` outlives the harness it was started from, and nothing else it left
+ * does (`KeptServers`): not a command that serves nothing, a tool's daemon on a port the system picked, or an MCP
+ * server's helper, though that listens on a port of its own choosing too. It ends with its Thread.
+ */
+if (process.platform === "win32") {
+  console.log("PASS (skipped): on Windows a provider's tree is in a job that ends with it")
+  process.exit(0)
+}
+
+const root = realpathSync(mkdtempSync(join(tmpdir(), "mako-kept-servers-")))
+const SERVER = resolve(import.meta.dirname, "fixtures/leftover-server.mjs")
+const Started = z.object({ pid: z.number(), tag: z.string(), role: z.string() })
+const log = join(root, "started.jsonl")
+writeFileSync(log, "")
+const all = () => readFileSync(log, "utf8").split("\n").filter(Boolean).map((line) => Started.parse(JSON.parse(line)))
+const pidOf = (tag: string, role = "command") => {
+  const found = all().find((each) => each.tag === tag && each.role === role)
+  assert.ok(found, `${tag} started a ${role}`)
+  return found.pid
+}
+const alive = (pid: number) => { try { process.kill(pid, 0); return true } catch { return false } }
+const until = async (what: string, done: () => boolean, ms = 12_000) => {
+  for (const deadline = Date.now() + ms; !done(); await delay(25)) assert.ok(Date.now() < deadline, what)
+}
+
+/** Ports nothing holds, below those the system hands out, two apart for a helper's. */
+let next = 21_000 + (process.pid % 4_000) * 2
+const freePort = async (): Promise<number> => {
+  for (;;) {
+    const port = next += 2
+    const free = await Promise.all([port, port + 1].map((each) => new Promise<boolean>((done) => {
+      const server = createServer().once("error", () => done(false)).listen(each, "127.0.0.1", () => server.close(() => done(true)))
+    })))
+    if (free.every(Boolean)) return port
+  }
+}
+
+/**
+ * A harness whose agent's one shell left four things and went: a server under the script that runs it (as `npm run dev`
+ * is), a command beside it in the same group, a daemon on a port the system picked; and which holds an MCP server.
+ */
+const harness = join(root, "harness.mjs")
+writeFileSync(harness, `
+import { spawn } from "node:child_process"
+const [log, tag, port] = process.argv.slice(2)
+const run = (name, ...more) => [process.execPath, ${JSON.stringify(SERVER)}, log, tag + name, "command", ...more].map((word) => JSON.stringify(word)).join(" ")
+spawn(process.execPath, [${JSON.stringify(SERVER)}, log, tag + "-mcp-mild", "server", String(Number(port) + 1000)], { detached: true, stdio: ["pipe", "ignore", "ignore"] })
+const shell = "nohup sh -c '" + run("-web-mild", port) + "; true' >/dev/null 2>&1 & nohup " + run("-quiet-mild") + " >/dev/null 2>&1 & nohup " + run("-daemon-mild", "0") + " >/dev/null 2>&1 &"
+spawn("/bin/sh", ["-c", shell], { detached: true, stdio: "ignore" })
+process.stdin.resume().on("end", () => process.exit(0))
+`)
+
+const spawned: ChildProcess[] = []
+const SYSTEM_PORTS = 49_152
+interface Case { tag: string; child: ReturnType<typeof spawnProviderProcess>; host: HostStopping; groups: ProviderGroups; port: number }
+async function open(tag: string, servers: KeptServers, options: { groups?: ProviderGroups; read?: boolean } = {}): Promise<Case> {
+  const host = new HostStopping()
+  const groups = options.groups ?? new ProviderGroups()
+  groups.servers = servers
+  host.groups = groups
+  const port = await freePort()
+  const child = host.run(() => spawnProviderProcess(process.execPath, [harness, log, tag, String(port)], { cwd: root, env: { ...process.env, MAKO_THREAD_ID: tag, MAKO_SESSION_ID: `${tag}-session` } }, { kind: "test", owner: tag }))
+  spawned.push(child)
+  await until(`${tag}: everything starts`, () => all().filter((each) => each.tag.startsWith(`${tag}-`)).length === 5)
+  if (options.read !== false) await groups.read()
+  return { tag, child, host, groups, port }
+}
+/** The web server goes on and answers; the rest has ended. */
+async function onlyServerLeft({ tag, port }: Case): Promise<void> {
+  const others = [pidOf(`${tag}-quiet-mild`), pidOf(`${tag}-daemon-mild`), pidOf(`${tag}-mcp-mild`, "server"), pidOf(`${tag}-mcp-mild`, "helper")]
+  await until(`${tag}: what serves nobody ends`, () => !others.some(alive))
+  assert.equal(await fetch(`http://127.0.0.1:${port}/`).then((answer) => answer.text(), (error: Error) => String(error.cause)), "here", `${tag}: the server still answers`)
+}
+const kept = (name: string, extra: Partial<ConstructorParameters<typeof KeptServers>[0]> = {}) =>
+  new KeptServers({ root: join(root, name), systemPorts: async () => SYSTEM_PORTS, graceMs: 2_000, ...extra })
+
+try {
+  await Promise.all([
+    (async () => {
+      const servers = kept("closed")
+      const running = await open("closed", servers)
+      await running.host.run(() => closeProviderProcess(running.child, "input"))
+      await running.groups.settled()
+      await onlyServerLeft(running)
+      const [server, ...more] = await servers.running()
+      assert.deepEqual(more, [], "one server is one record, though its script and its program are two processes")
+      assert.ok(server)
+      assert.deepEqual([server.thread, server.session, server.ports, server.folder, server.pids.length], ["closed", "closed-session", [running.port], root, 2])
+      assert.ok(server.memoryBytes > 1_000_000, "with what it holds")
+      // Another host sharing the store, as after a restart, sees and stops it.
+      const later = kept("closed")
+      assert.equal((await later.running())[0]?.id, server.id)
+      let heard = 0
+      later.onChange(() => { heard += 1 })
+      assert.equal(await later.stop(server.id, "test"), true)
+      assert.ok(!alive(pidOf("closed-web-mild")), "Stop ends the program with the script it ran under")
+      assert.equal(heard, 1, "and is heard")
+      assert.equal(await later.stop(server.id, "test"), false, "a second Stop finds none")
+      assert.deepEqual(readdirSync(join(root, "closed")), [], "and its record is gone")
+      console.log("PASS: closing a harness leaves its agent's server running and ends everything else; Stop ends that")
+    })(),
+    (async () => {
+      const servers = kept("crashed")
+      const running = await open("crashed", servers)
+      running.child.kill("SIGKILL")
+      await once(running.child, "close")
+      await running.groups.settled()
+      await onlyServerLeft(running)
+      await servers.end({ session: "another-session" }, "test")
+      assert.ok(alive(pidOf("crashed-web-mild")), "another Session's close leaves it")
+      await servers.end({ thread: "crashed" }, "test")
+      assert.ok(!alive(pidOf("crashed-web-mild")))
+      console.log("PASS: a harness that crashes leaves its agent's server too, which ends with its Thread")
+    })(),
+    (async () => {
+      const servers = kept("stopped")
+      const running = await open("stopped", servers)
+      await running.host.run(async () => {
+        await running.host.stop()
+        await running.groups.settled()
+      })
+      await onlyServerLeft(running)
+      await servers.end({ session: "stopped-session" }, "test")
+      assert.ok(!alive(pidOf("stopped-web-mild")))
+      console.log("PASS: a host that stops leaves the server to the next one")
+    })(),
+    (async () => {
+      const servers = kept("done")
+      const running = await open("done", servers)
+      await servers.end({ thread: "done" }, "test")
+      await running.host.run(() => closeProviderProcess(running.child, "input"))
+      await running.groups.settled()
+      await until("done: nothing is left", () => !all().filter((each) => each.tag.startsWith("done-")).some((each) => alive(each.pid)))
+      assert.deepEqual(await servers.running(), [])
+      console.log("PASS: a Thread closed or archived first leaves nothing running")
+    })(),
+    (async () => {
+      const servers = kept("unread")
+      // Never read while it ran, so nothing says what the agent had let go of.
+      const running = await open("unread", servers, { groups: new ProviderGroups({ noteAfterMs: 60_000 }), read: false })
+      running.child.kill("SIGKILL")
+      await once(running.child, "close")
+      await running.groups.settled()
+      assert.deepEqual(await servers.running(), [])
+      await until("unread: its commands end", () => !alive(pidOf("unread-web-mild")))
+      console.log("PASS: a harness gone before it was ever read leaves no guess at a server")
+    })(),
+    (async () => {
+      // The host dies with its harness: the next one keeps the server from the ledger's record alone.
+      const dataRoot = join(root, "killed-data")
+      const servers = kept("killed")
+      const groups = new ProviderGroups({ ledger: new CommandGroupLedger(dataRoot, { host: 9_999_999 }), kill: () => {} })
+      const running = await open("killed", servers, { groups })
+      groups.servers = undefined
+      const folder = join(dataRoot, "runtime", "command-groups")
+      const records = () => { try { return readdirSync(folder).filter((name) => name.endsWith(".json")) } catch { return [] } }
+      await until("killed: what it started is kept", () => records().length === 1)
+      cpSync(folder, join(root, "killed-copy"), { recursive: true })
+      running.child.kill("SIGKILL")
+      await once(running.child, "close")
+      await groups.settled()
+      mkdirSync(folder, { recursive: true })
+      cpSync(join(root, "killed-copy"), folder, { recursive: true })
+      const sweep = new CommandGroupLedger(dataRoot)
+      sweep.servers = servers
+      await sweep.sweep()
+      await onlyServerLeft(running)
+      await servers.end({ thread: "killed" }, "test")
+      assert.ok(!alive(pidOf("killed-web-mild")))
+      console.log("PASS: the next host keeps the server of a harness that died with its host, and ends the rest")
+    })(),
+  ])
+
+  {
+    // One OpenCode server for two conversations: each leaves its server running, and the shared one's end spares both.
+    const shared = join(root, "shared.mjs")
+    const ports = [await freePort(), await freePort()]
+    writeFileSync(shared, `
+import { spawn } from "node:child_process"
+for (const [part, port] of [["one", ${ports[0]}], ["two", ${ports[1]}]])
+  spawn("/bin/sh", ["-c", "nohup " + [process.execPath, ${JSON.stringify(SERVER)}, ${JSON.stringify(log)}, "shared-" + part + "-mild", "command", port].map((word) => JSON.stringify(String(word))).join(" ") + " >/dev/null 2>&1 &"], { detached: true, stdio: "ignore", env: { ...process.env, ${PROVIDER_MARK}: process.env.${PROVIDER_MARK} + "." + part } })
+process.stdin.resume().on("end", () => process.exit(0))
+`)
+    const servers = kept("shared")
+    const host = new HostStopping()
+    host.groups = new ProviderGroups({ leftMs: 50 })
+    host.groups.servers = servers
+    const child = host.run(() => spawnProviderProcess(process.execPath, [shared], { cwd: root, env: process.env }, { kind: "test", owner: "shared" }))
+    spawned.push(child)
+    await until("shared: both start", () => all().filter((each) => each.tag.startsWith("shared-")).length === 2)
+    await host.groups.read()
+    const leave = async (part: string) => {
+      await host.run(() => endProviderPart(child, part, async () => {}, { thread: `thread-${part}`, session: part, since: Date.now() }))
+      for (const deadline = Date.now() + 10_000; !(await servers.kept()).has([...await servers.kept()].find((id) => id.startsWith(`${pidOf(`shared-${part}-mild`)}:`)) ?? ""); await delay(50)) assert.ok(Date.now() < deadline, `${part}'s server is kept`)
+    }
+    await leave("one")
+    await leave("two")
+    await host.run(() => closeProviderProcess(child, "input"))
+    await host.groups.settled()
+    await delay(300)
+    assert.ok(alive(pidOf("shared-one-mild")) && alive(pidOf("shared-two-mild")), "neither ends with the server they shared")
+    await servers.end({ thread: "thread-one" }, "test")
+    assert.ok(!alive(pidOf("shared-one-mild")) && alive(pidOf("shared-two-mild")), "each ends with its own Thread")
+    await servers.end({ thread: "thread-two" }, "test")
+    console.log("PASS: conversations of one shared harness each leave their own server")
+  }
+
+  {
+    // The rest needs no process: a table, sockets and command lines as they're given.
+    const at = 1_000_000
+    const row = (pid: number, ppid: number, pgid: number, startedMs: number): Row => ({ pid, ppid, pgid, rssKb: 1_000, startedMs, command: "" })
+    let now = at
+    let rows = [row(20, 1, 20, 10), row(21, 20, 20, 20), row(30, 1, 30, 10), row(40, 1, 40, 10)]
+    let used = new Set<number>()
+    const signals: number[] = []
+    const listening = new Map([[21, [5173]], [30, [9222]], [40, [SYSTEM_PORTS + 5, 8080]]])
+    const servers = kept("told", {
+      now: () => now,
+      table: async () => rows,
+      sockets: async () => ({ listening, used }),
+      describe: async (pids) => new Map(pids.map((pid) => [pid, { command: pid === 30 ? "chrome --remote-debugging-port=9222" : `/usr/local/bin/node ${root}/serve.js --api-key=sk-ant-api03-${"a".repeat(40)}`, folder: root }])),
+      kill: (pid) => { signals.push(pid); rows = rows.filter((each) => each.pid !== pid) },
+    })
+    const owner = { thread: "T", session: "S", since: at }
+    await servers.keep({ owner, left: rows, rows })
+    const running = await servers.running()
+    assert.deepEqual(running.map((server) => server.pids.sort()).sort(), [[20, 21], [40]], "a browser open to a debugger isn't one")
+    assert.ok(running.every((server) => server.command.startsWith("node serve.js") && !server.command.includes("sk-ant")), "named shortly, its secret masked")
+    await servers.keep({ owner, left: rows, rows })
+    assert.equal(readdirSync(join(root, "told")).length, 2, "kept once however often it's seen")
+
+    const HOUR = 60 * 60_000
+    now = at + 5 * HOUR
+    used = new Set([21])
+    assert.deepEqual(await servers.stopIdle(6 * HOUR), [])
+    now = at + 7 * HOUR
+    used = new Set()
+    await delay(2_100)
+    assert.deepEqual(await servers.stopIdle(6 * HOUR), ["server-40-10"], "nobody used it for six hours; the other had someone connected two hours ago")
+    assert.deepEqual(signals, [40])
+    now = at + 12 * HOUR
+    servers.touch("T")
+    now = at + 14 * HOUR
+    await delay(2_100)
+    assert.deepEqual(await servers.stopIdle(6 * HOUR), [], "its Thread at work counts as use")
+
+    // Its script ends and leaves the program: it's still known by itself.
+    rows = [row(21, 1, 20, 20), row(22, 21, 20, 30)]
+    await delay(2_100)
+    assert.deepEqual((await servers.running())[0]?.pids, [21, 22])
+    await servers.endIn(join(root, ".."))
+    assert.deepEqual(signals.sort(), [21, 22, 40], "a folder that goes ends what works in it, and what that started since")
+    rows = []
+    assert.deepEqual(await servers.running(), [])
+    assert.equal(serverName(""), "A server")
+    console.log("PASS: unused for hours it ends, in use it stays, and it's known by its own processes once its script is gone")
+  }
+} finally {
+  for (const child of spawned) if (child.pid && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL")
+  for (const { pid } of all()) if (alive(pid)) try { process.kill(pid, "SIGKILL") } catch { /* ended meanwhile */ }
+  rmSync(root, { recursive: true, force: true })
+}

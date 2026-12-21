@@ -4,7 +4,7 @@ import { PreferenceStore } from "./harnesses/index.js"
 import { hostPlatform, onMac } from "./base/platform.js"
 import { localWords } from "@mako/protocol/computer-words"
 import type { CoreShell } from "./core-parts.js"
-import type { LiveHistory, ProcessReader, ProjectVariables, RecipeAccounts, WatchedTrees } from "./workspaces/index.js"
+import type { KeptServers, LiveHistory, ProcessReader, ProjectVariables, RecipeAccounts, WatchedTrees } from "./workspaces/index.js"
 import type { Git } from "@mako/git"
 import type { HostConfig } from "./host-config.js"
 import type { HostEnvironment } from "./base/host-environment.js"
@@ -15,6 +15,7 @@ import type { ThreadStore } from "./threads/index.js"
 
 /** What the workspaces domain and recipe approvals read of the core. */
 interface CoreWorkspacesParts {
+  keptServers: KeptServers | undefined
   git: Git
   preferences: PreferenceStore
   config: HostConfig
@@ -39,7 +40,7 @@ interface CoreWorkspacesParts {
  * The workspaces domain (`openWorkspaces`): projects, checkouts, apps and their recipes, and file watches, with
  * the person's approvals of committed recipes it runs them by.
  */
-export function openCoreWorkspaces({ git, preferences, config, probes, projectVariables, environment, recipes, fixtureDesk, store, jobs, shell, emit, conversationsIn, late, watchBackend, liveHistory, watchedTrees, trace }: CoreWorkspacesParts) {
+export function openCoreWorkspaces({ keptServers, git, preferences, config, probes, projectVariables, environment, recipes, fixtureDesk, store, jobs, shell, emit, conversationsIn, late, watchBackend, liveHistory, watchedTrees, trace }: CoreWorkspacesParts) {
   // The person's approvals of committed recipes, kept with the account's preferences (`recipes.approved`): a cloud
   // machine reads them to run a committed recipe only as they approved it, and never writes them.
   const recipeApprovals = new RecipeApprovals(git, {
@@ -58,6 +59,7 @@ export function openCoreWorkspaces({ git, preferences, config, probes, projectVa
     // A recipe runs as its place says: a cloud machine's host is started by the machine's agent.
     where: { place: config.machineAgentFd === undefined ? "local" : "cloud", platform: onMac() ? "mac" : hostPlatform() === "linux" ? "linux" : "other" },
     readOnly: fixtureDesk,
+    ...(keptServers && { keptServers }),
     store,
     jobs,
     subscribed: shell.subscribed,

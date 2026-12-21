@@ -2,6 +2,7 @@ import { hostCommand } from "../../base/host-command.js"
 import { isLaunchedProgram } from "../../base/process-liveness.js"
 import { hostFetch } from "../../base/host-stopping.js"
 import type { PrefetchLaunch } from "../start-prefetch.js"
+import type { StartedFor } from "../../base/command-groups.js"
 import { endProviderPart } from "../../base/followed-child.js"
 import { closeProviderProcess, killedForMemory, spawnProviderProcess } from "../provider-process.js"
 import { randomBytes } from "node:crypto"
@@ -63,7 +64,7 @@ export interface OpenCodeApi {
   stderr(): string
   close(): Promise<void>
   /** Runs `leave`, by which it lets go of one of its conversations, and ends what that one, `part` of its mark, started. */
-  endPart(part: string, leave: () => Promise<void>): Promise<void>
+  endPart(part: string, leave: () => Promise<void>, owner?: StartedFor): Promise<void>
 }
 
 /**
@@ -204,7 +205,7 @@ async function startServer(input: StartInput): Promise<OpenCodeApi> {
       server = input.servers.add(info.pid)
     }
     server?.answers(client)
-    return { client, watch, newWatch, info, signal: lifetime.signal, exited, stderr: () => stderr, close, endPart: (part, leave) => endProviderPart(child, part, leave) }
+    return { client, watch, newWatch, info, signal: lifetime.signal, exited, stderr: () => stderr, close, endPart: (part, leave, owner) => endProviderPart(child, part, leave, owner) }
   } catch (error) {
     // Nothing else can reach a server this start couldn't end; what the start reports is why it failed.
     await close().catch(() => input.unclosed?.(close))

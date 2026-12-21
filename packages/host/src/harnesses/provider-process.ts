@@ -4,6 +4,7 @@ import { closeHostChild } from "../base/host-command.js"
 import type { ChildProcess, ChildProcessWithoutNullStreams, SpawnOptions } from "node:child_process"
 import type { EventEmitter } from "node:events"
 import { statSync } from "node:fs"
+import { startedFor } from "../base/command-groups.js"
 import { noteBeforeEnd, spawnFollowed, type FollowedAs } from "../base/followed-child.js"
 import { hostWarn } from "../base/host-log.js"
 import { hostStopping } from "../base/host-stopping.js"
@@ -42,7 +43,8 @@ type ProviderSpawnOptions = Omit<SpawnOptions, "stdio" | "cwd"> & { cwd?: string
  * fails the same way for each of them, naming the folder, a long-lived
  * process is recorded for reaping from the moment it exists, and what it
  * leaves behind when it exits is ended: its pipes, its process group, and
- * the groups its commands and MCP servers lead (`ProviderGroups`).
+ * the groups its commands and MCP servers lead (`ProviderGroups`), but for a
+ * server its Thread's agent left running (`LeftServers`).
  */
 export function spawnProviderProcess(
   command: string,
@@ -52,7 +54,7 @@ export function spawnProviderProcess(
 ): ChildProcessWithoutNullStreams {
   if (options.cwd !== undefined && !workingDirectoryExists(options.cwd))
     throw new MissingWorkingDirectoryError(options.cwd)
-  const child = spawnFollowed(command, args, options, tracked)
+  const child = spawnFollowed(command, args, options, tracked, startedFor(options.env))
   watchMemoryKill(child)
   return child
 }

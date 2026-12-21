@@ -443,7 +443,8 @@ class SharedPasses<T> {
  */
 /** A Worktree Thread's running app ends with its worktree: its processes stop before the folder goes, and its data after. */
 interface ThreadEnvironmentEnd {
-  stop(thread: ThreadId): Promise<void>
+  /** `path`: the worktree that goes, where a server an agent left running may work. */
+  stop(thread: ThreadId, path: string): Promise<void>
   /** Runs the recipe's cleanup in the worktree, while it's still there under its own name. */
   cleanup?(thread: ThreadId, path: string): Promise<void>
   discard(thread: ThreadId, path: string): Promise<void>
@@ -2580,7 +2581,7 @@ export class ThreadWorktreeService {
       if (stayed.length) throw new Error(inUseBy(checkout, stayed))
     }
     if (attached && !retirement) {
-      await this.environment?.stop(attached.thread)
+      await this.environment?.stop(attached.thread, checkout)
       if (await present(checkout)) await this.environment?.cleanup?.(attached.thread, checkout)
     }
     for (const worktree of together) {

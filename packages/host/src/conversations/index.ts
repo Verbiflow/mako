@@ -841,6 +841,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       checksUnderWay: (conversation) => deps.checksUnderWay?.(conversation) ?? Promise.resolve([]),
       deviceWork: (conversation) => deps.deviceWork?.(conversation) ?? [],
       waitRuns: () => workspaces.waitRuns ?? undefined,
+      ...(workspaces.keptServers && { leftServers: workspaces.keptServers }),
       ...(deps.deviceCall && { deviceCall: deps.deviceCall }),
       ...(deps.commandAsk && { commandAsk: deps.commandAsk }),
       changedFiles: async (child, cwd) => {
@@ -1604,7 +1605,10 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     const selected = tuning && await profiles.resolveLaunch(session.harness, session.cwd, tuning)
     return live.review(id, ReviewTargetSchema.parse(target), selected)
   })
-  methods.handle("mako:live-close", (id: string) => live.close(id))
+  methods.handle("mako:live-close", (id: string) => {
+    conversations.agents?.closed(id)
+    return live.close(id)
+  })
   methods.handle("mako:live-prewarm", (id: string) => live.prewarm(id))
   /**
    * Where no person's Mac starts cloud conversations (a cloud machine, the fixture desk): nothing is made ahead. On a

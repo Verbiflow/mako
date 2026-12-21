@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { OpenCodeEvent } from "@opencode/client"
 import { z } from "zod"
+import { startedFor } from "../../base/command-groups.js"
 import { PROVIDER_MARK } from "../../base/host-environment.js"
 import { environmentForExecutable } from "../../base/executable.js"
 import { hostWarn } from "../../base/host-log.js"
@@ -353,6 +354,7 @@ export class OpenCodePool {
     const exited = new Promise<OpenCodeLeaseEnd>((resolve) => { end = resolve })
     void api.exited.then(end)
     let left: Promise<void> | undefined
+    const owner = startedFor(input.conversation.env)
     const leave = (reason?: string) => left ??= (async () => {
       // From here its plugin answers nothing for the folder: a turn still running can't call a tool or reach its model.
       host.release(folder)
@@ -364,7 +366,7 @@ export class OpenCodePool {
           await Promise.all([...added].map((name) => api.client.mcp.remove({ server: name, location }, { signal }).catch(() => {})))
           // The folder's own MCP servers would stay for as long as the server runs for others.
           await api.client.debug.location.evict({ location }, { signal }).catch(() => {})
-        })
+        }, owner)
       }
       watch.dispose()
       ended.abort(new Error("The conversation left its OpenCode server"))
