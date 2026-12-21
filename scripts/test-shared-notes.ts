@@ -1,10 +1,11 @@
 import assert from "node:assert/strict"
 import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
-import { tmpdir } from "node:os"
+import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import type { AgentsReportInput, AgentsStartInput } from "@mako/host/contracts/agent-tools"
 import { agentWords, fromAgent, YOUR_LEAD } from "@mako/host/contracts/children"
-import { noteLine, notesForBrief, notesSince, parseSharedNotes, SHARED_HEAD, SHARED_NOTE_CHARS, sharedBlock, siblingLines, withoutShared, withSharedNotes, type SharedNote } from "@mako/host/contracts/shared-notes"
+import { noteLine, notesForBrief, notesSince, parseSharedNotes, personLines, SHARED_HEAD, SHARED_NOTE_CHARS, sharedBlock, siblingLines, withoutShared, withSharedNotes, type SharedNote } from "@mako/host/contracts/shared-notes"
+import { briefGaps } from "@mako/host/conversations/brief-gaps"
 import { AgentsWorld, type Script } from "./lib/agents-world.ts"
 
 /*
@@ -41,6 +42,20 @@ const mates = siblingLines([{ name: "far", about: "Draw icons", touches: ["src/i
 assert.match(mates[1]!, /^- fin:near \(branch near\): Port the router Edits packages\/router$/)
 assert.equal(mates.at(-1), "and 3 more: agents_list scope shiver")
 
+// The person's own message goes with a brief that doesn't quote it, never whole when it's long.
+assert.deepEqual(personLines("Keep the old routes, please", "The person: \"keep the old routes, please\". Port the router."), [])
+assert.deepEqual(personLines(undefined, "Port the router."), [])
+assert.match(personLines("Keep the old\nroutes", "Port the router.")[0]!, /: "Keep the old routes"$/)
+assert.ok(personLines("why ".repeat(2_000), "Port the router.")[0]!.length < 1_700)
+
+// What a taken brief lacks: only what a host can see, and never for a Fin that only reads.
+const asked = (more: Partial<AgentsStartInput> = {}): AgentsStartInput => ({ brief: { objective: "Port the router" }, clientKey: "k", ...more })
+assert.equal(briefGaps(asked(), ["api"]), undefined, "one that writes nothing lacks nothing")
+assert.equal(briefGaps(asked({ workspace: { branch: "x" }, role: "reviewer" }), ["api"]), undefined)
+assert.equal(briefGaps(asked({ touches: ["src"], brief: { objective: "Port it", doneWhen: ["tests pass"] } }), ["api"]), undefined)
+assert.match(briefGaps(asked({ workspace: { branch: "x" } }), ["api"])!, /no doneWhen.*no touches.*fin:api/)
+assert.match(briefGaps(asked({ brief: { objective: `Read ${homedir()}/notes/plan.md, then port it` } }), [], "device:Studio")!, /runs on device:Studio, where .*\/notes\/plan\.md isn't there/)
+
 // The card of the brief shows what the lead wrote.
 const block = sharedBlock(["- one", "", "- two\nlines"])
 assert.equal(block, `${SHARED_HEAD}\n- one\n- two lines`)
@@ -50,6 +65,8 @@ const root = mkdtempSync(join(tmpdir(), "mako-shared-notes-"))
 try {
   const reports = new Map<string, AgentsReportInput[]>()
   const script: Script = async (turn) => {
+    if (turn.text.includes("Port the icons, but keep the old names.") && turn.conversation === lead.conversation)
+      await world.agents.start(turn.caller, { brief: { objective: "Port the icons" }, harness: "codex", name: "from-person", clientKey: "from-person", cwd: world.root, workspace: { branch: "icons" } }).then((answer) => assert.ok("gaps" in answer && /no doneWhen/.test(answer.gaps ?? ""), JSON.stringify(answer)))
     const mine = [...reports].find(([objective]) => turn.text.includes(objective))
     if (mine) for (const report of mine[1].splice(0)) assert.ok(!("refused" in await world.agents.report(world.caller(turn.conversation), report)))
     return "ok"
@@ -117,6 +134,12 @@ try {
   assert.ok(!("refused" in await world.agents.send(lead.caller, { to: "fin:fourth", text: "Use red.", clientKey: "s3" })))
   await heardTimes(fourth.conversation, 3)
   assert.ok(!heard(fourth.conversation).at(-1)!.includes(said), "and not again")
+
+  // The person's words reach a Fin whose lead only paraphrased them, and the start names what the brief lacks.
+  world.say(lead.conversation, "Port the icons, but keep the old names.")
+  const started = () => world.prompts.find((prompt) => prompt.text.includes("You're fin:from-person"))
+  for (const until = Date.now() + 10_000; !started(); await new Promise((done) => setTimeout(done, 10))) assert.ok(Date.now() < until, "the Fin started")
+  assert.match(started()!.text, /What the person wrote to your lead, .*: "Port the icons, but keep the old names\."/)
 
   // A move takes the file along, as it does an Apex's plan.
   const carriedNotes = world.apexes.carriedNotes(thread)!

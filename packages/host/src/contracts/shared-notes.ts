@@ -161,6 +161,16 @@ function within(notes: readonly SharedNote[], limit: number): string[] {
   return lines
 }
 
+/** The most of the person's message a brief carries: past it, the Fin reads it at its source. */
+const PERSON_CHARS = 1_500
+
+/** The person's message a Fin came from, unless its brief quotes it: a lead's paraphrase is where requirements went missing. */
+export function personLines(said: string | undefined, brief: string): string[] {
+  const words = said && sameKey(said)
+  if (!said || !words || sameKey(brief).includes(words.slice(0, 200))) return []
+  return [`- What the person wrote to your lead, which this came from (your part of it is the brief above): "${shorter(said, PERSON_CHARS)}"`]
+}
+
 /** Another Fin of the same lead, as a new one is told of it. */
 export interface SiblingFacts {
   name: string

@@ -231,9 +231,11 @@ import { TurnWaits } from "./turn-waits.js"
 import { SHIVER_STEPS_MAX, SHIVER_WAIT, shiverWaitNote, shiverWaitSeconds, turnWaitItemKey, turnWaitItemWords, turnWaitDescription, turnWaitLine, turnWaitMovedNote, type ShiverFin, type TurnWait, type TurnWaitItem, type TurnWaitLine } from "../contracts/turn-waits.js"
 import { AFTER_WAIT, type TurnWaitInput, type TurnWaitResult } from "../contracts/thread-tools.js"
 import { AgentPlaces, placeName, type AwayRefused, type NoticePost, type OutboxNotice, type PlacedAsk, type PlaceLink, type ResolvedPlace, type TreeAccount } from "./agent-places.js"
+import { ownWords } from "../contracts/own-words.js"
+import { briefGaps } from "./brief-gaps.js"
 import { PeersSaid } from "./peers-said.js"
 import { LeadNotes, notesOfReport, notesOfStart, resultLine } from "./lead-notes.js"
-import { noteLine as sharedLine, notesForBrief, notesSince, sharedBlock, SHARED_CHARS, siblingLines, type SiblingFacts } from "../contracts/shared-notes.js"
+import { noteLine as sharedLine, notesForBrief, notesSince, personLines, sharedBlock, SHARED_CHARS, siblingLines, type SiblingFacts } from "../contracts/shared-notes.js"
 import { baseBranch, checkedFinSource, type FinSourceStart } from "./fin-source.js"
 import { CommittedFinSourceSchema, type CommittedFinSource } from "../contracts/fin-source.js"
 import { CloudFinFolderSchema, CloudFinStartSchema, cloudFinInputSha256, cloudFinThread, type CloudFinAnswer, type CloudFinPlace, type CloudFinPlaced, type CloudFinStart } from "@mako/protocol/cloud-fins"
@@ -750,6 +752,8 @@ export interface Apex {
   conversation?: string
   source?: CommittedFinSource
   sourceRoot?: string
+  /** The person's message the turn that starts a Fin answers, kept with a start that waits (`saidFor`). */
+  said?: string
   /**
    * It runs on another device and calls for the Fins it placed here (`ApexCaller`): its device, its conversation there,
    * its access as this device bounds it, and the person's message its turn answers.
@@ -824,6 +828,7 @@ const QueuedByApexSchema = z.lazy(() => z.object({
   conversation: z.string().optional(),
   source: CommittedFinSourceSchema.optional(),
   sourceRoot: z.string().optional(),
+  said: z.string().optional(),
   away: z.object({ device: z.string(), conversation: z.string().optional(), access: z.enum(ACCESS_TIER_NAMES), forwards: z.string().optional(), records: z.literal(true).optional(), rules: PlacedRulesSchema.optional(), shared: z.string().optional() }).optional(),
 }))
 const QueuedStartSchema = z.object({
@@ -2279,6 +2284,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       return [{ name: edge.name, about: firstLine(edge.asked.brief.objective), ...(branch && { branch }), ...(edge.asked.touches && { touches: edge.asked.touches }), ...(report && { result: resultLine(report) }) }]
     })
     return sharedBlock([
+      ...personLines(apex.said, about),
       ...siblingLines(siblings, about, input.touches),
       ...(notes ? notesForBrief(notes.read(apex.thread), about, here ? notes.path(apex.thread) : undefined) : []),
     ])
@@ -2730,8 +2736,24 @@ export class Agents implements AgentOperations, ConversationChildren {
     record.requires = input.requires
     if (input.touches?.length) record.touches = input.touches
     if (input.workspace?.branch) record.branch = input.workspace.branch
-    record.answer = this.admit(apex, input, record).finally(() => this.retire(record))
+    const said = this.saidFor(apex)
+    if (said) apex.said = said
+    record.answer = this.admit(apex, input, record).then((answer) => this.withGaps(apex, input, answer)).finally(() => this.retire(record))
     return record.answer
+  }
+
+  /** What the person wrote that this turn of the lead's answers: a brief that paraphrases it loses what they asked for. */
+  private saidFor(apex: Apex): string | undefined {
+    const requests = apex.conversation && !apex.away ? this.deps.live.held(apex.conversation)?.requests ?? [] : []
+    const asked = requests.find((request) => request.status === "dispatching" && (!request.actor || request.actor.kind === "person"))
+    return asked && (ownWords(asked).trim() || undefined)
+  }
+
+  private withGaps(apex: Apex, input: AgentsStartInput, answer: AgentsStartResult): AgentsStartResult {
+    if ("refused" in answer || answer.deduped || apex.away) return answer
+    const beside = input.workspace || input.touches?.length ? this.store()!.edges().children(apex.thread).filter((edge) => edge.child !== answer.child && (edge.asked.workspace || edge.asked.touches?.length) && this.stateOf(edge).kind === "working").map((edge) => edge.name) : []
+    const gaps = briefGaps(input, beside, answer.place)
+    return gaps ? { ...answer, gaps } : answer
   }
 
   /** A start's record, in place before its first await (`starts`). */
@@ -4646,7 +4668,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       // An Apex on another device sends the person's words with its call: their message is in its conversation there.
       const asked = apex.away ? (apex.away.forwards === undefined ? undefined : { text: apex.away.forwards, attachments: [] }) : this.personsMessage(apex)
       if (!asked) return this.refuse(op, "unavailable", "No message from the person is in this Thread to pass on: send your own words as text instead.")
-      text = `${passedOn(YOUR_LEAD)}\n${asked.text}${own ? `\n\n${PASSED_ON_NOTE}\n${own}` : ""}`
+      text = `${passedOn(YOUR_LEAD)}\n${"id" in asked ? ownWords(asked) : asked.text}${own ? `\n\n${PASSED_ON_NOTE}\n${own}` : ""}`
       attachments = asked.attachments
       passedOnGrants = "id" in asked ? heldReferences([asked]).map((reference) => reference.ref) : []
     } else {
@@ -4690,7 +4712,7 @@ export class Agents implements AgentOperations, ConversationChildren {
     if (input.note?.trim()) this.deps.notes?.add(edge.parent, [{ kind: "everyone", at: this.now(), by: "lead", text: input.note }])
     // The person's words are theirs alone: what Mako adds goes beneath the lead's.
     const news = input.text?.trim() ? this.notesNews(edge, input.text) : ""
-    const { answer: sent, epoch } = await this.touchPlaced<AgentsSent>(apex, edge, "mako:agents-send", { ...input, ...(news && { text: `${input.text}\n\n${news}` }), to: edge.child }, "deliver a message", asked?.text)
+    const { answer: sent, epoch } = await this.touchPlaced<AgentsSent>(apex, edge, "mako:agents-send", { ...input, ...(news && { text: `${input.text}\n\n${news}` }), to: edge.child }, "deliver a message", asked && ownWords(asked))
     if ("refused" in sent) {
       // No answer came, so whether it reached its Fin isn't known: it counts as at work until its device says.
       if (sent.lost) {

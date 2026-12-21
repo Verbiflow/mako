@@ -128,6 +128,8 @@ export interface AgentsStarted {
   /** What it runs on, in words, and the choice passed over for one its harness no longer lists, or its harness at its limit. */
   runsOn?: string
   note?: string
+  /** What its brief lacks that has cost work before (`briefGaps`): it started all the same. */
+  gaps?: string
   /** Its Apex's harness was at its limit (until `until`), so it started on the person's next harness; `instead` is another account of that harness with room. */
   limited?: { harness: string; until?: number; instead?: string }
   /** Where it went instead, and why, as its row says it (`movedLine`). */
@@ -1025,7 +1027,7 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
       name: "agents_start",
       description: START,
       fields: {
-        brief: "objective (what and why, with all it needs), doneWhen (the checks that say it's done), boundaries (what not to touch), output (what its report carries), packet (goal, decisions, rejected alternatives, patterns, sourceRef: inherited by its own Fins).",
+        brief: `All it knows of this work. Always: objective (what and why, the person's own words where they set the requirement) and doneWhen (the checks that say it's done). When it applies, in objective: where things stand (base commit, PR, what landed or is about to), inputs by path, traps of the environment, and which ${FIN_WORD} owns what it meets. boundaries: what not to touch, and the person's standing rules for the work. packet: goal, decisions, rejected alternatives, patterns, sourceRef (inherited by its own ${FIN_WORD}s). output: what its report carries. Name files, commits and Threads, don't paste them. Mako adds the person's message, your other ${FIN_WORD}s and the shared notes.`,
         name: `Short, unique among your ${FIN_WORD}s.`,
         harness: "A harness id: claude, codex, cursor, grok, opencode, devin or antigravity. Absent: yours. One at its limit is refused, naming what has room.",
         model: "Only from the person's words or a rule, by id or name (\"opus 5.5\"). Absent: their default there.",
@@ -1209,14 +1211,14 @@ export const AGENT_TOOLS: readonly AgentToolDefinition[] = [
       name: "agents_send",
       description: [
         `Message a ${FIN_WORD} (fin:<name>), ${APEX_WORD} (apex:<name>) or named Thread (thread:<handle>).`,
-        `For a ${FIN_WORD} pass text or forward: true for the person's message. Use deliver to redirect current work.`,
+        `For your ${FIN_WORD} pass text or forward: true for the person's message. Use deliver to redirect current work. Another ${FIN_WORD} of your lead takes it as information, on any device.`,
         "For others choose kind. Delivery can wait for the device or turn. Never resend.",
         `Send everything once. No status checks, thanks, acknowledgments or replies to answers. Limit 3 per hour and 12 per day per ${APEX_WORD}, 3 ${APEX_WORD}es per task.`,
       ].join(" "),
       fields: {
         to: `fin:<name> or a ${FIN_WORD}'s Thread ID; apex:<name or handle>; thread:<handle>.`,
         forward: `true: pass on the person's message this turn answers, as their words (to a ${FIN_WORD}).`,
-        text: `Your own words: beneath the person's with forward, else the whole message. To an ${APEX_WORD} or a thread:, at most 4,000 characters.`,
+        text: `Your own words: beneath the person's with forward, else the whole message: what changed, why, and what that changes in its work, naming commits and paths instead of pasting. To an ${APEX_WORD} or a thread:, at most 4,000 characters.`,
         deliver: `For a working ${FIN_WORD}: queue (default) after its turn, steer when it changes what it's doing now, interrupt when what it's running is wrong. For an ${APEX_WORD} or a thread:, queue, or steer with why.`,
         kind: `For an ${APEX_WORD} or named Thread, ask (default), a question only it can answer, whose answer wakes you once; handoff, work its description covers and yours doesn't, with everything it needs and the task's reference; fyi, news that changes its work, waking nobody.`,
         re: "The m:… ID of a message this answers later; your turn's reply answers by itself.",
