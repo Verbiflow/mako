@@ -715,7 +715,7 @@ export interface LiveAccess {
     bindingId: string,
     start: () => Promise<LiveSessionState>
   ): Promise<LiveSessionState>
-  driverAttachments(attachments: PromptAttachment[]): Promise<PromptAttachment[]>
+  driverAttachments(attachments: PromptAttachment[]): Promise<{ files: PromptAttachment[]; unattached: string[] }>
   /** `key`: the request the attachments were held for ahead of this (`LiveAssets.hold`), whose kept files are taken. */
   retainAttachments(attachments: PromptAttachment[], key?: string): PromptAttachment[]
   /** Keep a request's attachments off this turn, for `retainAttachments` under the same key. */

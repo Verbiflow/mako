@@ -23,6 +23,7 @@ import { HARNESS_TURN } from "../contracts/live-actions.js"
 import { hostLog } from "../base/host-log.js"
 import { stagedCall } from "../base/live-steps.js"
 import { heldSubmission } from "../harnesses/index.js"
+import { unattachedNote } from "./live-assets.js"
 
 export type SteerInput = Extract<LiveActionInput, { kind: "steer" | "steer-queued" }>
 
@@ -411,9 +412,12 @@ export class LiveActions {
         const held = heldSubmission(this.host.dependencies.writeHolds, current.firstWrite?.submitRuns, bindingId, text)
         if (held) await held
         let files = attachments
+        let words = text
         if (attachments.some(file => file.inlineImage)) {
           try {
-            files = await this.host.driverAttachments(attachments)
+            const prepared = await this.host.driverAttachments(attachments)
+            files = prepared.files
+            words = [text, unattachedNote(prepared.unattached)].filter(Boolean).join("\n\n")
           } catch (error) {
             return { kind: "not-accepted", reason: errorMessage({ error }) }
           }
@@ -424,8 +428,8 @@ export class LiveActions {
           steering.steer(bindingId, {
             id: input.id,
             expectedRunId: runId,
-            text,
-            ...displayText !== undefined && displayText !== text && { shown: displayText },
+            text: words,
+            ...(displayText ?? text) !== words && { shown: displayText ?? text },
             attachments: files,
           }))
         // Refused by the harness's own turn, the queued message goes first once that turn ends.

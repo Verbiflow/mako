@@ -10,7 +10,7 @@ import { foldedSeparator, JOINED_CHARS, JOINED_MAX, type FoldedBy, type LiveRequ
 import { fromAnotherThread } from "../contracts/children.js"
 import { isMakoNote } from "../contracts/thread-identity.js"
 import { captureDispatchOrigin } from "./dispatch-origin.js"
-import { promptFingerprint } from "./live-assets.js"
+import { promptFingerprint, unattachedNote } from "./live-assets.js"
 import { retireQuestionsForInput } from "../contracts/live-questions.js"
 import { nativePromptReference } from "../contracts/native-prompt-identity.js"
 import { advancePromptDelivery, type PromptDelivery, type PromptDeliveryEvidence } from "../contracts/prompt-delivery.js"
@@ -740,10 +740,11 @@ export class LiveDispatch {
         // holds or reports, waits for it here, as it is worded and before it is admitted.
         const held = driver.firstWrite?.submitRuns?.(text) ? checkpoints.beforeSubmission(resident, request.id) : undefined
         if (held) await timing.wait("submission", () => stagedWait(resident.snapshot.session.id, "held submission", () => held))
-        const attachments = request.attachments.some(file => file.inlineImage)
+        const { files: attachments, unattached } = request.attachments.some(file => file.inlineImage)
           ? await timing.wait("attachments", () => preparePromptAsync(dispatch, () => this.access.driverAttachments(request.attachments)))
-          : request.attachments
-        return stagedCall(resident.snapshot.session.id, "driver.prompt", () => driver.prompt(active, text, attachments, request.tuning, dispatch))
+          : { files: request.attachments, unattached: [] }
+        const sent = [text, unattachedNote(unattached)].filter(Boolean).join("\n\n")
+        return stagedCall(resident.snapshot.session.id, "driver.prompt", () => driver.prompt(active, sent, attachments, request.tuning, dispatch))
       })
       .finally(() => timing.done())
       .catch(async (error) => {

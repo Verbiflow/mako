@@ -105,6 +105,13 @@ function sourceUnreadable(path: string): string | undefined {
   }
 }
 
+/** The line naming the pictures a message couldn't carry, and why. */
+export function unattachedNote(unattached: readonly string[]): string {
+  if (!unattached.length) return ""
+  const them = unattached.length === 1 ? "it" : "them"
+  return `[mako · Couldn't be attached: ${unattached.join("; ")}. Ask for ${them} again if you need ${them}.]`
+}
+
 /** Work `LiveAssets` did on a file, for a test that counts it: `sync` is anything done on the caller's own turn. */
 export interface AssetWork {
   kind: "hash" | "clone" | "write" | "reuse" | "sync"
@@ -146,9 +153,6 @@ function retainedFile(attachment: PromptAttachment, path: string): PromptAttachm
 }
 
 export const storedName = (name: string) => name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-100)
-
-/** The digest a file of the store was kept under (`<sha256>-<name>`), or undefined for one kept under no digest. */
-const keptDigest = (path: string) => /^([0-9a-f]{64})-/.exec(basename(path))?.[1]
 
 /**
  * Write what `data` decodes to into `file`, and answer its SHA-256. Whole pieces of clean base64 decode alone; a
@@ -245,17 +249,16 @@ export class LiveAssets {
     this.held.delete(key)
   }
 
-  /**
-   * Only the exact content this store retained can travel. A journal path alone grants no file access: it must name a
-   * file of this store kept under its digest, which the read checks the bytes against. The name it was kept under may
-   * be another attachment's: a file passed on from the store (the person's screenshot, named in a Fin's `files`) is
-   * kept where it is, its name now its file's.
-   */
+  /** The hash a file of this store was kept by (`<sha256>-<name>`, whatever the attachment's name is now). */
+  private keptDigest(path: string): string | undefined {
+    return path === join(this.root, basename(path)) ? /^([0-9a-f]{64})-/.exec(basename(path))?.[1] : undefined
+  }
+
+  /** Only the exact content this store retained can travel. A journal path alone grants no file access. */
   async openRetained(attachment: PromptAttachment, held?: FileHandle) {
     const { path } = attachment
-    if (!path) return undefined
-    const digest = keptDigest(path)
-    if (!digest || path !== join(this.root, basename(path))) return undefined
+    const digest = path && this.keptDigest(path)
+    if (!path || !digest) return undefined
     if (!(await lstat(this.root)).isDirectory()) return undefined
     const named = await lstat(path)
     if (!named.isFile()) return undefined
@@ -286,9 +289,10 @@ export class LiveAssets {
     }
   }
 
-  /** A move may have brought larger images than an ordinary prompt. Apply the same limits on the way out. */
-  async forDriver(attachments: PromptAttachment[]): Promise<PromptAttachment[]> {
+  /** A move may have brought larger images than an ordinary prompt: the same limits apply on the way out. One that can't go is named in `unattached`. */
+  async forDriver(attachments: PromptAttachment[]): Promise<{ files: PromptAttachment[]; unattached: string[] }> {
     const files: PromptAttachment[] = []
+    const unattached: string[] = []
     let left = MOVE_INPUT_BYTES
     for (const file of attachments) {
       if (!file.inlineImage || file.data !== undefined) {
@@ -296,13 +300,18 @@ export class LiveAssets {
         continue
       }
       const bytes = await this.readRetained(file, Math.min(CARRIED_FILE_BYTES, Math.floor(left / 4) * 3)).catch(() => undefined)
-      if (!Buffer.isBuffer(bytes)) throw new Error("The saved image is unavailable or changed. Attach it again.")
+      if (!Buffer.isBuffer(bytes)) {
+        const why = bytes === "too-large" ? "over what one message carries" : "its saved copy changed or is gone"
+        hostWarn("live", "a picture was left out of a message", { name: file.name, why })
+        unattached.push(`${file.name} (${why})`)
+        continue
+      }
       const data = bytes.toString("base64")
       left -= data.length
       const { name, mimeType, size, path } = file
       files.push({ name, mimeType, size, path, data })
     }
-    return files
+    return { files, unattached }
   }
 
   private async keep(attachment: PromptAttachment): Promise<string | undefined> {
@@ -310,8 +319,7 @@ export class LiveAssets {
       return (await this.receiver()).retain(attachment.upload, attachment.size, join(this.root, `${attachment.upload}-${storedName(attachment.name)}`))
     if (attachment.data !== undefined) return this.keepInline(attachment.name, attachment.data)
     if (!attachment.path) return undefined
-    // A file the store kept by its digest stays where it is; any other is copied in under its own.
-    if (this.owns(attachment.path) && keptDigest(attachment.path) && attachment.path === join(this.root, basename(attachment.path))) return attachment.path
+    if (this.keptDigest(attachment.path)) return attachment.path
     return this.keepFile(attachment.name, attachment.path)
   }
 

@@ -59,13 +59,14 @@ try {
     assert.equal(inline.data, undefined)
     const [image] = assets.retainPrompt([{ name: "tiny.png", mimeType: "image/png", data }])
     assert.ok(image?.inlineImage && image.path && !image.data)
-    assert.equal((await assets.forDriver([image]))[0]?.data, data)
+    assert.equal((await assets.forDriver([image])).files[0]?.data, data)
     assert.equal(image.data, undefined, "only the harness call has bytes")
     writeFileSync(image.path, "tampered")
-    await assert.rejects(assets.forDriver([image]), /unavailable or changed/)
-    await assert.rejects(assets.forDriver([{ ...image, path: input.path }]), /unavailable or changed/)
+    const changed = { files: [], unattached: ["tiny.png (its saved copy changed or is gone)"] }
+    assert.deepEqual(await assets.forDriver([image]), changed, "a changed picture is left out and named, never sent")
+    assert.deepEqual(await assets.forDriver([{ ...image, path: input.path }]), changed, "a path outside the store sends nothing")
     const old = { ...input, data }
-    assert.deepEqual(await assets.forDriver([old]), [old], "legacy inline rows need no file read")
+    assert.deepEqual(await assets.forDriver([old]), { files: [old], unattached: [] }, "legacy inline rows need no file read")
     assert.equal(readFileSync(inline.path, "utf8"), "supplied")
   })
   const other = new LiveAssets(join(store, "other"))

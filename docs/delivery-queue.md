@@ -105,7 +105,11 @@ Neither side accepts a remote path as a source. An edit can keep an existing att
 File chips refer to their attachment number until the owner
 retains the bytes and fills in its own path. The owner fingerprints the original input before replacing it. Only
 the retained reference goes into new remote requests, transfers and steer receipts. An optional `inlineImage`
-flag tells the owner to restore a small inline image for the harness call. A separately transferred file
+flag tells the owner to restore a small inline image for the harness call, read back from any file of its store kept
+under a digest (`<sha256>-<name>`) and checked against it, whatever name the attachment now has: the person's
+screenshot named in a Fin's `files` is such a file, kept where it is. A picture whose saved copy changed, is gone or is
+over what's left is left out of the call and named in one line beneath the words (`unattachedNote`); the rest of the
+message goes, so a Fin whose brief carried it still starts. A separately transferred file
 reaches the harness by its retained path just like a file staged on that computer. Older readers can ignore the flag and
 still see the file, and old rows that already carry bytes still work. A transfer can also keep the original
 prompt digest for duplicate checks after reconnecting. Both additions are optional on existing records.
