@@ -684,14 +684,13 @@ try {
     const unlisten = profiles.onProfile(event => { if (event.profile.id === id) published.push(event.profile.models[0]?.id ?? "none") })
     try {
       const oldRequest = profiles.get(id, true, workspace("one"))
-      const obsoleteRejected = assert.rejects(oldRequest, /superseded/)
       await until(() => calls === 1)
       const refresh = profiles.refresh(id)
       await until(() => calls === 2)
       assert.equal(displaySignals[0]!.aborted, true, `${family}: refresh cancels the obsolete display owner`)
       assert.equal(displaySignals[1]!.aborted, false, `${family}: refresh cannot cancel its replacement`)
       oldGate.resolve(obsolete)
-      await obsoleteRejected
+      await settle()
       // A normal consumer joins the replacement or reads its completed cache.
       // A second forced refresh is allowed to start another query if realpath
       // finishes after the first one, so it cannot prove single publication.
@@ -701,13 +700,14 @@ try {
       latestGate.resolve(newest)
       await refresh
       assert.equal((await joined).models[0]!.id, "new-runtime")
+      // Whoever waited on the replaced discovery is answered by its replacement, never by the obsolete result.
+      assert.equal((await oldRequest).models[0]!.id, "new-runtime", `${family}: a replaced discovery's caller takes the replacement's answer`)
       assert.equal(calls, 2, `${family}: a consumer joins discovery or reads its completed cache`)
       assert.deepEqual(published, ["new-runtime"], `${family}: obsolete results cannot publish`)
       published.length = 0
       assert.equal((await profiles.forSend(id, workspace("one"))).models[0]!.id, "new-runtime")
       accountScope = "send"
       const oldSend = profiles.forSend(id, workspace("one"))
-      const oldSendRejected = assert.rejects(oldSend, /superseded/)
       await until(() => sendCalls === 1)
       await profiles.refresh(id)
       assert.equal(sendSignals[0]!.aborted, true, `${family}: refresh cancels obsolete send discovery`)
@@ -717,13 +717,14 @@ try {
       await until(() => sendCalls === 2)
       assert.equal(sendSignals[1]!.aborted, false, `${family}: a new send receives a live owner`)
       oldSendGate.resolve(obsolete)
-      await oldSendRejected
+      await settle()
       const joinedSend = profiles.forSend(id, workspace("one"))
       await settle()
       assert.equal(sendCalls, 2, `${family}: stale send discovery cannot delete its replacement`)
       latestSendGate.resolve(newest)
       assert.equal((await newSend).models[0]!.id, "new-runtime")
       assert.equal((await joinedSend).models[0]!.id, "new-runtime")
+      assert.equal((await oldSend).models[0]!.id, "new-runtime", `${family}: a replaced send discovery's caller takes the replacement's answer`)
     } finally {
       unlisten()
       unregister()

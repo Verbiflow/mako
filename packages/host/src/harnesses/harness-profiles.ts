@@ -104,6 +104,15 @@ export const FAILED_DISCOVERY_TTL_MS = 5_000
 export const FAILED_DISCOVERY_MAX_MS = 10 * 60_000
 /** A person's ask (the picker opening) within this of the folder's last discovery is answered by it. */
 export const ASKED_AGAIN_MS = 60_000
+/** How many discoveries in a row a caller follows when a refresh replaces each while it waits. */
+const FOLLOWED_REFRESHES = 3
+
+/** A discovery a refresh replaced while it ran: whoever waited on it asks again. */
+class DiscoverySuperseded extends Error {
+  constructor() {
+    super("Provider discovery was superseded by a runtime refresh. Retry with the current runtime.")
+  }
+}
 
 /**
  * `display` and `send` answer from what is held and refresh behind it when it is due; `asked` is a person asking
@@ -226,7 +235,7 @@ export class HarnessProfiles {
    * with nothing held waits for its discovery. `force` is a person asking: it discovers and answers with that.
    */
   get(harness: string, force = false, cwd?: string): Promise<HarnessProfile> {
-    return this.loadProfile(harness, cwd, force ? "asked" : "display")
+    return this.following(() => this.loadProfile(harness, cwd, force ? "asked" : "display"))
   }
 
   /** Every provider, resolved. Hosts that filter on availability wait for a harness with nothing held. */
@@ -258,7 +267,21 @@ export class HarnessProfiles {
 
   /** Sending validates the selection against what is held; discovery is not a per-turn tax. */
   forSend(harness: string, cwd?: string): Promise<HarnessProfile> {
-    return this.loadProfile(harness, cwd, "send")
+    return this.following(() => this.loadProfile(harness, cwd, "send"))
+  }
+
+  /**
+   * `read`, asked again when a refresh replaced the discovery it waited on. A failed discovery asks for the sign-in,
+   * and Cursor's first check refreshes the profile: signed out, its picker failed instead of saying why.
+   */
+  private async following(read: () => Promise<HarnessProfile>): Promise<HarnessProfile> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await read()
+      } catch (error) {
+        if (!(error instanceof DiscoverySuperseded) || attempt >= FOLLOWED_REFRESHES) throw error
+      }
+    }
   }
 
   /**
@@ -277,7 +300,7 @@ export class HarnessProfiles {
     const prefix = `${harness}:`
     this.revisions.set(harness, this.revision(harness) + 1)
     for (const [owner, entry] of this.discoveryOwners)
-      if (entry.provider === harness) owner.abort(new Error("Provider discovery was superseded by a runtime refresh."))
+      if (entry.provider === harness) owner.abort(new DiscoverySuperseded())
     for (const key of this.loading.keys()) if (key.startsWith(prefix)) this.loading.delete(key)
     for (const key of this.launching.keys()) if (key.startsWith(prefix)) this.launching.delete(key)
     for (const [account, held] of this.catalogs)
@@ -427,8 +450,7 @@ export class HarnessProfiles {
 
   private assertRevision(harness: string, revision: number): void {
     this.assertDiscoveryAdmission()
-    if (this.revision(harness) !== revision)
-      throw new Error("Provider discovery was superseded by a runtime refresh. Retry with the current runtime.")
+    if (this.revision(harness) !== revision) throw new DiscoverySuperseded()
   }
 
   private async scopeOf(loader: ProviderProfileLoader, cwd: string | undefined, revision: number): Promise<ProfileScope> {
