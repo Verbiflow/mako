@@ -204,11 +204,38 @@ async function checkWindow() {
   await evaluate(`window.dispatchEvent(new CustomEvent('mako:compose', {detail:{text:'Review '}}))`)
   await until(`document.querySelector('.composer-input').value === 'Review ' && Boolean(document.querySelector('nav[aria-label="Previous prompts"]'))`)
   await evaluate(`document.fonts.ready.then(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))`)
-  await click('nav[aria-label="Previous prompts"] button')
-  await until(`document.querySelector('nav .overlay-panel button') !== null`)
-  assert.equal(await evaluate(`document.querySelectorAll('nav .overlay-panel button').length`), 4)
-  await click('nav .overlay-panel button')
-  await until(`document.querySelector('.scroll-fade-scroller').scrollTop < 30`)
+  // The rail's card opens level with its tick, and the pointer, on its way from the tick to the card's Copy, crosses the
+  // tick above without the card following it or closing. The card of a short conversation had opened far above its
+  // tick, and the way there switched it to each tick crossed and then closed it as the pointer left the rail.
+  const mouse = (x, y) => page.debugger.sendCommand("Input.dispatchMouseEvent", { type: "mouseMoved", x, y })
+  const tickAt = (row) => evaluate(`(() => { const r = document.querySelector('nav [data-row="${row}"]').getBoundingClientRect(); return {x: Math.round(r.right - 17), y: Math.round(r.top + r.height / 2), pitch: r.height}; })()`)
+  const cardSays = `document.querySelector('[data-navigator-flyout]')?.getAttribute('aria-label') ?? null`
+  const lastRow = await evaluate(`document.querySelectorAll('nav [data-navigator-tick]').length - 1`)
+  const tick = await tickAt(lastRow)
+  await mouse(tick.x + 20, tick.y)
+  await mouse(tick.x, tick.y)
+  // Level with it from the frame it shows, not slid there: it is visible as soon as it has a height.
+  await until(`Boolean(document.querySelector('[data-navigator-flyout]')?.offsetHeight) && getComputedStyle(document.querySelector('[data-navigator-flyout]')).visibility === 'visible'`)
+  const level = await evaluate(`(() => { const card = document.querySelector('[data-navigator-flyout]').getBoundingClientRect(); return card.top + card.height / 2; })()`)
+  assert.ok(Math.abs(level - tick.y) < 2, `the card opens level with its tick: its middle at ${level}, the tick at ${tick.y}`)
+  const opened = await evaluate(cardSays)
+  const copyAt = await evaluate(`(() => { const r = document.querySelector('[data-navigator-flyout] [data-copy-question]').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; })()`)
+  const way = [...Array.from({ length: 6 }, (_, step) => ({ x: tick.x - step - 1, y: tick.y - ((step + 1) * tick.pitch * 1.2) / 6 }))]
+  const turn = way.at(-1)
+  for (let step = 1; step <= 12; step += 1) way.push({ x: turn.x + ((copyAt.x - turn.x) * step) / 12, y: turn.y + ((copyAt.y - turn.y) * step) / 12 })
+  const crossed = new Set()
+  for (const point of way) {
+    await mouse(point.x, point.y)
+    crossed.add(await evaluate(`document.elementFromPoint(${point.x}, ${point.y})?.closest('[data-navigator-tick]')?.dataset.row ?? 'card'`))
+      assert.equal(await evaluate(cardSays), opened, `the card stays on its tick's question at ${Math.round(point.x)}, ${Math.round(point.y)}`)
+  }
+  assert.ok(crossed.has(String(lastRow - 1)), `the way to the card crosses the tick above: ${[...crossed]}`)
+  await click('[data-navigator-flyout] [data-copy-question]')
+  await until(`window.copiedText === document.querySelector('[data-navigator-flyout] p')?.textContent`)
+  await capture("navigator-card.png")
+  // A tick's press jumps to its question and closes the card.
+  await click('nav [data-row="0"]')
+  await until(`document.querySelector('.scroll-fade-scroller').scrollTop < 30 && !document.querySelector('[data-navigator-flyout]')`)
   window.setSize(760, 900)
   await until(`document.querySelector('main').getBoundingClientRect().width < 620`)
   assert.equal(await evaluate(`Boolean(document.querySelector('nav[aria-label="Previous prompts"]'))`), true)

@@ -93,7 +93,11 @@ through the same forwarding as its pages (`scripts/test-live-history-transport.t
 The navigator draws a tick per question, and past one row a question (a row is at least 4 px), neighbouring
 questions share a row whose flyout lists them, with the days they span once at its head. Hovering a tick reads its
 question back without moving the view: its first lines, when it was sent, its files, and a Copy of its whole words
-(read from the owner when only the head is held). The arrow keys, Home, End and Page keys move along the ticks, C
+(read from the owner when only the head is held). The flyout opens level with its tick, measured from where the
+centred tick column actually starts, and clamped inside the rail. On its way from a tick to the flyout the pointer
+crosses other ticks: while it moves toward the flyout's near edge (`navigator-aim.ts`), the flyout keeps its row
+unless the pointer rests on another tick for 180 ms, and it outlives the pointer leaving the rail by 200 ms, so a
+person can reach its Copy and its list. The arrow keys, Home, End and Page keys move along the ticks, C
 copies the question under focus and Escape closes the flyout. Clicking a question that isn't loaded reads history
 back to it in one read (`loadLiveHistoryTo`), the tick pulsing while it loads, and lands on it as any jump does; a
 jump closes the flyout, and the question it lands on is outlined for a moment (`data-landed`, a still outline with
