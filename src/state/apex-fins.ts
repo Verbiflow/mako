@@ -2,7 +2,7 @@ import { windowRoutesStore } from "@/state/window-routes"
 import { childGroup, childStateOf } from "@mako/host/contracts/children"
 import { FIN_SESSION_UNAVAILABLE } from "@mako/host/contracts/host-connection"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
-import { FIN_WORD, type AgentsDirected, type AgentsRedirected, type AgentsRedirectInput } from "@mako/host/contracts/agents"
+import { FIN_WORD, type AgentsDirected, type AgentsRedirected, type AgentsRedirectInput, type ThreadParentChange } from "@mako/host/contracts/agents"
 import type { ThreadRef } from "@/lib/types"
 import type { PromptAttachment } from "@mako/host/contracts/providers-acp"
 import { useMemo } from "react"
@@ -12,7 +12,7 @@ import { getMako, hasBridge } from "@/lib/bridge"
 import { personAsks, type PersonAsk } from "@/state/fin-asks"
 import { acp, acpStore, useAcp, type AcpState } from "@/state/acp"
 import { listLive } from "@/state/live-recovery"
-import { finSources, railDerived, remoteFinParent, rosterConversation, threadChildren, type AcpConversation } from "@/state/acp-state"
+import { finSources, railDerived, remoteFinParent, rosterConversation, threadChildren, updateAcpConversation, type AcpConversation } from "@/state/acp-state"
 import { threadAsking, threadRollup } from "@/state/fin-rollup"
 import { createHook, createStore } from "@/state/store"
 import { currentOnScreen } from "@/state/thread-sessions"
@@ -382,4 +382,41 @@ export async function sendDirect(conversation: string, addressee: Addressee, req
     toast.error(`Your message didn't reach ${addressee.name}`, { description: error instanceof Error ? error.message : String(error) })
     return undefined
   }
+}
+
+/** A conversation's or a row's `parent` with this place: itself when it already says it. */
+function placedAs<Value extends { parent?: { thread: string; session: string } }>(value: Value, parent: ThreadParentChange["parent"]): Value {
+  if ((value.parent?.thread ?? null) === (parent?.thread ?? null) && (value.parent?.session ?? null) === (parent?.session ?? null)) return value
+  if (parent) return { ...value, parent }
+  const rest = { ...value }
+  delete rest.parent
+  return rest
+}
+
+/**
+ * Threads came under an Apex or left one (`thread-parents`): where each shows now, at once. Its conversation and its
+ * rows say their Apex, or none, so the list shows it inside the Apex or on its own again; and a Fin view of one that
+ * left that Apex ends, so its way back to the Apex goes and the Thread stays open as one of its own. Nothing else tells
+ * a window: a Fin's own conversation hears nothing of an edge that changed above it.
+ */
+export function applyThreadParents(changes: readonly ThreadParentChange[]): void {
+  const byThread = new Map(changes.map((change) => [change.thread, change.parent]))
+  for (const conversation of Object.values(acpStore.get().conversations)) {
+    const parent = conversation.threadId === undefined ? undefined : byThread.get(conversation.threadId)
+    if (parent === undefined || conversation.elsewhere !== undefined) continue
+    updateAcpConversation(conversation.key, (current) => placedAs(current, parent))
+  }
+  threadsStore.set((state) => {
+    let moved = false
+    const rows = state.threads.map((ref) => {
+      const parent = ref.threadId === undefined ? undefined : byThread.get(ref.threadId)
+      const next = parent === undefined ? ref : placedAs(ref, parent)
+      if (next !== ref) moved = true
+      return next
+    })
+    return moved ? { ...state, threads: rows } : state
+  })
+  const open = apexViewStore.get().open
+  const now = open ? byThread.get(open.child) : undefined
+  if (open && now !== undefined && now?.thread !== open.apex) apexViewStore.set({ open: null })
 }
