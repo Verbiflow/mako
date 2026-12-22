@@ -125,7 +125,7 @@ async function checkRuntime() {
     live,
     native,
     nativeRuns: { lifecycleWork: () => [], abort: () => {} },
-    wake: { notify: () => {}, check: () => {}, stop: () => {} },
+    wake: { notify: () => {}, check: async () => {}, stop: () => {} },
     leaving: async () => {},
     jobs,
     subscribed,
