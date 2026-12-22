@@ -196,6 +196,7 @@ export class Updates {
       file: join(this.environment.dataRoot, "updates/auto.json"),
       idleSeconds: idleSeconds ? () => idleSeconds() : () => Promise.resolve(undefined),
       machine: () => readMachine(),
+      asleep: () => import("../base/dark-wake.js").then(({ readDarkWake }) => readDarkWake()),
       harnessBuildsReady: () => this.nextBuildsSettled(),
       unavailable: this.autoUnavailable(),
       changed: () => this.emit({ type: "installation", installation: this.installation() }),
