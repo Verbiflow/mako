@@ -1,0 +1,63 @@
+import assert from "node:assert/strict"
+import { mock } from "node:test"
+import { mkdir, mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/harness-host"
+import { HarnessProfiles } from "@mako/host/harnesses/harness-profiles"
+import { ProviderProfileCache } from "@mako/host/harnesses/provider-profile-cache"
+import { NativeStores } from "@mako/sessions/read-only-sqlite"
+
+// A harness whose discovery fails is asked whether it has a sign-in, to say what the person can do. A harness whose
+// first sign-in check announces its answer as a change (Cursor's does) refreshes its own profile from inside that
+// question, which replaced the very discovery the caller waited on: the picker's question, and a cloud machine's
+// harness check, failed with "superseded" instead of answering that the harness isn't signed in.
+const nativeStores = new NativeStores(false)
+const root = await mkdtemp(join(tmpdir(), "mako-profile-follows-refresh-"))
+try {
+  const folder = join(root, "work")
+  await mkdir(folder, { recursive: true })
+  const providerHost = createHarnessHost(detachedHarnessContext(nativeStores))
+  const harness = "follow-test"
+  const refusal = "API key is required. Set one, or sign in."
+  let loads = 0
+  providerHost.profiles.register({
+    provider: harness,
+    label: "Follow test",
+    defaults: { work: [] },
+    transport: "sdk",
+    cacheKey: () => "signed-out",
+    load: async () => {
+      loads++
+      throw new Error(refusal)
+    },
+  })
+  mock.method(providerHost.profiles, "list", () => [providerHost.profiles.get(harness)!])
+  const profiles = new HarnessProfiles(providerHost, new ProviderProfileCache(join(root, "profiles.json")))
+  let checks = 0
+  mock.method(providerHost.accounts, "signedIn", async (asked: string) => {
+    // The first check's answer is news to whoever listens for sign-ins, and one of them refreshes this harness.
+    if (asked === harness && checks++ === 0) void profiles.refresh(harness).catch(() => undefined)
+    return false
+  })
+
+  const shown = await profiles.get(harness, false, folder)
+  assert.equal(shown.available, false, "a signed-out harness answers that it isn't available")
+  assert.equal(shown.error, refusal, "and says why")
+  assert.equal(loads, 2, "the caller took the refresh's answer rather than asking the harness a third time")
+
+  const asked = await profiles.get(harness, true, folder)
+  assert.equal(asked.error, refusal, "a person asking again gets the same answer")
+
+  // A refresh that keeps replacing the discovery is followed a few times, never forever.
+  checks = 0
+  mock.method(providerHost.accounts, "signedIn", async (asked: string) => {
+    if (asked === harness) void profiles.refresh(harness).catch(() => undefined)
+    return false
+  })
+  await assert.rejects(profiles.get(harness, true, folder), /superseded/, "an endless run of refreshes still ends")
+  await profiles.stop()
+  console.log("Profile follows refresh: a discovery replaced while a caller waits answers with its replacement")
+} finally {
+  await rm(root, { recursive: true, force: true })
+}
