@@ -37,9 +37,10 @@ import { environmentForExecutable, resolveExecutable } from "../base/executable.
 import { unregisterBundle as unregisterPreparedBundle } from "./local-update-installer.js"
 import { changesSince, readUncommitted, readUpdateSource, type Writers } from "./local-update-source.js"
 import { performanceEnvironment, UPDATE_CHECKS, updateEnvironment, updaterInherited } from "./local-update-checks.js"
-import { describeFailure, failureMessage, StepError, type FailureContext } from "./local-update-failures.js"
+import { describeFailure, failedInSleep, failureMessage, StepError, type FailureContext } from "./local-update-failures.js"
 import { checkoutUpstream, seedDependencies, UPSTREAM_COPY } from "./upstream-copy.js"
 import { runProcessGroup } from "./process-group.js"
+import { AwakeClock } from "../base/awake-clock.js"
 import { DependencyInstallError, installDependencies, missingDependencies, uninstalledPackages } from "./local-update-dependencies.js"
 import type { Git } from "@mako/git"
 import { localWords } from "@mako/protocol/computer-words"
@@ -227,7 +228,10 @@ const CHECKOUT = "checkout.noindex"
 const LEGACY_CHECKOUT = "checkout"
 /** The file a build's performance check appends its verdicts to, in the build's own folder. */
 const VERDICTS = "performance-verdict.jsonl"
-/** How long one build step may run. */
+/**
+ * How long one build step may run, in time the Mac was awake (`runProcessGroup`). On this kind of Mac the compile
+ * takes 20 to 30 s and packaging about a minute; a step past this is stuck, not slow.
+ */
 const BUILD_STEP_MS = 20 * 60_000
 /**
  * How long the performance check may run: on a busy Mac each of its two
@@ -249,6 +253,8 @@ export class LocalUpdates {
   private steps: Partial<Record<BuildPhase, number>> = {}
   /** What the build under way is making, for saying whose code a failure is. */
   private failureContext: FailureContext = { from: undefined, revision: undefined, upstream: undefined, uncommitted: 0, otherSource: null }
+  /** The last build failed because the Mac slept through it (`failedInSleep`): the automatic update builds again once it's awake. */
+  failedAsleep = false
   /** The source against its upstream, as last read, and the reading under way. */
   private reading: UpdateSource | null = null
   private pendingRead: Promise<UpdateSource> | null = null
@@ -540,12 +546,30 @@ export class LocalUpdates {
     this.readyFolder = null
     void this.forgetReady()
     this.failureContext = { from, revision: undefined, upstream: undefined, uncommitted: 0, otherSource: null }
+    this.failedAsleep = false
+    // Time the Mac was awake, apart from time it slept: a failure across a sleep is the sleep's.
+    const clock = new AwakeClock()
     const build = () => this.build(source, from, automatic)
     this.job = (automatic ? buildNiceness.run(AUTOMATIC_BUILD_NICENESS, build) : build())
       .catch((error) => {
         const phase = this.state.kind === "building" ? this.state.phase : "verifying"
-        const failure = describeFailure(error instanceof Error ? error : new Error(String(error)), this.failureContext, phase)
-        hostWarn("updates", "build failed", { step: failure.step, blame: failure.blame, from: this.failureContext.from, revision: this.failureContext.revision?.slice(0, 12), what: failure.what, ms: Date.now() - Date.parse(startedAt) })
+        if (this.state.kind === "building" && this.state.phaseAt) this.steps[phase] = (this.steps[phase] ?? 0) + Date.now() - Date.parse(this.state.phaseAt)
+        const cause = error instanceof Error ? error : new Error(String(error))
+        const context = { ...this.failureContext, sleptMs: clock.sleptMs }
+        this.failedAsleep = failedInSleep(cause, context)
+        const failure = describeFailure(cause, context, phase)
+        hostWarn("updates", "build failed", {
+          step: failure.step,
+          blame: failure.blame,
+          from: this.failureContext.from,
+          revision: this.failureContext.revision?.slice(0, 12),
+          what: failure.what,
+          ms: Date.now() - Date.parse(startedAt),
+          awakeMs: Math.round(clock.awakeMs),
+          sleptMs: Math.round(context.sleptMs),
+          ...Object.fromEntries(Object.entries(this.steps).map(([step, ms]) => [`${step}Ms`, ms])),
+          details: (failure.details ?? cause.message).slice(-600),
+        })
         // npm install by hand is the person's to run only in their own checkout, never in Mako's copy.
         const install = error instanceof StepError && error.cause instanceof DependencyInstallError ? error.cause : error instanceof DependencyInstallError ? error : null
         this.state = {
@@ -556,6 +580,7 @@ export class LocalUpdates {
         }
       })
       .finally(() => {
+        clock.stop()
         this.job = null
         this.changed()
       })
@@ -1088,7 +1113,7 @@ async function runBuild(
   let stdout = ""
   let stderr = ""
   const niceness = buildNiceness.getStore()
-  const { code, stopped } = await runProcessGroup(command, args, {
+  const { code, stopped, quietMs } = await runProcessGroup(command, args, {
     cwd,
     env,
     stdio: "pipe",
@@ -1102,12 +1127,27 @@ async function runBuild(
   })
   if (signal?.aborted) throw signal.reason
   if (code === 0 && !stopped) return
-  if (stopped === "timeout") throw new Error("The build step exceeded its time limit.")
+  if (stopped === "timeout") throw new Error(stepTimeout(`${basename(command)} ${args.join(" ")}`, timeoutMs, quietMs, stdout, stderr))
   // The pipes can drain out of order: a stdout burst must not erase the
   // final stderr failure, even if the child wrote stderr last.
   const diagnostic = [stdout.slice(stderr ? -600 : -1200), stderr.slice(stdout ? -600 : -1200)]
     .map(text => stripVTControlCharacters(text).trim()).filter(Boolean).join("\n")
   throw new Error(`${basename(command)} ${args.join(" ")} exited with ${code ?? "a signal"}. ${diagnostic || "The step produced no diagnostic output."}`)
+}
+
+/** Minutes or seconds, as a step's limit reads. */
+function duration(ms: number): string {
+  return ms >= 60_000 ? `${Math.round(ms / 60_000)} minutes` : `${Math.round(ms / 1000)} seconds`
+}
+
+/**
+ * A step stopped at its limit, said so the log tells a stuck step from a slow one: the limit in time the Mac was awake,
+ * whether it was still printing, and the last thing it printed.
+ */
+export function stepTimeout(step: string, limitMs: number, quietMs: number, stdout: string, stderr: string): string {
+  const last = stripVTControlCharacters(`${stdout}\n${stderr}`).split("\n").map((line) => line.trim()).filter(Boolean).at(-1)
+  const quiet = quietMs >= limitMs ? "It printed nothing in that time" : quietMs >= 60_000 ? `It had printed nothing for ${duration(quietMs)}` : "It was still printing"
+  return `${step} exceeded its time limit: it didn't finish in ${duration(limitMs)} of the Mac being awake, so Mako stopped it. ${quiet}${last ? `; the last it printed was "${last.slice(0, 200)}"` : ""}.`
 }
 
 /** When a build copy was last used: the newest change to it or to anything at its top, which every build writes. */
