@@ -4,6 +4,7 @@ import { cn } from "@/lib/utils"
 import { formatDay, formatTime } from "@/lib/format"
 import { ChangingLabel } from "@/components/ui/changing-label"
 import { copyWithAttachments } from "@/state/prompt-copy"
+import { headingInto, type Point } from "./navigator-aim"
 import { navigatorRows, type Navigation, type NavigatorPrompt, type NavigatorRow as Row } from "./navigator-prompts"
 
 /**
@@ -30,6 +31,15 @@ const MIN_PANE_WIDTH = 360
 const numbers = new Intl.NumberFormat()
 /** The column's padding above its first row and below its last (`py-2`): rows are counted from inside it. */
 const INSET = 8
+
+/**
+ * How long the pointer may rest on another tick while heading for the open card before the card follows it: long
+ * enough to cross a few ticks on the way, short enough that a pointer that stops there still reads that tick.
+ */
+const AIM_GRACE = 180
+
+/** How long the card outlives the pointer leaving the rail, so a path that cuts a corner on its way still reaches it. */
+const LEAVE_GRACE = 200
 
 /** When a question was sent, as the flyout says it: the time today, the day and time before. */
 function sentWhen(at: number | undefined): string {
@@ -105,6 +115,20 @@ export const TurnNavigator = memo(function TurnNavigator({
   const nav = useRef<HTMLElement>(null)
   /** Set while a jump puts focus back on a tick, so that focus doesn't open the flyout the jump closed. */
   const settling = useRef(false)
+  /** Where the pointer last moved over the ticks, to tell a move toward the open card from one along the rail. */
+  const lastPoint = useRef<Point | null>(null)
+  /** Moves the card to the tick the pointer rests on while heading for the card (`AIM_GRACE`). */
+  const aimTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  /** Closes the card once the pointer has stayed off the rail and the card (`LEAVE_GRACE`). */
+  const leaveTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const holdStill = () => {
+    clearTimeout(aimTimer.current)
+    clearTimeout(leaveTimer.current)
+  }
+  useEffect(() => () => {
+    clearTimeout(aimTimer.current)
+    clearTimeout(leaveTimer.current)
+  }, [])
 
   // The pane's width changes when either side panel opens, not only when the
   // window resizes — so observe the element rather than the viewport.
@@ -156,6 +180,7 @@ export const TurnNavigator = memo(function TurnNavigator({
       column.current?.querySelector<HTMLButtonElement>(`[data-row="${row}"]`)?.focus({ preventScroll: true })
     }
     settling.current = false
+    holdStill()
     setHovered(null)
     onJump(id)
   }
@@ -189,6 +214,7 @@ export const TurnNavigator = memo(function TurnNavigator({
       aria-label="Previous prompts"
       onBlur={(event) => {
         if (!event.currentTarget.contains(event.relatedTarget)) {
+          holdStill()
           setHovered(null)
           setFocusRow(null)
         }
@@ -196,11 +222,18 @@ export const TurnNavigator = memo(function TurnNavigator({
       onKeyDown={(event) => {
         if (event.key === "Escape" && shown !== null) {
           event.stopPropagation()
+          holdStill()
           setHovered(null)
         }
       }}
+      // The card is inside the nav, so the pointer reaching it never leaves; leaving the rail on the way to it does.
+      onMouseEnter={() => clearTimeout(leaveTimer.current)}
       onMouseLeave={() => {
-        if (!nav.current?.contains(document.activeElement)) setHovered(null)
+        clearTimeout(leaveTimer.current)
+        leaveTimer.current = setTimeout(() => {
+          clearTimeout(aimTimer.current)
+          if (!nav.current?.contains(document.activeElement)) setHovered(null)
+        }, LEAVE_GRACE)
       }}
       style={{ width: TICKS_WIDTH, right: SCROLLBAR_TRACK }}
       className="absolute top-[15%] bottom-[15%] z-10 flex items-center justify-end"
@@ -213,8 +246,20 @@ export const TurnNavigator = memo(function TurnNavigator({
         onPointerMove={(event) => {
           const box = column.current?.getBoundingClientRect()
           if (!box || !rows.length) return
-          const row = Math.floor((event.clientY - box.top - INSET) / pitch)
-          if (row >= 0 && row < rows.length && row !== hovered) setHovered(row)
+          const point = { x: event.clientX, y: event.clientY }
+          const from = lastPoint.current
+          lastPoint.current = point
+          const row = Math.floor((point.y - box.top - INSET) / pitch)
+          if (row < 0 || row >= rows.length) return
+          clearTimeout(aimTimer.current)
+          if (row === hovered) return
+          // On its way to the open card the pointer crosses other ticks: the card stays on its row unless it rests.
+          const card = nav.current?.querySelector("[data-navigator-flyout]")?.getBoundingClientRect()
+          if (from && card && headingInto(from, point, card)) aimTimer.current = setTimeout(() => setHovered(row), AIM_GRACE)
+          else setHovered(row)
+        }}
+        onPointerLeave={() => {
+          lastPoint.current = null
         }}
         className="flex w-full flex-col py-2"
       >
@@ -275,6 +320,7 @@ export const TurnNavigator = memo(function TurnNavigator({
           activeId={activeId}
           loadingId={loadingId}
           onJump={jump}
+          onEnter={() => clearTimeout(aimTimer.current)}
           words={words}
           wholeWords={wholeWords}
         />
@@ -287,7 +333,7 @@ export const TurnNavigator = memo(function TurnNavigator({
  * What the hovered row holds: its question's first lines, when it was sent, its files and a Copy; or, for a row of
  * several, a list of them. It opens inward of the ticks, follows the row the pointer is on, and stays inside the nav.
  */
-function Flyout({ prompts, row, top, height, total, activeId, loadingId, onJump, words, wholeWords }: {
+function Flyout({ prompts, row, top, height, total, activeId, loadingId, onJump, onEnter, words, wholeWords }: {
   prompts: readonly NavigatorPrompt[]
   row: Row
   /** The row's centre, from the top of the nav. */
@@ -297,6 +343,8 @@ function Flyout({ prompts, row, top, height, total, activeId, loadingId, onJump,
   activeId: string | null
   loadingId?: string
   onJump(id: string): void
+  /** The pointer reached the card: it stays on its row. */
+  onEnter(): void
   words: (prompt: NavigatorPrompt) => string
   wholeWords: (prompt: NavigatorPrompt) => Promise<string>
 }) {
@@ -315,6 +363,7 @@ function Flyout({ prompts, row, top, height, total, activeId, loadingId, onJump,
     <div
       ref={panel}
       data-navigator-flyout
+      onPointerEnter={onEnter}
       role="group"
       aria-label={single ? `Question ${numbers.format(row.first + 1)} of ${total}` : `Questions ${numbers.format(row.first + 1)} to ${numbers.format(row.last + 1)} of ${total}`}
       style={{ transform: `translateY(${offset}px)`, visibility: own ? undefined : "hidden" }}

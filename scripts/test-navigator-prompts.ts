@@ -6,6 +6,7 @@ import { goalStartPrompt } from "@mako/host/contracts/live-goals"
 import { PrincipalIdSchema, SessionIdSchema } from "@mako/host/contracts/thread-identity"
 import { continueTurnPrompt } from "@mako/host/contracts/turn-continuation"
 import type { Entry } from "@mako/sessions/entries"
+import { headingInto } from "../src/components/transcript/navigator-aim"
 import { navigatorPrompts, navigatorRows } from "../src/components/transcript/navigator-prompts"
 import { projectLive } from "../src/state/live-projection"
 import { snapshotPromptIndex } from "@mako/host/contracts/prompt-index"
@@ -158,4 +159,13 @@ assert.ok(navigatorPrompts(page, authors, before).prompts[0]!.indexed, "the firs
 assert.equal(navigatorRows(2400, 400).rows.length, 100, "2,400 questions in 400 px share rows of 4 px")
 assert.deepEqual(navigatorRows(2400, 400).rows.at(-1), { first: 2376, last: 2399 })
 assert.equal(navigatorRows(12, 400).pitch, 14, "a short conversation keeps a row a question")
-console.log("Prompt authors, attached context, folded words, jumps, paging, released turns and the prompt index passed.")
+// The rail's card opens left of the ticks: its near edge at x 100, from y 200 to 280, and the pointer starts on a tick
+// at x 110. Going for the card it crosses other ticks, and the card holds its row; along the rail it follows at once.
+const card = { right: 100, top: 200, bottom: 280 }
+assert.equal(headingInto({ x: 110, y: 240 }, { x: 108, y: 236 }, card), true, "up and left, toward the card, holds the row")
+assert.equal(headingInto({ x: 110, y: 270 }, { x: 109, y: 265 }, card), true, "steeply up from a low tick toward the card's corner holds it")
+assert.equal(headingInto({ x: 110, y: 240 }, { x: 110, y: 226 }, card), false, "straight up the rail reads the next tick")
+assert.equal(headingInto({ x: 110, y: 240 }, { x: 112, y: 238 }, card), false, "away from the card reads the next tick")
+assert.equal(headingInto({ x: 110, y: 240 }, { x: 109, y: 200 }, card), false, "a move past the card's top corner is not on its way")
+assert.equal(headingInto({ x: 99, y: 240 }, { x: 98, y: 240 }, card), false, "a pointer already over the card is not heading for it")
+console.log("Prompt authors, attached context, folded words, jumps, paging, released turns, the prompt index and the card's aim passed.")
