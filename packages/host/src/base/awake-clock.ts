@@ -105,3 +105,14 @@ export class AwakeClock {
     due.fire()
   }
 }
+
+/**
+ * Calls `fire` once the machine has been awake `ms`; answers what stops it. A command's limit of a minute or more
+ * counts this way (`hostExecFile`): an install or a setup step given minutes was stopped as the Mac woke, having
+ * barely run. A shorter limit stays a plain timer, as a sleep rarely lands inside one and every probe would tick.
+ */
+export function afterAwake(ms: number, fire: () => void, options?: AwakeClockOptions): () => void {
+  const clock = new AwakeClock(options)
+  clock.after(ms, fire)
+  return () => clock.stop()
+}

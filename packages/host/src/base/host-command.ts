@@ -9,29 +9,30 @@ import { windowsHelper } from "./windows-helper.js"
 import { makoLocalFolder } from "./kept-pipe.js"
 import { preferKilledForMemory } from "./memory-kills.js"
 import { isProbe } from "./probe-programs.js"
-import { AwakeClock, type AwakeClockOptions } from "./awake-clock.js"
+import type { AwakeClockOptions } from "./awake-clock.js"
 
 type CommandResult = { stdout: string; stderr: string }
 
-/** `ExecFileOptions` with how a long `timeout` is counted (`AwakeClock`); a test's clock moves by hand. */
+/** With `awake`, the clock a test moves, for a limit `afterAwake` counts. */
 type CommandOptions = Omit<ExecFileOptions, "encoding"> & { awake?: AwakeClockOptions }
 
-/**
- * A command limit this long counts only time the machine was awake: a Mac's timers run on through its sleep, and an
- * install or a setup step given minutes was stopped as the Mac woke, having barely run. A shorter limit is a plain
- * timer: a sleep rarely lands inside one, and the ticking clock isn't worth it for every probe.
- */
+/** A limit this long counts time awake (`afterAwake`, loaded at its first use); a shorter one is a plain timer. */
 export const AWAKE_LIMIT_FROM_MS = 60_000
 
-/** Calls `stop` once `ms` has passed, awake for a long limit (`AWAKE_LIMIT_FROM_MS`); answers what cancels it. */
 function commandLimit(ms: number, stop: () => void, awake: AwakeClockOptions | undefined): () => void {
   if (ms < AWAKE_LIMIT_FROM_MS) {
     const timer = setTimeout(stop, ms)
     return () => clearTimeout(timer)
   }
-  const clock = new AwakeClock(awake)
-  clock.after(ms, stop)
-  return () => clock.stop()
+  let cancel: (() => void) | undefined
+  let cancelled = false
+  void import("./awake-clock.js").then(({ afterAwake }) => {
+    if (!cancelled) cancel = afterAwake(ms, stop, awake)
+  })
+  return () => {
+    cancelled = true
+    cancel?.()
+  }
 }
 
 /**

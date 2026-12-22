@@ -14,6 +14,8 @@ for (const clocks of ["stops", "runs-on"] as const) {
   const running = hostCommand("/bin/sleep", ["30"], { timeout: limitMs, awake: { now: machine.now, every: machine.every } })
   let ended: { killed: boolean } | undefined
   running.then(() => { ended = { killed: false } }, (error: { killed?: boolean }) => { ended = { killed: error.killed === true } })
+  // The limit's clock loads with its first use.
+  await delay(100)
   machine.awake(4 * 60_000)
   machine.sleep(60 * 60_000)
   machine.awake(5 * 60_000)
