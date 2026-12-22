@@ -198,7 +198,8 @@ try {
     }
   }
   // A step that ends by itself is waited for as before: its code, nothing stopped.
-  assert.deepEqual(await runProcessGroup("sh", ["-c", "exit 4"], { cwd: root, env: process.env, stdio: "pipe" }), { code: 4, stopped: null })
+  const ended = await runProcessGroup("sh", ["-c", "exit 4"], { cwd: root, env: process.env, stdio: "pipe" })
+  assert.deepEqual({ code: ended.code, stopped: ended.stopped }, { code: 4, stopped: null })
 
   console.log("update:local runs the checkout's source (a module dist lacks, a stale dist), says a failure once without failing again, and stops npm's whole process group on Ctrl+C or a time limit, SIGKILL after the grace, settling once it's gone")
 } finally {

@@ -1,7 +1,7 @@
 import { lstat } from "node:fs/promises"
 import { join } from "node:path"
 import { cloneFolder } from "@mako/lazy/clone-file"
-import type { Git } from "@mako/git"
+import { GitError, type Git } from "@mako/git"
 import { physicalFiles } from "../base/physical-files.js"
 
 /**
@@ -32,8 +32,11 @@ export async function checkoutUpstream(git: Git, source: string, root: string, c
   if (cloned) {
     try {
       await place()
-    } catch {
+    } catch (error) {
       signal?.throwIfAborted()
+      // Out of time (a Mac that slept through the checkout) says nothing of the clone: removed, its node_modules and
+      // compile output went with it, and the next build started from nothing.
+      if (error instanceof GitError && error.kind === "timeout") throw error
       // A clone whose borrowed objects the source has since pruned: start it again.
       await files.rm(copy, { recursive: true, force: true })
       return checkoutUpstream(git, source, root, commit, signal)

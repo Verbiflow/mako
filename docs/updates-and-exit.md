@@ -370,6 +370,18 @@ agents are quiet", with its switch (on unless the person turns it off, kept in `
   (`AUTOMATIC_BUILD_NICENESS`, `GroupRunOptions.niceness`, inherited by everything a step starts). That is niceness 10, not 10 nicer than
   Mako (`niceIncrement`): a Mako started at a negative niceness, as CI's macOS runner starts its jobs at -10, would
   otherwise build ahead of the person's own apps. A Mako already nicer than 10 builds at its own niceness.
+- **Asleep.** A Mac asleep on battery wakes for a few seconds every quarter hour (DarkWake) for macOS's own upkeep,
+  and the host runs then too. It starts no build in DarkWake (`readDarkWake`: `pmset -g systemstate` lists no
+  Graphics): it logs `the Mac is asleep; the automatic update builds once it's awake` and looks again in 15 minutes.
+  Each build step's limit (`BUILD_STEP_MS`, 20 minutes) counts only time the Mac was awake (`AwakeClock`): the host's
+  own clock, and every `setTimeout` with it, runs on through a sleep. On 2026-12-22 four builds in a row started
+  while the Mac slept, each had under a minute awake across an hour, and each was stopped as "a step took longer
+  than its limit… the Mac may be very busy", then backed off to eight hours. A step that does reach its limit says
+  which command it was, whether it was still printing and what it printed last. A build the Mac slept through and
+  that then failed for a reason sleep explains (a step or git command out of time, the network, a git or file error
+  while preparing) says "the Mac went to sleep during the build". It isn't counted against the commit, and it's
+  tried again 15 minutes on. A script that failed by itself is the code's, sleep or not. `build failed` logs each
+  step's time, the time awake and asleep, and the failure's details.
 - **When it installs.** Once built, it waits for quiet and reads it every 30 seconds: no work the lifecycle
   counts (turns, queued replies, native runs, a build) for 10 minutes, nobody at the Mac for 2 minutes (its
   HID idle time, `macIdleSeconds`, the same reading that keeps a notice from buzzing the phone beside the
@@ -397,7 +409,8 @@ agents are quiet", with its switch (on unless the person turns it off, kept in `
   host restart dropped a built update without a word. The title bar shows Restart to update for any ready
   build, local or released, until it installs; it never expires.
 - **Failures.** A failed build or install is logged (`the automatic update failed`) and tried again an hour
-  later, doubling to a day for failures in a row; the count survives a restart. Settings says when it tries
+  later, doubling to a day for failures in a row; the count survives a restart. A build the Mac slept through is
+  the exception (**Asleep**, above). A git command out of time is the Mac's, never the commit's. Settings says when it tries
   again. A refused install leaves no lifecycle error behind: the failure is the automatic update's to retry.
 - **Asked by another device.** When another of the person's Macs asks for this one's update
   (`mako:place-update`, Settings › Devices or `DeviceFollow`), a locally signed Mac with this on looks at its

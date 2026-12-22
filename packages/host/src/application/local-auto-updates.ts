@@ -49,6 +49,8 @@ export interface AutoUpdateBuilder {
   runningHas(commit: string): Promise<boolean>
   /** Whether the build waiting to install already has `commit`. */
   readyHas(commit: string): Promise<boolean>
+  /** The last build failed because the Mac slept through it (`failedInSleep`), not because of the code or the Mac. */
+  readonly failedAsleep?: boolean
 }
 
 /** The host's lifecycle, as an install waits on it (`application/index.ts`). */
@@ -154,6 +156,11 @@ interface LocalAutoUpdatesOptions {
   idleSeconds(): Promise<number | undefined>
   /** The Mac now: a build waits while its memory is under pressure. */
   machine(): Promise<Pick<MachineReading, "memory">>
+  /**
+   * Whether the Mac is asleep, woken for seconds by macOS's own upkeep (`readDarkWake`): a build started then runs in
+   * a few seconds a quarter hour, and waits for the Mac to be awake instead. Absent, it never is.
+   */
+  asleep?(): Promise<boolean>
   /** Whether the next release's harness builds are in place, or their fetch has ended either way. */
   harnessBuildsReady(): boolean
   /** Why it can't run here, or null when it can. */
@@ -316,7 +323,7 @@ export class LocalAutoUpdates {
       return
     }
     if (step.kind === "building" && local.kind === "error") {
-      void this.#fail(step.revision, local.message)
+      void this.#fail(step.revision, local.message, this.#options.builder.failedAsleep === true)
       this.#step = { kind: "watching" }
       this.#waitingSince = null
       return
@@ -403,6 +410,10 @@ export class LocalAutoUpdates {
     const machine = await this.#options.machine().catch(() => ({ memory: "normal" as const }))
     if (machine.memory !== "normal") {
       hostLog("updates", "the Mac's memory is under pressure; the automatic update builds later", { memory: machine.memory, revision: commit.slice(0, 12) })
+      return this.#timing.busyRetryMs
+    }
+    if (await this.#options.asleep?.().catch(() => false)) {
+      hostLog("updates", "the Mac is asleep; the automatic update builds once it's awake", { revision: commit.slice(0, 12) })
       return this.#timing.busyRetryMs
     }
     if (this.#stopped || !this.#on || builder.building) return this.#interval()
@@ -497,12 +508,15 @@ export class LocalAutoUpdates {
     return working
   }
 
-  async #fail(revision: string, message: string): Promise<void> {
-    const count = this.#failed?.revision === revision ? this.#failed.count + 1 : 1
-    const wait = Math.min(this.#timing.retryMs * 2 ** (count - 1), this.#timing.retryMaxMs)
+  async #fail(revision: string, message: string, asleep = false): Promise<void> {
+    const earlier = this.#failed?.revision === revision ? this.#failed.count : 0
+    // A build the Mac slept through says nothing of the commit: it isn't counted, and the next try is once it's awake.
+    const count = asleep ? Math.max(earlier, 1) : earlier + 1
+    const wait = asleep ? this.#timing.busyRetryMs : Math.min(this.#timing.retryMs * 2 ** (count - 1), this.#timing.retryMaxMs)
     const at = this.#now()
     this.#failed = { revision, at: new Date(at).toISOString(), count, message, retryAt: at + wait }
-    hostWarn("updates", "the automatic update failed; it tries again later", { revision: revision.slice(0, 12), count, retryInMs: wait, error: message })
+    if (asleep) hostLog("updates", "the Mac slept through the automatic update's build; it builds again once the Mac is awake", { revision: revision.slice(0, 12), count, retryInMs: wait })
+    else hostWarn("updates", "the automatic update failed; it tries again later", { revision: revision.slice(0, 12), count, retryInMs: wait, error: message })
     this.#schedule(wait)
     await this.#save()
   }

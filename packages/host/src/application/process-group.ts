@@ -6,6 +6,7 @@ import { getPriority } from "node:os"
 import { promisify } from "node:util"
 import { z } from "zod"
 import { preferKilledForMemory } from "../base/memory-kills.js"
+import { AwakeClock, type AwakeClockOptions } from "../base/awake-clock.js"
 
 /** How long a stopped step's process group has between SIGTERM and SIGKILL. */
 const GROUP_STOP_GRACE_MS = 5000
@@ -21,8 +22,13 @@ export interface GroupRunOptions {
   output?: (stream: "stdout" | "stderr", text: string) => void
   /** Stops the step's whole process group when it aborts. */
   signal?: AbortSignal
-  /** Stops it the same way once this long has passed. */
+  /**
+   * Stops it the same way once the machine has been awake this long while it ran (`AwakeClock`): a Mac asleep on
+   * battery wakes for seconds a quarter hour, and a limit that counted its sleep stopped a step that had barely run.
+   */
   timeoutMs?: number
+  /** The clock the limit is counted on; a test's moves by hand. */
+  clock?: AwakeClockOptions
   /** `GROUP_STOP_GRACE_MS` unless a test shortens it. */
   graceMs?: number
   /**
@@ -39,6 +45,10 @@ interface GroupRunResult {
   code: number | null
   /** Why it was stopped, or null when it ended by itself. */
   stopped: "aborted" | "timeout" | null
+  /** How long the machine slept while it ran. */
+  sleptMs: number
+  /** How long it had been awake since it last printed anything (`stdio: "pipe"`), as it ended. */
+  quietMs: number
 }
 
 const errnoSchema = z.lazy(() => z.object({ code: z.string() }))
@@ -116,11 +126,14 @@ export async function runProcessGroup(command: string, args: string[], options: 
   })
   // A build that fills the memory is ended before the host that runs it (`CHILD_OOM_SCORE`).
   preferKilledForMemory(child.pid)
-  const output = options.output
-  if (output) {
-    child.stdout?.setEncoding("utf8").on("data", (text: string) => output("stdout", text))
-    child.stderr?.setEncoding("utf8").on("data", (text: string) => output("stderr", text))
+  const clock = new AwakeClock(options.clock)
+  let printedAt = 0
+  const output = (stream: "stdout" | "stderr", text: string) => {
+    printedAt = clock.awakeMs
+    options.output?.(stream, text)
   }
+  child.stdout?.setEncoding("utf8").on("data", (text: string) => output("stdout", text))
+  child.stderr?.setEncoding("utf8").on("data", (text: string) => output("stderr", text))
   let failure: Error | null = null
   /** A stop this group refused: nothing but its being gone settles that, a look at it being allowed included. */
   let denied: Error | null = null
@@ -162,7 +175,7 @@ export async function runProcessGroup(command: string, args: string[], options: 
     signalGroup("SIGTERM")
     force = setTimeout(() => signalGroup("SIGKILL"), grace)
   }
-  const timer = options.timeoutMs === undefined ? undefined : setTimeout(() => stop("timeout"), options.timeoutMs)
+  if (options.timeoutMs !== undefined) clock.after(options.timeoutMs, () => stop("timeout"))
   const abort = () => stop("aborted")
   options.signal?.addEventListener("abort", abort, { once: true })
   try {
@@ -185,9 +198,9 @@ export async function runProcessGroup(command: string, args: string[], options: 
       if (await present()) failure ??= denied ?? new Error("The step's process group outlived its kill")
     }
     if (failure) throw failure
-    return { code, stopped }
+    return { code, stopped, sleptMs: clock.sleptMs, quietMs: clock.awakeMs - printedAt }
   } finally {
-    clearTimeout(timer)
+    clock.stop()
     clearTimeout(force)
     options.signal?.removeEventListener("abort", abort)
   }
