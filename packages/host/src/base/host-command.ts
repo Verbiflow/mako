@@ -9,8 +9,30 @@ import { windowsHelper } from "./windows-helper.js"
 import { makoLocalFolder } from "./kept-pipe.js"
 import { preferKilledForMemory } from "./memory-kills.js"
 import { isProbe } from "./probe-programs.js"
+import { AwakeClock, type AwakeClockOptions } from "./awake-clock.js"
 
 type CommandResult = { stdout: string; stderr: string }
+
+/** `ExecFileOptions` with how a long `timeout` is counted (`AwakeClock`); a test's clock moves by hand. */
+type CommandOptions = Omit<ExecFileOptions, "encoding"> & { awake?: AwakeClockOptions }
+
+/**
+ * A command limit this long counts only time the machine was awake: a Mac's timers run on through its sleep, and an
+ * install or a setup step given minutes was stopped as the Mac woke, having barely run. A shorter limit is a plain
+ * timer: a sleep rarely lands inside one, and the ticking clock isn't worth it for every probe.
+ */
+export const AWAKE_LIMIT_FROM_MS = 60_000
+
+/** Calls `stop` once `ms` has passed, awake for a long limit (`AWAKE_LIMIT_FROM_MS`); answers what cancels it. */
+function commandLimit(ms: number, stop: () => void, awake: AwakeClockOptions | undefined): () => void {
+  if (ms < AWAKE_LIMIT_FROM_MS) {
+    const timer = setTimeout(stop, ms)
+    return () => clearTimeout(timer)
+  }
+  const clock = new AwakeClock(awake)
+  clock.after(ms, stop)
+  return () => clock.stop()
+}
 
 /**
  * A probe that only reads the machine (`ps`, `lsof`, `sysctl`: `isProbe`), run in the host's probe child when it has
@@ -24,7 +46,7 @@ export function hostProbe(file: string, args: readonly string[], options: ProbeO
 }
 
 /** A buffered command, with its child handle, whose whole process group belongs to the host. */
-export function hostCommand(file: string, args: readonly string[], options: Omit<ExecFileOptions, "encoding"> = {}) {
+export function hostCommand(file: string, args: readonly string[], options: CommandOptions = {}) {
   let answer!: (error: ExecFileException | null, stdout: string, stderr: string) => void
   const result = new Promise<CommandResult>((resolve, reject) => {
     answer = (error, stdout, stderr) => {
@@ -37,8 +59,8 @@ export function hostCommand(file: string, args: readonly string[], options: Omit
 }
 
 /** UTF-8 buffered output, preserving command failures and the original child handle. */
-export function hostExecFile(file: string, args: readonly string[], options: Omit<ExecFileOptions, "encoding">, answer: (error: ExecFileException | null, stdout: string, stderr: string) => void): ChildProcess {
-  const { timeout, maxBuffer = 1024 * 1024, killSignal = "SIGTERM", ...launch } = options
+export function hostExecFile(file: string, args: readonly string[], options: CommandOptions, answer: (error: ExecFileException | null, stdout: string, stderr: string) => void): ChildProcess {
+  const { timeout, maxBuffer = 1024 * 1024, killSignal = "SIGTERM", awake, ...launch } = options
   const child = hostSpawn(file, args, { ...launch, stdio: ["pipe", "pipe", "pipe"] })
   const stdout: string[] = [], stderr: string[] = []
   let outBytes = 0, errBytes = 0, failure: ExecFileException | null = null, killed = false
@@ -61,9 +83,9 @@ export function hostExecFile(file: string, args: readonly string[], options: Omi
   child.stdout?.setEncoding("utf8").on("data", (chunk: string) => collect("stdout", chunk))
   child.stderr?.setEncoding("utf8").on("data", (chunk: string) => collect("stderr", chunk))
   child.on("error", (error: Error) => { failure ??= error })
-  const timer = timeout ? setTimeout(stop, timeout) : undefined
+  const limit = timeout ? commandLimit(timeout, stop, awake) : undefined
   child.once("close", (code, signal) => {
-    clearTimeout(timer)
+    limit?.()
     const out = stdout.join(""), err = stderr.join("")
     if (code !== 0 || signal) failure ??= Object.assign(new Error(`Command failed: ${file} ${args.join(" ")}\n${err}`), { cmd: `${file} ${args.join(" ")}`, code: code ?? undefined, signal: signal ?? undefined, killed: killed || child.killed })
     void processRunner.close(child).then(() => answer(failure, out, err), (error: Error) => answer(error, out, err))
