@@ -1,7 +1,7 @@
 {
   "harness": "cursor",
-  "version": "1.6.0",
-  "on": "2026-12-12",
+  "version": "1.6.1",
+  "on": "2026-12-22",
   "searched": "29 SDK modules",
   "probed": 25,
   "missing": [],
