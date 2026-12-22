@@ -1,10 +1,12 @@
 import type { SessionSettings } from "@mako/sessions/settings"
 import type { Report } from "../contracts/agents.js"
+import type { AgentVerb } from "../contracts/agent-tools.js"
 import type { LiveAction } from "../contracts/live-actions.js"
 import type { LiveRequest, LiveSnapshot } from "../contracts/live-conversations.js"
 import type { Actor } from "../contracts/thread-identity.js"
 import { holdOf } from "../contracts/request-hold.js"
 import { namedUuid } from "./cloud-moves.js"
+import type { AgentsDeps } from "./agent-deps.js"
 
 /** What a turn took: the request that began it and those steered into it, unless they were refused. */
 export function inputsOf(request: string, actions: readonly LiveAction[] | undefined): string[] {
@@ -13,6 +15,18 @@ export function inputsOf(request: string, actions: readonly LiveAction[] | undef
     return [input.kind === "steer-queued" ? input.queuedRequestId : input.id]
   })
   return [request, ...steered]
+}
+
+/** The tool a Fin reports with. */
+const REPORT_TOOL = "agents_report" satisfies `agents_${AgentVerb}`
+
+/**
+ * Whether a conversation's agent has `agents_report` to call: its harness was listed it (`AgentsDeps.toolsListed`).
+ * A Thread that launched before it was gathered under an Apex wasn't, and its harness never hears its tools changed:
+ * Mako never asks or reminds it to call a tool it hasn't got, and its turn's end is its report.
+ */
+export function hasReportTool(deps: Pick<AgentsDeps, "toolsListed">, conversation: string): boolean {
+  return !deps.toolsListed || deps.toolsListed(conversation)?.has(REPORT_TOOL) === true
 }
 
 export const TURN_WAIT_ACTOR: Actor = { kind: "service", name: "turn-wait" }

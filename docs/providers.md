@@ -965,7 +965,15 @@ per asked turn (`reportAskId`), in the same step as the turn's end, so the
 Fin never reads as finished between them, a restart keeps it and a repeat
 joins it. A turn the hook sent back is never asked by the note, nor is a Fin
 with a message already queued, a wait armed, or its conversation archived or
-gone. The ask's turn is read with the turn it asked about (`reportAskOf`): a
+gone. Neither ask, nor the reminder of a reply owed (`FinOwed.owedReminder`),
+goes to a session whose `mako` listing lacked `agents_report`
+(`hasReportTool`, read from what each grant was last listed,
+`ConversationMcp.listed`): a harness lists Mako's tools as it launches and
+never hears they changed, so a Thread gathered under an Apex after it launched
+has none until its next launch. Nor is a turn the person started in a Thread
+that was theirs before it joined its Apex (gathered, linked or opened beside a
+Fin) asked: it answers the person, and its end is its report to the Apex as
+any implicit one is. A turn its Apex sent is asked as any Fin's is. The ask's turn is read with the turn it asked about (`reportAskOf`): a
 report in either stands, and with none the implicit report is written then
 from that turn's reply, as before. While the ask waits the Fin reads as working,
 so a `wait` start and what waits `after` it hold

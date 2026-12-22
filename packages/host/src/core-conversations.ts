@@ -408,6 +408,7 @@ export async function openCoreConversations({ late, workspaces, controlSessions,
     // Its row in the account's list says whether it works: said as its work moves, checkpoint and close included.
     workMoved: (id) => late.sessions?.conversationMoved(id),
     movePending,
+    toolsListed: (id) => late.agentServers?.listed(id),
     watchedElsewhere: id => sessions.watching(id),
     workspaceBusy: (id, cwd) => {
       const thread = threads.store?.journalPlacement(id)?.thread

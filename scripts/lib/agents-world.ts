@@ -131,6 +131,8 @@ export interface WorldOptions {
    * so a script written for one turn per Fin keeps its subject.
    */
   reportAsks?: boolean
+  /** The `mako` tools each conversation's agent was listed (`AgentsDeps.toolsListed`); absent, every tool counts as listed. */
+  toolsListed?: (conversation: string) => ReadonlySet<string> | undefined
   /** Scripted native facts, never a provider/model call. Ordinary fixtures represent a killed, unfinished run. */
   nativeTurn?: NativeTurnReader | false
   nativeInspection?: Extract<ProviderLiveDriver["resume"], { kind: "native" }>["inspect"]
@@ -533,6 +535,7 @@ export class AgentsWorld {
       ...(this.options.policy && { finPolicy: this.options.policy }),
       ...(this.options.movePending && { movePending: this.options.movePending }),
       reportAsks: this.options.reportAsks === true,
+      ...(this.options.toolsListed && { toolsListed: this.options.toolsListed }),
       ...(this.options.budget && { budget: this.options.budget }),
       ...(this.options.capacity && { capacity: this.options.capacity }),
       ...(this.options.observeCapacity && { observeCapacity: this.options.observeCapacity }),
