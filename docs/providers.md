@@ -1910,6 +1910,20 @@ Fin's report waking it; now while a Fin works), on its row on every rail and, on
 Overview, which also says "Latest work on this is in <Thread>" for a Thread the router places under it that was worked
 since (`mako:apex-elsewhere`, a few judged a look), with Open and File it here. The phone's Apexes are the ones the
 person made, as the desk's are. The browser and the phone ask the Thread's own Mac (`BELONGING_CALLS`, through the gateway).
+
+A reference isn't belonging. A first message that points at another Thread (a chip of it, "look at X") names the Thread
+after those words, and a router that read only names matched it to the Thread it pointed at, which leads Fins and so is
+offered as an Apex. The offer now skips an Apex the Thread's title names, whole or cut short, or one of its latest Fins
+it names (`pointsAt`): the Thread refers to that work, which says nothing of where its own belongs. The rule is read at
+each ask, so a verdict an earlier build kept as `clear` is no offer either.
+
+Filing never happens by accident. The line isn't there while a turn runs, nor for the rest of a visit in which the
+person sent (`offerShown`), since it would stand where their next click on the composer lands, and its button files
+only once it has stood on screen a moment (`OFFER_ARM_MS`). The toast says where the Thread went and how to find it,
+with Undo. Filing, Undo and every other edge an Apex move changes (`gather`, `release`, `hand`, `demote`) say where
+each Thread shows now in one event (`thread-parents`): the desk's list and the open conversation's Fin view follow it at
+once, the account's list relists, and the Thread index reads the row's parent again, rather than waiting for a restart
+or its ten-minute resync. `test-apex-filing.ts`, `test-apexes.ts` and `test-thread-index.ts` hold those.
 `test-apex-belonging.ts` (in `test:apexes`) holds it; `?mock&app=apex&apexes=none&apex=quiet` and
 `scripts/phone-apex.html?apex=quiet` draw it.
 
