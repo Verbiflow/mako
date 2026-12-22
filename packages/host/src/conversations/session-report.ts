@@ -1810,6 +1810,8 @@ export class SessionPublisher {
     // A deliberate Apex was made, renamed, read or let go, or its plan changed: its row says it whole, so every device
     // shows it as it stands, its owner off or not.
     if (event.type === "apexes" || event.type === "apex-plan") return this.changed()
+    // A Thread filed under an Apex or taken out: listed there, or on its own, at once.
+    if (event.type === "thread-parents") return this.showsChanged()
     // A move's steps go to whoever watches the conversation it was asked from, as its window hears them: a device that
     // has it open follows the move as it goes, each upload's bytes included. The way back's too, to a device that
     // follows this host for the conversation coming back.

@@ -446,12 +446,16 @@ try {
   store.keepEdge({ child: ThreadIdSchema.parse(tax.thread), parent: ThreadIdSchema.parse(lead.thread), parentSession: store.journalPlacement(lead.conversation)!.session, name: "tax", role: "worker", origin: "started", asked: { brief: { objective: "Round tax per line" } }, op: "start:tax", startedBy: store.person(), createdAt: now() })
   const ledMove = accepted(await service.gather(lead.thread, [stray.thread], false, "person"))
   assert.deepEqual(ledMove.moved.map((each) => each.thread), [stray.thread], "one that leads a Fin takes it")
+  // Where a Thread shows now, said to every window at once: its row and its open conversation go inside the Apex.
+  const placedAs = () => events.flatMap((event) => (event.type === "thread-parents" ? event.changes.filter((change) => change.thread === stray.thread) : [])).at(-1)
+  assert.deepEqual(placedAs(), { thread: stray.thread, parent: { thread: lead.thread, session: store.journalPlacement(lead.conversation)!.session } })
   assert.equal(submitted.at(-1)!.conversation, lead.conversation, "and hears who joined")
 
   // Remove from Apex: back to a Thread of its own, its Apex told once; moved in again, it's news again.
   const released = service.release(stray.thread)
   assert.ok("released" in released && released.released.apex === lead.thread)
   assert.equal(store.edges().of(stray.thread), undefined, "its edge is gone")
+  assert.deepEqual(placedAs(), { thread: stray.thread, parent: null }, "and every window hears it's a Thread of its own again, at once")
   assert.match(submitted.at(-1)!.text, /fin:cart-totals-bug \(“Cart totals bug”\) left your Shiver\. The person took it out/)
   assert.equal(apexNoteLine(submitted.at(-1)!.text), "Cart totals bug left the Shiver")
   const twiceOut = service.release(stray.thread)
@@ -530,6 +534,7 @@ try {
   const demoted = service.demote(mobile.thread)
   assert.deepEqual(accepted(demoted).released, [wide.thread, leading.thread])
   assert.equal(store.edges().of(wide.thread), undefined, "a Thread moved in goes back to being its own")
+  assert.deepEqual(events.findLast((event) => event.type === "thread-parents"), { type: "thread-parents", changes: [{ thread: wide.thread, parent: null }, { thread: leading.thread, parent: null }] }, "and every window hears it")
   assert.equal(store.edges().of(grandchild.thread)?.parent, leading.thread, "with its own Fins")
   assert.equal(store.apex(mobile.thread), undefined)
   assert.ok(existsSync(join(root, "user", "apexes", mobile.thread, "PLAN.md")), "its files stay")

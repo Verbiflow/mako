@@ -11,6 +11,7 @@ import type { FileEventsService } from "./file-events-service.js"
 import type { McpSignIns } from "./mcp-sign-ins.js"
 import type { ThreadTitleEntry } from "./thread-titles.js"
 import type { ThreadMarkEntry } from "./thread-marks.js"
+import type { ThreadParentChange } from "./agents.js"
 import type { Entry } from "@mako/sessions/entries"
 import type { WorktreeStep, WorktreeSummary, WorktreeSummaryChanges } from "./thread-worktrees.js"
 import type { MachineOffer } from "./machine-offer.js"
@@ -283,6 +284,8 @@ type HostEventBody =
   | { type: "issue-links"; issues: string[] }
   /** Every deliberate Apex, whenever one is made, changed or let go (`Apexes.list`). */
   | { type: "apexes"; apexes: import("./apexes.js").ApexEntry[] }
+  /** These Threads came under an Apex or left one (filed, taken out, Undo): each one's `parent` now. Window-wide. */
+  | { type: "thread-parents"; changes: ThreadParentChange[] }
   /** Pause all stands since `at`, or was lifted (`null`): the rail's footer and the phone's header say so. */
   | { type: "pause-all"; paused: { at: number } | null }
   /** An Apex's plan was written, by the person or the Apex. */
