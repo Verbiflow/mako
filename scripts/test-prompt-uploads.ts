@@ -103,7 +103,7 @@ try {
   const saved = retained[0]?.path
   assert.ok(saved && !retained[0]?.upload && !retained[0]?.data)
   assert.equal(await fileSha256(saved), hash)
-  assert.equal((await assets.forDriver(retained))[0]?.path, saved)
+  assert.equal((await assets.forDriver(retained)).files[0]?.path, saved)
   const preview = await openConfined(saved, [], async () => async held => {
     const result = await assets.readRetained(retained[0]!, PROMPT_FILE_BYTES, held)
     return Buffer.isBuffer(result) ? result : undefined
