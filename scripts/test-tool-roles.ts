@@ -2,6 +2,11 @@ import assert from "node:assert/strict"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
+import type { AgentToolRole } from "@mako/host/contracts/agent-tools"
+import { registerAgentTools } from "@mako/host/conversations/agent-tools"
+import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
 import { AgentsWorld } from "./lib/agents-world.ts"
 
 /**
@@ -34,4 +39,42 @@ try {
 } finally {
   await world.close()
   rmSync(root, { recursive: true, force: true })
+}
+
+/**
+ * What a conversation's agent was listed is what it can call (`ConversationMcp.listed`): a harness lists Mako's tools
+ * as it launches and never hears they changed. A Thread gathered under an Apex after it launched became a Fin while its
+ * listing, made as a Thread of its own, had no agents_report; only a listing made since has it.
+ */
+{
+  let role: AgentToolRole = "thread"
+  // SAFETY: a listing only registers tools; nothing reads the door until a tool is called, and none is.
+  const door = {} as Parameters<typeof registerAgentTools>[1]
+  const servers = await startConversationMcp({ authorizeAgent() {} }, async () => null, [(server) => registerAgentTools(server, door, role)])
+  try {
+    const grant = servers.mint("binding", "conversation")
+    const list = async () => {
+      const server = await grant.makoServer!()
+      const [serverEnd, clientEnd] = InMemoryTransport.createLinkedPair()
+      const client = new Client({ name: "tool-roles", version: "0" })
+      await Promise.all([server.connect(serverEnd), client.connect(clientEnd)])
+      await client.listTools()
+      await client.close()
+      await server.close()
+    }
+    assert.equal(servers.listed("conversation"), undefined, "nothing is known listed before its harness asks")
+    await list()
+    assert.equal(servers.listed("conversation")?.has("agents_report"), false, "a Thread of its own is listed no agents_report")
+    assert.equal(servers.listed("conversation")?.has("agents_send"), true)
+    role = "fin"
+    assert.equal(servers.listed("conversation")?.has("agents_report"), false, "gathered since, its listing still has none")
+    await list()
+    assert.equal(servers.listed("conversation")?.has("agents_report"), true, "a listing made as a Fin has it")
+    assert.equal(servers.listed("another"), undefined, "another conversation's listing is its own")
+    servers.revoke("binding", "conversation")
+    assert.equal(servers.listed("conversation"), undefined, "a revoked grant's listing no longer counts")
+    console.log("tool listings: what a conversation was listed, not what its Thread became since")
+  } finally {
+    servers.close()
+  }
 }

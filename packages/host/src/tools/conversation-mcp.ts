@@ -76,6 +76,8 @@ interface Scope {
   overflow?: OverflowServers
   /** The `mako` tools its agent was listed as read-only (`ToolGrant.readOnlyTool`). */
   readOnly: Set<string>
+  /** Every `mako` tool its agent was last listed, and when: absent until its harness first asks for the list. */
+  listed?: { names: ReadonlySet<string>; at: number }
 }
 
 /** What an agent reads about the `mako` server before calling any of its tools (`contracts/primer.ts`). */
@@ -190,7 +192,7 @@ export async function startConversationMcp(
       const harness = calls.harnessOf(conversation)
       calls.heard({ door: "mcp", tool, conversation, ...(code !== undefined && { code }), ...(harness && { harness }) })
     })
-    if (scope) noteReadOnly(mako, scope.readOnly)
+    if (scope) noteListing(mako, scope)
     const overflow = scope?.overflow
     for (const register of makoTools) register(mako, conversationId, conversation)
     if (overflow?.names.length) registerOverflowTools(mako, overflow, conversationId)
@@ -358,6 +360,16 @@ export async function startConversationMcp(
       }
       return grant
     },
+    /**
+     * The `mako` tools a conversation's agent was last listed, by any grant of its that still holds: what it has to
+     * call. Undefined while none was listed, so Mako can't say it has any.
+     */
+    listed(conversationId: string): ReadonlySet<string> | undefined {
+      let newest: Scope["listed"]
+      for (const scope of scopes.values())
+        if (scope.conversationId === conversationId && !scope.lifetime.signal.aborted && scope.listed && (!newest || scope.listed.at > newest.at)) newest = scope.listed
+      return newest?.names
+    },
     revoke(bindingId: string, conversationId: string): void {
       for (const [token, scope] of scopes)
         if (
@@ -443,8 +455,12 @@ function guardToolCalls(server: McpServer, authorize: () => string, folder: () =
 
 const ListedHints = z.lazy(() => z.object({ tools: z.array(z.object({ name: z.string(), annotations: z.object({ readOnlyHint: z.boolean().optional() }).optional() })) }))
 
-/** Keeps in `names` the tools `server` lists as read-only. Call before registering any tool, as `compactToolLists`. */
-function noteReadOnly(server: McpServer, names: Set<string>): void {
+/**
+ * Keeps in `scope` the tools `server` lists: those listed read-only, and every name. A harness reads the list once and
+ * Mako never says it changed, so this is what its agent can call, whatever its Thread became since. Call before
+ * registering any tool, as `compactToolLists`.
+ */
+function noteListing(server: McpServer, scope: Scope): void {
   const inner = server.server
   const set = inner.setRequestHandler.bind(inner)
   inner.setRequestHandler = (schema, handler) =>
@@ -452,8 +468,9 @@ function noteReadOnly(server: McpServer, names: Set<string>): void {
       const result = await handler(request, extra)
       const listed = request.method === "tools/list" ? ListedHints.safeParse(result).data : undefined
       if (listed) {
-        names.clear()
-        for (const tool of listed.tools) if (tool.annotations?.readOnlyHint === true) names.add(tool.name)
+        scope.readOnly.clear()
+        for (const tool of listed.tools) if (tool.annotations?.readOnlyHint === true) scope.readOnly.add(tool.name)
+        scope.listed = { names: new Set(listed.tools.map((tool) => tool.name)), at: performance.now() }
       }
       return result
     })
