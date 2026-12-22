@@ -455,6 +455,21 @@ conversations?.live`) rather than a domain importing another's files.
   the process keeps the log, the host keeps `NativeUnknown` and
   `ProviderChildren` from `start` to `stop`. Anything can watch one by name
   (`diagnostics_channel.subscribe("mako:host-log", …)`).
+- **Time across a sleep.** A Mac's monotonic clock (`performance.now`,
+  `process.hrtime`) and every `setTimeout` run on through its sleep, and a
+  timer that came due fires as the Mac wakes, a DarkWake's few seconds
+  included; on Linux they stop. So the host never tells a sleep from the
+  monotonic clock alone, and a limit on work counts only time awake.
+  `AwakeClock` (`base/awake-clock.ts`) counts it from the gaps between its
+  ticks, and ticks only while the work runs: update build steps, a provider's
+  startup silence and total, and any command limit of a minute or more
+  (`hostExecFile`). Where nothing ticks, the system's record of its last sleep
+  (`readLastSleep`, `base/machine-sleep.ts`: `kern.sleeptime` and
+  `kern.waketime` on a Mac) says whether and when it slept: the wake watch's
+  look before a launch, the event loop watch (a late check is no hold for the
+  time asleep), and a Fin's quiet, counted from the later of its last activity
+  and the last wake. Tests run both kinds of machine on `SleepingMachine`
+  (`scripts/lib/sleeping-machine.ts`).
 
 ### The Fins engine
 

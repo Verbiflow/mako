@@ -324,8 +324,9 @@ export class CloudLink {
 
   /**
    * This Mac is going away on purpose, to sleep or shutting down: the connection closes now, cleanly, so the cloud
-   * takes it as gone at once rather than after missed heartbeats, and it isn't opened again until `wake`. The Mac's
-   * timers stop while it sleeps, so the hold's own timer only opens it again for a sleep that never came. Nothing is
+   * takes it as gone at once rather than after missed heartbeats, and it isn't opened again until `wake`. The hold's
+   * own timer opens it again for a sleep that never came. A Mac's timers run on through its sleep, so the timer also
+   * fires at its first wake past the hold, a DarkWake included, as the wake watch's own wake would. Nothing is
    * shown: the person isn't looking, and a wake reconnects before anything would be.
    */
   quiet(): void {
