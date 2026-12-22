@@ -147,6 +147,9 @@ function retainedFile(attachment: PromptAttachment, path: string): PromptAttachm
 
 export const storedName = (name: string) => name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-100)
 
+/** The digest a file of the store was kept under (`<sha256>-<name>`), or undefined for one kept under no digest. */
+const keptDigest = (path: string) => /^([0-9a-f]{64})-/.exec(basename(path))?.[1]
+
 /**
  * Write what `data` decodes to into `file`, and answer its SHA-256. Whole pieces of clean base64 decode alone; a
  * piece that comes up short (spaces, a line break, padding inside) means it isn't, and the whole of it is decoded
@@ -242,12 +245,17 @@ export class LiveAssets {
     this.held.delete(key)
   }
 
-  /** Only the exact content this store retained can travel. A journal path alone grants no file access. */
+  /**
+   * Only the exact content this store retained can travel. A journal path alone grants no file access: it must name a
+   * file of this store kept under its digest, which the read checks the bytes against. The name it was kept under may
+   * be another attachment's: a file passed on from the store (the person's screenshot, named in a Fin's `files`) is
+   * kept where it is, its name now its file's.
+   */
   async openRetained(attachment: PromptAttachment, held?: FileHandle) {
-    const { path, name } = attachment
+    const { path } = attachment
     if (!path) return undefined
-    const digest = basename(path).slice(0, 64)
-    if (!/^[0-9a-f]{64}$/.test(digest) || path !== join(this.root, `${digest}-${storedName(name)}`)) return undefined
+    const digest = keptDigest(path)
+    if (!digest || path !== join(this.root, basename(path))) return undefined
     if (!(await lstat(this.root)).isDirectory()) return undefined
     const named = await lstat(path)
     if (!named.isFile()) return undefined
@@ -302,7 +310,8 @@ export class LiveAssets {
       return (await this.receiver()).retain(attachment.upload, attachment.size, join(this.root, `${attachment.upload}-${storedName(attachment.name)}`))
     if (attachment.data !== undefined) return this.keepInline(attachment.name, attachment.data)
     if (!attachment.path) return undefined
-    if (this.owns(attachment.path)) return attachment.path
+    // A file the store kept by its digest stays where it is; any other is copied in under its own.
+    if (this.owns(attachment.path) && keptDigest(attachment.path) && attachment.path === join(this.root, basename(attachment.path))) return attachment.path
     return this.keepFile(attachment.name, attachment.path)
   }
 
