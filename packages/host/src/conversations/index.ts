@@ -1,5 +1,6 @@
 import { copyRefusals } from "../contracts/copy-history.js"
 import { WorkspaceLog } from "../base/workspace-log.js"
+import { readLastSleep } from "../base/machine-sleep.js"
 import { readPeerWorkspace, type WorkspacePermission } from "./peer-workspace.js"
 import type { PeerWorkspaceRead, ProjectPreview, ProjectRequest, ProjectSyncScope, SavedWorktreeReply, SavedWorktreeRequest } from "../contracts/synced-project.js"
 import { desktopProjectSource, type ProjectSync } from "./project-sync.js"
@@ -761,6 +762,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     const harnessProcesses = deps.harnessProcesses
     agents = new Agents({
       ...(deps.history && { history: deps.history }),
+      lastSleep: readLastSleep,
       // A run an agent's shell started is found by its marker where the environment reads, and by its lineage from the
       // conversation's harness where it doesn't (macOS 26's `ps -E` shows none): its Session is the conversation's.
       ...(harnessProcesses && {

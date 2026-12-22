@@ -1,4 +1,5 @@
 import type { GlobalInstructionFile } from "../contracts/cloud-global-instructions.js"
+import type { LastSleep } from "../base/machine-sleep.js"
 import type { CloudPlacement } from "../contracts/cloud-placement.js"
 import type { SessionModel, SessionSettings } from "@mako/sessions/settings"
 import type { HostJobs } from "../base/host-jobs.js"
@@ -257,6 +258,8 @@ export interface AgentsDeps {
   holdMs?: number
   /** How long a working Fin may show no activity before its Apex hears it (`QuietWatch`); `QUIET_MS` without it. */
   quietMs?: number
+  /** The system's record of its last sleep (`readLastSleep`): a Fin's quiet counts from the machine's last wake. */
+  lastSleep?: LastSleep
   /** How long a collision's notice waits for the rest of its burst (`FinCollisions`); `COLLIDE_BURST_MS` without it. */
   collideMs?: number
   /**

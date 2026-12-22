@@ -41,6 +41,7 @@ export class AwakeClock {
   #last: number
   #awake = 0
   #slept = 0
+  #woke = 0
   #due: { ms: number; fire: () => void } | null = null
   #stopped = false
 
@@ -64,6 +65,12 @@ export class AwakeClock {
     return this.#slept
   }
 
+  /** `awakeMs` as the machine last woke from a sleep it noticed; 0 while it hasn't slept. */
+  get wokeAtMs(): number {
+    this.#advance()
+    return this.#woke
+  }
+
   /** Calls `fire` once, when the machine has been awake `ms` since the clock started. */
   after(ms: number, fire: () => void): void {
     this.#due = { ms, fire }
@@ -85,6 +92,7 @@ export class AwakeClock {
       // A tick's worth of it was awake: the one that was due before the machine slept.
       this.#awake += this.#tickMs
       this.#slept += gap - this.#tickMs
+      this.#woke = this.#awake
     } else this.#awake += gap
   }
 
@@ -96,4 +104,15 @@ export class AwakeClock {
     this.#due = null
     due.fire()
   }
+}
+
+/**
+ * Calls `fire` once the machine has been awake `ms`; answers what stops it. A command's limit of a minute or more
+ * counts this way (`hostExecFile`): an install or a setup step given minutes was stopped as the Mac woke, having
+ * barely run. A shorter limit stays a plain timer, as a sleep rarely lands inside one and every probe would tick.
+ */
+export function afterAwake(ms: number, fire: () => void, options?: AwakeClockOptions): () => void {
+  const clock = new AwakeClock(options)
+  clock.after(ms, fire)
+  return () => clock.stop()
 }

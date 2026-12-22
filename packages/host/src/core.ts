@@ -292,7 +292,7 @@ export async function openCore(shell: CoreShell): Promise<Core> {
   const machineAccounts = config.machineAgentFd === undefined ? undefined : new MachineAccounts()
   if (machineAccounts) providerHost.accounts.onMachine(machineAccounts)
   providerHost.accounts.gateLaunches(async () => {
-    wake.check()
+    await wake.check()
     await late.signInsInStep?.()
     // And what the last host left, in place first (`Conversations.resumed`): the account a Fin's binding was moved to,
     // the turns its exit cut short, its Fins' paused messages. The core opens without waiting for it. A host stopping

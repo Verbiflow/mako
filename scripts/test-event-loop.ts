@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { setTimeout as sleep } from "node:timers/promises"
 import { z } from "zod"
 import { EventLoopWatch, namedWork, type HostWork } from "@mako/host/base/event-loop"
+import type { MachineSleep } from "@mako/host/base/machine-sleep"
 import { HostJobs } from "@mako/host/base/host-jobs"
 import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
 
@@ -187,4 +188,40 @@ for (const [kind, work] of works) {
   if (work instanceof EventLoopWatch) work.stop()
 }
 
-console.log("Event loop: unwatched and timerless while idle; work and sent events are watched; a hold names the work running, longest first, and its line says how busy the loop was and the holds the throttle kept out; jobs are named; work is named only while it runs")
+// A check that came late because the machine slept is no hold, on clocks that stop in a sleep (the check comes on
+// time by them) and on a Mac's, which run on and fire the check as it wakes, where the system's record of the sleep says
+// it. A hold with no sleep in it is still one on both.
+for (const clocks of ["stops", "runs-on"] as const) {
+  let asleep = 0
+  let record: MachineSleep | undefined
+  const loop = new EventLoopWatch({
+    resolutionMs: 10, heldMs: 30, lingerMs: 50, sleepCheckMs: 60,
+    now: () => performance.now() - asleep,
+    lastSleep: async () => (clocks === "runs-on" ? record : undefined),
+  })
+  const checked = async (count: number) => {
+    const until = performance.now() + 5_000
+    while (loop.snapshot().delayMs.checks < count) {
+      assert.ok(performance.now() < until, `${clocks}: the watch checks again`)
+      await sleep(5)
+    }
+  }
+  const done = loop.begin("mako:threads")
+  // A sleep, as the host sees it: nothing runs for a while.
+  const sleptAt = Date.now()
+  const before = performance.now()
+  hold(150)
+  if (clocks === "stops") asleep += performance.now() - before
+  else record = { sleptAt, wokeAt: Date.now() }
+  await checked(2)
+  await sleep(20)
+  assert.equal(loop.snapshot().holds.count, 0, `${clocks}: a check late for a sleep is no hold`)
+  hold(150)
+  await checked(4)
+  await sleep(20)
+  assert.equal(loop.snapshot().holds.count, 1, `${clocks}: one late with no sleep is still a hold`)
+  done()
+  loop.stop()
+}
+
+console.log("Event loop: unwatched and timerless while idle; work and sent events are watched; a hold names the work running, longest first, a sleep is none on either kind of clock, and its line says how busy the loop was and the holds the throttle kept out; jobs are named; work is named only while it runs")

@@ -1,4 +1,5 @@
 import { QUIET_MS } from "../contracts/children.js"
+import type { LastSleep, MachineSleep } from "../base/machine-sleep.js"
 
 interface QuietWatchDeps {
   now(): number
@@ -16,6 +17,11 @@ interface QuietWatchDeps {
   /** A quiet stretch it told of ended: the Fin did something, or left work. How it reads changes back. */
   heard?(child: string): void
   quietMs?: number
+  /**
+   * The system's record of its last sleep (`readLastSleep`), read as a deadline comes: a Fin's quiet counts from its
+   * last activity or the machine's last wake, whichever came later. Absent, a test's, nothing slept.
+   */
+  lastSleep?: LastSleep
 }
 
 /**
@@ -25,6 +31,9 @@ interface QuietWatchDeps {
  * is told once for that quiet stretch, and the timer waits for the next. Activity after a notice starts a new stretch,
  * which may be told again. A Fin that stopped working (its turn ended, it's idle, stopped or ended) leaves the watch
  * when its deadline comes, told nothing. No polling: no timer runs for a tree with no Fin heard from.
+ *
+ * A sleep is no quiet: the Fin's harness slept with the machine. A Mac's timers run on through its sleep and fire as it
+ * wakes, a DarkWake's few seconds included, so the deadline reads the machine's last wake and counts the quiet from it.
  */
 export class QuietWatch {
   private readonly deps: QuietWatchDeps
@@ -118,6 +127,20 @@ export class QuietWatch {
   private due(tree: string): void {
     this.deadlines.delete(tree)
     if (this.stopped) return
+    const lastSleep = this.deps.lastSleep
+    if (!lastSleep) return this.judge(tree, undefined)
+    // The tree keeps a deadline while the record is read, so activity meanwhile sets no other.
+    const reading = { at: this.deps.now(), cancel: () => {} }
+    this.deadlines.set(tree, reading)
+    void lastSleep().catch(() => undefined).then((sleep) => {
+      if (this.deadlines.get(tree) !== reading) return
+      this.deadlines.delete(tree)
+      if (!this.stopped) this.judge(tree, sleep)
+    })
+  }
+
+  /** Tells each Fin of the tree quiet past the window, since its last activity or the machine's last wake. */
+  private judge(tree: string, sleep: MachineSleep | undefined): void {
     const now = this.deps.now()
     let next = Infinity
     // Who stopped working leaves after the walk: forgetting changes the tree's set.
@@ -129,7 +152,7 @@ export class QuietWatch {
         left.push(child)
         continue
       }
-      const at = last + this.quietMs
+      const at = Math.max(last, sleep?.wokeAt ?? last) + this.quietMs
       if (at > now) {
         next = Math.min(next, at)
         continue

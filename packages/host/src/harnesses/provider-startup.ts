@@ -2,6 +2,7 @@ import { HostFailureError, ProviderFailureError, providerTextEvidence } from "..
 import { AsyncLocalStorage } from "node:async_hooks"
 import type { EventEmitter } from "node:events"
 import { stripVTControlCharacters } from "node:util"
+import { AwakeClock, type AwakeClockOptions } from "../base/awake-clock.js"
 import { killedForMemory, MEMORY_KILL } from "./provider-process.js"
 
 /**
@@ -38,8 +39,8 @@ export interface StartupWatchOptions {
   /** The retained stderr tail, for the exit message. */
   stderr?: () => string
   now?: () => number
-  /** A clock that stops while the machine sleeps (`performance.now`); with `now` alone, sleep isn't told apart. */
-  awake?: () => number
+  /** How a step's time awake is counted (`AwakeClock`); with `now` alone, a test's, all its time is awake. */
+  awake?: AwakeClockOptions
 }
 
 interface StartupStepReport {
@@ -54,8 +55,8 @@ export const STARTUP_TOTAL_MS = 120_000
 /** A clock a test advances, so a silence deadline fires without waiting it out. Absent, the watch uses the real one. */
 export interface StartupClock {
   now(): number
-  /** Time the machine was awake; absent, the same as `now`. */
-  awake?(): number
+  /** How a step's time awake is counted (`AwakeClock`); absent, all of `now`'s time is awake. */
+  awake?: AwakeClockOptions
   /** Arms a timer and returns what cancels it. The default is `setTimeout`. */
   schedule(ms: number, fn: () => void): () => void
   silenceMs?: number
@@ -72,8 +73,10 @@ export function withStartupClock<Value>(clock: StartupClock, work: () => Promise
 interface PendingStep {
   name: string
   startedAt: number
-  /** `awake` as it began: its total is counted in time the machine was awake. */
-  awakeAt: number
+  /** Time the machine was awake since it began, and slept: its total and its silence count only the first. */
+  clock: AwakeClock
+  /** `clock.awakeMs` when the process last wrote; before the step began, as far before as it was. */
+  heard: number
   silence: (() => void) | null
   total: (() => void) | null
   reject: (error: Error) => void
@@ -98,10 +101,13 @@ export function exitDescription(code: number | null, signal: NodeJS.Signals | nu
 }
 
 /**
- * More than this between how far the wall clock and the awake clock moved is a sleep, not a busy loop: both move
- * together however late a timer fires.
+ * A gap this long between two ticks of a step's awake clock is a sleep (or the host's loop held as long, when the
+ * process's output couldn't be read either). The machine's monotonic clock can't say: on a Mac it runs on through a
+ * sleep, and a timer set before one fires as the Mac wakes.
  */
 const SLEEP_GAP_MS = 5_000
+/** A test's own clock without an awake one: every moment of it is awake, and nothing ticks. */
+const ALL_AWAKE = { gapMs: Infinity, every: () => () => {} } satisfies AwakeClockOptions
 
 function seconds(ms: number): string {
   return ms < 10_000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms / 1000)} s`
@@ -113,7 +119,7 @@ export class ProviderStartupWatch {
   private readonly silenceMs: number
   private readonly totalMs: number
   private readonly now: () => number
-  private readonly awake: () => number
+  private readonly awake: AwakeClockOptions
   private readonly schedule: StartupClock["schedule"]
   private readonly stderrTail: () => string
   private readonly process: StartupProcess
@@ -151,7 +157,8 @@ export class ProviderStartupWatch {
     this.totalMs = options.totalMs ?? clock?.totalMs ?? STARTUP_TOTAL_MS
     this.now = options.now ?? clock?.now.bind(clock) ?? Date.now
     // A clock given without an awake one is a test's: its time is all awake.
-    this.awake = options.awake ?? clock?.awake?.bind(clock) ?? (options.now || clock ? this.now : () => performance.now())
+    const awake = options.awake ?? clock?.awake
+    this.awake = awake ? { gapMs: SLEEP_GAP_MS, ...awake } : options.now || clock ? { ...ALL_AWAKE, now: this.now } : { gapMs: SLEEP_GAP_MS }
     this.schedule = clock?.schedule.bind(clock) ?? ((ms, fn) => {
       const timer = setTimeout(fn, ms)
       return () => clearTimeout(timer)
@@ -175,13 +182,13 @@ export class ProviderStartupWatch {
       throw this.exitFailure(`${this.harness} ${exitDescription(this.exit.code, this.exit.signal)} before ${name}${this.stderrLine()}`)
     const startedAt = this.now()
     return new Promise<Value>((resolve, reject) => {
-      const pending: PendingStep = { name, startedAt, awakeAt: this.awake(), silence: null, total: null, reject }
+      const pending: PendingStep = { name, startedAt, clock: new AwakeClock(this.awake), heard: this.lastOutputAt - startedAt, silence: null, total: null, reject }
       this.pending = pending
       this.armSilence()
       const timeUp = () => {
         if (this.pending !== pending) return
         // A machine asleep for part of it gave the process none of that time: what's left of the total is waited still.
-        const ran = this.awake() - pending.awakeAt
+        const ran = pending.clock.awakeMs
         if (ran < this.totalMs) {
           pending.total = this.schedule(this.totalMs - ran, timeUp)
           return
@@ -230,28 +237,23 @@ export class ProviderStartupWatch {
   private observe(kind: "stdout" | "stderr"): void {
     this.lastOutputAt = this.now()
     this.lastOutputKind = kind
-    if (this.pending) this.armSilence()
+    if (!this.pending) return
+    this.pending.heard = this.pending.clock.awakeMs
+    this.armSilence()
   }
 
-  private armSilence(): void {
+  private armSilence(ms = this.silenceMs): void {
     const pending = this.pending
     if (!pending) return
     if (pending.silence) pending.silence()
-    const wall = this.now()
-    const awake = this.awake()
-    pending.silence = this.schedule(this.silenceMs, () => {
+    pending.silence = this.schedule(ms, () => {
       if (this.pending !== pending) return
-      // The machine slept inside the window (a Mac's lid closed mid-resume): the process had none of that time to speak,
-      // so its silence is counted again from the wake. Counted across it, two Codex resumes failed as 957 s and 1,053 s
-      // silent, and their messages waited to go again.
-      if (this.now() - wall - (this.awake() - awake) > SLEEP_GAP_MS) {
-        this.lastOutputAt = this.now()
-        this.armSilence()
-        return
-      }
-      const quiet = this.now() - this.lastOutputAt
+      // Silence is time awake since the process last wrote or the machine last woke, whichever came later: a sleep
+      // (a Mac's lid closed mid-resume) gave the process none of its time, and its network comes back after the wake.
+      // Counted across it, two Codex resumes failed as 957 s and 1,053 s silent, and their messages waited to go again.
+      const quiet = pending.clock.awakeMs - Math.max(pending.heard, pending.clock.wokeAtMs)
       if (quiet < this.silenceMs) {
-        this.armSilence()
+        this.armSilence(this.silenceMs - quiet)
         return
       }
       this.settle(pending, "silent")
@@ -267,6 +269,7 @@ export class ProviderStartupWatch {
   }
 
   private settle(pending: PendingStep, outcome: StartupStepReport["outcome"]): void {
+    pending.clock.stop()
     if (pending.silence) pending.silence()
     if (pending.total) pending.total()
     pending.silence = null

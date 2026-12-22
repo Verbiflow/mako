@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import { createHistogram, performance, type EventLoopUtilization } from "node:perf_hooks"
 import type { EventLoop, LoopHold } from "../contracts/runtime.js"
 import { hostWarn } from "./host-log.js"
+import { readLastSleep, sleptSince, type LastSleep } from "./machine-sleep.js"
 import { topic } from "./topic.js"
 
 /**
@@ -93,6 +94,12 @@ interface EventLoopWatchOptions {
   /** A hold of `longMs` or more: told so it can be looked into, such as by profiling what follows. */
   heldLong?: (ms: number) => void
   longMs?: number
+  /** A check this late may have slept with the machine: the system's record of its last sleep is read before it's a hold. */
+  sleepCheckMs?: number
+  /** The clock checks are timed by; the wall clock, which a sleep is recorded on; and that record (`readLastSleep`). */
+  now?: () => number
+  wall?: () => number
+  lastSleep?: LastSleep
 }
 
 /** Where a window of the loop's utilization begins: when, and the loop's counters then. */
@@ -126,7 +133,10 @@ const UTILIZATION_WINDOW_MS = 10_000
  *
  * A check that runs `heldMs` or more late means something held the loop that
  * long. It's logged with the work that was running then, longest first, and
- * kept in `/health`; how late every check ran is kept as a histogram.
+ * kept in `/health`; how late every check ran is kept as a histogram. On a Mac
+ * the timer runs on through a sleep and fires as it wakes, so a check
+ * `sleepCheckMs` late first asks the system how long the machine slept since
+ * the last one: that much is no hold.
  */
 export class EventLoopWatch implements HostWork {
   private readonly resolutionMs: number
@@ -150,31 +160,42 @@ export class EventLoopWatch implements HostWork {
   private unlogged = 0
   private unloggedMs = 0
   /** Where the window `utilization` is measured over begins, and the mark that becomes its start next. */
-  private busyFrom: BusyMark = { at: performance.now(), elu: performance.eventLoopUtilization() }
-  private busyNext = this.busyFrom
+  private busyFrom: BusyMark
+  private busyNext: BusyMark
   private stopped = false
   private readonly heldLong: ((ms: number) => void) | undefined
   private readonly longMs: number
+  private readonly sleepCheckMs: number
+  private readonly now: () => number
+  private readonly wall: () => number
+  private readonly lastSleep: LastSleep
+  /** The wall clock at the last check, for what the machine's record of a sleep says of the stretch since. */
+  private lastCheckWall = 0
 
-  constructor({ resolutionMs = 20, heldMs = 100, lingerMs = 1000, heldLong, longMs = 1000 }: EventLoopWatchOptions = {}) {
+  constructor({ resolutionMs = 20, heldMs = 100, lingerMs = 1000, heldLong, longMs = 1000, sleepCheckMs = 5_000, now = () => performance.now(), wall = Date.now, lastSleep = readLastSleep }: EventLoopWatchOptions = {}) {
     this.resolutionMs = resolutionMs
     this.heldMs = heldMs
     this.lingerMs = lingerMs
     this.heldLong = heldLong
     this.longMs = longMs
+    this.sleepCheckMs = sleepCheckMs
+    this.now = now
+    this.wall = wall
+    this.lastSleep = lastSleep
+    this.busyFrom = this.busyNext = this.busyMark()
   }
 
   begin(label: string): () => void {
     if (this.stopped) return () => {}
     const id = this.nextSpan++
-    const span: Span = { label, since: performance.now() }
+    const span: Span = { label, since: this.now() }
     this.open.set(id, span)
     if (hostWorkSpans.heard) hostWorkSpans.publish({ id, label, open: true })
     this.watch()
     return () => {
       if (!this.open.delete(id)) return
       if (hostWorkSpans.heard) hostWorkSpans.publish({ id, label, open: false })
-      span.ended = performance.now()
+      span.ended = this.now()
       this.recent.push(span)
       if (this.recent.length > RECENT_SPANS) this.recent.shift()
     }
@@ -189,7 +210,7 @@ export class EventLoopWatch implements HostWork {
   }
 
   openWork(): string[] {
-    const now = performance.now()
+    const now = this.now()
     return [...this.open.values()]
       .sort((a, b) => a.since - b.since)
       .slice(0, NAMED_PER_HOLD)
@@ -199,7 +220,7 @@ export class EventLoopWatch implements HostWork {
   /** An event went out: the loop stays watched for `lingerMs`. */
   touch(): void {
     if (this.stopped) return
-    this.lingerUntil = performance.now() + this.lingerMs
+    this.lingerUntil = this.now() + this.lingerMs
     this.watch()
   }
 
@@ -227,20 +248,21 @@ export class EventLoopWatch implements HostWork {
 
   private watch(): void {
     if (this.timer) return
-    this.lastCheck = performance.now()
+    this.lastCheck = this.now()
+    this.lastCheckWall = this.wall()
     // A window begun before the watch last stopped would measure the idle time since: it begins again now.
     if (this.lastCheck - this.busyNext.at >= UTILIZATION_WINDOW_MS) this.busyFrom = this.busyNext = this.busyMark()
     this.schedule()
   }
 
   private busyMark(): BusyMark {
-    return { at: performance.now(), elu: performance.eventLoopUtilization() }
+    return { at: this.now(), elu: performance.eventLoopUtilization() }
   }
 
   /** How busy the loop was over the last `UTILIZATION_WINDOW_MS` or so, and over how long, for a hold's line. */
   private busy() {
     const { utilization } = performance.eventLoopUtilization(this.busyFrom.elu)
-    return { utilization: Math.round(utilization * 100) / 100, utilizationOverMs: Math.round(performance.now() - this.busyFrom.at) }
+    return { utilization: Math.round(utilization * 100) / 100, utilizationOverMs: Math.round(this.now() - this.busyFrom.at) }
   }
 
   /** Holds the throttle kept out of a line, said as one once the watch stops rather than lost. */
@@ -252,26 +274,37 @@ export class EventLoopWatch implements HostWork {
   }
 
   private schedule(): void {
-    this.due = performance.now() + this.resolutionMs
+    this.due = this.now() + this.resolutionMs
     this.timer = setTimeout(() => this.check(), this.resolutionMs)
     this.timer.unref()
   }
 
   private check(): void {
-    const now = performance.now()
+    const now = this.now()
+    const wall = this.wall()
     const late = Math.max(0, now - this.due)
-    this.delay.record(Math.max(1, Math.round(late * 1000)))
+    if (late >= this.sleepCheckMs) void this.heldUnlessAsleep(this.lastCheck, now, late, this.lastCheckWall)
+    else this.delay.record(Math.max(1, Math.round(late * 1000)))
     if (now - this.busyNext.at >= UTILIZATION_WINDOW_MS) {
       this.busyFrom = this.busyNext
       this.busyNext = this.busyMark()
     }
-    if (late >= this.heldMs) this.held(this.lastCheck, now, late)
+    if (late >= this.heldMs && late < this.sleepCheckMs) this.held(this.lastCheck, now, late)
     this.lastCheck = now
+    this.lastCheckWall = wall
     if (this.open.size > 0 || now < this.lingerUntil) this.schedule()
     else {
       this.timer = undefined
       this.sayUnlogged()
     }
+  }
+
+  /** A check `late` after its time, of which the machine's last sleep since `fromWall` was no hold. */
+  private async heldUnlessAsleep(from: number, to: number, late: number, fromWall: number): Promise<void> {
+    const slept = sleptSince(await this.lastSleep().catch(() => undefined), fromWall)
+    const ms = Math.max(0, late - slept)
+    this.delay.record(Math.max(1, Math.round(ms * 1000)))
+    if (ms >= this.heldMs && !this.stopped) this.held(from, to, ms)
   }
 
   /**
