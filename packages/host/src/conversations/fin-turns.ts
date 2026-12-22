@@ -335,11 +335,13 @@ export class FinTurns {
   }
 
   /**
-   * Whether a Fin's turn may be asked to report: its agent has `agents_report` to call (`hasReportTool`). Unasked, the
-   * turn's end is its report, and its Apex hears it as it hears any.
+   * Whether a Fin's turn may be asked to report: its agent has `agents_report` to call (`hasReportTool`), and the turn
+   * isn't the person's own in a Thread that was theirs before it joined its Apex (gathered, linked or opened beside a
+   * Fin): that turn answers the person. Unasked, the turn's end is its report, and its Apex hears it as it hears any.
    */
-  private asksReport(_edge: ThreadParent, conversation: string, _turn: LiveRequest): boolean {
-    return hasReportTool(this.deps, conversation)
+  private asksReport(edge: ThreadParent, conversation: string, turn: LiveRequest): boolean {
+    if (!hasReportTool(this.deps, conversation)) return false
+    return !(turn.actor?.kind === "person" && (edge.origin === "attached" || edge.origin === "linked"))
   }
 
   /** The turn a turn of Mako's ask to report asked about (`askToReport`), or undefined for any other turn. */

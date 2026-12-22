@@ -47,7 +47,7 @@ const monitor = (state: NativeAgentObservation["state"]): NativeAgentObservation
   ({ nativeId: "monitor-ci", title: "CI checks on #783", work: "monitor", ambient: true, background: true, stoppable: true, state })
 
 /** A world whose Fins run `script`, and what the Apex heard and how each Fin stands. */
-async function world(name: string, script: Script, options: { reportAsks?: boolean; readPull?: () => Promise<PullReading | null>; apexAnswerMs?: number; wakeGraceMs?: number; now?: () => number; later?: (ms: number, run: () => void) => () => void; harness?: Harness } = {}) {
+async function world(name: string, script: Script, options: { reportAsks?: boolean; readPull?: () => Promise<PullReading | null>; apexAnswerMs?: number; wakeGraceMs?: number; now?: () => number; later?: (ms: number, run: () => void) => () => void; harness?: Harness; toolsListed?: (conversation: string) => ReadonlySet<string> | undefined } = {}) {
   const { harness = "claude", ...rest } = options
   const w = new AgentsWorld({ root: join(root, name), script, backgroundOutlivesTurn: [harness], reportAsks: true, wakeGraceMs: 50, ...rest })
   const apex = await w.apex("claude", "full")
@@ -483,6 +483,58 @@ async function askedAtStop(): Promise<void> {
 }
 
 /**
+ * A Thread the person gathered under an Apex (2026-12-22) had launched as a Thread of its own: its harness was listed no
+ * agents_report and is never told its tools changed, yet Claude Code's Stop hook asked it twice to call one, as the
+ * person talked to it. A turn the person starts in a Thread that was theirs before it joined answers them, unasked; a
+ * turn its Apex sends reports as any Fin's does; and a session whose listing lacks the tool is never asked to call it.
+ * Its turn's end is its report each time, which its Apex hears.
+ */
+async function gatheredThread(): Promise<void> {
+  let own = ""
+  let listed: ReadonlySet<string> = new Set(["agents_report", "agents_send"])
+  const stops: (string | undefined)[] = []
+  const f = await world("gathered", async (turn) => {
+    if (turn.conversation !== own) return "ok"
+    stops.push(turn.world.agents.finStop(turn.conversation))
+    return turn.text.includes("Draft") ? "Here's the draft." : "Sent the summary."
+  }, { toolsListed: (conversation) => conversation === own ? listed : new Set(["agents_report"]) })
+  // An Apex leads Fins; the person's own Thread, started apart from it, is moved in.
+  await f.start("helper", "Help out")
+  await f.w.settle()
+  own = (await f.w.apex("claude", "auto", undefined, "Email draft")).conversation
+  const thread = (conversation: string) => f.w.store.journalPlacement(conversation)!.thread
+  const gathered = await f.w.apexes.gather(thread(f.apex.conversation), [thread(own)], false, "person")
+  assert.ok(!("refused" in gathered) && gathered.moved.length === 1, JSON.stringify(gathered))
+  const name = gathered.moved[0]!.name
+  const child = thread(own)
+  const asked = () => f.w.prompts.filter((prompt) => prompt.conversation === own && prompt.text.includes(FIN_REPORT_ASK)).length
+  const ended = () => f.reports(child).map((report) => [report.status, report.summary, report.implicit ?? false])
+
+  f.w.say(own, "Draft the email to the vendor")
+  await f.w.settle()
+  assert.deepEqual(stops, [undefined], "the person's own turn isn't sent back to report")
+  assert.equal(asked(), 0, "nor asked by Mako's note")
+  assert.deepEqual(ended(), [["done", "Here's the draft.", true]], "its end is its report, which its Apex hears")
+
+  const sent = await f.w.agents.send(f.apex.caller, { to: name, text: "Summarize where the vendor thread stands", clientKey: "summary" })
+  assert.ok(!("refused" in sent), JSON.stringify(sent))
+  await f.w.settle()
+  assert.deepEqual(stops.at(-1), FIN_STOP_ASK, "a turn its Apex sent is asked to report, as a Fin's is")
+  assert.equal(asked(), 0, "by its harness, so no note follows")
+
+  // Listed as a Thread of its own, it has no agents_report: Mako never asks for it.
+  listed = new Set(["agents_send"])
+  const again = await f.w.agents.send(f.apex.caller, { to: name, text: "Summarize it again", clientKey: "again" })
+  assert.ok(!("refused" in again), JSON.stringify(again))
+  await f.w.settle()
+  assert.equal(stops.at(-1), undefined, "a session listed no agents_report isn't sent back to call it")
+  assert.equal(asked(), 0, "nor asked by Mako's note")
+  assert.deepEqual(ended().at(-1), ["done", "Sent the summary.", true], "its end is its report")
+  console.log("gathered: the person's turn ends unasked, the Apex's is asked, and a session without agents_report never is")
+  await f.w.close()
+}
+
+/**
  * A Thread that isn't a Fin, an automation's run, ended its turn on its Fins (2026-12-11, a run with one Fin per pull
  * request): its run read as over, its Thread was put away while six Fins worked, and it came back each time one
  * reported. `waitingOn` says what it still waits on, so its run goes on until the turn they wake ends it.
@@ -511,7 +563,7 @@ async function leadWaitingOn(): Promise<void> {
 try {
   const only = process.argv.slice(2)
   const cases = {
-    monitorArmed, monitorDied, monitorDropped, lateNotification, oneCeilingTimer, monitorPastCeiling, promiseAfterWake, unfinished, unfinishedHoldsAfter, finishedWithoutReport, askedReports, askedAtStop, leadWaitingOn,
+    monitorArmed, monitorDied, monitorDropped, lateNotification, oneCeilingTimer, monitorPastCeiling, promiseAfterWake, unfinished, unfinishedHoldsAfter, finishedWithoutReport, askedReports, askedAtStop, gatheredThread, leadWaitingOn,
     wakeAfterEnd: async () => { for (const harness of ["claude", "cursor", "devin", "grok", "opencode"] as const) await wakeAfterEnd(harness) },
     noWakeAfterGrace: () => noWakeAfterGrace("codex"),
   }

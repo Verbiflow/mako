@@ -639,7 +639,8 @@ export function guessesWork(description: string): boolean {
 export const AFTER_ACT = {
   asked: "Asked the person: their answer is in a card above the composer. Keep working; it happens once they allow it.",
   archived: "Archived. If your work is done, end your turn: the Thread stays archived until the person restores it.",
-  filed: "Filed: this Thread is now one of that Apex's Fins, and the Apex reads its history. Call agents_report when you finish, are blocked or need a decision.",
+  // This session's tools were listed as it launched, as a Thread of its own, so it has no agents_report to call.
+  filed: "Filed: this Thread is now one of that Apex's Fins. The Apex reads its history and hears how each of your turns ends. Carry on answering the person here.",
   started: "It's under way and goes on without you, and it may still fail. Read harness again: its result says how it ended. Settings › Harnesses shows it too.",
 } as const
 
