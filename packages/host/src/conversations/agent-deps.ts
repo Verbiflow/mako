@@ -111,6 +111,11 @@ export interface AgentsDeps {
    * false, which a test's world sets so a script written for one turn per Fin keeps its subject.
    */
   reportAsks?: boolean
+  /**
+   * The `mako` tools a conversation's agent was listed (`ConversationMcp.listed`): it's asked to call only one of them.
+   * Undefined for one never listed any. Absent (a test's world that serves no tools), every tool counts as listed.
+   */
+  toolsListed?(conversation: string): ReadonlySet<string> | undefined
   /** Whether the person archived a conversation's Thread: a Fin's work ends there for good, until they restore it. */
   archived?(conversation: string): boolean
   /** What a Fin of `harness` in `cwd` may run on: the harness's catalog, Mako's pick for it, and the person's own choices there. */

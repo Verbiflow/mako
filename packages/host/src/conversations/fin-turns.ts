@@ -14,7 +14,7 @@ import type { TurnReply } from "./live-goals.js"
 import { waitedPull } from "./agent-pull-waits.js"
 import type { LimitMoves } from "./limit-moves.js"
 import type { AgentsDeps } from "./agent-deps.js"
-import { isTurnWaitNote, takenAs, TURN_WAIT_ACTOR } from "./fin-requests.js"
+import { hasReportTool, isTurnWaitNote, takenAs, TURN_WAIT_ACTOR } from "./fin-requests.js"
 import { CUT_OPTIONS, cutReportId } from "./fin-asks.js"
 import { firstLine } from "./fin-words.js"
 import type { FinIndex } from "./fin-index.js"
@@ -43,7 +43,7 @@ interface FinTurnsEngine {
 
 /** What `FinTurns` is built on. */
 interface FinTurnsParts {
-  deps: Pick<AgentsDeps, "archived" | "harnessLabel" | "live" | "movePending" | "readPull" | "reportAsks" | "wakeGraceMs">
+  deps: Pick<AgentsDeps, "archived" | "harnessLabel" | "live" | "movePending" | "readPull" | "reportAsks" | "toolsListed" | "wakeGraceMs">
   store: () => ThreadStore | undefined
   now: () => number
   later: (ms: number, run: () => void) => () => void
@@ -320,6 +320,7 @@ export class FinTurns {
    * message already waiting to be its next turn, or a conversation archived or gone from this host.
    */
   private askToReport(edge: ThreadParent, conversation: string, ended: LiveRequest): boolean {
+    if (!this.asksReport(edge, conversation, ended)) return false
     if (this.store()!.armedTurnWaits().some((wait) => wait.conversation === conversation)) return false
     // A message already waiting for it is its next turn, which has its own end: an ask would only queue behind it.
     if ((this.deps.live.held(conversation)?.requests ?? []).some((each) => each.status === "queued" || each.status === "held")) return false
@@ -333,6 +334,14 @@ export class FinTurns {
     return true
   }
 
+  /**
+   * Whether a Fin's turn may be asked to report: its agent has `agents_report` to call (`hasReportTool`). Unasked, the
+   * turn's end is its report, and its Apex hears it as it hears any.
+   */
+  private asksReport(_edge: ThreadParent, conversation: string, _turn: LiveRequest): boolean {
+    return hasReportTool(this.deps, conversation)
+  }
+
   /** The turn a turn of Mako's ask to report asked about (`askToReport`), or undefined for any other turn. */
   private reportAskOf(conversation: string, ended: Pick<LiveRequest, "id" | "actor">): LiveRequest | undefined {
     if (!isTurnWaitNote(ended)) return undefined
@@ -344,8 +353,8 @@ export class FinTurns {
    * A Fin's harness asks before its turn ends whether it may (Claude Code's Stop hook): the words that send it back to
    * report (`FIN_STOP_ASK`), once a turn, when the turn so far holds no report that stands and nothing wakes it, as
    * `turnReported` reads them. Undefined lets the turn end: not a Fin, stopped, placed, a turn of a notification, one
-   * asked already, a report that stands, or work, a wait or a digest that wakes it. Its end is then its report, never
-   * asked again by Mako's note.
+   * asked already, one never to be asked (`asksReport`), a report that stands, or work, a wait or a digest that wakes
+   * it. Its end is then its report, never asked again by Mako's note.
    */
   finStop(conversation: string): string | undefined {
     const store = this.store()
@@ -353,7 +362,7 @@ export class FinTurns {
     const edge = child ? store?.edges().of(child) : undefined
     if (this.deps.reportAsks === false || !store || !edge || edgeStopped(edge) || edge.placed) return undefined
     const running = ((this.deps.live.held(conversation) ?? this.deps.live.snapshot(conversation))?.requests ?? []).filter((request) => request.status === "dispatching").at(-1)
-    if (!running || running.notification || this.stopAsked.has(running.id) || this.reportAskOf(conversation, running)) return undefined
+    if (!running || running.notification || this.stopAsked.has(running.id) || this.reportAskOf(conversation, running) || !this.asksReport(edge, conversation, running)) return undefined
     const said = this.saidIn(edge, conversation, running)
     if (said && !this.progressLeftUnwatched(said, conversation)) return undefined
     if (this.states.waitsOn(edge.child, conversation) || store.turnWaitFrom(conversation, running.id) || store.armedTurnWaitOf(conversation)) return undefined

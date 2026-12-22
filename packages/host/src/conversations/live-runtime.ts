@@ -284,7 +284,10 @@ export function launchSuggestions(dependencies: Pick<Dependencies, "promptSugges
   return async () => (await dependencies.promptSuggestions?.()?.launches(conversation)) === true
 }
 
-/** A launch's ask before its turn ends (`ProviderStartOptions.finStop`): only a Thread given Mako's tools has `agents_report` to call. */
+/**
+ * A launch's ask before its turn ends (`ProviderStartOptions.finStop`): only a Thread given Mako's tools may have
+ * `agents_report` to call, and `finStop` asks only one whose listing had it.
+ */
 export function launchFinStop(dependencies: Pick<Dependencies, "agents">, conversation: string, tools: ConversationTools | undefined): (() => string | undefined) | undefined {
   const agents = dependencies.agents
   if (!tools?.makoUrl || !agents) return undefined

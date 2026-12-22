@@ -10,7 +10,7 @@ import type { ThreadStore } from "../threads/index.js"
 import type { AgentWakes } from "./agent-wakes.js"
 import { noteLine } from "./agent-tool-compact.js"
 import type { AgentsDeps } from "./agent-deps.js"
-import { answeredBy, answeredTurns, takenAs } from "./fin-requests.js"
+import { answeredBy, answeredTurns, hasReportTool, takenAs } from "./fin-requests.js"
 import type { FinIndex } from "./fin-index.js"
 import type { FinReports } from "./fin-reports.js"
 import type { FinQuestions } from "./fin-questions.js"
@@ -22,7 +22,7 @@ function actionReference(value: string): string {
 
 /** What `FinOwed` is built on. */
 interface FinOwedParts {
-  deps: Pick<AgentsDeps, "archived" | "harnessLabel" | "live">
+  deps: Pick<AgentsDeps, "archived" | "harnessLabel" | "live" | "toolsListed">
   store: () => ThreadStore | undefined
   now: () => number
   generation: number
@@ -183,12 +183,13 @@ export class FinOwed {
 
   /**
    * A Fin's reminder, once, on the turn after the first of its turns that ended without answering a message its Apex
-   * sent: by the request's ID, which `agents_report`'s `answers` takes when progress is its answer.
+   * sent: by the request's ID, which `agents_report`'s `answers` takes when progress is its answer. None for a Fin whose
+   * agent hasn't that tool (`hasReportTool`): its Apex still hears, after its next turn, that it wasn't answered.
    */
   owedReminder(conversation: string): string[] {
     const child = this.index.childOfConversation(conversation)
     const edge = child ? this.store()?.edges().of(child) : undefined
-    if (!edge || edge.closedAt) return []
+    if (!edge || edge.closedAt || !hasReportTool(this.deps, conversation)) return []
     return this.owedOf(edge, conversation).filter((owed) => owed.turns === 1).map((owed) => {
       const line = noteLine(agentWords(owed.request.text)?.body ?? owed.request.text, 160)
       return `You haven't answered your lead's message of ${new Date(owed.at).toISOString().slice(11, 16)} UTC (request ${owed.request.id}): "${line}". Answer it in this turn's report; when progress is your answer, agents_report with answers: ["${owed.request.id}"].`

@@ -152,6 +152,35 @@ const waiting = { kind: "pull-request" as const, ref: "acme/app#12", until: "che
   }
 }
 
+// A Fin whose agent was listed no agents_report (a Thread gathered after it launched) hears no reminder to call it.
+{
+  const root = mkdtempSync(join(tmpdir(), "mako-fin-owed-untooled-"))
+  // Its turn on the question ends on a wait it armed, which its end reports as progress: the question stays open.
+  const script: Script = async (turn) => {
+    if (turn.text.includes("You're fin:")) return "Started."
+    if (turn.text.includes(ASK)) await turn.world.agents.turnWait(turn.caller, { description: "Waiting on #12's checks", seconds: 3600, clientKey: "checks" })
+    return "ok"
+  }
+  const world = new AgentsWorld({ root, script, readPull: async () => null, toolsListed: () => new Set(["agents_send", "wait"]) })
+  try {
+    const apex = await world.apex("claude", "full")
+    const started = await world.agents.start(apex.caller, { brief: { objective: "Land #12." }, harness: "codex", name: "lander", clientKey: "lander", cwd: world.root })
+    assert.ok(!("refused" in started) && started.conversation)
+    const fin = started.conversation!
+    await world.settle(300, 20_000, "ignore")
+    assert.ok(!("refused" in await world.agents.send(apex.caller, { to: "lander", text: ASK, expects: "answer", clientKey: "ask" })))
+    await world.settle(300, 20_000, "ignore")
+    assert.ok(!("refused" in await world.agents.send(apex.caller, { to: "lander", text: "Also: rebase on main.", clientKey: "also" })))
+    const finPrompts = () => world.prompts.filter((prompt) => prompt.conversation === fin).map((prompt) => prompt.text)
+    await until("the next turn", () => finPrompts().some((text) => text.includes("Also: rebase")))
+    assert.ok(!finPrompts().some((text) => text.includes(REMINDER)), "no reminder to call a tool it hasn't got")
+    console.log("owed: a Fin without agents_report heard no reminder to call it")
+  } finally {
+    await world.close()
+    rmSync(root, { recursive: true, force: true })
+  }
+}
+
 // Only turns its model answered count: one a limit, a failure or a stop cut, after its harness took the message, doesn't.
 {
   const turn = (id: string, status: LiveRequest["status"], dispatchedAt: number): LiveRequest => ({ id, text: id, attachments: [], status, dispatchedAt })
