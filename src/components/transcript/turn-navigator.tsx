@@ -93,6 +93,11 @@ export const TurnNavigator = memo(function TurnNavigator({
   const { prompts } = navigation
   const [wide, setWide] = useState(true)
   const [height, setHeight] = useState(0)
+  /**
+   * How far the tick column starts below the nav's top. The nav centres the column, so with few questions it starts
+   * well inside the nav, and a card placed from the nav's top alone opened far above its tick.
+   */
+  const [columnTop, setColumnTop] = useState(0)
   /** The row the pointer or the keyboard is on; the flyout shows it while set. */
   const [hovered, setHovered] = useState<number | null>(null)
   const [focusRow, setFocusRow] = useState<number | null>(null)
@@ -121,6 +126,9 @@ export const TurnNavigator = memo(function TurnNavigator({
   }, [wide])
 
   const { rows, pitch } = navigatorRows(prompts.length, Math.max(0, height - 2 * INSET))
+  useLayoutEffect(() => {
+    setColumnTop(column.current?.offsetTop ?? 0)
+  }, [wide, height, rows.length, pitch])
   const rowOf = (index: number) => {
     if (index < 0 || !rows.length) return -1
     if (rows.length === prompts.length) return index
@@ -261,7 +269,7 @@ export const TurnNavigator = memo(function TurnNavigator({
           key={rows.length === prompts.length ? "one" : "rows"}
           prompts={prompts}
           row={rows[shown]!}
-          top={INSET + (shown + 0.5) * pitch}
+          top={columnTop + INSET + (shown + 0.5) * pitch}
           height={height}
           total={total}
           activeId={activeId}
