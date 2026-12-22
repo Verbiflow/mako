@@ -7,6 +7,7 @@ import { digest, type Notice } from "@mako/host/conversations/agent-wakes"
 import { QuietWatch } from "@mako/host/conversations/fin-quiet"
 import { AgentsWorld, type Script } from "./lib/agents-world.ts"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { SleepingMachine } from "./lib/sleeping-machine.ts"
 
 /*
  * A Fin that reads as working and does nothing is named to its Apex once (`npm run test:fin-quiet`): a turn that hangs
@@ -244,4 +245,36 @@ async function until(check: () => boolean, what: string, timeoutMs = 15_000): Pr
     if (Date.now() > deadline) throw new Error(`Timed out: ${what}`)
     await pause(50)
   }
+}
+
+// A sleep is no quiet: the Fin's harness slept with the machine. On clocks that stop in a sleep, the deadline comes as
+// late as the sleep was long; on a Mac's, which run on, it fires as the Mac wakes (a DarkWake's seconds included), and
+// the quiet counts from that wake. Either way a Fin silent through a night asleep isn't named as the machine wakes, and
+// one that stays silent awake is, once.
+for (const clocks of ["stops", "runs-on"] as const) {
+  test(`a sleep isn't a Fin's quiet (clocks that ${clocks === "stops" ? "stop in a sleep" : "run on through one"})`, async () => {
+    const machine = new SleepingMachine(clocks)
+    const told: { child: string; since: number }[] = []
+    const quiet = new QuietWatch({ now: machine.now, later: machine.schedule, lastSleep: machine.lastSleep, working: () => true, tree: () => "apex", quiet: (child, since) => told.push({ child, since }) })
+    const settled = () => new Promise<void>((resolve) => setImmediate(resolve))
+    quiet.activity("fin")
+    const began = machine.now()
+    machine.awake(5 * MINUTE)
+    // A night asleep: on a Mac on battery, a DarkWake every quarter hour; elsewhere, one sleep.
+    for (let wake = 0; clocks === "runs-on" && wake < 32; wake++) {
+      machine.sleep(15 * MINUTE)
+      await settled()
+      machine.awake(30_000)
+      await settled()
+    }
+    machine.sleep(clocks === "runs-on" ? 15 * MINUTE : 8 * 60 * MINUTE)
+    await settled()
+    machine.awake(MINUTE)
+    await settled()
+    assert.deepEqual(told, [], `${clocks}: nothing is told through the night or as the machine wakes`)
+    machine.awake(QUIET_MS)
+    await settled()
+    assert.deepEqual(told, [{ child: "fin", since: began }], `${clocks}: silent past the window awake, it's told once, quiet since its last activity`)
+    quiet.stop()
+  })
 }

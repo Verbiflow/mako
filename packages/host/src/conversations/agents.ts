@@ -346,6 +346,7 @@ export class Agents implements AgentOperations, ConversationChildren {
       quiet: (child, since) => this.news.tellQuiet(child, since),
       heard: (child) => this.news.quietChanged(child),
       ...(deps.quietMs !== undefined && { quietMs: deps.quietMs }),
+      ...(deps.lastSleep && { lastSleep: deps.lastSleep }),
     })
     this.scopeDrift = new FinScopeDrift({
       store: () => this.store(),
