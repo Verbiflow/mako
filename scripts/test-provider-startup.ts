@@ -1,7 +1,8 @@
 import { registeredHarnessIds } from "./registered-harnesses.ts"
 import assert from "node:assert/strict"
 import { EventEmitter } from "node:events"
-import { ProviderStartupWatch, exitDescription, stderrDetail } from "@mako/host/harnesses/provider-startup"
+import { ProviderStartupWatch, exitDescription, stderrDetail, withStartupClock, type StartupClock } from "@mako/host/harnesses/provider-startup"
+import { SleepingMachine } from "./lib/sleeping-machine.ts"
 import { errorMessage } from "@mako/host/base/error-message"
 import { configuredListenPort } from "@mako/host/base/listen-port"
 
@@ -149,25 +150,56 @@ console.log(
 
 // A machine that sleeps inside the silence window gave the process none of that time: its silence counts again from the
 // wake, and a process still silent after that fails, its quiet measured from the wake rather than across the sleep.
-// Counted across it, two Codex resumes failed as 957 s and 1,053 s silent.
-{
-  let slept = 0
+// Counted across it, two Codex resumes failed as 957 s and 1,053 s silent. Its total counts only time awake too. Both
+// kinds of machine: one whose monotonic clock (and every timer) stops in a sleep, and a Mac's, which runs on through it
+// and fires a timer that came due as the Mac wakes.
+for (const clocks of ["stops", "runs-on"] as const) {
+  const machine = new SleepingMachine(clocks)
+  const clock: StartupClock = { now: machine.now, schedule: machine.schedule, awake: { now: machine.now, every: machine.every } }
   const child = new FakeProcess()
-  const watch = new ProviderStartupWatch(child, { harness: "codex", silenceMs: 100, totalMs: 5_000, now: () => Date.now() + slept, awake: () => performance.now() })
+  const watch = await withStartupClock(clock, async () => new ProviderStartupWatch(child, { harness: "codex", silenceMs: 20_000, totalMs: 120_000 }))
+  const settled = async <Value>(work: Promise<Value>) => {
+    let outcome: { value: Value } | { error: Error } | undefined
+    work.then((value) => { outcome = { value } }, (error: Error) => { outcome = { error } })
+    await Promise.resolve()
+    await Promise.resolve()
+    return outcome
+  }
+
   const answer = Promise.withResolvers<string>()
   const resumed = watch.step("thread/resume", answer.promise)
-  await sleep(40)
-  slept = 957_000
-  await sleep(120)
+  machine.awake(10_000)
+  machine.sleep(957_000)
+  machine.awake(15_000)
+  assert.equal(await settled(resumed), undefined, `${clocks}: ten seconds silent, a sleep, then fifteen is no silence of twenty`)
   child.stdout.emit("data", "progress")
   answer.resolve("resumed")
-  assert.equal(await resumed, "resumed", "a sleep inside the window isn't silence")
+  assert.equal(await resumed, "resumed", `${clocks}: a sleep inside the window isn't silence`)
+
   const silent = watch.step("thread/start", new Promise<never>(() => {}))
-  await sleep(40)
-  slept += 600_000
-  await assert.rejects(silent, (error: Error) => /produced no output for 0\.\d s during thread\/start/.test(error.message), "silence after the wake still fails, measured from the wake")
+  machine.awake(5_000)
+  machine.sleep(600_000)
+  machine.awake(19_000)
+  assert.equal(await settled(silent), undefined, `${clocks}: nineteen seconds silent since the wake is within the window`)
+  machine.awake(12_000)
+  const failed = await settled(silent)
+  assert.ok(failed && "error" in failed, `${clocks}: silence after the wake still fails`)
+  assert.match(failed.error.message, /produced no output for 2\d s during thread\/start/, `${clocks}: measured from the wake, not across the sleep`)
+
+  // A step that keeps talking is bounded by its total, in time awake: a sleep in it isn't time it ran.
+  const chatty = watch.step("thread/start", new Promise<never>(() => {}))
+  const talking = machine.every(5_000, () => child.stdout.emit("data", "progress"))
+  machine.awake(60_000)
+  machine.sleep(3_600_000)
+  machine.awake(55_000)
+  assert.equal(await settled(chatty), undefined, `${clocks}: 115 s awake around an hour's sleep is within 120 s`)
+  machine.awake(10_000)
+  const capped = await settled(chatty)
+  assert.ok(capped && "error" in capped && /did not finish thread\/start within 120 s/.test(capped.error.message), `${clocks}: past 120 s awake it fails`)
+  talking()
   watch.dispose()
 }
+console.log("Provider startup across a sleep: silence and the total count time awake, on clocks that stop in a sleep and on a Mac's, which run on")
 
 // Every process-backed adapter receives the same progress and cleanup behavior.
 for (const harness of registeredHarnessIds()) {

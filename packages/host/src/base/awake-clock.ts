@@ -41,6 +41,7 @@ export class AwakeClock {
   #last: number
   #awake = 0
   #slept = 0
+  #woke = 0
   #due: { ms: number; fire: () => void } | null = null
   #stopped = false
 
@@ -64,6 +65,12 @@ export class AwakeClock {
     return this.#slept
   }
 
+  /** `awakeMs` as the machine last woke from a sleep it noticed; 0 while it hasn't slept. */
+  get wokeAtMs(): number {
+    this.#advance()
+    return this.#woke
+  }
+
   /** Calls `fire` once, when the machine has been awake `ms` since the clock started. */
   after(ms: number, fire: () => void): void {
     this.#due = { ms, fire }
@@ -85,6 +92,7 @@ export class AwakeClock {
       // A tick's worth of it was awake: the one that was due before the machine slept.
       this.#awake += this.#tickMs
       this.#slept += gap - this.#tickMs
+      this.#woke = this.#awake
     } else this.#awake += gap
   }
 
