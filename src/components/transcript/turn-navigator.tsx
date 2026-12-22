@@ -356,6 +356,14 @@ function Flyout({ prompts, row, top, height, total, activeId, loadingId, onJump,
     setOwn(node.offsetHeight)
     return watchSize(node, () => setOwn(node.offsetHeight))
   }, [])
+  // It slides from row to row, but opens in place: its first offset, worked out before its height was known, would
+  // otherwise slide it up from below its tick as it opened.
+  const [placed, setPlaced] = useState(false)
+  useEffect(() => {
+    if (!own || placed) return
+    const frame = requestAnimationFrame(() => setPlaced(true))
+    return () => cancelAnimationFrame(frame)
+  }, [own, placed])
   const offset = Math.max(0, Math.min(height - own, top - own / 2))
   const single = row.first === row.last
   const prompt = prompts[row.first]!
@@ -371,7 +379,8 @@ function Flyout({ prompts, row, top, height, total, activeId, loadingId, onJump,
         // Opens inward, and is clamped so it can never reach past the
         // transcript's own column into the pane beside it.
         "absolute top-0 right-6 flex max-h-full w-[min(24rem,50vw)] flex-col overflow-hidden",
-        "overlay-panel bg-popover motion-safe:[transition:transform_140ms_var(--ease-out)]"
+        "overlay-panel bg-popover",
+        placed && "motion-safe:[transition:transform_140ms_var(--ease-out)]"
       )}
     >
       {single ? (
