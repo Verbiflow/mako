@@ -490,7 +490,8 @@ export class ThreadIndex {
   heard(event: HostEvent): void {
     if (event.type === "threads" || event.type === "thread-ref" || event.type === "thread-removed") this.catalogChanged()
     else if (event.type === "thread-titles") this.titlesChanged(event.titles)
-    else if (event.type === "thread-group" || event.type === "thread-archives") this.threadsChanged()
+    // A Thread filed or taken out: its parent is read again.
+    else if (event.type === "thread-group" || event.type === "thread-archives" || event.type === "thread-parents") this.threadsChanged()
   }
 
   // ── Asking ────────────────────────────────────────────────────────────────────────────────────────────────────

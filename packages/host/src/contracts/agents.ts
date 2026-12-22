@@ -716,6 +716,16 @@ export function listedUnderApex(edge: ThreadParent | undefined): edge is ThreadP
   return edge !== undefined && edge.remote === undefined
 }
 
+/** Where a Thread shows now (`thread-parents`): inside its Apex, or on its own (null). */
+export interface ThreadParentChange {
+  thread: string
+  parent: { thread: string; session: string } | null
+}
+
+export function parentChange(thread: string, edge: ThreadParent | undefined): ThreadParentChange {
+  return { thread, parent: listedUnderApex(edge) ? { thread: edge.parent, session: edge.parentSession } : null }
+}
+
 /**
  * What a start that makes a child says of its edge (`LiveStartOptions.parent`): all of it but the Thread the start makes.
  * It crosses the host call unbranded; the start parses it.

@@ -35,6 +35,8 @@ interface BelongingApex {
   thread: string
   name: string
   conversation?: string
+  /** The titles of its latest Fins: a Thread that names one points at that work, as one naming the Apex points at it. */
+  fins?: readonly string[]
 }
 
 interface ApexBelongingDeps {
@@ -51,6 +53,8 @@ interface ApexBelongingDeps {
   link(apex: string, capture: string, title: string): Promise<ApexFiled>
   /** The Apex's roster reads again, and it hears, once, after its turn, what the person filed under it. */
   changed(apex: string, told?: string): void
+  /** A Thread came under an Apex or left one (`Apexes.placed`). */
+  placed?(thread: string): void
   path: string
   now?(): number
 }
@@ -176,9 +180,19 @@ export class ApexBelonging {
     const own = this.#own(thread)
     if (!own) return null
     const verdict = await this.#judge(own)
-    if (!verdict || verdict.level !== "clear" || !verdict.to || verdict.dismissed || verdict.filed) return null
+    const apex = verdict && this.#offered(own, verdict)
+    return apex ? { apex: apex.thread, name: apex.name, why: verdict.why } : null
+  }
+
+  /**
+   * The Apex a clear verdict offers, never one the Thread's title only points at ("Look at <Apex>", a chip, a Fin's
+   * name): a reference says nothing of where it belongs. Read at each ask, so an older build's kept verdict obeys it.
+   */
+  #offered(own: BelongingThread, verdict: Verdict): BelongingApex | undefined {
+    if (verdict.level !== "clear" || !verdict.to || verdict.dismissed || verdict.filed) return undefined
     const apex = this.#deps.apexes().find((each) => each.thread === verdict.to)
-    return apex && apex.thread !== own.thread ? { apex: apex.thread, name: apex.name, why: verdict.why } : null
+    if (!apex || apex.thread === own.thread) return undefined
+    return pointsAt(own.title, [apex.name, ...(apex.fins ?? [])]) ? undefined : apex
   }
 
   /**
@@ -203,7 +217,7 @@ export class ApexBelonging {
       if (!fresh && judged >= JUDGED_PER_LOOK) continue
       if (!fresh) judged += 1
       const verdict = await this.#judge(each)
-      if (verdict?.level !== "clear" || verdict.to !== apexThread || verdict.dismissed || verdict.filed) continue
+      if (!verdict || verdict.to !== apexThread || !this.#offered(each, verdict)) continue
       found.push({ thread: each.thread, title: each.title, harness: each.harness, workedAt: each.workedAt, ...(each.conversation && { conversation: each.conversation }), ...(each.capture && { capture: each.capture }) })
     }
     return found
@@ -228,6 +242,7 @@ export class ApexBelonging {
     this.#load()
     this.#verdicts[own.thread] = { ...(this.#verdicts[own.thread] ?? { task: own.title.slice(0, 400), level: "clear", why: "The person filed it here.", at: this.#now() }), filed: apex.thread, at: this.#now() }
     this.#save()
+    this.#deps.placed?.(own.thread)
     this.#deps.changed(apex.thread, `The person filed “${own.title}” (fin:${filed.fin}) under you, with its history. Read it with agents_read and fold it into your plan; reply to the person only if something needs them.`)
     hostLog("apexes", "a Thread was filed", { thread: own.thread, apex: apex.thread, how: own.conversation ? "attached" : "linked" })
     return filed
@@ -250,6 +265,7 @@ export class ApexBelonging {
       this.#verdicts[id] = next
       this.#save()
     }
+    this.#deps.placed?.(id)
     this.#deps.changed(edge.parent)
     hostLog("apexes", "a filed Thread went back", { thread: id, apex: edge.parent })
     return { unfiled: true, thread: id }
@@ -297,6 +313,33 @@ export function belongingThreadsOf(rows: readonly ReportedSession[], now = Date.
       ...(capture && { capture }),
       ...(apex && { apex: true as const }),
     }]
+  })
+}
+
+/** Words as a name is compared: lower case, letters and digits, one space between words. */
+function nameWords(text: string): string[] {
+  return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ").filter(Boolean)
+}
+
+/** The fewest words of a name a title must keep to name it. */
+const CUT_NAME_WORDS = 2
+
+/** Whether a title names one of these whole, or ends cut short ("…") in a name's first words. One word is too common. */
+export function pointsAt(title: string, names: readonly string[]): boolean {
+  const words = nameWords(title)
+  const line = ` ${words.join(" ")} `
+  const cut = /(…|\.\.\.)\s*$/.test(title)
+  return names.some((name) => {
+    const named = nameWords(name)
+    if (named.length < CUT_NAME_WORDS) return false
+    if (line.includes(` ${named.join(" ")} `)) return true
+    if (!cut) return false
+    // Its last words against the name's first, the last perhaps cut mid-word.
+    for (let kept = Math.min(named.length, words.length); kept >= CUT_NAME_WORDS; kept -= 1) {
+      const tail = words.slice(-kept)
+      if (tail.every((word, at) => (at === kept - 1 ? named[at]!.startsWith(word) : word === named[at]))) return true
+    }
+    return false
   })
 }
 

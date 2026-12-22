@@ -987,17 +987,18 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
           return [{ thread: id, handle: threadHandle(id, session.cwd || undefined, kept.handleLength(id)), name, ...(session.cwd && { folder: session.cwd }), conversation }]
         })
       }
+      // Its Fins' titles, newest first: the work it took lately, which says more of its area than an old description.
+      const recent = (thread: string): string[] => {
+        const kept = store()
+        if (!kept) return []
+        return [...kept.edges().children(thread)].sort((a, b) => b.createdAt - a.createdAt).slice(0, 3)
+          .flatMap((edge) => kept.thread(edge.child)?.title ?? edge.asked.brief?.objective?.split(/[.\n]/, 1)[0] ?? [])
+      }
       router = new ApexRouter({
         records: () => records,
         apexes: () => made.list(),
         ledApexes,
-        // Its Fins' titles, newest first: the work it took lately, which says more of its area than an old description.
-        recent: (thread) => {
-          const kept = store()
-          if (!kept) return []
-          return [...kept.edges().children(thread)].sort((a, b) => b.createdAt - a.createdAt).slice(0, 3)
-            .flatMap((edge) => kept.thread(edge.child)?.title ?? edge.asked.brief?.objective?.split(/[.\n]/, 1)[0] ?? [])
-        },
+        recent,
         working: (conversation) => live.session(conversation)?.status === "running",
         ...deps.routing,
       })
@@ -1005,7 +1006,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       belonging = new ApexBelonging({
         store,
         threads: () => deps.belongingThreads?.() ?? [],
-        apexes: () => [...made.list(), ...ledApexes()],
+        apexes: () => [...made.list(), ...ledApexes()].map((apex) => ({ ...apex, fins: recent(apex.thread) })),
         route: (ask, options) => routed.route(ask, options),
         attach: async (apex, thread, title) => {
           const led = made.profileOf(apex) ? undefined : { name: ledApexes().find((each) => each.thread === apex)?.name ?? title }
@@ -1030,6 +1031,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
           engine.membersChanged(apex)
           if (told) engine.tellApex(apex, told)
         },
+        placed: (thread) => made.placed([thread]),
         path: join(dataRoot, "routing", "belongs.json"),
       })
     }

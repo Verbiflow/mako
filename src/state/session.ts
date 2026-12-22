@@ -39,7 +39,7 @@ import { applyAccessChoices, loadAccessChoices } from "@/state/access-choices"
 import { chatFoldersStore, chatGroupOf, followChatFolders, refreshChatFolders } from "@/state/chat-folders"
 import { applyCheckoutHeads, refollowCheckouts } from "@/state/checkout-heads"
 import { watchThreadSessions } from "@/state/thread-sessions"
-import { watchApexView } from "@/state/apex-fins"
+import { applyThreadParents, watchApexView } from "@/state/apex-fins"
 import { watchSessionPanes } from "@/state/session-panes"
 import { watchLiveResidency } from "@/state/live-residency"
 import { receiveControlActivity } from "@/state/control-preview"
@@ -461,6 +461,10 @@ function apply(event: HostEvent) {
   }
   if (event.type === "thread-marks") {
     applyThreadMarks(event.marks)
+    return
+  }
+  if (event.type === "thread-parents") {
+    applyThreadParents(event.changes)
     return
   }
   if (event.type === "apexes") {

@@ -2,7 +2,7 @@ import { useCloudHold } from "@/state/cloud-recovery"
 import { use, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
 import { useAccountList } from "./account-list"
 import { PartOfApexLine } from "@/components/apexes/part-of-apex"
-import { useApexOffer } from "@/state/apex-belonging"
+import { useShownOffer } from "@/state/apex-belonging"
 import { FinOfApexNote } from "./apex-fins"
 import { FinAskCard, LimitContinueCard } from "./fin-ask"
 import { FolderWaitCard } from "./folder-wait"
@@ -146,7 +146,8 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
   // "Part of <Apex>": the Thread's Mac's word on where it belongs, one tap to file it there.
   // A terminal's session this page hasn't read yet names its Thread only on its row.
   const listedThread = useAccountList((state) => state.rows.find((row) => row.conversation === conversation)?.thread)
-  const partOf = useApexOffer(leads ? undefined : (threadId ?? listedThread))
+  // Never while a turn runs, nor once the person sent here: the line would stand where their next tap lands.
+  const partOf = useShownOffer(leads ? undefined : (threadId ?? listedThread), running)
   const switchTo = useSwitchTo(conversation)
   const send = async (text: string, attachments: PromptAttachment[], id: string): Promise<boolean> => {
     // Written to one of an Apex's Fins: it goes there straight, under the message's ID, so a retry delivers it once.
@@ -271,7 +272,7 @@ export function WebDock({ conversation, harness, target, draftKey, away, jump, r
             foldStatus
             // A suggested next prompt, once a turn the person sent here completes; never while something above asks.
             suggests={!ask && !fin && !addressee && !waits}
-            header={quiet ? <QuietDeviceLine line={quiet} device={copyLine && { name: copyLine.device, quiet: true }} /> : partOf && (threadId ?? listedThread) ? <PartOfApexLine thread={(threadId ?? listedThread)!} offer={partOf} className="web-part-of" /> : sendsTo && harnessId ? <SendsTo harness={harnessId} words={sendsTo} /> : undefined}
+            header={quiet ? <QuietDeviceLine line={quiet} device={copyLine && { name: copyLine.device, quiet: true }} /> : partOf && (threadId ?? listedThread) ? <PartOfApexLine key={(threadId ?? listedThread)!} thread={(threadId ?? listedThread)!} offer={partOf} className="web-part-of" /> : sendsTo && harnessId ? <SendsTo harness={harnessId} words={sendsTo} /> : undefined}
             hold={asksFirst && ask?.kind !== "question" && !running ? <StaleSend words={asksFirst} onSure={() => setSure(true)} /> : undefined}
           />
         )}

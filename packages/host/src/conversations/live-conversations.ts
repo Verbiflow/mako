@@ -1257,7 +1257,8 @@ export class LiveConversations {
     return snapshot.epoch === this.epoch && snapshot.threadId === placed.threadId && snapshot.sessionId === placed.sessionId &&
       snapshot.parent?.thread === placed.parent?.thread && snapshot.parent?.session === placed.parent?.session
       ? snapshot
-      : { ...snapshot, epoch: this.epoch, ...placed }
+      // Out of its Apex, its old `parent` goes too.
+      : { ...snapshot, epoch: this.epoch, parent: undefined, ...placed }
   }
 
   /** `within`: the folder it goes on in here, when its records name one outside it (`LiveSources.capture`). */

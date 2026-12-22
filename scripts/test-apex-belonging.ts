@@ -5,7 +5,7 @@ import { join } from "node:path"
 import type { ReportedSession } from "@mako/protocol/thread-listing"
 import { apexWorkedAt, workedWords } from "@mako/host/contracts/apex-belonging"
 import type { RouteAnswer, RouteAsk } from "@mako/host/contracts/routing"
-import { ApexBelonging, belongingThreadsOf, filedByPerson, type BelongingThread } from "@mako/host/conversations/apex-belonging"
+import { ApexBelonging, belongingThreadsOf, filedByPerson, pointsAt, type BelongingThread } from "@mako/host/conversations/apex-belonging"
 import { ApexRouter, type RouterModel } from "@mako/host/conversations/routing"
 
 /**
@@ -91,6 +91,7 @@ try {
   const routed: { ask: RouteAsk; options: unknown }[] = []
   let answer: RouteAnswer = { level: "clear", to: APEX, why: "Mako perf work is this Apex's" }
   const told: { apex: string; text?: string }[] = []
+  const placed: string[] = []
   const linked: string[] = []
   const attached: string[] = []
   let listed: BelongingThread[] = threads
@@ -114,6 +115,7 @@ try {
       return { filed: true, apex, name: "Thread Environments and Cloud", thread: TERMINAL, fin: "mako-performance" }
     },
     changed: (apex, text) => told.push({ apex, ...(text && { text }) }),
+    placed: (thread) => placed.push(thread),
     path: join(root, "belongs.json"),
     now: () => NOW,
   })
@@ -136,6 +138,7 @@ try {
   assert.deepEqual(linked, [rows[1]!.capture!.path])
   assert.match(told.at(-1)!.text!, /The person filed “Mako performance and memory usage” \(fin:mako-performance\) under you/)
   assert.equal(await belonging.belongs(TERMINAL), null, "filed, it's the Apex's: no offer")
+  assert.deepEqual(placed, [TERMINAL], "every window hears where it is now")
   // SAFETY: a principal ID is a UUID the store mints; any UUID stands for one here.
   assert.ok(filedByPerson({ origin: "linked", startedBy: { kind: "person", principal: uuid(99) as never } }))
   // SAFETY: as above, a UUID standing for the person's principal.
@@ -144,6 +147,7 @@ try {
   // Undo: a Thread of its own again, and not offered there a second time.
   assert.deepEqual(belonging.unfile(TERMINAL), { unfiled: true, thread: TERMINAL })
   assert.equal(edges.has(TERMINAL), false)
+  assert.deepEqual(placed, [TERMINAL, TERMINAL], "and hears it's back on its own, at once")
   assert.equal(await belonging.belongs(TERMINAL), null, "taken back out: not offered there again")
   assert.ok("refused" in belonging.unfile(TERMINAL), "nothing to take back twice")
 
@@ -162,6 +166,44 @@ try {
   assert.equal(await belonging.belongs(fresh), null)
   answer = { level: "clear", to: APEX, why: "rail perf" }
   assert.equal((await belonging.belongs(fresh))?.apex, APEX)
+
+  // ── A reference isn't belonging ──
+  // A new Thread whose first message points at another Thread (a chip of it, "look at X") is named after those words.
+  // A router that matches that name says clear; the Thread refers to that work, so it's offered nowhere.
+  const LED = uuid(5)
+  const ROBOT = "Rover sim demo video"
+  const pointing = uuid(6)
+  const cut = uuid(7)
+  const naming = uuid(8)
+  listed = [...listed,
+    { thread: pointing, title: `Look at ${ROBOT} , the copy there is better`, harness: "claude", folder: FOLDER, workedAt: NOW, conversation: "c-pointing" },
+    { thread: cut, title: "Look at Rover sim demo vi…", harness: "claude", folder: FOLDER, workedAt: NOW, conversation: "c-cut" },
+    { thread: naming, title: "Tighten the copy like rail-order-2 did", harness: "claude", folder: FOLDER, workedAt: NOW, conversation: "c-naming" },
+    { thread: LED, title: ROBOT, harness: "codex", folder: FOLDER, workedAt: NOW - DAY, conversation: "c-led", apex: true },
+  ]
+  const referencing = new ApexBelonging({
+    // SAFETY: as above, the edges are all it reads of the store.
+    store: () => store as never,
+    threads: () => listed,
+    apexes: () => [{ thread: LED, name: ROBOT, conversation: "c-led", fins: ["rail-order-2"] }],
+    route: async () => ({ level: "clear", to: LED, why: "Matches apex name directly" }),
+    attach: async () => ({ refused: "unused", why: "not asked" }),
+    link: async () => ({ refused: "unused", why: "not asked" }),
+    changed: () => undefined,
+    path: join(root, "belongs-references.json"),
+    now: () => NOW,
+  })
+  assert.equal(await referencing.belongs(pointing), null, "a Thread that names another Thread to look at isn't offered to it")
+  assert.equal(await referencing.belongs(cut), null, "nor when its name is cut short mid-word")
+  assert.equal(await referencing.belongs(naming), null, "nor when it names one of the Apex's Fins")
+  const latest = (await referencing.elsewhere(LED)).map((each) => each.thread)
+  assert.ok(![pointing, cut, naming].some((thread) => latest.includes(thread)), "and an Apex's Overview doesn't call it its latest work")
+  assert.ok(latest.includes(fresh), "while a Thread that only matches its work still is")
+  assert.equal(pointsAt(`Look at ${ROBOT}, the co…`, [ROBOT]), true)
+  assert.equal(pointsAt("Look at Rover sim…", [ROBOT]), true, "a cut title keeps the name's first words")
+  assert.equal(pointsAt("Rover sims in the lab", [ROBOT]), false, "a word shared isn't the name")
+  assert.equal(pointsAt("Make the rail render faster", ["Rail"]), false, "a one-word name is any title's word")
+  assert.equal(pointsAt("Profile the rail on a cold start", ["Thread Environments and Cloud"]), false)
 
   await belonging.flushed()
   const kept = JSON.parse(readFileSync(join(root, "belongs.json"), "utf8"))

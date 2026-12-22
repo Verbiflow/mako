@@ -1822,7 +1822,7 @@ function ComposerEditor({ here }: { here: ReturnType<typeof useOnScreen> }) {
           <ChildComposerNote />
           <ApexAddresseeNote draft={draftKey} text={draft} folder={cwd} />
           <ApexRouteNote draft={draft} draftKey={draftKey} folder={cwd} active={!liveDraftKey && !viewingPath} />
-          <PartOfApexNote />
+          <PartOfApexNote running={turnRunning} />
           <StillComposerSendsTo />
           <PlanContextChips
             plans={draftPlans ?? []}

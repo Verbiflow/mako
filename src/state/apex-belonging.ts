@@ -1,9 +1,10 @@
-import { useEffect } from "react"
+import { useEffect, useState } from "react"
 import { toast } from "sonner"
 import type { ApexBelongs, ApexElsewhere } from "@mako/host/contracts/apex-belonging"
 import { parentWorkedAt } from "@/state/fin-rollup"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
+import { filedWords, offerShown } from "@/lib/apex-offer"
 import { railAcpStore, useRailAcp } from "@/state/acp-state"
 import { selectAcpPresence } from "@/state/acp-presence"
 import { threadsStore } from "@/state/thread-store"
@@ -56,6 +57,18 @@ export function useApexOffer(thread: string | undefined): ApexBelongs | null | u
   return useBelonging((state) => (thread ? state.offers[thread] : undefined))
 }
 
+/**
+ * The offer as the line over the composer shows it (`offerShown`): none while a turn runs, nor for the rest of a visit
+ * in which the person sent or watched a turn run, so it never appears where their next click on the composer lands.
+ */
+export function useShownOffer(thread: string | undefined, running: boolean): ApexBelongs | null {
+  const offer = useApexOffer(thread)
+  const [engaged, setEngaged] = useState<string | undefined>(undefined)
+  // Kept as it's rendered: the render a turn starts in already hides the line.
+  if (running && thread && engaged !== thread) setEngaged(thread)
+  return offer && offerShown({ offered: true, thread, running, engaged }) ? offer : null
+}
+
 /** The Threads the host places under this Apex that were worked in since it was, newest first. */
 export function useApexElsewhere(apex: string | undefined): readonly ApexElsewhere[] {
   useEffect(() => {
@@ -79,7 +92,9 @@ export async function fileUnderApex(thread: string, apex: { thread: string; name
     return false
   }
   dropElsewhere(apex.thread, thread)
-  toast(`Filed under ${result.name}`, {
+  const words = filedWords(result.name)
+  toast(words.title, {
+    description: words.description,
     duration: ACTION_TOAST_MS,
     action: {
       label: "Undo",

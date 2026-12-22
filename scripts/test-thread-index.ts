@@ -87,7 +87,8 @@ try {
   // ── The Thread store places both journals in Threads, one of them renamed by the person. ──
   const threads = new ThreadStore(storePath, { realPath: (path) => path })
   const oldThread = threads.registerJournal({ conversationId: old, createdAt: now - 15 * DAY, harness: "codex", bindings: [] }, actor).thread
-  const longThread = threads.registerJournal({ conversationId: long, createdAt: now - 40 * DAY, harness: "codex", bindings: [] }, actor).thread
+  const longPlaced = threads.registerJournal({ conversationId: long, createdAt: now - 40 * DAY, harness: "codex", bindings: [] }, actor)
+  const longThread = longPlaced.thread
   const deviceId = threads.deviceId
   threads.close()
 
@@ -189,6 +190,26 @@ try {
   const restarted = await find("Pushed backend")
   assert.ok(restarted.complete && has(restarted, oldThread), "after a restart, before any journal is read again")
   assert.ok(has(await find("Post-quantum"), oldThread), "with the name it was given")
+
+  // A Thread the person filed under another, then took back out (Undo): the event every window hears of it reads its
+  // row's parent again at once, both ways, with no restart and no wait for the store's slow resync.
+  const parentOf = () => {
+    const db = new DatabaseSync(indexPath, { readOnly: true })
+    const row = db.prepare("SELECT parent FROM threads WHERE thread = ?").get(oldThread)
+    db.close()
+    return row?.parent ?? null
+  }
+  const filing = new ThreadStore(storePath, { realPath: (path) => path })
+  filing.keepEdge({
+    child: oldThread, parent: longThread, parentSession: longPlaced.session, name: "tokens", role: "worker", origin: "attached",
+    asked: { brief: { objective: "A Thread the person moved in." } }, op: `gather:${longThread}:${oldThread}`, startedBy: filing.person(), createdAt: now,
+  })
+  index.heard({ type: "thread-parents", changes: [{ thread: oldThread, parent: { thread: longThread, session: longPlaced.session } }] })
+  await until(async () => parentOf() === longThread, "the filed Thread's parent")
+  assert.ok(filing.releaseEdge(oldThread), "Undo takes its edge back out")
+  filing.close()
+  index.heard({ type: "thread-parents", changes: [{ thread: oldThread, parent: null }] })
+  await until(async () => parentOf() === null, "the parent to clear after Undo")
 
   // A Thread gone from the Thread store (merged into another) leaves the index.
   const merged = new DatabaseSync(storePath)

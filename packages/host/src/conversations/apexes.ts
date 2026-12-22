@@ -10,7 +10,7 @@ import { boundTreeOf } from "./api-runs.js"
 import { publishFileSync, publisherFile } from "../base/published-files.js"
 import { realPath, sameFolder } from "../base/real-folders.js"
 import { sessionAccessTier, type AccessTier } from "../contracts/access.js"
-import { ACCESS_LADDER, APEX_WORD, FIN_WORD, type AgentCaller, type ThreadParent } from "../contracts/agents.js"
+import { ACCESS_LADDER, APEX_WORD, FIN_WORD, parentChange, type AgentCaller, type ThreadParent } from "../contracts/agents.js"
 import type { RoleRules } from "../contracts/fin-tuning.js"
 import {
   APEX_LINE_CHARS,
@@ -415,6 +415,17 @@ export class Apexes {
     this.deps.emit({ type: "apexes", apexes: this.list() })
   }
 
+  /** These Threads came under an Apex or left one: windows, the account's list and the index hear it at once. */
+  placed(threads: readonly string[]): void {
+    const store = this.store()
+    if (!store || !threads.length) return
+    const changes = [...new Set(threads)].flatMap((thread) => {
+      const id = ThreadIdSchema.safeParse(thread).data
+      return id ? [parentChange(id, store.edges().of(id))] : []
+    })
+    if (changes.length) this.deps.emit({ type: "thread-parents", changes })
+  }
+
   /**
    * Profiles from earlier builds, migrated in place once: one from before descriptions takes its line as its
    * description (the line stays beside it, as `purpose`, for older builds); one with Fins' defaults has them written
@@ -771,6 +782,7 @@ export class Apexes {
     const released = store.edges().children(thread).filter((edge) => edge.origin === "attached").flatMap((edge) => (store.releaseEdge(edge.child) ? [edge.child] : []))
     store.dropApex(thread)
     this.deps.agents()?.membersChanged(thread)
+    this.placed(released)
     this.changed()
     hostLog("apexes", "demoted", { thread, released: released.length })
     return { released }
@@ -865,6 +877,7 @@ export class Apexes {
     }
     if (moved.length) {
       agents.membersChanged(apexThread)
+      this.placed(moved.map((each) => each.thread))
       // Keyed by each edge's time: a Thread taken out and moved in again is news again, never a repeat of the first note.
       this.tellApex(apexConversation, `gather:${moved.map((each) => `${each.thread}@${each.at}`).join(",")}`, joinedNote(moved))
       this.changed()
@@ -898,6 +911,7 @@ export class Apexes {
     const released = store.releaseEdge(edge.child, ["started", "linked"])
     if (!released) return { refused: "failed", why: `Mako couldn't take “${title}” out. Try again in a moment.` }
     agents.membersChanged(released.parent)
+    this.placed([released.child])
     const apexConversation = agents.conversationFor(released.parent)
     if (apexConversation) this.tellApex(apexConversation, `release:${released.child}@${released.createdAt}`, releasedNote({ name: released.name, title }))
     this.changed()
@@ -925,6 +939,7 @@ export class Apexes {
       // It stays where it was: its edge goes back as it was.
       store.keepEdge(released)
       agents.membersChanged(fromThread)
+      this.placed([released.child])
       const why = "refused" in result ? result : result.stayed[0]
       return why ? { refused: why.refused, why: why.why, ...("confirmable" in why && why.confirmable && { confirmable: true as const }) } : { refused: "failed", why: "It didn't move." }
     }
