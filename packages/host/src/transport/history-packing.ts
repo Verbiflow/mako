@@ -52,6 +52,9 @@ export const sha256 = (data: Buffer) => createHash("sha256").update(data).digest
 
 type Kept = { key: string; sha: string; packed: Buffer }
 
+/** A kept base is compressed at level 1: on a 230 KB page a quarter of level 3's time for 6% more bytes. */
+const KEPT = zstd ? { params: { [zlib.constants.ZSTD_c_compressionLevel]: 1 } } : {}
+
 /** Newest pages kept compressed, by reader and conversation, least recently used dropped first. */
 export class HistoryBases {
   readonly #most: number
@@ -85,7 +88,7 @@ export class HistoryBases {
     return zlib.zstdDecompressSync(kept.packed, { maxOutputLength: UNPACKED_MOST })
   }
 
-  put(key: string, sha: string, data: Buffer, packed = zlib.zstdCompressSync(data)): void {
+  put(key: string, sha: string, data: Buffer, packed = zlib.zstdCompressSync(data, KEPT)): void {
     const id = `${key}\n${sha}`
     this.#drop(id)
     this.#kept.set(id, { key, sha, packed })
