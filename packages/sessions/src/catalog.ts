@@ -23,7 +23,8 @@ import type { ForeignWrites, InstalledReading } from "./record-writers.js"
 import { UNREAD_INDEX_FILE, UnreadIndex } from "./unread-index.js"
 import { observedInstall } from "./record-observed.js"
 import { existsSync, mkdirSync, realpathSync, statSync, watch, watchFile, unwatchFile, type Stats } from "node:fs"
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rm, stat } from "node:fs/promises"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path"
 import {
@@ -3347,11 +3348,8 @@ export class SessionCatalog {
     try {
       const entries: Record<string, CacheEntry> = {}
       for (const [path, entry] of this.byPath) entries[path] = entry
-      await writeFile(
-        this.cachePath,
-        JSON.stringify({ version: CATALOG_CACHE_VERSION, entries }),
-        "utf8"
-      )
+      // Whole or not at all: a file cut short by a stop makes the next start peek every session again.
+      await writeFileAtomically(this.cachePath, JSON.stringify({ version: CATALOG_CACHE_VERSION, entries }), { mode: 0o644 })
       this.cacheSaved = changes
     } catch {
       // A failed cache write costs the next start a re-peek, nothing more; one whose folder was deleted writes none.

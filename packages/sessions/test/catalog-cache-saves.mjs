@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { existsSync } from "node:fs"
-import { appendFile, mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
+import { appendFile, mkdir, mkdtemp, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
@@ -36,11 +36,19 @@ try {
   assert.equal((await stat(cachePath)).mtimeMs, old.getTime(), "a scan that changed nothing writes nothing")
 
   // A file that moved is a change, saved as the catalog stops.
+  const before = await stat(cachePath)
   await appendFile(file, turn("Second"))
   const moved = new SessionCatalog([new ClaudeProvider(root)], { cachePath })
   await moved.scan()
   await moved.stop()
   assert.notEqual((await stat(cachePath)).mtimeMs, old.getTime(), "a row that changed is saved")
+  // Put in place whole, by a rename: a stop partway through a save left a file cut short, and the next start peeked
+  // every session again.
+  assert.notEqual((await stat(cachePath)).ino, before.ino, "a save replaces the file rather than writing into it")
+  const saved = await readFile(cachePath, "utf8")
+  assert.equal(saved, JSON.stringify(JSON.parse(saved)), "the cache is the JSON of its rows")
+  assert.equal(JSON.parse(saved).entries[file].bytes, (await stat(file)).size, "the changed row is saved as it is now")
+  assert.deepEqual((await readdir(root)).filter((name) => name.endsWith(".tmp")), [], "no temporary is left")
   console.log("Catalog cache saves: a change waits for the next save or the stop, and a scan that changed nothing writes nothing")
 } finally {
   await rm(root, { recursive: true, force: true })
