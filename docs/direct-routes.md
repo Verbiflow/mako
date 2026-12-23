@@ -35,9 +35,10 @@ The client offers its connection token as the subprotocols
 ## What goes direct
 
 Only a device's runtime endpoint can go direct. It carries host calls and
-the live streams of the conversations it runs (`session:<runtime>:<conversation>`).
+the live streams of the conversations it runs (`session:<runtime>:<conversation>`),
+and, on a second socket, the ports its Threads serve ("A device's ports", below).
 The gateway still handles the account stream, device list and presence,
-REST, previews and ports, file and media watches, SSH and cloud Threads.
+REST, phone previews, file and media watches, SSH and cloud Threads.
 
 The gateway is the only place that knows the account as a whole, and the only
 way in to a cloud machine.
@@ -47,6 +48,60 @@ message, including the envelope and any base64 data. A request over 4 MiB
 (`DIRECT_FRAME_BYTES`) goes through the gateway from the start. This keeps
 large uploads within the limits of installed listeners. A small request can
 still receive a large reply directly. Other calls and streams keep their routes.
+
+## A device's ports
+
+A Thread on another device can run a web app, a page or a dev server. The desk
+opens it as it opens its own Thread's app: the app strip's Open, or the server
+under it, goes to `http://<thread>.device.localhost:<port>/` on this Mac
+(`conversations/device-previews.ts`). That's a local listener this host makes
+for the Thread and port, so the page, its WebSockets (Vite's HMR, streaming
+replies) and its cookies stay on one origin, as they would on the device.
+
+Each connection to that listener becomes one stream of the device's port tunnel,
+when a direct route reaches it: a second WebSocket on the same listener, at
+`/v1/runtimes/<runtime>/ports` (`portTunnelPath`), with the same connection token.
+The tunnel carries raw TCP, so HTTP, WebSockets and anything else on the port
+work unchanged, and bodies are never wrapped in JSON or base64. One socket
+carries every stream, and each binary message is one frame
+(`protocol/src/port-tunnel.ts`): a kind byte, a stream number and a payload.
+
+| Kind | Payload | Means |
+| --- | --- | --- |
+| `open` | port (u16) | Connect a new stream to this loopback port. |
+| `opened` | none | The device connected it. |
+| `data` | up to 128 KiB | Bytes for the stream. |
+| `ack` | total bytes written (f64) | The other side wrote this much; send more. |
+| `finish` | none | No more bytes this way; the other way stays open. |
+| `end` | reason (UTF-8) | The stream is over, with why if it failed. |
+
+The opener sends a request's first bytes right after `open`, without waiting
+for `opened`, so a tunnelled request costs no extra round trip. Each side may
+have 2 MiB unacknowledged per stream and acknowledges every 512 KiB written, so
+one slow page doesn't hold the others or fill memory. A socket holds at most
+256 streams. Text messages are only token renewals and pings, as on the
+runtime socket. The desk opens the tunnel when a connection needs it and closes
+it after two idle minutes.
+
+The device opens only ports its Threads share (`mako:shared-ports`): its
+running app's, servers agents left running, and any port a process an agent
+started listens on (`workspaces/agent-ports.ts`). An agent's process is any
+descendant of a harness process this host started, on every system, found from
+the process table and the listening sockets; a harness's own debugging ports
+aren't shared. The desk lists each one under the app, with the command that
+listens. The device checks the list again every five seconds and ends the
+streams of a port that's no longer shared. It connects only to loopback, so
+what it reaches is what it would reach itself.
+
+With no direct route, the same listener sends each request to the gateway's
+preview for the device's port instead, which carries HTTP requests. The phone
+opens a device's servers through the gateway the same way.
+
+`scripts/test-port-tunnel.ts` covers the frames, a page with its HMR socket,
+large transfers both ways, half-closing, unshared ports, tokens, the gateway
+fallback and which ports count as an agent's. `scripts/proof-port-tunnel.ts`
+measures the tunnel between two real computers against a plain connection on
+the same network.
 
 ## Learning a device's routes
 
