@@ -565,6 +565,8 @@ A write is right when it is in proportion to what changed. What wasn't, and what
   here as before (`test-local-borrowing.ts`).
 - **The remembered cloud conversations** keep Fin routes in `cloud/fin-routes.json`. `conversations.json` says so
   (`finRoutesApart`): without that, an older build wrote it since, and the routes it holds are the ones that count.
+- **The session catalog's cache** (`catalog.ts`, `CACHE_SAVE_MS`) is saved five minutes after the first change since the
+  last save and as the catalog stops: a session reader's 2.7 MB cache saved every 30 seconds was 5 to 9 MB a minute.
 - **The worktree summaries** (`worktree-summary-cache.ts`) only spare a new host some reading, so they are saved every
   five minutes and as the host stops.
 
