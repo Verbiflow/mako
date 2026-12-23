@@ -135,13 +135,21 @@ export function createProviderHost({ userRoot, secrets = detachedSecrets(), work
   const modelConnections = new ModelConnections(modelConnectionsPath(userRoot), secrets.secrets, {
     harnesses: () => liveDrivers.list().map((driver) => ({ harness: driver.provider, routes: declaredModelRoutes(driver.modelRoutes) })),
   })
-  // Every harness's launches and discoveries get the routes its own adapter takes; no harness is named here.
-  accounts.routeLaunches(async (provider, env) => {
+  // Every harness's launches and discoveries get the routes its own adapter takes; no harness is named here. A launch
+  // for a Thread takes each key under a lease to that Thread, released with its work (`AccountLaunch.lent`); one for
+  // the host itself (a discovery, a sign-in) reads them, as no Thread borrows them.
+  accounts.routeLaunches(async (provider, env, launching) => {
     const adapter = liveDrivers.get(provider)?.modelRoutes
-    if (adapter?.kind !== "accepts") return env
-    const thread = env.MAKO_THREAD_ID
-    const launch = await modelConnections.routes(adapter, thread ? { thread, repository: env.PWD || "this-device", correlationId: `${thread}:${env.MAKO_SESSION_ID ?? provider}:${randomUUID()}` } : undefined)
-    return launch.routes.length ? adapter.apply(env, launch) : env
+    if (adapter?.kind !== "accepts") return { env }
+    const correlation = `model-connections:${randomUUID()}`
+    const launch = await modelConnections.routes(adapter, launching && { ...launching, correlationId: correlation })
+    const release = launching && (() => modelConnections.release(launching.thread, `${correlation}:`))
+    try {
+      return { env: launch.routes.length ? adapter.apply(env, launch) : env, ...(release && { release }) }
+    } catch (error) {
+      await release?.()
+      throw error
+    }
   })
   return {
     harnesses,

@@ -4,6 +4,10 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { followHostLog, mirrorConsole, type HostLogLine } from "@mako/host/base/host-log"
 import { memorySecrets, SecretLocked, type Secrets } from "@mako/host/base/secrets"
+import { GrantedSecrets } from "@mako/host/base/secret-grants"
+import { openedSecrets } from "@mako/host/base/host-secrets"
+import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
+import { AppKeySchema } from "@mako/host/contracts/thread-environments"
 import { ConnectionError, connectionProvider, connectionUrl, ModelConnections, modelConnectionsPath } from "@mako/host/harnesses/model-connections"
 import { applyOpenCodeRoutes, openCodeConnectionKeyVariable, openCodeConnectionProvider, openCodeModelRoutes } from "@mako/host/harnesses/opencode/connections"
 import { configureOpenCodePermissions } from "@mako/host/harnesses/opencode/permissions"
@@ -251,6 +255,52 @@ try {
   assert.deepEqual((await hostConnections.snapshot()).connections[0]!.serves, [{ harness: "routes-fixture", models: 1 }], "Settings names the harnesses that take it, from their declarations")
   await hostConnections.setEnabled((await hostConnections.snapshot()).connections[0]!.id, false)
   assert.equal((await host.accounts.env("routes-fixture", { PATH: "/usr/bin" })).ROUTED, undefined, "a connection turned off is routed nowhere")
+
+  /*
+   * A launch for a Thread takes each key under a lease to that Thread, through the facade a real host hands its domains,
+   * and releases it as the session closes; a launch for the host itself (no Thread) reads the key as before.
+   */
+  const granted = new GrantedSecrets(memorySecrets())
+  const lending = createProviderHost({ userRoot: join(root, "host-lent"), secrets: { secrets: openedSecrets(() => granted), adoptLegacy: () => {} } })
+  const lentKeys: string[] = []
+  let closed = 0
+  lending.liveDrivers.register({
+    ...fake("lent-fixture", {
+      kind: "accepts", wires: ["openai-chat"], kinds: ["local"], via: "Injected driver fixture",
+      apply: (launchEnv, taken) => ({ ...launchEnv, ROUTED_KEY: taken.key(taken.routes[0]!) ?? "" }),
+    }),
+    start: async (cwd, options) => {
+      lentKeys.push(options.accountLaunch?.env.ROUTED_KEY ?? "")
+      return { harness: "lent-fixture", id: options.conversationId, cwd, nativeId: "fixture-native", connection: "connected", status: "ready", modes: [], currentMode: null, configOptions: [] }
+    },
+    close: async () => { closed++ },
+  })
+  await lending.modelConnections.add({ provider: "local", apiKey: LOCAL_KEY, baseUrl: "http://localhost:8080/v1", models: [{ id: "local-model" }] })
+  const thread = ThreadIdSchema.parse("11111111-1111-4111-8111-111111111111")
+  const checkout = join(root, "checkout")
+  const threadEnvironment = { app: AppKeySchema.parse(thread), host: "lent.thread.localhost", port: 26_400, ports: 10, dataDir: join(root, "data"), thread }
+  const driver = lending.liveDrivers.get("lent-fixture")!
+  await driver.start(checkout, { conversationId: "lent-binding", emit: () => {}, threadEnvironment })
+  assert.equal(lentKeys.at(-1), LOCAL_KEY, "the launch has its key")
+  const leased = await granted.broker.leases({ borrower: { thread } })
+  assert.equal(leased.length, 1, "lent under a lease to the launching Thread")
+  assert.equal(leased[0]!.borrower.repository, checkout, "in the checkout it runs in")
+  await driver.close("lent-binding")
+  assert.equal(closed, 1)
+  for (const started = Date.now(); (await granted.broker.leases({ borrower: { thread } })).length > 0;) {
+    assert.ok(Date.now() - started < 5000, "the closed launch's lease is released")
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.equal((await granted.broker.lease(leased[0]!.id))?.ended, "released", "released, the log saying so")
+  // A host-level launch (a discovery, a sign-in): no Thread borrows it, so the key is read and nothing is lent.
+  const hostLevel = await lending.accounts.launch("lent-fixture", { PATH: "/usr/bin" })
+  assert.equal(hostLevel.env.ROUTED_KEY, LOCAL_KEY, "a launch with no Thread still has its key")
+  assert.equal(hostLevel.lent, undefined)
+  assert.equal((await granted.broker.leases()).length, 0, "and lends nothing")
+  // The host's own MAKO_THREAD_ID (a host started from a Thread) names no borrower: only the launching Thread does.
+  const outer = await lending.accounts.launch("lent-fixture", { PATH: "/usr/bin", MAKO_THREAD_ID: "22222222-2222-4222-8222-222222222222" })
+  assert.equal(outer.lent, undefined, "an inherited MAKO_THREAD_ID lends nothing")
+  assert.equal((await granted.broker.leases()).length, 0)
 
   /* What each harness Mako ships declares: OpenCode's adapter is built; Claude's and Codex's ways in are named; the rest have none. */
   const shipped = createHarnessHost(detachedHarnessContext(new NativeStores(false), join(root, "shipped")))

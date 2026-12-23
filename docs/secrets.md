@@ -59,6 +59,18 @@ a handed host, and `test-data-key.ts` with one stuck on a keychain prompt. `test
 with SIGKILL at each persistence boundary, resumes, races two rotators, quarantines unopenable records, and checks a live host, grants and rollback;
 `npm run test:secrets-keychain` uses the real one, in a scratch home's own keychain, with two binaries: it fails on any prompt.
 
+### A Thread's keys under leases
+
+A saved value a Thread's launch takes is lent to that Thread under a lease of the device's grant
+(`GrantedSecrets.lend`), and the lease log records it by name and version. A server on Mako's MCP list takes its
+values per grant (`McpProxy`); a model connection's key is taken as a session's launch is prepared: execution
+admission passes the launching Thread and its checkout to `HarnessAccounts.launch`, and `routeLaunches` lends each key
+under a correlation of that launch's own, released with the account hold when the session ends (`AccountLaunch.lent`).
+A launch for the host itself (a discovery, a sign-in) has no Thread and reads the key without a lease. Lending adds
+about 2 ms to a launch on a small borrowing state and about 8 ms with 800 other leases (1.1 MB); the release runs
+after the close. `test-model-connections.ts` and `test-mcp-proxy.ts` hold it, through the facade the host hands its
+domains (`openedSecrets`).
+
 ## Mako API keys
 
 A key for Mako's public API (`mk_live_…`) is the account's, not the host's: the person makes, lists and revokes keys in

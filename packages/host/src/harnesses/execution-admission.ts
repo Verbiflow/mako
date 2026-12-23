@@ -3,7 +3,7 @@ import { outlivedProcess } from "./provider-process.js"
 import { unwatchedWork, type HostWork } from "../base/event-loop.js"
 import { errorMessage, type FailureBoundary } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import { ExecutionIdentityMismatch, type AccountLaunch, type HarnessAccounts } from "./accounts.js"
+import { ExecutionIdentityMismatch, type AccountLaunch, type HarnessAccounts, type LaunchingThread } from "./accounts.js"
 import type { UsageAmendment } from "./account-usage-readings.js"
 import { confirmAccount, type ExecutionContext } from "../contracts/execution-context.js"
 import type { LiveDriverEvent } from "../contracts/live-conversations.js"
@@ -13,8 +13,11 @@ import { preparePrompt, preparePromptAsync } from "./prompt-dispatch.js"
 import type { RuntimeFloor } from "./runtime-floor.js"
 
 export interface AccountAdmission {
-  /** Holds the account for `binding` until the launch's `hold` is released; `pinned` runs it on that account instead of the selected one. */
-  resolve(provider: string, binding: string, pinned?: string): Promise<AccountLaunch>
+  /**
+   * Holds the account for `binding` until the launch's `hold` is released; `pinned` runs it on that account instead of
+   * the selected one. `launching`: the Thread it's for, which the keys its routes take are lent to until `lent` ends.
+   */
+  resolve(provider: string, binding: string, pinned?: string, launching?: LaunchingThread): Promise<AccountLaunch>
   assertCurrent(provider: string, launch: AccountLaunch, pinned?: string): Promise<void>
   /** The email listed for the launch account, compared with what the native process reports. */
   principal(provider: string, launch: AccountLaunch): Promise<string | undefined>
@@ -26,7 +29,7 @@ export interface AccountAdmission {
 /** Admission as the host's accounts decide it. */
 export function accountAdmission(accounts: HarnessAccounts): AccountAdmission {
   return {
-    resolve: (provider, binding, pinned) => accounts.launch(provider, process.env, { holder: { kind: "session", binding }, ...(pinned !== undefined && { account: pinned }) }),
+    resolve: (provider, binding, pinned, launching) => accounts.launch(provider, process.env, { holder: { kind: "session", binding }, ...(pinned !== undefined && { account: pinned }), ...(launching && { thread: launching }) }),
     assertCurrent: (provider, launch, pinned) => accounts.assertLaunch(provider, launch, pinned),
     principal: async (provider, launch) => launch.selection.kind === "unavailable" ? undefined : accounts.principal(provider, launch.account.name),
     mismatch: (principal, expected) => new ExecutionIdentityMismatch(principal, expected),
@@ -100,6 +103,11 @@ export function withExecutionAdmission(driver: ProviderLiveDriver, admission: Ac
     if (owners.get(id) !== owner) return
     owners.delete(id)
     owner.launch?.hold?.release()
+    const lent = owner.launch?.lent
+    if (lent) void (async () => {
+      try { await lent.release() }
+      catch (error) { hostWarn("provider", "a closed launch's keys weren't released", { harness: driver.provider, binding: id, error: errorMessage({ error }) }) }
+    })()
     const lingering = owner.lingering
     if (!lingering) return
     owner.lingering = undefined
@@ -167,7 +175,8 @@ export function withExecutionAdmission(driver: ProviderLiveDriver, admission: Ac
       // An installation already read as below its harness's oldest version starts nothing.
       const tooOld = floor && await trace.step("runtime-discovery", () => floor.before(driver.provider))
       if (tooOld) throw new Error(tooOld)
-      const launch = await trace.step("account", () => admission.resolve(driver.provider, id, options.pinnedAccount?.()))
+      const thread = options.threadEnvironment?.thread
+      const launch = await trace.step("account", () => admission.resolve(driver.provider, id, options.pinnedAccount?.(), thread ? { thread, repository: cwd } : undefined))
       // Kept before any check can throw, so a superseded open still releases its hold.
       owner.launch = launch
       current(id, owner)
