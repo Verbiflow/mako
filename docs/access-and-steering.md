@@ -2728,7 +2728,7 @@ back as it was (`test:request-holds`, with a host killed by SIGKILL). A commit w
 only the requests it changed, walking the old list beside the new one, and
 writes the order only when a request came, moved or went: on a Thread of 4,000
 requests, rewriting every ID and the order for each change made 1.5 MB of
-garbage and took 4 to 34 ms (`test:mako-log` counts the order's writes).
+garbage and took 4 to 34 ms (`scripts/test-mako-log.ts` counts the order's writes).
 
 A message its harness can't take for now waits and goes again by itself,
 never as a failure (`packages/host/src/contracts/delivery-retry.ts`). On
