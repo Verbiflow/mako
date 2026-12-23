@@ -16,16 +16,9 @@ export const BuildMetadataSchema = z.object({
     .string()
     .regex(/^[a-fA-F0-9]{40}$/)
     .optional(),
-  /**
-   * The computer-use driver a locally signed Mac build ships: the version `vendor/cua-driver/release.json` pinned and
-   * its executable's hash. Its update build prepared it, and the app selects it on first launch (`mac-driver-install.ts`).
-   * Absent when the build couldn't prepare one; the selected driver then stays.
-   */
+  /** The driver a local Mac build ships, selected on its first launch (`mac-driver-install.ts`). */
   makoControlDriver: z
-    .object({
-      version: z.string().regex(/^[0-9]+\.[0-9]+\.[0-9]+\+mako\.[0-9]+$/),
-      binarySha256: z.string().regex(/^[a-f0-9]{64}$/),
-    })
+    .object({ version: z.string(), binarySha256: z.string().regex(/^[a-f0-9]{64}$/) })
     .optional()
     .catch(undefined),
 })

@@ -174,7 +174,7 @@ export async function installControlDriver({ source, root, link, version, binary
 }
 
 /** What an install's receipt says this module needs: the build it selected and what was selected before it. */
-const ReceiptSchema = z.object({ previous: z.string().nullable(), binarySha256: z.string() })
+const ReceiptSchema = z.lazy(() => z.object({ previous: z.string().nullable(), binarySha256: z.string() }))
 
 async function readReceipt(path: string): Promise<z.infer<typeof ReceiptSchema> | null> {
   const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
@@ -252,6 +252,7 @@ export async function selectShippedDriver({ stamp, identity, root, link, verify 
   verify?: typeof verifyMacDriver
 }): Promise<DriverSelection> {
   const { version, binarySha256 } = stamp
+  if (!DRIVER_VERSION.test(version)) return { state: "refused", version, reason: "the stamped version isn't a Mako driver release" }
   const app = join(root, version, APP)
   if ((await readlink(link).catch(() => null)) === driverBinary(app)) return { state: "current", version }
   if (!(await exists(app))) return { state: "missing", version, reason: `${app} isn't there; the build that stamped it didn't prepare it here` }

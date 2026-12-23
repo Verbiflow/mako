@@ -134,6 +134,7 @@ try {
     assert.equal(JSON.parse(await readFile(join(root, version, "installation.json"), "utf8")).previous, before, "rollback recorded")
     assert.equal(await readFile(before, "utf8"), "driver before", "a daemon started from the old version keeps its executable")
     assert.deepEqual(await selectShippedDriver({ stamp, identity, root, link, verify: verifyStandIn }), { state: "current", version })
+    assert.equal((await selectShippedDriver({ stamp: { version: "../../elsewhere", binarySha256: sha("x") }, identity, root, link, verify: verifyStandIn })).state, "refused")
     const missing = await selectShippedDriver({ stamp: { version: "0.28.2+mako.99", binarySha256: sha("x") }, identity, root, link, verify: verifyStandIn })
     assert.equal(missing.state, "missing")
     await rm(join(root, version), { recursive: true })
