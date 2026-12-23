@@ -16,7 +16,7 @@ export const CLAUDE_VERSIONS: HarnessVersions = {
   bundled: { package: "@anthropic-ai/claude-agent-sdk", version: "0.3.356" },
   feed: { npm: "@anthropic-ai/claude-agent-sdk" },
   checked: {
-    on: "2026-12-16",
-    how: "SDK 0.3.351 bundles Claude Code 2.1.351. Checked its types, init, self-report, tools in six modes and 26 scripted session pairs. Five call-started records across four pairs match the saved tool calls.",
+    on: "2026-12-22",
+    how: "SDK 0.3.356 bundles Claude Code 2.1.356. Checked its types, init, self-report, tools in six modes, 26 scripted session pairs and the model catalog it discovers (Opus 5.6, Sonnet 5.6 and Fable 5.2 added; fast mode offered on Opus 5.5 and Fable 5.2, not Opus 5.6). Its one new terminal reason, conversation_ended, is named.",
   },
 }
