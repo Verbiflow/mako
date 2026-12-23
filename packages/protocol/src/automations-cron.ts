@@ -116,14 +116,31 @@ function valueOf(text: string, field: Field): number | undefined {
   return value >= field.min && value <= field.max ? value : undefined
 }
 
+/**
+ * One formatter per zone, made once: building an `Intl.DateTimeFormat` costs about a hundred times what formatting with
+ * one does, and a schedule's next slot reads the wall clock dozens of times. Undefined for a zone this runtime doesn't know.
+ */
+const formatters = new Map<string, Intl.DateTimeFormat | undefined>()
+/** Zones are few (a person's own and the few their schedules name); a file of nonsense ones can't grow this without end. */
+const FORMATTERS_KEPT = 256
+
+function formatterFor(zone: string): Intl.DateTimeFormat | undefined {
+  if (formatters.has(zone)) return formatters.get(zone)
+  let made: Intl.DateTimeFormat | undefined
+  try {
+    made = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" })
+    made.format(0)
+  } catch {
+    made = undefined
+  }
+  if (formatters.size >= FORMATTERS_KEPT) formatters.clear()
+  formatters.set(zone, made)
+  return made
+}
+
 /** Whether `zone` is an IANA timezone this runtime knows. */
 export function knownTimezone(zone: string): boolean {
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: zone }).format(0)
-    return true
-  } catch {
-    return false
-  }
+  return formatterFor(zone) !== undefined
 }
 
 interface Wall {
@@ -136,9 +153,15 @@ interface Wall {
 
 /** The wall clock in `zone` at `instant`, to the minute. */
 export function wallAt(instant: number, zone: string): Wall {
-  const parts = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" }).formatToParts(instant)
-  const part = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((each) => each.type === type)?.value ?? 0)
-  return { year: part("year"), month: part("month"), day: part("day"), hour: part("hour") % 24, minute: part("minute") }
+  const formatter = formatterFor(zone)
+  // An unknown zone throws as constructing its formatter always did.
+  if (!formatter) throw new RangeError(`Invalid time zone specified: ${zone}`)
+  const wall = { year: 0, month: 0, day: 0, hour: 0, minute: 0 }
+  for (const part of formatter.formatToParts(instant)) {
+    if (part.type === "year" || part.type === "month" || part.type === "day" || part.type === "minute") wall[part.type] = Number(part.value)
+    else if (part.type === "hour") wall.hour = Number(part.value) % 24
+  }
+  return wall
 }
 
 const MINUTE = 60_000
