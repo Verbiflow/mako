@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { createHash } from "node:crypto"
 import { z } from "zod"
 import type { JsonValue } from "@mako/host/contracts/json"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { AgentAskGate } from "@mako/host/conversations/agent-ask-gate"
@@ -289,27 +289,107 @@ await test("each automation's runs are a file of their own: a run writes its own
   const bFile = join(state, "runs", runsFileName(folder, "b"))
   const bBefore = await readFile(bFile, "utf8")
   const kept = JSON.parse(await readFile(join(state, "state.json"), "utf8"))
-  assert.equal(kept.projects[folder].automations.a.runs, undefined, "state.json holds no runs")
+  assert.equal(kept.runsFiles, 1, "state.json says it's this layout's")
   assert.equal(JSON.parse(await readFile(aFile, "utf8")).runs.length, 1)
   await end(world, first.run, "done")
   assert.equal(JSON.parse(await readFile(aFile, "utf8")).runs[0].status, "completed", "a's run file has its end")
+  assert.equal(JSON.parse(await readFile(aFile, "utf8")).runs[0].result?.summary, "Finished.")
+  const slim = JSON.parse(await readFile(join(state, "state.json"), "utf8")).projects[folder].automations.a.runs
+  assert.deepEqual([slim.length, slim[0].status, slim[0].result], [1, "completed", undefined], "state.json keeps it slimmed, its result in its file")
   assert.equal(await readFile(bFile, "utf8"), bBefore, "b's file isn't written for a's run")
   assert.ok((await automationRunConversations(state)).has(first.run.thread!.conversation), "a gate's reader finds run Threads in the run files")
   // A state file an older build wrote, its runs inline: read as they were, moved out with the next write.
   const older = join(scratch, "runs-inline-state")
   await mkdir(older, { recursive: true })
-  const inline = { ...kept, projects: { [folder]: { automations: { ...kept.projects[folder].automations, a: { ...kept.projects[folder].automations.a, runs: JSON.parse(await readFile(aFile, "utf8")).runs } } } } }
+  const { runsFiles: _mark, ...unmarked } = kept
+  const inline = { ...unmarked, projects: { [folder]: { automations: { ...kept.projects[folder].automations, a: { ...kept.projects[folder].automations.a, runs: JSON.parse(await readFile(aFile, "utf8")).runs } } } } }
   await writeFile(join(older, "state.json"), JSON.stringify(inline))
   assert.ok((await automationRunConversations(older)).has(first.run.thread!.conversation), "the reader takes the older layout too")
   const reread = makeWorld(older, [folder])
   await reread.automations.start()
   assert.deepEqual(statuses(reread, folder, "a"), ["completed"], "inline runs read")
   await reread.automations.setEnabled(folder, "b", false)
-  assert.equal(JSON.parse(await readFile(join(older, "state.json"), "utf8")).projects[folder].automations.a.runs, undefined, "moved out on the next write")
-  assert.equal(JSON.parse(await readFile(join(older, "runs", runsFileName(folder, "a")), "utf8")).runs.length, 1)
+  assert.equal(JSON.parse(await readFile(join(older, "state.json"), "utf8")).projects[folder].automations.a.runs[0].result, undefined, "moved out on the next write")
+  assert.equal(JSON.parse(await readFile(join(older, "runs", runsFileName(folder, "a")), "utf8")).runs[0].result?.summary, "Finished.")
   const again = makeWorld(older, [folder])
   await again.automations.start()
   assert.deepEqual(statuses(again, folder, "a"), ["completed"], "and read back from their file")
+})
+
+await test("a build from before the run files, started on this state, decides as it would have: no slot again, no limit passed, no gate key re-run", async () => {
+  const folder = await project([
+    { id: "gated", name: "Gated", prompt: brief, triggers: [{ kind: "schedule", cron: "0 * * * *" }], gate: { command: "check", timeoutS: 30 } },
+    { id: "capped", name: "Capped", prompt: brief, triggers: [{ kind: "manual" }], limits: { overlap: "skip", timeoutMin: 600, maxRunsPerDay: 2 } },
+    { id: "long", name: "Long", prompt: brief, triggers: [{ kind: "manual" }], limits: { overlap: "skip", timeoutMin: 600 } },
+  ])
+  const state = join(scratch, "downgrade-state")
+  const world = makeWorld(state, [folder])
+  for (const id of ["gated", "capped", "long"]) await turnOn(world, folder, id)
+  const hour = async () => {
+    world.clock.now += HOUR
+    await world.automations.tick(world.clock.now)
+    return runsOf(world, folder, "gated")[0]!
+  }
+  world.setGate(() => ({ exit: 0, stdout: JSON.stringify({ key: "k1" }), stderr: "" }))
+  const covered = await hour()
+  assert.equal(covered.status, "fired")
+  await end(world, covered, "done")
+  // A day and more of hours its gate passes over: the covered key's run is older than the day the slim copy keeps.
+  world.setGate(() => ({ exit: 1, stdout: "", stderr: "" }))
+  for (let each = 0; each < 30; each += 1) await hour()
+  const c1 = await byHand(world, folder, "capped", "c1")
+  assert.ok("run" in c1)
+  await end(world, c1.run, "done")
+  const c2 = await byHand(world, folder, "capped", "c2")
+  assert.ok("run" in c2)
+  await end(world, c2.run, "done")
+  const going = await byHand(world, folder, "long", "l1")
+  assert.ok("run" in going && going.run.status === "fired")
+  const history = runsOf(world, folder, "gated").length
+  // What the older build reads: `state.json` alone, without the run files or the mark it doesn't know. Its decisions
+  // are this build's (they read `store.runs()` the same way), so this host on that file is the older build.
+  const older = join(scratch, "downgrade-older")
+  await mkdir(older, { recursive: true })
+  const { runsFiles: _mark, ...unmarked } = JSON.parse(await readFile(join(state, "state.json"), "utf8"))
+  const inlineOf = (id: string): AutomationRun[] => unmarked.projects[folder].automations[id].runs
+  assert.deepEqual(inlineOf("gated").map((run) => run.status), ["gate-skipped", "completed"], "of its 31 runs, the newest and the one its key covers")
+  assert.deepEqual(inlineOf("capped").map((run) => run.occurrence), [c2.run.occurrence, c1.run.occurrence], "its limit's two")
+  assert.equal(inlineOf("gated")[1]?.thread, undefined, "one older than the day keeps no Thread")
+  await writeFile(join(older, "state.json"), JSON.stringify(unmarked))
+  const old = makeWorld(older, [folder], { now: world.clock.now })
+  await old.automations.start()
+  const started = old.starts.length
+  await old.automations.tick(old.clock.now)
+  assert.equal(runsOf(old, folder, "gated")[0]?.occurrence, runsOf(world, folder, "gated")[0]?.occurrence, "this hour's slot isn't run again")
+  const c3 = await byHand(old, folder, "capped", "c3")
+  assert.ok("run" in c3)
+  assert.equal(c3.run.status, "skipped", "the daily limit holds")
+  assert.match(c3.run.why ?? "", /2 runs in the last 24 hours, its limit/)
+  const l2 = await byHand(old, folder, "long", "l2")
+  assert.ok("run" in l2)
+  assert.equal(l2.run.status, "skipped", "the run still going is seen: no second at once")
+  const l1 = await byHand(old, folder, "long", "l1")
+  assert.ok("run" in l1)
+  assert.equal(l1.run.thread?.conversation, going.run.thread?.conversation, "a Run now's repeat is the same run")
+  old.setGate(() => ({ exit: 0, stdout: JSON.stringify({ key: "k1" }), stderr: "" }))
+  old.clock.now += HOUR
+  await old.automations.tick(old.clock.now)
+  assert.equal(runsOf(old, folder, "gated")[0]?.status, "gate-skipped", "a gate key its run covered more than a day ago isn't run again")
+  assert.equal(old.starts.length, started, "nothing started")
+  // Back on this build: what the older one wrote, its runs inline and no mark, is read over the run files it never knew.
+  const { runsFiles: _again, ...wrote } = JSON.parse(await readFile(join(older, "state.json"), "utf8"))
+  for (const id of ["gated", "capped", "long"]) wrote.projects[folder].automations[id].runs = JSON.parse(await readFile(join(older, "runs", runsFileName(folder, id)), "utf8")).runs
+  await rm(join(older, "runs"), { recursive: true })
+  await cp(join(state, "runs"), join(older, "runs"), { recursive: true })
+  await writeFile(join(older, "state.json"), JSON.stringify(wrote))
+  const back = makeWorld(older, [folder], { now: old.clock.now })
+  await back.automations.start()
+  assert.equal(runsOf(back, folder, "gated").length, history + 1, "the file's history and the older build's new run")
+  assert.equal(runsOf(back, folder, "gated").at(-1)?.result?.summary, "Finished.", "an old run's result, which the older build never had, is the file's")
+  assert.deepEqual(statuses(back, folder, "capped"), ["completed", "completed", "skipped"])
+  await back.automations.setEnabled(folder, "long", false)
+  const rewritten = JSON.parse(await readFile(join(older, "runs", runsFileName(folder, "capped")), "utf8")).runs
+  assert.equal(rewritten.length, 3, "and written back to its file")
 })
 
 await test("a commit trigger's tick reads HEAD with git only when the files git moves it with changed", async () => {
