@@ -24,7 +24,7 @@ import { makoToolList } from "./lib/mako-tool-list.ts"
  *   tsx scripts/test-tool-budget.ts --table    print each role's tools and totals as Markdown
  */
 
-/** A role's whole server, instructions included: about 17,000 tokens today. */
+/** A role's whole server, instructions included: about 18,400 tokens today. */
 const ROLE_CEILING = 22_000
 /** Any one tool: the largest, agents_start, is about 1,500 tokens today. */
 const TOOL_CEILING = 2_000
@@ -65,6 +65,17 @@ assert.deepEqual(ROLE_HIDES.lead, ["report"], "nor does one with Fins")
 // and a Fin that does answers, links, moves and settles with it, so neither loses those verbs before it has Fins.
 assert.deepEqual(ROLE_HIDES.fin, [], "a Fin keeps every verb: it may start or link Fins of its own mid-launch")
 assert.deepEqual(ROLE_HIDES["fin-lead"], [], "a Fin that is an Apex of its own reports and keeps every Apex tool")
+
+// What a listing says that leaving it out says too goes (`compactSchema`, `compactToolLists`): the SDK's default task
+// support on every tool (420 tokens a role), zod's safe-integer bounds, and a pattern a format says (670 tokens).
+for (const role of AGENT_TOOL_ROLES) {
+  const { tools } = await makoToolList(role)
+  const listed = JSON.stringify(tools)
+  assert.doesNotMatch(listed, /"taskSupport":"forbidden"/, `${role}'s listing leaves out the default task support`)
+  assert.doesNotMatch(listed, new RegExp(String(Number.MAX_SAFE_INTEGER)), `${role}'s listing leaves out safe-integer bounds`)
+  assert.doesNotMatch(listed, /"format":"(uuid|date-time)","pattern"/, `${role}'s listing leaves out the patterns of uuid and date-time`)
+  assert.match(listed, /"format":"uuid"/, `${role}'s listing keeps each format`)
+}
 
 // An HTTP harness's every request builds a `mako` server (`startConversationMcp`). The agents and Thread tools' schemas,
 // each converted from its host call's (3-8 ms a tool, 77-160 ms a request in all; `npm run bench:mako-mcp`), are built
