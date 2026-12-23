@@ -26,6 +26,7 @@ import type { ThreadWorktree, ThreadWorktrees as ThreadWorktreeList, WorktreeDet
 import { inputsDigest, type PrepareStep, type Recipe } from "./thread-recipe.js"
 import { checkoutStatuses, previewDiffs, projectRepositories, type CheckoutStatuses } from "../git/index.js"
 import { CheckoutBorrowing } from "./checkout-borrowing.js"
+import type { SharedInstalls } from "./shared-installs.js"
 import { carryOutputs, outputNames, removeBelowAgents, withInstructionFiles, type CheckoutSetup, type OutputsCarry } from "./worktree-carry.js"
 import { commonDirOf, gitFileText, GitError, NO_INDEX_REFRESH, numstatEntries, untrackedLines, type Git } from "@mako/git"
 import { locateGitDir } from "../base/checkout-location.js"
@@ -560,6 +561,8 @@ export class ThreadWorktreeService {
   private readonly setup: CheckoutSetup | undefined
   /** What a worktree takes from its main checkout, as leases of this device's broker. */
   readonly borrowing: CheckoutBorrowing
+  /** This device's shared installs, which a new worktree's linked outputs reach. */
+  readonly installs: SharedInstalls | undefined
   private readonly conversations: CheckoutConversations | undefined
   private readonly ledger: () => MoveLedger | undefined
   private readonly workingFolders: () => Promise<string[]>
@@ -692,6 +695,7 @@ export class ThreadWorktreeService {
     this.environment = environment
     this.setup = setup
     this.borrowing = setup?.borrowing ?? CheckoutBorrowing.inMemory(git)
+    this.installs = setup?.installs
     this.conversations = conversations
     this.ledger = ledger
     this.pullsChanged = pullsChanged
