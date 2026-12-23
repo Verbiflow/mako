@@ -64,8 +64,11 @@ for (const file of kept)
  * brought the store and `@mako/protocol/borrow` (the grants and leases it seals records to, with its records) into the
  * start, 125 KB main never ran; those errors and a key's id are `secret-basics.ts` now, and the data key loads the store
  * with import() at a rotation (main had reached 918,016 bytes, past 917,000, with a command's awake limit).
+ * 788,000 and 124 files: the updater's state is `update-state.ts`, apart from the usage schemas main never reads
+ * (`automations-usage-updates.ts`, 7.6 KB); main had reached 794,131 bytes with the person's home that keeps a
+ * sandbox desk's state out of `~/.mako` (`personsHome`).
  */
-const BUDGET = { files: 125, bytes: 794_000 }
+const BUDGET = { files: 124, bytes: 788_000 }
 const bytes = [...parent.keys()].reduce((total, file) => total + (inputs[file]?.bytes ?? 0), 0)
 const over = parent.size > BUDGET.files || bytes > BUDGET.bytes
 if (over)
