@@ -115,8 +115,38 @@ export interface KeptServerView {
   address?: { host: string; port: number }
 }
 
-/** A folder's app, and beside it the servers agents there left running, however the app stands. */
-export type ThreadAppView = AppView & { servers?: KeptServerView[] }
+/**
+ * A port a process an agent started listens on, while it runs under the agent's harness (`npm run dev` in its shell):
+ * neither the recipe's nor a kept server, and shared with the person's other devices all the same.
+ */
+export interface AgentPortView {
+  port: number
+  pid: number
+  /** Its command, as the person reads it: secrets masked. */
+  command: string
+  /** Where this computer reaches it; on another of the person's devices, this one's stand-in for it. */
+  address?: { host: string; port: number }
+}
+
+/**
+ * A port this device's Threads serve on, which the person's other devices may open (`mako:shared-ports`): through its
+ * port tunnel, or the gateway's preview. Nothing else on the device is reached from elsewhere.
+ */
+export interface SharedPort {
+  port: number
+  /** What listens, as the person reads it: the recipe's process name, or the command. */
+  name: string
+  /** How it's known to be a Thread's: its app's recipe, a server its agent left running, or a process its agent runs. */
+  source: "app" | "kept" | "agent"
+  /** The Thread it's for (an `AppKey`), when known. */
+  thread?: string
+}
+
+/**
+ * A folder's app, and beside it the servers agents there left running (`servers`) and the ports its agents' processes
+ * listen on now (`listening`), however the app stands.
+ */
+export type ThreadAppView = AppView & { servers?: KeptServerView[]; listening?: AgentPortView[] }
 
 type AppView =
   | {

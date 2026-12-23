@@ -9,7 +9,7 @@ import { WireError } from "./wire-error.js"
  *
  * - The socket asks for what the device's runtime route asks for: the gateway-signed connection token in the same
  *   subprotocol, for this device's account, from a device that wasn't removed. The device also opens only a port its
- *   Threads share (`SharedPort`), and closes a stream once its port isn't shared any more.
+ *   Threads share, and closes a stream once its port isn't shared any more.
  * - Every message is binary, a frame: its kind (one byte), its stream (four bytes, big-endian), then its payload. A
  *   stream is named by the side that opens it (the client), each name used once per socket.
  *   - `open`: the port (two bytes). The client may send the stream's data at once, before the device says `opened`,
@@ -130,15 +130,4 @@ export function decodeTunnelFrame(bytes: Uint8Array): TunnelFrame {
     default:
   }
   throw new WireError(`Not a tunnel frame (kind ${view.getUint8(0)}, ${payload} bytes)`)
-}
-
-/** A port a device's Threads share with the account's other devices: what its listener opens, and nothing else. */
-export interface SharedPort {
-  port: number
-  /** The conversation whose processes listen on it, when Mako knows. */
-  conversation?: string
-  /** What listens, as the person reads it: the recipe's process name, or the program. */
-  name: string
-  /** How Mako knows it's the Thread's: its app's recipe, a server its agent left running, or a process its agent started. */
-  source: "app" | "kept" | "agent"
 }
