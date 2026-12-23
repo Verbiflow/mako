@@ -6,6 +6,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os"
 import { join, sep } from "node:path"
 import { installKey, npmInstallMatches, SharedInstalls } from "@mako/host/workspaces/shared-installs"
+import { physicalFileSystem } from "@mako/host/base/physical-files"
 import { carryOutputs, LINKED_MARK, matchedEntries } from "@mako/host/workspaces/worktree-carry"
 import { installsDue } from "@mako/host/workspaces/checkout-install"
 import { AppKeySchema, type ThreadEnvironment } from "@mako/host/contracts/thread-environments"
@@ -104,6 +105,22 @@ const worktree = (name: string) => {
   write(join(path, "packages", "ui", "index.js"), `module.exports = '${name} ui'\n`)
   return path
 }
+/**
+ * An Electron archive with one file. Under Electron's Node (the host's runtime) `node:fs` reads one as a folder and
+ * can't remove a tree holding it, which every `node_modules/electron` does. Run this file with `ELECTRON_RUN_AS_NODE=1`
+ * and Electron's binary (`--import tsx`) to hold the removals to that.
+ */
+const asar = () => {
+  const json = Buffer.from(JSON.stringify({ files: { "index.js": { size: 1, offset: "0" } } }))
+  const header = Buffer.alloc(8 + Math.ceil(json.length / 4) * 4)
+  header.writeUInt32LE(header.length - 4, 0)
+  header.writeUInt32LE(json.length, 4)
+  json.copy(header, 8)
+  const size = Buffer.alloc(8)
+  size.writeUInt32LE(4, 0)
+  size.writeUInt32LE(header.length, 4)
+  return Buffer.concat([size, header, Buffer.from("x")])
+}
 const builds = () => readFileSync(ran, "utf8").split("\n").filter(Boolean)
 /** What `require(name)` gives in `checkout`, asked of a new process: this one caches how it resolved a name. */
 const version = (checkout: string, name: string) => execFileSync(process.execPath, ["-p", `require(${JSON.stringify(name)})`], { cwd: checkout }).toString().trim()
@@ -113,6 +130,9 @@ const reap = reapApps(processes)
 try {
   // The main checkout installed once, then pulled forward to a new lockfile without installing again.
   installHere(main)
+  // The package the new lockfile changes holds an archive, as `electron` does: the build takes it out of its seed.
+  const disk = await physicalFileSystem()
+  disk.writeFileSync(join(main, "node_modules", "left-pad", "app.asar"), asar())
   write(join(main, "package-lock.json"), lockfile({ "left-pad": "1.1.0", "right-pad": "2.0.0" }))
   git(main, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "left-pad 1.1.0")
   assert.equal(await npmInstallMatches(join(main, "package-lock.json"), join(main, "node_modules")), false, "npm's record shows the main checkout's install is behind its lockfile")
@@ -144,6 +164,9 @@ try {
   // A folder the person set aside beside the main checkout's packages is no output of this install.
   write(join(main, "node_modules.old", "left-pad", "node_modules", "stray", "index.js"), "module.exports = 'stray'\n")
   assert.ok((await matchedEntries(gitRunner, main, step.outputs)).includes("node_modules.old/left-pad/node_modules"), "the seed's own listing names it")
+  // A build stopped part way left its folder, an archive in it: the next build clears it.
+  mkdirSync(join(store, key, "node_modules", "electron"), { recursive: true })
+  disk.writeFileSync(join(store, key, "node_modules", "electron", "default_app.asar"), asar())
   const first = await installs.fit(gitRunner, a, step, [main])
   assert.equal(first.kind, "linked", JSON.stringify(first))
   assert.ok(first.kind === "linked" && first.built, "the first checkout of a key builds its install")
@@ -155,6 +178,8 @@ try {
   else assert.equal(readFileSync(join(a, "node_modules", ".bin", "left-pad"), "utf8"), "../left-pad/index.js", "a shim file is linked as it is")
   assert.deepEqual(builds(), [`${join(store, key)} node_modules/left-pad@1.1.0`], "the build cloned the main checkout's packages and caught up only the one that changed")
   assert.equal(version(main, "left-pad"), "1.0.0", "the main checkout's own install is untouched")
+  assert.ok(disk.existsSync(join(main, "node_modules", "left-pad", "app.asar")) && !disk.existsSync(join(store, key, "node_modules", "left-pad", "app.asar")), "the changed package went whole, its archive too")
+  assert.ok(!disk.existsSync(join(store, key, "node_modules", "electron")), "and nothing of the stopped build stayed")
   assert.deepEqual(readdirSync(join(store, key)).sort(), [".mako-install.json", ".users", "node_modules", "package-lock.json"], "only the outputs and inputs stay in the install")
   assert.deepEqual(first.kind === "linked" ? first.entries : [], ["node_modules"], "nothing from the folder set aside")
   rmSync(join(main, "node_modules.old"), { recursive: true })
