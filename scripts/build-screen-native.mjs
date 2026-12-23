@@ -26,7 +26,7 @@ const target = process.env.CARGO_TARGET_DIR ? resolve(process.env.CARGO_TARGET_D
 const library = { darwin: "libmako_screen_node.dylib", win32: "mako_screen_node.dll" }[process.platform] ?? "libmako_screen_node.so"
 const outputs = [
   ...(only === "cli" ? [] : [{ built: join(target, "addon", library), to: join(root, "build/mako-screen.node"), cargo: ["--profile", "addon", "-p", "mako-screen-node"] }]),
-  ...(only === "addon" ? [] : [{ built: join(target, "release", windows ? "mako-screen.exe" : "mako-screen"), to: join(root, windows ? "build/mako-screen.exe" : "build/mako-screen"), cargo: ["--release", "-p", "mako-screen"] }]),
+  ...(only === "addon" ? [] : [{ built: join(target, "release", windows ? "mako-screen.exe" : "mako-screen"), to: join(root, windows ? "build/mako-screen.exe" : "build/mako-screen"), cargo: ["--release", "-p", "mako-screen-cli"] }]),
 ]
 
 function skip(reason) {
