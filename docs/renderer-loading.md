@@ -115,6 +115,14 @@ read in the summary, not failed on: budgets a few KB above the sets failed 54
 gate runs in three weeks. Lower a baseline with the change that makes the
 start lighter.
 
+The first script is the last desk's copy, the stylesheet's loader and
+`main.tsx` with the failure watcher: 300 KB. Everything that reaches the
+state layer (`state/session.ts` and what it imports) comes with `App.tsx`,
+the error boundary included, because the copy is on screen before any of it
+is needed. Until December 2026 the boundary and the watcher imported the
+desktop's actions for "is there a bridge" and "show the report", and with them
+the whole state layer: 1.37 MB parsed before the copy could draw.
+
 What the desk costs once loaded is `npm run audit:desk`
 (`scripts/audit-desk-performance.mjs`): the whole desk on the mock bridge
 (`scripts/desk-performance.html`), built for production, in a hidden Electron
