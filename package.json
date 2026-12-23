@@ -423,6 +423,7 @@
     "test:tool-budget": "tsx scripts/test-tool-budget.ts && tsx scripts/test-tool-roles.ts",
     "test:agents-doors": "npm run -s build --workspace @mako/client && tsx scripts/test-agents-doors.ts && tsx scripts/test-agents-list-fold.ts && tsx scripts/test-fin-changes.ts && tsx scripts/test-fin-reports-held.ts && tsx scripts/test-agents-read-views.ts && tsx scripts/test-history-search-cold.ts && tsx scripts/test-agents-status.ts && tsx scripts/test-unwaited-work.ts",
     "test:agents-migrate": "tsx scripts/test-agents-migrate.ts",
+    "test:brief-limits": "tsx scripts/test-brief-limits.ts",
     "test:agents-cli": "npm run -s build --workspace @mako/client && tsx scripts/test-agents-cli.ts",
     "test:thread-move-tool": "npm run -s build --workspace @mako/client && tsx scripts/test-thread-move-tool.ts && tsx --tsconfig tsconfig.app.json scripts/test-back-ask.ts && tsx scripts/test-move-diagnostics.ts",
     "test:thread-act-tool": "tsx scripts/test-thread-act-tool.ts",
