@@ -329,11 +329,11 @@ export function belongingThreadsOf(rows: readonly ReportedSession[], now = Date.
  * moved makes a new list, so nothing kept is older than the list it was read from.
  */
 export class KeptBelongingThreads {
-  #from: object | undefined
+  #from: readonly ReportedSession[] | undefined
   #threads: BelongingThread[] = []
 
-  /** `list`: the host's list as it stands, by identity; `rows`: its rows named, read only when it moved. */
-  of(list: object, rows: () => readonly ReportedSession[]): BelongingThread[] {
+  /** `list`: the host's listed rows as they stand, by identity; `rows`: those rows named, read only once they moved. */
+  of(list: readonly ReportedSession[], rows: () => readonly ReportedSession[]): BelongingThread[] {
     if (this.#from !== list) {
       this.#threads = belongingThreadsOf(rows())
       this.#from = list
