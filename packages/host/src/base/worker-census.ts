@@ -18,15 +18,8 @@ export interface WorkerCount {
   heapBytes?: number
 }
 
-interface Census {
-  workers: Map<Worker, string>
-  stop: () => void
-}
-
-let census: Census | undefined
-
 /** What Node publishes on `worker_threads` as each worker is made. */
-const WorkerMadeSchema = z.object({ worker: z.instanceof(Worker) })
+const WorkerMadeSchema = z.lazy(() => z.object({ worker: z.instanceof(Worker) }))
 
 /**
  * Frames the name passes over: Node's own, the census's own listener and the worker wrapper, known by their names as
@@ -44,45 +37,46 @@ export function starterOf(stack: string | undefined): string {
   return "unknown"
 }
 
-/** Starts counting the workers this process makes from now on; once is enough, and later calls change nothing. */
-export function countWorkers(): void {
-  if (census) return
-  const workers = new Map<Worker, string>()
-  const countMadeWorker: ChannelListener = (message) => {
+/** The workers this process has running, counted from when it was made: the host's entry makes one, before any worker. */
+export class WorkerCensus {
+  private readonly workers = new Map<Worker, string>()
+  private readonly countMadeWorker: ChannelListener = (message) => {
     const made = WorkerMadeSchema.safeParse(message)
     if (!made.success) return
     const { worker } = made.data
-    workers.set(worker, starterOf(new Error().stack))
-    worker.once("exit", () => workers.delete(worker))
+    this.workers.set(worker, starterOf(new Error().stack))
+    worker.once("exit", () => this.workers.delete(worker))
   }
-  subscribe("worker_threads", countMadeWorker)
-  census = { workers, stop: () => unsubscribe("worker_threads", countMadeWorker) }
-}
 
-/** Stops counting, for a test. */
-export function stopCountingWorkers(): void {
-  census?.stop()
-  census = undefined
-}
+  constructor() {
+    subscribe("worker_threads", this.countMadeWorker)
+  }
 
-/**
- * The workers running now, by who started them, most heap first. Each heap is asked of its worker, which answers
- * between its own tasks; one that doesn't within `waitMs` is counted without its heap.
- */
-export async function workerCensus(waitMs = 1_000): Promise<WorkerCount[]> {
-  const byStarter = new Map<string, WorkerCount>()
-  await Promise.all([...census?.workers ?? []].map(async ([worker, by]) => {
-    const count = byStarter.get(by) ?? { by, count: 0 }
-    byStarter.set(by, count)
-    count.count++
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const late = new Promise<undefined>((resolve) => {
-      timer = setTimeout(() => resolve(undefined), waitMs)
-      timer.unref()
-    })
-    const heap = await Promise.race([worker.getHeapStatistics().catch(() => undefined), late])
-    clearTimeout(timer)
-    if (heap) count.heapBytes = (count.heapBytes ?? 0) + heap.total_heap_size
-  }))
-  return [...byStarter.values()].sort((left, right) => (right.heapBytes ?? 0) - (left.heapBytes ?? 0) || right.count - left.count)
+  /** Stops counting, for a test. */
+  stop(): void {
+    unsubscribe("worker_threads", this.countMadeWorker)
+    this.workers.clear()
+  }
+
+  /**
+   * The workers running now, by who started them, most heap first. Each heap is asked of its worker, which answers
+   * between its own tasks; one that doesn't within `waitMs` is counted without its heap.
+   */
+  async counts(waitMs = 1_000): Promise<WorkerCount[]> {
+    const byStarter = new Map<string, WorkerCount>()
+    await Promise.all([...this.workers].map(async ([worker, by]) => {
+      const count = byStarter.get(by) ?? { by, count: 0 }
+      byStarter.set(by, count)
+      count.count++
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const late = new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), waitMs)
+        timer.unref()
+      })
+      const heap = await Promise.race([worker.getHeapStatistics().catch(() => undefined), late])
+      clearTimeout(timer)
+      if (heap) count.heapBytes = (count.heapBytes ?? 0) + heap.total_heap_size
+    }))
+    return [...byStarter.values()].sort((left, right) => (right.heapBytes ?? 0) - (left.heapBytes ?? 0) || right.count - left.count)
+  }
 }

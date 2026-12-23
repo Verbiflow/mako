@@ -3,7 +3,7 @@ import { once } from "node:events"
 import { test } from "node:test"
 import { Worker } from "node:worker_threads"
 import { StoppableWorker } from "@mako/host/base/worker-stop"
-import { countWorkers, starterOf, stopCountingWorkers, workerCensus } from "@mako/host/base/worker-census"
+import { starterOf, WorkerCensus } from "@mako/host/base/worker-census"
 
 /**
  * The host's worker census: every worker running is counted by the code that started it, plain or stoppable, with
@@ -23,13 +23,12 @@ class CatalogReader {
 }
 
 test("each running worker is counted by who started it, with its heap", async () => {
-  countWorkers()
-  countWorkers()
+  const workers = new WorkerCensus()
   const plain = [startIndexReader(), startIndexReader()]
   const stoppable = new CatalogReader().start()
   await Promise.all([...plain, stoppable].map((worker) => once(worker, "online")))
   try {
-    const census = await workerCensus()
+    const census = await workers.counts()
     const reader = census.find((each) => each.by === "startIndexReader")
     const catalog = census.find((each) => each.by === "CatalogReader.start")
     assert.equal(reader?.count, 2, `two plain workers by their starter (${JSON.stringify(census)})`)
@@ -39,11 +38,11 @@ test("each running worker is counted by who started it, with its heap", async ()
   } finally {
     await Promise.all([...plain, stoppable].map((worker) => worker.terminate()))
   }
-  assert.deepEqual(await workerCensus(), [], "a worker that exited is no longer counted")
-  stopCountingWorkers()
+  assert.deepEqual(await workers.counts(), [], "a worker that exited is no longer counted")
+  workers.stop()
   const unseen = startIndexReader()
   await once(unseen, "online")
-  assert.deepEqual(await workerCensus(), [], "once stopped, nothing more is counted")
+  assert.deepEqual(await workers.counts(), [], "once stopped, nothing more is counted")
   await unseen.terminate()
 })
 
