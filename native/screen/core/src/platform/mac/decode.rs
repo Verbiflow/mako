@@ -11,6 +11,21 @@ use crate::platform::{Decoder, Picture};
 /// A decoded picture, retained.
 pub type PixelBuffer = Cf;
 
+/// Reads a decoded picture's luma plane: its bytes, width, height and stride.
+pub fn with_luma<T>(buffer: &PixelBuffer, read: impl FnOnce(&[u8], usize, usize, usize) -> T) -> Option<T> {
+    unsafe {
+        if CVPixelBufferLockBaseAddress(buffer.0, kCVPixelBufferLock_ReadOnly) != 0 {
+            return None;
+        }
+        let (width, height) = (CVPixelBufferGetWidth(buffer.0), CVPixelBufferGetHeight(buffer.0));
+        let stride = CVPixelBufferGetBytesPerRowOfPlane(buffer.0, 0);
+        let luma = std::slice::from_raw_parts(CVPixelBufferGetBaseAddressOfPlane(buffer.0, 0), stride * height);
+        let result = read(luma, width, height, stride);
+        CVPixelBufferUnlockBaseAddress(buffer.0, kCVPixelBufferLock_ReadOnly);
+        Some(result)
+    }
+}
+
 struct Session {
     session: Cf,
     format: Cf,

@@ -155,7 +155,14 @@ extern "C" {
     pub fn CVPixelBufferGetWidth(buffer: CFTypeRef) -> usize;
     pub fn CVPixelBufferGetHeight(buffer: CFTypeRef) -> usize;
     pub fn CVPixelBufferGetIOSurface(buffer: CFTypeRef) -> CFTypeRef;
+    pub fn CVPixelBufferLockBaseAddress(buffer: CFTypeRef, flags: u64) -> i32;
+    pub fn CVPixelBufferUnlockBaseAddress(buffer: CFTypeRef, flags: u64) -> i32;
+    pub fn CVPixelBufferGetBaseAddressOfPlane(buffer: CFTypeRef, plane: usize) -> *const u8;
+    pub fn CVPixelBufferGetBytesPerRowOfPlane(buffer: CFTypeRef, plane: usize) -> usize;
 }
+
+/// Locks a pixel buffer for reading only.
+pub const kCVPixelBufferLock_ReadOnly: u64 = 1;
 
 pub type CompressionOutput = extern "C" fn(refcon: *mut c_void, frame: *mut c_void, status: OSStatus, flags: u32, sample: CFTypeRef);
 pub type DecompressionOutput =

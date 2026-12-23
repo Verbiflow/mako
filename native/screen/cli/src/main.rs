@@ -5,6 +5,9 @@
 //!   mako-screen view [--decode] [--window] [--bind ADDR]
 //!   mako-screen bench [--seconds N] [--source ...] [--encoder synthetic|...] [--max WxH] [--fps N]
 //!   mako-screen probe
+//!   mako-screen flip [--seconds N] [--size PX]        (on the served device)
+//!   mako-screen watch [--seconds N] [--fps N]         (on the viewer)
+//!   mako-screen glass FLIPS SEEN [--shift-us N]
 //!
 //! `serve` and `view` print `{"t":"ready","key":"<hex>","port":N}` with their public key and the port their socket
 //! took, then wait for `{"t":"peer","key":"<hex>","candidates":["host:port",...]}` naming the other end. A viewer
@@ -12,8 +15,10 @@
 //! Both print `{"t":"stats",...}` each second and `{"t":"ended","why":"..."}` at the end. The end of stdin ends them.
 //!
 //! `bench` runs both ends in this process over loopback and prints each stage's p50 and p90 once done: the check that
-//! a change kept the stream fast. `probe` prints what this machine can do.
+//! a change kept the stream fast. `probe` prints what this machine can do. `flip`, `watch` and `glass` measure glass to
+//! glass between two machines (`docs/screen-native.md`).
 
+mod glass;
 mod usage;
 
 use std::io::{BufRead, Write};
@@ -38,7 +43,10 @@ fn main() {
         Some("view") => view(&args[1..]),
         Some("bench") => bench(&args[1..]),
         Some("probe") => probe(),
-        _ => Err("usage: mako-screen serve|view|bench|probe [options]".into()),
+        Some("flip") => glass::flip(&args[1..]),
+        Some("watch") => glass::watch(&args[1..]),
+        Some("glass") => glass::glass(&args[1..]),
+        _ => Err("usage: mako-screen serve|view|bench|probe|flip|watch|glass [options]".into()),
     };
     if let Err(why) = result {
         emit(json!({ "t": "ended", "why": why }));
@@ -241,10 +249,15 @@ fn input_event(value: &Value) -> Option<InputEvent> {
 /// Where a viewer's pictures go in this process: a window, or nowhere (counted only).
 struct Shown {
     show: Option<fn(Picture)>,
+    /// With `--mark`, finds the glass check's square in each decoded picture and prints when it flips.
+    mark: Option<glass::Marks>,
 }
 
 impl FrameOut for Shown {
-    fn picture(&mut self, picture: Picture, _timing: &Timing) {
+    fn picture(&mut self, picture: Picture, timing: &Timing) {
+        if let Some(mark) = &mut self.mark {
+            mark.picture(&picture, timing);
+        }
         if let Some(show) = self.show {
             show(picture);
         }
@@ -290,7 +303,7 @@ fn view_with(args: &[String], show: Option<fn(Picture)>) -> Result<(), String> {
                     let (theirs, candidates, _) = peer(&command)?;
                     let keys = Keys::derive(&own, &theirs, Role::Viewer).map_err(|_| "a weak key")?;
                     let socket = socket.take().ok_or("one device per view")?;
-                    viewer = Some(Viewer::start(socket, keys, candidates, decode, Box::new(Shown { show }))?);
+                    viewer = Some(Viewer::start(socket, keys, candidates, decode, Box::new(Shown { show, mark: flag(args, "--mark").then(glass::Marks::new) }))?);
                 }
                 Some("input") => {
                     if let Some(viewer) = &viewer {
@@ -353,7 +366,7 @@ fn bench(args: &[String]) -> Result<(), String> {
         Keys::derive(&viewer_keys, &device_keys.public, Role::Viewer).unwrap(),
         vec![device_at],
         !synthetic,
-        Box::new(Shown { show: None }),
+        Box::new(Shown { show: None, mark: None }),
     )?;
     server.join(device_socket, Keys::derive(&device_keys, &viewer_keys.public, Role::Device).unwrap(), vec![viewer_at], options.max)?;
     let all = Arc::new(Mutex::new(ViewerStats::default()));

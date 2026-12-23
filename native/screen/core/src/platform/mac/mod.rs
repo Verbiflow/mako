@@ -1,10 +1,10 @@
 //! macOS: ScreenCaptureKit and VideoToolbox (`stream`), VideoToolbox's decoder (`decode`), CoreGraphics' input.
 
-mod decode;
+pub mod decode;
 mod ffi;
 mod input;
 pub mod present;
-mod stream;
+pub mod stream;
 
 pub use decode::{PixelBuffer, VtDecoder};
 pub use stream::MacStream;

@@ -46,8 +46,13 @@ struct InFlight {
     submitted: u64,
 }
 
+/// What a watch gets of each captured frame: its luma plane, width, height and stride, and when it was shown.
+pub type Watcher = Box<dyn Fn(&[u8], usize, usize, usize, u64) + Send + Sync>;
+
 pub struct Shared {
     sink: Sink,
+    /// Instead of encoding, hands each frame's luma to this: for measuring, not streaming.
+    watcher: Option<Watcher>,
     fps: u8,
     bitrate: AtomicU32,
     key: AtomicBool,
@@ -221,6 +226,12 @@ define_class!(
                 } else {
                     now_us()
                 };
+                if let Some(watcher) = &shared.watcher {
+                    if let Some(buffer) = Cf::retained(buffer) {
+                        super::decode::with_luma(&buffer, |luma, width, height, stride| watcher(luma, width, height, stride, captured));
+                    }
+                    return;
+                }
                 *shared.last.lock().unwrap() = Cf::retained(buffer).map(|buffer| Last { buffer, captured });
                 shared.encode(buffer, captured);
             }
@@ -345,6 +356,15 @@ pub struct MacStream {
 
 impl MacStream {
     pub fn open(options: &StreamOptions, sink: Sink) -> Result<MacStream, String> {
+        Self::start(options, sink, None)
+    }
+
+    /// Captures as `open` does but encodes nothing, handing each frame's luma to `watcher`.
+    pub fn watch(options: &StreamOptions, watcher: Watcher) -> Result<MacStream, String> {
+        Self::start(options, Arc::new(|_| {}), Some(watcher))
+    }
+
+    fn start(options: &StreamOptions, sink: Sink, watcher: Option<Watcher>) -> Result<MacStream, String> {
         if options.encoder.is_some_and(|e| e != Encoder::VideoToolbox) {
             return Err(format!("{} isn't on macOS", options.encoder.unwrap().name()));
         }
@@ -355,6 +375,7 @@ impl MacStream {
         let (w, h) = fit(width, height, options.max);
         let shared = Arc::new(Shared {
             sink,
+            watcher,
             fps: options.fps,
             bitrate: AtomicU32::new(options.bitrate),
             key: AtomicBool::new(true),

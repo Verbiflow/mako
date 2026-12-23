@@ -4,6 +4,7 @@
 mod amf;
 mod capture;
 mod input;
+pub mod flip;
 
 use crate::platform::{Decoder, Injector, Sink, Source, Stream, StreamOptions};
 
