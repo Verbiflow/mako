@@ -26,7 +26,7 @@ static SHOWN: Mutex<Option<Cf>> = Mutex::new(None);
 pub fn run(title: &str, width: u32, height: u32, start: impl FnOnce(fn(Picture)) + Send + 'static) -> ! {
     unsafe {
         let app: Retained<AnyObject> = msg_send![class!(NSApplication), sharedApplication];
-        let _: Bool = msg_send![&*app, setActivationPolicy: 0isize];
+        let _: Bool = msg_send![&*app, setActivationPolicy: 1isize];
         let frame = CGRect { origin: CGPoint { x: 80.0, y: 80.0 }, size: CGSize { width: width as f64 / 2.0, height: height as f64 / 2.0 } };
         let window: Allocated<AnyObject> = msg_send![class!(NSWindow), alloc];
         // Titled, closable, miniaturizable, resizable; buffered.
