@@ -99,7 +99,7 @@ const QUIET_WAIT_MS = Number(values["quiet-wait"]) * 1000
  * within 35 s, a silent one within 90 s, a quit at once. Cost: at most a message every two tokens and 150 bytes a
  * token on each hop, which the host meets by sending a stream at most once a paint frame (`LIVE_FRAME_MS`): so each
  * hop carries at most a batch a frame, and its bytes are counted as if every batch carried two tokens, whatever the
- * runner's pace put in them. A gateway on another computer adds its network to live and status.
+ * runner's pace put in them. The harness's record of the conversation, read after a turn, is a page a turn at most. A gateway on another computer adds its network to live and status.
  */
 const BUDGETS = {
   local: { liveHopMs: 10, statusMs: 300 },
@@ -244,17 +244,18 @@ function carry(hop: string, line: string, payload = line) {
 }
 
 /** The parts of a batch's fields a report names; whatever else a batch says is its envelope (its ids and numbering). */
-type Part = "route" | "stream" | "text" | "updates" | "requests" | "control" | "session" | "envelope"
+type Part = "route" | "stream" | "text" | "updates" | "requests" | "control" | "session" | "history" | "envelope"
 const BATCH_PARTS = new Map<string, Part>([
   ["requests", "requests"], ["requestChanges", "requests"], ["requestPatches", "requests"],
   ["control", "control"], ["session", "session"], ["sessionChanges", "session"], ["sessionCleared", "session"], ["configCurrents", "session"],
+  ["base", "history"],
 ])
 const UpdateSchema = z.object({ text: z.string().optional().catch(undefined), stream: z.json().optional() }).loose()
 const PartsSchema = z.object({ batch: z.object({ updates: z.array(UpdateSchema).optional() }).catchall(z.json()).optional() }).loose()
 /**
  * Where one message's bytes went: `route`, the line's header around its payload; `stream`, the frames its updates name;
- * `text`, what they stream; `updates`, the rest of them; `requests`, `control` and `session` as they changed; `envelope`,
- * the rest of the batch. Each field is measured as it's written, its key and comma included.
+ * `text`, what they stream; `updates`, the rest of them; `requests`, `control` and `session` as they changed; `history`,
+ * the harness's own record of the conversation, read once a turn has ended; `envelope`, the rest of the batch. Each field is measured as it's written, its key and comma included.
  */
 function partsOf(line: string, payload: string) {
   const parts = new Map<Part, number>([["route", line.length - payload.length]])
@@ -292,6 +293,12 @@ function envelopeFieldsOf(payload: string): Map<string, number> {
   }
   fields.set("(wrapper)", payload.length - measured)
   return fields
+}
+
+/** Whether a batch carries the harness's record of the conversation (`base`), which a hop is sent at most once a turn. */
+function carriesHistoryPage(payload: string): boolean {
+  const base = PartsSchema.safeParse(JSON.parse(payload)).data?.batch?.base
+  return base !== undefined && base !== null
 }
 
 const PermissionSchema = z.object({ id: z.string(), options: z.array(z.object({ optionId: z.string(), kind: z.string().optional() }).loose()) }).loose()
@@ -1093,15 +1100,20 @@ try {
     const parts = Object.fromEntries(Object.entries(summed).filter(([, partBytes]) => partBytes > 0).map(([part, partBytes]) => [part, round(partBytes / watchers / tokens)]))
     const messages = held.length / watchers
     const text = (summed.text ?? 0) / watchers
-    // What each batch carries besides its words, at the plan's message every two tokens.
-    const bytesPerTokenAtPlan = round(text / tokens + ((bytes / watchers - text) / messages) * BUDGETS.cost.messagesPerToken)
+    // The harness's record of the conversation comes once a turn has ended and its record is read, whole, not per token:
+    // whether the last turn's lands before the steady turns are over is the runner's timing, and with it, ten bytes a
+    // token. It is counted apart (`historyPages`), and what each batch carries besides it and its words is at the plan's
+    // message every two tokens.
+    const history = (summed.history ?? 0) / watchers
+    const historyPages = held.filter(({ payload }) => carriesHistoryPage(payload)).length / watchers
+    const bytesPerTokenAtPlan = round(text / tokens + ((bytes / watchers - text - history) / messages) * BUDGETS.cost.messagesPerToken)
     // What the envelope is, by field, and how many messages came in the whole form (a route ahead of each, every value
     // whole), so a run over its cost names what it carried more of.
     const fields: Record<string, number> = {}
     for (const { payload } of held) for (const [field, fieldBytes] of envelopeFieldsOf(payload)) fields[field] = (fields[field] ?? 0) + fieldBytes
     const envelope = Object.fromEntries(Object.entries(fields).sort(([, a], [, b]) => b - a).map(([field, fieldBytes]) => [field, round(fieldBytes / watchers / tokens)]))
     const wholeMessages = held.filter(({ line, payload }) => line.length !== payload.length).length / watchers
-    return [[hop, { messages: held.length, bytes, messagesPerToken: round((messages / tokens) * 100) / 100, bytesPerToken: round(bytes / watchers / tokens), frames, beyondFrames: Math.round(messages - frames), bytesPerTokenAtPlan, parts, envelope, wholeMessages }]]
+    return [[hop, { messages: held.length, bytes, messagesPerToken: round((messages / tokens) * 100) / 100, bytesPerToken: round(bytes / watchers / tokens), frames, beyondFrames: Math.round(messages - frames), bytesPerTokenAtPlan, historyPages, parts, envelope, wholeMessages }]]
   }))
 
   // A message sent from the phone or B, from the send: answered, shown on the owner (A) and the other device, heard by
@@ -1162,6 +1174,7 @@ try {
   for (const [hop, measured] of Object.entries(cost)) {
     count(`cost.${hop}.beyondFrames`, measured.beyondFrames, TURN_BATCHES * TURNS)
     count(`cost.${hop}.bytesPerTokenAtPlan`, measured.bytesPerTokenAtPlan, BUDGETS.cost.bytesPerToken)
+    count(`cost.${hop}.historyPages`, measured.historyPages, TURNS)
   }
   judged = measured
 } catch (error) {
