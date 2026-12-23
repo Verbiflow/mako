@@ -252,8 +252,9 @@ default (the person's decision of 2026-12-04): no guidance sends a wave of
 Fins to one. A brief may carry a Decision Packet (`brief.packet`: goal,
 decisions, rejected alternatives, patterns, `sourceRef`, the starting
 conversation by default), which a Fin starting its own Fins passes on merged
-into each of their briefs, each list at most 32 (`mergeDecisionPacket`,
-`Agents.inheritedBrief`); a placed device from before it drops it.
+into each of their briefs (`mergeDecisionPacket`, `Agents.inheritedBrief`);
+past 32 items a list, the rest is carried into the objective (`fitBrief`). A
+placed device from before it drops it.
 Several Apexes in one repository: a new deliberate Apex starts in its own
 worktree (its integration branch, from a spare when one is ready), so its Fins
 branch from it and merge into it (`homeOf`) and the person's checkout stays
