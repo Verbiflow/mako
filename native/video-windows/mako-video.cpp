@@ -12,7 +12,8 @@
 //   mako-video frames [options]           the pictures on its input
 //   options: --fps N (30)  --bitrate BPS (from the size)  --box WxH (none)  --keyint N (0: only when asked)
 //            --quality Q (0–100: constant quality for recordings, instead of a bitrate)
-//            --encoder auto|hardware|software (auto; also MAKO_VIDEO_ENCODER)
+//            --encoder auto|amf|hardware|software (auto; also MAKO_VIDEO_ENCODER): auto tries AMD's AMF for a
+//            capture, then Media Foundation's hardware encoder, then its software one
 //            --content and --threads are taken and ignored, as the Linux helper's options
 //
 // Its input and output are the Linux helper's: units out as length-prefixed ControlVideoPackets, commands in as a
@@ -36,6 +37,11 @@
 #include <strmif.h>
 #include <wincodec.h>
 #include <wmcodecdsp.h>
+
+// AMD's Advanced Media Framework, its public headers only (MIT, amf/LICENSE.txt): the runtime ships with AMD's driver.
+#include "amf/core/Factory.h"
+#include "amf/components/VideoConverter.h"
+#include "amf/components/VideoEncoderVCE.h"
 
 #include <windows.graphics.capture.interop.h>
 #include <windows.graphics.directx.direct3d11.interop.h>
@@ -81,7 +87,7 @@ static constexpr size_t SAMPLES = 65536;
 // ---- options and state ----------------------------------------------------------------------------------------
 
 enum class Source { Display, Window, Frames };
-enum class EncoderChoice { Auto, Hardware, Software };
+enum class EncoderChoice { Auto, Amf, Hardware, Software };
 
 static struct {
   Source source = Source::Frames;
@@ -170,10 +176,13 @@ static void summary() {
     return values[std::min(values.size() - 1, size_t(values.size() * p))];
   };
   if (!endedReason.empty()) fprintf(stderr, "ended: %s\n", endedReason.c_str());
+  FILETIME created, exited, kernel, user;
+  GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user);
+  auto ms = [](FILETIME t) { return double(uint64_t(t.dwHighDateTime) << 32 | t.dwLowDateTime) / 10000.0; };
   fprintf(stderr,
-          "{\"frames\":%ld,\"keys\":%ld,\"seconds\":%.1f,\"fps\":%.1f,\"kbps\":%.0f,\"arrived\":%ld,\"unchanged\":%ld,"
+          "{\"cpuMs\":%.0f,\"frames\":%ld,\"keys\":%ld,\"seconds\":%.1f,\"fps\":%.1f,\"kbps\":%.0f,\"arrived\":%ld,\"unchanged\":%ld,"
           "\"captureMs\":[%.2f,%.2f],\"convertMs\":[%.2f,%.2f],\"encodeMs\":[%.2f,%.2f],\"encoder\":\"%s\"}\n",
-          stats.frames, stats.keys, seconds, seconds > 0 ? stats.frames / seconds : 0, seconds > 0 ? stats.bytes * 8 / seconds / 1000 : 0,
+          ms(kernel) + ms(user), stats.frames, stats.keys, seconds, seconds > 0 ? stats.frames / seconds : 0, seconds > 0 ? stats.bytes * 8 / seconds / 1000 : 0,
           stats.arrived, stats.unchanged, percentile(stats.capture, 0.5), percentile(stats.capture, 0.95), percentile(stats.convert, 0.5),
           percentile(stats.convert, 0.95), percentile(stats.encode, 0.5), percentile(stats.encode, 0.95), stats.encoder.c_str());
   fflush(stderr);
@@ -310,6 +319,56 @@ static void setBool(ICodecAPI *api, const GUID &key, bool value) {
 static int defaultBitrate(int width, int height) {
   double bits = double(width) * height * options.fps * 0.08;
   return int(std::min(8e6, std::max(4e5, bits)));
+}
+
+/**
+ * An encoder's Annex B output as length-prefixed NAL units, what a ControlVideoPacket carries; whether it holds an IDR.
+ * Its SPS and PPS, where it has them, become the stream's decoder configuration (avcC) in `description`.
+ */
+static bool annexB(const uint8_t *bytes, size_t length, std::vector<uint8_t> &units, std::vector<uint8_t> &description) {
+  units.clear();
+  units.reserve(length + 64);
+  const uint8_t *sps = nullptr, *pps = nullptr;
+  size_t spsLength = 0, ppsLength = 0, nalLength = 0;
+  bool key = false;
+  const uint8_t *end = bytes + length;
+  for (const uint8_t *p = bytes, *nal; (nal = nextNal(p, end, nalLength)); p = nal + nalLength) {
+    if (!nalLength) continue;
+    int type = nal[0] & 0x1f;
+    if (type == 7) sps = nal, spsLength = nalLength;
+    else if (type == 8) pps = nal, ppsLength = nalLength;
+    else if (type == 9) continue;  // An access unit delimiter says nothing a packet doesn't.
+    else {
+      if (type == 5) key = true;
+      uint8_t prefix[4];
+      put32(prefix, uint32_t(nalLength));
+      units.insert(units.end(), prefix, prefix + 4);
+      units.insert(units.end(), nal, nal + nalLength);
+    }
+  }
+  if (sps && pps && spsLength >= 4 && spsLength < 1024 && ppsLength < 1024) {
+    // The decoder configuration (avcC) of the stream from here: one SPS, one PPS.
+    description.assign({1, sps[1], sps[2], sps[3], 0xff, 0xe1});
+    uint8_t size[2];
+    put16(size, unsigned(spsLength));
+    description.insert(description.end(), size, size + 2);
+    description.insert(description.end(), sps, sps + spsLength);
+    description.push_back(1);
+    put16(size, unsigned(ppsLength));
+    description.insert(description.end(), size, size + 2);
+    description.insert(description.end(), pps, pps + ppsLength);
+  }
+  return key;
+}
+
+/** One encoded unit out, counted; a key unit without its configuration starts no decoder, so it isn't sent. */
+static bool emitUnit(bool key, int width, int height, const std::vector<uint8_t> &description, uint32_t sequence, double capturedAt,
+                     const std::vector<uint8_t> &units) {
+  if (units.empty() || (key && description.empty())) return true;
+  stats.frames++;
+  if (key) stats.keys++;
+  static const std::vector<uint8_t> none;
+  return emit(key, width, height, key ? description : none, sequence, capturedAt, units);
 }
 
 /**
@@ -605,39 +664,8 @@ struct Session : std::enable_shared_from_this<Session> {
     DWORD length = 0;
     buffer->Lock(&bytes, nullptr, &length);
     std::vector<uint8_t> units;
-    units.reserve(length + 64);
-    const uint8_t *sps = nullptr, *pps = nullptr;
-    size_t spsLength = 0, ppsLength = 0, nalLength = 0;
-    bool key = false;
-    const uint8_t *end = bytes + length;
-    for (const uint8_t *p = bytes, *nal; (nal = nextNal(p, end, nalLength)); p = nal + nalLength) {
-      if (!nalLength) continue;
-      int type = nal[0] & 0x1f;
-      if (type == 7) sps = nal, spsLength = nalLength;
-      else if (type == 8) pps = nal, ppsLength = nalLength;
-      else if (type == 9) continue;  // An access unit delimiter says nothing a packet doesn't.
-      else {
-        if (type == 5) key = true;
-        uint8_t prefix[4];
-        put32(prefix, uint32_t(nalLength));
-        units.insert(units.end(), prefix, prefix + 4);
-        units.insert(units.end(), nal, nal + nalLength);
-      }
-    }
-    if (sps && pps && spsLength >= 4 && spsLength < 1024 && ppsLength < 1024) {
-      // The decoder configuration (avcC) of the stream from here: one SPS, one PPS.
-      description.assign({1, sps[1], sps[2], sps[3], 0xff, 0xe1});
-      uint8_t size[2];
-      put16(size, unsigned(spsLength));
-      description.insert(description.end(), size, size + 2);
-      description.insert(description.end(), sps, sps + spsLength);
-      description.push_back(1);
-      put16(size, unsigned(ppsLength));
-      description.insert(description.end(), size, size + 2);
-      description.insert(description.end(), pps, pps + ppsLength);
-    }
+    bool key = annexB(bytes, length, units, description);
     buffer->Unlock();
-    if (units.empty() || (key && description.empty())) return;  // A key unit without its configuration starts no decoder.
     LONGLONG time = 0;
     produced->GetSampleTime(&time);
     uint32_t sequence = 0;
@@ -651,10 +679,7 @@ struct Session : std::enable_shared_from_this<Session> {
         pending.pop_front();
       }
     }
-    stats.frames++;
-    if (key) stats.keys++;
-    static const std::vector<uint8_t> none;
-    if (!emit(key, width, height, key ? description : none, sequence, capturedAt, units)) finish("");
+    if (!emitUnit(key, width, height, description, sequence, capturedAt, units)) finish("");
   }
 };
 
@@ -823,6 +848,187 @@ static bool picture(const uint8_t *body, uint32_t length) {
   return encodeBgra(decoded.data(), width * 4, width, height, sequence, capturedAt);
 }
 
+// ---- AMD's encoder, fed from the GPU ---------------------------------------------------------------------------
+
+/**
+ * A captured texture encoded where it already is: AMF's converter scales it to the box and makes NV12 on the GPU, and
+ * its encoder, in its ultra-low-latency usage, gives the unit back a few milliseconds after the picture goes in. Media
+ * Foundation's wrapper of the same encoder held two pictures (60 ms at 30 fps on a 2560×1080 display), and the CPU
+ * read each frame back and converted it first. Only a display or window capture uses it; pictures on the input don't.
+ * The runtime (amfrt64.dll) comes with AMD's driver, so on any other GPU `open` fails and Media Foundation encodes.
+ */
+class AmfEncoder {
+ public:
+  std::string error;
+
+  bool open(ID3D11Device *device) {
+    library = LoadLibraryExW(AMF_DLL_NAME, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!library) return fail("AMD's media runtime isn't installed");
+    auto init = reinterpret_cast<AMFInit_Fn>(GetProcAddress(library, AMF_INIT_FUNCTION_NAME));
+    if (!init) return fail("AMD's media runtime has no entry point");
+    if (!ok(init(AMF_FULL_VERSION, &factory)) || !factory) return fail("AMD's media runtime didn't start", last);
+    if (!ok(factory->CreateContext(&context))) return fail("AMF couldn't make a context", last);
+    if (!ok(context->InitDX11(device))) return fail("AMF can't use this Direct3D device", last);
+    return true;
+  }
+
+  bool ready() const { return context != nullptr && error.empty(); }
+
+  /** The texture's picture, `width`×`height` of it, as one unit; a key unit when asked or when the size changed. */
+  bool encode(ID3D11Texture2D *texture, int width, int height, uint32_t sequence, double capturedAt, bool key) {
+    int outWidth, outHeight;
+    fit(width, height, outWidth, outHeight);
+    if (width != inWidth || height != inHeight || outWidth != this->width || outHeight != this->height) {
+      if (!configure(width, height, outWidth, outHeight)) return false;
+      key = true;
+    }
+    double started = nowMs();
+    amf::AMFSurfacePtr input;
+    if (!ok(context->CreateSurfaceFromDX11Native(texture, &input, nullptr))) return fail("AMF couldn't take the captured texture", last);
+    if (!ok(converter->SubmitInput(input))) return fail("AMF's converter refused a picture", last);
+    amf::AMFDataPtr converted;
+    if (!ok(converter->QueryOutput(&converted)) || !converted) return fail("AMF's converter made no picture", last);
+    sample(stats.convert, nowMs() - started);
+    started = nowMs();
+    amf::AMFSurfacePtr nv12(converted);
+    nv12->SetPts(++pts);
+    if (key) {
+      nv12->SetProperty(AMF_VIDEO_ENCODER_FORCE_PICTURE_TYPE, amf_int64(AMF_VIDEO_ENCODER_PICTURE_TYPE_IDR));
+      nv12->SetProperty(AMF_VIDEO_ENCODER_INSERT_SPS, true);
+      nv12->SetProperty(AMF_VIDEO_ENCODER_INSERT_PPS, true);
+    }
+    AMF_RESULT submitted = encoder->SubmitInput(nv12);
+    for (int tries = 0; submitted == AMF_INPUT_FULL && tries < 100; tries++) {
+      if (!drain(false)) return false;
+      Sleep(1);
+      submitted = encoder->SubmitInput(nv12);
+    }
+    if (submitted != AMF_OK && submitted != AMF_NEED_MORE_INPUT) return fail("AMF's encoder refused a picture", submitted);
+    pending.push_back({pts, sequence, capturedAt});
+    if (pending.size() > 16) pending.pop_front();
+    // The usage gives a unit for each picture before the next: it is waited for here, so a unit goes out as soon as
+    // it's made and nothing is held for a later picture.
+    if (!drain(true)) return false;
+    sample(stats.encode, nowMs() - started);
+    return true;
+  }
+
+  void setBitrate(int bitrate) {
+    options.bitrate = bitrate;
+    if (!encoder) return;
+    encoder->SetProperty(AMF_VIDEO_ENCODER_TARGET_BITRATE, amf_int64(bitrate));
+    encoder->SetProperty(AMF_VIDEO_ENCODER_PEAK_BITRATE, amf_int64(bitrate));
+  }
+
+  void close() {
+    if (encoder) encoder->Terminate();
+    if (converter) converter->Terminate();
+    encoder = nullptr;
+    converter = nullptr;
+    if (context) context->Terminate();
+    context = nullptr;
+  }
+
+ private:
+  HMODULE library = nullptr;
+  amf::AMFFactory *factory = nullptr;
+  amf::AMFContextPtr context;
+  amf::AMFComponentPtr converter, encoder;
+  int inWidth = 0, inHeight = 0, width = 0, height = 0;
+  amf_pts pts = 0;
+  std::vector<uint8_t> description, units;
+  struct Pending { amf_pts pts; uint32_t sequence; double capturedAt; };
+  std::deque<Pending> pending;
+
+  bool fail(const std::string &what, AMF_RESULT result = AMF_OK) {
+    if (error.empty()) error = result == AMF_OK ? what : what + " (AMF " + std::to_string(int(result)) + ")";
+    return false;
+  }
+
+  /** Each step's result, kept for the message if it fails. */
+  AMF_RESULT last = AMF_OK;
+  bool ok(AMF_RESULT result) { return (last = result) == AMF_OK; }
+
+  bool configure(int sourceWidth, int sourceHeight, int outWidth, int outHeight) {
+    if (encoder) encoder->Terminate();
+    if (converter) converter->Terminate();
+    encoder = nullptr;
+    converter = nullptr;
+    if (!ok(factory->CreateComponent(context, AMFVideoConverter, &converter))) return fail("AMF has no video converter", last);
+    converter->SetProperty(AMF_VIDEO_CONVERTER_MEMORY_TYPE, amf_int64(amf::AMF_MEMORY_DX11));
+    converter->SetProperty(AMF_VIDEO_CONVERTER_OUTPUT_FORMAT, amf_int64(amf::AMF_SURFACE_NV12));
+    converter->SetProperty(AMF_VIDEO_CONVERTER_OUTPUT_SIZE, AMFConstructSize(outWidth, outHeight));
+    // Downscaled text stays legible with bicubic; at the source's size it isn't scaled at all.
+    converter->SetProperty(AMF_VIDEO_CONVERTER_SCALE, amf_int64(AMF_VIDEO_CONVERTER_SCALE_BICUBIC));
+    // BT.601 in studio range, as the Media Foundation path and the other helpers write.
+    converter->SetProperty(AMF_VIDEO_CONVERTER_COLOR_PROFILE, amf_int64(AMF_VIDEO_CONVERTER_COLOR_PROFILE_601));
+    if (!ok(converter->Init(amf::AMF_SURFACE_BGRA, sourceWidth, sourceHeight))) return fail("AMF's converter can't take this size", last);
+
+    if (!ok(factory->CreateComponent(context, AMFVideoEncoderVCE_AVC, &encoder))) return fail("AMF has no H.264 encoder on this GPU", last);
+    // The usage sets everything else for latency first (no B pictures, no lookahead); what follows only narrows it.
+    encoder->SetProperty(AMF_VIDEO_ENCODER_USAGE, amf_int64(AMF_VIDEO_ENCODER_USAGE_ULTRA_LOW_LATENCY));
+    encoder->SetProperty(AMF_VIDEO_ENCODER_FRAMESIZE, AMFConstructSize(outWidth, outHeight));
+    encoder->SetProperty(AMF_VIDEO_ENCODER_FRAMERATE, AMFConstructRate(amf_uint32(options.fps), 1));
+    encoder->SetProperty(AMF_VIDEO_ENCODER_B_PIC_PATTERN, amf_int64(0));
+    encoder->SetProperty(AMF_VIDEO_ENCODER_QUALITY_PRESET, amf_int64(AMF_VIDEO_ENCODER_QUALITY_PRESET_SPEED));
+    int bitrate = options.bitrate > 0 ? options.bitrate : defaultBitrate(outWidth, outHeight);
+    // Capped VBR: a still screen spends next to nothing, a moving one at most the bitrate, within a third of a
+    // second's buffer so no unit waits behind a large one for long.
+    encoder->SetProperty(AMF_VIDEO_ENCODER_RATE_CONTROL_METHOD, amf_int64(AMF_VIDEO_ENCODER_RATE_CONTROL_METHOD_LATENCY_CONSTRAINED_VBR));
+    encoder->SetProperty(AMF_VIDEO_ENCODER_TARGET_BITRATE, amf_int64(bitrate));
+    encoder->SetProperty(AMF_VIDEO_ENCODER_PEAK_BITRATE, amf_int64(bitrate));
+    encoder->SetProperty(AMF_VIDEO_ENCODER_VBV_BUFFER_SIZE, amf_int64(bitrate / 3));
+    encoder->SetProperty(AMF_VIDEO_ENCODER_RATE_CONTROL_SKIP_FRAME_ENABLE, false);
+    encoder->SetProperty(AMF_VIDEO_ENCODER_FILLER_DATA_ENABLE, false);
+    // Key frames only when asked (`K`, a new viewer, a new size), as the other encoders.
+    encoder->SetProperty(AMF_VIDEO_ENCODER_IDR_PERIOD, amf_int64(options.keyint > 0 ? options.keyint : 0));
+    encoder->SetProperty(AMF_VIDEO_ENCODER_HEADER_INSERTION_SPACING, amf_int64(0));
+    encoder->SetProperty(AMF_VIDEO_ENCODER_OUTPUT_COLOR_PROFILE, amf_int64(AMF_VIDEO_CONVERTER_COLOR_PROFILE_601));
+    encoder->SetProperty(AMF_VIDEO_ENCODER_QUERY_TIMEOUT, amf_int64(50));
+    if (!ok(encoder->Init(amf::AMF_SURFACE_NV12, outWidth, outHeight))) return fail("AMF's H.264 encoder can't encode this size", last);
+    inWidth = sourceWidth;
+    inHeight = sourceHeight;
+    width = outWidth;
+    height = outHeight;
+    description.clear();
+    pending.clear();
+    stats.encoder = "AMF (hardware: H.264, ultra low latency)";
+    return true;
+  }
+
+  /** The units the encoder has; with `wait`, until the one for the newest picture is out (or 100 ms pass). */
+  bool drain(bool wait) {
+    double deadline = nowMs() + 100;
+    while (true) {
+      amf::AMFDataPtr data;
+      AMF_RESULT result = encoder->QueryOutput(&data);
+      if (result == AMF_OK && data) {
+        amf::AMFBufferPtr buffer(data);
+        if (!buffer) return fail("AMF's encoder gave something other than a buffer");
+        bool key = annexB(static_cast<const uint8_t *>(buffer->GetNative()), buffer->GetSize(), units, description);
+        amf_pts produced = data->GetPts();
+        uint32_t sequence = 0;
+        double capturedAt = 0;
+        while (!pending.empty() && pending.front().pts < produced) pending.pop_front();
+        if (!pending.empty() && pending.front().pts == produced) {
+          sequence = pending.front().sequence;
+          capturedAt = pending.front().capturedAt;
+          pending.pop_front();
+        }
+        if (!emitUnit(key, width, height, description, sequence, capturedAt, units)) finish("");
+        if (pending.empty()) return true;
+        continue;
+      }
+      if (result != AMF_OK && result != AMF_REPEAT) return fail("AMF's encoder failed", result);
+      if (!wait || pending.empty()) return true;
+      if (nowMs() > deadline) return fail("AMF's encoder gave no unit for 100 ms");
+      Sleep(0);
+    }
+  }
+};
+
+static AmfEncoder gpuEncoder;
+
 // ---- Windows Graphics Capture -------------------------------------------------------------------------------
 
 class Capture {
@@ -838,6 +1044,12 @@ class Capture {
     if (FAILED(hr)) return stop("Direct3D 11 couldn't start: " + hresultText(hr));
     // The capture's thread and the encoder's share the immediate context.
     if (auto multithread = device.try_as<ID3D11Multithread>()) multithread->SetMultithreadProtected(TRUE);
+    // AMD's encoder takes the captured texture as it is; elsewhere (or asked otherwise) frames are read back for Media
+    // Foundation.
+    if ((options.encoder == EncoderChoice::Auto || options.encoder == EncoderChoice::Amf) && !gpuEncoder.open(device.get())) {
+      if (options.encoder == EncoderChoice::Amf) return stop("AMF can't encode here: " + gpuEncoder.error);
+      gpuEncoder.close();
+    }
     auto dxgi = device.as<IDXGIDevice>();
     winrt::com_ptr<::IInspectable> inspectable;
     hr = CreateDirect3D11DeviceFromDXGIDevice(dxgi.get(), inspectable.put());
@@ -893,7 +1105,7 @@ class Capture {
       next = std::max(next + interval, t);
       std::lock_guard<std::recursive_mutex> lock(work);
       if (!encodeLatest(false)) {
-        stop(encoder.lastError.empty() ? "Encoding failed" : encoder.lastError);
+        stop(!gpuEncoder.error.empty() ? gpuEncoder.error : encoder.lastError.empty() ? "Encoding failed" : encoder.lastError);
         return;
       }
     }
@@ -932,6 +1144,8 @@ class Capture {
   /** The newest frame, copied out of the pool as it arrives so the pool never holds the picture we still need. */
   com_ptr<ID3D11Texture2D> latest, staging;
   int latestWidth = 0, latestHeight = 0;
+  /** When the newest frame arrived, on the wall clock: each unit says when its picture was captured. */
+  double latestAt = 0;
   std::mutex state;
   std::condition_variable changed;
   bool dirty = false;
@@ -979,9 +1193,12 @@ class Capture {
       own.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
       own.SampleDesc.Count = 1;
       own.Usage = D3D11_USAGE_DEFAULT;
+      // AMF's converter reads it as a shader resource.
+      own.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
       latest = nullptr;
       if (FAILED(device->CreateTexture2D(&own, nullptr, latest.put()))) return;
       own.Usage = D3D11_USAGE_STAGING;
+      own.BindFlags = 0;
       own.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
       staging = nullptr;
       if (FAILED(device->CreateTexture2D(&own, nullptr, staging.put()))) return;
@@ -990,6 +1207,7 @@ class Capture {
     }
     D3D11_BOX box{0, 0, 0, UINT(width), UINT(height), 1};
     context->CopySubresourceRegion(latest.get(), 0, 0, 0, 0, texture.get(), 0, &box);
+    latestAt = wallMs();
     std::lock_guard<std::mutex> stateLock(state);
     dirty = true;
     changed.notify_all();
@@ -1003,7 +1221,19 @@ class Capture {
     }
     if (!latest) return true;
     double started = nowMs();
-    double capturedAt = wallMs();
+    double capturedAt = latestAt;
+    if (gpuEncoder.ready()) {
+      // Every composition is encoded: reading it back to compare would cost what encoding it does, and a picture
+      // that didn't change costs a few hundred bytes.
+      if (!again) ++sequence;
+      if (gpuEncoder.encode(latest.get(), latestWidth, latestHeight, sequence, capturedAt, again)) return true;
+      if (options.encoder == EncoderChoice::Amf) return false;
+      // A GPU encoder that fails: Media Foundation takes over from the next picture, from a key frame.
+      fprintf(stderr, "mako-video: AMF failed (%s); encoding with Media Foundation\n", gpuEncoder.error.c_str());
+      gpuEncoder.close();
+      encoder.forceKey = true;
+      return true;
+    }
     if (!again) {
       context->CopyResource(staging.get(), latest.get());
       D3D11_MAPPED_SUBRESOURCE mapped;
@@ -1045,7 +1275,7 @@ static bool commands(std::vector<uint8_t> &input) {
     {
       std::lock_guard<std::recursive_mutex> lock(work);
       if (type == 'K') {
-        ok = encoder.again();
+        ok = gpuEncoder.ready() ? capture.encodeAgain() : encoder.again();
       } else if (type == 'B' && length == 4) {
         int width = body[0] << 8 | body[1], height = body[2] << 8 | body[3];
         if (width != options.boxWidth || height != options.boxHeight) {
@@ -1055,14 +1285,15 @@ static bool commands(std::vector<uint8_t> &input) {
           if (options.source != Source::Frames) ok = capture.encodeAgain();
         }
       } else if (type == 'R' && length == 4) {
-        encoder.setBitrate(int(get32(body)));
+        if (gpuEncoder.ready()) gpuEncoder.setBitrate(int(get32(body)));
+        else encoder.setBitrate(int(get32(body)));
       } else if (type == 'F' && options.source == Source::Frames) {
         ok = picture(body, length);
       } else {
         finish("Unknown command");
       }
     }
-    if (!ok) finish(encoder.lastError.empty() ? "A picture couldn't be encoded" : encoder.lastError);
+    if (!ok) finish(!gpuEncoder.error.empty() && options.encoder == EncoderChoice::Amf ? gpuEncoder.error : encoder.lastError.empty() ? "A picture couldn't be encoded" : encoder.lastError);
     at += 5 + length;
   }
   input.erase(input.begin(), input.begin() + ptrdiff_t(at));
@@ -1074,7 +1305,7 @@ static bool commands(std::vector<uint8_t> &input) {
 [[noreturn]] static void usage() {
   fprintf(stderr,
           "usage: mako-video display [<n>]|window <hwnd>|frames [--fps N] [--bitrate BPS] [--box WxH] [--keyint N] [--quality Q] "
-          "[--encoder auto|hardware|software]\n");
+          "[--encoder auto|amf|hardware|software]\n");
   fflush(stderr);
   ExitProcess(64);
 }
@@ -1105,7 +1336,7 @@ int wmain(int argc, wchar_t **argv) {
     else if (name == "--box") {
       if (sscanf_s(value.c_str(), "%dx%d", &options.boxWidth, &options.boxHeight) != 2) usage();
     } else if (name == "--encoder") {
-      options.encoder = value == "hardware" ? EncoderChoice::Hardware : value == "software" ? EncoderChoice::Software : EncoderChoice::Auto;
+      options.encoder = value == "amf" ? EncoderChoice::Amf : value == "hardware" ? EncoderChoice::Hardware : value == "software" ? EncoderChoice::Software : EncoderChoice::Auto;
     } else if (name == "--content" || name == "--threads") {
       // The Linux helper's OpenH264 tuning; Media Foundation's encoders choose their own.
     } else usage();
@@ -1115,6 +1346,7 @@ int wmain(int argc, wchar_t **argv) {
   size_t configuredLength = 0;
   if (options.encoder == EncoderChoice::Auto && !getenv_s(&configuredLength, configured, sizeof configured, "MAKO_VIDEO_ENCODER") && configuredLength) {
     if (!strcmp(configured, "software")) options.encoder = EncoderChoice::Software;
+    else if (!strcmp(configured, "amf")) options.encoder = EncoderChoice::Amf;
     else if (!strcmp(configured, "hardware")) options.encoder = EncoderChoice::Hardware;
   }
 
@@ -1134,6 +1366,7 @@ int wmain(int argc, wchar_t **argv) {
       if (reason == "input ended") return;
       capture.close();
       std::lock_guard<std::recursive_mutex> lock(work);
+      gpuEncoder.close();
       encoder.close();
       finish(reason);
     });
@@ -1153,6 +1386,7 @@ int wmain(int argc, wchar_t **argv) {
   capture.stop("input ended");
   capture.close();
   std::lock_guard<std::recursive_mutex> lock(work);
+  gpuEncoder.close();
   encoder.close();
   finish("");
 }
