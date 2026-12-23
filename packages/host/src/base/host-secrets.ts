@@ -205,6 +205,10 @@ export function openedSecrets(open: () => Secrets): Secrets {
       const secrets = open()
       return secrets.lend ? secrets.lend(kind, name, borrower, why, correlationId) : Promise.resolve({ refusal: { refused: "unavailable", reason: "error" } })
     },
+    // Without it a closed grant's leases (`McpProxy.close`) stood live for their day on every real host.
+    releaseLent: async (thread, correlationPrefix) => {
+      await open().releaseLent?.(thread, correlationPrefix)
+    },
   }
 }
 
