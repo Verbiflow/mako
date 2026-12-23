@@ -1953,9 +1953,12 @@ nothing is checked two minutes after the last ask, and with no provider warm
 the job holds no timer.
 
 Only idle providers count against the warm limit. A window's existing
-`thread-watched` lease, a gateway subscription on the served link or a direct
-reader protects the provider. A saved page and the replay tail left when the
-last reader disconnected do not. A viewer starts a provider only for an Apex
+`thread-watched` lease protects the provider, on any device: a desk or the web
+app showing a Thread focused sends it to that Thread's own host. Another device
+following the stream does not, nor does a saved page or the replay tail left
+when the last reader disconnected: a desk left open elsewhere once kept an
+Apex's CLI, and a finished Fin's, up for hours, and one writing to the Thread
+wakes it ahead anyway (`mako:live-prewarm`). A viewer starts a provider only for an Apex
 whose Fins are at work: while watched it hears their results at once, so a
 window that starts showing it wakes it ahead (`Agents.threadWatched`, through
 `expect`). A typing signal protects the current draft through the idle window,
@@ -1973,6 +1976,17 @@ Diagnostics says why each provider that isn't hibernated stays up
 (`ProviderResidencyEntry.hold`): an active one's work, a resting one's first
 hold in the order below, or `idle` with when its window ends, and it counts the
 protected ones by hold (`test:warm-wakes` checks the holds it reads).
+
+A session that failed out of its turn (an account that signed out, a provider
+error) rests as a ready one does: it hibernates on its idle window and keeps
+its failure to show, and its next message, Retry or sign-in wakes it
+(`atRest`). Read as a running turn, one such CLI stayed up for a day. Every
+hold of a resting provider is looked at again once an idle window
+(`LiveHibernation.recheckHeld`): each hold's end is meant to say so, and a draft
+whose window was cleared under a hold that ended unheard once sat `composing`
+with no timer. A draft keeps its provider for that one window, and the
+composer says it again at its next key. A turn, a start or a close has its own
+end, so nothing is armed for it (`test:warm-wakes`, "resting").
 
 The host checks the queue, including messages still being admitted. A pending approval, an
 approval answer still on its way to the harness, an uncertain message
