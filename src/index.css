@@ -2807,25 +2807,6 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   scrollbar-width: thin;
 }
 
-/*
- * Rows fade out at an edge with more of the list beyond it (use-scroll-edges.ts). A mask fades the rows themselves, so
- * the edge has no colour to match: it reads the same on every look and over the window's artwork.
- */
-.rail-scroll:is([data-more-above], [data-more-below]) {
-  mask-image: linear-gradient(
-    to bottom,
-    transparent,
-    #000 var(--fade-above, 0px),
-    #000 calc(100% - var(--fade-below, 0px)),
-    transparent
-  );
-}
-.rail-scroll[data-more-above] {
-  --fade-above: 16px;
-}
-.rail-scroll[data-more-below] {
-  --fade-below: 24px;
-}
 
 /*
  * A single scene under the window. Every stroke uses a bounded ink on the shell (glassHolds).

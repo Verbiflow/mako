@@ -181,11 +181,22 @@ async function checkWindows() {
   const scroll = (top) => evaluate(second, `document.querySelector('[data-rail-scroller]').scrollTop = ${top}`)
   await scroll(0)
   await until(second, `${edges} === 'false,true'`, "the rail starts fading only at its lower edge")
-  assert.match(await evaluate(second, "getComputedStyle(document.querySelector('[data-rail-scroller]')).maskImage"), /linear-gradient/, "the rows fade, with no shadow painted over the artwork")
+  // The rows at an edge fade by their own opacity: no mask (a masked list re-renders each frame a mark in it moves) and
+  // no shadow painted over the artwork. Which edges have faded rows, as "top,bottom".
+  const faded = `(() => {
+    const list = document.querySelector('[data-rail-scroller]')
+    const box = list.getBoundingClientRect()
+    const rows = [...list.querySelectorAll('*')].filter((row) => row.style.opacity !== '' && Number(row.style.opacity) < 1).map((row) => row.getBoundingClientRect())
+    return [rows.some((row) => row.top < box.top + 16), rows.some((row) => row.bottom > box.bottom - 24)].join()
+  })()`
+  assert.equal(await evaluate(second, "getComputedStyle(document.querySelector('[data-rail-scroller]')).maskImage"), "none", "the list itself has no mask")
+  await until(second, `${faded} === 'false,true'`, "the rows at the lower edge fade, and none at the top")
   await scroll(40)
   await until(second, `${edges} === 'true,true'`, "both rail edges have rows beyond them")
+  await until(second, `${faded} === 'true,true'`, "the rows at both edges fade")
   await scroll(10000)
   await until(second, `${edges} === 'true,false'`, "the rail ends without a lower fade")
+  await until(second, `${faded} === 'true,false'`, "the rows at the top fade, and none at the bottom")
   await driftwood("solid")
   await until(second, "!document.querySelector('.window-backdrop')", "Solid clears the scene")
   assert.notEqual(await colour("[data-live-conversation]"), clear, "Solid restores the conversation surface")

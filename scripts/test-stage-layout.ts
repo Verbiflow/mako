@@ -177,6 +177,13 @@ for (const [, selector, declarations] of rules) {
   )
   assert.match(declarations!, /animation-play-state:\s*paused\s*;/)
 }
+// No mask or clip-path on the Thread list, the Overview, or a live mark: a masked box with a working mark moving in it
+// is rendered again through a pass of its own every step, and the list's edge mask with the glint's fin mask held 186
+// MB in the GPU process for a working Apex (`npm run audit:desk -- --phases layers`). The list's rows fade by their own
+// opacity (`use-scroll-edges.ts`); the glint is a strip of steps clipped in its SVG (`live-mark.tsx`).
+for (const [, selector, declarations] of rules)
+  if (/\.rail-scroll|\.live-mark/.test(selector!))
+    assert.doesNotMatch(declarations!, /(^|[;\s])(-webkit-)?(mask(-image)?|clip-path)\s*:/, `${selector!.trim()} sets no mask or clip-path`)
 const reducedMotion = [
   ...cssWithoutComments.matchAll(
     /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]*?)\n\}/g
