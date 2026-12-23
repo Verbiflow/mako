@@ -113,7 +113,8 @@ export class GrantedSecrets implements Secrets {
     if (!former) return undefined
     // Read before the leases: a lend between moves it past what's kept, so the next call reads again.
     const stamp = await former.stamp()
-    if (stamp === this.#formerlyQuiet) return undefined
+    // A folder with no state holds no lease, and reading it would make one.
+    if (stamp === this.#formerlyQuiet || stamp === "missing") return undefined
     if ((await former.leases({ kind: "credential" })).length) return former
     this.#formerlyQuiet = stamp
     return undefined

@@ -764,7 +764,7 @@ function clone(state: BrokerState): BrokerState {
  * A record's entries in a new record. A spread of one keyed by thousands of IDs, as a broker's leases are, took twice
  * as long as reading them in one by one, on every step.
  */
-function copied<T>(record: Record<string, T>): Record<string, T> {
+function copied<T>(record: Record<string, T>) {
   const copy: Record<string, T> = {}
   for (const key in record) copy[key] = record[key]!
   return copy
