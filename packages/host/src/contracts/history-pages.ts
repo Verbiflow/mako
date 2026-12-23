@@ -416,7 +416,7 @@ export function boundedJson<T extends object>(value: T): T {
  * even surrogate pairs and control characters across frame boundaries. An
  * own `__proto__` key is data, and kept. */
 function* pieces(input: JsonValue | undefined): Generator<string> {
-  if ((Array.isArray(input) || isJsonObject(input)) && bounded.has(input)) {
+  if ((Array.isArray(input) || isJsonObject(input)) && (bounded.has(input) || wholeRoom(input, WHOLE_CHARS) >= 0)) {
     yield JSON.stringify(input)
     return
   }
@@ -448,9 +448,46 @@ function* pieces(input: JsonValue | undefined): Generator<string> {
   } else throw new Error("History holds a value JSON can't carry")
 }
 
+/**
+ * About how many characters of strings and keys a value may hold to be framed whole (`wholeRoom`). A streaming
+ * conversation's 52 KB newest page made 640 KB of garbage a read framed piece by piece, a string and a step for each
+ * value; framed whole it makes the page.
+ */
+const WHOLE_CHARS = 64 * 1024
+
+/**
+ * The room `room` leaves once `input` is framed, or -1 when it's past it or isn't a value the walk in `pieces` frames
+ * as `JSON.stringify` does: only primitive finite numbers, booleans, null, primitive strings, and arrays and objects of
+ * them. Anything else, a boxed value or one without a JSON form, is left to that walk, which says so.
+ */
+function wholeRoom(input: JsonValue | undefined, room: number): number {
+  if (room < 0) return -1
+  if (input === null || input === true || input === false) return room - 5
+  if (Array.isArray(input)) {
+    let left = room - 2
+    for (let index = 0; index < input.length && left >= 0; index++) left = wholeRoom(input[index] ?? null, left - 1)
+    return left
+  }
+  const tag = Object.prototype.toString.call(input)
+  if (tag === TAGS.String) return input === String(input) ? room - String(input).length - 2 : -1
+  if (tag === TAGS.Number) return input === Number(input) && Number.isFinite(input) ? room - 24 : -1
+  if (tag !== TAGS.Object || !isJsonObject(input) || "toJSON" in input) return -1
+  let left = room - 2
+  for (const key in input) {
+    if (!Object.hasOwn(input, key)) return -1
+    const item = input[key]
+    if (item !== undefined) left = wholeRoom(item, left - key.length - 4)
+    if (left < 0) return -1
+  }
+  return left
+}
+
+/** Each tag `is` asks after, made once: building it on each call was most of what a framing check allocated. */
+const TAGS = { String: "[object String]", Number: "[object Number]", Boolean: "[object Boolean]", Object: "[object Object]" } as const
+
 /** What a value is by its tag, as `base/json-values` tells it: a boxed string is a string. */
 function is(value: JsonValue | undefined, tag: "String" | "Number" | "Boolean" | "Object"): boolean {
-  return Object.prototype.toString.call(value) === `[object ${tag}]`
+  return Object.prototype.toString.call(value) === TAGS[tag]
 }
 
 function isString(value: JsonValue | undefined): value is string {

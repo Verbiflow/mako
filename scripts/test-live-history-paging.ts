@@ -26,6 +26,17 @@ for (const value of samples) {
   assert.deepEqual(JSON.parse(result), JSON.parse(JSON.stringify(value)))
 }
 
+// A value of plain JSON under the room framed whole is JSON.stringify's own text; one past it, the same JSON in pieces;
+// one JSON can't carry still refuses, framed whole or not.
+for (const value of [{ blocks: [{ type: "text", id: "a", text: "b" }], n: [1, -0, 2.5], ok: true, gone: undefined }, ["x", [null, { y: "z" }]]])
+  assert.equal([...historyJsonChunks(value, 7)].join(""), JSON.stringify(value))
+const wide = { text: "w".repeat(70 * 1024), list: Array.from({ length: 5000 }, (_, index) => ({ index })) }
+assert.deepEqual(JSON.parse([...historyJsonChunks(wide, 1024)].join("")), wide)
+// A boxed string frames as its string, as before.
+assert.equal([...historyJsonChunks({ s: new String("boxed") }, 64)].join(""), '{"s":"boxed"}')
+for (const odd of [{ n: Number.NaN }, [Number.POSITIVE_INFINITY], { at: new Date(0) }])
+  assert.throws(() => [...historyJsonChunks(odd, 64)], /JSON can't carry/)
+
 // A page's counts of the blocks before it, carried from an earlier revision's or an earlier page's, are what a walk of
 // every block counts: forward as blocks are added, back to an earlier page, and from the start when an early block changed.
 {
