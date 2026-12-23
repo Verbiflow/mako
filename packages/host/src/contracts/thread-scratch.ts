@@ -1,8 +1,9 @@
 import type { ThreadId } from "./thread-identity.js"
 
 /**
- * Disposable scratch is removed by default once its Thread is archived, is a Fin that finished, or finished and stayed
- * quiet `idleDays`; Thread data stays preview until the person enables it.
+ * Nothing is removed by itself until the person turns it on (`mode`, `dataMode`: "remove"). Then scratch goes once its
+ * Thread is archived, is a Fin that finished, or stayed quiet `idleDays`, and sooner over its budget; Thread data once
+ * its Fin finished under closed Threads. Off, a root goes only when the person chooses to remove it.
  */
 export interface ThreadScratchSettings {
   mode: "preview" | "remove"

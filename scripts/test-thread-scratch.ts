@@ -32,7 +32,7 @@ const scratch = new ThreadScratch({
 const exists = (path: string) => access(path).then(() => true, () => false)
 const inspect = async () => (await scratch.preview()).entries[0]!
 try {
-  assert.equal((await scratch.settings()).mode, "remove", "disposable scratch goes by default")
+  assert.equal((await scratch.settings()).mode, "preview", "nothing goes by itself until the person turns it on")
   await scratch.configure({ mode: "preview", idleDays: 7, kept: [] })
   const [path, same] = await Promise.all([scratch.ensure(thread), scratch.ensure(thread)])
   assert.equal(path, same, "concurrent launch preparation shares the same root acquisition")
@@ -410,6 +410,8 @@ try {
       open = [join(roots.get("open")!, "render")]
       const gone = async () => Object.fromEntries(await Promise.all([...roots].map(async ([name, path]) => [name, !await exists(path)] as const)))
 
+      // The budget is part of removing scratch by itself, which the person turns on.
+      await budgeted.configure({ mode: "remove", idleDays: 3, kept: [] })
       budget = 1000
       const under = await budgeted.run()
       assert.deepEqual(under.budget, { bytes: 1000, usedBytes: 200, freedBytes: 0 }, "under the budget the pass only measures")

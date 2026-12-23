@@ -44,10 +44,14 @@ class ScratchWaits extends ScratchRefused {}
  */
 type Waiver = boolean | { quietBefore: number }
 /**
- * Scratch goes by default: agents are told it is disposable, and before it did, a Mac filled with 35 GB in one
- * Thread's scratch and nothing ever removed any. Three quiet days, since a personal Thread "finishes" with every turn.
+ * Nothing goes by itself unless the person turns it on: on 2026-12-23 they chose never to have scratch cleared
+ * automatically, since Threads doing important work keep renders and builds there. A profile with no saved settings is
+ * off, older ones included; one the person saved keeps what they chose. Three quiet days once they turn it on, since a
+ * personal Thread "finishes" with every turn.
  */
-const DEFAULT_SCRATCH_SETTINGS: ThreadScratchSettings = { mode: "remove", dataMode: "preview", idleDays: 3, kept: [] }
+const DEFAULT_SCRATCH_SETTINGS: ThreadScratchSettings = { mode: "preview", dataMode: "preview", idleDays: 3, kept: [] }
+/** What a root that could go waits for while removing it by itself is off: the person's own choice to remove it. */
+const OFF_REASON = "Mako removes nothing here by itself; it goes when you choose to remove it."
 interface Deps {
   /** Only registered roots under this namespace are removable; legacy app folders are never adopted. */
   root: string
@@ -322,7 +326,7 @@ export class ThreadScratch {
 
   async #run(): Promise<ThreadScratchReport> {
     const settings = await this.settings()
-    if ((this.kind === "data" ? settings.dataMode : settings.mode) !== "remove" || this.#closed) return { settings, entries: [], at: this.#now(), everyMs: SCRATCH_PASS_MS }
+    if (!this.#removing(settings) || this.#closed) return { settings, entries: [], at: this.#now(), everyMs: SCRATCH_PASS_MS }
     await this.#finishRetirements()
     const report = await this.preview()
     for (const planned of report.entries) {
@@ -381,10 +385,19 @@ export class ThreadScratch {
   /** Settings › Maintenance's rows: each registered root with how expendable it is. Sizes are the caller's to measure. */
   async items(): Promise<ReclaimItem[]> {
     const store = this.kind === "data" ? "thread-data" : "scratch"
-    return (await this.preview()).entries.map((entry) => ({
-      id: `${store}:${entry.path}`, store, path: entry.path, label: entry.title ?? `Thread ${entry.thread}`, thread: entry.thread,
-      bytes: entry.privateBytes, ...(entry.usedAt !== undefined && { usedAt: entry.usedAt }), class: entry.class ?? "keep", reason: entry.reason,
-    }))
+    const report = await this.preview(), on = this.#removing(report.settings)
+    // Off, nothing is `now`: the low-disk pass takes only those, so a root goes only when the person asks.
+    return report.entries.map((entry) => {
+      const off = !on && entry.class === "now"
+      return {
+        id: `${store}:${entry.path}`, store, path: entry.path, label: entry.title ?? `Thread ${entry.thread}`, thread: entry.thread,
+        bytes: entry.privateBytes, ...(entry.usedAt !== undefined && { usedAt: entry.usedAt }), class: off ? "approve" : entry.class ?? "keep", reason: off ? OFF_REASON : entry.reason,
+      }
+    })
+  }
+
+  #removing(settings: ThreadScratchSettings): boolean {
+    return (this.kind === "data" ? settings.dataMode : settings.mode) === "remove"
   }
 
   /**
@@ -397,7 +410,8 @@ export class ThreadScratch {
       const thread = ThreadIdSchema.safeParse(item.thread)
       if (!thread.success || item.path !== this.path(thread.data)) { outcome.set(item.id, "Not a registered root of this store."); continue }
       try {
-        await this.#retire({ thread: thread.data, path: item.path }, consent === "approve", () => true)
+        // `now` is what Mako may do by itself (the low-disk pass); off, only the person's own OK removes a root.
+        await this.#retire({ thread: thread.data, path: item.path }, consent === "approve", (settings) => consent === "approve" || this.#removing(settings))
         outcome.set(item.id, true)
       } catch (error) { outcome.set(item.id, error instanceof ScratchRefused ? error.message : "Scratch cleanup is unknown; kept for review.") }
     }
@@ -408,7 +422,8 @@ export class ThreadScratch {
     await this.#settingsLocked(() => this.#locked(planned.thread, async () => {
       const settings = await this.settings(), open = await this.#deps.openFiles()
       const current = await this.#inspect(planned.thread, settings, open, waive)
-      if (!enabled(settings) || !current.eligible || (planned.generation !== undefined && current.generation !== planned.generation)) throw new ScratchRefused(current.eligible ? "Scratch retirement changed or was cancelled." : current.reason)
+      if (!enabled(settings)) throw new ScratchRefused(OFF_REASON)
+      if (!current.eligible || (planned.generation !== undefined && current.generation !== planned.generation)) throw new ScratchRefused(current.eligible ? "Scratch retirement changed or was cancelled." : current.reason)
       const record = await this.#record(planned.thread)
       if (!record?.identity || record.retiring) throw new ScratchRefused("Scratch ownership disappeared.")
       const parent = dirname(planned.path), retired = join(parent, `.${this.kind}-retiring-${record.generation}`)
