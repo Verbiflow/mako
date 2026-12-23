@@ -73,6 +73,15 @@ function hostPipeSecret(socket: string, env: NodeJS.ProcessEnv = process.env): s
   return kept?.pipe === socket ? kept.proof : null
 }
 
+/**
+ * Whether `socket` is a profile host's pipe as published now, which a client reaches only through the proof both ends
+ * share (`connectProven`): what makes a pipe private to its user, as its folder's mode does a Unix socket.
+ */
+export function isPublishedHostPipe(socket: string): boolean {
+  const secret = hostPipeSecret(socket)
+  return secret !== undefined && secret !== null
+}
+
 /** How a client starts a connection to the host: `http.request`'s `createConnection`. */
 type RuntimeConnect = NonNullable<ClientRequestArgs["createConnection"]>
 
