@@ -195,6 +195,8 @@ export const STEPS = [
   [31, "npm run test:orch-comms"],
   // A lead Fin's Decision Packet, overlap with another Apex's queued and placed Fins, scope drift, role routing.
   [8, "npx tsx scripts/test-lead-fleet-orchestration.ts"],
+  // A brief's limits: long items start their Fin and reach it whole, overflow carried, refusals before anything is made.
+  [3, "npm run test:brief-limits"],
   // Every harness's definitions, decoders, recorded pairs and spend readers, and the native-store layer's own suite.
   [2, "npx tsx --tsconfig tsconfig.app.json scripts/test-harness-definitions.ts"],
   // What the model saw in a turn: Claude's and Codex's readers, held values hidden, the size cap and the desk-only door.
