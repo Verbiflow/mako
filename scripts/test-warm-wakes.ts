@@ -1152,6 +1152,73 @@ async function idleRaces(): Promise<void> {
   }
 }
 
+// ── What rests lets its process go, and what works never does, looked at again each idle window. On one Mac a CLI that
+// failed out of its turn (its account signed out) was read as a turn for a day, and a draft whose window was cleared
+// under a hold that ended unheard sat "composing" with no timer: each held 170 MB for nothing.
+async function restingHoldsLetGo(): Promise<void> {
+  const idleMs = 100
+  const folder = mkdtempSync(join(root, "resting-"))
+  const closed: string[] = []
+  const starts: { id: string; resume?: string }[] = []
+  let busy = new Set<string>()
+  let live: LiveConversations
+  const driver = restingDriver(() => live, folder, closed, starts)
+  live = new LiveConversations({
+    appPath: folder, root: join(folder, "journals"), driver: () => driver, history: async () => null, emit: () => {},
+    providerIdleMs: idleMs, providerWarmLimit: 8,
+    workspaceBusy: (id) => busy.has(id),
+    resumeVerdict: async () => ({ kind: "resumable", record: "same" }),
+  })
+  const connection = (id: string) => live.snapshot(id)?.session.connection
+  const session = (id: string) => live.snapshot(id)!.session
+  const [failed, unheard, asked, background, running] = Array.from({ length: 5 }, () => randomUUID())
+  try {
+    // Each is held as its seed turn ends, inside its first window.
+    // Never: an open question, background work, a turn that runs. Held through many windows and their rechecks.
+    await seeded(live, folder, asked)
+    const observationId = randomUUID()
+    live.observe({ type: "live-permission", request: { id: "ask", observationId, sessionId: asked, title: "Run it?", options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }] } })
+    await seeded(live, folder, background)
+    live.observe({ type: "live-session", session: { ...session(background), backgroundTasks: 1 } })
+    await seeded(live, folder, running)
+    live.observe({ type: "live-session", session: { ...session(running), status: "running" } })
+    // Rests: a session that failed out of its turn, and one whose hold ends without word of it.
+    await seeded(live, folder, failed)
+    live.observe({ type: "live-session", session: { ...session(failed), status: "failed", error: "Signed out" } })
+    await seeded(live, folder, unheard)
+    busy = new Set([unheard])
+    assert.equal(live.prewarm(unheard), "kept-warm", "the person writes to it while its checkout is busy")
+    assert.equal(live.residency().entries.find(entry => entry.conversationId === unheard)?.hold, "composing")
+    busy = new Set()
+    await until("the failed one and the unheard hold's to hibernate", () => connection(failed) === "hibernated" && connection(unheard) === "hibernated", idleMs * 100)
+    assert.deepEqual(new Set(closed), new Set([failed, unheard]))
+    assert.equal(session(failed).status, "failed", "a failed one keeps its failure to show")
+    assert.equal(session(failed).error, "Signed out")
+    await pause(idleMs * 8)
+    for (const id of [asked, background, running]) assert.equal(connection(id), "connected", "an open question, background work and a running turn are never let go")
+    const holds = Object.fromEntries(live.residency().entries.map(entry => [entry.conversationId, entry.hold]))
+    assert.deepEqual([holds[asked], holds[background], holds[running]], ["waiting-on-person", "background-tasks", "turn"])
+    assert.equal(closed.length, 2)
+
+    // Each lets go once its work ends.
+    live.observe({ type: "live-permission-ended", id: asked, requestId: "ask", observationId, source: "native-resolution" })
+    live.observe({ type: "live-session", session: { ...session(background), backgroundTasks: 0 } })
+    live.observe({ type: "live-session", session: { ...session(running), status: "ready" } })
+    await until("each to hibernate once its work ended", () => [asked, background, running].every(id => connection(id) === "hibernated"), idleMs * 100)
+      .catch((error: unknown) => { throw new Error(`${String(error)}: ${JSON.stringify(live.residency().entries.map(entry => [entry.state, entry.hold]))}`) })
+
+    // The failed one's next message wakes its own native session.
+    const request = randomUUID()
+    live.submit(failed, request, "again")
+    await until("the failed one's message", () => live.snapshot(failed)?.requests.some(asked => asked.id === request && asked.status === "completed") === true)
+    assert.equal(starts.filter(start => start.id === failed).at(-1)?.resume, failed, "it resumes its own native session")
+    assert.equal(session(failed).status, "ready")
+    console.log("resting: a failed session and a hold that ended unheard let go within two windows; an open question, background work and a turn held through eight")
+  } finally {
+    await live.stop()
+  }
+}
+
 async function readOnlyLedger(): Promise<void> {
   const folder = mkdtempSync(join(root, "ledger-"))
   const path = join(folder, "memory.sqlite")
@@ -1178,6 +1245,7 @@ async function readOnlyLedger(): Promise<void> {
 try {
   await idleRaces()
   await readOnlyLedger()
+  await restingHoldsLetGo()
   await readersAndQuestions()
   await apexRestsWhileItsFinWorks()
   ruleTable()

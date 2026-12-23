@@ -155,6 +155,11 @@ export interface Resident {
   /** When this ready provider became eligible to leave the bounded warm pool. */
   idleSince?: number
   idleTimer?: ReturnType<typeof setTimeout>
+  /**
+   * A resting provider something holds looks again once per idle window (`LiveHibernation.recheckHeld`), so a hold that
+   * ends without word of it doesn't keep the process for good.
+   */
+  holdRecheck?: ReturnType<typeof setTimeout>
   /** The person started writing. Pressure gives them the same idle window as the timer. */
   composing?: boolean
   /** Intentional transport teardown; prompts accepted during it wake afterwards. */
