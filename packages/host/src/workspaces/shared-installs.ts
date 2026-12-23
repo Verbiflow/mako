@@ -691,7 +691,11 @@ export class SharedInstalls {
   }
 }
 
-/** A plain recursive copy keeping links as they are, for a volume that can't clone. */
+/**
+ * A plain recursive copy keeping links as they are, for a volume that can't clone. Windows can't copy a junction
+ * without Developer Mode, so links are left out there: the step's install makes its workspace links again.
+ */
 async function cpTree(from: string, to: string): Promise<void> {
-  await cp(from, to, { recursive: true, verbatimSymlinks: true, force: false, errorOnExist: true })
+  const filter = onWindows() ? async (source: string) => !(await lstat(source)).isSymbolicLink() : undefined
+  await cp(from, to, { recursive: true, verbatimSymlinks: true, force: false, errorOnExist: true, ...filter && { filter } })
 }
