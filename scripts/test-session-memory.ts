@@ -105,7 +105,8 @@ function upgradeLegacyRoutes(): void {
 /**
  * Every host's data root still on disk, this one's included, from the launches the ledger lists: where each records its
  * agents. The ledger keeps every host that ever started, so a deleted one's root is left out, and one gone since it
- * was last looked for is left out once that look is `ROOTS_LOOK_MS` old.
+ * was last looked for is left out once that look is `ROOTS_LOOK_MS` old. A host whose root is gone leaves the ledger, but
+ * this host never takes out its own row.
  */
 function hostDataRoots(): void {
   const path = join(root, "roots.sqlite")
@@ -131,6 +132,19 @@ function hostDataRoots(): void {
     assert.equal(installed.hostDataRoots().length, 3, "a root is trusted as it was found for a while")
     now += 30_000
     assert.deepEqual(installed.hostDataRoots().sort(), [join(root, "roots", "installed"), join(root, "roots", "later")], "and looked for again after it")
+    const sockets = () => {
+      const db = new DatabaseSync(path)
+      try {
+        return db.prepare("SELECT socket FROM runtime_hosts ORDER BY socket").all().map((row) => String(row.socket))
+      } finally {
+        db.close()
+      }
+    }
+    assert.deepEqual(sockets(), ["/installed.sock", "/later.sock"], "a host whose root is gone is taken out of the ledger")
+    rmSync(join(root, "roots", "installed"), { recursive: true })
+    now += 30_000
+    assert.deepEqual(installed.hostDataRoots(), [join(root, "roots", "later")])
+    assert.deepEqual(sockets(), ["/installed.sock", "/later.sock"], "never this host's own row, even when its root is gone")
   } finally {
     installed.close()
     dev.close()

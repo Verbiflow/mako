@@ -755,7 +755,8 @@ export class SessionMemory {
    * agents it starts. The ledger keeps a row for every host that ever started here, so a person's Mac listed 651 data
    * roots, 648 of them deleted test and fixture hosts, and what asked of each conversation's journal looked under every
    * one: a pass over 650 Threads took 23 s of the host's thread (`bench:thread-quiet`). The rows are read again only
-   * when another host's commit moves the ledger (`data_version`), and the folders are looked for every `ROOTS_LOOK_MS`.
+   * when another host's commit moves the ledger (`data_version`), and the folders are looked for every `ROOTS_LOOK_MS`;
+   * a host whose root is gone is taken out of the ledger (`forgetHosts`).
    */
   hostDataRoots(): string[] {
     const db = this.db
@@ -766,8 +767,25 @@ export class SessionMemory {
     if (read?.db === db && read.version === version && now - read.at < ROOTS_LOOK_MS) return [...read.present]
     const listed = read?.db === db && read.version === version ? read.listed : this.listedDataRoots(db)
     const present = listed.filter((root) => existsSync(root))
-    this.rootsRead = { db, version, at: now, listed, present }
+    this.rootsRead = { db, version, at: now, listed: this.forgetHosts(listed.filter((root) => !present.includes(root))) ? present : listed, present }
     return [...present]
+  }
+
+  /**
+   * Takes out of the ledger the hosts whose data roots are gone: a host's root holds its journals and its agents'
+   * records, so one deleted (a test or fixture host's) has nothing left to find, and its row only grew every look.
+   * Never this host's own row, nor in a ledger it only reads. Whether it wrote.
+   */
+  private forgetHosts(gone: string[]): boolean {
+    if (!gone.length || !this.writable || this.newer) return false
+    try {
+      this.writer.prepare("DELETE FROM runtime_hosts WHERE json_extract(launch, '$.dataRoot') IN (SELECT value FROM json_each(?)) AND socket <> ?")
+        .run(JSON.stringify(gone), this.host.socket ?? "")
+      return true
+    } catch (error) {
+      hostWarn("session-memory", "couldn't take hosts whose data roots are gone out of the ledger", { error: error instanceof Error ? error.message : String(error) })
+      return false
+    }
   }
 
   private listedDataRoots(db: DatabaseSync): string[] {
