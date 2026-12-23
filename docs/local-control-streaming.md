@@ -324,10 +324,19 @@ frame, `B` viewer box, `R` bitrate, `F` a picture to encode).
   names it) or a display, which sends a frame only when the desktop composes a
   change; the helper copies it out of the pool on arrival, reads it back at most at
   the asked rate and compares it with the last, since a composition isn't always a
-  change. It converts and scales on the CPU (BT.601, as Linux) and encodes with
+  change. On an AMD GPU it encodes with AMF directly (the runtime comes with AMD's
+  driver; its headers are vendored in `native/video-windows/amf`): the GPU scales and
+  converts to NV12 and the encoder reads the captured texture, with no copy back to
+  the CPU, at AMF's ultra-low-latency usage. Measured on a Radeon RX 9070 XT at
+  2560x1080, capture to encoded unit takes 1.9 ms at p50 and 3.7% of a core, against
+  61 ms and 31% through Media Foundation's AMD transform, which queues frames. An
+  encoder that fails hands over to Media Foundation from the next key frame. Elsewhere
+  it converts and scales on the CPU (BT.601, as Linux) and encodes with
   Media Foundation: the GPU's hardware encoder where one enumerates, else Windows'
   own (`CLSID_MSH264EncoderMFT`), in low-delay VBR, which follows `R` without a key
-  frame (peak-constrained VBR ignored it). The pointer stays out and the capture
+  frame (peak-constrained VBR ignored it). `mako-video input` takes a viewer's
+  pointer and keys for a display or window and replays them with `SendInput`
+  (`docs/screen-view.md`). The pointer stays out and the capture
   border is turned off where Windows allows. JPEGs decode with WIC. MSVC builds it
   with the C runtime linked in: one 297 KB `.exe` that needs only Windows 10 1903 or
   later (Windows Server 2025 encodes without its Media Foundation feature). A window

@@ -906,12 +906,14 @@ export class WorkspaceSnapshots {
       try {
         this.assertNoPending(target.scope)
         await this.validateRepository(target)
-        this.retain(target)
         const current = await this.captureLocked(target.scope, gitDir, pins)
         const scratch = await mkdtemp(join(this.root, "preview-"))
         const paths = await this.restorable(current, target, scratch)
           .then(({ record, stores }) => this.changedPaths(current, record, stores))
           .finally(() => rm(scratch, { recursive: true, force: true }))
+        // Held from when the person sees the preview, not from when it began: the call pins the target until then, and
+        // a preview slower than the hold would otherwise hand them a target already free to go.
+        this.retain(this.get(target.id))
         // For this preview and the rewind that may follow it, which holds it; no turn is ever rewound to it.
         this.retain({ ...current, unnamed: true })
         await this.maintainLocked(current)

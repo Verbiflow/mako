@@ -68,7 +68,7 @@ assert.equal(authDiagnostics[0]?.secureStorageOverride, true, "empty native over
 assert.equal(authDiagnostics[0]?.apiKeyOverride, true)
 assert.equal(authDiagnostics[0]?.category, "native-refresh-unavailable")
 assert.equal(authDiagnostics[0]?.cause, "cleared")
-assert.equal(authDiagnostics[0]?.refreshToken, "empty")
+assert.equal(authDiagnostics[0]?.refreshTokenState, "empty")
 assert.equal(authDiagnostics[0]?.storeWrittenAt, "2026-10-01T07:19:19Z", "the store's last write dates the native give-up")
 for (const secret of ["private-user", "private-account", "secret-api", "secret-auth", "secret-oauth", "private-server"])
   assert.ok(!JSON.stringify(authDiagnostics).includes(secret), "diagnostics must not retain secrets or raw source paths")
@@ -596,7 +596,7 @@ for (const confirmed of [true, false]) {
     await delay(0)
     await authHostLog.flush()
     const authLog = await readFile(join(authLogRoot, "host.log"), "utf8")
-    assert.match(authLog, /claude-auth Native authentication failure .*category=native-refresh-unavailable.*cause=cleared .*refreshToken=empty/)
+    assert.match(authLog, /claude-auth Native authentication failure .*category=native-refresh-unavailable.*cause=cleared .*accessTokenHeld=false refreshTokenState=empty/)
     assert.equal(authLog.match(/native event not handled .*kind=system\/future_notice/g)?.length, 1,
       "a message kind this SDK does not declare is logged once")
     assert.equal(receipts.at(-1)?.kind, "accepted", "API failure does not undo SDK acknowledgement")

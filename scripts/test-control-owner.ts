@@ -192,7 +192,8 @@ async function longLivedTools() {
     server.mint("next", "three")
     assert.ok((await http.listTools()).tools.some(tool => tool.name === "report_fixture"))
     const idleCount = reports.length
-    assert.equal((await http.callTool({ name: "report_fixture", arguments: {} })).isError, true, "keeping an idle credential does not authorize an idle report")
+    // The grant's guard refuses it before the tool runs, as a failed request, so nothing is reported.
+    await assert.rejects(http.callTool({ name: "report_fixture", arguments: {} }), /no longer owns a running turn/, "keeping an idle credential does not authorize an idle report")
     assert.equal(reports.length, idleCount)
     running = true
     await call(http, "one")
@@ -212,15 +213,14 @@ async function longLivedTools() {
     current.set("first", "replacement")
     now += 25 * 60 * 60_000
     const before = reports.length
-    assert.equal((await http.callTool({ name: "report_fixture", arguments: {} })).isError, true)
+    await assert.rejects(http.callTool({ name: "report_fixture", arguments: {} }), /no longer owns a running turn/, "a replaced binding's old grant can't report")
     assert.equal(reports.length, before)
     server.revoke("first", "one")
     current.set("first", "one")
     assert.equal((await post(first.makoUrl!, first.token)).status, 401, "a revoked credential cannot later regain its old binding")
     await call(sdk, "two")
     server.revoke("sdk", "two")
-    const revoked = await sdk.callTool({ name: "report_fixture", arguments: {} })
-    assert.equal(revoked.isError, true, "the retained in-process server cannot renew an explicitly revoked grant")
+    await assert.rejects(sdk.callTool({ name: "report_fixture", arguments: {} }), /no longer active/, "the retained in-process server cannot renew an explicitly revoked grant")
     assert.equal(reports.length, before + 1, "neither failed nor revoked calls publish another report")
     assert.equal((await post(embedded.makoUrl!, embedded.token)).status, 401)
     const fresh = server.mint("sdk", "two")
@@ -230,8 +230,7 @@ async function longLivedTools() {
     await call(replacement, "two")
     server.close()
     closed = true
-    const afterClose = await replacement.callTool({ name: "report_fixture", arguments: {} })
-    assert.equal(afterClose.isError, true, "closing the listener also ends its retained SDK grants")
+    await assert.rejects(replacement.callTool({ name: "report_fixture", arguments: {} }), /no longer active/, "closing the listener also ends its retained SDK grants")
     assert.equal(reports.length, before + 2)
     console.log("Task tools: HTTP, SDK and hook grants survive days, idle turns and other mints; idle, ended, replaced, revoked and unknown callers cannot report")
   } finally {

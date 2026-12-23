@@ -65,12 +65,15 @@ for (const file of kept)
  * start, 125 KB main never ran; those errors and a key's id are `secret-basics.ts` now, and the data key loads the store
  * with import() at a rotation (main had reached 918,016 bytes, past 917,000, with a command's awake limit). 795,000:
  * `mako:apex-between` declared a read in the replay policy, so an Apex's Overview isn't asked who calls (~100 ms a call;
- * 12 bytes past 794,000).
+ * 12 bytes past 794,000), and a device's own screen watched over its direct route (`watchRuntime`,
+ * `RuntimeMediaHandler`) in the protocol's session, with `mako:screen-view-read` beside `mako:control-video` as a call
+ * whose answer crosses as bytes (`VIDEO_READS`).
  * 788,000 and 124 files: the updater's state is `update-state.ts`, apart from the usage schemas main never reads
  * (`automations-usage-updates.ts`, 7.6 KB); main had reached 794,131 bytes with the person's home that keeps a
- * sandbox desk's state out of `~/.mako` (`personsHome`).
+ * sandbox desk's state out of `~/.mako` (`personsHome`). 789,000: a device's screen watched over its direct route
+ * (above) took that to 788,669 bytes.
  */
-const BUDGET = { files: 124, bytes: 788_000 }
+const BUDGET = { files: 124, bytes: 789_000 }
 const bytes = [...parent.keys()].reduce((total, file) => total + (inputs[file]?.bytes ?? 0), 0)
 const over = parent.size > BUDGET.files || bytes > BUDGET.bytes
 if (over)

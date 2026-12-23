@@ -38,7 +38,7 @@ function found(root: MarkupNode, anchor: string, title: string): boolean {
  * Their links are still checked to be well formed and unique; a window with a host draws them.
  */
 const READ_FIRST = new Set([
-  "models#fins-at-once",
+  "models#fins-in-the-cloud",
   "models#how-fins-are-picked",
   "general#keep-sessions-in-sync",
   "projects#credit-mako-in-commits-and-pull-requests",

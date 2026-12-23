@@ -1,8 +1,9 @@
 import { useMemo } from "react"
 import { Share2Icon } from "lucide-react"
 import { Popover, PopoverAnchor, PopoverContent } from "@/components/ui/popover"
+import { CodePiece } from "@/components/ui/code-piece"
+import { sharePanelCode } from "@/desk/pieces"
 import { threadShares, useShares } from "@/state/thread-shares"
-import { SharePanel } from "./share-panel"
 
 /**
  * The Share panel of the Thread whose menu or button asked for it (`threadShares.openDialog`), on the desk and in a
@@ -33,7 +34,7 @@ export function ShareDialogSlot() {
           <span className="text-ui font-semibold">Share</span>
           {dialog?.title ? <span className="min-w-0 truncate text-label text-faint">{dialog.title}</span> : null}
         </div>
-        {dialog ? <SharePanel conversation={dialog.conversation} compact /> : null}
+        {dialog ? <CodePiece code={sharePanelCode} what="Share">{({ SharePanel }) => <SharePanel conversation={dialog.conversation} compact />}</CodePiece> : null}
       </PopoverContent>
     </Popover>
   )

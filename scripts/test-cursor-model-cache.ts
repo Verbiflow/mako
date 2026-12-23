@@ -89,6 +89,47 @@ oldGate.resolve(catalog("obsolete"))
 await cancelled
 assert.equal((await cancelledCache(keyA, async () => catalog("wrong")))[0].id, "replacement", "late cleanup cannot remove the replacement catalog")
 
+// One caller's abort lets that caller go; the others still get the request they share, which runs on until the last
+// caller waiting on it lets it go.
+{
+  const shareCache = createCursorModelCache()
+  const gate = Promise.withResolvers<SdkModelListItem[]>()
+  let loads = 0
+  let loadSignal: AbortSignal | undefined
+  const start = new AbortController()
+  const picker = new AbortController()
+  const load = (signal: AbortSignal) => { loads++; loadSignal = signal; return gate.promise }
+  const cancelledStart = shareCache(keyA, load, true, start.signal)
+  const pickerRead = shareCache(keyA, load, true, picker.signal)
+  const unsignalled = shareCache(keyA, load, true)
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.equal(loads, 1, "the three share one request")
+  start.abort(new Error("cancelled fixture start"))
+  await assert.rejects(cancelledStart, /cancelled fixture start/, "the caller that aborted stops waiting at once")
+  assert.equal(loadSignal?.aborted, false, "the shared request isn't cancelled while others wait on it")
+  gate.resolve(catalog("shared"))
+  assert.equal((await pickerRead)[0].id, "shared", "a picker's read beside a cancelled start gets its answer")
+  assert.equal((await unsignalled)[0].id, "shared")
+  assert.equal((await shareCache(keyA, async () => catalog("wrong")))[0].id, "shared", "and the answer is kept for the account")
+
+  const lastGate = Promise.withResolvers<SdkModelListItem[]>()
+  const first = new AbortController()
+  const second = new AbortController()
+  let lastSignal: AbortSignal | undefined
+  const bothLoad = (signal: AbortSignal) => { lastSignal = signal; return lastGate.promise }
+  const one = assert.rejects(shareCache(keyA, bothLoad, true, first.signal), /first gone/)
+  const two = assert.rejects(shareCache(keyA, bothLoad, true, second.signal), /second gone/)
+  await new Promise<void>(resolve => setImmediate(resolve))
+  first.abort(new Error("first gone"))
+  await one
+  assert.equal(lastSignal?.aborted, false)
+  second.abort(new Error("second gone"))
+  await two
+  assert.equal(lastSignal?.aborted, true, "the request is cancelled once the last caller waiting lets it go")
+  lastGate.resolve(catalog("late"))
+  assert.equal((await shareCache(keyA, async () => catalog("wrong")))[0].id, "shared", "a cancelled request's late answer isn't kept")
+}
+
 const modelOwner = new AbortController()
 const helloGate = Promise.withResolvers<{ wire: number; sdkVersion: string; node: string }>()
 const closeGate = Promise.withResolvers<void>()

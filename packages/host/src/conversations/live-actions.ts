@@ -24,6 +24,7 @@ import { hostLog } from "../base/host-log.js"
 import { stagedCall } from "../base/live-steps.js"
 import { heldSubmission } from "../harnesses/index.js"
 import { unattachedNote } from "./live-assets.js"
+import { withoutFinReports } from "../contracts/fin-reports.js"
 
 export type SteerInput = Extract<LiveActionInput, { kind: "steer" | "steer-queued" }>
 
@@ -414,12 +415,13 @@ export class LiveActions {
         const held = heldSubmission(this.host.dependencies.writeHolds, current.firstWrite?.submitRuns, bindingId, text)
         if (held) await held
         let files = attachments
-        let words = text
+        // The harness hears the words without the reports' cards, which are the person's (`withoutFinReports`).
+        let words = withoutFinReports(text)
         if (attachments.some(file => file.inlineImage)) {
           try {
             const prepared = await this.host.driverAttachments(attachments)
             files = prepared.files
-            words = [text, unattachedNote(prepared.unattached)].filter(Boolean).join("\n\n")
+            words = [words, unattachedNote(prepared.unattached)].filter(Boolean).join("\n\n")
           } catch (error) {
             return { kind: "not-accepted", reason: errorMessage({ error }) }
           }

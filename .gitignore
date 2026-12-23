@@ -59,6 +59,10 @@ build/mako-file-events
 build/mako-device-key
 build/mako-video
 build/mako-video.exe
+build/mako-screen
+build/mako-screen.exe
+build/mako-screen.node
+native/screen/target/
 build/cua-driver.exe
 build/LICENSE-Cua.md
 build/THIRD-PARTY-NOTICES-cua-driver.txt
