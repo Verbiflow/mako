@@ -92,11 +92,14 @@ started again only where a turn began, so each copy cost the whole decode, about
 ten Fins at work on 20 MiB transcripts held the daemon at 33 to 46% of a core,
 reading 7 to 11 MB/s (`npm run bench:syncd-steady -- --busy-mib 20 --account`);
 sharing the budget, 13% and 0.5 MB/s. A harness's decoder now also marks where a
-decode can start again inside a turn (`SessionProvider.readFrom`; Claude Code's:
-a reply's first line once every call before it has its result), so a copy's view
-is brought up to date from the lines since the last copy: on a 20 MiB Claude Code
+decode can start again inside a turn (`SessionProvider.readFrom`): Claude Code's,
+Codex's and Grok's where a reply opens once every call before it has settled, a
+Cursor child's plain transcript at any line. Devin.app's journal still starts
+again only at a prompt (its turns are assembled whole before they reach the sink),
+and stores kept in databases (Cursor's, OpenCode's, Devin's) are read whole. So a
+copy's view is brought up to date from the lines since the last copy: on a 20 MiB Claude Code
 Fin, about 6 KB and 17 ms of CPU a step instead of 21 MB and 720 ms (`npm run
-bench:view-continue`; `test/claude-resume.mjs` checks the result is a whole
+bench:view-continue`; `test/<harness>-resume.mjs` check the result is a whole
 decode's at every cut). A copy still reads its whole view out, 64 entries at a
 time, about 200 ms of CPU at 20 MiB. A device that's online is read live, so a
 copy a few seconds further behind is never what a reader sees.
