@@ -245,6 +245,18 @@ async function settledRows(): Promise<string[]> {
 }
 
 /**
+ * The rail mounted in `grouping` and taken through a run of every kind of change (`burst`), one Thread left working and
+ * one waiting to be read, as it settles: its rows. What `same` compares, and what a picture of the rail shows.
+ */
+async function show(grouping: string): Promise<string[]> {
+  await burst(grouping, 10)
+  const [working, asking] = [refs[(5 * 37) % refs.length]!, refs[(9 * 37) % refs.length]!]
+  const at = Date.now()
+  flushSync(() => threadsStore.set({ working: { [working.path]: { kind: "working", since: at } }, attention: { [asking.path]: { kind: "review", at, unread: true } } }))
+  return settledRows()
+}
+
+/**
  * Whether the rail, mounted in `grouping` and taken through a run of every kind of change (`burst`) and a mark left
  * on, draws the rows it draws when the same world is read afresh: every catalog row a copy nothing remembers, the rail
  * mounted again. The clock stands still meanwhile, so every age reads the same. Answers the first row that differs,
@@ -255,10 +267,7 @@ async function same(grouping: string): Promise<{ rows: number; differs?: { at: n
   const now = clock()
   Date.now = () => now
   try {
-    await burst(grouping, 10)
-    const [working, asking] = [refs[(5 * 37) % refs.length]!, refs[(9 * 37) % refs.length]!]
-    flushSync(() => threadsStore.set({ working: { [working.path]: { kind: "working", since: now } }, attention: { [asking.path]: { kind: "review", at: now, unread: true } } }))
-    const kept = await settledRows()
+    const kept = await show(grouping)
     flushSync(() => root.render(null))
     threadsStore.set({ threads: structuredClone(threadsStore.get().threads) })
     flushSync(() => root.render(rail()))
@@ -272,5 +281,5 @@ async function same(grouping: string): Promise<{ rows: number; differs?: { at: n
   }
 }
 
-Reflect.set(window, "railScale", { measure, burst, same })
+Reflect.set(window, "railScale", { measure, burst, show, same })
 
