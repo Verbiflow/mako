@@ -32,11 +32,12 @@ export const AGENT_DOORS: ReadonlySet<string> = new Set([...AGENT_TOOLS.map((too
 const PERSON_READS = /account|sign-in|token|login|secret|credential|telemetry|cloud-access/
 
 /**
- * Calls that act only under a key another call handed out, which itself said who asked: a window's pointer and keys on
- * another device's screen (`mako:screen-view-open`'s key). They go many times a second, and reading who calls takes
- * `lsof` on every new connection, which would add its time to every click. A caller that couldn't open has no key.
+ * Calls that act only under a key another call handed out, which itself said who asked: a window's reads of another
+ * device's screen and its pointer and keys there (`mako:screen-view-open`'s key). They go many times a second, and
+ * reading who calls takes `lsof` on every new connection, which would add its time to every frame and click. A caller
+ * that couldn't open has no key.
  */
-const KEYED: ReadonlySet<string> = new Set(["mako:screen-view-input"])
+const KEYED: ReadonlySet<string> = new Set(["mako:screen-view-read", "mako:screen-view-input"])
 
 /** Whether a call needs to know who makes it: anything but a read that says nothing of the person's accounts, or a keyed call. */
 export function peerMatters(channel: string): boolean {

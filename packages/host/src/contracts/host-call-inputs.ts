@@ -5506,6 +5506,7 @@ const inputs = {
         z.object({ kind: z.literal("window"), windowId: z.number() }),
       ]),
       z.string(),
+      z.string(),
       z
         .union([z.null(), z.object({ width: z.number(), height: z.number() })])
         .optional(),

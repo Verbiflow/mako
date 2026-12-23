@@ -1018,10 +1018,10 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** A viewer's next packets of a cloud conversation's preview video, as a `ControlVideoBatch`'s bytes; waits up to a second for one. */
     controlVideo: (conversationId: string, viewer: string, box?: { width: number; height: number }, sourceId?: string) =>
       invokeTrustedHost<Uint8Array<ArrayBuffer>>("mako:control-video", conversationId, viewer, ...(sourceId ? [box ?? null, sourceId] : box ? [box] : [])),
-    /** A window's next packets of another device's screen, as a `ControlVideoBatch`'s bytes; waits up to a second for one. */
-    screenViewRead: (device: string, source: import("./screen-view.js").ScreenViewSource, viewer: string, box?: { width: number; height: number }) =>
-      invokeTrustedHost<Uint8Array<ArrayBuffer>>("mako:screen-view-read", device, source, viewer, box ?? null),
-    /** A key for a window to drive the screen it shows: the one call of its input that says who asks. */
+    /** A window's next packets of another device's screen under its key (`screenViewOpen`), as a `ControlVideoBatch`'s bytes; waits up to a second for one. */
+    screenViewRead: (device: string, source: import("./screen-view.js").ScreenViewSource, key: string, viewer: string, box?: { width: number; height: number }) =>
+      invokeTrustedHost<Uint8Array<ArrayBuffer>>("mako:screen-view-read", device, source, key, viewer, box ?? null),
+    /** A key for a window to show and drive a screen: the one call of its reads and input that says who asks. */
     screenViewOpen: (device: string, source: import("./screen-view.js").ScreenViewSource) =>
       invokeTrustedHost<string>("mako:screen-view-open", device, source),
     /** A window's pointer and keys on the screen it shows, under its key (`screenViewOpen`), sent once to the device. */

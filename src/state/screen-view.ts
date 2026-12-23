@@ -30,6 +30,26 @@ export function closeScreenView(): void {
   screenViewStore.set({ open: null })
 }
 
+/**
+ * The key a view's reads and input go under (`screenViewOpen`), asked for once per open view: asking is the call that
+ * says who calls, so the calls many times a second don't. A host that forgot it (restarted) is asked again.
+ */
+const keys = new WeakMap<OpenScreenView, Promise<string>>()
+
+async function keyed<T>(view: OpenScreenView, call: (key: string) => Promise<T>): Promise<T> {
+  let key = keys.get(view)
+  if (!key) {
+    key = getMako().screenViewOpen(view.device, view.source)
+    keys.set(view, key)
+  }
+  try {
+    return await call(await key)
+  } catch (error) {
+    if (keys.get(view) === key) keys.delete(view)
+    throw error
+  }
+}
+
 const RETRY_MS = 250
 const RETRY_MAX_MS = 5_000
 
@@ -58,7 +78,7 @@ export function watchDeviceScreen(
       const requested = viewer
       let batch: ControlVideoBatch
       try {
-        batch = decodeControlVideoBatch(await getMako().screenViewRead(view.device, view.source, requested, options.box()))
+        batch = decodeControlVideoBatch(await keyed(view, (key) => getMako().screenViewRead(view.device, view.source, key, requested, options.box())))
         if (failures) options.failed(null)
         failures = 0
       } catch (error) {
@@ -131,7 +151,6 @@ export interface ScreenInputSender {
  */
 export function screenInputSender(view: OpenScreenView, failed: (reason: string | null) => void): ScreenInputSender {
   let pending: ScreenInputEvent[] = []
-  let key: Promise<string> | undefined
   let frame: number | undefined
   let sending = false
   let closed = false
@@ -142,19 +161,7 @@ export function screenInputSender(view: OpenScreenView, failed: (reason: string 
     const events = all.slice(0, BATCH)
     pending = all.slice(BATCH)
     sending = true
-    // The key is asked for once: the input calls that name it go without the host asking again who calls.
-    const send = async () => {
-      key ??= getMako().screenViewOpen(view.device, view.source)
-      const asked = key
-      try {
-        await getMako().screenViewInput(view.device, view.source, await asked, events)
-      } catch (error) {
-        // A host that restarted or forgot it: the next send asks for another.
-        if (key === asked) key = undefined
-        throw error
-      }
-    }
-    void send().then(() => failed(null), (error: Error) => failed(error.message)).finally(() => {
+    void keyed(view, (key) => getMako().screenViewInput(view.device, view.source, key, events)).then(() => failed(null), (error: Error) => failed(error.message)).finally(() => {
       sending = false
       // Closed, what's left (the keys and buttons let go) still goes, at once.
       if (pending.length) closed ? flush() : schedule()

@@ -108,6 +108,9 @@ const screens = new DeviceScreens({
   },
 })
 
+/** This test's window opened the screen once: its reads go under that key. */
+const key = screens.open(served, display)
+
 /** The windows showing the screen now, to leave at the end. */
 const showing = new Set<string>()
 
@@ -115,7 +118,7 @@ async function readUntil(viewer: string, enough: (packets: ControlVideoPacket[])
   showing.add(viewer)
   const got: ControlVideoPacket[] = []
   for (const deadline = Date.now() + ms; Date.now() < deadline && !enough(got);) {
-    const batch = await screens.read(served, display, viewer)
+    const batch = await screens.read(served, display, key, viewer)
     got.push(...batch.packets.map((packet) => decodeControlVideo(packet)))
   }
   return got
@@ -126,7 +129,7 @@ test("a refused watch says why to the window, and the device captures nothing", 
   const viewer = randomUUID()
   let said: string | undefined
   for (const deadline = Date.now() + 3_000; !said && Date.now() < deadline;)
-    said = await screens.read(served, display, viewer).then(() => undefined, (error: Error) => error.message)
+    said = await screens.read(served, display, key, viewer).then(() => undefined, (error: Error) => error.message)
   assert.equal(said, "This desktop isn't one of your trusted devices")
   assert.equal(captures, 0)
   const asked = checks.at(-1)!
@@ -143,7 +146,7 @@ test("a grant to a Thread opens no screen: only a paired desktop's own request d
   const viewer = randomUUID()
   let said: string | undefined
   for (const deadline = Date.now() + 6_000; !said && Date.now() < deadline;)
-    said = await screens.read(served, display, viewer).then(() => undefined, (error: Error) => error.message)
+    said = await screens.read(served, display, key, viewer).then(() => undefined, (error: Error) => error.message)
   assert.match(said ?? "", /pair both computers/)
   assert.equal(captures, 0)
   screens.leave(served, display, viewer)
@@ -181,9 +184,10 @@ test("input reaches the device as the helper's batch, only under its window's ke
     { t: "key", code: "NotAKey", down: true },
     { t: "text", text: "é" },
   ]
-  // Input goes only under a key from the call that says who asks (`mako:screen-view-open`), and only for its screen.
-  await assert.rejects(screens.input(served, display, randomUUID(), events), /can't drive that screen yet/)
-  await assert.rejects(screens.input(served, { kind: "display", index: 1 }, screens.open(served, display), events), /can't drive that screen yet/)
+  // Reads and input go only under a key from the call that says who asks (`mako:screen-view-open`), and only for its screen.
+  await assert.rejects(screens.read(served, display, randomUUID(), randomUUID()), /opens that screen again/)
+  await assert.rejects(screens.input(served, display, randomUUID(), events), /opens that screen again/)
+  await assert.rejects(screens.input(served, { kind: "display", index: 1 }, screens.open(served, display), events), /opens that screen again/)
   assert.equal(inputs.length, 0)
   await screens.input(served, display, screens.open(served, display), events)
   assert.equal(inputs.length, 1)
