@@ -506,7 +506,11 @@ export class SharedInstalls {
     for (const seed of seeds) {
       const stamp = inside(seed, this.root) ? await this.stamp(basename(seed)) : undefined
       const entries = stamp ? stamp.entries : await matchedEntries(git, seed, step.outputs ?? []).catch((): string[] => [])
-      const sources = (await Promise.all(entries.map(async (entry) => ({ entry, source: await realSource(join(seed, entry)) })))).filter((item): item is { entry: string; source: string } => Boolean(item.source))
+      // Only outputs where the checkout's own tree has their folder: a seed can hold others (a folder set aside
+      // beside its packages), and their packages aren't this install's.
+      const placed = await Promise.all(entries.map(async (entry) => (await lstat(join(folder, dirname(entry))).catch(() => undefined))?.isDirectory() === true))
+      const wanted = entries.filter((entry, index) => placed[index] && !entries.some((outer) => outer !== entry && entry.startsWith(`${outer}/`)))
+      const sources = (await Promise.all(wanted.map(async (entry) => ({ entry, source: await realSource(join(seed, entry)) })))).filter((item): item is { entry: string; source: string } => Boolean(item.source))
       if (!sources.length) continue
       const pairs = sources.map(({ entry, source }): [string, string] => [source, join(folder, entry)])
       await Promise.all(pairs.map(([, to]) => mkdir(dirname(to), { recursive: true })))

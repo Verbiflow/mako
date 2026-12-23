@@ -6,7 +6,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os"
 import { join, sep } from "node:path"
 import { installKey, npmInstallMatches, SharedInstalls } from "@mako/host/workspaces/shared-installs"
-import { carryOutputs, LINKED_MARK } from "@mako/host/workspaces/worktree-carry"
+import { carryOutputs, LINKED_MARK, matchedEntries } from "@mako/host/workspaces/worktree-carry"
 import { installsDue } from "@mako/host/workspaces/checkout-install"
 import { AppKeySchema, type ThreadEnvironment } from "@mako/host/contracts/thread-environments"
 import { environmentTools } from "@mako/host/workspaces/environment-tools"
@@ -141,6 +141,9 @@ try {
   assert.equal((await installsDue(gitRunner, a, [step], {}, installs)).length, 1, "so its install step is due")
   write(join(a, "node_modules", ".vite", "deps.json"), "{\"cached\":true}")
 
+  // A folder the person set aside beside the main checkout's packages is no output of this install.
+  write(join(main, "node_modules.old", "left-pad", "node_modules", "stray", "index.js"), "module.exports = 'stray'\n")
+  assert.ok((await matchedEntries(gitRunner, main, step.outputs)).includes("node_modules.old/left-pad/node_modules"), "the seed's own listing names it")
   const first = await installs.fit(gitRunner, a, step, [main])
   assert.equal(first.kind, "linked", JSON.stringify(first))
   assert.ok(first.kind === "linked" && first.built, "the first checkout of a key builds its install")
@@ -153,6 +156,8 @@ try {
   assert.deepEqual(builds(), [`${join(store, key)} node_modules/left-pad@1.1.0`], "the build cloned the main checkout's packages and caught up only the one that changed")
   assert.equal(version(main, "left-pad"), "1.0.0", "the main checkout's own install is untouched")
   assert.deepEqual(readdirSync(join(store, key)).sort(), [".mako-install.json", ".users", "node_modules", "package-lock.json"], "only the outputs and inputs stay in the install")
+  assert.deepEqual(first.kind === "linked" ? first.entries : [], ["node_modules"], "nothing from the folder set aside")
+  rmSync(join(main, "node_modules.old"), { recursive: true })
   assert.equal(await installs.fits(gitRunner, a, step), true)
   assert.equal((await installsDue(gitRunner, a, [step], {}, installs)).length, 0, "nothing is due once it fits")
 
