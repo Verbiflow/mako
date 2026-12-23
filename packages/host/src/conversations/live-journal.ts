@@ -160,6 +160,34 @@ function readLogValue(kind: string, value: MakoLogEvent["value"]): MakoLogEvent[
  * one they read it as, with the exact one beside it (`OLDER_READING`), so a
  * journal this build writes still opens in a build before it.
  */
+const UPSERT_REQUEST = "INSERT INTO requests VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET value=excluded.value"
+
+/**
+ * The requests of `after` of which only the turn's counted changes moved since `before`, as a turn's count settles and
+ * earlier turns are counted again (`LiveTurnChanges`), or undefined when anything else did: a request came, went or
+ * moved, another field of one changed, or a turn's first record (`pending`) was set, from which a journal read back in
+ * knows a count is still due. A count is the attribution journal's, which counts it again, so it goes to the writer:
+ * committed here, 834 of a 10-Fin load run's 1,093 request commits held the host's thread 1.6 ms each on a busy disk.
+ */
+function recountedOnly(before: readonly LiveRequest[], after: readonly LiveRequest[]): LiveRequest[] | undefined {
+  if (before.length !== after.length) return undefined
+  const recounted: LiveRequest[] = []
+  for (let index = 0; index < after.length; index++) {
+    const was = before[index]
+    const request = after[index]
+    if (was === request) continue
+    if (!was || !request || was.id !== request.id || !was.changes || !request.changes || !sameBesidesChanges(was, request)) return undefined
+    recounted.push(request)
+  }
+  return recounted
+}
+
+function sameBesidesChanges(was: LiveRequest, request: LiveRequest): boolean {
+  const left = Object.entries(was).filter(([key]) => key !== "changes")
+  const right = new Map(Object.entries(request).filter(([key]) => key !== "changes"))
+  return left.length === right.size && left.every(([key, value]) => right.has(key) && right.get(key) === value)
+}
+
 function requestRow(request: LiveRequest): string {
   const { interruption, continues } = request
   const stored = storedRequestFields(request)
@@ -1016,7 +1044,8 @@ export class LiveJournal implements Sleeper {
    */
   private writer?: JournalWriter
   private writes?: JournalWrites
-  private queued?: { from: number; blocks: Entry[]; revision: number }
+  /** What the writer was given and hasn't written yet, which a write that failed there is made good from (`settleWrites`). */
+  private queued?: { from: number; blocks: Entry[]; revision: number; requests?: Map<string, LiveRequest>; facts?: ReturnType<typeof makoFacts> }
   private activityReady: boolean
   private moved: number
   /** The latest work known to this open journal, including output handed to the writer. No database access. */
@@ -1283,6 +1312,21 @@ export class LiveJournal implements Sleeper {
           if (turn) db.prepare(TURN_INDEX_PUT).run(index, ...turn)
           else db.prepare(TURN_INDEX_DROP).run(index)
         }
+        if (queued.requests) {
+          const upsertRequest = db.prepare(UPSERT_REQUEST)
+          for (const request of queued.requests.values()) upsertRequest.run(request.id, requestRow(request))
+        }
+        // The log is never written twice: what the writer appended before it failed is in the rows, so the log is
+        // folded from them again and only what it lacks of the facts given since is appended.
+        if (queued.facts) {
+          // Events waiting for the next commit here followed these facts: from the log folded again, that commit's
+          // own look finds them, so they aren't carried as well.
+          this.log = undefined
+          this.carried = undefined
+          const events = this.logState().advance(queued.facts)
+          if (events.length) this.appendLog(events, "host")
+          db.prepare(KEEP_ACTIVITY).run(this.moved)
+        }
         db.exec("COMMIT")
       } catch (error) {
         if (db.isTransaction) db.exec("ROLLBACK")
@@ -1294,7 +1338,8 @@ export class LiveJournal implements Sleeper {
   }
 
   /**
-   * Hands a flush to the writer when a turn streams new or growing blocks, its activity time and revision.
+   * Hands a flush to the writer when a turn streams new or growing blocks, its activity time and revision, and when a
+   * turn's counted changes are counted again (`recountedOnly`).
    * Anything else in it (a request, the session's state, the base, the controls, Mako's log) is this connection's to
    * commit, and so is every flush of a turn that isn't running that changes anything the journal keeps, so what a
    * window or a harness is told happened is committed before either hears it, as it always was. A flush that changes
@@ -1316,11 +1361,16 @@ export class LiveJournal implements Sleeper {
     const running = next.session.status === "running" && previous.session.status === "running"
     if (!running && (next.session.status !== previous.session.status || next.blocks !== previous.blocks)) return false
     if (!this.optionsStored || this.messageBase || next.session.configOptions !== previous.session.configOptions) return false
-    if (next.requests !== previous.requests || next.harnessTurns !== previous.harnessTurns || next.blocks.length < previous.blocks.length) return false
+    if (next.harnessTurns !== previous.harnessTurns || next.blocks.length < previous.blocks.length) return false
+    const recounted = next.requests === previous.requests ? [] : recountedOnly(previous.requests, next.requests)
+    if (!recounted) return false
     if ((!this.rowsNamed && next.base) || this.staging || storedBase(next) !== storedBase(previous) || metadataChanged(previous, next)) return false
     if (this.checkpointPolicyDirty) return false
-    const events = this.logState().advance(makoFacts(next))
-    if (events.length) {
+    // A count logs its request's change, which the writer appends behind what Mako's log already holds: never ahead of
+    // events still waiting for this connection's next commit.
+    const facts = makoFacts(next)
+    const events = this.logState().advance(facts)
+    if (events.length && (!recounted.length || this.carried?.length)) {
       this.carried = [...(this.carried ?? []), ...events]
       return false
     }
@@ -1329,6 +1379,7 @@ export class LiveJournal implements Sleeper {
     // closing for the host's stop opens nothing more.
     if (!writes) {
       if (this.writer?.gone()) this.writer = undefined
+      if (events.length) this.carried = [...(this.carried ?? []), ...events]
       return false
     }
     const { blocks } = next
@@ -1355,7 +1406,20 @@ export class LiveJournal implements Sleeper {
       if (count) this.appends.set(index, count)
       else this.appends.delete(index)
     }
-    this.queued = { from: Math.min(this.queued?.from ?? from, from), blocks, revision: next.revision }
+    const requests = recounted.length ? new Map(this.queued?.requests) : this.queued?.requests
+    for (const request of recounted) {
+      this.pager.detachRequest(request.id, request)
+      ops.push(["request", request.id, requestRow(request)])
+      requests?.set(request.id, request)
+    }
+    // As a commit here logs them (`commit`): each at once, then the activity row, moved to now by a change to work.
+    if (events.length) {
+      const at = Date.now()
+      for (const event of events) ops.push(["log", at, event.kind, logRow(event), MAKO_LOG_SCHEMA])
+      this.moved = Math.max(this.moved, next.createdAt, next.activityAt ?? 0, events.some(workChanged) ? at : 0)
+      ops.push(["moved", this.moved])
+    }
+    this.queued = { from: Math.min(this.queued?.from ?? from, from), blocks, revision: next.revision, ...requests && { requests }, ...(events.length || this.queued?.facts) && { facts } }
     if (next.activityAt !== undefined && next.activityAt > this.moved) {
       this.moved = next.activityAt
       ops.push(["activity", this.moved])
@@ -1881,7 +1945,7 @@ export class LiveJournal implements Sleeper {
         let byId: Map<string, LiveRequest> | undefined
         // Whether `before` is where it was at the start of `requests`: nothing moved or went.
         let aligned = before.length <= requests.length
-        const upsertRequest = this.kept("INSERT INTO requests VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET value=excluded.value")
+        const upsertRequest = this.kept(UPSERT_REQUEST)
         for (let index = 0; index < requests.length; index++) {
           const request = requests[index]
           const was = before[index]
