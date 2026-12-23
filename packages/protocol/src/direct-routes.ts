@@ -1,5 +1,6 @@
 import { z } from "zod"
-import type { Operation, Reply } from "./envelope.js"
+import { problem, type Operation, type Problem, type Reply } from "./envelope.js"
+import type { MediaWatch } from "./media.js"
 import type { Subscribe } from "./events.js"
 import { LinkClosedError, type Subscription } from "./gateway.js"
 import { PING, PONG } from "./heartbeat.js"
@@ -18,9 +19,11 @@ import {
  * Direct routes: a client on the same network as a device talks to the device's host straight, rather than through the
  * gateway, and goes back to the gateway the moment it can't.
  *
- * What goes direct is a device's runtime connection (`/v1/runtimes/<runtime>/clients`): its host calls and the live
- * streams of the conversations it runs (`session:<runtime>:<conversation>`). The account's own stream, its REST API,
- * previews, files and media watches stay on the gateway, which is the only place that knows the account.
+ * What goes direct is a device's runtime connection (`/v1/runtimes/<runtime>/clients`): its host calls, the live
+ * streams of the conversations it runs (`session:<runtime>:<conversation>`) and the media watches of the device itself
+ * (`watchRuntime`, a screen another desktop views), which only a direct route carries for now. The account's own
+ * stream, its REST API, previews, files and a Thread's media watches stay on the gateway, which is the only place that
+ * knows the account.
  *
  * - **Learning.** A client asks the device, through the gateway, how else it's reached (`DirectRoutesSchema`): a route
  *   on its local network (`lan`, its own self-signed certificate, which the asker trusts alone) and one on the person's
@@ -440,6 +443,36 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
       }
     },
     watch: (request) => gateway.watch(request),
+    watchRuntime(request) {
+      const device = deviceOf(request.runtimeId)
+      const direct = device.session
+      // The gateway relays media only for a Thread's runtime, so a device's own stream needs its direct route.
+      if (!direct) return endedWatch(problem("unavailable", "This device isn't reachable directly from here yet", crypto.randomUUID(), "not-applied", { status: 503 }))
+      direct.users += 1
+      const inner = direct.watchRuntime(request)
+      let held = true
+      const letGo = () => {
+        if (!held) return
+        held = false
+        release(device, direct)
+      }
+      return {
+        async next(timeoutMs) {
+          const delivery = await inner.next(timeoutMs).catch((error: Error) => {
+            letGo()
+            throw error
+          })
+          if (delivery.kind === "ended") letGo()
+          return delivery
+        },
+        update: (asked) => inner.update(asked),
+        ack: (received) => inner.ack(received),
+        close: () => {
+          inner.close()
+          letGo()
+        },
+      }
+    },
     ssh: (request) => gateway.ssh(request),
     probe(stream, answerMs) {
       const conversation = streamConversation(stream)
@@ -478,6 +511,23 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
 }
 
 /** Only a pong on the authenticated socket qualifies. Its deadline includes waiting for open() itself. */
+/** A watch that ends before it starts, saying why. */
+function endedWatch(why: Problem): MediaWatch {
+  let told = false
+  return {
+    async next() {
+      if (told) throw new LinkClosedError()
+      told = true
+      return { kind: "ended", problem: why }
+    },
+    update() {},
+    ack() {},
+    close() {
+      told = true
+    },
+  }
+}
+
 async function probe(
   attempt: Probe,
   runtimeId: string,

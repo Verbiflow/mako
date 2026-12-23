@@ -16,6 +16,7 @@ import {
   declaredLiveForm,
   decodeClientFrame,
   encodeGatewayClientFrame,
+  encodeMediaMessage,
   offeredCredential,
   problem,
   sessionStream,
@@ -25,8 +26,11 @@ import {
   readsLiveForm,
   type GatewayClientFrame,
   type LiveForm,
+  type MediaStreamId,
   type Operation,
+  type Problem,
   type Reply,
+  type RuntimeMediaHandler,
 } from "@mako/protocol"
 import { ConnectionTokenError, type ConnectionPrincipal } from "@mako/protocol/connection-token"
 import { DIRECT_FRAME_BYTES, DIRECT_SEQ_BASE } from "@mako/protocol/direct-routes"
@@ -62,6 +66,8 @@ type DirectServerOptions = {
   removed(deviceId: string): boolean
   /** Runs one of this host's calls, by operation, as the gateway's link does, once per operation ID. */
   handle(operation: Operation): Promise<Reply>
+  /** The device's own live streams, such as its screen, which only a direct connection watches; none refuses a watch. */
+  media?: RuntimeMediaHandler
   /** `ws`'s server class, loaded when direct routes start (`heavy.ws`). */
   WebSocketServer: typeof WebSocketServer
   now?: () => number
@@ -75,6 +81,8 @@ type Connection = {
   form: LiveForm
   expiry: ReturnType<typeof setTimeout> | undefined
   conversations: Set<string>
+  /** Its media streams, by the name it gave each, and the name the handler knows each by: unique across connections. */
+  media: Map<MediaStreamId, MediaStreamId>
 }
 
 /** Readings for Diagnostics and tests: what the listener took and refused, and what it carries now. */
@@ -147,7 +155,7 @@ export class DirectServer {
   }
 
   #serve(socket: WebSocket, principal: ConnectionPrincipal, ephemeral: boolean, form: LiveForm): void {
-    const connection: Connection = { socket, principal, ephemeral, form, expiry: undefined, conversations: new Set() }
+    const connection: Connection = { socket, principal, ephemeral, form, expiry: undefined, conversations: new Set(), media: new Map() }
     this.#connections.add(connection)
     this.#expireAt(connection)
     this.#log.info("a device connected directly", { stage: "connect", route: "direct", outcome: "ok", connections: this.#connections.size })
@@ -192,12 +200,57 @@ export class DirectServer {
         return
       }
       case "media-watch":
-      case "ssh-open":
-        return this.#send(connection, { type: "media-ended", stream: frame.stream, problem: problem("unavailable", "Watched through the gateway, not a direct route", crypto.randomUUID(), "not-applied", { status: 503 }) })
-      case "media-ack":
-      case "media-unwatch":
+        return this.#watchMedia(connection, frame.stream, frame.request)
+      case "media-ack": {
+        const served = connection.media.get(frame.stream)
+        if (served) this.#options.media?.acked(served, frame.received)
         return
+      }
+      case "media-unwatch":
+        return this.#unwatchMedia(connection, frame.stream)
+      case "ssh-open":
+        return this.#send(connection, { type: "media-ended", stream: frame.stream, problem: problem("unavailable", "Opened through the gateway, not a direct route", crypto.randomUUID(), "not-applied", { status: 503 }) })
     }
+  }
+
+  /**
+   * A device's own stream (`RuntimeMediaWatchRequest`), watched by this connection, or watched again with a new request.
+   * Its messages go out as binary, in the media format, under the name the client gave it.
+   */
+  #watchMedia(connection: Connection, stream: MediaStreamId, request: Payload): void {
+    const media = this.#options.media
+    if (!media) return this.#send(connection, { type: "media-ended", stream, problem: problem("not-found", "This device serves no live stream", crypto.randomUUID(), "not-applied", { status: 404 }) })
+    let served = connection.media.get(stream)
+    if (!served) {
+      served = crypto.randomUUID().replaceAll("-", "")
+      connection.media.set(stream, served)
+    }
+    const own = served
+    const current = () => this.#connections.has(connection) && connection.media.get(stream) === own
+    media.watch(own, request, {
+      send: (data) => {
+        const socket = connection.socket
+        if (!current() || socket.readyState !== socket.OPEN) return false
+        if (socket.bufferedAmount > BUFFERED_MOST) {
+          this.#end(connection, 1013, "too slow")
+          return false
+        }
+        socket.send(encodeMediaMessage(stream, data))
+        return true
+      },
+      end: (why?: Problem) => {
+        if (!current()) return
+        connection.media.delete(stream)
+        this.#send(connection, { type: "media-ended", stream, ...(why && { problem: why }) })
+      },
+    }, connection.principal.deviceId)
+  }
+
+  #unwatchMedia(connection: Connection, stream: MediaStreamId): void {
+    const served = connection.media.get(stream)
+    if (!served) return
+    connection.media.delete(stream)
+    this.#options.media?.unwatched(served)
   }
 
   async #call(connection: Connection, operation: Operation): Promise<void> {
@@ -257,6 +310,7 @@ export class DirectServer {
     if (!this.#connections.delete(connection)) return
     clearTimeout(connection.expiry)
     for (const conversation of connection.conversations) this.watchers.unwatch(conversation, connection)
+    for (const stream of connection.media.keys()) this.#unwatchMedia(connection, stream)
     this.#log.info("a direct connection ended", { stage: "connect", route: "direct", outcome: "closed", connections: this.#connections.size })
   }
 
