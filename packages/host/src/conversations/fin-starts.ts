@@ -429,6 +429,9 @@ export class FinStarts {
     const fitted = fitBrief(this.inheritedBrief(apex, rawInput.brief))
     if ("refused" in fitted) return refuse(rawInput.clientKey, "conflict", fitted.refused)
     const input: AgentsStartInput = { ...rawInput, brief: fitted.brief }
+    // A place no host speaks (such as an older host's view of a gated start) is a place refusal, before the record's
+    // check would call it a conflict.
+    if (input.place !== undefined && !PlaceSchema.safeParse(input.place).success) return refuse(rawInput.clientKey, "place-unavailable", PLACE_WORDS)
     const unkept = askedRefusal(askedOf(input))
     if (unkept) return refuse(rawInput.clientKey, "conflict", unkept)
     const answer = await this.admitFitted(apex, input, start)
@@ -445,7 +448,7 @@ export class FinStarts {
       if (apex.away || place !== HERE) return refuse(input.clientKey, "unsupported", "Evidence requires the local host. Start this Fin here with local prerequisites.")
       input.requires = needs.data
     }
-    if (!place) return refuse(input.clientKey, "place-unavailable", "place is here, device:<name> or cloud.")
+    if (!place) return refuse(input.clientKey, "place-unavailable", PLACE_WORDS)
     const op = `start:${apex.session}:${input.clientKey}`
     // Asked by a turn answering an API run's message: the start keeps that binding, so it launches bound even after the
     // turn ends.
@@ -841,6 +844,8 @@ export class FinStarts {
 }
 
 /** What a start asked for, as its Fin's record keeps it (`ChildSpec`): the same when it's checked and when it's kept. */
+const PLACE_WORDS = "place is here, device:<name> or cloud."
+
 function askedOf(input: AgentsStartInput): Omit<ChildSpec, "harness"> & { harness?: string } {
   return {
     brief: input.brief,
