@@ -60,7 +60,7 @@ export function StorageRetention({ budget, lowBytes, onBudget, worktrees, onWork
           <SettingRow
             title="Thread scratch and Fins' data"
             anchor="thread-scratch"
-            description="Clones, builds and benchmarks agents make, and the proofs and reports a Fin keeps. Scratch goes once a Fin finishes, an archived Thread's at once, any other Thread's after these quiet days; a Fin's data once it finished and every Thread above it is closed or archived."
+            description="Clones, builds, renders and benchmarks agents make, and the proofs and reports a Fin keeps. Off unless you choose: Keep both removes nothing by itself, not even when the disk runs low. Remove scratch deletes a finished Fin's scratch, an archived Thread's at once, and any other Thread's after these quiet days; over 5% of the disk (10 to 64 GB), the longest quiet Threads' go first, once quiet half a day. Remove both also deletes a Fin's data once it finished and every Thread above it is closed or archived."
           >
             <div className="flex items-center gap-2">
               <Select aria-label="Thread scratch and Fins' data" value={scratchChoice(scratch)} onChange={(event) => {

@@ -213,6 +213,7 @@ export function openUsage({ providerHost, finDefaults, environment, late, shell,
     reclaimers: () => [workspaces.scratch, workspaces.threadData, workspaces.appData, workspaces.retention, late.conversations?.snapshotBudget, coldRecords, workspaces.cold]
       .filter((reclaimer) => reclaimer !== null && reclaimer !== undefined),
     budgetFile: join(environment.userRoot, "storage-budget.json"),
+    scratch: () => workspaces.scratch?.budgetReport(),
     emit,
   })
   // The fixture desk writes no store and stands in for no one's disk.

@@ -19,8 +19,8 @@ import { ThreadScratch } from "@mako/host/workspaces/thread-scratch"
 import { WorktreeRetention } from "@mako/host/workspaces/worktree-retention"
 
 /**
- * Retention per store and the disk budget (Settings › Maintenance): scratch goes by default once its Thread is archived, is
- * a Fin that finished, or finished and stayed quiet; old `thread-data/<app key>` folders go once their Thread is
+ * Retention per store and the disk budget (Settings › Maintenance): scratch, once the person turns removal on, goes once
+ * its Thread is archived, is a Fin that finished, or finished and stayed quiet; old `thread-data/<app key>` folders go once their Thread is
  * archived; an archived Thread's worktree is retired like a finished Fin's. Whatever a running turn, a process or an
  * open file uses, whatever holds uncommitted or unpushed work, and whatever is kept stays, whoever asks. Under the low
  * line the expendable goes oldest first until the disk has room, and the person is told what went.
@@ -32,7 +32,7 @@ const GB = 1024 ** 3
 const exists = (path: string) => access(path).then(() => true, () => false)
 const thread = () => ThreadIdSchema.parse(randomUUID())
 
-test("scratch: removed by default once archived, a finished Fin's, or quiet; never while in use", async () => {
+test("scratch, turned on: removed once archived, a finished Fin's, or quiet; never while in use", async () => {
   const base = join(root, "scratch")
   let now = 10 * DAY
   const owners = new Map<ThreadId, { quietAt: number; finishedAt?: number } | undefined>()
@@ -44,7 +44,8 @@ test("scratch: removed by default once archived, a finished Fin's, or quiet; nev
     using: async () => users, openFiles: async () => open, privateBytes: async () => null,
   })
   const settings = await scratch.settings()
-  assert.deepEqual([settings.mode, settings.idleDays], ["remove", 3], "scratch goes by default, after three quiet days")
+  assert.deepEqual([settings.mode, settings.idleDays], ["preview", 3], "nothing goes by itself until the person turns it on")
+  await scratch.configure({ ...settings, mode: "remove" })
 
   const personal = thread(), fin = thread(), gone = thread(), running = thread(), busy = thread()
   for (const id of [personal, fin, gone, running, busy]) await writeFile(join(await scratch.ensure(id), "bench"), "x")
@@ -82,6 +83,49 @@ test("scratch: removed by default once archived, a finished Fin's, or quiet; nev
   await scratch.run()
   assert.equal(await exists(scratch.path(later)), true, "a terminal in it keeps it, archived and quiet or not")
   scratch.close()
+})
+
+test("default settings: no scratch folder is removed by itself, not by quiet days, the budget or a low disk", async () => {
+  const base = join(root, "default-off")
+  const now = 100 * DAY
+  const archived = thread(), fin = thread(), quiet = thread(), oldApp = thread()
+  const scratch = new ThreadScratch({
+    root: join(base, "thread-data"), registry: join(base, "owners"), settings: join(base, "never-saved.json"), now: () => now,
+    owner: () => ({ quietAt: now - 30 * DAY, finishedAt: now - 30 * DAY }), archived: (id) => id === archived, fin: (id) => id === fin,
+    using: async () => [], openFiles: async () => [], privateBytes: async () => GB,
+    // Far over its budget, every root a GB, all quiet a month: anything that could go by itself would.
+    budget: async () => 1, allocated: async () => GB,
+  })
+  for (const id of [archived, fin, quiet]) await writeFile(join(await scratch.ensure(id), "render.exr"), "x")
+  const appData = join(base, "thread-data")
+  const old = new Date(now - 30 * DAY)
+  await mkdir(join(appData, oldApp, "renders"), { recursive: true })
+  await writeFile(join(appData, oldApp, "renders", "frame"), "x")
+  await utimes(join(appData, oldApp, "renders", "frame"), old, old); await utimes(join(appData, oldApp, "renders"), old, old)
+  const legacy = new AppDataRetention({
+    root: appData, title: () => undefined, known: () => true, owner: () => ({ quietAt: now - 30 * DAY, finishedAt: now - 30 * DAY }),
+    archived: () => true, fin: () => false, ancestorsClosed: () => true, whose: () => undefined, runningApps: async () => [],
+    using: async () => [], openFiles: async () => [], idleDays: async () => 3, registered: async () => true,
+    removing: async () => (await scratch.settings()).mode === "remove",
+  })
+  try {
+    assert.deepEqual([(await scratch.settings()).mode, (await scratch.settings()).dataMode], ["preview", "preview"], "a profile that never chose is off")
+    const pass = await scratch.run()
+    assert.equal(pass.budget, undefined, "off, the budget removes nothing either")
+    await legacy.run()
+    for (const id of [archived, fin, quiet]) assert.equal(await exists(join(scratch.path(id), "render.exr")), true, `${id}'s scratch stays`)
+    assert.equal(await exists(join(appData, oldApp, "renders", "frame")), true, "an archived Thread's old data folder stays")
+
+    const items = [...await scratch.items(), ...await legacy.items()]
+    assert.deepEqual(items.filter((item) => item.class === "now"), [], "nothing is `now`, so the low-disk pass takes none of it")
+    const unasked = await scratch.reclaim(items.filter((item) => item.store === "scratch"), "now")
+    assert.ok([...unasked.values()].every((result) => result !== true), "a `now` request without the person removes nothing")
+    for (const id of [archived, fin, quiet]) assert.equal(await exists(scratch.path(id)), true)
+
+    const asked = items.find((item) => item.thread === archived && item.store === "scratch")!
+    assert.equal((await scratch.reclaim([asked], "approve")).get(asked.id), true, "the person's own choice still removes it")
+    assert.equal(await exists(scratch.path(archived)), false)
+  } finally { scratch.close() }
 })
 
 test("old app data: an archived Thread's goes, its registered scratch and anything in use stay", async () => {
