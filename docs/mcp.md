@@ -95,10 +95,12 @@ the lease it holds while the borrowing state's stamp (`LocalBorrowing.stamp`,
 a stat without the lock) is the one it was lent over: a revoke, replacement or
 deletion by any host over the folder moves it, and the next request asks the
 broker again. Asked every time, a request waited for the lock and a hash of the
-whole state, which holds every worktree's file leases: with 800 of them (1 MB)
+whole state, which then held every worktree's file leases: with 800 of them (1 MB)
 the hop added 21 ms and 9 ms of CPU to a call; answered from the lease, 2 ms
 and 0.8 ms (`npm run bench:mcp-proxy -- --leases 800`, which also times the
-stdio path and a grant's stdio start).
+stdio path and a grant's stdio start). The saved keys now keep a borrowing
+folder of their own (`docs/secrets.md`), so a first ask doesn't step the
+worktrees' leases either.
 
 A lease lasts a day (`LEASE_TTL_MS`), and a launch can run longer. Once a
 need's lease has expired, the broker's answer to that need stays "expired", so
@@ -117,8 +119,10 @@ an hour after (`RELEASED_RETIRE_MS`); an expired or revoked one stays a week
 (`RETIRE_MS`). With 300 launches a day and two values each, the state held
 6.6 MB after 9 days with every lease left to expire, 5.8 MB with each released but kept a week, and 37 KB as it is now
 (`npx tsx scripts/bench-secret-leases.ts`). The record of each lend and release
-is the lease log (`events.jsonl` beside the state, `events.1.jsonl` past 16 MB),
-which the broker appends as it decides and never trims to the state.
+is the lease log (`events.jsonl` beside the state in `secret-borrowing`,
+`events.1.jsonl` past 16 MB; an older build's lends are in the shared
+`borrowing` folder's), which the broker appends as it decides and never trims
+to the state.
 
 A stdio server runs once per Thread on purpose: each harness session, or each
 grant Mako starts one for, gets its own process in that Thread's checkout.
