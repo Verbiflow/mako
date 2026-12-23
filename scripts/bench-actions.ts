@@ -33,6 +33,7 @@ import { bundledClaudeExecutable } from "@mako/host/harnesses/claude/runtime"
 import { invokeRuntime, subscribeRuntime } from "@mako/host/transport/connection"
 import { sandboxed, type Sandbox } from "./harness-sandbox.ts"
 import { removeScratchSync } from "./lib/scratch-processes.mjs"
+import { helperName, hostProcesses } from "./lib/host-processes.mjs"
 import { benchHostReady, benchHostScript, benchNow, startBenchHost, type BenchHost, type ProbeLine } from "./lib/bench-host.ts"
 import { pointAt, SCRIPTED_GETS } from "./scripted-harness-env.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
@@ -620,6 +621,7 @@ async function hibernated(stand: Stand, first: string, full: string | undefined,
     console.log(`  ${stand.harness} hibernated actions: not measured: ${error instanceof Error ? error.message : String(error)}`)
     return
   }
+  await idleFootprint(stand, ids.length)
   for (let run = 1; run <= RUNS; run += 1) {
     const id = await asleep()
     if (!id) { console.log(`  ${stand.harness} hibernated actions: no session went to sleep under the warm limit; not measured`); return }
@@ -654,6 +656,28 @@ async function hibernated(stand: Stand, first: string, full: string | undefined,
     }
     await quiet(stand, id, "a woken turn")
   }
+}
+
+/**
+ * What an idle session holds, once one of `sessions` has hibernated: each process tree the host started that isn't one
+ * of its own helpers is one warm session's harness and everything it started (MCP servers, shells), measured as the
+ * platform counts a process's own memory (`lib/host-processes.mjs`). The hibernated one has none.
+ */
+async function idleFootprint(stand: Stand, sessions: number): Promise<void> {
+  const pid = stand.host.child.pid
+  if (pid === undefined) return
+  // Long enough for a turn's leftovers (a shell's children, a flushed record) to go, as a person leaving it would.
+  await delay(5_000)
+  // SAFETY: a measured listing gives each process these fields, `mb` absent where it couldn't be read (`lib/host-processes.mjs`).
+  const rows = await hostProcesses(pid, { measured: true }) as { pid: number; ppid: number; command: string; depth: number; mb?: number }[]
+  const roots = rows.filter((row) => row.depth === 1 && !helperName(row.command))
+  const trees = roots.map((root) => {
+    const tree = [root]
+    for (const row of rows) if (tree.some((member) => member.pid === row.ppid) && !tree.includes(row)) tree.push(row)
+    return { processes: tree.length, mb: tree.reduce((sum, row) => sum + (row.mb ?? 0), 0) }
+  }).sort((left, right) => left.mb - right.mb)
+  const each = trees.map((tree) => `${tree.mb.toFixed(0)} MB in ${tree.processes}`).join(", ")
+  console.log(`  ${stand.harness} idle: ${trees.length} process trees for ${sessions - 1} warm sessions and 1 hibernated: ${each || "none"}`)
 }
 
 const ControlResponse = z.object({ type: z.literal("control_response"), response: z.object({ request_id: z.string(), subtype: z.string() }).loose() }).loose()
