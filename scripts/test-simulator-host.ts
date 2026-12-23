@@ -845,6 +845,36 @@ test("the keyboard focuses the page's own field when the accessibility tree has 
   await host.close()
 })
 
+test("a stopped recording says how to cut a clip from it cheaply; starting one says nothing", async () => {
+  const host: SimulatorHost = {
+    id: "local",
+    label: "This Mac",
+    kind: "local",
+    summary: async () => ({ id: "local", label: "This Mac", kind: "local", platforms: { ios: { ready: true }, android: { ready: false, blocker: "no-xcode", why: "Not here." } } }),
+    list: async () => [{ hostId: "local", id: PHONE, name: "Mako iPhone 18 Pro", platform: "ios", runtime: "iOS 27.2", form: "phone", state: "booted" }],
+    boot: async () => undefined,
+    act: async () => undefined,
+    read: async () => ({ state: null }),
+    screenshot: async () => ({ path: "/dev/null", width: 1, height: 1 }),
+    record: async (_simulator, recording) => (recording === "stop" ? { path: "/tmp/recordings/phone.mp4" } : {}),
+    release: async () => undefined,
+    close: async () => undefined,
+  }
+  const simulators = new Simulators({ hosts: [host], streams: new SimulatorStreams(), consent: async () => [{ folder: "/project", allowed: true, at: 0 }], agent: (session) => ({ thread: session, session, conversation: session, folder: "/project" }) })
+  const agent = { kind: "agent" as const, session: "thread-a" }
+  try {
+    await simulators.open(agent, { host: "local", simulator: PHONE })
+    assert.deepEqual(await simulators.record(agent, { host: "local", simulator: PHONE, recording: "start" }), {})
+    const stopped = await simulators.record(agent, { host: "local", simulator: PHONE, recording: "stop" })
+    assert.ok("path" in stopped && stopped.path === "/tmp/recordings/phone.mp4")
+    // A plain ffmpeg cut re-encodes with libx264: 27 times the CPU of the hardware encoder, 500 times a stream copy.
+    assert.match(stopped.trim ?? "", /-c copy .*key frame .*h264_videotoolbox.*h264_nvenc.*h264_vaapi.*libx264 -preset ultrafast/)
+    assert.ok(stopped.trim!.length < 400, "said briefly")
+  } finally {
+    await simulators.close()
+  }
+})
+
 test("agents are offered the simulator tools only where this Mac can run one and the person said yes", async () => {
   // Each Session works in the folder it's named for; `worktree` in a worktree of the shop.
   const folders = new Map([
@@ -917,6 +947,10 @@ test("agents are offered the simulator tools only where this Mac can run one and
     for (const name of ["simulator_list", "simulator_open", "simulator_act", "simulator_read", "simulator_shot"]) assert.ok(shown.includes(name), `${name} in ${shown.join(", ")}`)
     const act = listed.find((tool) => tool.name === "simulator_act")
     assert.ok(act?.inputSchema.properties && "action" in act.inputSchema.properties, "the act tool says its action's shape")
+    // Each request's server lists the inputs built once, the same as the first.
+    const again = await offered("shop")
+    assert.deepEqual(again.listed, listed, "a later request's server lists the same tools")
+    await again.close()
     const answer = await client.callTool({ name: "simulator_list", arguments: {} })
     assert.deepEqual(asked, [[{ kind: "agent", session: "shop" }]])
     assert.deepEqual(answer.content, [{ type: "text", text: JSON.stringify({ hosts: [], simulators: [], consent: "allowed" }) }])

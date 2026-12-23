@@ -3,7 +3,8 @@
 ## Current source release
 
 `release.json` pins upstream 0.28.2 and the complete `release.patch` for
-`0.28.2+mako.33`. +33 applies `0010-mac-window-frame.patch` to +32.
+`0.28.2+mako.34`. +34 applies `0011-mac-installed-apps.patch` to +33.
++33 applies `0010-mac-window-frame.patch` to +32.
 +32 is +31 with `0009-kde-desktop.patch` and the version.
 +31 is +30 with `0008-windows-daemon-proof.patch` and the version. +30 is +29 with `0007-linux-no-ffmpeg.patch` and the
 version. +29 is +28 with `0005-windows-driver.patch` and the version
@@ -11,6 +12,23 @@ version. +29 is +28 with `0005-windows-driver.patch` and the version
 later release despite its number). +28 is +26 with `0006-linux-desktop.patch`
 and the version. +26 is +25 with `0004-stable-wayland-seat-pointer.patch` and
 the version.
+
+### 0011. Mac installed apps without a process each
+
+`list_apps` read each installed app's `Info.plist` by running
+`/usr/bin/plutil -extract` two or three times for it, so a Mac with a hundred
+apps in `/Applications` started about three hundred processes per call. Every
+`control.apps()` paid for it, though Mako shows only running apps by default.
+Core Foundation now parses each file in the driver's own process (XML and
+binary alike), with the same fallbacks: the display name, else the bundle
+name, else the bundle's file name. A name that isn't a string now counts as
+missing, where `plutil` printed it. On a Mac with 100 apps, under heavy load,
+`list_apps` took a median of 3,926–4,227 ms in two runs of seven calls
+(+mako.24 binary) and 15–21 ms with this patch. Its 100 entries were identical
+apart from an app that exited between the runs. `cargo test -p platform-macos --lib`
+passes (385 tests, two existing ignores), including
+`info_plist_is_read_in_process`. Windows and Linux already read their app lists in
+process; only the version changes there.
 
 ### 0010. Mac window pictures
 

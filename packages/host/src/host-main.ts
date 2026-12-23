@@ -17,6 +17,8 @@ import { preferPostQuantumTls } from "./base/tls-groups.js"
  * data root, its signals and its exit. Everything else is `createHost`.
  */
 atNormalPriority()
+// Every worker the host starts is counted from here on, so its memory line says which isolates hold what.
+const workers = new (await import("./base/worker-census.js")).WorkerCensus()
 const exit = nodeHostExit()
 const config = processHostConfig()
 if ("refused" in config) {
@@ -87,7 +89,7 @@ const lifecycle = hostLifecycle({
 })
 // The lock is held: this start's generation on the data root is taken now, one past the last, before anything says it.
 const start = takeHostStart(environment.dataRoot)
-const host = createHost(config, { lifecycle, crashes, logPath: log.path, start })
+const host = createHost(config, { lifecycle, crashes, logPath: log.path, start, workers })
 stopOnSignals(lifecycle)
 await host.start().catch(async (error: Error) => {
   // The launcher shows this process's output; the log keeps the stack.

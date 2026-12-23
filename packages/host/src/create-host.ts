@@ -45,6 +45,8 @@ export interface HostOwner {
   logPath: string
   /** This start of the host on its data root, taken while it holds the data root's lock (`takeHostStart`). */
   start?: import("./base/host-start.js").HostStart
+  /** The process's workers, counted from before the first (`WorkerCensus`), for the host's memory line. */
+  workers?: import("./base/worker-census.js").WorkerCensus
 }
 
 export interface Host {
@@ -190,7 +192,10 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
       // Every saved journal's listing, read on worker threads while this thread loads the modules below: listed on it as
       // the conversations opened, the person's 369 journals were the core's longest step once it stopped waiting for
       // the Fins' resume. One that fails is listed there as before.
-      const journals = listJournalsAhead(join(environment.dataRoot, "conversations")).catch((error: Error) => {
+      // Kept between starts for a build that names itself (a package's stamp, a checkout's build by content).
+      const build = environment.build.makoBuild?.id ?? config.development?.build
+      const kept = build ? { file: join(environment.dataRoot, "journal-listings.v8"), build } : undefined
+      const journals = listJournalsAhead(join(environment.dataRoot, "conversations"), kept).catch((error: Error) => {
         hostWarn("journal", "the journals weren't listed ahead; the conversations list them", { error: error.message })
         return undefined
       })
@@ -327,10 +332,13 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
       madeDirectory: () => { runtimeDirectoryMade = true },
       peerGate: async (socket, channel, args) => {
         if (!peerMatters(channel)) return
-        const peer = await peers.of(socket)
-        // Before the core has loaded no harness runs here, so no caller is a Thread's agent of this host.
+        // Before the core has loaded no harness runs here, so no caller is a Thread's agent of this host; and while
+        // every harness that runs is on full access outside an API run, none would be refused. Either way the caller
+        // isn't read: that's an `lsof` of every socket of the person's, ~100 ms per new connection.
         const loaded = core.current()
-        if (!peer || !loaded) return
+        if (!loaded?.anyLimitedAgent()) return
+        const peer = await peers.of(socket)
+        if (!peer) return
         const refusal = peerRefusal(channel, args, loaded.peerAgents(peer.lineage), (session) => loaded.conversationOfSession(session))
         if (!refusal) return
         hostWarn("socket", "refused a call from a Thread's agent", { channel, pid: peer.pid })
@@ -531,7 +539,7 @@ async function listen(config: HostConfig, methods: HostMethods, handover: Secret
     jobs,
     subscribed,
     handlers.outlet,
-    (args, client) => methods.invokeVideo(args, client),
+    (channel, args, client) => methods.invokeVideo(channel, args, client),
     pipe?.proof,
     handlers.peerGate
   )

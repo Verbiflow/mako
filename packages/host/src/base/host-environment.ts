@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs"
-import { homedir } from "node:os"
+import { homedir, userInfo } from "node:os"
 import { basename, dirname, join, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 import { z } from "zod"
@@ -40,7 +40,7 @@ export interface HostEnvironment {
   readonly userRoot: string
   /**
    * Its user root is its own data root, apart from the person's `~/.mako`:
-   * a test's or a proof's host. Everything Mako keeps per user stays in it,
+   * a test's, a proof's or a `--sandbox` desk's host. Everything Mako keeps per user stays in it,
    * and it shares no process of the person's Mako either: no sync daemon at
    * login, no shared catalog reader. A cloud machine's root is its user's
    * `~/.mako`, so it isn't isolated.
@@ -64,16 +64,29 @@ export function ruleFolder(folder: string | undefined): string | undefined {
   return folder && !/[*?[\]{}()!,"'\\]/.test(folder) ? folder : undefined
 }
 
+/** The installed app's, `dev`'s and a fixture desk's roots: in the person's home, only their hosts share `~/.mako`. */
+const SHARING_PROFILE_ROOT = /^mako(?:-dev|-fixture-.+)?$/i
+
+/** The account's home, whatever `HOME` says; `MAKO_PERSON_HOME` stands another in for a test, only isolating more. */
+export function personsHome(env: NodeJS.ProcessEnv = process.env): string {
+  if (env.MAKO_PERSON_HOME) return resolve(env.MAKO_PERSON_HOME)
+  try {
+    return resolve(userInfo().homedir)
+  } catch {
+    return resolve(homedir())
+  }
+}
+
 /**
- * `~/.mako` for a profile's host, whose data root sits in `appData`; the data
- * root itself for a host isolated anywhere else, so a test never reads,
- * writes or deletes the user's real state. Where the root is decides it, not
- * `MAKO_DATA_ROOT`: the launcher hands every host its root that way.
+ * `~/.mako`, or the host's own root: a sandbox's or proof's in the person's home keeps its own, so it leaves nothing
+ * in theirs; in a home a test made, every profile is that stand-in's. The root's place decides, not `MAKO_DATA_ROOT`.
  */
-export function userRootFor({ dataRoot, appData, home }: { dataRoot: string; appData: string; home: string }): string {
+export function userRootFor({ dataRoot, appData, home, person = personsHome() }: { dataRoot: string; appData: string; home: string; person?: string }): string {
   const root = resolve(dataRoot)
   const applications = resolve(appData)
-  return root === applications || root.startsWith(applications + sep) ? join(home, ".mako") : root
+  if (root !== applications && !root.startsWith(applications + sep)) return root
+  if (resolve(home) !== person) return join(home, ".mako")
+  return dirname(root) === applications && SHARING_PROFILE_ROOT.test(basename(root)) ? join(home, ".mako") : root
 }
 
 export function dataKeyPath(userRoot: string): string {
@@ -119,7 +132,7 @@ export function resolveHostEnvironment({ env, appRoot, platform, home }: HostEnv
   const dataRoot = env.MAKO_DATA_ROOT
     ? resolve(env.MAKO_DATA_ROOT)
     : profile ? `${defaultDataRoot}-${profile}` : defaultDataRoot
-  const userRoot = userRootFor({ dataRoot, appData, home })
+  const userRoot = userRootFor({ dataRoot, appData, home, person: personsHome(env) })
   return { dataRoot, defaultDataRoot, appData, appRoot, appName, version, build, packaged, development, profile, userRoot, isolated: userRoot !== join(home, ".mako") }
 }
 

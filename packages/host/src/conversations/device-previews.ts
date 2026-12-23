@@ -9,8 +9,8 @@ import { TunnelMux, type TunnelReadings } from "../transport/index.js"
 import { HOP_BY_HOP, sendable } from "./cloud-previews.js"
 
 /**
- * A Thread's app on another of the person's devices, served on this Mac as a local Thread's is: each of its ports at
- * `<thread>.device.localhost:<port here>`, a name only this Mac answers and whose cookies are its own. Each connection a
+ * A Thread's app on another of the person's devices, served on this computer as a local Thread's is: each of its ports at
+ * `<thread>.device.localhost:<port here>`, a name only this computer answers and whose cookies are its own. Each connection a
  * browser makes to it goes, as it is, through the device's port tunnel (`port-tunnel.ts` in `@mako/protocol`) when a
  * direct route reaches the device (its own network or the tailnet), so a page, a dev server's reload socket and a
  * stream behave as on that device. With no direct route, the connection is read here as HTTP and passed to the
@@ -57,7 +57,7 @@ export class DevicePreviews {
     this.#options = options
   }
 
-  /** Where this Mac serves a device Thread's port: a host and port for a window's link. Opened once; the same after. */
+  /** Where this computer serves a device Thread's port: a host and port for a window's link. Opened once; the same after. */
   async address(runtimeId: string, threadId: string, port: number): Promise<{ host: string; port: number }> {
     const key = `${threadId}:${port}`
     let opening = this.#open.get(key)

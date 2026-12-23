@@ -1,15 +1,22 @@
 import { spawn } from "node:child_process"
-import { mkdtemp, writeFile } from "node:fs/promises"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 /**
  * What the desk's rail costs over a heavy person's Threads (`src/dev/rail-scale-check.tsx`, 5,400 by default): for each
- * grouping, the React commit time to mount it, to draw one Thread starting work and one finishing, the rows drawn and
- * the page's elements. Each grouping is measured `--runs` times (5) and the median printed, as JSON.
+ * grouping, the React commit time to mount it, to draw one Thread starting work and one finishing (the first changes
+ * after a mount), and per change over a run of them as the rail settles (`steady…`), the rows drawn and the page's
+ * elements. Each grouping is measured `--runs` times (5) and the median printed, as JSON.
  *
- *   node scripts/bench-rail-scale.mjs [--threads 5400] [--runs 5] [--groupings apexes,project,recent]
+ * The fixture is built as the desk ships, with production React (its profiling build, so `<Profiler>` still answers):
+ * React's development build spends most of a commit logging each component's changed props to the performance
+ * timeline, ten times what the rail itself costs, and timed that instead. `--dev` serves it from Vite's dev server.
+ *
+ * `--budget` fails when a median is over its budget (`RAIL_BUDGETS`): `npm run test:rail-scale-budget`.
+ *
+ *   node scripts/bench-rail-scale.mjs [--threads 5400] [--runs 5] [--groupings apexes,project,recent] [--dev] [--budget]
  */
 if (process.versions.electron) {
   const { app } = await import("electron")
@@ -18,10 +25,8 @@ if (process.versions.electron) {
     app.exit(1)
   })
 } else {
-  const { createServer } = await import("vite")
   const root = await mkdtemp(join(tmpdir(), "mako-rail-scale-"))
-  const server = await createServer({ cacheDir: join(root, "cache"), logLevel: "error", server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } })
-  await server.listen()
+  const server = await serveFixture(root, process.argv.includes("--dev"))
   await writeFile(join(root, "package.json"), JSON.stringify({ name: "mako-rail-scale", main: fileURLToPath(import.meta.url) }))
   const env = { ...process.env, MAKO_SCALE_ROOT: root, MAKO_SCALE_URL: server.resolvedUrls.local[0], MAKO_SCALE_ARGS: JSON.stringify(process.argv.slice(2)) }
   delete env.ELECTRON_RUN_AS_NODE
@@ -33,7 +38,27 @@ if (process.versions.electron) {
     })
   } finally {
     await server.close()
+    await rm(root, { recursive: true, force: true })
   }
+}
+
+/** The fixture's page: built with production React into `root` and previewed, or from the dev server with `dev`. */
+async function serveFixture(root, dev) {
+  const vite = await import("vite")
+  const server = { host: "127.0.0.1", port: 0 }
+  if (dev) {
+    const running = await vite.createServer({ cacheDir: join(root, "cache"), logLevel: "error", server: { ...server, hmr: false, watch: null } })
+    return running.listen()
+  }
+  const outDir = join(root, "fixture")
+  await vite.build({
+    logLevel: "error",
+    mode: "production",
+    cacheDir: join(root, "cache"),
+    resolve: { alias: [{ find: /^react-dom\/client$/, replacement: "react-dom/profiling" }] },
+    build: { outDir, emptyOutDir: true, copyPublicDir: false, rollupOptions: { input: resolve("scripts/rail-scale.html") } },
+  })
+  return vite.preview({ logLevel: "error", build: { outDir }, preview: { ...server, strictPort: false } })
 }
 
 async function bench() {
@@ -59,9 +84,49 @@ async function bench() {
     const samples = []
     // One run first to warm the code, never counted.
     await page.executeJavaScript(`railScale.measure(${JSON.stringify(grouping)})`)
-    for (let run = 0; run < runs; run += 1) samples.push(await page.executeJavaScript(`railScale.measure(${JSON.stringify(grouping)})`))
-    const pick = (key) => median(samples.map((sample) => sample[key]))
-    results.push({ asked: grouping, grouping: samples[0].grouping, threads, mountCommitMs: pick("mountCommitMs"), mountWallMs: pick("mountWallMs"), startWorkMs: pick("startWorkMs"), finishWorkMs: pick("finishWorkMs"), rows: pick("rows"), domNodes: pick("domNodes") })
+    for (let run = 0; run < runs; run += 1) {
+      const sample = await page.executeJavaScript(`railScale.measure(${JSON.stringify(grouping)})`)
+      // Then the rail as it settles over a working day: many changes in a row, each waiting out its frames.
+      const steady = await page.executeJavaScript(`railScale.burst(${JSON.stringify(grouping)}, 10)`)
+      samples.push({
+        ...sample,
+        steadyMarkMs: steady.marks.commitMs / (steady.marks.changes * 2),
+        steadyLiveMs: steady.live.commitMs / steady.live.changes,
+        steadyGrowMs: steady.grows.commitMs / steady.grows.changes,
+        steadyKeystrokeMs: steady.search.commitMs / steady.search.changes,
+        steadyMarkWallMs: steady.marks.wallMs / (steady.marks.changes * 2),
+        steadyLiveWallMs: steady.live.wallMs / steady.live.changes,
+        steadyGrowWallMs: steady.grows.wallMs / steady.grows.changes,
+        steadyKeystrokeWallMs: steady.search.wallMs / steady.search.changes,
+      })
+    }
+    const pick = (key) => Math.round(median(samples.map((sample) => sample[key])) * 100) / 100
+    results.push({ asked: grouping, grouping: samples[0].grouping, threads, mountCommitMs: pick("mountCommitMs"), mountWallMs: pick("mountWallMs"), startWorkMs: pick("startWorkMs"), finishWorkMs: pick("finishWorkMs"), liveStartMs: pick("liveStartMs"), liveFinishMs: pick("liveFinishMs"), rowGrowsMs: pick("rowGrowsMs"), rowGrowsWallMs: pick("rowGrowsWallMs"), keystrokeMs: pick("keystrokeMs"), steadyMarkMs: pick("steadyMarkMs"), steadyLiveMs: pick("steadyLiveMs"), steadyGrowMs: pick("steadyGrowMs"), steadyKeystrokeMs: pick("steadyKeystrokeMs"), steadyMarkWallMs: pick("steadyMarkWallMs"), steadyLiveWallMs: pick("steadyLiveWallMs"), steadyGrowWallMs: pick("steadyGrowWallMs"), steadyKeystrokeWallMs: pick("steadyKeystrokeWallMs"), rows: pick("rows"), domNodes: pick("domNodes") })
   }
   console.log(JSON.stringify(results, null, 2))
+  if (!args.includes("--budget")) return
+  if (threads !== BUDGET_THREADS) throw new Error(`The rail's budgets are for ${BUDGET_THREADS} Threads`)
+  const over = results.flatMap((result) => Object.entries(RAIL_BUDGETS).flatMap(([key, budget]) =>
+    result[key] > budget ? [`${result.grouping}: ${key} ${result[key]} ms, over its ${budget} ms`] : []))
+  if (over.length) throw new Error(`The rail is over budget:\n${over.join("\n")}`)
+  console.log(`Every grouping within the rail's budgets at ${threads} Threads`)
+}
+
+/**
+ * What the rail may cost at 5,400 Threads (`--budget`), the median of its runs in any grouping, in React commit ms.
+ * Each is about 1.6 times its slowest grouping on a busy Mac (2026-12-22), so a run on a loaded machine passes and a
+ * change that makes a mark or a row's growth pass over every Thread again, or rebuilds the rows, does not.
+ */
+const BUDGET_THREADS = 5400
+const RAIL_BUDGETS = {
+  mountCommitMs: 25,
+  startWorkMs: 4.5,
+  finishWorkMs: 4.5,
+  liveStartMs: 4.5,
+  liveFinishMs: 4.5,
+  keystrokeMs: 20,
+  steadyMarkMs: 3,
+  steadyLiveMs: 4,
+  steadyGrowMs: 5,
+  steadyKeystrokeMs: 4,
 }

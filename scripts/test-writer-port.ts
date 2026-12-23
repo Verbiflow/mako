@@ -123,6 +123,32 @@ test("a child that dies comes back to the writer, whose watches hear that events
   }
 })
 
+// An idle host kept its watcher child for good while the writer merely listened: the child is asked for only while a
+// watch is on the port, and let go with the last.
+test("the port wants a child only while a watch is on it, and a refusal hands its watches back", { skip }, async () => {
+  const port = await WatcherPort.open()
+  const wanted: boolean[] = []
+  port.onWanted((on) => wanted.push(on))
+  try {
+    assert.deepEqual(wanted, [], "a port nobody watches through asks for no child")
+    const first = port.tree("/nowhere", listener().heard, () => {})
+    first.ready.catch(() => {})
+    const second = port.head("/nowhere", () => {}, () => {})
+    second.ready.catch(() => {})
+    assert.deepEqual(wanted, [true])
+    first.close()
+    assert.deepEqual(wanted, [true], "while one watch is left")
+    second.close()
+    assert.deepEqual(wanted, [true, false])
+    const waiting = port.tree("/nowhere", listener().heard, () => {}).ready
+    port.refused()
+    await assert.rejects(waiting, /didn't connect/, "a host with no child to send hands the watch back at once")
+    assert.deepEqual(wanted, [true, false, true, false])
+  } finally {
+    port.close()
+  }
+})
+
 test("a port no child answers hands its watches back, and a stranger is refused", { skip }, async () => {
   const port = await WatcherPort.open(300)
   try {

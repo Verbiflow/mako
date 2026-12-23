@@ -54,7 +54,7 @@ export interface RuntimeEvent extends RuntimeEventRouting {
    * The live form `payload` is in, when above 1: a batch heard so from another device, which this host has in no other.
    * A reader of an older form is told to read the conversation again in its place.
    */
-  form?: LiveForm
+  form?: WindowLiveForm
 }
 
 /**
@@ -109,7 +109,18 @@ export function decodeRuntimeEvent<Event extends HostEvent>(payload: string): Ev
  * unread, except a preview's and its video's, whose pixels cross as bytes.
  */
 export function answerCrossesEncoded(channel: string): boolean {
-  return channel !== "mako:control-preview" && channel !== "mako:control-video" && channel !== "mako:control-preview-frame"
+  return channel !== "mako:control-preview" && !isVideoRead(channel) && channel !== "mako:control-preview-frame"
+}
+
+/**
+ * The calls whose answer is a viewer's next packets of live video, as a `ControlVideoBatch`'s bytes: a preview's, and
+ * another device's screen. Each crosses every hop as bytes, never as JSON.
+ */
+export const VIDEO_READS = ["mako:control-video", "mako:screen-view-read"] as const
+export type VideoRead = typeof VIDEO_READS[number]
+
+export function isVideoRead(channel: string): channel is VideoRead {
+  return VIDEO_READS.some((read) => read === channel)
 }
 
 const EMPTY_SUCCESS = '{"ok":true}'

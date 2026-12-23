@@ -4,11 +4,19 @@ import { Tiktoken } from "js-tiktoken/lite"
 import o200kBase from "js-tiktoken/ranks/o200k_base"
 import { AGENT_TOOL_ROLES, AGENT_TOOLS, ROLE_HIDES, type AgentToolRole } from "@mako/host/contracts/agent-tools"
 import { SIMULATOR_TOOLS } from "@mako/host/contracts/simulators"
+import { THREAD_TOOLS } from "@mako/host/contracts/thread-tools"
 import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
 import { compactSchema } from "@mako/host/tools/compact-schema"
 import { COMPUTER_MANIFEST } from "@mako/host/tools/computer-manifest"
 import { listedBytes, OVERFLOW_RESERVE } from "@mako/host/tools/tool-overflow"
-import { makoToolList } from "./lib/mako-tool-list.ts"
+import { agentToolSchema } from "@mako/host/conversations/agent-tools"
+import { threadToolSchema } from "@mako/host/conversations/thread-move-tool"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js"
+import { makoRegistrars, makoToolList } from "./lib/mako-tool-list.ts"
+import { controlReplDocumentation } from "../packages/control-runtime/src/control-agent-docs.ts"
 
 /**
  * What Mako's `mako` server costs an agent's context, per role, held under fixed ceilings: the server instructions and
@@ -21,12 +29,17 @@ import { makoToolList } from "./lib/mako-tool-list.ts"
  *   tsx scripts/test-tool-budget.ts --table    print each role's tools and totals as Markdown
  */
 
-/** A role's whole server, instructions included: about 17,000 tokens today. */
+/** A role's whole server, instructions included: about 18,000 tokens today. */
 const ROLE_CEILING = 22_000
 /** Any one tool: the largest, agents_start, is about 1,500 tokens today. */
 const TOOL_CEILING = 2_000
 /** The server instructions: about 750 tokens today. */
 const INSTRUCTIONS_CEILING = 1_200
+
+/** mako-computer's listing (`js`, `js_reset`): 417 tokens today. */
+const COMPUTER_CEILING = 520
+/** The documentation mako-computer's first `js` answer carries: about 990 tokens today. */
+const COMPUTER_DOCUMENTATION_CEILING = 1_300
 
 const encoder = new Tiktoken(o200kBase)
 
@@ -63,6 +76,57 @@ assert.deepEqual(ROLE_HIDES.lead, ["report"], "nor does one with Fins")
 assert.deepEqual(ROLE_HIDES.fin, [], "a Fin keeps every verb: it may start or link Fins of its own mid-launch")
 assert.deepEqual(ROLE_HIDES["fin-lead"], [], "a Fin that is an Apex of its own reports and keeps every Apex tool")
 
+// What a listing says that leaving it out says too goes (`compactSchema`, `compactToolLists`): the SDK's default task
+// support on every tool (420 tokens a role), zod's safe-integer bounds, and a pattern a format says (670 tokens).
+for (const role of AGENT_TOOL_ROLES) {
+  const { tools } = await makoToolList(role)
+  const listed = JSON.stringify(tools)
+  assert.doesNotMatch(listed, /"taskSupport":"forbidden"/, `${role}'s listing leaves out the default task support`)
+  assert.doesNotMatch(listed, new RegExp(String(Number.MAX_SAFE_INTEGER)), `${role}'s listing leaves out safe-integer bounds`)
+  assert.doesNotMatch(listed, /"format":"(uuid|date-time)","pattern"/, `${role}'s listing leaves out the patterns of uuid and date-time`)
+  assert.match(listed, /"format":"uuid"/, `${role}'s listing keeps each format`)
+}
+
+/** A role's tools as the SDK lists them, uncompacted: each tool's annotations as its registrar gave them. */
+async function sdkAnnotations(role: AgentToolRole): Promise<Map<string, ToolAnnotations>> {
+  const server = new McpServer({ name: "mako", version: "budget" })
+  for (const register of makoRegistrars(role)) register(server, () => "conversation", "conversation")
+  const [serverEnd, clientEnd] = InMemoryTransport.createLinkedPair()
+  const client = new Client({ name: "tool-budget", version: "0" })
+  await Promise.all([server.connect(serverEnd), client.connect(clientEnd)])
+  const { tools } = await client.listTools()
+  await client.close()
+  await server.close()
+  return new Map(tools.map((tool) => [tool.name, { ...tool.annotations }]))
+}
+
+// Annotations leave out each hint equal to what MCP says its absence means (`DEFAULT_HINTS`: readOnlyHint false,
+// destructiveHint true, idempotentHint false, openWorldHint true), about 370 tokens a role, and keep every hint that
+// differs: Claude Code and Mako (`ToolGrant.readOnlyTool`) read readOnlyHint for approvals.
+const DEFAULTS = new Map([["readOnlyHint", false], ["destructiveHint", true], ["idempotentHint", false], ["openWorldHint", true]])
+/** A role's annotations as listed, in UTF-8 bytes: about 3,150 today, 4,500 with the default hints. */
+const ANNOTATIONS_CEILING = 3_400
+for (const role of AGENT_TOOL_ROLES) {
+  const { tools } = await makoToolList(role)
+  const registered = await sdkAnnotations(role)
+  for (const tool of tools) {
+    const given = registered.get(tool.name) ?? {}
+    const expected = Object.fromEntries(Object.entries(given).filter(([hint, value]) => DEFAULTS.get(hint) !== value))
+    assert.deepEqual({ ...tool.annotations }, expected, `${role} ${tool.name} lists each hint that differs from its default, and only those`)
+  }
+  const readOnly = (names: Iterable<[string, ToolAnnotations | undefined]>) => [...names].filter(([, hints]) => hints?.readOnlyHint === true).map(([name]) => name).sort()
+  assert.deepEqual(readOnly(tools.map((tool) => [tool.name, tool.annotations])), readOnly(registered), `${role}'s read-only tools still say so`)
+  assert.ok(readOnly(registered).length > 10, `${role} has read-only tools to hold`)
+  const bytes = tools.reduce((sum, tool) => sum + (tool.annotations ? Buffer.byteLength(JSON.stringify(tool.annotations)) : 0), 0)
+  assert.ok(bytes <= ANNOTATIONS_CEILING, `${role}'s annotations are ${bytes} bytes, ceiling ${ANNOTATIONS_CEILING}: list only the hints that differ from their defaults`)
+}
+
+// An HTTP harness's every request builds a `mako` server (`startConversationMcp`). The agents and Thread tools' schemas,
+// each converted from its host call's (3-8 ms a tool, 77-160 ms a request in all; `npm run bench:mako-mcp`), are built
+// once and handed to every server after.
+assert.deepEqual(AGENT_TOOLS.filter((tool) => agentToolSchema(tool) !== agentToolSchema(tool)).map((tool) => tool.mcp.name), [], "each agents tool's schema is built once (agentToolSchema)")
+assert.deepEqual(THREAD_TOOLS.filter((tool) => threadToolSchema(tool) !== threadToolSchema(tool)).map((tool) => tool.mcp.name), [], "each Thread tool's schema is built once (threadToolSchema)")
+
 if (process.argv.includes("--table")) {
   for (const role of AGENT_TOOL_ROLES) {
     const { total, instructions, tools } = measured[role]
@@ -81,6 +145,16 @@ for (const role of AGENT_TOOL_ROLES) {
 }
 assert.deepEqual(over, [], `Mako's tool definitions grew past their ceilings. Shorten them:\n${over.join("\n")}`)
 for (const role of AGENT_TOOL_ROLES) console.log(`${role}: ${Object.keys(measured[role].tools).length} tools, ${measured[role].total.tokens} tokens (ceiling ${ROLE_CEILING})`)
+
+// mako-computer, every Thread's other server: its listing is compact as the mako server's is (`compactToolLists`, so
+// none of what leaving out says: no `$schema`, default `execution`, safe-integer bound or default hint), and its first answer's
+// documentation stays a page.
+const computer = cost(JSON.stringify(COMPUTER_MANIFEST.tools))
+const documentation = cost(controlReplDocumentation)
+assert.doesNotMatch(JSON.stringify(COMPUTER_MANIFEST.tools), /"\$schema"|"taskSupport"|9007199254740991|"readOnlyHint":false|"destructiveHint":true/, "mako-computer is listed compact (node scripts/computer-manifest.mjs)")
+assert.ok(computer.tokens <= COMPUTER_CEILING, `mako-computer's listing is ${computer.tokens} tokens, ceiling ${COMPUTER_CEILING}: shorten js's description`)
+assert.ok(documentation.tokens <= COMPUTER_DOCUMENTATION_CEILING, `mako-computer's documentation is ${documentation.tokens} tokens, ceiling ${COMPUTER_DOCUMENTATION_CEILING}: move detail into a control.help topic`)
+console.log(`mako-computer: ${COMPUTER_MANIFEST.tools.length} tools, ${computer.tokens} tokens (ceiling ${COMPUTER_CEILING}); first answer's documentation ${documentation.tokens} tokens (ceiling ${COMPUTER_DOCUMENTATION_CEILING})`)
 
 // A harness that keeps only what fits its tool budget (agy, `toolBudget`) is listed each tool without its fields' words
 // (`withoutFieldWords`): every role's whole listing, as agy keeps a tool (name, description, schema), fits with room for

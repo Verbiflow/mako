@@ -87,8 +87,9 @@ createLiveEngine<EngineLive>().sink(live, { effect() {} }).patch({ status: "fail
 check("engine sink never guesses provider origin", live.state.failureEvidence, { kind: "unknown", source: "host" })
 const error = new NativeVerificationPendingError(NATIVE_VERIFICATION_REASONS.identity)
 const evidence = failureEvidenceOf({ error })
-check("typed native verification retry", evidence, { kind: "launch-stalled", source: "host" })
-check("identity retry keeps short backoff", transientCause(error.message, "launch-stalled", false, evidence), "launch-stalled")
+// A reopened session not yet confirmed is no stalled start: it waits as `verifying`, on that cause's short steps (#2658).
+check("typed native verification retry", evidence, { kind: "resume-failed", source: "host" })
+check("identity retry waits as verifying", transientCause(error.message, evidence.kind, false, evidence), "verifying")
 const legacy: ProviderFailureEvidence = { kind: "unknown", source: "provider-error" }
 check("legacy exact identity wording", classifyProviderFailure(NATIVE_VERIFICATION_REASONS.identity, undefined, legacy).kind, "launch-stalled")
 assert.deepEqual(failures, [])

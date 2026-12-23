@@ -1,0 +1,6 @@
+# The Windows binary carries its C runtime, so it runs on any Windows 10 or 11 with nothing installed beside it.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

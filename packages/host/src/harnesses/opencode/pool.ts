@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto"
 import { realpathSync } from "node:fs"
-import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { OpenCodeEvent } from "@opencode/client"
@@ -10,6 +10,7 @@ import { PROVIDER_MARK } from "../../base/host-environment.js"
 import { environmentForExecutable } from "../../base/executable.js"
 import { hostWarn } from "../../base/host-log.js"
 import { errorMessage } from "../../base/error-message.js"
+import { publishFile } from "../../base/published-files.js"
 import type { ProviderLaunchTrace } from "../provider-launch.js"
 import { startOpenCodeApi, type OpenCodeApi } from "./native-api.js"
 import { configureOpenCodePoolPlugin, openCodePoolPluginFolder } from "./pool-plugin.js"
@@ -322,7 +323,7 @@ export class OpenCodePool {
     })
     try {
       const tokenFile = join(tokens, "token")
-      await writeFile(tokenFile, host.token, { mode: 0o600, flag: "wx" })
+      await publishFile(tokenFile, host.token, { mode: 0o600, exclusive: true })
       const pluginFolder = await openCodePoolPluginFolder()
       const env = { ...input.env }
       configureOpenCodePoolPlugin(env, pluginFolder, { relay: host.url, tokenFile, ...input.requests && { requests: input.requests } })

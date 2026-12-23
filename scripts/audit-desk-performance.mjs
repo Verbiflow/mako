@@ -23,7 +23,16 @@ import { parseArgs } from "node:util"
  * - palette: ⌘K to the frame that paints the palette open, first and again.
  * - stream: 240 batches of a long answer, one a frame, through the window's batch path (`applyLiveBatch`) into the
  *   open Thread: React commits and rendered components per batch, frame gaps, long tasks, script ms per batch.
+ * - streamAway: the same 240 batches into a Fin at work off screen while its Apex is shown, as most of a working
+ *   desk's batches are: what they render in a window that shows none of them.
  * - scroll: a wheel through a 300-turn transcript for four seconds: frame gaps and long tasks.
+ * - transcript (not run unless named): a click on the long transcript's row to the frame that paints its turns, with
+ *   React's commits and the script, style and layout time to it; then the JS heap, the DOM and what the pane holds.
+ * - expand (not run unless named): each fold of a heavy turn opened in turn, then each "Show all": click to paint.
+ *   The long transcript is 300 turns unless `MAKO_DESK_AUDIT_TURNS` says; `MAKO_DESK_AUDIT_QUERY` adds to the mock's
+ *   address (`&heavy=1` heavy turns, `&lines=60000` their output's lines, `&calls=800` one long run of calls).
+ *   `MAKO_DESK_AUDIT_STREAM_PREFILL=200000` starts `stream` 200,000 characters into its answer, and
+ *   `MAKO_DESK_AUDIT_PREFS` sets preferences first (`{"chatStyle":"console"}`).
  * - surfaces: the Output dock (⌘J), and the Changes surface, opened and painted.
  * - idle: ten seconds of a settled desk shown, then ten hidden (`visibilityState` said hidden, as a minimized window's
  *   is): timers, frames, observer callbacks and React commits that ran, task time, running animations. With `--dev`
@@ -67,6 +76,8 @@ import { parseArgs } from "node:util"
 const BUDGETS = {
   // 0.3 commits and 2.5 components a batch: a streamed batch draws the answer's last block, not the transcript.
   stream: { commitsPerBatch: 1, componentsPerBatch: 8 },
+  // None and 0.3 a batch into a Fin off screen: the rail's row and the Apex's roster read only what they show.
+  streamAway: { commitsPerBatch: 0.5, componentsPerBatch: 3 },
   // One commit and 52 components a key, 83 with the mention list open; the composer's pickers, chips and notices drew
   // again for every key (134), and a key took three commits: a deferred copy of the draft drew the Apex route note
   // again, and the key's release set the mention to what it was (150 components with the list open).
@@ -107,7 +118,7 @@ if (process.versions.electron && process.env.MAKO_DESK_AUDIT_COVER) {
 } else {
   const { values } = parseArgs({
     options: {
-      phases: { type: "string", default: "start,switch,typing,palette,stream,scroll,surfaces,idle,memory" },
+      phases: { type: "string", default: "start,switch,typing,palette,stream,streamAway,scroll,surfaces,idle,memory" },
       runs: { type: "string", default: "5" },
       dev: { type: "boolean", default: false },
       cpu: { type: "string", default: "1" },
@@ -143,7 +154,8 @@ if (process.versions.electron && process.env.MAKO_DESK_AUDIT_COVER) {
     const { build, preview } = await import("vite")
     const config = {
       cacheDir: join(root, "cache"),
-      build: { outDir: join(root, "dist"), rolldownOptions: { input: resolve("scripts/desk-performance.html") } },
+      // `MAKO_DESK_AUDIT_MINIFY=0`: a production build whose profiles (`MAKO_DESK_AUDIT_PROFILE`) name each function.
+      build: { outDir: join(root, "dist"), minify: process.env.MAKO_DESK_AUDIT_MINIFY !== "0", rolldownOptions: { input: resolve("scripts/desk-performance.html") } },
       preview: { host: "127.0.0.1", port: 0 },
       logLevel: "warn",
     }
@@ -416,6 +428,11 @@ async function open(query = "", { ready = true, shown = false, profile = "", wal
     await until("typeof window.__deskPerf === 'function'", "the perf page's hooks")
     await evaluate(`window.__deskPerf().then(({ prefsStore }) => (prefsStore.set({ appearance: ${process.env.MAKO_DESK_AUDIT_APPEARANCE} }), true))`)
   }
+  // `MAKO_DESK_AUDIT_PREFS=<json>`: every phase with these preferences (`{"chatStyle":"console"}`, say).
+  if (process.env.MAKO_DESK_AUDIT_PREFS) {
+    await until("typeof window.__deskPerf === 'function'", "the perf page's hooks")
+    await evaluate(`window.__deskPerf().then(({ prefsStore }) => (prefsStore.set(${process.env.MAKO_DESK_AUDIT_PREFS}), true))`)
+  }
   if (ready) {
     await until("Boolean(document.querySelector('[data-exchange]'))", "a transcript's turn")
     await evaluate("document.fonts.ready.then(() => true)")
@@ -451,9 +468,18 @@ async function open(query = "", { ready = true, shown = false, profile = "", wal
 }
 
 const ROWS = ".thread-jump-scope [data-flip-key]"
+/**
+ * The long transcript `stream`, `scroll` and `transcript` read: 300 turns of prose and code unless
+ * `MAKO_DESK_AUDIT_TURNS` says how many, and `MAKO_DESK_AUDIT_QUERY` adds to the mock's address (`&heavy=1`: every
+ * tenth turn with a 3,000-line command output, a 1,200-line file's diff, thinking, a table and a longer fence).
+ */
+const LONG_TURNS = Number(process.env.MAKO_DESK_AUDIT_TURNS ?? 300)
+const LONG_QUERY = process.env.MAKO_DESK_AUDIT_QUERY ?? ""
+/** How long `stream`'s answer already is when its measured batches start: none unless `MAKO_DESK_AUDIT_STREAM_PREFILL` says. */
+const STREAM_PREFILL = Number(process.env.MAKO_DESK_AUDIT_STREAM_PREFILL ?? 0)
 
 /** The mock desk's Apex open at the end of `turns` earlier turns (300: a long, windowed transcript), its Fins working. */
-async function openLong(turns = 300, { shown = false, query = "", css = "" } = {}) {
+async function openLong(turns = LONG_TURNS, { shown = false, query = LONG_QUERY, css = "" } = {}) {
   const desk = await open(`&app=apex&turns=${turns}${query}`, { ready: false, shown, css })
   await desk.until(`[...document.querySelectorAll('${ROWS}')].some((row) => row.innerText.includes('Mobile polish'))`, "the Apex's row")
   await wait(800)
@@ -463,6 +489,86 @@ async function openLong(turns = 300, { shown = false, query = "", css = "" } = {
   await wait(1_500)
   return desk
 }
+
+async function streamPhase(away) {
+  const results = []
+  for (const walk of [false, true]) {
+    // The mock desk's live conversation: its Apex, at the end of 300 turns.
+    const desk = await openLong()
+    if (walk) await desk.evaluate("window.__perf.walk = true")
+    const before = await desk.metrics()
+    const stream = await (walk ? (run) => run() : (run) => desk.profiled("stream", run))(() => desk.evaluate(`(async () => {
+      const { acpStore, applyLiveBatch } = await window.__deskPerf()
+      const state = acpStore.get()
+      const conversation = ${away}
+        ? Object.values(state.conversations).find((each) => each.kind === 'live' && each.key !== state.activeKey)
+        : state.conversations[state.activeKey] ?? Object.values(state.conversations).find((each) => each.kind === 'live')
+      if (!conversation || conversation.kind !== 'live') return { error: 'no live conversation ' + (${away} ? 'off screen' : 'on screen: ' + state.activeKey) }
+      const id = conversation.session.id
+      const revision = () => acpStore.get().conversations[id].revision ?? 0
+      const session = conversation.session
+      applyLiveBatch({ id, revision: revision() + 1, updates: [], session: { ...session, status: 'running' } })
+      await new Promise((done) => setTimeout(done, 300))
+      window.__perf.reset()
+      const tasks = []
+      const observer = new PerformanceObserver((list) => { for (const entry of list.getEntries()) tasks.push(entry.duration) })
+      observer.observe({ type: 'longtask' })
+      const paragraph = (n) => 'Paragraph ' + n + ' of a long answer says what was found and why it matters, in plain words that run on for a few lines so the transcript wraps them as it would a real reply. '.repeat(3) + '\\n\\n'
+      const code = '\`\`\`ts\\n' + Array.from({ length: 24 }, (_, line) => 'export const value' + line + ' = compute(' + line + ', { cached: true, retries: 3 })').join('\\n') + '\\n\`\`\`\\n\\n'
+      const table = '| File | Lines | What changed |\\n| --- | --- | --- |\\n' + Array.from({ length: 12 }, (_, row) => '| src/file-' + row + '.ts | ' + (row * 17 + 4) + ' | The reader keeps its place while the rows above it settle |').join('\\n') + '\\n\\n'
+      const long = [1, 2, 3, 4, 5].map(paragraph).join('') + code + [6, 7].map(paragraph).join('') + table + [8, 9, 10].map(paragraph).join('')
+      // \`MAKO_DESK_AUDIT_STREAM_PREFILL\`: the answer already this long when the measured batches start, as late in a long reply.
+      let prefill = ''
+      for (let n = 11; prefill.length < ${STREAM_PREFILL}; n += 1) prefill += paragraph(n) + (n % 5 === 0 ? code : '')
+      if (prefill) {
+        applyLiveBatch({ id, revision: revision() + 1, updates: [{ kind: 'text', text: prefill }] })
+        await new Promise((done) => setTimeout(done, 2000))
+        window.__perf.reset()
+      }
+      const batches = 240
+      const size = Math.ceil(long.length / batches)
+      const gaps = [], applies = []
+      let previous = 0
+      for (let batch = 0; batch < batches; batch += 1) {
+        const at = await new Promise((done) => requestAnimationFrame(done))
+        if (previous) gaps.push(at - previous)
+        previous = at
+        const begun = performance.now()
+        applyLiveBatch({ id, revision: revision() + 1, updates: [{ kind: 'text', text: long.slice(batch * size, (batch + 1) * size) }] })
+        applies.push(performance.now() - begun)
+      }
+      await new Promise((done) => setTimeout(done, 200))
+      const snapshot = window.__perf.snapshot()
+      applyLiveBatch({ id, revision: revision() + 1, updates: [], session: { ...session, status: 'ready' } })
+      observer.disconnect()
+      return { gaps, tasks, batches, snapshot, applies }
+    })()`))
+    assert.ok(!stream.error, stream.error)
+    const after = await desk.metrics()
+    desk.close()
+    results.push({ walk, stream, task: ((after.TaskDuration - before.TaskDuration) * 1000) / stream.batches, script: ((after.ScriptDuration - before.ScriptDuration) * 1000) / stream.batches, style: ((after.RecalcStyleDuration - before.RecalcStyleDuration) * 1000) / stream.batches, layout: ((after.LayoutDuration - before.LayoutDuration) * 1000) / stream.batches })
+  }
+  const [timed, walked] = results
+  return {
+    batches: timed.stream.batches,
+    commitsPerBatch: round(timed.stream.snapshot.commits / timed.stream.batches),
+    componentsPerBatch: round(sum(Object.values(walked.stream.snapshot.rendered)) / walked.stream.batches),
+    topRenderedPerBatch: top(walked.stream.snapshot.rendered, 15, walked.stream.batches),
+    applyMsP50: round(quantile(timed.stream.applies, 0.5)),
+    applyMsP95: round(quantile(timed.stream.applies, 0.95)),
+    frameMsP50: round(quantile(timed.stream.gaps, 0.5)),
+    frameMsP95: round(quantile(timed.stream.gaps, 0.95)),
+    frameMsMax: round(Math.max(...timed.stream.gaps)),
+    framesOver33: timed.stream.gaps.filter((gap) => gap > 33.4).length,
+    longTasks: timed.stream.tasks.length,
+    longTaskMs: round(sum(timed.stream.tasks)),
+    taskMsPerBatch: round(timed.task),
+    scriptMsPerBatch: round(timed.script),
+    styleMsPerBatch: round(timed.style),
+    layoutMsPerBatch: round(timed.layout),
+    timersPerBatch: top(timed.stream.snapshot.fired, 8, timed.stream.batches),
+  }
+  }
 
 const PHASES = {
   async start() {
@@ -675,73 +781,15 @@ const PHASES = {
   },
 
   async stream() {
-    const results = []
-    for (const walk of [false, true]) {
-      // The mock desk's live conversation: its Apex, at the end of 300 turns.
-      const desk = await openLong()
-      if (walk) await desk.evaluate("window.__perf.walk = true")
-      const before = await desk.metrics()
-      const stream = await (walk ? (run) => run() : (run) => desk.profiled("stream", run))(() => desk.evaluate(`(async () => {
-        const { acpStore, applyLiveBatch } = await window.__deskPerf()
-        const state = acpStore.get()
-        const conversation = state.conversations[state.activeKey] ?? Object.values(state.conversations).find((each) => each.kind === 'live')
-        if (!conversation || conversation.kind !== 'live') return { error: 'no live conversation on screen: ' + state.activeKey }
-        const id = conversation.session.id
-        const revision = () => acpStore.get().conversations[id].revision ?? 0
-        const session = conversation.session
-        applyLiveBatch({ id, revision: revision() + 1, updates: [], session: { ...session, status: 'running' } })
-        await new Promise((done) => setTimeout(done, 300))
-        window.__perf.reset()
-        const tasks = []
-        const observer = new PerformanceObserver((list) => { for (const entry of list.getEntries()) tasks.push(entry.duration) })
-        observer.observe({ type: 'longtask' })
-        const paragraph = (n) => 'Paragraph ' + n + ' of a long answer says what was found and why it matters, in plain words that run on for a few lines so the transcript wraps them as it would a real reply. '.repeat(3) + '\\n\\n'
-        const code = '\`\`\`ts\\n' + Array.from({ length: 24 }, (_, line) => 'export const value' + line + ' = compute(' + line + ', { cached: true, retries: 3 })').join('\\n') + '\\n\`\`\`\\n\\n'
-        const table = '| File | Lines | What changed |\\n| --- | --- | --- |\\n' + Array.from({ length: 12 }, (_, row) => '| src/file-' + row + '.ts | ' + (row * 17 + 4) + ' | The reader keeps its place while the rows above it settle |').join('\\n') + '\\n\\n'
-        const long = [1, 2, 3, 4, 5].map(paragraph).join('') + code + [6, 7].map(paragraph).join('') + table + [8, 9, 10].map(paragraph).join('')
-        const batches = 240
-        const size = Math.ceil(long.length / batches)
-        const gaps = [], applies = []
-        let previous = 0
-        for (let batch = 0; batch < batches; batch += 1) {
-          const at = await new Promise((done) => requestAnimationFrame(done))
-          if (previous) gaps.push(at - previous)
-          previous = at
-          const begun = performance.now()
-          applyLiveBatch({ id, revision: revision() + 1, updates: [{ kind: 'text', text: long.slice(batch * size, (batch + 1) * size) }] })
-          applies.push(performance.now() - begun)
-        }
-        await new Promise((done) => setTimeout(done, 200))
-        const snapshot = window.__perf.snapshot()
-        applyLiveBatch({ id, revision: revision() + 1, updates: [], session: { ...session, status: 'ready' } })
-        observer.disconnect()
-        return { gaps, tasks, batches, snapshot, applies }
-      })()`))
-      assert.ok(!stream.error, stream.error)
-      const after = await desk.metrics()
-      desk.close()
-      results.push({ walk, stream, task: ((after.TaskDuration - before.TaskDuration) * 1000) / stream.batches, script: ((after.ScriptDuration - before.ScriptDuration) * 1000) / stream.batches, style: ((after.RecalcStyleDuration - before.RecalcStyleDuration) * 1000) / stream.batches, layout: ((after.LayoutDuration - before.LayoutDuration) * 1000) / stream.batches })
-    }
-    const [timed, walked] = results
-    return {
-      batches: timed.stream.batches,
-      commitsPerBatch: round(timed.stream.snapshot.commits / timed.stream.batches),
-      componentsPerBatch: round(sum(Object.values(walked.stream.snapshot.rendered)) / walked.stream.batches),
-      topRenderedPerBatch: top(walked.stream.snapshot.rendered, 15, walked.stream.batches),
-      applyMsP50: round(quantile(timed.stream.applies, 0.5)),
-      applyMsP95: round(quantile(timed.stream.applies, 0.95)),
-      frameMsP50: round(quantile(timed.stream.gaps, 0.5)),
-      frameMsP95: round(quantile(timed.stream.gaps, 0.95)),
-      frameMsMax: round(Math.max(...timed.stream.gaps)),
-      framesOver33: timed.stream.gaps.filter((gap) => gap > 33.4).length,
-      longTasks: timed.stream.tasks.length,
-      longTaskMs: round(sum(timed.stream.tasks)),
-      taskMsPerBatch: round(timed.task),
-      scriptMsPerBatch: round(timed.script),
-      styleMsPerBatch: round(timed.style),
-      layoutMsPerBatch: round(timed.layout),
-      timersPerBatch: top(timed.stream.snapshot.fired, 8, timed.stream.batches),
-    }
+    return streamPhase(false)
+  },
+
+  /**
+   * The same answer streamed into a Fin at work off screen while its Apex is shown, as most of a working desk's batches
+   * are: what each batch renders in a window that shows none of it (the rail's rows, the Apex's roster, the composer).
+   */
+  async streamAway() {
+    return streamPhase(true)
   },
 
   async scroll() {
@@ -751,11 +799,13 @@ const PHASES = {
       const box = await desk.evaluate("(() => { const r = document.querySelector('[data-live-conversation$=ead] [data-transcript-viewport]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })()")
       await desk.evaluate("window.__gaps = []; window.__tasks = []; new PerformanceObserver((list) => { for (const e of list.getEntries()) window.__tasks.push(e.duration) }).observe({ type: 'longtask' }); (() => { let last = 0; const tick = (at) => { if (last) window.__gaps.push(at - last); last = at; if (!window.__stop) requestAnimationFrame(tick) }; requestAnimationFrame(tick) })(); true")
       const before = await desk.metrics()
-      const started = Date.now()
-      while (Date.now() - started < 4_000) {
-        await desk.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: box.x, y: box.y, deltaX: 0, deltaY: -120 })
-        await wait(16)
-      }
+      await (run === 0 ? (go) => desk.profiled("scroll", go) : (go) => go())(async () => {
+        const started = Date.now()
+        while (Date.now() - started < 4_000) {
+          await desk.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: box.x, y: box.y, deltaX: 0, deltaY: -120 })
+          await wait(16)
+        }
+      })
       await wait(300)
       const after = await desk.metrics()
       const read = await desk.evaluate("(window.__stop = true, { gaps: window.__gaps, tasks: window.__tasks, nodes: document.getElementsByTagName('*').length })")
@@ -763,6 +813,117 @@ const PHASES = {
       runs.push({ frameMsP50: quantile(read.gaps, 0.5), frameMsP95: quantile(read.gaps, 0.95), frameMsMax: Math.max(...read.gaps), framesOver33: read.gaps.filter((gap) => gap > 33.4).length, longTasks: read.tasks.length, longTaskMs: sum(read.tasks), scriptMs: (after.ScriptDuration - before.ScriptDuration) * 1000, layoutMs: (after.LayoutDuration - before.LayoutDuration) * 1000, styleMs: (after.RecalcStyleDuration - before.RecalcStyleDuration) * 1000, domNodes: read.nodes })
     }
     return medians(runs)
+  },
+
+  /**
+   * Opening the long transcript (`LONG_TURNS`, `LONG_QUERY`): a click on the Apex's row to the first task after the
+   * frame that paints its turns, with React's commits, the script, style and layout time to that frame and the long
+   * tasks in the two seconds after; then, settled, the JS heap after a collection, the DOM's nodes and the bytes of
+   * text the transcript's rows hold.
+   */
+  async transcript() {
+    const runs = []
+    for (let run = 0; run < Math.min(settings.runs, 3); run += 1) {
+      const desk = await open(`&app=apex&turns=${LONG_TURNS}${LONG_QUERY}`, { ready: false })
+      await desk.until(`[...document.querySelectorAll('${ROWS}')].some((row) => row.innerText.includes('Mobile polish'))`, "the Apex's row")
+      await desk.settled()
+      await wait(1_500)
+      await desk.evaluate("window.__tasks = []; new PerformanceObserver((list) => { for (const e of list.getEntries()) window.__tasks.push({ at: e.startTime, ms: e.duration }) }).observe({ type: 'longtask' }); true")
+      const before = await desk.metrics()
+      const opening = (run === 0 ? (go) => desk.profiled("transcript-open", go) : (go) => go())
+      const opened = await opening(() => desk.evaluate(`new Promise((done) => {
+        const row = [...document.querySelectorAll('${ROWS}')].find((row) => row.innerText.includes('Mobile polish'))
+        const commits = window.__perf.commits
+        const start = performance.now()
+        row.click()
+        const look = () => {
+          if (document.querySelector('[data-live-conversation$=ead] [data-exchange]')) {
+            const channel = new MessageChannel(); channel.port1.onmessage = () => done({ start, ms: performance.now() - start, commits: window.__perf.commits - commits }); channel.port2.postMessage(0)
+            return
+          }
+          if (performance.now() - start > 30000) return done({ start, ms: -1, commits: window.__perf.commits - commits })
+          requestAnimationFrame(look)
+        }
+        requestAnimationFrame(look)
+      })`))
+      const painted = await desk.metrics()
+      await wait(2_000)
+      await desk.send("HeapProfiler.enable")
+      await desk.send("HeapProfiler.collectGarbage")
+      const heap = await desk.send("Runtime.getHeapUsage")
+      const read = await desk.evaluate(`(() => {
+        const pane = document.querySelector('[data-live-conversation$=ead]')
+        const tasks = window.__tasks.filter((task) => task.at >= ${opened.start})
+        return { nodes: document.getElementsByTagName('*').length, paneNodes: pane ? pane.getElementsByTagName('*').length : 0, rows: pane ? pane.querySelectorAll('[data-exchange]').length : 0, textKB: pane ? pane.textContent.length / 1024 : 0, tasks }
+      })()`)
+      await desk.close()
+      runs.push({
+        openMs: opened.ms,
+        openCommits: opened.commits,
+        openScriptMs: (painted.ScriptDuration - before.ScriptDuration) * 1000,
+        openStyleMs: (painted.RecalcStyleDuration - before.RecalcStyleDuration) * 1000,
+        openLayoutMs: (painted.LayoutDuration - before.LayoutDuration) * 1000,
+        longTasks: read.tasks.length,
+        longTaskMs: sum(read.tasks.map((task) => task.ms)),
+        heapMB: heap.usedSize / 1048576,
+        domNodes: read.nodes,
+        paneNodes: read.paneNodes,
+        rowsMounted: read.rows,
+        paneTextKB: read.textKB,
+      })
+    }
+    return { turns: LONG_TURNS, query: LONG_QUERY, ...medians(runs) }
+  },
+
+  /**
+   * Opening what a working turn folds away, on the long transcript with `&heavy=1`: the heavy turn nearest the end
+   * scrolled into view, then each closed disclosure in it clicked in turn (the turn's steps, the command, the edit) and
+   * each "Show all" after: per click, the click to the first task after the frame that paints it, React's commits, and
+   * the page's DOM nodes after.
+   */
+  async expand() {
+    const runs = []
+    for (let run = 0; run < Math.min(settings.runs, 3); run += 1) {
+      const desk = await openLong()
+      // Wheeled up as a reader does: the pane follows its end while the Apex works, and a scroll set from script is put back.
+      const box = await desk.evaluate("(() => { const r = document.querySelector('[data-live-conversation$=ead] [data-transcript-viewport]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })()")
+      const HEAVY = "[...document.querySelectorAll('[data-live-conversation$=ead] [data-exchange]')].find((turn) => /Turn \\d*1: /.test(turn.textContent))"
+      let found = null
+      for (let step = 0; step < 600 && !found; step += 1) {
+        await desk.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: box.x, y: box.y, deltaX: 0, deltaY: -240 })
+        if (step % 4 === 3) found = await desk.evaluate(`(() => { const turn = ${HEAVY}; if (!turn) return null; turn.scrollIntoView({ block: 'start' }); turn.setAttribute('data-audit-expand', ''); return turn.getAttribute('data-exchange') })()`)
+        else await wait(16)
+      }
+      assert.ok(found, "a heavy turn in the transcript (run with MAKO_DESK_AUDIT_QUERY=&heavy=1)")
+      await wait(500)
+      const CLICK = (pick) => `new Promise((done) => {
+        const turn = document.querySelector('[data-audit-expand]')
+        const target = turn && (${pick})(turn)
+        if (!target) return done(null)
+        const label = target.innerText.split('\\n')[0].slice(0, 60)
+        const commits = window.__perf.commits
+        const start = performance.now()
+        target.click()
+        requestAnimationFrame(() => { const channel = new MessageChannel(); channel.port1.onmessage = () => done({ label, ms: performance.now() - start, commits: window.__perf.commits - commits, nodes: document.getElementsByTagName('*').length }); channel.port2.postMessage(0) })
+      })`
+      const clicks = []
+      for (let each = 0; each < 12; each += 1) {
+        const opened = await desk.evaluate(CLICK("(turn) => turn.querySelector('button[aria-expanded=false]')"))
+        if (!opened) break
+        clicks.push(opened)
+        await wait(400)
+      }
+      for (let each = 0; each < 6; each += 1) {
+        const shown = await desk.evaluate(CLICK("(turn) => [...turn.querySelectorAll('button')].find((button) => /^Show all/.test(button.innerText))"))
+        if (!shown) break
+        clicks.push(shown)
+        await wait(400)
+      }
+      desk.close()
+      runs.push(clicks)
+    }
+    const totals = runs.map((clicks) => ({ expandMs: sum(clicks.map((click) => click.ms)), clicks: clicks.length, slowestMs: Math.max(0, ...clicks.map((click) => click.ms)), nodesAfter: clicks.at(-1)?.nodes ?? 0 }))
+    return { ...medians(totals), first: runs[0] }
   },
 
   async surfaces() {

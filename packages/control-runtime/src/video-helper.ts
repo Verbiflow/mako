@@ -19,7 +19,8 @@ import { spawn } from "./processes.js"
  * so nothing here parses H.264.
  */
 export type VideoHelperSource =
-  | { kind: "display" }
+  /** A display: the primary one, or the one at `index` in the system's order (Windows). */
+  | { kind: "display"; index?: number }
   | { kind: "window"; windowId: number }
   /**
    * What the person shares through the ScreenCast portal (Wayland): a window, or a monitor where the portal shares no
@@ -131,7 +132,9 @@ export class VideoHelper {
           ? ["overlay", source.video]
           : source.kind === "portal"
             ? ["portal", "--types", source.types, "--restore", source.restore, ...(source.still ? ["--still", "screenshot"] : []), ...(source.cursor ? ["--cursor", source.cursor] : [])]
-            : [source.kind]),
+            : source.kind === "display" && source.index !== undefined
+              ? ["display", String(source.index)]
+              : [source.kind]),
       "--fps", String(options.fps),
       ...(options.bitrate ? ["--bitrate", String(Math.round(options.bitrate))] : []),
       ...(options.box ? ["--box", `${options.box.width}x${options.box.height}`] : []),
@@ -282,6 +285,55 @@ export class VideoHelper {
     const quiet = this.#ended || this.#closing
     this.#ended = true
     if (!quiet) this.#events.ended(reason)
+  }
+}
+
+/**
+ * The helper's input mode (Windows): a remote viewer's pointer and keys, each batch already in the helper's format
+ * (`windowsInputBatch` in the host), sent as the system's own input to a display or a window. One process for a
+ * viewer's whole watch, so an event costs a pipe write.
+ */
+export class InputHelper {
+  readonly #child: ChildProcessWithoutNullStreams
+  #tail = ""
+  #ended = false
+
+  constructor(executable: string, target: { kind: "display"; index?: number } | { kind: "window"; windowId: number }, ended: (reason: string) => void) {
+    const args = ["input", target.kind, ...(target.kind === "window" ? [String(target.windowId)] : target.index !== undefined ? [String(target.index)] : [])]
+    const [file, prefix] = /\.[cm]?js$/.test(executable) ? [process.execPath, [executable]] : [executable, []]
+    this.#child = spawn(file, [...prefix, ...args], { stdio: ["pipe", "pipe", "pipe"], windowsHide: true })
+    this.#child.stdout.resume()
+    this.#child.stderr.on("data", (chunk: Buffer) => {
+      this.#tail = (this.#tail + chunk.toString()).slice(-4096)
+    })
+    this.#child.stdin.on("error", () => {})
+    const end = (reason: string) => {
+      if (this.#ended) return
+      this.#ended = true
+      ended(reason)
+    }
+    this.#child.on("error", (error) => end(`The input helper couldn't start: ${error.message}`))
+    this.#child.once("close", (code, signal) => end(/^ended: (.+)$/m.exec(this.#tail)?.[1] ?? `The input helper exited (${code ?? signal})`))
+  }
+
+  /** What the helper said on stderr, such as Windows refusing input to an elevated window. */
+  get said(): string {
+    return this.#tail.trim()
+  }
+
+  /** One batch of events; false once the helper has ended. */
+  send(batch: Uint8Array): boolean {
+    if (this.#ended || !batch.byteLength) return !this.#ended
+    const header = Buffer.alloc(5)
+    header.writeUInt8("I".charCodeAt(0), 0)
+    header.writeUInt32BE(batch.byteLength, 1)
+    this.#child.stdin.write(Buffer.concat([header, batch]))
+    return true
+  }
+
+  close(): void {
+    this.#ended = true
+    this.#child.stdin.end()
   }
 }
 

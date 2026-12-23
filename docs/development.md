@@ -123,6 +123,9 @@ It is fast because it waits for nothing a host doesn't need to run:
   sessions on 2026-12-22.
 - **Vite's prebundled dependencies are kept** between runs, and the page's modules are transformed while the host
   starts.
+- **The page is one bundle** (Vite's `experimental.bundledDev`), not ~1,130 modules each asked for on its own: a
+  browser with nothing cached drew the rail 0.6 s after asking for the page instead of 1.5 to 2.5 s. Edits still
+  arrive as hot updates. `--unbundled-page` serves the modules one by one.
 
 `npm run bench:dev-loop` measures it: from the command to a usable host, and real edits to host sources from the
 save to the restarted host answering (`-- --desk` for the desk, drawn in headless Chromium). On 2026-12-22, on an
@@ -170,7 +173,10 @@ provider processes and journals; closing every client or stopping Vite does not
 terminate agents. Open Vite's URL without `?mock` for normal UI verification.
 Opening a thread does not start an agent; sending a prompt does. `MAKO_PROFILE`
 or `--sandbox` explicitly selects another separate host. Never silently create a
-second host when attachment fails.
+second host when attachment fails. Only the installed app, `dev` and a fixture desk
+share the person's `~/.mako` (`userRootFor`); a `--sandbox` desk or any other named
+profile keeps its Threads, ledger, secrets and settings in its own data root, so a
+proof or a check run on one leaves nothing in the person's.
 
 To look at the interface without being able to change anything, run
 `npm run desk:fixture`. It serves a web page on a `fixture-<checkout>` profile,
@@ -189,8 +195,14 @@ throws `ReadOnlyStoreError`. While a writer has a database open it is read
 `mode=ro&readonly_shm=1`, so the main file and `-shm` are held read-only and
 commits stay visible; SQLite always opens `-wal` read-write but this
 connection never writes it. With no writer it is read `immutable` and
-reopened once the file changes. A plain `--sandbox`
-or `dev` desk changes real conversations and settings.
+reopened once the file changes. A `dev` desk changes real conversations and
+settings. `npm run test:person-stores` holds that a fixture desk, a `--sandbox`
+desk and a proof's profile leave the person's `~/.mako` byte for byte as it was,
+in a scratch home that `MAKO_PERSON_HOME` makes stand for the person's. In any
+other home a test or proof made, every profile shares that home's `~/.mako`, as a
+proof of the sync reader needs; packaging's startup check
+(`scripts/test-packaged-startup.mjs`) fails if its run left a row in the person's
+session ledger.
 
 ### Chromium-only APIs
 

@@ -10,8 +10,8 @@
 //   npm run attribution -- files <thread id> <spelling>... [--as-of <time>] [--cwd <folder>]
 //   npm run attribution -- history <thread id> [--out <file>]
 //
-// The journal is the device's shared one, in the user root every host of
-// `MAKO_PROFILE` shares (`~/.mako`; an isolated data root is its own);
+// The journal is the device's shared one, in the user root the installed app
+// and `dev` share (`~/.mako`; a sandbox's, a proof's or a test's root is its own);
 // `--data-root` or `--journal` point elsewhere. Paths, authors and timings only: a line's
 // text is printed for `why`, as `git blame` would.
 import { existsSync, realpathSync, statSync, writeFileSync } from "node:fs"

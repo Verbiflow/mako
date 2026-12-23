@@ -1,7 +1,7 @@
 import { WireError } from "./wire-error.js"
 
 /**
- * A device's ports, reached by another of the person's devices over a direct route (`direct-routes.ts`): how a Mac's
+ * A device's ports, reached by another of the person's devices over a direct route (`direct-routes.ts`): how a
  * desk opens a web app a Thread serves on the person's other computer, WebSockets included, at the speed of their own
  * network. Each TCP connection the desk makes to its local stand-in for the app becomes a stream on one WebSocket to
  * the device's direct listener, at `portTunnelPath`, and the device connects that stream to the port on its own

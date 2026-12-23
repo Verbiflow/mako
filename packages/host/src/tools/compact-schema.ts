@@ -13,11 +13,25 @@ const EmptyObject = z.lazy(() => z.strictObject({}))
 const Text = z.string()
 
 /**
+ * The patterns zod writes beside a `format` that already says them: a UUID's, and an RFC 3339 date-time's with its
+ * offset (`z.iso.datetime({ offset: true })`), some 130 tokens each and 670 over a Fin's listing. Only these exact
+ * patterns go: one that says more than its format (a date-time that must end in `Z`) stays.
+ */
+const saidByFormat = (format: JsonSchema | undefined, pattern: JsonSchema): boolean =>
+  (format === "uuid" && pattern === z.regexes.uuid().source) ||
+  (format === "date-time" && pattern === z.regexes.datetime({ offset: true }).source)
+
+/** A bound zod writes on every integer (`z.int()`), which bounds nothing a JSON number can safely say. */
+const safeIntegerBound = (key: string, value: JsonSchema): boolean =>
+  (key === "maximum" && value === Number.MAX_SAFE_INTEGER) || (key === "minimum" && value === Number.MIN_SAFE_INTEGER)
+
+/**
  * A tool's input schema as an agent's context pays for it, said in fewer tokens and meaning the same: no `$schema`
  * (no harness reads it; 697 tokens over the `mako` server), a union of literals as one `enum` (zod writes each as
- * `{type, const}` in an `anyOf`; 840 tokens), and no `additionalProperties: {}` or a field's `properties: {}` (a
- * tool's own stays: some clients want it), which allow what leaving them out allows. Plain JSON Schema that Claude
- * Code, Codex, Cursor, Grok, OpenCode and Devin all take.
+ * `{type, const}` in an `anyOf`; 840 tokens), no `additionalProperties: {}` or a field's `properties: {}` (a
+ * tool's own stays: some clients want it), which allow what leaving them out allows, no pattern its format already
+ * says (`saidByFormat`) and no safe-integer bound (`safeIntegerBound`). Plain JSON Schema that Claude Code, Codex,
+ * Cursor, Grok, OpenCode and Devin all take. Calls are still checked against the registered schemas.
  */
 export function compactSchema(schema: JsonSchema, root = true, fieldWords = true): JsonSchema {
   if (Array.isArray(schema)) return schema.map((each) => compactSchema(each, false, fieldWords))
@@ -29,6 +43,8 @@ export function compactSchema(schema: JsonSchema, root = true, fieldWords = true
     if (key === "additionalProperties" && EmptyObject.safeParse(value).success) continue
     if (!root && key === "properties" && object.data.type === "object" && EmptyObject.safeParse(value).success) continue
     if (!fieldWords && !root && key === "description" && Text.safeParse(value).success) continue
+    if (key === "pattern" && saidByFormat(object.data.format, value)) continue
+    if (safeIntegerBound(key, value)) continue
     const literals = key === "anyOf" ? literalUnion(value) : undefined
     if (literals) {
       if (literals.type !== undefined) compact.type = literals.type
@@ -68,8 +84,23 @@ function literalUnion(anyOf: JsonSchema): { type?: string; values: JsonSchema[] 
   return { ...(type !== undefined && { type }), values: branches.data.map((branch) => branch.const) }
 }
 
+const ForbiddenTask = z.lazy(() => z.strictObject({ taskSupport: z.literal("forbidden") }))
+
+/**
+ * What MCP's `ToolAnnotations` says a hint is when a tool leaves it out: not read-only, destructive, not idempotent,
+ * and open to the world. A hint equal to it says nothing more (about 360 tokens over a listing); one that differs,
+ * such as `readOnlyHint: true`, which Claude Code and Mako read for approvals, stays.
+ */
+const DEFAULT_HINTS: ReadonlyMap<string, boolean> = new Map([["readOnlyHint", false], ["destructiveHint", true], ["idempotentHint", false], ["openWorldHint", true]])
+
+/** A tool's annotations without the hints that equal their defaults (`DEFAULT_HINTS`), or none when nothing is left. */
+function saidHints(annotations: Readonly<Record<string, z.core.util.JSONType>>): Record<string, z.core.util.JSONType> | undefined {
+  const said = Object.entries(annotations).filter(([hint, value]) => DEFAULT_HINTS.get(hint) !== value)
+  return said.length ? Object.fromEntries(said) : undefined
+}
+
 /** A tools/list result, each tool's input schema read as JSON; the rest of each tool passes through as it is. */
-const ListedTools = z.lazy(() => z.looseObject({ tools: z.array(z.looseObject({ inputSchema: z.json() })) }))
+const ListedTools = z.lazy(() => z.looseObject({ tools: z.array(z.looseObject({ inputSchema: z.json(), annotations: z.record(z.string(), z.json()).optional() })) }))
 
 /**
  * Lists `server`'s tools with compact input schemas (`compactSchema`). Call before registering any tool: the server
@@ -85,7 +116,16 @@ export function compactToolLists(server: McpServer, options: { fieldWords?: bool
       const result = await handler(request, extra)
       const listed = request.method === "tools/list" ? ListedTools.safeParse(result) : undefined
       if (!listed?.success) return result
-      return Object.assign(result, { tools: listed.data.tools.map((tool) => ({ ...tool, inputSchema: compactSchema(tool.inputSchema, true, options.fieldWords !== false) })) })
+      return Object.assign(result, { tools: listed.data.tools.map(({ execution, annotations, ...tool }) => {
+        const hints = annotations && saidHints(annotations)
+        return {
+          ...tool,
+          ...hints && { annotations: hints },
+          // What leaving it out says (MCP's `ToolExecution`): the SDK writes it on every tool, 420 tokens over a listing.
+          ...!ForbiddenTask.safeParse(execution).success && { execution },
+          inputSchema: compactSchema(tool.inputSchema, true, options.fieldWords !== false),
+        }
+      }) })
     })
   return server
 }

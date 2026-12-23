@@ -154,6 +154,18 @@ export class MakoLogState {
     this.seen = undefined
   }
 
+  /**
+   * `after` took `before`'s place in the facts, the same item read another way (a paged request): this state holds
+   * `after` instead, and a later commit passes it by as it would have `before`.
+   */
+  replaced(kind: string, before: Fact, after: Fact): void {
+    const key = this.keys.get(before)
+    const items = this.lists.get(kind)
+    if (key === undefined || items?.get(key) !== before) return
+    items.set(key, after)
+    this.keys.set(after, key)
+  }
+
   /** The facts, as the log's JSON. */
   facts(): FoldedFacts {
     const facts: FoldedFacts = {
@@ -227,14 +239,20 @@ export class MakoLogState {
     const items = this.lists.get(list.kind)!
     const events: MakoLogEvent[] = []
     const order: string[] = []
+    // Whether each item is where the state has its key: then nothing went and nothing moved, which most commits of a
+    // Thread with thousands of requests are, and they're passed by without a set and a copy of every key.
+    let inPlace = items.size === next.length
+    const kept = items.keys()
     for (const item of next) {
       const known = this.keys.get(item)
       if (known !== undefined && items.get(known) === item) {
         order.push(known)
+        if (inPlace && kept.next().value !== known) inPlace = false
         continue
       }
       const key = list.key(item)
       order.push(key)
+      if (inPlace && kept.next().value !== key) inPlace = false
       const before = items.get(key)
       items.set(key, item)
       this.keys.set(item, key)
@@ -248,6 +266,7 @@ export class MakoLogState {
       const reached = state !== undefined && state !== list.state?.(before)
       events.push({ kind: `${list.kind}.${reached ? state : "changed"}`, value: { key, ...change } })
     }
+    if (inPlace && items.size === order.length) return events
     const present = new Set(order)
     for (const key of items.keys())
       if (!present.has(key)) {

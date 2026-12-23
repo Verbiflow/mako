@@ -1537,6 +1537,32 @@ export class LiveJournal implements Sleeper {
     return { at, changed, exact }
   }
 
+  /**
+   * Pages the requests of `requests[from, to)` that `pages` names in place, as `pageBlocks`
+   * does, each read back from its row in `requests`: the caller holds that
+   * this journal's last commit wrote them as they are. The Mako log's state
+   * holds the paged ones from then on, so the warm ones can go.
+   */
+  pageRequests(requests: LiveRequest[], from: number, to: number, until: number, pages: (request: LiveRequest) => boolean, inlineChars?: number) {
+    let changed = false
+    let at = from
+    for (; at < to && performance.now() < until; at++) {
+      const request = requests[at]
+      if (!pages(request)) continue
+      const paged = this.pager.pageRequest(request, inlineChars)
+      if (paged === request) continue
+      requests[at] = paged
+      this.log?.replaced("request", request, paged)
+      changed = true
+    }
+    return { at, changed }
+  }
+
+  /** Lets go of the rows its paged entries read back since the sweep last asked (`EntryPager.forgetReads`). */
+  forgetReads(): void {
+    this.pager.forgetReads()
+  }
+
   /** How many entries this journal paged are still in memory somewhere: what a closed journal waits on before its rows written ahead go. */
   pagedCount(): number {
     return this.pager.pagedCount()
@@ -1848,23 +1874,40 @@ export class LiveJournal implements Sleeper {
           if (index >= blocks.length) counts.set(index, 0)
       }
       if (requests !== previous?.requests) {
-        const oldRequests = new Map(
-          previous?.requests.map((request) => [request.id, request])
-        )
-        const upsertRequest = this.db.prepare(
-          "INSERT INTO requests VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET value=excluded.value"
-        )
-        for (const request of requests)
-          if (request !== oldRequests.get(request.id))
-            upsertRequest.run(request.id, requestRow(request))
-        const kept = new Set(requests.map((request) => request.id))
-        if (!previous || previous.requests.some((request) => !kept.has(request.id)))
-          this.db.prepare("DELETE FROM requests WHERE id NOT IN (SELECT value FROM json_each(?))").run(JSON.stringify([...kept]))
-        if (this.ordered || !appendedTo(previous?.requests, requests)) {
-          this.db.prepare("INSERT OR REPLACE INTO request_order VALUES (1, ?)").run(JSON.stringify(requests.map((request) => request.id)))
+        // Most commits change a request or two where it is: the two lists are walked side by side, and a request is
+        // looked up by its ID only where they part. Built for every commit, the map, the set and the order's JSON of
+        // a Thread's 4,000 requests made 1.5 MB of garbage and 4 to 34 ms a change.
+        const before = previous?.requests ?? []
+        let byId: Map<string, LiveRequest> | undefined
+        // Whether `before` is where it was at the start of `requests`: nothing moved or went.
+        let aligned = before.length <= requests.length
+        const upsertRequest = this.kept("INSERT INTO requests VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET value=excluded.value")
+        for (let index = 0; index < requests.length; index++) {
+          const request = requests[index]
+          const was = before[index]
+          if (was === request) continue
+          if (was !== undefined && was.id !== request.id) {
+            aligned = false
+            byId ??= new Map(before.map((old) => [old.id, old]))
+            if (byId.get(request.id) === request) continue
+          } else if (was === undefined && byId?.get(request.id) === request) continue
+          this.pager.detachRequest(request.id, request)
+          upsertRequest.run(request.id, requestRow(request))
+        }
+        if (!previous || !aligned) {
+          const kept = new Set(requests.map((request) => request.id))
+          if (!previous || before.some((request) => !kept.has(request.id))) {
+            this.pager.detachRequestsBut(kept)
+            this.db.prepare("DELETE FROM requests WHERE id NOT IN (SELECT value FROM json_each(?))").run(JSON.stringify([...kept]))
+          }
+        }
+        // The kept order changes only when a request came, moved or went: one changed where it is leaves it as it was.
+        const sameOrder = previous !== undefined && aligned && before.length === requests.length
+        if (!sameOrder && (this.ordered || !appendedTo(previous?.requests, requests))) {
+          this.kept("INSERT OR REPLACE INTO request_order VALUES (1, ?)").run(JSON.stringify(requests.map((request) => request.id)))
           this.ordered = true
         }
-        this.db.prepare("INSERT OR REPLACE INTO prompted VALUES (1, ?, ?)").run(personPromptedAt(requests) ?? null, requests.length)
+        this.kept("INSERT OR REPLACE INTO prompted VALUES (1, ?, ?)").run(personPromptedAt(requests) ?? null, requests.length)
       }
       // Each is kept as it ends and never changes.
       if (harnessTurns !== previous?.harnessTurns && harnessTurns?.length) {
@@ -2264,14 +2307,24 @@ function journalRows(connection: () => DatabaseSync, appends: () => ReadonlyMap<
   let on: DatabaseSync | undefined
   let base: ReturnType<DatabaseSync["prepare"]> | undefined
   let block: ReturnType<DatabaseSync["prepare"]> | undefined
+  let request: ReturnType<DatabaseSync["prepare"]> | undefined
   return {
+    readRequest(id: string): string | undefined {
+      const db = connection()
+      if (db !== on) {
+        on = db
+        base = block = request = undefined
+      }
+      request ??= db.prepare("SELECT value FROM requests WHERE id=?")
+      return RowSchema.safeParse(request.get(id)).data?.value
+    },
     read(table: PagedTable, row: number): string | undefined {
       // Asked for at each read: a journal whose streamed rows are still with its writer waits for them first, and one
       // whose connection closed at rest opens another, which the statements are prepared on again.
       const db = connection()
       if (db !== on) {
         on = db
-        base = block = undefined
+        base = block = request = undefined
       }
       if (table === "base") {
         base ??= db.prepare("SELECT value FROM base_entries WHERE id=?")
@@ -2293,19 +2346,21 @@ function journalRows(connection: () => DatabaseSync, appends: () => ReadonlyMap<
 /** A closed journal's rows, for the entries paged from them, through a read-only connection opened on the first read. */
 function readOnlyRows(path: string): PagedRows {
   let open: { db: DatabaseSync; rows: PagedRows } | undefined
-  return {
-    read(table, row) {
-      if (!open) {
-        const db = new DatabaseSync(path, { readOnly: true })
-        const counts = new Map<number, number>()
-        for (const value of db.prepare("SELECT block_id, count(*) AS count FROM block_appends GROUP BY block_id").all()) {
-          const counted = AppendCountSchema.parse(value)
-          counts.set(counted.block_id, counted.count)
-        }
-        open = { db, rows: journalRows(() => db, () => counts) }
+  const rows = (): PagedRows => {
+    if (!open) {
+      const db = new DatabaseSync(path, { readOnly: true })
+      const counts = new Map<number, number>()
+      for (const value of db.prepare("SELECT block_id, count(*) AS count FROM block_appends GROUP BY block_id").all()) {
+        const counted = AppendCountSchema.parse(value)
+        counts.set(counted.block_id, counted.count)
       }
-      return open.rows.read(table, row)
-    },
+      open = { db, rows: journalRows(() => db, () => counts) }
+    }
+    return open.rows
+  }
+  return {
+    read: (table, row) => rows().read(table, row),
+    readRequest: (id) => rows().readRequest(id),
     close() {
       open?.db.close()
       open = undefined

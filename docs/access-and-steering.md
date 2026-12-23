@@ -1492,7 +1492,7 @@ They're versioned apart from the live form, so a batch's fields can change witho
 `@mako/protocol/digest-line`), its first paragraph; its Apex's digest carries it whole. `test:run-events` walks every harness's kept captures through decode, the live form and the
 projection against golden fixtures, with a lead of two Fins.
 
-A host's own windows hear rosters as what changed, form 3 (`ROSTER_LIVE_FORM`): the entries new or changed, those gone and a seal over the resulting roster, every field in order. The writer falls back to a whole roster when a patch costs more or cannot preserve order. A window applies it only against the preceding revision in the same host start; a failed seal or missing base follows the existing guarded snapshot recovery (`receiveLive`, `hydrateLive`, `readLive`), including for listed Sessions. There is no separate roster revision or read history. Other readers keep hearing rosters whole (`LiveForm` stays 2). `test:roster-delta` checks the contract, real renderer recovery and generated lifecycles.
+A host's own windows hear rosters as what changed, form 3 (`ROSTER_LIVE_FORM`): the entries new or changed, those gone and a seal over the resulting roster, every field in order. The writer falls back to a whole roster when a patch costs more or cannot preserve order. A window applies it only against the preceding revision in the same host start; a failed seal or missing base follows the existing guarded snapshot recovery (`receiveLive`, `hydrateLive`, `readLive`), including for listed Sessions. There is no separate roster revision or read history. Another host of the account hears them so over a direct route (`DIRECT_LIVE_FORM`), when every direct watcher of the conversation says that form, and relays them to its windows as they came; an Apex whose Codex polled its background terminals sent its 72 KB roster for each poll, and sends 3.5 KB. The gateway's link keeps its own forms (`LiveForm` stays 2), an owner from before reads a host's said 3 as 2, and a reader from before says 2, so every other reader keeps hearing rosters whole. `test:roster-delta` checks the contract, real renderer recovery and generated lifecycles.
 
 One update can be followed from its owner to every device. One batch in
 `TRACE_EVERY` (25) of a conversation, and each that starts or ends a turn or
@@ -1953,9 +1953,12 @@ nothing is checked two minutes after the last ask, and with no provider warm
 the job holds no timer.
 
 Only idle providers count against the warm limit. A window's existing
-`thread-watched` lease, a gateway subscription on the served link or a direct
-reader protects the provider. A saved page and the replay tail left when the
-last reader disconnected do not. A viewer starts a provider only for an Apex
+`thread-watched` lease protects the provider, on any device: a desk or the web
+app showing a Thread focused sends it to that Thread's own host. Another device
+following the stream does not, nor does a saved page or the replay tail left
+when the last reader disconnected: a desk left open elsewhere once kept an
+Apex's CLI, and a finished Fin's, up for hours, and one writing to the Thread
+wakes it ahead anyway (`mako:live-prewarm`). A viewer starts a provider only for an Apex
 whose Fins are at work: while watched it hears their results at once, so a
 window that starts showing it wakes it ahead (`Agents.threadWatched`, through
 `expect`). A typing signal protects the current draft through the idle window,
@@ -1973,6 +1976,17 @@ Diagnostics says why each provider that isn't hibernated stays up
 (`ProviderResidencyEntry.hold`): an active one's work, a resting one's first
 hold in the order below, or `idle` with when its window ends, and it counts the
 protected ones by hold (`test:warm-wakes` checks the holds it reads).
+
+A session that failed out of its turn (an account that signed out, a provider
+error) rests as a ready one does: it hibernates on its idle window and keeps
+its failure to show, and its next message, Retry or sign-in wakes it
+(`atRest`). Read as a running turn, one such CLI stayed up for a day. Every
+hold of a resting provider is looked at again once an idle window
+(`LiveHibernation.recheckHeld`): each hold's end is meant to say so, and a draft
+whose window was cleared under a hold that ended unheard once sat `composing`
+with no timer. A draft keeps its provider for that one window, and the
+composer says it again at its next key. A turn, a start or a close has its own
+end, so nothing is armed for it (`test:warm-wakes`, "resting").
 
 The host checks the queue, including messages still being admitted. A pending approval, an
 approval answer still on its way to the harness, an uncertain message
@@ -2710,7 +2724,11 @@ soonest by each commit that gives one a time (`LiveConversations.armWakes`),
 which replaced the 15 s held-wakes poll. The queue's order is the journal's:
 once a request moves from where it came (an interrupt, a Fin's resume), the
 journal keeps the order (`request_order`), so a restart or a crash reads it
-back as it was (`test:request-holds`, with a host killed by SIGKILL).
+back as it was (`test:request-holds`, with a host killed by SIGKILL). A commit writes
+only the requests it changed, walking the old list beside the new one, and
+writes the order only when a request came, moved or went: on a Thread of 4,000
+requests, rewriting every ID and the order for each change made 1.5 MB of
+garbage and took 4 to 34 ms (`scripts/test-mako-log.ts` counts the order's writes).
 
 A message its harness can't take for now waits and goes again by itself,
 never as a failure (`packages/host/src/contracts/delivery-retry.ts`). On

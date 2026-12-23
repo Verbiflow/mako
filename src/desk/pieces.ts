@@ -34,6 +34,12 @@ export const cloudStartCode = chunk(() => import("@/components/composer/start-el
 
 /** Wake (`wake-piece.ts`): read sets the desk's driver, so every quiet device's surface offers it; the off panel's button. */
 export const deskWakeCode = chunk(() => import("@/desk/wake-piece").then((wake) => (wake.bindDeskWake(), wake)))
+/** The Agents panel and an Apex's Overview, the side panel's Agents tab (`builtins.tsx`). */
+export const agentsPanelCode = chunk(() => import("@/components/inspector/agents-panel"))
+/** The side panel's Setup tab: a Thread's place, its apps and their asks (`setup-panel.tsx`). */
+export const setupPageCode = chunk(() => import("@/components/setup/setup-page"))
+/** A Thread's Share panel in its popover (`share-dialog.tsx`). */
+export const sharePanelCode = chunk(() => import("@/components/share/share-panel"))
 /** Search over the conversation: its field, toggles and results (`search-view.tsx`). */
 export const searchCode = chunk(() => import("@/components/search/search-pane"))
 /** A Thread's Restore versions dialog, mounted when its menu's Restore is first chosen (`thread-actions.tsx`). */
@@ -76,6 +82,6 @@ export const backgroundWorkCode = chunk(() => import("@/components/transcript/ba
  * (`audit-desk-performance.mjs`) starts after the mark.
  */
 export function readDeskPieces(): void {
-  const pieces = [paletteCode, inboxCode, agentAsksCode, questionFormCode, openProjectCode, identityMenuCode, apexDialogCode, automationsCode, runWordsCode, agentLoadCode, applicationDialogCode, reviewPickerCode, cloudMachineCode, threadMovePlacesCode, backgroundWorkCode, cloudStartCode, searchCode, usageDetailsCode, restoreVersionsCode, meterBarCode, elementPickCode, branchSearchCode, deskWakeCode, ...idleChunks()]
+  const pieces = [paletteCode, inboxCode, agentAsksCode, questionFormCode, openProjectCode, identityMenuCode, apexDialogCode, automationsCode, runWordsCode, agentLoadCode, applicationDialogCode, reviewPickerCode, cloudMachineCode, threadMovePlacesCode, backgroundWorkCode, cloudStartCode, searchCode, usageDetailsCode, restoreVersionsCode, meterBarCode, elementPickCode, branchSearchCode, deskWakeCode, agentsPanelCode, setupPageCode, sharePanelCode, ...idleChunks()]
   void Promise.allSettled(pieces.map((code) => code.read())).then(() => performance.mark("mako:desk-pieces"))
 }

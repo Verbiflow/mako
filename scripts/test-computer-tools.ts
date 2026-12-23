@@ -286,6 +286,8 @@ try {
   let browserOwnerReleases = 0
   /** What each input asked the desktop before it went (`NativeDriveGate`): the window and the tool. */
   const driveAsks: unknown[] = []
+  /** How long the desktop takes to answer an ask, so a case can hold an input in its checks before it is sent. */
+  let driveAnswerMs = 0
   const control = createServer((request, response) => {
     let body = ""
     request.on("data", (chunk: Buffer) => {
@@ -303,9 +305,9 @@ try {
       // The desktop answers each input's ask with the drive's state; nobody here has paused or stopped it.
       if (request.url === "/computer-drive") {
         driveAsks.push(parsed)
-        response
+        setTimeout(() => response
           .writeHead(200, { "content-type": "application/json" })
-          .end(JSON.stringify({ ok: true, value: { state: "active" } }))
+          .end(JSON.stringify({ ok: true, value: { state: "active" } })), driveAnswerMs)
         return
       }
       if (request.url === "/browser") {
@@ -557,6 +559,16 @@ try {
     assert.equal(steppedResult.step.unchanged, 2)
     assert.equal(steppedResult.failed, "Wrong screen. The window shows:")
     assert.deepEqual(steppedResult.target, { pid: 42, window_id: 7 })
+
+    // The click waits on its checks before it is sent (the desktop's answer, here 150 ms), well past act's 10 ms
+    // settle. act's read of the window waits for the click to reach the driver: read first, it would take a new
+    // snapshot and the driver would refuse the click's token as stale.
+    driveAnswerMs = 150
+    const held = await exec(
+      client,
+      "const lines = await view({pid: 42, window_id: 7}); const step = await act('click', {element_token: lines[0].split(' ')[0]}, {settle: 10, wait: 50}); return step.action"
+    ).finally(() => { driveAnswerMs = 0 })
+    assert.ok(!held.isError, `a read during an input's checks never makes its token stale: ${JSON.stringify(held)}`)
 
     // fill returns its exact read-back view. The next action takes a token
     // from that view; Mako never guesses that an older role/label still names

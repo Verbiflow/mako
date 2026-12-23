@@ -313,6 +313,7 @@ export const AUTOMATION_DEFINITION_GUIDE = [
   "gate?: {command: exit 0 runs, 1 skips; timeoutS = 60}",
   "limits?: {overlap = skip (skip|queue), maxRunsPerDay?, timeoutMin = 60, tokenBudget?}",
   "result = report (report|pull-request|act)",
+  "address?: {service: github|linear|slack, installation, scope: repository, team or channel ID, actors: [sender IDs], apex: its Thread ID, delegates?: [Apex Thread IDs]}: takes a github issue_comment, linear comment or slack message|mention for that Apex; with it, to = apex:<apex>, thread = new, place = here, whenAway = [wait], access plan|chat|ask|deny, no gate, overlap = skip. Stable IDs only, never a credential",
   "A create turns on when the person approves it: don't propose an enable after it. startOff: true leaves it off once approved (a template, or one they turn on later).",
 ].join("\n")
 /** What a writer may leave out: every default filled on reading. */

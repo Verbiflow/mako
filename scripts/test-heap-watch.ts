@@ -1,6 +1,9 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
-import { HEAP_PRESSURE, HEAP_SAID_EVERY_MS, HeapWatch, afterCollections, heapLevel, readHeap, type HeapChange, type HeapLevel, type HeapReading } from "@mako/host/base/heap-watch"
+import { setFlagsFromString } from "node:v8"
+import { runInNewContext } from "node:vm"
+import { z } from "zod"
+import { HEAP_PRESSURE, HEAP_SAID_EVERY_MS, HeapWatch, afterCollections, afterFullCollections, heapLevel, readHeap, type HeapChange, type HeapLevel, type HeapReading } from "@mako/host/base/heap-watch"
 
 /**
  * The host's heap watch: it says once when the heap crosses a pressure line,
@@ -70,6 +73,21 @@ test("the heap is read after collections, at most once a window, never on a time
     for (let round = 0; round < 50; round += 1) kept = Array.from({ length: 20_000 }, (_, index) => ({ index }))
     await pause(20)
     assert.equal(reads, 1, "and again only once the window has passed")
+  } finally {
+    stop()
+  }
+})
+
+test("a full collection says what is live after it, and only a full one", async () => {
+  setFlagsFromString("--expose-gc")
+  const collect = z.function({ input: [], output: z.void() }).implement(runInNewContext("gc"))
+  const seen: number[] = []
+  const stop = afterFullCollections((used) => seen.push(used))
+  try {
+    collect()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    assert.equal(seen.length, 1, "each full collection is said once")
+    assert.ok(seen[0]! > 1024 * 1024 && seen[0]! <= readHeap().limit, "what it says is the heap's live size")
   } finally {
     stop()
   }

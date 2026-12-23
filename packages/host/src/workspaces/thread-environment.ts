@@ -132,7 +132,7 @@ function recipeInstructions(environment: ThreadEnvironment): string | undefined 
     names.length ? `The project's recipe also sets ${names.join(", ")} in your shell.` : undefined,
     processes.length ? `Its processes, for app_start: ${processes.join(", ")}.` : undefined,
     recipe.checks.length ? `Its checks, for app_check: ${recipe.checks.join(", ")}.` : undefined,
-    recipe.linked?.length ? `This checkout's ${recipe.linked.join(", ")} link each entry to the main checkout's, so it needed no install. An install here would write through the links into the main checkout's: before you install, add, remove or upgrade any dependency, call app_own_packages, which gives this checkout its own copy in a few seconds, then install as usual.` : undefined,
+    recipe.linked?.length ? `This checkout's ${recipe.linked.join(", ")} link each entry to an install shared with other checkouts, the one its own lockfile names, so it needed no install. An install here would write through the links into theirs: before you install, add, remove or upgrade any dependency, call app_own_packages, which gives this checkout its own copy in a few seconds, then install as usual. When its lockfile changes (a merge, a pull), the next app_start or app_check links the install that matches.` : undefined,
     recipe.shared?.length ? `This checkout's ${recipe.shared.join(", ")} ${recipe.shared.length === 1 ? "is" : "are"} linked to the main checkout's, so a write there changes it for every Thread. To change ${recipe.shared.length === 1 ? "it" : "one"} in this Thread only, first call worktree_bring with it and no link, which makes it this checkout's own.` : undefined,
   ].filter(Boolean).join(" ")
 }

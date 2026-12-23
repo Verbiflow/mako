@@ -174,7 +174,14 @@ async function main(): Promise<void> {
     try {
       const watcher = await WatcherPort.open()
       state.watcher = watcher
-      void ask({ kind: "watcher-port", at: watcher.at }, WriterBooleanSchema).then(sent => { if (!sent) watcher.close() }, () => {})
+      // The host keeps a child for this port only while a watch is on it: an idle host keeps none.
+      watcher.onWanted(wanted => {
+        void ask({ kind: "watcher-port", at: wanted ? watcher.at : null }, WriterBooleanSchema).then(sent => {
+          if (sent || !wanted || state.watcher !== watcher) return
+          state.watcher = undefined
+          watcher.refused()
+        }, () => {})
+      })
     } catch (error) {
       hostLog("attribution", "the writer couldn't listen for the watcher; its watches go through the host", { error: error instanceof Error ? error.message : String(error) })
     }

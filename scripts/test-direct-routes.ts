@@ -25,13 +25,14 @@ import {
   type ClientSessionOverSockets,
   type EventFrame,
   type LiveForm,
+  type WindowLiveForm,
   type MessageSocket,
   type Operation,
   type Reply,
   type Subscription,
 } from "@mako/protocol"
 import { ConnectionKeysSchema, ConnectionTokenError, verifyConnectionToken } from "@mako/protocol/connection-token"
-import { DIRECT_SEQ_BASE, directRoutedSession, type DirectRoute, type DirectRoutes } from "@mako/protocol/direct-routes"
+import { DIRECT_LIVE_FORM, DIRECT_SEQ_BASE, directRoutedSession, type DirectRoute, type DirectRoutes } from "@mako/protocol/direct-routes"
 import { readStreamNotice } from "@mako/protocol/live-tail"
 import { certificateFingerprint } from "@mako/host/transport/direct-cert"
 import { DirectWatchers } from "@mako/host/transport/direct-server"
@@ -112,7 +113,20 @@ const hostOptions: ConstructorParameters<typeof DirectRoutesHost>[0] = {
   tailscale: (args) => tailscale(args),
   addresses: () => ["127.0.0.1"],
   webSockets: () => import("ws"),
+  media: {
+    // A device's own stream (a screen): three messages, then whatever the test does with it.
+    watch: (stream, request, sender, device) => {
+      watched.push({ stream, request: request.text, device })
+      for (const word of ["one", "two", "three"]) sender.send(new TextEncoder().encode(word))
+    },
+    acked: (stream, received) => void acked.push([stream, received]),
+    unwatched: (stream) => void unwatched.push(stream),
+  },
 }
+/** What the device's own media handler was told. */
+const watched: Array<{ stream: string; request: string; device: string }> = []
+const acked: Array<[string, number]> = []
+const unwatched: string[] = []
 let addresses = ["127.0.0.1"], changes = 0
 const host = new DirectRoutesHost({ ...hostOptions, addresses: () => addresses, addressesChanged: () => { changes += 1 } })
 after(async () => {
@@ -328,13 +342,43 @@ test("direct watchers get an update in the compact form only while every one of 
   watchers.close()
 })
 
+test("another host watching directly hears a roster as what changed, while every watcher reads that form", () => {
+  const got: Array<[string, string]> = []
+  const forms = new Map<string, WindowLiveForm>([["mac", DIRECT_LIVE_FORM], ["phone", COMPACT_LIVE_FORM]])
+  const watchers = new DirectWatchers<string>(runtimeId, (watcher, frame) => void (frame.type === "event" && got.push([watcher, frame.event.event.text])), (watcher) => forms.get(watcher) ?? WHOLE_LIVE_FORM, () => 1_000)
+  watchers.watch("c", "mac", 0)
+  watchers.live("c", "whole 1", { n: 1, compact: "compact 1", rostered: "rostered 1" })
+  watchers.live("c", "whole 2", { n: 2, compact: "compact 2" })
+  watchers.watch("c", "phone", 0)
+  watchers.live("c", "whole 3", { n: 3, compact: "compact 3", rostered: "rostered 3" })
+  assert.deepEqual(got, [["mac", "rostered 1"], ["mac", "compact 2"], ["mac", "compact 3"], ["phone", "compact 3"]])
+  watchers.close()
+})
+
+test("a watcher back after its link dropped picks up the compact updates it missed, rather than reading again", () => {
+  const got: string[] = []
+  const watchers = new DirectWatchers<string>(runtimeId, (_, frame) => void (frame.type === "event" && got.push(frame.event.event.text)), () => DIRECT_LIVE_FORM, () => 1_000)
+  const [head] = watchers.watch("c", "mac", 0)
+  assert.ok(head?.type === "event")
+  const seen = head.event.seq
+  watchers.unwatch("c", "mac")
+  watchers.watch("c", "other", 0)
+  watchers.live("c", "whole 1", { n: 1, compact: "compact 1" })
+  watchers.live("c", "whole 2", { n: 2, compact: "compact 2", rostered: "rostered 2" })
+  const back = watchers.watch("c", "mac", seen).flatMap((frame) => frame.type === "event" ? [frame.event.event.text] : [])
+  assert.deepEqual(back.slice(1), ["compact 1", "rostered 2"], "the updates it missed, in the forms they went in")
+  assert.ok(!back[0]?.includes("reread"), "after the head notice, not the notice to read again")
+  watchers.close()
+})
+
 test("the Session publisher sends a conversation watched only directly to its direct watchers", () => {
-  const live: Array<{ conversation: string; n: number }> = []
+  const live: Array<{ conversation: string; n: number; rostered?: string }> = []
   const publisher = new SessionPublisher({ rows: () => [], schedule: () => undefined })
-  publisher.direct({ watches: (conversation) => conversation === "c-direct", live: (conversation, _text, { n }) => live.push({ conversation, n }), ephemeral: () => undefined })
-  publisher.event("event", { type: "live-batch", conversation: "c-direct", payload: "{\"id\":\"c-direct\"}" })
+  publisher.direct({ watches: (conversation) => conversation === "c-direct", live: (conversation, _text, { n, rostered }) => live.push({ conversation, n, ...(rostered && { rostered }) }), ephemeral: () => undefined })
+  publisher.event("event", { type: "live-batch", conversation: "c-direct", payload: "{\"id\":\"c-direct\"}", rostered: "{\"id\":\"c-direct\",\"rosterPatch\":{}}" })
   publisher.event("event", { type: "live-batch", conversation: "c-other", payload: "{\"id\":\"c-other\"}" })
   assert.deepEqual(live.map((each) => each.conversation), ["c-direct"])
+  assert.equal(live[0]?.rostered, "{\"id\":\"c-direct\",\"rosterPatch\":{}}", "with its roster's form, for another host to read")
   publisher.direct(undefined)
   publisher.event("event", { type: "live-batch", conversation: "c-direct", payload: "{\"id\":\"c-direct\"}" })
   assert.equal(live.length, 1)
@@ -359,6 +403,7 @@ function standInGateway(routes: () => DirectRoutes | { runtimeId: string; routes
       return { next: (ms) => inbox.next(ms), close: () => inbox.close() }
     },
     watch: () => { throw new Error("no media here") },
+    watchRuntime: () => { throw new Error("the gateway relays no device's own media") },
     ssh: () => { throw new Error("no ssh here") },
     close: () => undefined,
     wake: () => undefined,
@@ -629,3 +674,91 @@ async function until(check: () => boolean, what: string, ms = 5_000): Promise<vo
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`)
 }
 
+
+test("a device's own media goes directly, to the device that asked, and a watch with no direct route ends unavailable", bounded, async () => {
+  const gateway = standInGateway(() => host.routes())
+  const routed = directRoutedSession(gateway.session, {
+    learn: async () => host.routes(),
+    usable: (route) => route.cert !== undefined,
+    open: (route) => connect(route, clientsPath, token(phone)),
+    session: { credential: { token: async () => token(phone), renewInMs: () => 60_000 } },
+    retryMs: [200],
+  })
+  const watchRuntime = routed.watchRuntime
+  assert.ok(watchRuntime, "a routed session watches a device's own media")
+  // Before any route is known it ends at once, rather than waiting on a gateway that won't carry it.
+  const early = watchRuntime({ runtimeId: "d-elsewhere", stream: "screen-one", request: Payload.of({ show: "display" }) })
+  const ended = await early.next(2_000)
+  assert.equal(ended.kind, "ended")
+  assert.equal(ended.kind === "ended" && ended.problem?.type, "urn:mako:problem:unavailable")
+  // A call on the runtime finds its route; then the watch is the device's, over the listener.
+  await routed.call({ v: PROTOCOL_VERSION, id: randomUUID(), op: "host.boot", target: { kind: "runtime", runtimeId }, correlationId: randomUUID(), actor: { kind: "client", client: "desktop", deviceId: phone }, attempt: 1, input: Payload.encoded("{\"args\":[]}") })
+  await until(() => routed.routeOf(runtimeId)?.via === "direct", "the direct route taken")
+  const watch = watchRuntime({ runtimeId, stream: "screen-one", request: Payload.of({ show: "display" }) })
+  const words: string[] = []
+  for (let index = 0; index < 3; index++) {
+    const delivery = await watch.next(2_000)
+    assert.equal(delivery.kind, "data")
+    if (delivery.kind === "data") words.push(new TextDecoder().decode(delivery.data))
+  }
+  assert.deepEqual(words, ["one", "two", "three"])
+  const served = watched.at(-1)!
+  assert.equal(served.device, phone, "the handler hears which device watches, from its token")
+  assert.equal(JSON.parse(served.request).show, "display")
+  assert.notEqual(served.stream, "screen-one", "the device names the stream itself, not by the client's name")
+  watch.ack(11)
+  await until(() => acked.some(([stream, received]) => stream === served.stream && received === 11), "the ack reaching the handler")
+  watch.close()
+  await until(() => unwatched.includes(served.stream), "the watch ending at the handler")
+  // A connection that closes ends its watches too.
+  const again = watchRuntime({ runtimeId, stream: "screen-two", request: Payload.of({ show: "display" }) })
+  assert.equal((await again.next(2_000)).kind, "data")
+  const second = watched.at(-1)!
+  routed.close()
+  await until(() => unwatched.includes(second.stream), "the closed connection's watch ending at the handler")
+})
+
+test("a device's own media asks for routes again rather than wait out a lookup that found none", bounded, async () => {
+  const gateway = standInGateway(() => host.routes())
+  let lookups = 0
+  const routed = directRoutedSession(gateway.session, {
+    // The first lookup comes before the device has said where it listens.
+    learn: async () => (lookups++ === 0 ? { runtimeId, routes: [] } : host.routes()),
+    usable: (route) => route.cert !== undefined,
+    open: (route) => connect(route, clientsPath, token(phone)),
+    session: { credential: { token: async () => token(phone), renewInMs: () => 60_000 } },
+    retryMs: [200],
+  })
+  const first = routed.watchRuntime!({ runtimeId, stream: "screen-four", request: Payload.of({ show: "display" }) })
+  assert.equal((await first.next(2_000)).kind, "ended")
+  await until(() => { const route = routed.routeOf(runtimeId); return route?.via === "gateway" && route.why === "none" }, "no routes heard of yet")
+  const again = routed.watchRuntime!({ runtimeId, stream: "screen-four", request: Payload.of({ show: "display" }) })
+  assert.equal((await again.next(2_000)).kind, "ended")
+  await until(() => routed.routeOf(runtimeId)?.via === "direct", "the routes asked for again and the direct one taken")
+  const watch = routed.watchRuntime!({ runtimeId, stream: "screen-four", request: Payload.of({ show: "display" }) })
+  assert.equal((await watch.next(2_000)).kind, "data")
+  watch.close()
+  routed.close()
+})
+
+test("a device's own media takes its direct route even where the gateway answers sooner, which calls keep using", bounded, async () => {
+  const gateway = standInGateway(() => host.routes())
+  // The gateway answers in no time: a call has no reason to go directly.
+  const routed = directRoutedSession({ ...gateway.session, discoveryRtt: () => 0 }, {
+    learn: async () => host.routes(),
+    usable: (route) => route.cert !== undefined,
+    open: (route) => connect(route, clientsPath, token(phone)),
+    session: { credential: { token: async () => token(phone), renewInMs: () => 60_000 } },
+    retryMs: [200],
+  })
+  await routed.call({ v: PROTOCOL_VERSION, id: randomUUID(), op: "host.boot", target: { kind: "runtime", runtimeId }, correlationId: randomUUID(), actor: { kind: "client", client: "desktop", deviceId: phone }, attempt: 1, input: Payload.encoded("{\"args\":[]}") })
+  await until(() => { const route = routed.routeOf(runtimeId); return route?.via === "gateway" && route.why === "preferred" }, "the gateway kept for calls")
+  // A watch asks for the direct route: the first ends unavailable while it's found, and the next is carried on it.
+  const first = routed.watchRuntime!({ runtimeId, stream: "screen-three", request: Payload.of({ show: "display" }) })
+  assert.equal((await first.next(2_000)).kind, "ended")
+  await until(() => routed.routeOf(runtimeId)?.via === "direct", "the direct route taken for media")
+  const watch = routed.watchRuntime!({ runtimeId, stream: "screen-three", request: Payload.of({ show: "display" }) })
+  assert.equal((await watch.next(2_000)).kind, "data")
+  watch.close()
+  routed.close()
+})

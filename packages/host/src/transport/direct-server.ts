@@ -5,6 +5,7 @@ import {
   CLOSE_CODES,
   COMPACT_LIVE_FORM,
   LiveTail,
+  ROSTER_LIVE_FORM,
   PING,
   PONG,
   PROTOCOL_VERSION,
@@ -13,9 +14,10 @@ import {
   WireError,
   answerUnreadable,
   declaredEphemeral,
-  declaredLiveForm,
+  LIVE_FORM_PARAM,
   decodeClientFrame,
   encodeGatewayClientFrame,
+  encodeMediaMessage,
   offeredCredential,
   problem,
   sessionStream,
@@ -24,10 +26,14 @@ import {
   portTunnelPath,
   readersForm,
   readsLiveForm,
+  saidWindowForm,
   type GatewayClientFrame,
-  type LiveForm,
+  type MediaStreamId,
+  type WindowLiveForm,
   type Operation,
+  type Problem,
   type Reply,
+  type RuntimeMediaHandler,
 } from "@mako/protocol"
 import { ConnectionTokenError, type ConnectionPrincipal } from "@mako/protocol/connection-token"
 import { DIRECT_FRAME_BYTES, DIRECT_SEQ_BASE } from "@mako/protocol/direct-routes"
@@ -64,6 +70,8 @@ export type DirectServerOptions = {
   removed(deviceId: string): boolean
   /** Runs one of this host's calls, by operation, as the gateway's link does, once per operation ID. */
   handle(operation: Operation): Promise<Reply>
+  /** The device's own live streams, such as its screen, which only a direct connection watches; none refuses a watch. */
+  media?: RuntimeMediaHandler
   /**
    * The ports this device's Threads share, and how a stream reaches one (`port-tunnel.ts`): without it, the port
    * tunnel's path is refused as any other unknown route is.
@@ -78,10 +86,12 @@ type Connection = {
   socket: WebSocket
   principal: ConnectionPrincipal
   ephemeral: boolean
-  /** The live form its URL says it reads (`declaredLiveForm`). */
-  form: LiveForm
+  /** The live form its URL says it reads: another host's says the rosters' one (`DIRECT_LIVE_FORM`). */
+  form: WindowLiveForm
   expiry: ReturnType<typeof setTimeout> | undefined
   conversations: Set<string>
+  /** Its media streams, by the name it gave each, and the name the handler knows each by: unique across connections. */
+  media: Map<MediaStreamId, MediaStreamId>
   /** A port tunnel's connection carries its streams, and nothing else but its token's renewal. */
   tunnel?: TunnelMux
 }
@@ -156,7 +166,7 @@ export class DirectServer {
       if (principal.userId !== this.#options.account()) return refuse(403, "account-mismatch")
       if (this.#options.removed(principal.deviceId)) return refuse(403, "removed")
       this.#readings.accepted += 1
-      this.#wss.handleUpgrade(request, socket, head, (ws) => (tunnel ? this.#serveTunnel(ws, principal) : this.#serve(ws, principal, declaredEphemeral(url), declaredLiveForm(url))))
+      this.#wss.handleUpgrade(request, socket, head, (ws) => (tunnel ? this.#serveTunnel(ws, principal) : this.#serve(ws, principal, declaredEphemeral(url), saidWindowForm(url.searchParams.get(LIVE_FORM_PARAM)))))
     }, (error) => refuse(401, error instanceof ConnectionTokenError ? error.reason : "unverified"))
   }
 
@@ -183,8 +193,8 @@ export class DirectServer {
     this.#wss.close()
   }
 
-  #serve(socket: WebSocket, principal: ConnectionPrincipal, ephemeral: boolean, form: LiveForm): void {
-    const connection: Connection = { socket, principal, ephemeral, form, expiry: undefined, conversations: new Set() }
+  #serve(socket: WebSocket, principal: ConnectionPrincipal, ephemeral: boolean, form: WindowLiveForm): void {
+    const connection: Connection = { socket, principal, ephemeral, form, expiry: undefined, conversations: new Set(), media: new Map() }
     this.#connections.add(connection)
     this.#expireAt(connection)
     this.#log.info("a device connected directly", { stage: "connect", route: "direct", outcome: "ok", connections: this.#connections.size })
@@ -209,7 +219,7 @@ export class DirectServer {
       socket.send(frame, { binary: true })
       return true
     }, ports.open)
-    const connection: Connection = { socket, principal, ephemeral: true, form: COMPACT_LIVE_FORM, expiry: undefined, conversations: new Set(), tunnel }
+    const connection: Connection = { socket, principal, ephemeral: true, form: COMPACT_LIVE_FORM, expiry: undefined, conversations: new Set(), media: new Map(), tunnel }
     this.#connections.add(connection)
     this.#expireAt(connection)
     this.#watchShared()
@@ -295,12 +305,57 @@ export class DirectServer {
         return
       }
       case "media-watch":
-      case "ssh-open":
-        return this.#send(connection, { type: "media-ended", stream: frame.stream, problem: problem("unavailable", "Watched through the gateway, not a direct route", crypto.randomUUID(), "not-applied", { status: 503 }) })
-      case "media-ack":
-      case "media-unwatch":
+        return this.#watchMedia(connection, frame.stream, frame.request)
+      case "media-ack": {
+        const served = connection.media.get(frame.stream)
+        if (served) this.#options.media?.acked(served, frame.received)
         return
+      }
+      case "media-unwatch":
+        return this.#unwatchMedia(connection, frame.stream)
+      case "ssh-open":
+        return this.#send(connection, { type: "media-ended", stream: frame.stream, problem: problem("unavailable", "Opened through the gateway, not a direct route", crypto.randomUUID(), "not-applied", { status: 503 }) })
     }
+  }
+
+  /**
+   * A device's own stream (`RuntimeMediaWatchRequest`), watched by this connection, or watched again with a new request.
+   * Its messages go out as binary, in the media format, under the name the client gave it.
+   */
+  #watchMedia(connection: Connection, stream: MediaStreamId, request: Payload): void {
+    const media = this.#options.media
+    if (!media) return this.#send(connection, { type: "media-ended", stream, problem: problem("not-found", "This device serves no live stream", crypto.randomUUID(), "not-applied", { status: 404 }) })
+    let served = connection.media.get(stream)
+    if (!served) {
+      served = crypto.randomUUID().replaceAll("-", "")
+      connection.media.set(stream, served)
+    }
+    const own = served
+    const current = () => this.#connections.has(connection) && connection.media.get(stream) === own
+    media.watch(own, request, {
+      send: (data) => {
+        const socket = connection.socket
+        if (!current() || socket.readyState !== socket.OPEN) return false
+        if (socket.bufferedAmount > BUFFERED_MOST) {
+          this.#end(connection, 1013, "too slow")
+          return false
+        }
+        socket.send(encodeMediaMessage(stream, data))
+        return true
+      },
+      end: (why?: Problem) => {
+        if (!current()) return
+        connection.media.delete(stream)
+        this.#send(connection, { type: "media-ended", stream, ...(why && { problem: why }) })
+      },
+    }, connection.principal.deviceId)
+  }
+
+  #unwatchMedia(connection: Connection, stream: MediaStreamId): void {
+    const served = connection.media.get(stream)
+    if (!served) return
+    connection.media.delete(stream)
+    this.#options.media?.unwatched(served)
   }
 
   async #call(connection: Connection, operation: Operation): Promise<void> {
@@ -368,6 +423,7 @@ export class DirectServer {
       connection.tunnel.close()
     }
     for (const conversation of connection.conversations) this.watchers.unwatch(conversation, connection)
+    for (const stream of connection.media.keys()) this.#unwatchMedia(connection, stream)
     this.#log.info("a direct connection ended", { stage: "connect", route: "direct", outcome: "closed", connections: this.#connections.size })
   }
 
@@ -397,16 +453,29 @@ const STATUS_WORDS = { 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 
  * gateway and here alike.
  */
 export interface DirectSink {
-  /** A replay tail can outlive the last reader. Only an attached reader holds a provider. */
-  viewing?(conversation: string): boolean
-  onWatchChange?(listener: (conversation: string) => void): () => void
   watches(conversation: string): boolean
-  /** `compact`: the update in the compact live form, where it has one; it goes so to watchers that all read it. */
-  live(conversation: string, text: string, options: { n: number; correlationId?: string; compact?: string }): void
+  /**
+   * `compact`: the update in the compact live form, where it has one; `rostered`, in the rosters' form, where its roster
+   * goes as what changed. Each goes so to watchers that all read it.
+   */
+  live(conversation: string, text: string, options: LiveForms): void
   ephemeral(conversation: string, text: string): void
 }
 
 type Watched<W> = { tail: LiveTail; watchers: Set<W>; linger: ReturnType<typeof setTimeout> | undefined }
+
+/** An update's number on its runtime, its trace, and the forms it has besides whole. */
+type LiveForms = { n: number; correlationId?: string; compact?: string; rostered?: string }
+
+/** An update as written for its watchers, and its form when above 1. */
+type Written = { line: string; form?: WindowLiveForm }
+
+/** `text`, or the newest of its other forms that `reads`, the form every watcher reads, takes. */
+function writtenFor(text: string, forms: LiveForms, reads: WindowLiveForm): Written {
+  if (forms.rostered !== undefined && readsLiveForm(reads, ROSTER_LIVE_FORM)) return { line: forms.rostered, form: ROSTER_LIVE_FORM }
+  if (forms.compact !== undefined && readsLiveForm(reads, COMPACT_LIVE_FORM)) return { line: forms.compact, form: COMPACT_LIVE_FORM }
+  return { line: text }
+}
 
 /**
  * Each conversation watched directly: its stream numbered from `DIRECT_SEQ_BASE` up and its last updates kept, as the
@@ -419,21 +488,11 @@ export class DirectWatchers<W> implements DirectSink {
   readonly #now: () => number
   readonly #watched = new Map<string, Watched<W>>()
   readonly #deliver: (watcher: W, frame: GatewayClientFrame, ephemeral?: boolean) => void
-  readonly #formOf: (watcher: W) => LiveForm
+  readonly #formOf: (watcher: W) => WindowLiveForm
   #updates = 0
-  #changed?: (conversation: string) => void
-
-  onWatchChange(listener: (conversation: string) => void): () => void {
-    this.#changed = listener
-    for (const id of this.#watched.keys()) if (this.viewing(id)) listener(id)
-    return () => {
-      this.#changed = undefined
-      for (const id of this.#watched.keys()) if (this.viewing(id)) listener(id)
-    }
-  }
 
   /** `deliver`: where each watcher's frames go, and whether it's passing state. `formOf`: the live form a watcher reads. */
-  constructor(runtimeId: string, deliver: (watcher: W, frame: GatewayClientFrame, ephemeral?: boolean) => void, formOf: (watcher: W) => LiveForm, now: () => number = Date.now) {
+  constructor(runtimeId: string, deliver: (watcher: W, frame: GatewayClientFrame, ephemeral?: boolean) => void, formOf: (watcher: W) => WindowLiveForm, now: () => number = Date.now) {
     this.#runtimeId = runtimeId
     this.#deliver = deliver
     this.#formOf = formOf
@@ -442,10 +501,6 @@ export class DirectWatchers<W> implements DirectSink {
 
   readings() {
     return { watched: this.#watched.size, updates: this.#updates }
-  }
-
-  viewing(conversation: string): boolean {
-    return Boolean(this.#watched.get(conversation)?.watchers.size)
   }
 
   watches(conversation: string): boolean {
@@ -462,13 +517,11 @@ export class DirectWatchers<W> implements DirectSink {
     }
     clearTimeout(watched.linger)
     watched.linger = undefined
-    const first = !watched.watchers.size
     watched.watchers.add(watcher)
-    if (first) this.#changed?.(conversation)
     const stream = sessionStream(this.#runtimeId, conversation)
     const at = new Date(this.#now()).toISOString()
     const reads = this.#formOf(watcher)
-    return watched.tail.opening(after).map((kept) => {
+    return watched.tail.opening(after, reads).map((kept) => {
       const frame = frameFor({ ...kept, at: kept.at ?? at }, reads)
       return { type: "event", event: { v: PROTOCOL_VERSION, stream, seq: frame.seq, at: frame.at, ...(frame.correlationId && { correlationId: frame.correlationId }), event: Payload.encoded(frame.text) } }
     })
@@ -477,19 +530,18 @@ export class DirectWatchers<W> implements DirectSink {
   unwatch(conversation: string, watcher: W): void {
     const watched = this.#watched.get(conversation)
     if (!watched?.watchers.delete(watcher) || watched.watchers.size) return
-    this.#changed?.(conversation)
     watched.linger = setTimeout(() => {
       if (this.#watched.get(conversation) === watched && !watched.watchers.size) this.#watched.delete(conversation)
     }, LINGER_MS)
     watched.linger.unref()
   }
 
-  live(conversation: string, text: string, options: { n: number; correlationId?: string; compact?: string }): void {
+  live(conversation: string, text: string, options: LiveForms): void {
     const watched = this.#watched.get(conversation)
     if (!watched) return
-    // In the compact form when every watcher reads it, as the gateway asks its runtime; one that doesn't rereads.
-    const compact = readsLiveForm(readersForm([...watched.watchers].map(this.#formOf)).form, COMPACT_LIVE_FORM) ? options.compact : undefined
-    const kept = watched.tail.take(compact ?? text, new Date(this.#now()), { n: options.n, ...(options.correlationId && { correlationId: options.correlationId }), ...(compact !== undefined && { form: COMPACT_LIVE_FORM }) })
+    // In the newest form every watcher reads, as the gateway asks its runtime; one that comes reading an older one rereads.
+    const { line, form } = writtenFor(text, options, readersForm([...watched.watchers].map(this.#formOf)).form)
+    const kept = watched.tail.take(line, new Date(this.#now()), { n: options.n, ...(options.correlationId && { correlationId: options.correlationId }), ...(form !== undefined && { form }) })
     if (!kept) return
     this.#updates += 1
     const stream = sessionStream(this.#runtimeId, conversation)
@@ -510,7 +562,6 @@ export class DirectWatchers<W> implements DirectSink {
     for (const [id, watched] of this.#watched) {
       clearTimeout(watched.linger)
       this.#watched.delete(id)
-      if (watched.watchers.size) this.#changed?.(id)
     }
   }
 }

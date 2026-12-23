@@ -96,6 +96,26 @@ export interface MediaWatch {
   close(): void
 }
 
+/**
+ * A live stream of a device's own, not a Thread's, such as its screen: watched on the device's runtime endpoint, with
+ * the same frames and messages as a Thread's. Only a device's direct listener serves one, since the gateway relays
+ * media only for a Thread's runtime; through the gateway such a watch ends at once, unavailable.
+ */
+export type RuntimeMediaWatchRequest = {
+  runtimeId: string
+  stream: MediaStreamId
+  request: Payload
+}
+
+/** A device's own streams, as its direct listener serves them (`RuntimeMediaWatchRequest`). */
+export interface RuntimeMediaHandler {
+  /** A client of `device` watches `stream`; again for the same stream when it changes `request`. */
+  watch(stream: MediaStreamId, request: Payload, sender: MediaSender, device: string): void
+  acked(stream: MediaStreamId, received: number): void
+  /** The viewer stopped watching, left, or its connection closed: send nothing more on it. */
+  unwatched(stream: MediaStreamId): void
+}
+
 /** How a runtime sends on one stream it serves. */
 export interface MediaSender {
   /** One message of the stream; false once it ended or its link closed. Throws `MediaTooLargeError` for one over the limit. */

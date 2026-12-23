@@ -51,6 +51,7 @@ import { DeviceAccess } from "./device-access.js"
 import type { DeviceTrustParts } from "./device-trust-open.js"
 import { TransferStore } from "./device-transfer.js"
 import { findExecutable, resolveExecutable } from "../base/executable.js"
+import { NATIVE_SCREENS_ADDON } from "../base/screen-native.js"
 import { trackProviderPid, untrackProviderPid } from "../base/provider-children.js"
 import { CuaEmbedded, cuaDriverExecutable, driverExecutable } from "./cua-embedded.js"
 import { CuaDriverVersions } from "./cua-driver-version.js"
@@ -262,6 +263,9 @@ export function openControl(
     ? join(dirname(dirname(environment.appRoot)), ...(onMac() ? ["MacOS"] : []), videoHelperName())
     : join(environment.appRoot, "build", videoHelperName())
   if (existsSync(bundledVideoHelper)) process.env.MAKO_VIDEO_HELPER ??= bundledVideoHelper
+  // mako-screen's addon, which shows a screen to another device over UDP (`docs/screen-native.md`), ships beside it.
+  const bundledScreens = join(dirname(bundledVideoHelper), NATIVE_SCREENS_ADDON)
+  if (existsSync(bundledScreens)) process.env.MAKO_SCREEN_NATIVE ??= bundledScreens
   // The machine's own browser, headless (headed on the agents' desktop) in a profile of Mako's, which never becomes the person's: Chromium on Linux,
   // where a server has no person's browser to connect to; on Windows the installed Chrome or Edge, whose capture
   // extension loads over its DevTools pipe, since Chrome ignores --load-extension.

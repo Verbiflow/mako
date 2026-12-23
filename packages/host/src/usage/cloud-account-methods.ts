@@ -23,7 +23,9 @@ import type { TreeEvidence, TreeEvidenceAsk, TreeEdgeAnswer, TreeEdgeAsk, TreeNo
 import type { ApiRunBoundAnswer, ApiRunBoundAsk, ApiRunHanded, ApiRunHandedAnswer } from "@mako/protocol/device-runs"
 import type { ApexMailAnswer } from "@mako/protocol/apex-mail"
 import type { JsonValue } from "../contracts/json.js"
-import type { Advertisement, Payload } from "@mako/protocol"
+import type { Advertisement, Payload, RuntimeMediaHandler } from "@mako/protocol"
+import { declareScreenViewMethods } from "./device-screens.js"
+import type { ScreenInputEvent } from "../contracts/screen-view.js"
 import { cloudUrl, runtimeBuild } from "../base/build-identity.js"
 import { attendable, CloudAttention, macIdleSeconds } from "./cloud-attention.js"
 import type { MacBanners } from "../contracts/notice-route.js"
@@ -448,7 +450,13 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   directRoutes,
   watchNetwork,
   runLogs,
+  screenViews,
 }: {
+  /**
+   * This device's screens as the account's other devices watch them (`ScreenViews`): their video on the direct
+   * listener, and each viewer's input. None where nothing may be watched (a fixture desk, a cloud machine).
+   */
+  screenViews?: { media: RuntimeMediaHandler; input(device: string, session: string, events: readonly ScreenInputEvent[]): Promise<void> }
   /** Where this device's API run logs outlive its runtime's link and the process (`RunLogStore`); a fixture desk keeps none. */
   runLogs?: RuntimeOutbox
   /**
@@ -572,6 +580,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     ownToken: () => cloud.optionalConnectionToken(),
     handle: (operation) => directOperations.run(operation, handleDirect),
     sink: (sink) => sessions?.direct?.(sink),
+    ...(screenViews && { media: screenViews.media }),
     ports: { shared, open: loopbackOpener(async (port) => (await shared()).has(port)) },
   })
   /** Its routes follow the sign-in: on with this device's runtime, off once it's signed out or its runtime is. */
@@ -732,7 +741,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
         options.carried = directOperations
         if (media) options.media = media
         // A phone opening a Thread's website reaches it through this link, and only the ports this Mac's apps serve on.
-        options.ports = new PortRelay({ allowed: shared, signedFiles })
+        options.ports = new PortRelay({ allowed: shared, signedFiles, webSockets: () => heavy.ws.load("a WebSocket from another device to a Thread's app") })
         return serveHostThroughGateway(link, options)
       },
     },
@@ -763,6 +772,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
   })
   methods.handle("mako:cloud-sign-in-holders", () => cloud.signInHolders())
   methods.handle("mako:cloud-sign-in-take-back", (harness: string, deviceId: string) => cloud.takeSignInBack(CloudSignInHarnessSchema.parse(harness), deviceId))
+  declareScreenViewMethods(methods, cloud, () => deviceTrust?.(), screenViews)
   declareDevicePermissions(methods, cloud, () => deviceTrust?.(), async (on) =>
     SlotsSettingSchema.nullable().parse(decodeRuntimeValue(await methods.invoke("mako:machine-slots-set", [on]))))
   methods.handle("mako:cloud-device-remove", async (id: string) => {

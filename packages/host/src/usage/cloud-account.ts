@@ -148,7 +148,7 @@ import { accountEventClock, type AccountEventClock, type AccountEventCursors, ty
 import { RequestTraces } from "./request-trace.js"
 import { CloudLink, PING_MS, QUIET_HOLD_MS, type CloudLinkAttachment, type CloudLinkEnding, type CloudLinkOptions, type CloudLinkState } from "./cloud-link.js"
 import { localWords } from "@mako/protocol/computer-words"
-import { directRoutedSession, type DirectRoute, type DirectRoutedSession, type DirectRouteState } from "@mako/protocol/direct-routes"
+import { DIRECT_LIVE_FORM, directRoutedSession, type DirectRoute, type DirectRoutedSession, type DirectRouteState } from "@mako/protocol/direct-routes"
 import { Agent as HttpsAgent } from "node:https"
 import type WebSocketClient from "ws"
 import { askDirectRoutes } from "../contracts/direct-routes.js"
@@ -2733,7 +2733,7 @@ export class CloudAccounts {
 
   /**
    * A socket to another device's port tunnel (`port-tunnel.ts` in `@mako/protocol`) on the direct route its runtime is
-   * reached on now, under this Mac's connection token: undefined while it's reached only through the gateway.
+   * reached on now, under this device's connection token: undefined while it's reached only through the gateway.
    */
   async portTunnelSocket(runtimeId: string): Promise<WebSocketClient | undefined> {
     await this.#ready
@@ -2791,7 +2791,8 @@ export class CloudAccounts {
       },
       // A host trusts a device's own certificate on its local-network route, having learned it from the device.
       usable: (route) => route.kind === "tailnet" || route.cert !== undefined,
-      open: async (route, endpoint, signal) => directSocket(route, new URL(clientEndpointPath(endpoint, LIVE_FORM), route.url), await this.#connectionToken(), signal),
+      // Another host reads its rosters as what changed, relayed to this host's windows as they came (`DIRECT_LIVE_FORM`).
+      open: async (route, endpoint, signal) => directSocket(route, new URL(clientEndpointPath(endpoint, DIRECT_LIVE_FORM), route.url), await this.#connectionToken(), signal),
       session: { credential: this.#credential(), heartbeatMs: PING_MS },
       changed: (runtimeId, state) => {
         this.#options.log?.("another device is reached another way", { stage: "route", route: state.via, ...routeFields(state) })

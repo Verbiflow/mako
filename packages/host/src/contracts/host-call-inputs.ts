@@ -411,6 +411,18 @@ const sharedInput10 = () =>
     folder: z.string(),
   })
 const sharedInput11 = () =>
+  z.array(
+    z.union([
+      z.object({ t: z.literal("move"), x: z.number(), y: z.number() }),
+      z.object({ t: z.literal("nudge"), dx: z.number(), dy: z.number() }),
+      z.object({ t: z.literal("down"), b: z.number() }),
+      z.object({ t: z.literal("up"), b: z.number() }),
+      z.object({ t: z.literal("wheel"), dx: z.number(), dy: z.number() }),
+      z.object({ t: z.literal("key"), code: z.string(), down: z.boolean() }),
+      z.object({ t: z.literal("text"), text: z.string() }),
+    ])
+  )
+const sharedInput12 = () =>
   z.union([
     z.object({
       kind: z.literal("agent"),
@@ -3585,6 +3597,7 @@ const inputs = {
           pack: z
             .object({ zstd: z.literal(1), base: z.string().optional() })
             .optional(),
+          lean: z.literal(true).optional(),
         }),
         z.object({
           kind: z.literal("earlier"),
@@ -3605,6 +3618,7 @@ const inputs = {
               })
             )
             .optional(),
+          lean: z.literal(true).optional(),
         }),
         z.object({
           kind: z.literal("range"),
@@ -5464,6 +5478,47 @@ const inputs = {
         folder: z.string(),
       }),
     ]),
+  "mako:screen-input": () => z.tuple([z.string(), sharedInput11()]),
+  "mako:screen-view-input": () =>
+    z.tuple([
+      z.string(),
+      z.union([
+        z.object({ kind: z.literal("display"), index: z.number().optional() }),
+        z.object({ kind: z.literal("window"), windowId: z.number() }),
+      ]),
+      z.string(),
+      sharedInput11(),
+    ]),
+  "mako:screen-view-leave": () =>
+    z.tuple([
+      z.string(),
+      z.union([
+        z.object({ kind: z.literal("display"), index: z.number().optional() }),
+        z.object({ kind: z.literal("window"), windowId: z.number() }),
+      ]),
+      z.string(),
+    ]),
+  "mako:screen-view-open": () =>
+    z.tuple([
+      z.string(),
+      z.union([
+        z.object({ kind: z.literal("display"), index: z.number().optional() }),
+        z.object({ kind: z.literal("window"), windowId: z.number() }),
+      ]),
+    ]),
+  "mako:screen-view-read": () =>
+    z.tuple([
+      z.string(),
+      z.union([
+        z.object({ kind: z.literal("display"), index: z.number().optional() }),
+        z.object({ kind: z.literal("window"), windowId: z.number() }),
+      ]),
+      z.string(),
+      z.string(),
+      z
+        .union([z.null(), z.object({ width: z.number(), height: z.number() })])
+        .optional(),
+    ]),
   "mako:search": () =>
     z.tuple([
       z.string(),
@@ -5585,7 +5640,7 @@ const inputs = {
     ]),
   "mako:simulators-act": () =>
     z.tuple([
-      sharedInput11(),
+      sharedInput12(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -5621,12 +5676,12 @@ const inputs = {
             kind: z.literal("key"),
             key: z.union([
               z.literal("tab"),
+              z.literal("down"),
+              z.literal("up"),
               z.literal("return"),
               z.literal("backspace"),
               z.literal("escape"),
               z.literal("space"),
-              z.literal("up"),
-              z.literal("down"),
               z.literal("left"),
               z.literal("right"),
             ]),
@@ -5646,10 +5701,10 @@ const inputs = {
         ]),
       }),
     ]),
-  "mako:simulators-list": () => z.tuple([sharedInput11()]),
+  "mako:simulators-list": () => z.tuple([sharedInput12()]),
   "mako:simulators-open": () =>
     z.tuple([
-      sharedInput11(),
+      sharedInput12(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -5658,7 +5713,7 @@ const inputs = {
     ]),
   "mako:simulators-read": () =>
     z.tuple([
-      sharedInput11(),
+      sharedInput12(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -5672,7 +5727,7 @@ const inputs = {
     ]),
   "mako:simulators-record": () =>
     z.tuple([
-      sharedInput11(),
+      sharedInput12(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -5681,12 +5736,12 @@ const inputs = {
     ]),
   "mako:simulators-release": () =>
     z.tuple([
-      sharedInput11(),
+      sharedInput12(),
       z.object({ simulator: z.string(), host: z.string() }),
     ]),
   "mako:simulators-shot": () =>
     z.tuple([
-      sharedInput11(),
+      sharedInput12(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -5695,7 +5750,7 @@ const inputs = {
     ]),
   "mako:simulators-watch": () =>
     z.tuple([
-      sharedInput11(),
+      sharedInput12(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -6359,7 +6414,7 @@ export type HostMethodDomain =
   | "usage"
   | "workspaces"
 
-const domains = new Map<HostChannel, HostMethodDomain>([
+const domains = /* @__PURE__ */ new Map<HostChannel, HostMethodDomain>([
   ["mako:abort", "workspaces"],
   ["mako:access-adopt", "harnesses"],
   ["mako:access-choices", "harnesses"],
@@ -6894,6 +6949,11 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:rule-layers", "conversations"],
   ["mako:run-command", "workspaces"],
   ["mako:saved-worktree", "conversations"],
+  ["mako:screen-input", "usage"],
+  ["mako:screen-view-input", "usage"],
+  ["mako:screen-view-leave", "usage"],
+  ["mako:screen-view-open", "usage"],
+  ["mako:screen-view-read", "usage"],
   ["mako:search", "workspaces"],
   ["mako:select-update-source", "application"],
   ["mako:session-reader-history", "threads"],
@@ -7072,8 +7132,10 @@ export function isHostChannel(name: string): name is HostChannel {
   return Object.hasOwn(inputs, name)
 }
 
+// Marked pure so a bundle that reads none of these drops the whole table: the call alone would keep it in the desk's
+// first script, which reaches this file only through a module that also holds the copy reader.
 export const hostChannels: readonly HostChannel[] =
-  Object.keys(inputs).filter(isHostChannel)
+  /* @__PURE__ */ Object.keys(inputs).filter(isHostChannel)
 
 /** A call's argument schema, built anew; a caller that parses often keeps it (`HostCallInputs`). */
 export function hostCallSchema<Channel extends HostChannel>(
