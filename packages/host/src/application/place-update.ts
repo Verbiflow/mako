@@ -1,6 +1,6 @@
 import type { JsonValue } from "../contracts/json.js"
 import type { LifecycleCommand, LifecycleState } from "../contracts/app-lifecycle.js"
-import type { UpdateState } from "../contracts/automations-usage-updates.js"
+import type { UpdateState } from "../contracts/update-state.js"
 import type { AutoUpdateAnswer } from "./local-auto-updates.js"
 import { PlaceUpdateSchema, type DeviceFollowState, type PlaceUpdate, type PlaceVersion } from "../contracts/place-update.js"
 import type { MethodTable } from "../base/methods.js"

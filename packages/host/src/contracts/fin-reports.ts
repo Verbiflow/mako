@@ -40,10 +40,10 @@ const CLOSE = "\n</mako-reports>"
 const MAX_BLOCK = 256 * 1024
 
 /**
- * The digest with its reports as data after it, the way a prompt carries its attachments (`appendPromptAttachments`).
- * Use the shorter introduction only if every card fits. A missing card leaves every report in the fallback words.
+ * The digest with its reports as data after it, the way a prompt carries its attachments (`appendPromptAttachments`):
+ * the person's cards of them. The words stand whole without it, which is what the harness is sent (`withoutFinReports`).
  */
-export function appendFinReports(text: string, reports: readonly FinReportCard[], complete?: () => string): string {
+export function appendFinReports(text: string, reports: readonly FinReportCard[]): string {
   const cards = reports.flatMap((report) => {
     const read = FinReportCardSchema.safeParse(report)
     return read.success ? [read.data] : []
@@ -51,8 +51,36 @@ export function appendFinReports(text: string, reports: readonly FinReportCard[]
   if (!cards.length) return text
   const block = JSON.stringify({ version: 1, reports: cards }).replaceAll("<", "\\u003c")
   if (block.length > MAX_BLOCK) return text
-  const words = complete && cards.length === reports.length ? complete() : text
-  return `${words}${OPEN}${block}${CLOSE}`
+  return `${text}${OPEN}${block}${CLOSE}`
+}
+
+/**
+ * What a harness is sent of a message: its words without the reports' block, which is the person's cards of them and
+ * says nothing the words above it don't (`digest` writes every report's words and IDs in full). The block was 57% of
+ * the characters of 2,612 wakes leads' models read (2026-12-22). A block folded into another message's words, so not
+ * at the very end, goes too: each is one JSON line between its own tags, its `<` escaped.
+ */
+export function withoutFinReports(text: string): string {
+  if (!text.includes(OPEN)) return text
+  let out = ""
+  let from = 0
+  for (let start = text.indexOf(OPEN); start >= 0; start = text.indexOf(OPEN, from)) {
+    const end = text.indexOf(CLOSE, start + OPEN.length)
+    if (end < 0) break
+    out += text.slice(from, isBlock(text.slice(start + OPEN.length, end)) ? start : end + CLOSE.length)
+    from = end + CLOSE.length
+  }
+  return out + text.slice(from)
+}
+
+/** Whether these are a block's own JSON line. */
+function isBlock(json: string): boolean {
+  if (json.includes("\n")) return false
+  try {
+    return BlockSchema.safeParse(JSON.parse(json)).success
+  } catch {
+    return false
+  }
 }
 
 /** A wake's words and the reports it carried as data. */

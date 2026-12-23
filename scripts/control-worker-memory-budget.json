@@ -1,0 +1,9 @@
+{
+  "main new space MB": 12,
+  "thread new space MB": 12,
+  "main heap MB": 50,
+  "thread heap MB": 35,
+  "rss MB": 180,
+  "main GCs /1k cells": 60,
+  "thread minor GCs /1k cells": 45
+}

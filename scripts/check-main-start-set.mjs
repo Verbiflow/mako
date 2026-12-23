@@ -68,8 +68,12 @@ for (const file of kept)
  * 12 bytes past 794,000), and a device's own screen watched over its direct route (`watchRuntime`,
  * `RuntimeMediaHandler`) in the protocol's session, with `mako:screen-view-read` beside `mako:control-video` as a call
  * whose answer crosses as bytes (`VIDEO_READS`).
+ * 788,000 and 124 files: the updater's state is `update-state.ts`, apart from the usage schemas main never reads
+ * (`automations-usage-updates.ts`, 7.6 KB); main had reached 794,131 bytes with the person's home that keeps a
+ * sandbox desk's state out of `~/.mako` (`personsHome`). 789,000: a device's screen watched over its direct route
+ * (above) took that to 788,669 bytes.
  */
-const BUDGET = { files: 125, bytes: 795_000 }
+const BUDGET = { files: 124, bytes: 789_000 }
 const bytes = [...parent.keys()].reduce((total, file) => total + (inputs[file]?.bytes ?? 0), 0)
 const over = parent.size > BUDGET.files || bytes > BUDGET.bytes
 if (over)

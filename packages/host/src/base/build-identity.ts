@@ -16,6 +16,11 @@ export const BuildMetadataSchema = z.object({
     .string()
     .regex(/^[a-fA-F0-9]{40}$/)
     .optional(),
+  /** The driver a local Mac build ships, selected on its first launch (`mac-driver-install.ts`). */
+  makoControlDriver: z
+    .object({ version: z.string(), binarySha256: z.string().regex(/^[a-f0-9]{64}$/) })
+    .optional()
+    .catch(undefined),
 })
 export type BuildMetadata = z.infer<typeof BuildMetadataSchema>
 

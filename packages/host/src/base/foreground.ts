@@ -10,6 +10,7 @@ export class Foreground {
   readonly #holds = new Map<symbol, { name: string; since: number }>()
   #waiters: Array<() => void> = []
   #firstStart: (() => void) | undefined
+  #firstDesk: (() => void) | undefined
 
   /** Holds the foreground for `name` until the returned function is called, or `capMs` has passed. */
   hold(name: string, capMs = 60_000): () => void {
@@ -41,6 +42,21 @@ export class Foreground {
   /** A harness finished starting, or failed to: the first start, if awaited, is over. */
   started(): void {
     this.#firstStart?.()
+  }
+
+  /**
+   * A desktop's host starts for the window the person just opened: held from the host's start until that window's
+   * desk is answered (`deskBooted`), or `capMs`. What the start takes up besides (the Fins it resumes, its routine
+   * work) waits for it rather than share the loop: on 2026-12-23 a person-sized profile's boot was answered 5 s after
+   * the core loaded, behind 12 s of Fins read in to resume, while it took 0.1 s on its own.
+   */
+  awaitFirstDesk(capMs: number): void {
+    this.#firstDesk ??= this.hold("the first window's desk", capMs)
+  }
+
+  /** A window's desk was answered: the first desk, if awaited, is over. */
+  deskBooted(): void {
+    this.#firstDesk?.()
   }
 
   get busy(): boolean {

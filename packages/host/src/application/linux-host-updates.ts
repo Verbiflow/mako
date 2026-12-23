@@ -24,7 +24,7 @@ import {
   HOST_ROOT_ENV,
   type HostFollows,
 } from "../base/linux-host-layout.js"
-import type { UpdateState } from "../contracts/automations-usage-updates.js"
+import type { UpdateState } from "../contracts/update-state.js"
 import { harnessBuildsFromSource, type HarnessBuilds } from "../contracts/harness-builds.js"
 import { z } from "zod"
 import { onLinux } from "../base/platform.js"

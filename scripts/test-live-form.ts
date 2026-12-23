@@ -130,7 +130,8 @@ reading.mock.restore()
 // The local host: each subscriber hears a batch in the form it said it reads; a batch heard only compact (from another
 // device) reaches one that reads only the whole form as the notice to read its conversation again.
 const root = await mkdtemp(join(tmpdir(), "mako-live-form-"))
-const socket = join(root, "host.sock")
+// Windows listens on a named pipe, never a path in a folder.
+const socket = process.platform === "win32" ? `\\\\.\\pipe\\mako-live-form-${randomUUID()}` : join(root, "host.sock")
 const host = await startWebHost(socket, async () => "null", async () => new Response("fixture"), undefined, { protocol: 1, instanceId: randomUUID(), pid: process.pid, version: "fixture", methods: [] })
 const heard = { old: new Array<string>(), new: new Array<string>(), window: new Array<string>() }
 const ready = { old: false, new: false, window: false }

@@ -71,7 +71,8 @@ test("a 4,914-entry legacy suffix reopens offline, resumes after validation and 
   legacy.close()
   const requests: LiveHistoryRead[] = []
   const owner = new LiveHistoryReader()
-  const cache = new PeerReadingWindow({ folder: path, authorized: () => true, read: async (_, input) => {
+// Every window here reads busy heads every ten seconds, as these cases were written for (`BUSY_REFRESH_MS` is a minute).
+  const cache = new PeerReadingWindow({ busyRefreshMs: 10_000, folder: path, authorized: () => true, read: async (_, input) => {
     requests.push(input)
     return owner.read(row.conversation, input, async () => source)
   } })
@@ -95,7 +96,7 @@ test("a 4,914-entry legacy suffix reopens offline, resumes after validation and 
   cache.close()
   t.mock.timers.reset()
 
-  const offline = new PeerReadingWindow({ folder: path, authorized: () => true, read: async () => assert.fail("offline") })
+  const offline = new PeerReadingWindow({ busyRefreshMs: 10_000, folder: path, authorized: () => true, read: async () => assert.fail("offline") })
   offline.account(row.account)
   offline.update({ ...row, online: false })
   const copy = await offline.capture(row, conversation)
@@ -220,7 +221,7 @@ test("one long history leaves shared capacity for other copies and continues whe
   t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: Date.now() })
   const fresh = new LiveHistoryReader()
   const calls: string[] = []
-  const cache = new PeerReadingWindow({ folder: path, authorized: () => true, read: async (_, input) => {
+  const cache = new PeerReadingWindow({ busyRefreshMs: 10_000, folder: path, authorized: () => true, read: async (_, input) => {
     calls.push(input.kind)
     return fresh.read(long.row.conversation, input, async () => long.source)
   } })
@@ -298,7 +299,7 @@ function nativeFixture(t: TestContext, visible: number, saved: number, external 
   }))
   const calls: LiveHistoryRead[] = []
   let legacy = false
-  const cache = new PeerReadingWindow({
+  const cache = new PeerReadingWindow({ busyRefreshMs: 10_000,
     folder: path, authorized: () => true, enrollment: () => "viewer",
     read: async (_, input) => {
       calls.push(input)

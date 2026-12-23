@@ -7,7 +7,8 @@ import { DatabaseSync } from "node:sqlite"
 import { ViewCache } from "../dist/view-cache.js"
 
 // A view continued as its session grows holds what a whole decode would, whichever of the turn's entries changed, and
-// writes only from the first that did. A reader of the view before keeps reading that one.
+// writes only from the first that did, into a file of its own: the files before it stay as they are. A reader of the
+// view before keeps reading that one.
 const root = await mkdtemp(join(tmpdir(), "mako-view-continued-"))
 try {
   const path = join(root, "session.jsonl")
@@ -20,11 +21,23 @@ try {
   const point = 390
   await cache.write(path, { bytes, mtimeMs: 1 }, { ref, entries, resume: resume(point) }, 50)
 
+  const views = join(root, "views")
+  const head = async () => join(views, (await readdir(views)).find((name) => name.endsWith(".view.db")))
+  /** The rows the view's files hold in the runs its meta gives each, in order. */
   const rowsOf = async () => {
-    const [file] = (await readdir(join(root, "views"))).filter((name) => name.endsWith(".view.db"))
-    const db = new DatabaseSync(join(root, "views", file), { readOnly: true })
+    const file = await head()
+    const db = new DatabaseSync(file, { readOnly: true })
     try {
-      return db.prepare("SELECT rowid AS row, seq, id, body FROM entries ORDER BY seq").all()
+      const meta = JSON.parse(db.prepare("SELECT value FROM meta WHERE key = 'view'").get().value)
+      const runs = [...(meta.parts ?? []).map((part) => ({ file: join(views, part.file), from: part.from, to: part.to })), { file, from: meta.parts?.at(-1)?.to ?? 0, to: meta.total }]
+      return runs.flatMap((run) => {
+        const part = new DatabaseSync(run.file, { readOnly: true })
+        try {
+          return part.prepare("SELECT seq, id, body FROM entries WHERE seq >= ? AND seq < ? ORDER BY seq").all(run.from, run.to)
+        } finally {
+          part.close()
+        }
+      })
     } finally {
       db.close()
     }
@@ -50,9 +63,10 @@ try {
   await grow([...entries, entry(undefined), entry(undefined)], "entries without an id")
   await grow([...entries, entry("last")], "and one after them")
   await grow(entries, "nothing but the stamp")
-  assert.equal((await rowsOf()).length, entries.length)
-  const { size } = await stat(join(root, "views", (await readdir(join(root, "views")))[0]))
-  assert.ok(size > 1024 * 1024, "large enough that the copy is a clone where the volume makes them")
+  assert.deepEqual((await rowsOf()).map((row) => row.seq), entries.map((_, index) => index), "the files hold each entry once, in order")
+  const sizes = await Promise.all((await readdir(views)).filter((name) => name.endsWith(".db")).map(async (name) => (await stat(join(views, name))).size))
+  assert.ok(Math.max(...sizes) > 1024 * 1024, "the view is large enough that copying it would show")
+  assert.ok((await stat(await head())).size < 256 * 1024, "a continuation writes what changed, not the view again")
 
   // An id again within the turn is kept unnamed, whether the first is held already or written now.
   bytes += 100
@@ -60,8 +74,9 @@ try {
   const view = await cache.continued(path, { bytes, mtimeMs: 1 }, async (from) => ({ ref, entries: twice.slice(from.entry), resume: resume(point) }))
   assert.equal(view.total, twice.length)
   assert.deepEqual((await rowsOf()).slice(-2).map((row) => row.id), ["last", null])
-  assert.deepEqual((await readdir(join(root, "views"))).filter((name) => name.endsWith(".tmp")), [], "no temporary is left")
   cache.close()
+  // Checked once the cache is closed: a Windows reader's snapshot is a temporary of its own while it's open.
+  assert.deepEqual((await readdir(join(root, "views"))).filter((name) => name.endsWith(".tmp")), [], "no temporary is left")
 } finally {
   await rm(root, { recursive: true, force: true })
 }

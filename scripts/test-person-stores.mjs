@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync } from "node:fs"
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -12,7 +12,8 @@ import { removeScratch } from "./lib/scratch-processes.mjs"
 
 /*
  * No test, proof or packaging run leaves anything in the person's `~/.mako`. A scratch person's home holds a
- * `~/.mako` as their `dev` host left it: its Thread store, its session ledger with its own row. Then three hosts start
+ * `~/.mako` as their `dev` host left it: its Thread store, its session ledger with its own row, and whatever its shared
+ * catalog reader wrote before it retired (the reader outlives the host, so the snapshot waits for it). Then three hosts start
  * on profile roots in that home's application-data folder, as a launcher starts them, answer a window and stop:
  *
  * - a fixture desk's, which reads the person's `~/.mako` read-only to show their real Threads;
@@ -30,6 +31,7 @@ const { runtimeLocation } = await import("@mako/host/transport/service")
 const { probeRuntime, invokeRuntime } = await import("@mako/host/transport/connection")
 const { HOST_NODE_OPTIONS } = await import("@mako/host/base/process-warnings")
 const { holdHostLease } = await import("@mako/host/base/host-idle")
+const { logsRoot } = await import("@mako/host/base/host-log")
 
 const scratch = realpathSync(mkdtempSync(join(tmpdir(), "mako-person-stores-")))
 const person = join(scratch, "person")
@@ -62,7 +64,7 @@ async function hostOn(name, profile, extra = {}) {
     const window = randomUUID()
     await invokeRuntime(runtimeLocation(data).socket, window, "mako:boot", [])
     await invokeRuntime(runtimeLocation(data).socket, window, "mako:threads", [])
-    return { data, socket: runtimeLocation(data).socket }
+    return { data, socket: runtimeLocation(data).socket, readers: () => readersStartedBy(data) }
   } finally {
     child.kill("SIGTERM")
     const timer = setTimeout(() => child.kill("SIGKILL"), 15_000)
@@ -73,7 +75,11 @@ async function hostOn(name, profile, extra = {}) {
   }
 }
 
-/** Every file under `folder`, by its path, with a digest of its bytes. */
+/**
+ * Every entry under `folder`, by its path: a file with a digest of its bytes, a link with its target, anything else by
+ * its kind. The socket the dev host's shared catalog reader listens on (`catalogs/<key>/reader.sock`) can't be read,
+ * but one added or removed still counts as a change.
+ */
 function contents(folder) {
   const found = new Map()
   const walk = (path, relative) => {
@@ -83,11 +89,50 @@ function contents(folder) {
       if (entry.isDirectory()) {
         found.set(`${named}/`, "folder")
         walk(inner, named)
-      } else found.set(named, createHash("sha256").update(readFileSync(inner)).digest("hex"))
+      } else if (entry.isFile()) found.set(named, createHash("sha256").update(readFileSync(inner)).digest("hex"))
+      else found.set(named, entry.isSymbolicLink() ? `link to ${readlinkSync(inner)}` : entry.isSocket() ? "socket" : "other")
     }
   }
   walk(folder, "")
   return found
+}
+
+/**
+ * The pid of each shared catalog reader the host on `data` started, from its log. A reader runs detached
+ * (`connectOnDemandCatalog`): it outlives the host that started it, and on its own schedule claims
+ * `catalogs/<key>/` and writes `logs/syncd.log` in the person's `~/.mako`, then retires 10 s after its last client
+ * leaves. A dev host stopped a moment after it starts one leaves those writes still to come.
+ */
+const readersStartedBy = (data) =>
+  [...readFileSync(join(logsRoot(data), "host.log"), "utf8").matchAll(/\bshared catalog reader started pid=(\d+)/g)].map((match) => Number(match[1]))
+
+/** Whether `pid` can still write: a zombie no init reaped (a container's) can't. */
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0)
+  } catch (error) {
+    if (error?.code === "ESRCH" || error?.code === "EPERM") return false
+    throw error
+  }
+  if (process.platform !== "linux") return true
+  let stat
+  try {
+    stat = readFileSync(`/proc/${pid}/stat`, "utf8")
+  } catch (error) {
+    if (error?.code === "ENOENT" || error?.code === "ESRCH") return false
+    throw error
+  }
+  // `<pid> (<command>) <state> …`: the command may hold spaces and parentheses, the state follows the last `)`.
+  return stat[stat.lastIndexOf(")") + 2] !== "Z"
+}
+
+/** Waits for each of `pids` to end, so what they write lands before a snapshot rather than inside a host's run. */
+async function ended(pids, who) {
+  for (const deadline = Date.now() + 30_000; ; await delay(100)) {
+    const left = pids.filter(alive)
+    if (!left.length) return
+    assert.ok(Date.now() < deadline, `${who}'s shared catalog reader (pid ${left.join(", ")}) still runs 30 s after its last client left`)
+  }
 }
 
 const ledgerSockets = (path) => {
@@ -104,6 +149,8 @@ try {
   const dev = await hostOn("mako-dev", "dev")
   assert.ok(existsSync(join(theirs, "session-memory.sqlite")), "the dev host keeps the person's ledger")
   assert.deepEqual(ledgerSockets(join(theirs, "session-memory.sqlite")), [dev.socket], "and its row is the only one")
+  // The dev host's reader is the person's, and writes in their `~/.mako` until it retires: the snapshot comes after.
+  await ended(dev.readers(), "the dev host")
   const before = contents(theirs)
 
   const unchanged = (who) => {
@@ -112,11 +159,14 @@ try {
     for (const path of before.keys()) assert.ok(after.has(path), `${who} removed ${path} from the person's ~/.mako`)
   }
 
-  await hostOn("mako-fixture-test", "fixture-test", { MAKO_FIXTURE_DESK: "1" })
+  const fixture = await hostOn("mako-fixture-test", "fixture-test", { MAKO_FIXTURE_DESK: "1" })
+  // A fixture desk joins a reader already serving but never starts one: one would claim the person's `catalogs/`.
+  assert.deepEqual(fixture.readers(), [], "a fixture desk starts no shared catalog reader")
   unchanged("a fixture desk")
 
   for (const [name, profile] of [["mako-sandbox-test", "sandbox-test"], ["mako-review-proof", "review-proof"]]) {
     const host = await hostOn(name, profile)
+    assert.deepEqual(host.readers(), [], `the ${profile} host starts no shared catalog reader of the person's`)
     unchanged(`the ${profile} host`)
     assert.deepEqual(ledgerSockets(join(host.data, "session-memory.sqlite")), [host.socket], `the ${profile} host keeps a ledger of its own`)
   }

@@ -56,9 +56,10 @@ import type { NativeFile, SessionProvider } from "./types.js"
 import { filesUnder, type RecordRoot, type SessionRecords } from "../harness-records.js"
 import type { ChildTranscript } from "../children.js"
 import { GrokChildren } from "./grok-children.js"
-import { TurnUsageSchema, type Entry, type RecordRef } from "../entries.js"
+import { isReplyEntry, TurnUsageSchema, type Entry, type RecordRef } from "../entries.js"
+import { AGENT_PLAN_TOOL } from "../tool-identity.js"
 import type { LiveUpdate } from "../live-content.js"
-import { EntrySink, type TurnState } from "../entry-sink.js"
+import { EntrySink, type TurnPoint, type TurnState } from "../entry-sink.js"
 import { grokFork } from "./grok-fork.js"
 import { addTurnUsage } from "../turn-usage.js"
 import { booleanValue, isJsonObject, isStringValue, numberValue, objectValue, stringValue, type JsonObject, type JsonValue } from "../json-value.js"
@@ -258,7 +259,13 @@ type GrokToolBlock = DecodedBlock & { type: "tool" }
 
 type GrokTranslator = RecordTranslator
 
-/** What an `updates.jsonl` translator knew before a turn's prompt line (`TurnPoint.state`). */
+/**
+ * What an `updates.jsonl` translator knew before a line a decode can start again from (`TurnPoint.state`): a turn's
+ * prompt, or a line inside a turn that begins a block once every call before it settled. A Fin's session is one long
+ * turn, so the second kind is what lets a decode of one continue from near its end. A point inside a turn also says
+ * what of the turn before it a later line could still reach: the calls it made (`calls`, which marks such a point),
+ * whether it replied (`replied`) or showed a plan (`plan`), and the reply the point is inside (`writing`).
+ */
 const GrokTurnStateSchema = z.lazy(() => z.object({
   started: z.boolean(),
   /** Counted turns before it, which a rewind's target counts from. */
@@ -275,6 +282,16 @@ const GrokTurnStateSchema = z.lazy(() => z.object({
   ended: z.number().optional(),
   /** Subagent turns that woke the session, which count in its next turn (`GrokWokenSpend`). */
   woken: z.array(TurnUsageSchema).optional(),
+  /** The open turn's prompt, which a message steered in names. */
+  prompt: z.string().optional(),
+  /** The calls the open turn made before the point: a `tool_call` of one of them again adds to that call. */
+  calls: z.array(z.string()).optional(),
+  /** The open turn replied before the point: its end's spend lands on that reply unless it replies again after. */
+  replied: z.boolean().optional(),
+  /** The open turn showed a plan before the point, which every plan after it rewrites in place. */
+  plan: z.boolean().optional(),
+  /** The reply the point is inside, dated by its first block (epoch ms): the reply's blocks after the point share it. */
+  writing: z.object({ at: z.number().optional() }).optional(),
 }))
 type GrokTurnState = z.infer<typeof GrokTurnStateSchema>
 
@@ -928,6 +945,49 @@ class GrokTurnCount {
 }
 
 /**
+ * A line inside the open turn a decode can start again from: where it begins, the message the turn's entries begin
+ * with, the unread records counted before it, the turn counter as it stood and how many of the turn's calls came
+ * before it. What else the translator knew then is taken (`state`) at the first line that could change it.
+ */
+interface InsidePoint {
+  byte: number
+  message: number
+  unread: UnreadRecord[] | undefined
+  count: Pick<GrokTurnState, "marked" | "inUser" | "current">
+  calls: number
+  /** What the decode this one continues held of the turn the point is in, when it is that turn. */
+  held: HeldTurn | undefined
+  state?: GrokTurnState
+}
+
+/** What a decode begun inside a turn knows of the part before it, while that turn is open. */
+interface HeldTurn {
+  calls: ReadonlySet<string>
+  replied: boolean
+  plan: boolean
+  writing?: { at?: number }
+}
+
+/** The block a saved update begins at the end of its turn, by the kind it reduces to; undefined for one that begins none. */
+function blockBegun(update: SessionNotification["update"]): string | undefined {
+  switch (update.sessionUpdate) {
+    case "agent_message_chunk":
+      return update.content.type !== "text" ? "attachment" : update.content.text ? "text" : undefined
+    case "agent_thought_chunk":
+      return update.content.type !== "text" ? "attachment" : update.content.text ? "thinking" : undefined
+    case "tool_call":
+      return "tool"
+    default:
+      return undefined
+  }
+}
+
+/** A message of the agent's reply, which a turn's spend lands on (`turnEntries`), and not the plan it shows. */
+function isReplyMessage(entry: DecodedEntry): boolean {
+  return entry.kind === "assistant" && entry.blocks.some((block) => block.type !== "tool" || block.name !== AGENT_PLAN_TOOL || block.id !== undefined)
+}
+
+/**
  * `updates.jsonl` read as a locator (`AcpSavedTurns` with `GROK_ACP_HOOKS`).
  * Grok marks the rest itself: the person's prompts and the messages they
  * steered in, the end of each turn, its markers, and rewinds.
@@ -941,7 +1001,7 @@ function updatesTranslator(after?: string, state?: TurnState, childTurns?: Child
   /** Counted turns before this translator began, which only a read from the start holds. */
   const earlier = carried?.counted ?? 0
   /** The id of the open turn's prompt, which a steered message names. */
-  let prompt: string | undefined
+  let prompt: string | undefined = carried?.prompt
   /** The open turn is one a rewind counts. */
   let counts = false
   /** The turn already showed its failure, as Grok's retry banner does, so its end adds none. */
@@ -961,16 +1021,112 @@ function updatesTranslator(after?: string, state?: TurnState, childTurns?: Child
   let reachedBack = state !== undefined && !carried
   /** What the line being read found, for a turn it begins. */
   let before: GrokTurnState | undefined
+  /** What the decode this one continues held of the turn it began inside, until that turn ends. */
+  let held: HeldTurn | undefined = carried?.calls && { calls: new Set(carried.calls), replied: carried.replied ?? false, plan: carried.plan ?? false, ...carried.writing && { writing: carried.writing } }
+  /** The reply that decode ended inside: its blocks here are the same message's, dated as it is. */
+  const writing = carried?.writing
+  /** How many messages the turn this decode began inside left once it ended; undefined while it is open. */
+  let continuedEnd: number | undefined
+  /** The open turn's calls in order, those a decode this one continues held first, and the ones still running. */
+  let turnCalls = [...carried?.calls ?? []]
+  const turnCallIds = new Set(turnCalls)
+  const running = new Set<string>()
+  /** The kind of block the open turn ends with, as far as a line could begin another (`blockBegun`). */
+  let lastBlock: string | undefined
+  /** The open turn shows a plan, which a later plan rewrites where it stands. */
+  let planShown = carried?.plan ?? false
+  /** The latest line inside the open turn a decode can start again from, and the entries last drawn. */
+  let inside: InsidePoint | undefined
+  let shown: Entry[] = []
 
   const commit = (usage?: TurnUsage): void => {
+    const from = turns.sink.position
     const first = turns.commit(usage)
+    if (held) {
+      // The turn this decode began inside ended: its spend lands on its last reply, which may be one only the decode before holds.
+      if (usage && held.replied && !turns.sink.entries.slice(from).some(isReplyMessage)) reachedBack = true
+      continuedEnd = turns.sink.position
+      held = undefined
+    }
     if (counts && first) counted.push(first)
     counts = false
     prompt = undefined
+    turnCalls = []
+    turnCallIds.clear()
+    running.clear()
+    lastBlock = undefined
+    planShown = false
+  }
+
+  /** What the translator knows at `point`, taken before a line changes it; only calls are added between. */
+  const taken = (point: InsidePoint): GrokTurnState => ({
+    started: true,
+    // The open turn counts as begun before the point: a rewind to it reaches back.
+    counted: earlier + counted.length + (counts ? 1 : 0),
+    ...point.count,
+    failed,
+    tasks: [...tasks].map(([id, task]) => [id, structuredClone(task)]),
+    ...watches.size > 0 && { watches: [...watches] },
+    ...lastEnded !== undefined && { ended: lastEnded },
+    ...woken.pending.length > 0 && { woken: [...woken.pending] },
+    ...prompt !== undefined && { prompt },
+    calls: turnCalls.slice(0, point.calls),
+  })
+  const take = (): void => {
+    if (inside && !inside.state) inside.state = taken(inside)
+  }
+
+  /**
+   * `point` as the entries last drawn place it: the first entry drawn from its line or after, when every entry before
+   * that was drawn from lines before it and every one from there on from lines after. A later line that reached an
+   * entry before the point joined its record to that entry, so the point no longer stands.
+   */
+  const placed = (point: InsidePoint): TurnPoint | undefined => {
+    let entry = -1
+    for (const [index, drawn] of shown.entries()) {
+      const ranges = drawn.record?.file === undefined ? drawn.record?.ranges : undefined
+      if (!ranges?.length) return undefined
+      const after = ranges[0]![0] >= point.byte
+      if (entry < 0 && after) entry = index
+      else if (entry < 0 ? ranges.at(-1)![1] > point.byte : !after) return undefined
+    }
+    if (entry < 0) entry = shown.length
+    const first = turns.sink.starts()[point.message] ?? shown.length
+    if (first > entry) return undefined
+    const turn = shown.slice(first, entry).filter((drawn) => drawn.type !== "unread")
+    const last = turn.at(-1)
+    const state: GrokTurnState = { ...point.state ?? taken(point) }
+    if (point.held?.replied || turn.some(isReplyEntry)) state.replied = true
+    if (point.held?.plan || turn.some((drawn) => drawn.type === "plan")) state.plan = true
+    const reply = last ? (isReplyEntry(last) ? { ...last.at !== undefined && { at: last.at } } : undefined) : point.held?.writing
+    if (reply) state.writing = reply
+    return { byte: point.byte, entry, ...point.unread && { unread: point.unread }, state }
+  }
+
+  /**
+   * The entries drawn, with the reply the decode before ended inside dated as that decode dated it: its blocks here
+   * are the rest of the same message, which takes the time of its first block.
+   */
+  const dated = (entries: Entry[]): Entry[] => {
+    shown = entries
+    if (!writing || continuedEnd === 0) return entries
+    const starts = turns.sink.starts()
+    const from = starts[0]
+    if (from === undefined) return entries
+    const message = entries.slice(from, starts[1] ?? entries.length)
+    const head = message.find((drawn) => drawn.type !== "unread")
+    if (!head || !isReplyEntry(head)) return entries
+    for (const drawn of message) {
+      if (!isReplyEntry(drawn)) continue
+      if (writing.at === undefined) delete drawn.at
+      else drawn.at = writing.at
+    }
+    return entries
   }
 
   /** Grok 1.0.46 saves a /compact the person typed as its own turn, after the compaction it ran. */
   const relabelCompaction = (): void => {
+    inside = undefined
     if (turns.replaceLast((block): block is Extract<Entry, { type: "event" }> => block.type === "event" && block.label === CONTEXT_COMPACTED, manualCompaction)) return
     const entries = turns.sink.entries
     for (let index = entries.length - 1; index >= 0; index--) {
@@ -989,12 +1145,57 @@ function updatesTranslator(after?: string, state?: TurnState, childTurns?: Child
    */
   let lastFailure: { update: LiveUpdate; at: string; record: RecordRef | undefined } | undefined
 
+  /**
+   * The update being read begins a block of the open turn once every call before it settled, and no watch of the
+   * turn's waits to report into its call: a decode can start again from its line.
+   */
+  const resumable = (update: SessionNotification["update"], place: LinePlace | undefined): void => {
+    const begun = blockBegun(update)
+    if (!begun || !place || place.file !== undefined || !turns.began || running.size) return
+    const fresh = update.sessionUpdate === "tool_call" ? !turnCallIds.has(update.toolCallId) : begun === "attachment" || begun !== lastBlock
+    if (!fresh || [...watches.values()].some((call) => turnCallIds.has(call))) return
+    const unread = turns.sink.unreadRecords
+    inside = { byte: place.from, message: turns.sink.position, unread: unread && structuredClone(unread), count: count.state, calls: turnCalls.length, held: held && { ...held } }
+  }
+
+  /** What the update being read adds to the open turn's calls and blocks, and whether it reaches before a point it began at. */
+  const updated = (notification: SessionNotification): void => {
+    const { update } = notification
+    switch (update.sessionUpdate) {
+      case "tool_call":
+        if (held?.calls.has(update.toolCallId)) reachedBack = true
+        if (!turnCallIds.has(update.toolCallId)) {
+          turnCalls.push(update.toolCallId)
+          turnCallIds.add(update.toolCallId)
+          lastBlock = "tool"
+        }
+        if (update.status === "completed" || update.status === "failed") running.delete(update.toolCallId)
+        else running.add(update.toolCallId)
+        return
+      case "tool_call_update":
+        if (update.status === "completed" || update.status === "failed") running.delete(update.toolCallId)
+        return
+      case "plan":
+        if (GROK_ACP_HOOKS.transient(notification)) return
+        // A plan rewrites the turn's first where it stands.
+        if (held?.plan) reachedBack = true
+        if (!planShown) lastBlock = "plan"
+        planShown = true
+        return
+      default:
+        lastBlock = blockBegun(update) ?? lastBlock
+    }
+  }
+
   const push = (raw: string, place?: LinePlace): void => {
     turns.sink.reading(lineRecord(place))
     before = undefined
     const failureBefore = lastFailure
     lastFailure = undefined
     const line = parseSavedLine(raw, place)
+    // Only an update leaves what a point inside the turn carries as it was, but for the turn's calls.
+    if (line?.kind === "update") resumable(line.notification.update, place)
+    else if (line) take()
     if (line?.kind === "user" && !line.hostTurn)
       before = { started: turns.began, counted: earlier + counted.length, ...count.state, failed, tasks: [...tasks].map(([id, task]) => [id, structuredClone(task)]), watches: [...watches], ended: lastEnded, woken: [...woken.pending] }
     if (line?.kind !== "user" || line.hostTurn) {
@@ -1028,6 +1229,7 @@ function updatesTranslator(after?: string, state?: TurnState, childTurns?: Child
         if (!line.text && !line.attachments.length) return
         if (line.steered && prompt) {
           turns.prompted({ at: line.at, steeringFor: prompt, text: line.text, attachments: [...line.attachments] })
+          lastBlock = "user"
           return
         }
         // A failure written just before this prompt but made after it belongs to the turn this prompt opens.
@@ -1051,6 +1253,7 @@ function updatesTranslator(after?: string, state?: TurnState, childTurns?: Child
         return
       }
       case "update":
+        updated(line.notification)
         turns.update(line.notification, line.at)
         return
       case "task": {
@@ -1076,6 +1279,7 @@ function updatesTranslator(after?: string, state?: TurnState, childTurns?: Child
       case "marker": {
         const update: LiveUpdate = { kind: "event", ...line.marker }
         turns.queue(update, line.at)
+        lastBlock = "event"
         if (line.marker.label !== TURN_FAILED) return
         failed = true
         if (line.at !== undefined) lastFailure = { update, at: line.at, record: turns.sink.record }
@@ -1097,6 +1301,7 @@ function updatesTranslator(after?: string, state?: TurnState, childTurns?: Child
         woken.finished(line.child, true, childTurns?.(line.child, lastEnded, line.ms))
         return
       case "rewind": {
+        inside = undefined
         commit()
         if (line.target < earlier) {
           reachedBack = true
@@ -1114,10 +1319,11 @@ function updatesTranslator(after?: string, state?: TurnState, childTurns?: Child
 
   return {
     push,
-    snapshot: () => turns.snapshot(),
+    snapshot: () => dated(turns.snapshot()),
     done: () => {
+      take()
       commit()
-      return turns.done()
+      return dated(turns.done())
     },
     unread: () => turns.sink.unreadRecords,
     get needsReset() {
@@ -1126,8 +1332,9 @@ function updatesTranslator(after?: string, state?: TurnState, childTurns?: Child
     get unchanged() {
       return turns.unchanged
     },
-    get resume() {
-      return turns.sink.resume
+    get resume(): TurnPoint | undefined {
+      const turn = turns.sink.resume
+      return (inside && inside.byte > (turn?.byte ?? -1) && placed(inside)) || turn
     },
   }
 }

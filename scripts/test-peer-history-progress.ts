@@ -233,8 +233,9 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
     },
   }
   let offlineAttempts = 0
+  // Busy heads every ten seconds, as these cases were written for (`BUSY_REFRESH_MS` is a minute).
   const desktop = new DesktopPeerReading({
-    folder, connected: async () => {
+    folder, busyRefreshMs: 10_000, connected: async () => {
       if (restart?.offline) {
         offlineAttempts++
         return unexpected()
@@ -476,7 +477,8 @@ for (const { label, captures, supersede, edit } of gaps) test(`passive depth aft
   for (let revision = 1; revision <= 12; revision++) {
     t.mock.timers.setTime(at + revision * 2800)
     run.commit(edit && revision === 5 ? 120 : 1)
-    if (revision <= captures) run.reader.capture(run.parent)
+    // Another copy's captures: a window's leave a copy's views alone (`COPY_VIEWS`).
+    if (revision <= captures) run.reader.capture(run.parent, undefined, undefined, true)
     if (supersede && revision === 4) {
       const count = run.heads
       run.relist()
@@ -613,9 +615,10 @@ for (const mode of sweeps) test(`passive history during a journal sweep (${mode}
   verify()
   if (mode !== "append") run.commit()
   async function rotate() {
+    // Another copy's captures push out this copy's first view; a window's would leave it (`COPY_VIEWS`).
     for (let i = 0; i < 4; i++) {
       run.commit()
-      run.reader.capture(run.parent)
+      run.reader.capture(run.parent, undefined, undefined, true)
       await turn()
     }
     assert.ok(!run.reader.viewsOf(id).some(view => view.revision === 1))

@@ -289,7 +289,7 @@ try {
     const path = join(folder, file)
     const db = new DatabaseSync(path)
     const meta = JSON.parse(db.prepare("SELECT value FROM meta WHERE key = 'view'").get().value)
-    db.prepare("UPDATE meta SET value = ? WHERE key = 'view'").run(JSON.stringify({ ...meta, format: 3, shape: "a newer Mako's" }))
+    db.prepare("UPDATE meta SET value = ? WHERE key = 'view'").run(JSON.stringify({ ...meta, format: 4, shape: "a newer Mako's" }))
     db.close()
     const kept = await readFile(path)
     const older = new ViewCache(folder, () => "build-1")

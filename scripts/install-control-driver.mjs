@@ -1,52 +1,36 @@
+// Install the pinned driver package from this checkout by hand and select it for new driver launches:
+//
+//   npm run control:driver:install
+//
+// A locally signed Mac's own updates do this by themselves (`scripts/lib/mac-control-driver.mjs` prepares the
+// version, the updated app selects it on first launch). Existing daemons keep their running executable; no active
+// task is killed.
 import assert from "node:assert/strict"
-import { execFile } from "node:child_process"
-import { promisify } from "node:util"
 import { readFile } from "node:fs/promises"
-import { installControlDriver } from "./lib/control-driver-install.mjs"
 import { join, resolve } from "node:path"
-import { homedir } from "node:os"
-import { createHash } from "node:crypto"
+import { installControlDriver, macDriverPaths, pruneControlDrivers, runningDriverExecutables, verifyMacDriver } from "@mako/host/control/mac-driver-install"
+import { pinnedDriver } from "./lib/mac-control-driver.mjs"
 
-// Install the reviewed local package separately from the notarized upstream app.
-// Existing daemons retain their running executable; no active task is killed.
 assert.equal(process.platform, "darwin")
-const manifest = JSON.parse(
-  await readFile("vendor/cua-driver/release.json", "utf8")
-)
+const pinned = await pinnedDriver(process.cwd())
+const { manifest } = pinned
 const source = resolve("release/control-driver", manifest.version)
-const provenance = JSON.parse(
-  await readFile(join(source, "provenance.json"), "utf8")
-)
+const provenance = JSON.parse(await readFile(join(source, "provenance.json"), "utf8"))
 assert.equal(provenance.version, manifest.version)
 assert.equal(provenance.base, manifest.base)
 assert.match(provenance.identity, /^[A-F0-9]{40}$/)
-const hash = (data) => createHash("sha256").update(data).digest("hex")
-assert.equal(
-  hash(await readFile(join("vendor/cua-driver", manifest.patch))),
-  provenance.patchSha256
-)
-const run = promisify(execFile)
-const requirement = `=identifier "com.trycua.driver.local" and certificate leaf = H"${provenance.identity}"`
-async function verify(app) {
-  assert.equal(
-    hash(await readFile(join(app, "Contents/MacOS/cua-driver"))),
-    provenance.binarySha256
-  )
-  await run(
-    "/usr/bin/codesign",
-    ["--verify", "--deep", "--strict", "--test-requirement", requirement, app],
-    { timeout: 60000 }
-  )
-}
-await verify(join(source, "CuaDriverLocal.app"))
+assert.equal(pinned.patchSha256, provenance.patchSha256)
+const verify = (app) => verifyMacDriver(app, { binarySha256: provenance.binarySha256, identity: provenance.identity })
+const { root, link } = macDriverPaths()
 const installed = await installControlDriver({
   source: join(source, "CuaDriverLocal.app"),
-  root: join(homedir(), "Library/Application Support/mako/control-drivers"),
-  link: join(homedir(), ".local/bin/cua-driver"),
+  root,
+  link,
   version: manifest.version,
   binarySha256: provenance.binarySha256,
   verify,
 })
+const removed = await pruneControlDrivers({ root, link, running: await runningDriverExecutables() })
 console.log(
-  `Installed ${manifest.version}; new driver launches select ${installed.binary}. Existing daemons were not restarted. Rollback selection is recorded in ${installed.receipt}.`
+  `Installed ${manifest.version}; new driver launches select ${installed.binary}. Existing daemons were not restarted. Rollback selection is recorded in ${installed.receipt}.${removed.length ? ` Removed ${removed.join(", ")}.` : ""}`
 )

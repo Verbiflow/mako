@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto"
-import { readdir, readFile, stat } from "node:fs/promises"
+import { readdir, stat } from "node:fs/promises"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
 import { logsRoot } from "../base/host-log.js"
 import { readToolRefusals, tallyToolRefusals, type RefusalTallies } from "../base/tool-refusals.js"
+import { automationRunConversations } from "./automation-store.js"
 
 /**
  * `mako diagnostics corrections` and `friction`: how often the person corrected an agent, and, with the refused tool
@@ -92,25 +93,13 @@ export function correctionsIn(conversation: string, requests: readonly StoredReq
   return found
 }
 
-const RunsFile = z.lazy(() => z.looseObject({
-  projects: z.record(z.string(), z.looseObject({ automations: z.record(z.string(), z.looseObject({ runs: z.array(z.looseObject({ thread: z.looseObject({ conversation: z.string() }).optional() })).default([]) })).default({}) })).default({}),
-}))
-
 /**
- * The conversations automations' runs work in (`automations/state.json`), which aren't the person's: a run's own refused
- * call or wording is no friction of theirs, and counted, it would make the week's key new with every run, so the run
- * after one that found something would look again at nothing new.
+ * The conversations automations' runs work in (`automations/`, `automationRunConversations`), which aren't the person's:
+ * a run's own refused call or wording is no friction of theirs, and counted, it would make the week's key new with every
+ * run, so the run after one that found something would look again at nothing new.
  */
-async function automationRunThreads(dataRoot: string): Promise<ReadonlySet<string>> {
-  const text = await readFile(join(dataRoot, "automations", "state.json"), "utf8").catch(() => undefined)
-  if (text === undefined) return new Set()
-  let parsed: z.infer<typeof RunsFile> | undefined
-  try {
-    parsed = RunsFile.safeParse(JSON.parse(text)).data
-  } catch {
-    return new Set()
-  }
-  return new Set(Object.values(parsed?.projects ?? {}).flatMap((project) => Object.values(project.automations).flatMap((entry) => entry.runs.flatMap((run) => (run.thread ? [run.thread.conversation] : [])))))
+function automationRunThreads(dataRoot: string): Promise<ReadonlySet<string>> {
+  return automationRunConversations(join(dataRoot, "automations"))
 }
 
 /** `runs`: the automations' run conversations, when the caller has read them already. */

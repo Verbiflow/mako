@@ -189,7 +189,12 @@ export function conversationShown(conversation: {
   background?: number | undefined
   promptedAt?: number | undefined
   asking?: ((conversationId: string) => FinAsking | undefined) | undefined
-  allowedFins?: ReadonlySet<string>
+  /**
+   * Whether a Fin's Thread may be shown asking from this row (the account's publication). Asked only when one asks: the
+   * publication behind it was computed again on every batch a Thread store write had dropped it after, 2 s of a
+   * 10-Fin load run's host thread for a check that is rarely needed.
+   */
+  finAllowed?: ((fin: string) => boolean) | undefined
   /** What its agent asked through Mako's tools (`LiveConversations.askWaiting`). */
   asked?: ((conversationId: string) => Waiting | undefined) | undefined
   fins?: ((conversationId: string) => ReportedSession["fins"]) | undefined
@@ -221,7 +226,7 @@ export function conversationShown(conversation: {
     shown.waitingOn = asked.line
     shown.waitingFor = asked.for
     delete shown.background
-  } else if (fin && (!conversation.allowedFins || conversation.allowedFins.has(fin.asking.fin))) {
+  } else if (fin && (!conversation.finAllowed || conversation.finAllowed(fin.asking.fin))) {
     shown.state = "waiting"
     shown.waitingOn = fin.waiting.line
     shown.waitingFor = fin.waiting.for
@@ -467,6 +472,7 @@ export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSes
   }
 
   const families = new Map<string, ReturnType<typeof ownerFins>>()
+  const published = sources.publication?.threads
   const bySession = new Map<string, ReportedSession>()
   const add = (row: ReportedSession) => {
     const allowed = sources.publication
@@ -490,11 +496,11 @@ export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSes
     if (execution?.state === "elsewhere") continue
     const roster = sources.roster?.(session.id)
     if (roster?.length && !families.has(placed.thread))
-      families.set(placed.thread, ownerFins(roster, sources.publication?.threads, hidden, sources.lastMoved))
+      families.set(placed.thread, ownerFins(roster, published, hidden, sources.lastMoved))
     const shown = conversationShown({
       session, working: work.get(session.id), execution, waitingOn: sources.waitingOn,
       background: sources.background?.(session.id), promptedAt: summary.promptedAt, asked: sources.asked,
-      asking: sources.asking, allowedFins: sources.publication?.threads,
+      asking: sources.asking, finAllowed: published && ((fin) => published.has(fin)),
       fins: sources.roster ? () => families.get(placed.thread)?.listed : sources.fins,
     })
     const movedAt = Math.max(summary.createdAt, sources.lastMoved(session.id) ?? 0)
