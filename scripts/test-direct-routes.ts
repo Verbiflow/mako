@@ -671,6 +671,29 @@ test("a device's own media goes directly, to the device that asked, and a watch 
   await until(() => unwatched.includes(second.stream), "the closed connection's watch ending at the handler")
 })
 
+test("a device's own media asks for routes again rather than wait out a lookup that found none", bounded, async () => {
+  const gateway = standInGateway(() => host.routes())
+  let lookups = 0
+  const routed = directRoutedSession(gateway.session, {
+    // The first lookup comes before the device has said where it listens.
+    learn: async () => (lookups++ === 0 ? { runtimeId, routes: [] } : host.routes()),
+    usable: (route) => route.cert !== undefined,
+    open: (route) => connect(route, clientsPath, token(phone)),
+    session: { credential: { token: async () => token(phone), renewInMs: () => 60_000 } },
+    retryMs: [200],
+  })
+  const first = routed.watchRuntime!({ runtimeId, stream: "screen-four", request: Payload.of({ show: "display" }) })
+  assert.equal((await first.next(2_000)).kind, "ended")
+  await until(() => { const route = routed.routeOf(runtimeId); return route?.via === "gateway" && route.why === "none" }, "no routes heard of yet")
+  const again = routed.watchRuntime!({ runtimeId, stream: "screen-four", request: Payload.of({ show: "display" }) })
+  assert.equal((await again.next(2_000)).kind, "ended")
+  await until(() => routed.routeOf(runtimeId)?.via === "direct", "the routes asked for again and the direct one taken")
+  const watch = routed.watchRuntime!({ runtimeId, stream: "screen-four", request: Payload.of({ show: "display" }) })
+  assert.equal((await watch.next(2_000)).kind, "data")
+  watch.close()
+  routed.close()
+})
+
 test("a device's own media takes its direct route even where the gateway answers sooner, which calls keep using", bounded, async () => {
   const gateway = standInGateway(() => host.routes())
   // The gateway answers in no time: a call has no reason to go directly.
