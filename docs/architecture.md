@@ -410,6 +410,10 @@ conversations?.live`) rather than a domain importing another's files.
   So work run at once at start is paid for at rest: four journal listers left
   117 MB, two leave 82 MB and list faster (`LISTERS`,
   `journal-listing.ts`). Run fewer workers at once rather than freeing later.
+  Better still, run none: each journal's listing is kept between starts with
+  its files' stamp (`journal-listings.v8`, per build), and a start opens only
+  the journals written since, so a relaunch with nothing changed starts no
+  lister.
 - **A worker that can reach zlib ends itself.** It is a `StoppableWorker`
   (`base/worker-stop.ts`) whose entry calls `exitWhenStopped()`; the host
   `stop()`s it and terminates it only past a 10 s grace. `terminate()` that
