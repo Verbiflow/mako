@@ -144,7 +144,10 @@ async function checkWindow() {
 
   await navigate(window, `${base}?mock&app=apex`)
   await until(`document.querySelector('[data-rail-top]') !== null && document.querySelector('.thread-jump-scope [data-apex-row] [data-apex-mark]') !== null`, "the rail with the Apex")
-  await evaluate(`import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railGrouping: 'project', railWidth: 264, theme: 'dark'}))`)
+  // The rail's view and the theme follow the account (#2466): set in this window alone, the account's first answer,
+  // which can land after the rail is drawn, puts them back. Set where they're kept, they hold.
+  await evaluate(`Promise.all([window.mako.setPreference('rail.grouping', 'project'), window.mako.setPreference('theme', 'dark'), import('/src/state/prefs.ts').then(({prefsStore}) => prefsStore.set({railWidth: 264}))]).then(() => true)`)
+  await until(`document.querySelector('[data-rail-threads-heading]')?.dataset.railView === 'project'`, "the rail by project")
   await frames()
 
   // 1. The top rows, in order, each 28px, and no Projects / Recent / Status switch under them.
@@ -162,7 +165,8 @@ async function checkWindow() {
   const SMOKE = process.env.MAKO_UI_SMOKE === "1"
   if (!SMOKE) {
     // Setup is reachable without opening Settings or the right rail first, once the person shows its row.
-    await evaluate(`import('/src/state/prefs.ts').then(({ setRailNav }) => { setRailNav('setup', true); return true })`)
+    // The rail's rows follow the account too, so Setup is shown there.
+    await evaluate(`import('/src/state/prefs.ts').then(({ prefsStore }) => window.mako.setPreference('rail.nav', { ...prefsStore.get().railNav, setup: true })).then(() => true)`)
     await until(`Boolean(document.querySelector('[data-rail-top-row="setup"]'))`, "Setup shown")
     await click('[data-rail-top-row="setup"]')
     // Setup is a part of the project's page in Settings › Projects & Git: opened on the project in view, or the list to pick one.
