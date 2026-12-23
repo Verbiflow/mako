@@ -415,6 +415,7 @@ try {
       const stops = await budgeted.run()
       assert.equal(await exists(roots.get("recent")!), false, "a root quiet past half a day now goes")
       assert.equal(stops.budget?.freedBytes, 40)
+      assert.deepEqual(budgeted.budgetReport(), { at: new Date(clock).toISOString(), bytes: 75, usedBytes: 120, freedBytes: 40 }, "Settings reads what the last pass measured")
     } finally { budgeted.close() }
   }
 
