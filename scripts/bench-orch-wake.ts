@@ -24,6 +24,7 @@ const GAP_MS = { min: 150, spread: 450 }
 const root = mkdtempSync(join(tmpdir(), "mako-orch-wake-"))
 let made = 0
 const world = new AgentsWorld({
+    versionPerTurn: true,
   // More starts at once than a tree's guard against a spawning loop lets through (48 in ten minutes), and more than the device runs: the rest queue.
   budget: { started: CHILDREN, hourly: CHILDREN },
   finLimit: () => 32,

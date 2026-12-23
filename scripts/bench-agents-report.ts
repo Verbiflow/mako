@@ -48,6 +48,7 @@ interface Timings {
 const root = mkdtempSync(join(tmpdir(), "mako-bench-agents-report-"))
 
 const world = new AgentsWorld({
+    versionPerTurn: true,
   root,
   script: (turn) => turn.text.includes("You're fin:") ? "Done for now." : "ok",
   budget: { started: fins * trees + 10 },

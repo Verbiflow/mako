@@ -11,9 +11,32 @@ them), an optional gate (a command whose exit 1 skips and whose JSON `key` dedup
 Definitions are the project's `.mako/automations.json` (the reader takes the first shape too and keeps what it can't
 read word for word); on/off is the account's, one for every device ("One switch for every device" below); next runs,
 run records, approvals, agents' proposals and this device's copy of the switch are the host's, in
-`<dataRoot>/automations/state.json` (`AutomationStore`), keyed by project and id. `Automations`
+`<dataRoot>/automations/state.json` (`AutomationStore`), keyed by project and id, each automation's run records in a
+file of their own beside it (`runs/<hash of project and id>.json`, `runsFileName`): a run rewrites its automation's
+hundred records, not every automation's (a state of 54 automations' full history was 6 MB, written four times a run).
+A `state.json` an older build wrote keeps its runs inline; they're read from there and move out with the next write.
+
+Going back to an older build (a rollback, or one started on the same data root) is safe. An older build doesn't know
+`runs/` and reads its runs from `state.json` alone. With none there it would run past a daily limit, start a second run
+while one is going, and run a gate key again. So `state.json` keeps inline what it decides by (`inlineRuns`):
+- every run still going or queued, whole;
+- slimmed to what decisions read: the newest run, the day's runs a daily limit counts (only as many as the limit), the
+  day's Run now and event runs (a repeat finds them again), the newest covered run of each gate key (only with a gate),
+  and the newest that started.
+
+A schedule's slot never runs twice either way: `scheduledThrough` says so, and a commit's HEAD is `local.head`. The
+store learns each automation's limit and gate from its definitions on the first tick; until then it keeps everything
+they could need. The cost is a few runs an automation; a gated one keeps one record per key, about 300 bytes each.
+
+The file carries a mark (`runsFiles: 1`) that an older build drops when it writes. Back on this build, a file without the
+mark is the older build's, newer than the run files. Its inline runs are read over each run file record by record
+(`mergeRuns`), so what it ran and settled is kept with the history it never saw; an automation it forgot loses its run
+file. While on the older build, its history shows only those slimmed runs (no results, reports or older runs); back on
+this one, all of it reads again. `Automations`
 (`workspaces/automations.ts`) serves every project a window has open and every one with an automation on, ticked by
-`AutomationScheduler` (`HostJobs` here, the cloud account's Durable Object later). A run is recorded before its
+`AutomationScheduler` (`HostJobs` here, the cloud account's Durable Object later): every half minute, and at the
+minute of a slot that comes before the next of those (`soon`), so a run starts within a second of its slot rather than
+up to 33 s after it. A run is recorded before its
 Thread starts, under `automation:<id>:<occurrence>` (a schedule's occurrence is `scheduleOccurrence(slot)`).
 For a new Thread per run that key also fixes the conversation ID. Each run completes when its Thread's turn ends
 (`turnEnded`, read back on each tick), an approval or a question its agent waits on holding it,
@@ -60,8 +83,8 @@ recorded approved with a note, its ask cleared and its agent told it's on, nothi
 it finds so as it starts. An id that leaves its file keeps nothing. A proposal is approved only from its card in Automations or the Inbox (`decide`): its ask, wherever it's
 drawn (its Thread, a Fin's row, a phone), only declines and points there, and an allow sent through it is refused.
 A run's agent reads an event's words, a commit's subject and the gate's output only fenced as untrusted after the
-brief. A cloud machine's report of a decision is never one: the Mac decides. The state file is read record by record,
-a bad one passed over and the file copied aside first.
+brief. A cloud machine's report of a decision is never one: the Mac decides. The state file and each runs file are read
+record by record, a bad one passed over and its file copied aside first.
 `npm run test:automations` holds all of it.
 
 A definition reads as a filled-in form wherever it's shown, never as code (`AutomationFormView`,

@@ -40,6 +40,14 @@ and, on a second socket, the ports its Threads serve ("A device's ports", below)
 The gateway still handles the account stream, device list and presence,
 REST, phone previews, file and media watches, SSH and cloud Threads.
 
+One media watch goes direct only: a device's own screen, which a paired desktop
+views (`watchRuntime`, `docs/screen-view.md`). The gateway relays media only for a
+Thread's runtime, so while a device's media is watched its direct route is taken
+and kept whatever the gateway's speed, and the device's calls take it too until the
+last watch ends; then the usual re-check may move them back to the gateway. A watch
+with no direct route ends as unavailable and asks for the device's routes again at
+once, rather than after the usual wait, so the next watch finds the route.
+
 The gateway is the only place that knows the account as a whole, and the only
 way in to a cloud machine.
 

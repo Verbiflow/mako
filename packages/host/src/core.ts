@@ -73,6 +73,8 @@ export interface Core {
   disconnected(client: string): void
   /** The conversations whose harness processes are among `pids`, with the access each runs on (`peerRefusal`). */
   peerAgents(pids: readonly number[]): PeerAgent[]
+  /** Whether a harness process runs here that `peerRefusal` could hold: one below full access, or one in an API run's tree. */
+  anyLimitedAgent(): boolean
   /** The conversation a Session of this host's runs in. */
   conversationOfSession(session: string): string | undefined
   /** Whether a Session runs here and its Thread isn't archived: a proof of one that doesn't proves nothing. */

@@ -54,6 +54,9 @@ const OVERLAP_RETRY_MS = 15 * 60_000
 /** Keys held for that per conversation: past it the oldest goes. */
 const OVERLAP_RETRIES_KEPT = 32
 
+/** What a start refused for a place no host speaks is told: the places there are. */
+const PLACE_WORDS = "place is here, device:<name> or cloud."
+
 /** A `wait` start holding for its Fin: the Apex's conversation whose turn made the call, and how it hears the Fin move. */
 interface Hold {
   child: string
@@ -429,6 +432,9 @@ export class FinStarts {
     const fitted = fitBrief(this.inheritedBrief(apex, rawInput.brief))
     if ("refused" in fitted) return refuse(rawInput.clientKey, "conflict", fitted.refused)
     const input: AgentsStartInput = { ...rawInput, brief: fitted.brief }
+    // A place no host speaks (such as an older host's view of a gated start) is a place refusal, before the record's
+    // check would call it a conflict.
+    if (input.place !== undefined && !PlaceSchema.safeParse(input.place).success) return refuse(rawInput.clientKey, "place-unavailable", PLACE_WORDS)
     const unkept = askedRefusal(askedOf(input))
     if (unkept) return refuse(rawInput.clientKey, "conflict", unkept)
     const answer = await this.admitFitted(apex, input, start)
@@ -445,7 +451,7 @@ export class FinStarts {
       if (apex.away || place !== HERE) return refuse(input.clientKey, "unsupported", "Evidence requires the local host. Start this Fin here with local prerequisites.")
       input.requires = needs.data
     }
-    if (!place) return refuse(input.clientKey, "place-unavailable", "place is here, device:<name> or cloud.")
+    if (!place) return refuse(input.clientKey, "place-unavailable", PLACE_WORDS)
     const op = `start:${apex.session}:${input.clientKey}`
     // Asked by a turn answering an API run's message: the start keeps that binding, so it launches bound even after the
     // turn ends.
@@ -661,17 +667,29 @@ export class FinStarts {
       // keeps a record of it, and never to a conversation here.
       ...(apex.away && { remote: { device: apex.away.device, ...(apex.away.conversation && { conversation: apex.away.conversation }), access: apex.away.access, ...(apex.away.records && { account: true as const }), ...(apex.away.rules && { rules: apex.away.rules }) } }),
     }
+    // Each stage's milliseconds, for the start's log line: a start that took minutes says where.
+    const stages: Record<string, number> = {}
+    let mark = began
+    const stage = (name: string) => {
+      const at = performance.now()
+      stages[`${name}Ms`] = Math.round(at - mark)
+      mark = at
+    }
     const decided = queued.tuned ?? await this.models.tuningOf(apex, harness, input)
+    stage("tuning")
     if ("refused" in decided) return refuse(op, "unknown-model", decided.refused)
     parent.tuned = { source: decided.source, ...(decided.settings?.model && decided.words && { model: decided.settings.model, words: decided.words }), ...(decided.note && { note: decided.note }), ...(decided.rerouted && { rerouted: decided.rerouted }), ...(decided.rule && { rule: decided.rule }) }
     const tuning = decided.settings
     const workspace = input.workspace
     // A worktree is made from commits: what the checkout it's made from has changed of the instructions is named in the brief.
     const edits = workspace ? await this.deps.instructionEdits?.(cwd).catch(() => undefined) : undefined
+    stage("edits")
     const attached = this.reach.threadRefs(apex, this.handoffs.handedOn(apex, input).threads)
     if ("refused" in attached) return refuse(op, attached.refused, attached.why)
     const shared = apex.away ? apex.away.shared : await this.notes.sharedFor(apex, input, true)
+    stage("notes")
     const files = apex.away ? arrivedFiles(apex.away.files) : await this.reach.filesFrom(apex, input.files)
+    stage("files")
     if ("refused" in files) return refuse(op, "conflict", files.refused)
     // An API run's work is bound before its harness runs: the binding a placed start carried, or its lead's.
     const bound = store.apiRun(placingKey(op)) ?? this.callers.bindingOf(apex)
@@ -691,6 +709,7 @@ export class FinStarts {
       }),
       parent,
     }
+    stage("brief")
     if (start.cancelled) return refuse(op, "conflict", `${capitalized(STARTED_IT)} stopped it before it started.`)
     this.starting.add(op)
     this.rows.forget(apex.thread)
@@ -706,6 +725,7 @@ export class FinStarts {
         if (stand.held || stand.refused || stand.pending.length) return refuse(op, "conflict", stand.refused ?? "The required evidence changed before launch. Check the latest report and retry.")
       }
       await asHost(files, () => this.deps.startLive(harness, cwd, options))
+      stage(workspace ? "worktreeAndLaunch" : "launch")
     } catch (error) {
       if (!store.edges().byOp(op)) {
         this.starting.delete(op)
@@ -725,7 +745,7 @@ export class FinStarts {
       return this.started(edge, apex, false)
     }
     this.index.bindConversation(edge.child, conversationId)
-    hostLog("agents", "start admitted", { op, child: edge.child, harness, access: tier, ms: Math.round(performance.now() - began) })
+    hostLog("agents", "start admitted", { op, child: edge.child, harness, access: tier, ms: Math.round(performance.now() - began), ...stages })
     this.rows.childMoved(edge, false)
     this.notes.noteStart(apex, input, edge.child)
     return this.started(edge, apex, false)

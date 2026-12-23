@@ -5,7 +5,7 @@ import { runDevHost } from "./lib/dev-host-loop.mjs"
 import { CHECKOUT, devHostRoot, devHostsFolder } from "./lib/dev-host.mjs"
 
 /*
- * npm run dev:desk [-- --name <name>] [--port <port>] [--keep] [--no-check] [--unbundled]
+ * npm run dev:desk [-- --name <name>] [--port <port>] [--keep] [--no-check] [--unbundled] [--unbundled-page]
  *
  * The desk as a web page on a throwaway host (`npm run dev:host`, `lib/dev-host.mjs`): beside the person's own Mako
  * and any other, sharing nothing with them, so anything on it may be clicked, sent or archived. Renderer edits reach
@@ -16,6 +16,11 @@ import { CHECKOUT, devHostRoot, devHostsFolder } from "./lib/dev-host.mjs"
  * recipe's app), else 5173 or the next one free. Vite's prebundled dependencies are kept between runs in the dev
  * hosts' cache, per checkout and name: in a new temporary folder every time, as `npm run desk:fixture` keeps them,
  * Vite scanned and prebundled every dependency on each launch.
+ *
+ * The page is served as one bundle and its chunks (Vite's `experimental.bundledDev`), as the app's build is, not as
+ * the ~1,130 modules the desk is made of: each was a request of its own, and a browser with nothing cached asked for
+ * 38 MB of them before it drew the rail, 1.5 to 2.5 s after the page was asked for, against 0.6 s for the bundle
+ * (26 requests). Edits still reach the open page as hot updates. `--unbundled-page` serves the modules one by one.
  */
 const { values } = parseArgs({
   options: {
@@ -24,6 +29,7 @@ const { values } = parseArgs({
     keep: { type: "boolean", default: false },
     "no-check": { type: "boolean", default: false },
     unbundled: { type: "boolean", default: false },
+    "unbundled-page": { type: "boolean", default: false },
   },
 })
 const say = (line) => console.log(`[dev-desk] ${line}`)
@@ -51,6 +57,7 @@ async function serve() {
       "import.meta.env.MAKO_CLIENT_PROFILE": JSON.stringify(`throwaway-${values.name}`),
       "import.meta.env.MAKO_SOURCE_ROOT": JSON.stringify(CHECKOUT),
     },
+    experimental: { bundledDev: !values["unbundled-page"] },
     plugins: [webHostProxy(runtimeLocation(devHostRoot(values.name).data).socket, { clients: new DeskClients(), follow: () => run.host.socket })],
     server: {
       host: "127.0.0.1",

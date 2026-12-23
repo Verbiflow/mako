@@ -23,6 +23,8 @@ export function makoRegistrars(role: AgentToolRole | undefined, options: Listing
   const never = (): never => { throw new Error("A listing calls no tool") }
   // SAFETY: a listing only registers tools; nothing reads a service until a tool is called, and this stub throws if one is.
   const stub: never = new Proxy(never, { get: (_target, key) => (key === "then" ? undefined : stub), apply: never }) as never
+  // One for every server, as the host builds it once.
+  const simulators = new SimulatorTools(never, true)
   return [
     (server, conversationId) => registerWorkspaceTools(server, stub, conversationId),
     (server, conversationId) => registerEnvironmentTools(server, stub, conversationId),
@@ -35,7 +37,7 @@ export function makoRegistrars(role: AgentToolRole | undefined, options: Listing
     (server) => registerAgentTools(server, stub, role),
     (server) => registerThreadTools(server, stub, role, options.inRun),
     // Before a turn the simulator registrar lists its tools and defers the consent check to the call.
-    ...(options.simulators ? [(server) => new SimulatorTools(never, true).register(server, stub)] satisfies MakoTools[] : []),
+    ...(options.simulators ? [(server) => simulators.register(server, stub)] satisfies MakoTools[] : []),
   ]
 }
 

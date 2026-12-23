@@ -167,6 +167,14 @@ const startupOptions = {
   outfile: join(root, "packages/host/dist/application/local-update-startup.mjs"),
   bundle: true, format: "esm", platform: "node", target: "node22",
   logLevel: "warning",
+  // A package the host loads only when a feature first needs it (`base/heavy-packages.ts`) is never loaded by the
+  // probe: bundled, it carried every agent SDK and a native addon esbuild can't load, and broke the build.
+  plugins: [{
+    name: "lazy-packages-stay-out",
+    setup(plugin) {
+      plugin.onResolve({ filter: /^[^./]/ }, (args) => (args.kind === "dynamic-import" ? { path: args.path, external: true } : undefined))
+    },
+  }],
 }
 
 /** Every bundle this step builds, once or watching; `bundledOutputs` reads the same list. */

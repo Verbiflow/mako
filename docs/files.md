@@ -30,8 +30,9 @@ On a Mac the child also answers the attribution writer itself
 (`workspaces/writer-port-server.ts`, `attribution/watcher-port.ts`). The
 writer runs off the host's thread, but its watches were relayed over it, and a
 busy host held them back. The writer now listens on a socket in a private temporary folder; the
-host passes the child its address and a token (`ChildWatchBackend.serve`), once,
-and the child connects. The host is told only which trees are watched there
+host passes the child its address and a token (`ChildWatchBackend.serve`) while
+the writer has a watch there, and the child connects. With none, the writer lets
+the child go, so an idle host keeps no watcher child for it. The host is told only which trees are watched there
 (`WatchedTrees` still covers them) and never hears their events. A child that
 ends is started again by the host, connects again, and the writer looks at
 its checkouts for what it missed. If none connects in 30 s, the watches go through

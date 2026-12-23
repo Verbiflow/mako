@@ -95,6 +95,11 @@ const CORE_IMPORTS = [
 const DOMAIN_WAIT_MS = 30_000
 /** Long enough for a machine's link, its Thread's first call and its harness's start; past it, routine work goes on. */
 const MACHINE_FIRST_START_CAP_MS = 120_000
+/**
+ * How long a desktop's host holds what its start takes up besides for the first window's desk (`awaitFirstDesk`):
+ * past a person-sized core's load and its boot, so a desktop that opens no window holds them back only this long.
+ */
+const FIRST_DESK_CAP_MS = 10_000
 
 /**
  * One host: its socket, its method table and its domains. The socket listens
@@ -134,6 +139,7 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
   const jobs = new HostJobs(loop, foreground)
   // A cloud machine is made for its Thread's first start, which its routine work waits for.
   if (config.machineAgentFd !== undefined) foreground.awaitFirstStart(MACHINE_FIRST_START_CAP_MS)
+  if (config.desktopExecutable) foreground.awaitFirstDesk(FIRST_DESK_CAP_MS)
   const subscribed = jobs.demand("a client is subscribed")
   const domains = new HostDomains(hostDomainOptions(), loop)
   const secrets = hostSecretStore(environment, { keyFile: secretKeyFile(environment.userRoot, { env: process.env, cloudMachine: config.machineAgentFd !== undefined }) })
@@ -191,7 +197,10 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
       // Every saved journal's listing, read on worker threads while this thread loads the modules below: listed on it as
       // the conversations opened, the person's 369 journals were the core's longest step once it stopped waiting for
       // the Fins' resume. One that fails is listed there as before.
-      const journals = listJournalsAhead(join(environment.dataRoot, "conversations")).catch((error: Error) => {
+      // Kept between starts for a build that names itself (a package's stamp, a checkout's build by content).
+      const build = environment.build.makoBuild?.id ?? config.development?.build
+      const kept = build ? { file: join(environment.dataRoot, "journal-listings.v8"), build } : undefined
+      const journals = listJournalsAhead(join(environment.dataRoot, "conversations"), kept).catch((error: Error) => {
         hostWarn("journal", "the journals weren't listed ahead; the conversations list them", { error: error.message })
         return undefined
       })
@@ -326,12 +335,18 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
     web = await listen(config, methods, fixtureDesk ? undefined : secrets.handover, { domains, jobs, subscribed, loop }, {
       outlet: machine && ((channel, event) => machine?.event(channel, event)),
       madeDirectory: () => { runtimeDirectoryMade = true },
+      // The first window's desk is answered once its boot has left the host, not once it's made: written beside the
+      // work the start held back, a person-sized boot took 1.3–2.1 s more to reach the desktop.
+      answered: (channel) => { if (channel === "mako:boot") foreground.deskBooted() },
       peerGate: async (socket, channel, args) => {
         if (!peerMatters(channel)) return
-        const peer = await peers.of(socket)
-        // Before the core has loaded no harness runs here, so no caller is a Thread's agent of this host.
+        // Before the core has loaded no harness runs here, so no caller is a Thread's agent of this host; and while
+        // every harness that runs is on full access outside an API run, none would be refused. Either way the caller
+        // isn't read: that's an `lsof` of every socket of the person's, ~100 ms per new connection.
         const loaded = core.current()
-        if (!peer || !loaded) return
+        if (!loaded?.anyLimitedAgent()) return
+        const peer = await peers.of(socket)
+        if (!peer) return
         const refusal = peerRefusal(channel, args, loaded.peerAgents(peer.lineage), (session) => loaded.conversationOfSession(session))
         if (!refusal) return
         hostWarn("socket", "refused a call from a Thread's agent", { channel, pid: peer.pid })
@@ -461,6 +476,7 @@ interface ListenHandlers {
   desktop: Parameters<typeof startWebHost>[7]
   outlet?: Parameters<typeof startWebHost>[10]
   peerGate?: Parameters<typeof startWebHost>[13]
+  answered?: Parameters<typeof startWebHost>[14]
   /** The socket's folder wasn't there and this start made it. */
   madeDirectory(): void
 }
@@ -523,9 +539,10 @@ async function listen(config: HostConfig, methods: HostMethods, handover: Secret
     jobs,
     subscribed,
     handlers.outlet,
-    (args, client) => methods.invokeVideo(args, client),
+    (channel, args, client) => methods.invokeVideo(channel, args, client),
     pipe?.proof,
-    handlers.peerGate
+    handlers.peerGate,
+    handlers.answered
   )
   // Clients find this start's pipe, and its secret, only now that it listens; a launcher waiting reads it next.
   if (pipe) publishHostPipe(config.runtimeDirectory, pipe)

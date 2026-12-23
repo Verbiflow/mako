@@ -272,8 +272,9 @@ async function check() {
     const phone = await rows("[data-fin-row]")
     assert.equal(phone.filter((row) => row.includes(" is out until")).length, 0, `the phone's rows ask nothing of it: ${phone}`)
     await screen("phone-list", phoneTheme)
-    await click("button, a", /^Inbox/)
-    await until("Boolean(document.querySelector('[data-inbox-item], [data-fin-row], [data-inbox]')) || document.body.innerText.includes('Inbox')", "the phone's Inbox")
+    // The Inbox stands in the phone's bar, beside Search (#2737).
+    await click("[data-bar-inbox]")
+    await until("Boolean(document.querySelector('[data-inbox]'))", "the phone's Inbox")
     await settle()
     await screen("phone-inbox", phoneTheme)
     await load(`${base}scripts/phone-apex.html?app=apex&fins=limit`)

@@ -219,12 +219,17 @@ let releaseWorld: () => void | Promise<void> = () => {}
 let closeModel: () => Promise<void> = async () => {}
 let closeCloud: () => Promise<void> = async () => {}
 let finishing: Promise<never> | undefined
-const stopChild = async (child: ChildProcess): Promise<void> => {
+/** Stops an owned child; `graceMs` lets it quit by itself first, as the host must to write its `--cpu-prof` profile. */
+const stopChild = async (child: ChildProcess, graceMs = 0): Promise<void> => {
   if (child.exitCode !== null || child.signalCode !== null) return
   if (!child.pid) throw new Error("The owned child's start is unconfirmed.")
   const reaped = once(child, "exit")
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
+    if (graceMs > 0) {
+      child.kill("SIGTERM")
+      if (await Promise.race([reaped.then(() => true), delay(graceMs).then(() => false)])) return
+    }
     child.kill("SIGKILL")
     await Promise.race([reaped, new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error("The owned child did not exit after its stop.")), 10_000) })])
   } catch (error) {
@@ -251,7 +256,8 @@ const finish = (code: number): Promise<never> => {
     }
     for (const following of outputFollowers) await attempt("output reader close", following.close)
     for (const release of outputStreams) release()
-    await Promise.all([...new Set([...(host ? [host] : []), ...children])].map(child => attempt("child stop", () => stopChild(child))))
+    // A run that failed still keeps what the host recorded: it quits as a finished run's does, killed only past a minute.
+    await Promise.all([...new Set([...(host ? [host] : []), ...children])].map(child => attempt("child stop", () => stopChild(child, child === host ? 60_000 : 0))))
     await attempt("world release", releaseWorld)
     await attempt("model close", closeModel)
     await attempt("cloud close", closeCloud)
@@ -328,8 +334,12 @@ const model = values.send || finCount > 0 || workingCount > 0 ? await scriptedMo
   // What a harness reads before it asks (Grok's model list), as the live tests' stand-in answers it.
   answers: SCRIPTED_GETS,
   reply: async (heard) => {
-    for (const match of heard.matchAll(/BENCH-([SFW]\d+)/g)) if (!heardAt.has(match[1]!)) heardAt.set(match[1]!, performance.now())
-    const worker = [...heard.matchAll(/BENCH-(W\d+)/g)].at(-1)?.[1]
+    // A Fin's first message carries its own brief, then lists the Fins its lead started before it by name and brief
+    // (`- fin:work-0: BENCH-W0 …`): a tag in that list is a sibling's, never the asker's. Taking the last tag gave each
+    // Fin's turns to the sibling listed last, so 10 working Fins read as 7 that asked and the run failed at 10 minutes.
+    const own = [...heard.matchAll(/(?<!fin:[\w-]+: )BENCH-([SFW]\d+)/g)].map((match) => match[1]!)
+    for (const tag of own) if (!heardAt.has(tag)) heardAt.set(tag, performance.now())
+    const worker = own.find((tag) => tag.startsWith("W"))
     if (worker) {
       if (workDone.has(worker)) return { text: "Done." }
       if (gate.bursting) {

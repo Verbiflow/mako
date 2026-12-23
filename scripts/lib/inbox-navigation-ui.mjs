@@ -185,7 +185,10 @@ export async function checkInboxNavigation({ window, page, base, evaluate, until
   await until(`!document.querySelector('[data-automations]')`, "same Thread after Automations")
   assert.equal(await evaluate(`document.querySelector('.composer-input')?.value`), "Keep this unsent navigation draft")
 
-  // Setup is a Settings destination, not an Inbox-like overlay.
+  // Setup is a Settings destination, not an Inbox-like overlay. Its row is shown where the rail's rows are kept, the
+  // account (#2466): this page's account started empty, without the row the last page showed.
+  await evaluate(`import('/src/state/prefs.ts').then(({ prefsStore }) => window.mako.setPreference('rail.nav', { ...prefsStore.get().railNav, setup: true })).then(() => true)`)
+  await until(`Boolean(document.querySelector('[data-rail-top-row="setup"]'))`, "Setup shown")
   for (const destination of ["setup"]) {
     await openInbox()
     await click(`[data-rail-top-row="${destination}"]`)

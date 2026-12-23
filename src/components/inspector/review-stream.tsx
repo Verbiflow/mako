@@ -88,9 +88,19 @@ function setViewed(workspace: string, path: string, signature: string | undefine
 
 const GENERATED = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Cargo\.lock|Gemfile\.lock|poetry\.lock|composer\.lock|go\.sum|uv\.lock)$|(^|\/)dist\/|\.min\.(js|css)$|\.map$/
 
+/** Paths already tested, as each status push asks again of every file; a set of changes is far below the cap. */
+const generatedPaths = new Map<string, boolean>()
+const GENERATED_PATHS = 50_000
+
 /** Lockfiles, build output and minified files: folded with a placeholder until asked for. */
 function generated(path: string): boolean {
-  return GENERATED.test(path)
+  let known = generatedPaths.get(path)
+  if (known === undefined) {
+    if (generatedPaths.size >= GENERATED_PATHS) generatedPaths.clear()
+    known = GENERATED.test(path)
+    generatedPaths.set(path, known)
+  }
+  return known
 }
 
 function changedLines(file: GitFile): number | null {
@@ -106,6 +116,26 @@ function mention(root: string, path: string, folder: string | undefined): void {
 }
 
 /** What a file shows before its diff is read: the header alone. */
+/** Each file's item as the stream's last list built it. */
+class BuiltItems {
+  private last = new Map<string, BuiltItem>()
+  held(path: string): BuiltItem | undefined { return this.last.get(path) }
+  /** The items the stream now lists, which the next list is built against. */
+  keep(listed: Map<string, BuiltItem>): void { this.last = listed }
+}
+
+/** A file's item in the stream and what it was built from. */
+interface BuiltItem {
+  item: CodeViewDiffItem<undefined>
+  entry: Entry | undefined
+  open: boolean
+  viewed: boolean
+  notes: string
+  status: GitFile["status"]
+  insertions: number | null
+  deletions: number | null
+}
+
 function placeholder(file: GitFile): FileDiffMetadata {
   return {
     name: file.path,
@@ -650,12 +680,19 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
     })
   }, [])
 
+  // This workspace's marks by path, read once a change: the key for each of thousands of files was built on every push.
+  const marked = useMemo(() => {
+    const prefix = viewedKey(workspace, "")
+    const here = new Map<string, string>()
+    for (const [key, mark] of Object.entries(marks)) if (key.startsWith(prefix)) here.set(key.slice(prefix.length), mark)
+    return here
+  }, [marks, workspace])
   const viewedFor = useCallback((path: string, entry: Entry | undefined) => {
-    const mark = marks[viewedKey(workspace, path)]
+    const mark = marked.get(path)
     if (mark === undefined) return false
     if (mark === UNREAD || entry?.loaded.kind !== "diff") return true
     return mark === entry.loaded.signature
-  }, [marks, workspace])
+  }, [marked])
 
   const isOpen = useCallback((file: GitFile, entry: Entry | undefined) => {
     if (entry?.loaded.kind === "binary") return false
@@ -703,42 +740,71 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
     return entry?.revision === revision && entry.loaded.kind === "diff" && draftRevision(entry.loaded.fileDiff) === draft.revision
   }), [drafts, entries, revision, view])
 
-  const items = useMemo(() => files.map((file): CodeViewDiffItem<undefined> => {
-    const entry = entries.get(file.path)
-    const open = isOpen(file, entry)
-    const collapsed = !(open && entry?.loaded.kind === "diff")
-    const annotations: DiffLineAnnotation<undefined>[] = []
-    const seen = new Set<string>()
-    const annotate = (lineNumber: number, side: "additions" | "deletions") => {
-      if (seen.has(`${side}:${lineNumber}`)) return
-      seen.add(`${side}:${lineNumber}`)
-      annotations.push({ lineNumber, side })
+  // Each file's item as last built, with what it was built from: a status push that changed one file builds one item
+  // again rather than one for each file (the stream itself keeps a record whose version holds, so this is the same).
+  const [built] = useState(() => new BuiltItems())
+  const items = useMemo(() => {
+    // Comment and draft lines by file, once, rather than every comment and draft for each file.
+    const noted = new Map<string, Array<{ lineNumber: number; side: "additions" | "deletions" }>>()
+    const note = (path: string, lineNumber: number, side: "additions" | "deletions") => {
+      const lines = noted.get(path)
+      if (lines) lines.push({ lineNumber, side })
+      else noted.set(path, [{ lineNumber, side }])
     }
-    for (const comment of allComments) if (comment.path === file.path) annotate(comment.line, comment.side)
-    for (const { anchor } of activeDrafts) if (anchor.path === file.path) annotate(anchor.line, anchor.side)
-    if (picked?.id === file.path) {
+    for (const comment of allComments) note(comment.path, comment.line, comment.side)
+    for (const { anchor } of activeDrafts) note(anchor.path, anchor.line, anchor.side)
+    if (picked) {
       const end = pickEnd(picked.range)
-      annotate(end.lineNumber, end.side)
+      note(picked.id, end.lineNumber, end.side)
     }
-    const loaded = entry?.loaded
-    // Who wrote each stretch, under its last line, where another writer shares the file.
-    if (entry?.revision === revision && entry.showWriters && entry.writers)
-      for (const key of entry.writers.keys()) {
-        const [side, line] = key.split(":")
-        annotate(Number(line), side === "deletions" ? "deletions" : "additions")
+    const kept = new Map<string, BuiltItem>()
+    const next = files.map((file): CodeViewDiffItem<undefined> => {
+      const entry = entries.get(file.path)
+      const open = isOpen(file, entry)
+      const viewed = viewedFor(file.path, entry)
+      const collapsed = !(open && entry?.loaded.kind === "diff")
+      const annotations: DiffLineAnnotation<undefined>[] = []
+      const lines = noted.get(file.path)
+      // Who wrote each stretch, under its last line, where another writer shares the file.
+      const writers = entry?.revision === revision && entry.showWriters ? entry.writers : undefined
+      let notes = ""
+      if (lines || writers) {
+        const seen = new Set<string>()
+        const annotate = (lineNumber: number, side: "additions" | "deletions") => {
+          if (seen.has(`${side}:${lineNumber}`)) return
+          seen.add(`${side}:${lineNumber}`)
+          annotations.push({ lineNumber, side })
+        }
+        for (const line of lines ?? []) annotate(line.lineNumber, line.side)
+        for (const key of writers?.keys() ?? []) {
+          const [side, line] = key.split(":")
+          annotate(Number(line), side === "deletions" ? "deletions" : "additions")
+        }
+        notes = [...seen].join(",")
       }
-    // The stream redraws an item only when its version moves; this one moves
-    // with anything its header or body shows.
-    const version = fingerprint(`${loaded?.kind === "diff" ? loaded.signature : loaded?.kind ?? ""}|${collapsed}|${[...seen].join(",")}|${file.status}|${file.insertions}|${file.deletions}|${open}|${viewedFor(file.path, entry)}`)
-    return {
-      id: file.path,
-      type: "diff",
-      fileDiff: loaded?.kind === "diff" ? loaded.fileDiff : placeholder(file),
-      collapsed,
-      annotations,
-      version,
-    }
-  }), [activeDrafts, allComments, entries, files, isOpen, picked, revision, viewedFor])
+      const held = built.held(file.path)
+      if (held && held.entry === entry && held.open === open && held.viewed === viewed && held.notes === notes && held.status === file.status && held.insertions === file.insertions && held.deletions === file.deletions) {
+        kept.set(file.path, held)
+        return held.item
+      }
+      const loaded = entry?.loaded
+      // The stream redraws an item only when its version moves; this one moves
+      // with anything its header or body shows.
+      const version = fingerprint(`${loaded?.kind === "diff" ? loaded.signature : loaded?.kind ?? ""}|${collapsed}|${notes}|${file.status}|${file.insertions}|${file.deletions}|${open}|${viewed}`)
+      const item: CodeViewDiffItem<undefined> = {
+        id: file.path,
+        type: "diff",
+        fileDiff: loaded?.kind === "diff" ? loaded.fileDiff : placeholder(file),
+        collapsed,
+        annotations,
+        version,
+      }
+      kept.set(file.path, { item, entry, open, viewed, notes, status: file.status, insertions: file.insertions, deletions: file.deletions })
+      return item
+    })
+    built.keep(kept)
+    return next
+  }, [activeDrafts, allComments, built, entries, files, isOpen, picked, revision, viewedFor])
 
   const onScroll = useCallback((top: number) => {
     scrollTop.current = top

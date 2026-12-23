@@ -313,6 +313,7 @@ export const AUTOMATION_DEFINITION_GUIDE = [
   "gate?: {command: exit 0 runs, 1 skips; timeoutS = 60}",
   "limits?: {overlap = skip (skip|queue), maxRunsPerDay?, timeoutMin = 60, tokenBudget?}",
   "result = report (report|pull-request|act)",
+  "address?: {service: github|linear|slack, installation, scope: repository, team or channel ID, actors: [sender IDs], apex: its Thread ID, delegates?: [Apex Thread IDs]}: takes a github issue_comment, linear comment or slack message|mention for that Apex; with it, to = apex:<apex>, thread = new, place = here, whenAway = [wait], access plan|chat|ask|deny, no gate, overlap = skip. Stable IDs only, never a credential",
   "A create turns on when the person approves it: don't propose an enable after it. startOff: true leaves it off once approved (a template, or one they turn on later).",
 ].join("\n")
 /** What a writer may leave out: every default filled on reading. */
@@ -832,9 +833,32 @@ export interface AutomationDraft {
  * unchanged fingerprint, and no edit to the file can keep it: the person's approval rests on it.
  */
 export function automationFingerprint(definition: AutomationDefinition): string {
+  const kept = fingerprints.get(definition)
+  if (kept !== undefined) return kept
   // `to` came later: at its default it isn't part of what was approved, so a definition from before it keeps its print.
   const { to, ...rest } = definition
-  return sha256Hex(stableJson(JsonSchema.parse(JSON.parse(JSON.stringify(to === "new" ? rest : definition)))))
+  const print = sha256Hex(stableJson(JsonSchema.parse(JSON.parse(JSON.stringify(to === "new" ? rest : definition)))))
+  fingerprints.set(definition, print)
+  return print
+}
+
+/**
+ * Each definition's fingerprint, by the object read: a host checks every automation's approval each tick, and a
+ * definition is never changed in place (a change is a new object), so its print is worked out once.
+ */
+const fingerprints = new WeakMap<AutomationDefinition, string>()
+/** Each kept approved definition, read and printed once, by the JSON object the store holds. */
+const approvedReadings = new WeakMap<object, { definition: AutomationDefinition; print: string } | undefined>()
+
+/** The kept approved definition read as a definition, with its fingerprint; undefined when it doesn't read as one. */
+function approvedReading(kept: JsonValue | undefined): { definition: AutomationDefinition; print: string } | undefined {
+  // Only an object or array can key the memo: the stored JSON as read, the same object until it's set again.
+  const keyed = kept instanceof Object ? kept : undefined
+  if (keyed && approvedReadings.has(keyed)) return approvedReadings.get(keyed)
+  const definition = AutomationDefinitionSchema.safeParse(kept).data
+  const reading = definition && { definition, print: automationFingerprint(definition) }
+  if (keyed) approvedReadings.set(keyed, reading)
+  return reading
 }
 
 /**
@@ -842,8 +866,8 @@ export function automationFingerprint(definition: AutomationDefinition): string 
  * one. Undefined when none is kept: such an automation was never approved, whatever else is stored.
  */
 export function approvedDefinitionOf(local: Pick<AutomationLocal, "approved" | "approvedDefinition">): AutomationDefinition | undefined {
-  const definition = AutomationDefinitionSchema.safeParse(local.approvedDefinition).data
-  return definition && local.approved === automationFingerprint(definition) ? definition : undefined
+  const reading = approvedReading(local.approvedDefinition)
+  return reading && local.approved === reading.print ? reading.definition : undefined
 }
 
 /**
@@ -852,8 +876,8 @@ export function approvedDefinitionOf(local: Pick<AutomationLocal, "approved" | "
  * else counts: a fingerprint kept without its definition, or an older one, is never approved.
  */
 export function isApproved(local: Pick<AutomationLocal, "approved" | "approvedDefinition">, fingerprint: string): boolean {
-  const approved = approvedDefinitionOf(local)
-  return approved !== undefined && automationFingerprint(approved) === fingerprint
+  // The kept definition's own print is `local.approved` once it reads as approved, so that's what's compared.
+  return approvedDefinitionOf(local) !== undefined && local.approved === fingerprint
 }
 
 
