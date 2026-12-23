@@ -18,7 +18,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { hostCommand } from "@mako/host/base/host-command"
 import { startWebHost } from "@mako/host/transport/server"
 import { invokeRuntime, probeRuntime, runtimeRequest, subscribeRuntime } from "@mako/host/transport/connection"
-import { drawHostPipe, publishHostPipe, runtimeIdentity, windowsRuntimeDirectory } from "@mako/host/transport/pipe"
+import { drawHostPipe, isPublishedHostPipe, publishHostPipe, runtimeIdentity, windowsRuntimeDirectory } from "@mako/host/transport/pipe"
 import { runtimeLocation } from "@mako/host/transport/service"
 import { handOverSecretKey } from "../electron/secret-key-link.js"
 import { NO_SAFE_STORAGE } from "@mako/host/base/secure-storage"
@@ -79,6 +79,10 @@ try {
   const host = await startWebHost(first.pipe, async () => JSON.stringify("pong"), async () => new Response(""), undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, first.proof)
   publishHostPipe(directory, first)
   assert.equal(runtimeLocation(dataRoot).socket, first.pipe, "clients find the published name")
+  // What lets another of the user's hosts forward a conversation to this one (`SharedConversations`).
+  assert.ok(isPublishedHostPipe(first.pipe), "the published name is private to its user")
+  assert.ok(!isPublishedHostPipe(second.pipe), "a name drawn but never published is no host's")
+  assert.ok(!isPublishedHostPipe(String.raw`\\.\pipe\anything`), "a pipe that isn't a profile's is no host's")
   assert.equal(await invokeRuntime(first.pipe, randomUUID(), "mako:boot", []), "pong", "a client that proves itself is answered")
   // A connection that skips the handshake is answered nothing and closed.
   const skipped = await new Promise<string>((done) => {

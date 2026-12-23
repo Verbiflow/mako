@@ -18,6 +18,7 @@ import { auditSnapshot } from "./performance-audit-fixtures"
 import { arrayBlocks } from "@mako/host/contracts/history-pages"
 import { promptWords, snapshotPromptIndex } from "@mako/host/contracts/prompt-index"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { fixtureHosts } from "./fixtures/host-listener"
 
 /** The retained-history window a history-aware client reads from a snapshot or an earlier page. */
 const HistoryViewSchema = z.object({
@@ -30,10 +31,9 @@ const HistoryViewSchema = z.object({
   requests: z.array(z.unknown()).optional(),
 })
 const root = testScratch("mako-history-wire-")
-// Windows listens on a named pipe, never a path in a folder.
-const listenAt = (name: string) => process.platform === "win32" ? `\\\\.\\pipe\\mako-history-wire-${name}-${randomUUID()}` : join(root, `${name}.sock`)
-const socket = listenAt("owner")
-const peerSocket = listenAt("peer")
+const cleanup = new DisposableStack()
+// Each host listens as a profile's does: on Windows a pipe it publishes, which the peer forwards to only once proven.
+const start = fixtureHosts(root, cleanup)
 const source = auditSnapshot(300, "claude", 150, 120 * 1024)
 // The row the UI proof opens is a command: a read's row says all it has in its line and opens nothing (`toolOpens`),
 // while a command's long output is what a row opens onto, its rest read from history then.
@@ -50,23 +50,23 @@ const methods = ["mako:live-read", "mako:live-snapshot", "mako:live-continue"]
 const info = { protocol: 1 as const, instanceId: randomUUID(), pid: process.pid, version: "history-fixture", methods }
 const file = async () => new Response(null, { status: 404 })
 let reads = 0
-const host = await startWebHost(socket, async (channel, args, _client, history) => {
+const { socket, host } = await start("owner", (at, pipeSecret) => startWebHost(at, async (channel, args, _client, history) => {
   assert.equal(args[0], id)
   reads++
   const value = channel === "mako:live-read"
     ? await reader.read(id, LiveHistoryReadSchema.parse(args[1]), async () => source)
     : history ? reader.present(source) : source
   return JSON.stringify(value)
-}, file, undefined, info)
-const memory = new SessionMemory(join(root, "memory.sqlite"), { pid: process.pid, startedAt: 1, label: "Fixture peer", socket: peerSocket })
-memory.rememberJournal(id, socket)
-let peer: Awaited<ReturnType<typeof startWebHost>> | undefined
-const router = new SharedConversations(memory, event => peer?.conversationEvent(event))
-peer = await startWebHost(peerSocket, (channel, args, client, history) => withHostClient(client ?? "fixture", async () => {
+}, file, undefined, info, undefined, undefined, undefined, undefined, undefined, undefined, undefined, pipeSecret))
+// The peer answers only once its router below is made: nothing calls it before.
+const { socket: peerSocket, host: peer } = await start("peer", (at, pipeSecret) => startWebHost(at, (channel, args, client, history) => withHostClient(client ?? "fixture", async () => {
   const routed = await router.route(channel, args)
   assert.equal(routed.handled, true)
   return routed.handled ? routed.value : "null"
-}, history), file, undefined, { ...info, instanceId: randomUUID() })
+}, history), file, undefined, { ...info, instanceId: randomUUID() }, undefined, undefined, undefined, undefined, undefined, undefined, undefined, pipeSecret))
+const memory = new SessionMemory(join(root, "memory.sqlite"), { pid: process.pid, startedAt: 1, label: "Fixture peer", socket: peerSocket })
+memory.rememberJournal(id, socket)
+const router = new SharedConversations(memory, event => peer.conversationEvent(event))
 let stop: (() => void) | undefined
 let legacyStop: (() => void) | undefined
 let vite: Awaited<ReturnType<typeof createServer>> | undefined
@@ -129,6 +129,6 @@ try {
   console.log(`History wire requests: ${reads}`)
 } finally {
   await vite?.close()
-  stop?.(); legacyStop?.(); router.dispose(); peer?.close(); host.close(); memory.close()
+  stop?.(); legacyStop?.(); router.dispose(); cleanup.dispose(); memory.close()
   await rm(root, { recursive: true, force: true })
 }
