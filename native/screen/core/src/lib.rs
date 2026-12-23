@@ -8,7 +8,11 @@
 pub mod clock;
 pub mod crypto;
 pub mod fec;
+pub mod h264;
 pub mod input;
 pub mod net;
+pub mod pipeline;
+pub mod platform;
 pub mod session;
+pub mod stats;
 pub mod wire;

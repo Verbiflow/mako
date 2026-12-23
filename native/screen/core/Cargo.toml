@@ -9,6 +9,10 @@ publish.workspace = true
 [lib]
 name = "mako_screen"
 
+[features]
+# OpenH264 for a machine with no GPU encoder, built from source into the binary.
+soft = []
+
 [dependencies]
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
 getrandom = "0.2"
@@ -17,3 +21,7 @@ reed-solomon-erasure = { version = "6", default-features = false, features = ["s
 socket2 = "0.5"
 sha2 = { version = "0.10", default-features = false }
 x25519-dalek = { version = "2", default-features = false, features = ["static_secrets", "zeroize"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+block2 = "0.6"

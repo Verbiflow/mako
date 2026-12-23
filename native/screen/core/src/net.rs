@@ -94,12 +94,19 @@ impl Link {
     }
 }
 
-/// Spaces a frame's datagrams over part of the frame interval, so a key frame's burst doesn't overrun a switch's or
-/// a Wi-Fi radio's buffer. Small frames go at once.
+/// Spaces a large frame's datagrams in bursts at a set rate, so a key frame doesn't overrun a switch's or a Wi-Fi
+/// radio's buffer. Most frames of a desktop fit one burst and go at once: pacing them would only add latency.
 struct Pacer {
-    /// The share of a frame interval a frame's datagrams are spread over.
-    spread: Duration,
+    /// The time one burst takes at the pacing rate.
+    gap: Duration,
     burst: usize,
+}
+
+impl Pacer {
+    fn new(rate_bits: u64, burst: usize) -> Pacer {
+        let burst_bits = (burst * DATAGRAM * 8) as u64;
+        Pacer { gap: Duration::from_nanos(burst_bits * 1_000_000_000 / rate_bits.max(1)), burst }
+    }
 }
 
 impl Pacer {
@@ -108,8 +115,7 @@ impl Pacer {
             link.send_all(datagrams);
             return None;
         }
-        let bursts = datagrams.len().div_ceil(self.burst);
-        let gap = self.spread / bursts as u32;
+        let gap = self.gap;
         let start = Instant::now();
         for (i, chunk) in datagrams.chunks(self.burst).enumerate() {
             link.send_all(chunk);
@@ -143,6 +149,9 @@ fn sleep_until(deadline: Instant) {
     }
 }
 
+/// The rate a large frame's bursts go at: well under a LAN's or a tailnet's capacity, well over any picture's bitrate.
+const PACING_BITS: u64 = 400_000_000;
+
 /// What the device's view counts, for its stats.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct LinkCounts {
@@ -163,7 +172,6 @@ impl DevicePeer {
     /// Starts the view on `socket`; what the viewer asks for (a key frame, input, a new size, a bitrate) comes on
     /// `events`, and `Left` when it leaves or goes silent.
     pub fn start(socket: UdpSocket, keys: Keys, candidates: Candidates, session: DeviceSession, events: Sender<DeviceEvent>) -> DevicePeer {
-        let fps = session.config.fps.max(1) as u32;
         let Keys { sealer, mut opener } = keys;
         let link = Arc::new(Link {
             socket,
@@ -175,7 +183,7 @@ impl DevicePeer {
         });
         let session = Arc::new(Mutex::new(session));
         let (frames, queued) = mpsc::channel::<Vec<Vec<u8>>>();
-        let pacer = Pacer { spread: Duration::from_secs(1) / fps / 2, burst: 8 };
+        let pacer = Pacer::new(PACING_BITS, 16);
         let sending = {
             let link = link.clone();
             thread::Builder::new()
