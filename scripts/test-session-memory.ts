@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
-import { mkdtempSync, rmSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -102,15 +102,35 @@ function upgradeLegacyRoutes(): void {
   }
 }
 
-/** Every host's data root, this one's included, from the launches the ledger lists: where each records its agents. */
+/**
+ * Every host's data root still on disk, this one's included, from the launches the ledger lists: where each records its
+ * agents. The ledger keeps every host that ever started, so a deleted one's root is left out, and one gone since it
+ * was last looked for is left out once that look is `ROOTS_LOOK_MS` old.
+ */
 function hostDataRoots(): void {
   const path = join(root, "roots.sqlite")
+  const data = (name: string) => {
+    const folder = join(root, "roots", name)
+    mkdirSync(folder, { recursive: true })
+    return folder
+  }
+  let now = 1_000
   const launch = (dataRoot: string) => ({ dataRoot, executable: "/Applications/Mako.app", args: [], cwd: "/", profile: "default" })
-  const installed = new SessionMemory(path, { pid: 400, startedAt: 4, label: "the installed Mako app", socket: "/installed.sock", launch: launch("/data/installed") })
-  const dev = new SessionMemory(path, { pid: 401, startedAt: 5, label: "dev", socket: "/dev.sock", launch: launch("/data/dev") })
+  const gone = new SessionMemory(path, { pid: 399, startedAt: 3, label: "a test host", socket: "/gone.sock", launch: launch(join(root, "roots", "deleted")) })
+  gone.close()
+  const installed = new SessionMemory(path, { pid: 400, startedAt: 4, label: "the installed Mako app", socket: "/installed.sock", launch: launch(data("installed")) }, { now: () => now })
+  const dev = new SessionMemory(path, { pid: 401, startedAt: 5, label: "dev", socket: "/dev.sock", launch: launch(data("dev")) }, { now: () => now })
   try {
-    assert.deepEqual(dev.hostDataRoots().sort(), ["/data/dev", "/data/installed"])
-    assert.deepEqual(installed.hostDataRoots().sort(), ["/data/dev", "/data/installed"], "each host reads the others' roots and its own")
+    const both = [join(root, "roots", "dev"), join(root, "roots", "installed")]
+    assert.deepEqual(dev.hostDataRoots().sort(), both, "a host whose data root was deleted is left out")
+    assert.deepEqual(installed.hostDataRoots().sort(), both, "each host reads the others' roots and its own")
+    const later = new SessionMemory(path, { pid: 402, startedAt: 6, label: "a later host", socket: "/later.sock", launch: launch(data("later")) })
+    later.close()
+    assert.deepEqual(installed.hostDataRoots().sort(), [...both, join(root, "roots", "later")].sort(), "a host that started since is read at once")
+    rmSync(join(root, "roots", "dev"), { recursive: true })
+    assert.equal(installed.hostDataRoots().length, 3, "a root is trusted as it was found for a while")
+    now += 30_000
+    assert.deepEqual(installed.hostDataRoots().sort(), [join(root, "roots", "installed"), join(root, "roots", "later")], "and looked for again after it")
   } finally {
     installed.close()
     dev.close()

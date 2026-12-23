@@ -161,6 +161,8 @@ export const LEGACY_ROUTES_RETIRE_MS = 14 * 24 * 60 * 60_000
 export const LEGACY_ROUTES_RETIRED = localWords("This copy of Mako is older than the conversation ledger on this Mac. Update Mako to keep working in conversations.")
 const HOLD_HEARTBEAT_MS = 30_000
 const ANNOTATION_CACHE_MS = 2_000
+/** How long `hostDataRoots` trusts what it found on disk: a pass that retires Threads asks it of every conversation. */
+const ROOTS_LOOK_MS = 30_000
 
 /** Why a host that only reads a newer Mako's ledger doesn't continue a session it would have to hold. */
 function declinedHold(format: StoreFormat): NewerStoreReadOnlyError {
@@ -236,6 +238,8 @@ export class SessionMemory {
   private readonly ownsSeen = new Map<string, Map<string, boolean>>()
   private ownsAt: { db: DatabaseSync; version: number; epoch: number } | undefined
   private versionRead: { db: DatabaseSync; statement: StatementSync } | undefined
+  /** The ledger's hosts' data roots (`hostDataRoots`): those listed at `version`, and those of them on disk at `at`. */
+  private rootsRead: { db: DatabaseSync; version: number; at: number; listed: string[]; present: string[] } | undefined
   /**
    * Moves at each write this host makes to every one of its `holds` at once: its own commits don't move its
    * connection's `data_version`. A write to one session's hold drops that session's answers alone (`holdMoved`).
@@ -746,9 +750,28 @@ export class SessionMemory {
 
   isLocal(socket: string): boolean { return socket === this.host.socket }
 
-  /** The data root of every host the ledger lists, this one's included: where each records the agents it starts. */
+  /**
+   * The data root of every host the ledger lists that is still on disk, this one's included: where each records the
+   * agents it starts. The ledger keeps a row for every host that ever started here, so a person's Mac listed 651 data
+   * roots, 648 of them deleted test and fixture hosts, and what asked of each conversation's journal looked under every
+   * one: a pass over 650 Threads took 23 s of the host's thread (`bench:thread-quiet`). The rows are read again only
+   * when another host's commit moves the ledger (`data_version`), and the folders are looked for every `ROOTS_LOOK_MS`.
+   */
   hostDataRoots(): string[] {
-    const rows = z.array(z.object({ launch: z.string() })).parse(this.db.prepare("SELECT launch FROM runtime_hosts").all())
+    const db = this.db
+    if (this.versionRead?.db !== db) this.versionRead = { db, statement: db.prepare("PRAGMA data_version") }
+    const version = DataVersionSchema.parse(this.versionRead.statement.get()).data_version
+    const now = this.now()
+    const read = this.rootsRead
+    if (read?.db === db && read.version === version && now - read.at < ROOTS_LOOK_MS) return [...read.present]
+    const listed = read?.db === db && read.version === version ? read.listed : this.listedDataRoots(db)
+    const present = listed.filter((root) => existsSync(root))
+    this.rootsRead = { db, version, at: now, listed, present }
+    return [...present]
+  }
+
+  private listedDataRoots(db: DatabaseSync): string[] {
+    const rows = z.array(z.object({ launch: z.string() })).parse(db.prepare("SELECT launch FROM runtime_hosts").all())
     const roots = new Set<string>()
     for (const { launch } of rows) {
       try {
