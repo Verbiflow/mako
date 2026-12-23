@@ -44,7 +44,7 @@ import { readPull, RequiredChecks } from "../git/index.js"
 import type { PullLander } from "./pull-landings.js"
 import type { SessionSettings } from "@mako/sessions/settings"
 import type { HostEnvironment } from "../base/host-environment.js"
-import type { HostMethods } from "../transport/index.js"
+import { HistoryBases, historyKey, OWNER_BASES_PER_KEY, packHistoryChunk, unpackedRead, type HostMethods } from "../transport/index.js"
 import type { MethodTable } from "../base/methods.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { CommitAttribution, editPull, openPullsFrom, PullRequestCredit } from "../git/index.js"
@@ -1530,13 +1530,17 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   )
   // A window showing the Thread asks once its turn settles; one turn is asked about once, whoever asks.
   methods.handle("mako:live-suggest", (id: string) => conversations.suggestions?.ask(id) ?? null)
+  // The newest pages each reader on another device was sent, which it names to have the next one packed against.
+  const packedFor = new HistoryBases(undefined, OWNER_BASES_PER_KEY)
   methods.handle("mako:live-read", async (id: string, request: LiveHistoryRead) => {
-    const input = LiveHistoryReadSchema.parse(request)
+    // The hint is how this answer crosses, never part of the read: nothing past here sees it.
+    const { input, pack } = unpackedRead(LiveHistoryReadSchema.parse(request))
     const restoring = restored(id)
     if (restoring) await restoring
-    return readPeerChunk(deps.peerHistory, id, input, (published, grant, scope) =>
+    const frame = await readPeerChunk(deps.peerHistory, id, input, (published, grant, scope) =>
       history.read(id, input, () => live.windowSnapshot(id), (passive) => live.coldView(id, { passive }),
         (view, known) => artifacts.offer(id, view, known), published, grant, scope))
+    return pack ? packHistoryChunk(frame, input, pack, historyKey(hostClient(), id, input), packedFor) : frame
   })
   methods.handle("mako:live-state", (id: string) => live.session(id) ?? null)
   methods.handle("mako:live-continue", async (id: string, bindingId: string,

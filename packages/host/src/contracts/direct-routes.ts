@@ -24,5 +24,14 @@ export type DirectRoutesReading = {
   tailnet: string | undefined
   /** Why the tailnet route isn't on, in a few words. */
   why?: string
-  server?: { connections: number; accepted: number; refused: number; calls: number; watched: number; updates: number }
+  server?: {
+    connections: number
+    accepted: number
+    refused: number
+    calls: number
+    watched: number
+    updates: number
+    /** What its port tunnels carried: streams open now, opened and refused, and bytes each way (`up` from the app). */
+    tunnels: { streams: number; opened: number; refused: number; up: number; down: number }
+  }
 }

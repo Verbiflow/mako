@@ -64,6 +64,19 @@ assert.deepEqual(
 )
 assert.deepEqual(workDefaultProblems({ work: [], none: "Its own providers." }, []), [])
 
+// Claude starts on Opus 5.6, Claude Code's default Opus since 2.1.354, at an effort Mako names: 5.6 starts at medium
+// and doesn't inherit a level saved for 5.5. Fast mode stays off, which Opus 5.6 accepts where it can't run fast.
+// An account that doesn't offer 5.6 yet starts on Opus 5.6's predecessor with the same choices.
+{
+  const claude = loaders.find(({ provider }) => provider === "claude")!
+  const recorded = recordedCatalog("claude")!.models
+  assert.deepEqual(workDefault(claude.defaults, recorded), { model: "claude-opus-5-6", options: { effort: "high", fast: false } })
+  const fast = recorded.find(({ id }) => id === "claude-opus-5-6")?.options.find(({ id }) => id === "fast")
+  assert.ok(fast?.disabledReason, "Claude Code offers no fast mode on Opus 5.6 where it can't run fast, so neither does the picker")
+  const without56 = recorded.filter(({ id }) => id !== "claude-opus-5-6")
+  assert.deepEqual(workDefault(claude.defaults, without56), { model: "claude-opus-5-5", options: { effort: "high", fast: false } })
+}
+
 // A choice the catalog no longer offers, or the harness refuses, says so instead of sending.
 const catalog = [model("current"), model("refused", { unavailable: "This version doesn't support it yet." })]
 const provider = { model: "current" }

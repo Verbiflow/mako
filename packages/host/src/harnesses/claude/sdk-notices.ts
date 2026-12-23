@@ -209,6 +209,9 @@ const TERMINAL = {
   structured_output_retry_exhausted: "Structured output kept failing validation",
   tool_deferred_unavailable: "A deferred tool was unavailable",
   turn_setup_failed: "The turn could not start",
+  // Since 2.1.356 (SDK 0.3.356): Claude ended the conversation itself; Claude Code takes no more turns in it and says
+  // to start a new session.
+  conversation_ended: "Claude ended this conversation; a new conversation can carry on",
   completed: undefined,
   aborted_streaming: undefined,
   aborted_tools: undefined,

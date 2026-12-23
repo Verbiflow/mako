@@ -220,7 +220,7 @@ async function checkWindow() {
   assert.ok(Math.abs(level - tick.y) < 2, `the card opens level with its tick: its middle at ${level}, the tick at ${tick.y}`)
   const opened = await evaluate(cardSays)
   const copyAt = await evaluate(`(() => { const r = document.querySelector('[data-navigator-flyout] [data-copy-question]').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; })()`)
-  const way = [...Array.from({ length: 6 }, (_, step) => ({ x: tick.x - step - 1, y: tick.y - ((step + 1) * tick.pitch * 1.2) / 6 }))]
+  const way = Array.from({ length: 6 }, (_, step) => ({ x: tick.x - step - 1, y: tick.y - ((step + 1) * tick.pitch * 1.2) / 6 }))
   const turn = way.at(-1)
   for (let step = 1; step <= 12; step += 1) way.push({ x: turn.x + ((copyAt.x - turn.x) * step) / 12, y: turn.y + ((copyAt.y - turn.y) * step) / 12 })
   const crossed = new Set()
@@ -334,25 +334,17 @@ async function checkWindow() {
   await page.debugger.sendCommand('Input.dispatchKeyEvent', {type:'keyDown',key:'j',code:'KeyJ',windowsVirtualKeyCode:74,modifiers:4})
   await page.debugger.sendCommand('Input.dispatchKeyEvent', {type:'keyUp',key:'j',code:'KeyJ',windowsVirtualKeyCode:74,modifiers:4})
   await until(`document.querySelector('[aria-label="Resize terminal dock"]') !== null`)
-  await until(`document.querySelector('[aria-label="Terminal options"]') !== null`)
+  await until(`document.querySelector('[data-output-panel] > header') !== null`)
   if (await evaluate(`Boolean(document.querySelector('[data-sonner-toast] [data-close-button]'))`)) {
     await click('[data-sonner-toast] [data-close-button]')
     await until(`document.querySelector('[data-sonner-toast]') === null`)
   }
-  // Maximize and its restore live in the dock's options menu. A closed menu hands focus back to its button a task later
-  // (Radix's focus scope, in a timeout). A press before that opened the next menu, and the returning focus, outside it,
-  // closed it again: CI's Mac found no "Restore size" with the button focused and the menu shut, or lost the item
-  // between finding and marking it (suites 3, 2026-11-21, 24 and 27). So the item is found and marked in one step, in a
-  // menu that's open, and an option is done once its menu is gone and the focus is back on the button.
-  const terminalOption = async (label) => {
-    await click('[aria-label="Terminal options"]')
-    await until(`(() => { const item = [...document.querySelectorAll('[role=menu][data-state=open] [role=menuitem]')].find(item => item.textContent === ${JSON.stringify(label)}); item?.setAttribute('data-check-target', ''); return Boolean(item) })()`)
-    await click('[role=menu] [data-check-target]')
-    await until(`document.querySelector('[role=menu]') === null && document.activeElement === document.querySelector('[aria-label="Terminal options"]')`)
-  }
-  await terminalOption("Maximize")
+  // The Output dock (#2722, in the built-in terminal's place) fills the stage on a double-click of its header's empty
+  // part, and a second gives it its size back.
+  const outputHeader = '[data-output-panel] > header'
+  await press(page, outputHeader, { clickCount: 2 })
   await until(`document.querySelector('[aria-label="Resize terminal dock"]') === null`)
-  await terminalOption("Restore size")
+  await press(page, outputHeader, { clickCount: 2 })
   await until(`document.querySelector('[aria-label="Resize terminal dock"]') !== null`)
 
   await page.debugger.sendCommand('Input.dispatchKeyEvent', {type:'keyDown',key:'j',code:'KeyJ',windowsVirtualKeyCode:74,modifiers:4})

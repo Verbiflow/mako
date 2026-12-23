@@ -16,7 +16,7 @@ import { CLOUD_FIN_START_PATH, CLOUD_FINS_PATH, CloudFinAnswerSchema, type Cloud
 import { APEX_MAIL_PATH, ApexMailAnswerSchema, type ApexMailAnswer } from "@mako/protocol/apex-mail"
 import { TREE_EVIDENCE_PATH, TreeEvidenceAskSchema, TreeEvidenceSchema, type TreeEvidenceAsk, TREE_EDGES_PATH, TREE_NOTICES_PATH, TreeEdgeAnswerSchema, TreeEdgeAskSchema, TreeNoticeAnswerSchema, type TreeEdgeAnswer, type TreeEdgeAsk, type TreeNoticeAnswer } from "@mako/protocol/tree-notices"
 import { SOURCE_PROJECT_PATH, SourceProjectReceiptSchema, type SourceProjectCommand } from "@mako/protocol/source-project"
-import { OperationLog, type RouteCounts } from "../transport/index.js"
+import { HistoryBases, OperationLog, type RouteCounts } from "../transport/index.js"
 import { safeCorrelation } from "../contracts/correlation.js"
 import { hostCorrelation } from "../base/host-client.js"
 import { LogFold } from "../base/log-fold.js"
@@ -96,6 +96,7 @@ import {
   APEX_MAIL_LINK_VERSION,
   APEX_TREE_MOVE_LINK_VERSION,
   APEX_CLOUD_CONTROL_LINK_VERSION,
+  portTunnelPath,
 } from "@mako/protocol"
 import {
   CloudBrowserSessionSchema,
@@ -582,6 +583,8 @@ export class CloudAccounts {
   readonly #sessions = new Set<ClientSessionOverSockets>()
   /** The sessions that reach other devices directly where they can, told when one is removed (`removed`). */
   readonly #routed = new Set<DirectRoutedSession>()
+  /** The newest pages this device has read of other devices' conversations, which their next pages are packed against. */
+  readonly #historyBases = new HistoryBases()
   /**
    * Calls to the cloud go through a pool of this Mac's own, replaced at every wake: Node's timers stop while the Mac
    * sleeps, so a pooled connection the network dropped meanwhile still looks fresh, and a call put on it waits out
@@ -2728,6 +2731,28 @@ export class CloudAccounts {
     return this.#connectionToken().catch(() => undefined)
   }
 
+  /**
+   * A socket to another device's port tunnel (`port-tunnel.ts` in `@mako/protocol`) on the direct route its runtime is
+   * reached on now, under this Mac's connection token: undefined while it's reached only through the gateway.
+   */
+  async portTunnelSocket(runtimeId: string): Promise<WebSocketClient | undefined> {
+    await this.#ready
+    if (this.#state.status !== "signed-in") return undefined
+    let route: DirectRoute | undefined
+    for (const session of this.#routed) route ??= session.directRoute(runtimeId)
+    if (!route) return undefined
+    return directSocket(route, new URL(portTunnelPath(runtimeId), route.url), await this.#connectionToken(), new AbortController().signal)
+  }
+
+  /**
+   * The gateway's address for one of a device's ports (`POST /v1/previews`), on a user-content host of its own while
+   * the grant lasts: the way to the port when no direct route reaches the device.
+   */
+  async devicePreview(deviceId: string, port: number): Promise<{ url: string; expiresAt: number }> {
+    const response = await this.#call("previews.grant", "POST", "/v1/previews", { deviceId, port })
+    return PreviewGrantSchema.parse(await response.json())
+  }
+
   /** Internal selected-project publication only; not exposed as a model/UI move action. */
   async sourceProjectControl(input: SourceProjectCommand) {
     return SourceProjectReceiptSchema.parse(await (await this.#call("source-project.control", "POST", SOURCE_PROJECT_PATH, input)).json())
@@ -2739,7 +2764,7 @@ export class CloudAccounts {
    * ends for an expired token opens again on the next call; one ended because this device was removed signs it out.
    * Signing out closes every session.
    */
-  session(changed?: (runtime: string, state: DirectRouteState) => void): ClientSessionOverSockets & { operationLog?: OperationLog } {
+  session(changed?: (runtime: string, state: DirectRouteState) => void): ClientSessionOverSockets & { operationLog?: OperationLog; historyBases?: HistoryBases } {
     const cloud = this.#require()
     const counts = this.#options.routeCounts?.session()
     const sockets = clientSessionOverSockets(
@@ -2795,6 +2820,7 @@ export class CloudAccounts {
     return {
       ...session,
       operationLog,
+      historyBases: this.#historyBases,
       call: async (operation, signal) => active().call(operation, signal),
       subscribe: (request) => active().subscribe(request),
       watch: (request) => active().watch(request),
@@ -3256,6 +3282,9 @@ function messageOf(error: Error | undefined, fallback: string): string {
 function sameJson(a: CloudPerson | CloudDevice, b: CloudPerson | CloudDevice): boolean {
   return JSON.stringify(a) === JSON.stringify(b)
 }
+
+/** The gateway's grant of a preview: its address, and when it ends. */
+const PreviewGrantSchema = z.lazy(() => z.object({ url: z.string().url(), expiresAt: z.number() }))
 
 /**
  * A direct connection's socket: on a local-network route the device's own certificate, learned from the device through

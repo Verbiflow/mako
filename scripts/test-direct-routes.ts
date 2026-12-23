@@ -125,10 +125,10 @@ after(async () => {
 const outcomes = new WeakMap<WebSocket, Promise<"open" | number>>()
 
 /** A socket to the device's local-network route, trusting its certificate alone, as a host's client does. */
-function connect(route: DirectRoute, path: string, offered?: string): WebSocket {
+function connect(route: DirectRoute, path: string, offered?: string, deflate = true): WebSocket {
   const pinned = certificateFingerprint(route.cert!)
   const agent = new HttpsAgent({ ca: route.cert, checkServerIdentity: (_host, cert) => (cert.fingerprint256 === pinned ? undefined : new Error("not its certificate")) })
-  const socket = new WebSocket(`${route.url}${path}`, offered === undefined ? [] : subprotocols(offered), { agent })
+  const socket = new WebSocket(`${route.url}${path}`, offered === undefined ? [] : subprotocols(offered), { agent, perMessageDeflate: deflate })
   outcomes.set(socket, new Promise((resolve) => {
     socket.once("open", () => resolve("open"))
     socket.once("unexpected-response", (_request, response) => resolve(response.statusCode ?? 0))
@@ -211,6 +211,22 @@ test("only a token the account's cloud signed for this account opens a connectio
   socket.send(PING)
   assert.equal(await heard.next(2_000), PONG)
   socket.close()
+})
+
+test("a client that offers deflate has its messages deflated, and one that doesn't is answered plain", bounded, async () => {
+  const route = lan()
+  const deflated = connect(route, clientsPath, token(phone))
+  const plain = connect(route, clientsPath, token(phone), false)
+  assert.equal(await outcome(deflated), "open")
+  assert.equal(await outcome(plain), "open")
+  assert.match(deflated.extensions, /permessage-deflate/)
+  assert.equal(plain.extensions, "")
+  for (const socket of [deflated, plain]) {
+    const heard = frames(socket)
+    socket.send(PING)
+    assert.equal(await heard.next(2_000), PONG)
+    socket.close()
+  }
 })
 
 test("a token is checked as the gateway signs it now, with ML-DSA-65, and as it signed it before, with Ed25519", bounded, async () => {

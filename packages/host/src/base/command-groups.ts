@@ -444,6 +444,8 @@ interface ProviderGroupsOptions extends CommandGroupsOptions {
  */
 export class ProviderGroups {
   private readonly running = new Map<number, CommandGroups>()
+  /** Each running provider's Thread, on every system: what its descendants serve is that Thread's (`AgentPorts`). */
+  private readonly owners = new Map<number, StartedFor>()
   private readonly endings = new Set<Promise<number[]>>()
   private timer: ReturnType<typeof setTimeout> | undefined
   private readAt = Number.NEGATIVE_INFINITY
@@ -465,12 +467,18 @@ export class ProviderGroups {
 
   /** Notes what the provider `pid`, just started with `mark` and leading its own group, starts from now on, for `owner`. */
   follow(pid: number, mark?: string, owner?: StartedFor): void {
+    if (owner) this.owners.set(pid, owner)
     if (onWindows()) return
     this.running.set(pid, new CommandGroups(pid, { ...this.options, ...mark && { mark }, ...owner && { owner }, servers: () => this.servers, table: () => this.table() }))
     clearTimeout(this.timer)
     this.timer = undefined
     this.readAt = Number.NEGATIVE_INFINITY
     this.note()
+  }
+
+  /** The running providers started for a Thread, by pid. */
+  startedFor(): ReadonlyMap<number, StartedFor> {
+    return this.owners
   }
 
   /** The groups of a provider that runs now. */
@@ -508,6 +516,7 @@ export class ProviderGroups {
 
   /** The provider `pid` exited: ends what it left running, and says which groups that was. */
   end(pid: number): Promise<number[]> {
+    this.owners.delete(pid)
     const groups = this.running.get(pid)
     if (!groups) return Promise.resolve([])
     this.running.delete(pid)

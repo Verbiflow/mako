@@ -112,6 +112,8 @@ const reads = [
   "mako:thread-index-older",
   "mako:thread-index-open",
   "mako:thread-app-marks",
+  /** What this device shares with the person's other devices, read for a port tunnel's check. */
+  "mako:shared-ports",
   /** Connection-local sampling demand; replaying its generation cannot undo a newer demand. */
   "mako:thread-app-demand",
   /** Connection-local too: whether the window shows, said again whenever it changes and on every new stream. */

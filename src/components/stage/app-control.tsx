@@ -125,8 +125,45 @@ export function AppControl({ cwd, focused }: { cwd: string | undefined; focused:
   return (
     <>
       {cwd ? <ServersControl cwd={cwd} /> : null}
+      {cwd ? <ListeningControl cwd={cwd} /> : null}
       <OwnAppControl cwd={cwd} focused={focused} />
     </>
+  )
+}
+
+/**
+ * What this checkout's agents serve while they run it (`npm run dev` in a shell), beside its app: each port opens here
+ * in one click, on this computer or, for a Thread on another of the person's devices, through this one's stand-in for
+ * it. It's here only while something listens.
+ */
+function ListeningControl({ cwd }: { cwd: string }) {
+  const listening = useThreadApp((state) => appViewOf(state, cwd)?.listening)
+  if (!listening?.length) return null
+  const [first, ...more] = listening
+  return (
+    <AppMenu cwd={cwd}>
+      <MenuTrigger asChild>
+        <button type="button" data-app-listening={listening.length} aria-label={more.length ? `${listening.length} ports the agent serves` : `The agent serves port ${first!.port}`} className={cn(trigger, "mr-0.5 gap-1.5 text-muted-foreground hover:text-foreground")}>
+          <ServerIcon className="size-3.5 shrink-0" />
+          <span className="tabular-nums">{more.length ? `${listening.length} ports` : `:${first!.port}`}</span>
+        </button>
+      </MenuTrigger>
+      <MenuContent align="end" className="w-80" onCloseAutoFocus={(event) => event.preventDefault()}>
+        {listening.map((each, index) => (
+          <Fragment key={each.port}>
+            {index ? <MenuSeparator /> : null}
+            <Head title={each.command} aside={`:${each.port}`}>
+              The agent runs it. Your other devices can open it while it listens.
+            </Head>
+            {each.address ? (
+              <Action data-app-action="open-listening" onSelect={() => void desktop.openUrl(address(each.address!))}>
+                Open in browser
+              </Action>
+            ) : null}
+          </Fragment>
+        ))}
+      </MenuContent>
+    </AppMenu>
   )
 }
 

@@ -1568,7 +1568,8 @@ async function windowsProcessTable(fresh: boolean): Promise<Row[]> {
   return rows
 }
 
-async function processTable(fresh = false): Promise<Row[]> {
+/** Every process, as `ps` or Windows' process table says; Windows' read is shared for a moment (`WINDOWS_TABLE_MS`). */
+export async function processTable(fresh = false): Promise<Row[]> {
   if (onWindows()) return windowsProcessTable(fresh)
   const { stdout } = await hostProbe("ps", [...PS_ARGS], {
     env: { ...process.env, LC_ALL: "C" },
