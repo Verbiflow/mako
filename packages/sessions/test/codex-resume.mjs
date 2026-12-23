@@ -64,6 +64,8 @@ function codexFin(seed, steps) {
       response({ type: "custom_tool_call", status: "completed", call_id: cell, name: "exec", input: `text(await tools.exec_command({cmd: 'npm test -- ${step}'}))` })
       const started = clock
       for (let nested = 0; nested < 1 + Math.floor(next() * 3); nested++) command(id("exec"), `npm test -- ${step} ${nested}`, clock)
+      // A patch the cell made, which has no call of its own: only its item, which names the turn as a command's does.
+      if (step % 2 === 0) event({ type: "item_completed", turn_id: turn, started_at_ms: clock, item: { type: "FileChange", id: id("exec"), status: "completed", changes: { "/work/app/src/cell.ts": { type: "update", unified_diff: `@@ -1 +1 @@\n-old ${step}\n+new ${step}\n` } } } })
       // Late in the turn: the turn's end draws it back among the cell's calls, before every point after the cell.
       if (step > steps - 10 && !background) background = { id: id("exec"), cmd: `sleep ${step}`, started: started + 1, steps: 1 + Math.floor(next() * 3) }
       response({ type: "custom_tool_call_output", call_id: cell, output: [{ type: "input_text", text: `Script completed\nWall time 0.4 seconds\nOutput:\nstep ${step}` }] })
