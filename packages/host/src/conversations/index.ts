@@ -344,7 +344,6 @@ export interface ConversationsDeps {
   ownProcessesClosed?: LiveDependencies["ownProcessesClosed"]
   /** Since when a conversation of this Mac's waits to hear its account before it runs a turn (`Dependencies.ownerCheck`). */
   ownerCheck?: LiveDependencies["ownerCheck"]
-  watchedElsewhere?: LiveDependencies["watchedElsewhere"]
   workspaceBusy?: LiveDependencies["workspaceBusy"]
   emit(event: HostEvent): void
   /** What each agent can call: Mako's tools and Local Control. */
@@ -571,7 +570,6 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     ...(deps.writeHolds && { writeHolds: deps.writeHolds }),
     opened: deps.opened,
     ownerCheck: deps.ownerCheck,
-    watchedElsewhere: deps.watchedElsewhere,
     workspaceBusy: deps.workspaceBusy,
     dispatchHost: deps.dispatchHost,
     memory: memory ?? undefined,

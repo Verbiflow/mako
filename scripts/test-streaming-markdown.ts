@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { toHtml } from "hast-util-to-html"
-import { growingFence, streamPieces, streamingMarkdown } from "../src/lib/streaming-markdown"
+import { growingFence, StreamCuts, streamPieces, streamingMarkdown } from "../src/lib/streaming-markdown"
+import { startsWithText } from "../src/lib/text-head"
 import { parseProse } from "../src/lib/parsed-markdown"
 import { LIVE_AHEAD_MS, LIVE_FRAME_MS } from "@mako/host/contracts/live-conversations"
 import { STREAM_FRAME_MAX_MS, STREAM_FRAME_MIN_MS, STREAM_FRAME_MS, StreamFrames, streamFrameMs, type StreamClock } from "../src/lib/stream-frames"
@@ -238,6 +239,36 @@ if (process.env.MAKO_STREAM_CORPUS) {
     advance(at)
     assert.equal(paintedAt.at(-1), at, "a batch on the host's frame paints the moment it lands")
   }
+}
+
+// One answer's readings kept between its paints (`StreamCuts`) read only what each paint added, and say exactly what
+// reading the whole text each time says: on every prefix of answers built from the lines that change a reading (fences
+// open, closed and nested in a list, tables arriving, definitions, HTML, a carriage return, a byte-order mark), a paint
+// at a time and now and then a text that doesn't go on from the last one.
+{
+  const rng = (seed: number) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 2 ** 32)
+  const lines = ["Words of a paragraph.", "", "- item", "  - nested", "1. one", "   more of one", "```ts", "```", "~~~", "~~~~py", "  ```",
+    "    indented code", "| a | b |", "| --- | --- |", "|---|", "--- | ---", "| x | y |", "> quote", "> ```", "[ref]: https://example.com",
+    "[^1]: note", "<div>", "![shot](a.png)", "[link](b)", "# Heading", "===", "---", "-", "``", "  - ```js", "  const x = 1", "  ```",
+    "carriage\r", "\uFEFFmark", "\t\ttab", " ", "a|b"]
+  let paints = 0
+  for (let seed = 1; seed <= 120; seed++) {
+    const random = rng(seed)
+    const doc = Array.from({ length: 5 + Math.floor(random() * 40) }, () => lines[Math.floor(random() * lines.length)]!).join("\n") + (random() < 0.5 ? "\n" : "")
+    const drawnThenCut = new StreamCuts()
+    const cutAlone = new StreamCuts()
+    for (let at = 0; at <= doc.length; at += 1 + Math.floor(random() * 4)) {
+      if (random() < 0.02) at = Math.floor(random() * at)
+      const text = doc.slice(0, at)
+      const drawn = streamingMarkdown(text)
+      assert.equal(drawnThenCut.drawn(text), drawn, JSON.stringify(text))
+      assert.deepEqual(drawnThenCut.pieces(drawn), streamPieces(drawn), JSON.stringify(drawn))
+      assert.deepEqual(cutAlone.pieces(text), streamPieces(text), JSON.stringify(text))
+      paints++
+    }
+  }
+  assert.ok(paints > 5_000)
+  assert.ok(startsWithText("abc", "ab") && startsWithText("ab", "ab") && startsWithText("ab", "") && !startsWithText("ab", "abc") && !startsWithText("abc", "ac"))
 }
 
 console.log("PASS: streaming markdown draws whole structure and cuts its parse only where what follows parses the same alone, and repaints the first token of a burst at once, then once a frame")

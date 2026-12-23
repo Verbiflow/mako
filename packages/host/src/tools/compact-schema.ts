@@ -86,8 +86,21 @@ function literalUnion(anyOf: JsonSchema): { type?: string; values: JsonSchema[] 
 
 const ForbiddenTask = z.lazy(() => z.strictObject({ taskSupport: z.literal("forbidden") }))
 
+/**
+ * What MCP's `ToolAnnotations` says a hint is when a tool leaves it out: not read-only, destructive, not idempotent,
+ * and open to the world. A hint equal to it says nothing more (about 360 tokens over a listing); one that differs,
+ * such as `readOnlyHint: true`, which Claude Code and Mako read for approvals, stays.
+ */
+const DEFAULT_HINTS: ReadonlyMap<string, boolean> = new Map([["readOnlyHint", false], ["destructiveHint", true], ["idempotentHint", false], ["openWorldHint", true]])
+
+/** A tool's annotations without the hints that equal their defaults (`DEFAULT_HINTS`), or none when nothing is left. */
+function saidHints(annotations: Readonly<Record<string, z.core.util.JSONType>>): Record<string, z.core.util.JSONType> | undefined {
+  const said = Object.entries(annotations).filter(([hint, value]) => DEFAULT_HINTS.get(hint) !== value)
+  return said.length ? Object.fromEntries(said) : undefined
+}
+
 /** A tools/list result, each tool's input schema read as JSON; the rest of each tool passes through as it is. */
-const ListedTools = z.lazy(() => z.looseObject({ tools: z.array(z.looseObject({ inputSchema: z.json() })) }))
+const ListedTools = z.lazy(() => z.looseObject({ tools: z.array(z.looseObject({ inputSchema: z.json(), annotations: z.record(z.string(), z.json()).optional() })) }))
 
 /**
  * Lists `server`'s tools with compact input schemas (`compactSchema`). Call before registering any tool: the server
@@ -103,12 +116,16 @@ export function compactToolLists(server: McpServer, options: { fieldWords?: bool
       const result = await handler(request, extra)
       const listed = request.method === "tools/list" ? ListedTools.safeParse(result) : undefined
       if (!listed?.success) return result
-      return Object.assign(result, { tools: listed.data.tools.map(({ execution, ...tool }) => ({
-        ...tool,
-        // What leaving it out says (MCP's `ToolExecution`): the SDK writes it on every tool, 420 tokens over a listing.
-        ...!ForbiddenTask.safeParse(execution).success && { execution },
-        inputSchema: compactSchema(tool.inputSchema, true, options.fieldWords !== false),
-      })) })
+      return Object.assign(result, { tools: listed.data.tools.map(({ execution, annotations, ...tool }) => {
+        const hints = annotations && saidHints(annotations)
+        return {
+          ...tool,
+          ...hints && { annotations: hints },
+          // What leaving it out says (MCP's `ToolExecution`): the SDK writes it on every tool, 420 tokens over a listing.
+          ...!ForbiddenTask.safeParse(execution).success && { execution },
+          inputSchema: compactSchema(tool.inputSchema, true, options.fieldWords !== false),
+        }
+      }) })
     })
   return server
 }

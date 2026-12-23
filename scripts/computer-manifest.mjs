@@ -9,8 +9,9 @@ import { compactToolLists } from "@mako/host/tools/compact-schema"
  * What an agent's `computer` server says of itself and lists as its tools, written from the server itself
  * (`createControlMcpServer`, built from `packages/control-runtime`): the host answers an agent's handshake and
  * `tools/list` from this, and loads Local Control's server for the first tool call (`tools/conversation-mcp.ts`).
- * Its tools are listed as the `mako` server's are (`compactToolLists`): no `$schema`, the SDK's default `execution` or
- * zod's safe-integer bounds, which say nothing leaving them out doesn't (520 → 456 tokens).
+ * Its tools are listed as the `mako` server's are (`compactToolLists`): no `$schema`, the SDK's default `execution`,
+ * zod's safe-integer bounds or annotation hints equal to MCP's defaults, which say nothing leaving them out doesn't
+ * (520 → 417 tokens).
  *
  *   node scripts/computer-manifest.mjs           writes packages/host/src/tools/computer-manifest.ts
  *   node scripts/computer-manifest.mjs --check   fails when that file isn't what the server says now

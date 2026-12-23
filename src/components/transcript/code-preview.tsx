@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { codeHighlights, streamHighlights, type CodeLines } from "@/lib/highlight-client"
+import { startsWithText } from "@/lib/text-head"
 import { useVisible } from "./use-visible"
 import { MediaContent } from "./media-preview"
 
@@ -68,10 +69,10 @@ function growingBlock(code: HTMLElement, language: string) {
   return {
     stop: stream.stop,
     accepts: (source: string, lang: string) =>
-      language === lang && (source === drawn || (!complete && source.startsWith(prefix))),
+      language === lang && (source === drawn || (!complete && startsWithText(source, prefix))),
     draw(source: string, visible: boolean, streaming: boolean) {
       // Spaces on the unfinished line can become the indentation of a closing fence and disappear.
-      if (!source.startsWith(drawn)) {
+      if (!startsWithText(source, drawn)) {
         tail.deleteData(tail.length - (drawn.length - prefix.length), drawn.length - prefix.length)
         drawn = prefix
       }

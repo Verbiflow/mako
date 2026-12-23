@@ -58,13 +58,7 @@ export const COMPUTER_MANIFEST: ComputerManifest = {
         "additionalProperties": false
       },
       "name": "js",
-      "description": "Drive browsers, native UI or another device’s commands, files and network. Prefer direct APIs, CLI and file tools here. Use Mako tools for Threads, worktrees and apps.\nStart with one read. The first call prints the SDK documentation once.\n- Device status → await control.devices(). Use const d=control.device(name) for d.run({cmd,reason,key}), d.pull, d.push or UI there.\n- Browser → await control.browsers(). A desk opens Mako only. Websites need a non-desk ID.\n- Native window → await control.apps() or await control.windows(pid).\nUse exact targets. Never silently switch browsers. Await calls, respect approvals and verify outcomes. Never replay uncertain actions.\nThe last expression prints. See control.help({topic:\"devices\"}). Use await control.rewriteDocumentation() only after losing the guide.",
-      "annotations": {
-        "readOnlyHint": false,
-        "destructiveHint": true,
-        "idempotentHint": false,
-        "openWorldHint": true
-      }
+      "description": "Drive browsers, native UI or another device’s commands, files and network. Prefer direct APIs, CLI and file tools here. Use Mako tools for Threads, worktrees and apps.\nStart with one read. The first call prints the SDK documentation once.\n- Device status → await control.devices(). Use const d=control.device(name) for d.run({cmd,reason,key}), d.pull, d.push or UI there.\n- Browser → await control.browsers(). A desk opens Mako only. Websites need a non-desk ID.\n- Native window → await control.apps() or await control.windows(pid).\nUse exact targets. Never silently switch browsers. Await calls, respect approvals and verify outcomes. Never replay uncertain actions.\nThe last expression prints. See control.help({topic:\"devices\"}). Use await control.rewriteDocumentation() only after losing the guide."
     },
     {
       "inputSchema": {
@@ -75,8 +69,6 @@ export const COMPUTER_MANIFEST: ComputerManifest = {
       "name": "js_reset",
       "description": "Clear idle JS bindings and shared CLI state. Apps, tabs, leases and recordings survive. The next js call includes the guide. For lost docs alone use await control.rewriteDocumentation().",
       "annotations": {
-        "readOnlyHint": false,
-        "destructiveHint": true,
         "idempotentHint": true,
         "openWorldHint": false
       }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react"
 import { responseSections } from "@/lib/exchanges"
 import { StreamFrames } from "@/lib/stream-frames"
+import { startsWithText } from "@/lib/text-head"
 import { acpConversations, type AcpConversation } from "@/state/acp-state"
 import { useTranscriptSource } from "./source-context"
 
@@ -75,7 +76,7 @@ export function useStreamedText(text: string, active: boolean, answer?: string) 
     if (!active) {
       latest.current = text
       frames.stop()
-    } else if (!latest.current.startsWith(text) || text.length > latest.current.length || latest.current === text) {
+    } else if (!startsWithText(latest.current, text) || text.length > latest.current.length || latest.current === text) {
       paint(text)
     }
   }, [active, text, frames, paint])
@@ -84,7 +85,7 @@ export function useStreamedText(text: string, active: boolean, answer?: string) 
     if (!active || !liveId || !answer) return
     return acpConversations.subscribe(liveId, () => {
       const live = writtenSoFar(acpConversations.get(liveId), answer)
-      if (live === undefined || live.length <= latest.current.length || !live.startsWith(latest.current)) return
+      if (live === undefined || live.length <= latest.current.length || !startsWithText(live, latest.current)) return
       paint(live)
     })
   }, [active, liveId, answer, paint])
