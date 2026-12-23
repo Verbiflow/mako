@@ -46,10 +46,16 @@ fn main() {
     }
 }
 
+/// The connection commands came on with `--control`, which hears everything stdout does.
+static CONTROL: std::sync::Mutex<Option<std::net::TcpStream>> = std::sync::Mutex::new(None);
+
 fn emit(value: Value) {
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "{value}");
     let _ = out.flush();
+    if let Some(control) = CONTROL.lock().unwrap().as_mut() {
+        let _ = writeln!(control, "{value}");
+    }
 }
 
 fn flag(args: &[String], name: &str) -> bool {
@@ -85,6 +91,14 @@ fn stream_options(args: &[String]) -> Result<StreamOptions, String> {
     Ok(StreamOptions { source: parse_source(option(args, "--source"))?, fps, bitrate, max, encoder })
 }
 
+/// This machine's wall clock minus the stream's clock, so logs from two machines' clocks can be lined up: the stream
+/// measures the offset between the two ends' stream clocks, and each end says how its wall clock sits on its own.
+fn wall_minus_mono() -> i64 {
+    let mono = mako_screen::clock::now_us() as i64;
+    let wall = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_micros() as i64);
+    wall - mono
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -100,11 +114,22 @@ fn unhex(text: &str) -> Result<[u8; 32], String> {
     Ok(out)
 }
 
-/// Lines from stdin as JSON, on their own thread; the channel closes when stdin does.
-fn commands() -> mpsc::Receiver<Value> {
+/// Lines of JSON from stdin, or with `--control ADDR` from the first connection to ADDR (for a process started where
+/// nothing can write to its stdin, such as a scheduled task on a Windows desktop), on their own thread; the channel
+/// closes when the input does.
+fn commands(args: &[String]) -> Result<mpsc::Receiver<Value>, String> {
     let (tx, rx) = mpsc::channel();
+    let input: Box<dyn BufRead + Send> = match option(args, "--control") {
+        Some(address) => {
+            let listener = std::net::TcpListener::bind(address).map_err(|e| format!("can't listen on {address}: {e}"))?;
+            let (stream, _) = listener.accept().map_err(|e| e.to_string())?;
+            *CONTROL.lock().unwrap() = Some(stream.try_clone().map_err(|e| e.to_string())?);
+            Box::new(std::io::BufReader::new(stream))
+        }
+        None => Box::new(std::io::BufReader::new(std::io::stdin())),
+    };
     thread::spawn(move || {
-        for line in std::io::stdin().lock().lines() {
+        for line in input.lines() {
             let Ok(line) = line else { break };
             match serde_json::from_str::<Value>(&line) {
                 Ok(value) => {
@@ -116,7 +141,7 @@ fn commands() -> mpsc::Receiver<Value> {
             }
         }
     });
-    rx
+    Ok(rx)
 }
 
 /// The other end's key and addresses, from its `peer` command.
@@ -145,8 +170,8 @@ fn serve(args: &[String]) -> Result<(), String> {
     let socket = bind(bind_at).map_err(|e| format!("no socket: {e}"))?;
     let port = socket.local_addr().map_err(|e| e.to_string())?.port();
     let own = KeyPair::generate();
-    emit(json!({ "t": "ready", "key": hex(&own.public), "port": port }));
-    let commands = commands();
+    let commands = commands(args)?;
+    emit(json!({ "t": "ready", "key": hex(&own.public), "port": port, "wall_minus_mono_us": wall_minus_mono() }));
     let (ended_tx, ended) = mpsc::channel::<String>();
     let server = Server::new(options, input, move |_, why| {
         let _ = ended_tx.send(why.to_string());
@@ -251,8 +276,8 @@ fn view_with(args: &[String], show: Option<fn(Picture)>) -> Result<(), String> {
     let socket = bind(bind_at).map_err(|e| format!("no socket: {e}"))?;
     let port = socket.local_addr().map_err(|e| e.to_string())?.port();
     let own = KeyPair::generate();
-    emit(json!({ "t": "ready", "key": hex(&own.public), "port": port }));
-    let commands = commands();
+    let commands = commands(args)?;
+    emit(json!({ "t": "ready", "key": hex(&own.public), "port": port, "wall_minus_mono_us": wall_minus_mono() }));
     let mut socket = Some(socket);
     let mut viewer: Option<Viewer> = None;
     let mut usage = usage::Usage::start();
