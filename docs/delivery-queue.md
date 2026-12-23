@@ -94,6 +94,10 @@ A piece already in flight may still reach the owner. A removed row cannot ask fo
 
 The sender hashes the opened file in 384 KiB pieces. The recipient checks capacity, verifies earlier ranges
 on disk and asks only for missing offsets. Each piece and the complete file have a SHA-256 digest.
+A desktop sends four pieces of a file at once (`PARTS_IN_FLIGHT`), which the recipient writes one after another
+in any order, so its writing overlaps their round trips. One at a time, 200 MB to another desktop took 36 s on a
+local network and 58 s over a tailnet; four at a time took 11 s and 37 s, for about 65 MB more of the sender's
+memory while it lasts. A lost reply stops new pieces; those already on their way still count.
 Only the device that uploaded a file, a desktop or a signed-in browser as the gateway stamped it, may attach the
 result by digest; a machine, a script and a caller on the recipient itself may not. The recipient verifies the bytes
 again unless nothing about the file changed since it last did, and links them into its asset store. `limits` answers
