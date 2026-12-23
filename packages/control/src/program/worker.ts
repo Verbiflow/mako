@@ -57,6 +57,8 @@ const pending = new Map<
 const state: Record<string, JsonValue> = {}
 let sequence = 0
 
+const TextOutputSchema = z.string()
+
 /**
  * What a program returns is JSON: an object with an `undefined` member
  * (`{delivery: result.structuredContent?.delivery}` when the driver sent
@@ -67,7 +69,7 @@ let sequence = 0
 function jsonSafe(value: JsonValue | undefined): JsonValue {
   // A string comes back from the round trip as it went in (lone surrogates too): a screenshot's base64 or a page's
   // text is not copied three more times on its way out.
-  const string = z.string().safeParse(value)
+  const string = TextOutputSchema.safeParse(value)
   if (string.success) return string.data
   let text: string | undefined
   try {
