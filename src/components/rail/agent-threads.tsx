@@ -23,6 +23,7 @@ import { everyWhileShown } from "@/lib/window-shown"
 import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react"
 import { RailAnnouncer } from "@/components/rail/thread-status"
 import type { RailAsk } from "@/lib/rail-announcement"
+import type { ThreadRef } from "@/lib/types"
 import {
   Popover,
   PopoverContent,
@@ -203,6 +204,8 @@ type OrganisedRow = { key: string; at: string; thread: string | undefined; creat
 const INITIAL_TIME = Date.now()
 const NO_FOLDERS: ThreadFolder[] = []
 const NO_ROWS: ProjectRow[] = []
+/** What keeps an archived Thread listed among the rest while it lasts. */
+const LISTED_WHILE_ARCHIVED: ReadonlySet<ThreadStatus["kind"]> = new Set(["working", "background", "external-active", "needs-permission"])
 const NO_THREADS: ReadonlySet<string> = new Set()
 const NO_RANKS: FolderRanks = {}
 /** How long what the rail ranks on stays still, once the catalog is ready, before it's saved for the next window. */
@@ -416,14 +419,34 @@ export function AgentThreads() {
     searchActive || ((!filter.length || filter.includes(row.harness)) && (scope !== "workspace" || threadBelongsToWorkspace(row, cwd))),
   [searchActive, filter, scope, cwd])
   const unboundLiveAgents = useMemo(() => unbound.filter(inScope), [unbound, inScope])
-  const matched = useMemo(() => {
+  // Whether each Thread is archived doesn't move with its marks, so it's sorted once per list; a mark changing reads
+  // only the archived Threads again, which stay listed while they work.
+  const listing = useMemo(() => {
+    const kept: ThreadRef[] = []
+    const archived: ThreadRef[] = []
+    for (const ref of all) {
+      if (!inScope(ref)) continue
+      const isArchived = archivedThread(ref, archiveKeys)
+      if (grouping === "archived" ? isArchived : !isArchived) kept.push(ref)
+      else if (grouping !== "archived") archived.push(ref)
+    }
+    return { kept, archived }
+  }, [all, inScope, archiveKeys, grouping])
+  // The archived Threads at work, by path, as one string: the list is built again only when they change, so what's
+  // derived from it (folds, times, ranks, order: each a pass over every Thread) stands through every other mark.
+  const busyArchived = useMemo(() => {
+    if (!listing.archived.length) return ""
     const statusState = { ...threadsStore.get(), attention, working, externalActivity }
-    return all.filter(
-      (ref) =>
-        (grouping === "archived" ? archivedThread(ref, archiveKeys) : !archivedThread(ref, archiveKeys) || ["working", "background", "external-active", "needs-permission"].includes(threadStatus(ref, statusState).kind)) &&
-        inScope(ref)
-    )
-  }, [all, inScope, archiveKeys, grouping, attention, working, externalActivity])
+    let paths = ""
+    for (const ref of listing.archived) if (LISTED_WHILE_ARCHIVED.has(threadStatus(ref, statusState).kind)) paths += `${ref.path}\n`
+    return paths
+  }, [listing, attention, working, externalActivity])
+  const matched = useMemo(() => {
+    if (!busyArchived) return listing.kept
+    const busy = new Set(busyArchived.split("\n"))
+    const shown = new Set([...listing.kept, ...listing.archived.filter((ref) => busy.has(ref.path))])
+    return all.filter((ref) => shown.has(ref))
+  }, [all, listing, busyArchived])
 
   // A Thread with several Sessions is one row, wherever they run: its first
   // Session's row stands for the rest, which leave the list before anything
