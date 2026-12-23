@@ -162,6 +162,7 @@
     "bench:host-wake": "tsx --tsconfig tsconfig.scripts.json scripts/bench-host-wake.ts",
     "check:host-headless": "node scripts/check-host-headless.mjs",
     "bench:host-start": "tsx --tsconfig tsconfig.scripts.json scripts/bench-host-start.ts",
+    "bench:desk-start": "node scripts/bench-desk-start.mjs",
     "bench:host-person": "tsx --tsconfig tsconfig.scripts.json scripts/bench-host-load.ts --scale person --record ${MAKO_BENCH_OUT:?name a folder for the recording} --account --send --send-every 20000 --working 30 --seconds 300 --warmup 30 --burst 60 --probe-every 100,1000 --storage-every 60000 --times 1000000 --max-busy 0.4 --max-hold-ms 600 --max-run-ms 150 --peak-limit-mb 1500 --rest 150 --max-journal-files 1",
     "bench:vs-bare": "tsx --tsconfig tsconfig.scripts.json scripts/bench-vs-bare.ts",
     "bench:window": "node scripts/bench-window.mjs",

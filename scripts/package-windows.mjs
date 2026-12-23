@@ -246,9 +246,10 @@ try {
   const resources = join(app, "resources")
   const archive = join(resources, "app.asar")
   assert.ok((await stat(join(app, `${pkg.build.productName}.exe`))).isFile(), `Missing ${pkg.build.productName}.exe`)
-  // electron-updater reads its feed from here; without it a signed build can't update.
-  const feed = await readFile(join(resources, "app-update.yml"), "utf8")
-  assert.match(feed, /provider: github/, "app-update.yml must name the GitHub release feed the Mac app reads")
+  // electron-updater reads its feed from here; without it a signed build can't update. electron-builder writes it for
+  // the installer, not for an unsigned `--dir` folder, which is run where it was built and never updates.
+  const feed = installer || signed ? await readFile(join(resources, "app-update.yml"), "utf8") : undefined
+  if (feed !== undefined) assert.match(feed, /provider: github/, "app-update.yml must name the GitHub release feed the Mac app reads")
   if (signed) {
     const executables = helpers.filter(({ to }) => to.endsWith(".exe")).map(({ to }) => join(app, to))
     verifyWindowsSigning([join(app, `${pkg.build.productName}.exe`), ...executables, ...(installer ? [installer] : [])], signing.publisher, feed)
