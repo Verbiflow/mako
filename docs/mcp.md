@@ -100,6 +100,16 @@ the hop added 21 ms and 9 ms of CPU to a call; answered from the lease, 2 ms
 and 0.8 ms (`npm run bench:mcp-proxy -- --leases 800`, which also times the
 stdio path and a grant's stdio start).
 
+As a grant closes, `McpProxy.close` stops its stdio servers and then releases
+its leases (`GrantedSecrets.releaseLent`): only that grant's, by the correlation
+its leases were lent under, so another launch of the same Thread keeps its own.
+A value lent after its grant closed (a request already under way) is released
+as it's lent. Released, a lease no longer stands live for the rest of its day,
+and the lease log says `released`. Its record stays in the borrowing state for
+`RETIRE_MS` (7 days), as an expired one does, so the state shrinks only by the
+day a lease would have stood: 300 launches a day with two values each, after 9
+days, 6.6 MB kept against 5.8 MB released (`npx tsx scripts/bench-secret-leases.ts`).
+
 A stdio server runs once per Thread on purpose: each harness session, or each
 grant Mako starts one for, gets its own process in that Thread's checkout.
 Running one copy for every Thread was tried (#2769) and removed. It saved

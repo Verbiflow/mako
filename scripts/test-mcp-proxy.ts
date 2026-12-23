@@ -9,6 +9,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js"
+import type { LeaseEvent } from "@mako/protocol/borrow"
 import { memorySecrets } from "@mako/host/base/secrets"
 import { GrantedSecrets } from "@mako/host/base/secret-grants"
 import { McpList } from "@mako/host/tools/mcp-list"
@@ -63,6 +64,11 @@ const client = async (url: string, token: string) => {
   await connected.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers: { Authorization: `Bearer ${token}` } } }))
   return connected
 }
+/** Waits for what a closed grant does after it closed (its servers stop, then its leases are released). */
+async function until(done: () => Promise<boolean>): Promise<void> {
+  for (const started = Date.now(); !(await done()); await new Promise((resolve) => setTimeout(resolve, 10)))
+    if (Date.now() - started > 5000) throw new Error("timed out waiting")
+}
 const TextContent = z.array(z.object({ text: z.string() }).loose())
 const text = (result: Awaited<ReturnType<Client["callTool"]>>) => TextContent.parse(result.content)[0]!.text
 try {
@@ -105,6 +111,44 @@ try {
   assert.ok(!JSON.stringify(leased).includes(HEADER_VALUE) && !JSON.stringify(leased).includes(STDIO_VALUE), "a lease never holds a value")
   console.log("ok  each value reaches the Thread under a lease of the device's grant, recorded by name")
 
+  // A grant's leases are released as it closes; another launch of the same Thread, open at once, keeps its own.
+  const grantLeases = async (token: string) => {
+    const prefix = `mcp-proxy:${createHash("sha256").update(token).digest("hex").slice(0, 16)}:`
+    const events: LeaseEvent[] = []
+    for await (const event of secrets.broker.events()) if (event.correlationId?.startsWith(prefix)) events.push(event)
+    const ids = new Set(events.flatMap((event) => (event.lease ? [event.lease] : [])))
+    const live = (await secrets.broker.leases({ borrower: { thread: conversation } })).filter((lease) => ids.has(lease.id)).map((lease) => lease.id).sort()
+    return { live, released: events.filter((event) => event.event === "released").length }
+  }
+  const remoteUrl = grant.servers!.find((server) => server.name === "remote")!.url
+  const callRemote = async (token: string) => {
+    const connected = await client(remoteUrl, token)
+    try {
+      return text(await connected.callTool({ name: "keyed", arguments: {} }))
+    } finally {
+      await connected.close()
+    }
+  }
+  const closing = endpoint.mint("closing", conversation)
+  const staying = endpoint.mint("staying", conversation)
+  assert.equal(await callRemote(closing.token), "true")
+  assert.equal(await callRemote(staying.token), "true")
+  const closingBefore = await grantLeases(closing.token)
+  const stayingBefore = await grantLeases(staying.token)
+  // Its stdio server's value, lent as it started, and its HTTP server's.
+  assert.equal(closingBefore.live.length, 2, "each launch borrows each value under a lease of its own")
+  assert.equal(stayingBefore.live.length, 2)
+  assert.ok(!closingBefore.live.some((id) => stayingBefore.live.includes(id)), "no lease is shared between launches")
+  endpoint.revoke("closing", conversation)
+  await until(async () => (await grantLeases(closing.token)).released === 2)
+  assert.deepEqual(await grantLeases(closing.token), { live: [], released: 2 }, "a closed grant's leases are released, the log saying so")
+  assert.deepEqual(await grantLeases(staying.token), stayingBefore, "another live launch's leases of the same values stay")
+  assert.equal(await callRemote(staying.token), "true", "and it's still answered")
+  assert.deepEqual(await grantLeases(staying.token), stayingBefore, "under the leases it had: none new")
+  endpoint.revoke("staying", conversation)
+  await until(async () => (await grantLeases(staying.token)).released === 2)
+  console.log("ok  a grant's leases are released as it closes, and only its own: another launch open at once keeps its leases")
+
   // Revoke while the host is still preparing a request, after the endpoint checked the grant.
   const retiring = endpoint.mint("retiring", conversation)
   const values = list.values.bind(list)
@@ -118,6 +162,24 @@ try {
   list.values = values
   assert.equal(stopped.status, 502)
   assert.equal(forwarded, before, "a revoked grant cannot finish forwarding a pending call")
+  await until(async () => (await grantLeases(retiring.token)).live.length === 0)
+  assert.equal((await grantLeases(retiring.token)).released, 2, "its leases are released")
+  // Closed before the value is lent: the release as it closed found nothing to release, so the lease is released after.
+  const late = endpoint.mint("late", conversation)
+  await until(async () => (await grantLeases(late.token)).live.length === 1)
+  list.values = async (server, lease) => {
+    if (server.name === "remote") {
+      endpoint.revoke("late", conversation)
+      // Lent once the release as it closed is done: its stdio server's lease is released.
+      await until(async () => (await grantLeases(late.token)).released === 1)
+    }
+    return values(server, lease)
+  }
+  const lateAnswer = await fetch(`${base}/servers/remote`, { method: "POST", headers: { Authorization: `Bearer ${late.token}`, "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "tools/call", params: { name: "keyed" } }) })
+  list.values = values
+  assert.equal(lateAnswer.status, 502)
+  await until(async () => (await grantLeases(late.token)).released === 2)
+  assert.deepEqual((await grantLeases(late.token)).live, [], "a value lent after its grant closed is released too")
   console.log("ok  revoking a grant while preparing a call prevents the upstream request")
 
   list.bind("next")
