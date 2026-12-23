@@ -11,7 +11,11 @@ import { COMPUTER_MANIFEST } from "@mako/host/tools/computer-manifest"
 import { listedBytes, OVERFLOW_RESERVE } from "@mako/host/tools/tool-overflow"
 import { agentToolSchema } from "@mako/host/conversations/agent-tools"
 import { threadToolSchema } from "@mako/host/conversations/thread-move-tool"
-import { makoToolList } from "./lib/mako-tool-list.ts"
+import { Client } from "@modelcontextprotocol/sdk/client/index.js"
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
+import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
+import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js"
+import { makoRegistrars, makoToolList } from "./lib/mako-tool-list.ts"
 
 /**
  * What Mako's `mako` server costs an agent's context, per role, held under fixed ceilings: the server instructions and
@@ -24,7 +28,7 @@ import { makoToolList } from "./lib/mako-tool-list.ts"
  *   tsx scripts/test-tool-budget.ts --table    print each role's tools and totals as Markdown
  */
 
-/** A role's whole server, instructions included: about 18,400 tokens today. */
+/** A role's whole server, instructions included: about 18,000 tokens today. */
 const ROLE_CEILING = 22_000
 /** Any one tool: the largest, agents_start, is about 1,500 tokens today. */
 const TOOL_CEILING = 2_000
@@ -75,6 +79,40 @@ for (const role of AGENT_TOOL_ROLES) {
   assert.doesNotMatch(listed, new RegExp(String(Number.MAX_SAFE_INTEGER)), `${role}'s listing leaves out safe-integer bounds`)
   assert.doesNotMatch(listed, /"format":"(uuid|date-time)","pattern"/, `${role}'s listing leaves out the patterns of uuid and date-time`)
   assert.match(listed, /"format":"uuid"/, `${role}'s listing keeps each format`)
+}
+
+/** A role's tools as the SDK lists them, uncompacted: each tool's annotations as its registrar gave them. */
+async function sdkAnnotations(role: AgentToolRole): Promise<Map<string, ToolAnnotations>> {
+  const server = new McpServer({ name: "mako", version: "budget" })
+  for (const register of makoRegistrars(role)) register(server, () => "conversation", "conversation")
+  const [serverEnd, clientEnd] = InMemoryTransport.createLinkedPair()
+  const client = new Client({ name: "tool-budget", version: "0" })
+  await Promise.all([server.connect(serverEnd), client.connect(clientEnd)])
+  const { tools } = await client.listTools()
+  await client.close()
+  await server.close()
+  return new Map(tools.map((tool) => [tool.name, { ...tool.annotations }]))
+}
+
+// Annotations leave out each hint equal to what MCP says its absence means (`DEFAULT_HINTS`: readOnlyHint false,
+// destructiveHint true, idempotentHint false, openWorldHint true), about 370 tokens a role, and keep every hint that
+// differs: Claude Code and Mako (`ToolGrant.readOnlyTool`) read readOnlyHint for approvals.
+const DEFAULTS = new Map([["readOnlyHint", false], ["destructiveHint", true], ["idempotentHint", false], ["openWorldHint", true]])
+/** A role's annotations as listed, in UTF-8 bytes: about 3,150 today, 4,500 with the default hints. */
+const ANNOTATIONS_CEILING = 3_400
+for (const role of AGENT_TOOL_ROLES) {
+  const { tools } = await makoToolList(role)
+  const registered = await sdkAnnotations(role)
+  for (const tool of tools) {
+    const given = registered.get(tool.name) ?? {}
+    const expected = Object.fromEntries(Object.entries(given).filter(([hint, value]) => DEFAULTS.get(hint) !== value))
+    assert.deepEqual({ ...tool.annotations }, expected, `${role} ${tool.name} lists each hint that differs from its default, and only those`)
+  }
+  const readOnly = (names: Iterable<[string, ToolAnnotations | undefined]>) => [...names].filter(([, hints]) => hints?.readOnlyHint === true).map(([name]) => name).sort()
+  assert.deepEqual(readOnly(tools.map((tool) => [tool.name, tool.annotations])), readOnly(registered), `${role}'s read-only tools still say so`)
+  assert.ok(readOnly(registered).length > 10, `${role} has read-only tools to hold`)
+  const bytes = tools.reduce((sum, tool) => sum + (tool.annotations ? Buffer.byteLength(JSON.stringify(tool.annotations)) : 0), 0)
+  assert.ok(bytes <= ANNOTATIONS_CEILING, `${role}'s annotations are ${bytes} bytes, ceiling ${ANNOTATIONS_CEILING}: list only the hints that differ from their defaults`)
 }
 
 // An HTTP harness's every request builds a `mako` server (`startConversationMcp`). The agents and Thread tools' schemas,
