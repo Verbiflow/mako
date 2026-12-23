@@ -83,7 +83,7 @@ async function bench() {
     await page.executeJavaScript(`railScale.measure(${JSON.stringify(grouping)})`)
     for (let run = 0; run < runs; run += 1) samples.push(await page.executeJavaScript(`railScale.measure(${JSON.stringify(grouping)})`))
     const pick = (key) => median(samples.map((sample) => sample[key]))
-    results.push({ asked: grouping, grouping: samples[0].grouping, threads, mountCommitMs: pick("mountCommitMs"), mountWallMs: pick("mountWallMs"), startWorkMs: pick("startWorkMs"), finishWorkMs: pick("finishWorkMs"), liveStartMs: pick("liveStartMs"), liveFinishMs: pick("liveFinishMs"), rows: pick("rows"), domNodes: pick("domNodes") })
+    results.push({ asked: grouping, grouping: samples[0].grouping, threads, mountCommitMs: pick("mountCommitMs"), mountWallMs: pick("mountWallMs"), startWorkMs: pick("startWorkMs"), finishWorkMs: pick("finishWorkMs"), liveStartMs: pick("liveStartMs"), liveFinishMs: pick("liveFinishMs"), keystrokeMs: pick("keystrokeMs"), rows: pick("rows"), domNodes: pick("domNodes") })
   }
   console.log(JSON.stringify(results, null, 2))
 }

@@ -10,6 +10,7 @@ import type { ThreadRef } from "@/lib/types"
 import { apexesStore } from "@/state/apexes"
 import { prefsStore, RAIL_GROUPINGS } from "@/state/prefs"
 import { threadsStore } from "@/state/thread-store"
+import { railSearchStore, setRailSearching } from "@/state/rail-search"
 import { acpStore, replaceAcpConversation } from "@/state/acp-state"
 import { listLive } from "@/state/live-recovery"
 import type { LiveSummary } from "@mako/host/contracts/live-conversations"
@@ -21,7 +22,7 @@ import "../index.css"
  * few waiting on the person, as a heavy person's Mac lists them, and `?live=` of them (48) with a live conversation, half
  * of those working, as a person's Fins run. `railScale.measure(grouping)` mounts the rail in that grouping and answers
  * the React commit time of the mount, of one Thread starting work, of one finishing, of one live conversation's turn
- * starting and ending, and the rows drawn: `bench-rail-scale.mjs` reads it.
+ * starting and ending, of the slowest keystroke of a search typed into it, and the rows drawn: `bench-rail-scale.mjs` reads it.
  */
 installMockBridge()
 const search = new URLSearchParams(location.search)
@@ -64,6 +65,9 @@ const summaries: LiveSummary[] = liveRefs.map((ref, index) => ({
   createdAt: now - index * 60_000,
   threadPath: ref.path,
 }))
+
+/** What the person types into the rail's search, matching every 4th Thread's title first, then a few. */
+const SEARCH = "upload 12"
 
 const commits: number[] = []
 const onRender: ProfilerOnRenderCallback = (_id, _phase, duration) => {
@@ -119,6 +123,18 @@ async function measure(grouping: string) {
   flipLive(1)
   await frames()
   const liveFinish = total()
+  // Typing a search a keystroke at a time; each keystroke's commits, the slowest counted, and the box closed again.
+  const typed: number[] = []
+  flushSync(() => setRailSearching(true))
+  await frames()
+  for (let end = 1; end <= SEARCH.length; end += 1) {
+    commits.length = 0
+    railSearchStore.set({ query: SEARCH.slice(0, end) })
+    await frames()
+    typed.push(total())
+  }
+  flushSync(() => setRailSearching(false))
+  await frames()
   return {
     grouping: prefsStore.get().railGrouping,
     threads: COUNT,
@@ -128,6 +144,7 @@ async function measure(grouping: string) {
     finishWorkMs: Math.round(finish * 10) / 10,
     liveStartMs: Math.round(liveStart * 10) / 10,
     liveFinishMs: Math.round(liveFinish * 10) / 10,
+    keystrokeMs: Math.round(Math.max(...typed) * 10) / 10,
     rows: document.querySelectorAll("[data-thread-row]").length,
     domNodes: document.querySelectorAll("*").length,
   }
