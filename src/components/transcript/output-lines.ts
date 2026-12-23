@@ -80,8 +80,14 @@ export function partTops(heights: Float64Array): Float64Array {
   return tops
 }
 
-/** The parts a view from `top` to `bottom` needs drawn, with one past each edge: first and last, inclusive. */
-export function partsInView(heights: Float64Array, top: number, bottom: number): { first: number; last: number } {
+/** A run of parts, first and last inclusive. */
+export interface PartRange {
+  first: number
+  last: number
+}
+
+/** The parts a view from `top` to `bottom` needs drawn, with one past each edge. */
+export function partsInView(heights: Float64Array, top: number, bottom: number): PartRange {
   const tops = partTops(heights)
   const parts = heights.length
   let first = 0

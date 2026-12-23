@@ -51,7 +51,7 @@ export function onSourceDrew(listener: (element: Element) => void): () => void {
 let copyInstalled = false
 
 function installCopy() {
-  if (copyInstalled || typeof document === "undefined") return
+  if (copyInstalled) return
   copyInstalled = true
   document.addEventListener("copy", (event) => {
     const copied = selectedText()

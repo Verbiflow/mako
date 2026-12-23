@@ -10,6 +10,7 @@ import {
   partSpan,
   partsInView,
   partTops,
+  type PartRange,
   splitLines,
   type Metrics,
 } from "@/components/transcript/output-lines"
@@ -34,7 +35,7 @@ const heightOf = (element: Element) => element.getBoundingClientRect().height
 /** The parts `node`'s view needs at heights `by`, as an update that keeps the view it has when that's the same. */
 function viewOf(node: HTMLElement, by: Float64Array) {
   const next = partsInView(by, node.scrollTop, node.scrollTop + node.clientHeight)
-  return (now: { first: number; last: number }) => (now.first === next.first && now.last === next.last ? now : next)
+  return (now: PartRange) => (now.first === next.first && now.last === next.last ? now : next)
 }
 
 /**
@@ -69,7 +70,6 @@ export function WindowedLines({ text, rows, className, label }: { text: string; 
   // put.
   const partObserver = useRef<ResizeObserver>(null)
   useLayoutEffect(() => {
-    if (typeof ResizeObserver === "undefined") return
     const observer = new ResizeObserver((entries) => {
       const node = box.current
       const { model: now, heights: was } = drew.current
@@ -78,9 +78,10 @@ export function WindowedLines({ text, rows, className, label }: { text: string; 
       let measured: Float64Array | undefined
       let above = 0
       for (const entry of entries) {
-        const element = entry.target as HTMLElement
+        const element = entry.target
+        if (!(element instanceof HTMLElement) || !element.isConnected) continue
         const part = Number(element.dataset.outputPart)
-        if (!element.isConnected || !(part < was.length)) continue
+        if (!(part < was.length)) continue
         const height = heightOf(element)
         if (Math.abs(height - was[part]!) < 0.5) continue
         if (tops[part + 1]! <= node.scrollTop + 0.5) above += height - was[part]!
@@ -120,7 +121,6 @@ export function WindowedLines({ text, rows, className, label }: { text: string; 
       setView(viewOf(node, estimated))
     }
     fit()
-    if (typeof ResizeObserver === "undefined") return
     const observer = new ResizeObserver(fit)
     observer.observe(node)
     return () => observer.disconnect()
