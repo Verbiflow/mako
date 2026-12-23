@@ -26,6 +26,7 @@ import {
 } from "react"
 import { Exchange } from "@/components/transcript/exchange"
 import { usePrefs, type ChatStyle } from "@/state/prefs"
+import { TranscriptFind } from "@/components/transcript/transcript-find"
 import { ChatStyleContext } from "./chat-style"
 import "@/components/transcript/console.css"
 import { ReportRun } from "@/components/transcript/report-run"
@@ -2523,6 +2524,28 @@ function Timeline({
     wokeBefore.current = keptEntries(wokeBefore.current, wokeAfterRest(exchanges, askedAt), sameWoke)
     return wokeBefore.current
   }, [exchanges, askedAt])
+  /**
+   * The reader moving the transcript themselves (keys, or the find bar stepping to a match): what was restoring or
+   * seeking lets go, and moving away from the end (`leaves`) stops following it.
+   */
+  const readerMoves = (leaves: boolean) => {
+    // Keyup can run before the first compositor scroll. Let scrollend or idle close the move.
+    forgetWheel()
+    settleInput()
+    drawAll()
+    if (viewport.current) endSeek(viewport.current)
+    pendingJump.current = null
+    bookmarkRestore.current = undefined
+    if (!awaitingEarlier.current) viewport.current?.removeAttribute("data-preserve-scroll")
+    restoringReader.current = null
+    userScrolling.current = true
+    stalled.current = false
+    if (leaves) pinned.current = false
+  }
+  const movesNow = useRef(readerMoves)
+  movesNow.current = readerMoves
+  // The same function for the transcript's life, so the find bar doesn't draw again with every streamed batch.
+  const findMoves = useCallback(() => movesNow.current(true), [])
   const renderExchange = (exchange: ExchangeData) => exchange.unloaded !== undefined ? (
     <ReleasedExchange key={keys.get(exchange.id) ?? exchange.id} id={exchange.id} label={exchange.unloaded}
       height={heights.current.get(`${readingSource}:${exchange.id}`) ?? 360} viewport={viewport.current}
@@ -2557,6 +2580,7 @@ function Timeline({
         className="scroll-fade-scope relative flex min-h-0 flex-1 flex-col"
       >
         <Slot name="transcript.overlay" conversationId={sourceValue.liveId} />
+        <TranscriptFind viewport={viewport} onReveal={findMoves} />
         <span ref={topFade} aria-hidden className="scroll-fade-top" />
         <div
           ref={viewport}
@@ -2611,22 +2635,10 @@ function Timeline({
                 scrollToEnd()
                 return
               }
-              // Keyup can run before the first compositor scroll. Let scrollend or idle close the move.
-              forgetWheel()
-              settleInput()
-              drawAll()
-              if (viewport.current) endSeek(viewport.current)
-              pendingJump.current = null
-              bookmarkRestore.current = undefined
-              if (!awaitingEarlier.current) viewport.current?.removeAttribute("data-preserve-scroll")
-              restoringReader.current = null
-              userScrolling.current = true
-              stalled.current = false
-              if (
+              readerMoves(
                 ["PageUp", "Home", "ArrowUp"].includes(event.key) ||
                 (event.key === " " && event.shiftKey)
               )
-                pinned.current = false
             }
           }}
           onWheel={onWheel}
