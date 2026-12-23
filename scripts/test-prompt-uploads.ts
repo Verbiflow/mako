@@ -4,6 +4,7 @@ import { mkdtemp, open, readdir, rm, truncate, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { fileSha256 } from "@mako/host/base/file-hash"
+import { hashPromptSource } from "@mako/host/base/prompt-file"
 import { withHostClient } from "@mako/host/base/host-client"
 import { HostCallInputs } from "@mako/host/contracts/host-call-inputs"
 import { AdmissionRefusedError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
@@ -179,6 +180,20 @@ try {
   await assert.rejects(prepare(), /too large/)
   assert.equal(offsets.length, sent, "an oversized source never sends a piece")
   console.log("PASS large prompt, lost range reply, restart, capacity, integrity, caller isolation, edit, steer, preview and both moves")
+
+  // A file is hashed through one piece's room, read into again and again, never a new one a piece.
+  const rooms = new Set<Buffer | undefined>()
+  const whole = Buffer.from(Array.from({ length: PROMPT_CHUNK * 3 + 5 }, (_, at) => at % 251))
+  const hashed = await hashPromptSource(async (offset, length, into) => {
+    rooms.add(into)
+    assert.ok(into && into.length >= length, "room enough for the piece")
+    whole.copy(into, 0, offset, offset + length)
+    return into.subarray(0, length)
+  }, whole.length, { pieces: true })
+  assert.equal(rooms.size, 1, "one room for every piece")
+  assert.equal(hashed.digest, createHash("sha256").update(whole).digest("hex"), "and the file hashes as it is")
+  assert.equal(hashed.hashes.length, 4)
+  console.log("PASS hashing reads every piece into the same room")
 } finally {
   await rm(root, { recursive: true, force: true })
 }
