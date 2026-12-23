@@ -10,6 +10,9 @@
 //   mako-video display [<n>] [options]    a display (the primary one without a number; else the nth, from 0)
 //   mako-video window <hwnd> [options]    one window, by its HWND in decimal (Electron's "window:<hwnd>:0")
 //   mako-video frames [options]           the pictures on its input
+//   mako-video input display [<n>]|window <hwnd>
+//                                          no video: the person's pointer and keys from 'I' commands, sent to that
+//                                          display or window as Windows' own input (SendInput)
 //   options: --fps N (30)  --bitrate BPS (from the size)  --box WxH (none)  --keyint N (0: only when asked)
 //            --quality Q (0–100: constant quality for recordings, instead of a bitrate)
 //            --encoder auto|amf|hardware|software (auto; also MAKO_VIDEO_ENCODER): auto tries AMD's AMF for a
@@ -26,6 +29,7 @@
 #include <fcntl.h>
 #include <io.h>
 
+#include <dwmapi.h>
 #include <d3d11_4.h>
 #include <dxgi1_2.h>
 #include <initguid.h>
@@ -75,6 +79,7 @@
 #pragma comment(lib, "ole32.lib")
 #pragma comment(lib, "oleaut32.lib")
 #pragma comment(lib, "user32.lib")
+#pragma comment(lib, "dwmapi.lib")
 #pragma comment(lib, "windowsapp.lib")
 
 namespace wgc = winrt::Windows::Graphics::Capture;
@@ -1300,11 +1305,151 @@ static bool commands(std::vector<uint8_t> &input) {
   return true;
 }
 
+// ---- input: a viewer's pointer and keys ---------------------------------------------------------------------
+
+/**
+ * `input` mode. Each 'I' command is a batch of 5-byte events, a kind and four bytes, all sent with one SendInput so a
+ * click's move and press land together:
+ *   1 move to x, y (u16 each, 0–65535 across the display or window)    2 move by dx, dy (i16 each: a game's pointer lock)
+ *   3 button down, 4 button up (u8: 0 left, 1 middle, 2 right, 3 back, 4 forward)
+ *   5 wheel dx, dy (i16 each, in WHEEL_DELTA units of 1/120 notch)
+ *   6 key down, 7 key up (u16 set-1 scan code, 0xE0xx for an extended key)    8 a UTF-16 code unit typed as itself
+ * Windows refuses input to a window of a higher integrity (an elevated app) and to the secure desktop; a batch it
+ * didn't take whole says so on stderr, once a second at most.
+ */
+static struct {
+  Source source = Source::Display;
+  int display = -1;
+  HWND window = nullptr;
+} target;
+
+static RECT targetRect() {
+  RECT rect{};
+  if (target.source == Source::Window) {
+    if (FAILED(DwmGetWindowAttribute(target.window, DWMWA_EXTENDED_FRAME_BOUNDS, &rect, sizeof rect))) GetWindowRect(target.window, &rect);
+    return rect;
+  }
+  HMONITOR monitor = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+  if (target.display >= 0) {
+    struct Search { int wanted, index; HMONITOR found; } search{target.display, 0, nullptr};
+    EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR each, HDC, LPRECT, LPARAM data) -> BOOL {
+      auto *found = reinterpret_cast<Search *>(data);
+      if (found->index++ == found->wanted) { found->found = each; return FALSE; }
+      return TRUE;
+    }, reinterpret_cast<LPARAM>(&search));
+    if (search.found) monitor = search.found;
+  }
+  MONITORINFO info{sizeof info};
+  GetMonitorInfoW(monitor, &info);
+  return info.rcMonitor;
+}
+
+static bool inputBatch(const uint8_t *body, uint32_t length) {
+  if (length % 5) return false;
+  std::vector<INPUT> inputs;
+  inputs.reserve(length / 5);
+  RECT rect{};
+  bool measured = false;
+  for (uint32_t at = 0; at < length; at += 5) {
+    const uint8_t *e = body + at;
+    int kind = e[0];
+    int a = int16_t(e[1] << 8 | e[2]), b = int16_t(e[3] << 8 | e[4]);
+    unsigned ua = unsigned(e[1] << 8 | e[2]), ub = unsigned(e[3] << 8 | e[4]);
+    INPUT input{};
+    if (kind == 1) {
+      if (!measured) rect = targetRect(), measured = true;
+      int vx = GetSystemMetrics(SM_XVIRTUALSCREEN), vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+      int vw = std::max(2, GetSystemMetrics(SM_CXVIRTUALSCREEN)), vh = std::max(2, GetSystemMetrics(SM_CYVIRTUALSCREEN));
+      double px = rect.left + double(ua) / 65535.0 * std::max(0L, rect.right - rect.left - 1);
+      double py = rect.top + double(ub) / 65535.0 * std::max(0L, rect.bottom - rect.top - 1);
+      input.type = INPUT_MOUSE;
+      input.mi.dx = LONG(std::lround((px - vx) * 65535.0 / (vw - 1)));
+      input.mi.dy = LONG(std::lround((py - vy) * 65535.0 / (vh - 1)));
+      input.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK;
+    } else if (kind == 2) {
+      input.type = INPUT_MOUSE;
+      input.mi.dx = a;
+      input.mi.dy = b;
+      input.mi.dwFlags = MOUSEEVENTF_MOVE;
+    } else if (kind == 3 || kind == 4) {
+      static const DWORD downs[] = {MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_XDOWN, MOUSEEVENTF_XDOWN};
+      static const DWORD ups[] = {MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MIDDLEUP, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_XUP, MOUSEEVENTF_XUP};
+      int button = e[1];
+      if (button > 4) continue;
+      input.type = INPUT_MOUSE;
+      input.mi.dwFlags = kind == 3 ? downs[button] : ups[button];
+      if (button >= 3) input.mi.mouseData = button == 3 ? XBUTTON1 : XBUTTON2;
+    } else if (kind == 5) {
+      if (b) {
+        INPUT vertical{};
+        vertical.type = INPUT_MOUSE;
+        vertical.mi.dwFlags = MOUSEEVENTF_WHEEL;
+        // A viewer's positive dy scrolls down, as the browser's wheel event says; Windows' positive wheel scrolls up.
+        vertical.mi.mouseData = DWORD(-b);
+        inputs.push_back(vertical);
+      }
+      if (!a) continue;
+      input.type = INPUT_MOUSE;
+      input.mi.dwFlags = MOUSEEVENTF_HWHEEL;
+      input.mi.mouseData = DWORD(a);
+    } else if (kind == 6 || kind == 7) {
+      input.type = INPUT_KEYBOARD;
+      input.ki.wScan = WORD(ua & 0xff);
+      input.ki.dwFlags = KEYEVENTF_SCANCODE | ((ua & 0xff00) == 0xe000 ? KEYEVENTF_EXTENDEDKEY : 0) | (kind == 7 ? KEYEVENTF_KEYUP : 0);
+    } else if (kind == 8) {
+      for (DWORD up : {DWORD(0), DWORD(KEYEVENTF_KEYUP)}) {
+        INPUT typed{};
+        typed.type = INPUT_KEYBOARD;
+        typed.ki.wScan = WORD(ua);
+        typed.ki.dwFlags = KEYEVENTF_UNICODE | up;
+        inputs.push_back(typed);
+      }
+      continue;
+    } else {
+      return false;
+    }
+    inputs.push_back(input);
+  }
+  if (inputs.empty()) return true;
+  UINT sent = SendInput(UINT(inputs.size()), inputs.data(), sizeof(INPUT));
+  static double warned = 0;
+  if (sent != inputs.size() && nowMs() - warned > 1000) {
+    warned = nowMs();
+    fprintf(stderr, "mako-video: Windows took %u of %zu inputs (an elevated window or the secure desktop refuses them)\n", sent, inputs.size());
+    fflush(stderr);
+  }
+  return true;
+}
+
+/** Input mode until its input ends. */
+[[noreturn]] static void inputMode() {
+  HANDLE in = GetStdHandle(STD_INPUT_HANDLE);
+  std::vector<uint8_t> input;
+  std::vector<uint8_t> chunk(1 << 16);
+  while (true) {
+    DWORD read = 0;
+    if (!ReadFile(in, chunk.data(), DWORD(chunk.size()), &read, nullptr) || !read) break;
+    input.insert(input.end(), chunk.begin(), chunk.begin() + read);
+    size_t at = 0;
+    while (input.size() - at >= 5) {
+      uint8_t type = input[at];
+      uint32_t length = get32(input.data() + at + 1);
+      if (length > (1u << 20)) finish("A command was too long");
+      if (input.size() - at - 5 < length) break;
+      if (type != 'I' || !inputBatch(input.data() + at + 5, length)) finish("Unknown command");
+      at += 5 + length;
+    }
+    input.erase(input.begin(), input.begin() + ptrdiff_t(at));
+  }
+  finish("");
+}
+
 // ---- main ---------------------------------------------------------------------------------------------------
 
 [[noreturn]] static void usage() {
   fprintf(stderr,
-          "usage: mako-video display [<n>]|window <hwnd>|frames [--fps N] [--bitrate BPS] [--box WxH] [--keyint N] [--quality Q] "
+          "usage: mako-video input display [<n>]|input window <hwnd>\n"
+          "       mako-video display [<n>]|window <hwnd>|frames [--fps N] [--bitrate BPS] [--box WxH] [--keyint N] [--quality Q] "
           "[--encoder auto|amf|hardware|software]\n");
   fflush(stderr);
   ExitProcess(64);
@@ -1318,6 +1463,18 @@ int wmain(int argc, wchar_t **argv) {
   std::vector<std::string> args;
   for (int i = 1; i < argc; i++) args.push_back(winrt::to_string(argv[i]));
   size_t arg = 1;
+  if (args[0] == "input" && args.size() >= 2) {
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    stats.encoder = "input";
+    if (args[1] == "display" && args.size() <= 3) target.display = args.size() == 3 ? atoi(args[2].c_str()) : -1;
+    else if (args[1] == "window" && args.size() == 3) {
+      target.source = Source::Window;
+      target.window = reinterpret_cast<HWND>(static_cast<uintptr_t>(_strtoui64(args[2].c_str(), nullptr, 0)));
+      if (!IsWindow(target.window)) finish("That window is gone", 1);
+    } else usage();
+    stats.started = nowMs();
+    inputMode();
+  }
   if (args[0] == "frames") options.source = Source::Frames;
   else if (args[0] == "display") {
     options.source = Source::Display;
