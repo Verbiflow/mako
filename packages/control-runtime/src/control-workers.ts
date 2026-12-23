@@ -26,6 +26,8 @@ const INHERITED = [
 
 export interface ControlWorkerOptions {
   executable?: string
+  /** Node flags for the worker, for a bench that inspects it; none in Mako. */
+  execArgv?: string[]
   env?: NodeJS.ProcessEnv
   startupMs?: number
   onSpawn?: (child: ChildProcess) => void
@@ -48,7 +50,7 @@ export class ControlWorker {
     this.startupMs = options.startupMs ?? 20_000
     this.child = fork(fileURLToPath(new URL("./desktop-session-worker.js", import.meta.url)), [], {
       execPath: options.executable ?? process.execPath,
-      execArgv: [],
+      execArgv: options.execArgv ?? [],
       env,
       stdio: ["ignore", "ignore", "pipe", "ipc"],
     })
