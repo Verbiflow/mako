@@ -173,6 +173,7 @@
     "bench:syncd-steady": "npm run -s build --workspace @mako/sessions && tsx scripts/bench-syncd-steady.ts",
     "bench:streams": "tsx --tsconfig tsconfig.app.json scripts/bench-native-streams.ts",
     "bench:backfill": "tsx scripts/bench-backfill.ts",
+    "bench:archive-asks": "tsx scripts/bench-archive-asks.ts",
     "bench:thread-activity": "tsx scripts/bench-thread-activity.ts",
     "bench:thread-quiet": "tsx scripts/bench-thread-quiet.ts",
     "bench:orphans": "npm run -s build --workspace @mako/sessions && tsx scripts/bench-orphans.ts",
