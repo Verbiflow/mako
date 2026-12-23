@@ -19,6 +19,7 @@ import { EventLoopWatch } from "./base/event-loop.js"
 import { HeldLoopProfiler } from "./base/loop-profile.js"
 import type { HostLifecycle } from "./base/host-lifecycle.js"
 import { hostLog, hostWarn } from "./base/host-log.js"
+import { devHostBuildLater } from "./base/dev-host-build.js"
 import { RUNTIME_PROTOCOL, previewFramesSocket, type RuntimeInfo } from "./contracts/runtime.js"
 import { hostChannelDomain, hostChannels, type HostChannel } from "./contracts/host-call-inputs.js"
 import { isClientCall, socketCalls } from "./contracts/client-calls.js"
@@ -509,6 +510,15 @@ async function listen(config: HostConfig, methods: HostMethods, handover: Secret
     ...(previewFramesSocket(config.socket) && { previewFrames: true as const }),
   }
   if (config.fixtureDesk) runtime.fixture = true
+  // A development host its launcher didn't hand its build to hashes it once its domains have loaded: read before it
+  // listened, the whole build (tens of MB) was 1.9 s of a throwaway host's 3.5 s start. Health says it from then on.
+  if (config.development && runtime.devBuild === undefined) {
+    const { appRoot } = config.environment
+    void domains.afterListen().then(() => devHostBuildLater(appRoot)).then(
+      (build) => { runtime.devBuild = build },
+      (error: Error) => hostWarn("host", "this development host's build wasn't hashed", { error: error.message }),
+    )
+  }
   const web = await startWebHost(
     socket,
     (channel, args, client, history, correlationId, socket) => methods.invoke(channel, args, client, history, correlationId, socket),
