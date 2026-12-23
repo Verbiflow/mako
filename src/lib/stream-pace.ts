@@ -1,4 +1,5 @@
 import type { Exchange } from "@/lib/exchanges"
+import { startsWithText } from "@/lib/text-head"
 import type { StreamClock } from "@/lib/stream-frames"
 
 /**
@@ -44,7 +45,7 @@ export function answerGrew(before: readonly Exchange[], after: readonly Exchange
   for (let index = 0; index < next.blocks.length - 1; index++) if (message.blocks[index] !== next.blocks[index]) return undefined
   const drawn = growing(was)
   const now = growing(is)
-  if (drawn === undefined || now === undefined || now.length <= drawn.length || !now.startsWith(drawn)) return undefined
+  if (drawn === undefined || now === undefined || now.length <= drawn.length || !startsWithText(now, drawn)) return undefined
   return { drawn, now }
 }
 
