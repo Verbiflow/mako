@@ -2,7 +2,7 @@ import { z } from "zod"
 import type { ThreadPage } from "@mako/sessions"
 import type { Entry } from "@mako/sessions/entries"
 import type { EntryOriginal } from "@mako/sessions/record-original"
-import { isTurnStart } from "@mako/sessions/live-content"
+import { changedEntryStart, isTurnStart } from "@mako/sessions/live-content"
 import { mediaFacts } from "@mako/sessions/turn-media"
 import type { JsonObject, JsonValue } from "./json.js"
 import type { ContextManifest } from "./conversation-control.js"
@@ -75,6 +75,46 @@ export function arrayBlocks(blocks: readonly Entry[]): HistoryBlocks {
       return { turnStart, earlierRequests }
     },
   }
+}
+
+/** What a page ending at `index` counted of the blocks before it, from `covered`: kept to count the next page from. */
+export interface HeldCounts extends PageCounts {
+  index: number
+  covered: number
+}
+
+/**
+ * `before` of `blocks`, counted on from `counts`, what a page of `earlier` (an earlier revision, or these same blocks)
+ * counted. Where the blocks up to the nearer end are the same blocks, only those between the two ends are walked; a
+ * streaming conversation's newest page walked all 19,700 blocks before it on each read, 4 ms of a 7 ms capture.
+ */
+export function countedBefore(blocks: Entry[], index: number, covered: number, earlier?: Entry[], counts?: HeldCounts): HeldCounts {
+  if (earlier && counts && counts.covered === covered) {
+    const from = counts.index
+    const same = changedEntryStart(earlier, blocks)
+    if (index >= from && same >= from && index - from < index) {
+      let turnStart = counts.turnStart
+      const earlierRequests = counts.earlierRequests.slice()
+      for (let at = from; at < index; at++) {
+        const block = blocks[at]
+        if (block?.type === "user" && block.requestId) earlierRequests.push(block.requestId)
+        if (at >= covered && isTurnStart(block)) turnStart++
+      }
+      return { index, covered, turnStart, earlierRequests }
+    }
+    if (index < from && same >= index && from - index < index) {
+      // The blocks given back are the earlier revision's: theirs are what the held counts counted.
+      let turnStart = counts.turnStart
+      let requests = counts.earlierRequests.length
+      for (let at = index; at < from; at++) {
+        const block = earlier[at]
+        if (block?.type === "user" && block.requestId) requests--
+        if (at >= covered && isTurnStart(block)) turnStart--
+      }
+      return { index, covered, turnStart, earlierRequests: counts.earlierRequests.slice(0, requests) }
+    }
+  }
+  return { index, covered, ...arrayBlocks(blocks).before(index, covered) }
 }
 
 /** The bounds a retained cursor failed, without its token or any conversation content. */
