@@ -770,7 +770,7 @@ export const RETIRE_MS = 7 * 24 * 60 * 60_000
 /**
  * How long a lease its borrower released is kept, much less than `RETIRE_MS`: the borrower said it was done, so a
  * replay of its need is rare and is decided afresh after this. A device's secret leases, one per value a launch takes
- * and released as its grant closes, held 6.6 MB of state kept a week, 37 KB kept an hour
+ * and released as its grant closes, held 5.8 MB of state kept a week, 37 KB kept an hour
  * (`scripts/bench-secret-leases.ts`). The lease log still records each lend and release: a broker writes its `log`
  * effects as they happen (`events.jsonl` on a device), apart from the state.
  */
