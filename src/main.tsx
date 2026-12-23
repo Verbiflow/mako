@@ -6,6 +6,7 @@ import { ErrorBoundary } from "./components/shell/error-boundary.tsx"
 import { watchForFailures } from "./desk/failures.ts"
 
 async function start() {
+  performance.mark("mako:desk-script")
   // `?share-mock`: a shared Thread's page on fixtures (`dev/mock-share.ts`), in place of the desk.
   if (import.meta.env.DEV && new URLSearchParams(location.search).has("share-mock")) {
     const { startMockShare } = await import("./dev/mock-share.ts")
@@ -31,6 +32,7 @@ async function start() {
   }
 
   const { default: App } = await import("./App.tsx")
+  performance.mark("mako:desk-loaded")
   if (import.meta.env.DEV && new URLSearchParams(location.search).has("mock")) {
     const { mockState } = await import("./dev/mock-state.ts")
     Reflect.set(window, "mockState", mockState)
