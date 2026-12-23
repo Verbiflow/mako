@@ -45,6 +45,11 @@ interface Deps {
   openFiles(): Promise<string[]>
   idleDays(): Promise<number>
   /**
+   * Whether Mako may remove these folders by itself: it follows the person's choice for Thread scratch, off unless
+   * they turn it on. Off, nothing is `now` and only their OK removes a folder. Absent, it may.
+   */
+  removing?(): Promise<boolean>
+  /**
    * Whether the Thread's `scratch` is the registered root Thread scratch retires. One an agent made itself, by that
    * name, when registering failed is the Thread's data like any other: nothing else would ever remove it, and on
    * 2026-11-30 one held 21 GB of build output. Without it, every `scratch` is taken as registered, as before.
@@ -157,7 +162,8 @@ export class AppDataRetention {
     }
     const facts = await this.#facts(candidates, true)
     const items: ReclaimItem[] = []
-    for (const [index, candidate] of candidates.entries()) items.push(await this.#item(candidate, facts?.[index], look))
+    const removing = await this.#removing()
+    for (const [index, candidate] of candidates.entries()) items.push(this.#offered(await this.#item(candidate, facts?.[index], look), removing))
     // A part no longer listed has no stamp to keep.
     const listed = new Set(candidates.flatMap((candidate) => candidate.parts))
     for (const part of this.#stamps.keys()) if (!listed.has(part)) this.#stamps.delete(part)
@@ -173,12 +179,22 @@ export class AppDataRetention {
         if (!look || performance.now() - look.at > FRESH_LOOK_MS) look = await this.#look()
         const current = await this.#current(item, look)
         if (!current) throw new Kept("It is no longer there.")
-        if (current.class === "keep" || (current.class === "approve" && consent === "now")) throw new Kept(current.reason)
+        const offered = this.#offered(current, consent === "approve" || await this.#removing())
+        if (offered.class === "keep" || (offered.class === "approve" && consent === "now")) throw new Kept(offered.reason)
         for (const part of current.parts ?? [current.path]) await this.#remove(part)
         outcome.set(item.id, true)
       } catch (error) { outcome.set(item.id, error instanceof Kept ? error.message : `Kept: ${error instanceof Error ? error.message : String(error)}`) }
     }
     return outcome
+  }
+
+  async #removing(): Promise<boolean> {
+    return (await this.#deps.removing?.()) ?? true
+  }
+
+  /** Off, what could go now waits for the person's OK instead: the low-disk pass and this store's own take only `now`. */
+  #offered(item: ReclaimItem, removing: boolean): ReclaimItem {
+    return removing || item.class !== "now" ? item : { ...item, class: "approve", reason: "Mako removes nothing here by itself; it goes when you choose to remove it." }
   }
 
   /** The item as it is now, its newest write read again whatever a pass saved. */

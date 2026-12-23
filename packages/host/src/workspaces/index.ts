@@ -478,6 +478,7 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       },
       openFiles,
       idleDays: scratchDays,
+      removing: async () => (await (scratch ?? threadData)?.settings())?.mode === "remove",
       registered: (thread) => present(join(shared, "scratch-owners", `${thread}.json`)),
       walks,
     })
