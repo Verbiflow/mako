@@ -97,15 +97,18 @@ export const PORT_SOCKET_ACK_EVERY_BYTES = 256 * 1024
 const SOCKET_BINARY = 0
 const SOCKET_TEXT = 1
 
+/** One WebSocket message: text or binary, and its bytes. */
+export type PortSocketMessage = { text: boolean; data: Uint8Array }
+
 /** One WebSocket message as a media message's data: its kind, then its bytes. */
-export function encodePortSocketMessage(message: { text: boolean; data: Uint8Array }): Uint8Array {
+export function encodePortSocketMessage(message: PortSocketMessage): Uint8Array {
   const encoded = new Uint8Array(1 + message.data.byteLength)
   encoded[0] = message.text ? SOCKET_TEXT : SOCKET_BINARY
   encoded.set(message.data, 1)
   return encoded
 }
 
-export function decodePortSocketMessage(data: Uint8Array): { text: boolean; data: Uint8Array } {
+export function decodePortSocketMessage(data: Uint8Array): PortSocketMessage {
   const kind = data[0]
   if (kind !== SOCKET_BINARY && kind !== SOCKET_TEXT) throw new WireError("A port socket's message has no kind")
   return { text: kind === SOCKET_TEXT, data: data.subarray(1) }

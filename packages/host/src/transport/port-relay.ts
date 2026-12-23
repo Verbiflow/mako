@@ -15,6 +15,7 @@ import {
   type PortSocketRequest,
 } from "@mako/protocol"
 import { hostLog, hostWarn } from "../base/host-log.js"
+import { errorMessage } from "../base/error-message.js"
 
 /** At most this much of an answer is in flight unacknowledged: a slow phone slows the Mac's reading of it. */
 const WINDOW_BYTES = 2 * 1024 * 1024
@@ -80,7 +81,7 @@ export class PortRelay implements PortHandler {
     this.closed(stream)
     const socketed: Socketed = { socket: undefined, sender, sent: 0, acked: 0, up: 0, correlationId: crypto.randomUUID(), started: performance.now(), ended: false }
     this.#sockets.set(stream, socketed)
-    void this.#connect(stream, request, socketed).catch((error: unknown) => this.#endSocket(stream, socketed, problem("unavailable", `The app on port ${request.port} didn't take a WebSocket`, socketed.correlationId, "not-applied", { status: 502, detail: error instanceof Error ? error.message : String(error) })))
+    void this.#connect(stream, request, socketed).catch((error) => this.#endSocket(stream, socketed, problem("unavailable", `The app on port ${request.port} didn't take a WebSocket`, socketed.correlationId, "not-applied", { status: 502, detail: errorMessage({ error }) })))
   }
 
   message(stream: MediaStreamId, data: Uint8Array): void {
