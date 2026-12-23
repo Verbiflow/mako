@@ -86,6 +86,8 @@ import { localWords } from "@mako/protocol/computer-words"
 export interface AutomationScheduler {
   /** Calls `due` as time passes, about every half minute; the returned function stops it. */
   start(due: (now: number) => Promise<void>): () => void
+  /** Calls `due` once more in `afterMs` too: a slot that comes before the next half minute runs at its minute. */
+  soon?(afterMs: number): void
 }
 
 /** A fast, cheap model's yes or no on whether an event meets a trigger's `runWhen`. */
@@ -299,6 +301,13 @@ export function standingKey(project: string, id: string): string {
 const slotName = scheduleOccurrence
 
 const DAY_MS = 24 * 60 * 60_000
+/**
+ * A slot due within this is ticked for at its minute (`AutomationScheduler.soon`), not left to the next half-minute tick:
+ * more than the tick's interval, so every slot is aimed at, and short enough that a sleep can't stretch the wait.
+ */
+const SOON_WITHIN_MS = 45_000
+/** Past its minute when the tick for it runs: a timer's clock and the wall clock can disagree by a little. */
+const SOON_MARGIN_MS = 250
 /** A fired run younger than this whose Thread this host doesn't know starts again, under the same conversation. */
 const RECOVER_WITHIN_MS = 10 * 60_000
 /** Runs that count against `maxRunsPerDay`: every one that started, or waits to. */
@@ -876,6 +885,8 @@ export class Automations {
     const reading = await this.reading(project)
     this.#deps.emit({ type: "automations-changed", reading })
     this.#deps.changed?.(project)
+    // One turned on, or changed, may be due before the next tick.
+    if (this.#loaded) this.#aimAtNext()
     return reading
   }
 
@@ -1376,6 +1387,24 @@ export class Automations {
     }
     await this.#watchRuns(now)
     await this.#proposals.expire(now)
+    this.#aimAtNext()
+  }
+
+  /** The next slot of an automation that's on, when it comes before the next tick: a tick then, at its minute. */
+  #aimAtNext(): void {
+    const soon = this.#deps.scheduler.soon
+    if (!soon) return
+    const store = this.#deps.store
+    const now = this.#now()
+    let next: number | undefined
+    for (const project of this.projects()) {
+      for (const id of store.ids(project)) {
+        const local = store.local(project, id)
+        // One already past is the next tick's: aimed at, a slot the tick can't move (its file unread) would tick at once forever.
+        if (local.enabled && !local.paused && local.nextRunAt !== undefined && local.nextRunAt > now && (next === undefined || local.nextRunAt < next)) next = local.nextRunAt
+      }
+    }
+    if (next !== undefined && next - now <= SOON_WITHIN_MS) soon.call(this.#deps.scheduler, next - now + SOON_MARGIN_MS)
   }
 
   async #tickProject(project: string, now: number): Promise<void> {

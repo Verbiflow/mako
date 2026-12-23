@@ -16,7 +16,9 @@ file of their own beside it (`runs/<hash of project and id>.json`, `runsFileName
 hundred records, not every automation's (a state of 54 automations' full history was 6 MB, written four times a run).
 A `state.json` an older build wrote keeps its runs inline; they're read from there and move out with the next write. `Automations`
 (`workspaces/automations.ts`) serves every project a window has open and every one with an automation on, ticked by
-`AutomationScheduler` (`HostJobs` here, the cloud account's Durable Object later). A run is recorded before its
+`AutomationScheduler` (`HostJobs` here, the cloud account's Durable Object later): every half minute, and at the
+minute of a slot that comes before the next of those (`soon`), so a run starts within a second of its slot rather than
+up to 33 s after it. A run is recorded before its
 Thread starts, under `automation:<id>:<occurrence>` (a schedule's occurrence is `scheduleOccurrence(slot)`).
 For a new Thread per run that key also fixes the conversation ID. Each run completes when its Thread's turn ends
 (`turnEnded`, read back on each tick), an approval or a question its agent waits on holding it,

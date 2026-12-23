@@ -124,6 +124,8 @@ interface World {
   failStart(error: Error | undefined): void
   clock: { now: number }
   open: string[]
+  /** What each tick asked the scheduler for besides its half minute (`soon`), in milliseconds. */
+  soons: number[]
 }
 
 function makeWorld(state: string, open: string[], clock = { now: utc("2026-11-19T06:00:00Z") }, legacyLaunches?: string, claims?: AutomationClaims): World {
@@ -147,9 +149,10 @@ function makeWorld(state: string, open: string[], clock = { now: utc("2026-11-19
     },
   }
   const gate = new AgentAskGate(liveAsks)
+  const soons: number[] = []
   const automations = new Automations({
     store: new AutomationStore(state),
-    scheduler: { start: () => () => {} },
+    scheduler: { start: () => () => {}, soon: (afterMs) => void soons.push(afterMs) },
     emit: (event) => void events.push(event),
     openProjects: () => open,
     startThread: async (launch) => {
@@ -175,7 +178,7 @@ function makeWorld(state: string, open: string[], clock = { now: utc("2026-11-19
     if (want.kind === "proposal") await automations.decide(want.proposal, false, "ask")
   }
   return {
-    automations, tool, starts, threads, stopped, told, events, asks, gate, heads, clock, open,
+    automations, tool, starts, threads, stopped, told, events, asks, gate, heads, clock, open, soons,
     setGate: (outcome) => void (gateOutcome = outcome),
     setJudge: (verdict) => void (judge = verdict),
     failStart: (error) => void (startError = error),
@@ -306,6 +309,29 @@ await test("each automation's runs are a file of their own: a run writes its own
   const again = makeWorld(older, [folder])
   await again.automations.start()
   assert.deepEqual(statuses(again, folder, "a"), ["completed"], "and read back from their file")
+})
+
+await test("a slot that comes before the next tick is ticked for at its minute", async () => {
+  const folder = await project([{ id: "quarter", name: "Quarter", prompt: brief, triggers: [{ kind: "schedule", cron: "*/15 * * * *" }] }])
+  const clock = { now: utc("2026-11-19T06:00:00Z") }
+  const world = makeWorld(join(scratch, "soon-state"), [folder], clock)
+  await turnOn(world, folder, "quarter")
+  clock.now = utc("2026-11-19T06:10:00Z")
+  world.soons.length = 0
+  await world.automations.tick(clock.now)
+  assert.deepEqual(world.soons, [], "a slot five minutes off is the half-minute tick's")
+  clock.now = utc("2026-11-19T06:14:40Z")
+  await world.automations.tick(clock.now)
+  assert.deepEqual(world.soons, [20_250], "one 20 s off is aimed at, just past its minute")
+  clock.now += 20_250
+  await world.automations.tick(clock.now)
+  assert.deepEqual(statuses(world, folder, "quarter"), ["fired"], "and runs then, not up to half a minute late")
+  assert.equal(world.starts.at(-1)?.run.cause.kind === "schedule" && !world.starts.at(-1)?.run.cause.catchUp, true, "on time, not a catch-up")
+  await world.automations.setEnabled(folder, "quarter", false)
+  world.soons.length = 0
+  clock.now = utc("2026-11-19T06:29:50Z")
+  await world.automations.tick(clock.now)
+  assert.deepEqual(world.soons, [], "one that's off is aimed at by nothing")
 })
 
 await test("an idle tick writes nothing: the state file changes when a slot comes or the next run moves, and a restart finds the same", async () => {

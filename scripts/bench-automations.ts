@@ -94,6 +94,8 @@ interface Counts {
 }
 const counts: Counts = { saves: 0, heads: 0, starts: 0 }
 const threads = new Map<string, AutomationThreadReading>()
+/** What ticks asked the scheduler for besides the half minute (`soon`). */
+const soons: number[] = []
 let startedAt: number | undefined
 
 const stateFolder = join(root, "state")
@@ -122,7 +124,7 @@ for (let index = 0; index < projectCount; index += 1) {
 const automations = new Automations({
   store,
   user,
-  scheduler: { start: () => () => {} },
+  scheduler: { start: () => () => {}, soon: (afterMs) => void soons.push(afterMs) },
   emit: () => {},
   openProjects: () => projects,
   startThread: async (launch) => {
@@ -225,8 +227,14 @@ try {
   results.idleWritesPerHour = idleSaves * 120
   results.idleHeadReadsPerHour = idleHeads * 120
 
-  // A run: the tick that finds a slot due (10:30 for `30 * * * *`) to its Thread starting.
-  clock.now = Date.parse("2026-12-01T10:30:05Z")
+  // A run: the tick before 10:30 (a slot of `30 * * * *`), then the tick it asks for at the slot, or the next half
+  // minute's when it asks for none, to its Thread starting.
+  const slot = Date.parse("2026-12-01T10:30:00Z")
+  clock.now = slot - 20_000
+  soons.length = 0
+  await automations.tick(clock.now)
+  const aimed = soons.at(-1)
+  clock.now += aimed ?? 30_000
   const runBefore = { ...counts }
   startedAt = undefined
   const tickStarted = performance.now()
@@ -235,6 +243,7 @@ try {
   const fired = counts.starts - runBefore.starts
   assert.ok(fired > 0, "a slot came due")
   const toStart = (startedAt ?? performance.now()) - tickStarted
+  const lateMs = clock.now - slot + toStart
   const startWrites = counts.saves - runBefore.saves
   // Each fired run's Thread ends; the next tick settles them.
   for (const [conversation] of threads) threads.set(conversation, { state: "ended", status: "done", summary: "Nothing moved." })
@@ -246,7 +255,10 @@ try {
   const settleWrites = counts.saves - settleBefore.saves
   const writesPerRun = (startWrites + settleWrites) / fired
   say(`a run: ${fired} slots due in one tick; ${ms(toStart)} from the tick to the first Thread's start, the tick ${ms(dueTick)}; ${startWrites} writes to start them, ${settleWrites} to settle (${ms(settleMs)}): ${writesPerRun.toFixed(1)} saves a run, ${kb(writesPerRun * saveBytes)} written a run`)
-  say(`  due to start: the scheduler ticks every 30 s ±10%, so a slot waits 0–33 s for its tick (16.5 s on average) before this`)
+  say(aimed === undefined
+    ? `  due to start: no tick is aimed at the slot, so it waits for the half-minute tick: 0–33 s (16.5 s on average), here ${ms(lateMs)}`
+    : `  due to start: the tick before it aimed one at the slot, ${aimed} ms on: its first Thread started ${ms(lateMs)} after its minute`)
+  results.slotToStartMs = lateMs
   results.dueTickMs = dueTick
   results.tickToStartMs = toStart
   results.writesPerRun = writesPerRun
