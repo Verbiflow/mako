@@ -164,7 +164,9 @@ export function screenInputSender(view: OpenScreenView, failed: (reason: string 
     void keyed(view, (key) => getMako().screenViewInput(view.device, view.source, key, events)).then(() => failed(null), (error: Error) => failed(error.message)).finally(() => {
       sending = false
       // Closed, what's left (the keys and buttons let go) still goes, at once.
-      if (pending.length) closed ? flush() : schedule()
+      if (!pending.length) return
+      if (closed) flush()
+      else schedule()
     })
   }
   const schedule = () => { frame ??= requestAnimationFrame(flush) }

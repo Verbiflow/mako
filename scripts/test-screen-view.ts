@@ -8,10 +8,10 @@
 import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { test } from "node:test"
-import { Inbox, Payload, type ClientSessionOverSockets, type MediaDelivery, type MediaStreamId, type MediaWatch, type Problem } from "@mako/protocol"
+import { Inbox, Payload, type MediaDelivery, type MediaStreamId, type MediaWatch, type Problem } from "@mako/protocol"
 import { callDigest, newRunnerSigner, newNonce, signDeviceCall, signRunnerCert, type CarriedAuth } from "@mako/protocol/device-trust"
 import { decodeControlVideo, type ControlVideoPacket } from "@mako/control-runtime/contracts"
-import type { VideoSource } from "@mako/control-runtime/browser"
+import type { CaptureSize, VideoSource } from "@mako/control-runtime/browser"
 import { SCREEN_VIEW_ACTION, SCREEN_VIEW_THREAD, screenViewDigestParts, type ScreenInputEvent, type ScreenViewSource } from "@mako/host/contracts/screen-view"
 import { ScreenViews } from "@mako/host/control/screen-view"
 import { windowsInputBatch, windowsScanCode } from "@mako/host/control/screen-input"
@@ -97,8 +97,7 @@ function watchRuntime(request: { runtimeId: string; stream: MediaStreamId; reque
     },
   }
 }
-// SAFETY: DeviceScreens calls only watchRuntime of its session; the rest of a session is never reached here.
-const session = { watchRuntime } as unknown as ClientSessionOverSockets
+const session = { watchRuntime }
 const screens = new DeviceScreens({
   session: async () => session,
   sign: async (_device, call) => signed(call),
@@ -125,7 +124,7 @@ async function readUntil(viewer: string, enough: (packets: ControlVideoPacket[])
 }
 
 test("a refused watch says why to the window, and the device captures nothing", async () => {
-  answer = { run: false, refusal: "unpaired" as never, why: "This desktop isn't one of your trusted devices" }
+  answer = { run: false, refusal: "caller-key-unknown", why: "This desktop isn't one of your trusted devices" }
   const viewer = randomUUID()
   let said: string | undefined
   for (const deadline = Date.now() + 3_000; !said && Date.now() < deadline;)
@@ -205,10 +204,10 @@ test("the helper's batch: five bytes an event, keys by scan code, an unknown key
   assert.equal(windowsScanCode("constructor"), undefined, "nothing off the object's prototype")
   const batch = windowsInputBatch([{ t: "move", x: 1, y: 0 }, { t: "down", b: 4 }, { t: "key", code: "NotAKey", down: true }, { t: "key", code: "Enter", down: false }, { t: "wheel", dx: 0, dy: -1 }])
   assert.equal(batch.length % 5, 0)
-  assert.deepEqual([...batch.slice(0, 5)], [1, 0xff, 0xff, 0, 0], "an absolute move spans the picture in sixteen bits")
-  assert.deepEqual([...batch.slice(5, 10)], [3, 4, 0, 0, 0], "button 4 is the forward button")
-  assert.deepEqual([...batch.slice(10, 15)], [7, 0, 0x1c, 0, 0], "Enter's release; the unknown key sent nothing")
-  assert.deepEqual([...batch.slice(15, 20)], [5, 0, 0, 0xff, 0xff], "a wheel's amount is a signed sixteen bits")
+  assert.deepEqual(Array.from(batch.slice(0, 5)), [1, 0xff, 0xff, 0, 0], "an absolute move spans the picture in sixteen bits")
+  assert.deepEqual(Array.from(batch.slice(5, 10)), [3, 4, 0, 0, 0], "button 4 is the forward button")
+  assert.deepEqual(Array.from(batch.slice(10, 15)), [7, 0, 0x1c, 0, 0], "Enter's release; the unknown key sent nothing")
+  assert.deepEqual(Array.from(batch.slice(15, 20)), [5, 0, 0, 0xff, 0xff], "a wheel's amount is a signed sixteen bits")
 })
 
 test("the last window to leave ends the watch and the capture", async () => {
@@ -228,7 +227,7 @@ test("a watch still being checked takes the box asked meanwhile, and one left me
     for (const deadline = Date.now() + 3_000; asked.length === 0 && Date.now() < deadline;) await new Promise((resolve) => setTimeout(resolve, 10))
     asked.shift()?.()
   }
-  let size: (() => unknown) | undefined
+  let size: (() => CaptureSize | undefined) | undefined
   let started = 0
   const source: VideoSource = async (consumer) => {
     started++
