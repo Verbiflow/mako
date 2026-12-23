@@ -140,9 +140,10 @@ const reads = [
   "mako:worktree-branches",
   "mako:project-settings",
   "mako:thread-marks",
-  /** Deliberate Apexes, an Apex's plan, its rules as a reader takes them, and the person's own layers: as they are. */
+  /** Deliberate Apexes, an Apex's plan, its Between Apexes list, its rules as a reader takes them, and the person's own layers: as they are. */
   "mako:apexes",
   "mako:apex-plan-read",
+  "mako:apex-between",
   "mako:apex-rules-read",
   /** Which Apex a draft belongs to: one utility-model call, kept ten minutes; it changes nothing. */
   "mako:apex-route",

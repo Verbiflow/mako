@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { hostCallReplay } from "@mako/host/contracts/host-call-policy"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
@@ -62,6 +63,8 @@ try {
       await until("billing at work", () => world.live.session(billing.conversation)?.status === "running")
       const sent = await world.agents.send(app.caller, { to: "apex:Billing", text: "Do you own src/billing/rates.ts? I need to change its rounding.", clientKey: "m1" })
       assert.ok(!("refused" in sent), JSON.stringify(sent))
+      // A read: an Overview opening it is never asked who calls, which took ~100 ms a call on the socket.
+      assert.equal(hostCallReplay("mako:apex-between"), "read", "Between Apexes changes nothing")
       const inbound = world.apexes.between(billingThread)
       assert.equal(inbound.length, 1)
       assert.deepEqual({ ...inbound[0]!, at: 0, key: "" }, { key: "", at: 0, way: "in", peer: "App", kind: "ask", state: "owed", conversation: inbound[0]!.conversation }, "Billing's list: an ask in from App, owed")
