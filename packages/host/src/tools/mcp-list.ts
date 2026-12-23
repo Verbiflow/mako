@@ -46,7 +46,7 @@ export type McpProjectOf = (folder: string) => Promise<readonly string[]>
 export class McpList {
   readonly #local: string
   #scope: { file: string; prefix: string }
-  readonly #secrets: Pick<Secrets, "read" | "write" | "delete" | "list" | "lend">
+  readonly #secrets: Pick<Secrets, "read" | "write" | "delete" | "list" | "lend" | "releaseLent">
   readonly #projectOf: McpProjectOf | undefined
   /** Each folder's project as last read, for what a launch's grant is handed without waiting: read once a folder. */
   readonly #projects = new Map<string, Promise<readonly string[]>>()
@@ -74,7 +74,7 @@ export class McpList {
   /** A stalled edit waits only on its own file. Another account can use its list immediately. */
   readonly #writing = new Map<string, Promise<void>>()
 
-  constructor(file: string, secrets: Pick<Secrets, "read" | "write" | "delete" | "list" | "lend">, projectOf?: McpProjectOf, prefix = "") {
+  constructor(file: string, secrets: Pick<Secrets, "read" | "write" | "delete" | "list" | "lend" | "releaseLent">, projectOf?: McpProjectOf, prefix = "") {
     this.#local = file
     this.#secrets = secrets
     this.#projectOf = projectOf
@@ -225,6 +225,11 @@ export class McpList {
     }
     this.checkEnrollment(scope)
     return missing.length ? { missing } : { values }
+  }
+
+  /** Releases the leases `values` took for `thread` under correlations starting with `correlationPrefix`: a grant's, as it closes. */
+  async release(thread: string, correlationPrefix: string): Promise<void> {
+    await this.#secrets.releaseLent?.(thread, correlationPrefix)
   }
 
   /** Each server on the list that names secrets, with those whose values aren't saved. */

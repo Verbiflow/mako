@@ -24,13 +24,13 @@ import { CREDENTIAL_TEXT } from "./skill-folder.js"
  */
 export class ThreadServers {
   readonly #folder: (thread: string) => string
-  readonly #secrets: Pick<Secrets, "read" | "write" | "delete" | "list" | "lend">
+  readonly #secrets: Pick<Secrets, "read" | "write" | "delete" | "list" | "lend" | "releaseLent">
   readonly #lists = new Map<string, McpList>()
 
   /** A removed server's sign-in is forgotten and revoked (`McpOAuth.signOut`). */
   signOut?: (key: string) => Promise<void>
 
-  constructor(folder: (thread: string) => string, secrets: Pick<Secrets, "read" | "write" | "delete" | "list" | "lend">) {
+  constructor(folder: (thread: string) => string, secrets: Pick<Secrets, "read" | "write" | "delete" | "list" | "lend" | "releaseLent">) {
     this.#folder = folder
     this.#secrets = secrets
   }
