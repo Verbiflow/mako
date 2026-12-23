@@ -410,7 +410,9 @@ test("another device's conversation keeps where it runs through its live batches
     const reply = await folder.call("mako:thread-app", [CLONE])
     assert.ok(reply !== "here")
     // The device's own address (app.thread.localhost:20000) is a loopback there; here it's this computer's stand-in.
-    const { address, ...rest } = AppAnswer.parse(decodeRuntimeValue(reply.value))
+    const answered = AppAnswer.parse(decodeRuntimeValue(reply.value))
+    assert.ok(answered.kind === "ready", "the device's app is ready")
+    const { address, ...rest } = answered
     assert.deepEqual(rest, { ...app, project: device }, "the device's app as it answered")
     assert.ok(address && address.host.endsWith(".device.localhost") && address.port !== 20000, `the device's address is replaced by one served here: ${JSON.stringify(address)}`)
     assert.equal(folder.where, placed(conversation)?.where)
