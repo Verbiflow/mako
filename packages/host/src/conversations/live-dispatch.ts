@@ -751,6 +751,9 @@ export class LiveDispatch {
         // The harness may not have heard the note: the next prompt carries what the transcript is known to lack (the
         // journal's `noteHeard`, written only once a model answered), the roster this one carried too.
         if (resident.pendingNote?.attemptId === attemptId) resident.pendingNote = undefined
+        // Its standing lines stay as the transcript held them, but whether the reminders' exact IDs reached it isn't known:
+        // the next prompt says them whole again (`FinOwed.reportReminders`).
+        if (resident.controlSaid?.reminders) resident.controlSaid = { ...resident.controlSaid, reminders: undefined }
         if (rosterWent && generation === resident.generation && resident.lastDispatch === attemptId) resident.snapshot = { ...resident.snapshot, control: { ...this.access.control(resident), rosterForgotten: true } }
         report({ kind: "uncertain", reason: errorMessage({ error }) })
         const target = resident.snapshot.requests.find(
