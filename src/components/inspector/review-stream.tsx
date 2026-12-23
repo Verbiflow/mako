@@ -88,9 +88,19 @@ function setViewed(workspace: string, path: string, signature: string | undefine
 
 const GENERATED = /(^|\/)(package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|Cargo\.lock|Gemfile\.lock|poetry\.lock|composer\.lock|go\.sum|uv\.lock)$|(^|\/)dist\/|\.min\.(js|css)$|\.map$/
 
+/** Paths already tested, as each status push asks again of every file; a set of changes is far below the cap. */
+const generatedPaths = new Map<string, boolean>()
+const GENERATED_PATHS = 50_000
+
 /** Lockfiles, build output and minified files: folded with a placeholder until asked for. */
 function generated(path: string): boolean {
-  return GENERATED.test(path)
+  let known = generatedPaths.get(path)
+  if (known === undefined) {
+    if (generatedPaths.size >= GENERATED_PATHS) generatedPaths.clear()
+    known = GENERATED.test(path)
+    generatedPaths.set(path, known)
+  }
+  return known
 }
 
 function changedLines(file: GitFile): number | null {
@@ -670,12 +680,19 @@ function ReviewFiles({ files: changed, workspace, staged, scope, picker, bar, lo
     })
   }, [])
 
+  // This workspace's marks by path, read once a change: the key for each of thousands of files was built on every push.
+  const marked = useMemo(() => {
+    const prefix = viewedKey(workspace, "")
+    const here = new Map<string, string>()
+    for (const [key, mark] of Object.entries(marks)) if (key.startsWith(prefix)) here.set(key.slice(prefix.length), mark)
+    return here
+  }, [marks, workspace])
   const viewedFor = useCallback((path: string, entry: Entry | undefined) => {
-    const mark = marks[viewedKey(workspace, path)]
+    const mark = marked.get(path)
     if (mark === undefined) return false
     if (mark === UNREAD || entry?.loaded.kind !== "diff") return true
     return mark === entry.loaded.signature
-  }, [marks, workspace])
+  }, [marked])
 
   const isOpen = useCallback((file: GitFile, entry: Entry | undefined) => {
     if (entry?.loaded.kind === "binary") return false
