@@ -7,7 +7,7 @@
  *   (`COMPACT_LIVE_FORM`); its line is the update alone, read by its own first characters.
  * - 3, rosters: form 2, with a roster as the entries that changed (`ROSTER_LIVE_FORM`), which a reader of form 2 would
  *   miss and go on showing the old one. Only a host's own windows read it, and another host over a direct route, so
- *   it's no form of the gateway's link (`LiveForm`): a window says `WINDOW_LIVE_FORM`, a host `DIRECT_LIVE_FORM`.
+ *   it's no form of the gateway's link (`LiveForm`): a window says `WINDOW_LIVE_FORM`, a host `DIRECT_LIVE_FORM` (`direct-routes.ts`).
  *
  * A client says the form it reads when it connects (`LIVE_FORM_PARAM` on its connection's URL), for every subscription
  * of that connection; one that says nothing reads form 1. From link version 13 (`COMPACT_LIVE_VERSION`), the gateway
@@ -33,9 +33,6 @@ export const LIVE_FORM: LiveForm = COMPACT_LIVE_FORM
 
 /** The newest form a window reads from its own host. */
 export const WINDOW_LIVE_FORM: WindowLiveForm = ROSTER_LIVE_FORM
-
-/** The newest form a host reads from another over a direct route, and relays to its windows. */
-export const DIRECT_LIVE_FORM: WindowLiveForm = ROSTER_LIVE_FORM
 
 /** The query parameter a client's connection says the form it reads in. */
 export const LIVE_FORM_PARAM = "live"
