@@ -24,9 +24,17 @@ const INHERITED = [
   "MAKO_WINDOWS_HELPER", "MAKO_HOST_EXECUTABLE", "SystemRoot", "LOCALAPPDATA", "APPDATA", "USERPROFILE",
 ]
 
+/**
+ * The worker's main isolate lives as long as its task, and V8 never gives back the young generation it grows: after
+ * 1,500 cells its new space had reached 50 MB in Electron while its live objects stayed near 35 MB. 4 MB semi-spaces
+ * hold it at 8 MB, about 34 MB less per worker, for more frequent scavenges at the same CPU per cell
+ * (`npm run bench:control-worker-memory`). The program thread sets its own (`PROGRAM_THREAD_LIMITS`).
+ */
+const WORKER_V8_FLAGS = ["--max-semi-space-size=4"]
+
 export interface ControlWorkerOptions {
   executable?: string
-  /** Node flags for the worker, for a bench that inspects it; none in Mako. */
+  /** Node flags added to the worker's own, for a bench that inspects it; none in Mako. */
   execArgv?: string[]
   env?: NodeJS.ProcessEnv
   startupMs?: number
@@ -50,7 +58,7 @@ export class ControlWorker {
     this.startupMs = options.startupMs ?? 20_000
     this.child = fork(fileURLToPath(new URL("./desktop-session-worker.js", import.meta.url)), [], {
       execPath: options.executable ?? process.execPath,
-      execArgv: options.execArgv ?? [],
+      execArgv: [...WORKER_V8_FLAGS, ...options.execArgv ?? []],
       env,
       stdio: ["ignore", "ignore", "pipe", "ipc"],
     })
