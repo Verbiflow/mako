@@ -16,6 +16,24 @@ export const ScreenViewSourceSchema = z.lazy(() => z.discriminatedUnion("kind", 
 ]))
 export type ScreenViewSource = z.infer<typeof ScreenViewSourceSchema>
 
+/** A public key of mako-screen's (X25519, hex) and where its end may be reached ("host:port", IPv6 in brackets). */
+const NativeEndSchema = {
+  key: z.string().regex(/^[0-9a-f]{64}$/),
+  candidates: z.array(z.string().min(3).max(64)).min(1).max(8),
+}
+
+/**
+ * A viewer that can take the screen straight over UDP (`docs/screen-native.md`): its key and addresses. The device
+ * answers with its own (`ScreenViewNativeAnswer`) and sends nothing else on the stream, which then only says how long
+ * the view lasts. A device without mako-screen ignores it and streams as before.
+ */
+export const ScreenViewNativeOfferSchema = z.lazy(() => z.object(NativeEndSchema).strict())
+export type ScreenViewNativeOffer = z.infer<typeof ScreenViewNativeOfferSchema>
+
+/** The device's answer to a native offer: the stream's first and only packet, JSON. */
+export const ScreenViewNativeAnswerSchema = z.lazy(() => z.object({ kind: z.literal("screen-native"), ...NativeEndSchema }).strict())
+export type ScreenViewNativeAnswer = z.infer<typeof ScreenViewNativeAnswerSchema>
+
 /**
  * A viewer's watch. `session` names it for its input calls, a random id the viewer makes; `proof` is the viewing
  * desktop's signed request (`CarriedAuth`), checked as a change to the device's settings is: only one of the person's
@@ -26,6 +44,7 @@ export const ScreenViewWatchSchema = z.lazy(() => z.object({
   session: z.string().uuid(),
   source: ScreenViewSourceSchema,
   box: ControlVideoBoxSchema.optional(),
+  native: ScreenViewNativeOfferSchema.optional(),
   proof: CarriedAuthSchema.nullable(),
 }).strict())
 export type ScreenViewWatch = z.infer<typeof ScreenViewWatchSchema>
@@ -34,9 +53,12 @@ export type ScreenViewWatch = z.infer<typeof ScreenViewWatchSchema>
 export const SCREEN_VIEW_ACTION = "mako:screen-view"
 export const SCREEN_VIEW_THREAD = "screen-view"
 
-/** The proof's digest covers the session and what it shows, so a proof for one watch opens no other. */
-export function screenViewDigestParts(watch: Pick<ScreenViewWatch, "session" | "source">): string[] {
-  return [watch.session, JSON.stringify(watch.source)]
+/**
+ * The proof's digest covers the session and what it shows, so a proof for one watch opens no other, and a native
+ * offer's key and addresses, so no one between the two can put their own in.
+ */
+export function screenViewDigestParts(watch: Pick<ScreenViewWatch, "session" | "source" | "native">): string[] {
+  return [watch.session, JSON.stringify(watch.source), ...(watch.native ? [watch.native.key, JSON.stringify(watch.native.candidates)] : [])]
 }
 
 /** A wheel's or a relative move's amount, in the event's own units. */
