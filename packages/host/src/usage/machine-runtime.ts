@@ -124,7 +124,7 @@ export type SessionPublishing = {
 }
 
 /** A stream's frames come as often as its acks; they change nothing the agent hears about. */
-const MEDIA_FRAMES: ReadonlySet<GatewayFrame["type"]> = new Set(["media-watch", "media-ack", "media-unwatch", "port-open", "ssh-open"])
+const MEDIA_FRAMES: ReadonlySet<GatewayFrame["type"]> = new Set(["media-watch", "media-ack", "media-unwatch", "port-open", "port-socket", "ssh-open"])
 
 /**
  * Host-wide readings about this machine's own harnesses and accounts. No client of a cloud Thread reads them (the

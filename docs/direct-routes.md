@@ -94,8 +94,14 @@ streams of a port that's no longer shared. It connects only to loopback, so
 what it reaches is what it would reach itself.
 
 With no direct route, the same listener sends each request to the gateway's
-preview for the device's port instead, which carries HTTP requests. The phone
-opens a device's servers through the gateway the same way.
+preview for the device's port instead. The phone opens a device's servers
+through the gateway the same way. There, a request crosses the device's link as
+`port-open`, and a WebSocket as `port-socket` (link version 44,
+`protocol/src/ports.ts`): the device opens its own WebSocket to the port on its
+loopback (`transport/port-relay.ts`), and each message crosses whole as one
+binary media message, its first byte saying text or binary. The device sends at
+most 2 MiB the gateway hasn't said it passed on, so a slow phone slows the app's
+socket rather than filling a hop.
 
 `scripts/test-port-tunnel.ts` covers the frames, a page with its HMR socket,
 large transfers both ways, half-closing, unshared ports, tokens, the gateway
