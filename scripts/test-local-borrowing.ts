@@ -3,11 +3,27 @@ import { createHook } from "node:async_hooks"
 import { mkdtemp, writeFile, readFile, stat, rm, readdir, mkdir, appendFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { emptyBroker, chooseGrant, RETIRE_MS, stepAll, type BorrowAnswer, type Grant, type Need } from "@mako/protocol/borrow"
+import { emptyBroker, chooseGrant, LeaseSchema, needKey, RETIRE_MS, stepAll, type BorrowAnswer, type BrokerState, type Grant, type Need } from "@mako/protocol/borrow"
 import { atOnce } from "@mako/sessions/slices"
 import { EVENTS_ROTATE_BYTES, LocalBorrowing } from "@mako/host/base/local-borrowing"
 import { BorrowingSnapshot } from "@mako/host/base/borrowing-snapshot"
 import { compactGrants, type BorrowingState } from "@mako/host/base/borrowing-state"
+
+/**
+ * The answers a build from before lease answers were kept as IDs reads from a snapshot: the answers pass of the
+ * protocol's `clone` as 418e26541d (2026-12-22) has it, unchanged since need keys took their `v2` form (1b51b43066).
+ * A lease's answer is read by its ID, its lease taken from the state's leases and checked there.
+ */
+function olderAnswers(state: BrokerState) {
+  const answers: BrokerState["answers"] = {}
+  for (const [key, answer] of Object.entries(state.answers)) {
+    if (!key.startsWith("borrow-need:v2:") || key.includes("\0") || !("lease" in answer)) continue
+    const held = state.leases[answer.lease.id]
+    const lease = LeaseSchema.safeParse(held?.lease)
+    if (held && lease.success && lease.data.borrower.account === state.account && needKey(lease.data.borrower, held.correlation) === key) answers[key] = { lease: lease.data }
+  }
+  return answers
+}
 
 const root = await mkdtemp(join(tmpdir(), "mako-borrowing-snapshot-"))
 const clock = 1_800_000_000_000
@@ -271,7 +287,52 @@ try {
     assert.deepEqual(await devicesOf(), room(2))
   }
 
-  console.log("local borrowing: compact legacy snapshots, unchanged cache, old-reader/writer compatibility, durable revocation IDs, foreign invalidation, failed save and interrupted append, thousands renewed in one write, ended leases let go, a bounded log, only what changed written")
+  // A lease's answer is kept as its ID alone: whole, the answers were a second copy of every lease, half a working
+  // Mac's snapshot. Every build since need keys took their `v2` form reads a lease's answer by that ID and takes the
+  // lease from the state's leases (`olderAnswers`, as that build's `clone` does), so it reads the same answers from the
+  // slim snapshot as from one an older build wrote whole; a build from before never looks up a `v2` key. What an older
+  // build writes back, each answer whole, reads here as ever.
+  {
+    const slimFolder = join(root, "slim")
+    await mkdir(slimFolder)
+    const writer = broker(slimFolder)
+    await writer.grant(grant("standing"))
+    const lent: string[] = []
+    for (let index = 0; index < 20; index++) {
+      const answer = await writer.borrow(need("items/file", `slim-${index}`))
+      assert.ok("lease" in answer)
+      lent.push(answer.lease.id)
+    }
+    // SAFETY: the broker writes this snapshot whole, by rename, as a `BorrowingState`.
+    const saved = JSON.parse(await readFile(join(slimFolder, "state.json"), "utf8")) as BorrowingState
+    const written = Object.values(saved.state.answers)
+    assert.ok(written.length === 20 && written.every((answer) => "lease" in answer && Object.keys(answer.lease).join() === "id"), "each lease's answer is written as its ID")
+    const whole = structuredClone(saved)
+    for (const [key, answer] of Object.entries(whole.state.answers)) if ("lease" in answer) whole.state.answers[key] = { lease: whole.state.leases[answer.lease.id]!.lease }
+    assert.ok((await stat(join(slimFolder, "state.json"))).size < JSON.stringify(whole).length * 0.75, "the slim snapshot is smaller")
+    const older = olderAnswers(saved.state)
+    assert.equal(Object.keys(older).length, 20, "an older build finds every lease's answer in the slim snapshot")
+    assert.deepEqual(older, olderAnswers(whole.state), "the same answers as from one written whole")
+    const fresh = broker(slimFolder)
+    const again = await fresh.borrow(need("items/file", "slim-3"))
+    assert.ok("lease" in again && again.lease.id === lent[3], "a need asked again over the slim snapshot is its lease")
+    // An older build's snapshot, each answer whole: read, renewed and asked again here as before, and written slim.
+    await writeFile(join(slimFolder, "state.json"), JSON.stringify(whole))
+    const reading = broker(slimFolder)
+    const renewed = await reading.renewAll(lent)
+    assert.ok(lent.every((id) => { const answer = renewed.get(id); return answer && "lease" in answer }), "every lease renews")
+    const asked = await reading.borrow(need("items/file", "slim-7"))
+    assert.ok("lease" in asked && asked.lease.id === lent[7])
+    // A change writes it again, each answer its ID.
+    await reading.release(lent[0]!)
+    // SAFETY: as above.
+    const rewritten = JSON.parse(await readFile(join(slimFolder, "state.json"), "utf8")) as BorrowingState
+    assert.equal(Object.keys(rewritten.state.leases).length, 20, "no lease dropped")
+    assert.equal(rewritten.state.leases[lent[0]!]?.ended?.why, "released")
+    assert.ok(Object.values(rewritten.state.answers).every((answer) => "lease" in answer && Object.keys(answer.lease).join() === "id"))
+  }
+
+  console.log("local borrowing: lease answers kept as their IDs and read alike by an older build, compact legacy snapshots, unchanged cache, old-reader/writer compatibility, durable revocation IDs, foreign invalidation, failed save and interrupted append, thousands renewed in one write, ended leases let go, a bounded log, only what changed written")
 } finally {
   await Promise.allSettled(brokers.map(b => b.close()))
   await rm(root, { recursive: true, force: true })
