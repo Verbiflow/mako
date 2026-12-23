@@ -212,5 +212,7 @@ for (let index = 0; index < 4; index++) {
   const captured = budgeted.capture(newest)
   firstToken ||= captured.history!.token
 }
+// Views are weighed and let go on a turn of the loop of their own, after the capture that took them over (#2735).
+await new Promise(resolve => setImmediate(resolve))
 await assert.rejects(budgeted.read(auditId(20000), { kind: "detail", token: firstToken, at: { kind: "live", index: 0 } }, async () => newest), /expired/)
 console.log("Transcript residency: per-pane observations, stale observers, recent visits, selection/momentum, operation leases, live/native exact reload, source rewrites, and host byte-budget expiry passed")
