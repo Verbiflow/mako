@@ -38,6 +38,13 @@ export const PEER_PAGE_FRAMES = 8
 export const PEER_PAGE_BYTES = 2 * 1024 * 1024
 export const PROJECT_PAGE_FRAMES = 4
 
+/** An answer asked for packed against `base`, the reader's last newest page (`transport/history-packing.ts`). */
+export const HistoryPackSchema = z.lazy(() => z.object({
+  zstd: z.literal(1),
+  base: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+}))
+export type HistoryPack = z.infer<typeof HistoryPackSchema>
+
 export const LiveHistoryReadSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("snapshot"), wide: z.literal(true).optional(), passive: PassivePage.optional(), via: FinPath.optional(),
     // A selection in this window may use the desktop's watched view. Removed before forwarding.
@@ -47,13 +54,15 @@ export const LiveHistoryReadSchema = z.lazy(() => z.discriminatedUnion("kind", [
     // Only an authenticated direct passive head can certify the live prefix of a prior view.
     prefix: z.union([z.literal(true), z.uuid()]).optional(),
     from: LiveHistoryCursorSchema.optional(), epoch: z.string().optional(),
-    ifCurrent: z.object({ token: z.string().uuid(), revision: z.number().int().nonnegative() }).optional() }),
+    ifCurrent: z.object({ token: z.string().uuid(), revision: z.number().int().nonnegative() }).optional(),
+    pack: HistoryPackSchema.optional() }),
   z.object({ kind: z.literal("earlier"), passive: PassivePage.optional(), via: FinPath.optional(), token: z.string().uuid(), before: LiveHistoryCursorSchema }),
   z.object({ kind: z.literal("range"), token: z.string().uuid(), from: LiveHistoryCursorSchema, to: LiveHistoryCursorSchema }),
   z.object({ kind: z.literal("detail"), token: z.string().uuid(), at: LiveHistoryAddressSchema }),
   /** The bytes an entry of the view was read from (`EntryOriginal`): its record's, and the stream lines it names. */
   z.object({ kind: z.literal("original"), token: z.string().uuid(), at: LiveHistoryAddressSchema }),
-  z.object({ kind: z.literal("part"), via: FinPath.optional(), record: z.string().uuid(), offset: z.number().int().nonnegative() }),
+  z.object({ kind: z.literal("part"), via: FinPath.optional(), record: z.string().uuid(), offset: z.number().int().nonnegative(),
+    pack: HistoryPackSchema.optional() }),
   /** Every prompt of the view's history before `before` (`PromptIndex`, `contracts/prompt-index.ts`). */
   z.object({ kind: z.literal("prompts"), token: z.string().uuid(), before: LiveHistoryCursorSchema.optional() }),
   /** One prompt's whole words (`PromptWords`), wherever in the view's history it lies, loaded or not. */
