@@ -138,6 +138,11 @@ async function checkFind() {
     findKey()
     await until("document.activeElement?.closest('[data-transcript-find]') !== null && document.activeElement?.getAttribute('aria-label') === 'Find in conversation'", `${look}: the find field focused`)
     assert.equal(await evaluate("document.querySelector('[data-transcript-find]').getAttribute('role')"), "search")
+    // Pressed again in the field, the key is left to the browser (a page in a browser opens its own find).
+    await evaluate("(() => { window.__findKeyLeft = undefined; document.querySelector('[data-transcript-find] input').addEventListener('keydown', (event) => setTimeout(() => { window.__findKeyLeft = !event.defaultPrevented }), { once: true }); return true })()")
+    findKey()
+    await until("window.__findKeyLeft !== undefined", `${look}: the find key pressed in the field`)
+    assert.equal(await evaluate("window.__findKeyLeft"), true, `${look}: the find key in the field is the browser's`)
     const COUNT = "document.querySelector('[data-transcript-find-count]')"
     assert.equal(await evaluate(`${COUNT}.getAttribute('aria-live')`), "polite", "the count is announced")
 

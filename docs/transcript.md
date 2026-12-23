@@ -400,7 +400,8 @@ start stays drawn while a selection is dragged past it. The copy button copies t
 
 The desk's window has no find of its own, and a browser's sees only what's drawn, so the transcript has one
 (`TranscriptFind`): ⌘F on a Mac, Ctrl+F elsewhere, on the transcript the focus is in or beside, else the first on
-screen (never while a dialog it isn't in holds the focus). It reads the transcript's drawn text as a browser would,
+screen (never while a dialog it isn't in holds the focus). Pressed again in the bar's field, the key is left to the
+browser, so the web client still reaches its own find over the whole page. It reads the transcript's drawn text as a browser would,
 ignoring case, a run of text in one block read as one string so a match may cross bold or code inside a sentence,
 and a windowed output's whole text from its source, in reading order. Typing searches once it pauses, from the first
 match in view; Enter and Shift+Enter (⌘G and ⇧⌘G, F3) step on and back and wrap; Escape closes it and gives the focus

@@ -266,13 +266,16 @@ export const TranscriptFind = memo(function TranscriptFind({ viewport, onReveal 
     else viewport.current?.focus({ preventScroll: true })
   }, [light, viewport])
 
-  // The find key opens the bar on the transcript it's for, or goes back to its field and selects what's in it.
+  // The find key opens the bar on the transcript it's for, or goes back to its field and selects what's in it; in the
+  // field already, it's left to the browser, so the web client keeps its find over the whole page.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.isComposing) return
       if (isFindKey(event)) {
         const root = viewport.current
         if (!root || transcriptFor(document.activeElement) !== root) return
+        // Pressed again in the bar's own field, the key is the browser's: in a browser, its find over the whole page.
+        if (document.activeElement === input.current) return
         event.preventDefault()
         if (!open && document.activeElement instanceof HTMLElement && document.activeElement !== input.current) returnFocus.current = document.activeElement
         setOpen(true)
