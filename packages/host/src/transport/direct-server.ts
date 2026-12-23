@@ -1,6 +1,6 @@
 import type { IncomingMessage } from "node:http"
 import type { Duplex } from "node:stream"
-import type { WebSocket, WebSocketServer } from "ws"
+import type { RawData, WebSocket, WebSocketServer } from "ws"
 import {
   CLOSE_CODES,
   COMPACT_LIVE_FORM,
@@ -21,6 +21,7 @@ import {
   sessionStream,
   streamConversation,
   frameFor,
+  portTunnelPath,
   readersForm,
   readsLiveForm,
   type GatewayClientFrame,
@@ -33,6 +34,7 @@ import { DIRECT_FRAME_BYTES, DIRECT_SEQ_BASE } from "@mako/protocol/direct-route
 import { LINGER_MS } from "@mako/protocol/live-tail"
 import { operationFields, replyFields } from "../contracts/gateway-host-calls.js"
 import { OperationLog } from "./operation-log.js"
+import { TunnelMux, type TunnelOpener, type TunnelReadings } from "./port-tunnel.js"
 
 /**
  * A device's direct listener's protocol (`direct-routes.ts`): a client on the same network connects to the device's
@@ -52,7 +54,7 @@ export { DIRECT_FRAME_BYTES }
 /** A socket whose buffered sends pass this is a client too slow to follow; it's closed, and follows again. */
 const BUFFERED_MOST = 8 * 1024 * 1024
 
-type DirectServerOptions = {
+export type DirectServerOptions = {
   runtimeId: string
   /** The account this device is signed in to: a token for any other is refused. */
   account(): string | undefined
@@ -62,6 +64,11 @@ type DirectServerOptions = {
   removed(deviceId: string): boolean
   /** Runs one of this host's calls, by operation, as the gateway's link does, once per operation ID. */
   handle(operation: Operation): Promise<Reply>
+  /**
+   * The ports this device's Threads share, and how a stream reaches one (`port-tunnel.ts`): without it, the port
+   * tunnel's path is refused as any other unknown route is.
+   */
+  ports?: { open: TunnelOpener; shared(): Promise<ReadonlySet<number>> }
   /** `ws`'s server class, loaded when direct routes start (`heavy.ws`). */
   WebSocketServer: typeof WebSocketServer
   now?: () => number
@@ -75,10 +82,15 @@ type Connection = {
   form: LiveForm
   expiry: ReturnType<typeof setTimeout> | undefined
   conversations: Set<string>
+  /** A port tunnel's connection carries its streams, and nothing else but its token's renewal. */
+  tunnel?: TunnelMux
 }
 
 /** Readings for Diagnostics and tests: what the listener took and refused, and what it carries now. */
-export type DirectReadings = { connections: number; accepted: number; refused: number; calls: number; watched: number; updates: number }
+export type DirectReadings = { connections: number; accepted: number; refused: number; calls: number; watched: number; updates: number; tunnels: TunnelReadings }
+
+/** While a tunnel carries a stream, its ports are checked this often: one no Thread shares any more is closed. */
+const SHARED_CHECK_MS = 5_000
 
 export class DirectServer {
   readonly #log = new OperationLog("direct")
@@ -87,6 +99,9 @@ export class DirectServer {
   readonly #connections = new Set<Connection>()
   readonly watchers: DirectWatchers<Connection>
   readonly #readings = { accepted: 0, refused: 0, calls: 0 }
+  /** What tunnels that ended carried, so the readings count every one. */
+  readonly #tunnelled = { opened: 0, refused: 0, up: 0, down: 0 }
+  #sharedCheck: ReturnType<typeof setInterval> | undefined
   #closed = false
 
   constructor(options: DirectServerOptions) {
@@ -100,7 +115,17 @@ export class DirectServer {
   }
 
   readings(): DirectReadings {
-    return { connections: this.#connections.size, ...this.#readings, ...this.watchers.readings() }
+    const tunnels: TunnelReadings = { streams: 0, ...this.#tunnelled }
+    for (const { tunnel } of this.#connections) {
+      if (!tunnel) continue
+      const reading = tunnel.readings()
+      tunnels.streams += reading.streams
+      tunnels.opened += reading.opened
+      tunnels.refused += reading.refused
+      tunnels.up += reading.up
+      tunnels.down += reading.down
+    }
+    return { connections: this.#connections.size, ...this.#readings, ...this.watchers.readings(), tunnels }
   }
 
   /** An HTTP upgrade on any of the device's direct listeners: taken as the runtime's client connection, or turned away. */
@@ -112,7 +137,8 @@ export class DirectServer {
     }
     if (this.#closed) return refuse(503, "closing")
     const url = new URL(request.url ?? "/", "https://direct")
-    if (url.pathname !== `/v1/runtimes/${encodeURIComponent(this.#options.runtimeId)}/clients`) return refuse(404, "wrong-route")
+    const tunnel = this.#options.ports !== undefined && url.pathname === portTunnelPath(this.#options.runtimeId)
+    if (!tunnel && url.pathname !== `/v1/runtimes/${encodeURIComponent(this.#options.runtimeId)}/clients`) return refuse(404, "wrong-route")
     const token = offeredCredential(request.headers["sec-websocket-protocol"])
     if (!token) return refuse(401, "missing-credential")
     if (this.#connections.size >= DIRECT_CONNECTIONS_MOST) return refuse(503, "capacity")
@@ -120,7 +146,7 @@ export class DirectServer {
       if (principal.userId !== this.#options.account()) return refuse(403, "account-mismatch")
       if (this.#options.removed(principal.deviceId)) return refuse(403, "removed")
       this.#readings.accepted += 1
-      this.#wss.handleUpgrade(request, socket, head, (ws) => this.#serve(ws, principal, declaredEphemeral(url), declaredLiveForm(url)))
+      this.#wss.handleUpgrade(request, socket, head, (ws) => (tunnel ? this.#serveTunnel(ws, principal) : this.#serve(ws, principal, declaredEphemeral(url), declaredLiveForm(url))))
     }, (error) => refuse(401, error instanceof ConnectionTokenError ? error.reason : "unverified"))
   }
 
@@ -142,6 +168,7 @@ export class DirectServer {
   /** Ends every connection, saying why first: their clients go on through the gateway. */
   close(): void {
     this.#closed = true
+    clearInterval(this.#sharedCheck)
     for (const connection of this.#connections) this.#end(connection, 1001, "the device stopped its direct route")
     this.#wss.close()
   }
@@ -159,6 +186,72 @@ export class DirectServer {
     })
     socket.on("close", () => this.#forget(connection))
     socket.on("error", () => this.#forget(connection))
+  }
+
+  /**
+   * A port tunnel (`port-tunnel.ts`): its binary messages are its streams' frames, each opened only to a port this
+   * device's Threads share; its text messages renew its token. It lasts as the token does, as any connection here.
+   */
+  #serveTunnel(socket: WebSocket, principal: ConnectionPrincipal): void {
+    const ports = this.#options.ports!
+    const tunnel = new TunnelMux((frame) => {
+      if (socket.readyState !== socket.OPEN) return false
+      socket.send(frame, { binary: true })
+      return true
+    }, ports.open)
+    const connection: Connection = { socket, principal, ephemeral: true, form: COMPACT_LIVE_FORM, expiry: undefined, conversations: new Set(), tunnel }
+    this.#connections.add(connection)
+    this.#expireAt(connection)
+    this.#watchShared()
+    this.#log.info("a device opened a port tunnel", { stage: "connect", route: "direct", outcome: "ok", connections: this.#connections.size })
+    socket.on("message", (data, binary) => {
+      if (!binary) {
+        const text = String(data)
+        if (text === PING) return this.#sendText(connection, PONG)
+        let frame
+        try {
+          frame = decodeClientFrame(text)
+        } catch {
+          return this.#end(connection, 1003, "unreadable")
+        }
+        if (frame.type === "renew") return void this.#renew(connection, frame.token)
+        if (frame.type === "ping") return this.#sendText(connection, PONG)
+        return this.#end(connection, 1003, "a tunnel carries only its streams")
+      }
+      try {
+        tunnel.receive(bytesOf(data))
+      } catch (error) {
+        if (!(error instanceof WireError)) throw error
+        this.#end(connection, 1003, "not a tunnel frame")
+      }
+    })
+    socket.on("close", () => this.#forget(connection))
+    socket.on("error", () => this.#forget(connection))
+  }
+
+  /** While any tunnel carries a stream, a port no Thread shares any more has its streams closed. */
+  #watchShared(): void {
+    if (this.#sharedCheck) return
+    this.#sharedCheck = setInterval(() => void this.#checkShared(), SHARED_CHECK_MS)
+    this.#sharedCheck.unref()
+  }
+
+  async #checkShared(): Promise<void> {
+    const tunnels = [...this.#connections].flatMap((connection) => (connection.tunnel ? [connection.tunnel] : []))
+    if (!tunnels.length) {
+      clearInterval(this.#sharedCheck)
+      this.#sharedCheck = undefined
+      return
+    }
+    if (!tunnels.some((tunnel) => tunnel.streams)) return
+    const shared = await this.#options.ports!.shared().catch(() => undefined)
+    if (!shared) return
+    for (const tunnel of tunnels)
+      for (const port of tunnel.ports()) {
+        if (shared.has(port)) continue
+        const ended = tunnel.endPort(port, "The Thread stopped sharing this port")
+        this.#log.info("closed a port that isn't shared any more", { stage: "tunnel", route: "direct", outcome: "closed", port, ended })
+      }
   }
 
   async #frame(connection: Connection, text: string): Promise<void> {
@@ -256,6 +349,14 @@ export class DirectServer {
   #forget(connection: Connection): void {
     if (!this.#connections.delete(connection)) return
     clearTimeout(connection.expiry)
+    if (connection.tunnel) {
+      const reading = connection.tunnel.readings()
+      this.#tunnelled.opened += reading.opened
+      this.#tunnelled.refused += reading.refused
+      this.#tunnelled.up += reading.up
+      this.#tunnelled.down += reading.down
+      connection.tunnel.close()
+    }
     for (const conversation of connection.conversations) this.watchers.unwatch(conversation, connection)
     this.#log.info("a direct connection ended", { stage: "connect", route: "direct", outcome: "closed", connections: this.#connections.size })
   }
@@ -402,4 +503,10 @@ export class DirectWatchers<W> implements DirectSink {
       if (watched.watchers.size) this.#changed?.(id)
     }
   }
+}
+
+/** A binary message as one view of its bytes, however `ws` handed it over. */
+function bytesOf(data: RawData): Uint8Array {
+  if (Array.isArray(data)) return Buffer.concat(data)
+  return data instanceof ArrayBuffer ? new Uint8Array(data) : data
 }
