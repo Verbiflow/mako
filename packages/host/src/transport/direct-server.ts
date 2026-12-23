@@ -11,19 +11,20 @@ import {
   PROTOCOL_VERSION,
   Payload,
   SUBPROTOCOL,
+  WHOLE_LIVE_FORM,
   WireError,
   answerUnreadable,
   declaredEphemeral,
-  declaredDirectForm,
+  LIVE_FORM_PARAM,
   decodeClientFrame,
   encodeGatewayClientFrame,
   offeredCredential,
   problem,
   sessionStream,
   streamConversation,
-  commonForm,
   frameFor,
   readsLiveForm,
+  saidWindowForm,
   type GatewayClientFrame,
   type WindowLiveForm,
   type Operation,
@@ -72,7 +73,7 @@ type Connection = {
   socket: WebSocket
   principal: ConnectionPrincipal
   ephemeral: boolean
-  /** The live form its URL says it reads (`declaredDirectForm`): another host's says the rosters' one. */
+  /** The live form its URL says it reads: another host's says the rosters' one (`DIRECT_LIVE_FORM`). */
   form: WindowLiveForm
   expiry: ReturnType<typeof setTimeout> | undefined
   conversations: Set<string>
@@ -131,7 +132,7 @@ export class DirectServer {
       if (principal.userId !== this.#options.account()) return refuse(403, "account-mismatch")
       if (this.#options.removed(principal.deviceId)) return refuse(403, "removed")
       this.#readings.accepted += 1
-      this.#wss.handleUpgrade(request, socket, head, (ws) => this.#serve(ws, principal, declaredEphemeral(url), declaredDirectForm(url)))
+      this.#wss.handleUpgrade(request, socket, head, (ws) => this.#serve(ws, principal, declaredEphemeral(url), saidWindowForm(url.searchParams.get(LIVE_FORM_PARAM))))
     }, (error) => refuse(401, error instanceof ConnectionTokenError ? error.reason : "unverified"))
   }
 
@@ -313,6 +314,13 @@ type Watched<W> = { tail: LiveTail; watchers: Set<W>; linger: ReturnType<typeof 
 
 /** An update's number on its runtime, its trace, and the forms it has besides whole. */
 type LiveForms = { n: number; correlationId?: string; compact?: string; rostered?: string }
+
+/** The newest form every one of `readers` reads: form 1 for none, since a reader who comes later may read no other. */
+function commonForm(readers: Iterable<WindowLiveForm>): WindowLiveForm {
+  let common: WindowLiveForm | undefined
+  for (const form of readers) if (common === undefined || form < common) common = form
+  return common ?? WHOLE_LIVE_FORM
+}
 
 /** An update as written for its watchers, and its form when above 1. */
 type Written = { line: string; form?: WindowLiveForm }

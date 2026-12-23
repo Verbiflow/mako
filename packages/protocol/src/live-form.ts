@@ -6,11 +6,8 @@
  * - 2, compact: what an update changed relative to the update before it, which an older reader would misread as whole
  *   (`COMPACT_LIVE_FORM`); its line is the update alone, read by its own first characters.
  * - 3, rosters: form 2, with a roster as the entries that changed (`ROSTER_LIVE_FORM`), which a reader of form 2 would
- *   miss and go on showing the old one. A host's own windows read it, being its own build, and another host of the
- *   account reads it over a direct route (`DIRECT_LIVE_FORM`), relaying it to its windows as it came. It's no form of the
- *   gateway's link (`LiveForm`): a window says `WINDOW_LIVE_FORM` on its own stream, a host `DIRECT_LIVE_FORM` on its
- *   direct connections, and nothing else says it. A roster an Apex's Codex kept polling went whole, 72 KB, for each
- *   entry that moved.
+ *   miss and go on showing the old one. Only a host's own windows read it, and another host over a direct route, so
+ *   it's no form of the gateway's link (`LiveForm`): a window says `WINDOW_LIVE_FORM`, a host `DIRECT_LIVE_FORM`.
  *
  * A client says the form it reads when it connects (`LIVE_FORM_PARAM` on its connection's URL), for every subscription
  * of that connection; one that says nothing reads form 1. From link version 13 (`COMPACT_LIVE_VERSION`), the gateway
@@ -37,7 +34,7 @@ export const LIVE_FORM: LiveForm = COMPACT_LIVE_FORM
 /** The newest form a window reads from its own host. */
 export const WINDOW_LIVE_FORM: WindowLiveForm = ROSTER_LIVE_FORM
 
-/** The newest form a host reads from another host of the account over a direct route, and relays to its windows. */
+/** The newest form a host reads from another over a direct route, and relays to its windows. */
 export const DIRECT_LIVE_FORM: WindowLiveForm = ROSTER_LIVE_FORM
 
 /** The query parameter a client's connection says the form it reads in. */
@@ -69,18 +66,6 @@ export function saidWindowForm(said: string | null | undefined): WindowLiveForm 
 /** The form a connection's URL says its client reads (`saidLiveForm`). */
 export function declaredLiveForm(url: URL): LiveForm {
   return saidLiveForm(url.searchParams.get(LIVE_FORM_PARAM))
-}
-
-/** The form a direct connection's URL says its client reads, which a host's says up to `DIRECT_LIVE_FORM` (`saidWindowForm`). */
-export function declaredDirectForm(url: URL): WindowLiveForm {
-  return saidWindowForm(url.searchParams.get(LIVE_FORM_PARAM))
-}
-
-/** The newest form every one of `readers` reads: form 1 for none, since a reader who comes later may read no other. */
-export function commonForm(readers: Iterable<WindowLiveForm>): WindowLiveForm {
-  let common: WindowLiveForm | undefined
-  for (const form of readers) if (common === undefined || form < common) common = form
-  return common ?? WHOLE_LIVE_FORM
 }
 
 /** A client connection's path, saying it reads `form`. */
