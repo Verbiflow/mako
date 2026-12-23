@@ -580,6 +580,11 @@ refused for its epoch and draws the questions it has loaded, as it did before; a
 The gateway relays a read without reading its kind. `scripts/test-live-history-transport.ts` reads both kinds through
 an owner's socket and a peer forwarding to it.
 
+A snapshot or part read can ask for its answer packed (`pack`, `transport/history-packing.ts`), which raised no
+version either: an owner from before it drops the hint when it parses the read and answers plain JSON, and an owner
+packs only a read that asked, so a reader from before it never meets a packed frame. A browser's session keeps no
+bases and never asks. `npm run test:history-packing` reads through both old ends and a restarted owner.
+
 The video helper's stdin commands (`mako-video`, `native/video-composite/composite.h`) aren't one of the five. A
 helper ships inside the same build as the host that drives it (the Mac app's `Contents/MacOS`, the Linux image), but
 a host can still meet a helper from another build (`MAKO_VIDEO_HELPER`, a helper on PATH), so a command a helper may

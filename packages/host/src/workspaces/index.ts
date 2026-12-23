@@ -28,7 +28,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { onMac, onWindows } from "../base/platform.js"
 import type { ThreadStore, ThreadLifecycle } from "../threads/index.js"
 import { portListening, ThreadEnvironments } from "./thread-environment.js"
-import { ThreadProcesses } from "./thread-processes.js"
+import { processTable, ThreadProcesses } from "./thread-processes.js"
 import { WaitRuns } from "./wait-runs.js"
 import type { KeptServers } from "./kept-servers.js"
 export { KeptServers } from "./kept-servers.js"
@@ -50,7 +50,9 @@ export { RecipeAccounts } from "./thread-recipe.js"
 export { declareRecipeApprovalMethods, RecipeApprovals } from "./recipe-approvals.js"
 import { CheckoutHeadService } from "./checkout-heads.js"
 import { PlanBuilds } from "./plan-builds.js"
-import { beginTrace, TraceRefresh } from "./app-probe.js"
+import { beginTrace, listeningPorts, TraceRefresh } from "./app-probe.js"
+import { AgentPorts } from "./agent-ports.js"
+import { hostStopping } from "../base/host-scope.js"
 import { childProcessReader, type ProcessReader, type WatchBackend } from "./watch-backend.js"
 import { LinkWrites } from "./link-writes.js"
 import type { LiveHistory } from "./live-history.js"
@@ -723,6 +725,13 @@ export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers 
     ...(onMac() && deps.watch && { linkWrites: new LinkWrites(deps.watch) }),
     owner: workspaces.appOwner,
     ...(workspaces.keptServers && { servers: workspaces.keptServers }),
+    agents: new AgentPorts({
+      providers: () => hostStopping()?.groups?.startedFor() ?? new Map(),
+      read: async () => {
+        const [rows, listening] = await Promise.all([processTable(), listeningPorts()])
+        return { rows, listening }
+      },
+    }),
   }) : undefined
   // One look at every app for every window, pushed when it changes, with the trace and each running copy's memory peak
   // (toward its project's "about N at once") on the same looks.

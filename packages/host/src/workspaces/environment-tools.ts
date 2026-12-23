@@ -6,13 +6,14 @@ import { basename, join } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { inside, probeApp, probeText, type ProbeInput, type TraceRefresh } from "./app-probe.js"
 import { isServerId, type KeptServers, type RunningServer } from "./kept-servers.js"
+import type { AgentPorts } from "./agent-ports.js"
 import { z } from "zod"
 import { childProcessEnv } from "../base/child-environment.js"
 import { onWindows } from "../base/platform.js"
 import { applyControlEnvironment } from "../base/control-launch.js"
 import { AppKeySchema, type AppKey, type ThreadEnvironment } from "../contracts/thread-environments.js"
 import { THREAD_PORT_COUNT, THREAD_PORT_FIRST } from "../contracts/thread-environments.js"
-import type { AppActionOutcome, AppCheckStepView, AppCheckView, AppMark, AppOutputChunk, AppOutputCursor, AppOutputKey, AppProbeView, AppProcessView, KeptServerView, RoomApp, RoomFit, RoomView, SetupProgress, SetupStep, ThreadAppView } from "../contracts/thread-app.js"
+import type { AppActionOutcome, AppCheckStepView, AppCheckView, AppMark, AppOutputChunk, AppOutputCursor, AppOutputKey, AppProbeView, AgentPortView, AppProcessView, KeptServerView, RoomApp, RoomFit, RoomView, SetupProgress, SetupStep, SharedPort, ThreadAppView } from "../contracts/thread-app.js"
 import type { ProjectAppSetup, ProjectRecipeState, RecipeProcessView, RecipeProofSummary, RecipeVersionView, RecipeView } from "../contracts/project-app.js"
 import { applyThreadEnvironment, type FolderApp } from "./thread-environment.js"
 import type { ProjectVariables } from "./project-variables.js"
@@ -188,6 +189,8 @@ interface Deps {
   owner?(app: AppKey): { id: string; title: string } | undefined
   /** The servers agents left running by hand (`KeptServers`), listed beside each app. */
   servers?: Pick<KeptServers, "running" | "measured" | "stop">
+  /** The ports agents' processes listen on (`AgentPorts`), listed beside each app and shared with the person's other devices. */
+  agents?: Pick<AgentPorts, "current">
   pressure?: () => Promise<MemoryPressure>
   /** Hears what is written into the main checkout through a worktree's links while its app runs; without it, nothing is said of it. */
   linkWrites?: LinkWrites
@@ -283,6 +286,11 @@ export interface DeskApp {
   stopApps(apps: string[]): Promise<void>
   /** The project's recipe written out, for Settings. */
   setup(cwd: string): Promise<ProjectAppSetup>
+  /**
+   * Every port this device's Threads serve on and share with the person's other devices: each running app's processes'
+   * ports, each kept server's, and each port an agent's process listens on (`AgentPorts`).
+   */
+  shared(): Promise<SharedPort[]>
   /**
    * Publishes the published version before the current one again, as a new version carrying the proof it was published
    * with: the person's undo of a version, from Settings. Answers the version it went back to and the new one.
@@ -1307,7 +1315,11 @@ export function environmentTools(deps: Deps): EnvironmentTools {
   const deskView = async (cwd: string, target?: string): Promise<ThreadAppView> => {
     if (!deps.folder) throw new Error("This Mako can't run apps from the desk.")
     const found = await deps.folder(cwd, false)
-    const [view, running] = await Promise.all([appView(found, target), deps.servers?.running().catch(() => []) ?? []])
+    const [read, running, agents] = await Promise.all([appView(found, target), deps.servers?.running().catch(() => []) ?? [], deps.agents?.current().catch(() => []) ?? []])
+    const kept = new Set(running.flatMap((server) => server.ports))
+    // What this Thread's agents serve that neither its app nor a kept server already lists.
+    const listening = agents.filter((agent) => agent.thread === found.app && !kept.has(agent.port)).map(({ port, pid, command }): AgentPortView => ({ port, pid, command, address: { host: "localhost", port } }))
+    const view = listening.length ? { ...read, listening } : read
     const own = serversAt(running, found.app, found.checkout)
     if (!own.length || !deps.servers) return view
     const measured = await deps.servers.measured(own)
@@ -1897,6 +1909,18 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     },
     async marks() {
       return marksFrom(await deps.processes.overview())
+    },
+    async shared() {
+      const [overview, servers, agents] = await Promise.all([deps.processes.overview(), deps.servers?.running().catch(() => []) ?? [], deps.agents?.current().catch(() => []) ?? []])
+      const shared = new Map<number, SharedPort>()
+      for (const entry of overview)
+        for (const run of entry.runs)
+          if (run.kind === "process" && run.port !== undefined && (run.state.kind === "running" || run.state.kind === "starting"))
+            shared.set(run.port, { port: run.port, name: run.name, source: "app", thread: entry.app })
+      for (const server of servers)
+        for (const port of server.ports) if (!shared.has(port)) shared.set(port, { port, name: server.command, source: "kept", thread: server.thread })
+      for (const agent of agents) if (!shared.has(agent.port)) shared.set(agent.port, { port: agent.port, name: agent.command, source: "agent", thread: agent.thread })
+      return [...shared.values()].sort((left, right) => left.port - right.port)
     },
     async room() {
       const [overview, level, look] = await Promise.all([

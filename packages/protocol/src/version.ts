@@ -64,10 +64,13 @@ export const PROTOCOL_VERSION = 1
  * (`LOST_TURN_LINK_VERSION`). 40 adds device operation receipts (`DEVICE_OPERATIONS_LINK_VERSION`). 41 adds a shared MCP call
  * on a paired desktop (`DEVICE_MCP_LINK_VERSION`). 42 carries the display revision of a journal on its
  * Session row (`DISPLAY_REVISION_VERSION`). 43 carries the project's identity on a Session row's project
- * (`PROJECT_IDENTITY_VERSION`), so every device files it under the same project. Every envelope stays at
- * `PROTOCOL_VERSION` on every link version.
+ * (`PROJECT_IDENTITY_VERSION`), so every device files it under the same project. 44 lets the gateway open a WebSocket
+ * to a device's shared port (`port-socket`, `PORT_SOCKET_LINK_VERSION`), so a phone's page keeps its live updates.
+ * Every envelope stays at `PROTOCOL_VERSION` on every link version.
  */
-export const LINK_VERSION = 43
+export const LINK_VERSION = 44
+/** The first link version a gateway may send `port-socket` and a WebSocket's messages on (`ports.ts`). */
+export const PORT_SOCKET_LINK_VERSION = 44
 export const PROJECT_IDENTITY_VERSION = 43
 export const DISPLAY_REVISION_VERSION = 42
 export const DEVICE_MCP_LINK_VERSION = 41

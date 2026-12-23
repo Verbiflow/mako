@@ -15,7 +15,7 @@ import type { Advertisement, GatewayFrame, GoingQuietReason, RuntimeFrame } from
 import { RuntimeThreads, type ThreadClaim } from "./runtime-outbox.js"
 import { type SshHandler, type SshSender, SshIncoming } from "./ssh.js"
 import type { SessionsReport } from "./thread-listing.js"
-import { ACTIVITY_VERSION, ADVERTISE_LINK_VERSION, COMPACT_LIVE_VERSION, EPHEMERAL_LIVE_VERSION, LEND_LINK_VERSION, MEDIA_VERSION, NUMBERED_LIVE_VERSION, PORTS_VERSION, PROTOCOL_VERSION, QUIET_VERSION, SESSIONS_VERSION, SSH_VERSION, SUPPORTED_VERSIONS } from "./version.js"
+import { ACTIVITY_VERSION, ADVERTISE_LINK_VERSION, COMPACT_LIVE_VERSION, EPHEMERAL_LIVE_VERSION, LEND_LINK_VERSION, MEDIA_VERSION, NUMBERED_LIVE_VERSION, PORT_SOCKET_LINK_VERSION, PORTS_VERSION, PROTOCOL_VERSION, QUIET_VERSION, SESSIONS_VERSION, SSH_VERSION, SUPPORTED_VERSIONS } from "./version.js"
 import { WireError } from "./wire-error.js"
 
 export class RuntimeRefusedError extends Error {
@@ -209,11 +209,11 @@ export async function serveRuntime(
 
   /**
    * The streams this link serves, each until its viewer leaves, the runtime ends it, or the link closes: a Thread's
-   * media, a port request's answer, or an SSH connection to the machine's server.
+   * media, a port request's answer, a WebSocket to a port, or an SSH connection to the machine's server.
    */
-  const streams = new Map<MediaStreamId, MediaSender & ({ kind: "media"; threadId: string } | { kind: "port" } | { kind: "ssh"; threadId: string })>()
-  const released = (stream: MediaStreamId, sender: { kind: "media" | "port" | "ssh" }) =>
-    sender.kind === "port" ? options.ports?.closed(stream) : sender.kind === "ssh" ? options.ssh?.closed(stream) : options.media?.unwatched(stream)
+  const streams = new Map<MediaStreamId, MediaSender & ({ kind: "media"; threadId: string } | { kind: "port" } | { kind: "socket" } | { kind: "ssh"; threadId: string })>()
+  const released = (stream: MediaStreamId, sender: { kind: "media" | "port" | "socket" | "ssh" }) =>
+    sender.kind === "port" || sender.kind === "socket" ? options.ports?.closed(stream) : sender.kind === "ssh" ? options.ssh?.closed(stream) : options.media?.unwatched(stream)
   const sending = (stream: MediaStreamId, current: () => MediaSender | undefined): MediaSender => ({
     send: (data) => {
       if (current() === undefined || link.closed) return false
@@ -266,6 +266,21 @@ export async function serveRuntime(
     handler.open(stream, request, made)
   }
 
+  const socketHandler = first.version >= PORT_SOCKET_LINK_VERSION ? options.ports : undefined
+  const socketOpened = (frame: Extract<GatewayFrame, { type: "port-socket" }>) => {
+    if (!socketHandler?.socket)
+      return endStream(frame.stream, problem("unsupported-version", "This runtime opens no WebSockets to its ports", crypto.randomUUID(), "not-applied", { status: 501 }))
+    const { stream, port, path, headers, protocols } = frame
+    const before = streams.get(stream)
+    if (before) {
+      streams.delete(stream)
+      released(stream, before)
+    }
+    const made: MediaSender & { kind: "socket" } = { kind: "socket", ...sending(stream, () => (streams.get(stream) === made ? made : undefined)) }
+    streams.set(stream, made)
+    socketHandler.socket(stream, { port, path, headers, protocols }, made)
+  }
+
   const sshHandler = first.version >= SSH_VERSION ? options.ssh : undefined
   const sshOpened = (frame: Extract<GatewayFrame, { type: "ssh-open" }>) => {
     if (!sshHandler)
@@ -294,8 +309,9 @@ export async function serveRuntime(
     streams.set(stream, made)
     sshHandler.open(stream, threadId, made)
   }
-  // A client's bytes come only after `ssh-opened`, so the stream they name is already open here.
-  if (sshHandler)
+  // A client's bytes come only after `ssh-opened`, and a phone's socket messages only after its head, so the stream
+  // they name is already open here.
+  if (sshHandler || socketHandler?.message)
     link.receiveMedia?.((message) => {
       let decoded: ReturnType<typeof decodeMediaMessage>
       try {
@@ -305,7 +321,8 @@ export async function serveRuntime(
         return link.close()
       }
       const sender = streams.get(decoded.stream)
-      if (sender?.kind === "ssh") sshHandler.data(decoded.stream, decoded.data)
+      if (sender?.kind === "ssh" && sshHandler) sshHandler.data(decoded.stream, decoded.data)
+      else if (sender?.kind === "socket" && socketHandler?.message) socketHandler.message(decoded.stream, decoded.data)
       else endStream(decoded.stream)
     })
 
@@ -319,6 +336,7 @@ export async function serveRuntime(
         void answer(frame.operation, frame.generation)
       else if (frame.type === "media-watch") watched(frame)
       else if (frame.type === "port-open") opened(frame)
+      else if (frame.type === "port-socket") socketOpened(frame)
       else if (frame.type === "ssh-open") sshOpened(frame)
       else if (frame.type === "watch") options.watch?.(frame.conversations, frame.after, frame.forms)
       else if (frame.type === "source-ask") options.lending?.asked(frame.ask)
@@ -326,7 +344,7 @@ export async function serveRuntime(
       else if (frame.type === "lent-ended") options.lending?.ended(frame.lease, frame.why)
       else if (frame.type === "media-ack") {
         const sender = streams.get(frame.stream)
-        if (sender?.kind === "port") options.ports?.acked(frame.stream, frame.received)
+        if (sender?.kind === "port" || sender?.kind === "socket") options.ports?.acked(frame.stream, frame.received)
         else if (sender?.kind === "ssh") options.ssh?.acked(frame.stream, frame.received)
         else if (sender) options.media?.acked(frame.stream, frame.received)
       } else if (frame.type === "media-unwatch") {
@@ -337,7 +355,7 @@ export async function serveRuntime(
         // A Thread taken from this runtime takes its streams with it.
         if (frame.type === "fence")
           for (const [stream, sender] of streams)
-            if (sender.kind !== "port" && sender.threadId === frame.threadId && threads.generation(frame.threadId) === undefined) {
+            if (sender.kind !== "port" && sender.kind !== "socket" && sender.threadId === frame.threadId && threads.generation(frame.threadId) === undefined) {
               streams.delete(stream)
               released(stream, sender)
             }

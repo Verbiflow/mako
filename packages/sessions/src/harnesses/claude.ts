@@ -197,9 +197,9 @@ const CLAUDE_REFUSALS = [
 export const CLAUDE_VOCABULARY = defineVocabulary({
   harness: "claude",
   checked: {
-    version: "2.1.351",
-    on: "2026-12-16",
-    against: "Claude Code 2.1.351 model requests in all six Mako modes (scripts/fixtures/native-tools) and its print run (scripts/fixtures/native-vocabulary/claude-init.json). Since 2.1.348 only DesignSync disappeared. The remaining definitions are unchanged.",
+    version: "2.1.356",
+    on: "2026-12-22",
+    against: "Claude Code 2.1.356 model requests in all six Mako modes (scripts/fixtures/native-tools) and its print run (scripts/fixtures/native-vocabulary/claude-init.json). Since 2.1.351 no tool came or went and every schema is unchanged; only Monitor's description is reworded, 27 characters shorter.",
   },
   mcp: [],
   refusals: CLAUDE_REFUSALS,
@@ -251,9 +251,9 @@ export const CLAUDE_VOCABULARY = defineVocabulary({
   },
   concepts: {
     checked: {
-      version: "2.1.351",
-      on: "2026-12-16",
-      against: "SDK 0.3.351 types and the init recording. The hook events match 0.3.348. Init adds voice_call_talk_line_v1:next. Mako does not set the new managedSettingsOverride or request live replies to list_permission_rules. The self-report still finds all 38 names and both MCP paths.",
+      version: "2.1.356",
+      on: "2026-12-22",
+      against: "SDK 0.3.356 types and the init recording. The hook events match 0.3.351. Init adds mcp_set_servers_starts_in_v1, rewind_refuse_if_open_elsewhere_v1, notification_turn_card_host_v1 and rewind_if_unanswered_v1. A turn can end conversation_ended, Claude ending the conversation itself, which Mako names. Mako does not use the new alpha copyTranscriptForFork, copySubagentsForFork or loadRemoteControlHost. The self-report still finds all 38 names and both MCP paths.",
     },
     instructions: {
       files: ["CLAUDE.md", ".claude/CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", ".claude/AGENTS.md"],

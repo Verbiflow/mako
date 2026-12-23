@@ -95,6 +95,7 @@ const CapabilitiesSchema = z.lazy(() => z.object({
   projectCheckout: z.literal(1).optional(),
   peers: z.literal(1).optional(),
   files: z.literal(1).optional(),
+  longBriefs: z.literal(1).optional(),
   slots: z.object({ used: z.number(), of: z.number() }),
   harnesses: z.array(z.string()),
 }))

@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { mapLimit } from "@mako/protocol/map-limit"
 import { openStaged, REATTACH } from "../base/staged-attachments.js"
 import { hashPromptSource, readPromptRange } from "../base/prompt-file.js"
 import { AdmissionRefusedError, CloudRecoveryError, HostCallTimeoutError, RuntimeDisconnectedError } from "../contracts/host-connection.js"
@@ -15,6 +16,8 @@ export type UploadCall = {
 const Planned = z.lazy(() => z.object({ missing: z.array(z.number().int().nonnegative()).max(Math.ceil(PROMPT_FILE_BYTES / PROMPT_CHUNK)) }))
 const Received = z.lazy(() => z.object({ received: z.number() }))
 const Finished = z.lazy(() => z.object({ ready: z.string() }))
+/** Pieces of one file on their way at once: four keep a local network's round trip full, at about 6 MB held. */
+export const PARTS_IN_FLIGHT = 4
 const TOO_LARGE = "This message is too large. Shorten the text or attach files up to 2 GB each."
 const UPDATE = "The destination could not prepare the attachment. Check its space and update Mako there before trying again."
 
@@ -71,10 +74,14 @@ async function sendFile(upload: UploadCall, size: number, read: Read, digest: st
     for (const offset of missing) {
       if (offset <= last || offset % PROMPT_CHUNK || offset >= Math.max(1, size)) throw new AdmissionRefusedError(UPDATE)
       last = offset
+    }
+    // The receiver takes pieces in any order, one file's writes after another's, so pieces on their way overlap its
+    // writing with their round trips: one at a time, a 2 GB file waited out 5,462 round trips.
+    await mapLimit(missing, PARTS_IN_FLIGHT, async (offset) => {
       const bytes = await read(offset, Math.min(PROMPT_CHUNK, size - offset))
       const answer = Received.parse(await call({ kind: "part", digest, offset, data: bytes.toString("base64") }))
       if (answer.received !== offset) throw new AdmissionRefusedError(UPDATE)
-    }
+    })
     if (Finished.parse(await call({ kind: "finish", digest })).ready !== digest) throw new AdmissionRefusedError(UPDATE)
     return digest
   } catch (error) {

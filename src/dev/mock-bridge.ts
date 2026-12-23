@@ -4462,6 +4462,8 @@ const mockFast = {
   role: "speed" as const,
   current: false,
 }
+/** A fast switch the model has, but can't use here, as Claude Code reports Opus 5.6 off Google Cloud. */
+const mockNoFast = { ...mockFast, disabledReason: "Fast mode is not available for this model." }
 const mockPlan = {
   kind: "boolean" as const,
   id: "plan",
@@ -4480,7 +4482,7 @@ const mockContext = (current: string, values: string[]) => ({
 const mockModel = (
   id: string,
   label: string,
-  options: (ReturnType<typeof mockEffort> | ReturnType<typeof mockContext> | typeof mockFast | typeof mockPlan)[] = [],
+  options: (ReturnType<typeof mockEffort> | ReturnType<typeof mockContext> | typeof mockFast | typeof mockNoFast | typeof mockPlan)[] = [],
   contextWindow?: number
 ) => ({ id, label, options, contextWindow })
 
@@ -4491,10 +4493,14 @@ const MOCK_PROFILES = [
     label: "Claude Code",
     available: true,
     transport: "acp" as const,
-    defaultModel: "opus[1m]",
-    settings: { model: "opus[1m]" },
+    defaultModel: "claude-opus-5-6",
+    settings: { model: "claude-opus-5-6" },
     models: [
+      // As Claude Code 2.1.356 reports Opus 5.6 off Google Cloud: it starts at medium and has no fast lane there.
+      mockModel("claude-opus-5-6", "Opus 5.6", [mockEffort("medium", ["low", "medium", "high", "xhigh", "max"]), mockNoFast], 1_000_000),
       mockModel("claude-opus-5-5", "Opus 5.5", [mockEffort("medium", ["low", "medium", "high", "xhigh", "max"]), mockFast], 1_000_000),
+      mockModel("claude-fable-5-2", "Fable 5.2", [mockEffort("high", ["low", "medium", "high", "xhigh", "max"]), mockFast], 1_000_000),
+      mockModel("claude-sonnet-5-6", "Sonnet 5.6", [mockEffort("medium", ["low", "medium", "high", "xhigh", "max"])], 1_000_000),
       mockModel("opus[1m]", "Opus 5", [mockEffort("high", ["low", "medium", "high", "xhigh", "max"]), mockFast], 1_000_000),
       mockModel("claude-fable-5-1", "Fable 5.1", [mockEffort("high", ["low", "medium", "high", "xhigh", "max"])], 1_000_000),
       mockModel("claude-sonnet-5", "Sonnet 5", [mockEffort("medium", ["low", "medium", "high"])], 400_000),
