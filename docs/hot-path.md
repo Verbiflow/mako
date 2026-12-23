@@ -153,6 +153,14 @@ Four rules hold this together, and each has a specific failure it prevents:
   (`docs/peer-reading.md`, "Following a head over the native base").
   Without that proof each new head restarted the copy, and a Thread
   that changed every ten seconds re-read the same older pages forever.
+  The owner answers each such read at the cost of the page, not of the
+  Thread: a view keeps what its last page counted of the blocks before it
+  (`countedBefore`), and the next revision's view counts on from there;
+  the few requests a window reads trimmed are found once per list
+  (`shownRequests`); and a page of plain JSON under 64K characters is
+  framed by `JSON.stringify` rather than value by value (`wholeRoom`). On
+  a copy of a 19,772-block Thread a streaming head read went from about
+  4 ms and 1.1 MB of garbage to about 1 ms and 0.5 MB.
 - **History crosses between devices as what changed.** Even proved, the
   newest page itself (about 200 KB of JSON, 64 entries) went whole on
   every change, and a window showing another device's Thread read its
