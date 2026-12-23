@@ -1133,6 +1133,9 @@ function install(need) {
   return installing.get(need)
 }
 
+// The suites assert Mako's sentences as a Mac says them, as checks.yml sets for CI: without it a gate run on a Linux
+// machine of one's own failed test:protocol where the host says "this computer" (`@mako/protocol/computer-words`).
+process.env.MAKO_COMPUTER_WORDS ??= "mac"
 // Parts run their scripts' tools as npm would, from the repository's own bin.
 process.env.PATH = `${new URL("../node_modules/.bin", import.meta.url).pathname}:${process.env.PATH}`
 // Every Electron a part starts on a Linux runner composites in software from the start: there's no GL, and Chromium's
