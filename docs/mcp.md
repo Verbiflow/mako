@@ -105,10 +105,13 @@ its leases (`GrantedSecrets.releaseLent`): only that grant's, by the correlation
 its leases were lent under, so another launch of the same Thread keeps its own.
 A value lent after its grant closed (a request already under way) is released
 as it's lent. Released, a lease no longer stands live for the rest of its day,
-and the lease log says `released`. Its record stays in the borrowing state for
-`RETIRE_MS` (7 days), as an expired one does, so the state shrinks only by the
-day a lease would have stood: 300 launches a day with two values each, after 9
-days, 6.6 MB kept against 5.8 MB released (`npx tsx scripts/bench-secret-leases.ts`).
+and the lease log says `released`. A released lease leaves the borrowing state
+an hour after (`RELEASED_RETIRE_MS`); an expired or revoked one stays a week
+(`RETIRE_MS`). With 300 launches a day and two values each, the state held
+6.6 MB after 9 days with every lease left to expire, 5.8 MB with each released but kept a week, and 37 KB as it is now
+(`npx tsx scripts/bench-secret-leases.ts`). The record of each lend and release
+is the lease log (`events.jsonl` beside the state, `events.1.jsonl` past 16 MB),
+which the broker appends as it decides and never trims to the state.
 
 A stdio server runs once per Thread on purpose: each harness session, or each
 grant Mako starts one for, gets its own process in that Thread's checkout.
