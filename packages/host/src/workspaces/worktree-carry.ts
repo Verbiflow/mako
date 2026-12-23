@@ -8,6 +8,7 @@ import { z } from "zod"
 import { belowAgents } from "../base/background-priority.js"
 import type { Prepared } from "./thread-processes.js"
 import type { SpareInstall } from "./spare-install.js"
+import type { SharedInstalls } from "./shared-installs.js"
 import { inputsDigest, type CarryEntry, type PrepareStep, type Recipe } from "./thread-recipe.js"
 import { discoverRepositories } from "../git/index.js"
 import type { Git } from "@mako/git"
@@ -57,6 +58,8 @@ export interface CheckoutSetup {
   spareInstall?: SpareInstall
   /** This device's broker for what a worktree takes from its main checkout; without it, one kept in memory. */
   borrowing?: CheckoutBorrowing
+  /** This device's shared installs, which a worktree's linked outputs reach; without them, the main checkout's. */
+  installs?: SharedInstalls
 }
 
 /** One install step's outputs, cloned from the main checkout for the inputs they were made from. */
@@ -183,7 +186,7 @@ export function virtualEnvironments(root: string, entries: readonly string[]): P
   return presentOnly(entries, (entry) => join(root, entry, "pyvenv.cfg"))
 }
 
-async function cloneTrees(pairs: Array<[string, string]>, background: boolean): Promise<boolean[]> {
+export async function cloneTrees(pairs: Array<[string, string]>, background: boolean): Promise<boolean[]> {
   if (onMac()) {
     const [command, args] = background
       ? belowAgents("/usr/bin/osascript", ["-l", "JavaScript", "-e", CLONE_TREES, ...pairs.flat()])
@@ -212,7 +215,7 @@ const CLONE_LISTED = `function run(argv) {
 }`
 
 /** Clones single files, each to a place that doesn't exist yet. One that can't be cloned is left out, for Git to write. */
-async function cloneFiles(pairs: readonly (readonly [string, string])[], list: string, background: boolean): Promise<void> {
+export async function cloneFiles(pairs: readonly (readonly [string, string])[], list: string, background: boolean): Promise<void> {
   if (!onMac()) {
     await mapLimit(pairs, 16, ([from, to]) => copyFile(from, to, constants.COPYFILE_FICLONE_FORCE).catch(() => {}))
     return
@@ -337,7 +340,7 @@ async function localPackageLinks(clone: string, from: string, root: string, scop
 }
 
 /** A clone of another checkout's links would still write through them after the install took ownership. */
-async function prepareClone(clone: string, from: string, entry: string, stale: readonly string[]): Promise<void> {
+export async function prepareClone(clone: string, from: string, entry: string, stale: readonly string[]): Promise<void> {
   const info = await lstat(clone)
   if (info.isSymbolicLink() || await present(join(clone, LINKED_MARK))) throw new Error(`${entry} is linked and needs a fresh install.`)
   if (!info.isDirectory()) return
@@ -367,7 +370,7 @@ async function prepareClone(clone: string, from: string, entry: string, stale: r
  * Built at `at`, which is renamed to the entry afterwards. Returns how
  * many links it made.
  */
-async function linkEntry(repoRoot: string, checkout: string, entry: string, at = join(checkout, entry)): Promise<number> {
+export async function linkEntry(repoRoot: string, checkout: string, entry: string, at = join(checkout, entry)): Promise<number> {
   const from = join(repoRoot, entry)
   const to = at
   if (!(await lstat(from)).isDirectory()) {
@@ -733,7 +736,7 @@ async function lockfilesApart(repoRoot: string, checkout: string, inputs: readon
  * cloned beside its place and renamed in, so a process reading the checkout
  * sees it whole or not at all, and one that installed first keeps its own.
  */
-export async function carryOutputs(git: Git, repoRoot: string, checkout: string, steps: readonly PrepareStep[], records?: Pick<CheckoutSetup, "prepared" | "savePrepared">, background = false): Promise<OutputsCarry> {
+export async function carryOutputs(git: Git, repoRoot: string, checkout: string, steps: readonly PrepareStep[], records?: Pick<CheckoutSetup, "prepared" | "savePrepared" | "installs">, background = false): Promise<OutputsCarry> {
   const result: OutputsCarry = { carried: [], skipped: [] }
   const producing = steps.filter((step) => step.outputs?.length)
   if (!producing.length) return result
@@ -744,6 +747,22 @@ export async function carryOutputs(git: Git, repoRoot: string, checkout: string,
   const main = records ? await records.prepared(repoRoot) : { done: {} }
   for (const step of producing) {
     if (!step.link && !clones) continue
+    if (step.link && records?.installs) {
+      // The shared install of this checkout's own inputs, never the main checkout's, which can be behind its lockfile.
+      const fit = await records.installs.fit(git, checkout, step, [repoRoot], { background, waitMs: SHARED_WAIT_MS })
+      if (fit.kind === "linked" || fit.kind === "current") {
+        const here = await inputsDigest(git, checkout, step.inputs)
+        result.carried.push({ command: step.command, inputs: step.inputs, digest: here, entries: fit.entries })
+        const current = await records.prepared(checkout)
+        if (!current.pending && current.done[step.command] !== here) await records.savePrepared(checkout, { ...current, done: { ...current.done, [step.command]: here } })
+        continue
+      }
+      if (fit.kind === "own") continue
+      result.skipped.push(fit.kind === "building"
+        ? `${step.command}: another checkout is building the shared install for these inputs; this one links it at its next start.`
+        : `${step.command}: the shared install for these inputs couldn't be built (${fit.why.split("\n")[0]}), so this checkout starts from the main checkout's.`)
+      if (fit.kind === "building") continue
+    }
     const [there, here] = await Promise.all([inputsDigest(git, repoRoot, step.inputs), inputsDigest(git, checkout, step.inputs)])
     const fits = there === here
     const stale = fits ? [] : clones ? await lockfilesApart(repoRoot, checkout, step.inputs) : undefined
@@ -812,6 +831,9 @@ export function holdsCredentials(entry: string): boolean {
     || [".envrc", ".npmrc", ".netrc", ".pgpass", "local.settings.json"].includes(name)
     || /\.(pem|key|p12|pfx|jks|keystore)$/.test(name) || /credential|secret|service-account/.test(name)
 }
+
+/** How long a new checkout waits on another host building the shared install it needs before leaving it to its first start. */
+const SHARED_WAIT_MS = 10 * 60_000
 
 /** Folders a project's own install fills with its packages, by name, whatever the language. */
 const DEPENDENCY_FOLDERS = new Set(["node_modules", "bower_components", "jspm_packages", "vendor", "Pods", "Carthage", ".bundle", "elm-stuff", "deps"])
