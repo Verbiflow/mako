@@ -95,6 +95,11 @@ const CORE_IMPORTS = [
 const DOMAIN_WAIT_MS = 30_000
 /** Long enough for a machine's link, its Thread's first call and its harness's start; past it, routine work goes on. */
 const MACHINE_FIRST_START_CAP_MS = 120_000
+/**
+ * How long a desktop's host holds what its start takes up besides for the first window's desk (`awaitFirstDesk`):
+ * past a person-sized core's load and its boot, so a desktop that opens no window holds them back only this long.
+ */
+const FIRST_DESK_CAP_MS = 10_000
 
 /**
  * One host: its socket, its method table and its domains. The socket listens
@@ -134,6 +139,7 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
   const jobs = new HostJobs(loop, foreground)
   // A cloud machine is made for its Thread's first start, which its routine work waits for.
   if (config.machineAgentFd !== undefined) foreground.awaitFirstStart(MACHINE_FIRST_START_CAP_MS)
+  if (config.desktopExecutable) foreground.awaitFirstDesk(FIRST_DESK_CAP_MS)
   const subscribed = jobs.demand("a client is subscribed")
   const domains = new HostDomains(hostDomainOptions(), loop)
   const secrets = hostSecretStore(environment, { keyFile: secretKeyFile(environment.userRoot, { env: process.env, cloudMachine: config.machineAgentFd !== undefined }) })

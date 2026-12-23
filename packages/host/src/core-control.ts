@@ -171,6 +171,7 @@ export function openControlAndFiles({ config, controlSessions, simulatorTools, m
       onWorkspaceChanged: (cwd) => workspaceAutomations.opened(cwd),
       elsewhere: async (conversation, cwd) => cloudConversations?.folder(conversation, cwd),
       unmadeFolder: () => machineWorkspace.unmade(),
+      booted: () => shell.foreground.deskBooted(),
     },
     emit,
     machine,
