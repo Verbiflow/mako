@@ -92,7 +92,7 @@ new AgentSideConnection((client) => {
     if (sleep) {
       const done = await terminal(current, Number(sleep[1]))
       if (!done) return "cancelled"
-      return say(current, ["DONE", ...current.running.steers.map(steered)].join(" "))
+      return finish(current, "DONE")
     }
     if (current.mode === "plan") return plan(current, text)
     if (/implement the plan/i.test(text)) return build(current)
@@ -118,6 +118,14 @@ new AgentSideConnection((client) => {
   }
 
   const steered = (text) => /Also put the word (\S+?) in your final reply/.exec(text)?.[1] ?? ""
+  /**
+   * A turn's last words, with the word each message sent into it asked for. A message sent after them finds the turn
+   * over, as a model's finished reply is: refused, so it goes as the next message rather than taken and never answered.
+   */
+  const finish = (current, text) => {
+    if (current.running) current.running.closing = true
+    return say(current, [text, ...(current.running?.steers ?? []).map(steered)].filter(Boolean).join(" "))
+  }
 
   /** A foreground `sleep`, as a terminal tool; false when Stop ended it. */
   async function terminal(current, seconds) {
@@ -187,7 +195,7 @@ new AgentSideConnection((client) => {
     const step = new RegExp(`${PLAN_STEP} (\\S+) to (\\S+)\\.`).exec(proposals.at(-1)?.rawInput.plan ?? "")
     if (!step) return say(current, "There is no plan to build.")
     writeFileSync(join(current.cwd, step[2]), step[1])
-    return say(current, `Built ${step[2]}.`)
+    return finish(current, `Built ${step[2]}.`)
   }
 
   return {
@@ -226,6 +234,8 @@ new AgentSideConnection((client) => {
       // A message sent while a turn runs joins it, and is answered when it ends.
       if (current.running?.asking)
         throw RequestError.internalError(undefined, `Can't add this prompt to session ${sessionId}: the running prompt is waiting for a permission or question answer; answer it or send session/cancel, then send this prompt again`)
+      if (current.running?.closing)
+        throw RequestError.internalError(undefined, `Can't add this prompt to session ${sessionId}: the running prompt has already answered; send this prompt again once it ends`)
       if (current.running) {
         const text = prompt.filter((block) => block.type === "text").map((block) => block.text).join("\n")
         keep(current, { sessionUpdate: "user_message_chunk", content: { type: "text", text } })

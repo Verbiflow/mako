@@ -2,7 +2,7 @@ import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
 import { randomBytes, randomUUID } from "node:crypto"
-import { appendFileSync, existsSync, mkdirSync, renameSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, renameSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs"
 import { createServer } from "node:http"
 import { tmpdir } from "node:os"
 import { join, normalize } from "node:path"
@@ -50,7 +50,8 @@ import { ThreadStore } from "@mako/host/threads/store"
  * every refusal before the release that names its fix, what the owner weighs before anything moves
  * (`CloudMoves.check`), and a Thread of a project folder of several repositories there and back.
  */
-const root = mkdtempSync(join(tmpdir(), "mako-device-moves-"))
+// Its real path: a device names a checkout by the folder Git reports, and macOS's temporary folder is behind a link.
+const root = realpathSync(mkdtempSync(join(tmpdir(), "mako-device-moves-")))
 // The unavailable second origin must stay offline even if the person has GitHub access.
 process.env.GIT_ALLOW_PROTOCOL = "file"
 const git = new Git()
