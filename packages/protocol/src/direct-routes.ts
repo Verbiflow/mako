@@ -4,6 +4,7 @@ import type { MediaWatch } from "./media.js"
 import type { Subscribe } from "./events.js"
 import { LinkClosedError, type Subscription } from "./gateway.js"
 import { PING, PONG } from "./heartbeat.js"
+import { ROSTER_LIVE_FORM, type WindowLiveForm } from "./live-form.js"
 import { encodeClientFrame } from "./wire.js"
 import {
   type CarriedFrame,
@@ -89,6 +90,9 @@ function eligible({ kind, url, cert }: DirectRoute): boolean {
   return kind === "lan" && Boolean(cert?.trim()) && Number(port) > 0 &&
     /^(?:10\.\d+|172\.(?:1[6-9]|2\d|3[01])|192\.168)\.\d+\.\d+$|^127\.0\.0\.1$/.test(hostname)
 }
+
+/** The newest form a host reads from another over a direct route, and relays to its windows. */
+export const DIRECT_LIVE_FORM: WindowLiveForm = ROSTER_LIVE_FORM
 
 /** A direct stream's first number is above this: far above any gateway's, which count from the clock in ms. */
 export const DIRECT_SEQ_BASE = 2 ** 52

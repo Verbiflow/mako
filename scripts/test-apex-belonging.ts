@@ -5,7 +5,7 @@ import { join } from "node:path"
 import type { ReportedSession } from "@mako/protocol/thread-listing"
 import { apexWorkedAt, workedWords } from "@mako/host/contracts/apex-belonging"
 import type { RouteAnswer, RouteAsk } from "@mako/host/contracts/routing"
-import { ApexBelonging, belongingThreadsOf, filedByPerson, pointsAt, type BelongingThread } from "@mako/host/conversations/apex-belonging"
+import { ApexBelonging, KeptBelongingThreads, belongingThreadsOf, filedByPerson, pointsAt, type BelongingThread } from "@mako/host/conversations/apex-belonging"
 import { ApexRouter, type RouterModel } from "@mako/host/conversations/routing"
 
 /**
@@ -48,6 +48,19 @@ assert.equal(threads.find((each) => each.thread === TERMINAL)!.workedAt, NOW - 2
 assert.equal(threads.find((each) => each.thread === TERMINAL)!.capture, rows[1]!.capture!.path)
 const busy = belongingThreadsOf([{ ...rows[0]!, fins: [{ ...rows[0]!.fins![0]!, state: { kind: "working" } }] }], NOW)[0]!
 assert.equal(busy.workedAt, NOW, "a Fin at work: the Apex is being worked now")
+
+// Every Thread opened asks where it belongs: the list is read once for the host's list as it stands, again once it moves.
+const kept = new KeptBelongingThreads()
+let named = 0
+const list = [...rows]
+const read = () => {
+  named += 1
+  return rows
+}
+assert.equal(kept.of(list, read), kept.of(list, read), "the same list: the same Threads")
+assert.equal(named, 1, "read once while the host's list stands")
+assert.deepEqual(kept.of([...rows], read).map((each) => each.thread), threads.map((each) => each.thread), "a new list is read again")
+assert.equal(named, 2)
 
 // ── The router reads an Apex that leads Fins by its title and its Fins' work, only for a Thread's Apex ──
 
@@ -95,11 +108,19 @@ try {
   const linked: string[] = []
   const attached: string[] = []
   let listed: BelongingThread[] = threads
+  let listReads = 0
+  let apexReads = 0
   const belonging = new ApexBelonging({
     // SAFETY: the store's edges and their release are all the service reads of it.
     store: () => store as never,
-    threads: () => listed,
-    apexes: () => [{ thread: APEX, name: "Thread Environments and Cloud", conversation: "c-apex" }],
+    threads: () => {
+      listReads += 1
+      return listed
+    },
+    apexes: () => {
+      apexReads += 1
+      return [{ thread: APEX, name: "Thread Environments and Cloud", conversation: "c-apex" }]
+    },
     route: async (ask, options) => {
       routed.push({ ask, options })
       return answer
@@ -128,8 +149,12 @@ try {
   assert.equal(await belonging.belongs(APEX), null, "an Apex is offered to none")
 
   // The Apex's Overview: the terminal's session, worked in since the Apex was; the notes Thread is another folder's.
+  listReads = 0
+  apexReads = 0
   const elsewhere = await belonging.elsewhere(APEX)
   assert.deepEqual(elsewhere.map((each) => each.thread), [TERMINAL])
+  // Each read is a pass over every Thread or every Apex: once a look, never once a Thread (47 s at 3,000 Threads).
+  assert.deepEqual({ listReads, apexReads }, { listReads: 1, apexReads: 1 }, "a look reads the Thread list and the Apexes once")
   assert.equal(elsewhere[0]!.title, "Mako performance and memory usage")
 
   // File it there: a terminal's session is linked, the Apex hears it once, and the offer and the line go.

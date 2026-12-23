@@ -12,6 +12,8 @@ import type { ConversationGoal } from "@mako/host/contracts/live-goals"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { auditSnapshot } from "./performance-audit-fixtures"
 
+const CountSchema = z.lazy(() => z.object({ count: z.number() }))
+
 process.env.MAKO_LOG_CHECK = "1"
 const root = await mkdtemp(join(tmpdir(), "mako-log-"))
 let snapshot = auditSnapshot(1)
@@ -85,6 +87,38 @@ try {
   assert.deepEqual(commit({ ...snapshot, requests: [snapshot.requests[1]!] }), ["request.removed"])
   assert.deepEqual(commit({ ...snapshot, control: undefined }), ["control.removed"])
   assert.deepEqual(commit({ ...snapshot, control }), ["activeBinding", "control", "binding"], "Control that comes back logs whole again")
+
+  // Once a request moved, the journal keeps the order apart (`request_order`): a request changed where it is leaves it,
+  // and one that came, went or moved writes it again. Each step reads back as memory has it.
+  const queued = (text: string) => ({ id: randomUUID(), text, attachments: [], status: "queued" as const })
+  const order = () => journal.read()?.requests.map((each) => each.id)
+  const [one, two, three, four] = [queued("one"), queued("two"), queued("three"), queued("four")]
+  const earlier = snapshot.requests
+  commit({ ...snapshot, requests: [one, two, three] })
+  assert.deepEqual(commit({ ...snapshot, requests: [two, one, three] }), ["request.order"])
+  assert.deepEqual(order(), [two.id, one.id, three.id], "a moved request's order is kept")
+  const counter = new DatabaseSync(file)
+  const orderWrites = () => CountSchema.parse(counter.prepare("SELECT count(*) AS count FROM order_writes").get()).count
+  try {
+    counter.exec("CREATE TABLE order_writes (at INTEGER); CREATE TRIGGER count_order AFTER INSERT ON request_order BEGIN INSERT INTO order_writes VALUES (1); END")
+    assert.deepEqual(commit({ ...snapshot, requests: [two, { ...one, status: "completed" }, three] }), ["request.completed"], "a change in place changes no order")
+    assert.equal(orderWrites(), 0, "and writes no order: a long Thread's every change wrote all its requests' IDs again")
+    assert.deepEqual(order(), [two.id, one.id, three.id])
+    assert.deepEqual(commit({ ...snapshot, requests: [...snapshot.requests, four] }), ["request"])
+    assert.equal(orderWrites(), 1, "an added request writes it")
+    assert.deepEqual(order(), [two.id, one.id, three.id, four.id], "an added request joins the kept order")
+    counter.exec("DROP TRIGGER count_order; DROP TABLE order_writes")
+  } finally {
+    counter.close()
+  }
+  assert.deepEqual(commit({ ...snapshot, requests: snapshot.requests.filter((each) => each.id !== one.id) }), ["request.removed"])
+  assert.deepEqual(order(), [two.id, three.id, four.id], "a removed request leaves it")
+  const [kept2, kept3, kept4] = snapshot.requests
+  assert.deepEqual(commit({ ...snapshot, requests: [kept4!, kept2!, { ...kept3!, status: "completed" }] }), ["request.completed", "request.order"], "a move and a change at once")
+  assert.deepEqual(order(), [four.id, two.id, three.id])
+  assert.equal(journal.read()?.requests[2]?.status, "completed")
+  commit({ ...snapshot, requests: earlier })
+  assert.deepEqual(order(), earlier.map((each) => each.id))
 
   const writer = new DatabaseSync(file)
   try {

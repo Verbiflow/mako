@@ -144,11 +144,16 @@ export class ApexBelonging {
 
   /** A Thread of its own, here and top-level, that isn't an Apex: what may be offered to one. */
   #own(thread: string): BelongingThread | undefined {
-    const store = this.#deps.store()
     const id = ThreadIdSchema.safeParse(thread).data
-    if (!store || !id || store.edges().of(id)) return undefined
-    const found = this.#deps.threads().find((each) => each.thread === id)
-    return found && !found.apex ? found : undefined
+    return id ? this.#ownRow(this.#deps.threads().find((each) => each.thread === id)) : undefined
+  }
+
+  /** The same of a row the caller already read from the list: a look over every Thread reads the list once, not once a Thread. */
+  #ownRow(row: BelongingThread | undefined): BelongingThread | undefined {
+    const store = this.#deps.store()
+    const id = row && ThreadIdSchema.safeParse(row.thread).data
+    if (!store || !id || row.apex || store.edges().of(id)) return undefined
+    return row
   }
 
   /** The router's word on a Thread, asked once for its words; a doubt from no model or a slow one isn't kept. */
@@ -188,9 +193,9 @@ export class ApexBelonging {
    * The Apex a clear verdict offers, never one the Thread's title only points at ("Look at <Apex>", a chip, a Fin's
    * name): a reference says nothing of where it belongs. Read at each ask, so an older build's kept verdict obeys it.
    */
-  #offered(own: BelongingThread, verdict: Verdict): BelongingApex | undefined {
+  #offered(own: BelongingThread, verdict: Verdict, apexes?: readonly BelongingApex[]): BelongingApex | undefined {
     if (verdict.level !== "clear" || !verdict.to || verdict.dismissed || verdict.filed) return undefined
-    const apex = this.#deps.apexes().find((each) => each.thread === verdict.to)
+    const apex = (apexes ?? this.#deps.apexes()).find((each) => each.thread === verdict.to)
     if (!apex || apex.thread === own.thread) return undefined
     return pointsAt(own.title, [apex.name, ...(apex.fins ?? [])]) ? undefined : apex
   }
@@ -203,7 +208,9 @@ export class ApexBelonging {
     this.#load()
     const threads = this.#deps.threads()
     const apex = threads.find((each) => each.thread === apexThread && each.apex)
-    if (!apex || !this.#deps.apexes().some((each) => each.thread === apexThread)) return []
+    // Read once a look: each is a pass over every Thread or every Apex.
+    const apexes = apex ? this.#deps.apexes() : []
+    if (!apex || !apexes.some((each) => each.thread === apexThread)) return []
     const now = this.#now()
     const newer = threads
       .filter((each) => !each.apex && each.workedAt > apex.workedAt && now - each.workedAt < ELSEWHERE_MS && (!apex.folder || !each.folder || sameFolder(each.folder, apex.folder)))
@@ -211,13 +218,13 @@ export class ApexBelonging {
     let judged = 0
     const found: ApexElsewhere[] = []
     for (const each of newer) {
-      if (!this.#own(each.thread)) continue
+      if (!this.#ownRow(each)) continue
       const kept = this.#verdicts[each.thread]
       const fresh = kept && kept.task === each.title.slice(0, 400)
       if (!fresh && judged >= JUDGED_PER_LOOK) continue
       if (!fresh) judged += 1
       const verdict = await this.#judge(each)
-      if (!verdict || verdict.to !== apexThread || !this.#offered(each, verdict)) continue
+      if (!verdict || verdict.to !== apexThread || !this.#offered(each, verdict, apexes)) continue
       found.push({ thread: each.thread, title: each.title, harness: each.harness, workedAt: each.workedAt, ...(each.conversation && { conversation: each.conversation }), ...(each.capture && { capture: each.capture }) })
     }
     return found
@@ -314,6 +321,25 @@ export function belongingThreadsOf(rows: readonly ReportedSession[], now = Date.
       ...(apex && { apex: true as const }),
     }]
   })
+}
+
+/**
+ * `belongingThreadsOf`, kept while the host's list is the same list: every Thread opened asks where it belongs, and
+ * each ask read the whole list again (5 ms at 3,000 Threads, before naming every row). A Thread worked in, renamed or
+ * moved makes a new list, so nothing kept is older than the list it was read from.
+ */
+export class KeptBelongingThreads {
+  #from: readonly ReportedSession[] | undefined
+  #threads: BelongingThread[] = []
+
+  /** `list`: the host's listed rows as they stand, by identity; `rows`: those rows named, read only once they moved. */
+  of(list: readonly ReportedSession[], rows: () => readonly ReportedSession[]): BelongingThread[] {
+    if (this.#from !== list) {
+      this.#threads = belongingThreadsOf(rows())
+      this.#from = list
+    }
+    return this.#threads
+  }
 }
 
 /** Words as a name is compared: lower case, letters and digits, one space between words. */

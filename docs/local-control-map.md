@@ -78,6 +78,9 @@ after changing what they cover:
   `test-packaged-control-mcp.mjs` and `audit-installed-control-recovery.mjs`.
 - A regular Chrome profile: `scripts/audit-browser-focus.mjs`.
 - Inside the Linux runtime image: `scripts/test-control-cli-start-cancel.mjs`.
+- What `mako-computer` costs an agent per call (the host's `/computer` route, a session's first and warm cells, its
+  worker's memory, and with `--driver <cua-driver>` the driver's app and window listings): `npm run bench:computer-mcp`.
+  Per action in a headless Chromium: `npm run bench:control-actions`.
 - Recording memory, with no UI: `npx tsx --tsconfig tsconfig.scripts.json scripts/audit-recording-render.ts`
   (add `--defer-release` for the A/B run).
 

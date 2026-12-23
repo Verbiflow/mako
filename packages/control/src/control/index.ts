@@ -91,6 +91,7 @@ export {
 
 export {
   RECORDING_IDLE_HOLD_MS,
+  recordingTrimGuidance,
   RecordingHandle,
   RecordingOptionsSchema,
   RecordingReceiptSchema,

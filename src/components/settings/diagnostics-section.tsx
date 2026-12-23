@@ -379,7 +379,6 @@ const HOLD_WORDS = {
   "watcher": "a watcher it armed runs",
   "composing": "someone is writing to it",
   "watched": "a window shows it",
-  "watched-elsewhere": "another device follows it",
   "workspace-busy": "its checkout is busy",
   "owner-check": "its owner is being checked",
   "storage-fault": "its record couldn't be saved",

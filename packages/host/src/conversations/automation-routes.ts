@@ -31,7 +31,7 @@ type RunRouted =
 
 interface AutomationRoutesDeps {
   apexes(): {
-    list(): ApexEntry[]
+    entries(): ApexEntry[]
     named(ref: string): ApexEntry | undefined
     deliver(thread: string, request: string, text: string): { conversation: string } | { refused: string }
     tell(conversation: string, key: string, text: string): void
@@ -97,7 +97,7 @@ export class AutomationRoutes {
   /** Bind the run before dispatch to the same operation and brief IDs a local Agents.start reserves. */
   externalTurn(owner: string, key: string): { conversation: string; request: string } | undefined {
     const session = this.#deps.sessionOf(owner)
-    if (!session || !this.#deps.apexes()?.list().some(each => each.thread === owner)) return
+    if (!session || !this.#deps.apexes()?.entries().some(each => each.thread === owner)) return
     const operation = `start:${session}:${key}`
     return { conversation: namedUuid(operation), request: namedUuid(`${operation}\nbrief`) }
   }
@@ -107,7 +107,7 @@ export class AutomationRoutes {
     const to = definition.to
     if (run.external) {
       const owner = run.external.request.owner
-      const apex = this.#deps.apexes()?.list().find(each => each.thread === owner)
+      const apex = this.#deps.apexes()?.entries().find(each => each.thread === owner)
       const turn = this.externalTurn(owner, run.clientKey)
       if (!apex || !turn || turn.conversation !== launch.conversationId || turn.request !== launch.requestId || definition.thread !== "new") return { kind: "own" }
       return this.#give(launch, apex, { via: "named" })
@@ -131,15 +131,15 @@ export class AutomationRoutes {
     const apexes = this.#deps.apexes()
     const base = { key: run.clientKey, at: this.#now(), source: sourceOf(run.cause), sourceKey: `automation:${project}#${definition.id}`, title: titleOf(definition, run), folder: project, level: answer.level, why: answer.why.slice(0, 200), ...(answer.cluster && { cluster: answer.cluster.slice(0, 60) }), run: { project, automation: definition.id, occurrence: run.occurrence } } as const
     if (answer.level === "clear" || answer.level === "likely") {
-      const apex = apexes?.list().find((each) => each.thread === answer.to)
+      const apex = apexes?.entries().find((each) => each.thread === answer.to)
       if (apex) {
-        const also = answer.also ? apexes?.list().find((each) => each.thread === answer.also) : undefined
+        const also = answer.also ? apexes?.entries().find((each) => each.thread === answer.also) : undefined
         return this.#give(launch, apex, { via: "routed", level: answer.level, why: answer.why, ...(also && { also }) }, { ...base, ...(also && { also: [also.thread] }) })
       }
     }
     // Unsure or none: a Thread of its own, its record keeping what the router said (and, unsure, the two it could be)
     // for the line in its Thread that offers each.
-    const could = answer.level === "unsure" ? (answer.could ?? []).filter((thread) => apexes?.list().some((each) => each.thread === thread)).slice(0, 2) : []
+    const could = answer.level === "unsure" ? (answer.could ?? []).filter((thread) => apexes?.entries().some((each) => each.thread === thread)).slice(0, 2) : []
     this.#deps.records()?.keep({ ...base, ...(could.length && { also: could }), owners: [{ to: ROUTED_TO_THREAD, at: this.#now(), by: "router" }], conversation: launch.conversationId, request: launch.requestId })
     return { kind: "own", to: { via: "routed", level: answer.level === "none" || answer.level === "unsure" ? undefined : answer.level, why: answer.why.slice(0, 200) } }
   }
@@ -195,7 +195,7 @@ export class AutomationRoutes {
   async #again(launch: RunToRoute, kept: RoutingRecord): Promise<RunRouted> {
     const owner = kept.owners.at(-1)
     if (!owner || owner.to === ROUTED_TO_THREAD) return { kind: "own", to: { via: "routed", why: kept.why } }
-    const apex = this.#deps.apexes()?.list().find((each) => each.thread === owner.to)
+    const apex = this.#deps.apexes()?.entries().find((each) => each.thread === owner.to)
     if (!apex) return { kind: "own", to: { via: "routed", missed: "The Apex it went to isn't on this device any more, so it ran as a Thread of its own." } }
     const level = kept.level === "clear" || kept.level === "likely" ? kept.level : undefined
     return this.#give(launch, apex, { via: "routed", ...(level && { level }), why: kept.why })
@@ -210,7 +210,7 @@ export class AutomationRoutes {
     if (!records) return undefined
     const now = this.#now()
     const key = send.request ? `compose:${send.request}` : `compose:kept:${namedUuid(`${send.folder ?? ""}\n${send.text}`)}`
-    const name = (thread: string | undefined) => (thread ? this.#deps.apexes()?.list().find((each) => each.thread === thread)?.name : undefined)
+    const name = (thread: string | undefined) => (thread ? this.#deps.apexes()?.entries().find((each) => each.thread === thread)?.name : undefined)
     const routed = send.routed ?? send.to
     const owners: RoutingRecord["owners"] = [
       ...(routed && send.level !== "none" && send.level !== "unsure" ? [{ to: routed, ...(name(routed) && { name: name(routed)! }), at: now, by: "router" as const }] : [{ to: ROUTED_TO_THREAD, at: now, by: "router" as const }]),
@@ -248,7 +248,7 @@ export class AutomationRoutes {
     const owner = ownerNow(record)
     if (owner?.to === move.to) return { record }
     const apexes = this.#deps.apexes()
-    const target = move.to === ROUTED_TO_THREAD ? undefined : apexes?.list().find((each) => each.thread === move.to)
+    const target = move.to === ROUTED_TO_THREAD ? undefined : apexes?.entries().find((each) => each.thread === move.to)
     if (move.to !== ROUTED_TO_THREAD && (!target || !target.conversation)) return { refused: "That Apex isn't on this device." }
     if (!record.run) {
       const moved = records.moved(key, { to: move.to, ...(target && { name: target.name }), at: now, by: "person" }, {})

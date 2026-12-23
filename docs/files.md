@@ -150,7 +150,10 @@ its own files. After that every path the tab's watcher hears is asked of Git aga
 `ls-files -t` with the path as a literal pathspec), so ignore rules and new folders come out as Git says and the
 index adds or removes what differs; only a lost event, a burst of more than 500 paths or an index nobody watches and
 nobody read for five seconds reads the folder again. A conversation's folder browsed from another device has an index
-of its own with a watch of its own, dropped three minutes after the last look (`ConversationFiles.index`). Its
+of its own with a watch of its own, dropped three minutes after the last look (`ConversationFiles.index`). A file a
+reply card names is read through a short-lived reader of its folder, let go by a timer five seconds after its last
+read finishes (`ConversationFiles.read`): a name found by its suffix lists the folder, and readers dropped only by a
+later read kept that listing for good. Its
 repositories are kept watched for as long (`ConversationFiles.keepGit`, `workspaces/kept-git.ts`): every peer read
 builds a new `WorkspaceGit`, and the `Repository` it opens is shared, so a watched one answers a Changes refresh, a
 diff or the index's changed marks from its kept status and rereads only the paths the watch reported. Unkept, each

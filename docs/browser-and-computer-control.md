@@ -527,6 +527,16 @@ picture made smaller where the helper doesn't say it reduces exactly (`"reduce"`
 [The streaming notes](local-control-streaming.md#december-11-recordings-composed-in-the-video-helper) have the
 measurements and the frame-by-frame comparison with the host's drawing.
 
+A finished recording's receipt, and a stopped `simulator_record`, carry `trim`: one sentence on cutting a clip
+cheaply (`recordingTrimGuidance`). Agents cut with `ffmpeg -ss A -to B -i rec.mp4 out.mp4`, which re-encodes with
+libx264: 24 s of CPU and 3.4 GB for a 10 s 4K clip, against 0.9 s and 0.8 GB with `h264_videotoolbox` and 0.05 s and
+38 MB with `-c copy`. A stream copy keeps the video from the key frame before A, so the receipt says how far before A
+that can be, read from the finished file's index (`mp4KeyFrameGap`). Browser, Mac and Windows recordings ask for a key
+frame every second of pictures, about 1–2.6 s apart on a quiet screen. A Linux desktop's recording through the helper
+keeps one key frame: at OpenH264's fixed quantizer, a key frame each second made a 20 s 1080p typing recording 14 times
+larger (0.37 to 5.2 MB) and a busy one 2.5 times, at the same CPU, so it stays as it is and its receipt's gap is the
+recording's length.
+
 While someone watches, an agent's pointer input in an app's window waits for Mako's own pointer to glide there
 (280–650 ms), drawn over the window on the person's screen by a click-through, content-protected overlay from the
 desktop app and over the window's picture in the desk's preview card. The screen shows it only where the person can
