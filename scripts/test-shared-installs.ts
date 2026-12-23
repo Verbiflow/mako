@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import { execFileSync, spawn } from "node:child_process"
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, sep } from "node:path"
 import { installKey, npmInstallMatches, SharedInstalls } from "@mako/host/workspaces/shared-installs"
 import { carryOutputs, LINKED_MARK } from "@mako/host/workspaces/worktree-carry"
 import { installsDue } from "@mako/host/workspaces/checkout-install"
@@ -50,7 +50,9 @@ for (const [name, entry] of Object.entries(lock.packages)) {
   if (entry.link) {
     fs.rmSync(name, { recursive: true, force: true })
     fs.mkdirSync(path.dirname(name), { recursive: true })
-    fs.symlinkSync(path.relative(path.dirname(name), entry.resolved), name)
+    // As npm links a workspace: a relative link, or on Windows a junction.
+    if (process.platform === "win32") fs.symlinkSync(path.resolve(entry.resolved), name, "junction")
+    else fs.symlinkSync(path.relative(path.dirname(name), entry.resolved), name)
     continue
   }
   let have
@@ -60,10 +62,12 @@ for (const [name, entry] of Object.entries(lock.packages)) {
   fs.mkdirSync(name, { recursive: true })
   fs.writeFileSync(path.join(name, "package.json"), JSON.stringify({ name: name.slice(13), version: entry.version }))
   fs.writeFileSync(path.join(name, "index.js"), "module.exports = " + JSON.stringify(entry.version) + "\\n")
-  fs.appendFileSync(process.env.INSTALL_LOG, process.cwd() + " " + name + "@" + entry.version + "\\n")
+  fs.appendFileSync(process.env.INSTALL_LOG, fs.realpathSync(process.cwd()) + " " + name + "@" + entry.version + "\\n")
 }
 fs.rmSync("node_modules/.bin/left-pad", { force: true })
-fs.symlinkSync("../left-pad/index.js", "node_modules/.bin/left-pad")
+// npm writes a shim file on Windows, where a symbolic link needs Developer Mode.
+if (process.platform === "win32") fs.writeFileSync("node_modules/.bin/left-pad", "../left-pad/index.js")
+else fs.symlinkSync("../left-pad/index.js", "node_modules/.bin/left-pad")
 fs.writeFileSync("node_modules/.package-lock.json", JSON.stringify({ packages: Object.fromEntries(Object.entries(lock.packages).filter(([name, entry]) => name.startsWith("node_modules/") && !entry.optional)) }))
 `
 
@@ -78,6 +82,8 @@ const lockfile = (packages: Record<string, string>) => JSON.stringify({
 
 mkdirSync(main)
 git(main, "init", "-q", "-b", "main")
+// The fixture writes the main checkout's files by hand; Git on Windows would check out worktrees' with other line endings.
+git(main, "config", "core.autocrlf", "false")
 write(join(main, ".gitignore"), "node_modules/\n")
 write(join(main, "package.json"), JSON.stringify({ name: "shop", workspaces: ["packages/*"], scripts: { postinstall: "node install.cjs" } }))
 write(join(main, "install.cjs"), INSTALLER)
@@ -88,7 +94,10 @@ git(main, "add", "-A")
 git(main, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init")
 const step = { command: "node install.cjs", inputs: ["package-lock.json"], outputs: ["**/node_modules"], link: true }
 const env = () => ({ ...process.env, INSTALL_LOG: ran })
-const sh = (cwd: string, command: string, extra: Record<string, string> = {}) => execFileSync("/bin/sh", ["-c", command], { cwd, env: { ...env(), ...extra }, stdio: ["ignore", "pipe", "pipe"] })
+/** The project's install run by hand in `cwd`, as a person runs it in their own checkout. */
+const installHere = (cwd: string) => execFileSync(process.execPath, ["install.cjs"], { cwd, env: env(), stdio: ["ignore", "pipe", "pipe"] })
+/** Whether `path` leads into `folder`, by where it really is: a link's text differs between platforms. */
+const reaches = (path: string, folder: string) => realpathSync(path).startsWith(`${realpathSync(folder)}${sep}`)
 const worktree = (name: string) => {
   const path = join(root, name)
   git(main, "worktree", "add", "-q", "--detach", path)
@@ -103,7 +112,7 @@ const processes = new ThreadProcesses({ root: join(root, "records"), listening: 
 const reap = reapApps(processes)
 try {
   // The main checkout installed once, then pulled forward to a new lockfile without installing again.
-  sh(main, "node install.cjs")
+  installHere(main)
   write(join(main, "package-lock.json"), lockfile({ "left-pad": "1.1.0", "right-pad": "2.0.0" }))
   git(main, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "left-pad 1.1.0")
   assert.equal(await npmInstallMatches(join(main, "package-lock.json"), join(main, "node_modules")), false, "npm's record shows the main checkout's install is behind its lockfile")
@@ -133,14 +142,15 @@ try {
   write(join(a, "node_modules", ".vite", "deps.json"), "{\"cached\":true}")
 
   const first = await installs.fit(gitRunner, a, step, [main])
-  assert.equal(first.kind, "linked")
+  assert.equal(first.kind, "linked", JSON.stringify(first))
   assert.ok(first.kind === "linked" && first.built, "the first checkout of a key builds its install")
   assert.equal(version(a, "left-pad"), "1.1.0", "now it runs the package its lockfile names")
   assert.equal(version(a, "@shop/ui"), "a ui", "its workspace packages are still its own")
-  assert.match(readlinkSync(join(a, "node_modules", "left-pad")), new RegExp(`^${store}/${key}/`), "each package links into the shared install")
+  assert.ok(reaches(join(a, "node_modules", "left-pad"), join(store, key)), "each package links into the shared install")
   assert.equal(readFileSync(join(a, "node_modules", ".vite", "deps.json"), "utf8"), "{\"cached\":true}", "its own caches came along")
-  assert.equal(readlinkSync(join(a, "node_modules", ".bin", "left-pad")), "../left-pad/index.js")
-  assert.deepEqual(builds(), [`${store}/${key} node_modules/left-pad@1.1.0`], "the build cloned the main checkout's packages and caught up only the one that changed")
+  if (process.platform !== "win32") assert.equal(readlinkSync(join(a, "node_modules", ".bin", "left-pad")), "../left-pad/index.js")
+  else assert.equal(readFileSync(join(a, "node_modules", ".bin", "left-pad"), "utf8"), "../left-pad/index.js", "a shim file is linked as it is")
+  assert.deepEqual(builds(), [`${join(store, key)} node_modules/left-pad@1.1.0`], "the build cloned the main checkout's packages and caught up only the one that changed")
   assert.equal(version(main, "left-pad"), "1.0.0", "the main checkout's own install is untouched")
   assert.deepEqual(readdirSync(join(store, key)).sort(), [".mako-install.json", ".users", "node_modules", "package-lock.json"], "only the outputs and inputs stay in the install")
   assert.equal(await installs.fits(gitRunner, a, step), true)
@@ -163,13 +173,13 @@ try {
   assert.ok(moved.kind === "linked" && moved.built && moved.key !== key)
   assert.equal(version(a, "right-pad"), "3.0.0")
   assert.equal(version(a, "is-even"), "1.0.0")
-  assert.deepEqual(builds().slice(1).sort(), [`${store}/${moved.kind === "linked" ? moved.key : ""} node_modules/is-even@1.0.0`, `${store}/${moved.kind === "linked" ? moved.key : ""} node_modules/right-pad@3.0.0`], "seeded from the install it had, so only what changed was written")
+  assert.deepEqual(builds().slice(1).sort(), [`${join(store, moved.kind === "linked" ? moved.key : "")} node_modules/is-even@1.0.0`, `${join(store, moved.kind === "linked" ? moved.key : "")} node_modules/right-pad@3.0.0`], "seeded from the install it had, so only what changed was written")
   assert.equal(version(b, "right-pad"), "2.0.0", "the other checkout keeps its install")
   assert.equal(readFileSync(oldInstall, "utf8"), "module.exports = \"2.0.0\"\n", "and the old install wasn't changed under it")
 
   // A checkout that owns its packages is left to its own install.
   const own = worktree("own")
-  sh(own, "node install.cjs")
+  installHere(own)
   assert.deepEqual(await installs.fit(gitRunner, own, step, [main]), { kind: "own" })
   assert.ok(!existsSync(join(own, "node_modules", LINKED_MARK)))
 
@@ -235,7 +245,7 @@ try {
   // Through the app tools: a check in a worktree linked to the stale main checkout links its own install first, and
   // runs no install in the checkout itself.
   const recipes = join(root, "recipes")
-  const recipe = RecipeSchema.parse({ prepare: [{ ...step, command: `test ! -e .git && ${step.command}` }], checks: { quick: "node -e \"if (require('left-pad') !== '1.1.0') process.exit(1)\"" } })
+  const recipe = RecipeSchema.parse({ prepare: [{ ...step, command: process.platform === "win32" ? `if exist .git (exit 1) else ${step.command}` : `test ! -e .git && ${step.command}` }], checks: { quick: "node -e \"if (require('left-pad') !== '1.1.0') process.exit(1)\"" } })
   const environment = (dataDir: string): ThreadEnvironment => ({ app: AppKeySchema.parse("folder-00000000000000cc"), host: "g.thread.localhost", port: 20_030, ports: 10, dataDir })
   const saved = await saveDraft(gitRunner, recipes, main, recipe, environment(join(root, "data")), {})
   await publishDraft(await recipePath(gitRunner, recipes, main), environment(join(root, "data")).app, saved.version.version, { at: Date.now(), on: "this Mac", checkout: main, steps: [] })
@@ -249,8 +259,8 @@ try {
   const beforeCheck = builds().length
   assert.match(await tools.check("c1", "quick"), /passed/i, "the check ran on the packages its lockfile names")
   assert.equal(builds().length, beforeCheck + 1, "the recipe's command is another key, built once in the store")
-  assert.ok(builds().at(-1)!.startsWith(`${store}/${recipeKey} `), "in the shared install, not the checkout")
-  assert.match(readlinkSync(join(g, "node_modules", "left-pad")), new RegExp(`^${store}/${recipeKey}/`))
+  assert.ok(builds().at(-1)!.startsWith(`${join(store, recipeKey)} `), "in the shared install, not the checkout")
+  assert.ok(reaches(join(g, "node_modules", "left-pad"), join(store, recipeKey)))
   assert.match(await tools.status("c1"), /: up to date\n/)
   assert.match(await tools.check("c1", "quick"), /passed/i)
   assert.equal(builds().length, beforeCheck + 1, "nothing more to install once it fits")
