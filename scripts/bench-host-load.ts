@@ -328,8 +328,12 @@ const model = values.send || finCount > 0 || workingCount > 0 ? await scriptedMo
   // What a harness reads before it asks (Grok's model list), as the live tests' stand-in answers it.
   answers: SCRIPTED_GETS,
   reply: async (heard) => {
-    for (const match of heard.matchAll(/BENCH-([SFW]\d+)/g)) if (!heardAt.has(match[1]!)) heardAt.set(match[1]!, performance.now())
-    const worker = [...heard.matchAll(/BENCH-(W\d+)/g)].at(-1)?.[1]
+    // A Fin's first message carries its own brief, then lists the Fins its lead started before it by name and brief
+    // (`- fin:work-0: BENCH-W0 …`): a tag in that list is a sibling's, never the asker's. Taking the last tag gave each
+    // Fin's turns to the sibling listed last, so 10 working Fins read as 7 that asked and the run failed at 10 minutes.
+    const own = [...heard.matchAll(/(?<!fin:[\w-]+: )BENCH-([SFW]\d+)/g)].map((match) => match[1]!)
+    for (const tag of own) if (!heardAt.has(tag)) heardAt.set(tag, performance.now())
+    const worker = own.find((tag) => tag.startsWith("W"))
     if (worker) {
       if (workDone.has(worker)) return { text: "Done." }
       if (gate.bursting) {
