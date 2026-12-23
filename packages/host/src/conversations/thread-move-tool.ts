@@ -297,8 +297,21 @@ export function declareThreadMoveMethods(methods: MethodTable, tool: () => Pick<
     caller.kind === "person" && machineCall() ? refused("not-yours", NOT_THE_PERSON) : (tool()?.move(caller, input) ?? refused("unavailable", "This host doesn't move Threads.")))
 }
 
-/** The MCP input schema of a Thread tool: its host call's generated schema, less what the door fills in. */
+/** Each Thread tool's MCP schema, built once: it follows from the definition alone. */
+const threadToolSchemas = new WeakMap<ThreadToolDefinition, z.ZodType>()
+
+/**
+ * The MCP input schema of a Thread tool: its host call's generated schema, less what the door fills in. Built once
+ * per definition: an HTTP harness's every request builds a `mako` server, and building these anew there took 67 ms of
+ * the host's thread a call (`npm run bench:mako-mcp`).
+ */
 export function threadToolSchema(tool: ThreadToolDefinition): z.ZodType {
+  let schema = threadToolSchemas.get(tool)
+  if (!schema) threadToolSchemas.set(tool, (schema = builtThreadToolSchema(tool)))
+  return schema
+}
+
+function builtThreadToolSchema(tool: ThreadToolDefinition): z.ZodType {
   const input = hostCallSchema(tool.channel).def.items[1]
   if (!(input instanceof z.ZodObject)) throw new Error(`${tool.channel}'s input isn't an object`)
   const generated = z.toJSONSchema(input, { io: "input" })
