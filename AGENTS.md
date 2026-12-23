@@ -68,6 +68,9 @@ symlinks into the private checkout: never `git add -f` them. Public audits go in
 - A change to what crosses between builds (the link, the public API and its events, the daemons' wires) raises
   that surface's version or records why it needn't: `npm run test:protocol` says which (`docs/architecture.md`).
 - Prove a UI change on the running desk or the mock desk (`docs/development.md`, "Working on the UI").
+- Test a host or desk change on a throwaway host, `npm run dev:host` or `npm run dev:desk`, ready in seconds and
+  sharing nothing with the person's (`docs/development.md`, "Testing a host or desk change"). Never restart, attach
+  to or start another host on the person's.
 - Scratch copies, builds, test homes and benchmark worlds go in `$MAKO_THREAD_SCRATCH_DIR` and are deleted before you
   hand off. Never copy `release/` or `node_modules` by hand.
 

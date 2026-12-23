@@ -2121,7 +2121,7 @@ async function waitingFins(): Promise<void> {
  */
 async function projectModelWords(): Promise<void> {
   const claude = recordedCatalog("claude")!.models
-  const own = { ...claude.find((model) => model.id === "claude-sonnet-4-6")!, id: "anthropic/project-sonnet", label: "Project Sonnet" }
+  const own = { ...claude.find((model) => model.id === "claude-sonnet-5-5")!, id: "anthropic/project-sonnet", label: "Project Sonnet" }
   const w = new AgentsWorld({
     root: join(root, "project-model-words"),
     script: (turn) => (turn.text.includes("You're fin:") ? "done" : "ok"),
@@ -2178,8 +2178,8 @@ async function finModels(): Promise<void> {
     assert.deepEqual(asked(told), { model: "gpt-6.1-sol", options: { effort: "high", serviceTier: "default" } }, "\"Codex on high\": Codex's model for the person, on high")
     assert.deepEqual(asked(named), { model: "claude-opus-5-5", options: { effort: "max", fast: true } }, "a named model, level and fast lane, read leniently")
     const unknown = await w.agents.start(apex.caller, { brief, harness: "claude", model: "gpt-6", name: "unknown", clientKey: "u", cwd: w.root })
-    assert.ok("refused" in unknown && unknown.refused === "unknown-model" && /Claude has no model "gpt-6"\. Its models: Opus 5\.5 \(claude-opus-5-5\)/.test(unknown.why), JSON.stringify(unknown))
-    const levelless = await w.agents.start(apex.caller, { brief, harness: "claude", model: "haiku", reasoning: "high", name: "levelless", clientKey: "l", cwd: w.root })
+    assert.ok("refused" in unknown && unknown.refused === "unknown-model" && /Claude has no model "gpt-6"\. Its models: Opus 5\.6 \(claude-opus-5-6\), Opus 5\.5 \(claude-opus-5-5\)/.test(unknown.why), JSON.stringify(unknown))
+    const levelless = await w.agents.start(apex.caller, { brief, harness: "claude", model: "haiku 4.5", reasoning: "high", name: "levelless", clientKey: "l", cwd: w.root })
     assert.ok("refused" in levelless && /Haiku 4\.5 on Claude has no reasoning levels/.test(levelless.why), JSON.stringify(levelless))
     await w.settle()
     const listed = await w.agents.list(apex.caller, {})

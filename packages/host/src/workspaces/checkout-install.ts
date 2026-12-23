@@ -4,6 +4,7 @@ import { mkdir, rename } from "node:fs/promises"
 import { dirname, join } from "node:path"
 import { inputsDigest, projectRoot, type PrepareStep, type Recipe } from "./thread-recipe.js"
 import { CARRYING, linkedEntries, matchedEntries, removeBelowAgents, virtualEnvironments } from "./worktree-carry.js"
+import type { SharedInstalls } from "./shared-installs.js"
 
 /** One of a recipe's install steps that runs, with the digest of its inputs it records once it passes. */
 interface DueInstall {
@@ -23,17 +24,29 @@ export function installCommand(due: readonly DueInstall[]): string {
   return due.length === 1 ? due[0]!.command : due.map((entry) => `(${entry.command})`).join(" && ")
 }
 
-/** The recipe's install steps whose inputs changed since they last passed in `checkout`, in the recipe's order. */
-export async function installsDue(git: Git, checkout: string, steps: readonly PrepareStep[], done: Record<string, string>): Promise<DueInstall[]> {
+/**
+ * The recipe's install steps whose inputs changed since they last passed in `checkout`, in the recipe's order. With
+ * `installs`, a worktree's linked step is due exactly when its links don't reach the shared install of its own key,
+ * whatever its record says: that record can't see a manifest change, and the main checkout's packages can be behind
+ * its lockfile. Without them, linked packages are taken to be the main checkout's, current while the inputs match it.
+ */
+export async function installsDue(git: Git, checkout: string, steps: readonly PrepareStep[], done: Record<string, string>, installs?: Pick<SharedInstalls, "state">): Promise<DueInstall[]> {
   const digests = await Promise.all(steps.map((step) => inputsDigest(git, checkout, step.inputs)))
   const root = await projectRoot(git, checkout)
-  const linked = root === checkout ? [] : await linkedEntries(git, checkout, steps)
+  const shared = installs && root !== checkout
+    ? await Promise.all(steps.map((step) => step.link ? installs.state(git, checkout, step) : undefined))
+    : []
+  const linked = root === checkout || installs ? [] : await linkedEntries(git, checkout, steps)
   const mains = linked.length ? await Promise.all(steps.map((step) => step.link ? inputsDigest(git, root, step.inputs) : undefined)) : []
   return steps.flatMap((step, index) => {
+    const state = shared[index]
+    if (state === "fits") return []
+    const due = [{ step, command: step.command, digest: digests[index]! }]
+    // Packages the checkout owns are caught up by its own install, as any step's outputs are.
+    if (state === "stale") return due
     if (done[step.command] === digests[index]) return []
-    // Linked packages are the main checkout's own, so there's nothing to catch up on while the inputs match it.
     if (step.link && linked.length && mains[index] === digests[index]) return []
-    return [{ step, command: step.command, digest: digests[index]! }]
+    return due
   })
 }
 

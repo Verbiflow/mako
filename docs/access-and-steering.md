@@ -445,6 +445,15 @@ Mako supplies what it already knows, and asks the lead only for what it can't:
   (`withoutShared`). A Fin on another device gets the same block with its start (`AgentsPlaceInput.shared`).
 - **The start's answer** names what the brief lacks in `gaps` (`briefGaps`) and refuses nothing: a Fin that edits with no
   `doneWhen`, one with no `touches` beside others at work, or a path of this computer in a brief for another device.
+- **Its length** is checked once, when the start is taken, against the same limits its Fin's record keeps
+  (`fitBrief` in `contracts/brief-fit.ts`, `BriefSchema`): an objective of 200,000 characters, 32 items a list, 20,000
+  an item, output or goal, 400,000 in all. What's over an item's or a list's limit goes whole into the objective under
+  its list's name and the answer's `note` says so; only a brief over its total, or a field the record can't keep
+  (`proceed`, a branch name), is refused, before anything is made. Until 2026-12 the record held 2,000 an item while
+  the tool took any length, so a long boundary was taken and its start failed later, once it was written
+  (`test:brief-limits`). A host that keeps long items says `longBriefs` in its capabilities; to one that doesn't, and to
+  a cloud machine, which isn't asked, a placed start carries what's over 2,000 an item (4,000 a goal) into the
+  objective the same way (`EARLIER_BRIEF_LIMITS`), so its start can't fail there either.
 - **Files** go with a brief or a message by path (`files`), as a person's attachments do on every harness: a PNG, JPEG,
   GIF or WebP is seen as a picture, any other is opened by its path. Mako reads them for the agent with no approval
   asked, so `filesToSend` holds them to what the sender may read: with full access any file, below it the Thread's own
@@ -1483,7 +1492,7 @@ They're versioned apart from the live form, so a batch's fields can change witho
 `@mako/protocol/digest-line`), its first paragraph; its Apex's digest carries it whole. `test:run-events` walks every harness's kept captures through decode, the live form and the
 projection against golden fixtures, with a lead of two Fins.
 
-A host's own windows hear rosters as what changed, form 3 (`ROSTER_LIVE_FORM`): the entries new or changed, those gone and a seal over the resulting roster, every field in order. The writer falls back to a whole roster when a patch costs more or cannot preserve order. A window applies it only against the preceding revision in the same host start; a failed seal or missing base follows the existing guarded snapshot recovery (`receiveLive`, `hydrateLive`, `readLive`), including for listed Sessions. There is no separate roster revision or read history. Other readers keep hearing rosters whole (`LiveForm` stays 2). `test:roster-delta` checks the contract, real renderer recovery and generated lifecycles.
+A host's own windows hear rosters as what changed, form 3 (`ROSTER_LIVE_FORM`): the entries new or changed, those gone and a seal over the resulting roster, every field in order. The writer falls back to a whole roster when a patch costs more or cannot preserve order. A window applies it only against the preceding revision in the same host start; a failed seal or missing base follows the existing guarded snapshot recovery (`receiveLive`, `hydrateLive`, `readLive`), including for listed Sessions. There is no separate roster revision or read history. Another host of the account hears them so over a direct route (`DIRECT_LIVE_FORM`), when every direct watcher of the conversation says that form, and relays them to its windows as they came; an Apex whose Codex polled its background terminals sent its 72 KB roster for each poll, and sends 3.5 KB. The gateway's link keeps its own forms (`LiveForm` stays 2), an owner from before reads a host's said 3 as 2, and a reader from before says 2, so every other reader keeps hearing rosters whole. `test:roster-delta` checks the contract, real renderer recovery and generated lifecycles.
 
 One update can be followed from its owner to every device. One batch in
 `TRACE_EVERY` (25) of a conversation, and each that starts or ends a turn or

@@ -153,6 +153,21 @@ Four rules hold this together, and each has a specific failure it prevents:
   (`docs/peer-reading.md`, "Following a head over the native base").
   Without that proof each new head restarted the copy, and a Thread
   that changed every ten seconds re-read the same older pages forever.
+- **History crosses between devices as what changed.** Even proved, the
+  newest page itself (about 200 KB of JSON, 64 entries) went whole on
+  every change, and a window showing another device's Thread read its
+  snapshot again on every gap: one Mac took in about 25 GB a day from one
+  other desktop, frames of 100 to 250 KB each. A host's account session now
+  asks for `mako:live-read` answers packed (`transport/history-packing.ts`):
+  zstd, and for a newest page zstd against the last newest page it read of
+  that conversation (`HistoryPack.base`, its SHA-256), so a page that moved
+  by a few entries crosses as those entries. On real pages from another
+  desktop, plain zstd took a page to a third and against the page before
+  to a 58th. The reader checks the plain text's SHA-256 before anything
+  reads it. Both ends keep the bases zstd-compressed, at most 4 MiB each
+  across every conversation, a reader one per kind of read and an owner
+  three per reader; losing one costs one plain-zstd frame. An older owner
+  or a browser gets and gives plain JSON as before.
 - **Long lists are virtualized, long content uses `content-visibility`.** The
   rail isn't windowed: it draws only the rows of open folders, a few per
   folder behind "More" (`FolderSection`), and a closed folder's rows aren't
@@ -363,6 +378,22 @@ the process environment. A shell inside Claude Code or a router sets the
 variable for its own store, and `catalog-growth.mjs` once listed the
 developer's real sessions among its fixtures and failed on one of their
 titles (`test/catalog-growth.mjs` covers both readings).
+
+Work that asks something of every Thread, or of every probed session, asks
+it of an index, never a scan. The passes that retire Thread scratch and take
+cold Threads to the account ask each Thread when it went quiet, which looks for
+each conversation's journal under every host's data root in the session
+ledger; the ledger keeps a row for every host that ever started on the machine,
+and a person's listed 651 roots, 648 of them deleted test and fixture hosts.
+Asked per conversation, that was 22.8 s of the host's thread a pass, the 11 to
+16 s holds its log showed. `SessionMemory.hostDataRoots` now reads the rows
+again only when the ledger's `data_version` moves and answers only roots still
+on disk, looked for every 30 s: 16 ms a pass (`npm run bench:thread-quiet`). The
+catalog's activity reconcile, up to four a second while Fins write, finds a
+session a probe names by part of its id in each harness's rows sorted by
+native id, not by comparing it with every row: 12.8 ms a reconcile at 300
+probes over 6,000 rows became 0.6 ms (`npm run bench:thread-activity`). Each
+bench fails over its budget.
 
 ## Scrolling a long transcript
 

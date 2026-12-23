@@ -1,5 +1,5 @@
 import { hostLog } from "../base/host-log.js"
-import type { AgentCaller } from "../contracts/agents.js"
+import { BRIEF_OBJECTIVE_LIMIT, type AgentCaller } from "../contracts/agents.js"
 import type { AgentsStartInput, AgentsStartResult } from "../contracts/agent-tools.js"
 import type { ApexEntry } from "../contracts/apexes.js"
 import { automationTaskHeader, automationTaskWords } from "../contracts/automation-task-words.js"
@@ -169,7 +169,7 @@ export class AutomationRoutes {
     if (!session || !this.#deps.startFin) return { refused: "it has no Session here" }
     const { start } = launch.definition
     const started = await this.#deps.startFin({ kind: "agent", session }, {
-      brief: { objective: text.slice(0, 200_000) },
+      brief: { objective: text.slice(0, BRIEF_OBJECTIVE_LIMIT) },
       name: launch.definition.id.slice(0, 40),
       title: `${launch.definition.name} · ${launch.run.occurrence}`.slice(0, 120),
       ...(start.harness && { harness: start.harness }),

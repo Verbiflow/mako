@@ -63,8 +63,11 @@ function callChannel(body) {
  * `clients`, when given (a `DeskClients`), notes which browser each trusted
  * call came from: a desk's drafts live in that browser's storage, and the
  * attachments' sweep holds what a browser it can't read may name.
+ *
+ * `follow`, when given, names the host's socket at each call in place of `socket`: a Windows host publishes a pipe of
+ * its own each time it starts, so a launcher that restarts its host (`npm run dev:desk`) names the current one.
  */
-export function webHostProxy(socket, { refuse, clients } = {}) {
+export function webHostProxy(socket, { refuse, clients, follow } = {}) {
   const configure = (server) => {
       server.middlewares.use((request, response, next) => {
         if (!request.url?.startsWith("/__mako/")) return next()
@@ -111,7 +114,7 @@ export function webHostProxy(socket, { refuse, clients } = {}) {
             {
               // Its own connection to the host: a kept one the host closed while its event loop was held reset the call, which read as an outage.
               agent: false,
-              ...runtimeConnection(socket),
+              ...runtimeConnection(follow?.() ?? socket),
               path,
               method: request.method,
               headers,

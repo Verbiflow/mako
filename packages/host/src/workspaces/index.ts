@@ -28,7 +28,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import { onMac, onWindows } from "../base/platform.js"
 import type { ThreadStore, ThreadLifecycle } from "../threads/index.js"
 import { portListening, ThreadEnvironments } from "./thread-environment.js"
-import { ThreadProcesses } from "./thread-processes.js"
+import { processTable, ThreadProcesses } from "./thread-processes.js"
 import { WaitRuns } from "./wait-runs.js"
 import type { KeptServers } from "./kept-servers.js"
 export { KeptServers } from "./kept-servers.js"
@@ -50,7 +50,9 @@ export { RecipeAccounts } from "./thread-recipe.js"
 export { declareRecipeApprovalMethods, RecipeApprovals } from "./recipe-approvals.js"
 import { CheckoutHeadService } from "./checkout-heads.js"
 import { PlanBuilds } from "./plan-builds.js"
-import { beginTrace, TraceRefresh } from "./app-probe.js"
+import { beginTrace, listeningPorts, TraceRefresh } from "./app-probe.js"
+import { AgentPorts } from "./agent-ports.js"
+import { hostStopping } from "../base/host-scope.js"
 import { childProcessReader, type ProcessReader, type WatchBackend } from "./watch-backend.js"
 import { LinkWrites } from "./link-writes.js"
 import type { LiveHistory } from "./live-history.js"
@@ -63,6 +65,7 @@ import { registerVariableTools, type ProjectVariables, type VariableAsking } fro
 import { spareInstaller } from "./spare-install.js"
 import { isSpareCheckout, ownBytes } from "./worktree-carry.js"
 import { CheckoutBorrowing } from "./checkout-borrowing.js"
+import { SharedInstalls } from "./shared-installs.js"
 import { AppKeySchema, type AppKey } from "../contracts/thread-environments.js"
 import { pathInside } from "../contracts/worktree-paths.js"
 import { scratchBudgetBytes } from "../contracts/storage.js"
@@ -329,6 +332,11 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
   if (waitRuns) void waitRuns.open(deps.jobs).catch((error: Error) => hostWarn("waits", "the commands Threads wait on weren't read", { error: error.message }))
   const borrowing = shared ? CheckoutBorrowing.open(git, deps.readOnly ? undefined : join(shared, "borrowing")) : undefined
   if (borrowing && !deps.readOnly) deps.jobs.every("keep what worktrees borrowed", 60 * 60_000, () => borrowing.keep())
+  // One install per lockfile for every worktree here, beside the worktrees so a clone of one shares their volume.
+  const installs = shared && !deps.readOnly ? new SharedInstalls(join(shared, "installs"), { env: () => commandEnvironment() }) : undefined
+  if (installs) deps.jobs.every("remove shared installs no checkout uses", 6 * 60 * 60_000, async () => {
+    await installs.prune()
+  })
   // What the person set for each project in Settings › Projects & Git, beside the Thread store so every profile reads the same.
   const projectSettings = shared ? new ProjectSettingsStore(join(shared, "project-settings.json")) : null
   const worktrees = store && shared
@@ -351,9 +359,11 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
         savePrepared: (checkout, prepared) => processes.savePrepared(checkout, prepared),
         forgetPrepared: (checkout) => processes.forgetPrepared(checkout),
         borrowing,
+        ...(installs && { installs }),
         spareInstall: spareInstaller({
           git,
           processes,
+          ...(installs && { installs }),
           recipe: (checkout) => projectRecipe(git, checkout, recipes, deps.approvals),
           env: (values) => ({ ...commandEnvironment(), ...values }),
         }),
@@ -698,6 +708,7 @@ export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers 
     git,
     changed: () => sampling.sampler?.changed(),
     borrowing: worktrees?.borrowing,
+    ...(worktrees?.installs && { installs: worktrees.installs }),
     cwd: (id) => live.session(id)?.cwd,
     environment: (id, cwd) => environments.forConversation(id, live.session(id)?.title, cwd),
     launchedWith: (id) => environments.launchedWith(id),
@@ -727,6 +738,13 @@ export function openWorkspaceMovers(deps: WorkspaceMoversDeps): WorkspaceMovers 
     ...(onMac() && deps.watch && { linkWrites: new LinkWrites(deps.watch) }),
     owner: workspaces.appOwner,
     ...(workspaces.keptServers && { servers: workspaces.keptServers }),
+    agents: new AgentPorts({
+      providers: () => hostStopping()?.groups?.startedFor() ?? new Map(),
+      read: async () => {
+        const [rows, listening] = await Promise.all([processTable(), listeningPorts()])
+        return { rows, listening }
+      },
+    }),
   }) : undefined
   // One look at every app for every window, pushed when it changes, with the trace and each running copy's memory peak
   // (toward its project's "about N at once") on the same looks.

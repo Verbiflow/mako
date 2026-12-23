@@ -54,10 +54,14 @@ function uncached(input: number, output: number, long = false): ModelPrice {
  * they name.
  */
 const CLAUDE_PRICES = new Map<string, ModelPrice>([
+  ["claude-fable-5-2", anthropic(8, 40, 0.2, { fast: 2 })],
   ["claude-fable-5-1", anthropic(10, 50, 0.25)],
   ["claude-fable-5", anthropic(10, 50, 1)],
+  // Opus 5.6 runs fast only on Google Cloud (Claude Code keeps fast sessions elsewhere on Opus 5.5), at the same 2x.
+  ["claude-opus-5-6", anthropic(4, 20, 0.2, { fast: 2 })],
   ["claude-opus-5-5", anthropic(4, 20, 0.2, { fast: 2 })],
   ["claude-opus-5", anthropic(5, 25, 0.5, { fast: 2 })],
+  ["claude-sonnet-5-6", anthropic(2, 10, 0.1)],
   ["claude-sonnet-5-5", anthropic(2, 10, 0.1)],
   ["claude-sonnet-5", anthropic(2, 10, 0.2)],
   ["claude-opus-4-8", anthropic(5, 25, 0.5, { fast: 2 })],
@@ -185,11 +189,15 @@ export function pricingKey(model: string | undefined): string | null {
     .replace(/-(minimal|low|medium|high|xhigh|max|auto|none)$/, "")
     .replace(/-fast$/, "")
 
+  // A point release before its family's prefix: `opus-5-6` also contains `opus-5`, whose price differs.
+  if (value.includes("fable-5-2") || value.includes("mythos-5-2")) return "claude-fable-5-2"
   if (value.includes("fable-5-1") || value.includes("mythos-5-1")) return "claude-fable-5-1"
   if (value.includes("fable-5") || value.includes("5-fable") || value.includes("mythos-5"))
     return "claude-fable-5"
+  if (value.includes("opus-5-6")) return "claude-opus-5-6"
   if (value.includes("opus-5-5")) return "claude-opus-5-5"
   if (value.includes("opus-5")) return "claude-opus-5"
+  if (value.includes("sonnet-5-6")) return "claude-sonnet-5-6"
   if (value.includes("sonnet-5-5")) return "claude-sonnet-5-5"
   if (value.includes("sonnet-5")) return "claude-sonnet-5"
   if (value.includes("haiku-5-5")) return "claude-haiku-5-5"

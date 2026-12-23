@@ -1,6 +1,20 @@
+import type { RawData, WebSocket } from "ws"
 import { hostFetch } from "../base/host-stopping.js"
-import { encodePortHead, problem, type MediaSender, type MediaStreamId, type PortHandler, type PortRequest } from "@mako/protocol"
+import {
+  decodePortSocketMessage,
+  encodePortHead,
+  encodePortSocketMessage,
+  MEDIA_MESSAGE_LIMIT,
+  PORT_SOCKET_WINDOW_BYTES,
+  problem,
+  type MediaSender,
+  type MediaStreamId,
+  type PortHandler,
+  type PortRequest,
+  type PortSocketRequest,
+} from "@mako/protocol"
 import { hostLog, hostWarn } from "../base/host-log.js"
+import { errorMessage } from "../base/error-message.js"
 
 /** At most this much of an answer is in flight unacknowledged: a slow phone slows the Mac's reading of it. */
 const WINDOW_BYTES = 2 * 1024 * 1024
@@ -13,6 +27,13 @@ const CHUNK_BYTES = 256 * 1024
 const HOP_BY_HOP = new Set(["connection", "keep-alive", "proxy-connection", "transfer-encoding", "upgrade", "te", "trailer", "host", "content-length", "content-encoding"])
 
 type Serving = { abort: AbortController; sent: number; acked: number; wake: (() => void) | undefined }
+/** A phone's WebSocket to an app here: the app's side of it, and what went each way. */
+type Socketed = { socket: WebSocket | undefined; sender: MediaSender; sent: number; acked: number; up: number; correlationId: string; started: number; ended: boolean }
+
+/** A WebSocket's own handshake headers: the socket made here makes its own. */
+const HANDSHAKE = new Set(["sec-websocket-key", "sec-websocket-version", "sec-websocket-extensions", "sec-websocket-protocol", "sec-websocket-accept"])
+/** A stream name and its header fit in what a media message holds beside the message itself. */
+const SOCKET_MESSAGE_BYTES = MEDIA_MESSAGE_LIMIT - 128
 
 /** The only files the link reads: a signed URL's path, `mako-file://asset/…` as the gateway sends it. */
 const SIGNED_FILE_PREFIX = "/file/asset/"
@@ -29,16 +50,21 @@ const SIGNED_FILE_PREFIX = "/file/asset/"
 export class PortRelay implements PortHandler {
   readonly #allowed: () => Promise<ReadonlySet<number>>
   readonly #signedFiles: ((request: Request) => Promise<Response>) | undefined
+  readonly #webSockets: () => Promise<{ WebSocket: typeof WebSocket }>
   readonly #serving = new Map<MediaStreamId, Serving>()
+  readonly #sockets = new Map<MediaStreamId, Socketed>()
 
   /**
    * `allowed`: the ports this host's Threads' apps serve on now. `signedFiles`: `readSignedFile`, which serves only a
    * URL its host signed for one file (`mako-file://asset/…`), never the window's reader, which also opens any path in
-   * a workspace. The relay itself passes on nothing but `/file/asset/…` too.
+   * a workspace. The relay itself passes on nothing but `/file/asset/…` too. `webSockets`: `ws`, loaded for the first
+   * phone's WebSocket (`heavy.ws`). It's given rather than imported here: this module is in the transport barrel, which
+   * the update's startup probe bundles, and the host's lazy packages would bring their native addons into that bundle.
    */
-  constructor(options: { allowed: () => Promise<ReadonlySet<number>>; signedFiles: ((request: Request) => Promise<Response>) | undefined }) {
+  constructor(options: { allowed: () => Promise<ReadonlySet<number>>; signedFiles: ((request: Request) => Promise<Response>) | undefined; webSockets: () => Promise<{ WebSocket: typeof WebSocket }> }) {
     this.#allowed = options.allowed
     this.#signedFiles = options.signedFiles
+    this.#webSockets = options.webSockets
   }
 
   open(stream: MediaStreamId, request: PortRequest, sender: MediaSender): void {
@@ -50,7 +76,32 @@ export class PortRelay implements PortHandler {
     })
   }
 
+  /**
+   * A phone's WebSocket to an app's port: opened on the loopback, only to a shared port, its head said once it opened,
+   * then each of the app's messages sent whole, at most a window ahead of what the gateway passed on.
+   */
+  socket(stream: MediaStreamId, request: PortSocketRequest, sender: MediaSender): void {
+    this.closed(stream)
+    const socketed: Socketed = { socket: undefined, sender, sent: 0, acked: 0, up: 0, correlationId: crypto.randomUUID(), started: performance.now(), ended: false }
+    this.#sockets.set(stream, socketed)
+    void this.#connect(stream, request, socketed).catch((error) => this.#endSocket(stream, socketed, problem("unavailable", `The app on port ${request.port} didn't take a WebSocket`, socketed.correlationId, "not-applied", { status: 502, detail: errorMessage({ error }) })))
+  }
+
+  message(stream: MediaStreamId, data: Uint8Array): void {
+    const socketed = this.#sockets.get(stream)
+    if (!socketed?.socket || socketed.ended) return
+    const message = decodePortSocketMessage(data)
+    socketed.up += message.data.byteLength
+    socketed.socket.send(message.data, { binary: !message.text })
+  }
+
   acked(stream: MediaStreamId, received: number): void {
+    const socketed = this.#sockets.get(stream)
+    if (socketed) {
+      socketed.acked = Math.max(socketed.acked, received)
+      if (socketed.socket?.isPaused && socketed.sent - socketed.acked <= PORT_SOCKET_WINDOW_BYTES) socketed.socket.resume()
+      return
+    }
     const serving = this.#serving.get(stream)
     if (!serving) return
     serving.acked = Math.max(serving.acked, received)
@@ -58,6 +109,14 @@ export class PortRelay implements PortHandler {
   }
 
   closed(stream: MediaStreamId): void {
+    const socketed = this.#sockets.get(stream)
+    if (socketed) {
+      this.#sockets.delete(stream)
+      socketed.ended = true
+      socketed.socket?.close(1000)
+      this.#logSocket(stream, socketed, "the phone closed it")
+      return
+    }
     const serving = this.#serving.get(stream)
     if (!serving) return
     this.#serving.delete(stream)
@@ -94,7 +153,7 @@ export class PortRelay implements PortHandler {
           return sender.end(problem("not-found", "No such file here", correlationId, "not-applied", { status: 404 }))
         response = await this.#signedFiles(new Request(`mako-file://${request.path.slice("/file/".length)}`, { headers, signal: serving.abort.signal }))
       } else {
-        if (!(await this.#allowed().catch(() => new Set<number>())).has(request.to.port))
+        if (!(await this.#shared(correlationId)).has(request.to.port))
           return sender.end(problem("not-found", "No Thread's app serves that port here", correlationId, "not-applied", { status: 404 }))
         const init: RequestInit = { method: request.method, headers, redirect: "manual", signal: serving.abort.signal }
         if (request.body !== undefined) init.body = Buffer.from(request.body, "base64")
@@ -128,5 +187,60 @@ export class PortRelay implements PortHandler {
     const ms = Math.round(performance.now() - started)
     // Every answer that failed or was slow is logged; a page's thirty quick assets aren't.
     if (response.status >= 400 || ms >= 1_000) hostLog("gateway", "a port request answered", { to: what, status: response.status, bytes: serving.sent, ms })
+  }
+
+  /** The ports shared now; none when they can't be read, which the log says, since every port is then refused. */
+  async #shared(correlationId: string): Promise<ReadonlySet<number>> {
+    try {
+      return await this.#allowed()
+    } catch (error) {
+      hostWarn("gateway", "the shared ports couldn't be read for a port request", { correlationId, error: errorMessage({ error }) })
+      return new Set()
+    }
+  }
+
+  async #connect(stream: MediaStreamId, request: PortSocketRequest, socketed: Socketed): Promise<void> {
+    const { correlationId, sender } = socketed
+    if (!(await this.#shared(correlationId)).has(request.port))
+      return this.#endSocket(stream, socketed, problem("not-found", "No Thread's app serves that port here", correlationId, "not-applied", { status: 404 }))
+    const { WebSocket: WebSocketClient } = await this.#webSockets()
+    if (socketed.ended) return
+    const headers: Record<string, string> = {}
+    for (const [name, value] of request.headers) if (!HOP_BY_HOP.has(name.toLowerCase()) && !HANDSHAKE.has(name.toLowerCase())) headers[name] = value
+    // Compression is left to the hops that cross a network; this one is the loopback.
+    const socket = new WebSocketClient(`ws://127.0.0.1:${request.port}${request.path}`, request.protocols, { headers, perMessageDeflate: false, handshakeTimeout: 10_000, maxPayload: SOCKET_MESSAGE_BYTES })
+    socketed.socket = socket
+    socket.once("open", () => {
+      if (socketed.ended) return socket.close(1000)
+      if (!sender.send(encodePortHead({ status: 101, headers: socket.protocol ? [["sec-websocket-protocol", socket.protocol]] : [] }))) return this.closed(stream)
+      hostLog("gateway", "a port WebSocket opened", { port: request.port, correlationId, ms: Math.round(performance.now() - socketed.started) })
+    })
+    socket.on("message", (data: RawData, isBinary: boolean) => {
+      if (socketed.ended) return
+      const bytes = Array.isArray(data) ? Buffer.concat(data) : data instanceof ArrayBuffer ? new Uint8Array(data) : data
+      if (!sender.send(encodePortSocketMessage({ text: !isBinary, data: bytes }))) return this.closed(stream)
+      socketed.sent += bytes.byteLength + 1
+      // The phone takes the app's messages at its own pace: the app is read no faster.
+      if (socketed.sent - socketed.acked > PORT_SOCKET_WINDOW_BYTES) socket.pause()
+    })
+    socket.once("unexpected-response", (_request, response) => {
+      response.resume()
+      this.#endSocket(stream, socketed, problem("unavailable", `The app on port ${request.port} answered ${response.statusCode ?? "nothing"} to a WebSocket`, correlationId, "not-applied", { status: response.statusCode && response.statusCode >= 400 ? response.statusCode : 502 }))
+    })
+    socket.once("error", (error) => this.#endSocket(stream, socketed, problem("unavailable", `The WebSocket to port ${request.port} failed`, correlationId, "unknown", { status: 502, detail: error.message })))
+    socket.once("close", (code) => this.#endSocket(stream, socketed, code === 1000 || code === 1001 || code === 1005 ? undefined : problem("unavailable", `The app closed its WebSocket (${code})`, correlationId, "unknown", { status: 502 })))
+  }
+
+  #endSocket(stream: MediaStreamId, socketed: Socketed, reason: ReturnType<typeof problem> | undefined): void {
+    if (socketed.ended) return
+    socketed.ended = true
+    if (this.#sockets.get(stream) === socketed) this.#sockets.delete(stream)
+    socketed.socket?.terminate()
+    socketed.sender.end(reason)
+    this.#logSocket(stream, socketed, reason ? reason.title : "the app closed it")
+  }
+
+  #logSocket(stream: MediaStreamId, socketed: Socketed, why: string): void {
+    hostLog("gateway", "a port WebSocket ended", { stream, correlationId: socketed.correlationId, why, up: socketed.up, down: socketed.sent, ms: Math.round(performance.now() - socketed.started) })
   }
 }

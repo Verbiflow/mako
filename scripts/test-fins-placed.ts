@@ -6,7 +6,8 @@ import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { z } from "zod"
 import { PROTOCOL_VERSION, problem, serveRuntime, type Actor, type ClientSession, type Json, type ServedRuntime } from "@mako/protocol"
 import { createFakeGateway, type FakeGateway } from "@mako/protocol/fake-gateway"
@@ -46,6 +47,15 @@ import { listLive } from "../src/state/live-recovery.ts"
  * stale owner, a place that is offline, too old, full, or names nobody, a project with no remote; and the Apex's
  * operations on its Fin routed to the Fin's device.
  */
+
+/**
+ * The host from one tree. A tsconfig that maps only `@mako/host/contracts/*` to the source (tsconfig.app.json) loads the
+ * rest of the host from dist beside it: the contracts' errors this file's link throws are then another copy's to the
+ * host that reads them, which matches none by instanceof, and an offline device reads as a dropped connection.
+ */
+const tree = (specifier: string) => dirname(dirname(fileURLToPath(import.meta.resolve(specifier))))
+assert.equal(tree("@mako/host/contracts/host-connection"), tree("@mako/host/conversations/agent-places"),
+  "the host's contracts and conversations load from different trees: run this as npm run test:fins-placed does, with plain tsx")
 const root = mkdtempSync(join(tmpdir(), "mako-fins-placed-"))
 const REMOTE = "git@github.com:acme/app.git"
 /** What a placement carries of its rules, read from the call as it left. */
@@ -556,7 +566,7 @@ async function refusals(): Promise<void> {
 
     studio.offline()
     const off = refused(await ask("device:Studio"))
-    assert.equal(off.refused, "place-unavailable")
+    assert.equal(off.refused, "place-unavailable", off.why)
     assert.match(off.why, /Studio isn't online/, "an offline device is refused with why")
     await studio.online()
 
@@ -1347,21 +1357,21 @@ async function placedFinRunsOnItsLeadsModel(): Promise<void> {
   const mac = await device(cloud, "MacBook", () => "Noted.", { catalogs: { claude } })
   // Mako's own pick for Claude on each: what a Fin there would run on, without its lead's model.
   const studio = await device(cloud, "Studio", () => "Done.", { catalogs: { claude }, defaults: { claude: { model: "claude-opus-5-5" } } })
-  const spare = await device(cloud, "Spare", () => "Done.", { catalogs: { claude: claude.filter((model) => model.id !== "claude-sonnet-4-6") }, defaults: { claude: { model: "claude-opus-5-5" } } })
+  const spare = await device(cloud, "Spare", () => "Done.", { catalogs: { claude: claude.filter((model) => model.id !== "claude-sonnet-5-5") }, defaults: { claude: { model: "claude-opus-5-5" } } })
   try {
-    const apex = await mac.world.apex("claude", "full", { model: "claude-sonnet-4-6" })
+    const apex = await mac.world.apex("claude", "full", { model: "claude-sonnet-5-5" })
     const there = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the header." }, harness: "claude", name: "header", place: "device:Studio", clientKey: "lead-model", cwd: mac.world.root }))
-    assert.equal(there.runsOn, "Sonnet 4.6", `its start's answer says what it runs on there: ${JSON.stringify(there)}`)
+    assert.equal(there.runsOn, "Sonnet 5.5", `its start's answer says what it runs on there: ${JSON.stringify(there)}`)
     const kept = placedEdge(mac, there.child)
-    assert.equal(kept.placed?.model, "claude-sonnet-4-6", "on its lead's model, not Studio's own pick, and its lead's device keeps it")
+    assert.equal(kept.placed?.model, "claude-sonnet-5-5", "on its lead's model, not Studio's own pick, and its lead's device keeps it")
     const entry = mac.world.agents.roster(apex.conversation).find((agent) => agent.child?.thread === there.child)
-    assert.equal(entry?.model, "claude-sonnet-4-6", "its roster entry names the model, as an API run's Fin reads it")
-    assert.equal(entry?.runsOn?.model, "Sonnet 4.6")
+    assert.equal(entry?.model, "claude-sonnet-5-5", "its roster entry names the model, as an API run's Fin reads it")
+    assert.equal(entry?.runsOn?.model, "Sonnet 5.5")
 
     // Spare doesn't list it: the Fin runs on Spare's own pick, and says why, in its answer and its roster's note.
     const other = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the footer." }, harness: "claude", name: "footer", place: "device:Spare", clientKey: "lead-model-gone", cwd: mac.world.root }))
     assert.equal(placedEdge(mac, other.child).placed?.model, "claude-opus-5-5")
-    assert.match(other.note ?? "", /The model of the Thread that started it, claude-sonnet-4-6, isn't listed by Claude anymore/, JSON.stringify(other))
+    assert.match(other.note ?? "", /The model of the Thread that started it, claude-sonnet-5-5, isn't listed by Claude anymore/, JSON.stringify(other))
     const passed = mac.world.agents.roster(apex.conversation).find((agent) => agent.child?.thread === other.child)
     assert.equal(passed?.model, "claude-opus-5-5")
     assert.match(passed?.runsOn?.note ?? "", /isn't listed by Claude anymore: it runs on Opus 5\.5 instead/, JSON.stringify(passed?.runsOn))

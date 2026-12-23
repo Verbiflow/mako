@@ -426,8 +426,10 @@ sends no batch to say so. Until the owner's next batch, the desk takes the statu
 and its Fins from the account's row instead, so the rail doesn't show a stale Working.
 
 The desktop asks the current owner for app status, even when the window opened the folder before a move.
-A device answers on its runtime connection. The viewer shows the processes and checks but omits the device's
-loopback address, which would open a port on the viewing computer. Cloud machines use the preview route.
+A device answers on its runtime connection. The viewer shows the processes and checks, and replaces the device's
+loopback addresses, which would point at the viewing computer, with its own `<thread>.device.localhost` address for
+each port: its port tunnel or the gateway reaches the device's port (`docs/direct-routes.md`, "A device's ports").
+Cloud machines use the preview route.
 While the device isn't connected, the viewer says its app is offline (`asleep` with `away`), with the processes it
 last saw running there, and offers nothing to run: no call from here brings that device back. It looks again once a
 minute, as after a failed look, rather than dropping the control from the strip until the device returns

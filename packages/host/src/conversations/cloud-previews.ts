@@ -25,7 +25,7 @@ type CloudPreviewsOptions = {
 }
 
 /** Headers about one hop of a request, never passed on to the next; the gateway's host is the target's own. */
-const HOP_BY_HOP = new Set(["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade", "host"])
+export const HOP_BY_HOP = new Set(["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade", "host"])
 
 type Preview = { threadId: string; port: number; server: Server; sockets: WebSocketServer; address: { host: string; port: number } }
 
@@ -145,6 +145,6 @@ export class CloudPreviews {
 }
 
 /** A close code one end may send on: what the other said, or a normal close for one only a library reports (1005, 1006). */
-function sendable(code: number): number {
+export function sendable(code: number): number {
   return code === 1000 || (code >= 3000 && code <= 4999) || (code >= 1001 && code <= 1014 && code !== 1005 && code !== 1006) ? code : 1000
 }
