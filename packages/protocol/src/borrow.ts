@@ -767,11 +767,20 @@ function threadKey(account: string, thread: string): string {
  */
 export const RETIRE_MS = 7 * 24 * 60 * 60_000
 
+/**
+ * How long a lease its borrower released is kept, much less than `RETIRE_MS`: the borrower said it was done, so a
+ * replay of its need is rare and is decided afresh after this. A device's secret leases, one per value a launch takes
+ * and released as its grant closes, held 6.6 MB of state kept a week, 37 KB kept an hour
+ * (`scripts/bench-secret-leases.ts`). The lease log still records each lend and release: a broker writes its `log`
+ * effects as they happen (`events.jsonl` on a device), apart from the state.
+ */
+export const RELEASED_RETIRE_MS = 60 * 60_000
+
 function retire(state: BrokerState, at: number): void {
   // In place, as `anyLease` looks: every step runs this over every lease.
   for (const id in state.leases) {
     const ended = state.leases[id]!.ended
-    if (ended && at - ended.at >= RETIRE_MS) delete state.leases[id]
+    if (ended && at - ended.at >= (ended.why === "released" ? RELEASED_RETIRE_MS : RETIRE_MS)) delete state.leases[id]
   }
   for (const key in state.answers) {
     const answer = state.answers[key]!
