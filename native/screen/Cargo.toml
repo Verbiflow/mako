@@ -1,0 +1,25 @@
+# mako-screen: another device's screen, live. Capture and encode on the device's GPU, a low-latency UDP transport
+# with FEC, NACK and frame drops instead of queues, and the viewer's input sent back. docs/screen-native.md says how.
+[workspace]
+members = ["core", "cli"]
+resolver = "2"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "Elastic-2.0"
+publish = false
+
+# Small and fast: one codegen unit, whole-program optimization, no symbols. The binary aborts on a panic; the Node
+# addon builds with `--profile addon`, which unwinds, so a panic there becomes a JavaScript error instead of ending
+# the host.
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.addon]
+inherits = "release"
+panic = "unwind"

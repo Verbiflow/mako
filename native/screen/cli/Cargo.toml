@@ -1,0 +1,13 @@
+[package]
+name = "mako-screen-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "mako-screen"
+path = "src/main.rs"
+
+[dependencies]
+mako-screen = { path = "../core" }
