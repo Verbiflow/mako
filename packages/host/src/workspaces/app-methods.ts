@@ -2,7 +2,7 @@ import type { AppKey } from "../contracts/thread-environments.js"
 import type { RemoteAppDemand, RemoteAppReply, RemoteAppSnapshot } from "../contracts/remote-app.js"
 import type { MethodTable } from "../base/methods.js"
 import type { DeskApp } from "./environment-tools.js"
-import { AppOutputKeySchema, type AppActionOutcome, type AppMark, type AppOutputChunk, type AppOutputCursor, type AppProbeView, type AppSamplingDemand, type AppSamplingReply, type RoomView, type ThreadAppView } from "../contracts/thread-app.js"
+import { AppOutputKeySchema, type AppActionOutcome, type AppMark, type AppOutputChunk, type AppOutputCursor, type AppProbeView, type AppSamplingDemand, type AppSamplingReply, type RoomView, type SharedPort, type ThreadAppView } from "../contracts/thread-app.js"
 import { hostClient } from "../base/host-client.js"
 import type { ProjectAppSetup } from "../contracts/project-app.js"
 import type { ThreadAppSampler } from "./app-sampler.js"
@@ -49,6 +49,8 @@ export function declareThreadAppMethods(methods: MethodTable, apps: DeskApp | un
     sampler?.wanted(hostClient())
     return desk().room()
   })
+  // What the person's other devices may open here: every port this device's Threads serve on (`port-tunnel.ts`).
+  methods.handle("mako:shared-ports", (): Promise<SharedPort[]> => desk().shared())
   methods.handle("mako:thread-app-stop-apps", (apps: string[]): Promise<void> => desk().stopApps(apps))
   methods.handle("mako:project-app-setup", (cwd: string): Promise<ProjectAppSetup> => desk().setup(cwd))
 }
