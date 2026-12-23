@@ -181,12 +181,13 @@ function flipLive(index: number) {
 }
 
 /**
- * `count` Threads in turn starting work and finishing it, `count` live conversations' turns starting and ending, and
- * `count` Threads' files growing, and a search typed `count` times, on the rail mounted in `grouping` (or the `only`
- * kind), mounting it first unless it's `mounted` already: the time each kind took, in
- * all, for a profiler to read across many.
+ * `count` Threads in turn starting work and finishing it, `count` live conversations' turns starting and ending,
+ * `count` Threads' files growing (each a Thread at rest, so each climbs the list), `count` files of Threads already at
+ * work growing again (`busy`: the mid-turn conversations' rows, as a Fin writes its transcript many times a minute),
+ * and a search typed `count` times, on the rail mounted in `grouping` (or the `only` kind), mounting it first unless
+ * it's `mounted` already: the time each kind took, in all, for a profiler to read across many.
  */
-async function burst(grouping: string, count: number, only?: "marks" | "live" | "grows" | "search", mounted = false) {
+async function burst(grouping: string, count: number, only?: "marks" | "live" | "grows" | "busy" | "search", mounted = false) {
   if (!mounted) await measure(grouping)
   // Each change waits out its frames, as the desk's do, so what the rail does after a commit is counted too. Its wall
   // time runs to the page laid out again: the commit, its effects, and the style and layout it leaves.
@@ -211,13 +212,18 @@ async function burst(grouping: string, count: number, only?: "marks" | "live" | 
   }))
   const live = only && only !== "live" ? undefined : await time(each((n) => flipLive(n % Math.max(summaries.length, 1))))
   const grows = only && only !== "grows" ? undefined : await time(each((n) => flushSync(() => grow(pick(n)))))
+  // Each mid-turn conversation's row has grown once before the run, as it had while its turn began.
+  const working = liveRefs.filter((_, index) => summaries[index]!.session.status === "running")
+  if (working.length && (!only || only === "busy")) for (const ref of working) flushSync(() => grow(ref))
+  await frames()
+  const busy = !working.length || (only && only !== "busy") ? undefined : await time(each((n) => flushSync(() => grow(working[n % working.length]!))))
   // A search typed a keystroke at a time and closed, `count` times over.
   flushSync(() => setRailSearching(true))
   const search = only && only !== "search" ? undefined : await time(Array.from({ length: count * SEARCH.length }, (_, n) => () => {
     railSearchStore.set({ query: SEARCH.slice(0, (n % SEARCH.length) + 1) })
   }))
   flushSync(() => setRailSearching(false))
-  return { marks, live, grows, search }
+  return { marks, live, grows, busy, search }
 }
 
 Reflect.set(window, "railScale", { measure, burst })
