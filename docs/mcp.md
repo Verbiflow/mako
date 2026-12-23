@@ -100,6 +100,13 @@ the hop added 21 ms and 9 ms of CPU to a call; answered from the lease, 2 ms
 and 0.8 ms (`npm run bench:mcp-proxy -- --leases 800`, which also times the
 stdio path and a grant's stdio start).
 
+A lease lasts a day (`LEASE_TTL_MS`), and a launch can run longer. Once a
+need's lease has expired, the broker's answer to that need stays "expired", so
+`GrantedSecrets.lend` lends the next day's lease under a correlation of its own
+(`~day<n>` after the grant's). A host started since walks to the current one.
+A revoke or a replaced value still ends the launch's lease, and a record whose
+own expiry has passed isn't lent again.
+
 A stdio server runs once per Thread on purpose: each harness session, or each
 grant Mako starts one for, gets its own process in that Thread's checkout.
 Running one copy for every Thread was tried (#2769) and removed. It saved
