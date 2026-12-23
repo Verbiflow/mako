@@ -46,6 +46,19 @@ const HELD_LIMIT = 64
 /** How long a kept lease answers before the broker is asked again, so a value isn't held in memory for good. */
 const HELD_MS = 5 * 60_000
 
+/**
+ * How many days' leases a need walks past to find its current one: a host that started since only knows the first. An
+ * ended lease's answer is kept a week (`RETIRE_MS`), so a walk never needs more than about eight.
+ */
+const DAYS_WALK = 16
+/** Needs whose current lease isn't their first day's, kept for: one a launch's value, so a few at a time. */
+const DAYS_LIMIT = 1024
+
+/** A need's correlation on its `day`th lease: the first keeps the one it was asked with. */
+function dayCorrelation(correlationId: string, day: number): string {
+  return day === 0 ? correlationId : `${correlationId}~day${day}`
+}
+
 /** A lease lent, the record it lent, and the borrowing state it was lent over (`LocalBorrowing.stamp`). */
 interface Held {
   stamp: string
@@ -60,6 +73,8 @@ export class GrantedSecrets implements Secrets {
   #seeded: Promise<void> | undefined
   /** By need: kind, name, borrower and `correlationId`. */
   readonly #held = new Map<string, Held>()
+  /** By need as `#held`: which day's lease it's on, when past its first (`dayCorrelation`). */
+  readonly #days = new Map<string, number>()
 
   /** `more`: the sources of any other broker sharing `folder` (the device's checkouts), so either answers what the other asks. */
   constructor(inner: Secrets, folder?: string, more: Partial<Record<Kind, SourceFn>> = {}) {
@@ -122,7 +137,20 @@ export class GrantedSecrets implements Secrets {
     if (held && held.stamp === stamp && now - held.at < HELD_MS && held.lease.expiresAt > now)
       return { lease: structuredClone(held.lease), record: { ...held.record } }
     this.#held.delete(key)
-    const lent = await this.#lend(kind, name, borrower, why, correlationId)
+    // A lease lasts a day (`LEASE_TTL_MS`) and a launch can go on longer. Once one expires, its need's answer stays
+    // "expired" for good, so the next day's is lent under a correlation of its own; a revoke or a replaced value still
+    // refuses, and a record whose own time has passed isn't lent again.
+    let day = this.#days.get(key) ?? 0
+    let lent = await this.#lend(kind, name, borrower, why, dayCorrelation(correlationId, day))
+    while ("refusal" in lent && lent.refusal.refused === "expired" && day < DAYS_WALK && !(await this.#lapsed(kind, name))) {
+      day += 1
+      lent = await this.#lend(kind, name, borrower, why, dayCorrelation(correlationId, day))
+    }
+    if ("lease" in lent && day > 0) {
+      this.#days.delete(key)
+      if (this.#days.size >= DAYS_LIMIT) for (const oldest of this.#days.keys()) { this.#days.delete(oldest); break }
+      this.#days.set(key, day)
+    }
     if ("lease" in lent) {
       for (const [each, kept] of this.#held) if (now - kept.at >= HELD_MS || this.#held.size >= HELD_LIMIT) this.#held.delete(each)
       // The stamp read before the borrow: a change since, its own included, makes the next one ask again.
@@ -148,6 +176,12 @@ export class GrantedSecrets implements Secrets {
       return { refusal: { refused: "unavailable", reason: "changed" } }
     }
     return { lease: answer.lease, record }
+  }
+
+  /** Whether a saved record's own expiry has passed: its grant lapsed with it, and no new day's lease is lent. */
+  async #lapsed(kind: SecretKind, name: string): Promise<boolean> {
+    const listed = (await this.#inner.list(kind).catch((): SecretListing[] => [])).find((record) => record.name === name)
+    return !listed || (!!listed.expiresAt && Date.parse(listed.expiresAt) <= Date.now())
   }
 
   /** Every grant of a record's earlier versions ends, revoked by the person who replaced or deleted it. */
