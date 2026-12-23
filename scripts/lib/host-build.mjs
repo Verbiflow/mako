@@ -120,6 +120,12 @@ function staleDependencies(root) {
  */
 export async function buildHost(root) {
   const began = performance.now()
+  // A checkout that never built the host, a fresh clone, has nothing yet to transpile beside: one `tsgo -b` builds it
+  // and every package it references, as `npm run build` would, and edits after it take the quick path.
+  if (modified(join(root, "packages", "host", "tsconfig.tsbuildinfo")) < 0) {
+    await tsgo(root, ["-b", join("packages", "host")])
+    return { packages: [...HOST_DEPENDENCIES, "host"], files: 0, ms: Math.round(performance.now() - began) }
+  }
   const stale = staleDependencies(root)
   for (const name of stale) await tsgo(root, ["-b", join("packages", name)])
   const changed = sources(join(root, "packages", "host", "src")).filter((file) => modified(file) > modified(hostOutput(root, file)))

@@ -4,8 +4,6 @@ import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join, sep } from "node:path"
 import { z } from "zod"
-import { appDataFor } from "@mako/host/base/host-environment"
-import { runtimeLocation } from "@mako/host/transport/service"
 import { buildHost, hostBundler } from "./lib/host-build.mjs"
 import { CHECKOUT, devHostEnv, startDevHost } from "./lib/dev-host.mjs"
 import { removeScratch } from "./lib/scratch-processes.mjs"
@@ -49,9 +47,13 @@ assert.equal(inherited.ANTHROPIC_API_KEY, undefined)
 assert.equal(inherited.HOME, paths.home)
 assert.ok(inherited.MAKO_SECRET_KEY_FILE.startsWith(paths.data + sep))
 
+// Built before the host's own modules are imported, so a fresh clone has them.
+await buildHost(CHECKOUT)
+const { appDataFor } = await import("@mako/host/base/host-environment")
+const { runtimeLocation } = await import("@mako/host/transport/service")
+
 const started = []
 try {
-  await buildHost(CHECKOUT)
   const bundler = await hostBundler(CHECKOUT, join(CHECKOUT, "dist-electron", "dev-hosts", "test-a"))
   await bundler.rebuild()
   const [a, b] = await Promise.all([

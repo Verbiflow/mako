@@ -3,7 +3,6 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
-import { ownProfileChromiumFlags } from "@mako/control-runtime/chromium-flags"
 
 /** A Chromium to open the desk in: `CHROMIUM_EXECUTABLE`, else Chrome where it's installed. */
 function chromium() {
@@ -20,6 +19,8 @@ function chromium() {
  * the desk usable, not only its HTML served. Chromium runs on a profile of its own, removed after.
  */
 export async function deskDrawn(url, { timeoutMs = 120_000 } = {}) {
+  // Imported here, not above: a fresh checkout has no build of it until the desk it waits for has built the host.
+  const { ownProfileChromiumFlags } = await import("@mako/control-runtime/chromium-flags")
   const profile = mkdtempSync(join(tmpdir(), "mako-desk-drawn-"))
   const browser = spawn(chromium(), ["--headless", "--disable-gpu", `--user-data-dir=${profile}`, ...ownProfileChromiumFlags(), "--remote-debugging-port=0", "about:blank"], { stdio: "ignore" })
   const gone = new Promise((resolve) => browser.once("exit", resolve))
