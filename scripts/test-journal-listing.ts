@@ -17,6 +17,8 @@ import { journalStamp } from "@mako/host/conversations/journal-files"
  * one, and whatever the listers left out read there. Kept between starts, a journal whose files haven't changed is taken
  * from the last start's listing without being opened; one written since, or a listing another build kept, is read again.
  */
+/** The listings a start keeps (`journal-listings.v8`): the build that kept them and each journal's stamp and listing. */
+const KeptFile = z.object({ build: z.string(), journals: z.array(z.tuple([z.string(), z.string(), z.unknown()])) })
 const root = mkdtempSync(join(tmpdir(), "mako-journal-listing-"))
 const journals = join(root, "conversations")
 const id = (n: number) => `00000000-0000-4000-9000-${n.toString(16).padStart(12, "0")}`
@@ -68,7 +70,7 @@ try {
   }
   const keptFile = async () => {
     await settled()
-    return z.object({ build: z.string(), journals: z.array(z.tuple([z.string(), z.string(), z.unknown()])) }).parse(deserialize(readFileSync(kept.file)))
+    return KeptFile.parse(deserialize(readFileSync(kept.file)))
   }
   const first = await keptFile()
   assert.equal(first.journals.length, 90, "every journal read is kept, and the one that couldn't be read isn't")
