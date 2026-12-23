@@ -107,7 +107,8 @@ function copyName(harness: string, nativeId: string): string {
 
 /** A copy's first line, read without reading the rest; null when there's none or it isn't one. */
 export async function readCopyHeader(file: string): Promise<CopyHeader | null> {
-  const lines = createInterface({ input: createReadStream(file, { end: 64 * 1024 }), crlfDelay: Infinity })
+  const input = createReadStream(file, { end: 64 * 1024 })
+  const lines = createInterface({ input, crlfDelay: Infinity })
   try {
     for await (const line of lines) {
       const parsed = CopyHeaderSchema.safeParse(JSON.parse(line))
@@ -117,7 +118,10 @@ export async function readCopyHeader(file: string): Promise<CopyHeader | null> {
   } catch {
     return null
   } finally {
+    // Closing the lines only pauses the file under them: a copy longer than its first line stayed open, one more each
+    // look at it (413 in a day's sync daemon on one Mac).
     lines.close()
+    input.destroy()
   }
 }
 
