@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http"
 import { LineAssembler } from "@mako/sessions"
 import type { WindowCapturer } from "./appshots.js"
-import type { UpdateState } from "../contracts/automations-usage-updates.js"
+import type { UpdateState } from "../contracts/update-state.js"
 import {
   DESKTOP_CALLS,
   DESKTOP_LINE_LIMIT,

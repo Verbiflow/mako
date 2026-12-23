@@ -1,7 +1,8 @@
-import { mkdirSync, readFileSync } from "node:fs"
+import { readFileSync } from "node:fs"
+import { mkdir } from "node:fs/promises"
 import { dirname } from "node:path"
 import { z } from "zod"
-import { writeFileAtomicallySync } from "@mako/lazy/atomic-file"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { PRIOR_COST, type FinCost } from "./fin-capacity.js"
 
 /** One reading of a working Fin's processes: the cores they used over the reading's window and the memory they hold. */
@@ -49,6 +50,8 @@ export class FinCostModel {
   readonly #file: string | undefined
   #harnesses = new Map<string, HarnessCost>()
   #dirty = false
+  /** The write under way, which a save asked for meanwhile follows once it's done. */
+  #saving: Promise<void> | undefined
 
   constructor(file?: string) {
     this.#file = file
@@ -129,12 +132,33 @@ export class FinCostModel {
     return [...this.#harnesses.values()].some((held) => held.light >= TRUSTED_AFTER / 2)
   }
 
-  /** Writes what changed since the last save; nothing without a file. */
-  save(): void {
-    if (!this.#file || !this.#dirty) return
-    mkdirSync(dirname(this.#file), { recursive: true })
-    writeFileAtomicallySync(this.#file, `${JSON.stringify({ version: 2, harnesses: Object.fromEntries(this.#harnesses) })}\n`)
+  /**
+   * Writes what changed since the last save, off the host's thread; nothing without a file. One write at a time, and
+   * a save asked for during it writes once more after: written in place on each of the engine's looks, one write held
+   * the host's loop for 12 s while its disk was busy with a load run's journals.
+   */
+  save(): Promise<void> {
+    const file = this.#file
+    if (!file || !this.#dirty) return this.#saving ?? Promise.resolve()
+    if (this.#saving) return this.#saving.then(() => this.save())
     this.#dirty = false
+    const text = `${JSON.stringify({ version: 2, harnesses: Object.fromEntries(this.#harnesses) })}\n`
+    const saving = this.#write(file, text).finally(() => {
+      if (this.#saving === saving) this.#saving = undefined
+    })
+    this.#saving = saving
+    return saving
+  }
+
+  async #write(file: string, text: string): Promise<void> {
+    try {
+      await mkdir(dirname(file), { recursive: true })
+      await writeFileAtomically(file, text)
+    } catch (error) {
+      // Unwritten: the next save writes it.
+      this.#dirty = true
+      throw error
+    }
   }
 }
 

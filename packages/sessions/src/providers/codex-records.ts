@@ -99,7 +99,9 @@ interface CodexCallUsage extends HarnessTokens {
  * - `compacted`: a compaction boundary, where its record is.
  * - `compaction-named`: what Codex says of that compaction a few records on:
  *   the item that names it, and its estimate of the context after it.
- * - `turn`: Codex started or ended a turn.
+ * - `turn`: Codex started or ended a turn; one that ended having run code
+ *   cells says so (`cells`), since a command they left running is drawn back
+ *   among them when Codex writes it, even after the turn.
  * - `usage`: one model call's tokens.
  * - `settings`: the turn's model and options.
  * - `rolled-back`: Codex dropped this many of the thread's latest turns.
@@ -115,7 +117,7 @@ export type CodexRead =
   | { kind: "marker"; marker: TranscriptEvent; at?: string }
   | { kind: "compacted"; compaction: Compaction; at?: string }
   | { kind: "compaction-named"; source?: string; tokensAfter?: number }
-  | { kind: "turn"; started: boolean; turnId?: string; at?: string; carry?: CodexCarry }
+  | { kind: "turn"; started: boolean; turnId?: string; at?: string; carry?: CodexCarry; cells?: true }
   | { kind: "usage"; usage: CodexCallUsage; at?: string }
   | { kind: "settings"; model?: string; settings: SessionSettings; cwd?: string; at?: string }
   | { kind: "rolled-back"; turns: number }
@@ -804,7 +806,52 @@ function remember(set: Set<string>, value: string): void {
   if (set.size > MAX_CALLS) set.delete(set.values().next().value!)
 }
 
-/** What `CodexRecords` knew before a turn's first line, which a reader begun there needs. */
+/**
+ * A list that only grows, kept in sealed chunks: what a carry takes of it is those chunks themselves, so a carry
+ * at every reply of a long turn costs the chunks' count, not the list's length.
+ */
+class Chunks<T> {
+  private sealed: T[][] = []
+  private tail: T[] = []
+
+  constructor(carried: readonly (readonly T[])[] = []) {
+    const last = carried.at(-1)
+    this.sealed = carried.slice(0, last && last.length < CHUNK ? -1 : undefined).map((chunk) => [...chunk])
+    if (last && last.length < CHUNK) this.tail = [...last]
+  }
+
+  push(value: T): void {
+    this.tail.push(value)
+    if (this.tail.length < CHUNK) return
+    this.sealed.push(this.tail)
+    this.tail = []
+  }
+
+  get size(): number {
+    return this.sealed.length * CHUNK + this.tail.length
+  }
+
+  /** The list as chunks a carry can hold: the sealed ones shared, the last copied. */
+  get value(): T[][] {
+    return this.tail.length ? [...this.sealed, this.tail.slice()] : this.sealed.slice()
+  }
+
+  *[Symbol.iterator](): Iterator<T> {
+    for (const chunk of this.sealed) yield* chunk
+    yield* this.tail
+  }
+}
+const CHUNK = 256
+
+/** Lines that can open a reply, where a reader can begin inside a turn. */
+const POINT_KINDS = new Set<CodexRolloutEvent["kind"]>(["user_response", "assistant_response", "reasoning_response", "function_call_response", "event", "review", "plan", "item_call", "generated_image", "compacted"])
+
+/**
+ * What `CodexRecords` knew before a line a reader can begin at, which one begun there needs: a turn's first line,
+ * or (with `turn`) a reply's first line inside a turn. Besides what the reader goes on from, what a later line could
+ * still reach back to, which makes one begun there ask for a whole read: calls still waiting for their output
+ * (`pending`), typed items waiting for their call (`stash`), and plans a revision would redraw (`plans`).
+ */
 export const CodexCarrySchema = z.lazy(() => z.object({
   started: z.boolean(),
   contextTokens: z.number().optional(),
@@ -814,8 +861,26 @@ export const CodexCarrySchema = z.lazy(() => z.object({
   compaction: z.enum(["record", "event"]).optional(),
   reviewEcho: z.string().optional(),
   reviewing: z.boolean().optional(),
+  pending: z.array(z.string()).optional(),
+  stash: z.array(z.string()).optional(),
+  plans: z.array(z.string()).optional(),
+  turn: CodexTurnCarrySchema.optional(),
 }))
 type CodexCarry = z.infer<typeof CodexCarrySchema>
+
+/**
+ * The open turn, for a reader begun inside it: its id and prompt, the code cells it ran (id and start, null when
+ * the record didn't say), which a background command written later is drawn back after, every call it drew, whose
+ * typed item would redraw a call that reader never saw, and its typed items still waiting for their call, which its
+ * end draws among its cells.
+ */
+const CodexTurnCarrySchema = z.lazy(() => z.object({
+  id: z.string().optional(),
+  prompt: z.string().optional(),
+  calls: z.array(z.array(z.string())),
+  waiting: z.array(z.string()).optional(),
+  cells: z.array(z.array(z.tuple([z.string(), z.number().nullable()]))).optional(),
+}))
 
 export class CodexRecords {
   /** Every call drawn, by id, for the typed item that may follow it. */
@@ -865,9 +930,21 @@ export class CodexRecords {
   private synthetic = 0
   /** Begun at a turn knowing what came before it: content before any prompt is where the rollout put it. */
   private readonly placed: boolean
+  /** Every call the open turn drew, and the cells it ran, as a reader begun inside it is told them. */
+  private turnCalls = new Chunks<string>()
+  private turnCells = new Chunks<[string, number | null]>()
+  /**
+   * What the reader before this one held where this one began, which a line here can't reach without a whole
+   * read: the calls it drew in the turn it began inside, calls waiting for their output, typed items waiting for
+   * their call, and plans drawn.
+   */
+  private readonly held: { calls: Set<string>; pending: Set<string>; stash: Set<string>; waiting: Set<string>; plans: Set<string> }
+  /** What this reader knew before the line it read last, when one could begin at that line inside its turn. */
+  private before: CodexCarry | undefined
 
   constructor(carry?: CodexCarry) {
     this.placed = carry !== undefined
+    this.held = { calls: new Set(), pending: new Set(carry?.pending), stash: new Set(carry?.stash), waiting: new Set(carry?.turn?.waiting), plans: new Set(carry?.plans) }
     if (!carry) return
     this.started = carry.started
     this.contextTokens = carry.contextTokens
@@ -877,10 +954,31 @@ export class CodexRecords {
     this.compaction = carry.compaction
     this.reviewEcho = carry.reviewEcho
     this.reviewing = carry.reviewing ?? false
+    for (const plan of this.held.plans) this.plans.add(plan)
+    const turn = carry.turn
+    if (!turn) return
+    this.turnOpen = true
+    this.turnId = turn.id
+    this.prompt = turn.prompt
+    this.turnCalls = new Chunks(turn.calls)
+    this.turnCells = new Chunks(turn.cells)
+    this.held.calls = new Set(this.turnCalls)
+    if (turn.id === undefined) return
+    remember(this.turnsSeen, turn.id)
+    if (turn.cells) this.cellTurns.set(turn.id, [...this.turnCells].map(([id, at]) => ({ id, at: at ?? Number.NaN })))
   }
 
-  /** What this reader knows now that one begun here would need. */
-  private carry(): CodexCarry {
+  /**
+   * What this reader knew before the line it read last, when a reader can begin at that line inside the open turn
+   * (`beginsHere`); undefined at other lines. What a line after it could still reach back to is in the carry, and a
+   * reader begun there asks for a whole read when one does.
+   */
+  get point(): CodexCarry | undefined {
+    return this.before
+  }
+
+  /** What this reader knows now that one begun here would need; inside the open turn, with what that turn holds. */
+  private carry(inside = false): CodexCarry {
     const carry: CodexCarry = { started: this.started, synthetic: this.synthetic }
     if (this.contextTokens !== undefined) carry.contextTokens = this.contextTokens
     if (this.cwd !== undefined) carry.cwd = this.cwd
@@ -888,11 +986,34 @@ export class CodexRecords {
     if (this.compaction !== undefined) carry.compaction = this.compaction
     if (this.reviewEcho !== undefined) carry.reviewEcho = this.reviewEcho
     if (this.reviewing) carry.reviewing = true
+    const pending = [...this.held.pending, ...this.pending.keys()]
+    if (pending.length) carry.pending = pending
+    const stash = [...new Set([...this.held.stash, ...this.items.keys()])]
+    if (stash.length) carry.stash = stash
+    if (this.plans.size) carry.plans = [...this.plans]
+    if (inside) {
+      carry.turn = { calls: this.turnCalls.value }
+      if (this.turnId !== undefined) carry.turn.id = this.turnId
+      if (this.prompt !== undefined) carry.turn.prompt = this.prompt
+      if (this.turnId !== undefined && this.cellTurns.has(this.turnId)) carry.turn.cells = this.turnCells.value
+      const waiting = [...this.held.waiting, ...[...this.items.values()].flatMap((item) => item.turnId !== undefined && item.turnId === this.turnId ? [item.callId] : [])]
+      if (waiting.length) carry.turn.waiting = waiting
+    }
     return carry
+  }
+
+  /**
+   * Whether a reader can begin at `event`, a line inside the open turn: one that can open a reply, read where no
+   * cell runs and no compaction this line would go on naming is open.
+   */
+  private beginsHere(event: CodexRolloutEvent): boolean {
+    if (!this.turnOpen || event.turn || !POINT_KINDS.has(event.kind) || this.cells.size || this.turnCalls.size >= MAX_CALLS) return false
+    return !this.open || !this.names(event)
   }
 
   /** One rollout line. */
   line(raw: string, place?: LinePlace): CodexRead[] {
+    this.before = undefined
     const root = parseLine(raw)
     if (root) return this.record(root)
     const sample = unparsedLine(raw, place)
@@ -901,6 +1022,7 @@ export class CodexRecords {
 
   /** One rollout record, parsed. */
   record(root: JsonObject): CodexRead[] {
+    this.before = undefined
     const event = parseCodexRecord(root)
     return event ? this.read(event) : []
   }
@@ -913,20 +1035,30 @@ export class CodexRecords {
   private read(event: CodexRolloutEvent): CodexRead[] {
     const out: CodexRead[] = []
     const carry = event.turn === "started" ? this.carry() : undefined
+    this.before = this.beginsHere(event) ? this.carry(true) : undefined
     const previousAt = this.lastAt
     const inTurn = this.turnOpen
     if (event.at) this.lastAt = event.at
     if (this.open && !this.names(event)) this.open = undefined
     if (event.turn) {
+      const ending = event.turn === "ended" ? (event.turnId ?? this.turnId) : undefined
       this.turnOpen = event.turn === "started"
       if (event.turn === "started") {
         this.turnId = event.turnId
+        this.turnCalls = new Chunks()
+        // A turn run again under its id keeps the cells it ran, as `cellTurns` does.
+        this.turnCells = new Chunks([(this.cellTurns.get(event.turnId ?? "") ?? []).map((run): [string, number | null] => [run.id, Number.isNaN(run.at) ? null : run.at])])
         if (this.placed && event.turnId) remember(this.turnsSeen, event.turnId)
       }
-      // What waited for a call when its turn ran a cell was the cell's: no call comes once the turn has ended.
-      else for (const item of this.items.values()) if (item.turnId && this.cellTurns.has(item.turnId) && item.turnId === (event.turnId ?? this.turnId)) this.cellItem(out, item)
+      // What waited for a call when its turn ran a cell was the cell's: no call comes once the turn has ended. The
+      // reader before this one holds what waited before it began.
+      else {
+        if (this.held.waiting.size && ending !== undefined && this.cellTurns.has(ending)) out.push({ kind: "unplaced" })
+        this.held.waiting.clear()
+        for (const item of this.items.values()) if (item.turnId && this.cellTurns.has(item.turnId) && item.turnId === ending) this.cellItem(out, item)
+      }
       this.prompt = undefined
-      out.push({ kind: "turn", started: this.turnOpen, ...event.turnId && { turnId: event.turnId }, ...event.at && { at: event.at }, ...carry && { carry } })
+      out.push({ kind: "turn", started: this.turnOpen, ...event.turnId && { turnId: event.turnId }, ...event.at && { at: event.at }, ...carry && { carry }, ...ending !== undefined && this.cellTurns.has(ending) && { cells: true as const } })
     }
     switch (event.kind) {
       // The thread's folder is where it started; each turn's own record says where that turn ran.
@@ -936,6 +1068,7 @@ export class CodexRecords {
         // Codex drops the latest turns whole, as its own history does.
         if (!event.turns) return out
         this.pending.clear()
+        this.held.pending.clear()
         this.cells.clear()
         this.compaction = undefined
         this.open = undefined
@@ -988,7 +1121,11 @@ export class CodexRecords {
             this.cellTurns.set(this.turnId, (runs = []))
             if (this.cellTurns.size > MAX_CALLS) this.cellTurns.delete(this.cellTurns.keys().next().value!)
           }
-          if (event.callId && runs.length < MAX_CALLS) runs.push({ id: event.callId, at: event.at === undefined ? Number.NaN : Date.parse(event.at) })
+          if (event.callId && runs.length < MAX_CALLS) {
+            const at = event.at === undefined ? Number.NaN : Date.parse(event.at)
+            runs.push({ id: event.callId, at })
+            this.turnCells.push([event.callId, Number.isNaN(at) ? null : at])
+          }
         }
         return out
       case "tool_item":
@@ -1003,6 +1140,11 @@ export class CodexRecords {
             made.details = event.details
             out.push(this.drawn(made, "tool-update", event.at))
           }
+          return out
+        }
+        // A call the reader before this one drew, or one of a turn begun before this reader, which only it could place.
+        if (this.held.calls.has(event.callId) || (this.placed && !this.cells.size && event.turnId !== undefined && !this.turnsSeen.has(event.turnId))) {
+          out.push({ kind: "unplaced" })
           return out
         }
         // A call that outlived its cell (a long `app_check` the cell yielded on) is the cell's, drawn back where it started.
@@ -1020,7 +1162,8 @@ export class CodexRecords {
         this.output(out, event)
         return out
       case "event":
-        // Codex ends a stopped turn without finishing the calls it stopped.
+        // Codex ends a stopped turn without finishing the calls it stopped, the reader before this one's too.
+        if (event.aborted && this.held.pending.size) out.push({ kind: "unplaced" })
         if (event.aborted)
           for (const call of this.pending.values()) {
             if (call.status !== "pending") continue
@@ -1041,6 +1184,8 @@ export class CodexRecords {
       case "plan": {
         const card = proposedPlanBlock(event.id, event.text)
         if (!card) return out
+        // A revision of a plan the reader before this one drew redraws its card there.
+        if (this.held.plans.has(event.id)) out.push({ kind: "unplaced" })
         if (!this.plans.has(event.id)) this.compaction = undefined
         this.plans.add(event.id)
         out.push(this.update({ kind: "proposed-plan", id: card.id, text: card.text, status: "proposed", replace: true, ...card.truncated && { truncated: true } }, event.at))
@@ -1087,6 +1232,7 @@ export class CodexRecords {
     }
     this.compaction = source
     this.pending.clear()
+    this.held.pending.clear()
     const compaction: Compaction = {}
     if (this.contextTokens) compaction.tokensBefore = this.contextTokens
     if (summary) compaction.summary = summary.length > 32 * 1024 ? `${summary.slice(0, 32 * 1024)}\n… [${summary.length - 32 * 1024} more characters]` : summary
@@ -1129,6 +1275,7 @@ export class CodexRecords {
 
   private marker(out: CodexRead[], event: TranscriptEvent, at: string | undefined): void {
     this.pending.clear()
+    this.held.pending.clear()
     out.push({ kind: "marker", marker: event, ...at && { at } })
   }
 
@@ -1148,6 +1295,8 @@ export class CodexRecords {
     this.track(call)
     if (event.callId) this.pending.set(call.id, call)
     const item = event.callId ? this.items.get(event.callId) : undefined
+    // A typed item the reader before this one held for this call.
+    if (!item && event.callId && this.held.stash.has(event.callId)) out.push({ kind: "unplaced" })
     if (item) {
       this.items.delete(item.callId)
       this.apply(call, item)
@@ -1181,8 +1330,9 @@ export class CodexRecords {
       return
     }
     const turn = event.turnId
-    // Only a reading of the whole rollout knows what a turn begun before this reader ran, and where its content is.
-    if (!this.reviewing && turn !== undefined && this.placed && !this.turnsSeen.has(turn)) {
+    // Only a reading of the whole rollout knows what a turn begun before this reader ran, and where its content is,
+    // and the calls the reader before this one drew; an item that names no turn could be any of them.
+    if (this.held.calls.has(event.callId) || (!this.reviewing && this.placed && (turn === undefined || !this.turnsSeen.has(turn)))) {
       out.push({ kind: "unplaced" })
       return
     }
@@ -1282,6 +1432,7 @@ export class CodexRecords {
 
   private track(call: Call): Call {
     this.calls.set(call.id, call)
+    if (this.turnCalls.size < MAX_CALLS) this.turnCalls.push(call.id)
     if (this.calls.size > MAX_CALLS) this.calls.delete(this.calls.keys().next().value!)
     return call
   }

@@ -658,7 +658,11 @@ function toolBlock(update: Extract<LiveUpdate, { kind: "tool" | "tool-update" }>
  * item arrives later. Push-based so a gigabyte session streams through
  * without ever being held.
  */
-/** What a rollout's translator knew at a turn's start (`TurnPoint.state`). */
+/**
+ * What a rollout's translator knew before a line a decode can start again from (`TurnPoint.state`): a turn's first
+ * line, or a line inside a turn that opens a reply. A Fin's rollout is one long turn, so the second kind is what lets
+ * a decode of one continue from near its end; what a later line could still reach back to is in `records`.
+ */
 const CodexTurnStateSchema = z.lazy(() => z.object({ records: CodexCarrySchema, model: z.string().optional() }))
 
 /**
@@ -806,6 +810,8 @@ function translator(after?: string, state?: TurnState): CodexTranslator {
         const { place } = read
         const cell = place && marks.get(place.mark)
         if (place && cell && read.update.kind === "tool") placeAt(cell, place.started, read.update)
+        // A call drawn back after a cell this decode never saw: the decode before it holds that cell's mark.
+        else if (place && carried) needsReset = true
         else content(read.update, read.at)
         return
       }
@@ -816,6 +822,12 @@ function translator(after?: string, state?: TurnState): CodexTranslator {
         if (read.started) {
           turnStarts.push(sink.position)
           if (read.carry) sink.turn({ records: read.carry, ...model !== undefined && { model } })
+        } else if (read.cells) {
+          // A command the turn's cells left running is drawn back among them when Codex writes it, even after the
+          // turn, before every point inside the turn: only the turn's start stays one. Noting its first message
+          // as changed, which it isn't, is how the sink lets go of the points after it.
+          const first = sink.entries[turnStarts.at(-1) ?? 0]
+          if (first) sink.edited(first)
         }
         return
       case "settings":
@@ -870,10 +882,32 @@ function translator(after?: string, state?: TurnState): CodexTranslator {
     }
   }
 
+  /** Whether `read` begins a message of its own: what a line inside a turn must open to be a point a decode starts from. */
+  const opens = (read: CodexRead): boolean => {
+    switch (read.kind) {
+      case "update": {
+        if (read.place) return false
+        const { update } = read
+        if (update.kind === "user" || update.kind === "provider-turn") return true
+        if (update.kind === "text") return !assistant || (Boolean(update.id) && assistant.id !== update.id)
+        if (update.kind === "proposed-plan" && plans.has(update.id)) return false
+        return !assistant && ["thinking", "attachment", "tool", "proposed-plan"].includes(update.kind)
+      }
+      case "marker":
+      case "compacted":
+        return true
+      default:
+        return false
+    }
+  }
+
   return {
     push: (raw, place) => {
       sink.reading(lineRecord(place))
-      for (const read of records.line(raw, place)) apply(read)
+      const reads = records.line(raw, place)
+      const inside = records.point
+      if (inside && reads[0] && opens(reads[0])) sink.turn({ records: inside, ...model !== undefined && { model } })
+      for (const read of reads) apply(read)
     },
     snapshot: () => sink.snapshot(),
     done: () => {

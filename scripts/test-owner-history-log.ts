@@ -268,7 +268,8 @@ test("an owner proof miss keeps its own correlation after routine head suppressi
   assert.ok(!JSON.stringify(f.lines).includes(first.prefix.token))
 })
 
-for (const pressure of ["foreground", "memory"] as const)
+// Another copy's captures push out a copy's views; a window's leave them (`COPY_VIEWS`).
+for (const pressure of ["copy", "memory"] as const)
   test(`a fresh owner can certify an unchanged span after ${pressure} pressure without reopening an expired cursor`, async t => {
     const f = fixture(t)
     const first = await f.read({ ...head, prefix: true })
@@ -287,7 +288,7 @@ for (const pressure of ["foreground", "memory"] as const)
       f.view.revision++
       f.view.blocks = before.blocks.with(-1, { type: "text", text: String(i) })
       advancePrefix(before, f.view, before.blocks.length - 1)
-      if (pressure === "foreground" && i < 4) f.reader.capture({ ...f.view })
+      if (pressure === "copy" && i < 4) f.reader.capture({ ...f.view }, undefined, undefined, true)
     }
     const expired = { kind: "earlier", passive: "peer", token, before: { blocks: 85, base: 0 } } as const
     await assert.rejects(f.read(expired), { message: HISTORY_VIEW_EXPIRED })
@@ -329,7 +330,7 @@ for (const [event, why] of [
   for (let i = 0; i < 4; i++) {
     revise()
     if (event === "mark limit") await host.run(() => f.read({ ...head, prefix: true }))
-    else f.reader.capture({ ...f.view })
+    else f.reader.capture({ ...f.view }, undefined, undefined, true)
   }
   await assert.rejects(f.read({ kind: "earlier", token: first.prefix.token, before: { blocks: 85, base: 0 } }),
     { message: HISTORY_VIEW_EXPIRED })

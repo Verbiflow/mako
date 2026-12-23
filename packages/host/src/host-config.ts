@@ -1,5 +1,5 @@
 import { basename, dirname, resolve } from "node:path"
-import { devHostBuild } from "./base/dev-host-build.js"
+import { DEV_HOST_BUILD_ENV } from "./base/dev-host-build.js"
 import { processHostEnvironment, type HostEnvironment } from "./base/host-environment.js"
 import { onWindows } from "./base/platform.js"
 import type { KeptPipe } from "./base/kept-pipe.js"
@@ -43,8 +43,11 @@ export interface HostConfig {
    * every client, for its whole life.
    */
   fixtureDesk: boolean
-  /** A development host's compiled build, by content, and the renderer it was started for. */
-  development: { build: string; devServerUrl: string | null } | undefined
+  /**
+   * A development host's compiled build, by content, when its launcher handed it over (`DEV_HOST_BUILD_ENV`), and the
+   * renderer it was started for. Without one the host hashes its build once it answers (`devHostBuildLater`).
+   */
+  development: { build: string | undefined; devServerUrl: string | null } | undefined
   /** Every Git process is logged (`MAKO_GIT_TRACE=1`), not only the slow ones. */
   gitTrace?: boolean
   /**
@@ -93,7 +96,7 @@ export function processHostConfig(env: NodeJS.ProcessEnv = process.env): HostCon
     desktopExecutable: process.versions.electron ? executable : undefined,
     fixtureDesk,
     development: environment.development
-      ? { build: devHostBuild(environment.appRoot), devServerUrl: env.VITE_DEV_SERVER_URL ?? null }
+      ? { build: env[DEV_HOST_BUILD_ENV] || undefined, devServerUrl: env.VITE_DEV_SERVER_URL ?? null }
       : undefined,
     gitTrace: env.MAKO_GIT_TRACE === "1",
     launchProfile: env.MAKO_LAUNCH_PROFILE === "1",

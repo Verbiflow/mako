@@ -719,6 +719,15 @@ diffs-container {
     background-color: var(--fill-selected);
   }
 
+  /* The transcript find bar's matches (`transcript-find.tsx`), and the one it stepped to, as a browser's find lights them. */
+  ::highlight(mako-find) {
+    background-color: color-mix(in oklab, var(--caution) 35%, transparent);
+  }
+  ::highlight(mako-find-current) {
+    background-color: var(--caution);
+    color: var(--background);
+  }
+
   /*
    * No drawn scrollbars. Styling ::-webkit-scrollbar forces Chromium to
    * paint always-visible custom bars; leaving it alone hands scrolling back

@@ -719,10 +719,14 @@ test("an Apex's row waits on its Fin's ask that's the person's, saying what it s
   const fin = ThreadIdSchema.parse("00000000-0000-4000-8000-00000000f1f1")
   const asks = finAsking({ fin, name: "push-wording", line: "Which tone? Plain or friendly?", ask: { kind: "report", id: "report:1", options: [{ label: "Plain" }, { label: "x".repeat(120) }, ...Array.from({ length: 6 }, (_, index) => ({ label: `more ${index}` }))], recommended: 7 }, more: 2 })
   assert.deepEqual(asks?.asking, { fin, name: "push-wording", ask: "report:1", options: ["Plain", `${"x".repeat(79)}…`, "more 0", "more 1", "more 2", "more 3"], more: 2 }, "six options at most, each clipped, and a recommendation past them dropped")
+  const allowedAsked: string[] = []
   const withheld = conversationShown({ session: { id: "apex", status: "ready" }, working: undefined,
-    waitingOn: () => undefined, asking: () => asks, allowedFins: new Set() })
+    waitingOn: () => undefined, asking: () => asks, finAllowed: (asker) => (allowedAsked.push(asker), false) })
   assert.equal(withheld.asking, undefined)
   assert.equal(withheld.waitingOn, undefined, "a private Fin's question stays off its parent's account row")
+  assert.deepEqual([...allowedAsked], [fin], "whether a Fin may be shown is asked of the Fin asking")
+  conversationShown({ session: { id: "apex", status: "running" }, working: "running", waitingOn: () => undefined, asking: () => undefined, finAllowed: (asker) => (allowedAsked.push(asker), true) })
+  assert.deepEqual([...allowedAsked], [fin], "and of nothing when no Fin asks: the publication behind it isn't read for every batch")
   const working = conversationShown({ session: { id: "apex", status: "running" }, working: "running", waitingOn: () => undefined, background: 2, asking: () => asks })
   assert.deepEqual({ state: working.state, waitingOn: working.waitingOn, waitingFor: working.waitingFor, under: working.asking?.under, background: working.background }, { state: "waiting", waitingOn: "push-wording: Which tone? Plain or friendly?", waitingFor: "question", under: "working", background: undefined })
   assert.equal(conversationShown({ session: { id: "apex", status: "ready" }, working: undefined, waitingOn: () => undefined, asking: () => asks }).asking?.under, "idle", "an Apex at rest under it rests")

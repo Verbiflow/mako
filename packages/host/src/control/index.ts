@@ -55,6 +55,7 @@ import { NATIVE_SCREENS_ADDON } from "../base/screen-native.js"
 import { trackProviderPid, untrackProviderPid } from "../base/provider-children.js"
 import { CuaEmbedded, cuaDriverExecutable, driverExecutable } from "./cua-embedded.js"
 import { CuaDriverVersions } from "./cua-driver-version.js"
+import { settleShippedDriver } from "./shipped-driver.js"
 import { MAKO_BUNDLE_ID, desktopLaunchEnvironment } from "../application/index.js"
 import { computerPermissions } from "./computer-permissions.js"
 import { desktopGrantContext, desktopPermissions, desktopPermissionsPending, grantDesktopPermissions, revokeDesktopPermissions, type DesktopGrantContext } from "./desktop-grants.js"
@@ -212,9 +213,18 @@ export function openControl(
   const driverVersions = new CuaDriverVersions()
   const browserIcons = new BrowserIcons()
   const installedBrowsers = new InstalledBrowsers()
-  const ensureLocalControl = () => cua.ensure(join(environment.dataRoot, "computer-use", "cua"), MAKO_BUNDLE_ID)
+  // The driver this build ships is selected before this host starts one, so the first daemon after an update is it.
+  const shippedDriver = settleShippedDriver(environment).catch((error: Error) =>
+    hostWarn("computer", "the shipped driver couldn't be settled; the selected one stays", { reason: error.message }))
+  const ensureLocalControl = async () => {
+    await shippedDriver
+    return cua.ensure(join(environment.dataRoot, "computer-use", "cua"), MAKO_BUNDLE_ID)
+  }
   const driver = new DriverBroker({
-    socket: async () => (driverExecutable() ? ensureLocalControl() : null),
+    socket: async () => {
+      await shippedDriver
+      return driverExecutable() ? ensureLocalControl() : null
+    },
     // The daemon this host started: its process's end, which ends its calls in flight.
     daemon: () => cua.address(),
     // A bare name `launch_app` is given on Windows: an installed app's, or a program the host's trusted lookup finds.
