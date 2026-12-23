@@ -7,6 +7,7 @@ import { historyTurns, releaseEntries } from "@/state/transcript-residency"
 import { promptAuthors } from "@/state/person-prompts"
 import { projectAcp } from "@/state/live-projection"
 import { replaceAcpConversation } from "@/state/acp-state"
+import { letGoLive } from "@/state/live-door"
 import { subscribeThreadCache, sweepThreadResidency } from "@/state/thread-viewing"
 import { liveToolFinished } from "@mako/sessions/live-content"
 import { ContentWeights, residencyPlan, type ResidencyBudget } from "@mako/host/contracts/residency"
@@ -129,11 +130,12 @@ export function watchLiveResidency(budget = WINDOW_MEMORY, conversationBytes = C
     }
     const evicted = new Set(residencyPlan(candidates, budget).evict)
     for (const key of evicted) unloadLive(key)
-    // A conversation only listed, just now or long since, keeps its requests' states but not their words.
+    // A conversation only listed, just now or long since, keeps its requests' states but not their words: the window
+    // lets those go on its own, with no word from the host (`letGoLive`).
     for (const conversation of Object.values(acpStore.get().conversations)) {
       if (conversation.kind !== "live" || conversation.hydrated || !conversation.requests) continue
       const requests = listedRequests(conversation.requests)
-      if (requests !== conversation.requests) replaceAcpConversation(conversation.key, { ...conversation, requests })
+      if (requests !== conversation.requests) letGoLive(conversation.key, () => replaceAcpConversation(conversation.key, { ...conversation, requests }))
     }
     // Whole inactive conversations go first. If their removal was insufficient, or one conversation holds more than
     // its own share, release finished cold turns inside the conversations the panes still read.
