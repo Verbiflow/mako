@@ -33,6 +33,10 @@ interface Job {
   needs: readonly JobDemand[]
   runsWhileHeld: boolean
   timer: NodeJS.Timeout | undefined
+  /** One run asked for besides the interval (`soon`). */
+  soon: NodeJS.Timeout | undefined
+  /** Asked for while a run was going: one more once it ends. */
+  again: boolean
   running: boolean
 }
 
@@ -83,6 +87,8 @@ export class HostJobs {
       needs,
       runsWhileHeld: options.runsWhileHeld ?? false,
       timer: undefined,
+      soon: undefined,
+      again: false,
       running: false,
     }
     this.jobs.set(name, job)
@@ -90,8 +96,27 @@ export class HostJobs {
     return () => {
       if (this.jobs.get(name) !== job) return
       clearTimeout(job.timer)
+      clearTimeout(job.soon)
       this.jobs.delete(name)
     }
+  }
+
+  /**
+   * Runs `name` once more in `afterMs`, besides its interval: for a job that knows when its work is next due (an
+   * automation's slot), so that work needn't wait for the interval to come round. A later call replaces an earlier one's
+   * wait; one that comes while the job runs runs it again once that run ends. A job that's paused, or gone, does nothing.
+   */
+  soon(name: string, afterMs: number): void {
+    const job = this.jobs.get(name)
+    if (!job || this.stopped || job.state.paused) return
+    clearTimeout(job.soon)
+    job.soon = setTimeout(() => {
+      job.soon = undefined
+      if (this.stopped || job.state.paused || this.jobs.get(name) !== job) return
+      if (job.running) job.again = true
+      else this.due(job)
+    }, Math.max(0, afterMs))
+    job.soon.unref()
   }
 
   /** A demand jobs can need, off until set on. */
@@ -123,7 +148,10 @@ export class HostJobs {
 
   stop(): void {
     this.stopped = true
-    for (const job of this.jobs.values()) clearTimeout(job.timer)
+    for (const job of this.jobs.values()) {
+      clearTimeout(job.timer)
+      clearTimeout(job.soon)
+    }
   }
 
   /** Schedules a job that's needed and isn't scheduled yet, or unschedules one that isn't needed. */
@@ -132,7 +160,9 @@ export class HostJobs {
     job.state.paused = !needed
     if (!needed) {
       clearTimeout(job.timer)
+      clearTimeout(job.soon)
       job.timer = undefined
+      job.soon = undefined
     } else if (!job.timer && !this.stopped) {
       this.schedule(job, job.firstAfterMs)
     }
@@ -143,15 +173,20 @@ export class HostJobs {
       if (this.stopped) return
       this.schedule(job, job.state.everyMs)
       if (job.running) return
-      if (job.runsWhileHeld || !this.foreground?.busy) return void this.run(job)
-      // Due while a person waits on the foreground: it runs once nothing holds it.
-      job.running = true
-      void this.foreground.idle().then(() => {
-        job.running = false
-        if (!this.stopped) void this.run(job)
-      })
+      this.due(job)
     }, afterMs * (0.9 + Math.random() * 0.2))
     job.timer.unref()
+  }
+
+  /** A run that came due, by its interval or `soon`: now, or once nothing holds the foreground. */
+  private due(job: Job): void {
+    if (job.runsWhileHeld || !this.foreground?.busy) return void this.run(job)
+    // Due while a person waits on the foreground: it runs once nothing holds it.
+    job.running = true
+    void this.foreground.idle().then(() => {
+      job.running = false
+      if (!this.stopped) void this.run(job)
+    })
   }
 
   private async run(job: Job): Promise<void> {
@@ -166,6 +201,10 @@ export class HostJobs {
       hostWarn("jobs", `${job.state.name} failed`, { error: job.state.lastError })
     } finally {
       job.running = false
+    }
+    if (job.again && !this.stopped && !job.state.paused) {
+      job.again = false
+      this.due(job)
     }
   }
 }
