@@ -1,5 +1,6 @@
-import { PerformanceObserver, performance } from "node:perf_hooks"
+import { PerformanceObserver, constants, performance } from "node:perf_hooks"
 import { getHeapStatistics } from "node:v8"
+import { z } from "zod"
 
 /**
  * The shares of the heap limit at which the host says it's under pressure:
@@ -114,6 +115,23 @@ export function afterCollections(everyMs: number, run: () => void, now: () => nu
     if (at - last < everyMs) return
     last = at
     run()
+  })
+  observer.observe({ entryTypes: ["gc"] })
+  return () => observer.disconnect()
+}
+
+/** What a `gc` performance entry says of its collection: its kind, of `perf_hooks.constants`. */
+const CollectionSchema = z.lazy(() => z.object({ kind: z.number() }))
+
+/**
+ * Runs `run` with what the heap holds after each full collection (a mark-compact): what is live then, not the garbage
+ * a reading after any collection counts beside it. The host's heap read 550 to 1,270 MB in an hour with what its
+ * conversations held flat, and nothing said how much of that was live. Returns the stop.
+ */
+export function afterFullCollections(run: (used: number) => void): () => void {
+  const observer = new PerformanceObserver((list) => {
+    if (list.getEntries().some((entry) => CollectionSchema.safeParse("detail" in entry ? entry.detail : undefined).data?.kind === constants.NODE_PERFORMANCE_GC_MAJOR))
+      run(getHeapStatistics().used_heap_size)
   })
   observer.observe({ entryTypes: ["gc"] })
   return () => observer.disconnect()

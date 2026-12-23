@@ -7,7 +7,7 @@ import { join } from "node:path"
 import { readPower } from "./base/power.js"
 import { hostLog, hostWarn, logsRoot } from "./base/host-log.js"
 import { SyncAreas, syncArea } from "./base/sync-areas.js"
-import { HeapWatch, afterCollections, readHeap } from "./base/heap-watch.js"
+import { HeapWatch, afterCollections, afterFullCollections, readHeap } from "./base/heap-watch.js"
 import { NativeUnknown } from "./base/native-unknown.js"
 import { ViewHints } from "./workspaces/index.js"
 import { keptOutputsIn } from "@mako/sessions"
@@ -326,6 +326,10 @@ export function openSessions({ methods, views, records, unknown, streams, catalo
   // The heap, watched so a host filling up says who with while it still can: an out-of-memory report has no
   // JavaScript stack. The line names what memory holds and who read it in; the whole readout goes beside the log.
   const mb = (bytes: number | undefined) => Math.round((bytes ?? 0) / 1_048_576)
+  // What the heap held after the last full collection: what is live, where a reading after any collection counts garbage too.
+  let live: number | undefined
+  const stopLiveWatch = afterFullCollections((used) => { live = used })
+  shell.stopping.signal.addEventListener("abort", stopLiveWatch, { once: true })
   const heap = new HeapWatch(readHeap, (change, level, reading) => {
     const memory = late.conversations?.live.residency().memory
     const fields = {
@@ -344,7 +348,7 @@ export function openSessions({ methods, views, records, unknown, streams, catalo
     // what the rest of the process is made of: the heap's room beside what it uses, memory outside it, and the workers.
     const memory = late.conversations?.live.residency().memory
     void (shell.owner.workers?.counts() ?? Promise.resolve([])).then((workers) => hostLog("memory", "the heap", {
-      usedMB: mb(reading.used), committedMB: mb(reading.committed), limitMB: mb(reading.limit), rssMB: mb(reading.rss), externalMB: mb(reading.external),
+      usedMB: mb(reading.used), liveMB: mb(live), committedMB: mb(reading.committed), limitMB: mb(reading.limit), rssMB: mb(reading.rss), externalMB: mb(reading.external),
       conversations: memory?.loaded ?? 0, conversationMB: mb(memory?.bytes), pinnedMB: mb(memory?.pinnedBytes),
       workers: workers.reduce((sum, each) => sum + each.count, 0), workerMB: mb(workers.reduce((sum, each) => sum + (each.heapBytes ?? 0), 0)),
       workersBy: workers.slice(0, 8).map((each) => `${each.by}${each.count > 1 ? `x${each.count}` : ""}=${mb(each.heapBytes)}`).join(", "),
