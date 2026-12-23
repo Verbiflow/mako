@@ -17,7 +17,8 @@ import { GrantedSecrets } from "@mako/host/base/secret-grants"
  *   npx tsx scripts/bench-secret-leases.ts [-- --launches 300] [--values 2] [--minutes 20] [--days 9]
  */
 const { values: options } = parseArgs({ options: { launches: { type: "string", default: "300" }, values: { type: "string", default: "2" }, minutes: { type: "string", default: "20" }, days: { type: "string", default: "9" } } })
-const count = (value: string | undefined) => z.coerce.number().int().positive().parse(value)
+const Count = z.coerce.number().int().positive()
+const count = (value: string | undefined) => Count.parse(value)
 const launches = count(options.launches), perLaunch = count(options.values), minutes = count(options.minutes), days = count(options.days)
 const DAY = 24 * 60 * 60_000
 const root = await realpath(await mkdtemp(join(tmpdir(), "mako-bench-secret-leases-")))
@@ -28,9 +29,12 @@ Date.now = () => now
 
 interface Reading { bytes: number; live: number; ended: number }
 
+/** `state.json` as far as its leases, and whether each has ended. */
+const StateLeases = z.looseObject({ state: z.looseObject({ leases: z.record(z.string(), z.looseObject({ ended: z.unknown().optional() })) }) })
+
 async function reading(folder: string): Promise<Reading> {
   const path = join(folder, "state.json")
-  const leases = Object.values(z.looseObject({ state: z.looseObject({ leases: z.record(z.string(), z.looseObject({ ended: z.unknown().optional() })) }) }).parse(JSON.parse(await readFile(path, "utf8"))).state.leases)
+  const leases = Object.values(StateLeases.parse(JSON.parse(await readFile(path, "utf8"))).state.leases)
   return { bytes: (await stat(path)).size, live: leases.filter((held) => held.ended === undefined).length, ended: leases.filter((held) => held.ended !== undefined).length }
 }
 
@@ -65,7 +69,7 @@ const kb = (bytes: number) => `${(bytes / 1024).toFixed(1)} KB`
 console.log(`${launches} launches a day, ${perLaunch} values each, each ${minutes} min, over ${days} days`)
 const kept = await simulate(false)
 const released = await simulate(true)
-for (const [label, at] of [["after one day", 0], [`after ${days} days`, days - 1]] as const) {
+for (const [label, at] of days > 1 ? [["after one day", 0], [`after ${days} days`, days - 1]] as const : [["after one day", 0]] as const) {
   const before = kept[at]!, after = released[at]!
   console.log(`${label}: kept ${kb(before.bytes)} (${before.live} live, ${before.ended} ended); released ${kb(after.bytes)} (${after.live} live, ${after.ended} ended)`)
 }

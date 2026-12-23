@@ -140,7 +140,11 @@ export class McpProxy {
   async #release(grant: string, conversationId: string): Promise<void> {
     const prefix = `${grantCorrelation(grant)}:`
     for (const list of new Set([this.#deps.list, this.#deps.threadList?.(conversationId)]))
-      await list?.release?.(conversationId, prefix).catch((error: unknown) => hostLog("tools", "a closed grant's leases weren't released", { problem: errorMessage({ error }).slice(0, 200) }))
+      try {
+        await list?.release?.(conversationId, prefix)
+      } catch (error) {
+        hostLog("tools", "a closed grant's leases weren't released", { problem: errorMessage({ error }).slice(0, 200) })
+      }
   }
 
   /** A grant's values, lent under its lease; released again if it closed while they were lent, so none outlives it. */
