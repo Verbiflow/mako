@@ -53,7 +53,7 @@ import { deskUrlPolicy } from "@mako/host/control/desk-policy"
 import { guardDeskNavigation } from "./desk-browser-navigation.js"
 import { previewHost } from "./preview-host.js"
 import { installDevEval } from "./dev-eval.js"
-import { AppshotShortcutHolder } from "./appshot-shortcut-electron.js"
+import type { AppshotShortcutHolder } from "./appshot-shortcut-electron.js"
 import type { MenuBar } from "./menu-bar.js"
 import { LifecycleStateSchema } from "@mako/host/contracts/app-lifecycle"
 import type { AppshotFeedbackWindows } from "./appshot-feedback-electron.js"
@@ -180,7 +180,10 @@ const appshotFeedback = () => feedbackWindows ??= import("./appshot-feedback-ele
   const window = lastWindow()
   if (window) surfaceWindow(window)
 }))
-const appshotShortcut = new AppshotShortcutHolder(
+// Loaded when a window first asks for the shortcut, as it loads: its checks and the system's shortcuts it reads with
+// (64 KB with their contracts) stay off the path to the first window.
+let shortcutHolder: Promise<AppshotShortcutHolder> | undefined
+const appshotShortcut = () => shortcutHolder ??= import("./appshot-shortcut-electron.js").then(({ AppshotShortcutHolder }) => new AppshotShortcutHolder(
   (front) => {
     const window = lastWindow()
     if (!window || window.isDestroyed() || window.webContents.isLoadingMainFrame()) {
@@ -197,7 +200,7 @@ const appshotShortcut = new AppshotShortcutHolder(
     onHint: (hint) => void appshotFeedback().then(windows => windows.hint(hint)),
     store: join(uiRoot, "appshot-shortcut.json"),
   },
-)
+))
 
 /**
  * Which desk windows are wholly covered (`window-cover-electron.ts`), from the Mac helper the host's sleep watch is: a
@@ -464,7 +467,7 @@ const clientAnswers: ClientAnswers<IpcMainInvokeEvent> = {
     const window = BrowserWindow.fromWebContents(event.sender)
     if (window) surfaceWindow(window)
   },
-  "mako:appshot-shortcut": (_event, shortcut) => appshotShortcut.set(role === "desktop" ? shortcut : null),
+  "mako:appshot-shortcut": async (_event, shortcut) => (await appshotShortcut()).set(role === "desktop" ? shortcut : null),
   "mako:appshot-feedback": async (_event, feedback) => { (await appshotFeedback()).show(feedback) },
   // The person pressed Try now on a lost link: no reload, the client's own reconnect, now; it settles with that try.
   "mako:reconnect-host": (event) => clients.get(event.sender.id)?.reconnectNow(),
@@ -1109,7 +1112,7 @@ app.on("before-quit", (event) => {
   }
   menuBar?.dispose()
   desktopNotifier.dispose()
-  appshotShortcut.dispose()
+  void shortcutHolder?.then((holder) => holder.dispose())
   void feedbackWindows?.then(windows => windows.dispose())
   secretKeys?.dispose()
   updates?.dispose()

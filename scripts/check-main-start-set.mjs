@@ -64,8 +64,11 @@ for (const file of kept)
  * brought the store and `@mako/protocol/borrow` (the grants and leases it seals records to, with its records) into the
  * start, 125 KB main never ran; those errors and a key's id are `secret-basics.ts` now, and the data key loads the store
  * with import() at a rotation (main had reached 918,016 bytes, past 917,000, with a command's awake limit).
+ * 734,000 and 122 files: the Appshot shortcut's holder, its checks and the system shortcuts it reads (64 KB) load with
+ * import() when a window first asks for the shortcut, and `launch-steps.ts` times each step of the launch (main had
+ * reached 795,344 bytes and 126 files with it).
  */
-const BUDGET = { files: 125, bytes: 794_000 }
+const BUDGET = { files: 122, bytes: 734_000 }
 const bytes = [...parent.keys()].reduce((total, file) => total + (inputs[file]?.bytes ?? 0), 0)
 const over = parent.size > BUDGET.files || bytes > BUDGET.bytes
 if (over)
