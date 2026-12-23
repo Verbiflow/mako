@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, powerMonitor, protocol, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebPreferences } from "electron"
+import { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, powerMonitor, protocol, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebPreferences } from "electron"
 import { WindowShutdown } from "@mako/host/application/window-shutdown"
 import { createHash, randomUUID } from "node:crypto"
 import { cp, mkdir, access, lstat, mkdtemp, realpath, rename, rm, stat } from "node:fs/promises"
@@ -782,6 +782,8 @@ async function start() {
   }
   await app.whenReady()
   closeOnSignals()
+  // Before the first window writes this build's compiled scripts, and never waited on: they compile on this launch anyway.
+  if (!isDev) void retireOldDeskCode()
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: "Mako", submenu: [{ role: "about" }, { label: "Updates…", click: () => requestCommand("app.updates") }, { label: "Restart Mako", click: () => requestCommand("app.restart") }, { type: "separator" }, { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit" }] },
     { label: "File", submenu: [{ label: "Open Project…", accelerator: "CmdOrCtrl+O", click: () => requestCommand("workspace.open") }] },
@@ -941,6 +943,17 @@ async function start() {
   }
   await opening
   app.on("activate", () => { if (!personWindows().length) showMako() })
+}
+
+/** Lets go of the compiled code of earlier builds once this one first starts (`desk-code-cache.ts`). */
+async function retireOldDeskCode(): Promise<void> {
+  try {
+    const { retireOldDeskCode: retire } = await import("./desk-code-cache.js")
+    if (await retire(rendererBundle, uiRoot, () => session.defaultSession.clearCodeCaches({})) === "cleared")
+      hostLog("desktop", "old builds' compiled code let go")
+  } catch (error) {
+    hostWarn("desktop", "old builds' compiled code couldn't be let go", { error: error instanceof Error ? error.message : String(error) })
+  }
 }
 
 /** The agent views app: windows for the host that started it, while it's there, and nothing for a person. */
