@@ -457,6 +457,8 @@ export const STEPS = [
   [2, "tsx --tsconfig tsconfig.app.json scripts/test-grok-store.ts"],
   [11, "tsx scripts/test-harness-update-paths.ts"],
   [2, "tsx scripts/test-heap-watch.ts"],
+  // The host's worker census: each running worker counted by who started it, with its heap, for the memory line.
+  [1, "tsx scripts/test-worker-census.ts"],
   [1, "tsx scripts/test-host-idle.ts"],
   [2, "tsx scripts/test-host-inputs.ts"],
   [2, "tsx scripts/test-host-log.ts"],
@@ -468,6 +470,10 @@ export const STEPS = [
   [1, "tsx --tsconfig tsconfig.scripts.json scripts/test-internal-envelopes.ts"],
   [1, "tsx scripts/test-interrupted-turn.ts"],
   [6, "node scripts/test-isolated-host.mjs"],
+  // Throwaway hosts (`npm run dev:host`) run beside each other and the host their launcher runs under, sharing nothing.
+  [15, "node scripts/test-dev-host.mjs"],
+  // A fixture desk, a sandbox desk and a proof's profile leave the person's ~/.mako byte for byte as it was.
+  [15, "node scripts/test-person-stores.mjs"],
   [2, "tsx --tsconfig tsconfig.app.json scripts/test-journal-deltas.ts"],
   [1, "tsx --tsconfig tsconfig.scripts.json scripts/test-journal-header.ts"],
   [4, "tsx scripts/test-kept-resume.ts"],

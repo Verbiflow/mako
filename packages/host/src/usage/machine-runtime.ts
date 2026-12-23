@@ -26,6 +26,7 @@ import {
 } from "@mako/protocol"
 import { z } from "zod"
 import { errorMessage } from "../base/error-message.js"
+import { heavy } from "../base/heavy-packages.js"
 import { followHostLog, hostLog, hostWarn, type HostLogLine } from "../base/host-log.js"
 import { cpuBetween, describeCpu, describeThreads, sampleCpu, type CpuSample } from "./process-cpu.js"
 import { HostProfiler } from "./host-profile.js"
@@ -124,7 +125,7 @@ export type SessionPublishing = {
 }
 
 /** A stream's frames come as often as its acks; they change nothing the agent hears about. */
-const MEDIA_FRAMES: ReadonlySet<GatewayFrame["type"]> = new Set(["media-watch", "media-ack", "media-unwatch", "port-open", "ssh-open"])
+const MEDIA_FRAMES: ReadonlySet<GatewayFrame["type"]> = new Set(["media-watch", "media-ack", "media-unwatch", "port-open", "port-socket", "ssh-open"])
 
 /**
  * Host-wide readings about this machine's own harnesses and accounts. No client of a cloud Thread reads them (the
@@ -771,7 +772,7 @@ export class MachineRuntime {
       else if (frame.type !== "operation" && !MEDIA_FRAMES.has(frame.type)) this.#changed()
     }
     // A phone reaches this machine's Threads' apps and signed files through the same link, as it does a Mac's.
-    const ports = new PortRelay({ allowed: () => appPorts(this.#options.invoke), signedFiles: this.#options.signedFiles })
+    const ports = new PortRelay({ allowed: () => appPorts(this.#options.invoke), signedFiles: this.#options.signedFiles, webSockets: () => heavy.ws.load("a WebSocket from another device to a Thread's app") })
     serveHostThroughGateway(runtimeLink, { runtimeId: link.runtimeId, build: this.#options.build, threads, invoke: this.#options.invoke, carried: this.#carriedOperations, media: this.#media, ports, ssh: this.#ssh, onFrame, watch: (conversations, after, forms) => this.#options.sessions?.watch(runtimeLink, conversations, after, forms) }).then(
       (served) => {
         if (closed) return served.close()

@@ -174,8 +174,13 @@ const SCALES = {
   "person-wide": { ...PERSON, threads: 100, fins: [12, 10, 9, 8, 6, 5] },
   /** `person` in small, for changing what `--record` does; its first tree is past a tree's hourly limit on starts. */
   "tiny-person": { threads: 4, fins: [2, 1], files: [60, 60], apps: 3, running: 1, processes: 4, sessions: 20, olderSessions: 40, trees: [125, 5], journalsMb: [6, 1], scratch: 20 },
+  /**
+   * `person`'s conversations (its seeded Apexes, journals and catalog of 5,336 sessions) in a few small checkouts: what
+   * the host holds in memory comes from those, and the 108 worktrees take most of the ten minutes `person` takes to make.
+   */
+  "person-soak": { ...PERSON, threads: 6, fins: [3, 2, 2], files: [200, 300], apps: 12, running: 4, processes: 60 },
 } satisfies Record<string, WorldScale>
-const scale: WorldScale = z.enum(["today", "ci", "tiny", "person", "person-wide", "tiny-person"]).transform((name) => SCALES[name]).parse(values.scale)
+const scale: WorldScale = z.enum(["today", "ci", "tiny", "person", "person-wide", "tiny-person", "person-soak"]).transform((name) => SCALES[name]).parse(values.scale)
 const hostScript = resolve(values.host ?? join(import.meta.dirname, "../packages/host/dist/mako-host.js"))
 if (!["node", "helper"].includes(values.runtime)) throw new Error(`--runtime is node or helper, not ${values.runtime}`)
 const electronBinary = values.runtime === "helper" ? z.string().parse(createRequire(import.meta.url)("electron")) : undefined

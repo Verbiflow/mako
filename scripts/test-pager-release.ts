@@ -25,7 +25,7 @@ const gc: () => void = exposed
 const text = "x".repeat(4_000)
 const rows: Record<number, string> = {}
 let closed = 0
-const source: PagedRows = { read: (_table, row) => rows[row], close: () => { closed++ } }
+const source: PagedRows = { read: (_table, row) => rows[row], readRequest: () => undefined, close: () => { closed++ } }
 
 /** Collects until `done` says so, or gives up: finalization callbacks run after a collection, on a later turn. */
 async function settles(done: () => boolean): Promise<boolean> {

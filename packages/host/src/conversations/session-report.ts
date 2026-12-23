@@ -23,7 +23,7 @@ import type { Foreground } from "../base/foreground.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { ToolSteps } from "../contracts/tool-steps.js"
 import { encodeRuntimeEvent, type RuntimeEvent, type RuntimeEventChannel } from "../contracts/runtime-value.js"
-import { gatewayCompactLine, gatewayEventLine, historyChangedNotice, type DirectSink } from "../transport/index.js"
+import { directRosteredLine, gatewayCompactLine, gatewayEventLine, historyChangedNotice, type DirectSink } from "../transport/index.js"
 import type { OwnerReading } from "../contracts/sync-readings.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { archivedByKeys, liveArchiveKeys, threadArchiveKey } from "../contracts/thread-lifecycle.js"
@@ -1731,8 +1731,11 @@ export class SessionPublisher {
     const correlationId = event.trace
     const compact = gatewayCompactLine(event)
     const update: KeptUpdate = { n, event, text: line.text, ...(compact !== undefined && { compact }), ...(correlationId && { correlationId }) }
-    // Direct watchers get it whole and compact alike: the listener picks the form they read, as the gateway would.
-    if (this.#direct?.watches(conversation)) this.#direct.live(conversation, line.text, { n, ...(correlationId && { correlationId }), ...(compact !== undefined && { compact }) })
+    // Direct watchers get it in every form it has, its roster's too: the listener picks the newest they all read.
+    if (this.#direct?.watches(conversation)) {
+      const rostered = directRosteredLine(event)
+      this.#direct.live(conversation, line.text, { n, ...(correlationId && { correlationId }), ...(compact !== undefined && { compact }), ...(rostered !== undefined && { rostered }) })
+    }
     // Kept only for the gateway, which says on a new link what it got to (`watch`'s `after`).
     if (!this.#watching?.conversations.has(conversation)) return
     this.#keep(conversation, update)
@@ -1795,8 +1798,10 @@ export class SessionPublisher {
     this.#sawBatch(event.batch.id, event.batch.trace)
     if (!this.#watchedAnywhere(event.batch.id)) return
     const published = event.batch.control?.questions || event.batch.nativeAgents ? this.#publication?.() : undefined
-    const outgoing = published ? { type: event.type, batch: publishedWork(event.batch, published),
-      compact: event.compact && publishedWork(event.compact, published) } : event
+    const batch = published ? publishedWork(event.batch, published) : event.batch
+    const compact = published && event.compact ? publishedWork(event.compact, published) : event.compact
+    // A roster's change is read against the roster a reader holds, so it goes only where nothing of the batch was left out.
+    const outgoing = batch === event.batch && compact === event.compact ? event : { type: event.type, batch, compact }
     this.event("event", encodeRuntimeEvent(outgoing))
   }
 

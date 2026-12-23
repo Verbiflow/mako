@@ -184,7 +184,12 @@ starts again at the newest page.
 
 The store retains message text, plans and display markers. Original records, raw tool
 inputs and outputs, attachment bytes and source paths, queued requests, controls and
-routing proofs stay out of display pages. Reading an earlier page seeks to its saved
+routing proofs stay out of display pages. The reader asks for its pages with each call
+already as it keeps them (`lean`, `leanEntry`): what names it, its state and the images
+it made, without its input, output, effects or stream, which were 84% of a busy Thread's
+newest page (64 KB as 19 KB). It asks so except where it also asks what the page's calls
+wrote. An owner from before ignores the field and sends the calls whole, which the reader
+reduces itself, so the stored page is the same either way. Reading an earlier page seeks to its saved
 position without accumulating previous pages in memory. A reader keeps the newest
 page and up to 2,048 recent entry positions for detail reads. A single range answer
 fits within 16,777,216 UTF-16 code units and 65,536 entries. A larger refresh leaves

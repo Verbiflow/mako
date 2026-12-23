@@ -18,6 +18,7 @@ import { recordCutOff } from "./live-auto-continue.js"
 import type { LiveCheckpoints } from "./live-checkpoints.js"
 import { JournalWriteError } from "./live-journal.js"
 import { releaseExited } from "./live-launches.js"
+import { textStartsWith } from "./paged-entries.js"
 import type { LiveQuestions } from "./live-questions.js"
 import { activeBinding, atRest, revokeTools, type LiveAccess, type Resident } from "./live-runtime.js"
 import { observedDriverEvents } from "./live-stages.js"
@@ -60,7 +61,8 @@ function unheardFolded(request: LiveRequest, requests: readonly LiveRequest[]): 
 function compactionAskedAt({ control, requests }: LiveSnapshot): number | undefined {
   const asked: number[] = [
     ...(control?.actions ?? []).flatMap((action) => action.input.kind === "compact" ? [action.createdAt] : []),
-    ...requests.flatMap((request) => /^\/compact\b/.test(request.text) ? [request.dispatchedAt ?? request.createdAt ?? 0] : []),
+    // Read from each request's opening, which a paged request keeps: its whole text only where that's the command.
+    ...requests.flatMap((request) => textStartsWith(request, "/compact") && /^\/compact\b/.test(request.text) ? [request.dispatchedAt ?? request.createdAt ?? 0] : []),
   ]
   return asked.length ? Math.max(...asked) : undefined
 }

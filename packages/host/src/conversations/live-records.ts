@@ -69,6 +69,10 @@ const COLD_VIEWS = "cold history views"
 export const WARM_CHARS = 256 * 1024
 /** How long paging a conversation's entries holds the loop before letting other work run. */
 const PAGE_SLICE_MS = 4
+/** The newest requests, which a window and the next turns read, stay warm whatever they hold. */
+const WARM_REQUESTS = 16
+/** A request done with: what it says changes no more, and nothing reads its words but a window and its history. */
+const FINISHED_REQUESTS: ReadonlySet<LiveRequest["status"]> = new Set(["completed", "failed", "canceled", "interrupted", "uncertain"])
 /** How long a sweep lets conversations go before it leaves the thread to the rest of the host. */
 const UNLOAD_SLICE_MS = 8
 
@@ -855,8 +859,9 @@ export class LiveRecords {
 
   /**
    * `MAKO_PAGING_CHECK=1`: every entry the journal's rows hold is paged as
-   * soon as a commit wrote it, the turn running included, so a suite run
-   * with it reads every entry back from its row wherever it reads one.
+   * soon as a commit wrote it, the turn running included, and every finished
+   * request's words, so a suite run with it reads each back from its row
+   * wherever it reads one.
    */
   pageAllNow(resident: Resident): void {
     if (process.env.MAKO_PAGING_CHECK !== "1" || this.released.has(resident) || resident.journalSnapshot !== resident.snapshot) return
@@ -864,6 +869,8 @@ export class LiveRecords {
     // Every field but an entry's type and id is read back, however short.
     resident.journal.pageBlocks(blocks, 0, blocks.length, Infinity, 0)
     if (base) resident.journal.pageBase(base.entries, 0, base.entries.length, Infinity, 0)
+    const { requests } = resident.snapshot
+    resident.journal.pageRequests(requests, 0, requests.length, Infinity, (request) => FINISHED_REQUESTS.has(request.status), 0)
     this.hooks.paged?.(resident.snapshot.session.id)
   }
 
@@ -891,6 +898,8 @@ export class LiveRecords {
     const id = resident.snapshot.session.id
     let paged = false
     const journal = resident.journal
+    // What was read back since the last pass stays parsed no longer: a window reading now parses it again.
+    journal.forgetReads()
     const stamp = journal.writeStamp()
     const stable = () => resident.journalSnapshot === resident.snapshot && resident.journal === journal &&
       !resident.storageFault && !resident.updates.length && journal.holdsCommit(resident.snapshot) && stamp === journal.writeStamp()
@@ -923,6 +932,18 @@ export class LiveRecords {
         }
         await new Promise((resolve) => setImmediate(resolve))
       }
+    }
+    // A finished request's words are read back from its row: only while the last commit wrote every request as memory has it.
+    for (let at = 0; ;) {
+      if (!current() || !stable()) break
+      const { requests } = resident.snapshot
+      const end = requests.length - WARM_REQUESTS
+      while (at < end && (isPaged(requests[at]) || !FINISHED_REQUESTS.has(requests[at].status))) at++
+      if (at >= end) break
+      const reached = journal.pageRequests(requests, at, end, performance.now() + PAGE_SLICE_MS, (request) => FINISHED_REQUESTS.has(request.status))
+      paged ||= reached.changed
+      at = reached.at
+      await new Promise((resolve) => setImmediate(resolve))
     }
     // A commit, unload or other change can land at any yield, including
     // the one following the final replacement.

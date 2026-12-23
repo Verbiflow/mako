@@ -3585,6 +3585,7 @@ const inputs = {
           pack: z
             .object({ zstd: z.literal(1), base: z.string().optional() })
             .optional(),
+          lean: z.literal(true).optional(),
         }),
         z.object({
           kind: z.literal("earlier"),
@@ -3605,6 +3606,7 @@ const inputs = {
               })
             )
             .optional(),
+          lean: z.literal(true).optional(),
         }),
         z.object({
           kind: z.literal("range"),
@@ -6359,7 +6361,7 @@ export type HostMethodDomain =
   | "usage"
   | "workspaces"
 
-const domains = new Map<HostChannel, HostMethodDomain>([
+const domains = /* @__PURE__ */ new Map<HostChannel, HostMethodDomain>([
   ["mako:abort", "workspaces"],
   ["mako:access-adopt", "harnesses"],
   ["mako:access-choices", "harnesses"],
@@ -7072,8 +7074,10 @@ export function isHostChannel(name: string): name is HostChannel {
   return Object.hasOwn(inputs, name)
 }
 
+// Marked pure so a bundle that reads none of these drops the whole table: the call alone would keep it in the desk's
+// first script, which reaches this file only through a module that also holds the copy reader.
 export const hostChannels: readonly HostChannel[] =
-  Object.keys(inputs).filter(isHostChannel)
+  /* @__PURE__ */ Object.keys(inputs).filter(isHostChannel)
 
 /** A call's argument schema, built anew; a caller that parses often keeps it (`HostCallInputs`). */
 export function hostCallSchema<Channel extends HostChannel>(

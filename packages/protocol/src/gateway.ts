@@ -32,7 +32,8 @@ export type RuntimeLink = Link<GatewayFrame, RuntimeFrame> & {
   sendMedia(message: Uint8Array<ArrayBuffer>): void
   /**
    * Takes the gateway's binary media messages from now on: an SSH client's bytes (`ssh.ts`, link version 15 on), which
-   * the gateway sends only once the runtime said `ssh-opened`. Without a listener, one closes the link as text-only.
+   * the gateway sends only once the runtime said `ssh-opened`, and a phone's WebSocket messages to a port (`ports.ts`,
+   * version 44 on), only once the runtime sent its head. Without a listener, one closes the link as text-only.
    */
   receiveMedia?(listener: (message: Uint8Array) => void): void
 }

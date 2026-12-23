@@ -2,7 +2,7 @@ import { holdWords, type PriorityClass } from "../contracts/leases.js"
 import type { Git } from "@mako/git"
 import { lstat, readlink, stat } from "node:fs/promises"
 import { homedir } from "node:os"
-import { basename, join } from "node:path"
+import { basename, join, sep } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { inside, probeApp, probeText, type ProbeInput, type TraceRefresh } from "./app-probe.js"
 import { isServerId, type KeptServers, type RunningServer } from "./kept-servers.js"
@@ -31,6 +31,7 @@ import { KeyedAdmission } from "../base/keyed-admission.js"
 import { hostWarn } from "../base/host-log.js"
 import { errorMessage } from "../base/error-message.js"
 import { installCommand, installedDigests, installsDue, movableInstalls } from "./checkout-install.js"
+import { installKey, type FitResult, type SharedInstalls } from "./shared-installs.js"
 import { failedWords, type RecipeRefresh } from "./setup-runs.js"
 import { installStatus, settleHanded } from "./spare-install.js"
 import { recipeApprovalView, recipeProjectKey, unapprovedWords, type RecipeApprovals } from "./recipe-approvals.js"
@@ -86,6 +87,7 @@ import {
   writtenRecipe,
   type RecipeVersion,
   type WrittenRecipe,
+  type PrepareStep,
 } from "./thread-recipe.js"
 import { localWords } from "@mako/protocol/computer-words"
 
@@ -183,6 +185,8 @@ interface Deps {
     hasSecret?(name: string): boolean
   /** This device's broker for what worktrees take from their main checkouts; without it, one kept in memory. */
   borrowing?: Pick<CheckoutBorrowing, "bring">
+  /** This device's shared installs, which a worktree's linked install outputs reach; without them, the main checkout's. */
+  installs?: SharedInstalls
   /** Whose app it is, in words, such as `the Thread "Fix login"`, to name whose app was stopped to make room. */
   whose?(app: AppKey): string | undefined
   /** The Worktree Thread whose app it is, for the Room. */
@@ -566,6 +570,23 @@ export function environmentTools(deps: Deps): EnvironmentTools {
       if (spec.ready) run.ready = spec.ready
       return run
     }))
+  /** A checkout's linked step fitted to its shared install, one fit at a time per checkout and step; one that takes longer than a call waits answers `building` and goes on. */
+  const fitting = new Map<string, Promise<FitResult>>()
+  const fitShared = async (installs: SharedInstalls, checkout: string, step: PrepareStep, root: string): Promise<FitResult> => {
+    const id = `${checkout}\0${step.command}`
+    let work = fitting.get(id)
+    if (!work) {
+      work = installs.fit(git, checkout, step, [root]).finally(() => fitting.delete(id))
+      fitting.set(id, work)
+    }
+    let timer: NodeJS.Timeout | undefined
+    const waited = await Promise.race([work, new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), settleMs)
+    })]).finally(() => clearTimeout(timer))
+    if (waited) return waited
+    const key = await installKey(git, checkout, step)
+    return { kind: "building", key, log: installs.log(key) }
+  }
   /**
    * Runs the recipe's install and catch-up steps whose inputs changed; a
    * message when the checkout isn't ready yet, `shown` when the desk's view
@@ -603,9 +624,29 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     const earlier = await settled()
     if (earlier) return earlier
     const record = await deps.processes.prepared(checkout)
-    const due = await installsDue(git, checkout, steps, record.done)
+    const found = await installsDue(git, checkout, steps, record.done, deps.installs)
+    if (!found.length) return undefined
+    const root = await projectRoot(git, checkout)
+    const due: typeof found = []
+    for (const entry of found) {
+      if (!entry.step.link || !deps.installs || root === checkout) {
+        due.push(entry)
+        continue
+      }
+      // A linked step's outputs become the shared install of this checkout's own inputs; no install runs here.
+      const fit = await fitShared(deps.installs, checkout, entry.step, root)
+      if (fit.kind === "building")
+        return { shown: false, installing: true, message: `Installing this checkout's packages (${entry.step.command}) into the shared install for its ${entry.step.inputs.join(", ")}, which every checkout with the same inputs then links in milliseconds; it keeps going. Call again to wait for it. Its output so far is in ${fit.log}.` }
+      if (fit.kind === "linked" || fit.kind === "current") {
+        const current = await deps.processes.prepared(checkout)
+        await deps.processes.savePrepared(checkout, { ...current, done: { ...current.done, [entry.command]: entry.digest } })
+        continue
+      }
+      // Its own packages, or a shared install that couldn't be built: the step runs here, as it always did.
+      due.push(entry)
+    }
     if (!due.length) return undefined
-    // An install over the links would write into the main checkout's packages.
+    // An install over the links would write into the packages they reach.
     if (due.some(({ step }) => step.link)) await ownPackages(git, checkout, due.map(({ step }) => step))
     await deps.processes.savePrepared(checkout, { ...record, pending: Object.fromEntries(due.map((step) => [step.command, step.digest])) })
     const command = installCommand(due)
@@ -687,9 +728,14 @@ export function environmentTools(deps: Deps): EnvironmentTools {
   const packagesSummary = async (read: Read, checkout: string) => {
     if (read.kind !== "ready" || !read.recipe.prepare.some((step) => step.link)) return undefined
     const linked = await linkedEntries(git, checkout, read.recipe.prepare)
-    return linked.length
-      ? `${linked.join(", ")} link each entry to the main checkout's. Call app_own_packages before you install, add, remove or upgrade a dependency here; an install over the links writes into the main checkout.`
-      : "This checkout's own (installed or cloned here, or the main checkout); install as usual."
+    if (!linked.length) return "This checkout's own (installed or cloned here, or the main checkout); install as usual."
+    const { installs } = deps
+    const stale = installs ? (await Promise.all(read.recipe.prepare.filter((step) => step.link).map(async (step) => await installs.state(git, checkout, step) === "stale" ? [step] : []))).flat() : []
+    const reach = installs ? "the shared install of this checkout's lockfile, which other checkouts with the same lockfile use too" : "the main checkout's"
+    return [
+      `${linked.join(", ")} link each entry to ${reach}. Call app_own_packages before you install, add, remove or upgrade a dependency here; an install over the links writes into theirs.`,
+      stale.length ? `${stale.flatMap((step) => step.inputs).join(", ")} changed since they were linked; the next app_start or app_check links the install that matches.` : undefined,
+    ].filter(Boolean).join(" ")
   }
   const sharedSummary = async (read: Read, checkout: string) => {
     if (read.kind !== "ready") return undefined
@@ -701,10 +747,14 @@ export function environmentTools(deps: Deps): EnvironmentTools {
   const prepareSummary = async (recipe: Recipe, checkout: string) => {
     const { done, pending, by } = await deps.processes.prepared(checkout)
     const root = await projectRoot(git, checkout)
-    const linked = root === checkout ? [] : await linkedEntries(git, checkout, recipe.prepare)
+    const { installs } = deps
+    const linked = root === checkout || installs ? [] : await linkedEntries(git, checkout, recipe.prepare)
     const handed = by && (await installStatus(deps.processes, by))?.state.kind === "running" ? pending : undefined
     return Object.fromEntries(await Promise.all(recipe.prepare.map(async (step) => {
       if (handed?.[step.command] !== undefined) return [step.command, "installing now, in a run that started before this Thread took the checkout; a start waits for it"] as const
+      const shared = installs && step.link && root !== checkout ? await installs.state(git, checkout, step) : undefined
+      if (shared === "fits") return [step.command, "up to date"] as const
+      if (shared === "stale") return [step.command, "links the shared install of its inputs before the next start or check"] as const
       const digest = await inputsDigest(git, checkout, step.inputs)
       // As prepare() decides: linked packages need no install while the inputs match the main checkout's.
       const current = done[step.command] === digest || (step.link === true && linked.length > 0 && (await inputsDigest(git, root, step.inputs)) === digest)
@@ -728,18 +778,29 @@ export function environmentTools(deps: Deps): EnvironmentTools {
   const followLinks = async (current: Ready) => {
     const { app } = current.environment
     if (!deps.linkWrites) return
-    const reach = await linkReach(git, await projectRoot(git, current.checkout), current.recipe).catch(() => undefined)
-    if (reach) await deps.linkWrites.begin(app, reach)
+    // A step whose packages link into a shared install is followed there; the rest of what links, in the main checkout.
+    const { installs } = deps
+    const shared = installs ? (await Promise.all(current.recipe.prepare.filter((step) => step.link).map(async (step) => {
+      const held = await installs.held(git, current.checkout, step).catch(() => undefined)
+      const stamp = held?.kind === "shared" ? await installs.stamp(held.key) : undefined
+      return stamp ? [{ step, reach: { root: installs.folder(stamp.key), entries: stamp.entries.map((entry) => ({ entry, folder: true })) } }] : []
+    }))).flat() : []
+    const rest = { ...current.recipe, prepare: current.recipe.prepare.map((step) => shared.some((item) => item.step === step) ? { ...step, link: false } : step) }
+    const reach = await linkReach(git, await projectRoot(git, current.checkout), rest).catch(() => undefined)
+    if (reach || shared.length) await deps.linkWrites.begin(app, [...reach ? [reach] : [], ...shared.map((item) => item.reach)])
     else deps.linkWrites.end(app)
   }
+  /** Where linked writes landed, in words: a shared install the checkout's packages link to, or the main checkout. */
+  const writtenPlace = (root: string) => deps.installs && root.startsWith(`${deps.installs.root}${sep}`) ? "the shared install this checkout's packages link to" : "the main checkout"
   const writtenText = (paths: string[]) => (paths.length > 8 ? `${paths.slice(0, 8).join(", ")} and ${paths.length - 8} more` : paths.join(", "))
   const linkWritesSummary = async (app: AppKey, read: Read, checkout: string) => {
     if (read.kind !== "ready") return undefined
     const written = await deps.linkWrites?.written(app)
     if (!written || (!written.paths.length && !written.lost) || !(await appUp(app))) return undefined
-    if (!written.paths.length) return `Since this app came up, file events in the main checkout were lost (${written.root}), so whether anything wrote through the links isn't known.`
+    const place = writtenPlace(written.root)
+    if (!written.paths.length) return `Since this app came up, file events in ${place} were lost (${written.root}), so whether anything wrote through the links isn't known.`
     const here = written.root === checkout
-    return `Since this app came up, ${writtenText(written.paths)} changed in the main checkout (${written.root}), inside what worktrees link to${here ? "" : ", through this checkout's links or another's"}. That changes every linked Thread's copy. If this app or an agent here wrote it, set "link": false for that entry in the recipe${here ? "" : ", and make this checkout's own first: app_own_packages for install outputs, worktree_bring with the entry and no link for carry"}.`
+    return `Since this app came up, ${writtenText(written.paths)} changed in ${place} (${written.root}), inside what worktrees link to${here ? "" : ", through this checkout's links or another's"}. That changes every linked Thread's copy. If this app or an agent here wrote it, set "link": false for that entry in the recipe${here ? "" : ", and make this checkout's own first: app_own_packages for install outputs, worktree_bring with the entry and no link for carry"}.`
   }
   /**
    * A cloud start of a published version that passed no proof on a cloud machine, said before it runs: the same
@@ -1652,12 +1713,12 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     const written = await deps.linkWrites?.written(current.environment.app)
     if (!written) return undefined
     steps.push({ name: "links", passed: !written.paths.length && !written.lost })
-    if (!written.paths.length && written.lost) return `while it was proven, file events in the main checkout were lost (${written.root}), so Mako can't tell whether anything wrote through the links. recipe_publish again proves the draft afresh.`
+    if (!written.paths.length && written.lost) return `while it was proven, file events in ${writtenPlace(written.root)} were lost (${written.root}), so Mako can't tell whether anything wrote through the links. recipe_publish again proves the draft afresh.`
     if (!written.paths.length) return undefined
     const here = written.root === current.checkout
     return [
-      `while it was proven, ${writtenText(written.paths)} changed in the main checkout (${written.root}), inside what the recipe links${here ? " in a worktree" : ", through this checkout's links or another worktree's"}.`,
-      `A linked entry is the main checkout's, shared by every Thread that links it, so nothing may write into it. Set "link": false for the carry entry or install step whose entry that is, so each worktree gets its own copy. If something else wrote it meanwhile, such as an install in the main checkout, recipe_publish again proves the draft afresh.`,
+      `while it was proven, ${writtenText(written.paths)} changed in ${writtenPlace(written.root)} (${written.root}), inside what the recipe links${here ? " in a worktree" : ", through this checkout's links or another worktree's"}.`,
+      `A linked entry is shared by every Thread that links it, so nothing may write into it. Set "link": false for the carry entry or install step whose entry that is, so each worktree gets its own copy. If something else wrote it meanwhile, such as an install in the main checkout, recipe_publish again proves the draft afresh.`,
     ].join(" ")
   }
   /**

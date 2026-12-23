@@ -38,6 +38,12 @@ export const PEER_PAGE_FRAMES = 8
 export const PEER_PAGE_BYTES = 2 * 1024 * 1024
 export const PROJECT_PAGE_FRAMES = 4
 
+/**
+ * A background copy's page asked with its calls as the copy keeps them, by name, state and the images they made
+ * (`leanEntry`). An older owner ignores it and sends them whole, which the copy reduces itself.
+ */
+const LeanPage = z.literal(true)
+
 /** An answer asked for packed against `base`, the reader's last newest page (`transport/history-packing.ts`). */
 export const HistoryPackSchema = z.lazy(() => z.object({
   zstd: z.literal(1),
@@ -55,8 +61,9 @@ export const LiveHistoryReadSchema = z.lazy(() => z.discriminatedUnion("kind", [
     prefix: z.union([z.literal(true), z.uuid()]).optional(),
     from: LiveHistoryCursorSchema.optional(), epoch: z.string().optional(),
     ifCurrent: z.object({ token: z.string().uuid(), revision: z.number().int().nonnegative() }).optional(),
-    pack: HistoryPackSchema.optional() }),
-  z.object({ kind: z.literal("earlier"), passive: PassivePage.optional(), via: FinPath.optional(), token: z.string().uuid(), before: LiveHistoryCursorSchema }),
+    pack: HistoryPackSchema.optional(), lean: LeanPage.optional() }),
+  z.object({ kind: z.literal("earlier"), passive: PassivePage.optional(), via: FinPath.optional(), token: z.string().uuid(), before: LiveHistoryCursorSchema,
+    lean: LeanPage.optional() }),
   z.object({ kind: z.literal("range"), token: z.string().uuid(), from: LiveHistoryCursorSchema, to: LiveHistoryCursorSchema }),
   z.object({ kind: z.literal("detail"), token: z.string().uuid(), at: LiveHistoryAddressSchema }),
   /** The bytes an entry of the view was read from (`EntryOriginal`): its record's, and the stream lines it names. */

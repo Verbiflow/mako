@@ -5,6 +5,7 @@ import {
   CLOSE_CODES,
   COMPACT_LIVE_FORM,
   LiveTail,
+  ROSTER_LIVE_FORM,
   PING,
   PONG,
   PROTOCOL_VERSION,
@@ -13,7 +14,7 @@ import {
   WireError,
   answerUnreadable,
   declaredEphemeral,
-  declaredLiveForm,
+  LIVE_FORM_PARAM,
   decodeClientFrame,
   encodeGatewayClientFrame,
   offeredCredential,
@@ -24,8 +25,9 @@ import {
   portTunnelPath,
   readersForm,
   readsLiveForm,
+  saidWindowForm,
   type GatewayClientFrame,
-  type LiveForm,
+  type WindowLiveForm,
   type Operation,
   type Reply,
 } from "@mako/protocol"
@@ -78,8 +80,8 @@ type Connection = {
   socket: WebSocket
   principal: ConnectionPrincipal
   ephemeral: boolean
-  /** The live form its URL says it reads (`declaredLiveForm`). */
-  form: LiveForm
+  /** The live form its URL says it reads: another host's says the rosters' one (`DIRECT_LIVE_FORM`). */
+  form: WindowLiveForm
   expiry: ReturnType<typeof setTimeout> | undefined
   conversations: Set<string>
   /** A port tunnel's connection carries its streams, and nothing else but its token's renewal. */
@@ -156,7 +158,7 @@ export class DirectServer {
       if (principal.userId !== this.#options.account()) return refuse(403, "account-mismatch")
       if (this.#options.removed(principal.deviceId)) return refuse(403, "removed")
       this.#readings.accepted += 1
-      this.#wss.handleUpgrade(request, socket, head, (ws) => (tunnel ? this.#serveTunnel(ws, principal) : this.#serve(ws, principal, declaredEphemeral(url), declaredLiveForm(url))))
+      this.#wss.handleUpgrade(request, socket, head, (ws) => (tunnel ? this.#serveTunnel(ws, principal) : this.#serve(ws, principal, declaredEphemeral(url), saidWindowForm(url.searchParams.get(LIVE_FORM_PARAM)))))
     }, (error) => refuse(401, error instanceof ConnectionTokenError ? error.reason : "unverified"))
   }
 
@@ -183,7 +185,7 @@ export class DirectServer {
     this.#wss.close()
   }
 
-  #serve(socket: WebSocket, principal: ConnectionPrincipal, ephemeral: boolean, form: LiveForm): void {
+  #serve(socket: WebSocket, principal: ConnectionPrincipal, ephemeral: boolean, form: WindowLiveForm): void {
     const connection: Connection = { socket, principal, ephemeral, form, expiry: undefined, conversations: new Set() }
     this.#connections.add(connection)
     this.#expireAt(connection)
@@ -398,12 +400,28 @@ const STATUS_WORDS = { 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 
  */
 export interface DirectSink {
   watches(conversation: string): boolean
-  /** `compact`: the update in the compact live form, where it has one; it goes so to watchers that all read it. */
-  live(conversation: string, text: string, options: { n: number; correlationId?: string; compact?: string }): void
+  /**
+   * `compact`: the update in the compact live form, where it has one; `rostered`, in the rosters' form, where its roster
+   * goes as what changed. Each goes so to watchers that all read it.
+   */
+  live(conversation: string, text: string, options: LiveForms): void
   ephemeral(conversation: string, text: string): void
 }
 
 type Watched<W> = { tail: LiveTail; watchers: Set<W>; linger: ReturnType<typeof setTimeout> | undefined }
+
+/** An update's number on its runtime, its trace, and the forms it has besides whole. */
+type LiveForms = { n: number; correlationId?: string; compact?: string; rostered?: string }
+
+/** An update as written for its watchers, and its form when above 1. */
+type Written = { line: string; form?: WindowLiveForm }
+
+/** `text`, or the newest of its other forms that `reads`, the form every watcher reads, takes. */
+function writtenFor(text: string, forms: LiveForms, reads: WindowLiveForm): Written {
+  if (forms.rostered !== undefined && readsLiveForm(reads, ROSTER_LIVE_FORM)) return { line: forms.rostered, form: ROSTER_LIVE_FORM }
+  if (forms.compact !== undefined && readsLiveForm(reads, COMPACT_LIVE_FORM)) return { line: forms.compact, form: COMPACT_LIVE_FORM }
+  return { line: text }
+}
 
 /**
  * Each conversation watched directly: its stream numbered from `DIRECT_SEQ_BASE` up and its last updates kept, as the
@@ -416,11 +434,11 @@ export class DirectWatchers<W> implements DirectSink {
   readonly #now: () => number
   readonly #watched = new Map<string, Watched<W>>()
   readonly #deliver: (watcher: W, frame: GatewayClientFrame, ephemeral?: boolean) => void
-  readonly #formOf: (watcher: W) => LiveForm
+  readonly #formOf: (watcher: W) => WindowLiveForm
   #updates = 0
 
   /** `deliver`: where each watcher's frames go, and whether it's passing state. `formOf`: the live form a watcher reads. */
-  constructor(runtimeId: string, deliver: (watcher: W, frame: GatewayClientFrame, ephemeral?: boolean) => void, formOf: (watcher: W) => LiveForm, now: () => number = Date.now) {
+  constructor(runtimeId: string, deliver: (watcher: W, frame: GatewayClientFrame, ephemeral?: boolean) => void, formOf: (watcher: W) => WindowLiveForm, now: () => number = Date.now) {
     this.#runtimeId = runtimeId
     this.#deliver = deliver
     this.#formOf = formOf
@@ -449,7 +467,7 @@ export class DirectWatchers<W> implements DirectSink {
     const stream = sessionStream(this.#runtimeId, conversation)
     const at = new Date(this.#now()).toISOString()
     const reads = this.#formOf(watcher)
-    return watched.tail.opening(after).map((kept) => {
+    return watched.tail.opening(after, reads).map((kept) => {
       const frame = frameFor({ ...kept, at: kept.at ?? at }, reads)
       return { type: "event", event: { v: PROTOCOL_VERSION, stream, seq: frame.seq, at: frame.at, ...(frame.correlationId && { correlationId: frame.correlationId }), event: Payload.encoded(frame.text) } }
     })
@@ -464,12 +482,12 @@ export class DirectWatchers<W> implements DirectSink {
     watched.linger.unref()
   }
 
-  live(conversation: string, text: string, options: { n: number; correlationId?: string; compact?: string }): void {
+  live(conversation: string, text: string, options: LiveForms): void {
     const watched = this.#watched.get(conversation)
     if (!watched) return
-    // In the compact form when every watcher reads it, as the gateway asks its runtime; one that doesn't rereads.
-    const compact = readsLiveForm(readersForm([...watched.watchers].map(this.#formOf)).form, COMPACT_LIVE_FORM) ? options.compact : undefined
-    const kept = watched.tail.take(compact ?? text, new Date(this.#now()), { n: options.n, ...(options.correlationId && { correlationId: options.correlationId }), ...(compact !== undefined && { form: COMPACT_LIVE_FORM }) })
+    // In the newest form every watcher reads, as the gateway asks its runtime; one that comes reading an older one rereads.
+    const { line, form } = writtenFor(text, options, readersForm([...watched.watchers].map(this.#formOf)).form)
+    const kept = watched.tail.take(line, new Date(this.#now()), { n: options.n, ...(options.correlationId && { correlationId: options.correlationId }), ...(form !== undefined && { form }) })
     if (!kept) return
     this.#updates += 1
     const stream = sessionStream(this.#runtimeId, conversation)

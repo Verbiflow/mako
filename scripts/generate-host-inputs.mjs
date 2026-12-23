@@ -311,7 +311,7 @@ export type HostArguments<Channel extends HostChannel> = z.output<HostCallInput<
 /** A domain of the host that declares methods. */
 export type HostMethodDomain = ${[...new Set(owners.values())].sort().map((owner) => JSON.stringify(owner)).join(" | ")}
 
-const domains = new Map<HostChannel, HostMethodDomain>([
+const domains = /* @__PURE__ */ new Map<HostChannel, HostMethodDomain>([
 ${[...owners].sort(([a], [b]) => a.localeCompare(b)).map(([channel, owner]) => `  [${JSON.stringify(channel)}, ${JSON.stringify(owner)}],`).join("\n")}
 ])
 
@@ -324,7 +324,9 @@ export function isHostChannel(name: string): name is HostChannel {
   return Object.hasOwn(inputs, name)
 }
 
-export const hostChannels: readonly HostChannel[] = Object.keys(inputs).filter(isHostChannel)
+// Marked pure so a bundle that reads none of these drops the whole table: the call alone would keep it in the desk's
+// first script, which reaches this file only through a module that also holds the copy reader.
+export const hostChannels: readonly HostChannel[] = /* @__PURE__ */ Object.keys(inputs).filter(isHostChannel)
 
 /** A call's argument schema, built anew; a caller that parses often keeps it (\`HostCallInputs\`). */
 export function hostCallSchema<Channel extends HostChannel>(channel: Channel): HostCallInput<Channel> {
