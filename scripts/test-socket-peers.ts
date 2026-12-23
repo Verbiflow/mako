@@ -67,7 +67,8 @@ if (process.platform !== "darwin") {
   }
   let scans = 0
   let hold: Promise<void> = Promise.resolve()
-  const fdOf = (connection: Socket) => z.object({ _handle: z.object({ fd: z.number() }).loose() }).loose().parse(connection)._handle.fd
+  const handle = z.object({ _handle: z.object({ fd: z.number() }).loose() }).loose()
+  const fdOf = (connection: Socket) => handle.parse(connection)._handle.fd
   const shared = new SocketPeers(async () => {
     scans++
     const seen = [...accepted]
