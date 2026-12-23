@@ -4,14 +4,15 @@
  * the first window has shown its first frame, so a slow start in a person's log says which step it was, and
  * `npm run bench:desk-start` reads them back. It imports nothing: the entry notes its step before anything loads.
  */
-const steps: Record<string, number> = {}
+type LaunchStep = "entry" | "main" | "ready" | "served" | "window" | "document" | "shown" | "host"
+const steps: Partial<Record<LaunchStep, number>> = {}
 
 /** Notes a step's time the first time it's reached. */
-export function launchStep(name: string): void {
+export function launchStep(name: LaunchStep): void {
   steps[name] ??= Math.round(performance.now())
 }
 
 /** The steps so far, and the process's start as epoch ms. */
-export function launchSteps(): Record<string, number> {
+export function launchSteps() {
   return { origin: Math.round(performance.timeOrigin), ...steps }
 }
