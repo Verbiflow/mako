@@ -199,6 +199,10 @@ assert.equal(olderRead(join(root, "secrets", "saved-key", "rolling.json")), "rol
   const lent = await facade.lend("mcp-secret", "linear/linear_api_key", { thread: "t-f" }, "linear's key on Mako's list", "facade-1")
   assert.ok("lease" in lent && lent.record.value === CANARY, JSON.stringify("refusal" in lent ? lent.refusal : "lent"))
   assert.deepEqual((await granted.broker.leases({ borrower: { thread: "t-f" } })).map((lease) => lease.id), [lent.lease.id], "under a lease the device's broker holds")
+  // Its releasing too: a grant's leases released through the facade end, as through the store.
+  assert.ok(facade.releaseLent, "the facade releases")
+  await facade.releaseLent("t-f", "facade-")
+  assert.equal((await granted.broker.lease(lent.lease.id))?.ended, "released", "a lease released through the facade ends")
 }
 
 console.log("secret grants: the host store's facade lends under the device's grant, older records read and never rewritten, format 2 read, every write readable by an older build, the checkout broker and another host over the same folder never undo a revoke, records saved earlier granted, a launch's key lent under a lease, one launch one lease, a closed launch's leases released and only its own, a replaced value ends its lease, the device's grants keep to it, deleting ends its grants, no value in the broker's log or state, grants kept across hosts")
