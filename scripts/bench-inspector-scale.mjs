@@ -39,7 +39,9 @@ if (process.versions.electron) {
     })
   } finally {
     await server.close()
-    await rm(root, { recursive: true, force: true })
+    // A profile names lines of the built page: it stays for reading them.
+    if (process.argv.includes("--profile")) console.error(`The profiled build is in ${root}`)
+    else await rm(root, { recursive: true, force: true })
   }
 }
 
@@ -106,11 +108,21 @@ async function bench() {
   console.log(JSON.stringify(results, null, 2))
   if (!args.includes("--budget")) return
   if (files !== BUDGET_FILES) throw new Error(`The inspector's budgets are for ${BUDGET_FILES} files`)
-  const over = results.flatMap((result) => Object.entries(INSPECTOR_BUDGETS).flatMap(([key, budget]) =>
+  const over = results.flatMap((result) => Object.entries(INSPECTOR_BUDGETS[`${result.layout}:${result.view}`] ?? {}).flatMap(([key, budget]) =>
     result[key] > budget ? [`${result.layout}:${result.view}: ${key} ${result[key]} ms, over its ${budget} ms`] : []))
   if (over.length) throw new Error(`The inspector is over budget:\n${over.join("\n")}`)
   console.log(`Every layout within the inspector's budgets at ${files} files`)
 }
 
+/**
+ * What the inspector's Changes may cost at 13,000 changed files (`--budget`), the median of its runs in any layout, in
+ * React commit ms. Each is about 1.6 times its slowest layout on a busy Mac (2026-12-22), so a run on a loaded machine
+ * passes and a push that sorts and nests every path again, or rebuilds every Review item, does not: on main before
+ * this bench, a push cost the Files tree 15.5 ms and Review 32.6, and folding a folder 15.
+ */
 const BUDGET_FILES = 13_000
-const INSPECTOR_BUDGETS = {}
+const INSPECTOR_BUDGETS = {
+  "files:tree": { mountCommitMs: 22, samePushMs: 6, onePushMs: 6, addPushMs: 14, foldMs: 5, unfoldMs: 5 },
+  "files:folders": { mountCommitMs: 15, samePushMs: 5, onePushMs: 5, addPushMs: 8, foldMs: 5, unfoldMs: 5 },
+  "review:tree": { mountCommitMs: 27, samePushMs: 15, onePushMs: 15, addPushMs: 15, foldMs: 5, unfoldMs: 5 },
+}
