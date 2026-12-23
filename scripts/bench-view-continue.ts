@@ -4,6 +4,7 @@ import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { parseArgs } from "node:util"
+import type { JsonObject } from "../packages/sessions/src/json-value.ts"
 
 /**
  * What a reading copy of a Fin at work costs as its transcript grows: `npm run bench:view-continue`.
@@ -25,31 +26,17 @@ const { values } = parseArgs({
   },
 })
 const dist = resolve(values.sessions ?? join(import.meta.dirname, "../packages/sessions/dist"))
-const load = async (module: string): Promise<Record<string, unknown>> => import(pathToFileURL(join(dist, module)).href)
-// SAFETY: the modules a build of `@mako/sessions` has had since views continued; a build without them fails here.
-const { ClaudeProvider } = (await load("providers/claude.js")) as { ClaudeProvider: new (home: string) => Provider }
-const { ViewCache } = (await load("view-cache.js")) as { ViewCache: new (folder: string, translator: () => string) => Views }
-const { ZstdFrames } = (await load("zstd-frames.js")) as { ZstdFrames: new () => unknown }
-
-type Point = { byte: number; entry: number }
-type Thread = { entries: { id?: string }[]; resume?: Point }
-interface Provider {
-  read(path: string): Promise<Thread | null>
-  readFrom(path: string, from: Point, after: string | undefined): Promise<Thread | null>
-}
-interface View {
-  total: number
-  json(start: number, end: number, frames: unknown): Promise<Buffer[]>
-}
-interface Views {
-  write(path: string, stamp: Stamp, thread: Thread, decodeMs: number): Promise<void>
-  view(path: string, stamp: Stamp): Promise<View | null>
-  continued(path: string, stamp: Stamp, read: (from: Point, after: string | undefined) => Promise<Thread | null>): Promise<View | null>
-  close(): void
-}
+const url = (module: string) => pathToFileURL(join(dist, module)).href
+// SAFETY: `dist` is a build of `@mako/sessions` (this checkout's, or the one `--sessions` names), which has these modules.
+const { ClaudeProvider } = (await import(url("providers/claude.js"))) as typeof import("../packages/sessions/src/providers/claude.ts")
+// SAFETY: as above.
+const { ViewCache } = (await import(url("view-cache.js"))) as typeof import("../packages/sessions/src/view-cache.ts")
+// SAFETY: as above.
+const { ZstdFrames } = (await import(url("zstd-frames.js"))) as typeof import("../packages/sessions/src/zstd-frames.ts")
 type Stamp = { bytes: number; mtimeMs: number }
+type Point = Parameters<InstanceType<typeof ClaudeProvider>["readFrom"]>[1]
 
-const line = (value: unknown) => `${JSON.stringify(value)}\n`
+const line = (value: JsonObject) => `${JSON.stringify(value)}\n`
 const hex = () => randomUUID().replaceAll("-", "")
 /** A reply and its tool's result, a few KB, under an API message of its own, as Claude Code writes them. */
 function step(session: string, index: number): string {
