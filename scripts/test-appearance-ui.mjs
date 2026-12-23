@@ -181,12 +181,12 @@ async function checkWindows() {
   const scroll = (top) => evaluate(second, `document.querySelector('[data-rail-scroller]').scrollTop = ${top}`)
   await scroll(0)
   await until(second, `${edges} === 'false,true'`, "the rail starts fading only at its lower edge")
-  // The rows at an edge fade by their own opacity: no mask (a masked list re-renders each frame a mark in it moves) and
-  // no shadow painted over the artwork. Which edges have faded rows, as "top,bottom".
+  // The rows at an edge fade through a gradient of their own: no mask on the list (a masked list re-renders each frame a
+  // mark in it moves) and no shadow painted over the artwork. Which edges have faded rows, as "top,bottom".
   const faded = `(() => {
     const list = document.querySelector('[data-rail-scroller]')
     const box = list.getBoundingClientRect()
-    const rows = [...list.querySelectorAll('*')].filter((row) => row.style.opacity !== '' && Number(row.style.opacity) < 1).map((row) => row.getBoundingClientRect())
+    const rows = [...list.querySelectorAll('*')].filter((row) => row.style.maskImage.startsWith('linear-gradient')).map((row) => row.getBoundingClientRect())
     return [rows.some((row) => row.top < box.top + 16), rows.some((row) => row.bottom > box.bottom - 24)].join()
   })()`
   assert.equal(await evaluate(second, "getComputedStyle(document.querySelector('[data-rail-scroller]')).maskImage"), "none", "the list itself has no mask")

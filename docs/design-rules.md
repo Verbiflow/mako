@@ -59,9 +59,10 @@ This page holds tokens, chrome, motion and component rules (docs/design.md is th
 - On Glass the title bar, rails, resize handles and rail footer share one continuous background.
   The active Thread and the open tabs share one accent fill. The two rails divide groups by space and
   tone. The Thread list and the Overview fade their rows out only at an edge with more rows beyond it. Each row
-  there takes the opacity of the share of it the edge's ramp shows (`use-scroll-edges.ts`), not a painted shadow,
-  so the edge needs no colour to match the look or the artwork under it. Not a mask: a masked list re-renders
-  through a pass of its own each frame a mark in it moves, which held 186 MB in the GPU process for a working Apex.
+  there takes a gradient of its own, the edge's ramp over that row alone (`use-scroll-edges.ts`), not a painted
+  shadow, so the edge needs no colour to match the look or the artwork under it. Not one mask on the list: a masked
+  list re-renders through a pass of its own each frame a mark in it moves, which held 186 MB in the GPU process for a
+  working Apex; the one to three rows at its edges are small.
 - A list that holds working marks has no CSS mask, and neither do the marks' moving parts: a masked box with
   something moving in it is rendered again through a pass of its own every step. The glint on a working fin is a
   strip of its steps, each clipped in the SVG, sliding behind a rectangular clip (`live-mark.tsx`).
