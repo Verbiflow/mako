@@ -166,7 +166,7 @@ async function measure(grouping: string) {
 /** `ref`'s session file grew a little just now, as the host's catalog says it of a Thread at work. */
 function grow(ref: ThreadRef) {
   const held = threadsStore.get().threads.find((each) => each.path === ref.path) ?? ref
-  applyThreadRef({ ...held, bytes: (held.bytes ?? 0) + 512, updatedAt: new Date().toISOString() })
+  applyThreadRef({ ...held, bytes: (held.bytes ?? 0) + 512, updatedAt: new Date(Date.now()).toISOString() })
 }
 
 /** The `index`th live conversation's turn starts if it was resting, or ends if it ran, as its host's batch says. */
@@ -226,5 +226,37 @@ async function burst(grouping: string, count: number, only?: "marks" | "live" | 
   return { marks, live, grows, busy, search }
 }
 
-Reflect.set(window, "railScale", { measure, burst })
+/** The rail's rows as drawn, in order: each row's key and its words. */
+const drawn = () => [...document.querySelectorAll<HTMLElement>("[data-flip-key]")].map((node) => `${node.dataset.flipKey}\t${node.textContent}`)
+
+/**
+ * Whether the rail, mounted in `grouping` and taken through a run of every kind of change (`burst`) and a mark left
+ * on, draws the rows it draws when the same world is read afresh: every catalog row a copy nothing remembers, the rail
+ * mounted again. The clock stands still meanwhile, so every age reads the same. Answers the first row that differs.
+ */
+async function same(grouping: string): Promise<{ rows: number; differs?: { at: number; kept: string; afresh: string } }> {
+  const clock = Date.now
+  const now = clock()
+  Date.now = () => now
+  try {
+    await burst(grouping, 10)
+    const [working, asking] = [refs[(5 * 37) % refs.length]!, refs[(9 * 37) % refs.length]!]
+    flushSync(() => threadsStore.set({ working: { [working.path]: { kind: "working", since: now } }, attention: { [asking.path]: { kind: "review", at: now, unread: true } } }))
+    await frames()
+    const kept = drawn()
+    flushSync(() => root.render(null))
+    threadsStore.set({ threads: structuredClone(threadsStore.get().threads) })
+    flushSync(() => root.render(rail()))
+    await frames()
+    const afresh = drawn()
+    const at = kept.findIndex((row, index) => row !== afresh[index])
+    if (at === -1 && kept.length === afresh.length) return { rows: kept.length }
+    const first = at === -1 ? Math.min(kept.length, afresh.length) : at
+    return { rows: kept.length, differs: { at: first, kept: kept[first] ?? "(none)", afresh: afresh[first] ?? "(none)" } }
+  } finally {
+    Date.now = clock
+  }
+}
+
+Reflect.set(window, "railScale", { measure, burst, same })
 

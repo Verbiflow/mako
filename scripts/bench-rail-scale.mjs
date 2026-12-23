@@ -8,7 +8,8 @@ import { fileURLToPath } from "node:url"
  * What the desk's rail costs over a heavy person's Threads (`src/dev/rail-scale-check.tsx`, 5,400 by default): for each
  * grouping, the React commit time to mount it, to draw one Thread starting work and one finishing (the first changes
  * after a mount), and per change over a run of them as the rail settles (`steady…`), the rows drawn and the page's
- * elements. Each grouping is measured `--runs` times (5) and the median printed, as JSON.
+ * elements. Each grouping is measured `--runs` times (5) and the median printed, as JSON. Each then fails unless the
+ * rail, after a run of every kind of change, draws the same rows as the same world read afresh (`railScale.same`).
  *
  * The fixture is built as the desk ships, with production React (its profiling build, so `<Profiler>` still answers):
  * React's development build spends most of a commit logging each component's changed props to the performance
@@ -110,6 +111,9 @@ async function bench() {
       })
     }
     const pick = (key) => Math.round(median(samples.map((sample) => sample[key])) * 100) / 100
+    // What the rail keeps from change to change must draw what it draws read afresh (`railScale.same`).
+    const same = await page.executeJavaScript(`railScale.same(${JSON.stringify(grouping)})`)
+    if (same.differs) throw new Error(`${grouping}: after its changes the rail draws row ${same.differs.at} as\n  ${same.differs.kept}\nand read afresh as\n  ${same.differs.afresh}`)
     if (option("profile")) await profile(page, grouping, option("kind", "grows"), option("profile"))
     results.push({ asked: grouping, grouping: samples[0].grouping, threads, mountCommitMs: pick("mountCommitMs"), mountWallMs: pick("mountWallMs"), startWorkMs: pick("startWorkMs"), finishWorkMs: pick("finishWorkMs"), liveStartMs: pick("liveStartMs"), liveFinishMs: pick("liveFinishMs"), rowGrowsMs: pick("rowGrowsMs"), rowGrowsWallMs: pick("rowGrowsWallMs"), keystrokeMs: pick("keystrokeMs"), steadyMarkMs: pick("steadyMarkMs"), steadyLiveMs: pick("steadyLiveMs"), steadyGrowMs: pick("steadyGrowMs"), steadyBusyGrowMs: pick("steadyBusyGrowMs"), steadyKeystrokeMs: pick("steadyKeystrokeMs"), steadyMarkWallMs: pick("steadyMarkWallMs"), steadyLiveWallMs: pick("steadyLiveWallMs"), steadyGrowWallMs: pick("steadyGrowWallMs"), steadyBusyGrowWallMs: pick("steadyBusyGrowWallMs"), steadyKeystrokeWallMs: pick("steadyKeystrokeWallMs"), rows: pick("rows"), domNodes: pick("domNodes") })
   }
