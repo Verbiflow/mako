@@ -1,11 +1,12 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { randomUUID } from "node:crypto"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { parseArgs } from "node:util"
 import { DatabaseSync } from "node:sqlite"
 import { WorktreeThreadState } from "@mako/host/conversations/worktree-thread-state"
 import { SessionMemory } from "@mako/host/threads/session-memory"
-import type { ThreadStore } from "@mako/host/threads/store"
+import { ThreadStore } from "@mako/host/threads/store"
 import type { ThreadId } from "@mako/host/contracts/thread-identity"
 
 /**
@@ -46,22 +47,24 @@ try {
   for (let at = 0; at < deadHosts; at++) insert.run(join(root, `gone-${at}.sock`), JSON.stringify(launch(join(root, "gone", String(at)))))
   ledger.close()
 
-  const conversations = new Map<string, string[][]>()
+  // Each Thread's conversations, each in its own Session, registered as the host registers a journal it finds.
+  const store = new ThreadStore(join(root, "threads.sqlite"))
+  const actor = { kind: "service", name: "catalog" } as const
+  const threads: ThreadId[] = []
   for (let thread = 0; thread < threadCount; thread++) {
-    const sessions = Array.from({ length: perThread }, (_, at) => [`conversation-${thread}-${at}`])
-    for (const [id] of sessions) writeFileSync(join(journals, `${id}.sqlite`), "")
-    conversations.set(`thread-${thread}`, sessions)
+    const facts = (at: number) => {
+      const conversationId = `conversation-${thread}-${at}`
+      writeFileSync(join(journals, `${conversationId}.sqlite`), "")
+      return { conversationId, createdAt: 1, harness: "codex", bindings: [] }
+    }
+    const placed = store.registerJournal(facts(0), actor)
+    for (let at = 1; at < perThread; at++) {
+      const { session } = store.createSession({ operationId: randomUUID(), thread: placed.thread, actor })
+      store.registerJournal({ ...facts(at), session }, actor)
+    }
+    threads.push(placed.thread)
   }
-  // What the look reads of the Thread store: the Thread, its conversations, and no edge, queue or report.
-  const store = {
-    thread: (thread: string) => conversations.has(thread) ? { id: thread } : undefined,
-    threadConversations: (threads: Iterable<string>) => new Map([...threads].map((thread) => [thread, conversations.get(thread) ?? []])),
-    edges: () => ({ of: () => undefined }),
-    queuedSpawns: () => [],
-    reportsOf: () => [],
-  } as unknown as ThreadStore
   const state = new WorktreeThreadState({ store, dataRoot, memory, journal: () => ({ finished: true, at: 1 }) })
-  const threads = [...conversations.keys()] as ThreadId[]
   const pass = () => {
     let quiet = 0
     for (const thread of threads) if (state.quietSince(thread) !== undefined) quiet++
@@ -76,6 +79,7 @@ try {
     times.push(performance.now() - started)
   }
   memory.close()
+  store.close()
   times.sort((left, right) => left - right)
   const median = times[Math.floor(times.length / 2)]!
   const budget = Number(values["budget-ms"])
