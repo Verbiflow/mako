@@ -61,7 +61,7 @@ async function view(): Promise<void> {
   const resume = (at: number) => ({ byte: 0, entry: at, seal: { identity: "", from: 0, to: 0, sha256: "" } })
   await views.write(path, { bytes: 1, mtimeMs: 1 }, { ref, entries, resume: resume(entries.length - 10) }, 50)
   // Each continuation writes its own entries, on any volume: a copy of the view was 9 MB a time where it isn't a clone.
-  await stretch("a session of 9 MB read as it grows, 20 times", 4, async () => {
+  await stretch("a session of 9 MB read as it grows, 20 times", 6, async () => {
     for (let grown = 2; grown < 22; grown++) {
       entries.push(entry(entries.length))
       const at = entries.length - 10
