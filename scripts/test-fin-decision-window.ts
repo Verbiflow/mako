@@ -138,7 +138,7 @@ try {
     assert.deepEqual(rest, [], "one wait a decision")
     assert.ok(unheard !== undefined && unheard > APEX_ANSWER_MS && unheard <= DECISION_HEARD_BY_MS, `before its Apex hears, it waits to be heard, at most three minutes: ${unheard}`)
     await until("the Apex to take the digest", () => f.heard.length === 1)
-    assert.match(f.heard[0]!, /1 needs a decision:\n {2}• "tests" \(Codex\) done; decide: Merge #371\? \(Merge · Leave open, recommends Merge\)\n {4}PR #371 is green: every check passed\.\n {2}agents_answer \{to, answer, clientKey\} answers each \(with ask, its report's ID, when a Fin asks several\), or person: true leaves it to the person\.\n {2}A message with agents_send closes it instead, and the Fin is told; left alone, it goes to the person\./, "the digest says the rule")
+    assert.match(f.heard[0]!, /1 needs a decision:\n {2}• "tests" \(Codex\) done; decide: Merge #371\? \(Merge · Leave open, recommends Merge\)\n {4}PR #371 is green: every check passed\.\n {4}ask: report:\S+\n {2}agents_answer \{to, answer, clientKey\} answers each \(with ask, its report's ID, when a Fin asks several\), or person: true leaves it to the person\.\n {2}A message with agents_send closes it instead, and the Fin is told; left alone, it goes to the person\./, "the digest says the rule")
     await until("its minute to start", () => f.timers.waits.length === 1 && f.timers.waits[0]! <= APEX_ANSWER_MS)
     assert.ok(f.timers.waits[0]! > APEX_ANSWER_MS - SLACK_MS, `a whole minute from the handoff: ${f.timers.waits[0]}`)
     assert.equal(on(f), "lead")
