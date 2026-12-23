@@ -2,6 +2,7 @@ import { DatabaseSync, type StatementSync } from "node:sqlite"
 import { isDeepStrictEqual } from "node:util"
 import { z } from "zod"
 import type { Entry } from "@mako/sessions/entries"
+import type { LiveRequest } from "../contracts/live-conversations.js"
 import type { Measured } from "../contracts/residency.js"
 
 /**
@@ -26,6 +27,11 @@ import type { Measured } from "../contracts/residency.js"
  * back (`detach`). Once the journal closes, its paged entries still read
  * through a read-only connection until the last is collected; only then are
  * the rows written ahead dropped and the file compacted.
+ *
+ * A finished request is paged the same way, by its row in `requests`: its
+ * words (`text`, `displayText`), most of what a long Thread's thousands of
+ * requests hold, are read back, and the first `HEAD_CHARS` of its text stay
+ * for the passes that read every request's opening (`textStartsWith`).
  */
 
 /** The journal table a paged entry is read back from: Mako's live blocks, or the history's entries. */
@@ -35,8 +41,13 @@ export type PagedTable = "blocks" | "base"
 export interface PagedRows {
   /** Row `row` of `table` as the entry it holds now, as JSON; undefined when there is none. */
   read(table: PagedTable, row: number): string | undefined
+  /** Request `id`'s row in `requests` as the request it holds now, as JSON; undefined when there is none. */
+  readRequest(id: string): string | undefined
   close?(): void
 }
+
+/** What a pager pages: an entry, or a finished request. */
+type Pageable = Entry | LiveRequest
 
 /** A field at most this long, as JSON, stays on a paged entry: kinds, ids, statuses, names, a stream's or a record's place. */
 const INLINE_CHARS = 160
@@ -46,6 +57,12 @@ const ALWAYS_INLINE = new Set(["type", "id"])
 const READ_CACHE_CHARS = 2 * 1024 * 1024
 /** About what a paged entry's object and its slots weigh, beside the fields it keeps. */
 const PAGED_OVERHEAD = 96
+/** A request's fields read back from its row: its words. Every other field stays, as the passes over all of a Thread's requests read them. */
+const REQUEST_PAGED = new Set(["text", "displayText"])
+/** A request's words at most this long stay as they are. */
+const REQUEST_INLINE_CHARS = 512
+/** How much of a paged request's text stays, for `textStartsWith`. */
+const HEAD_CHARS = 64
 
 interface TemporaryRows {
   db: DatabaseSync
@@ -55,12 +72,19 @@ interface TemporaryRows {
 
 const TemporaryRowSchema = z.lazy(() => z.object({ value: z.string() }))
 
-interface Source {
+/** What every entry a pager pages holds while it is paged (`EntryPager.token`). */
+interface PagerToken {
+  readonly paged: true
+}
+
+/** A paged entry's row: its place among Mako's blocks or the history's entries, or a paged request's, by its ID. */
+type PagedRow = { readonly table: PagedTable; readonly row: number; readonly temporary?: TemporaryRows } | { readonly table: "requests"; readonly row: string }
+
+type Source = PagedRow & {
   readonly pager: EntryPager
-  readonly table: PagedTable
-  readonly row: number
   readonly weight: number
-  readonly temporary?: TemporaryRows
+  /** The pager's token, which this entry keeps from being collected while it is paged. */
+  readonly token: PagerToken
 }
 
 /** Where each paged entry is read back from; an entry not in it holds its own content. */
@@ -72,18 +96,36 @@ const sources = new WeakMap<Measured, Source>()
  */
 const RowEntrySchema = z.lazy(() => z.looseObject({ type: z.string(), id: z.string().optional() }))
 type RowEntry = z.infer<typeof RowEntrySchema>
+/** A request's row, checked to be that request by its ID. */
+const RowRequestSchema = z.lazy(() => z.looseObject({ id: z.string() }))
+type RowRequest = z.infer<typeof RowRequestSchema>
 /** The paged entry each warm one became, for whoever still holds the warm one: a view of an earlier revision. */
-const pagedFrom = new WeakMap<Entry, Entry>()
+const pagedFrom = new WeakMap<Pageable, Pageable>()
 /** Entries looked at and kept as they are, nothing of them long enough to page: a sweep passes them by. */
-const short = new WeakSet<Entry>()
+const short = new WeakSet<Pageable>()
+/** The opening of each paged request's text (`HEAD_CHARS`). */
+const heads = new WeakMap<Pageable, string>()
 
 function sourceOf(value: Measured): Source | undefined {
   return sources.get(value)
 }
 
-/** Whether `entry`'s content is read back from its journal. */
-export function isPaged(entry: Entry): boolean {
-  return sources.has(entry)
+/** Whether `value`'s content is read back from its journal. */
+export function isPaged(value: Pageable): boolean {
+  return sources.has(value)
+}
+
+/**
+ * Whether `request`'s text begins with `prefix`, reading a paged request's
+ * row only when its first `HEAD_CHARS` do: for a pass over every request
+ * that looks only at how each begins.
+ */
+export function textStartsWith(request: LiveRequest, prefix: string): boolean {
+  // Only while its text is still read from its row: a write gave it its own.
+  const head = Object.getOwnPropertyDescriptor(request, "text")?.get ? heads.get(request) : undefined
+  if (head === undefined) return request.text.startsWith(prefix)
+  if (prefix.length <= head.length) return head.startsWith(prefix)
+  return prefix.startsWith(head) && request.text.startsWith(prefix)
 }
 
 /** What a paged entry keeps in memory; undefined for anything else (`ContentWeights`). */
@@ -91,10 +133,11 @@ export function pagedWeight(value: Measured): number | undefined {
   return sourceOf(value)?.weight
 }
 
-/** The paged entry `entry` became, while it is still paged; undefined when it never was. */
-export function pagedOf(entry: Entry): Entry | undefined {
-  const paged = pagedFrom.get(entry)
-  return paged && isPaged(paged) ? paged : undefined
+/** The paged entry or request `value` became, while it is still paged; undefined when it never was. */
+export function pagedOf<Value extends Pageable>(value: Value): Value | undefined {
+  const paged = pagedFrom.get(value)
+  // SAFETY: `pagedFrom` maps each value only to the one paged from it, which has its fields.
+  return paged && isPaged(paged) ? paged as Value : undefined
 }
 
 /**
@@ -138,28 +181,30 @@ export class EntryPager {
   /** SQLite deletes this anonymous database on close. Only a sweep of long restored entries opens one. */
   private temporary?: TemporaryRows
   private readonly rows = { blocks: new Map<number, WeakRef<Entry>>(), base: new Map<number, WeakRef<Entry>>() }
+  private readonly requestRows = new Map<string, WeakRef<LiveRequest>>()
   /** One getter a field name, shared by every entry this pager pages. */
   private readonly accessors = new Map<string, PropertyDescriptor>()
   /**
-   * What was read back last, by entry, while the journal is open (its resident holds those entries anyway). Keyed by
-   * the entries themselves, so it must hold none once the journal closed: an entry it held could never be collected,
-   * and the journal, its connection and this cache stayed for the host's life (`release`).
+   * What every entry this pager pages holds, through its source. Once the journal closed the pager lets go of it, and
+   * it is collected with the last of them: then the closed journal's rows go (`free`). One registration a journal, not
+   * one an entry: the registry's cells weighed more than many of the entries they watched.
    */
-  private readonly cache = new Map<Entry, { value: RowEntry; chars: number }>()
+  private token?: PagerToken = { paged: true }
+  private readonly collected = new FinalizationRegistry<undefined>(() => this.free())
+  /**
+   * What was read back last, by entry, while the journal is open (its resident holds those entries anyway), until the
+   * sweep's next pass (`forgetReads`): what a window read an hour ago doesn't stay with each of the host's dozens of
+   * conversations. Keyed by the entries themselves, so it must hold none once the journal closed: an entry it held
+   * could never be collected, and the journal, its connection and this cache stayed for the host's life (`release`).
+   */
+  private readonly cache = new Map<Pageable, { value: RowEntry | RowRequest; chars: number }>()
   private cachedChars = 0
-  private readonly collected: FinalizationRegistry<{ table: PagedTable; row: number }>
-  private live = 0
   private rowsSource: PagedRows
   /** Resolves `freed` once the journal closed and none of its paged entries is left. */
   private released?: () => void
 
   constructor(rows: PagedRows) {
     this.rowsSource = rows
-    this.collected = new FinalizationRegistry(({ table, row }) => {
-      this.live--
-      if (this.rows[table].get(row)?.deref() === undefined) this.rows[table].delete(row)
-      if (this.live <= 0) this.free()
-    })
   }
 
   /**
@@ -169,18 +214,57 @@ export class EntryPager {
    */
   page(entry: Entry, target: PagedTable | "temporary", row: number, inlineChars = INLINE_CHARS): Entry {
     const table = target === "temporary" ? "base" : target
-    if (isPaged(entry) || (inlineChars === INLINE_CHARS && short.has(entry))) return entry
+    if (!this.token || isPaged(entry) || (inlineChars === INLINE_CHARS && short.has(entry))) return entry
     // Paged before, where another array still held it warm: the same paged entry, so every array holds one object.
-    const known = pagedOf(entry)
-    const knownSource = known && sourceOf(known)
-    if (known && knownSource?.pager === this && knownSource.table === table && knownSource.row === row) return known
+    const known = this.known(entry, table, row)
+    if (known) return known
+    const made = this.made(entry, (key, size) => !ALWAYS_INLINE.has(key) && size > inlineChars)
+    if (!made) {
+      if (inlineChars === INLINE_CHARS) short.add(entry)
+      return entry
+    }
+    const source: Source = { pager: this, table, row, weight: made.weight, token: this.token, ...target === "temporary" && { temporary: this.spill(row, entry) } }
+    this.rows[table].set(row, new WeakRef(made.paged))
+    return this.track(entry, made.paged, source)
+  }
+
+  /**
+   * `request`, which its row in `requests` holds now, as a paged request
+   * whose long words are read back from that row; `request` itself when it
+   * is paged already or its words are short. The caller puts it where
+   * `request` was.
+   */
+  pageRequest(request: LiveRequest, inlineChars = REQUEST_INLINE_CHARS): LiveRequest {
+    if (!this.token || isPaged(request) || (inlineChars === REQUEST_INLINE_CHARS && short.has(request))) return request
+    const known = this.known(request, "requests", request.id)
+    if (known) return known
+    const made = this.made(request, (key, size) => REQUEST_PAGED.has(key) && size > inlineChars)
+    if (!made) {
+      if (inlineChars === REQUEST_INLINE_CHARS) short.add(request)
+      return request
+    }
+    // A string of its own: a slice would point into the whole text and keep it.
+    heads.set(made.paged, Buffer.from(request.text.slice(0, HEAD_CHARS), "utf16le").toString("utf16le"))
+    this.requestRows.set(request.id, new WeakRef(made.paged))
+    return this.track(request, made.paged, { pager: this, table: "requests", row: request.id, weight: made.weight + 16 + HEAD_CHARS * 2, token: this.token })
+  }
+
+  /** The paged copy of `value` this pager already made from the same row, which every array holding `value` takes. */
+  private known<Value extends Pageable>(value: Value, table: Source["table"], row: Source["row"]): Value | undefined {
+    const known = pagedOf(value)
+    const source = known && sourceOf(known)
+    return known && source?.pager === this && source.table === table && source.row === row ? known : undefined
+  }
+
+  /** A copy of `value` whose fields `pages` names are read back; undefined when it names none. */
+  private made<Value extends Pageable>(value: Value, pages: (key: string, size: number) => boolean): { paged: Value; weight: number } | undefined {
     const paged = {}
     let weight = PAGED_OVERHEAD
     let long = false
-    for (const [key, value] of Object.entries(entry)) {
-      const size = value === undefined ? 0 : JSON.stringify(value).length
-      if (ALWAYS_INLINE.has(key) || size <= inlineChars) {
-        Object.defineProperty(paged, key, { value, writable: true, enumerable: true, configurable: true })
+    for (const [key, field] of Object.entries(value)) {
+      const size = field === undefined ? 0 : JSON.stringify(field).length
+      if (!pages(key, size)) {
+        Object.defineProperty(paged, key, { value: field, writable: true, enumerable: true, configurable: true })
         weight += 16 + size * 2
       } else {
         Object.defineProperty(paged, key, this.accessor(key))
@@ -188,18 +272,14 @@ export class EntryPager {
         long = true
       }
     }
-    if (!long) {
-      if (inlineChars === INLINE_CHARS) short.add(entry)
-      return entry
-    }
-    // SAFETY: `paged` has every field `entry` has, each reading the value the row holds for it.
-    const made = paged as Entry
-    sources.set(made, { pager: this, table, row, weight, ...target === "temporary" && { temporary: this.spill(row, entry) } })
-    this.rows[table].set(row, new WeakRef(made))
-    this.collected.register(made, { table, row }, made)
-    this.live++
-    pagedFrom.set(entry, made)
-    return made
+    // SAFETY: `paged` has every field `value` has, each reading the value the row holds for it.
+    return long ? { paged: paged as Value, weight } : undefined
+  }
+
+  private track<Value extends Pageable>(value: Value, paged: Value, source: Source): Value {
+    sources.set(paged, source)
+    pagedFrom.set(value, paged)
+    return paged
   }
 
   /** Give the sweep disk backing without putting a disposable copy in the journal and its WAL. */
@@ -250,9 +330,38 @@ export class EntryPager {
     for (const row of Array.from(rows.keys())) if (row >= from) this.detach(table, row)
   }
 
-  /** How many entries this pager made are still paged and not yet collected. */
+  /** Request `id`'s row is about to be written over or dropped, as `detach`. */
+  detachRequest(id: string, keeps?: LiveRequest): void {
+    const paged = this.requestRows.get(id)?.deref()
+    if (!paged || paged === keeps) return
+    this.requestRows.delete(id)
+    this.materialize(paged)
+  }
+
+  /** Every request's row but those `kept` names is about to be dropped. */
+  detachRequestsBut(kept: ReadonlySet<string>): void {
+    for (const id of Array.from(this.requestRows.keys())) if (!kept.has(id)) this.detachRequest(id)
+  }
+
+  /** How many entries this pager made are still paged and not yet collected; it forgets the rows of those that aren't. */
   pagedCount(): number {
-    return this.live
+    return this.alive(this.rows.blocks) + this.alive(this.rows.base) + this.alive(this.requestRows)
+  }
+
+  private alive<Row, Value extends Pageable>(rows: Map<Row, WeakRef<Value>>): number {
+    let count = 0
+    for (const [row, held] of rows) {
+      const paged = held.deref()
+      if (paged && sourceOf(paged)?.pager === this) count++
+      else rows.delete(row)
+    }
+    return count
+  }
+
+  /** The sweep's pass: what was read back since the last stays parsed no longer. */
+  forgetReads(): void {
+    this.cache.clear()
+    this.cachedChars = 0
   }
 
   /**
@@ -263,10 +372,12 @@ export class EntryPager {
    */
   release(rows: PagedRows): Promise<void> {
     this.rowsSource = rows
-    this.cache.clear()
-    this.cachedChars = 0
+    this.forgetReads()
     const freed = new Promise<void>((resolve) => { this.released = resolve })
-    if (this.live <= 0) this.free()
+    const token = this.token
+    this.token = undefined
+    if (this.pagedCount() <= 0) this.free()
+    else if (token) this.collected.register(token, undefined)
     return freed
   }
 
@@ -275,8 +386,7 @@ export class EntryPager {
     const released = this.released
     if (!released) return
     this.released = undefined
-    this.cache.clear()
-    this.cachedChars = 0
+    this.forgetReads()
     this.baseWritten()
     this.rowsSource.close?.()
     released()
@@ -284,9 +394,11 @@ export class EntryPager {
 
   /** The row `source` names, as JSON. */
   text(source: Source): string {
-    const text = source.temporary && source.temporary === this.temporary
-      ? TemporaryRowSchema.parse(source.temporary.read.get(source.row)).value
-      : this.rowsSource.read(source.table, source.row)
+    const text = source.table === "requests"
+      ? this.rowsSource.readRequest(source.row)
+      : source.temporary && source.temporary === this.temporary
+        ? TemporaryRowSchema.parse(source.temporary.read.get(source.row)).value
+        : this.rowsSource.read(source.table, source.row)
     if (text === undefined) throw new Error(`Mako's journal no longer has row ${source.row} of ${source.table} to read back`)
     return text
   }
@@ -294,9 +406,9 @@ export class EntryPager {
   private accessor(key: string): PropertyDescriptor {
     let descriptor = this.accessors.get(key)
     if (!descriptor) {
-      const read = (paged: Entry) => this.content(paged)[key]
+      const read = (paged: Pageable) => this.content(paged)[key]
       descriptor = {
-        get(this: Entry) {
+        get(this: Pageable) {
           return read(this)
         },
         // A write gives the entry its own value for the field, as on any other entry.
@@ -311,7 +423,7 @@ export class EntryPager {
     return descriptor
   }
 
-  private content(paged: Entry): RowEntry {
+  private content(paged: Pageable): RowEntry | RowRequest {
     const hit = this.cache.get(paged)
     if (hit) {
       this.cache.delete(paged)
@@ -321,9 +433,9 @@ export class EntryPager {
     const source = sourceOf(paged)
     if (!source) throw new Error("This entry is not paged")
     const text = this.text(source)
-    const parsed = RowEntrySchema.parse(JSON.parse(text))
-    if (parsed.type !== paged.type || parsed.id !== ("id" in paged ? paged.id : undefined))
-      throw new Error(`Mako's journal row ${source.row} of ${source.table} holds another entry than the one paged from it`)
+    const json = JSON.parse(text)
+    const parsed = source.table === "requests" ? sameRequest(paged, RowRequestSchema.parse(json)) : sameEntry(paged, RowEntrySchema.parse(json))
+    if (!parsed) throw new Error(`Mako's journal row ${source.row} of ${source.table} holds another entry than the one paged from it`)
     // Closed: read straight from the rows, holding nothing that would keep the entry from being collected.
     if (this.released) return parsed
     this.cache.set(paged, { value: parsed, chars: text.length })
@@ -337,7 +449,7 @@ export class EntryPager {
   }
 
   /** Gives a paged entry its content back as its own fields: it is an entry like any other from then on. */
-  private materialize(paged: Entry): void {
+  private materialize(paged: Pageable): void {
     const content = this.content(paged)
     const cached = this.cache.get(paged)
     if (cached) {
@@ -349,6 +461,17 @@ export class EntryPager {
         Object.defineProperty(paged, key, { value: content[key], writable: true, enumerable: true, configurable: true })
     }
     sources.delete(paged)
-    if (this.collected.unregister(paged) && --this.live <= 0) this.free()
+    heads.delete(paged)
+    if (this.released && this.pagedCount() <= 0) this.free()
   }
+}
+
+/** `row` when it holds the request `paged` was paged from, by its ID. */
+function sameRequest(paged: Pageable, row: RowRequest): RowRequest | undefined {
+  return "id" in paged && row.id === paged.id ? row : undefined
+}
+
+/** `row` when it holds the entry `paged` was paged from, by its type and ID. */
+function sameEntry(paged: Pageable, row: RowEntry): RowEntry | undefined {
+  return "type" in paged && row.type === paged.type && row.id === ("id" in paged ? paged.id : undefined) ? row : undefined
 }
