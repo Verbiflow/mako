@@ -146,19 +146,22 @@ async function profile(page, grouping, kind, dir) {
 
 /**
  * What the rail may cost at 5,400 Threads (`--budget`), the median of its runs in any grouping, in React commit ms.
- * Each is about 1.6 times its slowest grouping on a busy Mac (2026-12-22), so a run on a loaded machine passes and a
- * change that makes a mark or a row's growth pass over every Thread again, or rebuilds the rows, does not.
+ * Each is about 1.3 to 1.5 times its slowest grouping on a busy Mac (2026-12-23, load 20 to 45), so a run on a loaded
+ * machine passes and a change that makes a mark or a row's growth pass over every Thread again, or rebuilds the rows,
+ * does not. A row's growth, resting or at work, is held closer, at 1.2 times: the rail before it kept each row's
+ * reads (1.5 times its cost now) is over it.
  */
 const BUDGET_THREADS = 5400
 const RAIL_BUDGETS = {
-  mountCommitMs: 25,
-  startWorkMs: 4.5,
-  finishWorkMs: 4.5,
-  liveStartMs: 4.5,
-  liveFinishMs: 4.5,
-  keystrokeMs: 20,
-  steadyMarkMs: 3,
-  steadyLiveMs: 4,
-  steadyGrowMs: 5,
-  steadyKeystrokeMs: 4,
+  mountCommitMs: 18,
+  startWorkMs: 3,
+  finishWorkMs: 2.5,
+  liveStartMs: 3,
+  liveFinishMs: 2.5,
+  keystrokeMs: 13,
+  steadyMarkMs: 1.8,
+  steadyLiveMs: 2.4,
+  steadyGrowMs: 2.3,
+  steadyBusyGrowMs: 2.3,
+  steadyKeystrokeMs: 2.6,
 }
