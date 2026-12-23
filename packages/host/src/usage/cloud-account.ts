@@ -2731,7 +2731,7 @@ export class CloudAccounts {
 
   /**
    * A socket to another device's port tunnel (`port-tunnel.ts` in `@mako/protocol`) on the direct route its runtime is
-   * reached on now, under this Mac's connection token: undefined while it's reached only through the gateway.
+   * reached on now, under this device's connection token: undefined while it's reached only through the gateway.
    */
   async portTunnelSocket(runtimeId: string): Promise<WebSocketClient | undefined> {
     await this.#ready
