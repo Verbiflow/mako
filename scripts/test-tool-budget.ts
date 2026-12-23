@@ -4,10 +4,13 @@ import { Tiktoken } from "js-tiktoken/lite"
 import o200kBase from "js-tiktoken/ranks/o200k_base"
 import { AGENT_TOOL_ROLES, AGENT_TOOLS, ROLE_HIDES, type AgentToolRole } from "@mako/host/contracts/agent-tools"
 import { SIMULATOR_TOOLS } from "@mako/host/contracts/simulators"
+import { THREAD_TOOLS } from "@mako/host/contracts/thread-tools"
 import { antigravityAcp } from "@mako/host/harnesses/antigravity/acp"
 import { compactSchema } from "@mako/host/tools/compact-schema"
 import { COMPUTER_MANIFEST } from "@mako/host/tools/computer-manifest"
 import { listedBytes, OVERFLOW_RESERVE } from "@mako/host/tools/tool-overflow"
+import { agentToolSchema } from "@mako/host/conversations/agent-tools"
+import { threadToolSchema } from "@mako/host/conversations/thread-move-tool"
 import { makoToolList } from "./lib/mako-tool-list.ts"
 
 /**
@@ -62,6 +65,12 @@ assert.deepEqual(ROLE_HIDES.lead, ["report"], "nor does one with Fins")
 // and a Fin that does answers, links, moves and settles with it, so neither loses those verbs before it has Fins.
 assert.deepEqual(ROLE_HIDES.fin, [], "a Fin keeps every verb: it may start or link Fins of its own mid-launch")
 assert.deepEqual(ROLE_HIDES["fin-lead"], [], "a Fin that is an Apex of its own reports and keeps every Apex tool")
+
+// An HTTP harness's every request builds a `mako` server (`startConversationMcp`). The agents and Thread tools' schemas,
+// each converted from its host call's (3-8 ms a tool, 77-160 ms a request in all; `npm run bench:mako-mcp`), are built
+// once and handed to every server after.
+assert.deepEqual(AGENT_TOOLS.filter((tool) => agentToolSchema(tool) !== agentToolSchema(tool)).map((tool) => tool.mcp.name), [], "each agents tool's schema is built once (agentToolSchema)")
+assert.deepEqual(THREAD_TOOLS.filter((tool) => threadToolSchema(tool) !== threadToolSchema(tool)).map((tool) => tool.mcp.name), [], "each Thread tool's schema is built once (threadToolSchema)")
 
 if (process.argv.includes("--table")) {
   for (const role of AGENT_TOOL_ROLES) {
