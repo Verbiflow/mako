@@ -20,13 +20,14 @@ import { testScratch } from "./lib/test-scratch.mjs"
  *   copy         the last desk's copy was put up (relaunch only)
  *   script       the desk's own code began to run
  *   loaded       the desk's code had loaded, before its first render
- *   boot         the host answered the window's boot
+ *   boot         the window had the host's answer to its boot (main had it at "main booted")
  *   drawn        the live desk drew what the copy showed: usable
  *   host         the host's process logged its start
  *   core         the host's core domain had loaded
  *   process, main …  the desktop's process began, and its own steps (`electron/launch-steps.ts`)
  *
- * `--check` fails when a relaunch's median paint or drawn time is over its budget for this OS (`BUDGETS`).
+ * `--check` fails when a relaunch's median paint or drawn time is over its budget for this OS (`BUDGETS`). A hidden
+ * window on Windows reports no first contentful paint, and there the copy's time stands for it.
  */
 const { values, positionals } = parseArgs({
   allowPositionals: true,
@@ -166,7 +167,9 @@ console.log(JSON.stringify(summary))
 if (values.json) await import("node:fs/promises").then(({ writeFile }) => writeFile(values.json, `${JSON.stringify({ ...summary, runs: results }, null, 2)}\n`))
 if (values.check) {
   const budget = BUDGETS[process.platform]
-  const over = Object.entries(budget).filter(([key, ms]) => !(summary.relaunch[key] <= ms))
-  for (const [key, ms] of over) console.error(`A relaunch's median ${key} took ${summary.relaunch[key]} ms, over its ${ms} ms budget on ${process.platform}`)
+  // A hidden window on Windows reports no first contentful paint: there the copy's put up is its first paint.
+  const at = (key) => summary.relaunch[key] ?? (key === "painted" ? summary.relaunch.copy : undefined)
+  const over = Object.entries(budget).filter(([key, ms]) => !(at(key) <= ms))
+  for (const [key, ms] of over) console.error(`A relaunch's median ${key} took ${at(key)} ms, over its ${ms} ms budget on ${process.platform}`)
   if (over.length) process.exit(1)
 }
