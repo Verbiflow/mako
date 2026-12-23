@@ -1,13 +1,13 @@
 {
   "harness": "codex",
   "native": {
-    "version": "0.178.0"
+    "version": "0.179.0"
   },
   "about": "Run exactly one subagent in the background (do not wait for it) whose whole task is to reply with a marker, then end your turn at once. A subagent left running in the background reports after the turn that started it; the harness runs a turn of its own on the report, or takes it into the turn still running.",
   "stores": [
     {
       "reader": "codex",
-      "path": ".codex/sessions/2026/12/16/rollout-2026-12-16T02-21-50-01a27ca7-ef17-7fc1-8788-4347774b2b6d.jsonl",
+      "path": ".codex/sessions/2026/12/23/rollout-2026-12-23T00-38-54-01a2a056-3681-73d1-884c-438d0025661a.jsonl",
       "known": []
     }
   ]
