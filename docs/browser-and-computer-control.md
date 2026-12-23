@@ -124,6 +124,15 @@ The desktop loads a spare Local Control worker only while one session uses the c
 is listening for its first call. When either group empties, the pool retires its spare. An unused spare also
 expires after ten quiet minutes. Closing the pool waits for retiring workers to exit.
 
+A worker lives as long as its task, so its young generations are capped: V8 grows them as cells allocate and never
+gives the space back. The worker's main isolate starts with `--max-semi-space-size=4` (`WORKER_V8_FLAGS`) and the
+program thread with an 8 MB young generation (`PROGRAM_THREAD_LIMITS`). On Electron, after 1,500 cells, that keeps a
+worker's physical footprint at 78 MB rather than 129 MB, its two heaps at 55–60 MB rather than 115 MB, and its CPU per
+cell the same. Cells that return large values scavenge more often. A string a cell returns or prints crosses to the
+session without being copied again. `npm run bench:control-worker-memory` measures a worker's resident memory, both
+heaps by space, and its collections and CPU per 1,000 cells. `npm run test:control-worker-memory` fails when a
+reading goes over `scripts/control-worker-memory-budget.json`.
+
 With link 40 a machine asks for `operations` and `wakeable` in device lists.
 These say which devices understand receipts and which have a peer that can
 try a wake. The peer still checks the call and resolves the target itself.
