@@ -56,9 +56,12 @@ interface SkillFiles {
   blockReason?: string
 }
 
-interface DiscoveredSkill {
+export interface DiscoveredSkill {
   record: SkillRecord
 }
+
+/** Reads one root's skills: `rootSkills` itself, or a reader that keeps what it read (`SkillSnapshots`). */
+export type RootSkills = (root: SkillRoot) => Promise<DiscoveredSkill[]>
 
 function posixPath(value: string): string {
   return value.split(sep).join("/")
@@ -254,28 +257,35 @@ function mergeSkills(skills: DiscoveredSkill[]): SkillRecord[] {
 }
 
 export async function discoverSkillRecords(
-  roots: SkillRoot[]
+  roots: SkillRoot[],
+  read: RootSkills = rootSkills
 ): Promise<SkillRecord[]> {
   const discovered: DiscoveredSkill[] = []
-  for (const root of roots) {
-    const vendors = new Set(await root.vendorSkills?.(root.root))
-    for (const directory of await findSkillDirectories(root.root, root.followsLinks)) {
-      if (vendors.has(directory)) continue
-      const skill = await readSkill(directory, {
-        provider: root.provider,
-        account: root.account,
-        scope: root.scope,
-        provenance: join(directory, "SKILL.md"),
-      })
-      if (skill) discovered.push(skill)
-    }
-  }
+  for (const root of roots) discovered.push(...await read(root))
   return mergeSkills(discovered)
+}
+
+/** The skills in one root, each read whole (its files hashed) as it's found. */
+export async function rootSkills(root: SkillRoot): Promise<DiscoveredSkill[]> {
+  const discovered: DiscoveredSkill[] = []
+  const vendors = new Set(await root.vendorSkills?.(root.root))
+  for (const directory of await findSkillDirectories(root.root, root.followsLinks)) {
+    if (vendors.has(directory)) continue
+    const skill = await readSkill(directory, {
+      provider: root.provider,
+      account: root.account,
+      scope: root.scope,
+      provenance: join(directory, "SKILL.md"),
+    })
+    if (skill) discovered.push(skill)
+  }
+  return discovered
 }
 
 /** Every harness's skills, in its user folders and the project's. */
 export interface SkillRegistry {
-  discover(cwd: string): Promise<SkillRegistrySnapshot>
+  /** `read` reads each root's skills, `rootSkills` unless given: a reader that keeps them answers folders that share roots. */
+  discover(cwd: string, read?: RootSkills): Promise<SkillRegistrySnapshot>
   /** Each folder a harness reads skills from for `cwd`, as its selected account. */
   roots(cwd: string): Promise<SkillRoot[]>
   /** The folder a skill synced to `target` goes in. */
@@ -293,8 +303,9 @@ export function skillRegistry(harnesses: ToolHarnesses): SkillRegistry {
       },
     ]
     const sources = harnesses.skillSources.list()
-    for (const source of sources) {
-      const { account } = await harnesses.account(source.provider)
+    // Each harness's account at once, in the harnesses' order: one after another they were seven reads in a row.
+    const accounts = await Promise.all(sources.map(async (source) => ({ source, account: (await harnesses.account(source.provider)).account })))
+    for (const { source, account } of accounts) {
       for (const root of source.userRoots(account)) {
         found.push({
           provider: source.provider,
@@ -386,13 +397,9 @@ export function skillRegistry(harnesses: ToolHarnesses): SkillRegistry {
   return {
     roots,
     targetRoot,
-    async discover(cwd) {
-      return {
-        cwd,
-        generatedAt: Date.now(),
-        skills: await discoverSkillRecords(await roots(cwd)),
-        providers: await providerStatuses(cwd),
-      }
+    async discover(cwd, read) {
+      const [skills, providers] = await Promise.all([roots(cwd).then((found) => discoverSkillRecords(found, read)), providerStatuses(cwd)])
+      return { cwd, generatedAt: Date.now(), skills, providers }
     },
   }
 }

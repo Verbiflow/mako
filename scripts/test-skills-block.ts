@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { mkdir, mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises"
 import { linkDirectory } from "@mako/host/base/links"
-import { workspaceBases } from "@mako/host/tools/skill-registry"
+import { rootSkills, workspaceBases, type RootSkills, type SkillRoot } from "@mako/host/tools/skill-registry"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { SKILLS_BLOCK_CHARS, skillsBlock, unloadedSkills } from "@mako/host/contracts/skill-reach"
@@ -53,6 +53,35 @@ clock += SKILL_SNAPSHOT_MS
 await snapshots.folder("/a")
 assert.equal(reads, 3, "and after the follow's tick")
 
+// Each root a folder reads is kept as the folder is: a new folder reads only its own project's, and a written skill
+// reads every root again.
+{
+  const base = await realpath(await mkdtemp(join(tmpdir(), "mako-skills-roots-")))
+  try {
+    const skillAt = async (dir: string, name: string) => { await mkdir(join(dir, name), { recursive: true }); await writeFile(join(dir, name, "SKILL.md"), `---\nname: ${name}\ndescription: d\n---\nx\n`) }
+    const person: SkillRoot = { provider: "agents", account: "local", scope: "user", root: join(base, "home", ".agents", "skills") }
+    const project = (cwd: string): SkillRoot => ({ provider: "agents", account: "local", scope: "workspace", root: join(cwd, ".agents", "skills") })
+    const registry = {
+      discover: async (cwd: string, read?: RootSkills) => {
+        const found = await Promise.all([person, project(cwd)].map((root) => (read ?? rootSkills)(root)))
+        return { cwd, generatedAt: 0, skills: found.flat().map((skill) => skill.record), providers: [] } satisfies SkillRegistrySnapshot
+      },
+    }
+    const named = async (kept: SkillSnapshots, cwd: string) => (await kept.folder(cwd)).skills.map((skill) => skill.name).sort()
+    await skillAt(person.root, "mine")
+    await skillAt(project(join(base, "a")).root, "a-only")
+    await skillAt(project(join(base, "b")).root, "b-only")
+    const kept = new SkillSnapshots(registry, () => 0)
+    assert.deepEqual(await named(kept, join(base, "a")), ["a-only", "mine"])
+    await skillAt(person.root, "later")
+    assert.deepEqual(await named(kept, join(base, "b")), ["b-only", "mine"], "a new folder reads its own project's skills, and the person's as another folder read them")
+    kept.changed()
+    assert.deepEqual(await named(kept, join(base, "b")), ["b-only", "later", "mine"], "a skill written through Mako: every root is read again")
+  } finally {
+    await rm(base, { recursive: true, force: true })
+  }
+}
+
 // Claude's plugin: links to the project's .agents/skills and the Thread's own, kept to match them.
 const root = await realpath(await mkdtemp(join(tmpdir(), "mako-skills-block-")))
 try {
@@ -96,4 +125,4 @@ try {
 } finally {
   await rm(root, { recursive: true, force: true })
 }
-console.log("Skills block: each harness hears the skills it doesn't load itself, within its cap; notes read kept snapshots; Claude's Thread plugin links the project's and the Thread's skills and follows them")
+console.log("Skills block: each harness hears the skills it doesn't load itself, within its cap; notes read kept snapshots, and a new folder only its own project's roots; Claude's Thread plugin links the project's and the Thread's skills and follows them")
