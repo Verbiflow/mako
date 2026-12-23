@@ -60,6 +60,13 @@ impl Encoder {
             .find(|e| e.name() == name)
     }
 
+    /// The encoder a `wire::Config` names.
+    pub fn from_wire(value: u8) -> Option<Encoder> {
+        [Encoder::Synthetic, Encoder::VideoToolbox, Encoder::Amf, Encoder::MediaFoundation, Encoder::Nvenc, Encoder::Vaapi, Encoder::OpenH264]
+            .into_iter()
+            .find(|e| *e as u8 == value)
+    }
+
     /// Whether it runs on the GPU.
     pub fn hardware(self) -> bool {
         !matches!(self, Encoder::Synthetic | Encoder::OpenH264)

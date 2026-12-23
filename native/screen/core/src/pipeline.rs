@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 use std::net::UdpSocket;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
@@ -50,7 +50,18 @@ struct Inner {
     injector: Mutex<Option<Box<dyn Injector>>>,
     stats: Mutex<ServerStats>,
     next_id: AtomicU64,
-    ended: Box<dyn Fn(u64, &str) + Send + Sync>,
+    ended: Ended,
+}
+
+/// Told when a viewer leaves or its input fails: the viewer's id and why.
+type Ended = Box<dyn Fn(u64, &str) + Send + Sync>;
+
+/// One viewer's link, as `Server::take_stats` reports it.
+pub struct PeerStats {
+    pub id: u64,
+    pub rtt_us: Option<u64>,
+    pub bitrate: u32,
+    pub sent_bytes: u64,
 }
 
 /// One source on the device and its viewers.
@@ -125,12 +136,12 @@ impl Server {
     }
 
     /// What it encoded since last asked, and each viewer's round trip and bitrate.
-    pub fn take_stats(&self) -> (ServerStats, Vec<(u64, Option<u64>, u32, u64)>) {
+    pub fn take_stats(&self) -> (ServerStats, Vec<PeerStats>) {
         let stats = std::mem::take(&mut *self.0.stats.lock().unwrap());
         let peers = self.0.peers.lock().unwrap();
         let peers = peers.iter().map(|(id, p)| {
             let counts = p.link.counts();
-            (*id, counts.rtt_us, counts.bitrate, counts.sent_bytes)
+            PeerStats { id: *id, rtt_us: counts.rtt_us, bitrate: counts.bitrate, sent_bytes: counts.sent_bytes }
         });
         (stats, peers.collect())
     }
@@ -295,7 +306,7 @@ impl Viewer {
     /// Starts a view. With `decode`, frames are decoded here (on their own thread) and pictures go to `out`.
     pub fn start(socket: UdpSocket, keys: Keys, candidates: Candidates, decode: bool, mut out: Box<dyn FrameOut>) -> Result<Viewer, String> {
         let stats = Arc::new(Mutex::new(ViewerStats::default()));
-        let (frames, queued): (Sender<Option<Frame>>, Receiver<Option<Frame>>) = mpsc::channel();
+        let (frames, queued) = mpsc::channel::<Result<Frame, String>>();
         let mut decoder = if decode { Some(platform_decoder()?) } else { None };
         let decoding = {
             let stats = stats.clone();
@@ -303,9 +314,12 @@ impl Viewer {
                 .name("mako-screen-decode".into())
                 .spawn(move || {
                     for frame in queued {
-                        let Some(frame) = frame else {
-                            out.ended("the view ended");
-                            return;
+                        let frame = match frame {
+                            Ok(frame) => frame,
+                            Err(why) => {
+                                out.ended(&why);
+                                return;
+                            }
                         };
                         out.encoded(&frame);
                         let mut timing = Timing {
@@ -356,11 +370,10 @@ impl Viewer {
         };
         let peer = ViewerPeer::start(socket, keys, candidates, move |event| match event {
             ViewerEvent::Frame(frame) => {
-                let _ = frames.send(Some(frame));
+                let _ = frames.send(Ok(frame));
             }
             ViewerEvent::Ended(why) => {
-                eprintln!("mako-screen: {why}");
-                let _ = frames.send(None);
+                let _ = frames.send(Err(why.to_string()));
             }
         });
         Ok(Viewer { peer: Some(peer), stats, decoding: Some(decoding) })

@@ -29,7 +29,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use mako_screen::crypto::{KeyPair, Keys, Role};
-use mako_screen::input::{usage_of, InputEvent};
+use mako_screen::input::InputEvent;
 use mako_screen::net::bind;
 use mako_screen::pipeline::{FrameOut, Server, Timing, Viewer, ViewerStats};
 use mako_screen::platform::{default_bitrate, Encoder, Picture, Source, StreamOptions};
@@ -153,7 +153,10 @@ fn commands(args: &[String]) -> Result<mpsc::Receiver<Value>, String> {
 }
 
 /// The other end's key and addresses, from its `peer` command.
-fn peer(value: &Value) -> Result<([u8; 32], Vec<SocketAddr>, Option<(u16, u16)>), String> {
+/// A `peer` command: the other end's key, its addresses, and the box it draws in.
+type PeerCommand = ([u8; 32], Vec<SocketAddr>, Option<(u16, u16)>);
+
+fn peer(value: &Value) -> Result<PeerCommand, String> {
     let key = unhex(value["key"].as_str().ok_or("a peer has a key")?)?;
     let candidates = value["candidates"]
         .as_array()
@@ -216,7 +219,7 @@ fn serve(args: &[String]) -> Result<(), String> {
             emit(json!({
                 "t": "stats", "side": "device", "frames": stats.frames, "keys": stats.keys,
                 "kbps": stats.bytes * 8 / 1000, "capture_delay_ms": ms(&stats.capture), "encode_ms": ms(&stats.encode), "cpu": cpu, "memory_mb": memory,
-                "peers": peers.iter().map(|(id, rtt, bitrate, sent)| json!({ "id": id, "rtt_ms": rtt.map(|r| r as f64 / 1000.0), "bitrate": bitrate, "sent": sent })).collect::<Vec<_>>(),
+                "peers": peers.iter().map(|p| json!({ "id": p.id, "rtt_ms": p.rtt_us.map(|r| r as f64 / 1000.0), "bitrate": p.bitrate, "sent": p.sent_bytes })).collect::<Vec<_>>(),
             }));
         }
     }
@@ -228,22 +231,6 @@ fn ms(series: &Series) -> Value {
 
 fn round(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
-}
-
-/// A browser's input event (screen-view's `ScreenInputEvent`) as the wire's.
-fn input_event(value: &Value) -> Option<InputEvent> {
-    let fraction = |v: &Value| Some((v.as_f64()?.clamp(0.0, 1.0) * 65535.0).round() as u16);
-    let delta = |v: &Value| v.as_i64().map(|d| d.clamp(-32768, 32767) as i16);
-    Some(match value["t"].as_str()? {
-        "move" => InputEvent::Move { x: fraction(&value["x"])?, y: fraction(&value["y"])? },
-        "nudge" => InputEvent::Nudge { dx: delta(&value["dx"])?, dy: delta(&value["dy"])? },
-        "down" => InputEvent::Down { button: value["b"].as_u64()?.min(4) as u8 },
-        "up" => InputEvent::Up { button: value["b"].as_u64()?.min(4) as u8 },
-        "wheel" => InputEvent::Wheel { dx: delta(&value["dx"])?, dy: delta(&value["dy"])? },
-        "key" => InputEvent::Key { usage: usage_of(value["code"].as_str()?)?, down: value["down"].as_bool()? },
-        "text" => InputEvent::Text(value["text"].as_str()?.to_string()),
-        _ => return None,
-    })
 }
 
 /// Where a viewer's pictures go in this process: a window, or nowhere (counted only).
@@ -261,6 +248,10 @@ impl FrameOut for Shown {
         if let Some(show) = self.show {
             show(picture);
         }
+    }
+
+    fn ended(&mut self, why: &str) {
+        emit(json!({ "t": "ended", "why": why }));
     }
 }
 
@@ -307,7 +298,7 @@ fn view_with(args: &[String], show: Option<fn(Picture)>) -> Result<(), String> {
                 }
                 Some("input") => {
                     if let Some(viewer) = &viewer {
-                        let events = command["events"].as_array().map(|e| e.iter().filter_map(input_event).collect()).unwrap_or_default();
+                        let events = command["events"].as_array().map(|e| e.iter().filter_map(InputEvent::from_json).collect()).unwrap_or_default();
                         viewer.input(events);
                     }
                 }
@@ -345,7 +336,7 @@ fn viewer_stats(stats: &ViewerStats, rtt: Option<u64>, offset: Option<i64>, show
         "encode_ms": ms(&stats.encode), "arrival_ms": ms(&stats.arrival), "decode_ms": ms(&stats.decode), "total_ms": ms(&stats.total),
         "rtt_ms": rtt.map(|r| r as f64 / 1000.0), "offset_ms": offset.map(|o| o as f64 / 1000.0), "shown": shown, "dropped": dropped,
         "cpu": cpu, "memory_mb": memory,
-        "encoder": config.and_then(|c| [Encoder::Synthetic, Encoder::VideoToolbox, Encoder::Amf, Encoder::MediaFoundation, Encoder::Nvenc, Encoder::Vaapi, Encoder::OpenH264].into_iter().find(|e| *e as u8 == c.encoder)).map(Encoder::name),
+        "encoder": config.and_then(|c| Encoder::from_wire(c.encoder)).map(Encoder::name),
         "size": config.map(|c| format!("{}x{}", c.width, c.height)),
     })
 }

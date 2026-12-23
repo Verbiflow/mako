@@ -212,6 +212,32 @@ pub static KEYS: &[Key] = &[
 ];
 
 /// The HID usage of a browser's `KeyboardEvent.code`, if the viewer can send it.
+impl InputEvent {
+    /// A desk's input event (screen-view's `ScreenInputEvent`: positions as fractions, keys by `KeyboardEvent.code`).
+    pub fn from_json(value: &serde_json::Value) -> Option<InputEvent> {
+        let fraction = |v: &serde_json::Value| Some((v.as_f64()?.clamp(0.0, 1.0) * 65535.0).round() as u16);
+        let delta = |v: &serde_json::Value| v.as_i64().map(|d| d.clamp(-32768, 32767) as i16);
+        Some(match value["t"].as_str()? {
+            "move" => InputEvent::Move { x: fraction(&value["x"])?, y: fraction(&value["y"])? },
+            "nudge" => InputEvent::Nudge { dx: delta(&value["dx"])?, dy: delta(&value["dy"])? },
+            "down" => InputEvent::Down { button: value["b"].as_u64()?.min(4) as u8 },
+            "up" => InputEvent::Up { button: value["b"].as_u64()?.min(4) as u8 },
+            "wheel" => InputEvent::Wheel { dx: delta(&value["dx"])?, dy: delta(&value["dy"])? },
+            "key" => InputEvent::Key { usage: usage_of(value["code"].as_str()?)?, down: value["down"].as_bool()? },
+            "text" => {
+                let text = value["text"].as_str()?;
+                // The wire carries at most 255 bytes of text an event, cut at a character's edge.
+                let mut end = text.len().min(255);
+                while !text.is_char_boundary(end) {
+                    end -= 1;
+                }
+                InputEvent::Text(text[..end].to_string())
+            }
+            _ => return None,
+        })
+    }
+}
+
 pub fn usage_of(code: &str) -> Option<u16> {
     KEYS.iter().find(|key| key.code == code).map(|key| key.usage)
 }
