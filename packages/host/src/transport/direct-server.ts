@@ -86,7 +86,12 @@ type Connection = {
   conversations: Set<string>
   /** A port tunnel's connection carries its streams, and nothing else but its token's renewal. */
   tunnel?: TunnelMux
+  /** When it opened, for how long it lasted (`#forget`). */
+  opened: number
 }
+
+/** Why a direct connection ended, for its log line: this device's own reason, or the code its client closed with. */
+type Ending = { by: "device"; code: number; reason: string } | { by: "client"; code: number }
 
 /**
  * Messages on a direct connection are deflated when the client offers it in its handshake, as a host's client and
@@ -186,7 +191,7 @@ export class DirectServer {
   }
 
   #serve(socket: WebSocket, principal: ConnectionPrincipal, ephemeral: boolean, form: WindowLiveForm): void {
-    const connection: Connection = { socket, principal, ephemeral, form, expiry: undefined, conversations: new Set() }
+    const connection: Connection = { socket, principal, ephemeral, form, expiry: undefined, conversations: new Set(), opened: performance.now() }
     this.#connections.add(connection)
     this.#expireAt(connection)
     this.#log.info("a device connected directly", { stage: "connect", route: "direct", outcome: "ok", connections: this.#connections.size })
@@ -196,8 +201,8 @@ export class DirectServer {
       if (text === PING) return this.#sendText(connection, PONG)
       void this.#frame(connection, text)
     })
-    socket.on("close", () => this.#forget(connection))
-    socket.on("error", () => this.#forget(connection))
+    socket.on("close", (code) => this.#forget(connection, { by: "client", code }))
+    socket.on("error", () => this.#forget(connection, { by: "client", code: 1006 }))
   }
 
   /**
@@ -211,7 +216,7 @@ export class DirectServer {
       socket.send(frame, { binary: true })
       return true
     }, ports.open)
-    const connection: Connection = { socket, principal, ephemeral: true, form: COMPACT_LIVE_FORM, expiry: undefined, conversations: new Set(), tunnel }
+    const connection: Connection = { socket, principal, ephemeral: true, form: COMPACT_LIVE_FORM, expiry: undefined, conversations: new Set(), tunnel, opened: performance.now() }
     this.#connections.add(connection)
     this.#expireAt(connection)
     this.#watchShared()
@@ -237,8 +242,8 @@ export class DirectServer {
         this.#end(connection, 1003, "not a tunnel frame")
       }
     })
-    socket.on("close", () => this.#forget(connection))
-    socket.on("error", () => this.#forget(connection))
+    socket.on("close", (code) => this.#forget(connection, { by: "client", code }))
+    socket.on("error", () => this.#forget(connection, { by: "client", code: 1006 }))
   }
 
   /** While any tunnel carries a stream, a port no Thread shares any more has its streams closed. */
@@ -350,15 +355,17 @@ export class DirectServer {
   }
 
   #end(connection: Connection, code: number, reason: string): void {
+    // How much was waiting to go when this device ended it: a client too slow to follow ends with more than it can take.
+    const buffered = connection.socket.bufferedAmount
     try {
       connection.socket.close(code, reason)
     } catch {
       connection.socket.terminate()
     }
-    this.#forget(connection)
+    this.#forget(connection, { by: "device", code, reason }, buffered)
   }
 
-  #forget(connection: Connection): void {
+  #forget(connection: Connection, ending: Ending, buffered?: number): void {
     if (!this.#connections.delete(connection)) return
     clearTimeout(connection.expiry)
     if (connection.tunnel) {
@@ -370,7 +377,10 @@ export class DirectServer {
       connection.tunnel.close()
     }
     for (const conversation of connection.conversations) this.watchers.unwatch(conversation, connection)
-    this.#log.info("a direct connection ended", { stage: "connect", route: "direct", outcome: "closed", connections: this.#connections.size })
+    // Who ended it and why: the device (a client too slow, a token run out) or its client, by the code it closed with.
+    this.#log.info("a direct connection ended", { stage: "connect", route: "direct", outcome: "closed", connections: this.#connections.size,
+      by: ending.by, code: ending.code, ...ending.by === "device" && { reason: ending.reason.replaceAll(" ", "-") },
+      ageMs: Math.round(performance.now() - connection.opened), ...buffered !== undefined && { buffered } })
   }
 
   #send(connection: Connection, frame: GatewayClientFrame): void {
