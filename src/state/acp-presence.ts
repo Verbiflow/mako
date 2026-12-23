@@ -366,15 +366,23 @@ export function canonicalThreadRefs<T extends { path: string; harness?: string; 
     else if (conversation.title && representative && new Set(own).size > 1)
       moved.set(representative, conversation.title)
   }
-  return refs.flatMap((ref) => {
-    if (hidden.has(ref.path)) return []
+  const listed: T[] = []
+  for (const ref of refs) {
+    if (hidden.has(ref.path)) continue
     const owner = ref.sessionId && placed.get(ref.sessionId)
     const title = owner && owner.threadId === ref.threadId ? owner.title : moved.get(ref.path)
-    if (!title || title === ref.title) return [ref]
+    if (!title || title === ref.title) {
+      listed.push(ref)
+      continue
+    }
     const held = retitled.get(ref)
-    if (held?.title === title) return [held.ref as T]
+    if (held?.title === title) {
+      listed.push(held.ref as T)
+      continue
+    }
     const named = { ...ref, title }
     retitled.set(ref, { title, ref: named })
-    return [named]
-  })
+    listed.push(named)
+  }
+  return listed
 }
