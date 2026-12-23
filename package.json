@@ -381,6 +381,7 @@
     "bench:local-control": "npm run -s build:control-runtime && tsx scripts/bench-local-control.ts",
     "bench:control-actions": "npm run -s build:control-runtime && tsx scripts/bench-control-actions.ts",
     "bench:control-worker-memory": "npm run -s build:control-runtime && tsx scripts/bench-control-worker-memory.ts",
+    "test:control-worker-memory": "npm run -s build:control-runtime && tsx scripts/bench-control-worker-memory.ts --budget",
     "benchmark:snapshots": "node --max-old-space-size=256 --import tsx scripts/benchmark-snapshots.ts",
     "bench:snapshot-budget": "tsx scripts/bench-snapshot-budget.ts",
     "bench:rewind-eviction": "tsx scripts/bench-rewind-eviction.ts",
