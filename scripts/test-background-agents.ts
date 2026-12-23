@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto"
 import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { isDeepStrictEqual } from "node:util"
 import type { ThreadRef } from "@mako/sessions"
 import type { Entry } from "@mako/sessions/entries"
 import { threadToken } from "@mako/sessions/thread-references"
@@ -1488,6 +1489,16 @@ async function finsMoveInTheNewestSession(): Promise<void> {
     }
     const kindIn = (conversation: string, fin: number) => w.live.held(conversation)?.nativeAgents?.agents.find((agent) => agent.child?.thread === fins[fin]!.child)?.state.kind
     await waitFor(() => kindIn(apex.conversation, 0) === "working" && kindIn(apex.conversation, 1) === "working", "the Apex's Session has both at work")
+    // Both launched (each its own step past launching), and its windows were sent the roster it holds: a launch settling
+    // before the new tab could otherwise reach them after the count below starts, under load, as a change the tab didn't
+    // cause.
+    const launched = (fin: number) => w.live.held(apex.conversation)?.nativeAgents?.agents.find((agent) => agent.child?.thread === fins[fin]!.child)?.child?.state.kind === "working"
+    await waitFor(() => launched(0) && launched(1), "both Fins launched")
+    const lastSent = () => w.events.findLast((event) => event.type === "live-batch" && event.batch.id === apex.conversation && event.batch.nativeAgents !== undefined)
+    await waitFor(() => {
+      const sent = lastSent()
+      return sent?.type === "live-batch" && isDeepStrictEqual(sent.batch.nativeAgents, w.live.held(apex.conversation)?.nativeAgents)
+    }, "the Apex's windows are sent the roster it holds")
 
     // A new tab of the Apex's Thread is its newest Session; the Apex's own is older now.
     const apexThread = w.store.journalPlacement(apex.conversation)!.thread
