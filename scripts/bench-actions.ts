@@ -668,8 +668,7 @@ async function idleFootprint(stand: Stand, sessions: number): Promise<void> {
   if (pid === undefined) return
   // Long enough for a turn's leftovers (a shell's children, a flushed record) to go, as a person leaving it would.
   await delay(5_000)
-  // SAFETY: a measured listing gives each process these fields, `mb` absent where it couldn't be read (`lib/host-processes.mjs`).
-  const rows = await hostProcesses(pid, { measured: true }) as { pid: number; ppid: number; command: string; depth: number; mb?: number }[]
+  const rows = await hostProcesses(pid, { measured: true })
   const roots = rows.filter((row) => row.depth === 1 && !helperName(row.command))
   const trees = roots.map((root) => {
     const tree = [root]
