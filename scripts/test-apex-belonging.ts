@@ -95,11 +95,19 @@ try {
   const linked: string[] = []
   const attached: string[] = []
   let listed: BelongingThread[] = threads
+  let listReads = 0
+  let apexReads = 0
   const belonging = new ApexBelonging({
     // SAFETY: the store's edges and their release are all the service reads of it.
     store: () => store as never,
-    threads: () => listed,
-    apexes: () => [{ thread: APEX, name: "Thread Environments and Cloud", conversation: "c-apex" }],
+    threads: () => {
+      listReads += 1
+      return listed
+    },
+    apexes: () => {
+      apexReads += 1
+      return [{ thread: APEX, name: "Thread Environments and Cloud", conversation: "c-apex" }]
+    },
     route: async (ask, options) => {
       routed.push({ ask, options })
       return answer
@@ -128,8 +136,12 @@ try {
   assert.equal(await belonging.belongs(APEX), null, "an Apex is offered to none")
 
   // The Apex's Overview: the terminal's session, worked in since the Apex was; the notes Thread is another folder's.
+  listReads = 0
+  apexReads = 0
   const elsewhere = await belonging.elsewhere(APEX)
   assert.deepEqual(elsewhere.map((each) => each.thread), [TERMINAL])
+  // Each read is a pass over every Thread or every Apex: once a look, never once a Thread (47 s at 3,000 Threads).
+  assert.deepEqual({ listReads, apexReads }, { listReads: 1, apexReads: 1 }, "a look reads the Thread list and the Apexes once")
   assert.equal(elsewhere[0]!.title, "Mako performance and memory usage")
 
   // File it there: a terminal's session is linked, the Apex hears it once, and the offer and the line go.
