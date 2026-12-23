@@ -1,6 +1,6 @@
 import { existsSync, watch } from "node:fs"
 import { basename, join } from "node:path"
-import { buildHost, checkHostTypes, dependencyOf, hostBundler, isHostSource, removeHostOutput, transpileHostSources } from "./host-build.mjs"
+import { buildHost, checkHostTypes, dependencyOf, hostBundler, hostSourceFolders, isHostSource, removeHostOutput, transpileHostSources } from "./host-build.mjs"
 import { CHECKOUT, startDevHost } from "./dev-host.mjs"
 
 const seconds = (ms) => `${(ms / 1000).toFixed(1)} s`
@@ -22,8 +22,7 @@ export async function runDevHost({ name = "host", keep = false, bundled = true, 
   const bundledMs = await bundler?.rebuild()
   say(`built in ${seconds(built.ms + (bundledMs ?? 0))} (${built.files} host files${built.packages.length ? `, tsgo for ${built.packages.join(", ")}` : ""}${bundler ? `, bundled in ${seconds(bundledMs)}` : ""})`)
   onBuilt?.()
-  const host = await startDevHost({ name, keep, ...(bundler && { program: bundler.entry }) })
-  say(`host ${host.pid} ready in ${seconds(host.started.readyMs)} (health ${seconds(host.started.healthMs)}); ${seconds(performance.now() - began)} from the command`)
+  let host
 
   let stopping = false
   let checking
@@ -72,16 +71,28 @@ export async function runDevHost({ name = "host", keep = false, bundled = true, 
     }
     typecheck()
   }
-  const watcher = watching
-    ? watch(join(CHECKOUT, "packages"), { recursive: true }, (_event, file) => {
+  // Each source folder is watched on its own, not `packages/` whole, whose builds and test fixtures change too. They
+  // are watched before the host starts: on Linux Node walks a recursive watch's tree itself, after `watch` returns,
+  // and an edit made the moment the host was ready went unseen.
+  const watchers = watching
+    ? hostSourceFolders(CHECKOUT).map((folder) => watch(folder, { recursive: true }, (_event, file) => {
         if (!file || stopping || basename(file).startsWith(".")) return
-        const path = join(CHECKOUT, "packages", file)
+        const path = join(folder, file)
         if (!isHostSource(CHECKOUT, path) && !dependencyOf(CHECKOUT, path)) return
         pending.add(path)
         clearTimeout(timer)
         timer = setTimeout(() => { running = running.then(restart, restart) }, 60)
-      })
-    : undefined
+      }))
+    : []
+  running = startDevHost({ name, keep, ...(bundler && { program: bundler.entry }) }).then((started) => { host = started })
+  try {
+    await running
+  } catch (error) {
+    stopping = true
+    for (const watcher of watchers) watcher.close()
+    throw error
+  }
+  say(`host ${host.pid} ready in ${seconds(host.started.readyMs)} (health ${seconds(host.started.healthMs)}); ${seconds(performance.now() - began)} from the command`)
   if (watching) typecheck()
 
   return {
@@ -90,7 +101,7 @@ export async function runDevHost({ name = "host", keep = false, bundled = true, 
     async stop() {
       if (stopping) return
       stopping = true
-      watcher?.close()
+      for (const watcher of watchers) watcher.close()
       clearTimeout(timer)
       checking?.abort()
       await running.catch(() => undefined)

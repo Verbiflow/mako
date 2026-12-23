@@ -61,6 +61,11 @@ export function isHostSource(root, path) {
   return path.startsWith(src) && path.endsWith(".ts") && !path.endsWith(".d.ts")
 }
 
+/** The source folders a dev host builds from: the host's own and those of the packages it imports. */
+export function hostSourceFolders(root) {
+  return ["host", ...HOST_DEPENDENCIES].map((name) => join(root, "packages", name, "src"))
+}
+
 /** The package a source under `packages/` belongs to, when it's one the host imports. */
 export function dependencyOf(root, path) {
   const [name, folder] = relative(join(root, "packages"), path).split(sep)
