@@ -377,7 +377,8 @@ export class AgentsWorld {
   readonly contextRoom: ContextRoom
   readonly options: WorldOptions
   /** Every prompt a driver was sent, in order: a turn lost or run twice shows here. */
-  readonly prompts: { conversation: string; harness: string; text: string; at: number; settings?: SessionSettings; attachments: PromptAttachment[] }[] = []
+  /** Each prompt as its harness was sent it, and the words Mako shows for it (`shown`: a wake's with its reports' cards). */
+  readonly prompts: { conversation: string; harness: string; text: string; shown?: string; at: number; settings?: SessionSettings; attachments: PromptAttachment[] }[] = []
   /** Every session a driver started or resumed, with the selection it was started on. */
   readonly starts: { conversation: string; harness: string; resume?: string; tuning?: SessionSettings }[] = []
   /** Each steer as its harness took it, and, where Mako shows other words for it, those (`shown`). */
@@ -849,7 +850,7 @@ export class AgentsWorld {
           hears: this.options.steering?.[harness]?.lands === "interrupt" ? "at once, cutting what it's running now short" : "at its next step, once what it's running now returns",
           ...this.options.steering?.[harness],
           via: "Scripted model",
-          steer: async (id: string, input: { text: string }): Promise<ProviderSteerResult> => {
+          steer: async (id: string, input: { text: string; shown?: string }): Promise<ProviderSteerResult> => {
             if (this.options.refuseSteers) return { kind: "not-accepted" as const, reason: "The turn moved on" }
             if (this.options.steering?.[harness]?.holds) {
               const answer = await new Promise<ProviderSteerResult>((resolve) => this.heldSteers.set(id, resolve))
@@ -900,7 +901,7 @@ export class AgentsWorld {
           mkdirSync(dirname(path), { recursive: true })
           appendFileSync(path, `${JSON.stringify({ type: "user", text, messageId: dispatch.attemptId } satisfies Entry)}\n`)
         }
-        this.prompts.push({ conversation: id, harness, text, at: Date.now(), ...(settings && { settings }), attachments })
+        this.prompts.push({ conversation: id, harness, text, ...(dispatch.shown !== undefined && { shown: dispatch.shown }), at: Date.now(), ...(settings && { settings }), attachments })
         this.options.heard?.({ kind: "prompt", conversation: id, harness, text })
         // A hand-off's new session reports under its own binding, through the callback its start was given, fenced as a real driver's is.
         const session = { ...(this.live.snapshot(id)?.session ?? state(binding)), id: binding }

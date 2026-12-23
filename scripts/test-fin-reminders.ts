@@ -68,6 +68,8 @@ try {
   await world.settle(80)
   const caller = world.caller(fin.conversation!)
   const last = () => world.prompts.filter(p => p.conversation === apex.conversation).at(-1)!.text
+  // The cards are the person's: what Mako shows for the prompt, never what its harness is sent.
+  const lastShown = () => { const prompt = world.prompts.filter(p => p.conversation === apex.conversation).at(-1)!; return prompt.shown ?? prompt.text }
   const send = async (text: string) => {
     world.live.submit(apex.conversation, randomUUID(), text, [], undefined, undefined, undefined, { kind: "service", name: "auto-continue" })
     await world.settle(80)
@@ -88,7 +90,8 @@ try {
   world.release(apex.conversation)
   await world.settle(100)
   const burst = last()
-  const cards = readFinReports(burst).reports
+  const burstShown = lastShown()
+  const cards = readFinReports(burstShown).reports
   assert.deepEqual(cards.map(card => card.report).sort(), [question, ...results].map(r => r.id).sort())
   const large = measure("28 actions and one question", burst)
   // Each report carries its action and the call that settles it, about 400 bytes: far less than the model call that
@@ -140,9 +143,10 @@ try {
   const latest = await report(28)
   await world.settle(100)
   const wake = last()
+  const wakeShown = lastShown()
   // Random IDs move this by some 40 tokens a run.
   assert.ok(measure("Next wake", wake).tokens < 700)
-  assert.deepEqual(readFinReports(wake).reports.map(card => card.report), [latest.id])
+  assert.deepEqual(readFinReports(wakeShown).reports.map(card => card.report), [latest.id])
   const again = await send("Continue.")
   measure("Unchanged after wake", again)
   const read = await call("agents_read", { child, report: id })

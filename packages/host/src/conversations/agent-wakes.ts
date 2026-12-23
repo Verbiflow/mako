@@ -640,17 +640,20 @@ export function digest(notices: readonly Notice[], counts: string, facts?: (noti
         cards.push(card(notice, report.question ?? reportPhase(report) ?? "it leaves a decision."))
         lines.push(...body(report.summary, report.question))
         acting(notice)
+        lines.push(`    ask: ${report.id}`)
         continue
       }
       const asked = report.question ?? reportPhase(report) ?? "it asks for a decision."
       const waiting = waitingWords(report.waitingOn)
-      lines.push(`  • ${label} is ${report.status === "blocked" ? "blocked" : "asking"}: ${asked}${waiting ? ` · ${waiting}` : ""}`, `    ask: ${report.id}`)
+      lines.push(`  • ${label} is ${report.status === "blocked" ? "blocked" : "asking"}: ${asked}${waiting ? ` · ${waiting}` : ""}`)
       cards.push(card(notice, asked))
       // What it said beside the question: why it asks, as a cut turn's what cut it and what it had in flight.
       lines.push(...body(report.summary, asked))
       acting(notice)
       if (report.options?.length)
         lines.push(`    options: ${report.options.map((option, index) => `${option.label}${index === report.recommended ? " (recommended)" : ""}`).join(" · ")}`)
+      // The ID agents_answer takes as ask; the harness isn't sent the card that also holds it.
+      lines.push(`    ask: ${report.id}`)
     }
     lines.push("  agents_answer {to, answer, clientKey} answers each (with ask, its report's ID, when a Fin asks several), or person: true leaves it to the person.")
     lines.push("  A message with agents_send closes it instead, and the Fin is told; left alone, it goes to the person.")
