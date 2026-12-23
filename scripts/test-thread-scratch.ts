@@ -152,6 +152,25 @@ try {
   await assert.rejects(scratch.ensure(interrupted), /incomplete|replaced/)
   assert.equal(await exists(pendingPath), false, "an unconfirmed generation is not recreated")
 
+  // A removal that stopped after the rename (the host quit, or Electron's Node met an `.asar`) is finished by the
+  // next pass, since the folder aside is still the registered one; another folder in its place stays for review.
+  const aside = join(dirname(pendingPath), `.scratch-retiring-${record.generation}`)
+  await writeFile(join(aside, "left-over"), "half removed")
+  const impostor = ThreadIdSchema.parse(randomUUID())
+  const impostorPath = await scratch.ensure(impostor), impostorNote = join(registry, `${impostor}.json`)
+  const impostorRecord = JSON.parse(await readFile(impostorNote, "utf8"))
+  await writeFile(impostorNote, JSON.stringify({ ...impostorRecord, retiring: true }))
+  const impostorAside = join(dirname(impostorPath), `.scratch-retiring-${impostorRecord.generation}`)
+  await rm(impostorPath, { recursive: true }); await mkdir(impostorAside)
+  const settingsBefore = await scratch.settings()
+  await scratch.configure({ ...settingsBefore, mode: "remove" })
+  await scratch.run()
+  assert.equal(await exists(aside), false, "a generation renamed aside is removed by the next pass")
+  assert.equal(await exists(note), false, "its finished retirement leaves no record")
+  assert.equal(await exists(impostorAside), true, "a different folder aside is never removed")
+  assert.equal(JSON.parse(await readFile(impostorNote, "utf8")).retiring, true, "and its record stays for review")
+  await scratch.configure(settingsBefore)
+
   const partial = ThreadIdSchema.parse(randomUUID())
   await writeFile(join(registry, `${partial}.json`), JSON.stringify({ thread: partial, generation: randomUUID(), usedAt: now }))
   assert.equal((await scratch.preview()).entries.find(row => row.thread === partial)?.eligible, false)
