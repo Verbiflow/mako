@@ -186,6 +186,7 @@
     "bench:history-tool": "node --expose-gc --import tsx scripts/bench-history-tool.ts",
     "bench:live-read": "node --expose-gc --import tsx scripts/bench-live-read.ts",
     "bench:thread-open": "node scripts/run-as-built.mjs scripts/bench-thread-open.ts",
+    "bench:mako-mcp": "tsx --tsconfig tsconfig.scripts.json scripts/bench-mako-mcp.ts",
     "bench:agents-report": "tsx --tsconfig tsconfig.scripts.json scripts/bench-agents-report.ts",
     "bench:running-memory": "node --expose-gc --import tsx scripts/bench-running-memory.ts",
     "test:thread-history": "tsx scripts/test-thread-history.ts",
