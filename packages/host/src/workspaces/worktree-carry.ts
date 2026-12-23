@@ -13,6 +13,7 @@ import { inputsDigest, type CarryEntry, type PrepareStep, type Recipe } from "./
 import { discoverRepositories } from "../git/index.js"
 import type { Git } from "@mako/git"
 import { onWindows, onLinux, onMac } from "../base/platform.js"
+import { physicalFiles } from "../base/physical-files.js"
 import { PROJECT_CHECKOUT_FILE } from "../contracts/thread-worktrees.js"
 import type { CheckoutBorrowing } from "./checkout-borrowing.js"
 import { errorMessage } from "../base/error-message.js"
@@ -320,7 +321,8 @@ async function pruneClone(clone: string, entry: string, stale: readonly string[]
         throw error
       }
     }
-    await rm(join(clone, path), { recursive: true, force: true })
+    // Electron's own `node:fs` reads an `.asar` as a folder and can't remove one (`node_modules/electron` has it).
+    await (await physicalFiles()).rm(join(clone, path), { recursive: true, force: true })
   })
 }
 
