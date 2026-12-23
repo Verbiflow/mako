@@ -12,6 +12,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import type { LeaseEvent } from "@mako/protocol/borrow"
 import { memorySecrets } from "@mako/host/base/secrets"
 import { GrantedSecrets } from "@mako/host/base/secret-grants"
+import { openedSecrets } from "@mako/host/base/host-secrets"
 import { McpList } from "@mako/host/tools/mcp-list"
 import { McpProxy } from "@mako/host/tools/mcp-proxy"
 import { startConversationMcp } from "@mako/host/tools/conversation-mcp"
@@ -41,7 +42,8 @@ await new Promise<void>((resolve) => upstream.listen(0, "127.0.0.1", resolve))
 const port = z.object({ port: z.number() }).parse(upstream.address()).port
 // The host's secrets as borrowing's vault (`GrantedSecrets`): a Thread takes a value only under a lease.
 const secrets = new GrantedSecrets(memorySecrets())
-const list = new McpList(join(root, "mcp-servers.json"), secrets)
+// Handed through the facade the host gives its domains (`openedSecrets`), as a real host's list is.
+const list = new McpList(join(root, "mcp-servers.json"), openedSecrets(() => secrets))
 const checkout = join(root, "checkout")
 await mkdir(checkout)
 const conversation = "11111111-1111-4111-8111-111111111111"
