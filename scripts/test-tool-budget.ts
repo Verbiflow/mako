@@ -16,6 +16,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js"
 import { makoRegistrars, makoToolList } from "./lib/mako-tool-list.ts"
+import { controlReplDocumentation } from "../packages/control-runtime/src/control-agent-docs.ts"
 
 /**
  * What Mako's `mako` server costs an agent's context, per role, held under fixed ceilings: the server instructions and
@@ -34,6 +35,11 @@ const ROLE_CEILING = 22_000
 const TOOL_CEILING = 2_000
 /** The server instructions: about 750 tokens today. */
 const INSTRUCTIONS_CEILING = 1_200
+
+/** mako-computer's listing (`js`, `js_reset`): 417 tokens today. */
+const COMPUTER_CEILING = 520
+/** The documentation mako-computer's first `js` answer carries: about 990 tokens today. */
+const COMPUTER_DOCUMENTATION_CEILING = 1_300
 
 const encoder = new Tiktoken(o200kBase)
 
@@ -139,6 +145,16 @@ for (const role of AGENT_TOOL_ROLES) {
 }
 assert.deepEqual(over, [], `Mako's tool definitions grew past their ceilings. Shorten them:\n${over.join("\n")}`)
 for (const role of AGENT_TOOL_ROLES) console.log(`${role}: ${Object.keys(measured[role].tools).length} tools, ${measured[role].total.tokens} tokens (ceiling ${ROLE_CEILING})`)
+
+// mako-computer, every Thread's other server: its listing is compact as the mako server's is (`compactToolLists`, so
+// none of what leaving out says: no `$schema`, default `execution`, safe-integer bound or default hint), and its first answer's
+// documentation stays a page.
+const computer = cost(JSON.stringify(COMPUTER_MANIFEST.tools))
+const documentation = cost(controlReplDocumentation)
+assert.doesNotMatch(JSON.stringify(COMPUTER_MANIFEST.tools), /"\$schema"|"taskSupport"|9007199254740991|"readOnlyHint":false|"destructiveHint":true/, "mako-computer is listed compact (node scripts/computer-manifest.mjs)")
+assert.ok(computer.tokens <= COMPUTER_CEILING, `mako-computer's listing is ${computer.tokens} tokens, ceiling ${COMPUTER_CEILING}: shorten js's description`)
+assert.ok(documentation.tokens <= COMPUTER_DOCUMENTATION_CEILING, `mako-computer's documentation is ${documentation.tokens} tokens, ceiling ${COMPUTER_DOCUMENTATION_CEILING}: move detail into a control.help topic`)
+console.log(`mako-computer: ${COMPUTER_MANIFEST.tools.length} tools, ${computer.tokens} tokens (ceiling ${COMPUTER_CEILING}); first answer's documentation ${documentation.tokens} tokens (ceiling ${COMPUTER_DOCUMENTATION_CEILING})`)
 
 // A harness that keeps only what fits its tool budget (agy, `toolBudget`) is listed each tool without its fields' words
 // (`withoutFieldWords`): every role's whole listing, as agy keeps a tool (name, description, schema), fits with room for

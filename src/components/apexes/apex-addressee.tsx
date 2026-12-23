@@ -3,7 +3,7 @@ import { XIcon } from "lucide-react"
 import { ApexMark } from "@/components/ui/apex-mark"
 import type { ApexEntry } from "@mako/host/contracts/apexes"
 import type { RouteAnswer } from "@mako/host/contracts/routing"
-import { chipStep, routeWanted } from "@/lib/apex-route-chip"
+import { KeptRoutes, ROUTE_STILL_MS, chipStep, routeWanted } from "@/lib/apex-route-chip"
 import { addressApex, dismissRoute, forgetRoute, routeDraft, unaddressApex, useApexAddressee, useApexList, useRouteDismissed } from "@/state/apexes"
 import { keepRoutedSend } from "@/state/routing"
 import { useWorktrees } from "@/state/worktrees"
@@ -41,14 +41,14 @@ export function ApexAddresseeNote({ draft, text, folder }: { draft: string; text
   )
 }
 
-/** How long a draft stays still before it's routed. */
-const ROUTE_STILL_MS = 600
+/** What this window's drafts were routed to, for words typed again (`KeptRoutes`). */
+const keptRoutes = new KeptRoutes()
 
 /**
  * A new Thread's draft that one of the person's Apexes handles, as the router judged it (`mako:apex-route`): on
  * `clear` the draft is addressed to that Apex (the "To" chip above, its × keeping it here); on `likely` it's offered,
  * one tap, with the second Apex that could be it beside; on doubt, nothing. It asks once the draft has six words and
- * has been still a moment, and again as it changes.
+ * has been still `ROUTE_STILL_MS`, and again as it changes; words it was answered for already show at once.
  */
 export function ApexRouteNote({ draft, draftKey, folder, active }: { draft: string; draftKey: string; folder?: string; active: boolean }) {
   const apexes = useApexList()
@@ -61,11 +61,13 @@ export function ApexRouteNote({ draft, draftKey, folder, active }: { draft: stri
   // a second commit after every key.
   const text = draft.trim()
   const wanted = active && routeWanted(text, apexes)
+  const kept = wanted ? keptRoutes.get(project, text) : undefined
   useEffect(() => {
-    if (!wanted) return
+    if (!wanted || kept) return
     let current = true
     const timer = setTimeout(() => {
       void routeDraft(text, project).then((route) => {
+        keptRoutes.keep(project, text, route)
         if (current) setAnswer({ text, route })
       })
     }, ROUTE_STILL_MS)
@@ -73,16 +75,16 @@ export function ApexRouteNote({ draft, draftKey, folder, active }: { draft: stri
       current = false
       clearTimeout(timer)
     }
-  }, [wanted, text, project])
+  }, [wanted, kept, text, project])
   // A draft sent or emptied starts over: what the person took off it was for those words.
   useEffect(() => {
     if (!draft.trim() && dismissed) forgetRoute(draftKey)
   }, [draft, dismissed, draftKey])
-  const route = wanted && answer?.text === text ? answer.route : undefined
+  const route = !wanted ? undefined : answer?.text === text ? answer.route : kept
   const to = route && "to" in route ? apexes.find((apex) => apex.thread === route.to && apex.conversation) : undefined
   const also = route && "also" in route ? apexes.find((apex) => apex.thread === route.also && apex.conversation) : undefined
   // What the router says of the words in the draft now, once it has said it: a stale answer moves nothing.
-  const settled = !wanted || answer?.text === text
+  const settled = !wanted || answer?.text === text || kept !== undefined
   // Clear: addressed to it, unless the person took it off this draft already or chose an Apex themselves. A chip the
   // router set goes again once the words no longer say so; one the person chose stays.
   useEffect(() => {

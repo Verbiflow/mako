@@ -70,10 +70,11 @@ interface CdpCall {
 }
 const cdpLog: CdpCall[] = []
 const originalSend = BrowserConnection.prototype.send
-BrowserConnection.prototype.send = function (this: BrowserConnection, method, params, signal, sessionId) {
+// Every argument passes through: the fifth, an input's dispatch guard, says when an event left, and a click waits for it.
+BrowserConnection.prototype.send = function (this: BrowserConnection, method, params, signal, sessionId, guard) {
   const call: CdpCall = { method, start: performance.now(), end: Number.NaN }
   cdpLog.push(call)
-  const result = originalSend.call(this, method, params, signal, sessionId)
+  const result = originalSend.call(this, method, params, signal, sessionId, guard)
   const done = () => {
     call.end = performance.now()
   }

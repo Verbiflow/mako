@@ -25,6 +25,16 @@ export const RecordingOptionsSchema = z.lazy(() => z
 /** How long a still stretch plays once idle time is trimmed: long enough to read the result of an action. */
 export const RECORDING_IDLE_HOLD_MS = 700
 export type RecordingOptions = z.input<typeof RecordingOptionsSchema>
+/**
+ * How to cut a clip from a recording, said where a recording is handed to an agent: a plain `ffmpeg -ss -to` re-encodes
+ * with libx264, which took 24 s of CPU and 3.4 GB for a 10 s 4K clip, against 0.9 s with VideoToolbox and 0.05 s
+ * copying the stream. `keyFrameGap` is the longest stretch in seconds from a key frame to the next or to the end, where
+ * the video was read; it says how far before A a stream copy can start.
+ */
+export function recordingTrimGuidance(keyFrameGap?: number): string {
+  const early = keyFrameGap === undefined ? "" : `, up to ${keyFrameGap.toFixed(1)} s earlier here`
+  return `To cut a clip, ffmpeg -ss A -to B -i <video> -c copy takes no re-encode, but its file starts at the key frame before A${early}. For an exact cut, re-encode with the hardware encoder (h264_videotoolbox on macOS; h264_nvenc, h264_amf or h264_qsv on Windows; h264_vaapi on Linux), else libx264 -preset ultrafast: a default libx264 re-encode costs about 25 times the CPU.`
+}
 export const RecordingReceiptSchema = z.lazy(() => z.object({
   id: z.string().min(1),
   target: ControlTargetSchema,
@@ -56,6 +66,8 @@ export const RecordingReceiptSchema = z.lazy(() => z.object({
     unchangedFrameSlots: z.number().int().nonnegative(),
   }).optional(),
   video: z.string().optional(),
+  /** How to cut a clip from `video` cheaply (`recordingTrimGuidance`), with the video. */
+  trim: z.string().optional(),
   /** A still of the recording's last picture (JPEG), for a player to show before it plays. */
   poster: z.string().optional(),
   timeline: z.string().optional(),

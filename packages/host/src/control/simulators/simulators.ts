@@ -2,6 +2,7 @@ import { consentFor } from "./offering.js"
 export { consentFor } from "./offering.js"
 import { readFile } from "node:fs/promises"
 import { basename } from "node:path"
+import { recordingTrimGuidance } from "@mako/control/control"
 import { encodeControlVideoBatch } from "@mako/control-runtime/contracts"
 import { z } from "zod"
 import type { SetupConsent } from "../../contracts/simulator-setup.js"
@@ -231,13 +232,13 @@ export class Simulators {
 
   async record(caller: SimulatorCaller, input: SimulatorsRecordInput): Promise<SimulatorsRecordResult> {
     const remote = await this.#remote(caller, "record", input)
-    if (remote) return "refused" in remote ? remote : remote.host.record(remote.caller, input)
-    return this.#held(caller, "record", input, async (host, simulator, lease) => {
+    if (remote) return "refused" in remote ? remote : withTrim(await remote.host.record(remote.caller, input))
+    return withTrim(await this.#held(caller, "record", input, async (host, simulator, lease) => {
       const recorded = await host.record(simulator, input.recording)
       // A recording for a caller under a lease goes to that lease: its file on this Mac means nothing there.
       if (!lease || !recorded.path || !this.#leases?.artifact) return recorded
       return { artifact: await this.#leases.artifact(lease, recorded.path, basename(recorded.path)) }
-    })
+    }))
   }
 
   async release(caller: SimulatorCaller, input: SimulatorsReleaseInput): Promise<SimulatorsReleaseResult> {
@@ -490,6 +491,10 @@ async function inlined(shot: SimulatorsShot): Promise<SimulatorsShot> {
   return { ...shot, inline: { type, data: bytes.toString("base64") } }
 }
 
+/** A stopped recording comes with how to cut a clip from it; Simulator's own encoder sets where its key frames fall. */
+function withTrim(result: SimulatorsRecordResult): SimulatorsRecordResult {
+  return "refused" in result || (!result.path && !result.artifact) ? result : { ...result, trim: recordingTrimGuidance() }
+}
 
 /** A host ID may hold colons (`mac:<device>`), so the pair is kept as JSON. */
 function key(host: string, simulator: string): string {
