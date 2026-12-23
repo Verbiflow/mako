@@ -66,6 +66,7 @@
     "test:draft-history": "tsx scripts/test-draft-history.ts",
     "test:composer-undo-ui": "node scripts/test-composer-undo-ui.mjs",
     "test:clipboard-ui": "node scripts/test-clipboard-ui.mjs",
+    "test:transcript-find-ui": "node scripts/test-transcript-find-ui.mjs",
     "test:image-markup-ui": "node scripts/test-image-markup-ui.mjs",
     "test:image-zoom-ui": "node scripts/test-image-zoom-ui.mjs",
     "test:folder-hold-ui": "node scripts/test-folder-hold-ui.mjs",
