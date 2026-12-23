@@ -17,6 +17,11 @@ type InternalSessionFact = Pick<ThreadRef, "harness" | "nativeId" | "identity" |
 class NativeSessionRefs {
   private internal = new Map<string, InternalSessionFact[]>()
   private paths = new Map<string, NativeSessionVersion>()
+  /**
+   * Moves whenever what a ref observes as could change: a fact learned of an internal Session, or a path's held ref
+   * replaced. While it stands, observing a ref that was observed before answers that ref itself.
+   */
+  revision = 0
 
   private key(ref: ThreadRef): string { return JSON.stringify([ref.harness, ref.nativeId, ref.identity]) }
 
@@ -34,6 +39,7 @@ class NativeSessionRefs {
     if (internalReviewSession(ref) && !known.some(fact => sameNativeSession(fact, ref))) {
       const { harness, nativeId, identity, sessionId, nativeAgent } = ref
       this.internal.set(key, [...known, { harness, nativeId, identity, sessionId, nativeAgent }])
+      this.revision += 1
       return ref
     }
     const fact = known.find(fact => sameNativeSession(fact, ref))
@@ -55,6 +61,8 @@ class NativeSessionRefs {
       classified = { ...classified, sessionId: held.ref.sessionId }
     // Delayed metadata for a retired identity cannot take a new worker's path.
     if (held && !sameNativeSession(this.classify(held.ref), classified) && internalReviewSession(classified)) return classified
+    if (held?.ref === classified) return classified
+    this.revision += 1
     if (!held || !sameNativeSession(held.ref, classified) || internalReviewSession(held.ref) !== internalReviewSession(classified))
       this.paths.set(ref.path, { ref: classified })
     else held.ref = classified
