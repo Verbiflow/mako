@@ -12,7 +12,9 @@ import { cloneTrees, LINKED_MARK } from "@mako/host/workspaces/worktree-carry"
  * changing the folder under anything that reads it: the shared install of the checkout's key is built if it isn't
  * there, cloned beside the checkout's folder, checked against the lockfile, and renamed in; the old folder is renamed
  * aside, not deleted, so whatever has its files open keeps them. Open files under the folder are listed first, and it
- * stops if any process other than a watcher has one, unless `--force`.
+ * stops if any process other than a watcher has one, unless `--force`. Delete the old folder once nothing has a file
+ * open under it (`lsof +D <folder>` lists none): a process that reads a file later finds it at the old path, in the new
+ * folder.
  *
  *   npx tsx scripts/refresh-checkout-install.ts --store <store> --checkout <main checkout> \
  *     --command "npm install" --input package-lock.json --output "**\/node_modules"
