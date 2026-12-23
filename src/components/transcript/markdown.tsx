@@ -29,7 +29,7 @@ import {
 import type { PromptReference, SentProse } from "@/lib/prompt-markdown"
 import { isSkillName } from "@/lib/skill-references"
 import { ProseStreamingContext } from "./prose-layout-context"
-import { growingFence, streamPieces, streamingMarkdown } from "@/lib/streaming-markdown"
+import { growingFence, StreamCuts } from "@/lib/streaming-markdown"
 import { ChangingLabel } from "@/components/ui/changing-label"
 import { useCopy } from "@/components/ui/use-copy"
 import {
@@ -158,9 +158,11 @@ export const Prose = memo(function Prose({
   const settling = streamed && !streaming && pieceable
   const offThread = settling && throttled.length >= WARM_PROSE_CHARS
   const whole = useSettledProse(throttled, offThread, previewList)
+  // Kept for the answer's life, so each paint reads only the lines it added (`StreamCuts`).
+  const [cuts] = useState(() => new StreamCuts())
   const pieces = useMemo(
-    () => (live ? streamPieces(streamingMarkdown(throttled)) : settling ? streamPieces(throttled) : [throttled]),
-    [live, settling, throttled]
+    () => (live ? cuts.pieces(cuts.drawn(throttled)) : settling ? cuts.pieces(throttled) : [throttled]),
+    [live, settling, throttled, cuts]
   )
   // The on-page parse of a short answer or a failed worker keeps its piece boundaries too, so a selection survives.
   const wholeTree = useMemo(() => {

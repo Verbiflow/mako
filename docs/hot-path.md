@@ -315,6 +315,20 @@ Four rules hold this together, and each has a specific failure it prevents:
   second, and that alone was about a third of the app's CPU while an answer
   streamed at 50 words a second (`docs/public-audits/2026-12-20/streaming-cpu`).
   Drawn as it lands, a paint is the only frame a word costs.
+- **A paint reads what it added, not the answer.** What a streaming answer
+  draws (`streamingMarkdown`) and where its parse may be cut (`streamPieces`)
+  are read line by line, and a line reads by the lines above it alone, so one
+  answer's readings are kept between its paints (`StreamCuts`): a paint reads
+  the whole lines added since the last and its unfinished last line. Read
+  whole each time, a 200 KB answer cost 1.8 ms a paint in those two scans and
+  a whole stream of it 67 times what it costs now. The checks that a text
+  goes on from what was drawn of it (the pacer's `answerGrew`, the prose's
+  own words, the growing code block) compare the two heads as strings
+  (`startsWithText`): V8's `startsWith` goes a character at a time, 350 µs on
+  150 KB against 5 µs, and the prose's check runs on every batch and every
+  line said ahead. `test-performance-budgets.ts` holds both, and
+  `test-streaming-markdown.ts` holds the kept readings to the whole ones on
+  every prefix of answers built to change them.
 - **Heavy content is made once, off the page.** A code block's tokens come
   from a worker and are kept by language and source (`codeHighlights`), so a
   block mounting again draws its colours in its first render and an answer's

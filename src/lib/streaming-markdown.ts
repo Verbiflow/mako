@@ -7,6 +7,7 @@
  */
 
 import type { Root } from "hast"
+import { startsWithText } from "./text-head"
 
 /** An opening fence: three or more backticks or tildes, at most three spaces in. A backtick fence's info has no backtick. */
 const OPENER = /^( {0,3})(`{3,}(?=[^`]*$)|~{3,})/
@@ -41,21 +42,6 @@ interface Line {
   complete: boolean
 }
 
-function linesOf(text: string): Line[] {
-  const lines: Line[] = []
-  let start = 0
-  while (start < text.length) {
-    const end = text.indexOf("\n", start)
-    if (end < 0) {
-      lines.push({ start, text: text.slice(start), complete: false })
-      break
-    }
-    lines.push({ start, text: text.slice(start, end), complete: true })
-    start = end + 1
-  }
-  return lines
-}
-
 interface Fence {
   mark: string
   length: number
@@ -81,6 +67,236 @@ function opens(line: string, index: number): Fence | undefined {
 const blank = (line: string) => line.trim() === ""
 
 /**
+ * A streaming answer's lines read once each. Both readings below go line by line, and what a line does depends only on
+ * the lines above it, so the state after the last whole line is kept with where it ended: a text that goes on from the
+ * one read last is read from there, and only its unfinished last line is read again each time. Read whole on every
+ * paint, a 200 KB answer cost 1 to 5 ms a paint in these two scans alone. A text that doesn't go on from the last (a
+ * new answer, a shorter one) is read from its start. Only offsets are kept, never pieces of an earlier text, which would
+ * hold that whole string alive.
+ */
+abstract class LineScan<State> {
+  /** The text read last, and how much of it is whole lines already read. */
+  #text = ""
+  #read = 0
+  /** Where each whole line read so far starts. */
+  protected starts: number[] = []
+  protected state: State
+
+  constructor() {
+    this.state = this.initial()
+  }
+
+  protected abstract initial(): State
+  protected abstract copy(state: State): State
+  /** Reads the next line into `state`; `last` when no line follows it. */
+  protected abstract step(state: State, line: Line, index: number, last: boolean): void
+
+  /** Reads `text`'s whole lines not yet read; returns the state with its unfinished last line read too. */
+  protected readTo(text: string): State {
+    if (text !== this.#text && !startsWithText(text, this.#text.slice(0, this.#read))) {
+      this.#read = 0
+      this.starts = []
+      this.state = this.initial()
+    }
+    this.#text = text
+    let start = this.#read
+    for (;;) {
+      const end = text.indexOf("\n", start)
+      if (end < 0) break
+      const index = this.starts.length
+      this.starts.push(start)
+      if (!this.stopped(this.state)) this.step(this.state, { start, text: text.slice(start, end), complete: true }, index, end + 1 === text.length)
+      start = end + 1
+    }
+    this.#read = start
+    if (start === text.length) return this.state
+    const state = this.copy(this.state)
+    if (!this.stopped(state)) this.step(state, this.unfinished(text), this.starts.length, true)
+    return state
+  }
+
+  /** Whether nothing after this state can change what it reads. */
+  protected abstract stopped(state: State): boolean
+
+  /** How many lines `text` has, its unfinished last one counted. */
+  protected count(text: string): number {
+    return this.starts.length + (this.#read < text.length ? 1 : 0)
+  }
+
+  /** Line `index` of the text read last. */
+  protected line(text: string, index: number): Line {
+    if (index >= this.starts.length) return this.unfinished(text)
+    const start = this.starts[index]!
+    const end = index + 1 < this.starts.length ? this.starts[index + 1]! - 1 : this.#read - 1
+    return { start, text: text.slice(start, end), complete: true }
+  }
+
+  private unfinished(text: string): Line {
+    return { start: this.#read, text: text.slice(this.#read), complete: false }
+  }
+}
+
+interface DrawnState {
+  fence: Fence | undefined
+  /** The first line of the block still being written: after the last blank line outside a fence. */
+  block: number
+}
+
+/** What `streamingMarkdown` reads, kept between the texts of one streaming answer. */
+class DrawnScan extends LineScan<DrawnState> {
+  protected initial(): DrawnState {
+    return { fence: undefined, block: 0 }
+  }
+
+  protected copy(state: DrawnState): DrawnState {
+    return { ...state }
+  }
+
+  // Every line can change what's drawn.
+  protected stopped(): boolean {
+    return false
+  }
+
+  protected step(state: DrawnState, line: Line, index: number): void {
+    if (state.fence) {
+      if (closes(state.fence, line.text)) {
+        state.fence = undefined
+        state.block = index + 1
+      }
+      return
+    }
+    state.fence = opens(line.text, index)
+    if (!state.fence && blank(line.text)) state.block = index + 1
+  }
+
+  drawn(text: string): string {
+    const { fence, block } = this.readTo(text)
+    const count = this.count(text)
+    if (fence) {
+      const opener = this.line(text, fence.line)
+      if (!opener.complete) return text.slice(0, opener.start)
+      const tail = this.line(text, count - 1)
+      // A possible closing fence must not flash as a line of code, then vanish.
+      const run = !tail.complete && /^ {0,3}(`+|~+)$/.exec(tail.text)?.[1]
+      return run && run[0] === fence.mark ? text.slice(0, tail.start) : text
+    }
+    const last = count ? this.line(text, count - 1) : undefined
+    let next = block < count ? this.line(text, block) : undefined
+    for (let index = block; index < count; index++) {
+      const line = next!
+      next = index + 1 < count ? this.line(text, index + 1) : undefined
+      if (!line.text.includes("|")) continue
+      // A row of pipes with nothing under it yet, or with its delimiter still arriving, is a table on its way.
+      if (PIPE_ROW.test(line.text) && (!next || (!next.complete && DELIMITER_START.test(next.text))))
+        return text.slice(0, line.start)
+      if (next?.complete && DELIMITER_ROW.test(next.text)) {
+        // A table: only its finished rows.
+        return last && !last.complete ? text.slice(0, last.start) : text
+      }
+    }
+    // A delimiter arriving under a header without pipes at its edge would draw the header as a heading meanwhile.
+    if (last && !last.complete && (MARKS_ONLY.test(last.text) || (DELIMITER_START.test(last.text) && /-/.test(last.text))))
+      return text.slice(0, last.start)
+    return text
+  }
+}
+
+interface PieceState {
+  /** Where the text may be cut. */
+  cuts: number[]
+  fence: (Fence & { indent: number }) | undefined
+  afterBlank: boolean
+  /** The block above is a fence closed at the left edge: it ended any list or quote, so whatever comes next is its own. */
+  afterFence: boolean
+  /** A line whose reach is the whole document, or a carriage return or byte-order mark anywhere: the text stays one piece. */
+  whole: boolean
+  /** A line left a nested fence's indent: where the fence ends is no longer known, so nothing after it is cut. */
+  stopped: boolean
+}
+
+/** What `streamPieces` reads, kept between the texts of one streaming answer. */
+class PieceScan extends LineScan<PieceState> {
+  protected initial(): PieceState {
+    return { cuts: [], fence: undefined, afterBlank: false, afterFence: false, whole: false, stopped: false }
+  }
+
+  // The cuts are only ever added to: a copy for an unfinished line shares them up to their length then.
+  protected copy(state: PieceState): PieceState {
+    return { ...state, cuts: state.cuts.slice() }
+  }
+
+  protected stopped(state: PieceState): boolean {
+    return state.whole
+  }
+
+  protected step(state: PieceState, line: Line, index: number, last: boolean): void {
+    // Every character but the newlines is in a line, so this is the whole text's test, a line at a time.
+    if (NON_LOCAL_TEXT.test(line.text)) {
+      state.whole = true
+      return
+    }
+    if (state.stopped) return
+    const fence = state.fence
+    if (fence) {
+      if (fence.indent > 0 && /\S/.test(line.text.slice(0, fence.indent))) {
+        state.stopped = true
+        return
+      }
+      if (closes(fence, line.text)) {
+        state.afterFence = fence.topLevel
+        state.fence = undefined
+      }
+      return
+    }
+    if (blank(line.text)) {
+      // An unfinished blank last line may yet be text: only a whole one, or one with more after it, is a blank line.
+      state.afterBlank = state.afterBlank || line.complete || !last
+      return
+    }
+    if (NON_LOCAL_LINE.test(line.text)) {
+      state.whole = true
+      return
+    }
+    if (state.afterBlank && line.start > 0 && (state.afterFence || (!CONTINUES.test(line.text) && !JOINS.test(line.text))))
+      state.cuts.push(line.start)
+    state.afterBlank = false
+    state.afterFence = false
+    const opened = opens(line.text, index)
+    state.fence = opened && { ...opened, indent: line.text.length - line.text.trimStart().length }
+  }
+
+  pieces(text: string): string[] {
+    const { cuts, whole } = this.readTo(text)
+    if (whole) return [text]
+    const segments: string[] = []
+    let from = 0
+    for (const cut of cuts) {
+      segments.push(text.slice(from, cut))
+      from = cut
+    }
+    segments.push(text.slice(from))
+    return segments
+  }
+}
+
+/**
+ * One streaming answer's readings, kept between its paints so each reads only what was added (`LineScan`): what to
+ * draw now (`streamingMarkdown`) and where its parse may be cut (`streamPieces`).
+ */
+export class StreamCuts {
+  readonly #drawn = new DrawnScan()
+  readonly #pieces = new PieceScan()
+
+  drawn(text: string): string {
+    return this.#drawn.drawn(text)
+  }
+
+  pieces(text: string): string[] {
+    return this.#pieces.pieces(text)
+  }
+}
+
+/**
  * The part of a streaming answer to draw now. Everything stays live except
  * the trailing block's half-built structure, which would flash as something
  * it isn't: a table is drawn once its header and delimiter rows have arrived,
@@ -90,47 +306,7 @@ const blank = (line: string) => line.trim() === ""
  * headings stream word by word.
  */
 export function streamingMarkdown(text: string): string {
-  const lines = linesOf(text)
-  let fence: Fence | undefined
-  // The first line of the block still being written: after the last blank line outside a fence.
-  let block = 0
-  for (const [index, line] of lines.entries()) {
-    if (fence) {
-      if (closes(fence, line.text)) {
-        fence = undefined
-        block = index + 1
-      }
-      continue
-    }
-    fence = opens(line.text, index)
-    if (fence) continue
-    if (blank(line.text)) block = index + 1
-  }
-  if (fence) {
-    const opener = lines[fence.line]!
-    if (!opener.complete) return text.slice(0, opener.start)
-    const tail = lines.at(-1)!
-    // A possible closing fence must not flash as a line of code, then vanish.
-    const run = !tail.complete && /^ {0,3}(`+|~+)$/.exec(tail.text)?.[1]
-    return run && run[0] === fence.mark ? text.slice(0, tail.start) : text
-  }
-  const last = lines.at(-1)
-  for (let index = block; index < lines.length; index++) {
-    const line = lines[index]!
-    const next = lines[index + 1]
-    if (!line.text.includes("|")) continue
-    // A row of pipes with nothing under it yet, or with its delimiter still arriving, is a table on its way.
-    if (PIPE_ROW.test(line.text) && (!next || (!next.complete && DELIMITER_START.test(next.text))))
-      return text.slice(0, line.start)
-    if (next?.complete && DELIMITER_ROW.test(next.text)) {
-      // A table: only its finished rows.
-      return last && !last.complete ? text.slice(0, last.start) : text
-    }
-  }
-  // A delimiter arriving under a header without pipes at its edge would draw the header as a heading meanwhile.
-  if (last && !last.complete && (MARKS_ONLY.test(last.text) || (DELIMITER_START.test(last.text) && /-/.test(last.text))))
-    return text.slice(0, last.start)
-  return text
+  return new DrawnScan().drawn(text)
 }
 
 /**
@@ -157,42 +333,7 @@ const JOINS = /^ {0,3}!?\[/
  * closed fence, so an answer of prose and lists, most of them, was parsed whole on every frame it streamed.
  */
 export function streamPieces(text: string): string[] {
-  if (NON_LOCAL_TEXT.test(text)) return [text]
-  const lines = linesOf(text)
-  const cuts: number[] = []
-  let fence: (Fence & { indent: number }) | undefined
-  let afterBlank = false
-  // The block above is a fence closed at the left edge: it ended any list or quote, so whatever comes next is its own.
-  let afterFence = false
-  for (const [index, line] of lines.entries()) {
-    if (fence) {
-      // A line left of a nested fence's indent may end the item holding it: where the fence ends is no longer known.
-      if (fence.indent > 0 && /\S/.test(line.text.slice(0, fence.indent))) break
-      if (closes(fence, line.text)) {
-        afterFence = fence.topLevel
-        fence = undefined
-      }
-      continue
-    }
-    if (blank(line.text)) {
-      afterBlank = afterBlank || line.complete || index < lines.length - 1
-      continue
-    }
-    if (NON_LOCAL_LINE.test(line.text)) return [text]
-    if (afterBlank && line.start > 0 && (afterFence || (!CONTINUES.test(line.text) && !JOINS.test(line.text)))) cuts.push(line.start)
-    afterBlank = false
-    afterFence = false
-    const opened = opens(line.text, index)
-    fence = opened && { ...opened, indent: line.text.length - line.text.trimStart().length }
-  }
-  const segments: string[] = []
-  let from = 0
-  for (const cut of cuts) {
-    segments.push(text.slice(from, cut))
-    from = cut
-  }
-  segments.push(text.slice(from))
-  return segments
+  return new PieceScan().pieces(text)
 }
 
 /**
