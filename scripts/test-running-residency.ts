@@ -58,8 +58,15 @@ function stream(id: string, turn: number, last: boolean) {
     updates: [{ kind: "user", text: request.text, requestId }, call, { kind: "text", id: `${requestId}-text`, text: `Answer ${turn}.` }] })
 }
 
+// What a Thread drew while shown, before it left the screen, is what it keeps as `behind`: it goes with the turns too.
+const SHOWN_TURNS = 20
 try {
-  for (let turn = 0; turn < TURNS; turn++) {
+  for (const id of running) {
+    acpStore.set({ activeKey: id })
+    for (let turn = 0; turn < SHOWN_TURNS; turn++) stream(id, turn, false)
+  }
+  acpStore.set({ activeKey: auditId(7000 + RUNNING) })
+  for (let turn = SHOWN_TURNS; turn < TURNS; turn++) {
     for (const id of running) stream(id, turn, turn === TURNS - 1)
     if (turn % 20 === 19) await idle()
   }
@@ -76,6 +83,12 @@ try {
     const released = new Set(conversation.releasedTurns!.map(turn => turn.id))
     const exchanges = conversation.projection?.exchanges ?? conversation.behind?.exchanges ?? []
     for (const exchange of exchanges.slice(-3)) assert.ok(!released.has(exchange.id), "Its newest turns stay, for its first paint")
+    // Nothing the window keeps of it, drawn or not, still holds a released turn's output.
+    const kept = JSON.stringify([conversation.blocks, conversation.projection, conversation.behind])
+    for (const turn of conversation.releasedTurns!) {
+      const index = Number(/-r(\d+)$/.exec(turn.id)?.[1])
+      if (Number.isInteger(index)) assert.ok(!kept.includes(output(id, index)), `Released turn ${index} is let go of, its last drawing too`)
+    }
     const tail = conversation.blocks.at(-2)
     assert.ok(tail?.type === "tool" && tail.output === output(id, TURNS - 1), "The turn in flight keeps its unfinished call")
   }

@@ -149,7 +149,8 @@ export function watchLiveResidency(budget = WINDOW_MEMORY, conversationBytes = C
         const blocks = releaseEntries(current.blocks, current.history.blockStart, ranges, "blocks")
         const base = current.base ? { ...current.base, entries: releaseEntries(current.base.entries, current.base.start, ranges, "base") } : current.base
         const next = { ...current, blocks, base, releasedTurns: [...(current.releasedTurns ?? []), ...turns.map(item => item.turn)] }
-        replaceAcpConversation(key, { ...next, projection: projectAcp(next) })
+        // What it last drew (`behind`) is of the turns just let go: kept, it held every one of them still.
+        replaceAcpConversation(key, { ...next, projection: projectAcp(next), behind: undefined })
       }
     }
     for (const key of shownAt.keys()) if (!acpStore.get().conversations[key]) shownAt.delete(key)
