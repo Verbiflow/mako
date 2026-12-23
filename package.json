@@ -163,6 +163,7 @@
     "probe:claude-stop": "tsx --tsconfig tsconfig.scripts.json scripts/probe-claude-stop.ts",
     "test:host-load-world": "tsx --tsconfig tsconfig.scripts.json scripts/test-host-load-world.ts",
     "bench:syncd-loop": "npm run -s build --workspace @mako/sessions && tsx scripts/bench-syncd-loop.ts",
+    "bench:syncd-steady": "npm run -s build --workspace @mako/sessions && tsx scripts/bench-syncd-steady.ts",
     "bench:streams": "tsx --tsconfig tsconfig.app.json scripts/bench-native-streams.ts",
     "bench:backfill": "tsx scripts/bench-backfill.ts",
     "bench:orphans": "npm run -s build --workspace @mako/sessions && tsx scripts/bench-orphans.ts",
