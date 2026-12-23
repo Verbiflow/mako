@@ -1437,7 +1437,7 @@ export class Automations {
       return slot !== undefined && slot <= graceStart
     })
     const nextRunAt = this.#nextRun(definition, now)
-    store.setLocal(project, definition.id, { ...local, scheduledThrough: now, ...(nextRunAt !== undefined ? { nextRunAt } : { nextRunAt: undefined }) })
+    store.setSchedule(project, definition.id, now, nextRunAt)
     // Written only when a slot came or the next run moved. A tick that found nothing due leaves the file as it was: a
     // host that stops before the next write reads an older `scheduledThrough`, and the stretch since holds no slot, so
     // it finds the same. Written every tick, the person's own automations, on by default, rewrote this file twice

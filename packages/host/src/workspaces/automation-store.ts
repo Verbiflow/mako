@@ -222,6 +222,17 @@ export class AutomationStore {
     this.#entry(project, id).local = AutomationLocalSchema.parse({ ...local, ...(local.paused && { paused: { ...local.paused, reason: local.paused.reason.slice(0, 1000) } }), ...(local.cloudIssue !== undefined && { cloudIssue: local.cloudIssue.slice(0, 1000) }) })
   }
 
+  /**
+   * How far its schedule was read and when it runs next, each tick: two numbers set on what's held, so the rest of it
+   * (its approved definition above all) stays the object it was and isn't held to its schema again.
+   */
+  setSchedule(project: string, id: string, scheduledThrough: number, nextRunAt: number | undefined): void {
+    const entry = this.#entry(project, id)
+    const next: AutomationLocal = { ...entry.local, scheduledThrough, nextRunAt }
+    if (nextRunAt === undefined) delete next.nextRunAt
+    entry.local = next
+  }
+
   /** Forgets an automation that left the file, its runs included. */
   forget(project: string, id: string): void {
     const entry = this.#state.projects[project]
