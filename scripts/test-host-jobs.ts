@@ -219,6 +219,22 @@ const timers = () => process.getActiveResourcesInfo().filter((kind) => kind === 
   machine.started()
   await sleep(1)
   assert.equal(idle, true, "A machine's routine work goes on once its first harness has started")
+
+  // A desktop's host holds what its start takes up besides until the first window's desk is answered, once.
+  const desktop = new Foreground()
+  desktop.awaitFirstDesk(1_000)
+  assert.deepEqual(desktop.holding(), ["the first window's desk"])
+  let resumed = false
+  void desktop.idle().then(() => (resumed = true))
+  desktop.deskBooted()
+  await sleep(1)
+  assert.equal(resumed, true, "What the start held back goes on once the first desk is answered")
+  desktop.awaitFirstDesk(1_000)
+  assert.equal(desktop.busy, false, "and is never held for a desk again")
+  const windowless = new Foreground()
+  windowless.awaitFirstDesk(20)
+  await sleep(40)
+  assert.equal(windowless.busy, false, "A desktop that opens no window holds it back only to the cap")
 }
 
 // A demand set from a turn of the loop that is no host's (a window's connection) still starts the host's work: the job

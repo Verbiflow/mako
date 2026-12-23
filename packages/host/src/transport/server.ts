@@ -157,7 +157,12 @@ export async function startWebHost(
    * Refuses a call its caller may not make, by who is at the other end of the socket (`SocketPeers`, `peerRefusal`):
    * a Thread's agent below full access calls only its tools' doors and reads. Throws the refusal's words.
    */
-  peerGate?: (socket: Socket, channel: string, args: readonly unknown[]) => Promise<void>
+  peerGate?: (socket: Socket, channel: string, args: readonly unknown[]) => Promise<void>,
+  /**
+   * A call's answer has left this host: its last byte was handed to the socket, past a busy loop's turns. A large
+   * answer (a person-sized desk's boot is 0.6 MB) is written over many of them.
+   */
+  answered?: (channel: string) => void
 ) {
   const info = () => (runtime instanceof Function ? runtime() : runtime)
   // On a profile's pipe (Windows), what tells its clients this is its host and not a program holding its name.
@@ -399,6 +404,7 @@ export async function startWebHost(
         )
         // close() may already have answered this call with the farewell.
         if (response.destroyed || response.headersSent) return
+        if (answered) response.once("finish", () => answered(channel))
         response.writeHead(200, { "content-type": "application/json" }).end(runtimeSuccessBody(value))
         if (hostAnswers.heard) hostAnswers.publish({ channel, args })
       })
