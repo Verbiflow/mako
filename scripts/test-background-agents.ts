@@ -1492,7 +1492,7 @@ async function finsMoveInTheNewestSession(): Promise<void> {
     // Both launched (each its own step past launching), and its windows were sent the roster it holds: a launch settling
     // before the new tab could otherwise reach them after the count below starts, under load, as a change the tab didn't
     // cause.
-    const launched = (fin: number) => w.live.held(apex.conversation)?.nativeAgents?.agents.find((agent) => agent.child?.thread === fins[fin]!.child)?.child?.state.kind === "working"
+    const launched = (fin: number) => w.live.held(apex.conversation)?.nativeAgents?.agents.find((agent) => agent.child?.thread === fins[fin]!.child)?.child?.state?.kind === "working"
     await waitFor(() => launched(0) && launched(1), "both Fins launched")
     const lastSent = () => w.events.findLast((event) => event.type === "live-batch" && event.batch.id === apex.conversation && event.batch.nativeAgents !== undefined)
     await waitFor(() => {
