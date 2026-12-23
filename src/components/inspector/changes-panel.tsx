@@ -30,7 +30,7 @@ import { requestedTurn, useReviewScope } from "@/state/review-scope"
 import { useReviewComments, useDraftView } from "@/components/inspector/comment-target"
 import { DIFF_THEME } from "@/lib/diff-theme"
 import { HighlightPool } from "@/lib/highlight-pool"
-import { buildFileTree, type TreeRow } from "@/lib/file-tree"
+import { FileTree, type TreeRow } from "@/lib/file-tree"
 import { foldTestFiles } from "@/lib/test-files"
 import { cn } from "@/lib/utils"
 import { discardFiles } from "@/state/git-discard"
@@ -204,9 +204,12 @@ function WorkspaceChanges({ inline = false }: { inline?: boolean }) {
   // Test files folded out of the list when the person keeps them so: the header still counts and stages every file.
   const foldTests = usePrefs((prefs) => prefs.foldTestFiles)
   const listed = useMemo(() => foldTestFiles(files, foldTests), [files, foldTests])
-  const rows = useMemo(() => buildFileTree([...listed.shown], collapsed, filesView), [collapsed, listed, filesView])
   // A short list reads straight down, a row a file; past a screenful the folders gather it.
   const flat = listed.shown.length <= FLAT_LIMIT
+  const [tree] = useState(() => new FileTree())
+  // Only the Files layout draws the tree; the Review layout lists its own.
+  const treeShown = layout === "files" && !reviewingTurn && !flat
+  const rows = useMemo(() => (treeShown ? tree.rows(listed.shown, collapsed, filesView) : []), [tree, treeShown, collapsed, listed, filesView])
   const staged = useMemo(() => files.filter((file) => file.staged).length, [files])
 
   // With the diff pane closed the list is the whole panel, so nothing is

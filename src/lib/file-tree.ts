@@ -42,20 +42,94 @@ export type TreeRow = TreeDir | TreeFile
 interface Node {
   name: string
   children: Map<string, Node>
-  files: GitFile[]
-  /** Its totals, once read: a folder's are its files' and its folders', each counted once. */
-  totals?: Totals
+  /** Places in the listed files, in the order they came. */
+  files: number[]
+  /** Its place in `Shape.folders`, once it has a row. */
+  id?: number
+}
+
+/** A folder with a row: its own files, the folders with rows below it, and every path beneath it. */
+interface Folder {
+  own: number[]
+  below: number[]
+  files: number
+  paths: string[]
+}
+
+type Step =
+  | { kind: "dir"; key: string; label: string; depth: number; folder: number; end: number }
+  | { kind: "file"; index: number; label: string; depth: number }
+
+/** Where each listed path goes, which depends only on the paths: the rows in order, and each folder's files. */
+interface Shape {
+  view: "tree" | "folders"
+  paths: string[]
+  steps: Step[]
+  /** Below before above, so each folder's totals can read its folders'. */
+  folders: Folder[]
 }
 
 const byName = (a: string, b: string) => a.localeCompare(b)
-const byPath = (a: GitFile, b: GitFile) => byName(a.path, b.path)
 
-export function buildFileTree(files: GitFile[], collapsed: string[], view: "tree" | "folders" = "tree"): TreeRow[] {
-  const folded = new Set(collapsed)
-  if (view === "folders") return byFolder(files, folded)
+/**
+ * The changes list's rows, built again for each status. While the same paths are listed, as an agent's edits to files
+ * already changed leave them, the folders' order and nesting are kept from the last status and only their counts are
+ * read again: sorting and nesting thousands of paths was most of what each status push cost the panel.
+ */
+export class FileTree {
+  private shape: Shape | undefined
+
+  rows(files: readonly GitFile[], collapsed: readonly string[], view: "tree" | "folders" = "tree"): TreeRow[] {
+    const shape = this.shape && sameShape(this.shape, files, view) ? this.shape : (this.shape = view === "folders" ? byFolder(files) : nested(files))
+    const totals = shape.folders.map(() => ({ insertions: 0 as number | null, deletions: 0 as number | null, staged: 0 }))
+    shape.folders.forEach((folder, id) => {
+      const sum = totals[id]!
+      for (const index of folder.own) {
+        const file = files[index]!
+        sum.insertions = sum.insertions === null || file.insertions === null ? null : sum.insertions + file.insertions
+        sum.deletions = sum.deletions === null || file.deletions === null ? null : sum.deletions + file.deletions
+        if (file.staged) sum.staged += 1
+      }
+      for (const below of folder.below) {
+        const nested = totals[below]!
+        sum.insertions = sum.insertions === null || nested.insertions === null ? null : sum.insertions + nested.insertions
+        sum.deletions = sum.deletions === null || nested.deletions === null ? null : sum.deletions + nested.deletions
+        sum.staged += nested.staged
+      }
+    })
+    const folded = new Set(collapsed)
+    const rows: TreeRow[] = []
+    for (let at = 0; at < shape.steps.length; ) {
+      const step = shape.steps[at]!
+      if (step.kind === "file") {
+        const file = files[step.index]!
+        rows.push({ kind: "file", key: file.path, label: step.label, depth: step.depth, file })
+        at += 1
+        continue
+      }
+      const folder = shape.folders[step.folder]!
+      const sum = totals[step.folder]!
+      const down = folded.has(step.key)
+      rows.push({ kind: "dir", key: step.key, label: step.label, depth: step.depth, files: folder.files, insertions: sum.insertions, deletions: sum.deletions, collapsed: down, paths: folder.paths, staged: sum.staged })
+      at = down ? step.end : at + 1
+    }
+    return rows
+  }
+}
+
+export function buildFileTree(files: readonly GitFile[], collapsed: readonly string[], view: "tree" | "folders" = "tree"): TreeRow[] {
+  return new FileTree().rows(files, collapsed, view)
+}
+
+function sameShape(shape: Shape, files: readonly GitFile[], view: "tree" | "folders"): boolean {
+  if (shape.view !== view || shape.paths.length !== files.length) return false
+  for (let index = 0; index < files.length; index += 1) if (shape.paths[index] !== files[index]!.path) return false
+  return true
+}
+
+function nested(files: readonly GitFile[]): Shape {
   const root: Node = { name: "", children: new Map(), files: [] }
-
-  for (const file of files) {
+  files.forEach((file, index) => {
     let node = root
     let start = 0
     for (let slash = file.path.indexOf("/"); slash >= 0; slash = file.path.indexOf("/", start)) {
@@ -68,10 +142,28 @@ export function buildFileTree(files: GitFile[], collapsed: string[], view: "tree
       }
       node = next
     }
-    node.files.push(file)
-  }
+    node.files.push(index)
+  })
 
-  const rows: TreeRow[] = []
+  const steps: Step[] = []
+  const folders: Folder[] = []
+  const byPath = (a: number, b: number) => byName(files[a]!.path, files[b]!.path)
+
+  /** The folder a row stands for: its files, then each of its folders', in the order they came. */
+  const folderOf = (node: Node): number => {
+    if (node.id !== undefined) return node.id
+    const below: number[] = []
+    const paths = node.files.map((index) => files[index]!.path)
+    let count = node.files.length
+    for (const child of node.children.values()) {
+      const id = folderOf(child)
+      below.push(id)
+      count += folders[id]!.files
+      for (const path of folders[id]!.paths) paths.push(path)
+    }
+    node.id = folders.push({ own: node.files, below, files: count, paths }) - 1
+    return node.id
+  }
 
   const walk = (node: Node, prefix: string, depth: number) => {
     // Fold a chain of single-child directories into one row.
@@ -82,100 +174,41 @@ export function buildFileTree(files: GitFile[], collapsed: string[], view: "tree
       label = label ? `${label}/${only.name}` : only.name
       cursor = only
     }
-
     const key = prefix ? `${prefix}/${label}` : label
-
-    if (label) {
-      const stats = totals(cursor)
-      const down = folded.has(key)
-      rows.push({
-        kind: "dir",
-        key,
-        label,
-        depth,
-        files: stats.files,
-        insertions: stats.insertions,
-        deletions: stats.deletions,
-        collapsed: down,
-        paths: stats.paths,
-        staged: stats.staged,
-      })
-      if (down) return
-    }
-
+    const step = label ? { kind: "dir" as const, key, label, depth, folder: folderOf(cursor), end: 0 } : undefined
+    if (step) steps.push(step)
     const childDepth = label ? depth + 1 : depth
-    for (const child of [...cursor.children.values()].sort((a, b) => byName(a.name, b.name))) {
-      walk(child, key, childDepth)
+    for (const child of [...cursor.children.values()].sort((a, b) => byName(a.name, b.name))) walk(child, key, childDepth)
+    for (const index of [...cursor.files].sort(byPath)) {
+      const path = files[index]!.path
+      steps.push({ kind: "file", index, label: path.slice(path.lastIndexOf("/") + 1), depth: childDepth })
     }
-    for (const file of cursor.files.sort(byPath)) {
-      rows.push({
-        kind: "file",
-        key: file.path,
-        label: file.path.slice(file.path.lastIndexOf("/") + 1),
-        depth: childDepth,
-        file,
-      })
-    }
+    if (step) step.end = steps.length
   }
 
   walk(root, "", 0)
-  return rows
+  return { view: "tree", paths: files.map((file) => file.path), steps, folders }
 }
 
-function byFolder(files: GitFile[], collapsed: ReadonlySet<string>): TreeRow[] {
-  const folders = new Map<string, GitFile[]>()
-  for (const file of files) {
+function byFolder(files: readonly GitFile[]): Shape {
+  const inside = new Map<string, number[]>()
+  files.forEach((file, index) => {
     const slash = file.path.lastIndexOf("/")
     const folder = slash < 0 ? "" : file.path.slice(0, slash)
-    const inside = folders.get(folder)
-    if (inside) inside.push(file)
-    else folders.set(folder, [file])
-  }
-  const rows: TreeRow[] = []
+    const listed = inside.get(folder)
+    if (listed) listed.push(index)
+    else inside.set(folder, [index])
+  })
+  const steps: Step[] = []
+  const folders: Folder[] = []
+  const byPath = (a: number, b: number) => byName(files[a]!.path, files[b]!.path)
   // The repository's own top-level files come first, under no folder row.
-  for (const folder of [...folders.keys()].sort(byName)) {
-    const inside = folders.get(folder)!.sort(byPath)
-    if (folder) {
-      const down = collapsed.has(folder)
-      rows.push({ kind: "dir", key: folder, label: folder, depth: 0, collapsed: down, ...totals({ name: folder, children: new Map(), files: inside }) })
-      if (down) continue
-    }
-    for (const file of inside)
-      rows.push({ kind: "file", key: file.path, label: file.path.slice(folder ? folder.length + 1 : 0), depth: folder ? 1 : 0, file })
+  for (const folder of [...inside.keys()].sort(byName)) {
+    const own = inside.get(folder)!.sort(byPath)
+    const step = folder ? { kind: "dir" as const, key: folder, label: folder, depth: 0, folder: folders.push({ own, below: [], files: own.length, paths: own.map((index) => files[index]!.path) }) - 1, end: 0 } : undefined
+    if (step) steps.push(step)
+    for (const index of own) steps.push({ kind: "file", index, label: files[index]!.path.slice(folder ? folder.length + 1 : 0), depth: folder ? 1 : 0 })
+    if (step) step.end = steps.length
   }
-  return rows
-}
-
-interface Totals {
-  files: number
-  insertions: number | null
-  deletions: number | null
-  paths: string[]
-  staged: number
-}
-
-/** A folder's files first, in the order they came, then each of its folders' in turn. */
-function totals(node: Node): Totals {
-  if (node.totals) return node.totals
-  let files = node.files.length
-  let insertions: number | null = 0
-  let deletions: number | null = 0
-  let staged = 0
-  const paths: string[] = []
-  for (const file of node.files) {
-    insertions = insertions === null || file.insertions === null ? null : insertions + file.insertions
-    deletions = deletions === null || file.deletions === null ? null : deletions + file.deletions
-    if (file.staged) staged += 1
-    paths.push(file.path)
-  }
-  for (const child of node.children.values()) {
-    const nested = totals(child)
-    files += nested.files
-    insertions = insertions === null || nested.insertions === null ? null : insertions + nested.insertions
-    deletions = deletions === null || nested.deletions === null ? null : deletions + nested.deletions
-    staged += nested.staged
-    for (const path of nested.paths) paths.push(path)
-  }
-  node.totals = { files, insertions, deletions, paths, staged }
-  return node.totals
+  return { view: "folders", paths: files.map((file) => file.path), steps, folders }
 }
