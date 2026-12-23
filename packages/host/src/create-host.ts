@@ -332,6 +332,9 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
     web = await listen(config, methods, fixtureDesk ? undefined : secrets.handover, { domains, jobs, subscribed, loop }, {
       outlet: machine && ((channel, event) => machine?.event(channel, event)),
       madeDirectory: () => { runtimeDirectoryMade = true },
+      // The first window's desk is answered once its boot has left the host, not once it's made: written beside the
+      // work the start held back, a person-sized boot took 1.3–2.1 s more to reach the desktop.
+      answered: (channel) => { if (channel === "mako:boot") foreground.deskBooted() },
       peerGate: async (socket, channel, args) => {
         if (!peerMatters(channel)) return
         const peer = await peers.of(socket)
@@ -467,6 +470,7 @@ interface ListenHandlers {
   desktop: Parameters<typeof startWebHost>[7]
   outlet?: Parameters<typeof startWebHost>[10]
   peerGate?: Parameters<typeof startWebHost>[13]
+  answered?: Parameters<typeof startWebHost>[14]
   /** The socket's folder wasn't there and this start made it. */
   madeDirectory(): void
 }
@@ -531,7 +535,8 @@ async function listen(config: HostConfig, methods: HostMethods, handover: Secret
     handlers.outlet,
     (args, client) => methods.invokeVideo(args, client),
     pipe?.proof,
-    handlers.peerGate
+    handlers.peerGate,
+    handlers.answered
   )
   // Clients find this start's pipe, and its secret, only now that it listens; a launcher waiting reads it next.
   if (pipe) publishHostPipe(config.runtimeDirectory, pipe)

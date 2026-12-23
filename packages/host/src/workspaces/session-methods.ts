@@ -29,8 +29,6 @@ export interface SessionMethodsDeps {
    * undefined once it's made, or when the Thread has no repository.
    */
   unmadeFolder?(): Promise<string | undefined>
-  /** A window's desk was answered: what the host's start held back for it goes on (`Foreground.deskBooted`). */
-  booted?(): void
 }
 
 /**
@@ -58,7 +56,7 @@ export function declareSessionMethods(methods: MethodTable, context: SessionMeth
       live.active.listModels(),
       context.machine(),
     ])
-    const payload: BootPayload = {
+    return {
       live: context.liveSummaries(),
       archives: context.archives?.(),
       tabs,
@@ -70,8 +68,6 @@ export function declareSessionMethods(methods: MethodTable, context: SessionMeth
       // condition under which an edit here shows up without a restart.
       sourceRoot: context.sourceRoot,
     }
-    context.booted?.()
-    return payload
   })
 
   methods.handle(
