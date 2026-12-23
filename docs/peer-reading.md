@@ -75,8 +75,12 @@ at most one per device. The shared 512 KiB/s payload budget runs alongside the
 250 ms start interval. Each frame adds its charge to a single running deadline
 across devices. At most one start interval of transfer time can count toward
 it. Idle time before dispatch earns nothing. A page can burst up to eight frames
-and 2 MiB of accepted JSON. A continuously changing conversation gets a newest
-read at most every ten seconds. After 32 newest reads an older page gets a turn.
+and 2 MiB of accepted JSON. A changing conversation gets a newest read at most
+every ten seconds, and one whose Session is at work at most once a minute
+(`BUSY_REFRESH_MS`), then within ten seconds of its turn ending: each newest read
+of a busy Fin parsed and stored a page of 130–200 KB again, 943 pages and 151 MB
+in half an hour on one desktop, its heap swinging 530 to 1,271 MB. After 32
+newest reads an older page gets a turn.
 A disconnected device waits for a link event. After explicit owner expiry the
 viewer can reacquire the newest page once. Only a successful older write extending
 the very same stored generation earns a new recovery. Another expiry before

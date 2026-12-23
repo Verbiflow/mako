@@ -233,8 +233,9 @@ function replay(t: TestContext, cleanup: DisposableStack, parent: LiveSnapshot, 
     },
   }
   let offlineAttempts = 0
+  // Busy heads every ten seconds, as these cases were written for (`BUSY_REFRESH_MS` is a minute).
   const desktop = new DesktopPeerReading({
-    folder, connected: async () => {
+    folder, busyRefreshMs: 10_000, connected: async () => {
       if (restart?.offline) {
         offlineAttempts++
         return unexpected()

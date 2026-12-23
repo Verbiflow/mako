@@ -537,8 +537,9 @@ function clock(t: TestContext) {
   }
 }
 
+/** A window whose busy heads go every ten seconds, as these cases were written for, unless a case says otherwise. */
 function open(t: TestContext, folder: string, options: Omit<PeerReadingOptions, "folder">) {
-  const cache = new PeerReadingWindow({ folder, ...options })
+  const cache = new PeerReadingWindow({ folder, busyRefreshMs: 10_000, ...options })
   cache.account("account")
   cleanup(t).defer(() => cache.close())
   return cache
@@ -4274,4 +4275,37 @@ test("a reader holding an offline copy goes first on return until release", asyn
   await advance(10_000)
   await advance(500)
   assert.deepEqual(calls, [0, 0, 1, 2, 0])
+})
+
+test("a Session at work has its head read again at most once a minute, and soon after its turn ends", async t => {
+  const advance = clock(t)
+  const row = { ...listed(), busy: true as const }
+  const owner = new LiveHistoryReader()
+  const source = snapshot(row, 40)
+  let heads = 0
+  const cache = open(t, folder(t), {
+    authorized: () => true,
+    busyRefreshMs: undefined,
+    read: async (key, input) => {
+      if (input.kind === "snapshot") heads++
+      return owner.read(key.conversation, input, async () => source)
+    },
+  })
+  cache.update(row)
+  await advance()
+  await advance(500)
+  assert.equal(heads, 1, "its first head goes at once")
+  // An update every two seconds for a minute and a half: each moves its head.
+  for (let second = 2; second <= 90; second += 2) {
+    source.revision++
+    source.blocks = source.blocks.with(-1, { type: "text", id: "39", text: `streamed ${second}` })
+    cache.update({ ...row, revision: `r${second}` })
+    await advance(2_000)
+  }
+  assert.equal(heads, 2, "a busy head waits a minute after the last")
+  source.revision++
+  cache.update({ ...row, busy: undefined, revision: "ended" })
+  await advance(10_000)
+  await advance(500)
+  assert.equal(heads, 3, "the head after its turn ends goes within the ordinary refresh")
 })
