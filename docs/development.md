@@ -137,6 +137,20 @@ M3 Max at load average 30 to 40 from other Threads' builds, each pair measured b
 | Command to the desk drawn | `desk:fixture` 14.8 s with the build current, 66 s with a build to do | 5.8 to 14.1 s |
 | Host edit to the open desk answering | `build:electron`, then the fixture host replaced | 2.3 to 6.8 s |
 
+The same bench on a Windows 11 PC and in a Linux container (Debian 12 on arm64, `node:24`, on that Mac), from a fresh
+clone of the branch; "before" wasn't measured there:
+
+| | Windows | Linux |
+|---|---|---|
+| Host edit inside a function, to a usable host | 2.3 to 2.6 s, median 2.4 s | 2.2 to 3.7 s, median 3.3 s |
+| Host edit to an exported type, to a usable host | 2.5 s each time | 2.2 to 2.7 s, median 2.2 s |
+| Command to a usable host | 3.5 s; 9.2 s in a clone that never built the host | 7.3 s; 14.5 s in a clone that never built the host |
+| Command to the desk drawn | 14.6 s | 10.1 s |
+| Host edit to the open desk answering | 2.6 to 3.1 s | 2.1 to 3.0 s |
+
+In a clone that never built the host, the first start builds it and the packages it imports with one `tsgo -b`
+(8 to 13 s above); every start after that takes the quick path.
+
 Use `npm run desk:fixture` to look at the person's real Threads without being able to change them, and
 `scripts/desk-iterate.mjs` (below) for an Electron window.
 
