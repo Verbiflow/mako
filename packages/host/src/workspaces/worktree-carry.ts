@@ -19,6 +19,7 @@ import { errorMessage } from "../base/error-message.js"
 import { hostWarn } from "../base/host-log.js"
 import { mapLimit } from "@mako/protocol/map-limit"
 import { cloneFile } from "@mako/lazy/clone-file"
+import { linkEntry as linkTo } from "../base/links.js"
 
 const execute = hostCommand
 
@@ -374,7 +375,7 @@ export async function linkEntry(repoRoot: string, checkout: string, entry: strin
   const from = join(repoRoot, entry)
   const to = at
   if (!(await lstat(from)).isDirectory()) {
-    await symlink(from, to)
+    await linkTo(from, to)
     return 1
   }
   const packages = packageFolder(entry)
@@ -385,12 +386,15 @@ export async function linkEntry(repoRoot: string, checkout: string, entry: strin
       const text = await readlink(source)
       const reached = resolve(dirname(source), text)
       if (asIs || (inside(reached, repoRoot) && !inside(reached, from))) {
-        await symlink(isAbsolute(text) && inside(reached, repoRoot) ? relative(dirname(source), reached) || "." : text, target)
+        const kept = isAbsolute(text) && inside(reached, repoRoot) ? relative(dirname(source), reached) || "." : text
+        // Windows links by a junction or a hard link, which name their target whole: the one it reaches once in place.
+        if (onWindows()) await linkTo(resolve(dirname(join(checkout, entry, relative(to, target))), kept), target)
+        else await symlink(kept, target)
         links += 1
         return
       }
     }
-    await symlink(source, target)
+    await linkTo(source, target)
     links += 1
   }
   await mkdir(to, { recursive: true })
