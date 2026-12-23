@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto"
+import { z } from "zod"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import type { Actor } from "@mako/host/contracts/thread-identity"
+import type { Actor, SessionId } from "@mako/host/contracts/thread-identity"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import type { NativeAgent } from "@mako/host/contracts/native-agents"
 import { CHILDREN_BINDING } from "@mako/host/contracts/native-agents"
@@ -30,6 +31,9 @@ const APEXES = arg("apexes", 8)
 const FINS = arg("fins", 600)
 const MESSAGES = arg("messages", 400)
 const jsonOut = args.includes("--json") ? args[args.indexOf("--json") + 1] : undefined
+
+/** What the scripted model reads of the router's prompt: the handles it was offered. */
+const PromptSchema = z.object({ apexes: z.array(z.object({ handle: z.string() })) })
 
 const root = mkdtempSync(join(tmpdir(), "mako-bench-apexes-"))
 const migration: Actor = { kind: "service", name: "migration" }
@@ -59,7 +63,7 @@ try {
   type Session = { cwd: string; harness: string; title?: string; status?: string; modes: { id: string; access?: "auto" | "full" | "edits" }[]; launchMode?: string; currentMode?: string }
   const sessions = new Map<string, Session>()
   const conversationOf = new Map<string, string>()
-  const sessionOf = new Map<string, string>()
+  const sessionOf = new Map<string, SessionId>()
   const rows: ReportedSession[] = []
   function thread(title: string, at: number, cwd = folder) {
     const facts: JournalFacts = { conversationId: randomUUID(), createdAt: at, harness: "claude", bindings: [{ provider: "claude", nativeId: randomUUID(), path: `/claude/${randomUUID()}` }] }
@@ -128,7 +132,7 @@ try {
     clock += 1_000
     const child = thread(`${apex.name} fin ${n}: fix the thing in ${apex.name.toLowerCase()}`, clock)
     store.keepEdge({
-      child: ThreadIdSchema.parse(child.thread), parent: ThreadIdSchema.parse(apex.thread), parentSession: sessionOf.get(apex.thread)! as never, name: `fin-${n}`,
+      child: ThreadIdSchema.parse(child.thread), parent: ThreadIdSchema.parse(apex.thread), parentSession: sessionOf.get(apex.thread)!, name: `fin-${n}`,
       role: "worker", origin: "started", asked: { brief: { objective: `Fix ${n}` } }, op: `start:${n}`, startedBy: store.person(), createdAt: clock,
     })
     const list = roster.get(apex.conversation) ?? []
@@ -148,14 +152,14 @@ try {
   for (let n = 0; n < MESSAGES; n += 1) {
     const from = apexes[n % apexes.length]!
     const to = apexes[(n + 1) % apexes.length]!
-    store.keepApexMessage({ request: randomUUID(), sender: { thread: ThreadIdSchema.parse(from.thread), session: sessionOf.get(from.thread)! as never }, thread: ThreadIdSchema.parse(to.thread), conversation: to.conversation, label: from.name, fin: { name: from.name }, at: clock - n * 60_000 })
+    store.keepApexMessage({ request: randomUUID(), sender: { thread: ThreadIdSchema.parse(from.thread), session: sessionOf.get(from.thread)! }, thread: ThreadIdSchema.parse(to.thread), conversation: to.conversation, label: from.name, fin: { name: from.name }, at: clock - n * 60_000 })
   }
   // The host's list, as `SessionPublisher.named` says it: one row per Thread.
   const iso = (ms: number) => new Date(ms).toISOString()
   for (const [each, conversation] of conversationOf) {
     const session = sessions.get(conversation)!
     const apex = apexes.find((one) => one.thread === each)
-    rows.push({ session: sessionOf.get(each)!, thread: each, threadTitle: session.title, conversation, harness: "claude", title: session.title, state: "idle", folder: session.cwd, createdAt: iso(clock - 30 * 86_400_000), activityAt: iso(clock), promptedAt: iso(apex ? clock - 9 * 86_400_000 : clock - Math.floor(Math.random() * 6 * 86_400_000)), generation: 1, ...(apex && { apex: { name: apex.name } as never }) })
+    rows.push({ session: sessionOf.get(each)!, thread: each, threadTitle: session.title, conversation, harness: "claude", title: session.title, state: "idle", folder: session.cwd, createdAt: iso(clock - 30 * 86_400_000), activityAt: iso(clock), promptedAt: iso(apex ? clock - 9 * 86_400_000 : clock - Math.floor(Math.random() * 6 * 86_400_000)), generation: 1, ...(apex && { apex: { name: apex.name, at: clock } }) })
   }
   clock += 1_000
 
@@ -168,7 +172,7 @@ try {
     complete: async (request) => {
       modelCalls += 1
       promptChars += request.instructions.length + request.prompt.length
-      const handle = (JSON.parse(request.prompt) as { apexes: { handle: string }[] }).apexes[0]?.handle ?? null
+      const handle = PromptSchema.parse(JSON.parse(request.prompt)).apexes[0]?.handle ?? null
       return JSON.stringify({ to: handle, level: "likely", also: null, why: "stand-in", cluster: "stand in" })
     },
   }
