@@ -23,7 +23,8 @@ import type { ForeignWrites, InstalledReading } from "./record-writers.js"
 import { UNREAD_INDEX_FILE, UnreadIndex } from "./unread-index.js"
 import { observedInstall } from "./record-observed.js"
 import { existsSync, mkdirSync, realpathSync, statSync, watch, watchFile, unwatchFile, type Stats } from "node:fs"
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rm, stat } from "node:fs/promises"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { homedir } from "node:os"
 import { basename, dirname, isAbsolute, join, relative, sep } from "node:path"
 import {
@@ -789,7 +790,8 @@ export class SessionCatalog {
         continue
       }
       try {
-        if (await this.open(path, false, true)) report.rebuilt += 1
+        // Its view is what's rebuilt: reading the session whole as well held a large one's every entry at once.
+        if (await this.served(path, true)) report.rebuilt += 1
         else report.failed += 1
       } catch {
         report.failed += 1
@@ -1098,7 +1100,7 @@ export class SessionCatalog {
     if (!this.records) return false
     const path = this.listedPath(asked)
     if (this.recordWriter?.retiredAt(path) && !this.byPath.has(path)) return false
-    const ref = this.byPath.get(path)?.ref ?? (await this.open(path, false))?.ref
+    const ref = this.byPath.get(path)?.ref ?? (await this.served(path))?.ref
     if (!ref || ref.archived) return false
     return this.records.hold(ref)
   }
@@ -2467,7 +2469,7 @@ export class SessionCatalog {
     // Side by side: captures take the store's turn one at a time, and the pushes overlap on the network.
     return mapLimit(paths, link.base === MOVE_RECORD_BASE ? 1 : paths.length, async (asked): Promise<SentRecords> => {
       const path = this.listedPath(asked)
-      const ref = this.byPath.get(path)?.ref ?? (await this.open(path, false))?.ref
+      const ref = this.byPath.get(path)?.ref ?? (await this.served(path))?.ref
       if (!ref) throw new Error(`No session is listed at ${asked}.`)
       if (!(await this.hold(path))) throw new Error(`Mako couldn't take ${ref.harness}'s session ${ref.nativeId} into its records whole, so it can't be sent.`)
       const report = await sync.push(ref.harness, ref.nativeId)
@@ -3346,11 +3348,8 @@ export class SessionCatalog {
     try {
       const entries: Record<string, CacheEntry> = {}
       for (const [path, entry] of this.byPath) entries[path] = entry
-      await writeFile(
-        this.cachePath,
-        JSON.stringify({ version: CATALOG_CACHE_VERSION, entries }),
-        "utf8"
-      )
+      // Whole or not at all: a file cut short by a stop makes the next start peek every session again.
+      await writeFileAtomically(this.cachePath, JSON.stringify({ version: CATALOG_CACHE_VERSION, entries }), { mode: 0o644 })
       this.cacheSaved = changes
     } catch {
       // A failed cache write costs the next start a re-peek, nothing more; one whose folder was deleted writes none.
