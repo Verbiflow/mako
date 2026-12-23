@@ -19,10 +19,10 @@ const bridge = {
     }
   },
   gitDiff: async () => "first",
-} as unknown as MakoBridge
+}
 Object.assign(globalThis, { window: { mako: bridge } })
-const emit = (event: HostEvent) => { for (const listener of [...subscribed]) listener(event) }
-const event = (message: string) => ({ type: "notice", level: "info", message }) as HostEvent
+const emit = (event: HostEvent) => { for (const listener of subscribed.slice()) listener(event) }
+const event = (message: string): HostEvent => ({ type: "notice", level: "info", message })
 const said = (each: HostEvent) => (each.type === "notice" ? each.message : each.type)
 
 const heard: string[] = []
@@ -48,15 +48,18 @@ emit(event("three"))
 assert.deepEqual(heard, ["a:two", "b:two", "c:two", "e:two", "a:three", "b:three", "c:three", "d:three"])
 remover()
 
-// A listener that throws is reported and the rest still hear the event.
+// A listener that throws is reported as an uncaught failure and the rest still hear the event.
 heard.length = 0
-const reported: unknown[] = []
-Object.assign(globalThis, { reportError: (error: unknown) => reported.push(error) })
+const reported: Error[] = []
+const uncaught = (error: Error) => reported.push(error)
+process.on("uncaughtException", uncaught)
 const throwing = getMako().onEvent(() => { throw new Error("listener failed") })
 const after = getMako().onEvent((each) => heard.push(`f:${said(each)}`))
 emit(event("four"))
 assert.deepEqual(heard, ["a:four", "b:four", "c:four", "d:four", "f:four"], "a throwing listener keeps nothing from the others")
-assert.equal((reported[0] as Error).message, "listener failed", "and its failure is reported")
+await new Promise((settle) => setImmediate(settle))
+process.off("uncaughtException", uncaught)
+assert.deepEqual(reported.map((error) => error.message), ["listener failed"], "and its failure is reported")
 
 // A disposer works once; the bridge's subscription ends with the last listener and starts again with the next.
 first()
@@ -71,6 +74,13 @@ again()
 // Other calls go to the bridge as it is now: a check that swaps one in place is heard.
 Object.assign(bridge, { gitDiff: async () => "swapped" })
 assert.equal(await getMako().gitDiff("a.ts"), "swapped", "a call swapped on the bridge is the one made")
+const swapped = getMako().gitDiff
+const own: MakoBridge["gitDiff"] = (path) => swapped(path)
+getMako().gitDiff = own
+assert.equal(getMako().gitDiff, own, "and one set on the page's bridge stays on it")
+const spread = { ...getMako() }
+assert.equal(spread.gitDiff, own, "a check that spreads the page's bridge into a new one keeps its calls")
+assert.equal(spread.onEvent, getMako().onEvent, "and its shared events")
 
 // The preload's bridge is frozen; its events are shared all the same.
 const frozen = Object.freeze({ ...bridge, onEvent: bridge.onEvent })

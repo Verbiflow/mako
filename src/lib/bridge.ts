@@ -28,10 +28,14 @@ export function getMako(): MakoBridge {
   let wrapped = shared.get(bridge)
   if (!wrapped) {
     const onEvent = sharedEvents(bridge)
-    // Everything else reads and writes the bridge itself, as a check that swaps one of its calls expects. The preload's
-    // is frozen, and a proxy can't answer for a frozen property: it reads a copy, which nothing could change anyway.
+    // Everything else reads and writes the bridge itself, as a check that swaps one of its calls or spreads it into a
+    // new one expects. The preload's is frozen, and a proxy can't answer for a frozen property: it reads a copy, which
+    // nothing could change anyway.
     const target = Object.isFrozen(bridge) ? { ...bridge } : bridge
-    wrapped = new Proxy(target, { get: (held, key) => (key === "onEvent" ? onEvent : Reflect.get(held, key)) })
+    wrapped = new Proxy(target, {
+      // SAFETY: this is what reading the name off the bridge does without the proxy; a name it lacks reads undefined.
+      get: (held, key) => (key === "onEvent" ? onEvent : held[key as keyof MakoBridge]),
+    })
     shared.set(bridge, wrapped)
   }
   return wrapped
@@ -51,7 +55,8 @@ function sharedEvents(bridge: MakoBridge): MakoBridge["onEvent"] {
   const deliver = (event: HostEvent) => {
     for (const listener of listeners) {
       try { listener(event) }
-      catch (error) { report(error) }
+      // Thrown again on its own, as an uncaught one is reported, without keeping the event from the rest.
+      catch (error) { queueMicrotask(() => { throw error }) }
     }
   }
   return (listener) => {
@@ -69,10 +74,4 @@ function sharedEvents(bridge: MakoBridge): MakoBridge["onEvent"] {
       release = undefined
     }
   }
-}
-
-/** A listener's failure, reported as an uncaught one is, without stopping the others. */
-function report(error: unknown): void {
-  if (typeof globalThis.reportError === "function") globalThis.reportError(error)
-  else queueMicrotask(() => { throw error })
 }

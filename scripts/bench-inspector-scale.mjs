@@ -102,7 +102,7 @@ async function bench() {
       page.debugger.detach()
     }
     const result = { layout, view, files }
-    for (const key of Object.keys(samples[0])) if (typeof samples[0][key] === "number" && key !== "files") result[key] = Math.round(median(samples.map((sample) => sample[key])) * 100) / 100
+    for (const key of Object.keys(samples[0])) if (Number.isFinite(samples[0][key]) && key !== "files") result[key] = Math.round(median(samples.map((sample) => sample[key])) * 100) / 100
     results.push(result)
   }
   console.log(JSON.stringify(results, null, 2))

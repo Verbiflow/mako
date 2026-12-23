@@ -44,7 +44,7 @@ interface Node {
   children: Map<string, Node>
   /** Places in the listed files, in the order they came. */
   files: number[]
-  /** Its place in `Shape.folders`, once it has a row. */
+  /** Its place in `Outline.folders`, once it has a row. */
   id?: number
 }
 
@@ -61,12 +61,19 @@ type Step =
   | { kind: "file"; index: number; label: string; depth: number }
 
 /** Where each listed path goes, which depends only on the paths: the rows in order, and each folder's files. */
-interface Shape {
+interface Outline {
   view: "tree" | "folders"
   paths: string[]
   steps: Step[]
   /** Below before above, so each folder's totals can read its folders'. */
   folders: Folder[]
+}
+
+/** A folder's line counts, unknown once one of its files' is, and how many of its files are staged. */
+interface Totals {
+  insertions: number | null
+  deletions: number | null
+  staged: number
 }
 
 const byName = (a: string, b: string) => a.localeCompare(b)
@@ -77,12 +84,12 @@ const byName = (a: string, b: string) => a.localeCompare(b)
  * read again: sorting and nesting thousands of paths was most of what each status push cost the panel.
  */
 export class FileTree {
-  private shape: Shape | undefined
+  private outline: Outline | undefined
 
   rows(files: readonly GitFile[], collapsed: readonly string[], view: "tree" | "folders" = "tree"): TreeRow[] {
-    const shape = this.shape && sameShape(this.shape, files, view) ? this.shape : (this.shape = view === "folders" ? byFolder(files) : nested(files))
-    const totals = shape.folders.map(() => ({ insertions: 0 as number | null, deletions: 0 as number | null, staged: 0 }))
-    shape.folders.forEach((folder, id) => {
+    const outline = this.outline && sameOutline(this.outline, files, view) ? this.outline : (this.outline = view === "folders" ? byFolder(files) : nested(files))
+    const totals = outline.folders.map((): Totals => ({ insertions: 0, deletions: 0, staged: 0 }))
+    outline.folders.forEach((folder, id) => {
       const sum = totals[id]!
       for (const index of folder.own) {
         const file = files[index]!
@@ -99,15 +106,15 @@ export class FileTree {
     })
     const folded = new Set(collapsed)
     const rows: TreeRow[] = []
-    for (let at = 0; at < shape.steps.length; ) {
-      const step = shape.steps[at]!
+    for (let at = 0; at < outline.steps.length; ) {
+      const step = outline.steps[at]!
       if (step.kind === "file") {
         const file = files[step.index]!
         rows.push({ kind: "file", key: file.path, label: step.label, depth: step.depth, file })
         at += 1
         continue
       }
-      const folder = shape.folders[step.folder]!
+      const folder = outline.folders[step.folder]!
       const sum = totals[step.folder]!
       const down = folded.has(step.key)
       rows.push({ kind: "dir", key: step.key, label: step.label, depth: step.depth, files: folder.files, insertions: sum.insertions, deletions: sum.deletions, collapsed: down, paths: folder.paths, staged: sum.staged })
@@ -121,13 +128,13 @@ export function buildFileTree(files: readonly GitFile[], collapsed: readonly str
   return new FileTree().rows(files, collapsed, view)
 }
 
-function sameShape(shape: Shape, files: readonly GitFile[], view: "tree" | "folders"): boolean {
-  if (shape.view !== view || shape.paths.length !== files.length) return false
-  for (let index = 0; index < files.length; index += 1) if (shape.paths[index] !== files[index]!.path) return false
+function sameOutline(outline: Outline, files: readonly GitFile[], view: "tree" | "folders"): boolean {
+  if (outline.view !== view || outline.paths.length !== files.length) return false
+  for (let index = 0; index < files.length; index += 1) if (outline.paths[index] !== files[index]!.path) return false
   return true
 }
 
-function nested(files: readonly GitFile[]): Shape {
+function nested(files: readonly GitFile[]): Outline {
   const root: Node = { name: "", children: new Map(), files: [] }
   files.forEach((file, index) => {
     let node = root
@@ -190,7 +197,7 @@ function nested(files: readonly GitFile[]): Shape {
   return { view: "tree", paths: files.map((file) => file.path), steps, folders }
 }
 
-function byFolder(files: readonly GitFile[]): Shape {
+function byFolder(files: readonly GitFile[]): Outline {
   const inside = new Map<string, number[]>()
   files.forEach((file, index) => {
     const slash = file.path.lastIndexOf("/")
