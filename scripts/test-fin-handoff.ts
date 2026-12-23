@@ -95,6 +95,9 @@ try {
     const repoRoot = join(root, repository)
     mkdirSync(join(repoRoot, "src"), { recursive: true })
     git(repoRoot, "init", "-q", "-b", "main")
+    // A runner has no identity of its own to commit with.
+    git(repoRoot, "config", "user.name", "Fixture")
+    git(repoRoot, "config", "user.email", "fixture@example.com")
     for (const file of ["src/a.ts", "src/b.ts", "src/c.ts"]) writeFileSync(join(repoRoot, file), "one\n")
     git(repoRoot, "add", "-A")
     git(repoRoot, "commit", "-qm", "Start")

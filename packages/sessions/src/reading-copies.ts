@@ -62,10 +62,11 @@ const REST_EVERY_MS = 60_000
 const MS_PER_MIB = 100
 /**
  * The share of a core every copy at work takes together, at the most: each Session's next copy waits its last copy's
- * time, times the Sessions at work, over this share. A copy of a Fin's transcript costs its whole decode, about 4.6 ms a
- * MiB, not the 0.7 ms its write does: its harness writes one long turn, and a decode starts again only where a turn
- * begins. Paced by size alone, each Session at work took a twentieth of a core, and ten Fins at work kept the sync
- * daemon at 46% of a core and reading 11 MB/s. A copy is what another device reads while this one is off; one that's
+ * time, times the Sessions at work, over this share. A copy of a Fin's transcript cost its whole decode, about 4.6 ms a
+ * MiB, not the 0.7 ms its write does, while a decode started again only where a turn began (its harness writes one
+ * long turn); paced by size alone, each Session at work took a twentieth of a core, and ten Fins at work kept the sync
+ * daemon at 46% of a core and reading 11 MB/s. A decoder that marks points inside a turn makes the decode cost the
+ * lines since the last copy, and the copy's read-out of its view the most of what is left. A copy is what another device reads while this one is off; one that's
  * online is read live, so a busy copy a few seconds further behind is never what a reader sees.
  */
 const COPIES_SHARE = 0.05

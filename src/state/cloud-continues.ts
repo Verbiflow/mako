@@ -78,7 +78,7 @@ export function threadContinueStepped(conversationId: string, op: string, step: 
   toast.success(continueTitle("continued"), { id: `continue:${op}`, description: continuedWords(device) })
   // Nothing of it is read from its device's copy now: its window reads it from its machine.
   receiveLive(conversationId, { from: "said" }, () => updateAcpConversation(conversationId, (conversation) => (conversation.kind === "live" ? { ...conversation, elsewhere: CLOUD_WHERE, copy: undefined, quietSince: undefined, cloudContinue: undefined } : conversation)))
-  void hydrateLive(conversationId, true)
+  void hydrateLive(conversationId, true, false, false, "moved")
 }
 
 /** The person put away what a continue that ended said. */

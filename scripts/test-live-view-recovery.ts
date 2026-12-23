@@ -9,7 +9,7 @@ import { finsAsChildren, listedFins, rollup } from "@mako/host/contracts/childre
 import { peerPage } from "@mako/host/conversations/peer-reading-page"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
-import type { LiveHistoryRead } from "@mako/host/contracts/live-history"
+import { LiveHistoryReadSchema, type LiveHistoryRead } from "@mako/host/contracts/live-history"
 import { auditId, auditSnapshot } from "./performance-audit-fixtures"
 
 Object.defineProperty(globalThis, "window", { value: {}, configurable: true })
@@ -753,5 +753,33 @@ const window = (id: string) => {
     Reflect.deleteProperty(globalThis, "document")
   }
   console.log("PASS: returning to a copy refreshes it once without polling on focus renewals")
+}
+{
+  // Every read again says why, so the owner's log and this host's name what each one cost.
+  const owner = { ...conversation(47, 2), elsewhere: "Studio", threadId: auditId(547), sessionId: auditId(548) }
+  const id = owner.session.id
+  const reader = new LiveHistoryReader()
+  const causes: (string | undefined)[] = []
+  mock.method(getMako(), "liveRead", (asked: string, input: LiveHistoryRead) => {
+    if (input.kind === "snapshot") causes.push(input.why)
+    return reader.read(asked, input, async () => owner)
+  })
+  listLive([owner])
+  acpStore.set({ activeKey: id })
+  assert.ok(await hydrateLive(id, false, false, false, "open"))
+  owner.revision += 2
+  applyLiveBatch({ id, revision: owner.revision, epoch: owner.epoch, updates: [] })
+  await sleep(20)
+  owner.revision += 1
+  applyLiveBatch({ id, revision: owner.revision, epoch: owner.epoch, updates: [], historyChanged: true })
+  await sleep(20)
+  refreshAfterGap(id)
+  await sleep(20)
+  assert.deepEqual(causes, ["open", "revision-gap", "history-changed", "gap"])
+  const said = LiveHistoryReadSchema.parse({ kind: "snapshot", why: "a-cause-newer-than-the-owner" })
+  assert.ok(said.kind === "snapshot" && said.why === "a-cause-newer-than-the-owner", "an owner takes a cause newer than itself")
+  acpStore.set({ activeKey: null })
+  unlistLive([id])
+  console.log("PASS: each read again names its cause: an open, a gap in the numbering, changed history, a missed event")
 }
 process.exit(0)

@@ -36,7 +36,8 @@ function setup(t: TestContext, read: PeerReadingOptions["read"], enrollment = ()
   const stop = followHostLog(({ scope, fields }) => {
     if (scope === "peer-reading" && fields) logs.push(fields)
   })
-  const window = new PeerReadingWindow({ folder, read, authorized: () => true, enrollment })
+  // Busy heads every ten seconds, as these cases were written for (`BUSY_REFRESH_MS` is a minute).
+  const window = new PeerReadingWindow({ folder, read, authorized: () => true, enrollment, busyRefreshMs: 10_000 })
   window.account("fixture")
   const db = new DatabaseSync(join(folder, "peer-reading.db"), { readOnly: true })
   t.after(() => {

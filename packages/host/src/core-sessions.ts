@@ -256,7 +256,7 @@ export function openSessions({ methods, views, records, unknown, streams, catalo
         background: heldWork(id),
         // Read off its listing line, which keeps it until its requests or actions change: no batch scans them again.
         promptedAt: held ? live.listedOne(id)?.promptedAt : undefined,
-        allowedFins: deviceInventory ? publication().threads : undefined,
+        finAllowed: deviceInventory ? (fin) => publication().threads.has(fin) : undefined,
         asking: (conversation) => finAsking(late.conversations?.agents?.personAsk(conversation)),
         asked: (conversation) => live.askWaiting(conversation),
         fins: (conversation) => listedFins(late.conversations?.agents?.roster(conversation)),

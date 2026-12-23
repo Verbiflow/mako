@@ -112,6 +112,11 @@ export class ClaudeProjection {
    */
   private readonly unfinished = new Map<string, Set<string>>()
 
+  /** The folder `at` last named: what a decoder begun mid-turn starts from (`TurnPoint.state`). */
+  get folder(): string | undefined {
+    return this.cwd
+  }
+
   /** The folder the session ran in when the next message was written; saved history sets it from each line. */
   at(cwd: string | undefined): void {
     if (cwd) this.cwd = cwd

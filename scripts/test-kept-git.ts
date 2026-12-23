@@ -1,3 +1,4 @@
+import "./lib/scratch-git.mjs"
 // A folder another device reads keeps its repositories watched between reads (`KeptGit`), so a Changes refresh is
 // answered from the kept status and rereads only what a watcher reported. Before, every peer read ran a full
 // `git status` in every repository of the folder.

@@ -189,8 +189,17 @@ const MAC = { cores: 14, memoryBytes: 36 * GB }
     assert.ok(mixed.cores > codex.cores && mixed.cores < PRIOR_COST.cores, "the mix of Fins at work weighs each harness")
     costs.add({ harness: "codex", cores: Number.NaN, memoryBytes: 1 })
     assert.deepEqual(costs.of("codex"), codex, "a reading that isn't a number changes nothing")
-    costs.save()
+    await costs.save()
     assert.deepEqual(new FinCostModel(file).of("codex"), codex, "kept for the next host")
+    // Saved off the host's thread, one write at a time: a save asked for during one writes what came since, after it.
+    costs.add({ harness: "claude", cores: 0.2, memoryBytes: 0.5 * GB })
+    const writing = costs.save()
+    costs.add({ harness: "grok", cores: 0.2, memoryBytes: 0.5 * GB })
+    const after = costs.save()
+    await writing
+    await after
+    const kept = new FinCostModel(file)
+    assert.deepEqual([kept.of("claude"), kept.of("grok")], [costs.of("claude"), costs.of("grok")], "what came during a write is written after it")
     // A burst of builds-sized readings doesn't move the light cost: they're builds.
     for (let at = 0; at < 50; at += 1) costs.add({ harness: "codex", cores: 8, memoryBytes: 4 * GB })
     assert.equal(costs.of("codex").cores, codex.cores)
@@ -218,7 +227,7 @@ const MAC = { cores: 14, memoryBytes: 36 * GB }
     assert.ok(Math.abs(claude.cores - 0.063) < 0.001, "the cores, unchanged by memory's unit, keep what they learned")
     costs.add({ harness: "claude", cores: 0.063, memoryBytes: 0.13 * GB, residentBytes: 0.3 * GB })
     assert.ok(costs.of("claude").memoryBytes > 0.14 * GB, "scaled once, not each reading")
-    costs.save()
+    await costs.save()
     // SAFETY: save() just wrote this file from the model's own record of each harness.
     const stored = JSON.parse(readFileSync(file, "utf8")) as { version: number; harnesses: Record<string, { resident?: true }> }
     assert.equal(stored.version, 2)

@@ -25,6 +25,7 @@ const ALLOWED = {
   "packages/host/src/tools/authoring-files.ts": "the person's own file in their project, staged under a hidden name and checked again before the rename",
   "packages/host/src/tools/retired-mcp.ts": "a harness's config in the person's project, staged under a hidden name and read again before the rename",
   "packages/host/src/conversations/live-assets.ts": "a cloned copy, and bytes decoded into a file named by their digest once written",
+  "packages/host/src/control/mac-driver-install.ts": "a symbolic link made beside the driver's launcher and renamed over it; the helper writes file contents",
 }
 
 const roots = ["packages", "electron"]

@@ -362,15 +362,16 @@ Linux +24 is packaged for ARM64 and x64 and passes the same suites on ARM64 (plu
 labwc/Weston/KWin, GNOME 46 and the CLI/lifecycle jobs) and on translated x64. Native x64 has not
 rerun on +24. The held-input journal is macOS-only.
 
-`node scripts/package-control-driver.mjs <checkout>` signs the Mac build and checks
-its binary/version. `node scripts/install-control-driver.mjs` installs the manifest's
-verified package from `release/control-driver/<version>/` into
-an immutable version under `~/Library/Application Support/mako/control-drivers/`
-and atomically selects it through `~/.local/bin/cua-driver`. The installer verifies
-provenance/signature before selection, keeps the previous executable for running
-daemons and rollback, and refuses unknown launcher targets or another install lock.
-It does not restart active daemons. The selection receipt records the active version for new launches; the running
-Mako host and daemon deployment remain separate.
+`node scripts/package-control-driver.mjs <checkout> [--output=<directory>]` signs the Mac build and checks
+its binary/version. A locally signed Mac's own updates prepare, ship and select the pinned driver by themselves:
+see [the computer-use driver ships with each Mac build](../../docs/updates-and-exit.md#the-computer-use-driver-ships-with-each-mac-build).
+`npm run control:driver:install` installs the manifest's verified package from `release/control-driver/<version>/`
+by hand, through the same code (`packages/host/src/control/mac-driver-install.ts`): into
+an immutable version under `~/Library/Application Support/mako/control-drivers/`, atomically selected through
+`~/.local/bin/cua-driver`. The installer verifies provenance/signature before selection, keeps the previous executable
+for running daemons and rollback, refuses unknown launcher targets or another install lock, and prunes versions
+nothing selects. It does not restart active daemons. The selection receipt records the active version for new
+launches; the running Mako host and daemon deployment remain separate.
 
 Installer upgrade/repeat/lock/verification-failure tests and signed installation
 passed. The preceding +mako.12 release passed 375 Mac tests (two existing ignores) and

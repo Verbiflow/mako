@@ -37,7 +37,7 @@ import { laterPrompt, promptedAfter } from "../contracts/worked-at.js"
 import type { FollowRecorder, SyncRecorder } from "../contracts/sync-readings.js"
 import { listedArchiveInputs, type ArchiveInputs } from "../contracts/cloud-archive.js"
 import { GATEWAY_CLIENT, hostClient, hostCorrelation, hostHistoryPaging, withHostClient } from "../base/host-client.js"
-import { hostLog, hostWarn } from "../base/host-log.js"
+import { hostLog, hostWarn, logOutcome } from "../base/host-log.js"
 import { bootFolder, CloudRepositorySchema, githubRepositoryUrl, type CloudPrepareLaunch, type CloudPrepareOutcome, type CloudProjectsOffer, type CloudRepository, type CloudStartStep } from "../contracts/cloud-threads.js"
 import { deferredWhenAsleep, hostCallReplay } from "../contracts/host-call-policy.js"
 import { AdmissionRefusedError, FIN_SESSION_UNAVAILABLE, HostCallTimeoutError, OwnerUnavailableError, PEER_FILES_DENIED, PEER_REFUSALS, peerReadRefusal, RuntimeDisconnectedError } from "../contracts/host-connection.js"
@@ -1288,6 +1288,7 @@ export class CloudConversations {
         this.#cloudTakes(input.provider)
       }
       let value: EncodedValue
+      const asked = performance.now()
       try {
         value = await this.#call(entry, channel, args)
       } catch (error) {
@@ -1321,6 +1322,10 @@ export class CloudConversations {
         }
       }
       if (newest) this.#reading?.resumed(id, hostClient(), channel, value)
+      // Each time a window reads another device's newest page, and why, so the reads that cost most can be found.
+      if (viewer && request?.kind === "snapshot" && !request.passive)
+        logOutcome({ area: "live-read", op: "read newest page", outcome: "ok", reason: request.why ?? "unnamed", ids: { conversation: id },
+          durationMs: performance.now() - asked, fields: { chars: value?.length ?? 0, ...request.ifCurrent && { conditional: true } } })
       return { handled: true, value }
     } catch (error) {
       // A transport failure says nothing about sleep or delivery. Read a permitted local head
