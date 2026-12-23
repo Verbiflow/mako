@@ -131,6 +131,7 @@ export interface ScreenInputSender {
  */
 export function screenInputSender(view: OpenScreenView, failed: (reason: string | null) => void): ScreenInputSender {
   let pending: ScreenInputEvent[] = []
+  let key: Promise<string> | undefined
   let frame: number | undefined
   let sending = false
   let closed = false
@@ -141,7 +142,19 @@ export function screenInputSender(view: OpenScreenView, failed: (reason: string 
     const events = all.slice(0, BATCH)
     pending = all.slice(BATCH)
     sending = true
-    void getMako().screenViewInput(view.device, view.source, events).then(() => failed(null), (error: Error) => failed(error.message)).finally(() => {
+    // The key is asked for once: the input calls that name it go without the host asking again who calls.
+    const send = async () => {
+      key ??= getMako().screenViewOpen(view.device, view.source)
+      const asked = key
+      try {
+        await getMako().screenViewInput(view.device, view.source, await asked, events)
+      } catch (error) {
+        // A host that restarted or forgot it: the next send asks for another.
+        if (key === asked) key = undefined
+        throw error
+      }
+    }
+    void send().then(() => failed(null), (error: Error) => failed(error.message)).finally(() => {
       sending = false
       // Closed, what's left (the keys and buttons let go) still goes, at once.
       if (pending.length) closed ? flush() : schedule()

@@ -2021,6 +2021,7 @@ export function installMockBridge() {
     controlVideo: async () => encodeControlVideoBatch({ live: false, packets: [] }),
     // The mock desk has no other device: a screen view says so, as a device that can't be reached would.
     screenViewRead: async () => { throw new Error("The mock desk has no other device to show") },
+    screenViewOpen: async () => crypto.randomUUID(),
     screenViewInput: async () => undefined,
     screenViewLeave: async () => undefined,
     controlPreviewFrame: async () => "ended" as const,

@@ -170,7 +170,7 @@ test("a paired desktop's two windows share one watch and one capture, each from 
   assert.equal(captures, 1, "one capture for both")
 })
 
-test("input reaches the device as the helper's batch, and only from the device that opened the watch", async () => {
+test("input reaches the device as the helper's batch, only under its window's key and from the device that opened the watch", async () => {
   const events: ScreenInputEvent[] = [
     { t: "move", x: 0.5, y: 1 },
     { t: "down", b: 2 },
@@ -181,7 +181,11 @@ test("input reaches the device as the helper's batch, and only from the device t
     { t: "key", code: "NotAKey", down: true },
     { t: "text", text: "é" },
   ]
-  await screens.input(served, display, events)
+  // Input goes only under a key from the call that says who asks (`mako:screen-view-open`), and only for its screen.
+  await assert.rejects(screens.input(served, display, randomUUID(), events), /can't drive that screen yet/)
+  await assert.rejects(screens.input(served, { kind: "display", index: 1 }, screens.open(served, display), events), /can't drive that screen yet/)
+  assert.equal(inputs.length, 0)
+  await screens.input(served, display, screens.open(served, display), events)
   assert.equal(inputs.length, 1)
   assert.deepEqual([...inputs[0]!], [...windowsInputBatch(events)])
   // Another device naming the watch is refused before anything is sent, as is a watch that isn't open.

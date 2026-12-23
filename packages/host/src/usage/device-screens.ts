@@ -22,11 +22,14 @@ import type { PermissionTrust } from "./device-permissions.js"
 
 const DeviceIdSchema = z.string().min(1).max(200)
 const SessionIdSchema = z.string().uuid()
+const InputKeySchema = z.string().uuid()
 
 /** A window that hasn't read for this long has gone: it closed, or stopped showing the screen. */
 const VIEWER_MS = 3_000
 /** At most this many of this Mac's windows watch one device's screen. */
 const VIEWERS = 4
+/** At most this many windows' input keys are kept; the oldest goes first, and its window asks for another. */
+const INPUT_KEYS = 64
 /** A window's unread packets past this many bytes are dropped, and it starts again from a fresh picture. */
 const QUEUE_BYTES = 4 * 1024 * 1024
 /** A read waits at most this long for a packet. */
@@ -84,6 +87,8 @@ export interface DeviceScreensOptions {
 export class DeviceScreens {
   readonly #options: DeviceScreensOptions
   readonly #screens = new Map<string, Screen>()
+  /** Each window's key to its screen's input (`open`), by the screen it drives. */
+  readonly #inputKeys = new Map<string, string>()
   #closed = false
 
   constructor(options: DeviceScreensOptions) {
@@ -122,8 +127,20 @@ export class DeviceScreens {
     return { live: Boolean(screen.watch), ...(reset && { reset: true }), packets }
   }
 
-  /** A window's input on the screen it shows, sent to the device as part of that screen's watch. */
-  async input(device: string, source: ScreenViewSource, events: readonly ScreenInputEvent[]): Promise<void> {
+  /**
+   * A key to drive the screen a window shows. Asking for it is the call that says who is asking (`peerMatters`):
+   * the input that names it then goes many times a second without asking again.
+   */
+  open(device: string, source: ScreenViewSource): string {
+    const key = randomUUID()
+    this.#inputKeys.set(key, screenKey(device, source))
+    if (this.#inputKeys.size > INPUT_KEYS) this.#inputKeys.delete(this.#inputKeys.keys().next().value!)
+    return key
+  }
+
+  /** A window's input on the screen it shows, under the key it opened (`open`), sent to the device as part of that screen's watch. */
+  async input(device: string, source: ScreenViewSource, key: string, events: readonly ScreenInputEvent[]): Promise<void> {
+    if (this.#inputKeys.get(key) !== screenKey(device, source)) throw new Error("This window can't drive that screen yet; it opens it again")
     const screen = this.#screens.get(screenKey(device, source))
     if (!screen?.watch) throw new Error("The screen isn't showing yet")
     await this.#options.input(device, screen.session, events)
@@ -392,8 +409,9 @@ export function declareScreenViewMethods(
   const Source = ScreenViewSourceSchema
   methods.handle("mako:screen-view-read", async (device: string, source: ScreenViewSource, viewer: string, box?: Box | null) =>
     encodeControlVideoBatch(await screens.read(DeviceIdSchema.parse(device), Source.parse(source), viewer, box ?? undefined)))
-  methods.handle("mako:screen-view-input", (device: string, source: ScreenViewSource, events: ScreenInputEvent[]) =>
-    screens.input(DeviceIdSchema.parse(device), Source.parse(source), ScreenInputBatchSchema.parse(events)))
+  methods.handle("mako:screen-view-open", (device: string, source: ScreenViewSource) => screens.open(DeviceIdSchema.parse(device), Source.parse(source)))
+  methods.handle("mako:screen-view-input", (device: string, source: ScreenViewSource, key: string, events: ScreenInputEvent[]) =>
+    screens.input(DeviceIdSchema.parse(device), Source.parse(source), InputKeySchema.parse(key), ScreenInputBatchSchema.parse(events)))
   methods.handle("mako:screen-view-leave", (device: string, source: ScreenViewSource, viewer: string) => screens.leave(device, Source.parse(source), viewer))
   methods.handle("mako:screen-input", (session: string, events: ScreenInputEvent[]) => {
     const caller = /^gateway:desktop:([^:]+)$/.exec(hostClient())?.[1]

@@ -5478,6 +5478,7 @@ const inputs = {
         z.object({ kind: z.literal("display"), index: z.number().optional() }),
         z.object({ kind: z.literal("window"), windowId: z.number() }),
       ]),
+      z.string(),
       sharedInput11(),
     ]),
   "mako:screen-view-leave": () =>
@@ -5488,6 +5489,14 @@ const inputs = {
         z.object({ kind: z.literal("window"), windowId: z.number() }),
       ]),
       z.string(),
+    ]),
+  "mako:screen-view-open": () =>
+    z.tuple([
+      z.string(),
+      z.union([
+        z.object({ kind: z.literal("display"), index: z.number().optional() }),
+        z.object({ kind: z.literal("window"), windowId: z.number() }),
+      ]),
     ]),
   "mako:screen-view-read": () =>
     z.tuple([
@@ -5657,12 +5666,12 @@ const inputs = {
             kind: z.literal("key"),
             key: z.union([
               z.literal("tab"),
+              z.literal("down"),
+              z.literal("up"),
               z.literal("return"),
               z.literal("backspace"),
               z.literal("escape"),
               z.literal("space"),
-              z.literal("up"),
-              z.literal("down"),
               z.literal("left"),
               z.literal("right"),
             ]),
@@ -6933,6 +6942,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:screen-input", "usage"],
   ["mako:screen-view-input", "usage"],
   ["mako:screen-view-leave", "usage"],
+  ["mako:screen-view-open", "usage"],
   ["mako:screen-view-read", "usage"],
   ["mako:search", "workspaces"],
   ["mako:select-update-source", "application"],

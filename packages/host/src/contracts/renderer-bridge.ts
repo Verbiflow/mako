@@ -1021,9 +1021,12 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** A window's next packets of another device's screen, as a `ControlVideoBatch`'s bytes; waits up to a second for one. */
     screenViewRead: (device: string, source: import("./screen-view.js").ScreenViewSource, viewer: string, box?: { width: number; height: number }) =>
       invokeTrustedHost<Uint8Array<ArrayBuffer>>("mako:screen-view-read", device, source, viewer, box ?? null),
-    /** A window's pointer and keys on the screen it shows, sent once to the device. */
-    screenViewInput: (device: string, source: import("./screen-view.js").ScreenViewSource, events: readonly import("./screen-view.js").ScreenInputEvent[]) =>
-      invokeTrustedHost<void>("mako:screen-view-input", device, source, events),
+    /** A key for a window to drive the screen it shows: the one call of its input that says who asks. */
+    screenViewOpen: (device: string, source: import("./screen-view.js").ScreenViewSource) =>
+      invokeTrustedHost<string>("mako:screen-view-open", device, source),
+    /** A window's pointer and keys on the screen it shows, under its key (`screenViewOpen`), sent once to the device. */
+    screenViewInput: (device: string, source: import("./screen-view.js").ScreenViewSource, key: string, events: readonly import("./screen-view.js").ScreenInputEvent[]) =>
+      invokeTrustedHost<void>("mako:screen-view-input", device, source, key, events),
     /** A window stopped showing another device's screen: the watch ends once no window shows it. */
     screenViewLeave: (device: string, source: import("./screen-view.js").ScreenViewSource, viewer: string) =>
       invokeTrustedHost<void>("mako:screen-view-leave", device, source, viewer),

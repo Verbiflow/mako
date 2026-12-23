@@ -555,6 +555,7 @@ export const HOST_CHANNELS = [
   "mako:screen-input",
   "mako:screen-view-input",
   "mako:screen-view-leave",
+  "mako:screen-view-open",
   "mako:screen-view-read",
   "mako:search",
   "mako:select-update-source",

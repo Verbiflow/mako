@@ -38,6 +38,9 @@ assert.equal(peerRefusal("mako:agents-start", [{ kind: "agent", session: "s-high
 assert.equal(peerRefusal("mako:git-status", [], [run], conversationOf), undefined, "a read")
 assert.equal(peerMatters("mako:git-status"), false)
 assert.equal(peerMatters("mako:access-choose"), true)
+// A window's screen input acts under the key its peer-checked open handed out, so it isn't read again per call.
+assert.equal(peerMatters("mako:screen-view-open"), true)
+assert.equal(peerMatters("mako:screen-view-input"), false)
 // Ancestry and groups: a child of the harness, and an orphan left in its group.
 const table = new Map([[10, { ppid: 1, pgid: 10 }], [11, { ppid: 10, pgid: 10 }], [12, { ppid: 1, pgid: 10 }], [13, { ppid: 1, pgid: 13 }]])
 assert.deepEqual(lineageOf(11, table), [11, 10])
