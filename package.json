@@ -137,6 +137,7 @@
     "bench:watcher": "tsx scripts/bench-watcher.ts",
     "bench:automations": "npm run -s build --workspace @mako/protocol && tsx scripts/bench-automations.ts",
     "bench:session-report": "tsx scripts/bench-session-report.ts",
+    "bench:journal-recount": "tsx --tsconfig tsconfig.scripts.json scripts/bench-journal-recount.ts",
     "bench:rail-scale": "node scripts/bench-rail-scale.mjs",
     "bench:inspector-scale": "node scripts/bench-inspector-scale.mjs",
     "test:inspector-scale-budget": "node scripts/bench-inspector-scale.mjs --budget",
