@@ -61,6 +61,9 @@ if (command === "inspect") {
   // The host's young generation is its options' (`HOST_YOUNG_GENERATION`); each worker's is its own from here on.
   const { releaseWorkerYoungGenerations } = await import("./base/worker-limits.js")
   releaseWorkerYoungGenerations()
+  // Every worker the host starts is counted from here on, so its memory line says which isolates hold what.
+  const { countWorkers } = await import("./base/worker-census.js")
+  countWorkers()
   // The cache is per data root, and must be on before the host's modules load.
   const { processHostEnvironment } = await import("./base/host-environment.js")
   const { dataRoot } = processHostEnvironment()

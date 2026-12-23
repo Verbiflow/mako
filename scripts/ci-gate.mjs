@@ -455,6 +455,8 @@ export const STEPS = [
   [2, "tsx --tsconfig tsconfig.app.json scripts/test-grok-store.ts"],
   [11, "tsx scripts/test-harness-update-paths.ts"],
   [2, "tsx scripts/test-heap-watch.ts"],
+  // The host's worker census: each running worker counted by who started it, with its heap, for the memory line.
+  [1, "tsx scripts/test-worker-census.ts"],
   [1, "tsx scripts/test-host-idle.ts"],
   [2, "tsx scripts/test-host-inputs.ts"],
   [2, "tsx scripts/test-host-log.ts"],

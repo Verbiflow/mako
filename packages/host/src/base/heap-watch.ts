@@ -26,6 +26,10 @@ export interface HeapReading {
   limit: number
   /** The process's resident set, when read. */
   rss?: number
+  /** What V8 has taken from the system for the heap, `used` and the room it keeps beside it, when read. */
+  committed?: number
+  /** Memory outside the heap that its objects hold: buffers, typed arrays and what native modules count to them. */
+  external?: number
 }
 
 export type HeapChange = "rising" | "easing"
@@ -43,7 +47,7 @@ function heapShare(reading: HeapReading): number {
 /** This process's heap, as V8 reports it. */
 export function readHeap(): HeapReading {
   const stats = getHeapStatistics()
-  return { used: stats.used_heap_size, limit: stats.heap_size_limit, rss: process.memoryUsage.rss() }
+  return { used: stats.used_heap_size, limit: stats.heap_size_limit, rss: process.memoryUsage.rss(), committed: stats.total_heap_size, external: stats.external_memory }
 }
 
 /**

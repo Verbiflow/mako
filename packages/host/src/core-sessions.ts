@@ -8,6 +8,7 @@ import { readPower } from "./base/power.js"
 import { hostLog, hostWarn, logsRoot } from "./base/host-log.js"
 import { SyncAreas, syncArea } from "./base/sync-areas.js"
 import { HeapWatch, afterCollections, readHeap } from "./base/heap-watch.js"
+import { workerCensus } from "./base/worker-census.js"
 import { NativeUnknown } from "./base/native-unknown.js"
 import { ViewHints } from "./workspaces/index.js"
 import { keptOutputsIn } from "@mako/sessions"
@@ -340,9 +341,15 @@ export function openSessions({ methods, views, records, unknown, streams, catalo
     void writeFile(join(logsRoot(environment.dataRoot), "memory-pressure.json"), JSON.stringify(readout, null, 2)).catch((error: Error) =>
       hostWarn("memory", "the memory readout couldn't be written", { error: error.message }))
   }, (reading) => {
-    // Every few minutes at any level: what V8 holds against its limit and of the process, and what conversations hold.
+    // Every few minutes at any level: what V8 holds against its limit and of the process, what conversations hold, and
+    // what the rest of the process is made of: the heap's room beside what it uses, memory outside it, and the workers.
     const memory = late.conversations?.live.residency().memory
-    hostLog("memory", "the heap", { usedMB: mb(reading.used), limitMB: mb(reading.limit), rssMB: mb(reading.rss), conversations: memory?.loaded ?? 0, conversationMB: mb(memory?.bytes) })
+    void workerCensus().then((workers) => hostLog("memory", "the heap", {
+      usedMB: mb(reading.used), committedMB: mb(reading.committed), limitMB: mb(reading.limit), rssMB: mb(reading.rss), externalMB: mb(reading.external),
+      conversations: memory?.loaded ?? 0, conversationMB: mb(memory?.bytes), pinnedMB: mb(memory?.pinnedBytes),
+      workers: workers.reduce((sum, each) => sum + each.count, 0), workerMB: mb(workers.reduce((sum, each) => sum + (each.heapBytes ?? 0), 0)),
+      workersBy: workers.slice(0, 8).map((each) => `${each.by}${each.count > 1 ? `x${each.count}` : ""}=${mb(each.heapBytes)}`).join(", "),
+    }))
   })
   // Read after collections rather than on a timer: an idle host allocates nothing, so nothing wakes it for this.
   const stopHeapWatch = afterCollections(10_000, () => void heap.tick())
