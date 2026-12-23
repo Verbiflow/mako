@@ -77,6 +77,11 @@ try {
   // A kept listing is taken without opening its journal: one planted for an unchanged journal is what's listed.
   await plant()
   assert.deepEqual((await listJournalsAhead(journals, kept)).get(id(2)), planted, "an unchanged journal's kept listing is taken")
+  // A read leaves an empty log beside the journal, which changes nothing it holds.
+  await plant()
+  writeFileSync(join(journals, `${id(2)}.sqlite-wal`), "")
+  assert.deepEqual((await listJournalsAhead(journals, kept)).get(id(2)), planted, "an empty log doesn't make a journal look written")
+  rmSync(join(journals, `${id(2)}.sqlite-wal`))
   await plant()
   assert.notDeepEqual((await listJournalsAhead(journals, { ...kept, build: "build-2" })).get(id(2)), planted, "another build's listings are never taken")
   await plant()

@@ -23,7 +23,9 @@ export function journalStamp(root: string, id: string): string | undefined {
   const file = join(root, `${id}.sqlite`)
   const stamp = (path: string) => {
     const stat = statSync(path, { bigint: true, throwIfNoEntry: false })
-    return stat && `${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.ino}`
+    // An empty log holds nothing the database doesn't: reading a journal makes one (docs/storage.md), and it would
+    // otherwise make every journal a start's thread index read look written.
+    return stat?.size ? `${stat.size}:${stat.mtimeNs}:${stat.ctimeNs}:${stat.ino}` : undefined
   }
   const database = stamp(file)
   return database && `${database}/${stamp(`${file}-wal`) ?? "-"}`
