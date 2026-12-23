@@ -502,7 +502,7 @@ export async function recoverPendingPrompts(ids?: string[], hydrated: ReadonlySe
     const first = conversation.pendingPrompts?.find(prompt => prompt.unconfirmed)
     if (!first || first.refused || cloudHold(conversation.key)) continue
     if (dispatched.has(first.id)) continue
-    if (!hydrated.has(conversation.key) && !await hydrateLive(conversation.key, true)) {
+    if (!hydrated.has(conversation.key) && !await hydrateLive(conversation.key, true, false, false, "send")) {
       scheduleRecovery(conversation.key)
       continue
     }
@@ -589,7 +589,7 @@ async function restoreMessages(hydrated?: string): Promise<void> {
       command = resolved
     }
     const id = command.conversationId
-    if (!reads.has(id)) reads.set(id, await hydrateLive(id, true))
+    if (!reads.has(id)) reads.set(id, await hydrateLive(id, true, false, false, "send"))
     if (!reads.get(id) && !cloudHold(id)) { scheduleOutboxRecovery(); continue }
     await resumeMessage(command)
   }

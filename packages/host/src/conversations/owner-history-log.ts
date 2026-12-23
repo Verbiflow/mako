@@ -54,6 +54,7 @@ export function historyReading(owner: Owner, input: LiveHistoryRead, started: nu
   const page = input.kind === "snapshot" ? "head" : input.kind
   const mode = input.kind === "part" ? "part" : "passive" in input && input.passive ? input.passive : "foreground"
   const depth = "via" in input ? input.via?.length ?? 0 : 0
+  const why = input.kind === "snapshot" ? input.why : undefined
   const now = performance.now()
   let bucket = samples.get(owner)
   if (!bucket) {
@@ -68,7 +69,7 @@ export function historyReading(owner: Owner, input: LiveHistoryRead, started: nu
   }
   const lane = [route, page, mode, depth > 0].join("/")
   const recovered = success && bucket.failed.delete(lane)
-  const key = [lane, reading.stage, reading.source, reading.outcome, reading.reason, reading.proofFrom, reading.headMiss, reading.storageOnly, recovered].join("/")
+  const key = [lane, reading.stage, reading.source, reading.outcome, reading.reason, reading.proofFrom, reading.headMiss, reading.storageOnly, recovered, why].join("/")
   // Reserve four of the twelve ready lines for the exact calls that could
   // lose older pages, even when ordinary heads have already coalesced.
   if (success && reading.proofMiss) {
@@ -90,7 +91,7 @@ export function historyReading(owner: Owner, input: LiveHistoryRead, started: nu
   }
   hostLog("history", "owner history", {
     op: "host.live-read",
-    route, page, mode, depth, stage: reading.stage, outcome: reading.outcome, reason: reading.reason,
+    route, page, mode, depth, why, stage: reading.stage, outcome: reading.outcome, reason: reading.reason,
     source: reading.source, proofMiss: reading.proofMiss, headMiss: reading.headMiss, proofFrom: reading.proofFrom, storageOnly: reading.storageOnly,
     items: reading.items, goneMs: reading.goneMs, elapsedMs: Math.round(now - started),
     ...recovered && { afterFailure: true },

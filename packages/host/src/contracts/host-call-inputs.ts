@@ -3586,6 +3586,7 @@ const inputs = {
             .object({ zstd: z.literal(1), base: z.string().optional() })
             .optional(),
           lean: z.literal(true).optional(),
+          why: z.string().optional(),
         }),
         z.object({
           kind: z.literal("earlier"),

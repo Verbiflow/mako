@@ -150,13 +150,13 @@ function RefreshConversation({ id }: { id: string }) {
     return <MendLine className="justify-center py-2" mend={{
       line: `${device} is off. This Fin will load when it reconnects.`,
       label: "Try again",
-      run: () => { void hydrateLive(id) },
+      run: () => { void hydrateLive(id, false, false, false, "retry") },
     }} />
   if (reading && !failed.transient)
     return <MendLine className="justify-center py-2" mend={{
       line: `Couldn’t load history from ${reading}.`,
       label: "Try again",
-      run: () => { void hydrateLive(id) },
+      run: () => { void hydrateLive(id, false, false, false, "retry") },
     }} />
   if (!failed.transient) return null
   return <MendLine className="justify-center py-2" mend={{

@@ -584,6 +584,17 @@ Run `npx tsx --tsconfig tsconfig.scripts.json scripts/test-desktop-peer-reading.
 workspace packages. The test connects two desktop routers to a synthetic gateway, counts passive
 calls and reply bytes, restarts the reader while the owner is away, and measures foreground switches.
 
+### Why a window read a page again
+
+A window that reads another device's newest page says why, as `why` on the snapshot read (`LiveReadCause` in
+`src/state/live-history.ts`): `open`, `reconnect` or `retry` for the person or the link, and for a batch the window
+couldn't merge, what it said: `revision-gap`, `epoch`, `history-changed`, `before-window`, `base-changed`,
+`released-turns`, `preview-tool` or `unread-form`. A missed event on the device's stream is `gap`; a reply the window
+couldn't place is `unplaced`. The viewing host writes one `live-read` `read newest page` line for each, with that cause
+as `reason`, the answer's `chars`, `durationMs` and whether it was asked only if changed (`conditional`); the owner's
+`owner history` line carries `why` as well. `grep 'read newest page' host.log | grep -o 'reason=[a-z-]*' | sort | uniq -c`
+says which causes cost the most. An owner older than the window ignores `why`; one newer takes any short slug.
+
 ### Diagnosing a shallow offline copy
 
 In the viewing host’s log, filter on `peer-reading`. Start with a foreground `Viewer page`
