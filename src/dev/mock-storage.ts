@@ -14,6 +14,7 @@ function parts(cursorBytes: number): StoragePart[] {
   return [
     { id: "cursor-sdk", label: "Cursor agents", detail: "Each Cursor agent's conversation as Cursor's SDK keeps it. The SDK saves the whole conversation again after every step and deletes none of those copies; Mako removes the ones nothing reads once an agent has been idle for half an hour.", path: `${user}/cursor-sdk`, bytes: cursorBytes, collected: true },
     { id: "records", label: "Session records", detail: "Every version of every session, compressed and shared between versions, so a conversation reads as it was at any turn and syncs. After each sync pass, what a deleted session alone used is removed, and a pack is rewritten once a fifth of it is no longer used.", path: `${user}/records`, bytes: 23.48 * GB, collected: true },
+    { id: "thread-data", label: "Thread data and scratch", detail: "What agents keep for each Thread: scratch goes three quiet days after its Thread finishes, or once it's archived, and over its budget (5% of the disk, 10 to 64 GB) the longest quiet Threads' goes first.", path: `${user}/thread-data`, bytes: 48.2 * GB, collected: true },
     { id: "worktrees", label: "Thread worktrees", detail: "Checkouts of Threads on their own branch. Settings › Worktrees removes them.", path: `${user}/worktrees`, bytes: 7.92 * GB, collected: false },
     { id: "workspace-snapshots", label: "Rewind snapshots", detail: "Files as they were before each turn, for Rewind.", path: `${data}/workspace-snapshots`, bytes: 3.1 * GB, collected: false },
     { id: "conversations", label: "Conversation journals", detail: "Each conversation's journal; a closed one is compacted.", path: `${data}/conversations`, bytes: 2.0 * GB, collected: false },
@@ -103,6 +104,7 @@ export function mockStorage() {
     reclaiming: false,
     reclaims,
     budget,
+    scratch: { at: new Date(Date.now() - 20 * 60_000).toISOString(), bytes: 46.3 * GB, usedBytes: 41.7 * GB, freedBytes: 12.4 * GB },
   })
   return {
     storage: async () => report(),
