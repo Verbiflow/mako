@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process"
-import { mkdtemp, writeFile } from "node:fs/promises"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -9,7 +9,11 @@ import { fileURLToPath } from "node:url"
  * grouping, the React commit time to mount it, to draw one Thread starting work and one finishing, the rows drawn and
  * the page's elements. Each grouping is measured `--runs` times (5) and the median printed, as JSON.
  *
- *   node scripts/bench-rail-scale.mjs [--threads 5400] [--runs 5] [--groupings apexes,project,recent]
+ * The fixture is built as the desk ships, with production React (its profiling build, so `<Profiler>` still answers):
+ * React's development build spends most of a commit logging each component's changed props to the performance
+ * timeline, ten times what the rail itself costs, and timed that instead. `--dev` serves it from Vite's dev server.
+ *
+ *   node scripts/bench-rail-scale.mjs [--threads 5400] [--runs 5] [--groupings apexes,project,recent] [--dev]
  */
 if (process.versions.electron) {
   const { app } = await import("electron")
@@ -18,10 +22,8 @@ if (process.versions.electron) {
     app.exit(1)
   })
 } else {
-  const { createServer } = await import("vite")
   const root = await mkdtemp(join(tmpdir(), "mako-rail-scale-"))
-  const server = await createServer({ cacheDir: join(root, "cache"), logLevel: "error", server: { host: "127.0.0.1", port: 0, hmr: false, watch: null } })
-  await server.listen()
+  const server = await serveFixture(root, process.argv.includes("--dev"))
   await writeFile(join(root, "package.json"), JSON.stringify({ name: "mako-rail-scale", main: fileURLToPath(import.meta.url) }))
   const env = { ...process.env, MAKO_SCALE_ROOT: root, MAKO_SCALE_URL: server.resolvedUrls.local[0], MAKO_SCALE_ARGS: JSON.stringify(process.argv.slice(2)) }
   delete env.ELECTRON_RUN_AS_NODE
@@ -33,7 +35,27 @@ if (process.versions.electron) {
     })
   } finally {
     await server.close()
+    await rm(root, { recursive: true, force: true })
   }
+}
+
+/** The fixture's page: built with production React into `root` and previewed, or from the dev server with `dev`. */
+async function serveFixture(root, dev) {
+  const vite = await import("vite")
+  const server = { host: "127.0.0.1", port: 0 }
+  if (dev) {
+    const running = await vite.createServer({ cacheDir: join(root, "cache"), logLevel: "error", server: { ...server, hmr: false, watch: null } })
+    return running.listen()
+  }
+  const outDir = join(root, "fixture")
+  await vite.build({
+    logLevel: "error",
+    mode: "production",
+    cacheDir: join(root, "cache"),
+    resolve: { alias: [{ find: /^react-dom\/client$/, replacement: "react-dom/profiling" }] },
+    build: { outDir, emptyOutDir: true, copyPublicDir: false, rollupOptions: { input: resolve("scripts/rail-scale.html") } },
+  })
+  return vite.preview({ logLevel: "error", build: { outDir }, preview: { ...server, strictPort: false } })
 }
 
 async function bench() {
@@ -61,7 +83,7 @@ async function bench() {
     await page.executeJavaScript(`railScale.measure(${JSON.stringify(grouping)})`)
     for (let run = 0; run < runs; run += 1) samples.push(await page.executeJavaScript(`railScale.measure(${JSON.stringify(grouping)})`))
     const pick = (key) => median(samples.map((sample) => sample[key]))
-    results.push({ asked: grouping, grouping: samples[0].grouping, threads, mountCommitMs: pick("mountCommitMs"), mountWallMs: pick("mountWallMs"), startWorkMs: pick("startWorkMs"), finishWorkMs: pick("finishWorkMs"), rows: pick("rows"), domNodes: pick("domNodes") })
+    results.push({ asked: grouping, grouping: samples[0].grouping, threads, mountCommitMs: pick("mountCommitMs"), mountWallMs: pick("mountWallMs"), startWorkMs: pick("startWorkMs"), finishWorkMs: pick("finishWorkMs"), liveStartMs: pick("liveStartMs"), liveFinishMs: pick("liveFinishMs"), rows: pick("rows"), domNodes: pick("domNodes") })
   }
   console.log(JSON.stringify(results, null, 2))
 }
