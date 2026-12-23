@@ -30,8 +30,10 @@ const HistoryViewSchema = z.object({
   requests: z.array(z.unknown()).optional(),
 })
 const root = testScratch("mako-history-wire-")
-const socket = join(root, "owner.sock")
-const peerSocket = join(root, "peer.sock")
+// Windows listens on a named pipe, never a path in a folder.
+const listenAt = (name: string) => process.platform === "win32" ? `\\\\.\\pipe\\mako-history-wire-${name}-${randomUUID()}` : join(root, `${name}.sock`)
+const socket = listenAt("owner")
+const peerSocket = listenAt("peer")
 const source = auditSnapshot(300, "claude", 150, 120 * 1024)
 // The row the UI proof opens is a command: a read's row says all it has in its line and opens nothing (`toolOpens`),
 // while a command's long output is what a row opens onto, its rest read from history then.
