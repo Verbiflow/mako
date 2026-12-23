@@ -44,6 +44,8 @@ export interface HostOwner {
   logPath: string
   /** This start of the host on its data root, taken while it holds the data root's lock (`takeHostStart`). */
   start?: import("./base/host-start.js").HostStart
+  /** The process's workers, counted from before the first (`WorkerCensus`), for the host's memory line. */
+  workers?: import("./base/worker-census.js").WorkerCensus
 }
 
 export interface Host {

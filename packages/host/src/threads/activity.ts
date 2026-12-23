@@ -18,22 +18,55 @@ export const WRITE_ACTIVE_MS = 45_000
 type ActivityRef = Pick<ThreadRef, "path" | "harness" | "nativeId" | "identity">
 
 export interface ActivityIndex {
-  refs: ActivityRef[]
   byPath: Map<string, ActivityRef>
   byIdentity: Map<string, ActivityRef>
+  /** Each harness's rows sorted by native id, and by native id, for a probe that names a session by part of its id. */
+  byHarness: Map<string, HarnessIds>
+}
+
+interface HarnessIds {
+  sorted: ActivityRef[]
+  byNativeId: Map<string, ActivityRef[]>
 }
 
 export function indexActivityRefs(refs: Iterable<ThreadRef>): ActivityIndex {
   const slim: ActivityRef[] = []
   for (const ref of refs)
     slim.push({ path: ref.path, harness: ref.harness, nativeId: ref.nativeId, identity: ref.identity })
-  // Keyed by the provider's identity, so a store that shares a native id
-  // with another (a Cursor chats fork) does not shadow it here either.
-  return {
-    refs: slim,
-    byPath: new Map(slim.map((ref) => [ref.path, ref])),
-    byIdentity: new Map(slim.map((ref) => [threadIdentity(ref), ref])),
+  const byHarness = new Map<string, HarnessIds>()
+  for (const ref of slim) {
+    let ids = byHarness.get(ref.harness)
+    if (!ids) byHarness.set(ref.harness, ids = { sorted: [], byNativeId: new Map() })
+    ids.sorted.push(ref)
+    const same = ids.byNativeId.get(ref.nativeId)
+    if (same) same.push(ref)
+    else ids.byNativeId.set(ref.nativeId, [ref])
   }
+  for (const ids of byHarness.values()) ids.sorted.sort((left, right) => compare(left.nativeId, right.nativeId))
+  return {
+    byPath: new Map(slim.map((ref) => [ref.path, ref])),
+    // Keyed by the provider's identity, so a store that shares a native id
+    // with another (a Cursor chats fork) does not shadow it here either.
+    byIdentity: new Map(slim.map((ref) => [threadIdentity(ref), ref])),
+    byHarness,
+  }
+}
+
+/** Code-unit order, the order `startsWith` reads: every id a prefix starts sits in one run after the prefix's place. */
+function compare(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0
+}
+
+/** The first of `sorted` whose native id isn't before `id`. */
+function firstFrom(sorted: readonly ActivityRef[], id: string): number {
+  let low = 0
+  let high = sorted.length
+  while (low < high) {
+    const middle = (low + high) >>> 1
+    if (sorted[middle]!.nativeId < id) low = middle + 1
+    else high = middle
+  }
+  return low
 }
 
 function refForNativeId(
@@ -43,12 +76,23 @@ function refForNativeId(
 ): ActivityRef | undefined {
   const direct = index.byIdentity.get(`${provider}:${nativeId}`)
   if (direct) return direct
-  const candidates = index.refs.filter(
-    (ref) =>
-      ref.harness === provider &&
-      (ref.nativeId.startsWith(nativeId) || nativeId.startsWith(ref.nativeId))
-  )
-  return candidates.length === 1 ? candidates[0] : undefined
+  // The one row of this harness whose id starts with `nativeId`, or that `nativeId` starts with; none if two are.
+  // Looked up, not scanned: a reconcile asks this of every probed session the catalog has no identity for, and a scan
+  // of every row for each held a person's host 793 ms at 6,000 rows (`bench:thread-activity`).
+  const ids = index.byHarness.get(provider)
+  if (!ids) return undefined
+  let found: ActivityRef | undefined
+  const take = (ref: ActivityRef) => {
+    if (found && found !== ref) return false
+    found = ref
+    return true
+  }
+  for (let at = firstFrom(ids.sorted, nativeId); at < ids.sorted.length && ids.sorted[at]!.nativeId.startsWith(nativeId); at++)
+    if (!take(ids.sorted[at]!)) return undefined
+  // Rows whose id is a shorter start of `nativeId`: the one of the same length was taken above.
+  for (let length = 0; length < nativeId.length; length++)
+    for (const ref of ids.byNativeId.get(nativeId.slice(0, length)) ?? []) if (!take(ref)) return undefined
+  return found
 }
 
 export interface ActivityInputs {

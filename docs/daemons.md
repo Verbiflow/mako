@@ -266,7 +266,7 @@ I/O error, and deleting the plist on that verdict once left a job running for
 three days with no definition and no host able to see it. A loaded job with no
 plist is booted out by the installed app.
 
-A profile host (dev, sandbox, test) stops itself 15 seconds after nothing
+A profile host (dev, sandbox, test, a throwaway `npm run dev:host`) stops itself 15 seconds after nothing
 holds it: no client, no lifecycle work and no launcher lease (`host-idle.ts`;
 the dev launcher holds a pid-keyed lease beside the host socket). Its
 `host.log` records what holds it each time that changes (`lifecycle idle
@@ -286,7 +286,7 @@ and `test-local-build-source.ts` cover these.
 
 The sync reader keeps its own log at `~/.mako/logs/syncd.log`, with the
 user's shared state rather than in a profile's data root, because one reader
-serves every profile's host; Node's
+serves every host that shares it; Node's
 fatal-error reports go to `~/.mako/logs/syncd-reports` (newest five kept). It
 records its start (pid, role, build, socket, identity), each client, each
 backfill pass's process and how it ended, its memory when it moves 64 MB, what

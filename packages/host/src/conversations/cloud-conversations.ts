@@ -47,7 +47,7 @@ import { sameWaiting, type WaitingMessage } from "@mako/protocol/waiting"
 import { IntakeFull, WaitingIntake, type PendingIntake } from "./waiting-intake.js"
 import type { ListedContinue } from "@mako/protocol/continues"
 import { decodeRuntimeValue, encodeRuntimeEvent, encodeRuntimeValue, readEventLine, type EncodedValue, type RuntimeEvent } from "../contracts/runtime-value.js"
-import { COMPACT_LIVE_FORM } from "@mako/protocol/live-form"
+import { COMPACT_LIVE_FORM, ROSTER_LIVE_FORM } from "@mako/protocol/live-form"
 import { DeviceIdSchema, type ExecutionOwner, type SessionExecution } from "../contracts/thread-execution.js"
 import type { CloudMachineState, ThreadAppView } from "../contracts/thread-app.js"
 import { SessionIdSchema, type Actor as StoreActor, type SessionId, type ThreadPlacement } from "../contracts/thread-identity.js"
@@ -62,6 +62,7 @@ import { cloudRuntimeOf, namedUuid } from "./cloud-moves.js"
 import { AccountSessions, type AccountListHeard } from "@mako/protocol/account-sessions"
 import { OwnerCheck } from "./owner-check.js"
 import { CloudPreviews } from "./cloud-previews.js"
+import { DevicePreviews } from "./device-previews.js"
 import { conversationCallId } from "../contracts/conversation-calls.js"
 import type { ConversationRoutingResult } from "./shared-conversations.js"
 import { olderLiveVersion, SNAPSHOT_CHUNK_CHARS, type LiveHistorySnapshot, LiveHistoryChunkSchema, LiveHistoryReadSchema, readHistoryParts } from "../contracts/live-history.js"
@@ -458,6 +459,8 @@ const FILE_READS: ReadonlySet<string> = new Set(["mako:read-live-file", "mako:re
 
 /** An app's view with servers agents left running there (`KeptServerView`). */
 const KeptServersSchema = z.lazy(() => z.object({ servers: z.array(z.object({ ports: z.tuple([z.number().int()], z.number().int()) }).loose()) }).loose())
+/** An app's view with the ports its agents' processes listen on (`AgentPortView`). */
+const ListeningSchema = z.lazy(() => z.object({ listening: z.array(z.object({ port: z.number().int() }).loose()) }).loose())
 /** An app's view with an address, as `mako:thread-app` answers for a running one. */
 const ReadyAddressSchema = z.lazy(() => z.object({ kind: z.literal("ready"), address: z.object({ host: z.string(), port: z.number().int() }) }).loose())
 
@@ -572,6 +575,8 @@ export class CloudConversations {
   readonly #open = new Map<string, Map<string, Pick<LiveRequest, "status" | "actor">>>()
   /** Each cloud Thread's ports, served on this Mac. */
   readonly #previews: CloudPreviews
+  /** Another device's Threads' apps, served here through its port tunnel or the gateway. */
+  readonly #devicePreviews: DevicePreviews
   /**
    * Cloud Threads whose machine this Mac found asleep, by Thread: from a window's look the cloud didn't apply, until
    * the machine is heard awake (a call answered, or its events came). `calls` counts this Mac's calls to it on their
@@ -749,6 +754,15 @@ export class CloudConversations {
           if (answered) this.#heardAwake(threadId)
           ended()
         }
+      },
+    })
+    this.#devicePreviews = new DevicePreviews({
+      tunnel: async (runtimeId) => options.account()?.portTunnel?.(runtimeId),
+      token: async () => options.account()?.token(),
+      grant: async (deviceId, port) => {
+        const grant = options.account()?.devicePreview
+        if (!grant) throw new Error("This build reaches no other device's ports through the gateway")
+        return grant(deviceId, port)
       },
     })
     if (this.#reading && options.peerFolder && options.workspaceGrant) this.#copies = new WorktreeCopies({
@@ -2447,6 +2461,7 @@ export class CloudConversations {
     for (const { timer } of this.#changes.values()) clearTimeout(timer)
     this.#changes.clear()
     void this.#previews.close()
+    void this.#devicePreviews.close()
     this.#following.clear()
     this.controlPreviews.close()
     this.#session?.session.close()
@@ -3249,12 +3264,19 @@ export class CloudConversations {
       entry.app = kept
       this.#saveSoon()
     }
-    // A device's loopback address points at the wrong computer here. Only cloud machines have a preview route.
-    const reached = async (port: number) => (entry.runtime ? undefined : this.#previews.address(entry.threadId, port))
+    // A device's loopback address points at the wrong computer here: its port is served here, as a cloud machine's is.
+    const runtime = entry.runtime
+    const reached = async (port: number) => (runtime ? this.#devicePreviews.address(runtime, entry.threadId, port) : this.#previews.address(entry.threadId, port))
     const servers = KeptServersSchema.safeParse(view)
-    const beside = servers.success && { servers: await Promise.all(servers.data.servers.map(async (server) => ({ ...server, address: await reached(server.ports[0]) }))) }
+    const listening = ListeningSchema.safeParse(view)
+    const beside = {
+      ...servers.success && { servers: await Promise.all(servers.data.servers.map(async (server) => ({ ...server, address: await reached(server.ports[0]) }))) },
+      ...listening.success && { listening: await Promise.all(listening.data.listening.map(async (each) => ({ ...each, address: await reached(each.port) }))) },
+    }
     if (ready.success) return encodeRuntimeValue({ ...ready.data, ...beside, address: await reached(ready.data.address.port) })
-    return encodeRuntimeValue(servers.success ? { ...servers.data, ...beside } : view)
+    // Each schema is loose: either parse holds the whole view.
+    const whole = servers.success ? servers.data : listening.success ? listening.data : undefined
+    return encodeRuntimeValue(whole ? { ...whole, ...beside } : view)
   }
 
   /**
@@ -3759,7 +3781,9 @@ export class CloudConversations {
       this.#endHeard.add(target.conversationId)
       this.#options.turnEnded?.(target.conversationId, entry.threadId)
     } else if (before === "running" && after !== "running" && !this.#endHeard.delete(target.conversationId)) this.#options.turnEnded?.(target.conversationId, entry.threadId)
-    this.#options.emit({ type: "live-batch", conversation: target.conversationId, payload: address ? JSON.stringify({ type: "live-batch", batch }) : head.payload, ...(compact && { form: COMPACT_LIVE_FORM }) })
+    // A roster as what changed came over a direct route, and goes on so to the windows that read it (`DIRECT_LIVE_FORM`).
+    const form = !compact ? undefined : "rosterPatch" in batch && batch.rosterPatch ? ROSTER_LIVE_FORM : COMPACT_LIVE_FORM
+    this.#options.emit({ type: "live-batch", conversation: target.conversationId, payload: address ? JSON.stringify({ type: "live-batch", batch }) : head.payload, ...(form && { form }) })
     this.#noteChange(target.conversationId)
   }
 

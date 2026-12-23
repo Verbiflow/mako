@@ -428,6 +428,18 @@ export type FinGrant = (thread: string, session: string, conversation: string, h
 
 /** Preserve every same-device edge, even an incomplete one that prevents the receiver
  * confirming the set. An explicit null withdraws previously verified branch evidence. */
+/**
+ * A call as a background copy keeps it (`readingEntry`, `conversations/peer-reading-page.ts`): what names it, its state
+ * and the images it made, which the copy shows in its place. Its input, output, effects and stream stay with the owner,
+ * read when the conversation is opened. They were 84% of a busy Thread's newest page. Every other entry is its words.
+ */
+export function leanEntry(entry: Entry): Entry {
+  if (entry.type !== "tool") return entry
+  const { type, id, at, endedAt, name, title, toolKind, status, unfinished } = entry
+  const images = entry.attachments?.filter((attachment) => attachment.source.kind === "file" && attachment.mimeType.startsWith("image/"))
+  return { type, id, at, endedAt, name, title, toolKind, status, unfinished, contentOmitted: true, ...(images?.length && { attachments: images }) }
+}
+
 function peerHead(view: LiveSnapshot, grant?: FinGrant) {
   const { session, sessionId, threadId, epoch, revision, nativeAgents } = view
   const agents = nativeAgents?.agents.filter(agent => agent.bindingId === CHILDREN_BINDING).map(agent => {
@@ -500,7 +512,10 @@ export class HistoryRecords {
       // after publication filtering and keep the original capture for cursors and output proof.
       const page = passive === "peer" && value && "blocks" in value && value.history ? value : undefined
       const head = page && "session" in page ? peerHead(page, grant) : undefined
-      const body = page ? { ...head, blocks: page.blocks, base: page.base && { entries: page.base.entries, start: page.base.start },
+      // A copy that asks for its calls as it keeps them is sent them so, unless it asks for the files they wrote too.
+      const lean = (input.kind === "snapshot" || input.kind === "earlier") && input.lean && !(input.kind === "snapshot" && input.outputs)
+      const entries = (list: Entry[]) => lean ? list.map(leanEntry) : list
+      const body = page ? { ...head, blocks: entries(page.blocks), base: page.base && { entries: entries(page.base.entries), start: page.base.start },
         history: page.history && { token: page.history.token, before: page.history.before,
           blockStart: page.history.blockStart, blockEnd: page.history.blockEnd } } : value
       const via = "via" in input ? input.via : undefined

@@ -4,6 +4,7 @@ import { mkdtemp, open, readdir, rm, truncate, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { fileSha256 } from "@mako/host/base/file-hash"
+import { hashPromptSource } from "@mako/host/base/prompt-file"
 import { withHostClient } from "@mako/host/base/host-client"
 import { HostCallInputs } from "@mako/host/contracts/host-call-inputs"
 import { AdmissionRefusedError, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
@@ -13,7 +14,7 @@ import { encodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import { PromptUploads } from "@mako/host/control/prompt-uploads"
 import { LiveAssets, promptFingerprint } from "@mako/host/conversations/live-assets"
 import { promptArgs } from "@mako/host/conversations/move-messages"
-import type { UploadCall } from "@mako/host/conversations/prompt-files"
+import { PARTS_IN_FLIGHT, type UploadCall } from "@mako/host/conversations/prompt-files"
 import { remotePromptArgs } from "@mako/host/conversations/remote-prompt"
 import { openConfined } from "@mako/host/workspaces/confined-read"
 import { writeMessage } from "@mako/sessions/context-wire"
@@ -78,7 +79,9 @@ try {
   })
   await assert.rejects(withHostClient("gateway:runtime:machine", () => assets.upload(plan)), AdmissionRefusedError)
   await assert.rejects(prepare(), error => error instanceof RuntimeDisconnectedError && !error.unconfirmed)
-  assert.deepEqual(offsets, [0])
+  // The pieces already on their way when the first reply was lost each arrived; no new one started after it.
+  const first = Array.from({ length: PARTS_IN_FLIGHT }, (_, index) => index * PROMPT_CHUNK)
+  assert.deepEqual([...offsets].sort((a, b) => a - b), first)
   drop = false
   assets = new LiveAssets(owner)
   const baseline = process.memoryUsage.rss()
@@ -88,8 +91,9 @@ try {
   assert.equal(text, words("mako:attachment:1"))
   assert.ok(files && files[0]?.upload === hash && !files[0].data && !files[0].path)
   assert.ok(JSON.stringify(portable).length < 1024)
+  const resumed = offsets.slice(PARTS_IN_FLIGHT)
   assert.equal(offsets.length, Math.ceil(size / PROMPT_CHUNK))
-  assert.equal(offsets[1], PROMPT_CHUNK, "the first verified range survived the lost reply and receiver restart")
+  assert.ok(!resumed.some(offset => first.includes(offset)), "the verified ranges survived the lost replies and receiver restart")
   console.log(JSON.stringify({ fileBytes: size, largestCallBytes: largest, parts: offsets.length, promptBytes: Buffer.byteLength(JSON.stringify(portable)), baselineRSS: baseline, peakSampledRSS: peak }))
   offsets.length = 0
   await withHostClient("gateway:desktop:another", async () => {
@@ -150,7 +154,8 @@ try {
       remotePromptArgs(inputs, "mako:live-prompt", [conversation, request, "read", [
         { path, name: "file.bin", mimeType: "application/octet-stream", size: bytes.length },
       ]], staged, deliver)))
-    assert.deepEqual(offsets, cold ? [0, PROMPT_CHUNK, 2 * PROMPT_CHUNK] : [])
+    // Pieces travel several at once, so they arrive in any order; each goes once.
+    assert.deepEqual([...offsets].sort((a, b) => a - b), cold ? [0, PROMPT_CHUNK, 2 * PROMPT_CHUNK] : [])
     const results = await withHostClient(client, () => Promise.all(prepared.map(async (args, index) => {
       const [conversation, request, , files] = inputs.of("mako:live-prompt").parse(args)
       assert.equal(conversation, requests[index]!.conversation)
@@ -175,6 +180,20 @@ try {
   await assert.rejects(prepare(), /too large/)
   assert.equal(offsets.length, sent, "an oversized source never sends a piece")
   console.log("PASS large prompt, lost range reply, restart, capacity, integrity, caller isolation, edit, steer, preview and both moves")
+
+  // A file is hashed through one piece's room, read into again and again, never a new one a piece.
+  const rooms = new Set<Buffer | undefined>()
+  const whole = Buffer.from(Array.from({ length: PROMPT_CHUNK * 3 + 5 }, (_, at) => at % 251))
+  const hashed = await hashPromptSource(async (offset, length, into) => {
+    rooms.add(into)
+    assert.ok(into && into.length >= length, "room enough for the piece")
+    whole.copy(into, 0, offset, offset + length)
+    return into.subarray(0, length)
+  }, whole.length, { pieces: true })
+  assert.equal(rooms.size, 1, "one room for every piece")
+  assert.equal(hashed.digest, createHash("sha256").update(whole).digest("hex"), "and the file hashes as it is")
+  assert.equal(hashed.hashes.length, 4)
+  console.log("PASS hashing reads every piece into the same room")
 } finally {
   await rm(root, { recursive: true, force: true })
 }

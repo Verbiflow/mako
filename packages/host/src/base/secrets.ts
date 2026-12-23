@@ -21,6 +21,9 @@ import { stagedLeftover, stageFile, writeFileAtomically, type StagedFile } from 
 import { withFileLock } from "./file-lock.js"
 import { hostWarn } from "./host-log.js"
 import { KeychainUnavailable, type LegacySafeStorage } from "./secure-storage.js"
+import { keyId, RotationNotStaged, SecretLocked, SecretUnavailable } from "./secret-basics.js"
+
+export { keyId, RotationNotStaged, SecretLocked, SecretUnavailable }
 
 /**
  * Every secret the host keeps, of every kind, in one store with one record
@@ -130,33 +133,6 @@ export interface Secrets {
   lend?(kind: SecretKind, name: string, borrower: Omit<Borrower, "account" | "place">, why: string, correlationId: string): Promise<Lent>
 }
 
-/**
- * A secret is saved but this host can't open it. `unavailable`: the keychain
- * doesn't answer (locked, or no login keychain). `unreadable`: it answered,
- * but the record was sealed under another key, or was changed.
- */
-export class SecretLocked extends Error {
-  readonly reason: "unavailable" | "unreadable"
-  constructor(reason: "unavailable" | "unreadable") {
-    super(
-      reason === "unavailable"
-        ? "The keychain that opens this secret is unavailable"
-        : "This secret can't be opened with this keychain"
-    )
-    this.name = "SecretLocked"
-    this.reason = reason
-  }
-}
-
-export class SecretUnavailable extends Error {
-  constructor() {
-    super(
-      "Nothing can be kept securely on this host: the keychain is unavailable"
-    )
-    this.name = "SecretUnavailable"
-  }
-}
-
 function checked(kind: SecretKind, name: string): void {
   KindSchema.parse(kind)
   NameSchema.parse(name)
@@ -254,11 +230,6 @@ export interface SecretKey {
    * keychain is never asked while the lock is held.
    */
   withLock?<T>(work: () => Promise<T>, needsKey?: boolean): Promise<T>
-}
-
-/** A public identifier for a random 256-bit data key, never its value. */
-export function keyId(key: Buffer): string {
-  return createHash("sha256").update("mako-data-key\0").update(key).digest("base64url")
 }
 
 export function aesSealer(source: SecretKey, { identify = false }: { identify?: boolean } = {}): SecretSealer {
@@ -571,14 +542,6 @@ interface RotationReport {
   moved: number
   /** Records that couldn't be opened, each moved to `<root>/quarantine`. */
   quarantined: QuarantinedRecord[]
-}
-
-/** A rotation's records couldn't be staged: nothing was published and no record changed. */
-export class RotationNotStaged extends Error {
-  constructor(cause: unknown) {
-    super(`The store's records couldn't be staged for rotation: ${cause instanceof Error ? cause.message : String(cause)}`, { cause })
-    this.name = "RotationNotStaged"
-  }
 }
 
 /** Why a record can't be opened: it is quarantined, and never holds up the others. */

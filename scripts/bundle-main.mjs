@@ -1,4 +1,4 @@
-import { readFile, rm } from "node:fs/promises"
+import { readFile, rm, stat } from "node:fs/promises"
 import { dirname, join, relative, resolve, sep } from "node:path"
 import { fileURLToPath } from "node:url"
 import { build } from "esbuild"
@@ -38,7 +38,13 @@ export function shippedPath(file) {
   return workspace ? `node_modules/@mako/${workspace[1]}/${workspace[2]}` : path
 }
 
-function shippedModules(outdir, external) {
+/**
+ * Mako's packages inlined, every other package left to resolve where it ships, and each module's `import.meta.url`
+ * rewritten to name where it ships. `cache`, kept across an incremental build's rebuilds (`npm run dev:host`), holds
+ * each file as last read with its modification time, so a rebuild reads only what changed: reading all ~1,900 inputs
+ * again took 1.5 s of each.
+ */
+export function shippedModules(outdir, external, cache) {
   return {
     name: "shipped-modules",
     setup(plugin) {
@@ -47,10 +53,16 @@ function shippedModules(outdir, external) {
         return { path: args.path, external: true }
       })
       plugin.onLoad({ filter: /\.(m?js)$/ }, async (args) => {
+        const modified = cache && (await stat(args.path)).mtimeMs
+        const kept = cache?.get(args.path)
+        if (kept && kept.modified === modified) return kept.loaded
         const source = await readFile(args.path, "utf8")
-        if (!source.includes("import.meta.url")) return { contents: source, loader: "js" }
         const from = relative(outdir, join(root, shippedPath(args.path))).split(sep).join("/")
-        return { contents: source.replaceAll("import.meta.url", `new URL(${JSON.stringify(from)}, import.meta.url).href`), loader: "js" }
+        const loaded = source.includes("import.meta.url")
+          ? { contents: source.replaceAll("import.meta.url", `new URL(${JSON.stringify(from)}, import.meta.url).href`), loader: "js" }
+          : { contents: source, loader: "js" }
+        cache?.set(args.path, { modified, loaded })
+        return loaded
       })
     },
   }
@@ -63,10 +75,9 @@ export const programs = [
   { name: "host", entry: "packages/host/dist/mako-host.js", external: [], awaits: "packages/host/dist/host-main.js" },
 ]
 
-async function bundle(program) {
-  const outdir = join(root, "dist-electron", program.name)
-  await rm(outdir, { recursive: true, force: true })
-  const result = await build({
+/** What esbuild bundles `program` into `outdir` with; `cache` as `shippedModules` takes it. */
+export function bundleOptions(program, outdir, cache) {
+  return {
     entryPoints: { entry: join(root, program.entry) },
     outdir,
     bundle: true,
@@ -82,8 +93,14 @@ async function bundle(program) {
     legalComments: "none",
     metafile: true,
     logLevel: "warning",
-    plugins: [shippedModules(outdir, program.external)],
-  })
+    plugins: [shippedModules(outdir, program.external, cache)],
+  }
+}
+
+async function bundle(program) {
+  const outdir = join(root, "dist-electron", program.name)
+  await rm(outdir, { recursive: true, force: true })
+  const result = await build(bundleOptions(program, outdir))
   return result.metafile
 }
 

@@ -252,8 +252,9 @@ default (the person's decision of 2026-12-04): no guidance sends a wave of
 Fins to one. A brief may carry a Decision Packet (`brief.packet`: goal,
 decisions, rejected alternatives, patterns, `sourceRef`, the starting
 conversation by default), which a Fin starting its own Fins passes on merged
-into each of their briefs, each list at most 32 (`mergeDecisionPacket`,
-`Agents.inheritedBrief`); a placed device from before it drops it.
+into each of their briefs (`mergeDecisionPacket`, `Agents.inheritedBrief`);
+past 32 items a list, the rest is carried into the objective (`fitBrief`). A
+placed device from before it drops it.
 Several Apexes in one repository: a new deliberate Apex starts in its own
 worktree (its integration branch, from a spare when one is ready), so its Fins
 branch from it and merge into it (`homeOf`) and the person's checkout stays
@@ -2850,8 +2851,21 @@ paged entry: the journal gives the entry its content back first (`detach`).
 A closed journal's paged entries read through a connection of their own,
 and its rows written ahead stay, and the file isn't compacted, until the last
 is collected (`LiveJournal.released`); a window's views hold the paged copies
-(`LiveHistoryReader.paged`) and go with their conversation. A batch carries a
-changed base only while it's short (`carriesBase`); a long one is the notice
+(`LiveHistoryReader.paged`) and go with their conversation. A finished
+request is paged the same way, by its row in `requests` (`pageRequest`): its
+words (`text`, `displayText`) are read back, its newest 16 stay warm, and the
+first 64 characters of its text stay for the passes over every request that
+read only how each begins (`textStartsWith`); the Mako log's state holds the
+paged copy too (`MakoLogState.replaced`), so the warm one goes. In a long
+Apex's conversation its requests were over half of what it weighed. What a
+pager parses back stays only until the sweep's next pass (`forgetReads`), and
+a pager watches for its last paged entry with one token every entry holds,
+not a registration each: with tens of thousands of entries a conversation,
+the per-entry cells and a parse cache kept by every conversation in memory
+weighed more than many of the entries. `scripts/measure-conversation-memory.ts`
+reads copies of journals in as the host does and says what each holds: four
+large ones went from 168 MB to 139 MB of heap. A batch carries a changed
+base only while it's short (`carriesBase`); a long one is the notice
 that the history changed. A journal has one writer, the host holding it: an
 entry paged from a row reads what that row holds now. On 2026-10-30 a running
 conversation of 30,845 blocks and a 157MB history held 422MB here; `npm run

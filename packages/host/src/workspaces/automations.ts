@@ -6,7 +6,7 @@ import { z } from "zod"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import type { MethodTable } from "../base/methods.js"
 import type { AgentAskWant } from "../contracts/agent-asks.js"
-import type { ReportStatus } from "../contracts/agents.js"
+import { BRIEF_OBJECTIVE_LIMIT, type ReportStatus } from "../contracts/agents.js"
 import { lastCronAtOrBefore, nextCron, parseCron } from "../contracts/automation-cron.js"
 import { apexNamedBy } from "../contracts/apexes.js"
 import {
@@ -627,7 +627,7 @@ export class Automations {
       definition: {
         id,
         name: title.slice(0, 120),
-        prompt: { objective: source.prompt.slice(0, 200_000) },
+        prompt: { objective: source.prompt.slice(0, BRIEF_OBJECTIVE_LIMIT) },
         start: {
           ...(source.harness && { harness: source.harness }),
           ...(source.model && { model: source.model }),

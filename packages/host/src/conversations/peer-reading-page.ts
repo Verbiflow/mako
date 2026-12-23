@@ -194,7 +194,9 @@ export async function peerPage(row: PeerReadingRow, earlier: Earlier | undefined
   // An owner that still holds the saved head's view answers "unchanged" instead
   // of sending the same page again. Older owners ignore the field and send the page.
   const current = !earlier && held ? { epoch: held.epoch, ifCurrent: { token: held.token, revision: held.revision } } : undefined
-  let request: LiveHistoryRead = earlier ? { ...earlier, passive: "peer" } : { kind: "snapshot", passive: "peer", wide: true, ...outputs && { outputs }, ...current }
+  // Its calls come as this copy keeps them (`leanEntry`), but where it asks what they wrote.
+  let request: LiveHistoryRead = earlier ? { ...earlier, passive: "peer", lean: true }
+    : { kind: "snapshot", passive: "peer", wide: true, ...outputs ? { outputs } : { lean: true }, ...current }
   let text = ""
   let bytes = 0
   for (let part = 0; part < PEER_PAGE_FRAMES; part++) {

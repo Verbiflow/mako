@@ -3594,6 +3594,10 @@ const inputs = {
           ifCurrent: z
             .object({ token: z.string(), revision: z.number() })
             .optional(),
+          pack: z
+            .object({ zstd: z.literal(1), base: z.string().optional() })
+            .optional(),
+          lean: z.literal(true).optional(),
         }),
         z.object({
           kind: z.literal("earlier"),
@@ -3614,6 +3618,7 @@ const inputs = {
               })
             )
             .optional(),
+          lean: z.literal(true).optional(),
         }),
         z.object({
           kind: z.literal("range"),
@@ -3652,6 +3657,9 @@ const inputs = {
                 nativeId: z.string().optional(),
               })
             )
+            .optional(),
+          pack: z
+            .object({ zstd: z.literal(1), base: z.string().optional() })
             .optional(),
         }),
         z.object({
@@ -5608,6 +5616,7 @@ const inputs = {
         ])
         .optional(),
     ]),
+  "mako:shared-ports": () => z.tuple([]),
   "mako:shares": () => z.tuple([]),
   "mako:shutdown-ack": () => z.tuple([z.string()]),
   "mako:simulator-setup": () => z.tuple([z.boolean().optional()]),
@@ -6405,7 +6414,7 @@ export type HostMethodDomain =
   | "usage"
   | "workspaces"
 
-const domains = new Map<HostChannel, HostMethodDomain>([
+const domains = /* @__PURE__ */ new Map<HostChannel, HostMethodDomain>([
   ["mako:abort", "workspaces"],
   ["mako:access-adopt", "harnesses"],
   ["mako:access-choices", "harnesses"],
@@ -6961,6 +6970,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:share-change", "usage"],
   ["mako:share-stop", "usage"],
   ["mako:share-thread", "usage"],
+  ["mako:shared-ports", "workspaces"],
   ["mako:shares", "usage"],
   ["mako:shutdown-ack", "application"],
   ["mako:simulator-setup", "control"],
@@ -7122,8 +7132,10 @@ export function isHostChannel(name: string): name is HostChannel {
   return Object.hasOwn(inputs, name)
 }
 
+// Marked pure so a bundle that reads none of these drops the whole table: the call alone would keep it in the desk's
+// first script, which reaches this file only through a module that also holds the copy reader.
 export const hostChannels: readonly HostChannel[] =
-  Object.keys(inputs).filter(isHostChannel)
+  /* @__PURE__ */ Object.keys(inputs).filter(isHostChannel)
 
 /** A call's argument schema, built anew; a caller that parses often keeps it (`HostCallInputs`). */
 export function hostCallSchema<Channel extends HostChannel>(

@@ -70,11 +70,16 @@ export function appKey(owner: Owner, folder: string): string {
   return `${owner.kind === "cloud" ? owner.threadId : owner.deviceId}:${folder}`
 }
 
-/** An app's view as servers: every process with a port, the web one first as the host orders them, then those agents left running. */
+/**
+ * An app's view as servers: every process with a port, the web one first as the host orders them, then those agents
+ * left running, then what agents' processes serve while they run.
+ */
 export function serversOf(view: ThreadAppView): Omit<ThreadApp, "at"> {
   const app = appServers(view)
   const left = (view.servers ?? []).map(({ command, ports }): PreviewServer => ({ name: command, port: ports[0]!, state: "ready" }))
-  return left.length ? { ...app, servers: [...app.servers, ...left] } : app
+  const taken = new Set([...app.servers, ...left].map((server) => server.port))
+  const listening = (view.listening ?? []).filter((each) => !taken.has(each.port)).map(({ command, port }): PreviewServer => ({ name: command, port, state: "ready" }))
+  return left.length || listening.length ? { ...app, servers: [...app.servers, ...left, ...listening] } : app
 }
 
 function appServers(view: ThreadAppView): Omit<ThreadApp, "at"> {

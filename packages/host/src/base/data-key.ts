@@ -7,7 +7,8 @@ import { z } from "zod"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { withFileLock } from "./file-lock.js"
 import { hostLog, hostWarn } from "./host-log.js"
-import { keyId, rotateSecretRecords, RotationNotStaged, SecretLocked, SecretUnavailable, type SecretKey } from "./secrets.js"
+import { keyId, RotationNotStaged, SecretLocked, SecretUnavailable } from "./secret-basics.js"
+import type { SecretKey } from "./secrets.js"
 import { KeychainUnavailable, type LegacySafeStorage } from "./secure-storage.js"
 import type { WrappingKeys } from "./wrapping-keys.js"
 
@@ -58,7 +59,7 @@ type KeyFile = z.infer<typeof KeyFileSchema>
 type CurrentKeyFile = Extract<KeyFile, { format: 2 }>
 type Wrap = z.infer<typeof WrapSchema>
 
-export { keyId } from "./secrets.js"
+export { keyId } from "./secret-basics.js"
 
 function wrapContext(id: string, holder: string): Buffer {
   return Buffer.from(`mako-data-key\0${id}\0${holder}`)
@@ -355,6 +356,8 @@ export function wrappedKey(path: string, { wrapping, safeStorage, migrate, check
         await checkpoint("keys-published")
       }
     }
+    // The store and what it seals records to load here, at a rotation, not with Electron main's start (`secret-basics.ts`).
+    const { rotateSecretRecords } = await import("./secrets.js")
     const report = await rotateSecretRecords(dirname(path), previous, next, { checkpoint, publish })
     await checkpoint("records-complete")
     await save({ ...current, rotation: { state: "complete" } }, { durable: true })

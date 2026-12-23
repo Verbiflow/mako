@@ -8,7 +8,9 @@ Every secret the host keeps (harness sign-ins, saved API keys, Mako's own sign-i
 `<userRoot>/secrets` (`base/secrets.ts`), sealed with AES-256-GCM under one 256-bit data key. The data key's file
 (`base/data-key.ts`, format 2) wraps it with AES-256-GCM once for each binary that opens the store, under that
 binary's own 256-bit wrapping key, 32 random bytes in a keychain item it made itself (`<app> Wrapping Key`, account a
-hash of its path, see `base/wrapping-keys.ts`). A macOS local rebuild can change the desktop's code hash and
+hash of its path, see `base/wrapping-keys.ts`). The store's errors and a data key's id are `base/secret-basics.ts`,
+all Electron's main process loads before its first window; the data key loads the store itself with import() only to
+rotate. A macOS local rebuild can change the desktop's code hash and
 prompt for Keychain access again even when its path and signing certificate are unchanged. Mako Helper often
 keeps its code hash. When a desktop attaches, the host first tries its own existing wrap of a fully migrated store.
 It checks the current key generation before waking readers. If that succeeds, the desktop skips both its Keychain

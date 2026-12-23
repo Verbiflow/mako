@@ -24,10 +24,14 @@ for (const file of entries)
  * calls it answers or acts on itself (`desktop-call-inputs.ts`) and registers the rest by name (`host-channels.ts`),
  * for the host to check.
  */
-const KEPT_OUT = ["packages/host/src/contracts/host-call-inputs.ts"]
-const kept = KEPT_OUT.filter((file) => parent.has(file))
+const KEPT_OUT = {
+  "packages/host/src/contracts/host-call-inputs.ts": "Main checks its own calls with desktop-call-inputs.ts and names the rest from host-channels.ts.",
+  /** The secret store, with `@mako/protocol/borrow` and its records (125 KB): main needs only its errors and a key's id. */
+  "packages/host/src/base/secrets.ts": "Main takes the store's errors and a data key's id from secret-basics.ts; the data key loads the store with import() at a rotation.",
+}
+const kept = Object.keys(KEPT_OUT).filter((file) => parent.has(file))
 for (const file of kept)
-  console.error(`${file} loads with Electron's main process, through ${chainTo(parent, file)}. Main checks its own calls with desktop-call-inputs.ts and names the rest from host-channels.ts.`)
+  console.error(`${file} loads with Electron's main process, through ${chainTo(parent, file)}. ${KEPT_OUT[file]}`)
 
 /**
  * What main's start reads, from sources (comments included): 121 files and 865 KiB once the schemas left (1,033 KiB
@@ -56,10 +60,14 @@ for (const file of kept)
  * `base/crash.ts` reads a report with `base/json-values.ts` (1.5 KB) rather than its own copy of the same four
  * helpers, so the bytes fell as the count rose by one. 917,000: `PROVIDER_MARK`, which main leaves out of the
  * environment it starts the installed host with, and the reap that ends an earlier host's agent with its whole group.
- * 919,000: a device's own screen watched over its direct route (`watchRuntime`, `RuntimeMediaHandler`) in the protocol's
+ * 794,000 and 125 files: main named two of the secret store's errors and opened the data key through `secrets.ts`, which
+ * brought the store and `@mako/protocol/borrow` (the grants and leases it seals records to, with its records) into the
+ * start, 125 KB main never ran; those errors and a key's id are `secret-basics.ts` now, and the data key loads the store
+ * with import() at a rotation (main had reached 918,016 bytes, past 917,000, with a command's awake limit).
+ * 795,000: a device's own screen watched over its direct route (`watchRuntime`, `RuntimeMediaHandler`) in the protocol's
  * session, and `mako:screen-view-read` beside `mako:control-video` as a call whose answer crosses as bytes (`VIDEO_READS`).
  */
-const BUDGET = { files: 127, bytes: 919_000 }
+const BUDGET = { files: 125, bytes: 795_000 }
 const bytes = [...parent.keys()].reduce((total, file) => total + (inputs[file]?.bytes ?? 0), 0)
 const over = parent.size > BUDGET.files || bytes > BUDGET.bytes
 if (over)

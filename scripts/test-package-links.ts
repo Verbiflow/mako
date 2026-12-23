@@ -164,7 +164,7 @@ try {
 
   // The agent is told, in its note and in app_status.
   const note = threadEnvironmentInstructions({ app: AppKeySchema.parse("folder-0123456789abcdef"), host: "fix.thread.localhost", port: 20_020, ports: 10, dataDir: join(root, "data"), recipe: { kind: "ready", processes: [], checks: [], linked: ["node_modules"] } })
-  assert.match(note, /node_modules link each entry to the main checkout's/)
+  assert.match(note, /node_modules link each entry to an install shared with other checkouts, the one its own lockfile names/)
   assert.match(note, /call app_own_packages/)
 
   // Mako's own install step doesn't run over the links while the lockfile matches the main checkout's.

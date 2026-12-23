@@ -134,6 +134,11 @@ export type DirectRoutedSession = ClientSessionOverSockets & {
   /** How a device's runtime is reached now. */
   routeOf(runtimeId: string): DirectRouteState | undefined
   /**
+   * The route a device's runtime is reached on directly now, for what goes beside its calls on a socket of its own (a
+   * port tunnel, `port-tunnel.ts`); undefined while it's reached through the gateway. Asking starts finding its routes.
+   */
+  directRoute(runtimeId: string): DirectRoute | undefined
+  /**
    * The device was removed from the account: its direct connection ends now, its live streams follow again through the
    * gateway, and it's never reached directly again, though its tokens may still be good for minutes.
    */
@@ -145,6 +150,7 @@ type Routed = { stream: string; direct?: Direct; inner: Subscription }
 
 type Direct = ClientSessionOverSockets & {
   key: symbol
+  route: DirectRoute
   users: number
   state: Extract<DirectRouteState, { via: "direct" }>
 }
@@ -366,6 +372,7 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     const session: Direct = {
       ...connected,
       key: Symbol(),
+      route,
       state: { via: "direct", kind: route.kind, since },
       users: 0,
       wake(_onPong, answerMs) {
@@ -514,6 +521,9 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     },
     routeOf(runtimeId) {
       return devices.get(runtimeId)?.state
+    },
+    directRoute(runtimeId) {
+      return closed ? undefined : deviceOf(runtimeId).session?.route
     },
     removed(runtimeId) {
       // Held closed, so a later call or stream for it never asks it for routes again.

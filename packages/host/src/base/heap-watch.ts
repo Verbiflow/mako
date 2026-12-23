@@ -1,5 +1,6 @@
-import { PerformanceObserver, performance } from "node:perf_hooks"
+import { PerformanceObserver, constants, performance } from "node:perf_hooks"
 import { getHeapStatistics } from "node:v8"
+import { z } from "zod"
 
 /**
  * The shares of the heap limit at which the host says it's under pressure:
@@ -26,6 +27,10 @@ export interface HeapReading {
   limit: number
   /** The process's resident set, when read. */
   rss?: number
+  /** What V8 has taken from the system for the heap, `used` and the room it keeps beside it, when read. */
+  committed?: number
+  /** Memory outside the heap that its objects hold: buffers, typed arrays and what native modules count to them. */
+  external?: number
 }
 
 export type HeapChange = "rising" | "easing"
@@ -43,7 +48,7 @@ function heapShare(reading: HeapReading): number {
 /** This process's heap, as V8 reports it. */
 export function readHeap(): HeapReading {
   const stats = getHeapStatistics()
-  return { used: stats.used_heap_size, limit: stats.heap_size_limit, rss: process.memoryUsage.rss() }
+  return { used: stats.used_heap_size, limit: stats.heap_size_limit, rss: process.memoryUsage.rss(), committed: stats.total_heap_size, external: stats.external_memory }
 }
 
 /**
@@ -110,6 +115,23 @@ export function afterCollections(everyMs: number, run: () => void, now: () => nu
     if (at - last < everyMs) return
     last = at
     run()
+  })
+  observer.observe({ entryTypes: ["gc"] })
+  return () => observer.disconnect()
+}
+
+/** What a `gc` performance entry says of its collection: its kind, of `perf_hooks.constants`. */
+const CollectionSchema = z.lazy(() => z.object({ kind: z.number() }))
+
+/**
+ * Runs `run` with what the heap holds after each full collection (a mark-compact): what is live then, not the garbage
+ * a reading after any collection counts beside it. The host's heap read 550 to 1,270 MB in an hour with what its
+ * conversations held flat, and nothing said how much of that was live. Returns the stop.
+ */
+export function afterFullCollections(run: (used: number) => void): () => void {
+  const observer = new PerformanceObserver((list) => {
+    if (list.getEntries().some((entry) => CollectionSchema.safeParse("detail" in entry ? entry.detail : undefined).data?.kind === constants.NODE_PERFORMANCE_GC_MAJOR))
+      run(getHeapStatistics().used_heap_size)
   })
   observer.observe({ entryTypes: ["gc"] })
   return () => observer.disconnect()

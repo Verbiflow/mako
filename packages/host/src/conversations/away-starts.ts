@@ -1,4 +1,5 @@
 import { cloudUnavailableLine } from "../contracts/cloud-placement.js"
+import { EARLIER_BRIEF_LIMITS, fitBrief } from "../contracts/brief-fit.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import type { AgentsStarted, AgentsStartInput, AgentsStartResult } from "../contracts/agent-tools.js"
 import { errorMessage } from "../base/error-message.js"
@@ -256,8 +257,14 @@ export class AwayStarts {
     const ruledReasoning = ruled?.settings?.options?.effort ?? ruled?.settings?.options?.reasoning
     const reasoningWord = ruledReasoning !== undefined && ruledReasoning !== true && ruledReasoning !== false ? String(ruledReasoning) : undefined
     const ruledFast = ruled?.settings?.options?.fast
+    // A host from before long brief items would take this start and refuse it when it wrote the Fin's record: what's
+    // over its limits goes into the objective for it, and a cloud machine, which isn't asked, is sent the same.
+    const sent = "longBriefs" in offers && offers.longBriefs ? { brief: input.brief } : fitBrief(input.brief, EARLIER_BRIEF_LIMITS)
+    if ("refused" in sent) return refuse(op, "conflict", `${name} runs an earlier Mako, which holds less of a brief: ${sent.refused}`)
+    if (sent.carried) noted.note = [noted.note, sent.carried].filter(Boolean).join(" ")
     const asked: AgentsStartInput = {
       ...input,
+      brief: sent.brief,
       place: where,
       harness,
       ...(input.model === undefined && ruled?.settings?.model && harness === ruled.harness && { model: ruled.settings.model }),
