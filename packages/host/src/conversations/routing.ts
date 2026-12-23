@@ -8,6 +8,7 @@ import type { TokenCounts } from "../contracts/providers-acp.js"
 import {
   DESCRIBE_INSTRUCTIONS,
   DESCRIBE_JSON_SCHEMA,
+  ROUTE_KEPT_MS,
   ROUTE_MIN_WORDS,
   ROUTE_TIMEOUT_MS,
   ROUTE_VERDICT_JSON_SCHEMA,
@@ -57,8 +58,6 @@ export interface ApexRouterDeps {
 const DESCRIBE_TIMEOUT_MS = 8_000
 const DraftSchema = z.lazy(() => z.object({ description: z.string() }))
 
-/** How long an answer for the same words in the same folder stands. */
-const CACHE_MS = 10 * 60_000
 const CACHE_KEPT = 200
 
 /**
@@ -94,7 +93,7 @@ export class ApexRouter {
     const sourceKey = ask.sourceKey ?? `composer:${ask.folder ?? ""}`
     const key = `${options.led ? "led\n" : ""}${source}\n${ask.folder ?? ""}\n${task.toLowerCase().replace(/\s+/g, " ")}`
     const kept = this.#answers.get(key)
-    if (kept && this.#now() - kept.at < CACHE_MS) return kept.answer
+    if (kept && this.#now() - kept.at < ROUTE_KEPT_MS) return kept.answer
     const started = this.#now()
     let tokens: TokenCounts | undefined
     let calls = 0

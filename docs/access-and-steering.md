@@ -2724,7 +2724,11 @@ soonest by each commit that gives one a time (`LiveConversations.armWakes`),
 which replaced the 15 s held-wakes poll. The queue's order is the journal's:
 once a request moves from where it came (an interrupt, a Fin's resume), the
 journal keeps the order (`request_order`), so a restart or a crash reads it
-back as it was (`test:request-holds`, with a host killed by SIGKILL).
+back as it was (`test:request-holds`, with a host killed by SIGKILL). A commit writes
+only the requests it changed, walking the old list beside the new one, and
+writes the order only when a request came, moved or went: on a Thread of 4,000
+requests, rewriting every ID and the order for each change made 1.5 MB of
+garbage and took 4 to 34 ms (`scripts/test-mako-log.ts` counts the order's writes).
 
 A message its harness can't take for now waits and goes again by itself,
 never as a failure (`packages/host/src/contracts/delivery-retry.ts`). On

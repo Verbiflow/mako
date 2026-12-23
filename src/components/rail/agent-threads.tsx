@@ -23,6 +23,7 @@ import { everyWhileShown } from "@/lib/window-shown"
 import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react"
 import { RailAnnouncer } from "@/components/rail/thread-status"
 import type { RailAsk } from "@/lib/rail-announcement"
+import { busyArchivedPaths, railListed, splitRailListing } from "@/lib/rail-listing"
 import {
   Popover,
   PopoverContent,
@@ -416,14 +417,18 @@ export function AgentThreads() {
     searchActive || ((!filter.length || filter.includes(row.harness)) && (scope !== "workspace" || threadBelongsToWorkspace(row, cwd))),
   [searchActive, filter, scope, cwd])
   const unboundLiveAgents = useMemo(() => unbound.filter(inScope), [unbound, inScope])
-  const matched = useMemo(() => {
+  // A mark changing reads only the archived Threads again, and builds the list again only when one starts or stops
+  // working (`rail-listing.ts`).
+  const listing = useMemo(
+    () => splitRailListing(all, inScope, (ref) => archivedThread(ref, archiveKeys), grouping === "archived"),
+    [all, inScope, archiveKeys, grouping]
+  )
+  const busyArchived = useMemo(() => {
+    if (!listing.archived.length) return ""
     const statusState = { ...threadsStore.get(), attention, working, externalActivity }
-    return all.filter(
-      (ref) =>
-        (grouping === "archived" ? archivedThread(ref, archiveKeys) : !archivedThread(ref, archiveKeys) || ["working", "background", "external-active", "needs-permission"].includes(threadStatus(ref, statusState).kind)) &&
-        inScope(ref)
-    )
-  }, [all, inScope, archiveKeys, grouping, attention, working, externalActivity])
+    return busyArchivedPaths(listing, (ref) => threadStatus(ref, statusState))
+  }, [listing, attention, working, externalActivity])
+  const matched = useMemo(() => railListed(all, listing, busyArchived), [all, listing, busyArchived])
 
   // A Thread with several Sessions is one row, wherever they run: its first
   // Session's row stands for the rest, which leave the list before anything

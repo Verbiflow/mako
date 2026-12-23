@@ -21,7 +21,7 @@ import type { Control } from "./control/index.js"
 import type { ApexFinCall } from "@mako/protocol/apex-cloud"
 import { MachineRunner, relayedTrust } from "./control/load.js"
 import { ControlResidency, ControlSessions, controlLine } from "./control/load.js"
-import { FinCapacity, openConversations, CloudConversations, ReportWindow, SessionPublisher, MovesUnderWay, CheckoutRepositories, ownerHold, makoNote, type Conversations, MachinePeers, withThreadNames, belongingThreadsOf } from "./conversations/index.js"
+import { FinCapacity, openConversations, CloudConversations, ReportWindow, SessionPublisher, MovesUnderWay, CheckoutRepositories, ownerHold, makoNote, type Conversations, MachinePeers, withThreadNames, belongingThreadsOf, KeptBelongingThreads } from "./conversations/index.js"
 import { RulesAccount } from "./tools/index.js"
 import type { ProjectFolderRecord, ProjectIdentity } from "./contracts/project-identity.js"
 import { PREFERENCE_SCHEMAS } from "./contracts/preferences.js"
@@ -103,6 +103,7 @@ interface CoreConversationsParts {
  */
 export async function openCoreConversations({ late, workspaces, controlSessions, control, environment, providerHost, preferences, harnesses, preferenceListeners, config, checkoutRepositories, children, deviceInventory, publicationOwner, enrollment, threads, reportWindow, reportedRows, shell, rulesRoot, rulesEdited, rulesAccount, variableValues, sessions, owner, streams, writeHolds, fixtureDesk, machinePeers, machineLink, machineRunner, deviceTrust, finDefaults, machineRules, globalInstructions, carryHome, finCapacity, lent, buildSlots, methods, cloudConversations, cloudMachine, git, telemetry, emit, tools, linkMentionedIssues, movesUnderWay, admission, trace, conversationsOpen, recipes, followedChanged }: CoreConversationsParts) {
   const workspaceSettled = () => late.conversations?.live.workspaceSettled()
+  const belongingList = new KeptBelongingThreads()
   workspaces.refresh.settled = workspaceSettled
   const movePending = (id: string) => late.movers?.moves.pending(id)
   const residency = new ControlResidency({
@@ -210,7 +211,10 @@ export async function openCoreConversations({ late, workspaces, controlSessions,
       record: (run) => late.recordHelperRun?.(run),
     },
     // What a Thread's Apex is judged from: the list as it last went to the account, or made now on a Mac with none.
-    belongingThreads: () => belongingThreadsOf(late.sessions?.named() ?? withThreadNames(sessions.inventory() ?? [], (harness) => harnessLabel(providerHost, harness))),
+    belongingThreads: () => {
+      const listed = late.sessions?.listed()
+      return listed ? belongingList.of(listed, () => late.sessions?.named() ?? []) : belongingThreadsOf(withThreadNames(sessions.inventory() ?? [], (harness) => harnessLabel(providerHost, harness)))
+    },
     elsewhere: (id) => late.cloudConversations?.has(id) ?? false,
     landing: {
       land: async (pull, head, method) => {

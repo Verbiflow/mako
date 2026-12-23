@@ -495,7 +495,8 @@ try {
   await computer.close()
   assert.match(listed.find((tool) => tool.name === "worktree_move")!.description!, /instead of `git worktree add`/)
   assert.equal(listed.find((tool) => tool.name === "worktree_status")!.annotations?.readOnlyHint, true)
-  assert.equal(listed.find((tool) => tool.name === "worktree_remove")!.annotations?.destructiveHint, true)
+  // Destructive is what MCP reads when a tool leaves destructiveHint out, so the listing says it by leaving it out.
+  assert.equal(listed.find((tool) => tool.name === "worktree_remove")!.annotations?.destructiveHint, undefined, "removing a worktree is listed destructive, MCP's default")
   const text = (result: Awaited<ReturnType<typeof agent.callTool>>) => {
     const [first] = z.array(z.object({ text: z.string() })).parse(result.content)
     assert.ok(first)

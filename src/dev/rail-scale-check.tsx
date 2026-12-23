@@ -10,18 +10,25 @@ import type { ThreadRef } from "@/lib/types"
 import { apexesStore } from "@/state/apexes"
 import { prefsStore, RAIL_GROUPINGS } from "@/state/prefs"
 import { threadsStore } from "@/state/thread-store"
+import { railSearchStore, setRailSearching } from "@/state/rail-search"
+import { acpStore, replaceAcpConversation } from "@/state/acp-state"
+import { listLive } from "@/state/live-recovery"
+import { applyThreadRef, applyThreads } from "@/state/threads"
+import type { LiveSummary } from "@mako/host/contracts/live-conversations"
 import { installMockBridge } from "./mock-bridge"
 import "../index.css"
 
 /*
  * The desk's rail over `?threads=` Threads (5,400 by default) in 60 projects, every 180th an Apex, a few working and a
- * few waiting on the person, as a heavy person's Mac lists them. `railScale.measure(grouping)` mounts the rail in that
- * grouping and answers the React commit time of the mount, of one Thread starting work, of one finishing, and the rows
- * drawn: `bench-rail-scale.mjs` reads it.
+ * few waiting on the person, as a heavy person's Mac lists them, and `?live=` of them (48) with a live conversation, half
+ * of those working, as a person's Fins run. `railScale.measure(grouping)` mounts the rail in that grouping and answers
+ * the React commit time of the mount, of one Thread starting work, of one finishing, of one live conversation's turn
+ * starting and ending, of a working Thread's file growing, of the slowest keystroke of a search typed into it, and the rows drawn: `bench-rail-scale.mjs` reads it.
  */
 installMockBridge()
 const search = new URLSearchParams(location.search)
 const COUNT = Number(search.get("threads") ?? 5400)
+const LIVE = Number(search.get("live") ?? 48)
 const PROJECTS = 60
 const DAY = 86_400_000
 const now = Date.now()
@@ -51,6 +58,18 @@ const apexes = Object.fromEntries(
   }),
 )
 
+// Every 113th Thread has a live conversation, as a Fin's does; every other one is mid-turn.
+const liveRefs = Array.from({ length: Math.min(LIVE, COUNT) }, (_, index) => refs[(index * 113) % COUNT]!)
+const summaries: LiveSummary[] = liveRefs.map((ref, index) => ({
+  session: { id: `live-${index}`, harness: ref.harness, cwd: ref.cwd!, status: index % 2 ? "ready" : "running", connection: "connected", modes: [], currentMode: null, configOptions: [] },
+  revision: 1,
+  createdAt: now - index * 60_000,
+  threadPath: ref.path,
+}))
+
+/** What the person types into the rail's search, matching every 4th Thread's title first, then a few. */
+const SEARCH = "upload 12"
+
 const commits: number[] = []
 const onRender: ProfilerOnRenderCallback = (_id, _phase, duration) => {
   commits.push(duration)
@@ -78,7 +97,12 @@ async function measure(grouping: string) {
   flushSync(() => root.render(null))
   prefsStore.set({ railGrouping: RAIL_GROUPINGS.find((each) => each === grouping) ?? "apexes" })
   apexesStore.set((state) => ({ ...state, byThread: apexes, loaded: true }))
-  threadsStore.set({ threads: refs, loaded: true, working: {}, attention: {} })
+  // The catalog comes in as the host's does: rows set into the store directly skip what applyThreads keeps of them,
+  // and every change after then cost the rail eight times what it costs the desk.
+  threadsStore.set({ threads: [], loaded: false, working: {}, attention: {}, observed: {} })
+  applyThreads(refs)
+  acpStore.set({ activeKey: null, conversations: {} })
+  listLive(summaries)
   await frames()
   commits.length = 0
   const started = performance.now()
@@ -95,6 +119,33 @@ async function measure(grouping: string) {
   flushSync(() => threadsStore.set({ working: {}, attention: { [working.path]: { kind: "review", at: Date.now(), unread: true } } }))
   await frames()
   const finish = total()
+  commits.length = 0
+  flipLive(1)
+  await frames()
+  const liveStart = total()
+  commits.length = 0
+  flipLive(1)
+  await frames()
+  const liveFinish = total()
+  // A working Thread's session file growing, as its harness writes it: the catalog row's new size and time.
+  commits.length = 0
+  const growing = performance.now()
+  flushSync(() => grow(working))
+  const growWall = performance.now() - growing
+  await frames()
+  const grew = total()
+  // Typing a search a keystroke at a time; each keystroke's commits, the slowest counted, and the box closed again.
+  const typed: number[] = []
+  flushSync(() => setRailSearching(true))
+  await frames()
+  for (let end = 1; end <= SEARCH.length; end += 1) {
+    commits.length = 0
+    railSearchStore.set({ query: SEARCH.slice(0, end) })
+    await frames()
+    typed.push(total())
+  }
+  flushSync(() => setRailSearching(false))
+  await frames()
   return {
     grouping: prefsStore.get().railGrouping,
     threads: COUNT,
@@ -102,9 +153,72 @@ async function measure(grouping: string) {
     mountWallMs: Math.round(mountWall * 10) / 10,
     startWorkMs: Math.round(start * 10) / 10,
     finishWorkMs: Math.round(finish * 10) / 10,
+    liveStartMs: Math.round(liveStart * 10) / 10,
+    liveFinishMs: Math.round(liveFinish * 10) / 10,
+    rowGrowsMs: Math.round(grew * 10) / 10,
+    rowGrowsWallMs: Math.round(growWall * 10) / 10,
+    keystrokeMs: Math.round(Math.max(...typed) * 10) / 10,
     rows: document.querySelectorAll("[data-thread-row]").length,
     domNodes: document.querySelectorAll("*").length,
   }
 }
 
-Reflect.set(window, "railScale", { measure })
+/** `ref`'s session file grew a little just now, as the host's catalog says it of a Thread at work. */
+function grow(ref: ThreadRef) {
+  const held = threadsStore.get().threads.find((each) => each.path === ref.path) ?? ref
+  applyThreadRef({ ...held, bytes: (held.bytes ?? 0) + 512, updatedAt: new Date().toISOString() })
+}
+
+/** The `index`th live conversation's turn starts if it was resting, or ends if it ran, as its host's batch says. */
+function flipLive(index: number) {
+  const key = `live-${index % Math.max(summaries.length, 1)}`
+  const held = acpStore.get().conversations[key]
+  // With `?live=0` there's none to flip, and the rail is timed without them.
+  if (!summaries.length) return
+  if (held?.kind !== "live") throw new Error(`No live conversation ${key}`)
+  const status = held.session.status === "running" ? "ready" : "running"
+  flushSync(() => replaceAcpConversation(key, { ...held, session: { ...held.session, status } }))
+}
+
+/**
+ * `count` Threads in turn starting work and finishing it, `count` live conversations' turns starting and ending, and
+ * `count` Threads' files growing, and a search typed `count` times, on the rail mounted in `grouping` (or the `only`
+ * kind), mounting it first unless it's `mounted` already: the time each kind took, in
+ * all, for a profiler to read across many.
+ */
+async function burst(grouping: string, count: number, only?: "marks" | "live" | "grows" | "search", mounted = false) {
+  if (!mounted) await measure(grouping)
+  // Each change waits out its frames, as the desk's do, so what the rail does after a commit is counted too. Its wall
+  // time runs to the page laid out again: the commit, its effects, and the style and layout it leaves.
+  const time = async (changes: (() => void)[]) => {
+    commits.length = 0
+    let wallMs = 0
+    for (const change of changes) {
+      const started = performance.now()
+      change()
+      void document.body.offsetHeight
+      wallMs += performance.now() - started
+      await frames()
+    }
+    return { commitMs: total(), wallMs, changes: changes.length }
+  }
+  const pick = (n: number) => refs[(n * 37) % refs.length]!
+  const each = (run: (n: number) => void) => Array.from({ length: count }, (_, n) => () => run(n))
+  const marks = only && only !== "marks" ? undefined : await time(each((n) => {
+    const ref = pick(n)
+    flushSync(() => threadsStore.set({ working: { [ref.path]: { kind: "working", since: Date.now() } } }))
+    flushSync(() => threadsStore.set({ working: {}, attention: { [ref.path]: { kind: "review", at: Date.now(), unread: true } } }))
+  }))
+  const live = only && only !== "live" ? undefined : await time(each((n) => flipLive(n % Math.max(summaries.length, 1))))
+  const grows = only && only !== "grows" ? undefined : await time(each((n) => flushSync(() => grow(pick(n)))))
+  // A search typed a keystroke at a time and closed, `count` times over.
+  flushSync(() => setRailSearching(true))
+  const search = only && only !== "search" ? undefined : await time(Array.from({ length: count * SEARCH.length }, (_, n) => () => {
+    railSearchStore.set({ query: SEARCH.slice(0, (n % SEARCH.length) + 1) })
+  }))
+  flushSync(() => setRailSearching(false))
+  return { marks, live, grows, search }
+}
+
+Reflect.set(window, "railScale", { measure, burst })
+
