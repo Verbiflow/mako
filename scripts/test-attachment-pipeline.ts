@@ -526,6 +526,18 @@ try {
     assert.equal(media.heldTranscriptMedia(kept), undefined, "a URL doesn't outlive the host that signed it")
     hostConnectionStore.set({ kind: "connected" })
 
+    // Text is held up to a total: a long session's previews of large files don't hold the window's memory.
+    {
+      const size = 200_000
+      mock.method(bridge, "readLiveFile", async (_id: string, path: string) => ({ path, contents: "x".repeat(size), size, binary: false, truncated: false }))
+      const big = (index: number) => ({ path: `big-${index}.md`, liveId: conversation, settled: true })
+      for (let index = 0; index < 40; index += 1) await media.readTranscriptFile(big(index))
+      const held = Array.from({ length: 40 }, (_, index) => media.heldTranscriptFile(big(index))).filter(Boolean).length
+      assert.ok(held * size <= media.KEPT_CHARS, `at most ${media.KEPT_CHARS} characters of text are held: ${held} reads of ${size} were`)
+      assert.ok(media.heldTranscriptFile(big(39)), "the newest read is held")
+      assert.equal(media.heldTranscriptFile(big(0)), undefined, "the oldest went first")
+    }
+
     // A picture alone draws from the rendition that fills its box; the original is left for the lightbox.
     const large = signed("shot.png")
     assert.equal(lonePictureUrl(large, 2), "mako-file://asset/p/s/shot.png?rendition=inline")
@@ -535,7 +547,7 @@ try {
     assert.equal(lonePictureUrl({ ...large, thumbnailUrl: undefined }, 2), large.previewUrl, "a host that offers no rendition is asked for none")
     assert.equal(lonePictureUrl({ ...large, thumbnailUrl: "data:image/png;base64,AAAA" }, 2), large.previewUrl)
     assert.equal(large.previewUrl, "mako-file://asset/p/s/shot.png", "the lightbox's URL is the file itself")
-    console.log("PASS: a sent picture crosses as its path and draws from its file; a preview mounted again asks the host nothing; a picture alone draws a rendition")
+    console.log("PASS: a sent picture crosses as its path and draws from its file; a preview mounted again asks the host nothing; text held up to a total; a picture alone draws a rendition")
   }
 
   // What sending a 10 MB picture costs. `before` is the code as it was: the window read and encoded every image as

@@ -193,7 +193,9 @@ Four rules hold this together, and each has a specific failure it prevents:
   rest in idle moments (`FIRST_TURNS`); the answers of turns about to mount
   are parsed ahead in the prose worker (`warmSettledProse`), a text block
   at a time as a reply's parts draw them (`drawnProse`), so mounting one
-  builds elements from a tree and parses nothing. A row coming in restyles itself, never the
+  builds elements from a tree and parses nothing. A drawn answer's elements are kept by its text for when it mounts
+  again (`settled-prose.ts`), up to 800,000 characters: they hold about 40 bytes of heap a character, so the bound is
+  characters, not answers (`docs/public-audits/2026-12-22/caches/desk.md`). A row coming in restyles itself, never the
   page: no `group-has-[…]`, whose universal last part restyles all of `main` for
   any element added, so write `[.group:has(…)_&]:…`
   (`check-sibling-selectors.mjs`, in lint, refuses a `:has()` with a universal last part). Its mounted rows are also held against the
