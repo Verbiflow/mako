@@ -272,8 +272,11 @@ function checkConnection(connection: Connection, answerMs: number, onPong?: (ms:
 }
 
 export type ClientSessionOverSockets = ClientSession & SshClient & {
-  /** Watches a device's own live stream on its runtime endpoint (`RuntimeMediaWatchRequest`), as `watch` a Thread's. */
-  watchRuntime(request: RuntimeMediaWatchRequest): MediaWatch
+  /**
+   * Watches a device's own live stream on its runtime endpoint (`RuntimeMediaWatchRequest`), as `watch` a Thread's.
+   * Absent from a session that can't reach a device's own listener.
+   */
+  watchRuntime?(request: RuntimeMediaWatchRequest): MediaWatch
   close(): void
   /**
    * After a sleep or a network change: a connection not heard from within a heartbeat ends now, and one heard just

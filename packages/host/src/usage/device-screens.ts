@@ -68,7 +68,7 @@ interface Screen {
 
 export interface DeviceScreensOptions {
   /** The session to the account as this device, which reaches another device directly where it can. */
-  session(): Promise<ClientSessionOverSockets>
+  session(): Promise<Pick<ClientSessionOverSockets, "watchRuntime">>
   /** A request signed for `device` by this desktop's key (`DeviceTrustHost.callerAuth`); none while signed out. */
   sign(device: string, call: { thread: string; action: string; digest: string }): Promise<CarriedAuth | undefined>
   /** A watch's input, sent once to the device's host as this desktop (`mako:screen-input`). */
@@ -233,7 +233,9 @@ export class DeviceScreens {
     const box = this.#box(screen)
     const request: ScreenViewWatch = { kind: "screen-view", session: screen.session, source: screen.source, ...(box && { box }), proof }
     const stream = `sv${randomBytes(12).toString("base64url")}`
-    const media = (await this.#options.session()).watchRuntime({ runtimeId: `d-${screen.device}`, stream, request: Payload.of(request) })
+    const { watchRuntime } = await this.#options.session()
+    if (!watchRuntime) throw new Error("This Mako can't watch another device's screen")
+    const media = watchRuntime({ runtimeId: `d-${screen.device}`, stream, request: Payload.of(request) })
     const watch = { media, askedBox: JSON.stringify(box ?? null), received: 0, acked: 0 }
     screen.watch = watch
     for (const viewer of screen.viewers.values()) viewer.keyed = false

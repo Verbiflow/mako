@@ -447,9 +447,9 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
       const device = deviceOf(request.runtimeId)
       const direct = device.session
       // The gateway relays media only for a Thread's runtime, so a device's own stream needs its direct route.
-      if (!direct) return endedWatch(problem("unavailable", "This device isn't reachable directly from here yet", crypto.randomUUID(), "not-applied", { status: 503 }))
+      if (!direct?.watchRuntime) return endedWatch(problem("unavailable", "This device isn't reachable directly from here yet", crypto.randomUUID(), "not-applied", { status: 503 }))
       direct.users += 1
-      const inner = direct.watchRuntime(request)
+      const inner: MediaWatch = direct.watchRuntime(request)
       let held = true
       const letGo = () => {
         if (!held) return
