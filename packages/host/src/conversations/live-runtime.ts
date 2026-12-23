@@ -155,6 +155,11 @@ export interface Resident {
   /** When this ready provider became eligible to leave the bounded warm pool. */
   idleSince?: number
   idleTimer?: ReturnType<typeof setTimeout>
+  /**
+   * A resting provider something holds looks again once per idle window (`LiveHibernation.recheckHeld`), so a hold that
+   * ends without word of it doesn't keep the process for good.
+   */
+  holdRecheck?: ReturnType<typeof setTimeout>
   /** The person started writing. Pressure gives them the same idle window as the timer. */
   composing?: boolean
   /** Intentional transport teardown; prompts accepted during it wake afterwards. */
@@ -395,8 +400,6 @@ export function launchAccount(resident: Resident, harness: string): () => string
   }
 }
 export interface Dependencies {
-  /** A live stream on another device. Reading the saved history alone never holds a process. */
-  watchedElsewhere?(id: string): boolean
   /** Other work sharing this provider's checkout or machine. */
   workspaceBusy?(id: string, cwd: string): boolean
   /** The person's variables' values this host holds: hidden in every update a conversation takes (`LiveEvents.take`). */
@@ -817,6 +820,15 @@ export function conversationControl(resident: Resident): ConversationControl {
       transfers: [],
     }
   )
+}
+
+/**
+ * Whether a session's process waits for nothing but the next message: ready, or failed out of its turn (an account
+ * that signed out, a provider error). A failed one's idle process held a whole CLI for a day on one Mac; it hibernates
+ * as a ready one does and keeps its failure, and its next message or sign-in wakes it.
+ */
+export function atRest(session: Pick<LiveSessionState, "status">): boolean {
+  return session.status === "ready" || session.status === "failed"
 }
 
 export function activeBinding(resident: Resident): ProviderBinding | undefined {

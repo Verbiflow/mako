@@ -12,9 +12,9 @@ import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { LiveJournal } from "@mako/host/conversations/live-journal"
 import { WARM_CHARS } from "@mako/host/conversations/live-records"
-import { isPaged, pagedWeight } from "@mako/host/conversations/paged-entries"
+import { isPaged, pagedWeight, textStartsWith } from "@mako/host/conversations/paged-entries"
 import { ContentWeights } from "@mako/host/contracts/residency"
-import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
+import type { LiveRequest, LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import type { LiveSessionState } from "@mako/host/contracts/providers-acp"
 import type { ProviderLiveDriver } from "@mako/host/harnesses/live-driver"
 import { NO_NATIVE_EXCLUSION } from "@mako/host/contracts/execution-context"
@@ -94,6 +94,44 @@ async function verifyPagedEntries(root: string) {
     journal.close()
     const reopened = new LiveJournal(join(root, "rewritten"), id)
     assert.deepEqual(reopened.read()!.blocks, next, "the journal holds the new revision")
+    reopened.close()
+  }
+
+  // A finished request's words are paged by its row in `requests`: it reads as it did, its opening reads without the
+  // row, a row written over or dropped gives it its words back first, and a commit that kept it writes nothing again.
+  {
+    const id = randomUUID()
+    const folder = join(root, "requests")
+    const journal = new LiveJournal(folder, id)
+    const asked = (words: string, status: LiveRequest["status"] = "completed"): LiveRequest =>
+      ({ id: randomUUID(), text: words, displayText: `${words} (shown)`, attachments: [], status, createdAt: 1 })
+    const requests = [asked(long("/compact the first")), asked(long("second")), asked("Short"), asked(long("queued"), "queued"), asked(long("fifth"))]
+    const before = { ...snapshotOf(id, []), requests }
+    journal.commit(before)
+    const warm = structuredClone(requests)
+    const finished = (request: LiveRequest) => request.status !== "queued"
+    const weights = new ContentWeights(pagedWeight)
+    const weighed = weights.of({ blocks: [], requests: warm })
+    assert.equal(journal.pageRequests(requests, 0, requests.length, Infinity, finished).changed, true)
+    assert.deepEqual(requests.map(isPaged), [true, true, false, false, true], "a finished request with long words is paged; a short or unfinished one stays")
+    assert.equal(JSON.stringify(requests), JSON.stringify(warm), "JSON is the same, field for field and in order")
+    assert.deepEqual({ ...requests[1]! }, warm[1], "a spread reads every field back")
+    assert.ok(isDeepStrictEqual(requests, warm), "deep equality holds")
+    assert.ok(weights.of({ blocks: [], requests }) < weighed / 2, "a paged request weighs what memory keeps of it")
+    assert.ok(textStartsWith(requests[0]!, "/compact") && !textStartsWith(requests[1]!, "/compact"), "its opening reads as its text begins")
+    assert.ok(textStartsWith(requests[0]!, warm[0]!.text.slice(0, 200)) && !textStartsWith(requests[0]!, `${warm[0]!.text.slice(0, 199)}!`), "a longer prefix reads the rest from the row")
+    const held = [...requests]
+    const view = JSON.stringify(held)
+    // The second changes, the fifth goes, the first stays as it was paged.
+    const after = { ...before, revision: 2, requests: [requests[0]!, { ...warm[1]!, text: "Rewritten" }, requests[2]!, requests[3]!] }
+    journal.commit(after, before)
+    assert.equal(JSON.stringify(held), view, "what an earlier revision holds still reads as it was, though a row changed and a row went")
+    assert.deepEqual(held.map(isPaged), [true, false, false, false, false], "the requests whose rows changed or went took their words back")
+    const later = { ...after, revision: 3, requests: [...after.requests] }
+    journal.commit(later, after)
+    journal.close()
+    const reopened = new LiveJournal(folder, id)
+    assert.deepEqual(reopened.read()!.requests, JSON.parse(JSON.stringify(later.requests)), "the journal holds each request as memory had it")
     reopened.close()
   }
 
@@ -258,5 +296,5 @@ if (process.argv[2] === "--fixture") {
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
-  console.log("PASS: paged entries read as they were, survive their rows changing and their journal closing, and a running conversation keeps only its turn under way")
+  console.log("PASS: paged entries and requests read as they were, survive their rows changing and their journal closing, and a running conversation keeps only its turn under way")
 }

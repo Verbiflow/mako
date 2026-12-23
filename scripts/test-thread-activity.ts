@@ -99,6 +99,35 @@ const contested = derive({
 })
 assert.equal(contested.get(cursor.path)?.status, "active")
 
+// A probe that names a session by part of its id finds the one row it can be, of its own harness, either way round.
+const prefixed = (harness: string, nativeId: string, refs: ThreadRef[]) => [...deriveActivity({
+  index: indexActivityRefs(refs), probes: [[harness, [{ nativeId, status: "open" }]]], writes: new Map(),
+  heldElsewhere: () => false, heldHere: () => false, previous: new Map(), now,
+}).keys()]
+const codex = (nativeId: string): ThreadRef => ({ harness: "codex", nativeId, path: `/home/.codex/${nativeId}.jsonl` })
+assert.deepEqual(prefixed("codex", "019a", [codex("019a-77"), codex("018f-12")]), ["/home/.codex/019a-77.jsonl"], "a shorter id finds the row it starts")
+assert.deepEqual(prefixed("codex", "019a-77-resumed", [codex("019a-77"), codex("018f-12")]), ["/home/.codex/019a-77.jsonl"], "a longer id finds the row that starts it")
+assert.deepEqual(prefixed("codex", "019a", [codex("019a-77"), codex("019a-78")]), [], "two rows it could be is none")
+assert.deepEqual(prefixed("codex", "019a-77-x", [codex("019a"), codex("019a-77")]), [], "two rows that start it is none")
+assert.deepEqual(prefixed("claude", "019a", [codex("019a-77")]), [], "another harness's row is never found")
+assert.deepEqual(prefixed("cursor", "agent", [cursor, fork]), [], "a native id two stores share is ambiguous by prefix")
+
+// The lookup answers as the scan of every row it replaced did, on ids that share long starts.
+const scanFor = (harness: string, nativeId: string, refs: ThreadRef[]) => {
+  const candidates = refs.filter((ref) => ref.harness === harness && (ref.nativeId.startsWith(nativeId) || nativeId.startsWith(ref.nativeId)))
+  return candidates.length === 1 ? [candidates[0]!.path] : []
+}
+let seed = 7
+const next = () => (seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648)
+const word = () => Array.from({ length: 1 + (next() % 5) }, () => "ab"[next() % 2]).join("")
+for (let round = 0; round < 300; round++) {
+  const refs = Array.from({ length: 1 + (next() % 12) }, (_, at) => ({ harness: next() % 3 ? "codex" : "grok", nativeId: word(), path: `/home/${round}/${at}` }))
+  const probe = word()
+  // A probe that matches a row's identity exactly is found by it whatever else starts the same; only the rest compare.
+  if (refs.some((ref) => ref.harness === "codex" && ref.nativeId === probe)) continue
+  assert.deepEqual(prefixed("codex", probe, refs), scanFor("codex", probe, refs), `${probe} among ${JSON.stringify(refs.map((ref) => `${ref.harness}:${ref.nativeId}`))}`)
+}
+
 assert.equal(sameActivity(streaming.get(cursor.path), settled.get(cursor.path)), false)
 assert.equal(
   sameActivity(

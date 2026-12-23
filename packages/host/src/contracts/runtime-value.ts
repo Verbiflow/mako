@@ -54,7 +54,7 @@ export interface RuntimeEvent extends RuntimeEventRouting {
    * The live form `payload` is in, when above 1: a batch heard so from another device, which this host has in no other.
    * A reader of an older form is told to read the conversation again in its place.
    */
-  form?: LiveForm
+  form?: WindowLiveForm
 }
 
 /**

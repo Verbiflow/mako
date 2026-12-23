@@ -32,6 +32,8 @@ interface Kept {
   file: FileContents
   at: number
   revision?: Revision
+  /** The text it holds, counted toward `KEPT_CHARS`. */
+  chars: number
 }
 
 /**
@@ -46,9 +48,34 @@ const RUNNING_KEPT_MS = 5_000
 const READS_KEPT = 400
 /** Text longer than this is read again rather than held: a few previews of 2 MB files would hold the window's memory. */
 const TEXT_KEPT_CHARS = 256_000
+/**
+ * All the text held at once. Counted only by reads, 400 previews of files just under `TEXT_KEPT_CHARS` were 100 million
+ * characters, 200 MB of the window's heap; this is a few large files' worth, or a long session's small ones.
+ */
+export const KEPT_CHARS = 4_000_000
 
 const kept = new Map<string, Kept>()
+let keptChars = 0
 const reading = new Map<string, Promise<FileContents>>()
+
+function forget(key: string): void {
+  const entry = kept.get(key)
+  if (!entry) return
+  kept.delete(key)
+  keptChars -= entry.chars
+}
+
+/** Holds `entry` as the newest read, letting the oldest go past the count or the characters. */
+function keep(key: string, entry: Kept): void {
+  forget(key)
+  kept.set(key, entry)
+  keptChars += entry.chars
+  while (kept.size > 1 && (kept.size > READS_KEPT || keptChars > KEPT_CHARS)) {
+    const oldest = kept.keys().next().value
+    if (oldest === undefined) break
+    forget(oldest)
+  }
+}
 
 // Each URL is signed by the host process that read it, so none outlives the link to that host.
 hostConnectionStore.subscribe(() => {
@@ -86,13 +113,14 @@ export function heldTranscriptFile(read: TranscriptFileRead, now = Date.now()): 
   const entry = kept.get(key)
   if (!entry) return undefined
   if (current(read, entry, now)) return entry.file
-  kept.delete(key)
+  forget(key)
   return undefined
 }
 
 /** Forget every kept read: the host that signed their URLs went away, or a test starts over. */
 export function forgetTranscriptFiles(): void {
   kept.clear()
+  keptChars = 0
   reading.clear()
 }
 
@@ -116,14 +144,7 @@ export function readTranscriptFile(read: TranscriptFileRead, options: { fresh?: 
   const asked = ask(read).then((file) => {
     // A read answered without its text (a fixture's picture) holds none.
     const text = (Object.hasOwn(file, "contents") ? file.contents.length : 0) + (file.artifactPreview?.kind === "html" ? file.artifactPreview.html.length : 0)
-    if (text <= TEXT_KEPT_CHARS && reading.get(key) === asked && key === keyOf(read)) {
-      kept.delete(key)
-      kept.set(key, { file, at: Date.now(), revision })
-      if (kept.size > READS_KEPT) {
-        const oldest = kept.keys().next().value
-        if (oldest !== undefined) kept.delete(oldest)
-      }
-    }
+    if (text <= TEXT_KEPT_CHARS && reading.get(key) === asked && key === keyOf(read)) keep(key, { file, at: Date.now(), revision, chars: text })
     return file
   })
   reading.set(key, asked)

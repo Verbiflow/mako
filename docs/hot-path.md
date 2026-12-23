@@ -193,7 +193,9 @@ Four rules hold this together, and each has a specific failure it prevents:
   rest in idle moments (`FIRST_TURNS`); the answers of turns about to mount
   are parsed ahead in the prose worker (`warmSettledProse`), a text block
   at a time as a reply's parts draw them (`drawnProse`), so mounting one
-  builds elements from a tree and parses nothing. A row coming in restyles itself, never the
+  builds elements from a tree and parses nothing. A drawn answer's elements are kept by its text for when it mounts
+  again (`settled-prose.ts`), up to 800,000 characters: they hold about 40 bytes of heap a character, so the bound is
+  characters, not answers (`docs/public-audits/2026-12-22/caches/desk.md`). A row coming in restyles itself, never the
   page: no `group-has-[…]`, whose universal last part restyles all of `main` for
   any element added, so write `[.group:has(…)_&]:…`
   (`check-sibling-selectors.mjs`, in lint, refuses a `:has()` with a universal last part). Its mounted rows are also held against the
@@ -216,7 +218,11 @@ Four rules hold this together, and each has a specific failure it prevents:
   own. A conversation keeps at most 24 MB of
   finished turns (`CONVERSATION_MEMORY` in `live-residency.ts`), the one being
   read included: what's on screen, near it, read in the last minute or still
-  at work stays, and the rest come back as the reader nears them. Preserve
+  at work stays, and the rest come back as the reader nears them. A
+  conversation the window only lists keeps its requests' states, senders and
+  times but, past its newest four, not an answered message's words or the
+  Fins' reports a digest carried (`listedRequests`): opening it reads them
+  again. On a desk running for days, 41 conversations' requests held 50 MB. Preserve
   prompt identity, prepend anchors and complete answer-copy data. Only actual
   user scrolling may release follow mode; virtualizer size adjustments must not.
   The transcript reads input on its own scroller. A window-wide gesture
@@ -315,6 +321,20 @@ Four rules hold this together, and each has a specific failure it prevents:
   second, and that alone was about a third of the app's CPU while an answer
   streamed at 50 words a second (`docs/public-audits/2026-12-20/streaming-cpu`).
   Drawn as it lands, a paint is the only frame a word costs.
+- **A paint reads what it added, not the answer.** What a streaming answer
+  draws (`streamingMarkdown`) and where its parse may be cut (`streamPieces`)
+  are read line by line, and a line reads by the lines above it alone, so one
+  answer's readings are kept between its paints (`StreamCuts`): a paint reads
+  the whole lines added since the last and its unfinished last line. Read
+  whole each time, a 200 KB answer cost 1.8 ms a paint in those two scans and
+  a whole stream of it 67 times what it costs now. The checks that a text
+  goes on from what was drawn of it (the pacer's `answerGrew`, the prose's
+  own words, the growing code block) compare the two heads as strings
+  (`startsWithText`): V8's `startsWith` goes a character at a time, 350 µs on
+  150 KB against 5 µs, and the prose's check runs on every batch and every
+  line said ahead. `test-performance-budgets.ts` holds both, and
+  `test-streaming-markdown.ts` holds the kept readings to the whole ones on
+  every prefix of answers built to change them.
 - **Heavy content is made once, off the page.** A code block's tokens come
   from a worker and are kept by language and source (`codeHighlights`), so a
   block mounting again draws its colours in its first render and an answer's
@@ -378,6 +398,22 @@ the process environment. A shell inside Claude Code or a router sets the
 variable for its own store, and `catalog-growth.mjs` once listed the
 developer's real sessions among its fixtures and failed on one of their
 titles (`test/catalog-growth.mjs` covers both readings).
+
+Work that asks something of every Thread, or of every probed session, asks
+it of an index, never a scan. The passes that retire Thread scratch and take
+cold Threads to the account ask each Thread when it went quiet, which looks for
+each conversation's journal under every host's data root in the session
+ledger; the ledger keeps a row for every host that ever started on the machine,
+and a person's listed 651 roots, 648 of them deleted test and fixture hosts.
+Asked per conversation, that was 22.8 s of the host's thread a pass, the 11 to
+16 s holds its log showed. `SessionMemory.hostDataRoots` now reads the rows
+again only when the ledger's `data_version` moves and answers only roots still
+on disk, looked for every 30 s: 16 ms a pass (`npm run bench:thread-quiet`). The
+catalog's activity reconcile, up to four a second while Fins write, finds a
+session a probe names by part of its id in each harness's rows sorted by
+native id, not by comparing it with every row: 12.8 ms a reconcile at 300
+probes over 6,000 rows became 0.6 ms (`npm run bench:thread-activity`). Each
+bench fails over its budget.
 
 ## Scrolling a long transcript
 

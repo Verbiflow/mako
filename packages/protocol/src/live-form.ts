@@ -6,8 +6,8 @@
  * - 2, compact: what an update changed relative to the update before it, which an older reader would misread as whole
  *   (`COMPACT_LIVE_FORM`); its line is the update alone, read by its own first characters.
  * - 3, rosters: form 2, with a roster as the entries that changed (`ROSTER_LIVE_FORM`), which a reader of form 2 would
- *   miss and go on showing the old one. Only a host's own windows read it, being its own build, so it's no form of the
- *   gateway's link (`LiveForm`): a window says `WINDOW_LIVE_FORM` on its own stream, and nothing else says it.
+ *   miss and go on showing the old one. Only a host's own windows read it, and another host over a direct route, so
+ *   it's no form of the gateway's link (`LiveForm`): a window says `WINDOW_LIVE_FORM`, a host `DIRECT_LIVE_FORM` (`direct-routes.ts`).
  *
  * A client says the form it reads when it connects (`LIVE_FORM_PARAM` on its connection's URL), for every subscription
  * of that connection; one that says nothing reads form 1. From link version 13 (`COMPACT_LIVE_VERSION`), the gateway
@@ -66,16 +66,16 @@ export function declaredLiveForm(url: URL): LiveForm {
 }
 
 /** A client connection's path, saying it reads `form`. */
-export function readingLiveForm(path: string, form: LiveForm = LIVE_FORM): string {
+export function readingLiveForm(path: string, form: WindowLiveForm = LIVE_FORM): string {
   return form === WHOLE_LIVE_FORM ? path : `${path}${path.includes("?") ? "&" : "?"}${LIVE_FORM_PARAM}=${form}`
 }
 
 /** The form every reader of a stream reads, with how many read it and how many of them read only form 1 (`whole`). */
-export type ReadersForm = { form: LiveForm; readers: number; whole: number }
+export type ReadersForm<F extends WindowLiveForm = LiveForm> = { form: F | typeof WHOLE_LIVE_FORM; readers: number; whole: number }
 
 /** The form every one of `readers` reads, and why, for the logs that say it. Form 1 for none, since a reader who comes later may read no other. */
-export function readersForm(readers: Iterable<LiveForm>): ReadersForm {
-  let common: LiveForm | undefined
+export function readersForm<F extends WindowLiveForm>(readers: Iterable<F>): ReadersForm<F> {
+  let common: F | undefined
   let count = 0
   let whole = 0
   for (const form of readers) {
@@ -87,6 +87,6 @@ export function readersForm(readers: Iterable<LiveForm>): ReadersForm {
 }
 
 /** Whether a reader of `reads` reads an update written in `form` (absent: form 1). */
-export function readsLiveForm(reads: WindowLiveForm, form: LiveForm | undefined): boolean {
+export function readsLiveForm(reads: WindowLiveForm, form: WindowLiveForm | undefined): boolean {
   return (form ?? WHOLE_LIVE_FORM) <= reads
 }

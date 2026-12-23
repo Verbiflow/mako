@@ -22,7 +22,8 @@ const TOO_LARGE = "This message is too large. Shorten the text or attach files u
 const UPDATE = "The destination could not prepare the attachment. Check its space and update Mako there before trying again."
 
 type Source = { signal?: AbortSignal; staged?: string; owner?: Pick<LiveAssets, "openRetained">; upload?: UploadCall; moving?: boolean; editing?: Set<string> }
-type Read = (offset: number, length: number) => Promise<Buffer>
+/** A file's bytes at `offset`, read into `into` where the source reads files, which the caller keeps only until it next reads. */
+type Read = (offset: number, length: number, into?: Buffer) => Promise<Buffer>
 
 const transfers = new WeakMap<object, { active: number; jobs: Map<string, Promise<string>> }>()
 
@@ -77,9 +78,13 @@ async function sendFile(upload: UploadCall, size: number, read: Read, digest: st
     }
     // The receiver takes pieces in any order, one file's writes after another's, so pieces on their way overlap its
     // writing with their round trips: one at a time, a 2 GB file waited out 5,462 round trips.
+    // Each piece is read into room another has done with: it's needed only until it's written as text.
+    const rooms: Buffer[] = []
     await mapLimit(missing, PARTS_IN_FLIGHT, async (offset) => {
-      const bytes = await read(offset, Math.min(PROMPT_CHUNK, size - offset))
-      const answer = Received.parse(await call({ kind: "part", digest, offset, data: bytes.toString("base64") }))
+      const room = rooms.pop() ?? Buffer.allocUnsafeSlow(PROMPT_CHUNK)
+      const data = (await read(offset, Math.min(PROMPT_CHUNK, size - offset), room)).toString("base64")
+      rooms.push(room)
+      const answer = Received.parse(await call({ kind: "part", digest, offset, data }))
       if (answer.received !== offset) throw new AdmissionRefusedError(UPDATE)
     })
     if (Finished.parse(await call({ kind: "finish", digest })).ready !== digest) throw new AdmissionRefusedError(UPDATE)
@@ -105,9 +110,9 @@ async function prepare(file: PromptAttachment, left: number, source: Source): Pr
       return { name, mimeType, size, data: result.prefix.toString("base64") }
     }
     if (!source.upload) throw new AdmissionRefusedError(TOO_LARGE)
-    const checkedRead: Read = (offset, length) => {
+    const checkedRead: Read = (offset, length, into) => {
       source.signal?.throwIfAborted()
-      return read(offset, length)
+      return read(offset, length, into)
     }
     return { name, mimeType, size, upload: await uploadFile(source.upload, size, checkedRead, digest, source.signal) }
   }
@@ -127,7 +132,7 @@ async function prepare(file: PromptAttachment, left: number, source: Source): Pr
   if (!held) throw new AdmissionRefusedError(REATTACH)
   try {
     const before = retained?.info ?? await held.stat()
-    const result = await transfer(before.size, (offset, length) => readPromptRange(held, offset, length), retained?.digest)
+    const result = await transfer(before.size, (offset, length, into) => readPromptRange(held, offset, length, into), retained?.digest)
     const after = await held.stat()
     if (after.size !== before.size || after.ctimeMs !== before.ctimeMs || after.mtimeMs !== before.mtimeMs)
       throw new AdmissionRefusedError(REATTACH)

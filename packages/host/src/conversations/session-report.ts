@@ -23,7 +23,7 @@ import type { Foreground } from "../base/foreground.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { ToolSteps } from "../contracts/tool-steps.js"
 import { encodeRuntimeEvent, type RuntimeEvent, type RuntimeEventChannel } from "../contracts/runtime-value.js"
-import { gatewayCompactLine, gatewayEventLine, historyChangedNotice, type DirectSink } from "../transport/index.js"
+import { directRosteredLine, gatewayCompactLine, gatewayEventLine, historyChangedNotice, type DirectSink } from "../transport/index.js"
 import type { OwnerReading } from "../contracts/sync-readings.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { archivedByKeys, liveArchiveKeys, threadArchiveKey } from "../contracts/thread-lifecycle.js"
@@ -1094,8 +1094,6 @@ export class SessionPublisher {
    * conversation's updates as the gateway does, numbered with the same `n`, whether or not the gateway watches it too.
    */
   #direct: DirectSink | undefined
-  #stopDirect?: () => void
-  readonly #watchChanged?: (conversation: string) => void
   /** Updates sent again on a new link, and notices to read a conversation again sent in their place, for Diagnostics. */
   #resent = 0
   #notices = 0
@@ -1103,7 +1101,6 @@ export class SessionPublisher {
   constructor(options: {
     appPosition?: () => { epoch: string; revision: number }
     appsFollowing?: () => ReadonlySet<string> | undefined
-    watchChanged?: (conversation: string) => void
     /**
      * On a cloud machine: passing state (a running call's steps, an app's hint) for the Threads its runtime runs, whose
      * readers follow the Thread's stream rather than a conversation's (`MachineRuntime.passing`). Each goes as it goes
@@ -1157,7 +1154,6 @@ export class SessionPublisher {
     this.#label = options.label ?? ((harness) => harness)
     this.#appPosition = options.appPosition
     this.#appsFollowing = options.appsFollowing
-    this.#watchChanged = options.watchChanged
     this.#threadPassing = options.threadPassing
     this.#publication = options.publication
     this.#enrollment = options.enrollment
@@ -1232,8 +1228,6 @@ export class SessionPublisher {
     this.#unconfirmed.clear()
     this.#cancelDeadline()
     this.#current = undefined
-    this.#stopDirect?.()
-    this.#stopDirect = undefined
     this.#direct = undefined
   }
 
@@ -1397,7 +1391,7 @@ export class SessionPublisher {
     }
     this.#enroll(enrollment)
     if (current && current.link !== this.#reportedLink) this.#dirty = true
-    this.#setCurrent(current)
+    this.#current = current
     this.#cancelDeadline()
     if (!current || current.served.version < SESSIONS_VERSION) return
     const now = this.#now()
@@ -1604,7 +1598,7 @@ export class SessionPublisher {
    */
   linked(current: SessionLink): void {
     if (this.#closed) return
-    this.#setCurrent(current)
+    this.#current = current
     this.#resend()
     this.#reportAfter(0)
   }
@@ -1613,23 +1607,6 @@ export class SessionPublisher {
   direct(sink: DirectSink | undefined): void {
     if (this.#closed) return
     this.#direct = sink
-    this.#stopDirect?.()
-    this.#stopDirect = this.#watchChanged && sink?.onWatchChange?.(id => {
-      if (!this.#closed) this.#watchChanged?.(id)
-    })
-  }
-
-  /** Only a served link holds a provider. Keeping updates for a lost link is independent of who still sees them. */
-  watching(conversation: string): boolean {
-    return Boolean(this.#watched(conversation) || (this.#direct?.viewing?.(conversation) ?? this.#direct?.watches(conversation)))
-  }
-
-  #setCurrent(current: SessionLink | undefined): void {
-    const previous = this.#current
-    this.#current = current
-    const watching = this.#watching
-    if (watching && (previous?.link === watching.link) !== (current?.link === watching.link))
-      for (const id of watching.conversations) this.#watchChanged?.(id)
   }
 
   /** Whether anyone elsewhere watches `conversation`: through the gateway, or directly. */
@@ -1652,14 +1629,7 @@ export class SessionPublisher {
       const was = before[conversation] ?? WHOLE_LIVE_FORM
       if (form !== was) hostLog("sync", "a watched conversation's watchers read another live form; its updates go in it from now", { conversation, form, was })
     }
-    const previous = this.#watching
     this.#watching = { link, conversations: new Set(conversations), forms }
-    if (this.#watchChanged) {
-      const was = previous?.link === this.#current?.link ? previous?.conversations : undefined
-      const next = link === this.#current?.link ? this.#watching.conversations : undefined
-      for (const id of was ?? []) if (!next?.has(id)) this.#watchChanged(id)
-      for (const id of next ?? []) if (!was?.has(id)) this.#watchChanged(id)
-    }
     for (const conversation of this.#kept.keys()) if (!this.#watching.conversations.has(conversation)) this.#kept.delete(conversation)
     if (after) this.#after = { link, after }
     this.#resend()
@@ -1761,8 +1731,11 @@ export class SessionPublisher {
     const correlationId = event.trace
     const compact = gatewayCompactLine(event)
     const update: KeptUpdate = { n, event, text: line.text, ...(compact !== undefined && { compact }), ...(correlationId && { correlationId }) }
-    // Direct watchers get it whole and compact alike: the listener picks the form they read, as the gateway would.
-    if (this.#direct?.watches(conversation)) this.#direct.live(conversation, line.text, { n, ...(correlationId && { correlationId }), ...(compact !== undefined && { compact }) })
+    // Direct watchers get it in every form it has, its roster's too: the listener picks the newest they all read.
+    if (this.#direct?.watches(conversation)) {
+      const rostered = directRosteredLine(event)
+      this.#direct.live(conversation, line.text, { n, ...(correlationId && { correlationId }), ...(compact !== undefined && { compact }), ...(rostered !== undefined && { rostered }) })
+    }
     // Kept only for the gateway, which says on a new link what it got to (`watch`'s `after`).
     if (!this.#watching?.conversations.has(conversation)) return
     this.#keep(conversation, update)
@@ -1825,8 +1798,10 @@ export class SessionPublisher {
     this.#sawBatch(event.batch.id, event.batch.trace)
     if (!this.#watchedAnywhere(event.batch.id)) return
     const published = event.batch.control?.questions || event.batch.nativeAgents ? this.#publication?.() : undefined
-    const outgoing = published ? { type: event.type, batch: publishedWork(event.batch, published),
-      compact: event.compact && publishedWork(event.compact, published) } : event
+    const batch = published ? publishedWork(event.batch, published) : event.batch
+    const compact = published && event.compact ? publishedWork(event.compact, published) : event.compact
+    // A roster's change is read against the roster a reader holds, so it goes only where nothing of the batch was left out.
+    const outgoing = batch === event.batch && compact === event.compact ? event : { type: event.type, batch, compact }
     this.event("event", encodeRuntimeEvent(outgoing))
   }
 

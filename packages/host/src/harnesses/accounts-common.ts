@@ -128,8 +128,8 @@ function providerName(provider: string): string {
 /**
  * Where Mako keeps accounts: `accounts` in the host's user root
  * (`HostEnvironment.userRoot`), so `~/.mako/accounts` for the installed app,
- * every profile and a cloud machine, and the data root's own for a host
- * isolated outside the application-data folder (a test's, a proof's). It
+ * `dev`, a fixture desk and a cloud machine, and the data root's own for an
+ * isolated host (a test's, a proof's, a sandbox desk's). It
  * holds each account Mako added (`<provider>/<name>`, the folder its harness
  * signs into), which one each harness launches on (`selection/`), the lease
  * every launch takes while it resolves its account, which accounts running

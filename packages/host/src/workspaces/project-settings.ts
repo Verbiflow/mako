@@ -18,7 +18,7 @@ type Raw = { projects: JsonObject; rest: JsonObject; access: ReturnType<typeof j
 
 /**
  * What the person set for each project in Settings › Projects & Git, by repository (its top folder, real path): one JSON
- * file in the user root, so the installed app, `dev` and every profile start a project's Threads the same way. It keeps
+ * file in the user root, so the installed app and `dev` start a project's Threads the same way. It keeps
  * `version`; a build that can't write the format leaves it alone, and a rewrite keeps the projects and fields it
  * doesn't name. Read again only when the file's time moves, since `WorktreeStarts.point` asks on every summaries pass.
  */

@@ -33,6 +33,11 @@ export const VIEW_MIN_DECODE_MS = 10
 /** The view format; a file of another is decoded again. The zstd-blob views before it were format 1. */
 const FORMAT = 2
 const EXTENSION = ".view.db"
+/**
+ * A view being written or a Windows reader's snapshot, and what SQLite leaves beside one a stopped process had open:
+ * such a journal outlived its temporary, and 14 were found in a person's views two months on.
+ */
+const TEMPORARY = /\.tmp(-journal|-wal|-shm)?$/
 /** Format 1's files, removed where they're found. */
 const LEGACY_EXTENSION = ".view"
 /** A body longer than this is kept zstd-compressed. */
@@ -863,7 +868,7 @@ export class ViewCache {
         await discardFile(path)
         return null
       }
-      if (name.endsWith(".tmp")) {
+      if (TEMPORARY.test(name)) {
         // An open Windows reader can still lock a link with an old timestamp. A later sweep tries it again.
         const info = await stat(path).catch(() => null)
         if (info && Date.now() - info.mtimeMs > 60_000) await discardFile(path)

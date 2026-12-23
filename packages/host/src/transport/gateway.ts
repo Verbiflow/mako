@@ -198,6 +198,14 @@ export function gatewayCompactLine(sent: RuntimeEvent, maxBytes = MAX_EVENT_BYTE
   return text !== undefined && fits(text, maxBytes) ? text : undefined
 }
 
+/**
+ * `sent` with its roster as what changed (`ROSTER_LIVE_FORM`), as another host reads it over a direct route; undefined
+ * where it has no such form. The gateway carries no such form, so it has no size of the gateway's to keep to.
+ */
+export function directRosteredLine(sent: RuntimeEvent): string | undefined {
+  return olderReadable(sent.rostered)
+}
+
 /** An event as another device's build reads it, whatever it predates (`olderReadable`). */
 function forOtherDevices(event: RuntimeEvent): RuntimeEvent {
   const payload = olderReadable(event.payload)

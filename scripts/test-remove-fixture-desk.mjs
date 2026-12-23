@@ -24,7 +24,14 @@ const desk = async (name, checkout, host) => {
   const { directory, socket } = runtimeLocation(data)
   mkdirSync(directory, { recursive: true })
   if (host === "stale") writeFileSync(socket, "")
-  return { data, directory, socket }
+  // Each client's folder beside the data, as `clientRoot` names it: the agent views app's and a desk window's.
+  const clients = ["agent-views", "dev-0123456789ab"].map((client) => {
+    const folder = `${data}-ui-${client}`
+    mkdirSync(join(folder, "Code Cache", "js"), { recursive: true })
+    writeFileSync(join(folder, "Code Cache", "js", "entry"), "bytecode")
+    return folder
+  })
+  return { data, directory, socket, clients }
 }
 
 let held
@@ -35,15 +42,20 @@ try {
   const unnoted = await desk("fixture-unnoted")
   const other = await desk("dev", removed)
   const running = await desk("fixture-running", removed)
+  // A desk whose name begins with another's and "-ui-" is a desk, not that one's client.
+  const lookalike = await desk("fixture-gone-ui-other", live)
   // A host that answers nothing still holds its socket, so it isn't gone.
   held = createServer(() => {})
   await new Promise((resolve) => held.listen(running.socket, resolve))
 
   const { stdout } = await run("--profile", "fixture-named")
   assert.equal(existsSync(named.data) || existsSync(named.directory), false, stdout)
-  assert.match(stdout, /^Removed .+\/mako-fixture-named and \S+\.$/m)
+  assert.match(stdout, /^Removed .+\/mako-fixture-named and \S+ and .+\/mako-fixture-named-ui-agent-views and .+\/mako-fixture-named-ui-dev-0123456789ab\.$/m)
   assert.equal(existsSync(gone.data) || existsSync(gone.directory), false, "a desk whose checkout is gone goes, with its host's folder")
-  assert.match(stdout, /^Removed .+\/mako-fixture-gone and \S+, whose checkout \S+removed-worktree is gone\.$/m)
+  for (const desk of [named, gone]) for (const client of desk.clients) assert.equal(existsSync(client), false, `and its clients' folders and their caches: ${client}`)
+  for (const desk of [kept, unnoted, running, lookalike]) for (const client of desk.clients) assert.ok(existsSync(client), "a desk that stays keeps its clients' folders")
+  assert.ok(existsSync(lookalike.data), "a desk named like another's client folder is a desk of its own, and stays")
+  assert.match(stdout, /^Removed .+\/mako-fixture-gone and \S+ and .+\/mako-fixture-gone-ui-agent-views and .+\/mako-fixture-gone-ui-dev-0123456789ab, whose checkout \S+removed-worktree is gone\.$/m)
   assert.ok(existsSync(kept.data), "a desk whose checkout is there stays")
   assert.ok(existsSync(unnoted.data), "a desk that noted no checkout stays")
   assert.ok(existsSync(other.data), "a profile that isn't a fixture's stays")
@@ -52,7 +64,7 @@ try {
 
   await assert.rejects(run("--profile", "dev"), /dev isn't a fixture desk's profile, so nothing was removed/)
   assert.ok(existsSync(other.data))
-  console.log("remove fixture desk: a named desk, then every desk whose checkout is gone and whose host left; one in use, unnoted, still running or not a fixture's stays")
+  console.log("remove fixture desk: a named desk and its clients' folders, then every desk whose checkout is gone and whose host left; one in use, unnoted, still running or not a fixture's stays")
 } finally {
   held?.close()
   rmSync(scratch, { recursive: true, force: true })

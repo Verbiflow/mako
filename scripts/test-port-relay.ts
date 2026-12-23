@@ -2,14 +2,30 @@ import assert from "node:assert/strict"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { test } from "node:test"
-import { decodePortHead, problemType, type MediaSender, type Problem } from "@mako/protocol"
+import { decodePortHead, decodePortSocketMessage, encodePortSocketMessage, PORT_SOCKET_WINDOW_BYTES, problemType, type MediaSender, type Problem } from "@mako/protocol"
 import { mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { PortRelay } from "@mako/host/transport/port-relay"
+import { HostMethods } from "@mako/host/transport/methods"
+import { unwatchedWork } from "@mako/host/base/event-loop"
+import { appPorts } from "@mako/host/usage/app-ports"
 import { FILE_PREVIEW_TTL_MS, fileIdentity, filePreviewUrl } from "@mako/host/workspaces/file-previews"
 import { readSignedFile, readWindowFile } from "@mako/host/workspaces/file-readers"
 import { MediaRenditions } from "@mako/host/workspaces/media-renditions"
+
+/** `ws`, as the host gives the relay its lazy package. */
+const webSockets = () => import("ws")
+
+test("the relay leaves the host's lazy packages out of the update's startup probe, which bundles the transport", async () => {
+  // The probe is bundled with what it imports (`build-preload.mjs`); the lazy packages' loaders would bring their
+  // native addons (the keychain's) into it, and the bundle fails on them.
+  const { build } = await import("esbuild")
+  const built = await build({ entryPoints: [join(import.meta.dirname, "..", "packages/host/src/application/local-update-startup.ts")], bundle: true, format: "esm", platform: "node", target: "node22", write: false, metafile: true, logLevel: "silent" })
+  const inputs = Object.keys(built.metafile.inputs)
+  assert.ok(inputs.some((input) => input.endsWith("transport/port-relay.ts")), "the probe still bundles the relay")
+  assert.deepEqual(inputs.filter((input) => input.endsWith("heavy-packages.ts") || input.includes("@napi-rs/")), [])
+})
 
 /** A stream's sender as the link would be: what was sent, and how it ended. */
 function sender() {
@@ -59,9 +75,17 @@ async function app() {
   return { port: (server.address() as AddressInfo).port, asked, close: () => server.close() }
 }
 
+test("the relay reads this host's shared ports as the host itself, which another device's refusal doesn't stop", async () => {
+  const table = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
+  table.handle("mako:shared-ports", () => [{ port: 4321, name: "web", source: "app", thread: "thread-1" }])
+  // Another device may not read the list; the relay, this host's own code, always may.
+  await assert.rejects(table.invoke("mako:shared-ports", [], "gateway:desktop:other", false))
+  assert.deepEqual([...await appPorts((channel, args, client, history) => table.invoke(channel, args, client, history))], [4321])
+})
+
 test("a request to a Thread's app's port is made on the loopback and answered head first, then its body", async () => {
   const served = await app()
-  const relay = new PortRelay({ allowed: async () => new Set([served.port]), signedFiles: undefined })
+  const relay = new PortRelay({ allowed: async () => new Set([served.port]), signedFiles: undefined, webSockets })
   const stream = sender()
   relay.open("port-req-1", { to: { kind: "port", port: served.port }, method: "POST", path: "/save?x=1", headers: [["content-type", "application/json"], ["host", "p-x.example"], ["connection", "close"]], body: Buffer.from('{"a":1}').toString("base64") }, stream.made)
   await stream.finished
@@ -77,7 +101,7 @@ test("a request to a Thread's app's port is made on the loopback and answered he
 
 test("a port no Thread's app serves is refused before anything is asked of it", async () => {
   const served = await app()
-  const relay = new PortRelay({ allowed: async () => new Set([1]), signedFiles: undefined })
+  const relay = new PortRelay({ allowed: async () => new Set([1]), signedFiles: undefined, webSockets })
   const stream = sender()
   relay.open("port-req-2", { to: { kind: "port", port: served.port }, method: "GET", path: "/", headers: [] }, stream.made)
   await stream.finished
@@ -88,7 +112,7 @@ test("a port no Thread's app serves is refused before anything is asked of it", 
 
 test("a large answer waits for the gateway to take it, and stops when the phone goes away", async () => {
   const served = await app()
-  const relay = new PortRelay({ allowed: async () => new Set([served.port]), signedFiles: undefined })
+  const relay = new PortRelay({ allowed: async () => new Set([served.port]), signedFiles: undefined, webSockets })
   const stream = sender()
   relay.open("port-req-3", { to: { kind: "port", port: served.port }, method: "GET", path: "/big", headers: [] }, stream.made)
   const bytes = () => stream.sent.slice(1).reduce((sum, piece) => sum + piece.byteLength, 0)
@@ -119,7 +143,7 @@ async function signedFilesRelay() {
       throw new Error("no video helper here")
     },
   })
-  const relay = new PortRelay({ allowed: async () => new Set(), signedFiles: (request) => readSignedFile(request, renditions) })
+  const relay = new PortRelay({ allowed: async () => new Set(), signedFiles: (request) => readSignedFile(request, renditions), webSockets })
   const shot = join(root, "shot.png")
   await writeFile(shot, Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
   const signed = (options: { now?: number } = {}) => stat(shot).then((info) => filePreviewUrl(shot, fileIdentity(info), options))
@@ -207,7 +231,7 @@ test("no path on the computer is read through the link: a workspace URL, encoded
 
 test("an answer the link can't carry ends the phone's request with a problem, and the host keeps serving", async () => {
   const served = await app()
-  const relay = new PortRelay({ allowed: async () => new Set([served.port]), signedFiles: undefined })
+  const relay = new PortRelay({ allowed: async () => new Set([served.port]), signedFiles: undefined, webSockets })
   let rejections = 0
   const rejected = () => void rejections++
   process.on("unhandledRejection", rejected)
@@ -231,4 +255,92 @@ test("an answer the link can't carry ends the phone's request with a problem, an
   assert.equal(rejections, 0, "nothing escaped into the host")
   assert.deepEqual(served.asked.map((asked) => asked.url), ["/cookie", "/"])
   served.close()
+})
+
+/** A WebSocket app on the loopback, as a dev server's live-update socket: it echoes, says its subprotocol and what it was asked. */
+async function socketApp() {
+  const { WebSocketServer } = await import("ws")
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0, handleProtocols: (protocols) => (protocols.has("vite-hmr") ? "vite-hmr" : false) })
+  const asked: Array<{ url: string; cookie: string | undefined }> = []
+  server.on("connection", (socket, request) => {
+    asked.push({ url: request.url ?? "", cookie: request.headers.cookie })
+    socket.send(JSON.stringify({ type: "connected" }))
+    socket.on("message", (data, isBinary) => {
+      if (!isBinary && data.toString() === "flood") {
+        for (let index = 0; index < 40; index++) socket.send(Buffer.alloc(128 * 1024, index), { binary: true })
+        return
+      }
+      if (!isBinary && data.toString() === "bye") return socket.close(1000)
+      socket.send(data, { binary: isBinary })
+    })
+  })
+  await new Promise<void>((resolve) => server.once("listening", resolve))
+  // SAFETY: a server listening on a TCP port is addressed by an AddressInfo.
+  return { port: (server.address() as AddressInfo).port, asked, close: () => server.close() }
+}
+
+/** Waits until `ready` holds, failing after two seconds. */
+async function until(ready: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 2_000
+  while (!ready()) {
+    if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+}
+
+test("a phone's WebSocket to a Thread's app opens on the loopback, keeps its messages whole and their kinds, and closes", async () => {
+  const served = await socketApp()
+  const relay = new PortRelay({ allowed: async () => new Set([served.port]), signedFiles: undefined, webSockets })
+  const stream = sender()
+  relay.socket("port-sock-1", { port: served.port, path: "/?token=abc", headers: [["cookie", "s=1"], ["sec-websocket-key", "from-the-phone"], ["host", "p-x.example"]], protocols: ["vite-hmr"] }, stream.made)
+  await until(() => stream.sent.length >= 2, "the head and the app's first message")
+  const head = decodePortHead(stream.sent[0]!)
+  assert.equal(head.status, 101)
+  assert.deepEqual(head.headers, [["sec-websocket-protocol", "vite-hmr"]])
+  assert.deepEqual(decodePortSocketMessage(stream.sent[1]!), { text: true, data: new Uint8Array(Buffer.from('{"type":"connected"}')) })
+  assert.deepEqual(served.asked, [{ url: "/?token=abc", cookie: "s=1" }])
+  relay.message("port-sock-1", encodePortSocketMessage({ text: false, data: new Uint8Array([1, 2, 3]) }))
+  relay.message("port-sock-1", encodePortSocketMessage({ text: true, data: new Uint8Array(Buffer.from("hello")) }))
+  await until(() => stream.sent.length >= 4, "both echoes")
+  assert.deepEqual(decodePortSocketMessage(stream.sent[2]!), { text: false, data: new Uint8Array([1, 2, 3]) })
+  assert.deepEqual(decodePortSocketMessage(stream.sent[3]!), { text: true, data: new Uint8Array(Buffer.from("hello")) })
+  relay.message("port-sock-1", encodePortSocketMessage({ text: true, data: new Uint8Array(Buffer.from("bye")) }))
+  await stream.finished
+  assert.equal(stream.ended()?.problem, undefined, "an app's ordinary close ends the stream without a problem")
+  served.close()
+})
+
+test("a WebSocket's app is read no further than the window ahead of what the gateway passed on", async () => {
+  const served = await socketApp()
+  const relay = new PortRelay({ allowed: async () => new Set([served.port]), signedFiles: undefined, webSockets })
+  const stream = sender()
+  relay.socket("port-sock-2", { port: served.port, path: "/", headers: [], protocols: [] }, stream.made)
+  await until(() => stream.sent.length >= 2, "the head")
+  relay.message("port-sock-2", encodePortSocketMessage({ text: true, data: new Uint8Array(Buffer.from("flood")) }))
+  const bytes = () => stream.sent.slice(2).reduce((sum, each) => sum + each.byteLength, 0)
+  await until(() => bytes() > PORT_SOCKET_WINDOW_BYTES, "a window's worth")
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.ok(bytes() < PORT_SOCKET_WINDOW_BYTES + 3 * 128 * 1024, `held near the window, not all 5 MiB: ${bytes()}`)
+  // Each acknowledgement lets one more window through, until all forty came.
+  await until(() => {
+    relay.acked("port-sock-2", bytes())
+    return stream.sent.length === 2 + 40
+  }, "the rest as they're acknowledged")
+  relay.closed("port-sock-2")
+  served.close()
+})
+
+test("a WebSocket to a port no Thread's app serves is refused, and one nothing listens on ends with a problem", async () => {
+  const served = await socketApp()
+  const refused = sender()
+  new PortRelay({ allowed: async () => new Set([1]), signedFiles: undefined, webSockets }).socket("port-sock-3", { port: served.port, path: "/", headers: [], protocols: [] }, refused.made)
+  await refused.finished
+  assert.equal(refused.ended()?.problem?.status, 404)
+  assert.deepEqual(served.asked, [])
+  served.close()
+  const closed = sender()
+  new PortRelay({ allowed: async () => new Set([served.port]), signedFiles: undefined, webSockets }).socket("port-sock-4", { port: served.port, path: "/", headers: [], protocols: [] }, closed.made)
+  await closed.finished
+  assert.equal(closed.ended()?.problem?.status, 502)
+  assert.equal(closed.sent.length, 0, "no head for a socket that never opened")
 })

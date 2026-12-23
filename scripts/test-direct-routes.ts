@@ -25,13 +25,14 @@ import {
   type ClientSessionOverSockets,
   type EventFrame,
   type LiveForm,
+  type WindowLiveForm,
   type MessageSocket,
   type Operation,
   type Reply,
   type Subscription,
 } from "@mako/protocol"
 import { ConnectionKeysSchema, ConnectionTokenError, verifyConnectionToken } from "@mako/protocol/connection-token"
-import { DIRECT_SEQ_BASE, directRoutedSession, type DirectRoute, type DirectRoutes } from "@mako/protocol/direct-routes"
+import { DIRECT_LIVE_FORM, DIRECT_SEQ_BASE, directRoutedSession, type DirectRoute, type DirectRoutes } from "@mako/protocol/direct-routes"
 import { readStreamNotice } from "@mako/protocol/live-tail"
 import { certificateFingerprint } from "@mako/host/transport/direct-cert"
 import { DirectWatchers } from "@mako/host/transport/direct-server"
@@ -328,13 +329,43 @@ test("direct watchers get an update in the compact form only while every one of 
   watchers.close()
 })
 
+test("another host watching directly hears a roster as what changed, while every watcher reads that form", () => {
+  const got: Array<[string, string]> = []
+  const forms = new Map<string, WindowLiveForm>([["mac", DIRECT_LIVE_FORM], ["phone", COMPACT_LIVE_FORM]])
+  const watchers = new DirectWatchers<string>(runtimeId, (watcher, frame) => void (frame.type === "event" && got.push([watcher, frame.event.event.text])), (watcher) => forms.get(watcher) ?? WHOLE_LIVE_FORM, () => 1_000)
+  watchers.watch("c", "mac", 0)
+  watchers.live("c", "whole 1", { n: 1, compact: "compact 1", rostered: "rostered 1" })
+  watchers.live("c", "whole 2", { n: 2, compact: "compact 2" })
+  watchers.watch("c", "phone", 0)
+  watchers.live("c", "whole 3", { n: 3, compact: "compact 3", rostered: "rostered 3" })
+  assert.deepEqual(got, [["mac", "rostered 1"], ["mac", "compact 2"], ["mac", "compact 3"], ["phone", "compact 3"]])
+  watchers.close()
+})
+
+test("a watcher back after its link dropped picks up the compact updates it missed, rather than reading again", () => {
+  const got: string[] = []
+  const watchers = new DirectWatchers<string>(runtimeId, (_, frame) => void (frame.type === "event" && got.push(frame.event.event.text)), () => DIRECT_LIVE_FORM, () => 1_000)
+  const [head] = watchers.watch("c", "mac", 0)
+  assert.ok(head?.type === "event")
+  const seen = head.event.seq
+  watchers.unwatch("c", "mac")
+  watchers.watch("c", "other", 0)
+  watchers.live("c", "whole 1", { n: 1, compact: "compact 1" })
+  watchers.live("c", "whole 2", { n: 2, compact: "compact 2", rostered: "rostered 2" })
+  const back = watchers.watch("c", "mac", seen).flatMap((frame) => frame.type === "event" ? [frame.event.event.text] : [])
+  assert.deepEqual(back.slice(1), ["compact 1", "rostered 2"], "the updates it missed, in the forms they went in")
+  assert.ok(!back[0]?.includes("reread"), "after the head notice, not the notice to read again")
+  watchers.close()
+})
+
 test("the Session publisher sends a conversation watched only directly to its direct watchers", () => {
-  const live: Array<{ conversation: string; n: number }> = []
+  const live: Array<{ conversation: string; n: number; rostered?: string }> = []
   const publisher = new SessionPublisher({ rows: () => [], schedule: () => undefined })
-  publisher.direct({ watches: (conversation) => conversation === "c-direct", live: (conversation, _text, { n }) => live.push({ conversation, n }), ephemeral: () => undefined })
-  publisher.event("event", { type: "live-batch", conversation: "c-direct", payload: "{\"id\":\"c-direct\"}" })
+  publisher.direct({ watches: (conversation) => conversation === "c-direct", live: (conversation, _text, { n, rostered }) => live.push({ conversation, n, ...(rostered && { rostered }) }), ephemeral: () => undefined })
+  publisher.event("event", { type: "live-batch", conversation: "c-direct", payload: "{\"id\":\"c-direct\"}", rostered: "{\"id\":\"c-direct\",\"rosterPatch\":{}}" })
   publisher.event("event", { type: "live-batch", conversation: "c-other", payload: "{\"id\":\"c-other\"}" })
   assert.deepEqual(live.map((each) => each.conversation), ["c-direct"])
+  assert.equal(live[0]?.rostered, "{\"id\":\"c-direct\",\"rosterPatch\":{}}", "with its roster's form, for another host to read")
   publisher.direct(undefined)
   publisher.event("event", { type: "live-batch", conversation: "c-direct", payload: "{\"id\":\"c-direct\"}" })
   assert.equal(live.length, 1)

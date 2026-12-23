@@ -732,7 +732,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
         options.carried = directOperations
         if (media) options.media = media
         // A phone opening a Thread's website reaches it through this link, and only the ports this Mac's apps serve on.
-        options.ports = new PortRelay({ allowed: shared, signedFiles })
+        options.ports = new PortRelay({ allowed: shared, signedFiles, webSockets: () => heavy.ws.load("a WebSocket from another device to a Thread's app") })
         return serveHostThroughGateway(link, options)
       },
     },

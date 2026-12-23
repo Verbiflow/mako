@@ -10,7 +10,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { mock } from "node:test"
 import { setImmediate as tick } from "node:timers/promises"
-import { COMPACT_LIVE_FORM, LIVE_FORM } from "@mako/protocol/live-form"
+import { COMPACT_LIVE_FORM, LIVE_FORM, ROSTER_LIVE_FORM, WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { reduceLiveUpdates, type LiveUpdate } from "@mako/sessions/live-content"
 import type { RecordRef } from "@mako/sessions/entries"
 import { toast } from "sonner"
@@ -132,18 +132,19 @@ reading.mock.restore()
 const root = await mkdtemp(join(tmpdir(), "mako-live-form-"))
 const socket = join(root, "host.sock")
 const host = await startWebHost(socket, async () => "null", async () => new Response("fixture"), undefined, { protocol: 1, instanceId: randomUUID(), pid: process.pid, version: "fixture", methods: [] })
-const heard = { old: new Array<string>(), new: new Array<string>() }
-const ready = { old: false, new: false }
-const listen = (who: "old" | "new") => (packet: RuntimePacket) => {
+const heard = { old: new Array<string>(), new: new Array<string>(), window: new Array<string>() }
+const ready = { old: false, new: false, window: false }
+const listen = (who: "old" | "new" | "window") => (packet: RuntimePacket) => {
   if (packet.channel === "ready") ready[who] = true
   else if ("payload" in packet && packet.type === "live-batch") heard[who].push(packet.payload)
 }
-const stops = [subscribeRuntime(socket, randomUUID(), listen("old"), () => {}), subscribeRuntime(socket, randomUUID(), listen("new"), () => {}, { live: LIVE_FORM })]
+const stops = [subscribeRuntime(socket, randomUUID(), listen("old"), () => {}), subscribeRuntime(socket, randomUUID(), listen("new"), () => {}, { live: LIVE_FORM }),
+  subscribeRuntime(socket, randomUUID(), listen("window"), () => {}, { live: WINDOW_LIVE_FORM })]
 const wait = async (what: string, done: () => boolean) => {
   for (const deadline = Date.now() + 2_000; !done(); await new Promise((resolve) => setTimeout(resolve, 5))) if (Date.now() > deadline) assert.fail(what)
 }
 try {
-  await wait("both subscribed", () => ready.old && ready.new)
+  await wait("all subscribed", () => ready.old && ready.new && ready.window)
   const id = auditId(903)
   const batch: LiveBatch = { id, epoch: "e1", revision: 4, updates: [answer("a", " more")] }
   const compact = compactLiveBatch(batch, { blocks: [{ type: "text", id: "a", text: "some" }], requests: [] })
@@ -164,6 +165,12 @@ try {
   host.conversationEvent(other)
   await wait("a whole batch heard", () => heard.old.length === 3 && heard.new.length === 3)
   assert.equal(heard.old[2], heard.new[2])
+  // Relayed from another host over a direct route with its roster as what changed: only a window reads it.
+  const rostered = JSON.stringify({ type: "live-batch", batch: { ...compact, revision: 7, rosterPatch: { seal: 1 } } })
+  host.conversationEvent({ type: "live-batch", conversation: id, payload: readEventLine(rostered)!.payload, form: ROSTER_LIVE_FORM })
+  await wait("the rostered batch heard", () => heard.new.length === 4 && heard.window.length === 4)
+  assert.equal(heard.window[3], rostered, "a window hears it as it came")
+  assert.ok(JSON.parse(heard.new[3]!).batch.historyChanged, "one that reads only the compact form reads it again")
 } finally {
   for (const stop of stops) stop()
   host.close()
