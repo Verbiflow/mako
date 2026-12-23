@@ -113,7 +113,7 @@ import { isPaged } from "./paged-entries.js"
 import { LiveRelocations } from "./live-relocations.js"
 import { LiveRestarts } from "./live-restarts.js"
 import { ContextBundles, prepareLiveContext } from "./live-context.js"
-import { activeBinding, conversationControl, launched, sameNativeSession, type Dependencies, type LiveAccess, type ProviderStop, type Resident, STOPPED_FOR } from "./live-runtime.js"
+import { activeBinding, atRest, conversationControl, launched, sameNativeSession, type Dependencies, type LiveAccess, type ProviderStop, type Resident, STOPPED_FOR } from "./live-runtime.js"
 import { flushFrameMs } from "./answer-pace.js"
 import { emittedBatches, liveStages } from "./live-stages.js"
 import { stagedCall, stagedWait } from "../base/live-steps.js"
@@ -1144,7 +1144,7 @@ export class LiveConversations {
   /** A viewer or Fin changed. Never load a journal or wake a process to reconsider an idle deadline. */
   idleChanged(id: string): void {
     const resident = this.records.get(id)
-    if (!resident?.driver || resident.hibernating || resident.snapshot.session.status !== "ready") return
+    if (!resident?.driver || resident.hibernating || !atRest(resident.snapshot.session)) return
     this.hibernation.scheduleHibernation(resident)
   }
 
@@ -3522,7 +3522,7 @@ export class LiveConversations {
     this.relocations.changed(resident)
     if (resident.relaunch) this.relaunchAtRest(resident)
     // A permission, question or edit can end between turns. Restore the idle deadline on that change alone.
-    if (session.status === "ready" && !resident.idleTimer && (recoveringStorage || previous.permissions !== snapshot.permissions ||
+    if (atRest(session) && !resident.idleTimer && (recoveringStorage || previous.permissions !== snapshot.permissions ||
       previous.control !== snapshot.control || previous.requests !== snapshot.requests)) this.idleChanged(session.id)
     if (previous.session.status !== "running" && snapshot.session.status === "running") {
       this.dependencies.promptSuggestions?.()?.turnStarted(snapshot.session.id)

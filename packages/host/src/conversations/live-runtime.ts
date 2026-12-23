@@ -819,6 +819,15 @@ export function conversationControl(resident: Resident): ConversationControl {
   )
 }
 
+/**
+ * Whether a session's process waits for nothing but the next message: ready, or failed out of its turn (an account
+ * that signed out, a provider error). A failed one's idle process held a whole CLI for a day on one Mac; it hibernates
+ * as a ready one does and keeps its failure, and its next message or sign-in wakes it.
+ */
+export function atRest(session: Pick<LiveSessionState, "status">): boolean {
+  return session.status === "ready" || session.status === "failed"
+}
+
 export function activeBinding(resident: Resident): ProviderBinding | undefined {
   const control = conversationControl(resident)
   return control.bindings.find(

@@ -14,7 +14,7 @@ import { resumes, restorableTotals, verifyRecoveredSession, type AdmittedLiveDri
 import { knownApprovalOccurrences } from "./live-approvals.js"
 import { nativeStart } from "./live-launches.js"
 import { releaseHold } from "./live-ledger.js"
-import { activeBinding, conversationControl, markSessionLost, ownProcessesGone, launchAccount, launchCalls, launchFinStop, launchKeptNotes, launchRouting, launchSuggestions, noteStartedWith, revokeTools, type LiveAccess, type Resident } from "./live-runtime.js"
+import { activeBinding, atRest, conversationControl, markSessionLost, ownProcessesGone, launchAccount, launchCalls, launchFinStop, launchKeptNotes, launchRouting, launchSuggestions, noteStartedWith, revokeTools, type LiveAccess, type Resident } from "./live-runtime.js"
 import type { ThreadEnvironment } from "../contracts/thread-environments.js"
 import { updateBinding } from "./live-sources.js"
 import { reconnectError, transferGoesFirst } from "./live-transfers.js"
@@ -243,7 +243,7 @@ export class LiveHibernation {
     const driver = this.access.dependencies.driver(binding?.provider ?? "")
     const { session, permissions, control, requests, goal, nativeAgents } = resident.snapshot
     if (!resident.driver || !resumes(driver) || session.connection !== "connected") return "not-resumable"
-    if (session.status !== "ready") return "turn"
+    if (!atRest(session)) return "turn"
     if (session.backgroundTasks) return "background-tasks"
     if (!binding?.nativeId || !binding.path) return "no-record"
     if (resident.opening || resident.closing || (resident.hibernating && !preparing) || resident.waking || resident.transferring ||
@@ -455,12 +455,10 @@ export class LiveHibernation {
     resident.snapshot = {
       ...resident.snapshot,
       nativeAgents: disconnectNativeAgents(resident.snapshot.nativeAgents),
-      session: {
-        ...resident.snapshot.session,
-        connection: "hibernated",
-        status: "ready",
-        error: undefined,
-      },
+      // A failed one keeps its failure to show: the process that held it is all that goes.
+      session: resident.snapshot.session.status === "failed"
+        ? { ...resident.snapshot.session, connection: "hibernated" }
+        : { ...resident.snapshot.session, connection: "hibernated", status: "ready", error: undefined },
     }
     this.access.flush(resident)
     hostLog("residency", "provider hibernated", {

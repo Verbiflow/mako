@@ -19,7 +19,7 @@ import type { LiveCheckpoints } from "./live-checkpoints.js"
 import { JournalWriteError } from "./live-journal.js"
 import { releaseExited } from "./live-launches.js"
 import type { LiveQuestions } from "./live-questions.js"
-import { activeBinding, revokeTools, type LiveAccess, type Resident } from "./live-runtime.js"
+import { activeBinding, atRest, revokeTools, type LiveAccess, type Resident } from "./live-runtime.js"
 import { observedDriverEvents } from "./live-stages.js"
 import { requestTurnEnd, sessionTurnEnd, settleRequest, turnSpendAt, usageMark } from "./live-settlement.js"
 import { updateBinding } from "./live-sources.js"
@@ -396,10 +396,7 @@ export class LiveEvents {
       this.access.keep(resident)
     else this.access.schedule(resident)
     if (event.type === "live-session" || event.type === "live-agent") {
-      if (
-        resident.snapshot.session.status === "ready" &&
-        resident.snapshot.session.connection === "connected"
-      )
+      if (atRest(resident.snapshot.session) && resident.snapshot.session.connection === "connected")
         this.access.scheduleHibernation(resident)
       else this.access.clearHibernationTimer(resident)
     }
