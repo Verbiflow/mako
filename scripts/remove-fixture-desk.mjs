@@ -1,6 +1,8 @@
 /**
  * A worktree's cleanup: removes the fixture desk its checkout ran, meaning its
- * host, its profile's data and the host's folder. Only a fixture- profile is
+ * host, its profile's data, the host's folder and its clients' folders beside
+ * the data (`clientRoot`: the agent views app's and a desk window's, each with
+ * Chromium's caches, often a hundred MB or more). Only a fixture- profile is
  * removed, and only a fixture host is stopped: it refuses every write, so
  * stopping it loses nothing. Run from the checkout, with the desk stopped;
  * `--profile fixture-…` names another desk instead.
@@ -11,7 +13,7 @@
  */
 import { existsSync } from "node:fs"
 import { readdir, rm } from "node:fs/promises"
-import { dirname, join, resolve } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { setTimeout as sleep } from "node:timers/promises"
 import { fileURLToPath, pathToFileURL } from "node:url"
 
@@ -50,9 +52,24 @@ const until = async (done, ms) => {
   return done()
 }
 const gone = (socket) => probeRuntime(socket, { timeoutMs: 2_000 }).then((probe) => probe.state === "absent", () => false)
+/**
+ * The clients' folders beside `data` (`clientRoot`). One is a desk's when its name is that desk's and `-ui-`; a desk
+ * whose own name is longer and matches too (`fixture-a-ui-b` beside `fixture-a`) is the one it belongs to.
+ */
+const clientFolders = async (data) => {
+  const names = await readdir(dirname(data)).catch(() => [])
+  const own = basename(data)
+  const desks = [own]
+  for (const name of names) {
+    const folder = join(dirname(data), name)
+    if (name !== own && ((await fixtureCheckout(folder)) || existsSync(join(folder, "conversations")))) desks.push(name)
+  }
+  const owner = (name) => desks.filter((desk) => name.startsWith(`${desk}-ui-`)).sort((a, b) => b.length - a.length)[0]
+  return names.filter((name) => !desks.includes(name) && owner(name) === own).map((name) => join(dirname(data), name))
+}
 const remove = async (data) => {
   const removed = []
-  for (const folder of [data, runtimeLocation(data).directory]) {
+  for (const folder of [data, runtimeLocation(data).directory, ...(await clientFolders(data))]) {
     if (!existsSync(folder)) continue
     await rm(folder, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
     removed.push(folder)
