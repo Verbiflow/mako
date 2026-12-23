@@ -283,6 +283,14 @@ test("the host reads this device's own brokers and the account's, and answers an
     const stopLocal = rows((await views.view(root)).places[0]!).find((row) => row.name.startsWith("Files Git ignores") && row.name.includes("copied"))!
     assert.deepEqual(await views.act(root, { act: "row", place: here.id, row: stopLocal.id, action: "stop" }), { done: true })
     assert.ok(!(await checkouts.grants()).some((held) => held.id === "device-checkouts-copy"))
+
+    // A saved key's grant stands in the saved keys' own broker and, for an older build's leases, in the device's
+    // shared one: the person's Stop ends it in both, not in the first that holds it.
+    const keyGrant = (await saved.broker.grants()).find((held) => held.resource.ref === "saved-key/openai")!
+    assert.equal(await checkouts.grant(keyGrant), undefined)
+    const stopKey = rows((await views.view(root)).places[0]!).find((row) => row.origin.from !== "reading" && row.origin.from !== "ask" && row.origin.grant === keyGrant.id)!
+    assert.deepEqual(await views.act(root, { act: "row", place: here.id, row: stopKey.id, action: "stop" }), { done: true })
+    assert.ok(![...(await saved.broker.grants()), ...(await checkouts.grants())].some((held) => held.id === keyGrant.id), "the saved key's grant ended in both brokers")
   } finally {
     await rm(root, { recursive: true, force: true })
   }

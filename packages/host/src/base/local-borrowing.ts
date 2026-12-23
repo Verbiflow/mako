@@ -195,8 +195,14 @@ export class LocalBorrowing implements Borrowing {
     return structuredClone((await this.#read()).waiting).sort((left, right) => left.at - right.at)
   }
 
-  async leases(filter: { borrower?: Partial<Borrower>; grant?: string } = {}): Promise<Lease[]> {
-    return structuredClone(liveLeases((await this.#read()).state, filter))
+  /**
+   * The leases that stand, by borrower and grant, and of one kind (`kind`) or under a need's `correlationId` starting
+   * with `correlation`: chosen before they're copied, so a few of a folder's thousands copy only those few.
+   */
+  async leases(filter: { borrower?: Partial<Borrower>; grant?: string; kind?: Kind; correlation?: string } = {}): Promise<Lease[]> {
+    const { kind, correlation, ...chosen } = filter
+    const { state } = await this.#read()
+    return structuredClone(liveLeases(state, chosen).filter((lease) => (!kind || lease.resource.kind === kind) && (correlation === undefined || !!state.leases[lease.id]?.correlation.startsWith(correlation))))
   }
 
   async grants(signal?: AbortSignal): Promise<Grant[]> {

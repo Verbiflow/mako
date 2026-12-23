@@ -265,14 +265,19 @@ export class SetupViews {
     return version ? { answer: "yes", version } : { answer: "unavailable", reason: "not-found" }
   }
 
-  /** The person's Stop: the grant ends wherever it's kept, and every lease under it with it. */
+  /**
+   * The person's Stop: the grant ends wherever it's kept, and every lease under it with it. A saved key's grant stands
+   * both in the saved keys' own folder and, for an older build's leases, in the device's shared one: it ends in each.
+   */
   async #revoke(grant: string): Promise<SetupActOutcome> {
     const borrowing = this.#deps.borrowing
+    let ended = false
     for (const broker of (await borrowing?.local().catch((): LocalBroker[] => [])) ?? [])
       if ((await broker.grants()).some((held) => held.id === grant)) {
         await broker.revoke(grant, { kind: "person", account: broker.account })
-        return { done: true }
+        ended = true
       }
+    if (ended) return { done: true }
     if (!borrowing?.account) return { done: false, why: localWords("That grant isn't this Mac's, and the account's broker can't be reached.") }
     await borrowing.account.revoke(grant)
     return { done: true }

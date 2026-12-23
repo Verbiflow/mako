@@ -66,10 +66,21 @@ A saved value a Thread's launch takes is lent to that Thread under a lease of th
 values per grant (`McpProxy`); a model connection's key is taken as a session's launch is prepared: execution
 admission passes the launching Thread and its checkout to `HarnessAccounts.launch`, and `routeLaunches` lends each key
 under a correlation of that launch's own, released with the account hold when the session ends (`AccountLaunch.lent`).
-A launch for the host itself (a discovery, a sign-in) has no Thread and reads the key without a lease. Lending adds
-about 2 ms to a launch on a small borrowing state and about 8 ms with 800 other leases (1.1 MB); the release runs
-after the close. `test-model-connections.ts` and `test-mcp-proxy.ts` hold it, through the facade the host hands its
-domains (`openedSecrets`).
+A launch for the host itself (a discovery, a sign-in) has no Thread and reads the key without a lease. The release
+runs after the close. `test-model-connections.ts` and `test-mcp-proxy.ts` hold it, through the facade the host hands
+its domains (`openedSecrets`).
+
+The saved keys' grants, leases and lease log are kept in a borrowing folder of their own, `secret-borrowing` beside
+the host's data (`secretBorrowingFolder`). Until then they shared the device's `borrowing` folder with the worktrees'
+carried files, one lease per file per worktree, so a lend stepped and rewrote all of those and waited out their hourly
+renewal: a working Mac's shared state was 6.9 MB, 4,408 leases, none of them a saved key's. A lend there took 1.2 ms
+alone, 5.3 ms beside 800 other leases and 27 to 29 ms beside 5,000; in its own folder it takes about 1 ms however many
+the worktrees hold (`npx tsx scripts/bench-secret-lend.ts`). Its own leases still count, at 3.9 ms with 800 of them:
+a saved key's lease is released as its launch or grant closes and leaves the state an hour later, so they are tens. An older build beside this one, or the same Mac rolled back, still lends
+saved keys in the shared folder, so a value replaced or deleted here and a grant closed here (`releaseLent`) reach the
+leases it holds there too, each written in that folder's log, while it holds any; once it holds none it's read again
+only after its state changes (`GrantedSecrets.#former`). Setup's Stop ends a grant in every broker of the device that
+holds it. `test-secret-grants.ts` and `test-setup.ts` hold it.
 
 ## Mako API keys
 

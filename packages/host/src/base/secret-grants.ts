@@ -81,12 +81,48 @@ export class GrantedSecrets implements Secrets {
    */
   readonly #lent = new Map<string, { thread: string; correlationId: string; lease: string; expiresAt: number }>()
 
-  /** `more`: the sources of any other broker sharing `folder` (the device's checkouts), so either answers what the other asks. */
-  constructor(inner: Secrets, folder?: string, more: Partial<Record<Kind, SourceFn>> = {}) {
+  /**
+   * The broker over the folder saved keys were lent in before they had their own (`formerly`): the device's shared one,
+   * where an older build still lends them. A revoke or a release made here reaches the leases it holds there too, while
+   * it holds any (`#former`).
+   */
+  readonly #formerly: LocalBorrowing | undefined
+  /** The stamp of `#formerly`'s state when it last held no lease of a saved value: while it stands, it holds none. */
+  #formerlyQuiet: string | undefined
+
+  /**
+   * `more`: the sources of any other broker sharing `folder`, so either answers what the other asks. `formerly`: the
+   * folder saved keys were lent in before `folder`, the device's shared one. Kept apart, a lend steps and writes only
+   * the saved keys' leases, not the thousands of files the worktrees carry, and never waits for their hourly renewal.
+   */
+  constructor(inner: Secrets, folder?: string, more: Partial<Record<Kind, SourceFn>> = {}, formerly?: string) {
     this.#inner = inner
     const options: LocalBorrowingOptions = { device: SECRET_DEVICE, account: DEVICE_ACCOUNT, sources: { ...more, credential: (ask: SourceAsk) => this.#source(ask) } }
     if (folder) options.folder = folder
     this.broker = new LocalBorrowing(options)
+    // It answers nothing there: an older build's broker over that folder is the source of what it lends.
+    if (folder && formerly && formerly !== folder) this.#formerly = new LocalBorrowing({ device: SECRET_DEVICE, account: DEVICE_ACCOUNT, sources: {}, folder: formerly })
+  }
+
+  /**
+   * The broker over `formerly` while a lease of a saved value stands there. Once it holds none it's read again only
+   * after its state changes: an older build lending there again moves the stamp, and is heard at the next revoke.
+   */
+  async #former(): Promise<LocalBorrowing | undefined> {
+    const former = this.#formerly
+    if (!former) return undefined
+    // Read before the leases: a lend between moves it past what's kept, so the next call reads again.
+    const stamp = await former.stamp()
+    // A folder with no state holds no lease, and reading it would make one.
+    if (stamp === this.#formerlyQuiet || stamp === "missing") return undefined
+    if ((await former.leases({ kind: "credential" })).length) return former
+    this.#formerlyQuiet = stamp
+    return undefined
+  }
+
+  /** Lets go of both brokers' handles, after their queued work. */
+  async close(): Promise<void> {
+    await Promise.all([this.broker.close(), this.#formerly?.close()])
   }
 
   durable(): Promise<boolean> {
@@ -181,6 +217,9 @@ export class GrantedSecrets implements Secrets {
         this.#days.delete(key)
       }
     await this.broker.releaseAll(leases)
+    // An older build's leases of the same need, lent in the shared folder before this build had its own.
+    const former = await this.#former()
+    if (former) await former.releaseAll((await former.leases({ kind: "credential", borrower: { thread }, correlation: correlationPrefix })).map((lease) => lease.id))
   }
 
   async #lend(kind: SecretKind, name: string, borrower: Omit<Borrower, "account" | "place">, why: string, correlationId: string): Promise<Lent> {
@@ -211,9 +250,12 @@ export class GrantedSecrets implements Secrets {
   /** Every grant of a record's earlier versions ends, revoked by the person who replaced or deleted it. */
   async #end(kind: SecretKind, name: string, keep?: string, signal?: AbortSignal): Promise<void> {
     const ref = secretRef(kind, name)
-    for (const grant of await this.broker.grants(signal))
-      if (grant.resource.kind === "credential" && grant.resource.ref === ref && grant.id !== (keep ? secretGrantId({ kind, name, version: keep }) : undefined))
-        await this.broker.revoke(grant.id, { kind: "person", account: DEVICE_ACCOUNT }, signal)
+    const kept = keep ? secretGrantId({ kind, name, version: keep }) : undefined
+    const former = await this.#former()
+    for (const broker of former ? [this.broker, former] : [this.broker])
+      for (const grant of await broker.grants(signal))
+        if (grant.resource.kind === "credential" && grant.resource.ref === ref && grant.id !== kept)
+          await broker.revoke(grant.id, { kind: "person", account: DEVICE_ACCOUNT }, signal)
   }
 
   /**
