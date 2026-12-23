@@ -3,7 +3,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { LineAssembler } from "@mako/sessions/line-assembler"
 import { WHOLE_LIVE_FORM, type WindowLiveForm } from "@mako/protocol/live-form"
 import { CORRELATION_HEADER, LIVE_FORM_HEADER, SESSION_PROOF_HEADER, RuntimeEventHeadSchema, RuntimeFailureSchema, RuntimeInfoSchema, RuntimeReadySchema, encodeRuntimeCall, runtimeFailureError, type RuntimeFailure, type RuntimePacket, type RuntimeValue } from "../contracts/runtime.js"
-import { decodeRuntimeValue, runtimeSuccessValue, splitRuntimeEventLine, type EncodedValue } from "../contracts/runtime-value.js"
+import { decodeRuntimeValue, runtimeSuccessValue, splitRuntimeEventLine, type EncodedValue, type VideoRead } from "../contracts/runtime-value.js"
 import { HostCallTimeoutError, RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { z } from "zod"
 import { hostCallReplay } from "../contracts/host-call-policy.js"
@@ -284,9 +284,9 @@ export function invokeRuntimePreview(socket: string, client: string, args: reado
   })
 }
 
-/** A viewer's next packets of a preview's video (`mako:control-video`), as the batch's bytes. */
-export function invokeRuntimeVideo(socket: string, client: string, args: readonly unknown[]) {
-  return requestRuntimeVideo(socket, client, encodeRuntimeCall("mako:control-video", args)).catch(error => {
+/** A viewer's next packets of live video (`VIDEO_READS`), as the batch's bytes. */
+export function invokeRuntimeVideo(socket: string, client: string, channel: VideoRead, args: readonly unknown[]) {
+  return requestRuntimeVideo(socket, client, encodeRuntimeCall(channel, args)).catch(error => {
     throw error instanceof Error ? (disconnection(error) ?? error) : error
   })
 }

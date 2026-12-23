@@ -41,6 +41,15 @@ record lands on what streamed travels as its frames alone
 renderer side components subscribe through selectors, so a token wakes the one
 turn rendering it — not the rail, the stage strip, or the titlebar's readings.
 
+**The page subscribes to the host's events once** (`getMako().onEvent`,
+`src/lib/bridge.ts`). The preload decodes each event, and the context bridge
+copies it into the page, once for each of the preload's listeners: with the
+desk's eleven, a status push of 13,000 changed files (1.6 MB) took 118 ms to
+reach the last of them, 13 ms with one. Every listener in the page shares that
+one subscription, hears events in the order it subscribed, and a listener that
+throws is reported without keeping the event from the rest
+(`scripts/test-bridge-events.ts`).
+
 **A hidden window draws nothing, so it does nothing for drawing**
 (`lib/window-shown.ts`, `state/window-hidden.ts`). While
 `document.visibilityState` is hidden (minimized, hidden, another Space) a
@@ -153,6 +162,14 @@ Four rules hold this together, and each has a specific failure it prevents:
   (`docs/peer-reading.md`, "Following a head over the native base").
   Without that proof each new head restarted the copy, and a Thread
   that changed every ten seconds re-read the same older pages forever.
+  The owner answers each such read at the cost of the page, not of the
+  Thread: a view keeps what its last page counted of the blocks before it
+  (`countedBefore`), and the next revision's view counts on from there;
+  the few requests a window reads trimmed are found once per list
+  (`shownRequests`); and a page of plain JSON under 64K characters is
+  framed by `JSON.stringify` rather than value by value (`wholeRoom`). On
+  a copy of a 19,772-block Thread a streaming head read went from about
+  4 ms and 1.1 MB of garbage to about 1 ms and 0.5 MB.
 - **History crosses between devices as what changed.** Even proved, the
   newest page itself (about 200 KB of JSON, 64 entries) went whole on
   every change, and a window showing another device's Thread read its
@@ -345,7 +362,15 @@ Four rules hold this together, and each has a specific failure it prevents:
   `test-render-caches.ts` holds each to once.
 
 The rail bounds mounted rows through folder pagination and an explicit search
-result cap; it never renders the full catalog. A virtualized list takes its rows
+result cap; it never renders the full catalog. It still reads every listed Thread (up to the list's cap) on each
+change, so each read is made to cost a lookup for a Thread that didn't change: a catalog row that only grew, as a
+Fin's does each time it writes its transcript, goes into the list in its place without the list being observed,
+sorted and checked again (`grewInPlace` in `threads.ts`, held by `test-rail-ref-growth.ts`); what the rail reads of
+a row (its archive and identity keys, its times, whether a conversation reads it) is kept by the row object, which
+an unchanged row stays; and a Thread nothing marks and no conversation reads rests idle without a status read
+(`restsIdle`), with no entry in the rail's status records (`test-rail-ref-caches.ts`). `npm run bench:rail-scale`
+measures it at 5,400 Threads, `npm run test:rail-scale-budget` fails over budget, and both fail unless the rail
+after its changes draws what the same world read afresh draws. A virtualized list takes its rows
 from `useVirtualRows` (`src/lib/virtual-rows.ts`), which hands the component the
 rows in view and the list's height as values. react-virtual's `useVirtualizer`
 has the component read them off one mutable object, which the React Compiler

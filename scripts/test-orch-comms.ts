@@ -14,7 +14,7 @@ import { threadHandle } from "@mako/host/contracts/thread-handles"
 import { agentToolSchema, agentToolText } from "@mako/host/conversations/agent-tools"
 import { AgentWakes, digest, type Notice } from "@mako/host/conversations/agent-wakes"
 import { digestLine } from "@mako/protocol/digest-line"
-import { FIN_REPORTS_MAX, readFinReports } from "@mako/host/contracts/fin-reports"
+import { FIN_REPORTS_MAX, readFinReports, withoutFinReports } from "@mako/host/contracts/fin-reports"
 import { AgentsWorld } from "./lib/agents-world.ts"
 import { runCases } from "./lib/cases.ts"
 
@@ -68,8 +68,9 @@ function finishedLines(): void {
     artifacts: [{ kind: "pull-request", ref: "https://example.com/acme/pull/7", label: "PR #7" }, { kind: "file", ref: "docs/report.md" }],
   })], "0 working, 1 ended.")
   assert.equal(readFinReports(text).reports[0]?.line, "Opened the PR. Its CI is green.")
-  assert.equal(text.split("Opened the PR.").length, 2)
-  assert.match(text, /1 finished:\n {2}• "docs" \(Codex\) done\n {4}pull-request: https:\/\/example\.com\/acme\/pull\/7 \(PR #7\)\n {4}file: docs\/report\.md\n/, "every artifact by its ref, its label beside it")
+  // Said once to the harness, in the words; the person's card says it again.
+  assert.equal(withoutFinReports(text).split("Opened the PR.").length, 2)
+  assert.match(text, /1 finished:\n {2}• "docs" \(Codex\) done: Opened the PR\. Its CI is green\.\n {4}pull-request: https:\/\/example\.com\/acme\/pull\/7 \(PR #7\)\n {4}file: docs\/report\.md\n/, "every artifact by its ref, its label beside it")
 }
 
 /** A wake's words carry each report whole, with what acting on it takes, so its Apex reads nothing back first. */

@@ -131,8 +131,8 @@ export const WriterHostRequestSchema = z.lazy(() => z.discriminatedUnion("kind",
   z.object({ kind: z.literal("context"), have: z.number().int().nonnegative() }),
   Root.extend({ kind: z.literal("watch"), subscription: z.number().int() }),
   Root.extend({ kind: z.literal("watch-head"), subscription: z.number().int() }),
-  /** Have the watcher child connect to the writer at `at`, for as long as this writer runs. */
-  z.object({ kind: z.literal("watcher-port"), at: z.object({ address: z.string(), token: z.string() }) }),
+  /** Have the watcher child connect to the writer at `at` while it watches through there; null lets the child go. */
+  z.object({ kind: z.literal("watcher-port"), at: z.object({ address: z.string(), token: z.string() }).nullable() }),
   z.object({ kind: z.literal("unwatch"), subscription: z.number().int() }),
   z.object({ kind: z.literal("children"), path: z.string() }),
   z.object({ kind: z.literal("open"), path: z.string() }),

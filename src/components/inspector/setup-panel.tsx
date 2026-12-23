@@ -1,5 +1,6 @@
 import { TabReading } from "@/components/stage/side-tab"
-import { ThreadSetup } from "@/components/setup/setup-page"
+import { CodePiece } from "@/components/ui/code-piece"
+import { setupPageCode } from "@/desk/pieces"
 import { activeAcp, useAcp } from "@/state/acp"
 import { useSetup } from "@/state/setup"
 
@@ -8,7 +9,7 @@ export function SetupPanel() {
   const cwd = useAcp((state) => activeAcp(state)?.cwd)
   const thread = useAcp((state) => activeAcp(state)?.threadId)
   const elsewhere = useAcp((state) => activeAcp(state)?.elsewhere)
-  return <ThreadSetup folder={cwd} thread={thread} elsewhere={elsewhere} />
+  return <CodePiece code={setupPageCode} what="Setup">{({ ThreadSetup }) => <ThreadSetup folder={cwd} thread={thread} elsewhere={elsewhere} />}</CodePiece>
 }
 
 /** The rail's reading for Setup: how many of the open Thread's asks wait on the person, in the attention hue. */

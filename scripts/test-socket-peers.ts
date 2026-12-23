@@ -7,7 +7,9 @@ import { spawn } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
+import { createConnection, createServer, type Socket } from "node:net"
 import { join } from "node:path"
+import { z } from "zod"
 import { encodeRuntimeCall } from "@mako/host/contracts/runtime"
 import { lineageOf, peerMatters, peerRefusal, SocketPeers, type PeerAgent } from "@mako/host/transport/socket-peer"
 import { startWebHost } from "@mako/host/transport/server"
@@ -38,6 +40,10 @@ assert.equal(peerRefusal("mako:agents-start", [{ kind: "agent", session: "s-high
 assert.equal(peerRefusal("mako:git-status", [], [run], conversationOf), undefined, "a read")
 assert.equal(peerMatters("mako:git-status"), false)
 assert.equal(peerMatters("mako:access-choose"), true)
+// A window's screen reads and input act under the key its peer-checked open handed out, so it isn't read again per call.
+assert.equal(peerMatters("mako:screen-view-open"), true)
+assert.equal(peerMatters("mako:screen-view-input"), false)
+assert.equal(peerMatters("mako:screen-view-read"), false)
 // Ancestry and groups: a child of the harness, and an orphan left in its group.
 const table = new Map([[10, { ppid: 1, pgid: 10 }], [11, { ppid: 10, pgid: 10 }], [12, { ppid: 1, pgid: 10 }], [13, { ppid: 1, pgid: 13 }]])
 assert.deepEqual(lineageOf(11, table), [11, 10])
@@ -47,6 +53,54 @@ assert.deepEqual(lineageOf(13, table), [13])
 if (process.platform !== "darwin") {
   console.log("socket peers: the rule holds; the live socket check runs on macOS")
   process.exit(0)
+}
+
+// Callers that arrive together share one read of the person's sockets, and one that arrives during a read waits for
+// the next, which began after it did. Real connections to a server here; the read names the parent as each one's peer.
+{
+  const folder = await mkdtemp(join(tmpdir(), "mako-socket-scans-"))
+  const accepted: Socket[] = []
+  const server = createServer((connection) => { accepted.push(connection) })
+  await new Promise<void>((resolve) => server.listen(join(folder, "s.sock"), resolve))
+  const clients: Socket[] = []
+  const connect = async (count: number) => {
+    const before = accepted.length
+    for (let index = 0; index < count; index++) clients.push(createConnection(join(folder, "s.sock")))
+    while (accepted.length < before + count) await new Promise((resolve) => setTimeout(resolve, 5))
+    return accepted.slice(before)
+  }
+  let scans = 0
+  let hold: Promise<void> = Promise.resolve()
+  const handle = z.object({ _handle: z.object({ fd: z.number() }).loose() }).loose()
+  const fdOf = (connection: Socket) => handle.parse(connection)._handle.fd
+  const shared = new SocketPeers(async () => {
+    scans++
+    const seen = [...accepted]
+    await hold
+    return seen.flatMap((connection) => [{ pid: process.pid, fd: fdOf(connection), device: `d${fdOf(connection)}` }, { pid: process.ppid, peer: `d${fdOf(connection)}` }])
+  })
+  try {
+    const together = await connect(5)
+    const read = await Promise.all(together.map((connection) => shared.of(connection)))
+    assert.equal(scans, 1, "five callers at once, one read")
+    assert.ok(read.every((peer) => peer?.pid === process.ppid), "each told by the read they shared")
+    let release = () => {}
+    hold = new Promise((resolve) => { release = resolve })
+    const [first] = await connect(1)
+    assert.ok(first)
+    const reading = shared.of(first)
+    const later = await connect(3)
+    const waiting = later.map((connection) => shared.of(connection))
+    release()
+    hold = Promise.resolve()
+    assert.equal((await reading)?.pid, process.ppid)
+    assert.ok((await Promise.all(waiting)).every((peer) => peer?.pid === process.ppid), "callers during a read are told by the next")
+    assert.equal(scans, 3, "the three that came during a read share the next one")
+  } finally {
+    for (const client of clients) client.destroy()
+    await new Promise((resolve) => server.close(resolve))
+    await rm(folder, { recursive: true, force: true })
+  }
 }
 
 // Live: a host server whose gate reads each connection's caller, called by real processes.
@@ -111,7 +165,7 @@ try {
   assert.ok(!refused(await call(low, "mako:threads-act", [{ kind: "agent", session: "s-low" }, { action: "rename", title: "x", clientKey: "k" }])), "its own door as itself")
   assert.ok(!refused(await call(low, "mako:git-status", ["/tmp"])), "a read")
   assert.ok(!refused(await call(high, "mako:access-choose", ["claude", "full"])), "an agent on full access")
-  console.log("socket peers: an agent's shell below full access is refused the person's calls over the socket, through a cleared environment, a background child and nohup; doors as itself and reads go; full access and the person call anything")
+  console.log("socket peers: callers at once share one read of the sockets; an agent's shell below full access is refused the person's calls over the socket, through a cleared environment, a background child and nohup; doors as itself and reads go; full access and the person call anything")
 } finally {
   await host.close()
   await rm(root, { recursive: true, force: true })

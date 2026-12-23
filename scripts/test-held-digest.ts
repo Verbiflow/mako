@@ -393,7 +393,7 @@ try {
         await until(`${harness} rest: the Apex to hear, unasked`, () => digests(world, conversation).length === sent + 1)
         await until(`${harness} rest: its turn to end`, () => !rows(world, conversation).some((request) => request.status === "dispatching"))
         const heard = digests(world, conversation).slice(sent)[0]!
-        for (const name of names) assert.equal(readFinReports(heard.text).reports.filter((report) => report.name === name).length, 1, `${harness} rest: ${name} heard once`)
+        for (const name of names) assert.equal(readFinReports(heard.text).text.split(`"${name}"`).length - 1, 1, `${harness} rest: ${name} heard once`)
         assert.equal(world.store.undeliveredReports().filter(({ report: kept }) => kept.status !== "progress").length, 0, `${harness} rest: nothing left unheard`)
         await world.close()
         time.mock.restore()
@@ -409,7 +409,7 @@ try {
       }
       const went = digests(world, conversation).slice(sent)
       assert.equal(went.length, 1, `${harness} rest: the digest went, once`)
-      for (const name of names) assert.equal(readFinReports(went[0]!.text).reports.filter((report) => report.name === name).length, 1, `${harness} rest: ${name} was heard once`)
+      for (const name of names) assert.equal(readFinReports(went[0]!.text).text.split(`"${name}"`).length - 1, 1, `${harness} rest: ${name} was heard once`)
       const order = world.prompts.filter((prompt) => prompt.conversation === conversation).map((prompt) => prompt.text)
       assert.ok(order.lastIndexOf(went[0]!.text) < order.findIndex((text) => text.includes("Then this.")), `${harness} rest: the digest went first`)
       assert.equal(world.store.undeliveredReports().filter(({ report: kept }) => kept.status !== "progress").length, 0, `${harness} rest: nothing left unheard`)

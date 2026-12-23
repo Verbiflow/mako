@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto"
 import { appendFile, mkdir, rename, rm, stat } from "node:fs/promises"
 import { createReadStream } from "node:fs"
 import { createInterface } from "node:readline"
-import { BorrowingSnapshot } from "./borrowing-snapshot.js"
+import { BorrowingSnapshot, snapshotStamp } from "./borrowing-snapshot.js"
 import type { BorrowingState, PersonAsk } from "./borrowing-state.js"
 export type { PersonAsk } from "./borrowing-state.js"
 import { join } from "node:path"
@@ -91,6 +91,8 @@ export class LocalBorrowing implements Borrowing {
   #closing: Promise<void> | undefined
   #queue: Promise<unknown> = Promise.resolve()
   #log: LeaseEvent[] = []
+  /** Changes kept in memory, for a broker without a folder: what `stamp` says there. */
+  #changes = 0
   readonly #listeners = new Set<(borrower: Borrower, push: BorrowPush) => void>()
   readonly #options: LocalBorrowingOptions
 
@@ -249,6 +251,15 @@ export class LocalBorrowing implements Borrowing {
     })
   }
 
+  /**
+   * What the state reads as now, without the lock or a read of it: a change by any broker over the folder (a grant, a
+   * lease issued, ended or renewed, a revoke) moves it, and while it stands every lease stands as it was. Without a
+   * folder, a count of the changes made.
+   */
+  stamp(): Promise<string> {
+    return this.folder ? snapshotStamp(this.folder) : Promise.resolve(`memory:${this.#changes}`)
+  }
+
   #now(): number {
     return (this.#options.now ?? Date.now)()
   }
@@ -387,6 +398,7 @@ export class LocalBorrowing implements Borrowing {
     const folder = this.folder
     if (!folder) {
       this.#memory = kept
+      this.#changes++
       this.#log.push(...events)
       return
     }

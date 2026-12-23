@@ -1,4 +1,3 @@
-import { desktop } from "@/state/desktop"
 import { diagnostics } from "@/state/diagnostics"
 
 /**
@@ -36,7 +35,7 @@ function report(
   stack?: string,
   source?: string
 ) {
-  if (!desktop.available() || !message) return
+  if (!diagnostics.available() || !message) return
   const key = `${kind}:${message}:${source ?? ""}`
   if (seen.has(key) || seen.size >= LIMIT) return
   seen.add(key)

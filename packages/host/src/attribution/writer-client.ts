@@ -251,8 +251,8 @@ export class AttributionWriter {
       case "context": return this.context(generation, request.have)
       case "watcher-port": {
         generation.port?.close()
-        generation.port = this.deps.watcherPort?.(request.at)
-        return generation.port !== undefined
+        generation.port = request.at ? this.deps.watcherPort?.(request.at) : undefined
+        return request.at === null || generation.port !== undefined
       }
       case "children": return this.deps.children?.children(request.path) ?? null
       case "open": return this.deps.children?.open(request.path) ?? null

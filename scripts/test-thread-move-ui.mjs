@@ -1492,10 +1492,17 @@ async function checkWindow() {
   // One build-box runs, listed here from the account as Settings' devices test lists it.
   await navigate(window, `${base}?mock&cloud=signed-in&invited&events&app=rail`)
   await until(`Boolean(document.querySelector('[data-thread-row]')) && Boolean(globalThis.makoMockHost)`, "the rail and the fixture's host")
-  await evaluate(`(globalThis.makoMockHost.emit({ type: "live-listed", summaries: [{
-    session: { id: "7a1c3e5f-2b4d-4f6a-8c0e-1a3b5c7d9e01", harness: "codex", cwd: "/Users/you/api", title: "Rebuild the search index", status: "ready", connection: "hibernated", modes: [], currentMode: null, configOptions: [] },
-    revision: 0, createdAt: Date.now() - 20 * 60000, movedAt: Date.now() - 4 * 60000, elsewhere: "build-box", elsewhereKind: "runtime",
-  }] }), true)`)
+  // build-box answers the read of its history as it opens: until a peer's Thread has, the composer only drafts (#2544).
+  await evaluate(`(() => {
+    const listed = {
+      session: { id: "7a1c3e5f-2b4d-4f6a-8c0e-1a3b5c7d9e01", harness: "codex", cwd: "/Users/you/api", title: "Rebuild the search index", status: "ready", connection: "hibernated", modes: [], currentMode: null, configOptions: [] },
+      revision: 0, createdAt: Date.now() - 20 * 60000, movedAt: Date.now() - 4 * 60000, elsewhere: "build-box", elsewhereKind: "runtime",
+    }
+    const read = window.mako.liveSnapshot
+    window.mako.liveSnapshot = async (id) => id === listed.session.id ? { ...listed, base: null, blocks: [], permissions: [], requests: [] } : read(id)
+    globalThis.makoMockHost.emit({ type: "live-listed", summaries: [listed] })
+    return true
+  })()`)
   await until(`[...document.querySelectorAll('[data-thread-row]')].some((each) => each.innerText.includes('Rebuild the search index'))`, "the Thread listed")
   await click("[data-thread-row]", { text: "Rebuild the search index" })
   await until(`document.querySelector('button[data-run-place="device"]')?.title === 'Runs on build-box'`, "the Thread open on build-box")

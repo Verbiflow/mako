@@ -7,7 +7,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import type { MethodTable } from "../base/methods.js"
 import type { AgentAskWant } from "../contracts/agent-asks.js"
 import { BRIEF_OBJECTIVE_LIMIT, type ReportStatus } from "../contracts/agents.js"
-import { lastCronAtOrBefore, nextCron, parseCron } from "../contracts/automation-cron.js"
+import { lastCronAtOrBefore, nextCron } from "../contracts/automation-cron.js"
 import { apexNamedBy } from "../contracts/apexes.js"
 import {
   AUTOMATION_MEMORY_MAX,
@@ -59,10 +59,11 @@ import {
 import { ForwardedOutcomeSchema, PROPOSAL_TTL_MS, type ForwardedOutcome, type ProposalChange } from "../contracts/config-proposals.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import { GOAL_OBJECTIVE_LIMIT, goalTokens } from "../contracts/live-goals.js"
-import { CloudRunStartSchema, dataMarker, eventMarker, untrustedDataText, untrustedEventText, type AutomationSwitch, type CloudRun, type CloudRunStart, type CloudRunStarted, type StandingSwitch } from "@mako/protocol/automations-cloud"
+import { CloudRunStartSchema, dataMarker, eventMarker, scheduleOf, untrustedDataText, untrustedEventText, type AutomationSwitch, type CloudRun, type CloudRunStart, type CloudRunStarted, type StandingSwitch } from "@mako/protocol/automations-cloud"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
-import { readAutomationFile, writeAutomationFile, type AutomationFileReading } from "./automation-file.js"
+import { automationFileChanged, readAutomationFile, writeAutomationFile, type AutomationFileReading } from "./automation-file.js"
 import { shippedWidens } from "./automation-defaults.js"
+import { headSignature, type GitLayout } from "./automation-head.js"
 import type { UserAutomationReading } from "./user-automations.js"
 import type { AutomationStore } from "./automation-store.js"
 import { ConfigProposals } from "../base/config-proposals.js"
@@ -86,6 +87,8 @@ import { localWords } from "@mako/protocol/computer-words"
 export interface AutomationScheduler {
   /** Calls `due` as time passes, about every half minute; the returned function stops it. */
   start(due: (now: number) => Promise<void>): () => void
+  /** Calls `due` once more in `afterMs` too: a slot that comes before the next half minute runs at its minute. */
+  soon?(afterMs: number): void
 }
 
 /** A fast, cheap model's yes or no on whether an event meets a trigger's `runWhen`. */
@@ -299,6 +302,15 @@ export function standingKey(project: string, id: string): string {
 const slotName = scheduleOccurrence
 
 const DAY_MS = 24 * 60 * 60_000
+/**
+ * A slot due within this is ticked for at its minute (`AutomationScheduler.soon`), not left to the next half-minute tick:
+ * more than the tick's interval, so every slot is aimed at, and short enough that a sleep can't stretch the wait.
+ */
+const SOON_WITHIN_MS = 45_000
+/** A commit trigger's HEAD is read with git at least this often, whatever its files say (`headSignature`). */
+const HEAD_REREAD_MS = 10 * 60_000
+/** Past its minute when the tick for it runs: a timer's clock and the wall clock can disagree by a little. */
+const SOON_MARGIN_MS = 250
 /** A fired run younger than this whose Thread this host doesn't know starts again, under the same conversation. */
 const RECOVER_WITHIN_MS = 10 * 60_000
 /** Runs that count against `maxRunsPerDay`: every one that started, or waits to. */
@@ -339,6 +351,10 @@ export class Automations {
   #elsewhere: AutomationElsewhere[] = []
   /** Proposals being applied now: their own decision settles them, never `#settleOnAlready`. */
   readonly #applying = new Set<string>()
+  /** Each project's last HEAD read with git, and the signature of its files then (`#head`). */
+  readonly #heads = new Map<string, { signature: string; read: { head: string; branch?: string; subject?: string }; at: number }>()
+  /** Each project's git folders, as `headSignature` found them. */
+  readonly #gitLayouts = new Map<string, GitLayout>()
 
   constructor(deps: AutomationsDeps) {
     this.#deps = deps
@@ -426,6 +442,8 @@ export class Automations {
   async #file(project: string): Promise<AutomationFileReading> {
     if (isUserAutomations(project)) return this.#userFile()
     const cached = this.#files.get(project)
+    // Its modification time first: a file that didn't change isn't read or parsed again, which every tick would do.
+    if (cached?.mtimeMs !== undefined && (await automationFileChanged(project)) === cached.mtimeMs) return cached.reading
     const reading = await readAutomationFile(project)
     if (cached && reading.mtimeMs !== undefined && cached.mtimeMs === reading.mtimeMs) return cached.reading
     this.#files.set(project, { mtimeMs: reading.mtimeMs, reading })
@@ -874,6 +892,8 @@ export class Automations {
     const reading = await this.reading(project)
     this.#deps.emit({ type: "automations-changed", reading })
     this.#deps.changed?.(project)
+    // One turned on, or changed, may be due before the next tick.
+    if (this.#loaded) this.#aimAtNext()
     return reading
   }
 
@@ -1374,6 +1394,24 @@ export class Automations {
     }
     await this.#watchRuns(now)
     await this.#proposals.expire(now)
+    this.#aimAtNext()
+  }
+
+  /** The next slot of an automation that's on, when it comes before the next tick: a tick then, at its minute. */
+  #aimAtNext(): void {
+    const soon = this.#deps.scheduler.soon
+    if (!soon) return
+    const store = this.#deps.store
+    const now = this.#now()
+    let next: number | undefined
+    for (const project of this.projects()) {
+      for (const id of store.ids(project)) {
+        const local = store.local(project, id)
+        // One already past is the next tick's: aimed at, a slot the tick can't move (its file unread) would tick at once forever.
+        if (local.enabled && !local.paused && local.nextRunAt !== undefined && local.nextRunAt > now && (next === undefined || local.nextRunAt < next)) next = local.nextRunAt
+      }
+    }
+    if (next !== undefined && next - now <= SOON_WITHIN_MS) soon.call(this.#deps.scheduler, next - now + SOON_MARGIN_MS)
   }
 
   async #tickProject(project: string, now: number): Promise<void> {
@@ -1397,6 +1435,7 @@ export class Automations {
     }
     for (const definition of file.definitions) {
       const local = this.#local(project, definition)
+      this.#olderNeeds(project, definition, local)
       if (!local.enabled || local.paused) continue
       if (!isApproved(local, automationFingerprint(definition))) {
         store.setLocal(project, definition.id, { ...local, paused: { kind: "changed", reason: CHANGED_REASON, at: now } })
@@ -1408,6 +1447,16 @@ export class Automations {
       await this.#schedule(project, definition, local, now)
       if (definition.triggers.some((trigger) => trigger.kind === "commit")) await this.noticeHead(project, undefined, definition)
     }
+  }
+
+  /**
+   * What a build from before the run files decides this automation's runs by, after a downgrade: the higher daily limit
+   * and either gate of its file's definition and the approved one, which either build may run from.
+   */
+  #olderNeeds(project: string, definition: AutomationDefinition, local: AutomationLocal): void {
+    const approved = this.#approvedDefinition(local)
+    const limits = [definition.limits.maxRunsPerDay, approved?.limits.maxRunsPerDay].filter((limit) => limit !== undefined)
+    this.#deps.store.olderNeeds(project, definition.id, { ...(limits.length > 0 && { maxRunsPerDay: Math.max(...limits) }), gate: definition.gate !== undefined || approved?.gate !== undefined })
   }
 
   /**
@@ -1423,19 +1472,19 @@ export class Automations {
     const graceStart = Math.max(through, now - automationGrace(definition, now))
     let latest: number | undefined
     for (const trigger of schedules) {
-      const parsed = parseCron(trigger.cron)
-      if (!parsed.ok) continue
-      const slot = lastCronAtOrBefore(parsed.spec, trigger.timezone, graceStart, now)
+      const read = scheduleOf(trigger)
+      if (!read) continue
+      const slot = lastCronAtOrBefore(read.spec, read.zone, graceStart, now)
       if (slot !== undefined && (latest === undefined || slot > latest)) latest = slot
     }
     // A slot missed past the grace window is said once, never run.
     const missedOld = through < graceStart && schedules.some((trigger) => {
-      const parsed = parseCron(trigger.cron)
-      const slot = parsed.ok ? nextCron(parsed.spec, trigger.timezone, through) : undefined
+      const read = scheduleOf(trigger)
+      const slot = read ? nextCron(read.spec, read.zone, through) : undefined
       return slot !== undefined && slot <= graceStart
     })
     const nextRunAt = this.#nextRun(definition, now)
-    store.setLocal(project, definition.id, { ...local, scheduledThrough: now, ...(nextRunAt !== undefined ? { nextRunAt } : { nextRunAt: undefined }) })
+    store.setSchedule(project, definition.id, now, nextRunAt)
     // Written only when a slot came or the next run moved. A tick that found nothing due leaves the file as it was: a
     // host that stops before the next write reads an older `scheduledThrough`, and the stretch since holds no slot, so
     // it finds the same. Written every tick, the person's own automations, on by default, rewrote this file twice
@@ -1460,8 +1509,8 @@ export class Automations {
     let newest: number | undefined
     for (const trigger of definition.triggers) {
       if (trigger.kind !== "schedule") continue
-      const parsed = parseCron(trigger.cron)
-      const slot = parsed.ok ? lastCronAtOrBefore(parsed.spec, trigger.timezone, through, graceStart) : undefined
+      const read = scheduleOf(trigger)
+      const slot = read ? lastCronAtOrBefore(read.spec, read.zone, through, graceStart) : undefined
       if (slot !== undefined && (newest === undefined || slot > newest)) newest = slot
     }
     hostLog("automations", "schedule missed past its grace window; not run", { automation: definition.id })
@@ -1486,8 +1535,8 @@ export class Automations {
     let next: number | undefined
     for (const trigger of definition.triggers) {
       if (trigger.kind !== "schedule") continue
-      const parsed = parseCron(trigger.cron)
-      const at = parsed.ok ? nextCron(parsed.spec, trigger.timezone, after) : undefined
+      const read = scheduleOf(trigger)
+      const at = read ? nextCron(read.spec, read.zone, after) : undefined
       if (at !== undefined && (next === undefined || at < next)) next = at
     }
     return next
@@ -1506,7 +1555,7 @@ export class Automations {
       return local.enabled && !local.paused && runsHere(local) && isApproved(local, automationFingerprint(definition))
     })
     if (!enabled.length) return
-    const read = await this.#deps.head(project).catch(() => undefined)
+    const read = await this.#head(project)
     const current = head ?? read?.head
     if (!current) return
     for (const definition of enabled) {
@@ -1519,6 +1568,22 @@ export class Automations {
       if (trigger?.branch && read?.branch !== trigger.branch) continue
       await this.fire(project, definition, { kind: "commit", head: current, ...(read?.subject && { subject: read.subject.slice(0, 400) }) }, `commit-${current.slice(0, 40)}`)
     }
+  }
+
+  /**
+   * The project's HEAD, its branch and subject: read with git, or the last read again while the files git moves HEAD
+   * with haven't changed (`headSignature`), which every tick of a commit trigger would otherwise ask two processes for.
+   * Read again with git at least every `HEAD_REREAD_MS` whatever the files say.
+   */
+  async #head(project: string): Promise<{ head: string; branch?: string; subject?: string } | undefined> {
+    const signature = await headSignature(project, this.#gitLayouts).catch(() => undefined)
+    const kept = this.#heads.get(project)
+    const now = this.#now()
+    if (signature !== undefined && kept?.signature === signature && now - kept.at < HEAD_REREAD_MS) return kept.read
+    const read = await this.#deps.head(project).catch(() => undefined)
+    if (signature !== undefined && read) this.#heads.set(project, { signature, read, at: now })
+    else this.#heads.delete(project)
+    return read
   }
 
   /** Runs whose Thread ended unheard, or ran past their time. */

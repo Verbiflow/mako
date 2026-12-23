@@ -1,4 +1,4 @@
-import { DatabaseSync } from "node:sqlite"
+import { DatabaseSync, type StatementSync } from "node:sqlite"
 import { createHash } from "node:crypto"
 import { z } from "zod"
 import { shownKeyOf, threadShownKey, type ArchiveCommand, type NativeArchive, type ThreadArchiveSnapshot } from "../contracts/thread-lifecycle.js"
@@ -30,11 +30,23 @@ export class ThreadArchives {
   /** The keys of the account's archived cloud Threads' Sessions, as its list said them last. */
   private accountKeys: ReadonlySet<string> = new Set()
   private held: HeldArchives | undefined
+  /**
+   * The look at `data_version` each ask makes, prepared once: asked for every conversation on every batch, compiling it
+   * at each ask made `read` the busiest function of the archive (3.9 s of a 10-Fin load run's host thread).
+   */
+  private readonly version: StatementSync
+  /**
+   * Whether `held` was checked against `data_version` in this stretch of synchronous work: a walk of every Fin's
+   * questions asks about each conversation many times in one go (~2 million asks in a 10-Fin load run), and no other
+   * connection's commit can be told apart from one a moment later until the walk yields.
+   */
+  private checked = false
   constructor(path: string) {
     this.db = new DatabaseSync(path)
     this.db.exec(`PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; CREATE TABLE IF NOT EXISTS archives (key TEXT PRIMARY KEY); CREATE TABLE IF NOT EXISTS receipts (id TEXT PRIMARY KEY, digest TEXT NOT NULL); CREATE TABLE IF NOT EXISTS revision (id INTEGER PRIMARY KEY CHECK (id=1), value INTEGER NOT NULL); INSERT OR IGNORE INTO revision VALUES (1,0);
       CREATE TABLE IF NOT EXISTS account_archives (account TEXT NOT NULL, key TEXT NOT NULL, PRIMARY KEY (account, key));
       CREATE TABLE IF NOT EXISTS account_heard (id INTEGER PRIMARY KEY CHECK (id=1), account TEXT NOT NULL)`)
+    this.version = this.db.prepare("PRAGMA data_version")
     const heard = this.db.prepare("SELECT account FROM account_heard WHERE id=1").get()
     if (heard) {
       this.accountId = AccountRow.parse(heard).account
@@ -43,7 +55,12 @@ export class ThreadArchives {
   }
   /** What the store holds, read again only after a write here or another connection's commit. */
   private read(): HeldArchives {
-    const version = DataVersionRow.parse(this.db.prepare("PRAGMA data_version").get()).data_version
+    if (this.checked && this.held) return this.held
+    if (!this.checked) {
+      this.checked = true
+      queueMicrotask(() => { this.checked = false })
+    }
+    const version = DataVersionRow.parse(this.version.get()).data_version
     if (this.held?.version === version) return this.held
     const revision = RevisionRow.parse(this.db.prepare("SELECT value FROM revision WHERE id=1").get()).value
     const own = this.db.prepare("SELECT key FROM archives ORDER BY key").all().map((row) => KeyRow.parse(row).key)

@@ -18,6 +18,7 @@ const BUDGET = { receiptP95Ms: 250, repeatP95Ms: 50 }
 
 const root = mkdtempSync(join(tmpdir(), "mako-orch-spawn-"))
 const world = new AgentsWorld({
+    versionPerTurn: true,
   root,
   script: async (turn) => {
     if (turn.text.startsWith(FROM_AGENTS) || !turn.text.includes("You're fin:")) return "ok"
