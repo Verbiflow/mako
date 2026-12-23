@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
-import { JsonObjectSchema, JsonValueSchema, jsonStoreAccess, unknownFields, type JsonObject } from "@mako/sessions/store-format"
+import { JsonObjectSchema, JsonValueSchema, jsonStoreAccess, unknownFields, type JsonObject, type JsonValue } from "@mako/sessions/store-format"
 import { publishFile } from "../base/published-files.js"
 import type { CliListingStore, KeptListing } from "./mcp-cli-cache.js"
 
@@ -34,6 +34,8 @@ function keptEntry(entry: z.infer<typeof EntrySchema> | undefined): KeptListing<
   if (!entry?.declared || entry.declared.stamp !== entry.stamp) return undefined
   return { stamp: entry.stamp, listedAt: entry.listedAt, listing: { listing: entry.listing, user: entry.declared.user, workspace: entry.declared.workspace } }
 }
+/** When an entry this build can't use was listed, which says how long it stays among the newest. */
+const ListedAtSchema = z.lazy(() => z.object({ listedAt: z.number() }))
 const FileSchema = z.lazy(() => z.object({ listings: JsonObjectSchema }))
 
 /** Where a user root (`HostEnvironment.userRoot`) keeps its harnesses' MCP listings, one file for every host on it. */
@@ -80,26 +82,35 @@ export function mcpListingStore(path: string): CliListingStore<CliListing> {
       // A newer Mako's format is its to rewrite.
       if (raw.access !== "write") return
       const listings = new Map<string, KeptListing<CliListing>>()
-      const unread: JsonObject = {}
+      /** Entries this build can't use (an older build's), written back as found while they are among the newest. */
+      const unread = new Map<string, { value: JsonValue; listedAt: number }>()
       // Another host on this root saved since this one loaded: its listings stay, the newer of two for one key.
       for (const [key, value] of Object.entries(raw.listings)) {
         const entry = keptEntry(EntrySchema.safeParse(value).data)
         if (entry) listings.set(key, entry)
-        else unread[key] = value
+        else unread.set(key, { value, listedAt: ListedAtSchema.safeParse(value).data?.listedAt ?? 0 })
       }
       for (const [key, entry] of kept) {
         const other = listings.get(key)
-        if (entry.listing.listing.length <= LISTING_BYTES && (!other || other.listedAt <= entry.listedAt)) listings.set(key, entry)
+        if (entry.listing.listing.length <= LISTING_BYTES && (!other || other.listedAt <= entry.listedAt)) {
+          listings.set(key, entry)
+          unread.delete(key)
+        }
       }
-      const newest = [...listings].sort(([, left], [, right]) => right.listedAt - left.listedAt).slice(0, KEPT)
-      const written: JsonObject = { ...unread }
-      for (const [key, entry] of newest)
-        written[key] = {
-          ...unknownFields(raw.listings[key], ENTRY_FIELDS),
-          stamp: entry.stamp,
-          listing: entry.listing.listing,
-          listedAt: entry.listedAt,
-          declared: { stamp: entry.stamp, user: entry.listing.user, workspace: entry.listing.workspace },
+      // What this build can't read counts against `KEPT` too: kept outside it, an older build's entries were carried
+      // into every save for good (63 of 127 entries, 525 KB of a 1.2 MB file, two weeks after that build was gone).
+      const newest = [
+        ...[...listings].map(([key, entry]) => ({ key, listedAt: entry.listedAt, entry })),
+        ...[...unread].map(([key, { value, listedAt }]) => ({ key, listedAt, value })),
+      ].sort((left, right) => right.listedAt - left.listedAt).slice(0, KEPT)
+      const written: JsonObject = {}
+      for (const chosen of newest)
+        written[chosen.key] = "value" in chosen ? chosen.value : {
+          ...unknownFields(raw.listings[chosen.key], ENTRY_FIELDS),
+          stamp: chosen.entry.stamp,
+          listing: chosen.entry.listing.listing,
+          listedAt: chosen.entry.listedAt,
+          declared: { stamp: chosen.entry.stamp, user: chosen.entry.listing.user, workspace: chosen.entry.listing.workspace },
         }
       await publishFile(path, JSON.stringify({ ...raw.rest, version: FORMAT, listings: written }), { mode: 0o600, dirMode: 0o700 })
     },

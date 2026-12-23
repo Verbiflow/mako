@@ -6,7 +6,7 @@ import { hostCorrelation } from "../base/host-client.js"
 import { OperationLog } from "./operation-log.js"
 import { askPacked, type HistoryBases, historyKey, openPacked } from "./history-packing.js"
 
-const HistoryCallSchema = z.tuple([z.string(), LiveHistoryReadSchema])
+const HistoryCallSchema = z.lazy(() => z.tuple([z.string(), LiveHistoryReadSchema]))
 
 export type { GatewayHostCalls, GatewayHostCallsOptions }
 

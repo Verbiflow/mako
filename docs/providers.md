@@ -2972,7 +2972,9 @@ per record (`RECORD_INDEXES`, one number a page and what `opensTurn` reads of
 its last prompt, with the view it was counted from: counted on only where an
 append extends that view, again after a rewrite, `extendsView`),
 so a later search parses its window and two pages more; the cache of records read
-whole keeps none past `OPENED_RECORD_CHARS`. At most `SEARCH_CHARS`
+whole keeps none past `OPENED_RECORD_CHARS`, and none no call read for three minutes
+(`OPENED_IDLE_MS`, `test-history-opened-idle.ts`): kept for the host's life, four read once
+held up to 256M characters, about 400 MB of heap. At most `SEARCH_CHARS`
 (4M characters) a call, newest turns first and whole, numbered as `read`
 numbers them (`ColdJournal.turnOpeners`); what it left is named as a `turns`
 range that reaches it. It gives way to the host every 64 turns and between

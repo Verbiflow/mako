@@ -378,25 +378,23 @@ export function listedThreadTitles(state: AcpState): ReadonlyMap<string, string>
 
 const threadIndexes = new WeakMap<Conversations, Map<string, Set<string>>>()
 
+/** The index key a Thread's file is found by. A path never holds a NUL, so no two keys collide. */
+const pathKey = (path: string) => `path\0${path}`
+/** The index key a provider's own session id is found by. */
+const nativeKey = (provider: string, nativeId: string) => `native\0${provider}\0${nativeId}`
+
 function lookupKeys(conversation: AcpConversation): string[] {
   const keys = new Set<string>()
   for (const path of [
     conversation.threadPath,
     ...(conversation.nativePaths ?? []),
   ])
-    if (path) keys.add(JSON.stringify(["path", path]))
+    if (path) keys.add(pathKey(path))
   if (conversation.kind === "live" && conversation.session.nativeId)
-    keys.add(
-      JSON.stringify([
-        "native",
-        conversation.session.harness,
-        conversation.session.nativeId,
-      ])
-    )
+    keys.add(nativeKey(conversation.session.harness, conversation.session.nativeId))
   for (const binding of conversation.control?.bindings ?? []) {
-    if (binding.path) keys.add(JSON.stringify(["path", binding.path]))
-    if (binding.nativeId)
-      keys.add(JSON.stringify(["native", binding.provider, binding.nativeId]))
+    if (binding.path) keys.add(pathKey(binding.path))
+    if (binding.nativeId) keys.add(nativeKey(binding.provider, binding.nativeId))
   }
   return [...keys]
 }
@@ -449,14 +447,12 @@ export function acpForThread(
   const { path } = ref
   const identity = "nativeId" in ref ? ref : undefined
   const index = threadIndex(state.conversations)
-  const candidates = new Set([
-    ...(index.get(JSON.stringify(["path", path])) ?? []),
-    ...(identity
-      ? (index.get(
-          JSON.stringify(["native", identity.harness, identity.nativeId])
-        ) ?? [])
-      : []),
-  ])
+  // The rail asks this of every Thread it lists on each change, and most have no conversation: those answer from two
+  // lookups, with nothing built.
+  const byPath = index.get(pathKey(path))
+  const byNative = identity?.nativeId ? index.get(nativeKey(identity.harness, identity.nativeId)) : undefined
+  if (!byPath && !byNative) return null
+  const candidates = byPath && byNative ? new Set([...byPath, ...byNative]) : (byPath ?? byNative)!
   const ordered =
     candidates.size > 1
       ? Object.keys(state.conversations).filter((id) => candidates.has(id))

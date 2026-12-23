@@ -432,7 +432,9 @@ try {
   assert.ok(describe("pull_request_open").description!.endsWith(PULL_REQUEST_WRITING), "the agent writes by the shared rules")
   assert.match(describe("pull_request_open").description!, /instead of `gh pr create`/)
   assert.equal(describe("pull_request_status").annotations?.readOnlyHint, true)
-  assert.equal(describe("pull_request_merge").annotations?.destructiveHint, true)
+  // Destructive is what MCP reads when a tool leaves destructiveHint out, so the listing says it by leaving it out.
+  assert.equal(describe("pull_request_merge").annotations?.destructiveHint, undefined, "merging is listed destructive, MCP's default")
+  assert.equal(describe("pull_request_merge").annotations?.readOnlyHint, undefined, "and not read-only")
   assert.match(agent.getInstructions() ?? "", /^- pull request: .*pull_request_\*/m, "the server says what the family is for")
   const text = (result: Awaited<ReturnType<typeof agent.callTool>>) => z.array(z.object({ text: z.string() })).parse(result.content)[0]!.text
   const read = parseYaml(text(await agent.callTool({ name: "pull_request_status", arguments: {} })))

@@ -393,7 +393,7 @@ export function openAgentTools({ late, live, projectVariables, config, fixtureDe
     gate: late.agentAsks,
     apexOf: (id) => {
       const thread = threads.store?.journalPlacement(id)?.thread
-      return thread ? late.conversations?.apexes?.list().find((apex) => apex.thread === thread) : undefined
+      return thread ? late.conversations?.apexes?.entries().find((apex) => apex.thread === thread) : undefined
     },
     guard: proseGuard,
   })

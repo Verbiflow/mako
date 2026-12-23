@@ -27,6 +27,9 @@ import { decoders } from "./native-decoding"
 import { timing, type Work } from "./performance-measure"
 import { allowedRegression, committed, concluded, ROUNDS, script, settle, type Measurer, type Suspect } from "./perf-reference"
 import type { Entry } from "@mako/sessions/entries"
+import { StreamCuts } from "../src/lib/streaming-markdown"
+import { answerGrew } from "../src/lib/stream-pace"
+import type { Exchange } from "../src/lib/exchanges"
 
 const BUDGETS = join(import.meta.dirname, "performance-budgets.json")
 const ALLOWED_REGRESSION = allowedRegression()
@@ -60,6 +63,27 @@ const observations: UsageObservation[] = Array.from({ length: 20_000 }, (_, inde
       : { kind: "window", size: 200_000 })
 const toolCalls = decoders().flatMap((source) =>
   declaredToolNames(source.provider).map((name) => ({ harness: source.provider, name, input: "{\"path\":\"/a/b.ts\",\"command\":\"npm test\"}" })))
+
+/** A long reply as an agent writes one: 200,000 characters of paragraphs, a fence, a list and a table now and then. */
+const reply = (() => {
+  const paragraph = (n: number) => `Paragraph ${n} says what was found and why it matters, in plain words that run on for a few lines. `.repeat(3) + "\n\n"
+  const fence = "```ts\n" + Array.from({ length: 24 }, (_, line) => `export const value${line} = compute(${line})`).join("\n") + "\n```\n\n"
+  const list = Array.from({ length: 6 }, (_, item) => `- item ${item} with a few words`).join("\n") + "\n\n"
+  const table = "| File | Lines |\n| --- | --- |\n" + Array.from({ length: 12 }, (_, row) => `| src/f-${row}.ts | ${row} |`).join("\n") + "\n\n"
+  let text = ""
+  for (let n = 0; text.length < 200_000; n++) text += paragraph(n) + (n % 5 === 0 ? fence : "") + (n % 7 === 0 ? list : "") + (n % 11 === 0 ? table : "")
+  return text
+})()
+/** The same reply as the window holds it while it streams: grown 30 characters a batch, never one flat string. */
+const grown = (() => {
+  const texts: string[] = []
+  let text = reply.slice(0, 150_000)
+  for (let at = 150_000; at < 156_000; at += 30) texts.push(text += reply.slice(at, at + 30))
+  return texts
+})()
+const prompt = { id: "p", role: "user" as const, blocks: [{ type: "text" as const, text: "Explain it" }] }
+const earlierTurns: Exchange[] = Array.from({ length: 300 }, (_, index) => ({ id: `e${index}`, prompt, response: [], system: [] }))
+const turnsOf = (text: string): Exchange[] => [...earlierTurns, { id: "now", prompt, system: [], response: [{ id: "a", role: "assistant", blocks: [{ type: "text", text }] }] }]
 
 /** A tree's budgets measured in a run of its own, each read from the line it prints; an older tree prints them the same way, whatever it then concludes. */
 const budgetRuns = async (_reference: string, _keys: string[], scratch: string): Promise<Measurer> => {
@@ -109,6 +133,30 @@ const budgets = {
     let blocks: Entry[] = []
     for (const update of text) blocks = reduceLiveUpdates(blocks, [update])
     return blocks.length
+  },
+  /**
+   * A 200,000-character reply painted every 400 characters as it streams: what to draw and where its parse may be cut
+   * (`StreamCuts`). Read whole on every paint, it cost 67 times this, 1.8 ms a paint at its end.
+   */
+  "renderer cuts a streamed answer at each paint": () => {
+    const cuts = new StreamCuts()
+    let pieces = 0
+    for (let at = 400; at <= reply.length; at += 400) pieces += cuts.pieces(cuts.drawn(reply.slice(0, at))).length
+    return pieces
+  },
+  /**
+   * The transcript asking, for each of 200 batches of a 150 KB reply, whether only the answer grew since the turn was
+   * drawn (`answerGrew`), as its pacer does on every batch. `startsWith` took about four times this.
+   */
+  "transcript checks a streamed answer grew": () => {
+    let grew = 0
+    let drawn = turnsOf(grown[0]!)
+    for (const [index, text] of grown.entries()) {
+      const now = turnsOf(text)
+      if (answerGrew(drawn, now)) grew++
+      if (index % 20 === 0) drawn = now
+    }
+    return grew
   },
   "usage folds 20,000 observations x10": () => {
     let changed = 0

@@ -453,9 +453,6 @@ const STATUS_WORDS = { 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 
  * gateway and here alike.
  */
 export interface DirectSink {
-  /** A replay tail can outlive the last reader. Only an attached reader holds a provider. */
-  viewing?(conversation: string): boolean
-  onWatchChange?(listener: (conversation: string) => void): () => void
   watches(conversation: string): boolean
   /**
    * `compact`: the update in the compact live form, where it has one; `rostered`, in the rosters' form, where its roster
@@ -493,16 +490,6 @@ export class DirectWatchers<W> implements DirectSink {
   readonly #deliver: (watcher: W, frame: GatewayClientFrame, ephemeral?: boolean) => void
   readonly #formOf: (watcher: W) => WindowLiveForm
   #updates = 0
-  #changed?: (conversation: string) => void
-
-  onWatchChange(listener: (conversation: string) => void): () => void {
-    this.#changed = listener
-    for (const id of this.#watched.keys()) if (this.viewing(id)) listener(id)
-    return () => {
-      this.#changed = undefined
-      for (const id of this.#watched.keys()) if (this.viewing(id)) listener(id)
-    }
-  }
 
   /** `deliver`: where each watcher's frames go, and whether it's passing state. `formOf`: the live form a watcher reads. */
   constructor(runtimeId: string, deliver: (watcher: W, frame: GatewayClientFrame, ephemeral?: boolean) => void, formOf: (watcher: W) => WindowLiveForm, now: () => number = Date.now) {
@@ -514,10 +501,6 @@ export class DirectWatchers<W> implements DirectSink {
 
   readings() {
     return { watched: this.#watched.size, updates: this.#updates }
-  }
-
-  viewing(conversation: string): boolean {
-    return Boolean(this.#watched.get(conversation)?.watchers.size)
   }
 
   watches(conversation: string): boolean {
@@ -534,9 +517,7 @@ export class DirectWatchers<W> implements DirectSink {
     }
     clearTimeout(watched.linger)
     watched.linger = undefined
-    const first = !watched.watchers.size
     watched.watchers.add(watcher)
-    if (first) this.#changed?.(conversation)
     const stream = sessionStream(this.#runtimeId, conversation)
     const at = new Date(this.#now()).toISOString()
     const reads = this.#formOf(watcher)
@@ -549,7 +530,6 @@ export class DirectWatchers<W> implements DirectSink {
   unwatch(conversation: string, watcher: W): void {
     const watched = this.#watched.get(conversation)
     if (!watched?.watchers.delete(watcher) || watched.watchers.size) return
-    this.#changed?.(conversation)
     watched.linger = setTimeout(() => {
       if (this.#watched.get(conversation) === watched && !watched.watchers.size) this.#watched.delete(conversation)
     }, LINGER_MS)
@@ -582,7 +562,6 @@ export class DirectWatchers<W> implements DirectSink {
     for (const [id, watched] of this.#watched) {
       clearTimeout(watched.linger)
       this.#watched.delete(id)
-      if (watched.watchers.size) this.#changed?.(id)
     }
   }
 }
