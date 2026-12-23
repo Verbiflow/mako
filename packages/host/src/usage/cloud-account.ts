@@ -58,7 +58,6 @@ import { z } from "zod"
 import { ArtifactSchema, BORROW_PATHS, PROJECTLESS_READER, BorrowAnswerSchema, GrantSchema, type Artifact, LeaseEventSchema, LeaseSchema, SourceAnswerSchema, SourceAskSchema, type BorrowAnswer, type Grant, type Lease, type Progress, type SourceAnswer, type Stream } from "@mako/protocol/borrow"
 import type { BorrowSnapshot } from "../contracts/setup.js"
 import {
-  DIRECT_LIVE_FORM,
   LIVE_FORM,
   clientEndpointPath,
   type ClientSessionOverSockets,
@@ -149,7 +148,7 @@ import { accountEventClock, type AccountEventClock, type AccountEventCursors, ty
 import { RequestTraces } from "./request-trace.js"
 import { CloudLink, PING_MS, QUIET_HOLD_MS, type CloudLinkAttachment, type CloudLinkEnding, type CloudLinkOptions, type CloudLinkState } from "./cloud-link.js"
 import { localWords } from "@mako/protocol/computer-words"
-import { directRoutedSession, type DirectRoute, type DirectRoutedSession, type DirectRouteState } from "@mako/protocol/direct-routes"
+import { DIRECT_LIVE_FORM, directRoutedSession, type DirectRoute, type DirectRoutedSession, type DirectRouteState } from "@mako/protocol/direct-routes"
 import { Agent as HttpsAgent } from "node:https"
 import type WebSocketClient from "ws"
 import { askDirectRoutes } from "../contracts/direct-routes.js"
