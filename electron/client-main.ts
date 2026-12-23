@@ -20,7 +20,7 @@ import type { CheckoutBuilder } from "./windows-checkout.js"
 import { defaultProfile, CHECKOUT_PRODUCTION, desktopLaunch, installedDesktop, menuRecovery, needsLoginItem, restartArgs, SIGN_IN, windowsTaskbar, type DesktopDisconnect } from "./desktop-launch.js"
 import { elapsedMs, endHungHost, holdsAny, HostReconnect, later, shareAttachment } from "./host-reconnect.js"
 import { invokeRuntime, invokeRuntimeEncoded, invokeRuntimePreview, invokeRuntimeVideo, probeRuntime, requestPreviewFrame, runtimeFile, settleRuntime, subscribeRuntime } from "@mako/host/transport/connection"
-import { decodeRuntimeValue, encodeRuntimeValue } from "@mako/host/contracts/runtime-value"
+import { decodeRuntimeValue, encodeRuntimeValue, isVideoRead } from "@mako/host/contracts/runtime-value"
 import { previewFramesSocket, runtimeEventRouting } from "@mako/host/contracts/runtime"
 import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
@@ -1060,8 +1060,8 @@ async function serveWindows() {
         const [stream, key, after] = own.of(channel).parse(raw)
         return requestPreviewFrame(frames, stream, key, after).catch(() => "ended" as const)
       }
-      if (channel === "mako:control-video")
-        return invokeWithRecovery(channel, () => invokeRuntimeVideo(runtime.socket, client.id, raw), client.link)
+      if (isVideoRead(channel))
+        return invokeWithRecovery(channel, () => invokeRuntimeVideo(runtime.socket, client.id, channel, raw), client.link)
       const correlationId = randomUUID()
       const early = channel === "mako:boot" ? takeEarlyBoot(client) : undefined
       const encoded = (early && await early.catch(() => undefined)) ?? await invokeWithRecovery(channel, (attempt) => invokeRuntimeEncoded(runtime.socket, client.id, channel, raw, attempt, { history: true, correlationId }), client.link).catch(interruptedAnswer)

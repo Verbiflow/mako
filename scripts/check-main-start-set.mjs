@@ -64,8 +64,10 @@ for (const file of kept)
  * brought the store and `@mako/protocol/borrow` (the grants and leases it seals records to, with its records) into the
  * start, 125 KB main never ran; those errors and a key's id are `secret-basics.ts` now, and the data key loads the store
  * with import() at a rotation (main had reached 918,016 bytes, past 917,000, with a command's awake limit).
+ * 795,000: a device's own screen watched over its direct route (`watchRuntime`, `RuntimeMediaHandler`) in the protocol's
+ * session, and `mako:screen-view-read` beside `mako:control-video` as a call whose answer crosses as bytes (`VIDEO_READS`).
  */
-const BUDGET = { files: 125, bytes: 794_000 }
+const BUDGET = { files: 125, bytes: 795_000 }
 const bytes = [...parent.keys()].reduce((total, file) => total + (inputs[file]?.bytes ?? 0), 0)
 const over = parent.size > BUDGET.files || bytes > BUDGET.bytes
 if (over)

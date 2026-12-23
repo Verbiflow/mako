@@ -7,7 +7,7 @@ import { networkInterfaces, type NetworkInterfaceInfo } from "node:os"
 import { join } from "node:path"
 import { z } from "zod"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
-import { PING, PONG, subprotocols, type Operation, type Reply } from "@mako/protocol"
+import { PING, PONG, subprotocols, type Operation, type Reply, type RuntimeMediaHandler } from "@mako/protocol"
 import { CONNECTION_KEYS_PATH, CONNECTION_TOKEN_LONGEST_MS, ConnectionKeysSchema, ConnectionTokenError, connectionTokenClaims, verifyConnectionToken, type ConnectionKey, type ConnectionPrincipal } from "@mako/protocol/connection-token"
 import type { DirectRoute, DirectRoutes } from "@mako/protocol/direct-routes"
 import { errorMessage } from "../base/error-message.js"
@@ -214,6 +214,8 @@ export type DirectRoutesHostOptions = {
   handle(operation: Operation): Promise<Reply>
   /** The host's Session publisher, told where direct watchers are. */
   sink?(sink: DirectSink | undefined): void
+  /** The device's own live streams (its screen), which only a direct connection watches. */
+  media?: RuntimeMediaHandler
   /** The ports this device's Threads share with the account's other devices, and how one is reached (`DirectServer`). */
   ports?: DirectServerOptions["ports"]
   tailscale?: TailscaleRun
@@ -277,6 +279,7 @@ export class DirectRoutesHost {
       verify: async (token) => this.#keys.verify(token, connectionTokenClaims((await this.#options.ownToken().catch(() => undefined)) ?? "")?.iss),
       removed: (deviceId) => (this.#removed.get(deviceId) ?? 0) > Date.now(),
       handle: (operation) => this.#options.handle(operation),
+      ...(this.#options.media && { media: this.#options.media }),
       ...(this.#options.ports && { ports: this.#options.ports }),
     })
     this.#server = server

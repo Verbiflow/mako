@@ -75,7 +75,7 @@ Live [device connections](device-network.md) and provider resume need separate c
 | Local Control (`mako-control`) | Unix socket | Unix socket | `mako-control.cmd`, proven pipes, a relay to the task's worker | `prove.mjs`, the installer smoke |
 | Computer use | cua-driver (AX) | cua-driver (AT-SPI, X11) | cua-driver for Windows (UI Automation), shipped beside `Mako.exe`, proving itself to the host | `windows-control.yml`, the installer smoke |
 | Browser control | Yes | Yes | Chrome and Edge: discovery, native host, tab video | `windows-browser.yml` |
-| Window and display video | ScreenCaptureKit | PipeWire or X11 | Windows Graphics Capture into Media Foundation H.264 (`mako-video.exe`); no FFmpeg | `windows-video.yml`, the installer smoke |
+| Window and display video | ScreenCaptureKit | PipeWire or X11 | Windows Graphics Capture into AMF H.264 on an AMD GPU, else Media Foundation (`mako-video.exe`); no FFmpeg | `windows-video.yml`, the installer smoke |
 | The desktop app | Yes | Yes | Yes: per-user installer, login item, `mako:` links, updates feed | `windows-release.yml`'s smoke, which also drives the window |
 | Arm64 | Apple silicon | x64 and arm64 hosts | Not built by CI | Nothing: GitHub's hosted Windows runners used here are x64 |
 

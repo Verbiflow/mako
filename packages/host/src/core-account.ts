@@ -19,7 +19,7 @@ import { memoryPressure } from "./base/machine-load.js"
 import { onMac } from "./base/platform.js"
 import type { HostEvent } from "./contracts/host-events-boot.js"
 import type { Control } from "./control/index.js"
-import { controlVideoMedia } from "./control/load.js"
+import { controlVideoMedia, servedScreens } from "./control/load.js"
 import { FinCapacity, FinCostModel, FinCostSampler, BuildLane, MemoryHold, buildBytes, treeBytes, memoryKept, MacCapacity, finSlots, sleepWatchHelper, SessionPublisher } from "./conversations/index.js"
 import { retireLegacyMcpServers, type LegacyMcpOutcome, SkillAccount, RulesAccount, accountRulesRoot, McpListAccount, followedServers } from "./tools/index.js"
 import { localWords } from "@mako/protocol/computer-words"
@@ -394,6 +394,8 @@ export async function openAccount({ config, machineLink, accountProject, late, p
     watched: shell.subscribed,
     // A phone or another Mac watching a preview here gets live video of it, as a cloud machine's clients do.
     media: controlVideoMedia(() => control.current()?.previews),
+    // Another of the person's desktops watching this one's screen, and sending it pointer and keys (`ScreenViews`).
+    ...(config.machineAgentFd === undefined && !fixtureDesk && { screenViews: servedScreens({ trust: () => deviceTrust?.trust }) }),
     waitingForAccount: () => late.cloudConversations?.waitingForAccount() === true || late.awayNotes?.any() === true,
     finLimitsChanged: announceFinDefaults,
     projectReadChanged: () => late.projectSync?.recent.signerChanged(),

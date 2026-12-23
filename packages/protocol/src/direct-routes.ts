@@ -1,5 +1,6 @@
 import { z } from "zod"
-import type { Operation, Reply } from "./envelope.js"
+import { problem, type Operation, type Problem, type Reply } from "./envelope.js"
+import type { MediaWatch } from "./media.js"
 import type { Subscribe } from "./events.js"
 import { LinkClosedError, type Subscription } from "./gateway.js"
 import { PING, PONG } from "./heartbeat.js"
@@ -18,9 +19,11 @@ import {
  * Direct routes: a client on the same network as a device talks to the device's host straight, rather than through the
  * gateway, and goes back to the gateway the moment it can't.
  *
- * What goes direct is a device's runtime connection (`/v1/runtimes/<runtime>/clients`): its host calls and the live
- * streams of the conversations it runs (`session:<runtime>:<conversation>`). The account's own stream, its REST API,
- * previews, files and media watches stay on the gateway, which is the only place that knows the account.
+ * What goes direct is a device's runtime connection (`/v1/runtimes/<runtime>/clients`): its host calls, the live
+ * streams of the conversations it runs (`session:<runtime>:<conversation>`) and the media watches of the device itself
+ * (`watchRuntime`, a screen another desktop views), which only a direct route carries for now. The account's own
+ * stream, its REST API, previews, files and a Thread's media watches stay on the gateway, which is the only place that
+ * knows the account.
  *
  * - **Learning.** A client asks the device, through the gateway, how else it's reached (`DirectRoutesSchema`): a route
  *   on its local network (`lan`, its own self-signed certificate, which the asker trusts alone) and one on the person's
@@ -171,6 +174,11 @@ type Device = {
   failures: number
   routed: Map<string, Routed>
   closed: boolean
+  /**
+   * Its own media was asked for, which only a direct route carries: any route that answers is taken, however the
+   * gateway compares, and kept while one of its watches is open. Cleared when the last watch closes.
+   */
+  media: { asked: boolean; open: number }
 }
 
 function fitsDirect(operation: Operation): boolean {
@@ -274,7 +282,7 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     const gatewayMs = gateway.discoveryRtt?.(device.runtimeId)
     if (directMs !== undefined) {
       device.pending = undefined
-      if (said?.runtimeId === device.runtimeId && gatewayMs !== undefined && faster(gatewayMs, directMs)) select(device)
+      if (said?.runtimeId === device.runtimeId && gatewayMs !== undefined && faster(gatewayMs, directMs) && !device.media.asked) select(device)
       return
     }
     const routes = (said?.runtimeId === device.runtimeId ? said.routes : []).filter((route) => eligible(route) && options.usable(route))
@@ -285,7 +293,8 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
       if (route && !order.some((other) => other.url === route.url)) order.push(route)
     }
     const active = new Set<Probe>()
-    let incumbent = gatewayMs
+    // Calls take a direct route only where it's faster; a device's own media has no other way.
+    let incumbent = device.media.asked ? undefined : gatewayMs
     let answered = false
     const next = () => {
       if (pending.signal.aborted) return
@@ -396,7 +405,7 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
   const deviceOf = (runtimeId: string, removed = false): Device => {
     let device = devices.get(runtimeId)
     if (device) return device
-    device = { runtimeId, state: { via: "gateway", why: "asking", failures: 0 }, timer: undefined, failures: 0, routed: new Map(), closed: false }
+    device = { runtimeId, state: { via: "gateway", why: "asking", failures: 0 }, timer: undefined, failures: 0, routed: new Map(), closed: false, media: { asked: false, open: 0 } }
     devices.set(runtimeId, device)
     if (!removed) void reach(device)
     return device
@@ -447,6 +456,45 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
       }
     },
     watch: (request) => gateway.watch(request),
+    watchRuntime(request) {
+      const device = deviceOf(request.runtimeId)
+      const direct = device.session
+      device.media.asked = true
+      // The gateway relays media only for a Thread's runtime, so a device's own stream needs its direct route. One the
+      // gateway outran, or one not heard of when last asked, is looked for again now, to be taken whatever its speed; one
+      // that didn't answer is tried on its schedule.
+      if (!direct?.watchRuntime) {
+        if (device.state.via === "gateway" && (device.state.why === "preferred" || device.state.why === "none")) void reach(device)
+        return endedWatch(problem("unavailable", "This device isn't reachable directly from here yet", crypto.randomUUID(), "not-applied", { status: 503 }))
+      }
+      direct.users += 1
+      device.media.open += 1
+      const inner: MediaWatch = direct.watchRuntime(request)
+      let held = true
+      const letGo = () => {
+        if (!held) return
+        held = false
+        device.media.open -= 1
+        if (!device.media.open) device.media.asked = false
+        release(device, direct)
+      }
+      return {
+        async next(timeoutMs) {
+          const delivery = await inner.next(timeoutMs).catch((error: Error) => {
+            letGo()
+            throw error
+          })
+          if (delivery.kind === "ended") letGo()
+          return delivery
+        },
+        update: (asked) => inner.update(asked),
+        ack: (received) => inner.ack(received),
+        close: () => {
+          inner.close()
+          letGo()
+        },
+      }
+    },
     ssh: (request) => gateway.ssh(request),
     probe(stream, answerMs) {
       const conversation = streamConversation(stream)
@@ -488,6 +536,23 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
 }
 
 /** Only a pong on the authenticated socket qualifies. Its deadline includes waiting for open() itself. */
+/** A watch that ends before it starts, saying why. */
+function endedWatch(why: Problem): MediaWatch {
+  let told = false
+  return {
+    async next() {
+      if (told) throw new LinkClosedError()
+      told = true
+      return { kind: "ended", problem: why }
+    },
+    update() {},
+    ack() {},
+    close() {
+      told = true
+    },
+  }
+}
+
 async function probe(
   attempt: Probe,
   runtimeId: string,
