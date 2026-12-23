@@ -409,7 +409,6 @@ export async function openCoreConversations({ late, workspaces, controlSessions,
     workMoved: (id) => late.sessions?.conversationMoved(id),
     movePending,
     toolsListed: (id) => late.agentServers?.listed(id),
-    watchedElsewhere: id => sessions.watching(id),
     workspaceBusy: (id, cwd) => {
       const thread = threads.store?.journalPlacement(id)?.thread
       return Boolean((thread && movesUnderWay.of(thread)) || movePending(id) !== undefined || workspaces.refresh.running(cwd))

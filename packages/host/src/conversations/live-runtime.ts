@@ -400,8 +400,6 @@ export function launchAccount(resident: Resident, harness: string): () => string
   }
 }
 export interface Dependencies {
-  /** A live stream on another device. Reading the saved history alone never holds a process. */
-  watchedElsewhere?(id: string): boolean
   /** Other work sharing this provider's checkout or machine. */
   workspaceBusy?(id: string, cwd: string): boolean
   /** The person's variables' values this host holds: hidden in every update a conversation takes (`LiveEvents.take`). */

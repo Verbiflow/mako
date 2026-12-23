@@ -1053,21 +1053,19 @@ async function idleRaces(): Promise<void> {
   const starts: { id: string; resume?: string }[] = []
   const link = await createFakeGateway().connectRuntime()
   const direct = new DirectWatchers<string>("d-" + randomUUID(), () => {}, () => 1)
-  const publisher = new SessionPublisher({ rows: () => [], watchChanged: key => live.idleChanged(key) })
+  const publisher = new SessionPublisher({ rows: () => [] })
   publisher.linked({ link, served: { version: 28, live: () => true, sessions: () => true, ephemeral: () => true } })
   publisher.direct(direct)
   let busy = false
   let limit = 2
   let reads = 0
   let checkpoint: Promise<string | undefined> | undefined
-  let onFlush: (() => void) | undefined
   let turns = 0
   const driver = restingDriver(() => live, folder, closed, starts)
   const prompt = driver.prompt
   driver.prompt = (...args) => { turns++; return prompt(...args) }
   const live = new LiveConversations({
-    appPath: folder, root: join(folder, "journals"), driver: () => driver, history: async () => null, emit: () => onFlush?.(),
-    watchedElsewhere: key => publisher.watching(key),
+    appPath: folder, root: join(folder, "journals"), driver: () => driver, history: async () => null, emit: () => {},
     workspaceBusy: () => busy, warmLimit: () => limit,
     checkpoint: async () => { reads++; return checkpoint ?? "current" },
     resumeVerdict: async () => ({ kind: "resumable", record: "same" }),
@@ -1089,26 +1087,20 @@ async function idleRaces(): Promise<void> {
   }
   try {
     await seeded(live, folder, id)
-    await race(() => publisher.watch(link, [id]))
-    publisher.watch(link, [])
-    onFlush = () => publisher.watch(link, [id])
-    checkpoint = Promise.resolve("on flush")
-    assert.equal(live.hibernateIfIdle(id), true)
-    await new Promise<void>(resolve => setImmediate(resolve))
-    onFlush = undefined
-    assert.equal(publisher.watching(id), true)
-    assert.deepEqual(closed, [], "the checkpoint notification itself brought a reader")
-    publisher.report(undefined)
-    assert.equal(live.warmProviders(), 1, "a lost link holds no stale reader")
+    // Another device following its stream holds nothing: a window that shows it focused says so itself, wherever it
+    // runs (the `watched` lease), and one that writes to it wakes it ahead. A desk left open elsewhere once kept an
+    // Apex's CLI, and a finished Fin's, up for hours.
+    publisher.watch(link, [id])
+    direct.watch(id, "peer", 0)
+    assert.equal(live.warmProviders(), 1, "a gateway subscription and a direct reader leave it warm, counted in the pool")
+    assert.equal(live.residency().entries.find(entry => entry.conversationId === id)?.hold, "idle")
     checkpoint = Promise.resolve(undefined)
     assert.equal(live.hibernateIfIdle(id), true)
     await new Promise<void>(resolve => setImmediate(resolve))
     assert.deepEqual(closed, [], "without a checkpoint nothing closes")
     checkpoint = undefined
-    await race(() => { direct.watch(id, "peer", 0) })
     direct.unwatch(id, "peer")
-    assert.equal(direct.watches(id), true, "the replay tail remains")
-    assert.equal(live.warmProviders(), 1, "a replay tail alone holds no provider")
+    publisher.watch(link, [])
     publisher.direct(undefined)
     await race(() => { busy = true })
     busy = false
@@ -1144,7 +1136,7 @@ async function idleRaces(): Promise<void> {
     await until("the next message", () => live.snapshot(id)?.requests.at(-1)?.status === "completed")
     assert.deepEqual(starts.map(start => start.resume), [undefined, id])
     assert.equal(turns, 3, "each message reached the same native session once")
-    console.log(`idle races: 6 mid-read holds, reentrant attach, missing checkpoint, draft release in ${(released - release).toFixed(2)} ms including submit, 100 empty pressure events with 0 checkpoint reads, 1 shared resume and turn in ${(performance.now() - wake).toFixed(2)} ms (fixture driver)`)
+    console.log(`idle races: 4 mid-read holds, readers elsewhere holding nothing, missing checkpoint, draft release in ${(released - release).toFixed(2)} ms including submit, 100 empty pressure events with 0 checkpoint reads, 1 shared resume and turn in ${(performance.now() - wake).toFixed(2)} ms (fixture driver)`)
   } finally {
     publisher.close()
     direct.close()

@@ -1156,6 +1156,11 @@ export class LiveConversations {
    * each message wakes it (`expect` while a digest waits out its window, or its own submit). Held for them, a lead's
    * CLI sat idle for hours outside the warm limit, fifteen at once on one Mac. Its conversation stays in memory for
    * them (`busy`), and a window that starts showing it wakes it ahead (`Agents.threadWatched`).
+   *
+   * Another device following its stream doesn't hold it either. A window that shows it focused says so wherever it
+   * runs (`mako:thread-watched` goes to the conversation's own host, the `watched` hold), and one that writes to it
+   * wakes it ahead (`mako:live-prewarm`). A subscription alone said neither: a desk left open on another device kept
+   * an Apex's CLI, and a finished Fin's, up for hours.
    */
   private idleHold(resident: Resident): ProviderHold | undefined {
     const { snapshot } = resident
@@ -1173,7 +1178,6 @@ export class LiveConversations {
     if (this.actions.blocks(resident)) return "action"
     if (latestPendingQuestion(conversationControl(resident), snapshot.requests)) return "waiting-on-person"
     if (snapshot.requests.some(request => request.status === "queued" || request.status === "uncertain" || holdOf(request)?.kind === "edit")) return "queued"
-    if (this.dependencies.watchedElsewhere?.(id)) return "watched-elsewhere"
     return undefined
   }
 
