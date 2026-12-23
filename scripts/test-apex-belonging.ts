@@ -5,7 +5,7 @@ import { join } from "node:path"
 import type { ReportedSession } from "@mako/protocol/thread-listing"
 import { apexWorkedAt, workedWords } from "@mako/host/contracts/apex-belonging"
 import type { RouteAnswer, RouteAsk } from "@mako/host/contracts/routing"
-import { ApexBelonging, belongingThreadsOf, filedByPerson, pointsAt, type BelongingThread } from "@mako/host/conversations/apex-belonging"
+import { ApexBelonging, KeptBelongingThreads, belongingThreadsOf, filedByPerson, pointsAt, type BelongingThread } from "@mako/host/conversations/apex-belonging"
 import { ApexRouter, type RouterModel } from "@mako/host/conversations/routing"
 
 /**
@@ -48,6 +48,19 @@ assert.equal(threads.find((each) => each.thread === TERMINAL)!.workedAt, NOW - 2
 assert.equal(threads.find((each) => each.thread === TERMINAL)!.capture, rows[1]!.capture!.path)
 const busy = belongingThreadsOf([{ ...rows[0]!, fins: [{ ...rows[0]!.fins![0]!, state: { kind: "working" } }] }], NOW)[0]!
 assert.equal(busy.workedAt, NOW, "a Fin at work: the Apex is being worked now")
+
+// Every Thread opened asks where it belongs: the list is read once for the host's list as it stands, again once it moves.
+const kept = new KeptBelongingThreads()
+let named = 0
+const list = { rows }
+const read = () => {
+  named += 1
+  return rows
+}
+assert.equal(kept.of(list, read), kept.of(list, read), "the same list: the same Threads")
+assert.equal(named, 1, "read once while the host's list stands")
+assert.deepEqual(kept.of({ rows }, read).map((each) => each.thread), threads.map((each) => each.thread), "a new list is read again")
+assert.equal(named, 2)
 
 // ── The router reads an Apex that leads Fins by its title and its Fins' work, only for a Thread's Apex ──
 

@@ -173,7 +173,7 @@ export { CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, workingThreads, Workin
 export { QuietSessions } from "./quiet-sessions.js"
 export { CloudThreadIndex, declareThreadIndexMethods, searchThreadIndex } from "./cloud-thread-index.js"
 export { conversationShown, finAsking, ownedSessions, ReportWindow, sessionOrderIn, REPORT_WORK, SessionPublisher, SessionReporter, withThreadNames, type ArchiveSource, type ReportSources, type SessionLink } from "./session-report.js"
-export { ApexBelonging, belongingThreadsOf, filedByPerson, type BelongingThread } from "./apex-belonging.js"
+export { ApexBelonging, KeptBelongingThreads, belongingThreadsOf, filedByPerson, type BelongingThread } from "./apex-belonging.js"
 export { MovesUnderWay } from "./moves-under-way.js"
 export { CloudTurnOnFollower, declareTurnOnMethods, TURN_ON_POLL_MS, turnOnOf, type TurnOnReading, type TurnOnSources } from "./cloud-turn-on.js"
 export { ReadingPublisher, declareReadingSettings } from "./retained-history.js"

@@ -10,7 +10,7 @@ import { CHILDREN_BINDING } from "@mako/host/contracts/native-agents"
 import type { LiveStartOptions } from "@mako/host/contracts/live-conversations"
 import type { ReportedSession } from "@mako/protocol/thread-listing"
 import { Apexes, type ApexesDeps } from "@mako/host/conversations/apexes"
-import { ApexBelonging, belongingThreadsOf } from "@mako/host/conversations/apex-belonging"
+import { ApexBelonging, KeptBelongingThreads, belongingThreadsOf } from "@mako/host/conversations/apex-belonging"
 import { ApexRouter, type RoutableApex, type RouterModel } from "@mako/host/conversations/routing"
 import { ThreadStore, type JournalFacts } from "@mako/host/threads/store"
 import { threadHandle } from "@mako/host/contracts/thread-handles"
@@ -192,12 +192,14 @@ try {
       .flatMap((edge) => store.thread(edge.child)?.title ?? edge.asked.brief?.objective?.split(/[.\n]/, 1)[0] ?? [])
   const router = new ApexRouter({ apexes: () => service.entries(), ledApexes, recent, working: () => false, model: async (onUsage) => ({ ...model, complete: async (request, signal) => { onUsage(undefined); return model.complete(request, signal) } }), now })
   let threadsCalls = 0
+  const belongingList = new KeptBelongingThreads()
   const belonging = new ApexBelonging({
     store: () => store,
-    threads: () => {
+    // As core-conversations.ts reads it: kept while the host's list is the same list.
+    threads: () => belongingList.of(rows, () => {
       threadsCalls += 1
-      return belongingThreadsOf(rows, clock)
-    },
+      return rows
+    }),
     apexes: () => [...service.entries(), ...ledApexes()].map((apex) => ({ ...apex, fins: recent(apex.thread) })),
     route: (ask, options) => router.route(ask, options),
     attach: async () => ({ refused: "failed", why: "bench" }),

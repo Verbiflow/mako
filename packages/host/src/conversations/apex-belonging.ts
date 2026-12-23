@@ -323,6 +323,25 @@ export function belongingThreadsOf(rows: readonly ReportedSession[], now = Date.
   })
 }
 
+/**
+ * `belongingThreadsOf`, kept while the host's list is the same list: every Thread opened asks where it belongs, and
+ * each ask read the whole list again (5 ms at 3,000 Threads, before naming every row). A Thread worked in, renamed or
+ * moved makes a new list, so nothing kept is older than the list it was read from.
+ */
+export class KeptBelongingThreads {
+  #from: object | undefined
+  #threads: BelongingThread[] = []
+
+  /** `list`: the host's list as it stands, by identity; `rows`: its rows named, read only when it moved. */
+  of(list: object, rows: () => readonly ReportedSession[]): BelongingThread[] {
+    if (this.#from !== list) {
+      this.#threads = belongingThreadsOf(rows())
+      this.#from = list
+    }
+    return this.#threads
+  }
+}
+
 /** Words as a name is compared: lower case, letters and digits, one space between words. */
 function nameWords(text: string): string[] {
   return text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ").filter(Boolean)
