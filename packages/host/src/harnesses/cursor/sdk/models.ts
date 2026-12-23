@@ -105,8 +105,7 @@ function waitFor<T>(shared: SharedLoad<T>, signal: AbortSignal | undefined): Pro
       reject(signal.reason)
     }
     signal.addEventListener("abort", leave, { once: true })
-    const settled = () => signal.removeEventListener("abort", leave)
-    shared.promise.then((value) => { settled(); resolve(value) }, (error: unknown) => { settled(); reject(error) })
+    shared.promise.finally(() => signal.removeEventListener("abort", leave)).then(resolve, reject)
   })
 }
 

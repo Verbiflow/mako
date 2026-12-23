@@ -356,7 +356,7 @@ export class View implements SessionView {
   stored(start: number, end: number): StoredRow[] {
     return this.rows(start, end, "SELECT seq, id, type, chars, brief_chars, body, brief FROM entries WHERE seq >= ? AND seq < ? ORDER BY seq").map((row) => ({
       seq: Number(row["seq"]),
-      id: typeof row["id"] === "string" ? row["id"] : null,
+      id: row["id"] === null ? null : String(row["id"]),
       type: String(row["type"]),
       chars: Number(row["chars"]),
       briefChars: Number(row["brief_chars"]),
