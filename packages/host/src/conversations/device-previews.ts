@@ -166,7 +166,7 @@ export class DevicePreviews {
       // Its text is the device's word on the token (`renewed`, `closing`); the close that follows a refusal ends it.
       if (!binary) return
       try {
-        mux.receive(Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data))
+        mux.receive(Array.isArray(data) ? Buffer.concat(data) : data instanceof ArrayBuffer ? new Uint8Array(data) : data)
       } catch {
         socket.close(1003, "not a tunnel frame")
       }
