@@ -446,7 +446,8 @@ export class ConversationFiles {
   private readonly git: Git
   private readonly previews: ArtifactPreviews
   private readonly watch: FolderIndexOptions["watch"]
-  private readonly held = new Map<string, { files: WorkspaceFiles; at: number }>()
+  /** Readers by folder, each with its reads in flight and, once none is, the timer that lets it go. */
+  private readonly held = new Map<string, { files: WorkspaceFiles; reading: number; idle?: ReturnType<typeof setTimeout> }>()
   private readonly indexes = new Map<string, { index: FolderIndex; idle: ReturnType<typeof setTimeout> }>()
   private readonly gits = new Map<string, { kept: KeptGit; idle: ReturnType<typeof setTimeout> }>()
   private readonly gitDirs: GitDirWatcher | undefined
@@ -460,25 +461,31 @@ export class ConversationFiles {
     this.gitDirs = gitDirs
   }
 
+  /** How many folders' readers are held now. */
+  get readers(): number {
+    return this.held.size
+  }
+
   /** A confined workspace read accepts the Thread's roots. A transcript read accepts only retained copies and verified outputs. */
   read(cwd: string, path: string, dataDir?: ConversationDataDir, purpose?: FileReadPurpose, confined: boolean | "transcript" = false, kept?: KeptFile, generated?: GeneratedFile): Promise<FileContents> {
     const key = resolve(cwd)
-    const now = Date.now()
-    for (const [folder, held] of this.held)
-      if (now - held.at >= READER_KEPT_MS) {
-        held.files.index.close()
-        this.held.delete(folder)
-      }
-    const held = this.held.get(key) ?? { files: new WorkspaceFiles(key, new WorkspaceGit(this.git, key), this.previews), at: now }
-    held.at = now
+    const held = this.held.get(key) ?? { files: new WorkspaceFiles(key, new WorkspaceGit(this.git, key), this.previews), reading: 0 }
+    clearTimeout(held.idle)
+    held.reading += 1
     this.held.delete(key)
     this.held.set(key, held)
     if (this.held.size > 8) {
-      const [oldest, reader] = this.held.entries().next().value ?? []
-      reader?.files.index.close()
-      if (oldest !== undefined) this.held.delete(oldest)
+      const oldest = this.held.keys().next().value
+      if (oldest !== undefined) this.dropReader(oldest)
     }
-    return held.files.read(path, { relativeTo: "cwd", dataDir, preview: purpose === "preview", confined, kept, generated })
+    return held.files.read(path, { relativeTo: "cwd", dataDir, preview: purpose === "preview", confined, kept, generated }).finally(() => {
+      held.reading -= 1
+      // Let go on a timer, not by the next read: a name found by its suffix lists the whole folder, and the last
+      // readers held 2.6 MB each of a large repository's index for as long as no other read came.
+      if (held.reading > 0 || this.held.get(key) !== held) return
+      held.idle = setTimeout(() => this.dropReader(key), READER_KEPT_MS)
+      held.idle.unref()
+    })
   }
 
   /**
@@ -534,8 +541,15 @@ export class ConversationFiles {
   close(): void {
     for (const key of this.indexes.keys()) this.dropIndex(key)
     for (const key of this.gits.keys()) this.dropGit(key)
-    for (const held of this.held.values()) held.files.index.close()
-    this.held.clear()
+    for (const key of this.held.keys()) this.dropReader(key)
+  }
+
+  private dropReader(key: string): void {
+    const held = this.held.get(key)
+    if (!held) return
+    clearTimeout(held.idle)
+    held.files.index.close()
+    this.held.delete(key)
   }
 
   private dropGit(key: string): void {

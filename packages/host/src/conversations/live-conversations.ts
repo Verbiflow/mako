@@ -113,7 +113,7 @@ import { isPaged } from "./paged-entries.js"
 import { LiveRelocations } from "./live-relocations.js"
 import { LiveRestarts } from "./live-restarts.js"
 import { ContextBundles, prepareLiveContext } from "./live-context.js"
-import { activeBinding, conversationControl, launched, sameNativeSession, type Dependencies, type LiveAccess, type ProviderStop, type Resident, STOPPED_FOR } from "./live-runtime.js"
+import { activeBinding, atRest, conversationControl, launched, sameNativeSession, type Dependencies, type LiveAccess, type ProviderStop, type Resident, STOPPED_FOR } from "./live-runtime.js"
 import { flushFrameMs } from "./answer-pace.js"
 import { emittedBatches, liveStages } from "./live-stages.js"
 import { stagedCall, stagedWait } from "../base/live-steps.js"
@@ -1144,7 +1144,7 @@ export class LiveConversations {
   /** A viewer or Fin changed. Never load a journal or wake a process to reconsider an idle deadline. */
   idleChanged(id: string): void {
     const resident = this.records.get(id)
-    if (!resident?.driver || resident.hibernating || resident.snapshot.session.status !== "ready") return
+    if (!resident?.driver || resident.hibernating || !atRest(resident.snapshot.session)) return
     this.hibernation.scheduleHibernation(resident)
   }
 
@@ -1156,6 +1156,11 @@ export class LiveConversations {
    * each message wakes it (`expect` while a digest waits out its window, or its own submit). Held for them, a lead's
    * CLI sat idle for hours outside the warm limit, fifteen at once on one Mac. Its conversation stays in memory for
    * them (`busy`), and a window that starts showing it wakes it ahead (`Agents.threadWatched`).
+   *
+   * Another device following its stream doesn't hold it either. A window that shows it focused says so wherever it
+   * runs (`mako:thread-watched` goes to the conversation's own host, the `watched` hold), and one that writes to it
+   * wakes it ahead (`mako:live-prewarm`). A subscription alone said neither: a desk left open on another device kept
+   * an Apex's CLI, and a finished Fin's, up for hours.
    */
   private idleHold(resident: Resident): ProviderHold | undefined {
     const { snapshot } = resident
@@ -1173,7 +1178,6 @@ export class LiveConversations {
     if (this.actions.blocks(resident)) return "action"
     if (latestPendingQuestion(conversationControl(resident), snapshot.requests)) return "waiting-on-person"
     if (snapshot.requests.some(request => request.status === "queued" || request.status === "uncertain" || holdOf(request)?.kind === "edit")) return "queued"
-    if (this.dependencies.watchedElsewhere?.(id)) return "watched-elsewhere"
     return undefined
   }
 
@@ -3522,7 +3526,7 @@ export class LiveConversations {
     this.relocations.changed(resident)
     if (resident.relaunch) this.relaunchAtRest(resident)
     // A permission, question or edit can end between turns. Restore the idle deadline on that change alone.
-    if (session.status === "ready" && !resident.idleTimer && (recoveringStorage || previous.permissions !== snapshot.permissions ||
+    if (atRest(session) && !resident.idleTimer && (recoveringStorage || previous.permissions !== snapshot.permissions ||
       previous.control !== snapshot.control || previous.requests !== snapshot.requests)) this.idleChanged(session.id)
     if (previous.session.status !== "running" && snapshot.session.status === "running") {
       this.dependencies.promptSuggestions?.()?.turnStarted(snapshot.session.id)

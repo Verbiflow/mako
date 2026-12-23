@@ -63,7 +63,9 @@ for (const file of kept)
  * 794,000 and 125 files: main named two of the secret store's errors and opened the data key through `secrets.ts`, which
  * brought the store and `@mako/protocol/borrow` (the grants and leases it seals records to, with its records) into the
  * start, 125 KB main never ran; those errors and a key's id are `secret-basics.ts` now, and the data key loads the store
- * with import() at a rotation (main had reached 918,016 bytes, past 917,000, with a command's awake limit).
+ * with import() at a rotation (main had reached 918,016 bytes, past 917,000, with a command's awake limit). 795,000:
+ * `mako:apex-between` declared a read in the replay policy, so an Apex's Overview isn't asked who calls (~100 ms a call;
+ * 12 bytes past 794,000).
  * 788,000 and 124 files: the updater's state is `update-state.ts`, apart from the usage schemas main never reads
  * (`automations-usage-updates.ts`, 7.6 KB); main had reached 794,131 bytes with the person's home that keeps a
  * sandbox desk's state out of `~/.mako` (`personsHome`).

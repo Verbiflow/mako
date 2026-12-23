@@ -14,7 +14,7 @@ import { resumes, restorableTotals, verifyRecoveredSession, type AdmittedLiveDri
 import { knownApprovalOccurrences } from "./live-approvals.js"
 import { nativeStart } from "./live-launches.js"
 import { releaseHold } from "./live-ledger.js"
-import { activeBinding, conversationControl, markSessionLost, ownProcessesGone, launchAccount, launchCalls, launchFinStop, launchKeptNotes, launchRouting, launchSuggestions, noteStartedWith, revokeTools, type LiveAccess, type Resident } from "./live-runtime.js"
+import { activeBinding, atRest, conversationControl, markSessionLost, ownProcessesGone, launchAccount, launchCalls, launchFinStop, launchKeptNotes, launchRouting, launchSuggestions, noteStartedWith, revokeTools, type LiveAccess, type Resident } from "./live-runtime.js"
 import type { ThreadEnvironment } from "../contracts/thread-environments.js"
 import { updateBinding } from "./live-sources.js"
 import { reconnectError, transferGoesFirst } from "./live-transfers.js"
@@ -182,7 +182,28 @@ export class LiveHibernation {
   clearHibernationTimer(resident: Resident, clearSince = true): void {
     if (resident.idleTimer) clearTimeout(resident.idleTimer)
     resident.idleTimer = undefined
+    if (resident.holdRecheck) clearTimeout(resident.holdRecheck)
+    resident.holdRecheck = undefined
     if (clearSince) resident.idleSince = undefined
+  }
+
+  /**
+   * A resting provider kept up by a hold looks again after its idle window. Each hold's end is meant to say so
+   * (`idleChanged`), and one that didn't kept its process up for hours: a draft whose window was cleared under a hold
+   * that ended unheard sat "composing" with no timer while its CLI held 170 MB. A draft's protection lasts that one
+   * window, as the idle timer gives it; the window shows it again at its next key (`prewarm`). A turn, a start or a
+   * close isn't rest and has its own end, so nothing is armed for it.
+   */
+  private recheckHeld(resident: Resident): void {
+    const { session } = resident.snapshot
+    if (!resident.driver || resident.hibernating || !atRest(session) || session.connection !== "connected") return
+    resident.holdRecheck = setTimeout(() => {
+      resident.holdRecheck = undefined
+      resident.composing = false
+      const current = resident.snapshot.session
+      if (resident.driver && !resident.hibernating && atRest(current) && current.connection === "connected") this.scheduleHibernation(resident)
+    }, this.idleMs(resident))
+    resident.holdRecheck.unref?.()
   }
 
   /** Idle cleanup requires a connection we can reopen. Coordinated changes have their own admission. */
@@ -243,7 +264,7 @@ export class LiveHibernation {
     const driver = this.access.dependencies.driver(binding?.provider ?? "")
     const { session, permissions, control, requests, goal, nativeAgents } = resident.snapshot
     if (!resident.driver || !resumes(driver) || session.connection !== "connected") return "not-resumable"
-    if (session.status !== "ready") return "turn"
+    if (!atRest(session)) return "turn"
     if (session.backgroundTasks) return "background-tasks"
     if (!binding?.nativeId || !binding.path) return "no-record"
     if (resident.opening || resident.closing || (resident.hibernating && !preparing) || resident.waking || resident.transferring ||
@@ -277,12 +298,14 @@ export class LiveHibernation {
     }
     if (!this.canHibernate(resident) || this.held(resident)) {
       this.clearHibernationTimer(resident)
+      this.recheckHeld(resident)
       return
     }
     const now = dependencies.now?.() ?? Date.now()
     resident.idleSince ??= now
     if (this.idleOwner(resident) === undefined) {
       this.clearHibernationTimer(resident, false)
+      this.recheckHeld(resident)
       return
     }
     if (resident.retireWhenIdle && enforceWarmLimit && this.idle(resident)) {
@@ -455,12 +478,10 @@ export class LiveHibernation {
     resident.snapshot = {
       ...resident.snapshot,
       nativeAgents: disconnectNativeAgents(resident.snapshot.nativeAgents),
-      session: {
-        ...resident.snapshot.session,
-        connection: "hibernated",
-        status: "ready",
-        error: undefined,
-      },
+      // A failed one keeps its failure to show: the process that held it is all that goes.
+      session: resident.snapshot.session.status === "failed"
+        ? { ...resident.snapshot.session, connection: "hibernated" }
+        : { ...resident.snapshot.session, connection: "hibernated", status: "ready", error: undefined },
     }
     this.access.flush(resident)
     hostLog("residency", "provider hibernated", {

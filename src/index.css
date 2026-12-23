@@ -1591,34 +1591,35 @@ diffs-container {
 }
 /*
  * Work in progress, on the fin itself: a band of the brand's sea (`--fin-glint`) crosses it, clipped to its outline,
- * the way light runs along the app icon's fin. The band only translates, on a layer of its own.
+ * the way light runs along the app icon's fin. The band is drawn at every step of its loop on one strip (`Glint` in
+ * live-mark.tsx), and the strip moves a step at a time behind the box's own clip: no mask, and no repaint.
  */
 .live-mark-glint {
   position: absolute;
   inset: 0;
   overflow: hidden;
   pointer-events: none;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='2 2 28 28'%3E%3Cpath d='M4.97 5.01C14.94 6.3 20.86 13.77 27.77 26.99L4.97 26.99C8.16 22.52 10.88 13.84 4.97 5.01Z'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
 }
-.live-mark-glint > i {
+.live-mark-glint-strip {
   position: absolute;
-  top: -10%;
-  bottom: -10%;
+  top: 0;
   left: 0;
-  width: 55%;
-  background: linear-gradient(100deg, transparent 0%, var(--fin-glint) 42%, color-mix(in oklab, var(--fin-glint) 55%, white) 52%, var(--fin-glint) 62%, transparent 100%);
-  transform: translateX(-110%);
-  animation: live-mark-glint 2s cubic-bezier(0.45, 0, 0.25, 1) infinite;
+  height: 100%;
+  overflow: visible;
+  animation: live-mark-glint 2s steps(var(--glint-steps), jump-end) infinite;
 }
-.live-mark[data-motion="writing"] .live-mark-glint > i {
-  animation-duration: 1.4s;
+.live-mark-glint-edge {
+  stop-color: var(--fin-glint);
+  stop-opacity: 0;
 }
-.live-mark[data-live-mark="background"] .live-mark-glint > i {
+.live-mark-glint-sea {
+  stop-color: var(--fin-glint);
+}
+.live-mark-glint-crest {
+  stop-color: color-mix(in oklab, var(--fin-glint) 55%, white);
+}
+.live-mark[data-live-mark="background"] .live-mark-glint {
   opacity: 0.6;
-  animation-duration: 4s;
-}
-.live-mark[data-live-mark="starting"] .live-mark-glint > i {
-  animation-duration: 1.6s;
 }
 .live-mark[data-live-mark="working"][data-motion="tool"] .live-mark-body {
   animation: live-mark-brace 0.9s steps(2, jump-none) infinite;
@@ -1690,17 +1691,13 @@ diffs-container {
  */
 .live-mark[data-live-mark][data-kind] .live-mark-body,
 .live-mark[data-live-mark][data-kind] .live-mark-water,
-.live-mark[data-live-mark][data-kind] .live-mark-glint > i {
+.live-mark[data-live-mark][data-kind] .live-mark-glint-strip {
   animation-play-state: var(--visible-animation-state, running);
   will-change: var(--visible-animation-will-change, auto);
 }
 @keyframes live-mark-glint {
-  0% {
-    transform: translateX(-110%);
-  }
-  65%,
-  100% {
-    transform: translateX(200%);
+  to {
+    transform: translateX(-100%);
   }
 }
 @keyframes live-mark-bob {
@@ -2810,25 +2807,6 @@ button.ref-token:hover { --ref-bg: var(--ref-fill-hover); }
   scrollbar-width: thin;
 }
 
-/*
- * Rows fade out at an edge with more of the list beyond it (use-scroll-edges.ts). A mask fades the rows themselves, so
- * the edge has no colour to match: it reads the same on every look and over the window's artwork.
- */
-.rail-scroll:is([data-more-above], [data-more-below]) {
-  mask-image: linear-gradient(
-    to bottom,
-    transparent,
-    #000 var(--fade-above, 0px),
-    #000 calc(100% - var(--fade-below, 0px)),
-    transparent
-  );
-}
-.rail-scroll[data-more-above] {
-  --fade-above: 16px;
-}
-.rail-scroll[data-more-below] {
-  --fade-below: 24px;
-}
 
 /*
  * A single scene under the window. Every stroke uses a bounded ink on the shell (glassHolds).

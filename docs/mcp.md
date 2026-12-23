@@ -26,6 +26,16 @@ validates a requested branch or base. A Session in another Thread's worktree
 can still move out. For a move across several repositories omit `base` so
 each starts at its own commit.
 
+Every listing leaves out what absence says the same: the SDK's default
+`execution: { taskSupport: "forbidden" }` on each tool, zod's safe-integer
+bounds and the patterns zod writes beside the `uuid` and offset `date-time`
+formats (`compactSchema`). Together that was about 1,150 tokens a role. A
+tool's annotations list only the hints that differ from what MCP says their
+absence means (`readOnlyHint: false`, `destructiveHint: true`,
+`idempotentHint: false`, `openWorldHint: true`), about 370 tokens more: a
+read-only tool still says `readOnlyHint: true`, which Claude Code and Mako read
+for approvals, and a destructive one says nothing, as MCP reads it.
+
 `npm run test:tool-budget` measures each role and checks the UTF-8 bytes
 counted by `fitTools`, including a run with simulators, `mako-computer` and
 room for `more_tools` and `call_tool`. Those last two appear only when a
