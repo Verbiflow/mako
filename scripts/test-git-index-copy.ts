@@ -63,6 +63,18 @@ try {
   assert.equal(await staged(copyFile), "one\ntwo\nthree\n", "a plain copy of the index reads the same-second edit as unchanged")
   assert.equal(await staged(copyGitIndex), `${edited}\n`, "a copy that keeps the index's time sees it")
 
+  // Over an index already there, and as a clone where the index is large enough to be cloned: the same bytes and time.
+  for (const bytes of [1024, 4 * 1024 * 1024]) {
+    const from = join(root, `large-${bytes}`), over = join(root, `over-${bytes}`), fresh = join(root, `fresh-${bytes}`)
+    await writeFile(from, Buffer.alloc(bytes, 7))
+    await writeFile(over, "an older index")
+    for (const to of [over, fresh]) {
+      await copyGitIndex(from, to)
+      assert.deepEqual(await readFile(to), await readFile(from), `a copy of ${bytes} bytes ${to === over ? "over another" : "where nothing was"} holds the index`)
+      assert.equal(second((await stat(to)).mtimeMs), second((await stat(from)).mtimeMs), "and keeps its time")
+    }
+  }
+
   // A move's checkpoint carries it.
   const checkout = await editedAsCloned()
   const out = await mkdtemp(join(root, "out-"))
