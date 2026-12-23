@@ -558,6 +558,11 @@ A write is right when it is in proportion to what changed. What wasn't, and what
   `@mako/lazy/clone-file` starts `cp -c` there. Use it for any copy that needn't be written again.
 - **The borrowing record** (`borrowing-snapshot.ts`) is written only when it changed. What a device says of itself, its
   room above all, is in `devices.json`, which names the very `state.json` it was said over and counts over no other.
+  A lease's answer is written as the lease's ID alone (`slimAnswers`): whole, every lease was in the record twice, and
+  a working Mac's 6.9 MB record is 4.4 MB without the copies. Every build since need keys took their `v2` form reads
+  a lease's answer by that ID and takes the lease from the record's leases, and a build from before never looks up a
+  `v2` key, so no version or transition was needed. An older build writes the answers whole again, and they read
+  here as before (`test-local-borrowing.ts`).
 - **The remembered cloud conversations** keep Fin routes in `cloud/fin-routes.json`. `conversations.json` says so
   (`finRoutesApart`): without that, an older build wrote it since, and the routes it holds are the ones that count.
 - **The worktree summaries** (`worktree-summary-cache.ts`) only spare a new host some reading, so they are saved every

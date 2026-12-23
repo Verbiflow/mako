@@ -5,7 +5,7 @@ import { join } from "node:path"
 import { createInterface } from "node:readline"
 import { z } from "zod"
 import { writeFileAtomically } from "@mako/lazy/atomic-file"
-import { CapabilitySchema, emptyBroker, SlotsSchema } from "@mako/protocol/borrow"
+import { CapabilitySchema, emptyBroker, SlotsSchema, type BorrowAnswer, type BrokerState } from "@mako/protocol/borrow"
 import { inSlices } from "@mako/sessions/slices"
 import { compactGrants, type BorrowingState } from "./borrowing-state.js"
 
@@ -37,9 +37,24 @@ async function stamp(file: string) {
 
 const STATE_OPENS = '{"state":{'
 
+/**
+ * A lease's answer as the snapshot keeps it: the lease's ID alone. Every reader since need keys took their `v2` form
+ * reads a lease answer only by that ID and takes the lease from the state's leases (the protocol's `clone`), and a
+ * reader from before never looks up a `v2` key. Kept whole, the answers were a second copy of every lease: 3.5 MB of a
+ * working Mac's 6.9 MB snapshot.
+ */
+function slimAnswers(answers: BrokerState["answers"]) {
+  const slim: Record<string, BorrowAnswer | { lease: { id: string } }> = {}
+  for (const key in answers) {
+    const answer = answers[key]!
+    slim[key] = "lease" in answer ? { lease: { id: answer.lease.id } } : answer
+  }
+  return slim
+}
+
 /** The snapshot's text, encoded once, and the digest of what it says but for its devices. */
-function encoded({ state: { devices, ...state }, waiting, unanswered }: BorrowingState) {
-  const rest = JSON.stringify({ state, waiting, unanswered })
+function encoded({ state: { devices, answers, ...state }, waiting, unanswered }: BorrowingState) {
+  const rest = JSON.stringify({ state: { ...state, answers: slimAnswers(answers) }, waiting, unanswered })
   return {
     digest: createHash("sha256").update(rest).digest("hex"),
     text: () => `${STATE_OPENS}"devices":${JSON.stringify(devices)},${rest.slice(STATE_OPENS.length)}`,
@@ -111,7 +126,8 @@ export class BorrowingSnapshot {
     const text = current === "missing" ? undefined : await readFile(file, "utf8")
     const value: unknown = text ? JSON.parse(text) : { state: emptyBroker(this.account), waiting: [], unanswered: [] }
     Envelope.parse(value)
-    // SAFETY: the legacy broker writes this private snapshot whole, by rename, under the same folder lock.
+    // SAFETY: the legacy broker writes this private snapshot whole, by rename, under the same folder lock. A lease's
+    // answer may be its ID alone (`slimAnswers`): only a step reads the answers, and it takes the lease by that ID.
     const saved = value as BorrowingState
     const kept = saved.state.account === this.account ? { ...saved, waiting: saved.waiting ?? [], unanswered: saved.unanswered ?? [] } : { state: emptyBroker(this.account), waiting: [], unanswered: [] }
     kept.state.devices = await this.devicesOver(current) ?? kept.state.devices
