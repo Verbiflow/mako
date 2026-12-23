@@ -29,6 +29,7 @@ import type { FinNotes } from "./fin-notes.js"
 import { asHost, type ThreadReach } from "./thread-reach.js"
 import type { PlacedFins } from "./placed-fins.js"
 import type { FinDeliveries } from "./fin-deliveries.js"
+import { textStartsWith } from "./paged-entries.js"
 
 const ExchangeGroup = z.lazy(() => z.string().uuid())
 
@@ -412,7 +413,7 @@ export class FinMessages {
     if (words.length > PEER_CHARS) return { refused: "conflict", why: `A message to a ${FIN_WORD} on another device is at most ${PEER_CHARS} characters: name a pushed commit or branch for the rest.` }
     const id = `report:${own.child}:peer:${input.clientKey}`
     const conversation = this.index.conversationOf(own.child)
-    const heard = (conversation ? this.deps.live.held(conversation)?.requests ?? [] : []).filter((request) => request.text.startsWith(fromPeer(name)))
+    const heard = (conversation ? this.deps.live.held(conversation)?.requests ?? [] : []).filter((request) => textStartsWith(request, fromPeer(name)))
     const told = this.store()!.reportsOf(own.child).filter((report) => report.handoff?.text !== undefined && report.handoff.to === name && report.id !== id)
     const between = [...heard.map((request) => ({ mine: false, at: request.createdAt ?? 0 })), ...told.map((report) => ({ mine: true, at: report.at }))].sort((a, b) => a.at - b.at)
     const { recent, answers } = newPeerSends(between, this.now() - HOUR_MS)

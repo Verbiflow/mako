@@ -154,6 +154,18 @@ export class MakoLogState {
     this.seen = undefined
   }
 
+  /**
+   * `after` took `before`'s place in the facts, the same item read another way (a paged request): this state holds
+   * `after` instead, and a later commit passes it by as it would have `before`.
+   */
+  replaced(kind: string, before: Fact, after: Fact): void {
+    const key = this.keys.get(before)
+    const items = this.lists.get(kind)
+    if (key === undefined || items?.get(key) !== before) return
+    items.set(key, after)
+    this.keys.set(after, key)
+  }
+
   /** The facts, as the log's JSON. */
   facts(): FoldedFacts {
     const facts: FoldedFacts = {
