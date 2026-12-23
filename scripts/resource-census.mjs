@@ -80,7 +80,7 @@ function roleOf(row, parent) {
     for (const [name, pattern] of AGENTS) if (pattern.test(command)) return `agent: ${name}`
     return /\bmcp\b|mcp-server|-mcp\b/i.test(command) ? "MCP and tool servers" : WORK
   }
-  if (/^mako-syncd/.test(command) || /daemon-main\.js/.test(command)) return parent?.role.startsWith("sync daemon") || /--backfill/.test(command) ? "sync daemon: backfill pass" : "sync daemon"
+  if (command.startsWith("mako-syncd") || /daemon-main\.js/.test(command)) return parent?.role.startsWith("sync daemon") || /--backfill/.test(command) ? "sync daemon: backfill pass" : "sync daemon"
   if (/--type=gpu-process|\(GPU\)/.test(command)) return "desk: GPU"
   if (/--type=renderer|\(Renderer\)/.test(command)) return "desk: renderer"
   if (/--type=utility|\(Plugin\)/.test(command)) return "desk: utility"
@@ -227,7 +227,7 @@ const DEV_PATH = /[/\\]\.mako[/\\](worktrees|thread-data)[/\\]|[/\\]scratch[/\\]
 const executables = new Map()
 /** The file a process runs: a daemon's title (`mako-syncd`) hides it from its command line. */
 function executableOf(row) {
-  if (!/^mako-/.test(row.command)) return row.command
+  if (!row.command.startsWith("mako-")) return row.command
   if (executables.has(row.pid)) return executables.get(row.pid)
   let path = row.command
   try {
@@ -264,7 +264,7 @@ function makoProcesses(rows) {
   // A root under another root is visited from its parent, so it takes the role its place gives it.
   for (const root of roots) if (!rootPids.has(root.ppid)) visit(root, undefined, !personal(root))
   for (const root of roots) visit(root, undefined, !personal(root))
-  const system = process.platform === "darwin" ? rows.filter((row) => /\/fseventsd$/.test(row.command)).map((row) => ({ ...row, role: "system: fseventsd (file events)" })) : []
+  const system = process.platform === "darwin" ? rows.filter((row) => row.command.endsWith("/fseventsd")).map((row) => ({ ...row, role: "system: fseventsd (file events)" })) : []
   return [...found.values(), ...system]
 }
 

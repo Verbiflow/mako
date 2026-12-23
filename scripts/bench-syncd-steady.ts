@@ -6,6 +6,7 @@ import { parseArgs } from "node:util"
 import { z } from "zod"
 import { ON_DEMAND_CATALOG_ENV, ON_DEMAND_CATALOG_NODE_ARGS } from "../packages/host/src/threads/daemon-command.ts"
 import { connectDaemon, type DaemonClient } from "../packages/sessions/src/daemon.ts"
+import type { JsonObject } from "../packages/sessions/src/json-value.ts"
 import { RecordsStandIn } from "./lib/records-stand-in.ts"
 import { removeScratch } from "./lib/scratch-processes.mjs"
 
@@ -62,7 +63,7 @@ function clone(from: string, to: string): void {
   else throw new Error("--home-from clones with cp: macOS or Linux")
 }
 
-const line = (value: unknown) => `${JSON.stringify(value)}\n`
+const line = (value: JsonObject) => `${JSON.stringify(value)}\n`
 /** A Claude Code session's opening lines, as the harness writes them. */
 function claudeSession(file: string, id: string, cwd: string): void {
   writeFileSync(file, line({ type: "user", sessionId: id, cwd, timestamp: new Date().toISOString(), message: { role: "user", content: "Look into the failing check and fix it" } }))
