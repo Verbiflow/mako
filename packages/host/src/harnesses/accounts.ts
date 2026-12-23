@@ -84,6 +84,20 @@ export interface AccountLaunch {
   credential?: { name: string; revision: string }
   /** Keeps a Mako-kept account's credentials until the launched work ends. */
   hold?: AccountHold
+  /** The saved keys lent to the launching Thread for this launch (`routeLaunches`), released when its work ends. */
+  lent?: { release(): Promise<void> }
+}
+
+/** The Thread a launch is for, and the checkout it runs in: the borrower a key it takes is lent to. */
+export interface LaunchingThread {
+  thread: string
+  repository: string
+}
+
+/** A launch's environment with the routes its harness takes, and how to release the keys they lent it. */
+export interface RoutedEnv {
+  env: NodeJS.ProcessEnv
+  release?: () => Promise<void>
 }
 
 export class ExecutionAccountChanged extends HostFailureError {
@@ -202,7 +216,7 @@ export class HarnessAccounts {
   private readonly soleReadAt = new Map<string, number>()
   private gate: ((provider: string) => Promise<void>) | undefined
   private machine: MachineAccounts | undefined
-  private route: ((provider: string, env: NodeJS.ProcessEnv) => Promise<NodeJS.ProcessEnv>) | undefined
+  private route: ((provider: string, env: NodeJS.ProcessEnv, launching?: LaunchingThread) => Promise<RoutedEnv>) | undefined
   private runtime: ((provider: string, env: NodeJS.ProcessEnv, starting: boolean) => Promise<NodeJS.ProcessEnv>) | undefined
   private login: Pick<LoginPath, "fresh" | "merge"> | undefined
   private readonly capabilities: ProviderRegistry<ProviderAccountCapability>
@@ -594,8 +608,11 @@ export class HarnessAccounts {
     this.runtime = runtime
   }
 
-  /** What every launch's environment goes through last: the person's model routes, for a harness whose adapter takes them. */
-  routeLaunches(route: (provider: string, env: NodeJS.ProcessEnv) => Promise<NodeJS.ProcessEnv>): void {
+  /**
+   * What every launch's environment goes through last: the person's model routes, for a harness whose adapter takes
+   * them. A launch for a Thread (`launching`) takes their keys under leases to it, which `release` ends.
+   */
+  routeLaunches(route: (provider: string, env: NodeJS.ProcessEnv, launching?: LaunchingThread) => Promise<RoutedEnv>): void {
     this.route = route
   }
 
@@ -606,7 +623,7 @@ export class HarnessAccounts {
   async launch(
     provider: string,
     base: NodeJS.ProcessEnv,
-    options: { trackCredential?: boolean; holder?: AccountHolder; account?: string } = {}
+    options: { trackCredential?: boolean; holder?: AccountHolder; account?: string; thread?: LaunchingThread } = {}
   ): Promise<AccountLaunch> {
     if (options.trackCredential !== false) await this.gate?.(provider)
     const child = childProcessEnv(base)
@@ -617,7 +634,10 @@ export class HarnessAccounts {
     }
     const env = this.runtime ? await this.runtime(provider, child, options.holder !== undefined) : child
     const capability = this.capabilities.get(provider)
-    if (!capability) return { env: await this.routed(provider, env), account: { name: "default" }, selection: { kind: "unavailable" } }
+    if (!capability) {
+      const routed = await this.routed(provider, env, options.thread)
+      return { env: routed.env, account: { name: "default" }, selection: { kind: "unavailable" }, ...(routed.release && { lent: { release: routed.release } }) }
+    }
     const pinned = capability.mode === "selectable" && options.account !== undefined ? selectionOf(options.account) : undefined
     // On a cloud machine an account is the sign-in the machine was given by name, in the harness's own store: the
     // launch waits for it, or is held for it (`MachineAccounts`), and runs on that store. Never on another account.
@@ -634,12 +654,14 @@ export class HarnessAccounts {
       return { selection, hold }
     }
     const { selection, hold } = capability.mode === "selectable" ? await this.mutate(provider, select) : await select()
+    let routed: RoutedEnv | undefined
     try {
       const name = selection ?? "default"
       const store = onMachine ? "default" : name
       const before = options.trackCredential === false ? undefined : await capability.credentialRevision(store, env, this.revisions.holder(provider))
       const accountEnv = await capability.accountEnv(onMachine ? null : selection, env)
-      const resolved = isApiKeyAccount(name) ? accountEnv : await this.routed(provider, accountEnv)
+      routed = isApiKeyAccount(name) ? { env: accountEnv } : await this.routed(provider, accountEnv, options.thread)
+      const resolved = routed.env
       const revision = options.trackCredential === false ? undefined : await capability.credentialRevision(store, env, this.revisions.holder(provider))
       if (before !== revision) throw new ExecutionAccountChanged("credentials")
       if (capability.mode === "selectable") this.machine?.confirm(provider, pinned ?? null, capability.label)
@@ -647,21 +669,23 @@ export class HarnessAccounts {
         ? { kind: "selectable" as const, name: selection, ...(pinned !== undefined && { pinned: true as const }) }
         : { kind: "observed" as const }, credential: revision === undefined ? undefined : { name: store, revision } }
       if (hold) launch.hold = hold
+      if (routed.release) launch.lent = { release: routed.release }
       return launch
     } catch (error) {
       hold?.release()
+      await routed?.release?.().catch(() => undefined)
       throw error
     }
   }
 
   /** `env` with the routes `provider` takes; a route that can't be applied never stops the launch. */
-  private async routed(provider: string, env: NodeJS.ProcessEnv): Promise<NodeJS.ProcessEnv> {
-    if (!this.route) return env
+  private async routed(provider: string, env: NodeJS.ProcessEnv, launching?: LaunchingThread): Promise<RoutedEnv> {
+    if (!this.route) return { env }
     try {
-      return await this.route(provider, env)
+      return await this.route(provider, env, launching)
     } catch (error) {
       hostWarn("model-routes", "routes were not applied", { harness: provider, error: error instanceof Error ? error.message : String(error) })
-      return env
+      return { env }
     }
   }
 
