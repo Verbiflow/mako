@@ -383,6 +383,39 @@ pane. `src/dev/console-check.tsx` (`/scripts/console-browser.html?style=console`
 `&settled`; `&scene=look` is the ten-turn conversation the comparison with Tern used, with `&live` and `&noplan`) draws a long Thread with every kind of row on the mock bridge for screenshots and timing;
 `scripts/test-tool-row-words.tsx` and `scripts/test-row-heights.ts` hold the facts and the heights.
 
+## Huge outputs and find
+
+A call's output shows its first 12,000 characters until "Show all". Shown whole, an output of more than 1,000 lines
+draws only the lines near its own scroll box's view (`WindowedLines`, `windowed-output.tsx`): parts of 64 lines, the
+ones in view and one past each edge, with the rest standing as room at the height it would take (estimated from each
+line's length at the box's width until drawn, measured after; a part above the view that measured differently moves
+the box's scroll by the difference, so the lines in view stay put). Console's row per line had made a 60,000-line log
+60,000 nodes and 900 ms in one press; Reader laid out its one 3.5 MB text node in 230 ms. Both now draw a few hundred
+lines. The desk audit's `showAll` phase measures it in each look, and `--check` holds its nodes to a budget.
+
+What isn't drawn must still be found, selected and copied. A windowed output registers its whole text as a find
+source (`find-sources.ts`): a copy of a selection that crosses it reads the source for the part inside it, drawn or
+not, and the page for the rest; ⌘A (Ctrl+A) inside the output selects all of it; the part holding the selection's
+start stays drawn while a selection is dragged past it. The copy button copies the whole output as before.
+
+The desk's window has no find of its own, and a browser's sees only what's drawn, so the transcript has one
+(`TranscriptFind`): ⌘F on a Mac, Ctrl+F elsewhere, on the transcript the focus is in or beside, else the first on
+screen (never while a dialog it isn't in holds the focus). It reads the transcript's drawn text as a browser would,
+ignoring case, a run of text in one block read as one string so a match may cross bold or code inside a sentence,
+and a windowed output's whole text from its source, in reading order. Typing searches once it pauses, from the first
+match in view; Enter and Shift+Enter (⌘G and ⇧⌘G, F3) step on and back and wrap; Escape closes it and gives the focus
+back. Stepping to a match tells the timeline the reader moved (`readerMoves`), so it stops following the end, then
+scrolls each box from the match's out to the transcript's so the match stands in the middle; a match in a windowed
+output first has its part drawn. Matches are lit with the CSS Custom Highlight API (`::highlight(mako-find)` and
+`mako-find-current`), so nothing is added to the DOM. While the bar is open, the transcript's changes (turns drawn as
+it scrolls, an answer streaming) search again and keep the current match. The bar is a labelled search region whose
+count ("3 of 120", "No matches") is a polite live region.
+
+Find reads what the transcript holds: turns the timeline has windowed out and closed folds aren't searched, as a
+browser's find wouldn't see them either. A screen reader reading a windowed output reads the drawn lines; the output's
+box is focusable and labelled with its line count, scrolls with the keys, and draws as it moves.
+`scripts/test-transcript-find-ui.mjs` holds find, stepping, the count, copy and select-all in both looks.
+
 ## Never lose a paragraph
 
 A draft is the one thing in the desk the user made and cannot get back. Every
