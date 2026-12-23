@@ -61,7 +61,7 @@ import type { HostEvent } from "../contracts/host-events-boot.js"
 import { GOAL_OBJECTIVE_LIMIT, goalTokens } from "../contracts/live-goals.js"
 import { CloudRunStartSchema, dataMarker, eventMarker, untrustedDataText, untrustedEventText, type AutomationSwitch, type CloudRun, type CloudRunStart, type CloudRunStarted, type StandingSwitch } from "@mako/protocol/automations-cloud"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
-import { readAutomationFile, writeAutomationFile, type AutomationFileReading } from "./automation-file.js"
+import { automationFileChanged, readAutomationFile, writeAutomationFile, type AutomationFileReading } from "./automation-file.js"
 import { shippedWidens } from "./automation-defaults.js"
 import type { UserAutomationReading } from "./user-automations.js"
 import type { AutomationStore } from "./automation-store.js"
@@ -426,6 +426,8 @@ export class Automations {
   async #file(project: string): Promise<AutomationFileReading> {
     if (isUserAutomations(project)) return this.#userFile()
     const cached = this.#files.get(project)
+    // Its modification time first: a file that didn't change isn't read or parsed again, which every tick would do.
+    if (cached?.mtimeMs !== undefined && (await automationFileChanged(project)) === cached.mtimeMs) return cached.reading
     const reading = await readAutomationFile(project)
     if (cached && reading.mtimeMs !== undefined && cached.mtimeMs === reading.mtimeMs) return cached.reading
     this.#files.set(project, { mtimeMs: reading.mtimeMs, reading })
