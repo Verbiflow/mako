@@ -150,11 +150,13 @@ async function checkFind() {
       if (current.length !== 1) return { count: current.length }
       const range = current[0]
       const at = range.getBoundingClientRect(), box = (${OUTPUT}).getBoundingClientRect(), view = (${VIEWPORT}).getBoundingClientRect()
-      return { count: 1, text: range.toString(), inBox: at.top >= box.top - 1 && at.bottom <= box.bottom + 1, inView: at.top >= view.top - 1 && at.bottom <= view.bottom + 1, drawn: (${OUTPUT}).contains(range.startContainer) }
+      // Clear of the find bar over the transcript's top and the jump button and cards over its bottom.
+      const clear = at.top >= view.top + view.height * 0.15 - 1 && at.bottom <= view.bottom - view.height * 0.3 + 1
+      return { count: 1, text: range.toString(), inBox: at.top >= box.top - 1 && at.bottom <= box.bottom + 1, inView: at.top >= view.top - 1 && at.bottom <= view.bottom + 1, clear, drawn: (${OUTPUT}).contains(range.startContainer) }
     })()`
     await until(`(${lit}).inView === true`, `${look}: the match scrolled into view`)
     const far = await evaluate(lit)
-    assert.deepEqual(far, { count: 1, text: "case-15000.test", inBox: true, inView: true, drawn: true }, `${look}: the far match is drawn, in view and lit`)
+    assert.deepEqual(far, { count: 1, text: "case-15000.test", inBox: true, inView: true, clear: true, drawn: true }, `${look}: the far match is drawn, in view and lit`)
     await capture(`find-far-${look}.png`)
     console.log(`PASS (${look}): ${FIND} finds line 15,000, which wasn't drawn, scrolls it into view and lights it`)
 

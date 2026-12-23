@@ -20,7 +20,6 @@ const SKIPPED = new Set(["SCRIPT", "STYLE", "TEMPLATE", "svg", "TEXTAREA", "INPU
 
 /** The highlights every find bar shares: the matches, and the one stepped to. */
 function highlights() {
-  if (typeof CSS === "undefined" || !("highlights" in CSS)) return null
   let all = CSS.highlights.get("mako-find")
   let current = CSS.highlights.get("mako-find-current")
   if (!all) CSS.highlights.set("mako-find", (all = new Highlight()))
@@ -90,8 +89,8 @@ function findMatches(root: Element, needle: string): Match[] {
         }
         return NodeFilter.FILTER_SKIP
       }
-      const text = node as Text
-      if (!text.data) return NodeFilter.FILTER_SKIP
+      const text = node
+      if (!(text instanceof Text) || !text.data) return NodeFilter.FILTER_SKIP
       const block = text.parentElement?.closest(BLOCK) ?? null
       if (block !== runBlock) flush()
       runBlock = block
@@ -107,7 +106,17 @@ function findMatches(root: Element, needle: string): Match[] {
   return matches.filter((match) => match.kind === "source" || match.range.startContainer.parentElement?.checkVisibility() !== false)
 }
 
-/** Scrolls each box from the range's out to `stop` so the range stands in the middle of each. */
+/**
+ * Of the transcript's own height, how much at its top and at its bottom doesn't count as in view: the find bar stands
+ * over its top, and the jump button, the Shiver card and notices over its bottom.
+ */
+const CLEAR_TOP = 0.15
+const CLEAR_BOTTOM = 0.3
+
+/**
+ * Scrolls each box from the range's out to `stop` (the transcript) so the range is in view in each, standing in the
+ * middle of any it had to move; in the transcript, in view means clear of what stands over its edges.
+ */
 function scrollRangeIntoView(range: Range, stop: Element) {
   const start = range.startContainer
   for (let box = start instanceof Element ? start : start.parentElement; box; box = box.parentElement) {
@@ -115,7 +124,8 @@ function scrollRangeIntoView(range: Range, stop: Element) {
     if (/(auto|scroll)/.test(style.overflowY) && box.scrollHeight > box.clientHeight + 1) {
       const at = range.getBoundingClientRect()
       const frame = box.getBoundingClientRect()
-      if (at.top < frame.top || at.bottom > frame.bottom) box.scrollTop += at.top - frame.top - (frame.height - at.height) / 2
+      const [top, bottom] = box === stop ? [frame.top + frame.height * CLEAR_TOP, frame.bottom - frame.height * CLEAR_BOTTOM] : [frame.top, frame.bottom]
+      if (at.top < top || at.bottom > bottom) box.scrollTop += at.top - frame.top - (frame.height - at.height) / 2
     }
     if (/(auto|scroll)/.test(style.overflowX) && box.scrollWidth > box.clientWidth + 1) {
       const at = range.getBoundingClientRect()
@@ -179,7 +189,6 @@ export const TranscriptFind = memo(function TranscriptFind({ viewport, onReveal 
   /** Lights every match drawn now, and the current one apart. */
   const light = useCallback(() => {
     const lit = highlights()
-    if (!lit) return
     for (const range of ownRanges.current) {
       lit.all.delete(range)
       lit.current.delete(range)
@@ -318,8 +327,8 @@ export const TranscriptFind = memo(function TranscriptFind({ viewport, onReveal 
   useEffect(() => () => {
     const lit = highlights()
     for (const range of ownRanges.current) {
-      lit?.all.delete(range)
-      lit?.current.delete(range)
+      lit.all.delete(range)
+      lit.current.delete(range)
     }
   }, [])
 
