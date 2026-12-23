@@ -17,7 +17,7 @@ import { parseAutomationFile } from "@mako/host/workspaces/automation-file"
 import { AutomationStore, automationRunConversations, runsFileName } from "@mako/host/workspaces/automation-store"
 import { Automations, automationUuid, AutomationNotStartedError, gateContext, type AutomationClaims, type AutomationLaunch, type AutomationThreadReading, type GateOutcome } from "@mako/host/workspaces/automations"
 import { reserveStanding, standingTarget } from "@mako/host/workspaces/automation-start"
-import { headSignature } from "@mako/host/workspaces/automation-head"
+import { headSignature, type GitLayout } from "@mako/host/workspaces/automation-head"
 
 /**
  * Automations on the host's own service, with every outside thing faked: the clock, the Thread a run starts
@@ -318,28 +318,29 @@ await test("a commit trigger's tick reads HEAD with git only when the files git 
   const git = (...args: string[]) => execFileSync("git", ["-c", "user.name=Someone", "-c", "user.email=someone@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: repo, encoding: "utf8" }).trim()
   git("init", "-q", "-b", "main")
   git("commit", "-q", "--allow-empty", "-m", "first")
-  const first = await headSignature(repo)
+  const layouts = new Map<string, GitLayout>()
+  const first = await headSignature(repo, layouts)
   assert.ok(first, "a plain checkout has a signature")
-  assert.equal(await headSignature(repo), first, "nothing moved, the same")
+  assert.equal(await headSignature(repo, layouts), first, "nothing moved, the same")
   git("commit", "-q", "--allow-empty", "-m", "second")
-  const second = await headSignature(repo)
+  const second = await headSignature(repo, layouts)
   assert.notEqual(second, first, "a commit moves it")
   git("pack-refs", "--all")
-  assert.notEqual(await headSignature(repo), second, "packing the refs moves it")
+  assert.notEqual(await headSignature(repo, layouts), second, "packing the refs moves it")
   git("checkout", "-q", "-b", "other")
-  const other = await headSignature(repo)
+  const other = await headSignature(repo, layouts)
   git("checkout", "-q", "--detach")
-  assert.notEqual(await headSignature(repo), other, "detaching moves it")
-  assert.match((await headSignature(repo)) ?? "", /^detached [0-9a-f]{40}/)
+  assert.notEqual(await headSignature(repo, layouts), other, "detaching moves it")
+  assert.match((await headSignature(repo, layouts)) ?? "", /^detached [0-9a-f]{40}/)
   const linked = join(scratch, "linked-worktree")
   git("worktree", "add", "-q", "-b", "linked", linked)
-  const inWorktree = await headSignature(linked)
+  const inWorktree = await headSignature(linked, layouts)
   assert.ok(inWorktree, "a worktree's gitdir file is followed")
   execFileSync("git", ["-c", "user.name=Someone", "-c", "user.email=someone@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "there"], { cwd: linked })
-  assert.notEqual(await headSignature(linked), inWorktree, "a commit in the worktree moves its signature")
+  assert.notEqual(await headSignature(linked, layouts), inWorktree, "a commit in the worktree moves its signature")
   const inside = join(repo, "inside")
   await mkdir(inside, { recursive: true })
-  assert.equal(await headSignature(inside), undefined, "a folder inside a repository has none: git reads it")
+  assert.equal(await headSignature(inside, layouts), undefined, "a folder inside a repository has none: git reads it")
   // The tick: HEAD read once, then not again until something moved.
   git("checkout", "-q", "main")
   let reads = 0

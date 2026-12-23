@@ -7,7 +7,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import type { MethodTable } from "../base/methods.js"
 import type { AgentAskWant } from "../contracts/agent-asks.js"
 import { BRIEF_OBJECTIVE_LIMIT, type ReportStatus } from "../contracts/agents.js"
-import { lastCronAtOrBefore, nextCron, parseCron } from "../contracts/automation-cron.js"
+import { lastCronAtOrBefore, nextCron } from "../contracts/automation-cron.js"
 import { apexNamedBy } from "../contracts/apexes.js"
 import {
   AUTOMATION_MEMORY_MAX,
@@ -59,11 +59,11 @@ import {
 import { ForwardedOutcomeSchema, PROPOSAL_TTL_MS, type ForwardedOutcome, type ProposalChange } from "../contracts/config-proposals.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import { GOAL_OBJECTIVE_LIMIT, goalTokens } from "../contracts/live-goals.js"
-import { CloudRunStartSchema, dataMarker, eventMarker, untrustedDataText, untrustedEventText, type AutomationSwitch, type CloudRun, type CloudRunStart, type CloudRunStarted, type StandingSwitch } from "@mako/protocol/automations-cloud"
+import { CloudRunStartSchema, dataMarker, eventMarker, scheduleOf, untrustedDataText, untrustedEventText, type AutomationSwitch, type CloudRun, type CloudRunStart, type CloudRunStarted, type StandingSwitch } from "@mako/protocol/automations-cloud"
 import type { JsonObject, JsonValue } from "../contracts/json.js"
 import { automationFileChanged, readAutomationFile, writeAutomationFile, type AutomationFileReading } from "./automation-file.js"
 import { shippedWidens } from "./automation-defaults.js"
-import { headSignature } from "./automation-head.js"
+import { headSignature, type GitLayout } from "./automation-head.js"
 import type { UserAutomationReading } from "./user-automations.js"
 import type { AutomationStore } from "./automation-store.js"
 import { ConfigProposals } from "../base/config-proposals.js"
@@ -353,6 +353,8 @@ export class Automations {
   readonly #applying = new Set<string>()
   /** Each project's last HEAD read with git, and the signature of its files then (`#head`). */
   readonly #heads = new Map<string, { signature: string; read: { head: string; branch?: string; subject?: string }; at: number }>()
+  /** Each project's git folders, as `headSignature` found them. */
+  readonly #gitLayouts = new Map<string, GitLayout>()
 
   constructor(deps: AutomationsDeps) {
     this.#deps = deps
@@ -1459,15 +1461,15 @@ export class Automations {
     const graceStart = Math.max(through, now - automationGrace(definition, now))
     let latest: number | undefined
     for (const trigger of schedules) {
-      const parsed = parseCron(trigger.cron)
-      if (!parsed.ok) continue
-      const slot = lastCronAtOrBefore(parsed.spec, trigger.timezone, graceStart, now)
+      const read = scheduleOf(trigger)
+      if (!read) continue
+      const slot = lastCronAtOrBefore(read.spec, read.zone, graceStart, now)
       if (slot !== undefined && (latest === undefined || slot > latest)) latest = slot
     }
     // A slot missed past the grace window is said once, never run.
     const missedOld = through < graceStart && schedules.some((trigger) => {
-      const parsed = parseCron(trigger.cron)
-      const slot = parsed.ok ? nextCron(parsed.spec, trigger.timezone, through) : undefined
+      const read = scheduleOf(trigger)
+      const slot = read ? nextCron(read.spec, read.zone, through) : undefined
       return slot !== undefined && slot <= graceStart
     })
     const nextRunAt = this.#nextRun(definition, now)
@@ -1496,8 +1498,8 @@ export class Automations {
     let newest: number | undefined
     for (const trigger of definition.triggers) {
       if (trigger.kind !== "schedule") continue
-      const parsed = parseCron(trigger.cron)
-      const slot = parsed.ok ? lastCronAtOrBefore(parsed.spec, trigger.timezone, through, graceStart) : undefined
+      const read = scheduleOf(trigger)
+      const slot = read ? lastCronAtOrBefore(read.spec, read.zone, through, graceStart) : undefined
       if (slot !== undefined && (newest === undefined || slot > newest)) newest = slot
     }
     hostLog("automations", "schedule missed past its grace window; not run", { automation: definition.id })
@@ -1522,8 +1524,8 @@ export class Automations {
     let next: number | undefined
     for (const trigger of definition.triggers) {
       if (trigger.kind !== "schedule") continue
-      const parsed = parseCron(trigger.cron)
-      const at = parsed.ok ? nextCron(parsed.spec, trigger.timezone, after) : undefined
+      const read = scheduleOf(trigger)
+      const at = read ? nextCron(read.spec, read.zone, after) : undefined
       if (at !== undefined && (next === undefined || at < next)) next = at
     }
     return next
@@ -1563,7 +1565,7 @@ export class Automations {
    * Read again with git at least every `HEAD_REREAD_MS` whatever the files say.
    */
   async #head(project: string): Promise<{ head: string; branch?: string; subject?: string } | undefined> {
-    const signature = await headSignature(project).catch(() => undefined)
+    const signature = await headSignature(project, this.#gitLayouts).catch(() => undefined)
     const kept = this.#heads.get(project)
     const now = this.#now()
     if (signature !== undefined && kept?.signature === signature && now - kept.at < HEAD_REREAD_MS) return kept.read

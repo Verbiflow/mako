@@ -117,30 +117,32 @@ function valueOf(text: string, field: Field): number | undefined {
 }
 
 /**
- * One formatter per zone, made once: building an `Intl.DateTimeFormat` costs about a hundred times what formatting with
- * one does, and a schedule's next slot reads the wall clock dozens of times. Undefined for a zone this runtime doesn't know.
+ * A zone with its formatter made once: what a walk over many wall times reads them with. Building an
+ * `Intl.DateTimeFormat` costs about a hundred times what formatting with one does, and a schedule's next slot reads the
+ * wall clock dozens of times, so a walk makes one (`zoneClock`) and passes it down.
  */
-const formatters = new Map<string, Intl.DateTimeFormat | undefined>()
-/** Zones are few (a person's own and the few their schedules name); a file of nonsense ones can't grow this without end. */
-const FORMATTERS_KEPT = 256
+export interface ZoneClock {
+  readonly zone: string
+  readonly format: Intl.DateTimeFormat
+}
 
-function formatterFor(zone: string): Intl.DateTimeFormat | undefined {
-  if (formatters.has(zone)) return formatters.get(zone)
-  let made: Intl.DateTimeFormat | undefined
-  try {
-    made = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" })
-    made.format(0)
-  } catch {
-    made = undefined
-  }
-  if (formatters.size >= FORMATTERS_KEPT) formatters.clear()
-  formatters.set(zone, made)
-  return made
+/** A zone by its name, or with its formatter made. */
+export type Zone = string | ZoneClock
+
+/** `zone`'s clock: an unknown zone throws, as constructing its formatter does. */
+export function zoneClock(zone: Zone): ZoneClock {
+  if (typeof zone !== "string") return zone
+  return { zone, format: new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" }) }
 }
 
 /** Whether `zone` is an IANA timezone this runtime knows. */
 export function knownTimezone(zone: string): boolean {
-  return formatterFor(zone) !== undefined
+  try {
+    zoneClock(zone).format.format(0)
+    return true
+  } catch {
+    return false
+  }
 }
 
 interface Wall {
@@ -152,12 +154,9 @@ interface Wall {
 }
 
 /** The wall clock in `zone` at `instant`, to the minute. */
-export function wallAt(instant: number, zone: string): Wall {
-  const formatter = formatterFor(zone)
-  // An unknown zone throws as constructing its formatter always did.
-  if (!formatter) throw new RangeError(`Invalid time zone specified: ${zone}`)
+export function wallAt(instant: number, zone: Zone): Wall {
   const wall = { year: 0, month: 0, day: 0, hour: 0, minute: 0 }
-  for (const part of formatter.formatToParts(instant)) {
+  for (const part of zoneClock(zone).format.formatToParts(instant)) {
     if (part.type === "year" || part.type === "month" || part.type === "day" || part.type === "minute") wall[part.type] = Number(part.value)
     else if (part.type === "hour") wall.hour = Number(part.value) % 24
   }
@@ -174,7 +173,8 @@ function wallKey(wall: Wall): number {
  * The instant `wall` names in `zone`: its first instance when the clocks repeat it, and the first minute after the jump
  * when they skip it.
  */
-export function instantOf(wall: Wall, zone: string): number {
+export function instantOf(wall: Wall, given: Zone): number {
+  const zone = zoneClock(given)
   const naive = wallKey(wall)
   const { offsets, candidates } = instancesOf(wall, zone)
   if (candidates[0] !== undefined) return candidates[0]
@@ -197,7 +197,7 @@ interface WallInstances {
 }
 
 /** Every instant `wall` names in `zone`, in order: none when the clocks skip it, two when they repeat it. */
-function instancesOf(wall: Wall, zone: string): WallInstances {
+function instancesOf(wall: Wall, zone: ZoneClock): WallInstances {
   const naive = wallKey(wall)
   // The zone's offset a day either side brackets any change near this wall time.
   const offsets = [...new Set([naive - 36 * 3_600_000, naive, naive + 36 * 3_600_000].map((at) => wallKey(wallAt(at, zone)) - Math.floor(at / MINUTE) * MINUTE))]
@@ -206,7 +206,7 @@ function instancesOf(wall: Wall, zone: string): WallInstances {
 }
 
 /** Whether the clocks go back during this day in `zone`, so an hour of its wall times happens twice. */
-function repeatsAnHour(year: number, month: number, day: number, zone: string): boolean {
+function repeatsAnHour(year: number, month: number, day: number, zone: ZoneClock): boolean {
   const offsetAt = (at: number) => wallKey(wallAt(at, zone)) - Math.floor(at / MINUTE) * MINUTE
   const start = Date.UTC(year, month - 1, day)
   return offsetAt(start + 36 * 3_600_000) < offsetAt(start - 12 * 3_600_000)
@@ -236,7 +236,8 @@ const SEARCH_DAYS = 8 * 366 + 2
  * as written; one that runs every hour or more often runs in the repeated hour too, at both instances, so the hour isn't
  * a gap in it.
  */
-export function nextCron(spec: CronSpec, zone: string, after: number): number | undefined {
+export function nextCron(spec: CronSpec, given: Zone, after: number): number | undefined {
+  const zone = zoneClock(given)
   const start = wallAt(after, zone)
   const hours = [...spec.hours].sort((a, b) => a - b)
   const minutes = [...spec.minutes].sort((a, b) => a - b)
@@ -274,7 +275,8 @@ export function nextCron(spec: CronSpec, zone: string, after: number): number | 
 }
 
 /** The last instant at or before `at` that `spec` names in `zone`, after `since`; undefined when none. */
-export function lastCronAtOrBefore(spec: CronSpec, zone: string, since: number, at: number): number | undefined {
+export function lastCronAtOrBefore(spec: CronSpec, given: Zone, since: number, at: number): number | undefined {
+  const zone = zoneClock(given)
   let found: number | undefined
   let cursor = since
   // Each step finds the next; a run of many missed (a week asleep on an hourly schedule) is walked, bounded.

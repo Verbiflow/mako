@@ -10,7 +10,7 @@ import { isAbsolute, join, resolve } from "node:path"
  * for refs. Anything else (a project that's a folder inside its repository, the reftable format, a HEAD that isn't a
  * branch or a commit) has none, and is read with git every time, as before.
  */
-export async function headSignature(project: string): Promise<string | undefined> {
+export async function headSignature(project: string, layouts: Map<string, GitLayout>): Promise<string | undefined> {
   const layout = layouts.get(project) ?? (await layoutOf(project))
   if (!layout) return undefined
   const head = (await readFile(join(layout.gitDir, "HEAD"), "utf8").catch(() => undefined))?.trim()
@@ -29,17 +29,15 @@ export async function headSignature(project: string): Promise<string | undefined
   return `${head}\0${loose}\0${packed}`
 }
 
-interface Layout {
+/** A project's git folders, found once and kept by the caller: a tick then reads only `HEAD` and two stats. */
+export interface GitLayout {
   /** Where `HEAD` is: `.git`, or a worktree's own folder under the repository's. */
   gitDir: string
   /** Where the refs are: the repository's `.git`. */
   common: string
 }
 
-/** Each project's git folders, found once: a tick reads only `HEAD` and two stats. Bounded by the projects served. */
-const layouts = new Map<string, Layout>()
-
-async function layoutOf(project: string): Promise<Layout | undefined> {
+async function layoutOf(project: string): Promise<GitLayout | undefined> {
   const dotGit = join(project, ".git")
   const kind = await stat(dotGit).catch(() => undefined)
   if (!kind) return undefined
