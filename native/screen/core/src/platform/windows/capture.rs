@@ -5,9 +5,14 @@
 //! scales it to NV12 and encodes it without the picture leaving GPU memory. With no AMD GPU, the copy is read back
 //! and OpenH264 encodes it on the CPU. Frames come only when the picture changes; the newest is kept so a key frame
 //! can be made at once on a still screen.
+//!
+//! Windows hands over every frame it composes, at the display's rate. The first change after a pause is encoded at
+//! once; changes that come quicker than the stream's frame rate wait, newest first, until a frame's interval has
+//! passed since the last encode. Asking Windows itself for fewer frames (`MinUpdateInterval`) instead holds each
+//! change back by up to an interval.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex, Weak};
 use std::time::Duration;
 
 use windows::core::Interface;
@@ -57,6 +62,8 @@ struct Latest {
     width: u32,
     height: u32,
     captured: u64,
+    /// Whether this picture has been encoded since it was copied.
+    encoded: bool,
 }
 
 unsafe impl Send for Latest {}
@@ -73,6 +80,10 @@ struct Shared {
     work: Mutex<(Option<Latest>, Option<Coder>)>,
     choice: Option<Encoder>,
     kind: Mutex<Encoder>,
+    /// When the last frame was encoded, and whether a newer picture waits for its turn.
+    last_encode: AtomicU64,
+    waiting: Mutex<bool>,
+    wake: Condvar,
 }
 
 impl Shared {
@@ -81,13 +92,53 @@ impl Shared {
         let mut work = self.work.lock().unwrap();
         let reuse = work.0.as_ref().is_some_and(|l| l.width == width && l.height == height);
         if !reuse {
-            work.0 = Some(Latest { texture: self.texture(width, height, false)?, width, height, captured });
+            work.0 = Some(Latest { texture: self.texture(width, height, false)?, width, height, captured, encoded: false });
         }
         let latest = work.0.as_mut().unwrap();
         latest.captured = captured;
+        latest.encoded = false;
         let region = D3D11_BOX { left: 0, top: 0, front: 0, right: width, bottom: height, back: 1 };
         unsafe { self.gpu.context.CopySubresourceRegion(&latest.texture, 0, 0, 0, 0, texture, 0, Some(&region)) };
-        self.encode(&mut work)
+        if now_us().saturating_sub(self.last_encode.load(Ordering::Relaxed)) >= self.interval() {
+            return self.encode(&mut work);
+        }
+        *self.waiting.lock().unwrap() = true;
+        self.wake.notify_one();
+        Ok(())
+    }
+
+    fn interval(&self) -> u64 {
+        // A little under the frame rate's interval, so frames composed on the display's beat aren't skipped by jitter.
+        900_000 / self.fps.max(1) as u64
+    }
+
+    /// Encodes a picture that came too soon once its turn comes, unless a newer one already took it. Ends with the
+    /// stream.
+    fn pace(shared: Weak<Shared>) {
+        loop {
+            let Some(this) = shared.upgrade() else { return };
+            let mut waiting = this.waiting.lock().unwrap();
+            if !*waiting {
+                let (still, _) = this.wake.wait_timeout(waiting, Duration::from_millis(500)).unwrap();
+                waiting = still;
+                if !*waiting {
+                    continue;
+                }
+            }
+            *waiting = false;
+            drop(waiting);
+            let due = this.last_encode.load(Ordering::Relaxed) + this.interval();
+            let now = now_us();
+            if due > now {
+                std::thread::sleep(Duration::from_micros(due - now));
+            }
+            let mut work = this.work.lock().unwrap();
+            if work.0.as_ref().is_some_and(|l| !l.encoded) {
+                if let Err(why) = this.encode(&mut work) {
+                    eprintln!("mako-screen: {why}");
+                }
+            }
+        }
     }
 
     fn texture(&self, width: u32, height: u32, staging: bool) -> Result<ID3D11Texture2D, String> {
@@ -111,7 +162,10 @@ impl Shared {
 
     /// Encodes the newest picture at the size the viewers draw, falling back from AMF to the CPU if AMF fails.
     fn encode(&self, work: &mut (Option<Latest>, Option<Coder>)) -> Result<(), String> {
-        let Some(latest) = &work.0 else { return Ok(()) };
+        let Some(latest) = work.0.as_mut() else { return Ok(()) };
+        latest.encoded = true;
+        self.last_encode.store(now_us(), Ordering::Relaxed);
+        let latest = &*latest;
         let (width, height, captured) = (latest.width, latest.height, latest.captured);
         let out = fit(width, height, *self.max.lock().unwrap());
         *self.size.lock().unwrap() = (out.0 as u16, out.1 as u16);
@@ -236,6 +290,11 @@ fn item(source: &Source) -> Result<GraphicsCaptureItem, String> {
     .map_err(|e| format!("Windows can't capture that: {e}"))
 }
 
+/// A WinRT object made on a multithreaded apartment, which any thread may use: windows-rs doesn't know that it is.
+struct Agile<T>(T);
+
+unsafe impl<T> Send for Agile<T> {}
+
 pub struct WinStream {
     shared: Arc<Shared>,
     session: GraphicsCaptureSession,
@@ -271,14 +330,23 @@ impl WinStream {
             work: Mutex::new((None, None)),
             choice: options.encoder,
             kind: Mutex::new(options.encoder.unwrap_or(Encoder::Amf)),
+            last_encode: AtomicU64::new(0),
+            waiting: Mutex::new(false),
+            wake: Condvar::new(),
         });
+        {
+            let shared = Arc::downgrade(&shared);
+            std::thread::Builder::new().name("mako-screen-pace".into()).spawn(move || Shared::pace(shared)).map_err(|e| e.to_string())?;
+        }
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&device, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, size).map_err(|e| e.to_string())?;
         let session = pool.CreateCaptureSession(&item).map_err(|e| e.to_string())?;
         {
             let shared = shared.clone();
-            let device = device.clone();
+            let device = Agile(device.clone());
             let mut pool_size = size;
             pool.FrameArrived(&TypedEventHandler::new(move |pool: &Option<Direct3D11CaptureFramePool>, _| {
+                // The whole wrapper, not its field, which the closure would otherwise take alone.
+                let device = &device;
                 let Some(pool) = pool else { return Ok(()) };
                 let frame = pool.TryGetNextFrame()?;
                 let content = frame.ContentSize()?;
@@ -299,7 +367,7 @@ impl WinStream {
                 if content.Width != pool_size.Width || content.Height != pool_size.Height {
                     // The window or display changed size: the pool's buffers follow it from the next frame.
                     pool_size = content;
-                    pool.Recreate(&device, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, content)?;
+                    pool.Recreate(&device.0, DirectXPixelFormat::B8G8R8A8UIntNormalized, 2, content)?;
                 }
                 Ok(())
             }))
@@ -308,8 +376,8 @@ impl WinStream {
         let _ = session.SetIsCursorCaptureEnabled(true);
         // Without the yellow border Windows otherwise draws around what's captured (Windows 11).
         let _ = session.SetIsBorderRequired(false);
-        // As often as the display composes, up to the rate asked for (Windows 11 24H2).
-        let _ = session.SetMinUpdateInterval(TimeSpan { Duration: 10_000_000 / options.fps.max(1) as i64 });
+        // Every frame the display composes (Windows 11 24H2 otherwise caps it at 60 a second): the pacing is ours.
+        let _ = session.SetMinUpdateInterval(TimeSpan { Duration: 10_000 });
         session.StartCapture().map_err(|e| format!("the capture didn't start: {e}"))?;
         Ok(WinStream { shared, session, pool })
     }
