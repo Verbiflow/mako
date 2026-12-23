@@ -27,7 +27,8 @@ import { UserAutomations } from "@mako/host/workspaces/user-automations"
  * `--cpu-prof <file>` keeps a profile of the idle ticks alone.
  *
  * `--gated <share>` is the share of each project's automations with a gate (one in ten by default): its runs each have a
- * key of their own, as a gate's dedupe makes them, and `state.json` keeps the newest run of each inline for an older build.
+ * key of their own, as a gate's dedupe makes them, and `state.json` keeps inline for an older build the newest run of
+ * each of its newest keys (`GATE_KEYS_INLINE`).
  *
  *   npm run bench:automations [-- --projects 5] [--per 10] [--runs 100] [--ticks 40] [--gated 0.1] [--budget-tick-ms 0] [--budget-read-ms 0] [--budget-run-writes 0] [--json <file>] [--cpu-prof <file>]
  */

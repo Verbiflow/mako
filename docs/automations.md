@@ -21,12 +21,15 @@ Going back to an older build (a rollback, or one started on the same data root) 
 while one is going, and run a gate key again. So `state.json` keeps inline what it decides by (`inlineRuns`):
 - every run still going or queued, whole;
 - slimmed to what decisions read: the newest run, the day's runs a daily limit counts (only as many as the limit), the
-  day's Run now and event runs (a repeat finds them again), the newest covered run of each gate key (only with a gate),
-  and the newest that started.
+  day's Run now and event runs (a repeat finds them again), the newest covered run of each of the 10 newest gate keys
+  (only with a gate, `GATE_KEYS_INLINE`), and the newest that started.
 
 A schedule's slot never runs twice either way: `scheduledThrough` says so, and a commit's HEAD is `local.head`. The
 store learns each automation's limit and gate from its definitions on the first tick; until then it keeps everything
-they could need. The cost is a few runs an automation; a gated one keeps one record per key, about 300 bytes each.
+they could need. The cost is a few runs an automation; a gated one keeps one record for each of its 10 newest keys,
+about 300 bytes each. Keeping every key cost 1.6 MB inline when 54 automations each had 86 keys, written with every
+save (7.1 MB a run against 1.6 MB with the cap, `npm run bench:automations -- --gated 1`). The cap's cost: on an older
+build, a gate that prints a key older than its 10 newest runs it once more.
 
 The file carries a mark (`runsFiles: 1`) that an older build drops when it writes. Back on this build, a file without the
 mark is the older build's, newer than the run files. Its inline runs are read over each run file record by record
