@@ -3,22 +3,30 @@ import { join } from "node:path"
 import { LATEST_PROTOCOL_VERSION } from "@modelcontextprotocol/sdk/types.js"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { createControlMcpServer } from "@mako/control-runtime/mcp"
+import { compactToolLists } from "@mako/host/tools/compact-schema"
 
 /**
  * What an agent's `computer` server says of itself and lists as its tools, written from the server itself
  * (`createControlMcpServer`, built from `packages/control-runtime`): the host answers an agent's handshake and
  * `tools/list` from this, and loads Local Control's server for the first tool call (`tools/conversation-mcp.ts`).
+ * Its tools are listed as the `mako` server's are (`compactToolLists`): no `$schema`, the SDK's default `execution` or
+ * zod's safe-integer bounds, which say nothing leaving them out doesn't (520 → 456 tokens).
  *
  *   node scripts/computer-manifest.mjs           writes packages/host/src/tools/computer-manifest.ts
  *   node scripts/computer-manifest.mjs --check   fails when that file isn't what the server says now
  */
 export const COMPUTER_MANIFEST_FILE = join(import.meta.dirname, "..", "packages", "host", "src", "tools", "computer-manifest.ts")
 
+/** A Local Control server whose listing is compact, as the manifest lists it; it calls nothing. */
+export function listingComputerServer() {
+  return createControlMcpServer(async () => {
+    throw new Error("A server asked only what it lists calls nothing")
+  }, compactToolLists)
+}
+
 /** The live server's own answers, asked as an agent asks them and kept as it sent them: no client reads them first. */
 export async function liveComputerManifest() {
-  const server = createControlMcpServer(async () => {
-    throw new Error("A server asked only what it lists calls nothing")
-  })
+  const server = listingComputerServer()
   const [agent, far] = InMemoryTransport.createLinkedPair()
   const waiting = []
   agent.onmessage = (message) => waiting.shift()?.(message)

@@ -26,10 +26,7 @@ export const COMPUTER_MANIFEST: ComputerManifest = {
   "instructions": null,
   "tools": [
     {
-      "name": "js",
-      "description": "Drive browsers, native UI or another device’s commands, files and network. Prefer direct APIs, CLI and file tools here. Use Mako tools for Threads, worktrees and apps.\nStart with one read. The first call prints the SDK documentation once.\n- Device status → await control.devices(). Use const d=control.device(name) for d.run({cmd,reason,key}), d.pull, d.push or UI there.\n- Browser → await control.browsers(). A desk opens Mako only. Websites need a non-desk ID.\n- Native window → await control.apps() or await control.windows(pid).\nUse exact targets. Never silently switch browsers. Await calls, respect approvals and verify outcomes. Never replay uncertain actions.\nThe last expression prints. See control.help({topic:\"devices\"}). Use await control.rewriteDocumentation() only after losing the guide.",
       "inputSchema": {
-        "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
         "properties": {
           "code": {
@@ -41,14 +38,12 @@ export const COMPUTER_MANIFEST: ComputerManifest = {
           "timeout_ms": {
             "description": "Execution deadline in milliseconds, default 30000; values past 60000 run with 60000. Timeout resets program bindings; never replay an uncertain action.",
             "type": "integer",
-            "minimum": 1,
-            "maximum": 9007199254740991
+            "minimum": 1
           },
           "timeoutMs": {
             "description": "Alias for timeout_ms. If both are set, timeout_ms wins.",
             "type": "integer",
-            "minimum": 1,
-            "maximum": 9007199254740991
+            "minimum": 1
           },
           "title": {
             "description": "Short description of the operation for the user.",
@@ -62,33 +57,28 @@ export const COMPUTER_MANIFEST: ComputerManifest = {
         ],
         "additionalProperties": false
       },
+      "name": "js",
+      "description": "Drive browsers, native UI or another device’s commands, files and network. Prefer direct APIs, CLI and file tools here. Use Mako tools for Threads, worktrees and apps.\nStart with one read. The first call prints the SDK documentation once.\n- Device status → await control.devices(). Use const d=control.device(name) for d.run({cmd,reason,key}), d.pull, d.push or UI there.\n- Browser → await control.browsers(). A desk opens Mako only. Websites need a non-desk ID.\n- Native window → await control.apps() or await control.windows(pid).\nUse exact targets. Never silently switch browsers. Await calls, respect approvals and verify outcomes. Never replay uncertain actions.\nThe last expression prints. See control.help({topic:\"devices\"}). Use await control.rewriteDocumentation() only after losing the guide.",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": true,
         "idempotentHint": false,
         "openWorldHint": true
-      },
-      "execution": {
-        "taskSupport": "forbidden"
       }
     },
     {
-      "name": "js_reset",
-      "description": "Clear idle JS bindings and shared CLI state. Apps, tabs, leases and recordings survive. The next js call includes the guide. For lost docs alone use await control.rewriteDocumentation().",
       "inputSchema": {
-        "$schema": "http://json-schema.org/draft-07/schema#",
         "type": "object",
         "properties": {},
         "additionalProperties": false
       },
+      "name": "js_reset",
+      "description": "Clear idle JS bindings and shared CLI state. Apps, tabs, leases and recordings survive. The next js call includes the guide. For lost docs alone use await control.rewriteDocumentation().",
       "annotations": {
         "readOnlyHint": false,
         "destructiveHint": true,
         "idempotentHint": true,
         "openWorldHint": false
-      },
-      "execution": {
-        "taskSupport": "forbidden"
       }
     }
   ]
