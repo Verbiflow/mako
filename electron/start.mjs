@@ -11,7 +11,7 @@ import { hostChannels } from "@mako/host/contracts/host-call-inputs"
 import { socketCalls } from "@mako/host/contracts/client-calls"
 import { fixtureDeskRefusal } from "@mako/host/contracts/fixture-desk-policy"
 import { holdHostLease } from "@mako/host/base/host-idle"
-import { devHostBuild } from "@mako/host/base/dev-host-build"
+import { DEV_HOST_BUILD_ENV, devHostBuild } from "@mako/host/base/dev-host-build"
 import { webHostProxy } from "./web-dev-proxy.mjs"
 import { DeskClients } from "@mako/host/base/desk-clients"
 import { manualDevUpdates } from "./dev-updates.mjs"
@@ -63,16 +63,18 @@ if (iterate) {
   if (fixture || web || !hot || shared !== Boolean(env.MAKO_PREVIEW_HOST)) throw new Error("Use scripts/desk-iterate.mjs for a desktop preview")
   checkPreview(env, profile, dataRoot)
 }
-const runtimeEnv = { ...env, MAKO_PROFILE: profile }
+// The host survives the launcher. Method names alone cannot detect a changed
+// implementation, so compare executable content before serving the renderer.
+// A host this launcher starts is handed the build it hashed, so it needn't read
+// the whole build again before it answers.
+const expectedBuild = shared ? undefined : devHostBuild(root)
+const runtimeEnv = { ...env, MAKO_PROFILE: profile, ...(expectedBuild && { [DEV_HOST_BUILD_ENV]: expectedBuild }) }
 if (fixture) runtimeEnv.MAKO_FIXTURE_DESK = "1"
 const startRuntime = () => ensureRuntime({ dataRoot, executable: electronPath, args: [root], cwd: root, env: runtimeEnv })
 let runtime = preview
   ? await import("../dist-electron/preview-host.js").then(({ previewHost }) => previewHost(env.MAKO_PREVIEW_HOST))
   : await startRuntime()
 const socket = runtime.socket
-// The host survives the launcher. Method names alone cannot detect a changed
-// implementation, so compare executable content before serving the renderer.
-const expectedBuild = shared ? undefined : devHostBuild(root)
 const missingOn = (info) =>
   socketCalls(hostChannels).filter((method) => !info.methods.includes(method))
 const needsRestart = (info) => missingOn(info).length > 0 ||

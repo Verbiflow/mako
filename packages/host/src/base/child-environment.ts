@@ -18,6 +18,8 @@ const MAKO_RUNTIME_ENV = [
   // A throwaway host's own key file and compile cache (`npm run dev:host`): a host an agent starts under it keeps its own.
   "MAKO_SECRET_KEY_FILE",
   "MAKO_COMPILE_CACHE_DIR",
+  // The build a development launcher handed its host (`dev-host-build.ts`): a host started under it hashes its own.
+  "MAKO_DEV_BUILD",
 ]
 
 /** The environment a process the host starts for the person or an agent gets: the host's own, less its runtime variables. */
