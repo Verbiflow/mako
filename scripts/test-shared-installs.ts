@@ -67,13 +67,12 @@ fs.symlinkSync("../left-pad/index.js", "node_modules/.bin/left-pad")
 fs.writeFileSync("node_modules/.package-lock.json", JSON.stringify({ packages: Object.fromEntries(Object.entries(lock.packages).filter(([name, entry]) => name.startsWith("node_modules/") && !entry.optional)) }))
 `
 
-const lockfile = (packages: Record<string, string>, extra: Record<string, unknown> = {}) => JSON.stringify({
+const lockfile = (packages: Record<string, string>) => JSON.stringify({
   packages: {
     "": { name: "shop", workspaces: ["packages/*"] },
     "packages/ui": { name: "@shop/ui" },
     "node_modules/@shop/ui": { resolved: "packages/ui", link: true },
     ...Object.fromEntries(Object.entries(packages).map(([name, version]) => [`node_modules/${name}`, { version, integrity: `sha-${name}-${version}` }])),
-    ...extra,
   },
 }, null, 1)
 

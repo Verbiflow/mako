@@ -1,4 +1,3 @@
-import { spawn } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
 import { constants, createWriteStream } from "node:fs"
 import { copyFile, cp, lstat, mkdir, readdir, readFile, readlink, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises"
@@ -9,7 +8,9 @@ import { mapLimit } from "@mako/protocol/map-limit"
 import { belowAgents } from "../base/background-priority.js"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
-import { onMac, onWindows } from "../base/platform.js"
+import { nodePlatform, onMac, onWindows } from "../base/platform.js"
+import { hostSpawn } from "../base/host-command.js"
+import { processRunner } from "@mako/git/process-runner"
 import { shellCommand } from "../base/shell-command.js"
 import { discoverRepositories } from "../git/index.js"
 import { inputsDigest, type PrepareStep } from "./thread-recipe.js"
@@ -41,7 +42,7 @@ const LINK_WAIT_MS = 10_000
 /** How long an install no checkout links to is kept, for a branch switched back to or a new worktree from the same main. */
 export const UNUSED_INSTALL_KEEP_MS = 3 * 24 * 60 * 60_000
 
-const StampSchema = z.object({
+const StampSchema = z.lazy(() => z.object({
   key: z.string(),
   command: z.string(),
   inputs: z.array(z.string()),
@@ -51,31 +52,56 @@ const StampSchema = z.object({
   tookMs: z.number(),
   /** The install it was cloned from before the command caught up, if any. */
   seed: z.string().optional(),
-})
+}))
 export type InstallStamp = z.infer<typeof StampSchema>
 
 /** Lockfiles whose folder's `package.json` files say what an install puts in `node_modules`. */
 const LOCKFILES = new Set(["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock", "bun.lockb"])
 
-/** The fields of a `package.json` an install reads; the rest (exports, a description) change nothing installed. */
+/** The fields of a `package.json` an install reads; the rest (exports, a description, test scripts) change nothing installed. */
 const INSTALL_FIELDS = [
   "name", "version", "dependencies", "devDependencies", "optionalDependencies", "peerDependencies", "peerDependenciesMeta",
   "bundleDependencies", "bundledDependencies", "overrides", "resolutions", "pnpm", "workspaces", "bin", "os", "cpu", "packageManager",
 ] as const
 const INSTALL_SCRIPTS = ["preinstall", "install", "postinstall", "prepare"] as const
 
-const Manifest = z.looseObject({ workspaces: z.unknown().optional(), scripts: z.record(z.string(), z.unknown()).optional() })
-const LockedPackage = z.object({ version: z.string().optional(), resolved: z.string().optional(), integrity: z.string().optional(), link: z.boolean().optional(), optional: z.boolean().optional() })
-const NpmLockfile = z.object({ packages: z.record(z.string(), z.looseObject(LockedPackage.shape)) })
-
-function canonical(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonical)
-  if (value && typeof value === "object") return Object.fromEntries(Object.keys(value).sort().map((key) => [key, canonical((value as Record<string, unknown>)[key])]))
-  return value
+/** A manifest as an install reads it: the install fields as JSON text, the workspace patterns, and the install scripts. */
+interface InstallManifest {
+  fields: string
+  workspaces: string[]
+  scripts: string[]
 }
 
-async function readJson(path: string): Promise<unknown> {
-  return JSON.parse(await readFile(path, "utf8"))
+const ManifestSchema = z.lazy(() => z.looseObject({
+  workspaces: z.union([z.array(z.string()), z.object({ packages: z.array(z.string()) }).transform((value) => value.packages)]).optional().catch(undefined),
+  scripts: z.record(z.string(), z.string()).optional().catch(undefined),
+}))
+const LockedPackageSchema = z.lazy(() => z.looseObject({ version: z.string().optional(), resolved: z.string().optional(), integrity: z.string().optional(), link: z.boolean().optional(), optional: z.boolean().optional() }))
+const NpmLockfileSchema = z.lazy(() => z.object({ packages: z.record(z.string(), LockedPackageSchema) }))
+type NpmLockfile = z.infer<typeof NpmLockfileSchema>
+
+/** A JSON file read through `schema`; undefined when it's missing, isn't JSON or doesn't fit. */
+async function readParsed<T>(path: string, schema: z.ZodType<T>): Promise<T | undefined> {
+  const text = await readFile(path, "utf8").catch(() => undefined)
+  if (text === undefined) return undefined
+  try {
+    const parsed = schema.safeParse(JSON.parse(text))
+    return parsed.success ? parsed.data : undefined
+  } catch {
+    return undefined
+  }
+}
+
+async function readManifest(path: string): Promise<InstallManifest | undefined> {
+  const raw = await readParsed(path, ManifestSchema)
+  if (!raw) return undefined
+  const fields = INSTALL_FIELDS.filter((name) => raw[name] !== undefined).map((name) => `${name}=${JSON.stringify(raw[name])}`)
+  const scripts = INSTALL_SCRIPTS.flatMap((name) => raw.scripts?.[name] === undefined ? [] : [`${name}=${raw.scripts[name]}`])
+  return { fields: [...fields, ...scripts].join("\n"), workspaces: raw.workspaces ?? [], scripts: INSTALL_SCRIPTS.flatMap((name) => raw.scripts?.[name] ?? []) }
+}
+
+async function readLockfile(path: string): Promise<NpmLockfile | undefined> {
+  return readParsed(path, NpmLockfileSchema)
 }
 
 /** A workspace pattern's folders: an exact folder, or one `*` as its last part, which is how nearly every project writes them. */
@@ -104,14 +130,12 @@ async function manifestFiles(checkout: string, inputs: readonly string[]): Promi
     const folder = dirname(input)
     const root = join(folder, "package.json")
     files.add(root)
-    const manifest = Manifest.safeParse(await readJson(join(checkout, root)).catch(() => undefined))
-    const declared = manifest.success ? manifest.data.workspaces : undefined
-    const patterns = Array.isArray(declared) ? declared : declared && typeof declared === "object" && Array.isArray((declared as { packages?: unknown }).packages) ? (declared as { packages: unknown[] }).packages : []
-    for (const workspace of await workspaceFolders(join(checkout, folder), patterns.filter((item): item is string => typeof item === "string")))
+    const manifest = await readManifest(join(checkout, root))
+    for (const workspace of await workspaceFolders(join(checkout, folder), manifest?.workspaces ?? []))
       files.add(join(folder, workspace, "package.json"))
     if (basename(input) === "package-lock.json") {
-      const lock = NpmLockfile.safeParse(await readJson(join(checkout, input)).catch(() => undefined))
-      for (const path of lock.success ? Object.keys(lock.data.packages) : []) {
+      const lock = await readLockfile(join(checkout, input))
+      for (const path of Object.keys(lock?.packages ?? {})) {
         if (path && !path.includes("node_modules/") && !path.startsWith("..") && !isAbsolute(path)) files.add(join(folder, path, "package.json"))
       }
     }
@@ -119,10 +143,9 @@ async function manifestFiles(checkout: string, inputs: readonly string[]): Promi
   return [...files].sort()
 }
 
-/** The files a manifest's install scripts name (`node scripts/patch.mjs`): what they do is part of what's installed. */
-function scriptFiles(scripts: Record<string, unknown> | undefined): string[] {
-  const named = INSTALL_SCRIPTS.flatMap((name) => typeof scripts?.[name] === "string" ? [scripts[name]] : [])
-  return [...new Set(named.flatMap((text) => text.match(/[\w@./-]+\.(?:mjs|cjs|js|ts|mts|cts|sh|py)\b/g) ?? []))].sort()
+/** The files install scripts name (`node scripts/patch.mjs`): what they do is part of what's installed. */
+function scriptFiles(scripts: readonly string[]): string[] {
+  return [...new Set(scripts.flatMap((text) => text.match(/[\w@./-]+\.(?:mjs|cjs|js|ts|mts|cts|sh|py)\b/g) ?? []))].sort()
 }
 
 /**
@@ -132,18 +155,16 @@ function scriptFiles(scripts: Record<string, unknown> | undefined): string[] {
  */
 export async function installKey(git: Git, checkout: string, step: PrepareStep): Promise<string> {
   const hash = createHash("sha256")
-  hash.update(`mako-install ${KEY_VERSION}\n${process.platform} ${process.arch}\n${step.command}\n${JSON.stringify(step.outputs ?? [])}\n`)
+  hash.update(`mako-install ${KEY_VERSION}\n${nodePlatform()} ${process.arch}\n${step.command}\n${JSON.stringify(step.outputs ?? [])}\n`)
   hash.update(await inputsDigest(git, checkout, step.inputs))
   for (const file of await manifestFiles(checkout, step.inputs)) {
-    const parsed = Manifest.safeParse(await readJson(join(checkout, file)).catch(() => undefined))
-    if (!parsed.success) {
+    const manifest = await readManifest(join(checkout, file))
+    if (!manifest) {
       hash.update(`missing ${file}\n`)
       continue
     }
-    const fields = Object.fromEntries(INSTALL_FIELDS.flatMap((name) => parsed.data[name] === undefined ? [] : [[name, parsed.data[name]]]))
-    const scripts = Object.fromEntries(INSTALL_SCRIPTS.flatMap((name) => parsed.data.scripts?.[name] === undefined ? [] : [[name, parsed.data.scripts[name]]]))
-    hash.update(`manifest ${file}\n${JSON.stringify(canonical({ ...fields, scripts }))}\n`)
-    for (const script of scriptFiles(parsed.data.scripts)) {
+    hash.update(`manifest ${file}\n${manifest.fields}\n`)
+    for (const script of scriptFiles(manifest.scripts)) {
       const bytes = await readFile(join(checkout, dirname(file), script)).catch(() => undefined)
       if (bytes) hash.update(`script ${join(dirname(file), script)}\n`).update(bytes)
     }
@@ -179,10 +200,9 @@ export type HeldInstall =
   | { kind: "linked"; sources: string[]; entries: string[] }
 
 /** The packages one npm lockfile names, by folder, with what makes each the same package. */
-function lockedPackages(text: unknown): Map<string, string> | undefined {
-  const parsed = NpmLockfile.safeParse(text)
-  if (!parsed.success) return undefined
-  return new Map(Object.entries(parsed.data.packages).flatMap(([path, entry]) => path.includes("node_modules/")
+function lockedPackages(lock: NpmLockfile | undefined): Map<string, string> | undefined {
+  if (!lock) return undefined
+  return new Map(Object.entries(lock.packages).flatMap(([path, entry]) => path.includes("node_modules/")
     ? [[path, JSON.stringify([entry.version, entry.resolved, entry.integrity, entry.link])] as const]
     : []))
 }
@@ -193,11 +213,11 @@ function lockedPackages(text: unknown): Map<string, string> | undefined {
  * is optional, as another platform's binaries are. Undefined when there is no such record to read.
  */
 export async function npmInstallMatches(lockfile: string, modules: string): Promise<boolean | undefined> {
-  const [wanted, installed] = await Promise.all([readJson(lockfile).catch(() => undefined), readJson(join(modules, ".package-lock.json")).catch(() => undefined)])
+  const [wanted, installed] = await Promise.all([readLockfile(lockfile), readLockfile(join(modules, ".package-lock.json"))])
   const want = lockedPackages(wanted)
   const have = lockedPackages(installed)
-  if (!want || !have) return undefined
-  const optional = new Set(Object.entries(NpmLockfile.parse(wanted).packages).flatMap(([path, entry]) => entry.optional ? [path] : []))
+  if (!wanted || !want || !have) return undefined
+  const optional = new Set(Object.entries(wanted.packages).flatMap(([path, entry]) => entry.optional ? [path] : []))
   for (const [path, held] of have) if (want.get(path) !== held) return false
   for (const path of want.keys()) if (!have.has(path) && !optional.has(path)) return false
   return true
@@ -246,8 +266,8 @@ async function copySource(from: string, to: string, files: readonly string[], sc
 /** Npm's packages that differ between what `seed` holds and what `wanted` locks, so the install doesn't trust their old files. */
 async function staleIn(seed: string, wanted: string, folder: string): Promise<string[] | undefined> {
   const [installed, locked] = await Promise.all([
-    readJson(join(seed, ".package-lock.json")).catch(() => readJson(join(dirname(seed), "package-lock.json"))).catch(() => undefined),
-    readJson(wanted).catch(() => undefined),
+    readLockfile(join(seed, ".package-lock.json")).then((record) => record ?? readLockfile(join(dirname(seed), "package-lock.json"))),
+    readLockfile(wanted),
   ])
   const have = lockedPackages(installed)
   const want = lockedPackages(locked)
@@ -264,11 +284,9 @@ async function runInstall(command: string, cwd: string, env: NodeJS.ProcessEnv, 
   await new Promise<void>((resolve) => out.once("open", () => resolve()))
   try {
     await new Promise<void>((resolve, reject) => {
-      const child = spawn(file, args, { cwd, env, stdio: ["ignore", out, out], windowsVerbatimArguments: shell.windowsVerbatimArguments, windowsHide: true, detached: !onWindows() })
-      const timer = setTimeout(() => {
-        if (child.pid && !onWindows()) process.kill(-child.pid, "SIGKILL")
-        else child.kill("SIGKILL")
-      }, BUILD_TIMEOUT_MS)
+      // The host's own spawner: its stop scope ends the install's whole process group with the host.
+      const child = hostSpawn(file, args, { cwd, env, stdio: ["ignore", out, out], windowsVerbatimArguments: shell.windowsVerbatimArguments, windowsHide: true })
+      const timer = setTimeout(() => void processRunner.close(child, "SIGKILL").catch(() => {}), BUILD_TIMEOUT_MS)
       child.once("error", (error) => {
         clearTimeout(timer)
         reject(error)
@@ -310,7 +328,7 @@ function pidAlive(pid: number): boolean {
   }
 }
 
-const LockOwner = z.object({ pid: z.number(), at: z.number() })
+const LockOwnerSchema = z.lazy(() => z.object({ pid: z.number(), at: z.number() }))
 
 /** Another host on this device is building or removing the install; it's taken again once that finishes. */
 export class InstallBusy extends Error {}
@@ -361,8 +379,8 @@ export class SharedInstalls {
   }
 
   async stamp(key: string): Promise<InstallStamp | undefined> {
-    const parsed = StampSchema.safeParse(await readJson(join(this.folder(key), STAMP)).catch(() => undefined))
-    return parsed.success && parsed.data.key === key ? parsed.data : undefined
+    const stamp = await readParsed(join(this.folder(key), STAMP), StampSchema)
+    return stamp?.key === key ? stamp : undefined
   }
 
   /** Whether this volume clones a tree for the cost of its folders: APFS, Btrfs, XFS. Elsewhere a seed is a full copy. */
@@ -390,12 +408,13 @@ export class SharedInstalls {
   async held(git: Git, checkout: string, step: PrepareStep): Promise<HeldInstall> {
     const entries = await matchedEntries(git, checkout, step.outputs ?? [])
     if (!entries.length) return { kind: "none" }
-    const sources = await Promise.all(entries.map(async (entry) => (await readFile(join(checkout, entry, LINKED_MARK), "utf8").catch(() => undefined))?.trim()))
-    if (sources.some((source) => !source)) return { kind: "own", entries }
-    const keys = new Set(sources.map((source) => inside(source!, this.root) ? relative(this.root, source!).split(sep)[0] : undefined))
+    const marks = await Promise.all(entries.map(async (entry) => (await readFile(join(checkout, entry, LINKED_MARK), "utf8").catch(() => ""))?.trim()))
+    const sources = marks.filter(Boolean)
+    if (sources.length < entries.length) return { kind: "own", entries }
+    const keys = new Set(sources.map((source) => inside(source, this.root) ? relative(this.root, source).split(sep)[0] : undefined))
     const [key] = keys
     if (keys.size === 1 && key) return { kind: "shared", key, entries }
-    return { kind: "linked", sources: sources as string[], entries }
+    return { kind: "linked", sources, entries }
   }
 
   /** Holds the key's lock while `work` runs: one host builds, links or removes an install at a time. */
@@ -409,10 +428,10 @@ export class SharedInstalls {
         break
       } catch (error) {
         if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error
-        const owner = LockOwner.safeParse(await readJson(join(lock, "owner.json")).catch(() => undefined))
-        const age = owner.success ? this.now() - owner.data.at : this.now() - (await stat(lock).then((info) => info.mtimeMs, () => 0))
+        const owner = await readParsed(join(lock, "owner.json"), LockOwnerSchema)
+        const age = owner ? this.now() - owner.at : this.now() - (await stat(lock).then((info) => info.mtimeMs, () => 0))
         // A lock without its owner yet is one being taken this moment.
-        const live = owner.success ? pidAlive(owner.data.pid) && age < LOCK_STALE_MS : age < 10_000
+        const live = owner ? pidAlive(owner.pid) && age < LOCK_STALE_MS : age < 10_000
         if (live && Date.now() < until) {
           await new Promise((resolve) => setTimeout(resolve, 200))
           continue
@@ -464,7 +483,8 @@ export class SharedInstalls {
         const entries = await outputFolders(folder, step.outputs ?? [])
         if (!entries.length) throw new Error(`${step.command} made none of ${(step.outputs ?? []).join(", ")}`)
         await keepOnly(folder, [...entries, ...step.inputs])
-        const stamp: InstallStamp = { key, command: step.command, inputs: step.inputs, entries, builtAt: this.now(), tookMs: Math.round(performance.now() - began), ...seed ? { seed } : {} }
+        const stamp: InstallStamp = { key, command: step.command, inputs: step.inputs, entries, builtAt: this.now(), tookMs: Math.round(performance.now() - began) }
+        if (seed) stamp.seed = seed
         await writeFile(join(folder, STAMP), JSON.stringify(stamp))
         hostLog("installs", "built a shared install", { key, tookMs: stamp.tookMs, seed: seed ?? "none", entries: entries.length })
         return stamp
@@ -488,7 +508,7 @@ export class SharedInstalls {
       const entries = stamp ? stamp.entries : await matchedEntries(git, seed, step.outputs ?? []).catch((): string[] => [])
       const sources = (await Promise.all(entries.map(async (entry) => ({ entry, source: await realSource(join(seed, entry)) })))).filter((item): item is { entry: string; source: string } => Boolean(item.source))
       if (!sources.length) continue
-      const pairs = sources.map(({ entry, source }) => [source, join(folder, entry)] as [string, string])
+      const pairs = sources.map(({ entry, source }): [string, string] => [source, join(folder, entry)])
       await Promise.all(pairs.map(([, to]) => mkdir(dirname(to), { recursive: true })))
       const cloned = await this.sharesBlocks() ? await cloneTrees(pairs, false) : pairs.map(() => false)
       for (const [index, { entry, source }] of sources.entries()) {
