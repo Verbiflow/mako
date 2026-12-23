@@ -18,6 +18,7 @@ import type { CloudAccountState, CloudDevice } from "@/lib/types"
 import { localWords } from "@mako/protocol/computer-words"
 import type { WakeFacts } from "@mako/protocol/wake"
 import { ownWake } from "@/state/wake-desk"
+import { openScreenView } from "@/state/screen-view"
 import { useDeviceFollow, watchDeviceFollow } from "@/state/device-follow"
 import { followedRow, type FollowedRow } from "@/lib/device-follow-words"
 import { machineSetupLine } from "@mako/host/contracts/machine-setups"
@@ -146,6 +147,7 @@ function AccountDevices({ state, cloud }: { state: SignedIn; cloud: string | nul
       followed={followed}
       ssh={{ setups, refused, start: (input) => machineSetups.start(input), stop: (id) => machineSetups.stop(id) }}
       ownWake={ownWake}
+      onScreen={(deviceId, name) => openScreenView(deviceId, name)}
     />
   )
 }

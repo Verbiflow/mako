@@ -45,6 +45,27 @@ The default wrote 0, 79 and 0 modules and reused 0, 0 and 79. Bypass wrote
 77, 2 and 0 and reused 0, 77 and 79. Neither rejected any. Timings vary
 with machine load. Both settings used the same cache by the third launch.
 
+### When an earlier build's code goes
+
+A build names its scripts by their hash, so each update writes new
+`Code Cache/js` entries and never reads the last build's again. Chromium
+bounds the folder only by its own size limit: one Mac's held 115.3 MiB in
+4,803 entries after two weeks of builds, where one build's is about 4.25 MB
+(the table above). `desk-code-cache.ts` hashes `dist/index.html`, which names
+the entry script's hash and so changes with any script the desk loads, and
+compares it with `desk-code-build.json` in the profile. When they differ it
+clears the whole code cache once, at app ready and without the first window
+waiting on it, then records the build. The new build's scripts compile on
+that launch anyway, so nothing it would have reused is lost.
+
+The whole cache goes because one script's can't: in Electron 43,
+`session.clearCodeCaches({ urls })` removes the 229-byte entry that names a
+script and leaves its bytecode (324,504 bytes for a 190 KB test script) on
+disk under a key no address matches. With three scripts cached, clearing all
+three by URL left three of six entries; `clearCodeCaches({})` left none. A
+clear that fails records nothing, so the next start tries again. Development
+desks skip it, since Vite serves them from another origin.
+
 ### When a desk stops responding
 
 Only the bundled desk document opts into JavaScript stack collection via
@@ -114,6 +135,14 @@ start) or on any Office viewer before the first paint. A few KB more is
 read in the summary, not failed on: budgets a few KB above the sets failed 54
 gate runs in three weeks. Lower a baseline with the change that makes the
 start lighter.
+
+The first script is the last desk's copy, the stylesheet's loader and
+`main.tsx` with the failure watcher: 300 KB. Everything that reaches the
+state layer (`state/session.ts` and what it imports) comes with `App.tsx`,
+the error boundary included, because the copy is on screen before any of it
+is needed. Until December 2026 the boundary and the watcher imported the
+desktop's actions for "is there a bridge" and "show the report", and with them
+the whole state layer: 1.37 MB parsed before the copy could draw.
 
 What the desk costs once loaded is `npm run audit:desk`
 (`scripts/audit-desk-performance.mjs`): the whole desk on the mock bridge

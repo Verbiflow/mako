@@ -8,9 +8,14 @@ import type { SyncAreasReading } from "@mako/host/contracts/sync-areas"
 import type { MakoFootprint } from "@mako/host/contracts/mako-footprint"
 import type { ContinueReading } from "@mako/host/contracts/cloud-continues"
 import type { UnreadReport } from "@mako/host/contracts/unread-records"
-import { getMako } from "@/lib/bridge"
+import { getMako, hasBridge } from "@/lib/bridge"
 
 export const diagnostics = {
+  /** Whether this window has a desktop to report to: the failure watcher asks before the state layer has loaded. */
+  available(): boolean {
+    return hasBridge()
+  },
+
   list(): Promise<CrashReport[]> {
     return getMako().crashes()
   },

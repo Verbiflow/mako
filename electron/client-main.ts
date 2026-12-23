@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, powerMonitor, protocol, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebPreferences } from "electron"
+import { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, powerMonitor, protocol, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebPreferences } from "electron"
 import { WindowShutdown } from "@mako/host/application/window-shutdown"
 import { createHash, randomUUID } from "node:crypto"
 import { cp, mkdir, access, lstat, mkdtemp, realpath, rename, rm, stat } from "node:fs/promises"
@@ -20,7 +20,7 @@ import type { CheckoutBuilder } from "./windows-checkout.js"
 import { defaultProfile, CHECKOUT_PRODUCTION, desktopLaunch, installedDesktop, menuRecovery, needsLoginItem, restartArgs, SIGN_IN, windowsTaskbar, type DesktopDisconnect } from "./desktop-launch.js"
 import { elapsedMs, endHungHost, holdsAny, HostReconnect, later, shareAttachment } from "./host-reconnect.js"
 import { invokeRuntime, invokeRuntimeEncoded, invokeRuntimePreview, invokeRuntimeVideo, probeRuntime, requestPreviewFrame, runtimeFile, settleRuntime, subscribeRuntime } from "@mako/host/transport/connection"
-import { decodeRuntimeValue, encodeRuntimeValue } from "@mako/host/contracts/runtime-value"
+import { decodeRuntimeValue, encodeRuntimeValue, isVideoRead } from "@mako/host/contracts/runtime-value"
 import { previewFramesSocket, runtimeEventRouting } from "@mako/host/contracts/runtime"
 import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
@@ -804,6 +804,8 @@ async function start() {
   await app.whenReady()
   launchStep("ready")
   closeOnSignals()
+  // Before the first window writes this build's compiled scripts, and never waited on: they compile on this launch anyway.
+  if (!isDev) void retireOldDeskCode()
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: "Mako", submenu: [{ role: "about" }, { label: "Updates…", click: () => requestCommand("app.updates") }, { label: "Restart Mako", click: () => requestCommand("app.restart") }, { type: "separator" }, { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit" }] },
     { label: "File", submenu: [{ label: "Open Project…", accelerator: "CmdOrCtrl+O", click: () => requestCommand("workspace.open") }] },
@@ -967,6 +969,17 @@ async function start() {
   app.on("activate", () => { if (!personWindows().length) showMako() })
 }
 
+/** Lets go of the compiled code of earlier builds once this one first starts (`desk-code-cache.ts`). */
+async function retireOldDeskCode(): Promise<void> {
+  try {
+    const { retireOldDeskCode: retire } = await import("./desk-code-cache.js")
+    if (await retire(rendererBundle, uiRoot, () => session.defaultSession.clearCodeCaches({})) === "cleared")
+      hostLog("desktop", "old builds' compiled code let go")
+  } catch (error) {
+    hostWarn("desktop", "old builds' compiled code couldn't be let go", { error: error instanceof Error ? error.message : String(error) })
+  }
+}
+
 /** The agent views app: windows for the host that started it, while it's there, and nothing for a person. */
 async function startAgentViews() {
   app.dock?.hide()
@@ -1084,8 +1097,8 @@ async function serveWindows() {
         const [stream, key, after] = own.of(channel).parse(raw)
         return requestPreviewFrame(frames, stream, key, after).catch(() => "ended" as const)
       }
-      if (channel === "mako:control-video")
-        return invokeWithRecovery(channel, () => invokeRuntimeVideo(runtime.socket, client.id, raw), client.link)
+      if (isVideoRead(channel))
+        return invokeWithRecovery(channel, () => invokeRuntimeVideo(runtime.socket, client.id, channel, raw), client.link)
       const correlationId = randomUUID()
       const early = channel === "mako:boot" ? takeEarlyBoot(client) : undefined
       const encoded = (early && await early.catch(() => undefined)) ?? await invokeWithRecovery(channel, (attempt) => invokeRuntimeEncoded(runtime.socket, client.id, channel, raw, attempt, { history: true, correlationId }), client.link).catch(interruptedAnswer)

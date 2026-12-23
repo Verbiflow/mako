@@ -65,9 +65,11 @@ for (const file of kept)
  * start, 125 KB main never ran; those errors and a key's id are `secret-basics.ts` now, and the data key loads the store
  * with import() at a rotation (main had reached 918,016 bytes, past 917,000, with a command's awake limit). 795,000:
  * `mako:apex-between` declared a read in the replay policy, so an Apex's Overview isn't asked who calls (~100 ms a call;
- * 12 bytes past 794,000). 734,000 and 122 files: the Appshot shortcut's holder, its checks and the system shortcuts it
- * reads (64 KB) load with import() when a window first asks for the shortcut, and `launch-steps.ts` times each step of
- * the launch (main had reached 795,344 bytes and 126 files with it).
+ * 12 bytes past 794,000), and a device's own screen watched over its direct route (`watchRuntime`,
+ * `RuntimeMediaHandler`) in the protocol's session, with `mako:screen-view-read` beside `mako:control-video` as a call
+ * whose answer crosses as bytes (`VIDEO_READS`). 734,000 and 122 files: the Appshot shortcut's holder, its checks and the
+ * system shortcuts it reads (64 KB) load with import() when a window first asks for the shortcut, and `launch-steps.ts`
+ * times each step of the launch (main had reached 795,344 bytes and 126 files with it).
  */
 const BUDGET = { files: 122, bytes: 734_000 }
 const bytes = [...parent.keys()].reduce((total, file) => total + (inputs[file]?.bytes ?? 0), 0)

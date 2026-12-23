@@ -1874,27 +1874,40 @@ export class LiveJournal implements Sleeper {
           if (index >= blocks.length) counts.set(index, 0)
       }
       if (requests !== previous?.requests) {
-        const oldRequests = new Map(
-          previous?.requests.map((request) => [request.id, request])
-        )
-        const upsertRequest = this.db.prepare(
-          "INSERT INTO requests VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET value=excluded.value"
-        )
-        for (const request of requests)
-          if (request !== oldRequests.get(request.id)) {
-            this.pager.detachRequest(request.id, request)
-            upsertRequest.run(request.id, requestRow(request))
-          }
-        const kept = new Set(requests.map((request) => request.id))
-        if (!previous || previous.requests.some((request) => !kept.has(request.id))) {
-          this.pager.detachRequestsBut(kept)
-          this.db.prepare("DELETE FROM requests WHERE id NOT IN (SELECT value FROM json_each(?))").run(JSON.stringify([...kept]))
+        // Most commits change a request or two where it is: the two lists are walked side by side, and a request is
+        // looked up by its ID only where they part. Built for every commit, the map, the set and the order's JSON of
+        // a Thread's 4,000 requests made 1.5 MB of garbage and 4 to 34 ms a change.
+        const before = previous?.requests ?? []
+        let byId: Map<string, LiveRequest> | undefined
+        // Whether `before` is where it was at the start of `requests`: nothing moved or went.
+        let aligned = before.length <= requests.length
+        const upsertRequest = this.kept("INSERT INTO requests VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET value=excluded.value")
+        for (let index = 0; index < requests.length; index++) {
+          const request = requests[index]
+          const was = before[index]
+          if (was === request) continue
+          if (was !== undefined && was.id !== request.id) {
+            aligned = false
+            byId ??= new Map(before.map((old) => [old.id, old]))
+            if (byId.get(request.id) === request) continue
+          } else if (was === undefined && byId?.get(request.id) === request) continue
+          this.pager.detachRequest(request.id, request)
+          upsertRequest.run(request.id, requestRow(request))
         }
-        if (this.ordered || !appendedTo(previous?.requests, requests)) {
-          this.db.prepare("INSERT OR REPLACE INTO request_order VALUES (1, ?)").run(JSON.stringify(requests.map((request) => request.id)))
+        if (!previous || !aligned) {
+          const kept = new Set(requests.map((request) => request.id))
+          if (!previous || before.some((request) => !kept.has(request.id))) {
+            this.pager.detachRequestsBut(kept)
+            this.db.prepare("DELETE FROM requests WHERE id NOT IN (SELECT value FROM json_each(?))").run(JSON.stringify([...kept]))
+          }
+        }
+        // The kept order changes only when a request came, moved or went: one changed where it is leaves it as it was.
+        const sameOrder = previous !== undefined && aligned && before.length === requests.length
+        if (!sameOrder && (this.ordered || !appendedTo(previous?.requests, requests))) {
+          this.kept("INSERT OR REPLACE INTO request_order VALUES (1, ?)").run(JSON.stringify(requests.map((request) => request.id)))
           this.ordered = true
         }
-        this.db.prepare("INSERT OR REPLACE INTO prompted VALUES (1, ?, ?)").run(personPromptedAt(requests) ?? null, requests.length)
+        this.kept("INSERT OR REPLACE INTO prompted VALUES (1, ?, ?)").run(personPromptedAt(requests) ?? null, requests.length)
       }
       // Each is kept as it ends and never changes.
       if (harnessTurns !== previous?.harnessTurns && harnessTurns?.length) {

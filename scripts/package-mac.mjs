@@ -49,6 +49,8 @@ const stage = stageOwner.path
 const helpers = ["mako-notification-status", "mako-sleep-watch", "mako-file-events", "mako-video"]
 /** `DEVICE_KEY_HELPER` in packages/host/src/control/device-key.ts: where the host looks for it. */
 const DEVICE_KEY_HELPER = "mako-device-key"
+/** `NATIVE_SCREENS_ADDON` in packages/host/src/base/screen-native.ts: where the host looks for it. */
+const NATIVE_SCREENS_ADDON = "mako-screen.node"
 
 /**
  * How the packaged device key helper answers `available`, as the host will run it: signed, from Contents/MacOS. A Mac
@@ -142,6 +144,11 @@ try {
   else console.warn(`[package] ${DEVICE_KEY_HELPER} isn't built; this app's host keeps a software device key`)
   // The video helper, which records and streams video with ScreenCaptureKit and VideoToolbox, ships beside them.
   execFileSync(process.execPath, [join(project, "scripts/build-video-helper.mjs"), "--require", "--if-fresh"], { cwd: project, stdio: "inherit" })
+  // mako-screen's addon, which shows this Mac's screen to another device over UDP, ships beside them where Cargo can
+  // build it; without it the host shows screens through the video helper (docs/screen-native.md).
+  execFileSync(process.execPath, [join(project, "scripts/build-screen-native.mjs"), "--addon", "--if-fresh"], { cwd: project, stdio: "inherit" })
+  if (existsSync(join(project, "build", NATIVE_SCREENS_ADDON))) helpers.push(NATIVE_SCREENS_ADDON)
+  else console.warn(`[package] ${NATIVE_SCREENS_ADDON} isn't built; this app shows screens through the video helper`)
   inputs.push(...helpers.map((name) => `build/${name}`))
   const before = await manifest(project)
   const copied = await Promise.allSettled(inputs.map(async (path) => {

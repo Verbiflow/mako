@@ -1,5 +1,5 @@
-import { randomUUID } from "node:crypto"
-import { copyFile, readFile } from "node:fs/promises"
+import { createHash, randomUUID } from "node:crypto"
+import { copyFile, readdir, readFile, rm } from "node:fs/promises"
 import { join } from "node:path"
 import { z } from "zod"
 import { publishFile } from "../base/published-files.js"
@@ -20,10 +20,19 @@ import {
  * What this Mac keeps of every project's automations, in the host's data root: on or off, when each runs next, its run
  * records and the agents' proposals. Never in the project's file, which is shared: enabling is a local decision.
  *
- * One file, written whole and atomically (`publishFile`) after each change, in order; a change that must be kept before
- * what follows it (a run recorded before its Thread starts) awaits its write. Every record is held to its schema as it's
- * written (its words clamped to their room first), and read back one by one: a record that can't be read is passed over
- * and the rest kept, the file copied aside before anything is written over it, so one bad record never costs the rest.
+ * `state.json` holds what's kept of each automation but its runs; each automation's runs are a file of their own,
+ * `runs/<key>.json` (`runsFileName`), so a run rewrites its automation's hundred records, not every automation's. Each
+ * write is whole and atomic (`publishFile`), after each change, in order: the run files that changed first, then
+ * `state.json`. A change that must be kept before what follows it (a run recorded before its Thread starts) awaits its
+ * write. Every record is held to its schema as it's written (its words clamped to their room first), and read back one by
+ * one: a record that can't be read is passed over and the rest kept, its file copied aside before anything is written
+ * over it, so one bad record never costs the rest. A `state.json` from before the run files keeps its runs inline: they
+ * are read from there until the first write moves them out, and a run file, written first, wins over them.
+ *
+ * `state.json` still keeps inline, slimmed, what a build before the run files decides a run from (`inlineRuns`), so one
+ * started on this data root after a downgrade never runs a slot again, goes past a daily limit or re-runs a gate key.
+ * It marks the file as this layout's (`runsFiles`); an older build writes it back without the mark, and its inline runs,
+ * newer than the run files then, are read over them record by record (`mergeRuns`).
  */
 
 // A plan's old deterministic UUID indexes a private allocation. Only a witnessed local run can
@@ -53,6 +62,23 @@ type CloudRegistration = z.infer<typeof CloudRegistrationSchema>
 interface StateReading {
   state: State
   dropped: string[]
+  /** Automations whose runs the file held inline: `runsKey`s. */
+  inline: string[]
+  /** This layout wrote the file (`runsFiles`): its inline runs are a subset of the run files. Absent, an older build did. */
+  own: boolean
+}
+
+/** An automation's runs file: its project and id, said again so a file can't be read as another's. */
+const RunsFileSchema = z.lazy(() => z.object({ project: z.string(), id: z.string(), runs: z.array(z.unknown()) }))
+
+/** One automation's key among the run files. */
+function runsKey(project: string, id: string): string {
+  return `${project}\0${id}`
+}
+
+/** An automation's runs file's name: a hash of its project and id, which can be any length and hold any character. */
+export function runsFileName(project: string, id: string): string {
+  return `${createHash("sha256").update(runsKey(project, id)).digest("hex").slice(0, 32)}.json`
 }
 
 /** The file: read record by record (`readState`), each held to its schema as it's written. */
@@ -90,9 +116,10 @@ function clampRun(run: AutomationRun): AutomationRun {
  */
 export function readState(raw: JsonValue): StateReading {
   const dropped: string[] = []
+  const inline: string[] = []
   const state: State = { version: 1, projects: {}, proposals: [], cloud: { cursor: 0, registrations: [] } }
   const top = RecordSchema.safeParse(raw).data
-  if (!top) return { state, dropped: ["the whole file: it isn't an object"] }
+  if (!top) return { state, dropped: ["the whole file: it isn't an object"], inline, own: false }
   for (const [project, value] of Object.entries(RecordSchema.safeParse(top.projects).data ?? {})) {
     const entry = RecordSchema.safeParse(value).data
     if (!entry) {
@@ -108,12 +135,9 @@ export function readState(raw: JsonValue): StateReading {
         dropped.push(`automation ${id} in ${project}`)
         continue
       }
-      const runs: AutomationRun[] = []
-      for (const run of UnknownListSchema.safeParse(record?.runs).data ?? []) {
-        const parsed = AutomationRunSchema.safeParse(run)
-        if (parsed.success) runs.push(parsed.data)
-        else dropped.push(`a run of ${id} in ${project}`)
-      }
+      const kept = UnknownListSchema.safeParse(record?.runs).data ?? []
+      const runs = readRuns(kept, `${id} in ${project}`, dropped)
+      if (kept.length) inline.push(runsKey(project, id))
       const standing = StandingSchema.optional().safeParse(record?.standing)
       if (!standing.success) {
         dropped.push(`standing targets of ${id} in ${project}`)
@@ -138,14 +162,167 @@ export function readState(raw: JsonValue): StateReading {
     if (parsed.success) state.cloud.registrations.push(parsed.data)
     else dropped.push("a cloud registration")
   }
-  return { state, dropped }
+  return { state, dropped, inline, own: top[RUNS_FILES_MARK] === 1 }
+}
+
+/** Runs read one by one: each that doesn't read is named in `dropped`, the rest kept. */
+function readRuns(raw: readonly unknown[], of: string, dropped: string[]): AutomationRun[] {
+  const runs: AutomationRun[] = []
+  for (const run of raw) {
+    const parsed = AutomationRunSchema.safeParse(run)
+    if (parsed.success) runs.push(parsed.data)
+    else dropped.push(`a run of ${of}`)
+  }
+  return runs
+}
+
+/** The top-level mark of a `state.json` this layout wrote. A build before the run files doesn't keep it. */
+const RUNS_FILES_MARK = "runsFiles"
+const DAY_MS = 24 * 60 * 60_000
+
+/** An automation as `state.json` keeps it: its runs only as far as `inlineRuns`. */
+interface WrittenEntry extends Omit<Entry, "runs"> {
+  runs?: AutomationRun[]
+}
+
+/** `state.json` as it's written: everything but the runs, which are in their own files, past what `inlineRuns` keeps. */
+function written(state: State, needs: ReadonlyMap<string, OlderNeeds>): Omit<State, "projects"> & { runsFiles: 1; projects: Record<string, { automations: Record<string, WrittenEntry>; seenAt?: number }> } {
+  const projects: Record<string, { automations: Record<string, WrittenEntry>; seenAt?: number }> = {}
+  for (const [project, entry] of Object.entries(state.projects)) {
+    const automations: Record<string, WrittenEntry> = {}
+    for (const [id, held] of Object.entries(entry.automations)) {
+      const runs = inlineRuns(held.runs, needs.get(runsKey(project, id)))
+      automations[id] = { local: held.local, ...(held.standing && { standing: held.standing }), ...(runs.length > 0 && { runs }) }
+    }
+    projects[project] = { automations, ...(entry.seenAt !== undefined && { seenAt: entry.seenAt }) }
+  }
+  return { ...state, [RUNS_FILES_MARK]: 1, projects }
+}
+
+/**
+ * What a build before the run files decides a run from, kept inline in `state.json` for it, newest first: every run
+ * still going (fired or queued) or whose receipt the account hasn't confirmed, whole; and slimmed (`slimRun`), the
+ * newest run (the row it shows), the day's runs up to it that count toward a daily limit or that a repeat finds again
+ * (a Run now's, an event's: a schedule's slot is never fired twice, `scheduledThrough` says so), the newest covered run
+ * of each gate key, and the newest that started (its Thread's "last run").
+ */
+export function inlineRuns(runs: readonly AutomationRun[], needs?: OlderNeeds): AutomationRun[] {
+  const since = (runs[0]?.at ?? 0) - DAY_MS
+  const keys = new Set<string>()
+  let started = false
+  let counted = 0
+  const kept: AutomationRun[] = []
+  for (const [index, run] of runs.entries()) {
+    if (run.status === "fired" || run.status === "queued" || (run.external && run.external.request.reply.state !== "confirmed")) {
+      kept.push(run)
+      if (run.startedAt !== undefined) started = true
+      continue
+    }
+    const key = run.gate?.key
+    const covers = key !== undefined && COVERED_STATUSES.has(run.status) && needs?.gate !== false
+    const newKey = covers && !keys.has(key)
+    const firstStarted = !started && run.startedAt !== undefined
+    if (covers) keys.add(key)
+    if (run.startedAt !== undefined) started = true
+    // Its limit's worth of the day's counted runs is all its check needs; one with no limit needs none.
+    const counts = run.at > since && COUNTED_STATUSES.has(run.status) && (needs === undefined || counted < (needs.maxRunsPerDay ?? 0))
+    if (counts) counted += 1
+    const ofTheDay = index === 0 || counts || (run.at > since && run.cause.kind !== "schedule")
+    if (ofTheDay || newKey || firstStarted) kept.push(slimRun(run, ofTheDay))
+  }
+  return kept
+}
+
+/**
+ * What an automation's definitions (the file's and the approved one) say an older build decides its runs by: its daily
+ * limit, and whether it has a gate. Unknown (not read since the host started), `inlineRuns` keeps them all.
+ */
+export interface OlderNeeds {
+  maxRunsPerDay?: number
+  gate: boolean
+}
+
+/** Runs an older build counts toward a daily limit, and those that cover a gate key (`Automations`' `COUNTED`, `COVERED`). */
+const COUNTED_STATUSES = new Set<AutomationRun["status"]>(["queued", "fired", "completed", "failed"])
+const COVERED_STATUSES = new Set<AutomationRun["status"]>(["queued", "fired", "completed"])
+
+/**
+ * A settled run as far as an older build decides from it: its words, result, report, usage and the definition it ran
+ * stay in its run file. One of the day keeps its Thread too, so the older build knows it for an automation's; one kept
+ * for its gate key or its start alone, older, doesn't. Every field it drops is optional, so it reads with the same schema.
+ */
+function slimRun(run: AutomationRun, ofTheDay: boolean): AutomationRun {
+  const { occurrence, automation, project, clientKey, cause, status, at, startedAt, endedAt, approved, gate, thread, cloud, to, external } = run
+  return {
+    occurrence, automation, project, clientKey, cause, status, at,
+    ...(startedAt !== undefined && { startedAt }), ...(ofTheDay && endedAt !== undefined && { endedAt }),
+    ...(gate?.key !== undefined && { gate: { key: gate.key } }), ...(ofTheDay && thread && { thread }), ...(cloud && { cloud }), ...(to && { to }),
+    // An account's later row for it is matched to the definition it ran.
+    ...(external && { external, ...(approved !== undefined && { approved }) }),
+  }
+}
+
+/**
+ * An automation's run file read with the runs an older build wrote inline over it: each of those is newer, field by
+ * field, so one it changed (a run it settled) or added is kept, and the rest of the file's history with them. Newest
+ * first, as many as are kept, and every run still going or whose receipt isn't confirmed.
+ */
+export function mergeRuns(file: readonly AutomationRun[], inline: readonly AutomationRun[]): AutomationRun[] {
+  const inFile = new Map(file.map((run) => [run.occurrence, run]))
+  const read = new Set(inline.map((run) => run.occurrence))
+  // The older build's order first, so runs of the same moment keep it; the sort is stable.
+  const runs = [...inline.map((run) => ({ ...inFile.get(run.occurrence), ...run })), ...file.filter((run) => !read.has(run.occurrence))].sort((a, b) => b.at - a.at)
+  return runs.filter((run, index) => index < AUTOMATION_RUNS_KEPT || run.status === "fired" || run.status === "queued" || (run.external && run.external.request.reply.state !== "confirmed"))
+}
+
+/**
+ * The conversations every kept run worked in, read from `folder` without loading the store: what a gate reading this
+ * device's Threads leaves out as automations' own. Both layouts: runs inline in `state.json`, and their own files.
+ */
+export async function automationRunConversations(folder: string): Promise<Set<string>> {
+  const conversations = new Set<string>()
+  const add = (runs: ReadonlyArray<z.infer<typeof RunThreadSchema>>) => {
+    for (const run of runs) if (run.thread) conversations.add(run.thread.conversation)
+  }
+  const text = await readFile(join(folder, "state.json"), "utf8").catch(() => undefined)
+  const inline = text === undefined ? undefined : InlineRunsSchema.safeParse(parseJson(text)).data
+  for (const entry of Object.values(inline?.projects ?? {})) for (const held of Object.values(entry.automations)) add(held.runs)
+  const names = await readdir(join(folder, RUNS_FOLDER)).catch((): string[] => [])
+  for (const name of names.filter((each) => each.endsWith(".json"))) {
+    const runsText = await readFile(join(folder, RUNS_FOLDER, name), "utf8").catch(() => undefined)
+    add((runsText === undefined ? undefined : RunThreadsSchema.safeParse(parseJson(runsText)).data?.runs) ?? [])
+  }
+  return conversations
+}
+
+/** A run as far as its Thread: what `automationRunConversations` reads of each. One that doesn't read names none. */
+const RunThreadSchema = z.lazy(() => z.looseObject({ thread: z.looseObject({ conversation: z.string() }).optional().catch(undefined) }))
+const RunThreadsSchema = z.lazy(() => z.looseObject({ runs: z.array(RunThreadSchema).catch([]) }))
+/** `state.json` as far as the runs an older build kept inline in it. */
+const InlineRunsSchema = z.lazy(() => z.looseObject({
+  projects: z.record(z.string(), z.looseObject({ automations: z.record(z.string(), z.looseObject({ runs: z.array(RunThreadSchema).catch([]) }).catch({ runs: [] })).catch({}) }).catch({ automations: {} })).catch({}),
+}))
+/** The folder beside `state.json` that holds each automation's runs. */
+const RUNS_FOLDER = "runs"
+
+function parseJson(text: string): JsonValue | undefined {
+  try {
+    return JsonSchema.parse(JSON.parse(text))
+  } catch {
+    return undefined
+  }
 }
 /** Decided proposals kept for their rows. */
 const PROPOSALS_KEPT = 200
 
 export class AutomationStore {
   readonly #path: string
+  readonly #runsFolder: string
   #state: State = { version: 1, projects: {}, proposals: [], cloud: { cursor: 0, registrations: [] } }
+  /** Automations whose runs changed since they were last written (`runsKey`): only their files are written. */
+  readonly #runsChanged = new Set<string>()
+  /** What each automation's definitions say an older build needs of its runs (`olderNeeds`), by `runsKey`. */
+  readonly #olderNeeds = new Map<string, OlderNeeds>()
   /** Each run with a Thread, by that Thread's conversation: what `mako:automations-run-of` reads, however old. */
   #byConversation: Map<string, AutomationRun> | undefined
   #writing: Promise<void> = Promise.resolve()
@@ -155,6 +332,7 @@ export class AutomationStore {
 
   constructor(folder: string) {
     this.#path = join(folder, "state.json")
+    this.#runsFolder = join(folder, RUNS_FOLDER)
   }
 
   get path(): string {
@@ -184,19 +362,69 @@ export class AutomationStore {
         await this.#quarantine(`it isn't JSON: ${error instanceof Error ? error.message : String(error)}`)
         return
       }
-      const { state, dropped } = readState(raw)
+      const { state, dropped, inline, own } = readState(raw)
       this.#state = state
       this.#byConversation = undefined
+      // Runs an older build kept inline move to their own files with the next write; this layout's are a subset of them.
+      if (!own) for (const key of inline) this.#runsChanged.add(key)
       if (dropped.length) await this.#quarantine(`${dropped.length} record${dropped.length === 1 ? "" : "s"} didn't read: ${dropped.slice(0, 5).join(", ")}`)
+      await this.#loadRuns(own)
     })()
     return this.#loaded
   }
 
-  /** The file copied aside before anything is written over it; one that can't be copied is never written over. */
-  async #quarantine(why: string): Promise<void> {
-    const aside = `${this.#path}.unread-${Date.now()}`
+  /**
+   * Each automation's runs file, over what `state.json` held inline. This layout's `state.json` (`own`) is written after
+   * its run files, so a run file is never older and wins. An older build's is newer: its inline runs are read over the
+   * file (`mergeRuns`), and a file of an automation it forgot is removed with the next write. One that doesn't read,
+   * whole or in part, is copied aside before anything is written over it; one that can't be read at all leaves the
+   * store unwritten, as `state.json` does.
+   */
+  async #loadRuns(own: boolean): Promise<void> {
+    let names: string[]
     try {
-      await copyFile(this.#path, aside)
+      names = await readdir(this.#runsFolder)
+    } catch (error) {
+      if (error instanceof Error && "code" in error && error.code === "ENOENT") return
+      this.#unreadable = true
+      hostWarn("automations", "the automations' runs couldn't be listed; nothing is written over them", { error: error instanceof Error ? error.message : String(error) })
+      return
+    }
+    for (const name of names.filter((each) => each.endsWith(".json"))) {
+      const path = join(this.#runsFolder, name)
+      let text: string
+      try {
+        text = await readFile(path, "utf8")
+      } catch (error) {
+        this.#unreadable = true
+        hostWarn("automations", "an automation's runs couldn't be read; nothing is written over them", { error: error instanceof Error ? error.message : String(error) })
+        continue
+      }
+      const file = RunsFileSchema.safeParse(parseJson(text)).data
+      if (!file || runsFileName(file.project, file.id) !== name) {
+        await this.#quarantine("an automation's runs file didn't read", path)
+        continue
+      }
+      const dropped: string[] = []
+      const runs = readRuns(file.runs, `${file.id} in ${file.project}`, dropped)
+      if (dropped.length) await this.#quarantine(`${dropped.length} run${dropped.length === 1 ? "" : "s"} didn't read: ${dropped.slice(0, 5).join(", ")}`, path)
+      const key = runsKey(file.project, file.id)
+      if (own) {
+        this.#entry(file.project, file.id).runs = runs
+        this.#runsChanged.delete(key)
+        continue
+      }
+      const entry = this.#state.projects[file.project]?.automations[file.id]
+      if (entry) entry.runs = mergeRuns(runs, entry.runs)
+      this.#runsChanged.add(key)
+    }
+  }
+
+  /** The file copied aside before anything is written over it; one that can't be copied is never written over. */
+  async #quarantine(why: string, path = this.#path): Promise<void> {
+    const aside = `${path}.unread-${Date.now()}`
+    try {
+      await copyFile(path, aside)
       hostWarn("automations", "the automations state had records that couldn't be read; the file was copied aside, the rest kept", { why: why.slice(0, 400), aside })
     } catch (error) {
       this.#unreadable = true
@@ -222,11 +450,28 @@ export class AutomationStore {
     this.#entry(project, id).local = AutomationLocalSchema.parse({ ...local, ...(local.paused && { paused: { ...local.paused, reason: local.paused.reason.slice(0, 1000) } }), ...(local.cloudIssue !== undefined && { cloudIssue: local.cloudIssue.slice(0, 1000) }) })
   }
 
+  /**
+   * How far its schedule was read and when it runs next, each tick: two numbers set on what's held, so the rest of it
+   * (its approved definition above all) stays the object it was and isn't held to its schema again.
+   */
+  setSchedule(project: string, id: string, scheduledThrough: number, nextRunAt: number | undefined): void {
+    const entry = this.#entry(project, id)
+    const next: AutomationLocal = { ...entry.local, scheduledThrough, nextRunAt }
+    if (nextRunAt === undefined) delete next.nextRunAt
+    entry.local = next
+  }
+
   /** Forgets an automation that left the file, its runs included. */
   forget(project: string, id: string): void {
     const entry = this.#state.projects[project]
     if (entry) delete entry.automations[id]
+    this.#runsChanged.add(runsKey(project, id))
     this.#byConversation = undefined
+  }
+
+  /** Says what an automation's definitions make an older build decide its runs by: `state.json` keeps that inline. */
+  olderNeeds(project: string, id: string, needs: OlderNeeds): void {
+    this.#olderNeeds.set(runsKey(project, id), needs)
   }
 
   ids(project: string): string[] {
@@ -278,6 +523,7 @@ export class AutomationStore {
     // A burst of skips must not discard the Fin whose terminal receipt still needs to reach the account.
     const dropped = !was ? entry.runs.slice(AUTOMATION_RUNS_KEPT - 1).filter(each => !each.external || each.external.request.reply.state === "confirmed") : []
     entry.runs = !was ? [run, ...others.filter(each => !dropped.includes(each))] : entry.runs.map((each) => (each.occurrence === run.occurrence ? run : each))
+    this.#runsChanged.add(runsKey(run.project, run.automation))
     if (!this.#byConversation) return
     if (was?.thread && this.#byConversation.get(was.thread.conversation) === was && was.thread.conversation !== run.thread?.conversation) {
       this.#byConversation = undefined
@@ -369,8 +615,27 @@ export class AutomationStore {
   /** Writes what's held; resolves once this and every earlier change is on disk. */
   save(required = false): Promise<void> {
     if (this.#unreadable) return required ? Promise.reject(new Error("The local automation state cannot be written.")) : this.#writing
-    const text = `${JSON.stringify(this.#state)}\n`
-    const write = this.#writing.then(() => publishFile(this.#path, text, { mode: 0o600, dirMode: 0o700 }))
+    const text = `${JSON.stringify(written(this.#state, this.#olderNeeds))}\n`
+    // The run files that changed, as they are now; an automation that's gone has its file removed.
+    const runs = [...this.#runsChanged].map((key) => {
+      const [project = "", id = ""] = key.split("\0")
+      const entry = this.#state.projects[project]?.automations[id]
+      return { key, path: join(this.#runsFolder, runsFileName(project, id)), text: entry ? `${JSON.stringify({ project, id, runs: entry.runs })}\n` : undefined }
+    })
+    this.#runsChanged.clear()
+    const write = this.#writing.then(async () => {
+      try {
+        for (const each of runs) {
+          if (each.text === undefined) await rm(each.path, { force: true })
+          else await publishFile(each.path, each.text, { mode: 0o600, dirMode: 0o700 })
+        }
+      } catch (error) {
+        // Not written: the next save writes them again.
+        for (const each of runs) this.#runsChanged.add(each.key)
+        throw error
+      }
+      await publishFile(this.#path, text, { mode: 0o600, dirMode: 0o700 })
+    })
     this.#writing = write.catch((error: Error) => {
       hostWarn("automations", "the automations state couldn't be written", { error: error.message })
     })

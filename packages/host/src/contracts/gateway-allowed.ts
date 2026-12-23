@@ -286,6 +286,9 @@ export const GATEWAY_ALLOWED: ReadonlySet<string> = new Set([
   // Only the signed permission request may change a setting from another device.
   "mako:machine-slots-setting",
   "mako:device-permission-apply",
+  // A paired desktop's pointer and keys for the screen it watches: the handler takes only that desktop's own call
+  // for a watch it opened with a signed request (`ScreenViews`).
+  "mako:screen-input",
 ])
 
 /**

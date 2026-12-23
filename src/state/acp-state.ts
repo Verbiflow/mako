@@ -440,6 +440,12 @@ function carryThreadIndex(
   threadIndexes.set(after, next)
 }
 
+/**
+ * The refs found to have no conversation, each with the index it was looked up in. An index is never changed once
+ * built (`carryThreadIndex` makes a new one), so while it stands the answer does too.
+ */
+const unowned = new WeakMap<object, ReadonlyMap<string, Set<string>>>()
+
 export function acpForThread(
   state: AcpState,
   ref: ThreadRef | { path: string }
@@ -447,11 +453,15 @@ export function acpForThread(
   const { path } = ref
   const identity = "nativeId" in ref ? ref : undefined
   const index = threadIndex(state.conversations)
-  // The rail asks this of every Thread it lists on each change, and most have no conversation: those answer from two
-  // lookups, with nothing built.
+  // The rail asks this of every Thread it lists on each change, and most have no conversation: those answer from what
+  // their last ask found, or from two lookups, with nothing built.
+  if (unowned.get(ref) === index) return null
   const byPath = index.get(pathKey(path))
   const byNative = identity?.nativeId ? index.get(nativeKey(identity.harness, identity.nativeId)) : undefined
-  if (!byPath && !byNative) return null
+  if (!byPath && !byNative) {
+    unowned.set(ref, index)
+    return null
+  }
   const candidates = byPath && byNative ? new Set([...byPath, ...byNative]) : (byPath ?? byNative)!
   const ordered =
     candidates.size > 1

@@ -1,7 +1,7 @@
 import type { HarnessDescriptor } from "@/lib/types"
 import { getMako, hasBridge } from "@/lib/bridge"
 import { isHostReconnectingError } from "@mako/host/contracts/host-connection"
-import { internalReviewSession, listedAsThread, sameNativeSession, threadList, withListedRef } from "@mako/host/contracts/thread-list"
+import { internalReviewSession, listedAsThread, listedSession, sameNativeSession, THREAD_LIST_CAP, threadList, withListedRef } from "@mako/host/contracts/thread-list"
 import { toast } from "sonner"
 import type { ExternalThreadActivity, ThreadRef } from "@/lib/types"
 import {
@@ -88,7 +88,27 @@ function noteHelpers(list: readonly ThreadRef[]): void {
   }
 }
 
+/**
+ * The list `applyThreads` last made, and the native refs' revision then. While the store holds that list and the
+ * revision stands, `applyThreads` would read every row of it as it stands (`NativeSessionRefs.revision`).
+ */
+let placed: { list: readonly ThreadRef[]; revision: number } | null = null
+
+/**
+ * Whether `next`, `current` with `ref` in place of the row at `at`, is the list `applyThreads(next)` would make: the
+ * same Session at the same path and in the same Thread, still listed, and the rows the cap keeps the same rows. A Fin writing
+ * its transcript changes one row's size and time many times a minute, and each change read, sorted and checked every
+ * row again to find that nothing else had moved.
+ */
+function grewInPlace(current: readonly ThreadRef[], previous: ThreadRef | undefined, ref: ThreadRef, at: number, next: readonly ThreadRef[], revision: number): boolean {
+  if (!previous || placed?.list !== current || placed.revision !== revision || !listedAsThread(ref)) return false
+  if (listedSession(ref) !== listedSession(previous) || ref.threadId !== previous.threadId) return false
+  // Past the cap a row stays only beside one of its Thread's within it: a row crossing the cap changes which do.
+  return current.length <= THREAD_LIST_CAP || (at < THREAD_LIST_CAP) === (next.indexOf(ref) < THREAD_LIST_CAP)
+}
+
 export function applyThreadRef(ref: ThreadRef) {
+  const revision = nativeSessionRefs.revision
   ref = nativeSessionRefs.observe(ref)
   if (retireInternalReview(ref)) {
     if (nativeSessionRefs.owns(ref)) noteHelpers([ref])
@@ -119,7 +139,12 @@ export function applyThreadRef(ref: ThreadRef) {
   )
   // Whether it's been seen moving goes into the store with the list, in one change: each was a pass over the rail.
   const seen = ref.active !== undefined ? false : recentlyAdded || advanced ? true : undefined
-  applyThreads(withListedRef(current, ref, at), threadsStore.get().loaded, seen === undefined ? undefined : { path: ref.path, seen })
+  const moved = seen === undefined ? undefined : { path: ref.path, seen }
+  const next = withListedRef(current, ref, at)
+  if (grewInPlace(current, previous, ref, at, next, revision)) {
+    placeThreads(next, threadsStore.get().loaded, moved)
+    offerWindowRenames(next)
+  } else applyThreads(next, threadsStore.get().loaded, moved)
   followViewedRef(ref)
 }
 
@@ -220,11 +245,17 @@ export function applyThreads(list: ThreadRef[], loaded = true, moved?: { path: s
   })
   noteHelpers(candidates)
   const unique = threadList(candidates)
-  const seenMoving = moved && observedAfter(moved.path, moved.seen)
-  threadsStore.set({ threads: unique, loaded, ...(seenMoving && { observed: seenMoving }) })
+  placeThreads(unique, loaded, moved)
   followThreadMoves(previous, unique)
   offerWindowRenames(unique)
   if (initialHydration) seedRecentThreadActivity(unique)
+}
+
+/** `list` into the store as the window's Threads, with whether `moved`'s row has been seen moving, in one change. */
+function placeThreads(list: ThreadRef[], loaded: boolean, moved?: { path: string; seen: boolean }): void {
+  const seenMoving = moved && observedAfter(moved.path, moved.seen)
+  threadsStore.set({ threads: list, loaded, ...(seenMoving && { observed: seenMoving }) })
+  placed = { list, revision: nativeSessionRefs.revision }
 }
 
 // A host older than this window fails the descriptor call like every other

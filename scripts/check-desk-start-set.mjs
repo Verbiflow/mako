@@ -6,8 +6,8 @@ import { build } from "vite"
  * the window, as two sets:
  *
  * - the start set: every chunk `index.html` reaches by static imports;
- * - before first paint: the start set and everything `main.tsx` awaits before its first render (`App.tsx` and
- *   `thread-app-host.ts`, imported dynamically), each followed through its static imports. The start set alone was 38%
+ * - before first paint: the start set and everything `main.tsx` awaits before its first render (`App.tsx`,
+ *   `thread-app-host.ts` and the error boundary, imported dynamically), each followed through its static imports. The start set alone was 38%
  *   of it: App.tsx's own chunks, 1.9 MB, went unmeasured.
  *
  * Every run says both sizes and how far each is from its baseline, in the log and the job's summary. It fails on a
@@ -31,16 +31,18 @@ import { build } from "vite"
  * It builds the renderer in memory (`write: false`), about a minute.
  */
 /**
- * The sets as measured on 2026-12-08. Lower one with a change that makes the desk start lighter; raise one only for what
- * the window can't draw without, with the reason here.
+ * The sets as measured on 2026-12-08, the start set again on 2026-12-22. Lower one with a change that makes the desk
+ * start lighter; raise one only for what the window can't draw without, with the reason here. The start set was
+ * 1,368,350 bytes when the error boundary and the failure watcher stopped reaching the whole state layer through the
+ * desktop's actions: the first script is now the last desk's copy, the stylesheet's loader and `main.tsx`.
  */
-const START_BASELINE = 1_121_383
+const START_BASELINE = 300_627
 const PAINT_BASELINE = 2_791_086
 /** A set this far past its baseline fails. */
 const JUMP = 0.1
 const LAZY = /[\\/]@file-viewer[\\/]renderer-/
-/** What `main.tsx` awaits before it renders, besides its imports: the bridge's live store and the window itself. */
-const AWAITED = /[\\/]src[\\/](App\.tsx|state[\\/]thread-app-host\.ts)$/
+/** What `main.tsx` awaits before it renders, besides its imports: the bridge's live store, the window and its boundary. */
+const AWAITED = /[\\/]src[\\/](App\.tsx|state[\\/]thread-app-host\.ts|components[\\/]shell[\\/]error-boundary\.tsx)$/
 
 /** The modules main.tsx imports dynamically, read from the module graph as the build ends. */
 let awaitedIds = []
@@ -58,8 +60,8 @@ const chunks = new Map(outputs.filter((item) => item.type === "chunk").map((chun
 const entries = [...chunks.values()].filter((chunk) => chunk.isEntry && chunk.facadeModuleId?.endsWith("index.html"))
 if (!entries.length) throw new Error("The renderer build has no index.html entry")
 const awaited = awaitedIds.map((id) => [...chunks.values()].find((chunk) => chunk.moduleIds.includes(id)))
-if (awaitedIds.length !== 2 || awaited.some((chunk) => !chunk))
-  throw new Error(`main.tsx no longer awaits App.tsx and thread-app-host.ts as chunks of their own (found ${awaitedIds.length}): update AWAITED in scripts/check-desk-start-set.mjs to what it waits for before its first render`)
+if (awaitedIds.length !== 3 || awaited.some((chunk) => !chunk))
+  throw new Error(`main.tsx no longer awaits App.tsx, thread-app-host.ts and error-boundary.tsx as chunks of their own (found ${awaitedIds.length}): update AWAITED in scripts/check-desk-start-set.mjs to what it waits for before its first render`)
 
 /** Each chunk reached from `roots` by static imports, with the chunk that imported it. */
 function reach(roots) {

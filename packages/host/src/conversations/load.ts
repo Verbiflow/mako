@@ -1,3 +1,5 @@
+import type { KeptListings } from "./journal-listing.js"
+
 /**
  * The conversations domain, loaded a part at a time: the composition root awaits each step with the loop turning
  * in between (`create-host.ts`), so reading and running the domain's 160 modules is no one stretch of the host's
@@ -16,4 +18,4 @@ export const conversationsLoad = [
  * Every saved journal's listing, read on worker threads (`listJournalsAhead`): the composition root begins it as the
  * core's modules start to load, and the conversations take it once they open.
  */
-export const listJournalsAhead = async (root: string) => (await import("./journal-listing.js")).listJournalsAhead(root)
+export const listJournalsAhead = async (root: string, kept?: KeptListings) => (await import("./journal-listing.js")).listJournalsAhead(root, kept)

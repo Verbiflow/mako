@@ -284,8 +284,12 @@ export function sameSessionOwners(left: SessionOwner[], right: SessionOwner[]): 
 export function readsThreadRefs(
   refs: readonly { path: string; harness?: string; nativeId?: string; identity?: string }[]
 ): (conversation: Pick<AcpPresence, "harness" | "threadPath" | "nativePaths" | "nativeId" | "elsewhere">) => boolean {
-  const paths = new Set(refs.map((ref) => ref.path))
-  const identities = new Set(refs.map((ref) => `${ref.harness}:${ref.identity ?? ref.nativeId}`))
+  const paths = new Set<string>()
+  const identities = new Set<string>()
+  for (const ref of refs) {
+    paths.add(ref.path)
+    identities.add(refKey(sessionKeys, ref, () => `${ref.harness}:${ref.identity ?? ref.nativeId}`))
+  }
   // Sessions shared across devices fold by Session ID. A matching filename or harness ID alone cannot bind one.
   return (conversation) => !conversation.elsewhere && (
     (conversation.threadPath !== undefined && paths.has(conversation.threadPath)) ||
@@ -293,6 +297,26 @@ export function readsThreadRefs(
     (conversation.nativeId !== undefined && identities.has(`${conversation.harness}:${conversation.nativeId}`))
   )
 }
+
+/**
+ * What the rail keys each catalog row by, made once per row: it reads every row again on each change, and a row
+ * that hasn't changed is the same object.
+ */
+type KeyedRow = { path: string; harness?: string; nativeId?: string; identity?: string }
+const sessionKeys = new WeakMap<KeyedRow, string>()
+const identityKeys = new WeakMap<KeyedRow, string>()
+
+function refKey(keys: WeakMap<KeyedRow, string>, ref: KeyedRow, make: () => string): string {
+  let key = keys.get(ref)
+  if (key === undefined) {
+    key = make()
+    keys.set(ref, key)
+  }
+  return key
+}
+
+/** A row under its conversation's title, the same object while the row and the title are. */
+const retitled = new WeakMap<KeyedRow, { title: string; ref: KeyedRow }>()
 
 /** Preserve native references while choosing one row for an app-owned conversation. */
 export function canonicalThreadRefs<T extends { path: string; harness?: string; nativeId?: string; identity?: string; title?: string; threadId?: string; sessionId?: string }>(
@@ -305,7 +329,7 @@ export function canonicalThreadRefs<T extends { path: string; harness?: string; 
   const identityOf = new Map<string, string>()
   for (const ref of refs) {
     if (!ref.nativeId || !ref.harness) continue
-    const key = JSON.stringify([ref.harness, ref.identity ?? ref.nativeId])
+    const key = refKey(identityKeys, ref, () => JSON.stringify([ref.harness, ref.identity ?? ref.nativeId]))
     const aliases = byIdentity.get(key) ?? []
     aliases.push(ref.path)
     byIdentity.set(key, aliases)
@@ -343,10 +367,24 @@ export function canonicalThreadRefs<T extends { path: string; harness?: string; 
     else if (conversation.title && representative && new Set(own).size > 1)
       moved.set(representative, conversation.title)
   }
-  return refs.flatMap((ref) => {
-    if (hidden.has(ref.path)) return []
+  const listed: T[] = []
+  for (const ref of refs) {
+    if (hidden.has(ref.path)) continue
     const owner = ref.sessionId && placed.get(ref.sessionId)
     const title = owner && owner.threadId === ref.threadId ? owner.title : moved.get(ref.path)
-    return [title && title !== ref.title ? { ...ref, title } : ref]
-  })
+    if (!title || title === ref.title) {
+      listed.push(ref)
+      continue
+    }
+    const held = retitled.get(ref)
+    if (held?.title === title) {
+      // SAFETY: an entry's ref is `{ ...key, title }` for the key it's held by, so it's a T whenever its key is.
+      listed.push(held.ref as T)
+      continue
+    }
+    const named = { ...ref, title }
+    retitled.set(ref, { title, ref: named })
+    listed.push(named)
+  }
+  return listed
 }

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { buildFileTree } from "../src/lib/file-tree.ts"
+import { buildFileTree, FileTree } from "../src/lib/file-tree.ts"
 import type { GitFile } from "../src/lib/types.ts"
 
 const file = (path: string, staged = false): GitFile => ({ path, status: "modified", staged, binary: false, insertions: 1, deletions: 0 })
@@ -34,4 +34,20 @@ const rail = folded.at(-1)
 assert.ok(rail?.kind === "dir")
 assert.deepEqual(rail.paths, ["src/components/rail/a.tsx", "src/components/rail/b.tsx"], "a folder row stages only the files it shows")
 
-console.log("file tree: nested and folded, or by folder with each folder's own files")
+// One tree kept across statuses reuses the folders' order while the same paths are listed; its rows, counts and
+// folds still match a tree built fresh for each status, and a new path or view builds its order again.
+const kept = new FileTree()
+const counted = (insertions: number | null, staged: boolean) => files.map((each, index) => ({ ...each, insertions: index === 2 ? insertions : each.insertions, staged: index === 1 ? staged : each.staged }))
+const statuses: Array<[GitFile[], string[], "tree" | "folders"]> = [
+  [files, [], "tree"],
+  [counted(7, false), [], "tree"],
+  [counted(null, true), ["src/components"], "tree"],
+  [counted(3, true), ["src/components"], "folders"],
+  [[...counted(3, true), file("src/components/rail/d.tsx", true)], [], "tree"],
+  [files.slice(1), ["src/components/rail"], "tree"],
+]
+for (const [listed, collapsed, view] of statuses) {
+  assert.deepEqual(kept.rows(listed, collapsed, view), buildFileTree(listed, collapsed, view), `a kept tree matches a fresh one (${view}, ${listed.length} files, ${collapsed.length} folded)`)
+}
+
+console.log("file tree: nested and folded, or by folder with each folder's own files, kept across statuses")

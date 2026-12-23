@@ -32,13 +32,17 @@ export function claudeAuthCause(state: ClaudeCredentialState, now: Date): Claude
   return "unexplained"
 }
 
+/**
+ * The store's shape, never a token. Its fields aren't named `accessToken` or `refreshToken`: the host log writes a field
+ * named for a secret as `…` whatever it holds (`formatLogLine`), which would hide the very shape this is for.
+ */
 function storeFields(state: ClaudeCredentialState): HostLogFields {
   if (state.store === "none" || state.store === "unreadable") return { store: state.store, scopedStore: state.scoped }
   return {
     store: state.store,
     scopedStore: state.scoped,
-    accessToken: state.access,
-    refreshToken: state.refresh,
+    accessTokenHeld: state.access,
+    refreshTokenState: state.refresh,
     expiresAt: state.expiresAt,
     refreshExpiresAt: state.refreshExpiresAt,
     storeWrittenAt: state.writtenAt,

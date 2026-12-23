@@ -132,6 +132,13 @@ try {
   // The video helper, when this checkout can build one for Windows (`scripts/build-video-helper.mjs`); a declared
   // helper that isn't there fails below rather than shipping an app without it.
   execFileSync(process.execPath, [join(project, "scripts/build-video-helper.mjs"), "--require", "--if-fresh"], { cwd: project, stdio: "inherit" })
+  // mako-screen's addon, which shows this PC's screen to another device over UDP, ships beside Mako.exe where Cargo can
+  // build it; without it the host shows screens through the video helper (docs/screen-native.md).
+  execFileSync(process.execPath, [join(project, "scripts/build-screen-native.mjs"), "--addon", "--if-fresh"], { cwd: project, stdio: "inherit" })
+  if (existsSync(join(project, "build/mako-screen.node"))) {
+    helpers.push({ from: "build/mako-screen.node", to: "mako-screen.node" })
+    inputs.push("build/mako-screen.node")
+  } else console.warn("[package] mako-screen.node isn't built; this app shows screens through the video helper")
   for (const helper of helpers) {
     const builder = HELPER_BUILDS[helper.from]
     if (builder) execFileSync(process.execPath, [join(project, builder), "--require"], { cwd: project, stdio: "inherit" })
