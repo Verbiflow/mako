@@ -364,6 +364,22 @@ variable for its own store, and `catalog-growth.mjs` once listed the
 developer's real sessions among its fixtures and failed on one of their
 titles (`test/catalog-growth.mjs` covers both readings).
 
+Work that asks something of every Thread, or of every probed session, asks
+it of an index, never a scan. The passes that retire Thread scratch and take
+cold Threads to the account ask each Thread when it went quiet, which looks for
+each conversation's journal under every host's data root in the session
+ledger; the ledger keeps a row for every host that ever started on the machine,
+and a person's listed 651 roots, 648 of them deleted test and fixture hosts.
+Asked per conversation, that was 22.8 s of the host's thread a pass, the 11 to
+16 s holds its log showed. `SessionMemory.hostDataRoots` now reads the rows
+again only when the ledger's `data_version` moves and answers only roots still
+on disk, looked for every 30 s: 16 ms a pass (`npm run bench:thread-quiet`). The
+catalog's activity reconcile, up to four a second while Fins write, finds a
+session a probe names by part of its id in each harness's rows sorted by
+native id, not by comparing it with every row: 12.8 ms a reconcile at 300
+probes over 6,000 rows became 0.6 ms (`npm run bench:thread-activity`). Each
+bench fails over its budget.
+
 ## Scrolling a long transcript
 
 The transcript is windowed (`useVirtualizer` in `conversation-timeline.tsx`,
