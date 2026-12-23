@@ -411,6 +411,18 @@ const sharedInput10 = () =>
     folder: z.string(),
   })
 const sharedInput11 = () =>
+  z.array(
+    z.union([
+      z.object({ t: z.literal("move"), x: z.number(), y: z.number() }),
+      z.object({ t: z.literal("nudge"), dx: z.number(), dy: z.number() }),
+      z.object({ t: z.literal("down"), b: z.number() }),
+      z.object({ t: z.literal("up"), b: z.number() }),
+      z.object({ t: z.literal("wheel"), dx: z.number(), dy: z.number() }),
+      z.object({ t: z.literal("key"), code: z.string(), down: z.boolean() }),
+      z.object({ t: z.literal("text"), text: z.string() }),
+    ])
+  )
+const sharedInput12 = () =>
   z.union([
     z.object({
       kind: z.literal("agent"),
@@ -5458,6 +5470,37 @@ const inputs = {
         folder: z.string(),
       }),
     ]),
+  "mako:screen-input": () => z.tuple([z.string(), sharedInput11()]),
+  "mako:screen-view-input": () =>
+    z.tuple([
+      z.string(),
+      z.union([
+        z.object({ kind: z.literal("display"), index: z.number().optional() }),
+        z.object({ kind: z.literal("window"), windowId: z.number() }),
+      ]),
+      sharedInput11(),
+    ]),
+  "mako:screen-view-leave": () =>
+    z.tuple([
+      z.string(),
+      z.union([
+        z.object({ kind: z.literal("display"), index: z.number().optional() }),
+        z.object({ kind: z.literal("window"), windowId: z.number() }),
+      ]),
+      z.string(),
+    ]),
+  "mako:screen-view-read": () =>
+    z.tuple([
+      z.string(),
+      z.union([
+        z.object({ kind: z.literal("display"), index: z.number().optional() }),
+        z.object({ kind: z.literal("window"), windowId: z.number() }),
+      ]),
+      z.string(),
+      z
+        .union([z.null(), z.object({ width: z.number(), height: z.number() })])
+        .optional(),
+    ]),
   "mako:search": () =>
     z.tuple([
       z.string(),
@@ -5578,7 +5621,7 @@ const inputs = {
     ]),
   "mako:simulators-act": () =>
     z.tuple([
-      sharedInput11(),
+      sharedInput12(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -5639,10 +5682,10 @@ const inputs = {
         ]),
       }),
     ]),
-  "mako:simulators-list": () => z.tuple([sharedInput11()]),
+  "mako:simulators-list": () => z.tuple([sharedInput12()]),
   "mako:simulators-open": () =>
     z.tuple([
-      sharedInput11(),
+      sharedInput12(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -5651,7 +5694,7 @@ const inputs = {
     ]),
   "mako:simulators-read": () =>
     z.tuple([
-      sharedInput11(),
+      sharedInput12(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -5665,7 +5708,7 @@ const inputs = {
     ]),
   "mako:simulators-record": () =>
     z.tuple([
-      sharedInput11(),
+      sharedInput12(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -5674,12 +5717,12 @@ const inputs = {
     ]),
   "mako:simulators-release": () =>
     z.tuple([
-      sharedInput11(),
+      sharedInput12(),
       z.object({ simulator: z.string(), host: z.string() }),
     ]),
   "mako:simulators-shot": () =>
     z.tuple([
-      sharedInput11(),
+      sharedInput12(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -5688,7 +5731,7 @@ const inputs = {
     ]),
   "mako:simulators-watch": () =>
     z.tuple([
-      sharedInput11(),
+      sharedInput12(),
       z.object({
         simulator: z.string(),
         host: z.string(),
@@ -6887,6 +6930,10 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:rule-layers", "conversations"],
   ["mako:run-command", "workspaces"],
   ["mako:saved-worktree", "conversations"],
+  ["mako:screen-input", "usage"],
+  ["mako:screen-view-input", "usage"],
+  ["mako:screen-view-leave", "usage"],
+  ["mako:screen-view-read", "usage"],
   ["mako:search", "workspaces"],
   ["mako:select-update-source", "application"],
   ["mako:session-reader-history", "threads"],
