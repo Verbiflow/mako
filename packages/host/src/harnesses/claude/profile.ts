@@ -177,7 +177,13 @@ export function createClaudeProfileLoader(processes: DiscoveryProcesses): Provid
     provider: "claude",
     label: "Claude Code",
     defaults: {
-      work: [{ model: "claude-opus-5-5", options: { effort: "high", fast: false } }],
+      // Opus 5.6 is Claude Code's default Opus since 2.1.354. Claude Code starts it at medium effort and doesn't carry
+      // a level saved for 5.5 over, so the pick names its effort rather than inherit one. Opus 5.5 is for an account
+      // that doesn't offer 5.6 yet (Enterprise until an admin turns it on).
+      work: [
+        { model: "claude-opus-5-6", options: { effort: "high", fast: false } },
+        { model: "claude-opus-5-5", options: { effort: "high", fast: false } },
+      ],
     },
     transport: "sdk",
     nativeModelIds: true,

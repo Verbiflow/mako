@@ -1347,21 +1347,21 @@ async function placedFinRunsOnItsLeadsModel(): Promise<void> {
   const mac = await device(cloud, "MacBook", () => "Noted.", { catalogs: { claude } })
   // Mako's own pick for Claude on each: what a Fin there would run on, without its lead's model.
   const studio = await device(cloud, "Studio", () => "Done.", { catalogs: { claude }, defaults: { claude: { model: "claude-opus-5-5" } } })
-  const spare = await device(cloud, "Spare", () => "Done.", { catalogs: { claude: claude.filter((model) => model.id !== "claude-sonnet-4-6") }, defaults: { claude: { model: "claude-opus-5-5" } } })
+  const spare = await device(cloud, "Spare", () => "Done.", { catalogs: { claude: claude.filter((model) => model.id !== "claude-sonnet-5-5") }, defaults: { claude: { model: "claude-opus-5-5" } } })
   try {
-    const apex = await mac.world.apex("claude", "full", { model: "claude-sonnet-4-6" })
+    const apex = await mac.world.apex("claude", "full", { model: "claude-sonnet-5-5" })
     const there = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the header." }, harness: "claude", name: "header", place: "device:Studio", clientKey: "lead-model", cwd: mac.world.root }))
-    assert.equal(there.runsOn, "Sonnet 4.6", `its start's answer says what it runs on there: ${JSON.stringify(there)}`)
+    assert.equal(there.runsOn, "Sonnet 5.5", `its start's answer says what it runs on there: ${JSON.stringify(there)}`)
     const kept = placedEdge(mac, there.child)
-    assert.equal(kept.placed?.model, "claude-sonnet-4-6", "on its lead's model, not Studio's own pick, and its lead's device keeps it")
+    assert.equal(kept.placed?.model, "claude-sonnet-5-5", "on its lead's model, not Studio's own pick, and its lead's device keeps it")
     const entry = mac.world.agents.roster(apex.conversation).find((agent) => agent.child?.thread === there.child)
-    assert.equal(entry?.model, "claude-sonnet-4-6", "its roster entry names the model, as an API run's Fin reads it")
-    assert.equal(entry?.runsOn?.model, "Sonnet 4.6")
+    assert.equal(entry?.model, "claude-sonnet-5-5", "its roster entry names the model, as an API run's Fin reads it")
+    assert.equal(entry?.runsOn?.model, "Sonnet 5.5")
 
     // Spare doesn't list it: the Fin runs on Spare's own pick, and says why, in its answer and its roster's note.
     const other = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the footer." }, harness: "claude", name: "footer", place: "device:Spare", clientKey: "lead-model-gone", cwd: mac.world.root }))
     assert.equal(placedEdge(mac, other.child).placed?.model, "claude-opus-5-5")
-    assert.match(other.note ?? "", /The model of the Thread that started it, claude-sonnet-4-6, isn't listed by Claude anymore/, JSON.stringify(other))
+    assert.match(other.note ?? "", /The model of the Thread that started it, claude-sonnet-5-5, isn't listed by Claude anymore/, JSON.stringify(other))
     const passed = mac.world.agents.roster(apex.conversation).find((agent) => agent.child?.thread === other.child)
     assert.equal(passed?.model, "claude-opus-5-5")
     assert.match(passed?.runsOn?.note ?? "", /isn't listed by Claude anymore: it runs on Opus 5\.5 instead/, JSON.stringify(passed?.runsOn))

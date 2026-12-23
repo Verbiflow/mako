@@ -21,6 +21,13 @@ export const harnessDescriptors: Pick<HarnessDescriptor, "provider" | "displayNa
     "defaults": {
       "work": [
         {
+          "model": "claude-opus-5-6",
+          "options": {
+            "effort": "high",
+            "fast": false
+          }
+        },
+        {
           "model": "claude-opus-5-5",
           "options": {
             "effort": "high",
