@@ -1,0 +1,18 @@
+[package]
+name = "mako-screen-node"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "mako-screen as a Node addon, for Mako's host to import"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+mako-screen = { path = "../core" }
+napi = { version = "3", default-features = false, features = ["napi8", "serde-json"] }
+napi-derive = "3"
+serde_json = "1"
+
+[build-dependencies]
+napi-build = "2"

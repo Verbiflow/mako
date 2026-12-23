@@ -1,7 +1,7 @@
 # mako-screen: another device's screen, live. Capture and encode on the device's GPU, a low-latency UDP transport
 # with FEC, NACK and frame drops instead of queues, and the viewer's input sent back. docs/screen-native.md says how.
 [workspace]
-members = ["core", "cli"]
+members = ["core", "cli", "node"]
 resolver = "2"
 
 [workspace.package]
