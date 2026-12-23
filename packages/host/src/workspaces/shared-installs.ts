@@ -281,7 +281,7 @@ async function runInstall(command: string, cwd: string, env: NodeJS.ProcessEnv, 
     })
   } catch (error) {
     const text = await readFile(log, "utf8").catch(() => "")
-    throw new Error(`${errorMessage({ error })}:\n${text.split("\n").slice(-20).join("\n")}`)
+    throw new Error(`${errorMessage({ error })}:\n${text.split("\n").slice(-20).join("\n")}`, { cause: error })
   } finally {
     out.end()
   }
