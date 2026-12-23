@@ -275,34 +275,37 @@ try {
 
   // History: an automation's runs, a project's reading, the whole list, as the desk asks for them.
   const target = all[0]!
-  const reads: Record<string, number[]> = { runs: [], reading: [], read: [] }
+  const runsTimes: number[] = []
+  const readingTimes: number[] = []
+  const readTimes: number[] = []
+  const reads = { runs: runsTimes, reading: readingTimes, read: readTimes }
   let runsBytes = 0
   let readingBytes = 0
   let readBytes = 0
   for (let round = 0; round < 20; round += 1) {
     let started = performance.now()
     runsBytes = JSON.stringify(automations.runs(target.project, target.id, 50)).length
-    reads.runs!.push(performance.now() - started)
+    reads.runs.push(performance.now() - started)
     started = performance.now()
     readingBytes = JSON.stringify(await automations.reading(projects[0]!)).length
-    reads.reading!.push(performance.now() - started)
+    reads.reading.push(performance.now() - started)
     started = performance.now()
     readBytes = JSON.stringify(await automations.read()).length
-    reads.read!.push(performance.now() - started)
+    reads.read.push(performance.now() - started)
   }
-  say(`history: one automation's 50 runs ${ms(median(reads.runs!))} (${kb(runsBytes)}); a project's reading ${ms(median(reads.reading!))} (${kb(readingBytes)}); the whole list ${ms(median(reads.read!))} (${kb(readBytes)})`)
-  results.runsReadMs = median(reads.runs!)
+  say(`history: one automation's 50 runs ${ms(median(reads.runs))} (${kb(runsBytes)}); a project's reading ${ms(median(reads.reading))} (${kb(readingBytes)}); the whole list ${ms(median(reads.read))} (${kb(readBytes)})`)
+  results.runsReadMs = median(reads.runs)
   results.runsReadBytes = runsBytes
-  results.projectReadingMs = median(reads.reading!)
+  results.projectReadingMs = median(reads.reading)
   results.projectReadingBytes = readingBytes
-  results.listReadMs = median(reads.read!)
+  results.listReadMs = median(reads.read)
   results.listReadBytes = readBytes
 
   if (values.json) await writeFile(values.json, `${JSON.stringify(results, null, 2)}\n`)
   const budgetTick = Number(values["budget-tick-ms"])
   if (budgetTick > 0) assert.ok(median(idle) <= budgetTick, `an idle tick took ${ms(median(idle))}, over its budget of ${ms(budgetTick)}`)
   const budgetRead = Number(values["budget-read-ms"])
-  if (budgetRead > 0) assert.ok(median(reads.read!) <= budgetRead, `the whole list took ${ms(median(reads.read!))}, over its budget of ${ms(budgetRead)}`)
+  if (budgetRead > 0) assert.ok(median(reads.read) <= budgetRead, `the whole list took ${ms(median(reads.read))}, over its budget of ${ms(budgetRead)}`)
   const budgetWrites = Number(values["budget-run-writes"])
   if (budgetWrites > 0) assert.ok(writesPerRun <= budgetWrites, `a run wrote the store ${writesPerRun.toFixed(1)} times, over its budget of ${budgetWrites}`)
 } finally {

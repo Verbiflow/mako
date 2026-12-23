@@ -186,32 +186,33 @@ function withoutRuns(state: State): Omit<State, "projects"> & { projects: Record
  */
 export async function automationRunConversations(folder: string): Promise<Set<string>> {
   const conversations = new Set<string>()
-  const add = (runs: unknown) => {
-    for (const run of UnknownListSchema.safeParse(runs).data ?? []) {
-      const conversation = RunThreadSchema.safeParse(run).data?.thread?.conversation
-      if (conversation) conversations.add(conversation)
-    }
+  const add = (runs: ReadonlyArray<z.infer<typeof RunThreadSchema>>) => {
+    for (const run of runs) if (run.thread) conversations.add(run.thread.conversation)
   }
   const text = await readFile(join(folder, "state.json"), "utf8").catch(() => undefined)
-  const top = text === undefined ? undefined : RecordSchema.safeParse(parseJson(text)).data
-  for (const entry of Object.values(RecordSchema.safeParse(top?.projects).data ?? {})) {
-    for (const held of Object.values(RecordSchema.safeParse(RecordSchema.safeParse(entry).data?.automations).data ?? {})) add(RecordSchema.safeParse(held).data?.runs)
-  }
+  const inline = text === undefined ? undefined : InlineRunsSchema.safeParse(parseJson(text)).data
+  for (const entry of Object.values(inline?.projects ?? {})) for (const held of Object.values(entry.automations)) add(held.runs)
   const names = await readdir(join(folder, RUNS_FOLDER)).catch((): string[] => [])
   for (const name of names.filter((each) => each.endsWith(".json"))) {
     const runsText = await readFile(join(folder, RUNS_FOLDER, name), "utf8").catch(() => undefined)
-    add(runsText === undefined ? undefined : RecordSchema.safeParse(parseJson(runsText)).data?.runs)
+    add((runsText === undefined ? undefined : RunThreadsSchema.safeParse(parseJson(runsText)).data?.runs) ?? [])
   }
   return conversations
 }
 
-const RunThreadSchema = z.lazy(() => z.looseObject({ thread: z.looseObject({ conversation: z.string() }).optional() }))
+/** A run as far as its Thread: what `automationRunConversations` reads of each. One that doesn't read names none. */
+const RunThreadSchema = z.lazy(() => z.looseObject({ thread: z.looseObject({ conversation: z.string() }).optional().catch(undefined) }))
+const RunThreadsSchema = z.lazy(() => z.looseObject({ runs: z.array(RunThreadSchema).catch([]) }))
+/** `state.json` as far as the runs an older build kept inline in it. */
+const InlineRunsSchema = z.lazy(() => z.looseObject({
+  projects: z.record(z.string(), z.looseObject({ automations: z.record(z.string(), z.looseObject({ runs: z.array(RunThreadSchema).catch([]) }).catch({ runs: [] })).catch({}) }).catch({ automations: {} })).catch({}),
+}))
 /** The folder beside `state.json` that holds each automation's runs. */
 const RUNS_FOLDER = "runs"
 
-function parseJson(text: string): unknown {
+function parseJson(text: string): JsonValue | undefined {
   try {
-    return JSON.parse(text)
+    return JsonSchema.parse(JSON.parse(text))
   } catch {
     return undefined
   }

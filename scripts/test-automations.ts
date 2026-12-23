@@ -388,7 +388,8 @@ await test("a slot that comes before the next tick is ticked for at its minute",
   clock.now += 20_250
   await world.automations.tick(clock.now)
   assert.deepEqual(statuses(world, folder, "quarter"), ["fired"], "and runs then, not up to half a minute late")
-  assert.equal(world.starts.at(-1)?.run.cause.kind === "schedule" && !world.starts.at(-1)?.run.cause.catchUp, true, "on time, not a catch-up")
+  const cause = world.starts.at(-1)?.run.cause
+  assert.ok(cause?.kind === "schedule" && !cause.catchUp, "on time, not a catch-up")
   await world.automations.setEnabled(folder, "quarter", false)
   world.soons.length = 0
   clock.now = utc("2026-11-19T06:29:50Z")

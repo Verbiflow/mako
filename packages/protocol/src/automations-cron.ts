@@ -119,20 +119,22 @@ function valueOf(text: string, field: Field): number | undefined {
 /**
  * A zone with its formatter made once: what a walk over many wall times reads them with. Building an
  * `Intl.DateTimeFormat` costs about a hundred times what formatting with one does, and a schedule's next slot reads the
- * wall clock dozens of times, so a walk makes one (`zoneClock`) and passes it down.
+ * wall clock dozens of times, so a walk makes one (`zoneClock`) and passes it down. An unknown zone throws as it's made.
  */
-export interface ZoneClock {
-  readonly zone: string
+export class ZoneClock {
   readonly format: Intl.DateTimeFormat
+
+  constructor(readonly zone: string) {
+    this.format = new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" })
+  }
 }
 
 /** A zone by its name, or with its formatter made. */
 export type Zone = string | ZoneClock
 
-/** `zone`'s clock: an unknown zone throws, as constructing its formatter does. */
+/** `zone`'s clock, made if it's a name. */
 export function zoneClock(zone: Zone): ZoneClock {
-  if (typeof zone !== "string") return zone
-  return { zone, format: new Intl.DateTimeFormat("en-US", { timeZone: zone, hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric" }) }
+  return zone instanceof ZoneClock ? zone : new ZoneClock(zone)
 }
 
 /** Whether `zone` is an IANA timezone this runtime knows. */

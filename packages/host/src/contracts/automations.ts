@@ -851,7 +851,8 @@ const approvedReadings = new WeakMap<object, { definition: AutomationDefinition;
 
 /** The kept approved definition read as a definition, with its fingerprint; undefined when it doesn't read as one. */
 function approvedReading(kept: JsonValue | undefined): { definition: AutomationDefinition; print: string } | undefined {
-  const keyed = typeof kept === "object" && kept !== null ? kept : undefined
+  // Only an object or array can key the memo: the stored JSON as read, the same object until it's set again.
+  const keyed = kept instanceof Object ? kept : undefined
   if (keyed && approvedReadings.has(keyed)) return approvedReadings.get(keyed)
   const definition = AutomationDefinitionSchema.safeParse(kept).data
   const reading = definition && { definition, print: automationFingerprint(definition) }
