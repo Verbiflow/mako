@@ -65,6 +65,10 @@ let sequence = 0
  * the tool result would anyway; a value JSON cannot carry is named.
  */
 function jsonSafe(value: JsonValue | undefined): JsonValue {
+  // A string comes back from the round trip as it went in (lone surrogates too): a screenshot's base64 or a page's
+  // text is not copied three more times on its way out.
+  const string = z.string().safeParse(value)
+  if (string.success) return string.data
   let text: string | undefined
   try {
     text = JSON.stringify(value)
