@@ -51,11 +51,12 @@ assert.equal(
 const workspace = join(root, "libs/cua-driver/rust")
 await run("cargo", ["build", "--release", "--locked", "-p", "cua-driver"], {
   cwd: workspace,
-  timeout: 1800000,
+  // A cold build at two jobs on a busy Mac can pass 30 minutes; an update build passes more jobs and runs at niceness 10.
+  timeout: 3600000,
   maxBuffer: 8 * 1024 * 1024,
   env: {
     ...process.env,
-    CARGO_BUILD_JOBS: "2",
+    CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS || "2",
     CUA_DRIVER_SOURCE_SHA: manifest.base + "-" + manifest.version,
   },
 })

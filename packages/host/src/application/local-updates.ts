@@ -234,10 +234,10 @@ const VERDICTS = "performance-verdict.jsonl"
  */
 const BUILD_STEP_MS = 20 * 60_000
 /**
- * How long preparing the computer-use driver may run: building it from source took 13.5 minutes at two jobs and
- * niceness 10 on an M-series Mac with other work running, and it builds only when its pin moved.
+ * How long preparing the computer-use driver may run, in time awake: building it from source took 13.5 minutes at two
+ * jobs and niceness 10 here, and passed 30 on a busier Mac. It builds only when its pin moved.
  */
-const DRIVER_STEP_MS = 45 * 60_000
+const DRIVER_STEP_MS = 60 * 60_000
 /**
  * How long the performance check may run: on a busy Mac each of its two
  * comparisons waits up to 3 minutes for quiet and measures for 5 more.

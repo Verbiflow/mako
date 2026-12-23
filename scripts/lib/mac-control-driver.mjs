@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
 import { readFile } from "node:fs/promises"
+import { availableParallelism } from "node:os"
 import { join } from "node:path"
 import { promisify } from "node:util"
 import { fileSha256, macDriverPaths, prepareControlDriver, verifyMacDriver } from "@mako/host/control/mac-driver-install"
@@ -9,8 +10,13 @@ import { ownedScratch } from "./owned-scratch.mjs"
 
 const run = promisify(execFile)
 const UPSTREAM = "https://github.com/trycua/cua.git"
-/** Compiling the driver from a clean target takes minutes; past this it is stuck. */
-const BUILD_MS = 30 * 60_000
+/**
+ * Compiling the driver from a clean target took 13.5 minutes at two jobs here and passed 30 at two jobs on a busier
+ * Mac (25 at six); past this it is stuck.
+ */
+const BUILD_MS = 60 * 60_000
+/** Half the cores: the build runs at the update's niceness, so the person's own work still comes first. */
+const BUILD_JOBS = String(Math.max(2, Math.floor(availableParallelism() / 2)))
 
 const readJson = (path) =>
   readFile(path, "utf8").then(JSON.parse, (error) => {
@@ -77,7 +83,7 @@ async function buildFromSource({ project, pinned, identity, log }) {
       cwd: project,
       timeout: BUILD_MS,
       maxBuffer: 16 * 1024 * 1024,
-      env: { ...process.env, MAKO_LOCAL_SIGNING_IDENTITY: identity, CARGO_TARGET_DIR: join(scratch.path, "target") },
+      env: { ...process.env, MAKO_LOCAL_SIGNING_IDENTITY: identity, CARGO_TARGET_DIR: join(scratch.path, "target"), CARGO_BUILD_JOBS: BUILD_JOBS },
     })
     const provenance = await readJson(join(output, "provenance.json"))
     if ((await fileSha256(join(output, "CuaDriverLocal.app/Contents/MacOS/cua-driver"))) !== provenance?.binarySha256)

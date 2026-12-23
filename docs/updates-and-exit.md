@@ -341,15 +341,16 @@ holding the signed package, so a Mac sat on +24 while main pinned +33. Now every
 alongside the app:
 
 1. **Prepare.** Settings' builder runs `scripts/prepare-control-driver.mjs` before packaging, as a step of its own
-   allowed 45 minutes awake (`DRIVER_STEP_MS`). It puts the pinned version under
+   allowed an hour awake (`DRIVER_STEP_MS`). It puts the pinned version under
    `~/Library/Application Support/mako/control-drivers/<version>/` without selecting it
    (`scripts/lib/mac-control-driver.mjs`, `prepareControlDriver`). In order it takes: the version already there,
    whose hash matches its `provenance.json` (or a hand install's `installation.json`) and whose signature meets the
    driver's requirement with this Mac's identity, so an unchanged pin builds and signs nothing; else the checkout's
    own `release/control-driver/<version>/` package; else it builds one. Building fetches upstream Cua at the pinned
    commit, applies `release.patch` (as CI does for Windows and Linux), compiles and signs it with
-   `package-control-driver.mjs` in a scratch folder, and removes the folder. That took 13.5 minutes at two jobs and
-   niceness 10 here, with about 2.2 GB of scratch, and happens only when the pin moves. It needs Rust's `cargo`.
+   `package-control-driver.mjs` in a scratch folder with half the Mac's cores as Cargo jobs, and removes the folder.
+   A cold build took 13.5 minutes at two jobs and niceness 10 here and passed 30 on a busier Mac, with about 2.2 GB
+   of scratch. It happens only when the pin moves. It needs Rust's `cargo`.
 2. **Stamp.** `package-mac.mjs --local` takes what that step put in place (`MAKO_CONTROL_DRIVER_PREPARED` keeps it
    from building under packaging's 20-minute limit; `npm run package:mac:local` and `update:local` build it inline)
    and stamps its version and executable hash into the app as `makoControlDriver`, signed with the rest of the app.
