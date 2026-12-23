@@ -1147,11 +1147,14 @@ function updatesTranslator(after?: string, state?: TurnState, childTurns?: Child
 
   /**
    * The update being read begins a block of the open turn once every call before it settled, and no watch of the
-   * turn's waits to report into its call: a decode can start again from its line.
+   * turn's waits to report into its call: a decode can start again from its line. Once the turn shows a plan, its
+   * latest point stays at or before that plan's line: every later plan rewrites the first where it stands, so a point
+   * after it would send the continued decode back to a whole read, and a follow taking over from it would resend the
+   * session.
    */
   const resumable = (update: SessionNotification["update"], place: LinePlace | undefined): void => {
     const begun = blockBegun(update)
-    if (!begun || !place || place.file !== undefined || !turns.began || running.size) return
+    if (!begun || !place || place.file !== undefined || !turns.began || running.size || planShown) return
     const fresh = update.sessionUpdate === "tool_call" ? !turnCallIds.has(update.toolCallId) : begun === "attachment" || begun !== lastBlock
     if (!fresh || [...watches.values()].some((call) => turnCallIds.has(call))) return
     const unread = turns.sink.unreadRecords
