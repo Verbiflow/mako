@@ -134,6 +134,7 @@
     "bench:watcher": "tsx scripts/bench-watcher.ts",
     "bench:session-report": "tsx scripts/bench-session-report.ts",
     "bench:rail-scale": "node scripts/bench-rail-scale.mjs",
+    "bench:inspector-scale": "node scripts/bench-inspector-scale.mjs",
     "bench:rail-load": "tsx --tsconfig tsconfig.scripts.json scripts/bench-rail-load.ts",
     "test:scripted-model": "tsx scripts/test-scripted-model-pace.ts",
     "bench:sync-latency": "npm run -s build:electron 1>&2 && tsx --tsconfig tsconfig.scripts.json scripts/bench-sync-latency.ts",
