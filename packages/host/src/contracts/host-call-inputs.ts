@@ -3582,6 +3582,9 @@ const inputs = {
           ifCurrent: z
             .object({ token: z.string(), revision: z.number() })
             .optional(),
+          pack: z
+            .object({ zstd: z.literal(1), base: z.string().optional() })
+            .optional(),
         }),
         z.object({
           kind: z.literal("earlier"),
@@ -3640,6 +3643,9 @@ const inputs = {
                 nativeId: z.string().optional(),
               })
             )
+            .optional(),
+          pack: z
+            .object({ zstd: z.literal(1), base: z.string().optional() })
             .optional(),
         }),
         z.object({

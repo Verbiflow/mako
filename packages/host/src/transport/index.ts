@@ -13,6 +13,7 @@ export { DirectRoutesHost, ConnectionKeys, localNetworkAddresses, NOT_LOCAL_NETW
 export { makeDirectCertificate, certificateFingerprint } from "./direct-cert.js"
 export { SshRelay } from "./ssh-relay.js"
 export { gatewayHostCalls, type GatewayHostCallsOptions } from "./gateway-client.js"
+export { HistoryBases, historyKey, packHistoryChunk, unpackedRead, OWNER_BASES_PER_KEY } from "./history-packing.js"
 export { invokeRuntime, invokeRuntimeEncoded, jsonBody, probeRuntime, runtimeFile, runtimeInfo, runtimeRequest, settleRuntime, subscribeRuntime } from "./connection.js"
 export { drawHostPipe, publishHostPipe, publishedHostPipe, retractHostPipe, runtimeIdentity, windowsRuntimeDirectory } from "./pipe.js"
 export { AGENT_VIEWS_CLIENT, appDataFolder, clientRoot, ensureRuntime, runtimeDataRoot, runtimeLocation } from "./service.js"

@@ -106,6 +106,12 @@ is open on it:
 - **Bounded.** The listener accepts up to 64 connections at once and up to
   4 MiB per incoming message. A client too slow to follow is closed and follows
   again.
+- **Compressed when offered.** The listener accepts `permessage-deflate` when a
+  client offers it in its handshake, as a host's client and every browser do,
+  with 8 KiB windows (about 100 KB of zlib state a connection) and messages
+  under 1 KiB left as they are (`DIRECT_DEFLATE`). A client that doesn't offer
+  it, and a listener from before it, carry plain messages as before. History
+  between two desktops crossed in about a quarter of its bytes.
 - **Revocation.** When a device is removed from the account or signs out,
   the account says so on its stream (`device-removed`), and every direct
   connection to or from it ends at once, as its gateway connections do:

@@ -16,7 +16,7 @@ import { CLOUD_FIN_START_PATH, CLOUD_FINS_PATH, CloudFinAnswerSchema, type Cloud
 import { APEX_MAIL_PATH, ApexMailAnswerSchema, type ApexMailAnswer } from "@mako/protocol/apex-mail"
 import { TREE_EVIDENCE_PATH, TreeEvidenceAskSchema, TreeEvidenceSchema, type TreeEvidenceAsk, TREE_EDGES_PATH, TREE_NOTICES_PATH, TreeEdgeAnswerSchema, TreeEdgeAskSchema, TreeNoticeAnswerSchema, type TreeEdgeAnswer, type TreeEdgeAsk, type TreeNoticeAnswer } from "@mako/protocol/tree-notices"
 import { SOURCE_PROJECT_PATH, SourceProjectReceiptSchema, type SourceProjectCommand } from "@mako/protocol/source-project"
-import { OperationLog, type RouteCounts } from "../transport/index.js"
+import { HistoryBases, OperationLog, type RouteCounts } from "../transport/index.js"
 import { safeCorrelation } from "../contracts/correlation.js"
 import { hostCorrelation } from "../base/host-client.js"
 import { LogFold } from "../base/log-fold.js"
@@ -582,6 +582,8 @@ export class CloudAccounts {
   readonly #sessions = new Set<ClientSessionOverSockets>()
   /** The sessions that reach other devices directly where they can, told when one is removed (`removed`). */
   readonly #routed = new Set<DirectRoutedSession>()
+  /** The newest pages this device has read of other devices' conversations, which their next pages are packed against. */
+  readonly #historyBases = new HistoryBases()
   /**
    * Calls to the cloud go through a pool of this Mac's own, replaced at every wake: Node's timers stop while the Mac
    * sleeps, so a pooled connection the network dropped meanwhile still looks fresh, and a call put on it waits out
@@ -2739,7 +2741,7 @@ export class CloudAccounts {
    * ends for an expired token opens again on the next call; one ended because this device was removed signs it out.
    * Signing out closes every session.
    */
-  session(changed?: (runtime: string, state: DirectRouteState) => void): ClientSessionOverSockets & { operationLog?: OperationLog } {
+  session(changed?: (runtime: string, state: DirectRouteState) => void): ClientSessionOverSockets & { operationLog?: OperationLog; historyBases?: HistoryBases } {
     const cloud = this.#require()
     const counts = this.#options.routeCounts?.session()
     const sockets = clientSessionOverSockets(
@@ -2795,6 +2797,7 @@ export class CloudAccounts {
     return {
       ...session,
       operationLog,
+      historyBases: this.#historyBases,
       call: async (operation, signal) => active().call(operation, signal),
       subscribe: (request) => active().subscribe(request),
       watch: (request) => active().watch(request),
