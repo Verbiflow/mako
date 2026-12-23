@@ -75,6 +75,8 @@ const WARM_REQUESTS = 16
 const FINISHED_REQUESTS: ReadonlySet<LiveRequest["status"]> = new Set(["completed", "failed", "canceled", "interrupted", "uncertain"])
 /** How long a sweep lets conversations go before it leaves the thread to the rest of the host. */
 const UNLOAD_SLICE_MS = 8
+/** Journals the worker holds for their closes at once (`unloadOverBudget`): well within what it takes waiting. */
+const HOLD_BATCH = 16
 
 /** The name of a load nothing named: work outside a call, a job or a domain load. */
 const UNNAMED_READER = "unnamed work"
@@ -798,8 +800,10 @@ export class LiveRecords {
   }
 
   /**
-   * A slice at a time: each conversation let go closes its journal's connection, which checkpoints what its log
-   * holds, and a sweep that let dozens go in one turn of the loop held it 207 ms. One read in again or put to work
+   * A batch, then a slice, at a time. Each conversation let go closes its journal's connection, and closing the last
+   * one checkpoints its log and removes its files on this thread: the worker holds each batch's files first
+   * (`LiveJournal.holdForClose`) and closes after, so that's done there. A sweep that let dozens go in one turn of the
+   * loop held it 207 ms, and the closes of a 10-Fin load run's sweeps 2.4 to 4 s. One read in again or put to work
    * while the sweep was off the thread is found pinned or gone, and stays.
    */
   private async unloadOverBudget(): Promise<void> {
@@ -808,17 +812,32 @@ export class LiveRecords {
     let freed = 0
     let count = 0
     let until = performance.now() + UNLOAD_SLICE_MS
-    for (const id of plan.evict) {
-      if (performance.now() >= until) {
-        await new Promise((resolve) => setImmediate(resolve))
-        if (this.stopped) return
-        until = performance.now() + UNLOAD_SLICE_MS
-      }
-      const resident = this.residents.get(id)
-      const weight = resident ? residentWeight(this.weights, resident) + RESIDENT_HELD_BYTES : 0
-      if (resident && this.unload(resident)) {
-        freed += weight
-        count++
+    for (let start = 0; start < plan.evict.length; start += HOLD_BATCH) {
+      const batch = plan.evict.slice(start, start + HOLD_BATCH)
+      const journals = batch.flatMap((id) => this.residents.get(id)?.journal ?? [])
+      try {
+        const holding = journals.flatMap((journal) => journal.holdForClose() ?? [])
+        if (holding.length) {
+          await Promise.all(holding)
+          if (this.stopped) return
+          until = performance.now() + UNLOAD_SLICE_MS
+        }
+        for (const id of batch) {
+          if (performance.now() >= until) {
+            await new Promise((resolve) => setImmediate(resolve))
+            if (this.stopped) return
+            until = performance.now() + UNLOAD_SLICE_MS
+          }
+          const resident = this.residents.get(id)
+          const weight = resident ? residentWeight(this.weights, resident) + RESIDENT_HELD_BYTES : 0
+          if (resident && this.unload(resident)) {
+            freed += weight
+            count++
+          }
+        }
+      } finally {
+        // One kept in memory after all keeps its connection, and the worker lets go of its file.
+        for (const journal of journals) journal.releaseHold()
       }
     }
     this.sweepWhenIdle()
