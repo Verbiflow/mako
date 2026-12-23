@@ -121,6 +121,21 @@ try {
   near(estimateUsageCost("claude-opus-5-5", m({ input: 1e6, output: 1e6, fast: true })), 48, "Opus 5.5 in fast mode is $8 and $40")
   near(estimateUsageCost("claude-opus-5-5-fast", m({ input: 1e6 })), 8, "a model id naming fast mode is fast")
   assert.equal(estimateUsageCost("claude-sonnet-5", m({ input: 1e6, fast: true })), null, "a fast call of a model without a fast price is unpriced, not priced standard")
+  // Checked against Anthropic's pricing page on 2026-12-22: each point release has its own row, not its family's.
+  {
+    const all = m({ input: 1e6, output: 1e6, cacheRead: 1e6, cacheWrite: 1e6 })
+    near(estimateUsageCost("claude-opus-5-6", all), 4 + 20 + 0.2 + 5, "Opus 5.6 is $4 and $20, reads its cache at $0.20, not Opus 5's $5 and $25")
+    near(estimateUsageCost("claude-opus-5-6[1m]", all), 4 + 20 + 0.2 + 5, "Claude Code's 1M alias is the same model")
+    near(estimateUsageCost("claude-sonnet-5-6", all), 2 + 10 + 0.1 + 2.5, "Sonnet 5.6 reads its cache at $0.10, not Sonnet 5's $0.20")
+    near(estimateUsageCost("claude-fable-5-2", all), 8 + 40 + 0.2 + 10, "Fable 5.2 is $8 and $40, not Fable 5's $10 and $50")
+    near(estimateUsageCost("claude-mythos-5-2", all), 8 + 40 + 0.2 + 10, "Mythos 5.2 is priced as Fable 5.2")
+    near(estimateUsageCost("claude-opus-5-6", m({ input: 1e6, output: 1e6, fast: true })), 48, "Opus 5.6 where it runs fast is $8 and $40")
+    near(estimateUsageCost("claude-fable-5-2", m({ input: 1e6, output: 1e6, fast: true })), 96, "Fable 5.2 in fast mode is $16 and $80")
+    near(estimateUsageCost("claude-opus-5.6", m({ input: 1e6 })), 4, "Devin's dotted id")
+    near(estimateUsageCost("anthropic/claude-sonnet-5-6", m({ input: 1e6 })), 2, "a provider-prefixed id")
+    near(estimateUsageCost("claude-fable-5.2-high-fast", m({ input: 1e6 })), 16, "Devin's id naming effort and fast mode")
+    assert.equal(estimateUsageCost("claude-fable-5-1", m({ input: 1e6, fast: true })), null, "Fable 5.1 has no fast price")
+  }
   near(estimateUsageCost("gpt-5.6-sol", m({ input: 1e5, output: 1e5, cacheRead: 1e5 })), 0.4 + 2 + 0.04, "GPT-5.6 Sol at its promotional $4 and $20")
   near(estimateUsageCost("gpt-5.5", m({ input: 3e5 })), 3, "GPT-5.5 past 272K input is long-context")
   near(estimateUsageCost("gpt-5.4", m({ input: 3e5, output: 1e6 })), 1.5 + 22.5, "GPT-5.4 past 272K input is long-context")
