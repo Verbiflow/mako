@@ -96,6 +96,7 @@ import {
   APEX_MAIL_LINK_VERSION,
   APEX_TREE_MOVE_LINK_VERSION,
   APEX_CLOUD_CONTROL_LINK_VERSION,
+  portTunnelPath,
 } from "@mako/protocol"
 import {
   CloudBrowserSessionSchema,
@@ -2728,6 +2729,28 @@ export class CloudAccounts {
     return this.#connectionToken().catch(() => undefined)
   }
 
+  /**
+   * A socket to another device's port tunnel (`port-tunnel.ts` in `@mako/protocol`) on the direct route its runtime is
+   * reached on now, under this Mac's connection token: undefined while it's reached only through the gateway.
+   */
+  async portTunnelSocket(runtimeId: string): Promise<WebSocketClient | undefined> {
+    await this.#ready
+    if (this.#state.status !== "signed-in") return undefined
+    let route: DirectRoute | undefined
+    for (const session of this.#routed) route ??= session.directRoute(runtimeId)
+    if (!route) return undefined
+    return directSocket(route, new URL(portTunnelPath(runtimeId), route.url), await this.#connectionToken(), new AbortController().signal)
+  }
+
+  /**
+   * The gateway's address for one of a device's ports (`POST /v1/previews`), on a user-content host of its own while
+   * the grant lasts: the way to the port when no direct route reaches the device.
+   */
+  async devicePreview(deviceId: string, port: number): Promise<{ url: string; expiresAt: number }> {
+    const response = await this.#call("previews.grant", "POST", "/v1/previews", { deviceId, port })
+    return PreviewGrantSchema.parse(await response.json())
+  }
+
   /** Internal selected-project publication only; not exposed as a model/UI move action. */
   async sourceProjectControl(input: SourceProjectCommand) {
     return SourceProjectReceiptSchema.parse(await (await this.#call("source-project.control", "POST", SOURCE_PROJECT_PATH, input)).json())
@@ -3261,6 +3284,9 @@ function sameJson(a: CloudPerson | CloudDevice, b: CloudPerson | CloudDevice): b
  * A direct connection's socket: on a local-network route the device's own certificate, learned from the device through
  * the account, is the only one taken, whatever address answers; on a tailnet route, Tailscale's public one for its name.
  */
+/** The gateway's grant of a preview: its address, and when it ends. */
+const PreviewGrantSchema = z.object({ url: z.string().url(), expiresAt: z.number() })
+
 async function directSocket(route: DirectRoute, url: URL, token: string, signal: AbortSignal): Promise<WebSocketClient> {
   signal.throwIfAborted()
   const { WebSocket: WebSocketClient } = await heavy.ws.load("a direct route to another device")

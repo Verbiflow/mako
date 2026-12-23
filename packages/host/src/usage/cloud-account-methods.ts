@@ -63,7 +63,7 @@ import type { DomainSecrets } from "../base/host-secrets.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import type { CloudHarnesses } from "../contracts/cloud-harnesses.js"
 import type { MethodTable } from "../base/methods.js"
-import { CarriedOperations, DirectRoutesHost, type DirectRoutesHostOptions, type GatewayHostOptions, type HostMethods, PortRelay, RouteCounts, hostOperationHandler, serveHostThroughGateway } from "../transport/index.js"
+import { CarriedOperations, DirectRoutesHost, type DirectRoutesHostOptions, type GatewayHostOptions, type HostMethods, PortRelay, RouteCounts, hostOperationHandler, loopbackOpener, serveHostThroughGateway } from "../transport/index.js"
 import { appPorts } from "./app-ports.js"
 import { presentMachine, type MachineCapability } from "../base/machine.js"
 import { onMac } from "../base/platform.js"
@@ -123,6 +123,10 @@ export interface CloudAccount {
   githubAuthorship?(): Promise<GitHubAuthorship | null>
   /** A connection token while this Mac is signed in to Mako. */
   token(): Promise<string | undefined>
+  /** A socket to another device's port tunnel on a direct route, or undefined while only the gateway reaches it. */
+  portTunnel?(runtimeId: string): Promise<import("ws").WebSocket | undefined>
+  /** The gateway's address for another device's port, for when no direct route reaches it. */
+  devicePreview?(deviceId: string, port: number): Promise<{ url: string; expiresAt: number }>
   /** The cloud's address this Mac reaches, such as `https://api.example.com`; undefined in a build without one. */
   gateway(): URL | undefined
   /** The signed-in Mako account's ID, or undefined while signed out. */
@@ -554,6 +558,8 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
    */
   const directOperations = new CarriedOperations()
   const handleDirect = hostOperationHandler({ route: "direct", invoke: methods.invoke.bind(methods) })
+  /** The ports this device's Threads share with the account's other devices: what a tunnel or a phone may open. */
+  const shared = () => appPorts((channel, args, client, history) => methods.invoke(channel, args, client, history))
   const direct = directRoutes && new DirectRoutesHost({
     ...directRoutes,
     addressesChanged: () => cloud.addressesChanged(),
@@ -566,6 +572,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     ownToken: () => cloud.optionalConnectionToken(),
     handle: (operation) => directOperations.run(operation, handleDirect),
     sink: (sink) => sessions?.direct?.(sink),
+    ports: { shared, open: loopbackOpener(async (port) => (await shared()).has(port)) },
   })
   /** Its routes follow the sign-in: on with this device's runtime, off once it's signed out or its runtime is. */
   const directFollows = (account: CloudAccountView) => {
@@ -725,7 +732,7 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
         options.carried = directOperations
         if (media) options.media = media
         // A phone opening a Thread's website reaches it through this link, and only the ports this Mac's apps serve on.
-        options.ports = new PortRelay({ allowed: () => appPorts((channel, args, client, history) => methods.invoke(channel, args, client, history)), signedFiles })
+        options.ports = new PortRelay({ allowed: shared, signedFiles })
         return serveHostThroughGateway(link, options)
       },
     },
@@ -827,6 +834,8 @@ export function declareCloudAccountMethods(methods: MethodTable & Pick<HostMetho
     connectGitHub: (token: string) => cloud.connectGitHub(token),
     githubAuthorship: () => cloud.githubAuthorship(),
     token: () => cloud.optionalConnectionToken(),
+    portTunnel: (runtimeId) => cloud.portTunnelSocket(runtimeId),
+    devicePreview: (deviceId, port) => cloud.devicePreview(deviceId, port),
     gateway: () => cloud.gateway(),
     id: async () => {
       const { state } = await cloud.ready()

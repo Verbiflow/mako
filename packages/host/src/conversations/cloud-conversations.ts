@@ -62,6 +62,7 @@ import { cloudRuntimeOf, namedUuid } from "./cloud-moves.js"
 import { AccountSessions, type AccountListHeard } from "@mako/protocol/account-sessions"
 import { OwnerCheck } from "./owner-check.js"
 import { CloudPreviews } from "./cloud-previews.js"
+import { DevicePreviews } from "./device-previews.js"
 import { conversationCallId } from "../contracts/conversation-calls.js"
 import type { ConversationRoutingResult } from "./shared-conversations.js"
 import { olderLiveVersion, SNAPSHOT_CHUNK_CHARS, type LiveHistorySnapshot, LiveHistoryChunkSchema, LiveHistoryReadSchema, readHistoryParts } from "../contracts/live-history.js"
@@ -572,6 +573,8 @@ export class CloudConversations {
   readonly #open = new Map<string, Map<string, Pick<LiveRequest, "status" | "actor">>>()
   /** Each cloud Thread's ports, served on this Mac. */
   readonly #previews: CloudPreviews
+  /** Another device's Threads' apps, served here through its port tunnel or the gateway. */
+  readonly #devicePreviews: DevicePreviews
   /**
    * Cloud Threads whose machine this Mac found asleep, by Thread: from a window's look the cloud didn't apply, until
    * the machine is heard awake (a call answered, or its events came). `calls` counts this Mac's calls to it on their
@@ -749,6 +752,15 @@ export class CloudConversations {
           if (answered) this.#heardAwake(threadId)
           ended()
         }
+      },
+    })
+    this.#devicePreviews = new DevicePreviews({
+      tunnel: async (runtimeId) => options.account()?.portTunnel?.(runtimeId),
+      token: async () => options.account()?.token(),
+      grant: async (deviceId, port) => {
+        const grant = options.account()?.devicePreview
+        if (!grant) throw new Error("This build reaches no other device's ports through the gateway")
+        return grant(deviceId, port)
       },
     })
     if (this.#reading && options.peerFolder && options.workspaceGrant) this.#copies = new WorktreeCopies({
@@ -2447,6 +2459,7 @@ export class CloudConversations {
     for (const { timer } of this.#changes.values()) clearTimeout(timer)
     this.#changes.clear()
     void this.#previews.close()
+    void this.#devicePreviews.close()
     this.#following.clear()
     this.controlPreviews.close()
     this.#session?.session.close()
@@ -3249,8 +3262,9 @@ export class CloudConversations {
       entry.app = kept
       this.#saveSoon()
     }
-    // A device's loopback address points at the wrong computer here. Only cloud machines have a preview route.
-    const reached = async (port: number) => (entry.runtime ? undefined : this.#previews.address(entry.threadId, port))
+    // A device's loopback address points at the wrong computer here: its port is served here, as a cloud machine's is.
+    const runtime = entry.runtime
+    const reached = async (port: number) => (runtime ? this.#devicePreviews.address(runtime, entry.threadId, port) : this.#previews.address(entry.threadId, port))
     const servers = KeptServersSchema.safeParse(view)
     const beside = servers.success && { servers: await Promise.all(servers.data.servers.map(async (server) => ({ ...server, address: await reached(server.ports[0]) }))) }
     if (ready.success) return encodeRuntimeValue({ ...ready.data, ...beside, address: await reached(ready.data.address.port) })
