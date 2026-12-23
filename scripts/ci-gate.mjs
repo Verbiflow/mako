@@ -618,6 +618,8 @@ export const STEPS = [
   [3, "tsx scripts/test-transcript-residency.ts"],
   // Restoring a released live turn recaptures the window; what the original capture never held stays refused.
   [3, "tsx scripts/test-released-live-turn.ts"],
+  // Threads at work that no pane shows let their finished turns go within the window's budget, as they stream.
+  [1, "tsx --tsconfig tsconfig.app.json scripts/test-running-residency.ts"],
   [1, "tsx scripts/test-transport-agreement.ts"],
   [1, "node scripts/test-ui-feedback.mjs"],
   // The helpers' C port of sharp's resize, compared byte for byte with sharp (it compiles with the runner's cc).

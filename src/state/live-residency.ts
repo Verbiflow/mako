@@ -30,6 +30,8 @@ const WINDOW_MEMORY: ResidencyBudget = { bytes: 64 * 1024 * 1024, recent: 2 }
  * still at work always stays. A session that runs for hours stays the size of its last stretch.
  */
 export const CONVERSATION_MEMORY = 24 * 1024 * 1024
+/** The newest turns a conversation no pane reads keeps whatever it weighs: what opening it paints first. */
+const UNREAD_TAIL_TURNS = 3
 /** How often a conversation under the window's budget is looked at for turns past its own. */
 const TRIM_MS = 5_000
 
@@ -105,14 +107,18 @@ export function watchLiveResidency(budget = WINDOW_MEMORY, conversationBytes = C
         if (!over && !heavy.has(conversation.key)) continue
         const source = liveReadingSource(conversation.key)
         const protectedTurns = transcriptReaders.protected(source)
-        // No mounted timeline for a pinned/operational conversation is not
-        // evidence that its in-flight inputs can be discarded.
-        if (!protectedTurns || (pinned.has(conversation.key) && !transcriptReaders.sources().has(source))) continue
+        if (!protectedTurns) continue
         const projection = conversation.projection ?? projectAcp(conversation)
         const operating = new Set(conversation.requests?.filter(request =>
           ["dispatching", "queued", "held"].includes(request.status)).map(request => `acp-request-${request.id}`))
-        for (const turn of historyTurns(projection.exchanges, conversation.blocks, conversation.history.blockStart,
-          conversation.base?.entries ?? [], conversation.base?.start ?? 0, promptAuthors(conversation.requests ?? []))) {
+        const turns = [...historyTurns(projection.exchanges, conversation.blocks, conversation.history.blockStart,
+          conversation.base?.entries ?? [], conversation.base?.start ?? 0, promptAuthors(conversation.requests ?? []))]
+        // A conversation at work off screen has no pane to say what's read: its newest turns stay, so opening it paints
+        // at once, and its in-flight requests and unfinished calls stay below. Its finished turns before them go like
+        // any other's. Skipping it whole let a Thread running for hours keep every turn it streamed meanwhile.
+        if (!transcriptReaders.sources().has(source))
+          for (const turn of turns.slice(-UNREAD_TAIL_TURNS)) protectedTurns.add(turn.id)
+        for (const turn of turns) {
           if (protectedTurns.has(turn.id) || operating.has(turn.id) || transcriptReaders.warm(source, turn.id) ||
               conversation.blocks.slice(turn.blocks.start - conversation.history.blockStart, turn.blocks.end - conversation.history.blockStart)
                 .some(block => block.type === "tool" && !liveToolFinished(block.status))) continue
