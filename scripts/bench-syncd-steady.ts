@@ -68,12 +68,12 @@ const line = (value: JsonObject) => `${JSON.stringify(value)}\n`
 function claudeSession(file: string, id: string, cwd: string): void {
   writeFileSync(file, line({ type: "user", sessionId: id, cwd, timestamp: new Date().toISOString(), message: { role: "user", content: "Look into the failing check and fix it" } }))
 }
-/** What an agent at work appends: a reply and a tool's call and result, a few KB. */
+/** What an agent at work appends: a reply and a tool's call and result, a few KB, under its own API message, as each is. */
 function claudeStep(id: string, step: number): string {
   const at = new Date().toISOString()
   const callId = `toolu_${randomUUID().replaceAll("-", "")}`
   return (
-    line({ type: "assistant", sessionId: id, timestamp: at, uuid: randomUUID(), message: { id: `msg_${step}`, role: "assistant", model: "claude-bench", content: [{ type: "text", text: `Step ${step}: reading the module and its callers, then the check again. `.repeat(8) }, { type: "tool_use", id: callId, name: "Bash", input: { command: "npm test" } }] } }) +
+    line({ type: "assistant", sessionId: id, timestamp: at, uuid: randomUUID(), message: { id: `msg_${randomUUID().replaceAll("-", "")}`, role: "assistant", model: "claude-bench", content: [{ type: "text", text: `Step ${step}: reading the module and its callers, then the check again. `.repeat(8) }, { type: "tool_use", id: callId, name: "Bash", input: { command: "npm test" } }] } }) +
     line({ type: "user", sessionId: id, timestamp: at, uuid: randomUUID(), message: { role: "user", content: [{ type: "tool_result", tool_use_id: callId, content: "ok 1 - passes\n".repeat(120) }] } })
   )
 }
