@@ -2,7 +2,7 @@ import { holdWords, type PriorityClass } from "../contracts/leases.js"
 import type { Git } from "@mako/git"
 import { lstat, readlink, stat } from "node:fs/promises"
 import { homedir } from "node:os"
-import { basename, join } from "node:path"
+import { basename, join, sep } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { inside, probeApp, probeText, type ProbeInput, type TraceRefresh } from "./app-probe.js"
 import { isServerId, type KeptServers, type RunningServer } from "./kept-servers.js"
@@ -770,18 +770,29 @@ export function environmentTools(deps: Deps): EnvironmentTools {
   const followLinks = async (current: Ready) => {
     const { app } = current.environment
     if (!deps.linkWrites) return
-    const reach = await linkReach(git, await projectRoot(git, current.checkout), current.recipe).catch(() => undefined)
-    if (reach) await deps.linkWrites.begin(app, reach)
+    // A step whose packages link into a shared install is followed there; the rest of what links, in the main checkout.
+    const { installs } = deps
+    const shared = installs ? (await Promise.all(current.recipe.prepare.filter((step) => step.link).map(async (step) => {
+      const held = await installs.held(git, current.checkout, step).catch(() => undefined)
+      const stamp = held?.kind === "shared" ? await installs.stamp(held.key) : undefined
+      return stamp ? [{ step, reach: { root: installs.folder(stamp.key), entries: stamp.entries.map((entry) => ({ entry, folder: true })) } }] : []
+    }))).flat() : []
+    const rest = { ...current.recipe, prepare: current.recipe.prepare.map((step) => shared.some((item) => item.step === step) ? { ...step, link: false } : step) }
+    const reach = await linkReach(git, await projectRoot(git, current.checkout), rest).catch(() => undefined)
+    if (reach || shared.length) await deps.linkWrites.begin(app, [...reach ? [reach] : [], ...shared.map((item) => item.reach)])
     else deps.linkWrites.end(app)
   }
+  /** Where linked writes landed, in words: a shared install the checkout's packages link to, or the main checkout. */
+  const writtenPlace = (root: string) => deps.installs && root.startsWith(`${deps.installs.root}${sep}`) ? "the shared install this checkout's packages link to" : "the main checkout"
   const writtenText = (paths: string[]) => (paths.length > 8 ? `${paths.slice(0, 8).join(", ")} and ${paths.length - 8} more` : paths.join(", "))
   const linkWritesSummary = async (app: AppKey, read: Read, checkout: string) => {
     if (read.kind !== "ready") return undefined
     const written = await deps.linkWrites?.written(app)
     if (!written || (!written.paths.length && !written.lost) || !(await appUp(app))) return undefined
-    if (!written.paths.length) return `Since this app came up, file events in the main checkout were lost (${written.root}), so whether anything wrote through the links isn't known.`
+    const place = writtenPlace(written.root)
+    if (!written.paths.length) return `Since this app came up, file events in ${place} were lost (${written.root}), so whether anything wrote through the links isn't known.`
     const here = written.root === checkout
-    return `Since this app came up, ${writtenText(written.paths)} changed in the main checkout (${written.root}), inside what worktrees link to${here ? "" : ", through this checkout's links or another's"}. That changes every linked Thread's copy. If this app or an agent here wrote it, set "link": false for that entry in the recipe${here ? "" : ", and make this checkout's own first: app_own_packages for install outputs, worktree_bring with the entry and no link for carry"}.`
+    return `Since this app came up, ${writtenText(written.paths)} changed in ${place} (${written.root}), inside what worktrees link to${here ? "" : ", through this checkout's links or another's"}. That changes every linked Thread's copy. If this app or an agent here wrote it, set "link": false for that entry in the recipe${here ? "" : ", and make this checkout's own first: app_own_packages for install outputs, worktree_bring with the entry and no link for carry"}.`
   }
   /**
    * A cloud start of a published version that passed no proof on a cloud machine, said before it runs: the same
@@ -1690,12 +1701,12 @@ export function environmentTools(deps: Deps): EnvironmentTools {
     const written = await deps.linkWrites?.written(current.environment.app)
     if (!written) return undefined
     steps.push({ name: "links", passed: !written.paths.length && !written.lost })
-    if (!written.paths.length && written.lost) return `while it was proven, file events in the main checkout were lost (${written.root}), so Mako can't tell whether anything wrote through the links. recipe_publish again proves the draft afresh.`
+    if (!written.paths.length && written.lost) return `while it was proven, file events in ${writtenPlace(written.root)} were lost (${written.root}), so Mako can't tell whether anything wrote through the links. recipe_publish again proves the draft afresh.`
     if (!written.paths.length) return undefined
     const here = written.root === current.checkout
     return [
-      `while it was proven, ${writtenText(written.paths)} changed in the main checkout (${written.root}), inside what the recipe links${here ? " in a worktree" : ", through this checkout's links or another worktree's"}.`,
-      `A linked entry is the main checkout's, shared by every Thread that links it, so nothing may write into it. Set "link": false for the carry entry or install step whose entry that is, so each worktree gets its own copy. If something else wrote it meanwhile, such as an install in the main checkout, recipe_publish again proves the draft afresh.`,
+      `while it was proven, ${writtenText(written.paths)} changed in ${writtenPlace(written.root)} (${written.root}), inside what the recipe links${here ? " in a worktree" : ", through this checkout's links or another worktree's"}.`,
+      `A linked entry is shared by every Thread that links it, so nothing may write into it. Set "link": false for the carry entry or install step whose entry that is, so each worktree gets its own copy. If something else wrote it meanwhile, such as an install in the main checkout, recipe_publish again proves the draft afresh.`,
     ].join(" ")
   }
   /**

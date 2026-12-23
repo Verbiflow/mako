@@ -15,6 +15,8 @@ import { ThreadProcesses } from "@mako/host/workspaces/thread-processes"
 import { publishDraft, recipePath, RecipeSchema, saveDraft } from "@mako/host/workspaces/thread-recipe"
 import { TraceRefresh } from "@mako/host/workspaces/app-probe"
 import { reapApps } from "./lib/reap-apps.ts"
+import { LinkWrites } from "@mako/host/workspaces/link-writes"
+import { childBackend } from "@mako/host/workspaces/watch-backend"
 
 /**
  * Shared installs: a checkout's linked packages are the install of its own lockfile, never whatever the main checkout
@@ -253,6 +255,25 @@ try {
   assert.match(await tools.status("c1"), /: up to date\n/)
   assert.match(await tools.check("c1", "quick"), /passed/i)
   assert.equal(builds().length, beforeCheck + 1, "nothing more to install once it fits")
+
+  // A write through a checkout's links into its shared install is heard there, not looked for in the main checkout.
+  if (process.platform === "darwin") {
+    const writes = new LinkWrites(childBackend())
+    const app = AppKeySchema.parse("folder-00000000000000dd")
+    await writes.begin(app, [
+      { root: main, entries: [] },
+      { root: installs.folder(recipeKey), entries: [{ entry: "node_modules", folder: true }] },
+    ])
+    writeFileSync(join(g, "node_modules", "left-pad", "index.js"), "module.exports = 'written through the link'\n")
+    let written = await writes.written(app)
+    for (let tries = 0; tries < 40 && !written?.paths.length; tries += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      written = await writes.written(app)
+    }
+    writes.end(app)
+    assert.equal(written?.root, installs.folder(recipeKey), "the write is reported in the shared install")
+    assert.deepEqual(written?.paths, ["node_modules/left-pad/index.js"])
+  }
 
   console.log("shared installs: a checkout's packages are its own lockfile's, detected by key, built once per key from the nearest install, linked in milliseconds by the next checkout, swapped whole on a lockfile change with other checkouts and the old install untouched, one build for concurrent asks, a busy or stale lock handled, a failed build leaving nothing, unused installs removed, and a fresh worktree linked to its own")
 } finally {

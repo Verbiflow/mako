@@ -4,7 +4,7 @@ import type { AppKey } from "../contracts/thread-environments.js"
 import type { WatchBackend, WatchSubscription } from "./watch-backend.js"
 import { throughLinks, type LinkReach } from "./worktree-carry.js"
 
-/** What changed in the main checkout inside what a worktree's links reach; `lost` when some of it may not have been heard. */
+/** What changed inside what a worktree's links reach (the main checkout, or a shared install); `lost` when some of it may not have been heard. */
 export interface LinkWritten {
   root: string
   paths: string[]
@@ -15,8 +15,9 @@ export interface LinkWritten {
 const PATHS_KEPT = 1_000
 
 interface Following {
-  reach: LinkReach
-  paths: Set<string>
+  reaches: LinkReach[]
+  /** Changed paths, relative to their reach's root, by root. */
+  paths: Map<string, Set<string>>
   lost: boolean
   /** A linked file as it was; a folder is watched instead. */
   files: Map<string, string>
@@ -36,14 +37,19 @@ export class LinkWrites {
     this.watch = watch
   }
 
-  /** Follows what `reach` names from now on, in place of what this app followed before; nothing linked follows nothing. */
-  async begin(app: AppKey, reach: LinkReach): Promise<void> {
+  /**
+   * Follows what `reaches` name from now on, in place of what this app followed before: the main checkout's linked
+   * entries, and the shared install its packages link to. Nothing linked follows nothing.
+   */
+  async begin(app: AppKey, reaches: LinkReach | readonly LinkReach[]): Promise<void> {
     this.end(app)
-    if (!reach.entries.length) return
-    const followed: Following = { reach, paths: new Set(), lost: false, files: new Map(), watches: [], ended: false }
+    const listed: readonly LinkReach[] = "root" in reaches ? [reaches] : reaches
+    const followedReaches = listed.filter((reach) => reach.entries.length)
+    if (!followedReaches.length) return
+    const followed: Following = { reaches: followedReaches, paths: new Map(), lost: false, files: new Map(), watches: [], ended: false }
     this.following.set(app, followed)
     const lose = () => { followed.lost = true }
-    await Promise.all(reach.entries.map(async ({ entry, folder }) => {
+    await Promise.all(followedReaches.flatMap((reach) => reach.entries.map(async ({ entry, folder }) => {
       const path = join(reach.root, entry)
       if (!folder) return void followed.files.set(path, await versionOf(path))
       try {
@@ -58,7 +64,7 @@ export class LinkWrites {
       } catch {
         lose()
       }
-    }))
+    })))
   }
 
   /** What was written so far; undefined for an app with nothing linked. */
@@ -66,7 +72,9 @@ export class LinkWrites {
     const followed = this.following.get(app)
     if (!followed) return undefined
     for (const [path, before] of followed.files) if (await versionOf(path) !== before) this.heard(followed, [path])
-    return { root: followed.reach.root, paths: [...followed.paths].sort(), lost: followed.lost }
+    // The first reach anything was written in, or the first followed: a report names one place.
+    const root = followed.reaches.find((reach) => followed.paths.get(reach.root)?.size)?.root ?? followed.reaches[0]!.root
+    return { root, paths: [...followed.paths.get(root) ?? []].sort(), lost: followed.lost }
   }
 
   end(app: AppKey): void {
@@ -78,7 +86,13 @@ export class LinkWrites {
   }
 
   private heard(followed: Following, paths: readonly string[]): void {
-    for (const path of throughLinks(followed.reach, paths)) if (followed.paths.size < PATHS_KEPT) followed.paths.add(path)
+    for (const reach of followed.reaches) {
+      const found = throughLinks(reach, paths)
+      if (!found.length) continue
+      const kept = followed.paths.get(reach.root) ?? new Set<string>()
+      followed.paths.set(reach.root, kept)
+      for (const path of found) if (kept.size < PATHS_KEPT) kept.add(path)
+    }
   }
 }
 
