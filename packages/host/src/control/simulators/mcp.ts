@@ -13,22 +13,8 @@ interface SimulatorToolDoor {
   caller(): { kind: "agent"; session: string } | undefined
 }
 
-/**
- * Each tool's input as built once: a schema the SDK only reads, shared by every server. A Thread's server is made for
- * each request an HTTP harness sends, and converting the eight inputs to JSON Schema and back took 12 ms of each.
- */
-const schemas = new Map<SimulatorToolDefinition, z.ZodType>()
-
 /** A tool's MCP input: its host call's generated input, each field described for the model. */
 function simulatorToolSchema(tool: SimulatorToolDefinition): z.ZodType {
-  const known = schemas.get(tool)
-  if (known) return known
-  const schema = builtSchema(tool)
-  schemas.set(tool, schema)
-  return schema
-}
-
-function builtSchema(tool: SimulatorToolDefinition): z.ZodType {
   const input = hostCallSchema(tool.channel).def.items[1]
   if (input === undefined) return z.object({})
   if (!(input instanceof z.ZodObject)) throw new Error(`${tool.channel}'s input isn't an object`)
@@ -56,6 +42,11 @@ export class SimulatorTools {
   readonly #agent: (session: string) => SimulatorAgent | undefined
   readonly #borrowed: boolean
   #setup: SimulatorSetup | undefined
+  /**
+   * Each tool's input as built once: a schema the SDK only reads, shared by every server. A Thread's server is made
+   * for each request an HTTP harness sends, and converting the eight inputs to JSON Schema and back took 12 ms of each.
+   */
+  readonly #schemas = new Map<SimulatorToolDefinition, z.ZodType>()
 
   /**
    * `agent`: what the host knows of a Session, as `Simulators` reads it, so consent is read the same way. `borrowed`: a
@@ -78,6 +69,14 @@ export class SimulatorTools {
     return consentFor(setupStep(this.#setup, "agents")?.projects ?? [], agent) === "allowed"
   }
 
+  #schema(tool: SimulatorToolDefinition): z.ZodType {
+    const known = this.#schemas.get(tool)
+    if (known) return known
+    const schema = simulatorToolSchema(tool)
+    this.#schemas.set(tool, schema)
+    return schema
+  }
+
   register(server: McpServer, door: SimulatorToolDoor): void {
     if (!this.#borrowed && (!this.#setup || !iosAvailability(this.#setup).ready)) return
     // A server built as its agent launches (Claude's in-process one) has no turn yet to name its Thread by: its tools
@@ -90,7 +89,7 @@ export class SimulatorTools {
     }
     if (caller !== "not yet" && !this.offered(caller?.session)) return
     for (const tool of SIMULATOR_TOOLS) {
-      server.registerTool(tool.mcp.name, { description: tool.mcp.description, inputSchema: simulatorToolSchema(tool), annotations: tool.mcp.annotations }, async (input) => {
+      server.registerTool(tool.mcp.name, { description: tool.mcp.description, inputSchema: this.#schema(tool), annotations: tool.mcp.annotations }, async (input) => {
         try {
           const caller = door.caller()
           if (!caller) throw new Error("This server's Thread has ended.")
