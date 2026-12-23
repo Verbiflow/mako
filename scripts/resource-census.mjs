@@ -51,6 +51,9 @@ const MAKO_ROOTS = [
   /daemon-main\.js/,
   /@mako[/\\]|[/\\]packages[/\\](host|sessions|control-runtime)[/\\]dist[/\\]/,
   /[/\\]mako-(sleep-watch|file-events|windows|video|device-key)(\.exe)?("|\s|$)/,
+  // A desk run from a checkout: its Electron, and the host it starts.
+  /mako[^"]*[/\\]node_modules[/\\]electron[/\\]dist[/\\]/i,
+  /[/\\]dist-electron[/\\]/,
 ]
 if (values.match) MAKO_ROOTS.push(new RegExp(values.match))
 
@@ -89,8 +92,10 @@ function roleOf(row, parent) {
   if (/mako-sleep-watch/.test(command)) return "host: sleep watch"
   if (/mako-windows(\.exe)?"? machine/.test(command)) return "host: machine reader"
   if (/mako-video|video-helper/.test(command)) return "host: video helper"
-  if (/^mako-browser-host/.test(command)) return "browser bridge"
-  if (/mako-host|host[/\\]dist[/\\](main|electron-host|host-main)|app\.asar"?\s*$|--heap-growing-percent/.test(command)) return "host"
+  if (/^mako-browser-host|browser-native-host-entry/.test(command)) return "browser bridge"
+  if (/^mako-terminal-daemon|terminals[/\\]daemon\.js/.test(command)) return "host: terminal daemon (removed)"
+  if (/mako-host|host[/\\]dist[/\\](main|electron-host|host-main)|dist-electron[/\\]entry\.js|app\.asar"?\s*$|--heap-growing-percent/.test(command)) return "host"
+  if (/electron(\.exe)?"?\s+\.\s*$/.test(command)) return "desk: main"
   if (/[/\\]Mako(\.app[/\\]Contents[/\\]MacOS[/\\]Mako|\.exe)("|\s|$)|[/\\]mako(\.AppImage)?("|\s|$)/.test(command) && !/Helper/.test(command)) return "desk: main"
   for (const [name, pattern] of AGENTS) if (pattern.test(command)) return `agent: ${name}`
   if (/\bmcp\b|mcp-server|-mcp\b|[/\\]mcp[/\\]/i.test(command)) return "MCP and tool servers"
@@ -213,9 +218,12 @@ async function usage(pids, rows) {
 
 /* ------------------------------------------------------------------ who is Mako's */
 
-/** Rows of a Mako that isn't the installed app (a checkout's dev desk, a bench's throwaway host) are listed apart. */
+/**
+ * Rows of a Mako that isn't the person's own (a Fin's dev desk in a worktree, a bench's throwaway host in a scratch
+ * folder) are listed apart. The person's may be an installed app or a checkout of their own, as on a development PC.
+ */
 const DEV = "dev · "
-const INSTALLED = /[/\\]Applications[/\\](.*[/\\])?[^/\\]*Mako\.app[/\\]|[/\\]Program Files[/\\]Mako[/\\]|[/\\]AppData[/\\]Local[/\\]Programs[/\\]mako[/\\]|^\/opt\/Mako\/|^\/usr\/(lib|bin)\/mako|\.AppImage/i
+const DEV_PATH = /[/\\]\.mako[/\\](worktrees|thread-data)[/\\]|[/\\]scratch[/\\]|-scratch[/\\]|^\/tmp\/|^\/private\/(tmp|var)\/|[/\\]Temp[/\\]/i
 const executables = new Map()
 /** The file a process runs: a daemon's title (`mako-syncd`) hides it from its command line. */
 function executableOf(row) {
@@ -231,7 +239,7 @@ function executableOf(row) {
   executables.set(row.pid, path)
   return path
 }
-const installed = (row) => INSTALLED.test(executableOf(row))
+const personal = (row) => !DEV_PATH.test(`${executableOf(row)} ${row.command}`)
 
 /** Mako's processes (with their roles) and the system's file-event daemon, from a process table. */
 function makoProcesses(rows) {
@@ -254,8 +262,8 @@ function makoProcesses(rows) {
   }
   const rootPids = new Set(roots.map((row) => row.pid))
   // A root under another root is visited from its parent, so it takes the role its place gives it.
-  for (const root of roots) if (!rootPids.has(root.ppid)) visit(root, undefined, !installed(root))
-  for (const root of roots) visit(root, undefined, !installed(root))
+  for (const root of roots) if (!rootPids.has(root.ppid)) visit(root, undefined, !personal(root))
+  for (const root of roots) visit(root, undefined, !personal(root))
   const system = process.platform === "darwin" ? rows.filter((row) => /\/fseventsd$/.test(row.command)).map((row) => ({ ...row, role: "system: fseventsd (file events)" })) : []
   return [...found.values(), ...system]
 }
