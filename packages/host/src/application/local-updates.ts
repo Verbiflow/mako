@@ -234,6 +234,11 @@ const VERDICTS = "performance-verdict.jsonl"
  */
 const BUILD_STEP_MS = 20 * 60_000
 /**
+ * How long preparing the computer-use driver may run: building it from source took 13.5 minutes at two jobs and
+ * niceness 10 on an M-series Mac with other work running, and it builds only when its pin moved.
+ */
+const DRIVER_STEP_MS = 45 * 60_000
+/**
  * How long the performance check may run: on a busy Mac each of its two
  * comparisons waits up to 3 minutes for quiet and measures for 5 more.
  */
@@ -601,7 +606,11 @@ export class LocalUpdates {
   /** The packager and codesign this build's checkout carries. */
   private packager(node: string): CandidateMaker {
     return {
-      package: (checkout, output, env) => runBuild(node, ["scripts/package-mac.mjs", "--local", "--dir", `--output=${output}`], checkout, env),
+      package: async (checkout, output, env) => {
+        await prepareDriver(node, checkout, env)
+        // Packaging takes the driver the step above put in place and never builds it under packaging's shorter limit.
+        await runBuild(node, ["scripts/package-mac.mjs", "--local", "--dir", `--output=${output}`], checkout, { ...env, MAKO_CONTROL_DRIVER_PREPARED: "1" })
+      },
       verify: (app) => verifyLocalCandidate(app, this.identity),
     }
   }
@@ -1098,6 +1107,21 @@ export async function copyBuildSource(
       } else if (entry.isDirectory()) pending.push(path)
     }
   }
+}
+
+/**
+ * The driver the build ships is put in place first, under its own longer limit (`DRIVER_STEP_MS`), so packaging finds
+ * it there. A failure doesn't stop the update: the build ships without a driver of its own, and the Mac keeps the one
+ * it has. A checkout from before Mac builds shipped one has no step.
+ */
+async function prepareDriver(node: string, checkout: string, env: NodeJS.ProcessEnv): Promise<void> {
+  const script = "scripts/prepare-control-driver.mjs"
+  if (!(await lstat(join(checkout, script)).catch(() => null))) return
+  const started = Date.now()
+  await runBuild(node, [script], checkout, env, undefined, DRIVER_STEP_MS).then(
+    () => hostLog("updates", "the build's computer-use driver is in place", { ms: Date.now() - started }),
+    (error: Error) => hostWarn("updates", "the build's computer-use driver couldn't be prepared; the Mac keeps its driver", { reason: error.message.slice(0, 500) }),
+  )
 }
 
 async function runBuild(

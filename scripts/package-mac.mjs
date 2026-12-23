@@ -189,7 +189,10 @@ try {
   let makoControlDriver
   if (localIdentity) {
     const { prepareShippedDriver } = await import("./lib/mac-control-driver.mjs")
-    makoControlDriver = await prepareShippedDriver({ project, identity: localIdentity }).catch((error) => {
+    // Settings' builder prepares it in a step of its own with a longer limit (`MAKO_CONTROL_DRIVER_PREPARED`), so
+    // packaging only takes what that step put in place.
+    const allowBuild = process.env.MAKO_CONTROL_DRIVER_PREPARED !== "1"
+    makoControlDriver = await prepareShippedDriver({ project, identity: localIdentity, allowBuild }).catch((error) => {
       console.warn(`[package] The computer-use driver wasn't prepared, so this build keeps the selected one: ${error instanceof Error ? error.message : error}`)
       return undefined
     })
