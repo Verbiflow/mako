@@ -6,8 +6,9 @@ import { fileURLToPath } from "node:url"
 
 /**
  * What the desk's rail costs over a heavy person's Threads (`src/dev/rail-scale-check.tsx`, 5,400 by default): for each
- * grouping, the React commit time to mount it, to draw one Thread starting work and one finishing, the rows drawn and
- * the page's elements. Each grouping is measured `--runs` times (5) and the median printed, as JSON.
+ * grouping, the React commit time to mount it, to draw one Thread starting work and one finishing (the first changes
+ * after a mount), and per change over a run of them as the rail settles (`steady…`), the rows drawn and the page's
+ * elements. Each grouping is measured `--runs` times (5) and the median printed, as JSON.
  *
  * The fixture is built as the desk ships, with production React (its profiling build, so `<Profiler>` still answers):
  * React's development build spends most of a commit logging each component's changed props to the performance
@@ -81,9 +82,24 @@ async function bench() {
     const samples = []
     // One run first to warm the code, never counted.
     await page.executeJavaScript(`railScale.measure(${JSON.stringify(grouping)})`)
-    for (let run = 0; run < runs; run += 1) samples.push(await page.executeJavaScript(`railScale.measure(${JSON.stringify(grouping)})`))
-    const pick = (key) => median(samples.map((sample) => sample[key]))
-    results.push({ asked: grouping, grouping: samples[0].grouping, threads, mountCommitMs: pick("mountCommitMs"), mountWallMs: pick("mountWallMs"), startWorkMs: pick("startWorkMs"), finishWorkMs: pick("finishWorkMs"), liveStartMs: pick("liveStartMs"), liveFinishMs: pick("liveFinishMs"), keystrokeMs: pick("keystrokeMs"), rows: pick("rows"), domNodes: pick("domNodes") })
+    for (let run = 0; run < runs; run += 1) {
+      const sample = await page.executeJavaScript(`railScale.measure(${JSON.stringify(grouping)})`)
+      // Then the rail as it settles over a working day: many changes in a row, each waiting out its frames.
+      const steady = await page.executeJavaScript(`railScale.burst(${JSON.stringify(grouping)}, 10)`)
+      samples.push({
+        ...sample,
+        steadyMarkMs: steady.marks.commitMs / (steady.marks.changes * 2),
+        steadyLiveMs: steady.live.commitMs / steady.live.changes,
+        steadyGrowMs: steady.grows.commitMs / steady.grows.changes,
+        steadyKeystrokeMs: steady.search.commitMs / steady.search.changes,
+        steadyMarkWallMs: steady.marks.wallMs / (steady.marks.changes * 2),
+        steadyLiveWallMs: steady.live.wallMs / steady.live.changes,
+        steadyGrowWallMs: steady.grows.wallMs / steady.grows.changes,
+        steadyKeystrokeWallMs: steady.search.wallMs / steady.search.changes,
+      })
+    }
+    const pick = (key) => Math.round(median(samples.map((sample) => sample[key])) * 100) / 100
+    results.push({ asked: grouping, grouping: samples[0].grouping, threads, mountCommitMs: pick("mountCommitMs"), mountWallMs: pick("mountWallMs"), startWorkMs: pick("startWorkMs"), finishWorkMs: pick("finishWorkMs"), liveStartMs: pick("liveStartMs"), liveFinishMs: pick("liveFinishMs"), rowGrowsMs: pick("rowGrowsMs"), rowGrowsWallMs: pick("rowGrowsWallMs"), keystrokeMs: pick("keystrokeMs"), steadyMarkMs: pick("steadyMarkMs"), steadyLiveMs: pick("steadyLiveMs"), steadyGrowMs: pick("steadyGrowMs"), steadyKeystrokeMs: pick("steadyKeystrokeMs"), steadyMarkWallMs: pick("steadyMarkWallMs"), steadyLiveWallMs: pick("steadyLiveWallMs"), steadyGrowWallMs: pick("steadyGrowWallMs"), steadyKeystrokeWallMs: pick("steadyKeystrokeWallMs"), rows: pick("rows"), domNodes: pick("domNodes") })
   }
   console.log(JSON.stringify(results, null, 2))
 }
