@@ -470,6 +470,8 @@ export const STEPS = [
   [6, "node scripts/test-isolated-host.mjs"],
   // Throwaway hosts (`npm run dev:host`) run beside each other and the host their launcher runs under, sharing nothing.
   [15, "node scripts/test-dev-host.mjs"],
+  // A fixture desk, a sandbox desk and a proof's profile leave the person's ~/.mako byte for byte as it was.
+  [15, "node scripts/test-person-stores.mjs"],
   [2, "tsx --tsconfig tsconfig.app.json scripts/test-journal-deltas.ts"],
   [1, "tsx --tsconfig tsconfig.scripts.json scripts/test-journal-header.ts"],
   [4, "tsx scripts/test-kept-resume.ts"],

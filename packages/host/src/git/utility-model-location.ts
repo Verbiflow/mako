@@ -9,17 +9,16 @@ import { utilityProviderSchema } from "./utility-models.js"
  * Model connections are per user, not per host profile. The data key that
  * seals them (`data-key.ts`) is already shared by every Mako binary on the
  * machine, so keeping the ciphertext under each profile's data root only meant
- * connecting Gemini once in the installed app, again in `npm run dev`, and
- * again in every review profile. They live beside the other per-user state in
- * `~/.mako`.
+ * connecting Gemini once in the installed app and again in `npm run dev`.
+ * They live beside the other per-user state in `~/.mako`.
  *
- * A fixture host keeps them inside its own root so a test never reads,
- * writes, or disconnects the user's real connections. What marks a fixture is
- * where its root is, not how it was started: the desktop launcher hands every
- * host — the installed app's, `npm run dev`'s, each profile's — its directory
- * as `MAKO_DATA_ROOT`, so the variable alone means nothing (the relay gate in
- * `main.ts` reads it the same way). A profile lives under the platform's
- * application-data directory; a temporary root anywhere else is isolated.
+ * An isolated host (a test's, a proof's, a sandbox desk's) keeps them inside
+ * its own root so it never reads, writes, or disconnects the user's real
+ * connections. What marks one is where its root is, not how it was started:
+ * the desktop launcher hands every host — the installed app's, `npm run dev`'s,
+ * each profile's — its directory as `MAKO_DATA_ROOT`, so the variable alone
+ * means nothing (the relay gate in `main.ts` reads it the same way). Only the
+ * installed app's, `dev`'s and a fixture desk's roots share (`userRootFor`).
  * When this keyed on the variable no real host ever reached the user store
  * and the one-time move was a no-op from a directory onto itself.
  */
