@@ -67,7 +67,7 @@ async function world(name: string, script: Script, options: { reportAsks?: boole
   const wakes = () => w.prompts.filter((prompt) => prompt.conversation === apex.conversation)
   const heard = () => wakes().map((prompt) => prompt.text).join("\n")
   // An explicit result travels in the card. Its heading can omit the summary.
-  const results = (child: string) => wakes().flatMap(({ text }) => readFinReports(text).reports)
+  const results = (child: string) => wakes().flatMap(({ text, shown }) => readFinReports(shown ?? text).reports)
     .filter(card => card.fin === child && card.status === "done")
     .map(({ name, harness, line }) => ({ name, harness, line }))
   return { w, apex, start, conversationOf, state, reports, heard, results }
@@ -392,7 +392,7 @@ async function unfinished(): Promise<void> {
   assert.match(f.heard(), /1 ended without a result \(agents_send sends one on; or take its reply as its result\):\n {2}• "suites" \(Claude\): Nothing it waits on will wake it\. Its last words: "I'll report when the local suites settle\."/, "its Apex hears it at once, its last words with it")
   assert.doesNotMatch(f.heard(), /finished:|"suites" \(Claude\) (done|failed)/, "never as finished, done or failed")
   const wake = f.w.prompts.find((prompt) => prompt.conversation === f.apex.conversation && prompt.text.includes('"suites"'))!
-  assert.deepEqual(readFinReports(wake.text).reports.map((card) => [card.status, card.unfinished]), [["failed", true]], "its card says it too")
+  assert.deepEqual(readFinReports(wake.shown ?? wake.text).reports.map((card) => [card.status, card.unfinished]), [["failed", true]], "its card says it too")
   // agents_list: its state and its report.
   const listed = await f.state("suites")
   assert.deepEqual(listed.state, { kind: "ended", outcome: "failed", unfinished: true, reason: `Nothing it waits on will wake it. Its last words: "I'll report when the local suites settle."` })

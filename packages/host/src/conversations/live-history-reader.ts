@@ -5,7 +5,7 @@ import type { SessionPublication } from "../threads/index.js"
 import { publishedWork } from "./fin-window.js"
 import type { LiveRequest, LiveSnapshot } from "../contracts/live-conversations.js"
 import { HISTORY_VIEW_EXPIRED, type LiveHistoryAddress, type LiveHistoryRead, type LiveHistoryChunk, type LiveHistoryCursor } from "../contracts/live-history.js"
-import { HISTORY_READ_EXPIRED, HistoryCursorError, HistoryRecords, HistoryVersions, arrayBlocks, historyCapture, historyPage, historyRange, isPartial, type FinGrant, type HistoryBlocks, type HistoryRequest, type HistoryValue } from "../contracts/history-pages.js"
+import { HISTORY_READ_EXPIRED, HistoryCursorError, HistoryRecords, HistoryVersions, arrayBlocks, countedBefore, historyCapture, historyPage, historyRange, isPartial, type FinGrant, type HeldCounts, type HistoryBlocks, type HistoryRequest, type PageCounts, type HistoryValue } from "../contracts/history-pages.js"
 import type { ColdJournal } from "./live-journal.js"
 import { nativeHistoryRevision } from "./native-history.js"
 import { coveredAttachments, cutOffRequests, IMAGE_ROWS, mergedBaseSteps } from "./stream-merging.js"
@@ -54,6 +54,8 @@ interface View {
   extended?: boolean
   prefix?: PrefixProof
   invalidated?: ProofMiss
+  /** What its last page counted of the blocks before it, for the next page and the next revision's view to count on from. */
+  counts?: HeldCounts
 }
 
 /**
@@ -186,7 +188,8 @@ export class LiveHistoryReader {
 
   private pageBlocks(view: View): HistoryBlocks {
     const live = blocksOf(view)
-    if (!hostClient().startsWith("gateway:desktop:")) return live
+    const before = view.cold ? live.before.bind(live) : (index: number, covered: number) => this.counted(view, index, covered)
+    if (!hostClient().startsWith("gateway:desktop:")) return view.cold ? live : { ...live, before }
     const rows = view.snapshot.base && coveredAttachments(view.snapshot.base)
     return {
       length: live.length,
@@ -195,7 +198,7 @@ export class LiveHistoryReader {
         if (entry) this.rememberImages(view.id, entry, index)
         return entry
       },
-      before: (index, covered) => live.before(index, covered),
+      before,
       saved: (entry, index) => {
         const row = rows?.get(index)
         if (row === undefined) return entry
@@ -204,6 +207,18 @@ export class LiveHistoryReader {
         return preview
       },
     }
+  }
+
+  /**
+   * What a page of `view` ending at `index` carries of the blocks before it, counted on from its last page or, for a
+   * new revision's view, from the conversation's newest other view in memory (`countedBefore`).
+   */
+  private counted(view: View, index: number, covered: number): PageCounts {
+    let from = view.counts ? view : undefined
+    if (!from) for (const other of this.views.values())
+      if (other !== view && other.id === view.id && other.counts && !other.cold && (!from || other.used > from.used)) from = other
+    view.counts = countedBefore(view.snapshot.blocks, index, covered, from?.snapshot.blocks, from?.counts)
+    return view.counts
   }
 
   private readonly views = new Map<string, View>()

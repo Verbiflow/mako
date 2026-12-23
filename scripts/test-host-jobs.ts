@@ -32,6 +32,43 @@ const timers = () => process.getActiveResourcesInfo().filter((kind) => kind === 
 }
 
 {
+  // A job that knows when its work is next due asks for a run then, besides its interval.
+  const jobs = new HostJobs()
+  let runs = 0
+  jobs.every("due", 60_000, () => { runs += 1 })
+  jobs.soon("due", 10)
+  jobs.soon("due", 20)
+  await sleep(60)
+  assert.equal(runs, 1, "soon runs it once, its last call's wait replacing the first's")
+  // Asked while it runs: once more after that run, never two at once.
+  let running = 0
+  let most = 0
+  jobs.every("long", 60_000, async () => {
+    running += 1
+    most = Math.max(most, running)
+    runs += 1
+    await sleep(30)
+    running -= 1
+  })
+  const before = runs
+  jobs.soon("long", 0)
+  await sleep(10)
+  jobs.soon("long", 0)
+  await sleep(90)
+  assert.equal(most, 1, "a soon during a run doesn't overlap it")
+  assert.equal(runs - before, 2, "and runs it again once it ends")
+  // Paused or gone: nothing.
+  const demand = jobs.demand("open")
+  let paused = 0
+  jobs.every("needs", 60_000, () => { paused += 1 }, { needs: [demand] })
+  jobs.soon("needs", 0)
+  jobs.soon("missing", 0)
+  await sleep(20)
+  assert.equal(paused, 0, "a paused job's soon does nothing")
+  jobs.stop()
+}
+
+{
   const jobs = new HostJobs()
   let running = 0
   let most = 0
@@ -182,6 +219,22 @@ const timers = () => process.getActiveResourcesInfo().filter((kind) => kind === 
   machine.started()
   await sleep(1)
   assert.equal(idle, true, "A machine's routine work goes on once its first harness has started")
+
+  // A desktop's host holds what its start takes up besides until the first window's desk is answered, once.
+  const desktop = new Foreground()
+  desktop.awaitFirstDesk(1_000)
+  assert.deepEqual(desktop.holding(), ["the first window's desk"])
+  let resumed = false
+  void desktop.idle().then(() => (resumed = true))
+  desktop.deskBooted()
+  await sleep(1)
+  assert.equal(resumed, true, "What the start held back goes on once the first desk is answered")
+  desktop.awaitFirstDesk(1_000)
+  assert.equal(desktop.busy, false, "and is never held for a desk again")
+  const windowless = new Foreground()
+  windowless.awaitFirstDesk(20)
+  await sleep(40)
+  assert.equal(windowless.busy, false, "A desktop that opens no window holds it back only to the cap")
 }
 
 // A demand set from a turn of the loop that is no host's (a window's connection) still starts the host's work: the job

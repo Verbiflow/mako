@@ -6,7 +6,7 @@ import { setImmediate as tick } from "node:timers/promises"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { ContentWeights } from "@mako/host/contracts/residency"
 import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
-import { historyJsonChunks } from "@mako/host/contracts/history-pages"
+import { arrayBlocks, countedBefore, historyJsonChunks, type HeldCounts } from "@mako/host/contracts/history-pages"
 import type { Entry } from "@mako/sessions/entries"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { ConversationControlSchema } from "@mako/host/contracts/conversation-control"
@@ -24,6 +24,44 @@ samples.push(JSON.parse('{"__proto__":{"retained":true},"constructor":"data"}'))
 for (const value of samples) {
   const result = [...historyJsonChunks(value, 3)].join("")
   assert.deepEqual(JSON.parse(result), JSON.parse(JSON.stringify(value)))
+}
+
+// A value of plain JSON under the room framed whole is JSON.stringify's own text; one past it, the same JSON in pieces;
+// one JSON can't carry still refuses, framed whole or not.
+for (const value of [{ blocks: [{ type: "text", id: "a", text: "b" }], n: [1, -0, 2.5], ok: true, gone: undefined }, ["x", [null, { y: "z" }]]])
+  assert.equal([...historyJsonChunks(value, 7)].join(""), JSON.stringify(value))
+const wide = { text: "w".repeat(70 * 1024), list: Array.from({ length: 5000 }, (_, index) => ({ index })) }
+assert.deepEqual(JSON.parse([...historyJsonChunks(wide, 1024)].join("")), wide)
+// A boxed string frames as its string, as before.
+assert.equal([...historyJsonChunks({ s: new String("boxed") }, 64)].join(""), '{"s":"boxed"}')
+for (const odd of [{ n: Number.NaN }, [Number.POSITIVE_INFINITY], { at: new Date(0) }])
+  assert.throws(() => [...historyJsonChunks(odd, 64)], /JSON can't carry/)
+
+// A page's counts of the blocks before it, carried from an earlier revision's or an earlier page's, are what a walk of
+// every block counts: forward as blocks are added, back to an earlier page, and from the start when an early block changed.
+{
+  const blocks: Entry[] = []
+  for (let turn = 0; turn < 400; turn++) {
+    const asked: Entry = { type: "user", id: `u${turn}`, text: `ask ${turn}` }
+    if (turn % 3) asked.requestId = `r${turn}`
+    blocks.push(asked)
+    blocks.push({ type: "text", id: `t${turn}`, text: `answer ${turn}` })
+  }
+  const walked = (list: Entry[], index: number, covered: number) => ({ index, covered, ...arrayBlocks(list).before(index, covered) })
+  let earlier = blocks
+  let counts: HeldCounts = countedBefore(blocks, 300, 4)
+  assert.deepEqual(counts, walked(blocks, 300, 4))
+  for (const index of [520, 760, 700, 710, 799, 200]) {
+    const next = earlier.slice()
+    next.push({ type: "text", id: `more${index}`, text: "more" })
+    counts = countedBefore(next, index, 4, earlier, counts)
+    assert.deepEqual(counts, walked(next, index, 4), `counted to ${index}`)
+    earlier = next
+  }
+  const changed = earlier.slice()
+  changed[10] = { type: "user", id: "u-new", text: "edited", requestId: "r-new" }
+  assert.deepEqual(countedBefore(changed, 700, 4, earlier, counts), walked(changed, 700, 4))
+  assert.deepEqual(countedBefore(earlier, 700, 0, earlier, counts), walked(earlier, 700, 0), "another covered start counts again")
 }
 
 async function read<T>(reader: LiveHistoryReader, source: LiveSnapshot, input: LiveHistoryRead): Promise<T> {

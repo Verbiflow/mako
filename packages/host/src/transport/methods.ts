@@ -9,7 +9,7 @@ import type { HostWork } from "../base/event-loop.js"
 import type { InteractiveGate } from "../base/interactive-gate.js"
 import { FixtureDeskRefusedError, fixtureDeskRefusal } from "../contracts/fixture-desk-policy.js"
 import { CLIENT_CALL_ON_SOCKET, isClientCall } from "../contracts/client-calls.js"
-import { EncodedAnswer, decodeRuntimeValue, encodeRuntimeValue, type EncodedValue } from "../contracts/runtime-value.js"
+import { EncodedAnswer, decodeRuntimeValue, encodeRuntimeValue, isVideoRead, type EncodedValue, type VideoRead } from "../contracts/runtime-value.js"
 import { HostCallLifetime, stoppedCallError } from "./call-lifetime.js"
 import { RepeatedCalls } from "./repeated-calls.js"
 import { FailedCalls } from "./failed-calls.js"
@@ -66,7 +66,7 @@ export class HostMethods implements MethodTable {
   /** Each call's value, encoded once for whichever transport carries it. */
   private readonly calls = new Map<HostChannel, (args: unknown[]) => Promise<EncodedValue>>()
   private preview: ((args: unknown[]) => Promise<ControlPreview | null>) | undefined
-  private video: ((args: unknown[]) => Promise<Uint8Array>) | undefined
+  private readonly videos = new Map<VideoRead, (args: unknown[]) => Promise<Uint8Array>>()
   private readonly lifetime: HostCallLifetime
   private readonly repeated = new RepeatedCalls()
   /** Every failed call is said in the host's log (`FailedCalls`), whichever transport carried it. */
@@ -127,11 +127,11 @@ export class HostMethods implements MethodTable {
       const preview = ControlPreviewSchema.nullable()
       this.preview = (args) => call(args, (value) => preview.parse(value), (value) => preview.parse(decodeRuntimeValue(value)))
     }
-    if (channel === "mako:control-video") {
+    if (isVideoRead(channel)) {
       const batch = z.instanceof(Uint8Array)
-      this.video = (args) => call(args, (value) => batch.parse(value), () => {
-        throw new Error("A preview's video is read from this host alone")
-      })
+      this.videos.set(channel, (args) => call(args, (value) => batch.parse(value), () => {
+        throw new Error("Live video is read from this host alone")
+      }))
     }
   }
 
@@ -142,7 +142,7 @@ export class HostMethods implements MethodTable {
   async invoke(channel: string, args: unknown[], client = "web", history = hostHistoryPaging(), correlationId?: string, socket?: SocketCall): Promise<EncodedValue> {
     if (isClientCall(channel)) throw new Error(CLIENT_CALL_ON_SOCKET)
     this.refuseOutsideFixture(channel)
-    if (channel === "mako:control-preview" || channel === "mako:control-video" || channel === "mako:control-preview-frame") throw new Error("Preview delivery requires a matching binary-capable client. Update the Mako client and host.")
+    if (channel === "mako:control-preview" || isVideoRead(channel) || channel === "mako:control-preview-frame") throw new Error("Preview delivery requires a matching binary-capable client. Update the Mako client and host.")
     if (!isHostChannel(channel)) throw new Error("Unknown Mako host method")
     // The gateway refuses these by name first (`fromHostOperation`); this is the table's own word, whatever the door.
     if (client.startsWith(GATEWAY_CLIENT) && !gatewayAllows(channel, client))
@@ -175,12 +175,12 @@ export class HostMethods implements MethodTable {
     return withHostClient(client, () => call(args), false)
   }
 
-  /** A preview's video for one viewer, as the bytes of a `ControlVideoBatch`. */
-  async invokeVideo(args: unknown[], client = "web"): Promise<Uint8Array> {
-    this.refuseOutsideFixture("mako:control-video")
-    if (!this.video) await this.options.declaring("mako:control-video")
-    const call = this.video
-    if (!call) throw new Error("Preview video is unavailable")
+  /** Live video for one viewer (a preview's, another device's screen), as the bytes of a `ControlVideoBatch`. */
+  async invokeVideo(channel: VideoRead, args: unknown[], client = "web"): Promise<Uint8Array> {
+    this.refuseOutsideFixture(channel)
+    if (!this.videos.has(channel)) await this.options.declaring(channel)
+    const call = this.videos.get(channel)
+    if (!call) throw new Error("Live video is unavailable")
     return withHostClient(client, () => call(args), false)
   }
 

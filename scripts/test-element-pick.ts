@@ -668,6 +668,8 @@ try {
   assert.doesNotMatch(JSON.stringify(frozen), /PRIVATE_MARKER|FIELD_MARKER|tile-0/)
   assert.equal(await picks.check("frame-1"), "same")
   if (shots) await writeFile(join(shots, "frozen.json"), JSON.stringify(frozen))
+  // The agent claimed this tab and the page has since changed its route: like any agent, it observes before input.
+  await agent({ action: "observe", target: after })
   await agent({ action: "click", target: after, at: { x: 4, y: 4 } })
   await page('document.querySelector("#tile-0").textContent = "Recycled"')
   assert.equal(await picks.check("frame-1"), "changed")

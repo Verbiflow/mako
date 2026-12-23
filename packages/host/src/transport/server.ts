@@ -12,7 +12,7 @@ import { z } from "zod"
 import { ROSTER_LIVE_FORM, saidWindowForm, type WindowLiveForm } from "@mako/protocol/live-form"
 import type { HostEvent } from "../contracts/host-events-boot.js"
 import { CORRELATION_HEADER, CorrelationIdSchema, LIVE_FORM_HEADER, RuntimeCallSchema, SESSION_PROOF_HEADER, decodeRuntimeArgs, runtimeEventRouting, runtimeFailure, type RuntimeInfo } from "../contracts/runtime.js"
-import { encodeRuntimeEvent, payloadFor, runtimeEventLine, runtimeSuccessBody, type EncodedValue, type RuntimeEvent, type RuntimeEventChannel } from "../contracts/runtime-value.js"
+import { encodeRuntimeEvent, payloadFor, runtimeEventLine, runtimeSuccessBody, type EncodedValue, type RuntimeEvent, type RuntimeEventChannel, isVideoRead, type VideoRead } from "../contracts/runtime-value.js"
 import { HOST_CLOSED_CODE, HOST_RECONNECTING_MESSAGE, HOST_RESTARTING_CODE } from "../contracts/host-connection.js"
 import { historyChangedNotice } from "./gateway.js"
 import { isPipePath } from "./pipe.js"
@@ -146,8 +146,8 @@ export async function startWebHost(
   subscribed: JobDemand = jobs.demand("a client is subscribed"),
   /** Every event for all clients, as encoded once for them: a cloud machine's runtime sends them on as its Thread's. */
   outlet?: (channel: RuntimeEventChannel, event: RuntimeEvent) => void,
-  /** A preview's live video for one viewer (`mako:control-video`), as the bytes of a `ControlVideoBatch`. */
-  video?: (args: unknown[], client: string) => Promise<Uint8Array>,
+  /** Live video for one viewer (`VIDEO_READS`: a preview's, another device's screen), as the bytes of a `ControlVideoBatch`. */
+  video?: (channel: VideoRead, args: unknown[], client: string) => Promise<Uint8Array>,
   /**
    * On Windows, the secret drawn with this start's pipe (`pipe.ts`): every connection proves it knows it, and is
    * answered with this host's proof, before HTTP crosses it.
@@ -157,7 +157,12 @@ export async function startWebHost(
    * Refuses a call its caller may not make, by who is at the other end of the socket (`SocketPeers`, `peerRefusal`):
    * a Thread's agent below full access calls only its tools' doors and reads. Throws the refusal's words.
    */
-  peerGate?: (socket: Socket, channel: string, args: readonly unknown[]) => Promise<void>
+  peerGate?: (socket: Socket, channel: string, args: readonly unknown[]) => Promise<void>,
+  /**
+   * A call's answer has left this host: its last byte was handed to the socket, past a busy loop's turns. A large
+   * answer (a person-sized desk's boot is 0.6 MB) is written over many of them.
+   */
+  answered?: (channel: string) => void
 ) {
   const info = () => (runtime instanceof Function ? runtime() : runtime)
   // On a profile's pipe (Windows), what tells its clients this is its host and not a program holding its name.
@@ -368,7 +373,7 @@ export async function startWebHost(
           response.end(packet.bytes)
           return
         }
-        if (channel === "mako:control-video" && request.headers.accept === CONTROL_VIDEO_BATCH_TYPE) {
+        if (isVideoRead(channel) && request.headers.accept === CONTROL_VIDEO_BATCH_TYPE) {
           if (!video) throw new Error("Preview video requires a newer Mako host. Existing agents have not been restarted.")
           // Each read waits up to a second for packets: a window's two viewers, the panel and the chat's card, each hold one.
           if (videoReads.size >= 32 || [...videoReads.values()].filter(owner => owner === clientId).length >= 8)
@@ -377,7 +382,7 @@ export async function startWebHost(
           const release = () => videoReads.delete(response)
           response.once("finish", release)
           response.once("close", release)
-          const batch = await video(args, clientId)
+          const batch = await video(channel, args, clientId)
           if (response.destroyed || response.headersSent) return
           response.writeHead(200, { "content-type": CONTROL_VIDEO_BATCH_TYPE, "content-length": batch.byteLength,
             "x-content-type-options": "nosniff", vary: "Accept" })
@@ -399,6 +404,7 @@ export async function startWebHost(
         )
         // close() may already have answered this call with the farewell.
         if (response.destroyed || response.headersSent) return
+        if (answered) response.once("finish", () => answered(channel))
         response.writeHead(200, { "content-type": "application/json" }).end(runtimeSuccessBody(value))
         if (hostAnswers.heard) hostAnswers.publish({ channel, args })
       })

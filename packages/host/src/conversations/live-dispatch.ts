@@ -36,6 +36,7 @@ import { transferGoesFirst, type LiveTransfers } from "./live-transfers.js"
 import { baseUnread } from "./base-source.js"
 import { turnStart, usageMark } from "./live-settlement.js"
 import { captureNativeHistory, transcriptHolds, digestReceipt } from "./native-history.js"
+import { withoutFinReports } from "../contracts/fin-reports.js"
 import type { ConversationControl } from "../contracts/conversation-control.js"
 import { continueTurnPrompt } from "../contracts/turn-continuation.js"
 import type { ThreadPage } from "@mako/sessions"
@@ -676,7 +677,7 @@ export class LiveDispatch {
           (request.continues.reason === "host-crashed" && resident.snapshot.requests.some((item) => item.joinedInto === request.continues!.requestId && item.digest)))
         const said = sourceBrief?.digest && receipt !== "absent"
           ? `${continueTurnPrompt("host-crashed", "mako")}\n\n${DIGEST_RESTART_HINT}`
-          : receipt === "present" ? continueTurnPrompt("host-crashed", "mako") : sends
+          : receipt === "present" ? continueTurnPrompt("host-crashed", "mako") : withoutFinReports(sends)
         const words = steeredDigest && !said.includes(DIGEST_RESTART_HINT) ? `${said}\n\n${DIGEST_RESTART_HINT}` : said
         // A continuation says what moved since the cut, read here too, so nothing crosses the read (`TurnContinuation.since`).
         const since = request.continues?.since

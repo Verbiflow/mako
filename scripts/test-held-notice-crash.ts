@@ -74,7 +74,7 @@ else {
       await world.settle()
       assert.equal(told(), 1, `killed ${when} the digest was taken: it's explained once`)
       // The digest waited for the Apex's turn that the kill cut: it goes as its own or folded into the turn after it.
-      assert.equal(world.prompts.filter((prompt) => prompt.conversation === apex && readFinReports(prompt.text).reports.some((card) => card.name === "working")).length, 1, "in the one digest that carried the report")
+      assert.equal(world.prompts.filter((prompt) => prompt.conversation === apex && readFinReports(prompt.shown ?? prompt.text).reports.some((card) => card.name === "working")).length, 1, "in the one digest that carried the report")
     } finally {
       await w?.close()
       rmSync(root, { recursive: true, force: true })

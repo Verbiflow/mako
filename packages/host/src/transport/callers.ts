@@ -91,7 +91,7 @@ export function callerRefusal(channel: string, caller: Caller, client: string): 
  * Calls that change only what a window looks at: as many a second as a preview draws
  * or the person moves, each a line would bury the rest, and none is anything anyone asks who did.
  */
-const PASSING = /^mako:(control-preview|control-video|(watch|unwatch)-file|usage-shown|thread-watched)|-(follow|unfollow)$/
+const PASSING = /^mako:(control-preview|control-video|screen-view-read|(watch|unwatch)-file|usage-shown|thread-watched)|-(follow|unfollow)$/
 
 /** Whether a call changes something, and so leaves its line: every call but a declared read or a passing one. */
 export function callChanges(channel: string): boolean {

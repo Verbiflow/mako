@@ -94,12 +94,16 @@ try {
       .toBuffer()
     const [on, off] = await Promise.all([caret(true), caret(false)])
     const recording = await ControlRecording.create(page, { directory: root, fps: 30, cursor: false }, async () => {})
+    // Blinks keep time from the first frame, not from its return: the first frame waits for the encoder to start,
+    // which took up to 300 ms on a loaded Mac and pushed the first blink past the hold.
+    const began = performance.now()
+    const until = (ms: number) => delay(Math.max(0, began + ms - performance.now()))
     await recording.frame(on, 640, 360)
     for (let blink = 1; blink <= 5; blink++) {
-      await delay(500)
+      await until(blink * 500)
       await recording.frame(blink % 2 ? off : on, 640, 360)
     }
-    await delay(200)
+    await until(2700)
     await recording.frame(blue, 640, 360)
     await delay(300)
     await recording.stop()

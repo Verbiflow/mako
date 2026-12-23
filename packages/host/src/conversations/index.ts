@@ -1093,10 +1093,12 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     journal: (path) => retirements?.state(path),
   }) : undefined
   // What the last host left is taken up once the conversations are open, not before: read in as the host started, 45
-  // Fins' journals kept every window waiting 12 s for the core (2026-12-02). The turns its exit cut short go on, if the
-  // person chose so, once their sessions reopen; then its Fins resume.
+  // Fins' journals kept every window waiting 12 s for the core (2026-12-02). Nor before the first window's desk is
+  // answered (`Foreground.awaitFirstDesk`): read in beside it, a person-sized profile's Fins held that boot back 5 s.
+  // The turns its exit cut short go on, if the person chose so, once their sessions reopen; then its Fins resume.
   const resumer = agents
   const resumed = (async () => {
+    await deps.foreground.idle()
     const began = performance.now()
     await live.continueRestartedInSlices()
     const continued = performance.now()

@@ -129,7 +129,7 @@ export const installCursor: ProviderModule = (host, context) => {
     profile: createCursorProfileLoader({
       sdkModels: async (base, cwd, context) => {
         const { env } = await auth.childLaunch(base)
-        return modelCache(env, () => listCursorSdkModels({ env, cwd, signal: context?.signal }), true, context?.signal)
+        return modelCache(env, (signal) => listCursorSdkModels({ env, cwd, signal }), true, context?.signal)
       },
       accountKey: () => {
         const state = auth.current?.state
@@ -145,7 +145,7 @@ export const installCursor: ProviderModule = (host, context) => {
       stateRoot,
       stores: context.stores,
       checkpoints,
-      models: async (env) => normalizeCursorSdkModels(await modelCache(env, () => listCursorSdkModels({ env }))),
+      models: async (env) => normalizeCursorSdkModels(await modelCache(env, (signal) => listCursorSdkModels({ env, signal }))),
     }),
     oneShot: notBuilt("Its SDK runs a whole agent with tools; Mako has no tool-free call on it yet. Its Threads are titled, and suggested a next prompt, through another harness's one-shot or the person's API key."),
     processProbe: cursorProcessProbe,

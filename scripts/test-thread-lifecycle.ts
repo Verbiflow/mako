@@ -116,6 +116,9 @@ try {
   assert.equal(archives.hidden(), heldKeys, "a snapshot's keys are a copy")
   const elsewhere = { kind: "live", id: randomUUID() } as const
   secondReader.set({ id: randomUUID(), target: elsewhere, archived: true }, [threadArchiveKey(elsewhere)])
+  // Within one stretch of synchronous work the archive is checked once: a walk asks about every conversation in a go.
+  assert.equal(archives.hidden(), heldKeys, "checked once until the work yields")
+  await Promise.resolve()
   assert.notEqual(archives.hidden(), heldKeys, "another connection's commit is read")
   assert.equal(lifecycle.archived(elsewhere), true, "what another connection archived is archived here")
   assert.deepEqual(archives.snapshot(), secondReader.snapshot())
@@ -123,7 +126,8 @@ try {
   lifecycle.archive({ id: randomUUID(), target: elsewhere, archived: false })
   assert.notEqual(archives.hidden(), before, "this store's own write is read")
   assert.equal(lifecycle.archived(elsewhere), false)
-  assert.equal(secondReader.hidden().has(threadArchiveKey(elsewhere)), false)
+  await Promise.resolve()
+  assert.equal(secondReader.hidden().has(threadArchiveKey(elsewhere)), false, "the other connection reads it once its work yields")
   secondReader.close()
 
   // A Session its harness archived sits with the archived ones until it's

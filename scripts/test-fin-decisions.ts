@@ -5,7 +5,7 @@ import { askWords, childGroup, childLine, childWord, openAsk, rollup, rollupLine
 import { ChildStateSchema, type NativeAgent } from "../packages/host/src/contracts/native-agents"
 import { SessionIdSchema, ThreadIdSchema } from "../packages/host/src/contracts/thread-identity"
 import { decidedLine, digest, type Notice } from "../packages/host/src/conversations/agent-wakes"
-import { readFinReports } from "../packages/host/src/contracts/fin-reports"
+import { readFinReports, withoutFinReports } from "../packages/host/src/contracts/fin-reports"
 
 /*
  * Done, needs your decision (`npm run test:fin-decisions`): a Fin that finished with a question reads as done with
@@ -140,7 +140,7 @@ console.log("rollup: a done Fin whose decision is the person's needs them; one i
   assert.equal(decisionWords({ question: "Merge #371?", on: "lead", ask: { kind: "report", id: "r", options: [{ label: "Merge" }, { label: "Leave open" }], recommended: 0 } }), words)
   assert.equal(decidedLine(report("done"), "lead"), words)
   const lead = digest([notice("done", "lead")], "0 working, 1 ended.")
-  assert.match(lead, new RegExp(`1 needs a decision:\\n  • "merge" \\(Codex\\) ${escape(words)}\\n    [^\\n]{37}\\n    pull-request: https://git\\.example\\.com/acme/app/pull/371\\n  agents_answer \\{to, answer, clientKey\\} answers each`))
+  assert.match(lead, new RegExp(`1 needs a decision:\\n  • "merge" \\(Codex\\) ${escape(words)}\\n    [^\\n]{37}\\n    pull-request: https://git\\.example\\.com/acme/app/pull/371\\n    ask: report:[^\\n]+\\n  agents_answer \\{to, answer, clientKey\\} answers each`))
   assert.doesNotMatch(lead, /finished:/, "a decision isn't filed under finished")
   const person = digest([notice("done", "person", { decides: "person" })], "0 working, 1 ended.")
   assert.match(person, /1 waits on the person:\n {2}• "merge" \(Codex\) done; the person decides: Merge #371\? \(Merge · Leave open, recommends Merge\)\. It's the person's: they answer it from their Inbox\. Don't answer it\.\n {4}[^\n]{37}\n/)
@@ -150,9 +150,9 @@ console.log("rollup: a done Fin whose decision is the person's needs them; one i
   const escalated = digest([notice("done", "person", { for: "person", told: true })], "0 working, 1 ended.")
   assert.match(escalated, /Mako asked the person too, since you didn't answer it in time: they can answer it from their Inbox\. You may still answer it with agents_answer/)
   const plain = digest([notice("done", undefined, { question: undefined, options: undefined, recommended: undefined })], "0 working, 1 ended.")
-  assert.match(plain, /\n1 finished:\n {2}• "merge" \(Codex\) done\n {4}pull-request: https:\/\/git\.example\.com\/acme\/app\/pull\/371\n0 working, 1 ended\.\n/, "a done report without a question is a result, named with its artifacts and no decision")
+  assert.match(plain, /\n1 finished:\n {2}• "merge" \(Codex\) done: PR #371 is green: every check passed\.\n {4}pull-request: https:\/\/git\.example\.com\/acme\/app\/pull\/371\n0 working, 1 ended\.\n/, "a done report without a question is a result, named with its artifacts and no decision")
   assert.deepEqual(cardOf(plain) && { status: cardOf(plain)!.status, decides: cardOf(plain)!.decides, line: cardOf(plain)!.line, options: cardOf(plain)!.options }, { status: "done", decides: undefined, line: "PR #371 is green: every check passed.", options: undefined }, "what it said is its card's line, which the wake carries")
-  assert.equal(plain.split("PR #371 is green: every check passed.").length, 2, "said once, not in the words and the card both")
+  assert.equal(withoutFinReports(plain).split("PR #371 is green: every check passed.").length, 2, "said once to the harness: the card is the person's")
   const waited = digest([{ ...notice("done", "lead"), settledOnly: true }], "0 working, 1 ended.")
   assert.match(waited, /The result you waited for:[\s\S]*\n {4}done; decide: Merge #371\?/, "a result waited for carries its decision beneath it")
 

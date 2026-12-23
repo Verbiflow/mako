@@ -27,6 +27,7 @@ import {
   MediaStreamIdSchema,
   type MediaWatch,
   type MediaWatchRequest,
+  type RuntimeMediaWatchRequest,
   decodeMediaMessage,
   encodeMediaMessage,
 } from "./media.js"
@@ -271,6 +272,11 @@ function checkConnection(connection: Connection, answerMs: number, onPong?: (ms:
 }
 
 export type ClientSessionOverSockets = ClientSession & SshClient & {
+  /**
+   * Watches a device's own live stream on its runtime endpoint (`RuntimeMediaWatchRequest`), as `watch` a Thread's.
+   * Absent from a session that can't reach a device's own listener.
+   */
+  watchRuntime?(request: RuntimeMediaWatchRequest): MediaWatch
   close(): void
   /**
    * After a sleep or a network change: a connection not heard from within a heartbeat ends now, and one heard just
@@ -324,6 +330,36 @@ export type ClientSessionOptions = {
    * renewals are too small to matter and aren't said. It must not throw.
    */
   carried?: (endpoint: ClientEndpoint, frame: CarriedFrame) => void
+}
+
+/** A media watch on a connection: a Thread's, or a device's own on its runtime endpoint. */
+function watchOn(connection: Connection, stream: MediaStreamId, request: Payload): MediaWatch {
+  MediaStreamIdSchema.parse(stream)
+  const inbox = new Inbox<MediaDelivery>()
+  connection.media.get(stream)?.close()
+  connection.media.set(stream, inbox)
+  const current = () => connection.media.get(stream) === inbox
+  const send = (frame: ClientFrame) =>
+    void connection.socket.then((socket) => {
+      if (socket.readyState === OPEN) socket.send(encodeClientFrame(frame))
+    }, () => undefined)
+  const ask = (asked: Payload) => send({ type: "media-watch", stream, request: asked })
+  ask(request)
+  return {
+    next: (timeoutMs) => inbox.next(timeoutMs),
+    update: (asked) => {
+      if (current()) ask(asked)
+    },
+    ack: (received) => {
+      if (current()) send({ type: "media-ack", stream, received })
+    },
+    close: () => {
+      inbox.close()
+      if (!current()) return
+      connection.media.delete(stream)
+      send({ type: "media-unwatch", stream })
+    },
+  }
 }
 
 /**
@@ -591,33 +627,10 @@ export function clientSessionOverSockets(
       }
     },
     watch({ threadId, stream, request }: MediaWatchRequest): MediaWatch {
-      MediaStreamIdSchema.parse(stream)
-      const connection = connect({ kind: "thread", threadId })
-      const inbox = new Inbox<MediaDelivery>()
-      connection.media.get(stream)?.close()
-      connection.media.set(stream, inbox)
-      const current = () => connection.media.get(stream) === inbox
-      const send = (frame: ClientFrame) =>
-        void connection.socket.then((socket) => {
-          if (socket.readyState === OPEN) socket.send(encodeClientFrame(frame))
-        }, () => undefined)
-      const ask = (asked: Payload) => send({ type: "media-watch", stream, request: asked })
-      ask(request)
-      return {
-        next: (timeoutMs) => inbox.next(timeoutMs),
-        update: (asked) => {
-          if (current()) ask(asked)
-        },
-        ack: (received) => {
-          if (current()) send({ type: "media-ack", stream, received })
-        },
-        close: () => {
-          inbox.close()
-          if (!current()) return
-          connection.media.delete(stream)
-          send({ type: "media-unwatch", stream })
-        },
-      }
+      return watchOn(connect({ kind: "thread", threadId }), stream, request)
+    },
+    watchRuntime({ runtimeId, stream, request }: RuntimeMediaWatchRequest): MediaWatch {
+      return watchOn(connect({ kind: "runtime", runtimeId }), stream, request)
     },
     ssh({ threadId, stream }: SshOpenRequest): SshStream {
       MediaStreamIdSchema.parse(stream)

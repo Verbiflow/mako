@@ -36,8 +36,9 @@ import type { HostTelemetry } from "./usage/index.js"
 import type { Threads } from "./threads/index.js"
 import type { Workspaces } from "./workspaces/index.js"
 
-/** How often automations look at what's due: a schedule fires within this of its minute. */
+/** How often automations look at what's due; a slot that comes between two looks is aimed at besides (`soon`). */
 const AUTOMATIONS_TICK_MS = 30_000
+const AUTOMATIONS_JOB = "automations due"
 /** What a failed command leaves on its error: its exit code, or that it was stopped for time. */
 const CommandExitSchema = z.lazy(() => z.object({ code: z.number().int(), stdout: z.string().default(""), stderr: z.string().default("") }).loose())
 const CommandKilledSchema = z.lazy(() => z.object({ killed: z.literal(true) }).loose())
@@ -104,7 +105,10 @@ export function openAutomations({ config, fixtureDesk, automationsFolder, automa
     cloudStart: (launch) => startCloudRun(launch),
     // A cloud machine's host: what its agents propose is applied on the person's Mac, which reads it from here.
     relaysProposals: config.machineAgentFd !== undefined,
-    scheduler: { start: (due) => shell.jobs.every("automations due", AUTOMATIONS_TICK_MS, () => due(Date.now()), { firstAfterMs: 10_000 }) },
+    scheduler: {
+      start: (due) => shell.jobs.every(AUTOMATIONS_JOB, AUTOMATIONS_TICK_MS, () => due(Date.now()), { firstAfterMs: 10_000 }),
+      soon: (afterMs) => shell.jobs.soon(AUTOMATIONS_JOB, afterMs),
+    },
     emit,
     openProjects: () => [...new Set(workspaceClients.everyTab().map((tab) => tab.workspace))],
     legacyLaunches: join(environment.dataRoot, "automation-launches"),

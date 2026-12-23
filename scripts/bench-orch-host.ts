@@ -22,6 +22,7 @@ const BUDGET = { loopMaxMs: 100 }
 
 const root = mkdtempSync(join(tmpdir(), "mako-orch-host-"))
 const world = new AgentsWorld({
+    versionPerTurn: true,
   root,
   script: async (turn) => {
     if (turn.text.startsWith(FROM_AGENTS) || !turn.text.includes("You're fin:")) return "ok"

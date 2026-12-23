@@ -2019,6 +2019,11 @@ export function installMockBridge() {
     controlPreview: async () => null,
     elementPickSource: async () => false,
     controlVideo: async () => encodeControlVideoBatch({ live: false, packets: [] }),
+    // The mock desk has no other device: a screen view says so, as a device that can't be reached would.
+    screenViewRead: async () => { throw new Error("The mock desk has no other device to show") },
+    screenViewOpen: async () => crypto.randomUUID(),
+    screenViewInput: async () => undefined,
+    screenViewLeave: async () => undefined,
     controlPreviewFrame: async () => "ended" as const,
     // Element picks: a fixture's tabs, and a pick the "person" finishes 1.5 s
     // after it starts (a cancel before then ends it), so the whole loop,

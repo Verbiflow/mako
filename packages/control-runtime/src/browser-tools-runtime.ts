@@ -25,14 +25,17 @@ const imageSchema = z.lazy(() => z.object({
   clip: z.json().optional(),
 }))
 
-/** The action literal one member of the wire contract's union answers to. */
+/**
+ * The action literal one member of the wire contract's union answers to, as the union itself keys its members
+ * (`propValues`): converting every member to JSON Schema to read it back cost each session worker's start 25 ms of CPU
+ * and 7 MB it kept.
+ */
 export function actionNameOf(
   schema: (typeof BrowserCommandSchema.options)[number]
 ): string {
-  return z
-    .object({ action: z.object({ const: z.string() }) })
-    .parse(z.toJSONSchema(schema, { io: "input" }).properties).action.const
+  return ActionLiteral.parse([...(schema._zod.propValues?.action ?? [])])[0]
 }
+const ActionLiteral = z.lazy(() => z.tuple([z.string()]))
 
 /** Every browser action, in the order the API reference lists them. */
 export const BROWSER_ACTIONS = BrowserCommandSchema.options.map(actionNameOf)

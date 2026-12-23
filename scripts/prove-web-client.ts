@@ -44,6 +44,8 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * - `offline`: the Mac drops off the network, as one whose lid closed is gone to the cloud: its link and every call cut,
  *   none let through, the host left running so it stays signed in. `OFFLINE`
  * - `online`: its network back on the same address; the host finds the cloud again by itself. `ONLINE`
+ *   Both need a local gateway on http: an https cloud is reached directly, with no relay to cut, and they answer
+ *   `REFUSED <command>`.
  * - `apex <conversation> <name>`: that conversation's Thread made a deliberate Apex of that name, as the person makes
  *   one. `APEX {"thread": …}`
  * - `gather <apex thread> <conversation>…`: those conversations' Threads made its Fins, as the person moves them in.
@@ -409,10 +411,13 @@ for (const args of [["init", "-q", "-b", "main"], ["add", "-A"], ["-c", "user.na
 const { socket } = runtimeLocation(dataRoot)
 // SAFETY: the electron package's main export is the path of its executable.
 const electron = createRequire(import.meta.url)("electron") as string
-// The Mac's network: the host reaches the cloud only through this relay, so `offline` can cut it. A scratch home has no
-// keychain to keep a sign-in through a restart, so a Mac gone off is its network cut rather than its host stopped.
+// The Mac's network: the host reaches a local gateway only through this relay, so `offline` can cut it. A scratch home
+// has no keychain to keep a sign-in through a restart, so a Mac gone off is its network cut rather than its host
+// stopped. A cloud on https (a hosted environment) is reached directly: the relay carries plain TCP to the gateway's
+// port, and the host would speak http to it.
 const cloud = new URL(values.cloud)
-if (cloud.protocol !== "http:") throw new Error("--cloud is a local gateway, on http")
+if (cloud.protocol !== "http:" && cloud.protocol !== "https:") throw new Error("--cloud is a gateway's http or https address")
+const relayed = cloud.protocol === "http:"
 const carried = new Set<Socket>()
 const relay = createServer((inbound) => {
   const outbound = connect(Number(cloud.port) || 80, cloud.hostname)
@@ -427,9 +432,10 @@ const relay = createServer((inbound) => {
   inbound.pipe(outbound).pipe(inbound)
 })
 const listen = (port: number) => new Promise<void>((done, fail) => relay.once("error", fail).listen(port, "127.0.0.1", () => (relay.off("error", fail), done())))
-await listen(0)
-const relayPort = z.object({ port: z.number() }).parse(relay.address()).port
-const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, MAKO_DATA_ROOT: dataRoot, MAKO_WEB_SOCKET: socket, MAKO_CLOUD_URL: `http://127.0.0.1:${relayPort}${cloud.pathname.replace(/\/$/, "")}`, MAKO_SCREENLESS: "1" }
+if (relayed) await listen(0)
+const relayPort = relayed ? z.object({ port: z.number() }).parse(relay.address()).port : 0
+const reach = relayed ? `http://127.0.0.1:${relayPort}${cloud.pathname}` : cloud.href
+const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, MAKO_DATA_ROOT: dataRoot, MAKO_WEB_SOCKET: socket, MAKO_CLOUD_URL: reach.replace(/\/$/, ""), MAKO_SCREENLESS: "1" }
 for (const name of ["CODEX_HOME", "CLAUDE_CONFIG_DIR", "XDG_DATA_HOME", "OPENCODE_DB", "MAKO_THREAD_URL", "OPENAI_API_KEY", "OPENAI_BASE_URL"]) delete env[name]
 const command = hostCommand({ executable: electron, args: [process.cwd()], env })
 const host = spawn(command.executable, command.args, { env: command.env, stdio: "ignore" })
@@ -463,6 +469,7 @@ console.log(`READY ${JSON.stringify({ dataRoot, sessions: SESSIONS.length + 1, d
 
 /** The Mac off the network: what the relay carries dropped, and nothing more let in. */
 function cut(): Promise<void> {
+  if (!relay.listening) return Promise.resolve()
   const closed = new Promise<void>((done) => relay.close(() => done()))
   for (const socket of carried) socket.destroy()
   return closed
@@ -472,7 +479,7 @@ const stop = async () => {
   // A host left asleep runs again to sign out and stop.
   host.kill("SIGCONT")
   // Its sign-out reaches the cloud, so its device leaves the account.
-  if (!relay.listening) await listen(relayPort)
+  if (relayed && !relay.listening) await listen(relayPort)
   // Its app is a process of its own: stopped here, or it outlives the host.
   if (hasApp) await call("mako:thread-app-stop", [api]).catch(() => undefined)
   await call("mako:cloud-sign-out", []).catch(() => undefined)
@@ -567,7 +574,8 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (line.trim() === "wake") {
     host.kill("SIGCONT")
     console.log("AWAKE")
-  } else if (line.trim() === "offline") {
+  } else if (!relayed && (line.trim() === "offline" || line.trim() === "online")) console.log(`REFUSED ${line.trim()}`)
+  else if (line.trim() === "offline") {
     await cut()
     console.log("OFFLINE")
   } else if (line.trim() === "online") {

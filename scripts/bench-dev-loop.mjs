@@ -8,7 +8,7 @@ import { deskDrawn } from "./lib/desk-drawn.mjs"
 import { CHECKOUT, devHostRoot } from "./lib/dev-host.mjs"
 
 /*
- * npm run bench:dev-loop [-- --runs 3] [--unbundled] [--desk --port <port>]
+ * npm run bench:dev-loop [-- --runs 3] [--unbundled] [--desk --port <port> [--unbundled-page]]
  *
  * How long a change to the host takes to be running, measured the way a Fin works: `npm run dev:host` from the
  * command to a host answering its first window, then edits saved to real host sources, each timed from the save to
@@ -27,6 +27,7 @@ const { values } = parseArgs({
   options: {
     runs: { type: "string", default: "3" },
     unbundled: { type: "boolean", default: false },
+    "unbundled-page": { type: "boolean", default: false },
     desk: { type: "boolean", default: false },
     port: { type: "string" },
   },
@@ -44,7 +45,7 @@ const began = performance.now()
 const command = values.desk
   ? [join(CHECKOUT, "scripts", "dev-desk.mjs"), ...(values.port ? ["--port", values.port] : [])]
   : [join(CHECKOUT, "scripts", "dev-host.mjs")]
-const child = spawn(process.execPath, [...command, "--name", name, "--no-check", ...(values.unbundled ? ["--unbundled"] : [])], { cwd: CHECKOUT, stdio: ["ignore", "pipe", "inherit"] })
+const child = spawn(process.execPath, [...command, "--name", name, "--no-check", ...(values.unbundled ? ["--unbundled"] : []), ...(values["unbundled-page"] ? ["--unbundled-page"] : [])], { cwd: CHECKOUT, stdio: ["ignore", "pipe", "inherit"] })
 const ended = new Promise((resolve) => child.once("exit", resolve))
 process.on("exit", () => { restore(); child.kill("SIGINT") })
 for (const signal of ["SIGINT", "SIGTERM"]) process.once(signal, () => process.exit(1))
