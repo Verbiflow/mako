@@ -6,7 +6,8 @@ import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { z } from "zod"
 import { PROTOCOL_VERSION, problem, serveRuntime, type Actor, type ClientSession, type Json, type ServedRuntime } from "@mako/protocol"
 import { createFakeGateway, type FakeGateway } from "@mako/protocol/fake-gateway"
@@ -46,6 +47,15 @@ import { listLive } from "../src/state/live-recovery.ts"
  * stale owner, a place that is offline, too old, full, or names nobody, a project with no remote; and the Apex's
  * operations on its Fin routed to the Fin's device.
  */
+
+/**
+ * The host from one tree. A tsconfig that maps only `@mako/host/contracts/*` to the source (tsconfig.app.json) loads the
+ * rest of the host from dist beside it: the contracts' errors this file's link throws are then another copy's to the
+ * host that reads them, which matches none by instanceof, and an offline device reads as a dropped connection.
+ */
+const tree = (specifier: string) => dirname(dirname(fileURLToPath(import.meta.resolve(specifier))))
+assert.equal(tree("@mako/host/contracts/host-connection"), tree("@mako/host/conversations/agent-places"),
+  "the host's contracts and conversations load from different trees: run this as npm run test:fins-placed does, with plain tsx")
 const root = mkdtempSync(join(tmpdir(), "mako-fins-placed-"))
 const REMOTE = "git@github.com:acme/app.git"
 /** What a placement carries of its rules, read from the call as it left. */
@@ -556,7 +566,7 @@ async function refusals(): Promise<void> {
 
     studio.offline()
     const off = refused(await ask("device:Studio"))
-    assert.equal(off.refused, "place-unavailable")
+    assert.equal(off.refused, "place-unavailable", off.why)
     assert.match(off.why, /Studio isn't online/, "an offline device is refused with why")
     await studio.online()
 
