@@ -12,7 +12,6 @@ import WebSocket from "ws"
 import {
   CLOSE_CODES,
   COMPACT_LIVE_FORM,
-  DIRECT_LIVE_FORM,
   Inbox,
   PING,
   PONG,
@@ -33,7 +32,7 @@ import {
   type Subscription,
 } from "@mako/protocol"
 import { ConnectionKeysSchema, ConnectionTokenError, verifyConnectionToken } from "@mako/protocol/connection-token"
-import { DIRECT_SEQ_BASE, directRoutedSession, type DirectRoute, type DirectRoutes } from "@mako/protocol/direct-routes"
+import { DIRECT_LIVE_FORM, DIRECT_SEQ_BASE, directRoutedSession, type DirectRoute, type DirectRoutes } from "@mako/protocol/direct-routes"
 import { readStreamNotice } from "@mako/protocol/live-tail"
 import { certificateFingerprint } from "@mako/host/transport/direct-cert"
 import { DirectWatchers } from "@mako/host/transport/direct-server"

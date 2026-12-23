@@ -236,7 +236,6 @@ export function openSessions({ methods, views, records, unknown, streams, catalo
     return rows && { rows, threads: affected?.threads ?? new Set<string>() }
   }
   const sessions = new SessionPublisher({
-    watchChanged: id => late.conversations?.live.idleChanged(id),
     ...deviceInventory && { publication, enrollment, behind: row => late.cloudConversations?.listingBehind(row), held: () => late.cloudConversations?.listedHere() },
     appsFollowing: () => late.movers?.sampler?.remoteConversations(),
     appPosition: () => viewHints.position("apps"),
