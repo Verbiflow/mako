@@ -17,7 +17,7 @@ import { AgentsWorld } from "./lib/agents-world.ts"
  * its wait answering. Each case's p95 over its budget fails the run.
  */
 // One Fin each, all at work at once.
-const APEXES = 16
+const APEXES = Number(process.env.APEXES ?? 16)
 const SLACK_MS = 500
 
 type Case = {
@@ -58,6 +58,7 @@ async function run(bench: Case, root: string): Promise<number[]> {
   const answeredAt = new Map<string, number>()
   const childOf = new Map<string, string>()
   const world = new AgentsWorld({
+    versionPerTurn: true,
     root,
     script: async (turn) => {
       const go = /^go (\d+)$/.exec(turn.text)

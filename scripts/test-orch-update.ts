@@ -96,7 +96,7 @@ async function reportsUnheard(): Promise<void> {
     // The words name each report once; the same report rides after them as data, for the person's card of it.
     for (const harness of CHILDREN) {
       assert.equal(woken.reduce((sum, wake) => sum + readFinReports(wake.text).text.split(`"review-${harness}"`).length - 1, 0), 1, `${harness}'s report once`)
-      assert.equal(woken.reduce((sum, wake) => sum + readFinReports(wake.text).reports.filter((card) => card.name === `review-${harness}`).length, 0), 1, `${harness}'s report once as data`)
+      assert.equal(woken.reduce((sum, wake) => sum + readFinReports(wake.shown ?? wake.text).reports.filter((card) => card.name === `review-${harness}`).length, 0), 1, `${harness}'s report once as data`)
     }
     assert.equal(world.store.undeliveredReports().length, 0)
   } finally {
@@ -122,7 +122,7 @@ async function leadMidWake(): Promise<void> {
     const woken = digests(world, apex.conversation)
     assert.ok(woken.length >= 1 && woken.length <= 2, `at most the first wake and the rest's: ${woken.length}`)
     // Counted in every prompt the Apex took: what waited for a cut turn's end may ride its continuation.
-    const cards = promptsOf(world, apex.conversation).flatMap((prompt) => readFinReports(prompt.text).reports.map((card) => card.report))
+    const cards = promptsOf(world, apex.conversation).flatMap((prompt) => readFinReports(prompt.shown ?? prompt.text).reports.map((card) => card.report))
     assert.equal(new Set(cards).size, cards.length, "the wake the Apex took isn't sent again")
     assert.equal(cards.length, CHILDREN.length, "every report reached it")
     assert.equal(world.store.undeliveredReports().length, 0)
