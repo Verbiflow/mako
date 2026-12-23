@@ -793,7 +793,11 @@ isolated world, reads React's component and owner stack through a main-world
 probe that answers on two per-pick events, resolves the source through the
 page's own source map within two seconds, and crops through the screenshot
 path that never clips a live screencast. The overlay removes itself 45 s
-after its host stops polling. `scripts/test-element-pick.ts` drives a React 19
+after its host stops polling. Its comment field takes the focus, which moves
+the page's selection onto the overlay, so the overlay keeps the page's
+selection as it was and puts it back as it leaves: a caret left behind costs
+Chrome a walk over the page on its next frame, over 13 s on a page of 20,001
+empty elements on a loaded Linux machine. `scripts/test-element-pick.ts` drives a React 19
 page on Vite's dev server in headless Chromium.
 
 A pick from the inspector names the preview binding the person saw. Its
