@@ -204,6 +204,7 @@ try {
 
   const phase = async (name: string, seconds: number) => {
     const before = read(pid)
+    const pushed = { ...stand.pushes }
     const at = Date.now()
     await delay(seconds * 1000)
     const after = read(pid)
@@ -217,6 +218,9 @@ try {
       wakeupsPerSecond: Math.round((after.wakeups - before.wakeups) / span),
       descriptors: [before.descriptors, after.descriptors],
       memoryMb: Math.round(after.memoryMb),
+      // Reading copies and originals the account took in the phase: what the CPU above bought.
+      copiesPushed: stand.pushes.copies - pushed.copies,
+      originalsPushed: stand.pushes.originals - pushed.originals,
     }
     say(JSON.stringify(result))
     return result
