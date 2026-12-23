@@ -30,6 +30,10 @@ Every listing leaves out what absence says the same: the SDK's default
 `execution: { taskSupport: "forbidden" }` on each tool, zod's safe-integer
 bounds and the patterns zod writes beside the `uuid` and offset `date-time`
 formats (`compactSchema`). Together that was about 1,150 tokens a role.
+`mako-computer`'s manifest (`tools/computer-manifest.ts`) is written through
+the same `compactToolLists`, with its `$schema` dropped as well: 520 → 456
+tokens. `test:tool-budget` holds it under 550 tokens and the documentation its
+first `js` answer carries under 1,300 (986 today).
 
 `npm run test:tool-budget` measures each role and checks the UTF-8 bytes
 counted by `fitTools`, including a run with simulators, `mako-computer` and
