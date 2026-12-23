@@ -516,9 +516,20 @@ export class Apexes {
     const store = this.store()
     if (!store) return []
     const now = this.now()
+    // A week of messages names a few peers: each peer's profile, title and conversation read once, not once a message.
+    const conversations = new Map<string, string | undefined>()
+    const conversationOf = (other: string) => {
+      if (!conversations.has(other)) conversations.set(other, this.deps.agents()?.conversationFor(other))
+      return conversations.get(other)
+    }
+    const names = new Map<string, string>()
     const nameOf = (other: string) => {
-      const conversation = this.deps.agents()?.conversationFor(other)
-      return store.apex(other)?.name ?? store.thread(ThreadIdSchema.parse(other))?.title ?? (conversation && this.deps.live.session(conversation)?.title) ?? "another Thread"
+      let name = names.get(other)
+      if (name !== undefined) return name
+      const conversation = conversationOf(other)
+      name = store.apex(other)?.name ?? store.thread(ThreadIdSchema.parse(other))?.title ?? (conversation && this.deps.live.session(conversation)?.title) ?? "another Thread"
+      names.set(other, name)
+      return name
     }
     const messages = store.apexMessagesOf(thread, now - BETWEEN_APEXES_MS)
     // Mail this Apex sent through the account is answered by a message back that names it (`re`).
@@ -540,7 +551,7 @@ export class Apexes {
         ...(message.reply && { answeredAt: message.reply.at }),
         ...(message.mail?.back && { back: true as const }),
         ...(message.sentBack && { sentBack: message.sentBack.at }),
-        conversation: way === "in" ? message.conversation : this.deps.agents()?.conversationFor(message.thread) ?? message.conversation,
+        conversation: way === "in" ? message.conversation : conversationOf(message.thread) ?? message.conversation,
       }
     })
     const first = (text: string) => text.split("\n", 1)[0].slice(0, 200)
