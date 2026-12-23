@@ -1018,6 +1018,15 @@ export function createMakoBridge(transport: BridgeTransport) {
     /** A viewer's next packets of a cloud conversation's preview video, as a `ControlVideoBatch`'s bytes; waits up to a second for one. */
     controlVideo: (conversationId: string, viewer: string, box?: { width: number; height: number }, sourceId?: string) =>
       invokeTrustedHost<Uint8Array<ArrayBuffer>>("mako:control-video", conversationId, viewer, ...(sourceId ? [box ?? null, sourceId] : box ? [box] : [])),
+    /** A window's next packets of another device's screen, as a `ControlVideoBatch`'s bytes; waits up to a second for one. */
+    screenViewRead: (device: string, source: import("./screen-view.js").ScreenViewSource, viewer: string, box?: { width: number; height: number }) =>
+      invokeTrustedHost<Uint8Array<ArrayBuffer>>("mako:screen-view-read", device, source, viewer, box ?? null),
+    /** A window's pointer and keys on the screen it shows, sent once to the device. */
+    screenViewInput: (device: string, source: import("./screen-view.js").ScreenViewSource, events: readonly import("./screen-view.js").ScreenInputEvent[]) =>
+      invokeTrustedHost<void>("mako:screen-view-input", device, source, events),
+    /** A window stopped showing another device's screen: the watch ends once no window shows it. */
+    screenViewLeave: (device: string, source: import("./screen-view.js").ScreenViewSource, viewer: string) =>
+      invokeTrustedHost<void>("mako:screen-view-leave", device, source, viewer),
     elementPickTargets: () =>
       invokeTrustedHost<import("./element-picks.js").ElementPickTargets>("mako:element-pick-targets"),
     elementPickSource: (conversation: string, source: string) =>
