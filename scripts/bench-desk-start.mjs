@@ -120,6 +120,14 @@ function desktopTimeline(launchedAt) {
   return { process: origin - launchedAt, ...Object.fromEntries(Object.entries(steps).map(([key, ms]) => [`main ${key}`, origin + ms - launchedAt])) }
 }
 
+/** The end of each log of this profile, for a launch that failed: the profile goes with the bench. */
+function logTails() {
+  for (const path of [join(packaged.clientFolder, "logs", "desktop.log"), join(packaged.profile, "logs", "host.log"), join(packaged.profile, "logs", "host-output.log")]) {
+    if (!existsSync(path)) continue
+    console.error(`--- ${path}\n${readFileSync(path, "utf8").split("\n").slice(-40).join("\n")}`)
+  }
+}
+
 const results = []
 try {
   for (let run = 0; run < Number(values.runs); run += 1) {
@@ -133,6 +141,9 @@ try {
     results.push(timeline)
     console.log(JSON.stringify(timeline))
   }
+} catch (error) {
+  logTails()
+  throw error
 } finally {
   await packaged.stop().catch(() => undefined)
   rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })
