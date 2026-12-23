@@ -52,7 +52,8 @@ unsafe impl Sync for Gpu {}
 
 enum Coder {
     Amf(Amf),
-    Soft { encoder: SoftEncoder, staging: Option<(ID3D11Texture2D, u32, u32)> },
+    // Boxed: OpenH264's planes make it far larger than the AMF variant.
+    Soft { encoder: Box<SoftEncoder>, staging: Option<(ID3D11Texture2D, u32, u32)> },
 }
 
 unsafe impl Send for Coder {}
@@ -181,7 +182,7 @@ impl Shared {
             })),
             Coder::Soft { encoder, staging } => {
                 if encoder.size() != out {
-                    *encoder = SoftEncoder::new(out.0, out.1, self.fps, self.bitrate.load(Ordering::Relaxed))?;
+                    **encoder = SoftEncoder::new(out.0, out.1, self.fps, self.bitrate.load(Ordering::Relaxed))?;
                     key = true;
                 }
                 if staging.as_ref().is_none_or(|s| s.1 != width || s.2 != height) {
@@ -241,7 +242,7 @@ impl Shared {
 
     fn soft(&self, out: (u32, u32)) -> Result<Coder, String> {
         *self.kind.lock().unwrap() = Encoder::OpenH264;
-        Ok(Coder::Soft { encoder: SoftEncoder::new(out.0, out.1, self.fps, self.bitrate.load(Ordering::Relaxed))?, staging: None })
+        Ok(Coder::Soft { encoder: Box::new(SoftEncoder::new(out.0, out.1, self.fps, self.bitrate.load(Ordering::Relaxed))?), staging: None })
     }
 }
 
