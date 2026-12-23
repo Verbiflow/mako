@@ -23,6 +23,8 @@ import { parseArgs } from "node:util"
  * - palette: ⌘K to the frame that paints the palette open, first and again.
  * - stream: 240 batches of a long answer, one a frame, through the window's batch path (`applyLiveBatch`) into the
  *   open Thread: React commits and rendered components per batch, frame gaps, long tasks, script ms per batch.
+ * - streamAway: the same 240 batches into a Fin at work off screen while its Apex is shown, as most of a working
+ *   desk's batches are: what they render in a window that shows none of them.
  * - scroll: a wheel through a 300-turn transcript for four seconds: frame gaps and long tasks.
  * - surfaces: the Output dock (⌘J), and the Changes surface, opened and painted.
  * - idle: ten seconds of a settled desk shown, then ten hidden (`visibilityState` said hidden, as a minimized window's
@@ -67,6 +69,8 @@ import { parseArgs } from "node:util"
 const BUDGETS = {
   // 0.3 commits and 2.5 components a batch: a streamed batch draws the answer's last block, not the transcript.
   stream: { commitsPerBatch: 1, componentsPerBatch: 8 },
+  // None and 0.3 a batch into a Fin off screen: the rail's row and the Apex's roster read only what they show.
+  streamAway: { commitsPerBatch: 0.5, componentsPerBatch: 3 },
   // One commit and 52 components a key, 83 with the mention list open; the composer's pickers, chips and notices drew
   // again for every key (134), and a key took three commits: a deferred copy of the draft drew the Apex route note
   // again, and the key's release set the mention to what it was (150 components with the list open).
@@ -107,7 +111,7 @@ if (process.versions.electron && process.env.MAKO_DESK_AUDIT_COVER) {
 } else {
   const { values } = parseArgs({
     options: {
-      phases: { type: "string", default: "start,switch,typing,palette,stream,scroll,surfaces,idle,memory" },
+      phases: { type: "string", default: "start,switch,typing,palette,stream,streamAway,scroll,surfaces,idle,memory" },
       runs: { type: "string", default: "5" },
       dev: { type: "boolean", default: false },
       cpu: { type: "string", default: "1" },
@@ -464,6 +468,78 @@ async function openLong(turns = 300, { shown = false, query = "", css = "" } = {
   return desk
 }
 
+async function streamPhase(away) {
+  const results = []
+  for (const walk of [false, true]) {
+    // The mock desk's live conversation: its Apex, at the end of 300 turns.
+    const desk = await openLong()
+    if (walk) await desk.evaluate("window.__perf.walk = true")
+    const before = await desk.metrics()
+    const stream = await (walk ? (run) => run() : (run) => desk.profiled("stream", run))(() => desk.evaluate(`(async () => {
+      const { acpStore, applyLiveBatch } = await window.__deskPerf()
+      const state = acpStore.get()
+      const conversation = ${away}
+        ? Object.values(state.conversations).find((each) => each.kind === 'live' && each.key !== state.activeKey)
+        : state.conversations[state.activeKey] ?? Object.values(state.conversations).find((each) => each.kind === 'live')
+      if (!conversation || conversation.kind !== 'live') return { error: 'no live conversation ' + (${away} ? 'off screen' : 'on screen: ' + state.activeKey) }
+      const id = conversation.session.id
+      const revision = () => acpStore.get().conversations[id].revision ?? 0
+      const session = conversation.session
+      applyLiveBatch({ id, revision: revision() + 1, updates: [], session: { ...session, status: 'running' } })
+      await new Promise((done) => setTimeout(done, 300))
+      window.__perf.reset()
+      const tasks = []
+      const observer = new PerformanceObserver((list) => { for (const entry of list.getEntries()) tasks.push(entry.duration) })
+      observer.observe({ type: 'longtask' })
+      const paragraph = (n) => 'Paragraph ' + n + ' of a long answer says what was found and why it matters, in plain words that run on for a few lines so the transcript wraps them as it would a real reply. '.repeat(3) + '\\n\\n'
+      const code = '\`\`\`ts\\n' + Array.from({ length: 24 }, (_, line) => 'export const value' + line + ' = compute(' + line + ', { cached: true, retries: 3 })').join('\\n') + '\\n\`\`\`\\n\\n'
+      const table = '| File | Lines | What changed |\\n| --- | --- | --- |\\n' + Array.from({ length: 12 }, (_, row) => '| src/file-' + row + '.ts | ' + (row * 17 + 4) + ' | The reader keeps its place while the rows above it settle |').join('\\n') + '\\n\\n'
+      const long = [1, 2, 3, 4, 5].map(paragraph).join('') + code + [6, 7].map(paragraph).join('') + table + [8, 9, 10].map(paragraph).join('')
+      const batches = 240
+      const size = Math.ceil(long.length / batches)
+      const gaps = [], applies = []
+      let previous = 0
+      for (let batch = 0; batch < batches; batch += 1) {
+        const at = await new Promise((done) => requestAnimationFrame(done))
+        if (previous) gaps.push(at - previous)
+        previous = at
+        const begun = performance.now()
+        applyLiveBatch({ id, revision: revision() + 1, updates: [{ kind: 'text', text: long.slice(batch * size, (batch + 1) * size) }] })
+        applies.push(performance.now() - begun)
+      }
+      await new Promise((done) => setTimeout(done, 200))
+      const snapshot = window.__perf.snapshot()
+      applyLiveBatch({ id, revision: revision() + 1, updates: [], session: { ...session, status: 'ready' } })
+      observer.disconnect()
+      return { gaps, tasks, batches, snapshot, applies }
+    })()`))
+    assert.ok(!stream.error, stream.error)
+    const after = await desk.metrics()
+    desk.close()
+    results.push({ walk, stream, task: ((after.TaskDuration - before.TaskDuration) * 1000) / stream.batches, script: ((after.ScriptDuration - before.ScriptDuration) * 1000) / stream.batches, style: ((after.RecalcStyleDuration - before.RecalcStyleDuration) * 1000) / stream.batches, layout: ((after.LayoutDuration - before.LayoutDuration) * 1000) / stream.batches })
+  }
+  const [timed, walked] = results
+  return {
+    batches: timed.stream.batches,
+    commitsPerBatch: round(timed.stream.snapshot.commits / timed.stream.batches),
+    componentsPerBatch: round(sum(Object.values(walked.stream.snapshot.rendered)) / walked.stream.batches),
+    topRenderedPerBatch: top(walked.stream.snapshot.rendered, 15, walked.stream.batches),
+    applyMsP50: round(quantile(timed.stream.applies, 0.5)),
+    applyMsP95: round(quantile(timed.stream.applies, 0.95)),
+    frameMsP50: round(quantile(timed.stream.gaps, 0.5)),
+    frameMsP95: round(quantile(timed.stream.gaps, 0.95)),
+    frameMsMax: round(Math.max(...timed.stream.gaps)),
+    framesOver33: timed.stream.gaps.filter((gap) => gap > 33.4).length,
+    longTasks: timed.stream.tasks.length,
+    longTaskMs: round(sum(timed.stream.tasks)),
+    taskMsPerBatch: round(timed.task),
+    scriptMsPerBatch: round(timed.script),
+    styleMsPerBatch: round(timed.style),
+    layoutMsPerBatch: round(timed.layout),
+    timersPerBatch: top(timed.stream.snapshot.fired, 8, timed.stream.batches),
+  }
+  }
+
 const PHASES = {
   async start() {
     const runs = []
@@ -675,73 +751,15 @@ const PHASES = {
   },
 
   async stream() {
-    const results = []
-    for (const walk of [false, true]) {
-      // The mock desk's live conversation: its Apex, at the end of 300 turns.
-      const desk = await openLong()
-      if (walk) await desk.evaluate("window.__perf.walk = true")
-      const before = await desk.metrics()
-      const stream = await (walk ? (run) => run() : (run) => desk.profiled("stream", run))(() => desk.evaluate(`(async () => {
-        const { acpStore, applyLiveBatch } = await window.__deskPerf()
-        const state = acpStore.get()
-        const conversation = state.conversations[state.activeKey] ?? Object.values(state.conversations).find((each) => each.kind === 'live')
-        if (!conversation || conversation.kind !== 'live') return { error: 'no live conversation on screen: ' + state.activeKey }
-        const id = conversation.session.id
-        const revision = () => acpStore.get().conversations[id].revision ?? 0
-        const session = conversation.session
-        applyLiveBatch({ id, revision: revision() + 1, updates: [], session: { ...session, status: 'running' } })
-        await new Promise((done) => setTimeout(done, 300))
-        window.__perf.reset()
-        const tasks = []
-        const observer = new PerformanceObserver((list) => { for (const entry of list.getEntries()) tasks.push(entry.duration) })
-        observer.observe({ type: 'longtask' })
-        const paragraph = (n) => 'Paragraph ' + n + ' of a long answer says what was found and why it matters, in plain words that run on for a few lines so the transcript wraps them as it would a real reply. '.repeat(3) + '\\n\\n'
-        const code = '\`\`\`ts\\n' + Array.from({ length: 24 }, (_, line) => 'export const value' + line + ' = compute(' + line + ', { cached: true, retries: 3 })').join('\\n') + '\\n\`\`\`\\n\\n'
-        const table = '| File | Lines | What changed |\\n| --- | --- | --- |\\n' + Array.from({ length: 12 }, (_, row) => '| src/file-' + row + '.ts | ' + (row * 17 + 4) + ' | The reader keeps its place while the rows above it settle |').join('\\n') + '\\n\\n'
-        const long = [1, 2, 3, 4, 5].map(paragraph).join('') + code + [6, 7].map(paragraph).join('') + table + [8, 9, 10].map(paragraph).join('')
-        const batches = 240
-        const size = Math.ceil(long.length / batches)
-        const gaps = [], applies = []
-        let previous = 0
-        for (let batch = 0; batch < batches; batch += 1) {
-          const at = await new Promise((done) => requestAnimationFrame(done))
-          if (previous) gaps.push(at - previous)
-          previous = at
-          const begun = performance.now()
-          applyLiveBatch({ id, revision: revision() + 1, updates: [{ kind: 'text', text: long.slice(batch * size, (batch + 1) * size) }] })
-          applies.push(performance.now() - begun)
-        }
-        await new Promise((done) => setTimeout(done, 200))
-        const snapshot = window.__perf.snapshot()
-        applyLiveBatch({ id, revision: revision() + 1, updates: [], session: { ...session, status: 'ready' } })
-        observer.disconnect()
-        return { gaps, tasks, batches, snapshot, applies }
-      })()`))
-      assert.ok(!stream.error, stream.error)
-      const after = await desk.metrics()
-      desk.close()
-      results.push({ walk, stream, task: ((after.TaskDuration - before.TaskDuration) * 1000) / stream.batches, script: ((after.ScriptDuration - before.ScriptDuration) * 1000) / stream.batches, style: ((after.RecalcStyleDuration - before.RecalcStyleDuration) * 1000) / stream.batches, layout: ((after.LayoutDuration - before.LayoutDuration) * 1000) / stream.batches })
-    }
-    const [timed, walked] = results
-    return {
-      batches: timed.stream.batches,
-      commitsPerBatch: round(timed.stream.snapshot.commits / timed.stream.batches),
-      componentsPerBatch: round(sum(Object.values(walked.stream.snapshot.rendered)) / walked.stream.batches),
-      topRenderedPerBatch: top(walked.stream.snapshot.rendered, 15, walked.stream.batches),
-      applyMsP50: round(quantile(timed.stream.applies, 0.5)),
-      applyMsP95: round(quantile(timed.stream.applies, 0.95)),
-      frameMsP50: round(quantile(timed.stream.gaps, 0.5)),
-      frameMsP95: round(quantile(timed.stream.gaps, 0.95)),
-      frameMsMax: round(Math.max(...timed.stream.gaps)),
-      framesOver33: timed.stream.gaps.filter((gap) => gap > 33.4).length,
-      longTasks: timed.stream.tasks.length,
-      longTaskMs: round(sum(timed.stream.tasks)),
-      taskMsPerBatch: round(timed.task),
-      scriptMsPerBatch: round(timed.script),
-      styleMsPerBatch: round(timed.style),
-      layoutMsPerBatch: round(timed.layout),
-      timersPerBatch: top(timed.stream.snapshot.fired, 8, timed.stream.batches),
-    }
+    return streamPhase(false)
+  },
+
+  /**
+   * The same answer streamed into a Fin at work off screen while its Apex is shown, as most of a working desk's batches
+   * are: what each batch renders in a window that shows none of it (the rail's rows, the Apex's roster, the composer).
+   */
+  async streamAway() {
+    return streamPhase(true)
   },
 
   async scroll() {
