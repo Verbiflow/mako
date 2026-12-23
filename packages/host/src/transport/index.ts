@@ -6,7 +6,7 @@
  */
 export { HostMethods, type HostMethodsOptions, type RoutedCall } from "./methods.js"
 export { startWebHost, type HostInvoke } from "./server.js"
-export { CarriedOperations, gatewayCompactLine, gatewayEventLine, historyChangedNotice, hostOperationHandler, serveHostThroughGateway, type GatewayHostOptions } from "./gateway.js"
+export { CarriedOperations, directRosteredLine, gatewayCompactLine, gatewayEventLine, historyChangedNotice, hostOperationHandler, serveHostThroughGateway, type GatewayHostOptions } from "./gateway.js"
 export { PortRelay } from "./port-relay.js"
 export { DirectServer, DirectWatchers, type DirectSink, type DirectReadings } from "./direct-server.js"
 export { DirectRoutesHost, ConnectionKeys, localNetworkAddresses, NOT_LOCAL_NETWORK, privateIPv4, serveHolder, tailnetName, tailscaleCli, DIRECT_TAILNET_PORT, type DirectRoutesHostOptions, type TailscaleRun } from "./direct-network.js"

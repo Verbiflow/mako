@@ -58,6 +58,7 @@ import { z } from "zod"
 import { ArtifactSchema, BORROW_PATHS, PROJECTLESS_READER, BorrowAnswerSchema, GrantSchema, type Artifact, LeaseEventSchema, LeaseSchema, SourceAnswerSchema, SourceAskSchema, type BorrowAnswer, type Grant, type Lease, type Progress, type SourceAnswer, type Stream } from "@mako/protocol/borrow"
 import type { BorrowSnapshot } from "../contracts/setup.js"
 import {
+  DIRECT_LIVE_FORM,
   LIVE_FORM,
   clientEndpointPath,
   type ClientSessionOverSockets,
@@ -2768,7 +2769,8 @@ export class CloudAccounts {
       },
       // A host trusts a device's own certificate on its local-network route, having learned it from the device.
       usable: (route) => route.kind === "tailnet" || route.cert !== undefined,
-      open: async (route, endpoint, signal) => directSocket(route, new URL(clientEndpointPath(endpoint, LIVE_FORM), route.url), await this.#connectionToken(), signal),
+      // Another host reads its rosters as what changed, relayed to this host's windows as they came (`DIRECT_LIVE_FORM`).
+      open: async (route, endpoint, signal) => directSocket(route, new URL(clientEndpointPath(endpoint, DIRECT_LIVE_FORM), route.url), await this.#connectionToken(), signal),
       session: { credential: this.#credential(), heartbeatMs: PING_MS },
       changed: (runtimeId, state) => {
         this.#options.log?.("another device is reached another way", { stage: "route", route: state.via, ...routeFields(state) })
