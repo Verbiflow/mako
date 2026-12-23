@@ -659,17 +659,19 @@ function borrowerKey(borrower: Borrower): string {
  * edits one in place, so a record seen once is the same record, already checked, in every later state. Checking each
  * one on every step parsed every lease the broker held, thousands of times in one pass of renewals.
  */
-const leaseChecks = new WeakMap<object, { lease: Lease; key: string } | null>()
+/** A checked lease, its need's key, and its answer: one object for every state the record is in, as the lease is. */
+type CheckedLease = { lease: Lease; key: string; answer: { lease: Lease } }
+const leaseChecks = new WeakMap<object, CheckedLease | null>()
 const needChecks = new WeakMap<object, Need | null>()
 
-function checkedLease(held: LeaseState | undefined): { lease: Lease; key: string } | undefined {
+function checkedLease(held: LeaseState | undefined): CheckedLease | undefined {
   // Read from disk, a held lease may be anything: only an object can be remembered, and anything else is no lease.
   if (!(held instanceof Object)) return undefined
   let checked = leaseChecks.get(held)
   if (checked === undefined) {
     const lease = LeaseSchema.safeParse(held.lease)
     const correlation = Id.safeParse(held.correlation)
-    checked = lease.success && correlation.success ? { lease: lease.data, key: needKey(lease.data.borrower, correlation.data) } : null
+    checked = lease.success && correlation.success ? { lease: lease.data, key: needKey(lease.data.borrower, correlation.data), answer: { lease: lease.data } } : null
     leaseChecks.set(held, checked)
   }
   return checked ?? undefined
@@ -697,11 +699,14 @@ function clone(state: BrokerState): BrokerState {
   const leaseAnswer = (answer: BorrowAnswer) => {
     if (!("lease" in answer)) return undefined
     const checked = checkedLease(state.leases[answer.lease.id])
-    if (!checked || checked.lease.borrower.account !== state.account) return undefined
-    return { key: checked.key, answer: { lease: checked.lease } }
+    return checked && checked.lease.borrower.account === state.account ? checked : undefined
   }
-  for (const [key, answer] of Object.entries(state.answers)) {
-    if (!currentNeedKey(key)) continue
+  // Every step reads every answer here, one a lease: read in place, with no list of them made, and the keys of an
+  // older writer kept for the pass below, so it reads only those.
+  const older: string[] = []
+  for (const key in state.answers) {
+    if (!currentNeedKey(key)) { older.push(key); continue }
+    const answer = state.answers[key]!
     const recovered = leaseAnswer(answer)
     if (recovered?.key === key) answers[key] = recovered.answer
     else if ("refusal" in answer && answer.refusal.refused === "declined") answers[key] = answer
@@ -716,9 +721,8 @@ function clone(state: BrokerState): BrokerState {
     return [{ id, ask: { ...ask, need }, key, preferred }]
   }).sort((a, b) => a.preferred - b.preferred || a.ask.at - b.ask.at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   const currentPendingKeys = new Set(pending.filter((item) => item.preferred === 0).map((item) => item.key))
-  for (const [key, answer] of Object.entries(state.answers)) {
-    if (currentNeedKey(key)) continue
-    const recovered = leaseAnswer(answer)
+  for (const key of older) {
+    const recovered = leaseAnswer(state.answers[key]!)
     if (recovered && !currentPendingKeys.has(recovered.key) && !state.waiting[recovered.key] && !answers[recovered.key]) answers[recovered.key] = recovered.answer
   }
 
@@ -746,14 +750,24 @@ function clone(state: BrokerState): BrokerState {
 
   return {
     account: state.account,
-    grants: { ...state.grants },
-    leases: { ...state.leases },
+    grants: copied(state.grants),
+    leases: copied(state.leases),
     answers,
     asks,
-    devices: { ...state.devices },
-    endedThreads: { ...state.endedThreads },
+    devices: copied(state.devices),
+    endedThreads: copied(state.endedThreads),
     waiting,
   }
+}
+
+/**
+ * A record's entries in a new record. A spread of one keyed by thousands of IDs, as a broker's leases are, took twice
+ * as long as reading them in one by one, on every step.
+ */
+function copied<T>(record: Record<string, T>): Record<string, T> {
+  const copy: Record<string, T> = {}
+  for (const key in record) copy[key] = record[key]!
+  return copy
 }
 
 function threadKey(account: string, thread: string): string {
@@ -778,10 +792,14 @@ export const RELEASED_RETIRE_MS = 60 * 60_000
 
 function retire(state: BrokerState, at: number): void {
   // In place, as `anyLease` looks: every step runs this over every lease.
+  let retired = false
   for (const id in state.leases) {
     const ended = state.leases[id]!.ended
-    if (ended && at - ended.at >= (ended.why === "released" ? RELEASED_RETIRE_MS : RETIRE_MS)) delete state.leases[id]
+    if (ended && at - ended.at >= (ended.why === "released" ? RELEASED_RETIRE_MS : RETIRE_MS)) { delete state.leases[id]; retired = true }
   }
+  // Every lease answer `clone` keeps names a lease it holds, and only this lets one go: with none let go, no answer
+  // names a lease that's gone, and the answers needn't be read.
+  if (!retired) return
   for (const key in state.answers) {
     const answer = state.answers[key]!
     if ("lease" in answer && !state.leases[answer.lease.id]) delete state.answers[key]
@@ -1223,15 +1241,16 @@ function sameReach(left: Grant, right: Grant): boolean {
 
 function expire(state: BrokerState, effects: BrokerEffect[], at: number): void {
   for (const held of Object.values(state.grants)) if (!held.ended && lapsed(held.grant, at)) endGrant(state, effects, held.grant.id, { at, why: "expired", by: { kind: "mako" } })
-  // Each lease is read in place, and ending one changes only its own entry.
+  // Each lease is read in place, once, and ending one changes only its own entry: a session lost is ended after every
+  // expiry, as it always was, so the log reads in the same order.
+  const lost: string[] = []
   for (const id in state.leases) {
     const held = state.leases[id]!
-    if (!held.ended && at >= held.lease.expiresAt) endLease(state, effects, held.lease.id, "expired", at)
+    if (held.ended) continue
+    if (at >= held.lease.expiresAt) endLease(state, effects, held.lease.id, "expired", at)
+    else if (held.lease.session && at - held.lease.session.lastBeat > SESSION_LOST_BEATS * held.lease.session.heartbeatMs) lost.push(held.lease.id)
   }
-  for (const id in state.leases) {
-    const held = state.leases[id]!
-    if (!held.ended && held.lease.session && at - held.lease.session.lastBeat > SESSION_LOST_BEATS * held.lease.session.heartbeatMs) endLease(state, effects, held.lease.id, "lost", at)
-  }
+  for (const id of lost) endLease(state, effects, id, "lost", at)
 }
 
 // ---- Capable devices: routing, waiting and waking ----
