@@ -132,6 +132,7 @@
     "bench:attribution-writer-memory": "npm run -s build --workspace @mako/protocol && node --expose-gc --import tsx scripts/bench-attribution-writer-memory.ts",
     "bench:mako-footprint": "npm run -s build --workspace @mako/protocol && tsx scripts/bench-mako-footprint.ts",
     "bench:watcher": "tsx scripts/bench-watcher.ts",
+    "bench:automations": "npm run -s build --workspace @mako/protocol && tsx scripts/bench-automations.ts",
     "bench:session-report": "tsx scripts/bench-session-report.ts",
     "bench:rail-scale": "node scripts/bench-rail-scale.mjs",
     "bench:rail-load": "tsx --tsconfig tsconfig.scripts.json scripts/bench-rail-load.ts",
