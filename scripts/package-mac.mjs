@@ -183,7 +183,18 @@ try {
   const makoCloud = cloudUrl ? new URL(cloudUrl).origin : undefined
   if (makoCloud) assert.match(makoCloud, /^https:\/\//, "MAKO_CLOUD_URL must be an https origin to bake into a package")
   else if (!args.includes("--dir")) console.warn("::warning::MAKO_CLOUD_URL is unset: this release can't sign in to the Mako cloud or send telemetry")
-  const configuration = { ...pkg.build, extraMetadata: { ...pkg.build.extraMetadata, makoBuild, ...(makoCloud && { makoCloud }) } }
+  // A locally signed Mac's computer-use driver ships alongside its app: the pinned version is put in place on this
+  // Mac now (built and signed only when it isn't there yet), and the app selects it on its first launch
+  // (`settleShippedDriver`). A Mac that can't build it still gets the update, with the driver it has.
+  let makoControlDriver
+  if (localIdentity) {
+    const { prepareShippedDriver } = await import("./lib/mac-control-driver.mjs")
+    makoControlDriver = await prepareShippedDriver({ project, identity: localIdentity }).catch((error) => {
+      console.warn(`[package] The computer-use driver wasn't prepared, so this build keeps the selected one: ${error instanceof Error ? error.message : error}`)
+      return undefined
+    })
+  }
+  const configuration = { ...pkg.build, extraMetadata: { ...pkg.build.extraMetadata, makoBuild, ...(makoCloud && { makoCloud }), ...(makoControlDriver && { makoControlDriver }) } }
   let buildConfig = configuration
   if (localIdentity) buildConfig = localMacConfig(configuration, localIdentity)
   else if (signing.kind === "developer-id") buildConfig = macReleaseConfig(configuration, signing.team)
