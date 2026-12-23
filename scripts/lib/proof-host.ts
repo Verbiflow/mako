@@ -1,10 +1,15 @@
-import { homedir } from "node:os"
-import { resolve } from "node:path"
+import { resolve, sep } from "node:path"
 import { z } from "zod"
-import { userRootFor } from "@mako/host/base/host-environment"
 import type { RuntimeValue } from "@mako/host/contracts/runtime"
 import { appDataFolder } from "@mako/host/transport/service"
 import { harnessStoreRoots } from "@mako/sessions"
+
+/** Whether `dataRoot` is in `appData`: the person's own Mako or one of its profiles. */
+function inApplicationData(dataRoot: string, appData: string): boolean {
+  const root = resolve(dataRoot)
+  const applications = resolve(appData)
+  return root === applications || root.startsWith(applications + sep)
+}
 
 /**
  * A proof drives a host of its own, never this Mac's own Mako nor one of its profiles: their Threads, sessions and
@@ -14,7 +19,7 @@ import { harnessStoreRoots } from "@mako/sessions"
  */
 export function proofDataRoot(dataRoot: string | undefined, what: string): string {
   if (!dataRoot) throw new Error(`${what} runs only on a host of its own: name its data root with --data-root, never this Mac's own Mako`)
-  if (userRootFor({ dataRoot, appData: appDataFolder(), home: homedir() }) !== resolve(dataRoot))
+  if (inApplicationData(dataRoot, appDataFolder()))
     throw new Error(`${what}: refused, ${dataRoot} is a profile of this Mac's own Mako, whose Threads and sessions are the person's; use a host of its own (a PackagedApp's profile)`)
   return dataRoot
 }

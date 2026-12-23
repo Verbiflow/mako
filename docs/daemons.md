@@ -286,7 +286,7 @@ and `test-local-build-source.ts` cover these.
 
 The sync reader keeps its own log at `~/.mako/logs/syncd.log`, with the
 user's shared state rather than in a profile's data root, because one reader
-serves every profile's host; Node's
+serves every host that shares it; Node's
 fatal-error reports go to `~/.mako/logs/syncd-reports` (newest five kept). It
 records its start (pid, role, build, socket, identity), each client, each
 backfill pass's process and how it ended, its memory when it moves 64 MB, what

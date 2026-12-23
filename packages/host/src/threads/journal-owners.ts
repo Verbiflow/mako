@@ -24,7 +24,7 @@ export const ENROLLMENT_MARGIN_MS = 10 * 60_000
  * - `before-enrollment`: started before this computer's current sign-in, when this host can't tell which account, if
  *   any, it was signed in to.
  * - `not-here`: it runs, ran or is moving elsewhere, isn't this device's first copy, or its journal isn't in this host's
- *   own folder: every profile on a computer shares the store, and another profile may be signed in to another account.
+ *   own folder: the installed app and `dev` share the store, and either may be signed in to another account.
  * - `merged`: its Session or Thread was merged into another, or isn't the local person's.
  * - `conflict`: something here ties it to another account: an owner or reservation of another account on its Session,
  *   its Thread, a child or the Thread it was opened from, a native record another Session or journal claims, or a

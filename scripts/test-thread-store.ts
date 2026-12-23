@@ -69,7 +69,15 @@ function identityAndVersion(): void {
   assert.deepEqual(readFileSync(path), before, "a refused store is not written")
 
   assert.equal(threadStorePath(userRootFor({ dataRoot: "/tmp/fixture", appData: "/Users/me/Library/Application Support", home: "/Users/me" })), "/tmp/fixture/threads.sqlite", "a fixture root keeps its own store")
-  assert.equal(threadStorePath(userRootFor({ dataRoot: "/Users/me/Library/Application Support/mako-dev", appData: "/Users/me/Library/Application Support", home: "/Users/me" })), "/Users/me/.mako/threads.sqlite", "every profile shares the per-user store")
+  // In the person's own home, only the Mako they keep shares the per-user store.
+  const mine = { appData: "/Users/me/Library/Application Support", home: "/Users/me", person: "/Users/me" }
+  assert.equal(threadStorePath(userRootFor({ ...mine, dataRoot: "/Users/me/Library/Application Support/mako-dev" })), "/Users/me/.mako/threads.sqlite", "the dev profile shares the per-user store")
+  assert.equal(threadStorePath(userRootFor({ ...mine, dataRoot: "/Users/me/Library/Application Support/Mako" })), "/Users/me/.mako/threads.sqlite", "so does the installed app")
+  assert.equal(threadStorePath(userRootFor({ ...mine, dataRoot: "/Users/me/Library/Application Support/mako-fixture-1a2b3c4d" })), "/Users/me/.mako/threads.sqlite", "and a fixture desk, which opens it read-only")
+  assert.equal(threadStorePath(userRootFor({ ...mine, dataRoot: "/Users/me/Library/Application Support/mako-sandbox-1a2b3c4d" })), "/Users/me/Library/Application Support/mako-sandbox-1a2b3c4d/threads.sqlite", "a sandbox desk keeps its own")
+  assert.equal(threadStorePath(userRootFor({ ...mine, dataRoot: "/Users/me/Library/Application Support/mako-review-proof/profile" })), "/Users/me/Library/Application Support/mako-review-proof/profile/threads.sqlite", "and so does a proof's profile")
+  // In a home a test or proof made, every profile is that stand-in person's.
+  assert.equal(threadStorePath(userRootFor({ ...mine, person: "/Users/someone", dataRoot: "/Users/me/Library/Application Support/mako-sync-proof/profile" })), "/Users/me/.mako/threads.sqlite", "a proof's home shares its own store")
 }
 
 function startedJournals(): void {
