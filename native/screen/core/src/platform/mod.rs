@@ -24,7 +24,6 @@ pub mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::{open_decoder, open_injector, open_stream};
 
-#[cfg(feature = "soft")]
 pub mod soft;
 
 pub mod synthetic;

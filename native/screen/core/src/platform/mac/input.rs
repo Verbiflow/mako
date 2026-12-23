@@ -6,6 +6,9 @@ use super::ffi::*;
 use crate::input::{key_of, InputEvent};
 use crate::platform::{Injector, Source};
 
+/// The wheel's units (120 a notch, as Windows counts) per pixel of a desk's wheel.
+const WHEEL_PER_PIXEL: f64 = 1.2;
+
 pub struct MacInjector {
     /// The captured display's place among all displays, in points: where a fraction of the picture lands.
     bounds: CGRect,
@@ -130,8 +133,10 @@ impl Injector for MacInjector {
                     Self::post(event);
                 }
                 InputEvent::Wheel { dx, dy } => {
-                    // A browser's positive delta scrolls down or right; CoreGraphics' scrolls up or left.
-                    Self::post(unsafe { CGEventCreateScrollWheelEvent2(std::ptr::null(), kCGScrollEventUnitPixel, 2, -*dy as i32, -*dx as i32, 0) });
+                    // A browser's positive delta scrolls down or right; CoreGraphics' scrolls up or left. The wheel comes
+                    // in Windows' units, 1.2 to a desk's pixel.
+                    let pixels = |units: i16| -(units as f64 / WHEEL_PER_PIXEL).round() as i32;
+                    Self::post(unsafe { CGEventCreateScrollWheelEvent2(std::ptr::null(), kCGScrollEventUnitPixel, 2, pixels(*dy), pixels(*dx), 0) });
                 }
                 InputEvent::Key { usage, down } => {
                     let Some(key) = key_of(*usage) else { continue };

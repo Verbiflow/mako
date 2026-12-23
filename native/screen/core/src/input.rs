@@ -15,7 +15,7 @@ pub enum InputEvent {
     /// A button, numbered as a browser numbers them: 0 left, 1 middle, 2 right, 3 back, 4 forward.
     Down { button: u8 },
     Up { button: u8 },
-    /// A wheel, in the browser's pixels (120 to a notch on Windows' scale is applied by the device).
+    /// A wheel, in Windows' units: 120 a notch, 1.2 a pixel of a desk's wheel. Positive scrolls down or right.
     Wheel { dx: i16, dy: i16 },
     /// A key by its HID usage (page 7).
     Key { usage: u16, down: bool },

@@ -9,13 +9,11 @@ publish.workspace = true
 [lib]
 name = "mako_screen"
 
-[features]
-# OpenH264 for a machine with no GPU encoder, built from source into the binary.
-soft = []
-
 [dependencies]
 chacha20poly1305 = { version = "0.10", default-features = false, features = ["alloc"] }
 getrandom = "0.2"
+# The CPU path where there's no GPU encoder, built from source into the binary.
+openh264 = { version = "0.9", default-features = false, features = ["source"] }
 hkdf = "0.12"
 reed-solomon-erasure = { version = "6", default-features = false, features = ["std"] }
 socket2 = "0.5"
@@ -25,3 +23,29 @@ x25519-dalek = { version = "2", default-features = false, features = ["static_se
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 block2 = "0.6"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.58", features = [
+  "Foundation",
+  "Graphics",
+  "Graphics_Capture",
+  "Graphics_DirectX",
+  "Graphics_DirectX_Direct3D11",
+  "Win32_Foundation",
+  "Win32_Graphics_Direct3D",
+  "Win32_Graphics_Direct3D11",
+  "Win32_Graphics_Dwm",
+  "Win32_Graphics_Dxgi",
+  "Win32_Graphics_Dxgi_Common",
+  "Win32_Graphics_Gdi",
+  "Win32_System_Performance",
+  "Win32_System_WinRT",
+  "Win32_System_WinRT_Direct3D11",
+  "Win32_System_WinRT_Graphics_Capture",
+  "Win32_UI_HiDpi",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+cc = "1"
