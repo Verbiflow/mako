@@ -1,6 +1,6 @@
 import { z } from "zod"
 import type { Json } from "./ids.js"
-import { nextCron, parseCron } from "./automations-cron.js"
+import { nextCron, parseCron, type CronSpec } from "./automations-cron.js"
 
 /**
  * An automation between a Mac and its Mako account: what a Mac registers, what the account fires and records, and what
@@ -131,14 +131,32 @@ export function waitGraceMs(periodMs: number | undefined): number {
   return DAY_MS
 }
 
+/**
+ * Periods already walked, by schedule, zone and first slot: the twelve slots after that one are fixed by it, so the
+ * period is too. A host asks for each automation's grace every tick, and the walk is twelve slots of zone arithmetic.
+ */
+const walked = new Map<string, number | undefined>()
+const PERIODS_KEPT = 1024
+
 /** The shortest gap between a schedule's next slots after `at`: how often it runs. Undefined for one that never fires. */
 export function cronPeriodMs(cron: string, timezone: string, at: number): number | undefined {
   const parsed = parseCron(cron)
   if (!parsed.ok) return undefined
+  const first = nextCron(parsed.spec, timezone, at)
+  if (first === undefined) return undefined
+  const key = `${cron}\0${timezone}\0${first}`
+  if (walked.has(key)) return walked.get(key)
+  const period = periodFrom(parsed.spec, timezone, first)
+  if (walked.size >= PERIODS_KEPT) walked.clear()
+  walked.set(key, period)
+  return period
+}
+
+function periodFrom(spec: CronSpec, timezone: string, first: number): number | undefined {
   let shortest: number | undefined
-  let previous = nextCron(parsed.spec, timezone, at)
+  let previous: number | undefined = first
   for (let index = 0; index < 12 && previous !== undefined; index++) {
-    const next = nextCron(parsed.spec, timezone, previous)
+    const next = nextCron(spec, timezone, previous)
     if (next === undefined) break
     shortest = shortest === undefined ? next - previous : Math.min(shortest, next - previous)
     previous = next
