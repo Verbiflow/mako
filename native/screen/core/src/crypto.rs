@@ -53,12 +53,22 @@ impl KeyPair {
 #[derive(Debug, PartialEq, Eq)]
 pub struct WeakKey;
 
-/// One end's keys for a view: it seals what it sends and opens what the other end sent.
+/// One end's keys for a view: it seals what it sends and opens what the other end sent. The halves split apart, so
+/// the thread that sends and the one that receives each own one.
 pub struct Keys {
-    send: ChaCha20Poly1305,
-    receive: ChaCha20Poly1305,
+    pub sealer: Sealer,
+    pub opener: Opener,
+}
+
+pub struct Sealer {
+    key: ChaCha20Poly1305,
     direction: u8,
     counter: u64,
+}
+
+pub struct Opener {
+    key: ChaCha20Poly1305,
+    direction: u8,
     replay: Replay,
 }
 
@@ -83,8 +93,20 @@ impl Keys {
             Role::Device => (to_viewer, to_device),
             Role::Viewer => (to_device, to_viewer),
         };
-        Ok(Keys { send, receive, direction: role.direction(), counter: 0, replay: Replay::default() })
+        let direction = role.direction();
+        Ok(Keys { sealer: Sealer { key: send, direction, counter: 0 }, opener: Opener { key: receive, direction, replay: Replay::default() } })
     }
+
+    pub fn seal(&mut self, plaintext: &[u8], out: &mut Vec<u8>) {
+        self.sealer.seal(plaintext, out)
+    }
+
+    pub fn open<'a>(&mut self, datagram: &'a mut [u8]) -> Option<&'a [u8]> {
+        self.opener.open(datagram)
+    }
+}
+
+impl Sealer {
 
     /// `plaintext` sealed into `out`, replacing what it held.
     pub fn seal(&mut self, plaintext: &[u8], out: &mut Vec<u8>) {
@@ -94,9 +116,12 @@ impl Keys {
         out.extend_from_slice(&self.counter.to_be_bytes());
         out.extend_from_slice(plaintext);
         let (header, body) = out.split_at_mut(HEADER);
-        let tag = self.send.encrypt_in_place_detached(Nonce::from_slice(header), header, body).expect("a datagram is far below the limit");
+        let tag = self.key.encrypt_in_place_detached(Nonce::from_slice(header), header, body).expect("a datagram is far below the limit");
         out.extend_from_slice(&tag);
     }
+}
+
+impl Opener {
 
     /// The plaintext of a datagram the other end sealed, in place: none if it isn't theirs, was changed, or came before.
     pub fn open<'a>(&mut self, datagram: &'a mut [u8]) -> Option<&'a [u8]> {
@@ -109,7 +134,7 @@ impl Keys {
         }
         let (header, rest) = datagram.split_at_mut(HEADER);
         let (body, tag) = rest.split_at_mut(rest.len() - TAG);
-        self.receive.decrypt_in_place_detached(Nonce::from_slice(header), header, body, Tag::from_slice(tag)).ok()?;
+        self.key.decrypt_in_place_detached(Nonce::from_slice(header), header, body, Tag::from_slice(tag)).ok()?;
         self.replay.mark(counter);
         Some(body)
     }

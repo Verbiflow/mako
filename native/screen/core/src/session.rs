@@ -16,6 +16,8 @@ use crate::input::InputEvent;
 use crate::wire::{Config, Message, Nack, Stats, FLAG_KEY};
 
 const MS: u64 = 1_000;
+/// A frame still incomplete this long after its first shard is dropped, however its shards trickle in.
+const MAX_AGE: u64 = 300 * MS;
 
 /// A frame the viewer can decode, with when each stage ended on the viewer's clock.
 #[derive(Debug, Clone)]
@@ -356,7 +358,7 @@ impl ViewerSession {
         self.clock.rtt_or(20 * MS)
     }
 
-    /// How long a frame may wait for its missing shards before it's dropped: two round trips and a little, so one
+    /// How long a frame may wait once its shards stop coming before it's dropped: two round trips and a little, so one
     /// ask can be answered, within bounds that keep a lossy route from holding the picture.
     fn deadline(&self) -> u64 {
         (self.rtt() * 2 + 6 * MS).clamp(10 * MS, 80 * MS)
@@ -456,13 +458,15 @@ impl ViewerSession {
                     });
                 }
                 waiting => {
-                    // The next frame isn't whole. Drop it once it's past its deadline and something newer has come.
+                    // The next frame isn't whole. Drop it once its shards stopped coming for longer than the deadline (a
+                    // big key frame takes a while to arrive, and that's no reason to drop it), or it's far too old.
                     let Some((newest, newest_at)) = self.newest else { return };
                     if waiting.is_none() && !wrapping_lt(self.next, newest) {
                         break;
                     }
-                    let since = waiting.map_or(newest_at, |a| a.first_at);
-                    if now.saturating_sub(since) < self.deadline() {
+                    let quiet = now.saturating_sub(waiting.map_or(newest_at, |a| a.last_at));
+                    let age = now.saturating_sub(waiting.map_or(newest_at, |a| a.first_at));
+                    if quiet < self.deadline() && age < MAX_AGE {
                         break;
                     }
                     self.frames.remove(&self.next);
@@ -498,7 +502,7 @@ impl ViewerSession {
                 Some(assembly) if !assembly.complete() => {
                     let stalled = now.saturating_sub(assembly.last_at) >= quiet;
                     let again = assembly.asked == 0 || now.saturating_sub(assembly.asked_at) > rtt + 2 * MS;
-                    let in_time = now.saturating_sub(assembly.first_at) + rtt < deadline;
+                    let in_time = now.saturating_sub(assembly.last_at) + rtt < deadline;
                     if stalled && again && in_time && assembly.asked < 3 {
                         assembly.asked += 1;
                         assembly.asked_at = now;

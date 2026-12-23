@@ -156,12 +156,20 @@ fn light_loss_is_repaired_without_dropping_frames() {
 }
 
 #[test]
-fn heavy_loss_drops_frames_and_recovers_with_key_frames() {
+fn eight_percent_loss_is_still_repaired_in_time() {
     let run = run(5, 10, 4, 0.08, 0);
+    assert_in_order(&run.shown);
+    let shown = run.shown.len() as f64 / run.sent_frames as f64;
+    assert!(shown > 0.95, "{:.3} shown", shown);
+}
+
+#[test]
+fn heavy_loss_drops_frames_and_recovers_with_key_frames() {
+    let run = run(5, 10, 4, 0.25, 0);
     assert_in_order(&run.shown);
     assert!(run.viewer.dropped > 0);
     assert!(run.keys_encoded > 1, "a key frame was asked for");
-    assert!(run.shown.len() as f64 / run.sent_frames as f64 > 0.5, "{} of {}", run.shown.len(), run.sent_frames);
+    assert!(run.shown.len() as f64 / run.sent_frames as f64 > 0.3, "{} of {}", run.shown.len(), run.sent_frames);
     // After a drop, the next frame shown is a key frame: nothing is drawn from a broken reference.
     let ids: Vec<u32> = run.shown.iter().map(|f| f.id).collect();
     for (i, pair) in ids.windows(2).enumerate() {
@@ -213,3 +221,4 @@ fn a_key_request_while_one_is_on_its_way_encodes_nothing_more() {
     let (_, events) = device.receive(Message::KeyRequest, 101 * MS);
     assert!(events.is_empty(), "already asked");
 }
+

@@ -9,5 +9,6 @@ pub mod clock;
 pub mod crypto;
 pub mod fec;
 pub mod input;
+pub mod net;
 pub mod session;
 pub mod wire;
