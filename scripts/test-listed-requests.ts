@@ -6,7 +6,7 @@ import { auditSnapshot, auditId } from "./performance-audit-fixtures"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import type { LiveHistoryRead } from "@mako/host/contracts/live-history"
 import type { LiveRequest } from "@mako/host/contracts/live-conversations"
-import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
+import { PrincipalIdSchema, ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 
 /**
  * A conversation the window only lists keeps its requests' states but not their words. Unloading one let its transcript
@@ -51,8 +51,9 @@ const APEX_REQUESTS = 2_000
 const THREADS = 11
 const THREAD_REQUESTS = 150
 const apex = conversation(0, APEX_REQUESTS, (id, at) => ({ id, text: words(id, 1_000), attachments: [], status: "completed", createdAt: at, digest: news(id) }))
+const person = { kind: "person", principal: PrincipalIdSchema.parse("00000000-0000-4000-8000-000000000001") } as const
 const threads = Array.from({ length: THREADS }, (_, index) => conversation(index + 1, THREAD_REQUESTS, (id, at) => ({
-  id, text: words(id, 3_500), attachments: [], createdAt: at, actor: { kind: "person" },
+  id, text: words(id, 3_500), attachments: [], createdAt: at, actor: person,
   status: at === 10 ? "failed" : at === THREAD_REQUESTS - 1 ? "queued" : "completed",
 })))
 const shown = conversation(99, 3, (id, at) => ({ id, text: words(id, 3_500), attachments: [], status: "completed", createdAt: at }))

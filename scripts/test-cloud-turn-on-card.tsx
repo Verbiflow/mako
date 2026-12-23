@@ -100,7 +100,12 @@ const SCENES = {
   },
 } satisfies Record<string, CloudTurnOn>
 
-const text = (html: string) => unescapeMarkup(dropTags(html.replace(/<\/(p|h3|button|dt|dd|span)>/g, "\n"))).replace(/[ \t]+/g, " ").replace(/\n[ \n]*/g, "\n").trim()
+/** What the card says, without the copy of a working line's words its sweep's crest shows (`Shimmer`, aria-hidden). */
+const text = (html: string) =>
+  unescapeMarkup(dropTags(html.replace(/<span aria-hidden="true" class="shimmer-crest">[^]*?<\/span><\/span>/g, "").replace(/<\/(p|h3|button|dt|dd|span)>/g, "\n")))
+    .replace(/[ \t]+/g, " ")
+    .replace(/\n[ \n]*/g, "\n")
+    .trim()
 const draw = (turnOn: CloudTurnOn | undefined, node: "card" | "rail" | "details" = "card") => {
   cloudTurnOnStore.set({ turnOn })
   return renderToStaticMarkup(<TooltipProvider>{node === "card" ? <TurnOnCard /> : node === "rail" ? <TurnOnRailLine /> : <TurnOnDetails turnOn={turnOn!} />}</TooltipProvider>)
