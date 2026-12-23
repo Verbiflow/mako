@@ -60,6 +60,15 @@ const REST_EVERY_MS = 60_000
  * copy five minutes behind.
  */
 const MS_PER_MIB = 100
+/**
+ * The share of a core every copy at work takes together, at the most: each Session's next copy waits its last copy's
+ * time, times the Sessions at work, over this share. A copy of a Fin's transcript costs its whole decode, about 4.6 ms a
+ * MiB, not the 0.7 ms its write does: its harness writes one long turn, and a decode starts again only where a turn
+ * begins. Paced by size alone, each Session at work took a twentieth of a core, and ten Fins at work kept the sync
+ * daemon at 46% of a core and reading 11 MB/s. A copy is what another device reads while this one is off; one that's
+ * online is read live, so a busy copy a few seconds further behind is never what a reader sees.
+ */
+const COPIES_SHARE = 0.05
 /** The least a wake for a Session's turn waits, so turns due together are one look. */
 const WAKE_LEAST_MS = 100
 /**
@@ -125,7 +134,8 @@ export async function readCopyHeader(file: string): Promise<CopyHeader | null> {
   }
 }
 
-type Copied = { stamp: string; at: number; bytes: number }
+/** A copy as last written: its stamp and time, its size, and how long writing it took, when this process wrote it. */
+type Copied = { stamp: string; at: number; bytes: number; workMs?: number }
 type Wanted = SyncScope["sessions"][number]
 const keyOf = (session: { harness: string; nativeId: string }) => `${session.harness}\n${session.nativeId}`
 
@@ -405,6 +415,7 @@ export class ReadingCopies {
     // The pushes of the copies at work this look wrote. One at rest is written once they've ended: the uploads run two
     // pushes at once, and a small copy at rest pushed beside a large one at work reached the account first.
     const atWork: Promise<void>[] = []
+    const busy = Math.max(1, scope.sessions.reduce((count, session) => count + (session.busy ? 1 : 0), 0))
     for (const session of only ?? scope.sessions) {
       if (this.#stopped || !this.#uploads || this.#scope !== scope) return
       const key = keyOf(session)
@@ -417,8 +428,13 @@ export class ReadingCopies {
       if (copied?.stamp === stamp) continue
       const now = this.#now()
       // One at work, or worked in today, goes again within seconds of a change: a turn that just ended is the one another
-      // device opens next. Older ones changing again wait a minute. A large one, either way, as its size allows.
-      const every = Math.max(session.busy || session.tier === "day" ? BUSY_EVERY_MS : REST_EVERY_MS, ((copied?.bytes ?? 0) / (1024 * 1024)) * MS_PER_MIB)
+      // device opens next. Older ones changing again wait a minute. A large one, either way, as its size allows, and every
+      // one at work as their copies' time allows together (`COPIES_SHARE`).
+      const every = Math.max(
+        session.busy || session.tier === "day" ? BUSY_EVERY_MS : REST_EVERY_MS,
+        ((copied?.bytes ?? 0) / (1024 * 1024)) * MS_PER_MIB,
+        session.busy ? ((copied?.workMs ?? 0) * busy) / COPIES_SHARE : 0
+      )
       if (copied && now - copied.at < every) {
         // Changed before its turn: it goes once its turn comes, not at the next look over the scope.
         this.#waiting.set(key, copied.at + every)
@@ -491,13 +507,14 @@ export class ReadingCopies {
       (signal ? signal.aborted : uploads.wanted(key)?.path !== session.path)
     while (this.#drawing.has(key)) await this.#drawing.get(key)
     if (stopped() || this.#copied.get(key)?.stamp === stamp) return
+    const began = this.#now()
     const draw = async () => {
       await mkdir(dirname(file), { recursive: true })
       if (stopped()) return
       const served = await this.#views.view(session.path)
       if (!served) return
       try {
-        if (!stopped()) await this.#write(session, key, file, stamp, served, stopped)
+        if (!stopped()) await this.#write(session, key, file, stamp, served, stopped, began)
       } finally {
         served.release?.()
       }
@@ -508,7 +525,7 @@ export class ReadingCopies {
     if (!signal && !stopped() && this.#copied.get(key)?.stamp === stamp) uploads?.look()
   }
 
-  async #write(session: Pick<Wanted, "harness" | "nativeId">, key: string, file: string, stamp: string, { view, ref }: CopySource, stopped: () => boolean): Promise<void> {
+  async #write(session: Pick<Wanted, "harness" | "nativeId">, key: string, file: string, stamp: string, { view, ref }: CopySource, stopped: () => boolean, began: number): Promise<void> {
     if (ref.harness !== session.harness || ref.nativeId !== session.nativeId || ref.archived || ref.nativeArchived || ref.copyOnly) return
     const header: CopyHeader = { copy: COPY_FORMAT, harness: session.harness, nativeId: session.nativeId, translator: view.translator, total: view.total, stamp, at: this.#now() }
     if (ref.title) header.title = ref.title
@@ -552,7 +569,8 @@ export class ReadingCopies {
     if (stopped()) return
     await this.#open().capture({ harness: session.harness, nativeId: session.nativeId, home: root, records: { roots: [{ name: "copy", path: root }], files: [file], databases: [] }, ...rewritten && { rewritten } })
     await rm(uncaptured, { force: true })
-    this.#copied.set(key, { stamp, at: header.at, bytes: written.bytes })
+    // The whole copy's time, its view's decode first: what the Session's next copy waits by (`COPIES_SHARE`).
+    this.#copied.set(key, { stamp, at: header.at, bytes: written.bytes, workMs: Math.max(0, this.#now() - began) })
   }
 }
 
