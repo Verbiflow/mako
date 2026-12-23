@@ -537,7 +537,7 @@ export const STEPS = [
   // Who cloud commits and pull requests are authored as: the words on every form, the App's fallback line, a save read back however it went.
   [1, "esbuild scripts/test-commit-authorship.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-commit-authorship.mjs --log-level=warning && node node_modules/.tmp/test-commit-authorship.mjs"],
   // Settings › Models' cloud spend a day: $20 by default, dollars as typed, what's kept, the preference sent in cents.
-  [1, "esbuild scripts/test-cloud-spend.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-cloud-spend.mjs --log-level=warning && node node_modules/.tmp/test-cloud-spend.mjs"],
+  [1, "esbuild scripts/test-cloud-spend.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --splitting --outdir=node_modules/.tmp/test-cloud-spend --out-extension:.js=.mjs --log-level=warning && node node_modules/.tmp/test-cloud-spend/test-cloud-spend.mjs"],
   // Settings › Accounts: one list, a harness installed from its row or the composer's line through to its sign-in, a key refused in place, Antigravity's kinds.
   [2, "tsx --tsconfig tsconfig.app.json scripts/test-agent-settings.tsx"],
   // Settings › Accounts: each account row's one end, the header's state, Set up all's steps, ↑↓ and Return, a key's models before it's kept, the web's rows.
@@ -549,7 +549,7 @@ export const STEPS = [
   // Browser use and Computer use: the extension's browsers, a choice that connects nothing, setup, on and off, a Linux desktop's asks.
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-browser-settings.tsx"],
   // A project's page and app in Settings › Projects & Git: Hidden, its base branch, Change with an agent, its palette commands.
-  [2, "esbuild scripts/test-project-settings-page.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-project-settings-page.mjs --log-level=warning && node node_modules/.tmp/test-project-settings-page.mjs"],
+  [2, "esbuild scripts/test-project-settings-page.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --splitting --outdir=node_modules/.tmp/test-project-settings-page --out-extension:.js=.mjs --log-level=warning && node node_modules/.tmp/test-project-settings-page/test-project-settings-page.mjs"],
   // A project's environment variables: names and scopes, never a value; Add, Replace's quiet word, Delete asked once, this Mac.
   [2, "esbuild scripts/test-project-variables-part.tsx --bundle --platform=node --format=esm --packages=external --jsx=automatic --tsconfig=tsconfig.app.json --outfile=node_modules/.tmp/test-project-variables-part.mjs --log-level=warning && node node_modules/.tmp/test-project-variables-part.mjs"],
   // The quit and install sheet: what it says, what each choice asks the host, handing off to the cloud; Build and Retry.
