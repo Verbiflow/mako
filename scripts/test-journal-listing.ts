@@ -1,16 +1,21 @@
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { setTimeout as delay } from "node:timers/promises"
+import { deserialize, serialize } from "node:v8"
+import { z } from "zod"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { LiveJournal } from "@mako/host/conversations/live-journal"
 import { listJournals } from "@mako/host/conversations/live-records"
 import { listJournalsAhead } from "@mako/host/conversations/load"
+import { journalStamp } from "@mako/host/conversations/journal-files"
 
 /**
  * A host starting lists every saved journal on worker threads while it loads its modules (`listJournalsAhead`): the
  * same listing the conversations read on the host's own thread (`listJournals`), a journal that can't be read said as
- * one, and whatever the listers left out read there.
+ * one, and whatever the listers left out read there. Kept between starts, a journal whose files haven't changed is taken
+ * from the last start's listing without being opened; one written since, or a listing another build kept, is read again.
  */
 const root = mkdtempSync(join(tmpdir(), "mako-journal-listing-"))
 const journals = join(root, "conversations")
@@ -46,7 +51,42 @@ try {
   const partial = new Map([...ahead].filter(([key]) => key !== id(7)))
   const completed = await listJournals(journals, partial)
   assert.deepEqual(new Map([...completed].sort()), new Map([...onLoop].sort()))
-  console.log(`journal listing: ${ahead.size} journals listed on worker threads as the host's thread lists them, one left out read there`)
+
+  // Kept: the first start lists every journal and keeps what it read; the next takes the same listings from the file.
+  const kept = { file: join(root, "journal-listings.v8"), build: "build-1" }
+  assert.deepEqual(new Map([...await listJournalsAhead(journals, kept)].sort()), new Map([...ahead].sort()), "a start with nothing kept lists every journal")
+  // A start keeps its listings after it answers: staged beside the file, then put in its place.
+  const settled = async () => {
+    for (let tries = 0; (!existsSync(kept.file) || existsSync(`${kept.file}.${process.pid}`)) && tries < 500; tries += 1) await delay(10)
+    await delay(20)
+  }
+  // A listing no journal holds, planted as the kept one of id(2).
+  const planted = { found: { planted: true } }
+  const plant = async () => {
+    await settled()
+    writeFileSync(kept.file, serialize({ build: "build-1", journals: [[id(2), journalStamp(journals, id(2)), planted]] }))
+  }
+  const keptFile = async () => {
+    await settled()
+    return z.object({ build: z.string(), journals: z.array(z.tuple([z.string(), z.string(), z.unknown()])) }).parse(deserialize(readFileSync(kept.file)))
+  }
+  const first = await keptFile()
+  assert.equal(first.journals.length, 90, "every journal read is kept, and the one that couldn't be read isn't")
+  assert.deepEqual(new Map([...await listJournalsAhead(journals, kept)].sort()), new Map([...onLoop].sort()), "kept listings are taken as they were read, undefined keys included")
+
+  // A kept listing is taken without opening its journal: one planted for an unchanged journal is what's listed.
+  await plant()
+  assert.deepEqual((await listJournalsAhead(journals, kept)).get(id(2)), planted, "an unchanged journal's kept listing is taken")
+  await plant()
+  assert.notDeepEqual((await listJournalsAhead(journals, { ...kept, build: "build-2" })).get(id(2)), planted, "another build's listings are never taken")
+  await plant()
+  const written = new LiveJournal(journals, id(2))
+  written.commit({ ...snapshotOf(id(2), 2), revision: 2, session: { ...snapshotOf(id(2), 2).session, title: "Renamed" } })
+  await written.close()
+  const relisted = (await listJournalsAhead(journals, kept)).get(id(2))
+  assert.ok(relisted && "found" in relisted && relisted.found?.session.title === "Renamed", "a journal written since is read again")
+  await settled()
+  console.log(`journal listing: ${ahead.size} journals listed on worker threads as the host's thread lists them, one left out read there; kept listings taken for unchanged journals of the same build only`)
 } finally {
   rmSync(root, { recursive: true, force: true })
 }
