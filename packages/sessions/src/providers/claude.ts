@@ -166,8 +166,24 @@ type ClaudeToolBlock = DecodedBlock & { type: "tool" }
 
 type ClaudeTranslator = RecordTranslator
 
-/** What a transcript's translator knew before a turn's prompt line (`TurnPoint.state`). */
-const ClaudeTurnStateSchema = z.lazy(() => z.object({ latest: z.string().optional(), started: z.boolean(), running: z.boolean() }))
+/**
+ * What a transcript's translator knew before a line a decode can start again from (`TurnPoint.state`): a turn's
+ * prompt, or a reply's first line once every call before it has its result. A Fin's transcript is one long turn, so
+ * the second kind is what lets a decode of one continue from near its end. Besides what the translator goes on from
+ * (`latest`, `started`, `running`, `opener`, `cwd`), what lines after it could still reach back to: the reply
+ * entry then being written (`reply`), the API message its lines came under (`message`), and the requests a
+ * fallback marker waits on (`fallbacks`). A line that reaches one asks for a whole read.
+ */
+const ClaudeTurnStateSchema = z.lazy(() => z.object({
+  latest: z.string().optional(),
+  started: z.boolean(),
+  running: z.boolean(),
+  opener: z.string().optional(),
+  cwd: z.string().optional(),
+  reply: z.string().optional(),
+  message: z.string().optional(),
+  fallbacks: z.array(z.string()).optional(),
+}))
 
 /**
  * Text a user line starts with when the harness, not the user, wrote it; and
@@ -731,8 +747,14 @@ export class ClaudeProvider implements SessionProvider {
 function translator(outputs: KeptOutputs | undefined, sidechain = false, after?: string, state?: TurnState): ClaudeTranslator {
   const sink = new EntrySink(after)
   const carried = state === undefined ? undefined : ClaudeTurnStateSchema.safeParse(state).data
-  let assistant: AssistantEntry | null = null
+  /**
+   * The reply being written where this decode began, which a line after it can still add to: it stands for that
+   * entry, held by the decode before, so a line that would add to it asks for a whole read instead.
+   */
+  const inherited: AssistantEntry | null = carried?.reply === undefined ? null : { kind: "assistant", id: carried.reply, blocks: [] }
+  let assistant: AssistantEntry | null = inherited
   const projection = new ClaudeProjection()
+  projection.at(carried?.cwd)
   /** Calls waiting on their result: the decoded call, and the saved block and entry its result completes. */
   const tools = new Map<string, { live: Extract<Entry, { type: "tool" }>; block: ClaudeToolBlock; entry: AssistantEntry }>()
   let started = carried?.started ?? false
@@ -741,8 +763,11 @@ function translator(outputs: KeptOutputs | undefined, sidechain = false, after?:
   let startedBefore = started
   let runningBefore = false
   let latestBefore: string | undefined
+  let openerBefore: string | undefined
   /** The prompt that opened the running turn; a prompt Claude folds into the turn steers it. */
-  let opener: string | undefined
+  let opener: string | undefined = carried?.opener
+  /** The API message the latest reply line came under: its lines share a usage reading and number their blocks. */
+  let replied: string | undefined = carried?.message
   /**
    * Claude's last reply asked for a tool, so its turn runs on: Claude Code
    * 2.1.283 saves a message steered in then as a plain prompt after the
@@ -755,6 +780,8 @@ function translator(outputs: KeptOutputs | undefined, sidechain = false, after?:
   let command: { entry: EventEntry; name: string } | null = null
   /** Fallback markers by API request: the reply's `fallback` block and Claude's notice after it are one change. */
   const fallbacks = new Map<string, EventEntry>()
+  /** Requests whose fallback marker the decode before this one began holds. */
+  const heldFallbacks = new Set(carried?.fallbacks)
   /**
    * The entry carrying each API call's usage. Every line of a reply repeats
    * it, the later ones with more output streamed, so one entry holds the
@@ -766,6 +793,21 @@ function translator(outputs: KeptOutputs | undefined, sidechain = false, after?:
   /** The newest message read, and where the entries after each message began: what a rewind to it cuts back to. */
   let latest: string | undefined = carried?.latest
   const followedAt = new Map<string, number>()
+
+  /** The line being read begins where a decode can start again, knowing what the translator knew before it. */
+  const resumable = (): void => {
+    const waiting = [...heldFallbacks, ...fallbacks.keys()]
+    sink.turn({
+      ...latestBefore !== undefined && { latest: latestBefore },
+      started: startedBefore,
+      running: runningBefore,
+      ...openerBefore !== undefined && { opener: openerBefore },
+      ...projection.folder !== undefined && { cwd: projection.folder },
+      ...assistant?.id !== undefined && { reply: assistant.id },
+      ...replied !== undefined && { message: replied },
+      ...waiting.length > 0 && { fallbacks: waiting },
+    })
+  }
 
   const mark = (
     marker: TranscriptEvent,
@@ -828,6 +870,7 @@ function translator(outputs: KeptOutputs | undefined, sidechain = false, after?:
         const earlier = line.requestId
           ? fallbacks.get(line.requestId)
           : undefined
+        if (!earlier && line.requestId && heldFallbacks.has(line.requestId)) needsReset = true
         if (earlier) {
           Object.assign(earlier, marker)
           sink.edited(earlier)
@@ -956,6 +999,7 @@ function translator(outputs: KeptOutputs | undefined, sidechain = false, after?:
     startedBefore = started
     runningBefore = running
     latestBefore = latest
+    openerBefore = opener
     const line = parseClaudeLine(raw)
     if (!line) {
       const record = parseLine(raw)
@@ -1067,7 +1111,8 @@ function translator(outputs: KeptOutputs | undefined, sidechain = false, after?:
       }
       opener = line.uuid
       fallbacks.clear()
-      sink.turn({ ...latestBefore !== undefined && { latest: latestBefore }, started: startedBefore, running: runningBefore })
+      heldFallbacks.clear()
+      resumable()
       sink.push({
         kind: "user",
         id: line.uuid,
@@ -1079,9 +1124,15 @@ function translator(outputs: KeptOutputs | undefined, sidechain = false, after?:
     }
 
     if (line.type !== "assistant") return
+    const message = line.message
+    const reply = message?.id
+    // A new API message once every call before it has its result: nothing written before this line changes after it.
+    if (started && line.uuid && reply !== undefined && reply !== replied && !tools.size && !compaction && !command) resumable()
+    // A line of the API message the decode before this one was in when it began: its blocks and usage are that message's.
+    if (reply !== undefined && reply === carried?.message) needsReset = true
+    if (reply !== undefined) replied = reply
     if (!started) needsReset = true
     started = true
-    const message = line.message
     if (line.isAbortedMidStream || line.apiError !== undefined) running = false
     else if (message?.stopReason) running = message.stopReason === "tool_use"
     const saved = savedMessage(line, unread(screenedBlocks("assistant", line.saved?.["content"])))
@@ -1115,7 +1166,8 @@ function translator(outputs: KeptOutputs | undefined, sidechain = false, after?:
         blocks: [],
       }
       sink.push(assistant)
-    } else sink.edited(assistant)
+    } else if (assistant === inherited) needsReset = true
+    else sink.edited(assistant)
     const turn: AssistantEntry = assistant
     for (const block of blocks) {
       switch (block.type) {
