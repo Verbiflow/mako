@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { createHash, randomUUID } from "node:crypto"
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync } from "node:fs"
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -73,7 +73,11 @@ async function hostOn(name, profile, extra = {}) {
   }
 }
 
-/** Every file under `folder`, by its path, with a digest of its bytes. */
+/**
+ * Every entry under `folder`, by its path: a file with a digest of its bytes, a link with its target, anything else by
+ * its kind. The socket the dev host's shared catalog reader listens on (`catalogs/<key>/reader.sock`) can't be read,
+ * but one added or removed still counts as a change.
+ */
 function contents(folder) {
   const found = new Map()
   const walk = (path, relative) => {
@@ -83,7 +87,8 @@ function contents(folder) {
       if (entry.isDirectory()) {
         found.set(`${named}/`, "folder")
         walk(inner, named)
-      } else found.set(named, createHash("sha256").update(readFileSync(inner)).digest("hex"))
+      } else if (entry.isFile()) found.set(named, createHash("sha256").update(readFileSync(inner)).digest("hex"))
+      else found.set(named, entry.isSymbolicLink() ? `link to ${readlinkSync(inner)}` : entry.isSocket() ? "socket" : "other")
     }
   }
   walk(folder, "")
