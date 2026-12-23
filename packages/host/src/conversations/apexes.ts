@@ -187,6 +187,12 @@ const MailOutSchema = z.lazy(() => z.object({
   admitted: z.object({ at: z.number(), owner: z.lazy(() => ApexMailHeldSchema).optional() }).optional(),
 }))
 
+/** The mail this host's Apexes sent through the account, as each Apex's Between Apexes list reads it (`accountMail`). */
+interface AccountMail {
+  out: readonly { id: string; at: number; record: z.infer<typeof MailOutSchema> | undefined }[]
+  sent: readonly { id: string; at: number; record: z.infer<typeof MailOutSchema> | undefined }[]
+}
+
 /** The account's other devices as the briefing last read them, and whether it's reading them again. */
 interface KnownDevices {
   at: number
@@ -283,6 +289,22 @@ export class Apexes {
   list(): ApexEntry[] {
     const store = this.store()
     if (!store) return []
+    // The account's mail is one table for every Apex: read once a list, not once an Apex.
+    const mail = this.accountMail(store)
+    return store.apexes().flatMap((profile) => {
+      const entry = this.entryOf(profile, mail)
+      return entry ? [entry] : []
+    })
+  }
+
+  /**
+   * Every deliberate Apex here as `list` says it, without the health its rail row counts: for the router, belonging,
+   * an Apex's briefing and lookups by name, which never read it. Health is most of a list's cost: at 30 Apexes with a
+   * week of messages, 20 ms of the 22 a list took.
+   */
+  entries(): ApexEntry[] {
+    const store = this.store()
+    if (!store) return []
     return store.apexes().flatMap((profile) => {
       const entry = this.entryOf(profile)
       return entry ? [entry] : []
@@ -313,13 +335,14 @@ export class Apexes {
     return { name: title || (edge ? `fin:${edge.name}` : "this Thread"), led: true }
   }
 
-  private entryOf(profile: ApexProfile): ApexEntry | undefined {
+  /** `mail`: the account's mail as `accountMail` read it, for its health; none reads no health. */
+  private entryOf(profile: ApexProfile, mail?: AccountMail): ApexEntry | undefined {
     const store = this.store()
     if (!store || !store.thread(ThreadIdSchema.parse(profile.thread))) return undefined
     const conversation = this.deps.agents()?.conversationFor(profile.thread)
     const session = conversation ? this.deps.live.session(conversation) : undefined
     const folder = this.folderOf(conversation)
-    const health = conversation ? this.healthOf(profile.thread, conversation) : undefined
+    const health = conversation && mail ? this.healthOf(profile.thread, conversation, mail) : undefined
     return {
       ...profile,
       ...describedAs(apexDescription(profile)),
@@ -335,11 +358,11 @@ export class Apexes {
    * What an Apex holds and owes, and its queue (`ApexHealth`): messages from other Apexes still queued for its next
    * turn, asks and handoffs it took and hasn't answered, and its Fins waiting for room. Undefined while all are 0.
    */
-  private healthOf(thread: string, conversation: string): ApexHealth | undefined {
+  private healthOf(thread: string, conversation: string, mail: AccountMail): ApexHealth | undefined {
     const queuedHere = new Set((this.deps.live.held(conversation)?.requests ?? []).flatMap((asked) => ("status" in asked && (asked.status === "queued" || asked.status === "held") ? [asked.id] : [])))
     let waiting = 0
     let owes = 0
-    for (const row of this.between(thread)) {
+    for (const row of this.between(thread, mail)) {
       if (row.way !== "in" || row.state === "answered" || (row.kind !== "ask" && row.kind !== "handoff")) continue
       if (queuedHere.has(row.key)) waiting += 1
       else if (row.state === "owed") owes += 1
@@ -350,10 +373,12 @@ export class Apexes {
 
   /** The person's Apexes again, to every window, when what one holds, owes or queues changed: its rail row counts it. */
   healthMoved(): void {
-    const said = JSON.stringify(this.list().map((apex) => [apex.thread, apex.health]))
+    const apexes = this.list()
+    const said = JSON.stringify(apexes.map((apex) => [apex.thread, apex.health]))
     if (said === this.healthSaid) return
     this.healthSaid = said
-    this.changed()
+    // The list just read is the one every window hears: read again, it was a second pass over every Apex's messages.
+    this.deps.emit({ type: "apexes", apexes })
   }
 
   /**
@@ -512,13 +537,25 @@ export class Apexes {
    * The messages between this Apex and the others in the last week, newest first (`BetweenRow`): what it was sent and
    * sent, here or through the account, and the mail the account hasn't taken yet, which waits as held.
    */
-  between(thread: string): BetweenRow[] {
+  between(thread: string, mail?: AccountMail): BetweenRow[] {
     const store = this.store()
     if (!store) return []
     const now = this.now()
+    const { out: outbox, sent: admittedMail } = mail ?? this.accountMail(store)
+    // A week of messages names a few peers: each peer's profile, title and conversation read once, not once a message.
+    const conversations = new Map<string, string | undefined>()
+    const conversationOf = (other: string) => {
+      if (!conversations.has(other)) conversations.set(other, this.deps.agents()?.conversationFor(other))
+      return conversations.get(other)
+    }
+    const names = new Map<string, string>()
     const nameOf = (other: string) => {
-      const conversation = this.deps.agents()?.conversationFor(other)
-      return store.apex(other)?.name ?? store.thread(ThreadIdSchema.parse(other))?.title ?? (conversation && this.deps.live.session(conversation)?.title) ?? "another Thread"
+      let name = names.get(other)
+      if (name !== undefined) return name
+      const conversation = conversationOf(other)
+      name = store.apex(other)?.name ?? store.thread(ThreadIdSchema.parse(other))?.title ?? (conversation && this.deps.live.session(conversation)?.title) ?? "another Thread"
+      names.set(other, name)
+      return name
     }
     const messages = store.apexMessagesOf(thread, now - BETWEEN_APEXES_MS)
     // Mail this Apex sent through the account is answered by a message back that names it (`re`).
@@ -540,18 +577,18 @@ export class Apexes {
         ...(message.reply && { answeredAt: message.reply.at }),
         ...(message.mail?.back && { back: true as const }),
         ...(message.sentBack && { sentBack: message.sentBack.at }),
-        conversation: way === "in" ? message.conversation : this.deps.agents()?.conversationFor(message.thread) ?? message.conversation,
+        conversation: way === "in" ? message.conversation : conversationOf(message.thread) ?? message.conversation,
       }
     })
     const first = (text: string) => text.split("\n", 1)[0].slice(0, 200)
-    for (const out of store.mailOut()) {
-      const mail = MailOutSchema.safeParse(JSON.parse(out.record)).data?.mail
+    for (const out of outbox) {
+      const mail = out.record?.mail
       if (!mail || mail.from.thread !== thread) continue
       rows.push({ key: out.id, at: out.at, way: "out", peer: mail.to.name ?? "another Apex", kind: mail.kind, state: "held", held: { by: "here" }, text: first(mail.text), ...(mail.task && { task: mail.task }), ...(sentBackMail(mail) && { back: true as const }) })
     }
     // Mail the account took: held there while the other's device was off as it took it, until a reply names it.
-    for (const sent of store.mailSent(now - BETWEEN_APEXES_MS)) {
-      const record = MailOutSchema.safeParse(JSON.parse(sent.record)).data
+    for (const sent of admittedMail) {
+      const record = sent.record
       if (!record?.admitted || record.mail.from.thread !== thread) continue
       const { mail, admitted } = record
       const answeredAt = replies.get(mail.id)
@@ -568,6 +605,18 @@ export class Apexes {
       })
     }
     return rows.sort((a, b) => b.at - a.at).slice(0, 40)
+  }
+
+  /**
+   * The mail this host's Apexes sent through the account, parsed: waiting to post, and admitted in the last week.
+   * Every Apex's Between Apexes list reads the same rows.
+   */
+  private accountMail(store: ThreadStore): AccountMail {
+    const parsed = (record: string) => MailOutSchema.safeParse(JSON.parse(record)).data
+    return {
+      out: store.mailOut().map((out) => ({ id: out.id, at: out.at, record: parsed(out.record) })),
+      sent: store.mailSent(this.now() - BETWEEN_APEXES_MS).map((sent) => ({ id: sent.id, at: sent.at, record: parsed(sent.record) })),
+    }
   }
 
   /** What a Thread has been doing, for a description drafted as it's made an Apex: its title and its Fins' titles. */
@@ -1007,7 +1056,7 @@ export class Apexes {
    * Its conversation, or why it can't take one now.
    */
   deliver(thread: string, request: string, text: string): { conversation: string } | { refused: string } {
-    const apex = this.list().find((each) => each.thread === thread)
+    const apex = this.entries().find((each) => each.thread === thread)
     const conversation = apex?.conversation
     if (!apex || !conversation) return { refused: "it isn't an Apex on this device" }
     if (this.deps.archived?.(conversation)) return { refused: `${apex.name} is archived` }
@@ -1020,9 +1069,9 @@ export class Apexes {
     return { conversation }
   }
 
-  private findApex(ref: string): ApexEntry | undefined {
+  /** `apexes`: the list to look in, `list()` for a caller that hands on what it found with its health. */
+  private findApex(ref: string, apexes: readonly ApexEntry[] = this.entries()): ApexEntry | undefined {
     const words = ref.trim().replace(/^apex:/, "").toLowerCase()
-    const apexes = this.list()
     return apexes.find((apex) => apex.thread === words || apex.handle.toLowerCase() === words || apex.handle.toLowerCase().endsWith(`-${words}`))
       ?? apexes.find((apex) => apex.name.toLowerCase() === words)
       ?? (apexes.filter((apex) => apex.name.toLowerCase().startsWith(words)).length === 1 ? apexes.find((apex) => apex.name.toLowerCase().startsWith(words)) : undefined)
@@ -1297,7 +1346,7 @@ export class Apexes {
       const thread = this.threadOf(conversation)!
       const profile = this.profileOf(thread)
       lines["apex-role"] = apexRole(reading.apex.name, profile && apexDescription(profile))
-      const here = this.list().filter((apex) => apex.thread !== thread)
+      const here = this.entries().filter((apex) => apex.thread !== thread)
       const local = new Set(here.map((apex) => apex.thread))
       const away = (this.deps.accountApexes?.() ?? []).filter((apex) => apex.thread !== thread && !local.has(apex.thread) && !this.store()?.conversationsOf(apex.session).length)
       const peers = [
@@ -1376,7 +1425,7 @@ export class Apexes {
 
   /** One line per automation this Apex owns that's paused: a fact for its plan's Blocked, which only the person clears. */
   private pausedLines(thread: string): string[] {
-    const apex = this.deps.pausedAutomations && this.list().find((each) => each.thread === thread)
+    const apex = this.deps.pausedAutomations && this.entries().find((each) => each.thread === thread)
     if (!apex) return []
     return (this.deps.pausedAutomations?.(apex) ?? []).slice(0, 4).map((paused) =>
       `Your automation "${paused.name}" is paused: ${paused.why.replace(/\s+/g, " ").slice(0, 300)} Keep it under Blocked in your plan until it runs again; turning it back on is the person's, in Automations, so say what would fix it if you know.`)
@@ -1727,7 +1776,7 @@ export class Apexes {
       case "list":
         return {
           outcome: "listed",
-          apexes: this.list().map((apex) => ({
+          apexes: this.entries().map((apex) => ({
             handle: apex.handle,
             name: apex.name,
             ...(apex.description && { description: apex.description }),
@@ -1738,7 +1787,8 @@ export class Apexes {
           })),
         }
       case "get": {
-        const apex = input.to ? this.findApex(input.to) : this.list().find((each) => each.thread === own.thread)
+        const listed = this.list()
+        const apex = input.to ? this.findApex(input.to, listed) : listed.find((each) => each.thread === own.thread)
         if (!apex || !apex.conversation) return { refused: "unknown-apex", why: `No ${APEX_WORD} called ${input.to ?? "this"}: apex list names them.` }
         const plan = this.plan(apex.thread).text
         const got: Extract<ApexActResult, { outcome: "got" }> = { outcome: "got", apex, digest: this.digest(apex.conversation, apex, plan) }

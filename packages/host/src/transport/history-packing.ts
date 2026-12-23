@@ -164,7 +164,7 @@ export function packHistoryChunk(frame: LiveHistoryChunk, input: LiveHistoryRead
 }
 
 const Sha = z.string().regex(/^[a-f0-9]{64}$/)
-const PackedFrameSchema = z.looseObject({ offset: z.int().nonnegative(), data: z.string(), packed: z.object({ sha: Sha, base: Sha.optional() }).optional() })
+const PackedFrameSchema = z.lazy(() => z.looseObject({ offset: z.int().nonnegative(), data: z.string(), packed: z.object({ sha: Sha, base: Sha.optional() }).optional() }))
 
 /** What a reader asks with, and the base it named, held until the answer is read so a busy cache can't drop it first. */
 export type HistoryAsk = { input: LiveHistoryRead; key: string; pack?: HistoryPack; base?: Buffer }

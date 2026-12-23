@@ -2851,8 +2851,21 @@ paged entry: the journal gives the entry its content back first (`detach`).
 A closed journal's paged entries read through a connection of their own,
 and its rows written ahead stay, and the file isn't compacted, until the last
 is collected (`LiveJournal.released`); a window's views hold the paged copies
-(`LiveHistoryReader.paged`) and go with their conversation. A batch carries a
-changed base only while it's short (`carriesBase`); a long one is the notice
+(`LiveHistoryReader.paged`) and go with their conversation. A finished
+request is paged the same way, by its row in `requests` (`pageRequest`): its
+words (`text`, `displayText`) are read back, its newest 16 stay warm, and the
+first 64 characters of its text stay for the passes over every request that
+read only how each begins (`textStartsWith`); the Mako log's state holds the
+paged copy too (`MakoLogState.replaced`), so the warm one goes. In a long
+Apex's conversation its requests were over half of what it weighed. What a
+pager parses back stays only until the sweep's next pass (`forgetReads`), and
+a pager watches for its last paged entry with one token every entry holds,
+not a registration each: with tens of thousands of entries a conversation,
+the per-entry cells and a parse cache kept by every conversation in memory
+weighed more than many of the entries. `scripts/measure-conversation-memory.ts`
+reads copies of journals in as the host does and says what each holds: four
+large ones went from 168 MB to 139 MB of heap. A batch carries a changed
+base only while it's short (`carriesBase`); a long one is the notice
 that the history changed. A journal has one writer, the host holding it: an
 entry paged from a row reads what that row holds now. On 2026-10-30 a running
 conversation of 30,845 blocks and a 157MB history held 422MB here; `npm run
@@ -2959,7 +2972,9 @@ per record (`RECORD_INDEXES`, one number a page and what `opensTurn` reads of
 its last prompt, with the view it was counted from: counted on only where an
 append extends that view, again after a rewrite, `extendsView`),
 so a later search parses its window and two pages more; the cache of records read
-whole keeps none past `OPENED_RECORD_CHARS`. At most `SEARCH_CHARS`
+whole keeps none past `OPENED_RECORD_CHARS`, and none no call read for three minutes
+(`OPENED_IDLE_MS`, `test-history-opened-idle.ts`): kept for the host's life, four read once
+held up to 256M characters, about 400 MB of heap. At most `SEARCH_CHARS`
 (4M characters) a call, newest turns first and whole, numbered as `read`
 numbers them (`ColdJournal.turnOpeners`); what it left is named as a `turns`
 range that reaches it. It gives way to the host every 64 turns and between

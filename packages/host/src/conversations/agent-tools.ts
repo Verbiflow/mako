@@ -120,12 +120,23 @@ interface TurnWaitOperations {
   turnWait(caller: AgentCaller, input: TurnWaitInput): Promise<TurnWaitResult>
 }
 
+/** Each operation's MCP schema, built once: it follows from the definition alone, and building it took 3-8 ms a tool. */
+const agentToolSchemas = new WeakMap<AgentToolDefinition, z.ZodType>()
+
 /**
  * The MCP input schema of an operation: its host call's generated schema for
  * the input, as JSON Schema, less what the door fills in, each field
  * described for the model. A key is never required: the door makes one (`KeylessCalls`).
+ * Built once per definition: an HTTP harness's every request builds a `mako` server, and building these anew there
+ * took 90 ms of the host's thread a call (`npm run bench:mako-mcp`).
  */
 export function agentToolSchema(tool: AgentToolDefinition): z.ZodType {
+  let schema = agentToolSchemas.get(tool)
+  if (!schema) agentToolSchemas.set(tool, (schema = builtAgentToolSchema(tool)))
+  return schema
+}
+
+function builtAgentToolSchema(tool: AgentToolDefinition): z.ZodType {
   const input = hostCallSchema(tool.channel).def.items[1]
   if (!(input instanceof z.ZodObject)) throw new Error(`${tool.channel}'s input isn't an object`)
   const generated = z.toJSONSchema(input, { io: "input" })

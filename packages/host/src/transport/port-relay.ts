@@ -1,6 +1,5 @@
 import type { RawData, WebSocket } from "ws"
 import { hostFetch } from "../base/host-stopping.js"
-import { heavy } from "../base/heavy-packages.js"
 import {
   decodePortSocketMessage,
   encodePortHead,
@@ -51,17 +50,21 @@ const SIGNED_FILE_PREFIX = "/file/asset/"
 export class PortRelay implements PortHandler {
   readonly #allowed: () => Promise<ReadonlySet<number>>
   readonly #signedFiles: ((request: Request) => Promise<Response>) | undefined
+  readonly #webSockets: () => Promise<{ WebSocket: typeof WebSocket }>
   readonly #serving = new Map<MediaStreamId, Serving>()
   readonly #sockets = new Map<MediaStreamId, Socketed>()
 
   /**
    * `allowed`: the ports this host's Threads' apps serve on now. `signedFiles`: `readSignedFile`, which serves only a
    * URL its host signed for one file (`mako-file://asset/…`), never the window's reader, which also opens any path in
-   * a workspace. The relay itself passes on nothing but `/file/asset/…` too.
+   * a workspace. The relay itself passes on nothing but `/file/asset/…` too. `webSockets`: `ws`, loaded for the first
+   * phone's WebSocket (`heavy.ws`). It's given rather than imported here: this module is in the transport barrel, which
+   * the update's startup probe bundles, and the host's lazy packages would bring their native addons into that bundle.
    */
-  constructor(options: { allowed: () => Promise<ReadonlySet<number>>; signedFiles: ((request: Request) => Promise<Response>) | undefined }) {
+  constructor(options: { allowed: () => Promise<ReadonlySet<number>>; signedFiles: ((request: Request) => Promise<Response>) | undefined; webSockets: () => Promise<{ WebSocket: typeof WebSocket }> }) {
     this.#allowed = options.allowed
     this.#signedFiles = options.signedFiles
+    this.#webSockets = options.webSockets
   }
 
   open(stream: MediaStreamId, request: PortRequest, sender: MediaSender): void {
@@ -150,7 +153,7 @@ export class PortRelay implements PortHandler {
           return sender.end(problem("not-found", "No such file here", correlationId, "not-applied", { status: 404 }))
         response = await this.#signedFiles(new Request(`mako-file://${request.path.slice("/file/".length)}`, { headers, signal: serving.abort.signal }))
       } else {
-        if (!(await this.#allowed().catch(() => new Set<number>())).has(request.to.port))
+        if (!(await this.#shared(correlationId)).has(request.to.port))
           return sender.end(problem("not-found", "No Thread's app serves that port here", correlationId, "not-applied", { status: 404 }))
         const init: RequestInit = { method: request.method, headers, redirect: "manual", signal: serving.abort.signal }
         if (request.body !== undefined) init.body = Buffer.from(request.body, "base64")
@@ -186,11 +189,21 @@ export class PortRelay implements PortHandler {
     if (response.status >= 400 || ms >= 1_000) hostLog("gateway", "a port request answered", { to: what, status: response.status, bytes: serving.sent, ms })
   }
 
+  /** The ports shared now; none when they can't be read, which the log says, since every port is then refused. */
+  async #shared(correlationId: string): Promise<ReadonlySet<number>> {
+    try {
+      return await this.#allowed()
+    } catch (error) {
+      hostWarn("gateway", "the shared ports couldn't be read for a port request", { correlationId, error: errorMessage({ error }) })
+      return new Set()
+    }
+  }
+
   async #connect(stream: MediaStreamId, request: PortSocketRequest, socketed: Socketed): Promise<void> {
     const { correlationId, sender } = socketed
-    if (!(await this.#allowed().catch(() => new Set<number>())).has(request.port))
+    if (!(await this.#shared(correlationId)).has(request.port))
       return this.#endSocket(stream, socketed, problem("not-found", "No Thread's app serves that port here", correlationId, "not-applied", { status: 404 }))
-    const { WebSocket: WebSocketClient } = await heavy.ws.load("a WebSocket from another device to a Thread's app")
+    const { WebSocket: WebSocketClient } = await this.#webSockets()
     if (socketed.ended) return
     const headers: Record<string, string> = {}
     for (const [name, value] of request.headers) if (!HOP_BY_HOP.has(name.toLowerCase()) && !HANDSHAKE.has(name.toLowerCase())) headers[name] = value

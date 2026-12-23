@@ -54,7 +54,7 @@ function world(name: string) {
   let answer: (ask: RouteAsk) => RouteAnswer = () => ({ level: "none", why: "nothing fits" })
   const records = new RoutingRecords(join(scratch, name, "routing.json"), () => clock.now)
   const apexes = {
-    list: () => apexList,
+    entries: () => apexList,
     named: (ref: string) => apexList.find((apex) => apex.handle === ref || apex.name.toLowerCase() === ref.toLowerCase()),
     deliver: (thread: string, request: string, text: string) => {
       const apex = apexList.find((each) => each.thread === thread)

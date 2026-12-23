@@ -53,7 +53,7 @@ still receive a large reply directly. Other calls and streams keep their routes.
 
 A Thread on another device can run a web app, a page or a dev server. The desk
 opens it as it opens its own Thread's app: the app strip's Open, or the server
-under it, goes to `http://<thread>.device.localhost:<port>/` on this Mac
+under it, goes to `http://<thread>.device.localhost:<port>/` on the desk's own computer
 (`conversations/device-previews.ts`). That's a local listener this host makes
 for the Thread and port, so the page, its WebSockets (Vite's HMR, streaming
 replies) and its cookies stay on one origin, as they would on the device.

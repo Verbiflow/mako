@@ -8,6 +8,7 @@ import { join, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
 import WebSocket from "ws"
 import { threadDebugPort } from "./thread-debug-port.mjs"
+import { personLedgerTraces } from "./lib/person-ledger.mjs"
 import { runtimeLocation } from "@mako/host/transport/service"
 import {
   runtimeInfo,
@@ -267,6 +268,9 @@ try {
   await until(() => !alive(reopened), "shared-host shutdown did not close its client")
   await until(() => !processAlive(host.pid), "shared-host shutdown did not terminate the host")
   report.phases.push({ phase: "shared-shutdown", passed: true })
+  // The packaged app ran on a root of its own in the person's home: it leaves nothing in their session ledger.
+  assert.deepEqual(personLedgerTraces({ root, socket }), [], "the packaged run left rows in the person's session ledger")
+  report.phases.push({ phase: "person-ledger-untouched", passed: true })
   report.outcome = "passed"
   console.log(
     "Packaged cold startup, real host/preload/composer, launch directory, client Quit/reopen, shared-host reuse, and draft persistence passed"

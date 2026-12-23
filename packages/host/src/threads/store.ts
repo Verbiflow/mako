@@ -193,9 +193,10 @@ export class ThreadMoveConflictError extends Error {
 }
 
 /**
- * The store in a user root (`HostEnvironment.userRoot`): the one every
- * profile shares, unless the host is isolated, whose data root keeps its
- * own copy so a test never adds Sessions to the user's store.
+ * The store in a user root (`HostEnvironment.userRoot`): the one the
+ * installed app, `dev` and a fixture desk share, unless the host is isolated
+ * (a test's, a proof's, a sandbox desk's), whose data root keeps its own copy
+ * so such a run never adds Sessions to the user's store.
  */
 export function threadStorePath(userRoot: string): string {
   return join(userRoot, "threads.sqlite")

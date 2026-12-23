@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util"
 import { z } from "zod"
 import type { SessionPublication } from "../threads/index.js"
 import { publishedWork } from "./fin-window.js"
-import type { LiveSnapshot } from "../contracts/live-conversations.js"
+import type { LiveRequest, LiveSnapshot } from "../contracts/live-conversations.js"
 import { HISTORY_VIEW_EXPIRED, type LiveHistoryAddress, type LiveHistoryRead, type LiveHistoryChunk, type LiveHistoryCursor } from "../contracts/live-history.js"
 import { HISTORY_READ_EXPIRED, HistoryCursorError, HistoryRecords, HistoryVersions, arrayBlocks, historyCapture, historyPage, historyRange, isPartial, type FinGrant, type HistoryBlocks, type HistoryRequest, type HistoryValue } from "../contracts/history-pages.js"
 import type { ColdJournal } from "./live-journal.js"
@@ -265,6 +265,7 @@ export class LiveHistoryReader {
       if (view.snapshot.blocks !== held?.blocks) swapPaged(view.snapshot.blocks)
       const entries = view.snapshot.base?.entries
       if (entries && entries !== held?.base?.entries) swapPaged(entries)
+      if (view.snapshot.requests !== held?.requests) swapPaged(view.snapshot.requests)
     }
   }
 
@@ -768,9 +769,9 @@ export class LiveHistoryReader {
 }
 
 /** Puts each entry's paged copy where `entries` holds the entry warm, so the warm one can go. */
-function swapPaged(entries: Entry[]): void {
-  for (let index = 0; index < entries.length; index++) {
-    const paged = pagedOf(entries[index])
-    if (paged) entries[index] = paged
+function swapPaged<Value extends Entry | LiveRequest>(values: Value[]): void {
+  for (let index = 0; index < values.length; index++) {
+    const paged = pagedOf(values[index])
+    if (paged) values[index] = paged
   }
 }

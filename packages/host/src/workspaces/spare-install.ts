@@ -6,6 +6,7 @@ import { runKey, type RunStatus, type ThreadProcesses } from "./thread-processes
 import { memoryPressure, type MemoryPressure } from "../base/machine-load.js"
 import { projectRoot, type Recipe } from "./thread-recipe.js"
 import { ownPackages } from "./worktree-carry.js"
+import type { SharedInstalls } from "./shared-installs.js"
 
 const PREPARE_KEY = runKey("prepare", "checkout")
 
@@ -35,6 +36,8 @@ interface Deps {
   /** The environment a command Mako runs for no Thread starts from, with `values` set. */
   env(values: Record<string, string>): NodeJS.ProcessEnv
   pressure?: () => Promise<MemoryPressure>
+  /** This device's shared installs: a spare's linked steps link the install of its inputs, built here when none has it. */
+  installs?: SharedInstalls
 }
 
 export function spareInstaller(deps: Deps): SpareInstall {
@@ -51,7 +54,17 @@ export function spareInstaller(deps: Deps): SpareInstall {
       if (!recipe?.prepare.length) return undefined
       const record = await processes.prepared(checkout)
       if (record.pending) return undefined
-      const due = spareInstalls(recipe, await installsDue(git, checkout, recipe.prepare, record.done))
+      const root = await projectRoot(git, checkout)
+      const found = spareInstalls(recipe, await installsDue(git, checkout, recipe.prepare, record.done, deps.installs))
+      const due: typeof found = []
+      for (const entry of found) {
+        const fit = entry.step.link && deps.installs && root !== checkout ? await deps.installs.fit(git, checkout, entry.step, [root], { background: true }) : undefined
+        if (fit?.kind === "linked" || fit?.kind === "current") {
+          const current = await processes.prepared(checkout)
+          await processes.savePrepared(checkout, { ...current, done: { ...current.done, [entry.command]: entry.digest } })
+        } else if (fit?.kind === "building") return "wait"
+        else due.push(entry)
+      }
       if (!due.length) return undefined
       if (await busy(app)) return "wait"
       if (due.some(({ step }) => step.link)) await ownPackages(git, checkout, due.map(({ step }) => step))
