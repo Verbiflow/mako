@@ -56,8 +56,10 @@ for (const file of kept)
  * `base/crash.ts` reads a report with `base/json-values.ts` (1.5 KB) rather than its own copy of the same four
  * helpers, so the bytes fell as the count rose by one. 917,000: `PROVIDER_MARK`, which main leaves out of the
  * environment it starts the installed host with, and the reap that ends an earlier host's agent with its whole group.
+ * 919,000: a device's own screen watched over its direct route (`watchRuntime`, `RuntimeMediaHandler`) in the protocol's
+ * session, and `mako:screen-view-read` beside `mako:control-video` as a call whose answer crosses as bytes (`VIDEO_READS`).
  */
-const BUDGET = { files: 127, bytes: 917_000 }
+const BUDGET = { files: 127, bytes: 919_000 }
 const bytes = [...parent.keys()].reduce((total, file) => total + (inputs[file]?.bytes ?? 0), 0)
 const over = parent.size > BUDGET.files || bytes > BUDGET.bytes
 if (over)

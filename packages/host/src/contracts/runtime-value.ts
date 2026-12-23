@@ -109,7 +109,18 @@ export function decodeRuntimeEvent<Event extends HostEvent>(payload: string): Ev
  * unread, except a preview's and its video's, whose pixels cross as bytes.
  */
 export function answerCrossesEncoded(channel: string): boolean {
-  return channel !== "mako:control-preview" && channel !== "mako:control-video" && channel !== "mako:control-preview-frame"
+  return channel !== "mako:control-preview" && !isVideoRead(channel) && channel !== "mako:control-preview-frame"
+}
+
+/**
+ * The calls whose answer is a viewer's next packets of live video, as a `ControlVideoBatch`'s bytes: a preview's, and
+ * another device's screen. Each crosses every hop as bytes, never as JSON.
+ */
+export const VIDEO_READS = ["mako:control-video", "mako:screen-view-read"] as const
+export type VideoRead = typeof VIDEO_READS[number]
+
+export function isVideoRead(channel: string): channel is VideoRead {
+  return VIDEO_READS.some((read) => read === channel)
 }
 
 const EMPTY_SUCCESS = '{"ok":true}'

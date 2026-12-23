@@ -521,7 +521,7 @@ async function listen(config: HostConfig, methods: HostMethods, handover: Secret
     jobs,
     subscribed,
     handlers.outlet,
-    (args, client) => methods.invokeVideo(args, client),
+    (channel, args, client) => methods.invokeVideo(channel, args, client),
     pipe?.proof,
     handlers.peerGate
   )
