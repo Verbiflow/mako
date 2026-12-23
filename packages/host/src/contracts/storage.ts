@@ -98,6 +98,16 @@ export interface StorageReport {
   /** The latest removals, newest first. */
   reclaims: ReclaimOutcome[]
   budget: StorageBudgetSettings
+  /** Every Thread's scratch against its budget (`scratchBudgetBytes`), as its last hourly pass measured it. */
+  scratch?: ScratchBudget
+}
+
+export interface ScratchBudget {
+  at: string
+  bytes: number
+  usedBytes: number
+  /** What that pass freed for being over it. */
+  freedBytes: number
 }
 
 export interface StoragePart {

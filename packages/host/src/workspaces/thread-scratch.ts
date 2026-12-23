@@ -8,7 +8,7 @@ import { edgeStopped } from "../contracts/agents.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import type { ThreadStore } from "../threads/index.js"
 import type { ThreadScratchEntry, ThreadScratchReport, ThreadScratchSettings } from "../contracts/thread-scratch.js"
-import { SCRATCH_BUDGET_QUIET_MS, type ReclaimItem } from "../contracts/storage.js"
+import { SCRATCH_BUDGET_QUIET_MS, type ReclaimItem, type ScratchBudget } from "../contracts/storage.js"
 
 export const SCRATCH_PASS_MS = 60 * 60_000
 export const ThreadScratchSettingsSchema = z.lazy(() => z.object({
@@ -116,6 +116,7 @@ export class ThreadScratch {
   readonly #deps: Deps
   readonly #acquisitions = new Map<ThreadId, Promise<string>>()
   #pass: Promise<ThreadScratchReport> | undefined
+  #budget: ScratchBudget | undefined
   #timer: NodeJS.Timeout | undefined
   #closed = false
   constructor(deps: Deps) { this.#deps = deps }
@@ -331,7 +332,10 @@ export class ThreadScratch {
     }
     if (this.kind === "scratch") {
       const budget = await this.#overBudget(report.entries)
-      if (budget) report.budget = budget
+      if (budget) {
+        report.budget = budget
+        this.#budget = { at: new Date(this.#now()).toISOString(), ...budget }
+      }
     }
     return report
   }
@@ -419,6 +423,9 @@ export class ThreadScratch {
       await rm(this.#note(planned.thread))
     }))
   }
+
+  /** Scratch against its budget as the last pass measured it, for Settings › Storage. */
+  budgetReport(): ScratchBudget | undefined { return this.#budget }
 
   changed(): void {
     if (this.#closed || this.#timer) return

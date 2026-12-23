@@ -118,6 +118,8 @@ interface StorageDeps {
   reclaimers?: () => readonly StorageReclaimer[]
   /** Where the person's low-disk switch is kept. */
   budgetFile?: string
+  /** Every Thread's scratch against its budget, as its last pass measured it. */
+  scratch?: () => StorageReport["scratch"]
   emit: (event: HostEvent) => void
   /** Test hooks. */
   measure?: (root: string) => Promise<Map<string, number>>
@@ -164,7 +166,7 @@ export class MakoStorage {
   }
 
   report(): StorageReport {
-    const collectors = this.#deps.collectors()
+    const collectors = this.#deps.collectors(), scratch = this.#deps.scratch?.()
     return {
       at: this.#at,
       disk: this.#disk,
@@ -178,6 +180,7 @@ export class MakoStorage {
       reclaiming: this.#reclaiming !== undefined,
       reclaims: this.#reclaims,
       budget: this.#budget,
+      ...(scratch && { scratch }),
     }
   }
 
