@@ -285,6 +285,7 @@ fn item(source: &Source) -> Result<GraphicsCaptureItem, String> {
         match source {
             Source::Display(index) => interop.CreateForMonitor(super::monitor(*index)?),
             Source::Window(hwnd) => interop.CreateForWindow(HWND(*hwnd as isize as *mut _)),
+            Source::Pattern => return Err("a test pattern isn't a screen".into()),
         }
     }
     .map_err(|e| format!("Windows can't capture that: {e}"))

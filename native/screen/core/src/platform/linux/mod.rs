@@ -46,6 +46,7 @@ pub(crate) fn area(
                 None => Err(format!("there's no display {}", index.unwrap())),
             }
         }
+        Source::Pattern => Err("a test pattern isn't a screen".into()),
         Source::Window(id) => {
             let window = *id as u32;
             let geometry = conn.get_geometry(window).map_err(|e| e.to_string())?.reply().map_err(|_| "that window isn't open".to_string())?;

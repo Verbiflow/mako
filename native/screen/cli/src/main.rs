@@ -82,6 +82,7 @@ fn parse_box(text: &str) -> Result<(u16, u16), String> {
 fn parse_source(text: Option<&str>) -> Result<Source, String> {
     match text {
         None | Some("display") => Ok(Source::Display(None)),
+        Some("pattern") => Ok(Source::Pattern),
         Some(text) => match text.split_once(':') {
             Some(("display", n)) => Ok(Source::Display(Some(n.parse().map_err(|_| "a display's number")?))),
             Some(("window", id)) => Ok(Source::Window(id.parse().map_err(|_| "a window's id")?)),

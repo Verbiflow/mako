@@ -314,6 +314,7 @@ fn filter(source: &Source) -> Result<(Retained<AnyObject>, u32, u32, Option<u32>
                 let filter: Option<Retained<AnyObject>> = msg_send![filter, initWithDisplay: display, excludingWindows: empty];
                 Ok((filter.ok_or("no filter")?, width, height, Some(id)))
             }
+            Source::Pattern => Err("a test pattern isn't a screen".into()),
             Source::Window(window_id) => {
                 let window = array_items(msg_send![&*content, windows])
                     .into_iter()

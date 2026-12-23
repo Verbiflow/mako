@@ -31,6 +31,7 @@ impl WinInjector {
                 }
                 info.rcMonitor
             }
+            Source::Pattern => return Err("a test pattern takes no input".into()),
             Source::Window(hwnd) => {
                 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_EXTENDED_FRAME_BOUNDS};
                 let mut rect = RECT::default();

@@ -350,6 +350,11 @@ impl ViewerPeer {
         self.link.send_all(&datagrams);
     }
 
+    /// Asks for a key frame now: a new window showing the stream starts from one.
+    pub fn key_frame(&self) {
+        self.link.send(&encode(&Message::KeyRequest));
+    }
+
     /// The box the viewer draws in.
     pub fn resize(&self, width: u16, height: u16) {
         self.link.send(&encode(&Message::Resize { width, height }));

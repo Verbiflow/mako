@@ -241,6 +241,9 @@ fn open(options: &StreamOptions, sink: Sink) -> Result<Box<dyn Stream>, String> 
         let size = options.max.unwrap_or((1920, 1080));
         return Ok(Box::new(platform::synthetic::Synthetic::start(options.fps, options.bitrate, size, sink)));
     }
+    if options.source == Source::Pattern {
+        return Ok(Box::new(platform::synthetic::Pattern::start(options.fps, options.bitrate, options.max, sink)?));
+    }
     platform_stream(options, sink)
 }
 
@@ -251,6 +254,9 @@ fn platform_stream(options: &StreamOptions, sink: Sink) -> Result<Box<dyn Stream
 
 #[cfg(any(target_os = "macos", target_os = "windows", target_os = "linux"))]
 fn platform_injector(source: &Source) -> Result<Box<dyn Injector>, String> {
+    if *source == Source::Pattern {
+        return Ok(Box::new(platform::synthetic::Ignored));
+    }
     platform::open_injector(source)
 }
 
@@ -381,6 +387,10 @@ impl Viewer {
 
     pub fn input(&self, events: Vec<InputEvent>) {
         self.peer().input(events);
+    }
+
+    pub fn key_frame(&self) {
+        self.peer().key_frame();
     }
 
     pub fn resize(&self, width: u16, height: u16) {

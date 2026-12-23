@@ -6,6 +6,7 @@ use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
 use mako_screen::crypto::{KeyPair, Keys, Role};
+use mako_screen::h264;
 use mako_screen::input::InputEvent;
 use mako_screen::net::bind;
 use mako_screen::pipeline::{FrameOut, Server, Viewer};
@@ -94,6 +95,7 @@ pub struct ServerStats {
 fn parse_source(text: Option<&str>) -> Result<Source> {
     match text {
         None | Some("display") => Ok(Source::Display(None)),
+        Some("pattern") => Ok(Source::Pattern),
         Some(text) => match text.split_once(':') {
             Some(("display", n)) => Ok(Source::Display(Some(n.parse().map_err(|_| error("a display's number"))?))),
             Some(("window", id)) => Ok(Source::Window(id.parse().map_err(|_| error("a window's id"))?)),
@@ -185,12 +187,20 @@ impl ScreenServer {
 
 #[napi(object)]
 pub struct ViewerFrame {
-    /// One frame, H.264 Annex B.
-    pub bytes: Buffer,
+    /// One frame as WebCodecs takes it: H.264 units with 4-byte lengths, parameter sets left out.
+    pub data: Buffer,
+    /// A key frame's decoder configuration (`avcC`); none on other frames.
+    pub description: Option<Buffer>,
     pub key: bool,
     pub id: u32,
     /// When the device captured it, as milliseconds before now; none until the clocks are compared.
     pub age_ms: Option<f64>,
+}
+
+#[napi(object)]
+pub struct Size {
+    pub width: u32,
+    pub height: u32,
 }
 
 #[napi(object)]
@@ -216,7 +226,14 @@ struct ToJs {
 impl FrameOut for ToJs {
     fn encoded(&mut self, frame: &Frame) {
         let age_ms = frame.captured.map(|c| mako_screen::clock::now_us().saturating_sub(c) as f64 / 1000.0);
-        self.frames.call(ViewerFrame { bytes: frame.bytes.clone().into(), key: frame.key, id: frame.id, age_ms }, ThreadsafeFunctionCallMode::NonBlocking);
+        let description = if frame.key { h264::avc_config(&frame.bytes) } else { None };
+        // A key frame WebCodecs can't configure from is no use to it: the next key frame will be.
+        if frame.key && description.is_none() {
+            return;
+        }
+        let data = h264::to_avcc(h264::units(&frame.bytes));
+        let frame = ViewerFrame { data: data.into(), description: description.map(Into::into), key: frame.key, id: frame.id, age_ms };
+        self.frames.call(frame, ThreadsafeFunctionCallMode::NonBlocking);
     }
 
     fn ended(&mut self, why: &str) {
@@ -277,12 +294,27 @@ impl ScreenViewer {
         }
     }
 
+    /// Asks the device for a key frame, for a window that starts showing the stream.
+    #[napi]
+    pub fn key_frame(&self) {
+        if let Some(viewer) = &self.viewer {
+            viewer.key_frame();
+        }
+    }
+
     /// The box the picture is drawn in, in pixels: the device encodes no larger.
     #[napi]
     pub fn resize(&self, width: u32, height: u32) {
         if let Some(viewer) = &self.viewer {
             viewer.resize(width.min(65535) as u16, height.min(65535) as u16);
         }
+    }
+
+    /// The size the device encodes at now, once it has said.
+    #[napi(getter)]
+    pub fn size(&self) -> Option<Size> {
+        let config = self.viewer.as_ref()?.peer().config()?;
+        Some(Size { width: config.width as u32, height: config.height as u32 })
     }
 
     #[napi]

@@ -86,11 +86,13 @@ pub struct Encoded {
 
 pub type Sink = Arc<dyn Fn(Encoded) + Send + Sync>;
 
-/// What to capture: a display (the main one without an index) or one window by its platform id.
+/// What to capture: a display (the main one without an index) or one window by its platform id. Or a moving test
+/// picture encoded on the CPU, for checking the whole path where there's no screen to share (CI, a container).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Source {
     Display(Option<u32>),
     Window(u64),
+    Pattern,
 }
 
 #[derive(Debug, Clone)]

@@ -68,9 +68,32 @@ pub fn to_avcc<'a>(units: impl IntoIterator<Item = &'a [u8]>) -> Vec<u8> {
     out
 }
 
+/// The decoder configuration record (`avcC`) for a key frame's first SPS and PPS, as WebCodecs and MP4 take it.
+pub fn avc_config(bytes: &[u8]) -> Option<Vec<u8>> {
+    let all = units(bytes);
+    let sps = all.iter().find(|u| kind(u) == NAL_SPS && u.len() >= 4)?;
+    let pps = all.iter().find(|u| kind(u) == NAL_PPS)?;
+    let mut out = vec![1, sps[1], sps[2], sps[3], 0xff, 0xe1];
+    out.extend_from_slice(&(sps.len() as u16).to_be_bytes());
+    out.extend_from_slice(sps);
+    out.push(1);
+    out.extend_from_slice(&(pps.len() as u16).to_be_bytes());
+    out.extend_from_slice(pps);
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_key_frames_parameter_sets_make_its_avc_config() {
+        let frame = [&START[..], &[0x67, 0x64, 0x00, 0x1f, 0xac], &START, &[0x68, 0xee, 0x3c], &START, &[0x65, 0x88, 0x84]].concat();
+        let config = avc_config(&frame).unwrap();
+        assert_eq!(config, [1, 0x64, 0x00, 0x1f, 0xff, 0xe1, 0, 5, 0x67, 0x64, 0x00, 0x1f, 0xac, 1, 0, 3, 0x68, 0xee, 0x3c]);
+        assert_eq!(to_avcc(units(&frame)), [0, 0, 0, 3, 0x65, 0x88, 0x84]);
+        assert_eq!(avc_config(&[&START[..], &[0x41, 0x9a]].concat()), None);
+    }
 
     #[test]
     fn units_split_on_three_and_four_byte_start_codes() {
