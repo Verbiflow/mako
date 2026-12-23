@@ -2,13 +2,14 @@ import { randomBytes, randomUUID } from "node:crypto"
 import { z } from "zod"
 import { Payload, problemType, type ClientSessionOverSockets, type MediaWatch, type Problem } from "@mako/protocol"
 import { callDigest, type CarriedAuth } from "@mako/protocol/device-trust"
-import { decodeControlVideo, encodeControlVideoBatch, type ControlVideoBatch } from "@mako/control-runtime/preview-contracts"
+import { decodeControlVideo, encodeControlVideo, encodeControlVideoBatch, type ControlVideoBatch } from "@mako/control-runtime/preview-contracts"
 import { gatewayHostCalls, type GatewayCallLog } from "../contracts/gateway-host-calls.js"
 import { decodeRuntimeValue } from "../contracts/runtime-value.js"
 import {
   SCREEN_VIEW_ACTION,
   SCREEN_VIEW_THREAD,
   ScreenInputBatchSchema,
+  ScreenViewNativeAnswerSchema,
   ScreenViewSourceSchema,
   screenViewDigestParts,
   type ScreenInputEvent,
@@ -17,6 +18,7 @@ import {
 } from "../contracts/screen-view.js"
 import { hostClient } from "../base/host-client.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
+import { nativeCandidates, nativeScreensLoader, type NativeFrame, type NativeScreens, type NativeScreenViewer } from "../base/screen-native.js"
 import type { MethodTable } from "../base/methods.js"
 import type { PermissionTrust } from "./device-permissions.js"
 
@@ -40,6 +42,8 @@ const ACK_BYTES = 64 * 1024
 /** A watch that ended for a reason the device may soon not have (no direct route yet) is opened again after this, doubling to the most. */
 const RETRY_MS = 250
 const RETRY_MOST_MS = 5_000
+/** A native view that shows no picture this long after the device answers gives way to the stream through the link. */
+const NATIVE_FIRST_MS = 4_000
 
 type Box = { width: number; height: number }
 
@@ -60,13 +64,30 @@ interface Screen {
   /** The watch's session: what its input calls name. */
   session: string
   viewers: Map<string, Viewer>
-  watch?: { media: MediaWatch; askedBox: string; received: number; acked: number; acking?: NodeJS.Timeout }
+  watch?: Watch
   opening?: Promise<void>
   retry?: NodeJS.Timeout
   retries: number
   /** Why the device refused the last watch, for the window to say; cleared once a watch is open. */
   refused?: string
   sweep?: NodeJS.Timeout
+  /** A native view didn't show here: this screen's watches use the stream through the link until no window shows it. */
+  nativeOff?: boolean
+}
+
+interface Watch {
+  media: MediaWatch
+  askedBox: string
+  received: number
+  acked: number
+  acking?: NodeJS.Timeout
+  /** mako-screen's viewer, when this watch offered to take the screen over UDP: its frames come from it, not the stream. */
+  native?: { viewer: NativeScreenViewer; answered: boolean; shown: boolean; box?: Box; first?: NodeJS.Timeout }
+}
+
+/** The watch a native viewer is made for, filled in once it opens: the viewer exists first, to offer its key. */
+interface WatchHolder {
+  watch?: Watch
 }
 
 export interface DeviceScreensOptions {
@@ -76,6 +97,8 @@ export interface DeviceScreensOptions {
   sign(device: string, call: { thread: string; action: string; digest: string }): Promise<CarriedAuth | undefined>
   /** A watch's input, sent once to the device's host as this desktop (`mako:screen-input`). */
   input(device: string, session: string, events: readonly ScreenInputEvent[]): Promise<void>
+  /** mako-screen, to take a screen straight over UDP where both devices have it; none where it isn't built. */
+  native?: () => NativeScreens | undefined
 }
 
 /**
@@ -148,6 +171,8 @@ export class DeviceScreens {
     this.#keyed(device, source, key)
     const screen = this.#screens.get(screenKey(device, source))
     if (!screen?.watch) throw new Error("The screen isn't showing yet")
+    const native = screen.watch.native
+    if (native?.answered) return native.viewer.input(events)
     await this.#options.input(device, screen.session, events)
   }
 
@@ -232,6 +257,15 @@ export class DeviceScreens {
     if (!watch) return
     const box = this.#box(screen)
     watch.askedBox = JSON.stringify(box ?? null)
+    const native = watch.native
+    if (native) {
+      if (!native.answered) return
+      // A new size starts with a key frame; the same size asks for one.
+      if (box && (box.width !== native.box?.width || box.height !== native.box?.height)) native.viewer.resize(box.width, box.height)
+      else native.viewer.keyFrame()
+      native.box = box
+      return
+    }
     watch.media.update(Payload.of({ kind: "screen-view", session: screen.session, source: screen.source, ...(box && { box }), proof: null }))
   }
 
@@ -245,37 +279,48 @@ export class DeviceScreens {
   async #watch(screen: Screen): Promise<void> {
     // Each watch is a new session, signed for this device: a proof opens one watch.
     screen.session = randomUUID()
-    const proof = await this.#options.sign(screen.device, {
-      thread: SCREEN_VIEW_THREAD,
-      action: SCREEN_VIEW_ACTION,
-      digest: await callDigest(screenViewDigestParts({ session: screen.session, source: screen.source })),
-    })
-    if (!proof) throw new Error("Sign in to Mako to see your other devices")
-    if (this.#screens.get(screen.key) !== screen || !screen.viewers.size) return
-    const box = this.#box(screen)
-    const request: ScreenViewWatch = { kind: "screen-view", session: screen.session, source: screen.source, ...(box && { box }), proof }
-    const stream = `sv${randomBytes(12).toString("base64url")}`
-    const { watchRuntime } = await this.#options.session()
-    if (!watchRuntime) throw new Error("This Mako can't watch another device's screen")
-    const media = watchRuntime({ runtimeId: `d-${screen.device}`, stream, request: Payload.of(request) })
-    const watch = { media, askedBox: JSON.stringify(box ?? null), received: 0, acked: 0 }
+    const holder: WatchHolder = {}
+    const viewer = this.#nativeViewer(screen, holder)
+    const offer = viewer && { key: viewer.key, candidates: nativeCandidates(viewer.port) }
+    const native = offer?.candidates.length ? offer : undefined
+    if (viewer && !native) viewer.close()
+    try {
+      const proof = await this.#options.sign(screen.device, {
+        thread: SCREEN_VIEW_THREAD,
+        action: SCREEN_VIEW_ACTION,
+        digest: await callDigest(screenViewDigestParts({ session: screen.session, source: screen.source, ...(native && { native }) })),
+      })
+      if (!proof) throw new Error("Sign in to Mako to see your other devices")
+      if (this.#screens.get(screen.key) !== screen || !screen.viewers.size) return viewer?.close()
+      const box = this.#box(screen)
+      const request: ScreenViewWatch = { kind: "screen-view", session: screen.session, source: screen.source, ...(box && { box }), ...(native && { native }), proof }
+      const stream = `sv${randomBytes(12).toString("base64url")}`
+      const { watchRuntime } = await this.#options.session()
+      if (!watchRuntime) throw new Error("This Mako can't watch another device's screen")
+      const media = watchRuntime({ runtimeId: `d-${screen.device}`, stream, request: Payload.of(request) })
+      holder.watch = { media, askedBox: JSON.stringify(box ?? null), received: 0, acked: 0, ...(native && viewer && { native: { viewer, answered: false, shown: false, ...(box && { box }) } }) }
+    } catch (error) {
+      viewer?.close()
+      throw error
+    }
+    const watch = holder.watch
     screen.watch = watch
     for (const viewer of screen.viewers.values()) viewer.keyed = false
     void this.#pump(screen, watch)
   }
 
-  async #pump(screen: Screen, watch: NonNullable<Screen["watch"]>): Promise<void> {
+  async #pump(screen: Screen, watch: Watch): Promise<void> {
     try {
       for (;;) {
         const delivery = await watch.media.next()
         if (screen.watch !== watch) return
         if (delivery.kind === "ended") return this.#ended(screen, watch, delivery.problem)
-        if (!watch.received) {
+        if (!watch.received && !watch.native) {
           screen.retries = 0
           hostLog("device-screens", "a device's screen is showing", { device: screen.device })
         }
         watch.received += delivery.data.byteLength
-        this.#deliver(screen, delivery.data)
+        if (!this.#answered(screen, watch, delivery.data)) this.#deliver(screen, delivery.data)
         this.#ack(watch)
       }
     } catch (error) {
@@ -283,10 +328,10 @@ export class DeviceScreens {
     }
   }
 
-  #deliver(screen: Screen, data: Uint8Array): void {
+  #deliver(screen: Screen, data: Uint8Array, known?: "key" | "delta"): void {
     let kind: "key" | "delta" | "poster"
     try {
-      kind = decodeControlVideo(data).kind
+      kind = known ?? decodeControlVideo(data).kind
     } catch {
       return hostWarn("device-screens", "dropped a video packet it couldn't read", { device: screen.device, bytes: data.byteLength })
     }
@@ -310,7 +355,93 @@ export class DeviceScreens {
     if (behind) this.#update(screen)
   }
 
-  #ack(watch: NonNullable<Screen["watch"]>): void {
+  /**
+   * mako-screen's viewer for a watch, unless this host or this screen can't use it. Its frames and its end reach the
+   * watch it's made for, once that watch is open (`holder`).
+   */
+  #nativeViewer(screen: Screen, holder: WatchHolder): NativeScreenViewer | undefined {
+    if (screen.nativeOff) return undefined
+    const native = this.#options.native?.()
+    if (!native) return undefined
+    try {
+      return native.viewer(
+        (frame) => {
+          if (holder.watch && screen.watch === holder.watch) this.#nativeFrame(screen, holder.watch, frame)
+        },
+        (why) => {
+          if (holder.watch && screen.watch === holder.watch) this.#ended(screen, holder.watch, undefined, why)
+        },
+      )
+    } catch (error) {
+      hostWarn("device-screens", "mako-screen couldn't open a viewer", { error: error instanceof Error ? error.message : String(error) })
+      return undefined
+    }
+  }
+
+  /**
+   * The stream's first packet, when the watch offered mako-screen: the device's answer, after which the frames come over
+   * UDP. A device without it streams as before, and the watch drops its viewer.
+   */
+  #answered(screen: Screen, watch: Watch, data: Uint8Array): boolean {
+    const native = watch.native
+    if (!native || native.answered) return Boolean(native)
+    let answer
+    try {
+      answer = data[0] === 0x7b ? ScreenViewNativeAnswerSchema.safeParse(JSON.parse(new TextDecoder().decode(data))) : undefined
+    } catch {
+      answer = undefined
+    }
+    if (!answer?.success) {
+      native.viewer.close()
+      watch.native = undefined
+      screen.retries = 0
+      hostLog("device-screens", "a device's screen is showing", { device: screen.device })
+      return false
+    }
+    try {
+      native.viewer.connect({ key: answer.data.key, candidates: answer.data.candidates, ...(native.box && { width: native.box.width, height: native.box.height }) })
+    } catch (error) {
+      this.#nativeFailed(screen, watch, error instanceof Error ? error.message : String(error))
+      return true
+    }
+    native.answered = true
+    native.first = setTimeout(() => this.#nativeFailed(screen, watch, "no picture arrived"), NATIVE_FIRST_MS)
+    native.first.unref()
+    return true
+  }
+
+  #nativeFrame(screen: Screen, watch: Watch, frame: NativeFrame): void {
+    const native = watch.native
+    const size = native?.viewer.size
+    if (!native || !size) return
+    if (!native.shown) {
+      native.shown = true
+      clearTimeout(native.first)
+      screen.retries = 0
+      hostLog("device-screens", "a device's screen is showing over UDP", { device: screen.device })
+    }
+    const common = { width: size.width, height: size.height, sequence: frame.id, capturedAt: Date.now() - (frame.ageMs ?? 0), data: frame.data }
+    let packet
+    try {
+      packet = frame.key && frame.description
+        ? encodeControlVideo({ ...common, kind: "key", description: frame.description })
+        : encodeControlVideo({ ...common, kind: "delta" })
+    } catch {
+      return hostWarn("device-screens", "dropped a frame it couldn't pass on", { device: screen.device, bytes: frame.data.byteLength })
+    }
+    this.#deliver(screen, packet, frame.key && frame.description ? "key" : "delta")
+  }
+
+  /** A native view that didn't show: watched again through the link, as a device without mako-screen is. */
+  #nativeFailed(screen: Screen, watch: Watch, why: string): void {
+    if (screen.watch !== watch) return
+    hostWarn("device-screens", "a device's screen didn't show over UDP; watching it through the link", { device: screen.device, why })
+    screen.nativeOff = true
+    screen.retries = 0
+    this.#ended(screen, watch, undefined, why)
+  }
+
+  #ack(watch: Watch): void {
     const send = () => {
       clearTimeout(watch.acking)
       watch.acking = undefined
@@ -323,7 +454,7 @@ export class DeviceScreens {
     watch.acking.unref()
   }
 
-  #ended(screen: Screen, watch: NonNullable<Screen["watch"]>, problem: Problem | undefined, error?: string): void {
+  #ended(screen: Screen, watch: Watch, problem: Problem | undefined, error?: string): void {
     this.#close(screen, watch)
     const why = problem ? `${problem.title}${problem.detail ? `: ${problem.detail}` : ""}` : (error ?? "the stream closed")
     // Refused: said to the window, which asks again only when read again.
@@ -355,9 +486,11 @@ export class DeviceScreens {
     screen.retry.unref()
   }
 
-  #close(screen: Screen, watch: NonNullable<Screen["watch"]>): void {
+  #close(screen: Screen, watch: Watch): void {
     if (screen.watch === watch) screen.watch = undefined
     clearTimeout(watch.acking)
+    clearTimeout(watch.native?.first)
+    watch.native?.viewer.close()
     watch.media.close()
   }
 
@@ -404,6 +537,7 @@ export function declareScreenViewMethods(
   const screens = new DeviceScreens({
     session: async () => (await session()).session,
     sign: async (device, call) => trust()?.callerAuth(device, call),
+    native: nativeScreensLoader(),
     input: async (device, watch, events) => {
       const { deviceId, session: link } = await session()
       // Sent once: an input that may have landed is never sent again.
