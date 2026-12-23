@@ -180,33 +180,59 @@ export const PlacedSchema = z.lazy(() => z.object({
 export type Placed = z.infer<typeof PlacedSchema>
 
 /**
+ * A brief's limits, the same where a start is checked and where its Fin's record is kept (`BriefSchema`), so a start
+ * that was taken is never refused later. A lead hands over as much as the work needs: what goes over an item's or a
+ * list's limit is carried whole into the objective (`fitBrief`), and only a brief over its total is refused, up front.
+ */
+export const BRIEF_OBJECTIVE_LIMIT = 200_000
+/** One item of a brief's lists (doneWhen, boundaries, a packet's decisions, rejected, patterns), its output or its goal. */
+export const BRIEF_ITEM_LIMIT = 20_000
+/** Items in one of a brief's lists. */
+export const BRIEF_LIST_LIMIT = 32
+export const BRIEF_SOURCE_REF_LIMIT = 512
+/**
+ * Every field of a brief together. Above the most a brief could hold under the earlier limits (an objective of 200,000,
+ * five lists of 32 items of 2,000, an output of 2,000, a goal of 4,000), so every record kept before still reads.
+ */
+export const BRIEF_TOTAL_LIMIT = 600_000
+
+const briefList = () => z.array(z.string().min(1).max(BRIEF_ITEM_LIMIT)).max(BRIEF_LIST_LIMIT)
+
+/** Characters a brief holds in all, every field and item together. */
+export function briefLength(brief: { objective: string; doneWhen?: readonly string[]; boundaries?: readonly string[]; output?: string; packet?: { goal?: string; decisions?: readonly string[]; rejected?: readonly string[]; patterns?: readonly string[]; sourceRef?: string } }): number {
+  const { packet } = brief
+  return [brief.objective, ...brief.doneWhen ?? [], ...brief.boundaries ?? [], brief.output ?? "", packet?.goal ?? "", ...packet?.decisions ?? [], ...packet?.rejected ?? [], ...packet?.patterns ?? [], packet?.sourceRef ?? ""]
+    .reduce((sum, text) => sum + text.length, 0)
+}
+
+/**
  * Compact, structured Decision Packet compiled from the parent conversation and inherited verbatim by sub-Fins so
  * workers never lose product intent or re-introduce explicitly rejected alternatives.
  */
 const DecisionPacketSchema = z.lazy(() => z.object({
   /** What we are trying to achieve and the user's framing. */
-  goal: z.string().min(1).max(4_000).optional(),
+  goal: z.string().min(1).max(BRIEF_ITEM_LIMIT).optional(),
   /** Key architectural, UX, or product decisions made in the parent conversation and why. */
-  decisions: z.array(z.string().min(1).max(2_000)).max(32).optional(),
+  decisions: briefList().optional(),
   /** Alternatives explicitly rejected and why — prevents workers from reinventing ruled-out paths. */
-  rejected: z.array(z.string().min(1).max(2_000)).max(32).optional(),
+  rejected: briefList().optional(),
   /** Exact reference files/components to imitate or non-goals not to touch. */
-  patterns: z.array(z.string().min(1).max(2_000)).max(32).optional(),
+  patterns: briefList().optional(),
   /** Parent Thread/turn pointer for pull-on-demand `thread_history` lookups (never pushed in bulk). */
-  sourceRef: z.string().min(1).max(512).optional(),
+  sourceRef: z.string().min(1).max(BRIEF_SOURCE_REF_LIMIT).optional(),
 }))
 export type DecisionPacket = z.infer<typeof DecisionPacketSchema>
 
 /** What a child is asked to do, readable two levels down: the parent's intent, and how it knows it's done. */
 export const BriefSchema = z.lazy(() => z.object({
-  objective: z.string().min(1).max(200_000),
-  doneWhen: z.array(z.string().min(1).max(2_000)).max(32).optional(),
-  boundaries: z.array(z.string().min(1).max(2_000)).max(32).optional(),
+  objective: z.string().min(1).max(BRIEF_OBJECTIVE_LIMIT),
+  doneWhen: briefList().optional(),
+  boundaries: briefList().optional(),
   /** What its report must carry. */
-  output: z.string().max(2_000).optional(),
+  output: z.string().max(BRIEF_ITEM_LIMIT).optional(),
   /** Structured Decision Packet from the parent conversation; inherited verbatim by sub-Fins unless replaced. */
   packet: DecisionPacketSchema.optional(),
-}))
+}).refine((brief) => briefLength(brief) <= BRIEF_TOTAL_LIMIT, { message: `A brief holds at most ${BRIEF_TOTAL_LIMIT} characters in all.` }))
 export type Brief = z.infer<typeof BriefSchema>
 
 /** How a spawn's caller hears back: at once and woken by reports (`background`), or holding for its result (`wait`). */
@@ -222,7 +248,7 @@ export type WakeOn = z.infer<typeof WakeOnSchema>
  * harness, model, access, folder and branch) is its Thread's and Session's,
  * read there: a child continued on another harness is that Thread's fact.
  */
-const ChildSpecSchema = z.lazy(() => z.object({
+export const ChildSpecSchema = z.lazy(() => z.object({
   brief: BriefSchema,
   harness: z.string().min(1).max(64).optional(),
   model: z.string().min(1).max(256).optional(),
