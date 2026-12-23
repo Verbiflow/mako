@@ -22,6 +22,10 @@ pointer, keys and wheel going back. It's for what isn't a web page: native apps,
   for a Thread's runtime, so a device whose direct route can't be reached shows why instead of a picture. While its
   media is watched, a device's direct route is taken and kept whatever the gateway's speed.
 
+- **mako-screen.** Where both devices have its addon, the picture and the input go straight between them over UDP
+  instead, captured and encoded on the GPU (`docs/screen-native.md`). The watch carries the viewer's key and
+  addresses under its signature, and the stream through the link carries only the device's answer.
+
 ## Who may call what
 
 A window first opens the screen with `mako:screen-view-open`. That call says who is asking, like any call that isn't a
@@ -69,6 +73,8 @@ capture to encoded unit. Driving AMF directly, with the GPU converting the captu
   refusals reaching the window, two windows sharing one watch, keys for reads and input, input from the opening device
   only, the helper's input batch, a viewer leaving or resizing while its request is checked, and leaving ending the
   capture.
+- `npm run test:screen-native`: the same path offered mako-screen, with a stand-in addon and then the real one
+  (`docs/screen-native.md`).
 - `npx tsx scripts/test-direct-routes.ts`: media takes the direct route where the gateway answers sooner, and asks for
   routes again rather than waiting out a lookup that found none.
 - `npx tsx scripts/test-socket-peers.ts`: open is peer-checked; keyed reads and input aren't.

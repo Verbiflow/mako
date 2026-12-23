@@ -728,9 +728,11 @@ A separate action stays with its source and keeps its target and version until e
 
 ### What a prompt repeats about Fin reports
 
-A wake carries the first paragraph of an explicit finished result in its structured report card.
-The heading keeps the Fin and outcome. If any card fails validation or the block exceeds its limit,
-the prose still describes every result. Waited results, decisions and host explanations keep their words.
+A wake's words say every report whole: a one-paragraph result on its heading's line, a decision with its
+options and its `ask:` report ID, each artifact and action. Its structured report cards follow as a block
+(`appendFinReports`), which the journal keeps for the person's cards and the harness is never sent
+(`withoutFinReports`, at a prompt, a fold and a steer): the block said again what the words said, and was
+57% of the characters of 2,612 wakes leads' models read (2026-12-22). `test-wake-words.ts` holds both sides.
 
 Each prompt checks the current open questions and actions. It shows up to eight recent questions with
 who decides, shortening unchanged ones to a preview. Of the eight most recently updated pending actions,
@@ -2724,7 +2726,11 @@ soonest by each commit that gives one a time (`LiveConversations.armWakes`),
 which replaced the 15 s held-wakes poll. The queue's order is the journal's:
 once a request moves from where it came (an interrupt, a Fin's resume), the
 journal keeps the order (`request_order`), so a restart or a crash reads it
-back as it was (`test:request-holds`, with a host killed by SIGKILL).
+back as it was (`test:request-holds`, with a host killed by SIGKILL). A commit writes
+only the requests it changed, walking the old list beside the new one, and
+writes the order only when a request came, moved or went: on a Thread of 4,000
+requests, rewriting every ID and the order for each change made 1.5 MB of
+garbage and took 4 to 34 ms (`scripts/test-mako-log.ts` counts the order's writes).
 
 A message its harness can't take for now waits and goes again by itself,
 never as a failure (`packages/host/src/contracts/delivery-retry.ts`). On

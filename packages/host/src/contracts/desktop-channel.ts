@@ -1,6 +1,6 @@
 import { z } from "zod"
 import { ControlImageSchema, PersonInputSchema } from "@mako/control-runtime/preview-contracts"
-import { UpdateStateSchema } from "./automations-usage-updates.js"
+import { UpdateStateSchema } from "./update-state.js"
 import { ControlVideoBoxSchema } from "./control-video.js"
 import { LiveVideoFrameEventSchema, LiveVideoFrameSchema, LiveVideoOpenSchema, LiveVideoOpenedSchema, LiveVideoSessionSchema } from "./live-video.js"
 

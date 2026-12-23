@@ -5,7 +5,7 @@ import type { SessionPublication } from "../threads/index.js"
 import { publishedWork } from "./fin-window.js"
 import type { LiveRequest, LiveSnapshot } from "../contracts/live-conversations.js"
 import { HISTORY_VIEW_EXPIRED, type LiveHistoryAddress, type LiveHistoryRead, type LiveHistoryChunk, type LiveHistoryCursor } from "../contracts/live-history.js"
-import { HISTORY_READ_EXPIRED, HistoryCursorError, HistoryRecords, HistoryVersions, arrayBlocks, historyCapture, historyPage, historyRange, isPartial, type FinGrant, type HistoryBlocks, type HistoryRequest, type HistoryValue } from "../contracts/history-pages.js"
+import { HISTORY_READ_EXPIRED, HistoryCursorError, HistoryRecords, HistoryVersions, arrayBlocks, countedBefore, historyCapture, historyPage, historyRange, isPartial, type FinGrant, type HeldCounts, type HistoryBlocks, type HistoryRequest, type PageCounts, type HistoryValue } from "../contracts/history-pages.js"
 import type { ColdJournal } from "./live-journal.js"
 import { nativeHistoryRevision } from "./native-history.js"
 import { coveredAttachments, cutOffRequests, IMAGE_ROWS, mergedBaseSteps } from "./stream-merging.js"
@@ -54,6 +54,25 @@ interface View {
   extended?: boolean
   prefix?: PrefixProof
   invalidated?: ProofMiss
+  /** What its last page counted of the blocks before it, for the next page and the next revision's view to count on from. */
+  counts?: HeldCounts
+}
+
+/**
+ * Of a conversation's views only a background copy has read (no `shownAt`), as many as a window's, for the prefix it
+ * proves across them (`peer-history-prefix.ts`). They're kept apart from a window's, so a copy's capture of each
+ * revision never pushes out the view a window is reading, which it would then read again whole.
+ */
+const COPY_VIEWS = VIEWS_PER_CONVERSATION
+
+/** How many of one conversation's views like `view`, a window's or only a copy's, are kept. */
+function viewsKept(view: View): number {
+  return view.shownAt === undefined ? COPY_VIEWS : VIEWS_PER_CONVERSATION
+}
+
+/** Which of `views` are a window's and which only a copy's, for counting each apart (`viewsKept`). */
+function viewKind(view: View): string {
+  return `${view.shownAt === undefined ? "copy" : "window"}:${view.id}`
 }
 
 // A journal mark can outlive its display view. Never pin the snapshot, its
@@ -169,7 +188,8 @@ export class LiveHistoryReader {
 
   private pageBlocks(view: View): HistoryBlocks {
     const live = blocksOf(view)
-    if (!hostClient().startsWith("gateway:desktop:")) return live
+    const before = view.cold ? live.before.bind(live) : (index: number, covered: number) => this.counted(view, index, covered)
+    if (!hostClient().startsWith("gateway:desktop:")) return view.cold ? live : { ...live, before }
     const rows = view.snapshot.base && coveredAttachments(view.snapshot.base)
     return {
       length: live.length,
@@ -178,7 +198,7 @@ export class LiveHistoryReader {
         if (entry) this.rememberImages(view.id, entry, index)
         return entry
       },
-      before: (index, covered) => live.before(index, covered),
+      before,
       saved: (entry, index) => {
         const row = rows?.get(index)
         if (row === undefined) return entry
@@ -187,6 +207,18 @@ export class LiveHistoryReader {
         return preview
       },
     }
+  }
+
+  /**
+   * What a page of `view` ending at `index` carries of the blocks before it, counted on from its last page or, for a
+   * new revision's view, from the conversation's newest other view in memory (`countedBefore`).
+   */
+  private counted(view: View, index: number, covered: number): PageCounts {
+    let from = view.counts ? view : undefined
+    if (!from) for (const other of this.views.values())
+      if (other !== view && other.id === view.id && other.counts && !other.cold && (!from || other.used > from.used)) from = other
+    view.counts = countedBefore(view.snapshot.blocks, index, covered, from?.snapshot.blocks, from?.counts)
+    return view.counts
   }
 
   private readonly views = new Map<string, View>()
@@ -624,15 +656,20 @@ export class LiveHistoryReader {
 
   /**
    * A new view, weighed by what it shares with memory by position (`ContentWeights.beyond`), with its conversation's
-   * older views, which share less of it now. Past `VIEWS_PER_CONVERSATION`, the conversation's least recently used
-   * goes. Every view is weighed again only when the total is over budget: weighing them all walks every block of every
+   * older views, which share less of it now. Past what each kind keeps (`viewsKept`), the conversation's least
+   * recently used of that kind goes. Every view is weighed again only when the total is over budget: weighing them all walks every block of every
    * held conversation, which took 20ms at the median and seconds at worst when each capture and read did it.
    */
   private added(view: View): void {
     const same = [...this.views].reverse().filter(([, other]) => other.id === view.id).sort((left, right) => right[1].used - left[1].used)
-    for (const [token, other] of same.slice(VIEWS_PER_CONVERSATION)) this.letGo(token, other, "replaced")
     const held = this.held?.(view.id)
-    for (const [, other] of same.slice(0, VIEWS_PER_CONVERSATION)) this.weigh(other, held)
+    const counted = new Map<string, number>()
+    for (const [token, other] of same) {
+      const count = (counted.get(viewKind(other)) ?? 0) + 1
+      counted.set(viewKind(other), count)
+      if (count > viewsKept(other)) this.letGo(token, other, "replaced")
+      else this.weigh(other, held)
+    }
     if (this.viewBytes > this.pruneAbove) this.pruneSoon()
     this.pruneLater()
   }
@@ -668,7 +705,7 @@ export class LiveHistoryReader {
   /**
    * Views stay while they cost little. A conversation's newest view stays while memory holds the conversation: it
    * shares what memory holds, so it keeps only what changed since alive. The rest stay most recently used first while
-   * what they keep alive beyond memory fits `VIEW_BYTES`, and none past `VIEWS_PER_CONVERSATION` of one conversation,
+   * what they keep alive beyond memory fits `VIEW_BYTES`, and none past what each kind keeps of one conversation,
    * so one conversation's stream never pushes out the view of another being read. Runs when a new view takes the
    * total over budget and every `PRUNE_MS`, never in a read: it walks every block of every held conversation.
    */
@@ -679,6 +716,7 @@ export class LiveHistoryReader {
     const now = Date.now()
     const shared = new Set<object>()
     const newer = new Map<string, number>()
+    const ofKind = new Map<string, number>()
     let bytes = 0
     let first = true
     for (const [key, view] of [...this.views].reverse().sort((a, b) => b[1].used - a[1].used)) {
@@ -686,7 +724,8 @@ export class LiveHistoryReader {
       const held = count === 0 ? this.held?.(view.id) : undefined
       if (held) this.weights.share(held, shared)
       const weight = this.weights.of(view.snapshot, shared) + (view.cold ? view.cold.chars * 2 : 0)
-      const why = count >= VIEWS_PER_CONVERSATION ? "replaced"
+      const kind = ofKind.get(viewKind(view)) ?? 0
+      const why = kind >= viewsKept(view) ? "replaced"
         : first || held ? undefined
         : now - view.used > IDLE_MS ? "idle"
         : bytes + weight > VIEW_BYTES ? "memory" : undefined
@@ -694,6 +733,7 @@ export class LiveHistoryReader {
       if (why) this.letGo(key, view, why)
       else {
         newer.set(view.id, count + 1)
+        ofKind.set(viewKind(view), kind + 1)
         bytes += weight
         view.bytes = weight
         this.weights.share(view.snapshot, shared)

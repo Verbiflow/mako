@@ -31,7 +31,7 @@ import type { CompactLiveBatch, LiveAhead, LiveBatch, LiveSummary } from "./live
 import type {
   ThreadRef as CatalogThreadRef,
 } from "@mako/sessions"
-import type { UpdateState } from "./automations-usage-updates.js"
+import type { UpdateState } from "./update-state.js"
 import type { AutomationElsewhere, AutomationProjectReading, AutomationRun } from "./automations.js"
 import type {
   ChatMessage,

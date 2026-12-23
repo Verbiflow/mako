@@ -38,9 +38,9 @@ try {
   discardChatFolder(second)
   assert.equal(existsSync(second), true, "a folder with anything in it stays")
 
-  assert.deepEqual(await discoverRepositories(root), { roots: [], limited: false }, "the Chats folder isn't searched for repositories")
-  assert.deepEqual(await discoverRepositories(home), { roots: [], limited: false }, "nor the home folder")
-  assert.deepEqual(await discoverRepositories("/"), { roots: [], limited: false }, "nor the disk")
+  assert.deepEqual(await discoverRepositories(root), { roots: [], limited: false, walked: [] }, "the Chats folder isn't searched for repositories")
+  assert.deepEqual(await discoverRepositories(home), { roots: [], limited: false, walked: [] }, "nor the home folder")
+  assert.deepEqual(await discoverRepositories("/"), { roots: [], limited: false, walked: [] }, "nor the disk")
 
   const launched = process.cwd()
   try {

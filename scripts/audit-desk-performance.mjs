@@ -33,6 +33,8 @@ import { parseArgs } from "node:util"
  *   address (`&heavy=1` heavy turns, `&lines=60000` their output's lines, `&calls=800` one long run of calls).
  *   `MAKO_DESK_AUDIT_STREAM_PREFILL=200000` starts `stream` 200,000 characters into its answer, and
  *   `MAKO_DESK_AUDIT_PREFS` sets preferences first (`{"chatStyle":"console"}`).
+ * - showAll: "Show all" on a 60,000-line command output (`MAKO_DESK_AUDIT_SHOW_ALL_LINES`), in Reader and in Console:
+ *   the press to paint, the DOM nodes and the JS heap it added, and the KB of the output's text drawn.
  * - surfaces: the Output dock (⌘J), and the Changes surface, opened and painted.
  * - idle: ten seconds of a settled desk shown, then ten hidden (`visibilityState` said hidden, as a minimized window's
  *   is): timers, frames, observer callbacks and React commits that ran, task time, running animations. With `--dev`
@@ -73,6 +75,7 @@ import { parseArgs } from "node:util"
  * reads it against: counts, never times, so a slower runner can't move them. Each limit sits above what the desk does now, with room for a little drift, and far
  * below what it did before the fixes it holds (`docs/public-audits/2026-12-06/desk-performance-2026-12.md`).
  */
+const DEFAULT_PHASES = "start,switch,typing,palette,stream,streamAway,scroll,surfaces,idle,memory"
 const BUDGETS = {
   // 0.3 commits and 2.5 components a batch: a streamed batch draws the answer's last block, not the transcript.
   stream: { commitsPerBatch: 1, componentsPerBatch: 8 },
@@ -94,6 +97,9 @@ const BUDGETS = {
   // A settled desk, shown, wakes ten times in ten seconds, all the mock's own; the stage's layout check read on a
   // two-second clock and made it 14. Hidden, nothing wakes it.
   idle: { shownWakes: 12, hiddenWakes: 1 },
+  // "Show all" on a 60,000-line output draws the parts near its view: a few hundred lines, about 12 KB of text, in
+  // either look. Console drew a row per line, 59,800 nodes in 900 ms; Reader one text node of 3.5 MB in 230 ms.
+  showAll: { consoleNodes: 1_000, consoleDrawnKB: 64, readerNodes: 1_000, readerDrawnKB: 64 },
 }
 
 if (process.versions.electron && process.env.MAKO_DESK_AUDIT_COVER) {
@@ -118,7 +124,7 @@ if (process.versions.electron && process.env.MAKO_DESK_AUDIT_COVER) {
 } else {
   const { values } = parseArgs({
     options: {
-      phases: { type: "string", default: "start,switch,typing,palette,stream,streamAway,scroll,surfaces,idle,memory" },
+      phases: { type: "string", default: DEFAULT_PHASES },
       runs: { type: "string", default: "5" },
       dev: { type: "boolean", default: false },
       cpu: { type: "string", default: "1" },
@@ -130,7 +136,8 @@ if (process.versions.electron && process.env.MAKO_DESK_AUDIT_COVER) {
   })
   // The check reads counts, which a development build gives as a production one does, without a build first.
   if (values.report) values.check = true
-  if (values.check) Object.assign(values, { phases: Object.keys(BUDGETS).join(","), runs: "1", dev: !values.url })
+  // `--check --phases showAll` holds only the phases named to their budgets.
+  if (values.check) Object.assign(values, { phases: values.phases === DEFAULT_PHASES ? Object.keys(BUDGETS).join(",") : values.phases, runs: "1", dev: !values.url })
   const { testScratch } = await import("./lib/test-scratch.mjs")
   const root = testScratch("mako-desk-audit-")
   const phases = values.phases.split(",")
@@ -359,7 +366,7 @@ async function audit() {
   }
   if (settings.json) await writeFile(settings.json, `${JSON.stringify(results, null, 2)}\n`)
   if (settings.check) {
-    const rows = Object.entries(BUDGETS).flatMap(([phase, limits]) =>
+    const rows = Object.entries(BUDGETS).filter(([phase]) => results[phase]).flatMap(([phase, limits]) =>
       Object.entries(limits).map(([key, limit]) => ({ name: `${phase} ${key}`, value: results[phase][key], limit, over: !(results[phase][key] <= limit) }))
     )
     const over = rows.filter((row) => row.over)
@@ -924,6 +931,67 @@ const PHASES = {
     }
     const totals = runs.map((clicks) => ({ expandMs: sum(clicks.map((click) => click.ms)), clicks: clicks.length, slowestMs: Math.max(0, ...clicks.map((click) => click.ms)), nodesAfter: clicks.at(-1)?.nodes ?? 0 }))
     return { ...medians(totals), first: runs[0] }
+  },
+
+  /**
+   * "Show all" on a huge command output, in each look: a 30-turn transcript whose heavy turns print `SHOW_ALL_LINES`
+   * lines (60,000 unless `MAKO_DESK_AUDIT_SHOW_ALL_LINES` says, about 3.5 MB), the newest heavy turn opened down to its
+   * command's output, then its "Show all N characters" pressed: the press to the first task after the frame that
+   * paints it, the DOM nodes it added, the text the output then holds drawn and the JS heap it added (each after a
+   * collection). Reader's and Console's.
+   */
+  async showAll() {
+    const lines = Number(process.env.MAKO_DESK_AUDIT_SHOW_ALL_LINES ?? 60_000)
+    const looks = {}
+    for (const look of ["reader", "console"]) {
+      const runs = []
+      for (let run = 0; run < Math.min(settings.runs, 3); run += 1) {
+        const desk = await openLong(30, { query: `&heavy=1&lines=${lines}` })
+        await desk.evaluate(`window.__deskPerf().then(({ prefsStore }) => (prefsStore.set({ chatStyle: ${JSON.stringify(look)} }), true))`)
+        await wait(500)
+        const box = await desk.evaluate("(() => { const r = document.querySelector('[data-live-conversation$=ead] [data-transcript-viewport]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 } })()")
+        // Turn 21 is the newest heavy one (every tenth from the first); wheeled up to, as a reader does.
+        const HEAVY = "[...document.querySelectorAll('[data-live-conversation$=ead] [data-exchange]')].find((turn) => /Turn 21: /.test(turn.textContent))"
+        let found = null
+        for (let step = 0; step < 400 && !found; step += 1) {
+          await desk.send("Input.dispatchMouseEvent", { type: "mouseWheel", x: box.x, y: box.y, deltaX: 0, deltaY: -240 })
+          if (step % 4 === 3) found = await desk.evaluate(`(() => { const turn = ${HEAVY}; if (!turn) return null; turn.scrollIntoView({ block: 'start' }); turn.setAttribute('data-audit-show-all', ''); return true })()`)
+          else await wait(16)
+        }
+        assert.ok(found, "the heavy turn")
+        const SHOW_ALL = "[...document.querySelector('[data-audit-show-all]').querySelectorAll('button')].find((button) => /^Show all [\\d,]+ characters/.test(button.innerText))"
+        for (let each = 0; each < 12 && !(await desk.evaluate(`Boolean(${SHOW_ALL})`)); each += 1) {
+          await desk.evaluate("(() => { const closed = document.querySelector('[data-audit-show-all] button[aria-expanded=false]'); closed?.click(); return true })()")
+          await wait(400)
+        }
+        assert.ok(await desk.evaluate(`Boolean(${SHOW_ALL})`), "the output's Show all")
+        await desk.evaluate(`${SHOW_ALL}.scrollIntoView({ block: 'center' }), true`)
+        await wait(400)
+        await desk.send("HeapProfiler.enable")
+        await desk.send("HeapProfiler.collectGarbage")
+        const heapBefore = (await desk.send("Runtime.getHeapUsage")).usedSize
+        const pressed = await desk.evaluate(`new Promise((done) => {
+          const button = ${SHOW_ALL}
+          const nodes = document.getElementsByTagName('*').length
+          const start = performance.now()
+          button.click()
+          requestAnimationFrame(() => { const channel = new MessageChannel(); channel.port1.onmessage = () => done({ ms: performance.now() - start, nodes: document.getElementsByTagName('*').length - nodes }); channel.port2.postMessage(0) })
+        })`)
+        // The text the page holds for the output now: its largest block, all 3.5 MB when it's drawn whole.
+        const drawnKB = await desk.evaluate("Math.max(...[...document.querySelector('[data-audit-show-all]').querySelectorAll('pre')].map((pre) => pre.textContent.length)) / 1024")
+        await wait(600)
+        await desk.send("HeapProfiler.collectGarbage")
+        const heapAfter = (await desk.send("Runtime.getHeapUsage")).usedSize
+        await desk.close()
+        runs.push({ showAllMs: pressed.ms, showAllNodes: pressed.nodes, showAllDrawnKB: drawnKB, showAllHeapMB: (heapAfter - heapBefore) / 1048576 })
+      }
+      looks[look] = medians(runs)
+    }
+    return {
+      lines,
+      readerMs: looks.reader.showAllMs, readerNodes: looks.reader.showAllNodes, readerDrawnKB: looks.reader.showAllDrawnKB, readerHeapMB: looks.reader.showAllHeapMB,
+      consoleMs: looks.console.showAllMs, consoleNodes: looks.console.showAllNodes, consoleDrawnKB: looks.console.showAllDrawnKB, consoleHeapMB: looks.console.showAllHeapMB,
+    }
   },
 
   async surfaces() {

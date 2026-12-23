@@ -5,8 +5,8 @@
 // the real driver to reach the failure. MAKO_STANDIN_BEHAVIOR:
 // - "hang": never answers its first request, so startup is still pending.
 // - "exit-on-prompt": starts a child in its own process group that keeps
-//   this process's stdout and stderr open, and one in its group, then exits
-//   as the prompt arrives, before acknowledging it.
+//   this process's stdout and stderr open and ignores SIGTERM, and one in its
+//   group, then exits as the prompt arrives, before acknowledging it.
 // - "stay": starts as asked, then ignores its input closing: only a signal ends it.
 // Its pid and its children's are written to MAKO_STANDIN_PIDS.
 import { spawn } from "node:child_process"
@@ -26,7 +26,11 @@ const pids = { pid: process.pid }
 if (behavior === "exit-on-prompt") {
   // A child in its own process group, as a tool runner with job control
   // leaves one, keeps the pipes; one in this process's group must end with it.
-  const child = spawn("sleep", ["300"], { stdio: ["ignore", "inherit", "inherit"], detached: true })
+  // The host ends what a harness left once it exits, SIGTERM first (#2846):
+  // this one ignores that, as a stubborn tool does, so it still holds the pipes
+  // until the SIGKILL after the host's grace, when the exit must already be
+  // reported. On Linux a plain sleep went at the SIGTERM, before Claude's.
+  const child = spawn("/bin/sh", ["-c", "trap '' TERM; exec sleep 300"], { stdio: ["ignore", "inherit", "inherit"], detached: true })
   child.unref()
   pids.child = child.pid
   const grouped = spawn("sleep", ["301"], { stdio: "ignore" })

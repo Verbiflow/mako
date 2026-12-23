@@ -121,8 +121,47 @@ try {
     bad.close()
     bad.closeAllConnections()
   }
+  // A host hears that an answer has left it only once its last byte has: a reader that stops reading holds it back.
+  const answeredSocket = endpoint("answered.sock")
+  const answered: string[] = []
+  const big = JSON.stringify("desk ".repeat(2_000_000))
+  const answering = await startWebHost(
+    answeredSocket,
+    async (channel) => {
+      if (channel === "mako:refused") throw new Error("refused")
+      return big
+    },
+    async () => new Response(""),
+    undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+    (channel) => answered.push(channel)
+  )
+  try {
+    const read = new Promise<number>((resolve, reject) => {
+      const req = request({ socketPath: answeredSocket, path: "/rpc", method: "POST" }, (response) => {
+        response.pause()
+        setTimeout(() => {
+          assert.deepEqual(answered, [], "An answer still waiting for its reader hasn't left the host")
+          let bytes = 0
+          response.on("data", (chunk: Buffer) => { bytes += chunk.length })
+          response.on("end", () => resolve(bytes))
+          response.on("error", reject)
+          response.resume()
+        }, 300)
+      })
+      req.on("error", reject)
+      req.end(JSON.stringify({ channel: "mako:boot", args: [] }))
+    })
+    assert.ok((await read) > big.length)
+    const deadline = Date.now() + 3_000
+    while (answered.length === 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.deepEqual(answered, ["mako:boot"])
+    await assert.rejects(invokeRuntime(answeredSocket, randomUUID(), "mako:refused", [], 1), /refused/)
+    assert.deepEqual(answered, ["mako:boot"], "A refused call has no answer to have left")
+  } finally {
+    answering.close()
+  }
   console.log(
-    "Runtime replies: exact ordinary JSON, unnegotiated compression refusal, byte diagnostics, malformed/truncated refusal and no replay passed"
+    "Runtime replies: exact ordinary JSON, unnegotiated compression refusal, byte diagnostics, malformed/truncated refusal, no replay, and answers heard as they leave the host passed"
   )
 } finally {
   host.close()

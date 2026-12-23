@@ -1,3 +1,4 @@
+import "./lib/scratch-git.mjs"
 import assert from "node:assert/strict"
 import { execFileSync, type ChildProcess } from "node:child_process"
 import { randomUUID } from "node:crypto"
@@ -17,7 +18,7 @@ import { closeProviderProcess, spawnProviderProcess } from "@mako/host/harnesses
 import { Git } from "@mako/git"
 import { AppKeySchema, type ThreadEnvironment } from "@mako/host/contracts/thread-environments"
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
-import { TraceRefresh } from "@mako/host/workspaces/app-probe"
+import { systemPortsFrom, TraceRefresh } from "@mako/host/workspaces/app-probe"
 import { environmentTools } from "@mako/host/workspaces/environment-tools"
 import { KeptServers, serverName } from "@mako/host/workspaces/kept-servers"
 import { ThreadProcesses } from "@mako/host/workspaces/thread-processes"
@@ -76,7 +77,9 @@ process.stdin.resume().on("end", () => process.exit(0))
 `)
 
 const spawned: ChildProcess[] = []
-const SYSTEM_PORTS = 49_152
+// The kernel's own, as the daemon's port 0 is picked from it: 49152 on a Mac, 32768 on Linux, so a fixed 49152 took a
+// Linux daemon's port for one an agent chose.
+const SYSTEM_PORTS = await systemPortsFrom()
 interface Case { tag: string; child: ReturnType<typeof spawnProviderProcess>; host: HostStopping; groups: ProviderGroups; port: number }
 async function open(tag: string, servers: KeptServers, options: { groups?: ProviderGroups; read?: boolean } = {}): Promise<Case> {
   const host = new HostStopping()

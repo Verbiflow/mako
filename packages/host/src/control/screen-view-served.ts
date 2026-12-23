@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto"
 import { problem, type RuntimeMediaHandler } from "@mako/protocol"
 import type { ScreenInputEvent } from "../contracts/screen-view.js"
 import { onWindows } from "../base/platform.js"
+import { nativeScreensLoader } from "../base/screen-native.js"
 import type { ScreenViews, ScreenViewsOptions } from "./screen-view.js"
 
 /** This device's screens as its direct listener and its runtime calls reach them (`ScreenViews`). */
@@ -19,7 +20,7 @@ export function servedScreens(options: Pick<ScreenViewsOptions, "trust">): Serve
   let loaded: Promise<{ views: ScreenViews; media: RuntimeMediaHandler }> | undefined
   const load = () => loaded ??= Promise.all([import("./screen-view.js"), import("@mako/control-runtime/desktop")])
     .then(([{ ScreenViews }, { videoHelperExecutable }]) => {
-      const views = new ScreenViews({ ...options, helper: () => videoHelperExecutable(), input: onWindows() })
+      const views = new ScreenViews({ ...options, helper: () => videoHelperExecutable(), input: onWindows(), native: nativeScreensLoader() })
       return { views, media: views.media() }
     })
   // Acks and ends only matter to a watch that loaded it.

@@ -1,4 +1,4 @@
-import type { UpdateState } from "@mako/host/contracts/automations-usage-updates"
+import type { UpdateState } from "@mako/host/contracts/update-state"
 import type { CrashReports } from "@mako/host/base/crash"
 
 type Updater = typeof import("electron-updater").autoUpdater

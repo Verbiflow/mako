@@ -330,6 +330,11 @@ Git browsing is metadata-first. Line totals are deferred; unknown totals are `nu
 status work, and index-only events do not reload open file contents. History lists
 read commit metadata without `--shortstat`; per-commit files are paged in the UI.
 `ChangeList` windows fixed 24px rows instead of mounting an entire changeset.
+Each status push still sends the whole list, so the panel keeps what the paths alone decide: while the same paths
+are listed, the tree's folders keep their order and nesting from the last push and only their counts are read again
+(`FileTree`), and the Review layout builds an item again only for a file whose diff, counts, notes or viewed mark
+changed. At 13,000 changed files a push redraws the Files tree in about 4 ms and Review in about 9 ms, against 15 and
+33 before; `npm run test:inspector-scale-budget` holds each layout to its budget (`scripts/bench-inspector-scale.mjs`).
 `@mako/git`'s previews limit interactive full-text comparison to 64 KiB/2,000 lines;
 larger files use Git-generated previews capped at 128 KiB/1,000 lines, with a clear
 notice. Files above the 32 MiB interactive source budget stay available for staging

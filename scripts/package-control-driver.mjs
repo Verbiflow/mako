@@ -10,11 +10,13 @@ import { resolveLocalIdentity } from "./mac-local-signing.mjs"
 // PATH entry, permissions or running process is changed by packaging.
 const run = promisify(execFile)
 const source = process.argv[2]
+// Where the package goes: release/control-driver/<version> by default; an update build passes its own scratch folder.
+const outputArgument = process.argv.slice(3).find((arg) => arg.startsWith("--output="))?.slice("--output=".length)
 assert.equal(process.platform, "darwin", "The Mac driver recipe requires macOS")
 assert.equal(process.arch, "arm64", "This recipe is validated for macOS ARM64; use a separately validated recipe for Intel Mac")
 assert.ok(
-  source,
-  "Usage: node scripts/package-control-driver.mjs <source checkout>"
+  source && process.argv.slice(3).every((arg) => arg.startsWith("--output=")),
+  "Usage: node scripts/package-control-driver.mjs <source checkout> [--output=<directory>]"
 )
 const root = resolve(source),
   vendor = resolve("vendor/cua-driver")
@@ -49,21 +51,22 @@ assert.equal(
 const workspace = join(root, "libs/cua-driver/rust")
 await run("cargo", ["build", "--release", "--locked", "-p", "cua-driver"], {
   cwd: workspace,
-  timeout: 1800000,
+  // A cold build at two jobs on a busy Mac can pass 30 minutes; an update build passes more jobs and runs at niceness 10.
+  timeout: 3600000,
   maxBuffer: 8 * 1024 * 1024,
   env: {
     ...process.env,
-    CARGO_BUILD_JOBS: "2",
+    CARGO_BUILD_JOBS: process.env.CARGO_BUILD_JOBS || "2",
     CUA_DRIVER_SOURCE_SHA: manifest.base + "-" + manifest.version,
   },
 })
-const binary = join(workspace, "target/release/cua-driver")
+const binary = join(process.env.CARGO_TARGET_DIR ? resolve(workspace, process.env.CARGO_TARGET_DIR) : join(workspace, "target"), "release/cua-driver")
 await stat(binary)
 assert.equal((await run("lipo", ["-archs", binary])).stdout.trim(), "arm64", "Driver binary does not match the package target")
 const identity = await resolveLocalIdentity(
   process.env.MAKO_LOCAL_SIGNING_IDENTITY
 )
-const output = resolve("release/control-driver", manifest.version)
+const output = resolve(outputArgument ?? join("release/control-driver", manifest.version))
 const app = join(output, "CuaDriverLocal.app")
 await mkdir(output, { recursive: true })
 // Fail instead of silently replacing an already reviewed build artifact.

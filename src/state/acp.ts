@@ -293,7 +293,7 @@ export const acp = {
       const ref = refs.find((candidate) => candidate.path === (active.threadPath ?? active.base?.ref.path))
       if (ref && (!active.base || ref.revision !== active.base.ref.revision ||
           ref.bytes !== active.base.ref.bytes || ref.updatedAt !== active.base.ref.updatedAt))
-        void hydrateLive(active.key)
+        void hydrateLive(active.key, false, false, false, "native-changed")
     }
     const claimedPaths = new Set(
       liveAcpConversations(state)
@@ -690,7 +690,7 @@ export const acp = {
 
   async openRelated(id: string): Promise<void> {
     const current = acpStore.get().conversations[id] ? inboxView.beginOpen() : inboxView.pendingOpen()
-    await hydrateLive(id)
+    await hydrateLive(id, false, false, false, "open")
     if (current()) acp.open(id, false)
   },
 

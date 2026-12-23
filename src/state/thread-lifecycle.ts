@@ -26,10 +26,19 @@ export function nativeThreadTarget(ref: ThreadRef): ThreadTarget {
   return ref.nativeId ? { kind: "native", provider: ref.harness, nativeId: ref.nativeId } : { kind: "file", path: ref.path }
 }
 
+/** The keys a ref's own record and Session are archived by, made once per ref: the rail asks of every Thread on each change. */
+const recordKeys = new WeakMap<ThreadRef, readonly string[]>()
+
 export function archivedThread(ref: ThreadRef, keys: ReadonlySet<string>): boolean {
-  const own = [threadArchiveKey(nativeThreadTarget(ref)), threadArchiveKey({ kind: "file", path: ref.path })]
-  if (ref.nativeId) own.push(threadArchiveKey({ kind: "native", provider: ref.harness, nativeId: ref.nativeId }))
-  return archivedByKeys(own, keys, ref)
+  let own = recordKeys.get(ref)
+  if (!own) {
+    const file = threadArchiveKey({ kind: "file", path: ref.path })
+    own = ref.nativeId ? [file, threadArchiveKey({ kind: "native", provider: ref.harness, nativeId: ref.nativeId })] : [file]
+    recordKeys.set(ref, own)
+  }
+  // And its conversation's, while one reads it (`nativeThreadTarget`).
+  const owner = acpForThread(acpStore.get(), ref)
+  return archivedByKeys(owner?.kind === "live" ? [threadArchiveKey({ kind: "live", id: owner.key }), ...own] : own, keys, ref)
 }
 
 export function archivedLive(presence: AcpPresence, keys: ReadonlySet<string>): boolean {

@@ -22,6 +22,14 @@ const Devices = z.lazy(() => z.object({
     slots: SlotsSchema.optional(),
   })),
 }))
+/**
+ * What the snapshot in `folder` reads as now, asked of the disk without the lock: every change any broker over the
+ * folder writes moves it, since each is a new file put in place by rename.
+ */
+export function snapshotStamp(folder: string): Promise<string> {
+  return stamp(join(folder, "state.json"))
+}
+
 async function stamp(file: string) {
   const info = await stat(file, { bigint: true }).catch(error => { if (error.code === "ENOENT") return undefined; throw error })
   return info ? `${info.dev}:${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}` : "missing"

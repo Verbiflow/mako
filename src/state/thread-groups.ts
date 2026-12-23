@@ -141,9 +141,19 @@ export function rowThread(row: { threadId?: string; sessionId?: string }, thread
 
 /** When a row's Session started, as a conversation (`createdAt`) or a catalog row (`startedAt`) says: a Thread's Sessions its group doesn't name go oldest first. */
 export function rowStarted(row: { createdAt?: number; startedAt?: string }): number {
-  const started = row.createdAt ?? (row.startedAt === undefined ? Number.NaN : Date.parse(row.startedAt))
-  return Number.isFinite(started) ? started : Number.MAX_SAFE_INTEGER
+  const created = row.createdAt ?? undefined
+  if (created !== undefined) return Number.isFinite(created) ? created : Number.MAX_SAFE_INTEGER
+  // A catalog row's start is read from its text once: the rail orders every row by it on each change.
+  let started = catalogStarts.get(row)
+  if (started === undefined) {
+    const at = row.startedAt === undefined ? Number.NaN : Date.parse(row.startedAt)
+    started = Number.isFinite(at) ? at : Number.MAX_SAFE_INTEGER
+    catalogStarts.set(row, started)
+  }
+  return started
 }
+
+const catalogStarts = new WeakMap<object, number>()
 
 function withChange(groups: Readonly<Record<string, ThreadGroup>>, change: ThreadGroupChange) {
   const next = { ...groups }

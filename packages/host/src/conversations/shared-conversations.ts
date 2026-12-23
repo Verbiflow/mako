@@ -6,13 +6,14 @@ import { tmpdir } from "node:os"
 import { z } from "zod"
 import type { OwnerResolution } from "../contracts/thread-continuation.js"
 import type { SessionMemory, ConversationRoute, ConversationEndpoint } from "../threads/index.js"
-import { ensureRuntime, invokeRuntime, invokeRuntimeEncoded, probeRuntime, runtimeLocation, subscribeRuntime } from "../transport/index.js"
+import { ensureRuntime, invokeRuntime, invokeRuntimeEncoded, isPublishedHostPipe, probeRuntime, runtimeLocation, subscribeRuntime } from "../transport/index.js"
 import { batchPayloadForm, decodeRuntimeValue, encodeRuntimeEvent, type EncodedValue, type RuntimeEvent } from "../contracts/runtime-value.js"
 import { LIVE_FORM, WHOLE_LIVE_FORM } from "@mako/protocol/live-form"
 import { runtimeEventRouting } from "../contracts/runtime.js"
 import { hostReplacementPending } from "../application/index.js"
 import { HostCallTimeoutError, RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { GATEWAY_CLIENT, hostClient, hostHistoryPaging } from "../base/host-client.js"
+import { isPipePath } from "../base/kept-pipe.js"
 import { conversationCallId } from "../contracts/conversation-calls.js"
 import { ownerFileRead } from "../workspaces/index.js"
 
@@ -223,6 +224,11 @@ export class SharedConversations {
   }
 
   private async validateSocket(socket: string): Promise<void> {
+    // On Windows a host listens on a pipe, with no folder: only a profile's published one, reached by proof, is private.
+    if (isPipePath(socket)) {
+      if (!isPublishedHostPipe(socket)) throw new Error("The conversation host pipe is not one this user's host published")
+      return
+    }
     const [directory, endpoint] = await Promise.all([lstat(dirname(socket)), lstat(socket)])
     if (!directory.isDirectory() || directory.isSymbolicLink() || (directory.mode & 0o077) !== 0 ||
       !endpoint.isSocket() || (endpoint.mode & 0o077) !== 0 ||

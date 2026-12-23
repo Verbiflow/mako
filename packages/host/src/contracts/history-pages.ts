@@ -2,7 +2,7 @@ import { z } from "zod"
 import type { ThreadPage } from "@mako/sessions"
 import type { Entry } from "@mako/sessions/entries"
 import type { EntryOriginal } from "@mako/sessions/record-original"
-import { isTurnStart } from "@mako/sessions/live-content"
+import { changedEntryStart, isTurnStart } from "@mako/sessions/live-content"
 import { mediaFacts } from "@mako/sessions/turn-media"
 import type { JsonObject, JsonValue } from "./json.js"
 import type { ContextManifest } from "./conversation-control.js"
@@ -75,6 +75,46 @@ export function arrayBlocks(blocks: readonly Entry[]): HistoryBlocks {
       return { turnStart, earlierRequests }
     },
   }
+}
+
+/** What a page ending at `index` counted of the blocks before it, from `covered`: kept to count the next page from. */
+export interface HeldCounts extends PageCounts {
+  index: number
+  covered: number
+}
+
+/**
+ * `before` of `blocks`, counted on from `counts`, what a page of `earlier` (an earlier revision, or these same blocks)
+ * counted. Where the blocks up to the nearer end are the same blocks, only those between the two ends are walked; a
+ * streaming conversation's newest page walked all 19,700 blocks before it on each read, 4 ms of a 7 ms capture.
+ */
+export function countedBefore(blocks: Entry[], index: number, covered: number, earlier?: Entry[], counts?: HeldCounts): HeldCounts {
+  if (earlier && counts && counts.covered === covered) {
+    const from = counts.index
+    const same = changedEntryStart(earlier, blocks)
+    if (index >= from && same >= from && index - from < index) {
+      let turnStart = counts.turnStart
+      const earlierRequests = counts.earlierRequests.slice()
+      for (let at = from; at < index; at++) {
+        const block = blocks[at]
+        if (block?.type === "user" && block.requestId) earlierRequests.push(block.requestId)
+        if (at >= covered && isTurnStart(block)) turnStart++
+      }
+      return { index, covered, turnStart, earlierRequests }
+    }
+    if (index < from && same >= index && from - index < index) {
+      // The blocks given back are the earlier revision's: theirs are what the held counts counted.
+      let turnStart = counts.turnStart
+      let requests = counts.earlierRequests.length
+      for (let at = index; at < from; at++) {
+        const block = earlier[at]
+        if (block?.type === "user" && block.requestId) requests--
+        if (at >= covered && isTurnStart(block)) turnStart--
+      }
+      return { index, covered, turnStart, earlierRequests: counts.earlierRequests.slice(0, requests) }
+    }
+  }
+  return { index, covered, ...arrayBlocks(blocks).before(index, covered) }
 }
 
 /** The bounds a retained cursor failed, without its token or any conversation content. */
@@ -216,14 +256,36 @@ function shownRequest(request: ShownRequest): ShownRequest {
 }
 
 /**
+ * Where in each list of requests a window reads one other than as it's kept (`shownRequest`), found once for the list:
+ * a long Thread's 4,047 requests, 3 of them shown otherwise, were looked through and copied into a new list on each
+ * read, 2 ms of a streaming conversation's every read. Paging puts a request where it was, its manifests and
+ * attachments unchanged, so where a list's are stays true.
+ */
+const shownAt = new WeakMap<ShownRequest[], number[]>()
+
+function shownRequests(requests: ShownRequest[]): ShownRequest[] {
+  let at = shownAt.get(requests)
+  if (!at) {
+    at = []
+    for (let index = 0; index < requests.length; index++) {
+      const request = requests[index]!
+      if (request.context?.some((manifest) => manifest.resources) || savedAttachments(request)) at.push(index)
+    }
+    shownAt.set(requests, at)
+  }
+  if (!at.length) return requests
+  const shown = requests.slice()
+  for (const index of at) shown[index] = shownRequest(requests[index]!)
+  return shown
+}
+
+/**
  * What a window reads of a snapshot's requests and control: each the same object unless a manifest in it named its
  * resources (`shownManifest`) or a completed request held its attachments' bytes (`savedAttachments`). A 122 MB Fin's
  * first read was 10 MB, 4.7 MB of it its transfers' and merges' manifests.
  */
 function shownSnapshot(snapshot: LiveSnapshot): LiveSnapshot {
-  const requests = snapshot.requests.some((request) => request.context?.some((manifest) => manifest.resources) || savedAttachments(request))
-    ? snapshot.requests.map(shownRequest)
-    : snapshot.requests
+  const requests = shownRequests(snapshot.requests)
   const control = snapshot.control
   const named = control && (control.merges.some((merge) => merge.manifest.resources) ||
     control.transfers.some((transfer) => transfer.state.kind === "accepted" && transfer.state.manifest.resources))
@@ -354,7 +416,7 @@ export function boundedJson<T extends object>(value: T): T {
  * even surrogate pairs and control characters across frame boundaries. An
  * own `__proto__` key is data, and kept. */
 function* pieces(input: JsonValue | undefined): Generator<string> {
-  if ((Array.isArray(input) || isJsonObject(input)) && bounded.has(input)) {
+  if ((Array.isArray(input) || isJsonObject(input)) && (bounded.has(input) || wholeRoom(input, WHOLE_CHARS) >= 0)) {
     yield JSON.stringify(input)
     return
   }
@@ -386,9 +448,46 @@ function* pieces(input: JsonValue | undefined): Generator<string> {
   } else throw new Error("History holds a value JSON can't carry")
 }
 
+/**
+ * About how many characters of strings and keys a value may hold to be framed whole (`wholeRoom`). A streaming
+ * conversation's 52 KB newest page made 640 KB of garbage a read framed piece by piece, a string and a step for each
+ * value; framed whole it makes the page.
+ */
+const WHOLE_CHARS = 64 * 1024
+
+/**
+ * The room `room` leaves once `input` is framed, or -1 when it's past it or isn't a value the walk in `pieces` frames
+ * as `JSON.stringify` does: only primitive finite numbers, booleans, null, primitive strings, and arrays and objects of
+ * them. Anything else, a boxed value or one without a JSON form, is left to that walk, which says so.
+ */
+function wholeRoom(input: JsonValue | undefined, room: number): number {
+  if (room < 0) return -1
+  if (input === null || input === true || input === false) return room - 5
+  if (Array.isArray(input)) {
+    let left = room - 2
+    for (let index = 0; index < input.length && left >= 0; index++) left = wholeRoom(input[index] ?? null, left - 1)
+    return left
+  }
+  const tag = Object.prototype.toString.call(input)
+  if (tag === TAGS.String) return input === String(input) ? room - String(input).length - 2 : -1
+  if (tag === TAGS.Number) return input === Number(input) && Number.isFinite(input) ? room - 24 : -1
+  if (tag !== TAGS.Object || !isJsonObject(input) || "toJSON" in input) return -1
+  let left = room - 2
+  for (const key in input) {
+    if (!Object.hasOwn(input, key)) return -1
+    const item = input[key]
+    if (item !== undefined) left = wholeRoom(item, left - key.length - 4)
+    if (left < 0) return -1
+  }
+  return left
+}
+
+/** Each tag `is` asks after, made once: building it on each call was most of what a framing check allocated. */
+const TAGS = { String: "[object String]", Number: "[object Number]", Boolean: "[object Boolean]", Object: "[object Object]" } as const
+
 /** What a value is by its tag, as `base/json-values` tells it: a boxed string is a string. */
 function is(value: JsonValue | undefined, tag: "String" | "Number" | "Boolean" | "Object"): boolean {
-  return Object.prototype.toString.call(value) === `[object ${tag}]`
+  return Object.prototype.toString.call(value) === TAGS[tag]
 }
 
 function isString(value: JsonValue | undefined): value is string {

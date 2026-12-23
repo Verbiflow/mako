@@ -79,6 +79,28 @@ assert.equal(lent.lease.delivery.secret, true)
 const again = await secrets.lend("saved-key", "connection/one", thread, "the one connection's key for a launch", "launch-1")
 assert.ok("lease" in again && again.lease.id === lent.lease.id, "one launch, one lease")
 
+// The same need again while the state stands (each request a grant makes) is answered without changing it: no event,
+// no write. A revoke by another host over the folder moves the state, and the next ask sees it.
+{
+  const stamp = await secrets.broker.stamp()
+  const events = readFileSync(join(root, "borrowing", "events.jsonl"), "utf8")
+  for (let each = 0; each < 5; each++) {
+    const repeat = await secrets.lend("saved-key", "connection/one", thread, "the one connection's key for a launch", "launch-1")
+    assert.ok("lease" in repeat && repeat.lease.id === lent.lease.id && repeat.record.value === CANARY)
+  }
+  assert.equal(await secrets.broker.stamp(), stamp, "a repeat leaves the state as it was")
+  assert.equal(readFileSync(join(root, "borrowing", "events.jsonl"), "utf8"), events, "a repeat logs nothing")
+  await secrets.write("saved-key", "connection/held", CANARY)
+  const kept = await secrets.lend("saved-key", "connection/held", thread, "a kept lease", "held-1")
+  assert.ok("lease" in kept)
+  assert.ok("lease" in await secrets.lend("saved-key", "connection/held", thread, "a kept lease", "held-1"))
+  const other = new GrantedSecrets(store, join(root, "borrowing"))
+  await other.broker.revoke(kept.lease.grant, { kind: "person", account: other.broker.account })
+  const ended = await secrets.lend("saved-key", "connection/held", thread, "a kept lease", "held-1")
+  assert.ok("refusal" in ended && ended.refusal.refused === "revoked", "another host's revoke ends a kept lease at once")
+  await secrets.delete("saved-key", "connection/held")
+}
+
 // Replacing the value ends the lease on the old one and its grant; the next launch takes the new one.
 await secrets.write("saved-key", "connection/one", SECOND)
 assert.equal((await secrets.broker.lease(lent.lease.id))?.ended, "revoked")

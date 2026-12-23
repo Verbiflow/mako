@@ -25,7 +25,7 @@ import { listedDraftKey } from "@/state/drafts"
 import { createHook, createStore } from "@/state/store"
 import type { LiveListing } from "@mako/host/contracts/host-events-boot"
 import { isHostReconnectingError, peerReadRefusal, type PeerRefusal } from "@mako/host/contracts/host-connection"
-import { prependLiveHistory, readLiveSnapshot, readLiveValue, retainLiveDetails } from "@/state/live-history"
+import { prependLiveHistory, readLiveSnapshot, readLiveValue, retainLiveDetails, type LiveReadCause } from "@/state/live-history"
 import { isHistoryExpired, olderLiveVersion, type LiveHistoryCursor, type LiveHistoryPage } from "@mako/host/contracts/live-history"
 import { liveReadingSource, transcriptReaders } from "@/state/transcript-reading"
 import { currentStarts, readsOut, readsSettled, readsSince, receiveLive, receiveLiveList, unlistedSince, unplacedReadAnswered, unplacedReadGoesOut, type ReadOut, type Received } from "@/state/live-door"
@@ -189,7 +189,7 @@ const failures = createStore({ byId: new Map<string, { description: string; tran
 export const useLiveFailures = createHook(failures)
 
 export function retryLiveRead(id: string): void {
-  if (failures.get().byId.get(id)?.transient) void hydrateLive(id)
+  if (failures.get().byId.get(id)?.transient) void hydrateLive(id, false, false, false, "retry")
 }
 
 /**
@@ -227,8 +227,8 @@ const freshReads = new Set<string>()
 /** A reply this window couldn't place against what it holds: it isn't taken, and the current host is asked afresh. */
 function readAfresh(id: string): void {
   freshReads.add(id)
-  if (fetching.has(id)) rereads.add(id)
-  else void hydrateLive(id, true)
+  if (fetching.has(id)) rereads.set(id, "unplaced")
+  else void hydrateLive(id, true, false, false, "unplaced")
 }
 
 /** Where the history on screen begins, when it is a window the host paged. */
@@ -294,7 +294,7 @@ function takeSnapshot(snapshot: LiveSnapshot, replyBindingId?: string | null, co
       dropHeld(existing)
     }
     // The same state, read again over the range on screen, replaces it whole; one on screen not yet read is read again.
-    if (narrower || (stale && acpStore.get().activeKey === id && !existing?.hydrated)) rereadLive(id)
+    if (narrower || (stale && acpStore.get().activeKey === id && !existing?.hydrated)) rereadLive(id, narrower ? "narrower" : "stale")
     return
   }
   const pendingPrompts = existing?.pendingPrompts?.filter(
@@ -453,16 +453,16 @@ export function refreshAfterGap(id: string): void {
     const state = acpStore.get()
     const held = state.conversations[id]
     if (held?.kind !== "live" || held.elsewhere === undefined || held.readRefusal) return
-    if (held.hydrated || state.activeKey === id || fetching.has(id)) rereadLive(id)
+    if (held.hydrated || state.activeKey === id || fetching.has(id)) rereadLive(id, "gap")
   })
 }
 
-/** Refreshes that must run again once the one in flight lands, over the window on screen by then. */
-const rereads = new Set<string>()
+/** Refreshes that must run again once the one in flight lands, over the window on screen by then, and why. */
+const rereads = new Map<string, LiveReadCause>()
 
-function rereadLive(id: string): void {
-  if (fetching.has(id)) rereads.add(id)
-  else void hydrateLive(id)
+function rereadLive(id: string, why: LiveReadCause): void {
+  if (fetching.has(id)) rereads.set(id, why)
+  else void hydrateLive(id, false, false, false, why)
 }
 
 /**
@@ -483,7 +483,7 @@ export async function recaptureLive(id: string, isCurrent: () => boolean = () =>
 export async function refreshAfterStop(id: string): Promise<boolean> {
   const previous = fetching.get(id)
   if (previous) await previous.answer
-  return hydrateLive(id)
+  return hydrateLive(id, false, false, false, "stop")
 }
 
 /** Only an explicit status check can lift a hold. Never release a queued write as part of the check. */
@@ -493,7 +493,7 @@ export async function checkCloudStatus(id: string): Promise<void> {
   // An earlier read could have left before the hold. A newer refusal always wins over this check.
   const previous = fetching.get(id)
   if (previous) await previous.answer
-  if (cloudRecovery(id) === held && await hydrateLive(id, true, true) && cloudRecovery(id) === held)
+  if (cloudRecovery(id) === held && await hydrateLive(id, true, true, false, "status-check") && cloudRecovery(id) === held)
     releaseCloud(id)
 }
 
@@ -501,7 +501,7 @@ export async function checkCloudStatus(id: string): Promise<void> {
 export function refreshOnOpen(id: string): void {
   const existing = fetching.get(id)
   if (existing) existing.reopened = true
-  else void hydrateLive(id, false, false, true)
+  else void hydrateLive(id, false, false, true, "open")
 }
 
 /** A read sent before the owner came back cannot confirm the state of the new connection. */
@@ -512,7 +512,7 @@ function supersedeHydration(id: string): void {
 
 export function refreshReconnectedOwner(id: string): Promise<boolean> {
   supersedeHydration(id)
-  return hydrateLive(id)
+  return hydrateLive(id, false, false, false, "reconnect")
 }
 
 /**
@@ -545,7 +545,7 @@ export function previewKeptPage(id: string, page: LiveSnapshot): boolean {
   return true
 }
 
-export async function hydrateLive(id: string, quiet = false, checkHold = false, opening = false): Promise<boolean> {
+export async function hydrateLive(id: string, quiet = false, checkHold = false, opening = false, why: LiveReadCause = "asked"): Promise<boolean> {
   if (!hasBridge() || (!checkHold && cloudHold(id))) return false
   const existing = fetching.get(id)
   if (existing) return existing.answer
@@ -569,7 +569,7 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
       }))
     return true
   }
-  const requested = checkHold ? readLiveSnapshot(id, "check") : readLiveSnapshot(id, true, undefined, opening && !fresh ? preview : undefined)
+  const requested = checkHold ? readLiveSnapshot(id, "check", undefined, undefined, why) : readLiveSnapshot(id, true, undefined, opening && !fresh ? preview : undefined, why)
   const answer = requested
     .then((snapshot) => {
       if (hydration.superseded || read.unlisted) return false
@@ -625,7 +625,7 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
       const transient = error instanceof Error && (isHostReadTimeout(error) || isHostReconnectingError(error))
       if (transient && read.moved && acpStore.get().conversations[id]?.hydrated && !pending.has(id)) return false
       if (transient && hydration.reopened && acpStore.get().activeKey === id) {
-        rereadLive(id)
+        rereadLive(id, "timed-out")
         return false
       }
       const visible = !quiet || hydration.reopened
@@ -650,6 +650,7 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
       if (read.unlisted && hydration.reopened) missing = "listing"
       // Unlisting cleared the old queue. Any batches waiting now belong to a subsequent listing.
       const waiting = (restored || read.unlisted) ? pending.get(id)?.[0] ?? missing : undefined
+      const queued = rereads.get(id)
       if (!rereads.delete(id) && !waiting) {
         stuck.delete(id)
         // Its last read settled: one read only to catch up goes back to being listed, unless it's on screen now.
@@ -672,7 +673,7 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
             stuck.delete(id)
             return
           }
-          if (acpStore.get().conversations[id]) void hydrateLive(id)
+          if (acpStore.get().conversations[id]) void hydrateLive(id, false, false, false, queued ?? (waiting === "listing" ? "listing" : "behind"))
         }
         if (tries === 0) queueMicrotask(again)
         else setTimeout(again, Math.min(8_000, 125 * 2 ** tries))
@@ -681,7 +682,7 @@ export async function hydrateLive(id: string, quiet = false, checkHold = false, 
     .then((result) => {
       if (!hydration.superseded) return result
       if (read.unlisted || !acpStore.get().conversations[id]) return false
-      return hydrateLive(id, quiet && !hydration.reopened)
+      return hydrateLive(id, quiet && !hydration.reopened, false, false, "superseded")
     })
   const hydration: Hydration = { answer }
   fetching.set(id, hydration)
@@ -695,10 +696,10 @@ const releaseWhenRead = new Set<string>()
  * A listed Session read again whole, quietly, and let go again unless it's on screen by then: once the last read it
  * takes settles, since one that answers before batches it overtook is read again (`hydrateLive`).
  */
-function refreshListed(id: string): void {
+function refreshListed(id: string, why: LiveReadCause): void {
   if (fetching.has(id)) return
   releaseWhenRead.add(id)
-  void hydrateLive(id, true)
+  void hydrateLive(id, true, false, false, why)
 }
 
 /**
@@ -857,6 +858,28 @@ export function drawUndrawn(): void {
   }
 }
 
+/**
+ * Why `batch` can't be merged into what this window holds of `current`, which a fresh snapshot is read for instead:
+ * a gap in the numbering, or numbering from another host, means the blocks on screen aren't what it was reduced
+ * against; history it changed lies outside the window held, or under a turn let go of or a preview.
+ */
+function unmerged(current: AcpConversation | undefined, batch: LiveBatch, unread: boolean): LiveReadCause | undefined {
+  if (!current?.hydrated || current.kind !== "live") return "unhydrated"
+  if (!sameEpoch(current, batch)) return "epoch"
+  if (unread) return "unread-form"
+  if (batch.historyChanged) return "history-changed"
+  if (current.releasedTurns?.length && batch.updates.length &&
+      (batch.changedFrom === undefined || current.releasedTurns.some(turn => batch.changedFrom! < turn.blocks.end))) return "released-turns"
+  if (current.history) {
+    if (batch.base !== undefined || batch.baseCoveredBlocks !== undefined) return "base-changed"
+    if (batch.changedFrom !== undefined && batch.changedFrom < current.history.blockStart) return "before-window"
+    if (batch.updates.some(update => update.kind === "tool-update" && current.blocks.some(block =>
+      block.type === "tool" && block.id === update.id && block.historyRest))) return "preview-tool"
+  }
+  if (batch.revision > (current.revision ?? 0) + 1) return "revision-gap"
+  return undefined
+}
+
 function takeBatch(heard: HeardLiveBatch): void {
   const listed = acpStore.get().conversations[heard.id]
   if (listed?.kind === "live" && listed.readRefusal) return
@@ -868,7 +891,7 @@ function takeBatch(heard: HeardLiveBatch): void {
     for (const patch of read.unheld) settleMessage(patch.id, true)
     applyBatch(read.batch, heard, read.unread)
     // A listed Session can read the rest without its roster. If the seal failed, read it whole as a gap is.
-    if (read.unreadRoster && held) refreshListed(heard.id)
+    if (read.unreadRoster && held) refreshListed(heard.id, "roster-unsealed")
   }
   noteTaken(heard.id)
 }
@@ -896,7 +919,7 @@ function applyBatch(batch: LiveBatch, heard: HeardLiveBatch, unread: boolean): v
     // approval or a roster, isn't in this batch, so it's read again rather than merged over. Another device's listed
     // Sessions take what their link sends.
     if (current.elsewhere === undefined && current.revision !== undefined && (!sameEpoch(current, batch) || batch.revision > current.revision + 1))
-      return refreshListed(batch.id)
+      return refreshListed(batch.id, "missed-batches")
     const session = sessionAfter(current.session, batch)
     const requests = requestsAfter(current.requests, batch)
     const next = {
@@ -944,31 +967,16 @@ function applyBatch(batch: LiveBatch, heard: HeardLiveBatch, unread: boolean): v
     if (batch.nativeAgents) noteFinAsks(next)
     return
   }
-  if (
-    !current?.hydrated ||
-    current.kind !== "live" ||
-    // A gap in the numbering, or numbering from another host: the blocks on
-    // screen are not what this batch was reduced against, so it is buffered
-    // and a fresh snapshot is taken rather than merged onto the wrong state.
-    !sameEpoch(current, batch) ||
-    unread ||
-    batch.historyChanged ||
-    (current.releasedTurns?.length && batch.updates.length &&
-      (batch.changedFrom === undefined || current.releasedTurns.some(turn => batch.changedFrom! < turn.blocks.end))) ||
-    (current.history && (batch.base !== undefined || batch.baseCoveredBlocks !== undefined ||
-      (batch.changedFrom !== undefined && batch.changedFrom < current.history.blockStart) ||
-      batch.updates.some(update => update.kind === "tool-update" && current.blocks.some(block =>
-        block.type === "tool" && block.id === update.id && block.historyRest)))) ||
-    batch.revision > (current.revision ?? 0) + 1
-  ) {
+  const why = unmerged(current, batch, unread)
+  if (why) {
     // A bounded buffer is only an optimization. The host snapshot remains authoritative.
     const buffered = pending.get(batch.id) ?? []
     pending.set(batch.id, [...buffered.slice(-127), heard])
     const failure = failures.get().byId.get(batch.id)
-    if (!failure || failure.transient) void hydrateLive(batch.id)
+    if (!failure || failure.transient) void hydrateLive(batch.id, false, false, false, why)
     return
   }
-  if (batch.revision <= (current.revision ?? 0)) return
+  if (current?.kind !== "live" || batch.revision <= (current.revision ?? 0)) return
   const session = sessionAfter(current.session, batch)
   const blocks = reduceLiveUpdates(current.blocks, batch.updates)
   const history = current.history ? { ...current.history,
@@ -1115,10 +1123,10 @@ export function listLive(summaries: LiveListing[], ownerBack = false): void {
   const refresh = admitLiveSummaries(summaries, ownerBack ? "reconnect" : "listing")
   const { activeKey, conversations } = acpStore.get()
   const active = activeKey && conversations[activeKey]
-  if (active && active.kind === "live" && !active.readRefusal && active.hydrated && active.key === refresh) rereadLive(active.key)
+  if (active && active.kind === "live" && !active.readRefusal && active.hydrated && active.key === refresh) rereadLive(active.key, "listed-again")
   else if (active && !active.hydrated && (ownerBack || active.kind !== "live" || !active.readRefusal) &&
       summaries.some(summary => summary.session.id === activeKey && summary.readRefusal === undefined))
-    void hydrateLive(active.key)
+    void hydrateLive(active.key, false, false, false, "listing")
 }
 
 function samePeer(held: LiveAcpConversation, summary: LiveSummary): boolean {
@@ -1162,7 +1170,7 @@ export function hydrateLiveSummaries(
   admitLiveSummaries(summaries, reconnect ? "reconnect" : "boot")
   const active = acpStore.get().activeKey
   if (active && summaries.some((summary) => summary.session.id === active))
-    void hydrateLive(active, false, false, !reconnect)
+    void hydrateLive(active, false, false, !reconnect, reconnect ? "reconnect" : "open")
   // A remote Thread can be absent from this host's boot list. The reconnect still reads it by its saved route.
   else if (active && reconnect) supersedeHydration(active)
   if (reconnect) return
@@ -1172,7 +1180,7 @@ export function hydrateLiveSummaries(
     // absent from this host's boot list. Its persisted route can restore it.
     const requested = selection.key
     acpStore.set({ activeKey: requested })
-    void hydrateLive(requested).then(() => {
+    void hydrateLive(requested, false, false, false, "open").then(() => {
       if (acpStore.get().activeKey !== requested) return
       const restored = acpStore.get().conversations[requested]
       if (restored) threadsStore.set({ composerHarness: restored.harness })
@@ -1363,7 +1371,7 @@ function admitSummary(summary: LiveListing, mode: ListingMode) {
     // Another device's Session changed: what the change says (the account's own rule, read by the host) is told
     // here as it would be on any device, and an ask answered anywhere goes.
     if (restored?.kind === "live" && summary.elsewhere !== undefined) noteListedOutcome(previous, restored, summary.attention)
-    else if (previous.permission) refreshListed(summary.session.id)
+    else if (previous.permission) refreshListed(summary.session.id, "permission")
     return
   }
   replaceAcpConversation(summary.session.id, {
