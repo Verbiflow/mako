@@ -16,7 +16,7 @@ import type { PullRequestsAs } from "../contracts/github-authorship.js"
 import type { Git } from "@mako/git"
 import { realpathSync } from "node:fs"
 import { present } from "../base/present.js"
-import { rm, stat } from "node:fs/promises"
+import { rm, stat, statfs } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { declareSessionMethods, type SessionMethodsDeps } from "./session-methods.js"
 import type { MethodTable } from "../base/methods.js"
@@ -65,6 +65,7 @@ import { isSpareCheckout, ownBytes } from "./worktree-carry.js"
 import { CheckoutBorrowing } from "./checkout-borrowing.js"
 import { AppKeySchema, type AppKey } from "../contracts/thread-environments.js"
 import { pathInside } from "../contracts/worktree-paths.js"
+import { scratchBudgetBytes } from "../contracts/storage.js"
 import { worktreeCheckout, type SavedWorktree, type WorktreeSummary } from "../contracts/thread-worktrees.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import { listExternalEditors, openInExternalEditor } from "./editors.js"
@@ -438,7 +439,10 @@ export function openWorkspaces(deps: WorkspacesDeps): Workspaces {
       // Allocation totals overcount APFS clones. Unknown exclusive bytes stay unknown in the UI.
       privateBytes: async () => null,
     }
-    scratch = new ThreadScratch({ ...owned, root: join(shared, "thread-data"), registry: join(shared, "scratch-owners") })
+    scratch = new ThreadScratch({ ...owned, root: join(shared, "thread-data"), registry: join(shared, "scratch-owners"),
+      // Allocated bytes count a clone in full, so the budget errs toward freeing; each root is walked on the worker.
+      budget: async () => { const disk = await statfs(shared); return scratchBudgetBytes(disk.blocks * disk.bsize) },
+      allocated: (path) => walks.allocatedBytes([path]) })
     threadData = new ThreadScratch({ ...owned,
       // A settled turn is not the end of a person's Thread: its data goes once it is archived, a Fin's once it finished.
       owner: (thread) => deps.scratchOwner?.(thread),
