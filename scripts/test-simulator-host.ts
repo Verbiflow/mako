@@ -917,6 +917,10 @@ test("agents are offered the simulator tools only where this Mac can run one and
     for (const name of ["simulator_list", "simulator_open", "simulator_act", "simulator_read", "simulator_shot"]) assert.ok(shown.includes(name), `${name} in ${shown.join(", ")}`)
     const act = listed.find((tool) => tool.name === "simulator_act")
     assert.ok(act?.inputSchema.properties && "action" in act.inputSchema.properties, "the act tool says its action's shape")
+    // Each request's server lists the inputs built once, the same as the first.
+    const again = await offered("shop")
+    assert.deepEqual(again.listed, listed, "a later request's server lists the same tools")
+    await again.close()
     const answer = await client.callTool({ name: "simulator_list", arguments: {} })
     assert.deepEqual(asked, [[{ kind: "agent", session: "shop" }]])
     assert.deepEqual(answer.content, [{ type: "text", text: JSON.stringify({ hosts: [], simulators: [], consent: "allowed" }) }])

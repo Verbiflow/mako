@@ -13,8 +13,22 @@ interface SimulatorToolDoor {
   caller(): { kind: "agent"; session: string } | undefined
 }
 
+/**
+ * Each tool's input as built once: a schema the SDK only reads, shared by every server. A Thread's server is made for
+ * each request an HTTP harness sends, and converting the eight inputs to JSON Schema and back took 12 ms of each.
+ */
+const schemas = new Map<SimulatorToolDefinition, z.ZodType>()
+
 /** A tool's MCP input: its host call's generated input, each field described for the model. */
 function simulatorToolSchema(tool: SimulatorToolDefinition): z.ZodType {
+  const known = schemas.get(tool)
+  if (known) return known
+  const schema = builtSchema(tool)
+  schemas.set(tool, schema)
+  return schema
+}
+
+function builtSchema(tool: SimulatorToolDefinition): z.ZodType {
   const input = hostCallSchema(tool.channel).def.items[1]
   if (input === undefined) return z.object({})
   if (!(input instanceof z.ZodObject)) throw new Error(`${tool.channel}'s input isn't an object`)
