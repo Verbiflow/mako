@@ -32,11 +32,16 @@ export {
 } from "./control-agent.js"
 
 /** Transport adapter only. Borrows the owner's existing session through a typed
- * function or private socket client. Closing MCP never closes that session. */
+ * function or private socket client. Closing MCP never closes that session.
+ * `listing` sees the server before any tool is registered, so it can wrap the
+ * tools/list handler the SDK installs with the first one (the host's manifest
+ * lists them compact this way). */
 export function createControlMcpServer(
-  request: ControlAgentRequest
+  request: ControlAgentRequest,
+  listing?: (server: McpServer) => void
 ): McpServer {
   const server = new McpServer({ name: "mako-computer", version: "1.0.0" })
+  listing?.(server)
   const invoke = async (
     operation: ControlAgentOperation,
     signal: AbortSignal
