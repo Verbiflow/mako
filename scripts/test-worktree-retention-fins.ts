@@ -159,6 +159,12 @@ try {
     await reinstall()
     await keeps("a Fin that finished within the quiet days", /finished within 7 days/)
     assert.equal(invalidated, 0, "nor its install, within the quiet days")
+    // A day on, its install goes; its checkout still waits out the quiet days.
+    finished = now - 2 * 86_400_000
+    await keeps("a Fin that finished two days ago", /finished within 7 days/)
+    assert.equal(existsSync(join(path, "node_modules")), false, "a finished Fin's install goes after a quiet day")
+    assert.equal(invalidated, 1)
+    await reinstall()
     finished = undefined
     await keeps("a Thread not known to have finished", /not finished/)
     finished = 1; rows = [row(path, thread), row(own, person), { ...row(path, person), path: join(path, "inner") }]

@@ -14,6 +14,12 @@ import { TreeWalks } from "./tree-walks.js"
 
 export const WORKTREE_RETENTION_MS = 60 * 60_000
 export const MIN_RETIREMENT_PASS_MS = 10 * 60_000
+/**
+ * A finished Fin's or an archived Thread's installed packages go once it has been quiet this long, though its checkout
+ * waits out the worktree days: an install is made again, never work. On 2026-12-22 a Mac held 146 checkouts of Fins
+ * that finished within the week, most with installs of 2 to 4 GB each.
+ */
+export const FINISHED_PACKAGES_MS = 24 * 60 * 60_000
 type FetchPass = Map<string, Promise<void>>
 type Inspection =
   | { kind: "preview" | "plan"; openFiles(): Promise<string[] | undefined> }
@@ -111,6 +117,11 @@ export class WorktreeRetention {
     if (finishedFins === false) await writeFileAtomically(this.#finsFile(), JSON.stringify(FinishedFinsSchema.parse({ keep: true })), { mode: 0o600 })
     await writeFileAtomically(this.#deps.file, JSON.stringify(settings), { mode: 0o600 })
     if (finishedFins !== false) await rm(this.#finsFile(), { force: true })
+  }
+
+  /** Finished before this, a finished Fin's or an archived Thread's install goes: a day ago, or the worktree days if shorter. */
+  #packagesCutoff(days: number): number {
+    return Math.max(this.#now() - days * 86_400_000, this.#now() - FINISHED_PACKAGES_MS)
   }
 
   #finsFile(): string {
@@ -299,7 +310,7 @@ export class WorktreeRetention {
       try {
         // Installed packages are reclaimed by themselves where the person chose removal, and from a finished Fin's or an
         // archived Thread's checkout that stays (uncommitted work holds it): an install is made again, never work.
-        const quiet = (this.#deps.finished(planned.thread) ?? Infinity) <= this.#now() - report.settings.days * 86_400_000
+        const quiet = (this.#deps.finished(planned.thread) ?? Infinity) <= this.#packagesCutoff(report.settings.days)
         const packagesGo = report.settings.mode !== "preview" || (planned.finished === true && planned.checkoutSkip !== null && quiet)
         if (packagesGo && !planned.packageSkip) for (const packages of planned.packageIdentities) {
           const row = await current(false)
@@ -353,8 +364,8 @@ export class WorktreeRetention {
       if (finishedAt === undefined) throw new Error("The Thread is not finished, or its state is unknown.")
       const cutoff = this.#now() - settings.days * 86_400_000
       const recentThread = `The Thread finished within ${settings.days} days.`
-      // Only the default pass keeps installs too while the Thread is recent.
-      if (inspection.kind === "plan" && settings.mode === "preview" && finishedAt > cutoff) throw new Error(recentThread)
+      // Only the default pass keeps installs too while the Thread is recent, for a day; its checkout waits its days below.
+      if (inspection.kind === "plan" && settings.mode === "preview" && finishedAt > this.#packagesCutoff(settings.days)) throw new Error(recentThread)
       const open = inspection.kind === "confirm" ? inspection.paths : await inspection.openFiles()
       this.#checkOpen()
       if (!open) throw new Error("Open-file state is unavailable.")
