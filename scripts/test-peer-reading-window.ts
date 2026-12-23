@@ -209,6 +209,36 @@ test("a passive reader keeps only the display page, and the disk cursor survives
   again.close()
 })
 
+test("a copy's page comes with its calls as the copy keeps them, and reads as a whole page does", async () => {
+  const row = listed()
+  const source = snapshot(row, 3)
+  const image = `/Users/someone/Library/Mako/conversations/assets/${"a".repeat(64)}-shot.png`
+  source.blocks.push(
+    { type: "tool", id: "edit", name: "Edit", title: "Edit a file", status: "completed", input: "private-input ".repeat(200), output: "private-output ".repeat(400),
+      effects: [{ kind: "write", path: "/Users/someone/project/file.ts", content: "private-content" }] },
+    { type: "tool", id: "shot", name: "Screenshot", status: "completed", output: "private-output",
+      attachments: [{ type: "attachment", name: "shot.png", mimeType: "image/png", source: { kind: "file", path: image } }] },
+    { type: "tool", id: "running", name: "Bash", status: "in_progress", input: "private-input", unfinished: true },
+    { type: "thinking", id: "think", text: "Thinking it over" },
+  )
+  const owner = new LiveHistoryReader()
+  const sent: Record<"lean" | "whole", number> = { lean: 0, whole: 0 }
+  const answered = (how: "lean" | "whole") => async (input: LiveHistoryRead) => {
+    // An owner from before reads the request without the field, and sends the calls whole.
+    const asked = how === "whole" ? LiveHistoryReadSchema.parse(JSON.parse(JSON.stringify(input, (key, value) => key === "lean" ? undefined : value))) : input
+    const frame = await owner.read(row.conversation, asked, async () => source)
+    sent[how] += frame.data.length
+    if (how === "lean") assert.ok(!frame.data.includes("private-"), "no call's input, output or effects cross")
+    return frame
+  }
+  const lean = await peerPage(row, undefined, answered("lean"))
+  const whole = await peerPage(row, undefined, answered("whole"))
+  assert.ok(lean && whole)
+  assert.deepEqual(lean.entries, whole.entries, "the copy keeps the same entries either way")
+  assert.ok(lean.entries.some((entry) => entry.type === "tool" && entry.attachments?.length), "an image a call made keeps its place")
+  assert.ok(sent.lean * 4 < sent.whole, `a lean page is a fraction of a whole one (${sent.lean} of ${sent.whole} characters)`)
+})
+
 function finAgents(children: PeerReadingRow[]) {
   return children.map(child => ({
     bindingId: CHILDREN_BINDING, title: "Fin", provider: child.harness, observedAt: 1, nativeId: randomUUID(),
