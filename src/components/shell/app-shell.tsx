@@ -6,6 +6,7 @@ import { ShareDialogSlot } from "@/components/share/share-dialog"
 import { readDeskPieces } from "@/desk/pieces"
 import { FileEventsNotice } from "./file-events-notice"
 import { ApplicationDialogSlot } from "@/components/settings/application-dialog-slot"
+import { ScreenViewLayer } from "@/components/shell/screen-view"
 import { ApplicationNotice } from "@/components/settings/application-notice"
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { TooltipProvider } from "@/components/ui/tooltip"
@@ -229,6 +230,7 @@ export function AppShell() {
         <Guide />
         <ConversionOverlay />
         <ApplicationDialogSlot />
+        <ScreenViewLayer />
       </WorkspaceFocusProvider>
     </TooltipProvider>
   )

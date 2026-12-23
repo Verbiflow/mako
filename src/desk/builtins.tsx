@@ -1,4 +1,4 @@
-import { AgentsPanel } from "@/components/inspector/agents-panel"
+import { AgentsPanel } from "@/components/inspector/agents-lazy"
 import { SetupPanel, SetupReading } from "@/components/inspector/setup-panel"
 import { useSetupOffered } from "@/components/inspector/setup-offered"
 import { setSetupDrafter, setupDrafter } from "@/state/setup"

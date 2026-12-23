@@ -4,7 +4,7 @@ import type { UpdateBuildFrom, UpdateInstallation } from "../contracts/app-lifec
 import type { LocalUpdates } from "./local-updates.js"
 import type { Writers } from "./local-update-source.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
-import type { UpdateState } from "../contracts/automations-usage-updates.js"
+import type { UpdateState } from "../contracts/update-state.js"
 import { packagedDistribution } from "./distribution.js"
 import type { HostEnvironment } from "../base/host-environment.js"
 import { hostWarn } from "../base/host-log.js"

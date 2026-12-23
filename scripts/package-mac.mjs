@@ -49,6 +49,8 @@ const stage = stageOwner.path
 const helpers = ["mako-notification-status", "mako-sleep-watch", "mako-file-events", "mako-video"]
 /** `DEVICE_KEY_HELPER` in packages/host/src/control/device-key.ts: where the host looks for it. */
 const DEVICE_KEY_HELPER = "mako-device-key"
+/** `NATIVE_SCREENS_ADDON` in packages/host/src/base/screen-native.ts: where the host looks for it. */
+const NATIVE_SCREENS_ADDON = "mako-screen.node"
 
 /**
  * How the packaged device key helper answers `available`, as the host will run it: signed, from Contents/MacOS. A Mac
@@ -142,6 +144,11 @@ try {
   else console.warn(`[package] ${DEVICE_KEY_HELPER} isn't built; this app's host keeps a software device key`)
   // The video helper, which records and streams video with ScreenCaptureKit and VideoToolbox, ships beside them.
   execFileSync(process.execPath, [join(project, "scripts/build-video-helper.mjs"), "--require", "--if-fresh"], { cwd: project, stdio: "inherit" })
+  // mako-screen's addon, which shows this Mac's screen to another device over UDP, ships beside them where Cargo can
+  // build it; without it the host shows screens through the video helper (docs/screen-native.md).
+  execFileSync(process.execPath, [join(project, "scripts/build-screen-native.mjs"), "--addon", "--if-fresh"], { cwd: project, stdio: "inherit" })
+  if (existsSync(join(project, "build", NATIVE_SCREENS_ADDON))) helpers.push(NATIVE_SCREENS_ADDON)
+  else console.warn(`[package] ${NATIVE_SCREENS_ADDON} isn't built; this app shows screens through the video helper`)
   inputs.push(...helpers.map((name) => `build/${name}`))
   const before = await manifest(project)
   const copied = await Promise.allSettled(inputs.map(async (path) => {
@@ -183,7 +190,21 @@ try {
   const makoCloud = cloudUrl ? new URL(cloudUrl).origin : undefined
   if (makoCloud) assert.match(makoCloud, /^https:\/\//, "MAKO_CLOUD_URL must be an https origin to bake into a package")
   else if (!args.includes("--dir")) console.warn("::warning::MAKO_CLOUD_URL is unset: this release can't sign in to the Mako cloud or send telemetry")
-  const configuration = { ...pkg.build, extraMetadata: { ...pkg.build.extraMetadata, makoBuild, ...(makoCloud && { makoCloud }) } }
+  // A locally signed Mac's computer-use driver ships alongside its app: the pinned version is put in place on this
+  // Mac now (built and signed only when it isn't there yet), and the app selects it on its first launch
+  // (`settleShippedDriver`). A Mac that can't build it still gets the update, with the driver it has.
+  let makoControlDriver
+  if (localIdentity) {
+    const { prepareShippedDriver } = await import("./lib/mac-control-driver.mjs")
+    // Settings' builder prepares it in a step of its own with a longer limit (`MAKO_CONTROL_DRIVER_PREPARED`), so
+    // packaging only takes what that step put in place.
+    const allowBuild = process.env.MAKO_CONTROL_DRIVER_PREPARED !== "1"
+    makoControlDriver = await prepareShippedDriver({ project, identity: localIdentity, allowBuild }).catch((error) => {
+      console.warn(`[package] The computer-use driver wasn't prepared, so this build keeps the selected one: ${error instanceof Error ? error.message : error}`)
+      return undefined
+    })
+  }
+  const configuration = { ...pkg.build, extraMetadata: { ...pkg.build.extraMetadata, makoBuild, ...(makoCloud && { makoCloud }), ...(makoControlDriver && { makoControlDriver }) } }
   let buildConfig = configuration
   if (localIdentity) buildConfig = localMacConfig(configuration, localIdentity)
   else if (signing.kind === "developer-id") buildConfig = macReleaseConfig(configuration, signing.team)

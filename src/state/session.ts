@@ -1082,7 +1082,7 @@ export const actions = {
       if (boot.archives) applyThreadArchives(boot.archives)
       hydrateLiveSummaries(boot.live, true)
       const conversation = acpStore.get().activeKey
-      const hydrated = conversation && await hydrateLive(conversation) ? conversation : undefined
+      const hydrated = conversation && await hydrateLive(conversation, false, false, false, "reconnect") ? conversation : undefined
       if (epoch !== connectionEpoch) return
       // One recovery pass covers both the visible queue and commands left by another desk.
       void restorePendingMessages(hydrated)

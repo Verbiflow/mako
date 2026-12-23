@@ -43,6 +43,7 @@ export function bindDeskSnapshot(): () => void {
   const letGo = () => {
     changes.disconnect()
     releaseDeskSnapshot()
+    if (shown) performance.mark("mako:snapshot-released")
   }
   let releasing = !shown
   const settle = (drawnAt: number) => {
@@ -50,8 +51,19 @@ export function bindDeskSnapshot(): () => void {
     if (now - lastChange >= STILL_MS || now - drawnAt >= SETTLE_BY_MS) requestAnimationFrame(() => requestAnimationFrame(letGo))
     else setTimeout(() => settle(drawnAt), STILL_MS)
   }
+  // When the boot answered and the live desk drew, marked for `npm run bench:desk-start` with or without a copy up.
+  let booted = false
+  let drawn = false
   const release = () => {
-    if (releasing || !transcriptDrawn()) return
+    if (!booted && store.get().phase === "ready") {
+      booted = true
+      performance.mark("mako:boot")
+    }
+    if (!drawn && transcriptDrawn()) {
+      drawn = true
+      performance.mark("mako:desk-drawn")
+    }
+    if (releasing || !drawn) return
     releasing = true
     settle(performance.now())
   }

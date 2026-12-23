@@ -173,7 +173,7 @@ export { CloudHandOffs, machineLeaving, SHUTDOWN_HOLD_MS, workingThreads, Workin
 export { QuietSessions } from "./quiet-sessions.js"
 export { CloudThreadIndex, declareThreadIndexMethods, searchThreadIndex } from "./cloud-thread-index.js"
 export { conversationShown, finAsking, ownedSessions, ReportWindow, sessionOrderIn, REPORT_WORK, SessionPublisher, SessionReporter, withThreadNames, type ArchiveSource, type ReportSources, type SessionLink } from "./session-report.js"
-export { ApexBelonging, belongingThreadsOf, filedByPerson, type BelongingThread } from "./apex-belonging.js"
+export { ApexBelonging, KeptBelongingThreads, belongingThreadsOf, filedByPerson, type BelongingThread } from "./apex-belonging.js"
 export { MovesUnderWay } from "./moves-under-way.js"
 export { CloudTurnOnFollower, declareTurnOnMethods, TURN_ON_POLL_MS, turnOnOf, type TurnOnReading, type TurnOnSources } from "./cloud-turn-on.js"
 export { ReadingPublisher, declareReadingSettings } from "./retained-history.js"
@@ -344,7 +344,6 @@ export interface ConversationsDeps {
   ownProcessesClosed?: LiveDependencies["ownProcessesClosed"]
   /** Since when a conversation of this Mac's waits to hear its account before it runs a turn (`Dependencies.ownerCheck`). */
   ownerCheck?: LiveDependencies["ownerCheck"]
-  watchedElsewhere?: LiveDependencies["watchedElsewhere"]
   workspaceBusy?: LiveDependencies["workspaceBusy"]
   emit(event: HostEvent): void
   /** What each agent can call: Mako's tools and Local Control. */
@@ -571,7 +570,6 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     ...(deps.writeHolds && { writeHolds: deps.writeHolds }),
     opened: deps.opened,
     ownerCheck: deps.ownerCheck,
-    watchedElsewhere: deps.watchedElsewhere,
     workspaceBusy: deps.workspaceBusy,
     dispatchHost: deps.dispatchHost,
     memory: memory ?? undefined,
@@ -996,7 +994,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       }
       router = new ApexRouter({
         records: () => records,
-        apexes: () => made.list(),
+        apexes: () => made.entries(),
         ledApexes,
         recent,
         working: (conversation) => live.session(conversation)?.status === "running",
@@ -1006,7 +1004,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       belonging = new ApexBelonging({
         store,
         threads: () => deps.belongingThreads?.() ?? [],
-        apexes: () => [...made.list(), ...ledApexes()].map((apex) => ({ ...apex, fins: recent(apex.thread) })),
+        apexes: () => [...made.entries(), ...ledApexes()].map((apex) => ({ ...apex, fins: recent(apex.thread) })),
         route: (ask, options) => routed.route(ask, options),
         attach: async (apex, thread, title) => {
           const led = made.profileOf(apex) ? undefined : { name: ledApexes().find((each) => each.thread === apex)?.name ?? title }
@@ -1095,10 +1093,12 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     journal: (path) => retirements?.state(path),
   }) : undefined
   // What the last host left is taken up once the conversations are open, not before: read in as the host started, 45
-  // Fins' journals kept every window waiting 12 s for the core (2026-12-02). The turns its exit cut short go on, if the
-  // person chose so, once their sessions reopen; then its Fins resume.
+  // Fins' journals kept every window waiting 12 s for the core (2026-12-02). Nor before the first window's desk is
+  // answered (`Foreground.awaitFirstDesk`): read in beside it, a person-sized profile's Fins held that boot back 5 s.
+  // The turns its exit cut short go on, if the person chose so, once their sessions reopen; then its Fins resume.
   const resumer = agents
   const resumed = (async () => {
+    await deps.foreground.idle()
     const began = performance.now()
     await live.continueRestartedInSlices()
     const continued = performance.now()

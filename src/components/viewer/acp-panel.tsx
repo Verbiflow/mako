@@ -140,23 +140,29 @@ function RefreshConversation({ id }: { id: string }) {
     return conversation?.parent && conversation.elsewhere
   })
   const reading = useAcp(state => awaitingPeerHistory(state.conversations[id]))
+  // A page this window kept is drawn while the owner answers: a line under it would go as the answer lands and move
+  // every turn on screen, and the composer already says it's loading.
+  const drawn = useAcp((state) => {
+    const conversation = state.conversations[id]
+    return conversation?.kind === "live" && (Boolean(conversation.base?.entries.length) || conversation.blocks.length > 0)
+  })
   const connected = useHostConnection((state) => state.kind === "connected")
   const held = useCloudHold(id)
   if (held || !connected) return null
-  if (!failed) return reading ? (
+  if (!failed) return reading && !drawn ? (
     <p role="status" className="py-2 text-center text-label text-faint">Loading history from {reading}…</p>
   ) : null
   if (device && failed.description.includes(copyRefusals.none(device)))
     return <MendLine className="justify-center py-2" mend={{
       line: `${device} is off. This Fin will load when it reconnects.`,
       label: "Try again",
-      run: () => { void hydrateLive(id) },
+      run: () => { void hydrateLive(id, false, false, false, "retry") },
     }} />
   if (reading && !failed.transient)
     return <MendLine className="justify-center py-2" mend={{
       line: `Couldn’t load history from ${reading}.`,
       label: "Try again",
-      run: () => { void hydrateLive(id) },
+      run: () => { void hydrateLive(id, false, false, false, "retry") },
     }} />
   if (!failed.transient) return null
   return <MendLine className="justify-center py-2" mend={{

@@ -347,7 +347,7 @@ export function usePaneScope(session: PaneSession | undefined): ConversationScop
   const ref = tab?.kind === "session" && !liveKey ? tab.ref : undefined
   const thread = usePaneThread(ref)
   useEffect(() => {
-    if (liveKey && !projected) void hydrateLive(liveKey, true)
+    if (liveKey && !projected) void hydrateLive(liveKey, true, false, false, "pane")
   }, [liveKey, projected])
   const draftTitle = tab?.kind === "draft" ? tab.draft.title : undefined
   const bound = Boolean(session)

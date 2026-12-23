@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { z } from "zod"
 import { join } from "node:path"
@@ -372,7 +372,7 @@ await test("an external comment goes to its approved Fin once and only the exact
   const session = crypto.randomUUID()
   const routes: AutomationRoutes = new AutomationRoutes({
     apexes: () => ({
-      list: () => [{ thread: apex, name: "Support", handle: "support", description: "Help", createdAt: 1, from: "new", by: "person", folder }],
+      entries: () => [{ thread: apex, name: "Support", handle: "support", description: "Help", createdAt: 1, from: "new", by: "person", folder }],
       named: () => assert.fail("no fuzzy lookup"), deliver: () => assert.fail("no standing conversation"), tell: () => {},
     }),
     live: { held: () => undefined, editQueued: () => {} },
@@ -638,9 +638,7 @@ await test("run-of: a Thread's run, by its conversation, however old; null for a
   assert.equal(await w.automations.runOf("not-a-run"), null)
   // Read again from disk, the index is built from what was kept.
   const again = makeWorld([folder])
-  const state = JSON.parse(await readFile(join(scratch, `state-${worlds - 1}`, "state.json"), "utf8"))
-  await mkdir(join(scratch, `state-${worlds}`), { recursive: true })
-  await writeFile(join(scratch, `state-${worlds}`, "state.json"), JSON.stringify(state))
+  await cp(join(scratch, `state-${worlds - 1}`), join(scratch, `state-${worlds}`), { recursive: true })
   assert.equal((await again.automations.runOf(conversation))?.occurrence, first.run.occurrence)
   // And the cloud's runs are found by their cloud conversation.
   const hook = await w.automations.hook("deploys")

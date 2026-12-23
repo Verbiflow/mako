@@ -321,7 +321,7 @@ async function checkOpen() {
     })()`)
       assert.equal(offControls.answers, 0, `Mac off: no answer or check: ${JSON.stringify(offControls)}`)
       assert.deepEqual(offControls.named, [], `Mac off: no approval, Stop all or Stop: ${JSON.stringify(offControls)}`)
-      assert.equal(offControls.composer, "Message — waits until it's back", `Mac off: the composer says its message waits: ${JSON.stringify(offControls)}`)
+      assert.equal(offControls.composer, "Queue a message for when it reconnects", `Mac off: the composer says its message waits: ${JSON.stringify(offControls)}`)
       // The bar's moon and the composer say the Mac is off, the composer what it is and what brings it back; nothing else
       // does: no "Last known", no asleep card or strip,
       // no message-waits line, no "can't continue in the cloud" card.
@@ -344,7 +344,7 @@ async function checkOpen() {
       return { answers, named, composer }
     })()`)
       assert.ok(backControls.answers > 0 && backControls.named.length > 0, `Mac back: its asks are answerable again: ${JSON.stringify(backControls)}`)
-      assert.notEqual(backControls.composer, "Message — waits until it's back", "Mac back: the composer sends to it again")
+      assert.notEqual(backControls.composer, "Queue a message for when it reconnects", "Mac back: the composer sends to it again")
       await capture("apex-digest-mac-back.png")
       console.log(`Opening ${where}: its digest from the account's list, as last said (${offNeeds} need you, nothing to act on); back, ${backNeeds} need you, live`)
     }

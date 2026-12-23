@@ -131,6 +131,10 @@ export function coreSurface({ route, opened, withHost, renditions, owned, childr
         return session ? [{ conversation: child.owner, access: sessionAccessTier(session) ?? "ask", ...(bound && { apiRun: bound.name }) }] : []
       })
     },
+    anyLimitedAgent: () => children.processes().some((child) => {
+      const session = live.session(child.owner)
+      return session !== undefined && ((sessionAccessTier(session) ?? "ask") !== "full" || apiRunOfConversation(child.owner) !== undefined)
+    }),
     conversationOfSession: (session) => threads.store?.conversationsOf(session).at(-1),
     sessionLive: (session) => {
       const conversation = threads.store?.conversationsOf(session).at(-1)

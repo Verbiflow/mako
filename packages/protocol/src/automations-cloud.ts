@@ -1,6 +1,6 @@
 import { z } from "zod"
 import type { Json } from "./ids.js"
-import { nextCron, parseCron } from "./automations-cron.js"
+import { nextCron, parseCron, zoneClock, type CronSpec, type ZoneClock } from "./automations-cron.js"
 
 /**
  * An automation between a Mac and its Mako account: what a Mac registers, what the account fires and records, and what
@@ -135,10 +135,17 @@ export function waitGraceMs(periodMs: number | undefined): number {
 export function cronPeriodMs(cron: string, timezone: string, at: number): number | undefined {
   const parsed = parseCron(cron)
   if (!parsed.ok) return undefined
+  const zone = zoneClock(timezone)
+  const first = nextCron(parsed.spec, zone, at)
+  return first === undefined ? undefined : periodFrom(parsed.spec, zone, first)
+}
+
+/** The twelve gaps after `first`, the shortest. */
+function periodFrom(spec: CronSpec, zone: ZoneClock, first: number): number | undefined {
   let shortest: number | undefined
-  let previous = nextCron(parsed.spec, timezone, at)
+  let previous: number | undefined = first
   for (let index = 0; index < 12 && previous !== undefined; index++) {
-    const next = nextCron(parsed.spec, timezone, previous)
+    const next = nextCron(spec, zone, previous)
     if (next === undefined) break
     shortest = shortest === undefined ? next - previous : Math.min(shortest, next - previous)
     previous = next
@@ -146,9 +153,56 @@ export function cronPeriodMs(cron: string, timezone: string, at: number): number
   return shortest
 }
 
+/** A schedule trigger read once: its cron parsed, its zone's clock made, and its period as last walked. */
+interface ReadSchedule {
+  cron: string
+  timezone: string
+  spec: CronSpec
+  zone: ZoneClock
+  /** The first slot the period was walked from: the twelve gaps after it are fixed by it, so the period is too. */
+  walked?: { first: number; period: number | undefined }
+}
+
+/**
+ * Each schedule trigger as read (`scheduleOf`), by the trigger object: a host reads every automation's schedule each
+ * tick, and a desk each row's. A trigger isn't changed in place; one whose words differ from what was read is read again.
+ */
+const schedules = new WeakMap<object, ReadSchedule>()
+
+/** A schedule trigger's cron and zone, read once; undefined when its cron doesn't read or its zone isn't known. */
+export function scheduleOf(trigger: { cron?: string; timezone?: string }): Pick<ReadSchedule, "spec" | "zone"> | undefined {
+  if (!trigger.cron) return undefined
+  const timezone = trigger.timezone ?? "UTC"
+  const kept = schedules.get(trigger)
+  if (kept?.cron === trigger.cron && kept.timezone === timezone) return kept
+  const parsed = parseCron(trigger.cron)
+  if (!parsed.ok) return undefined
+  let zone: ZoneClock
+  try {
+    zone = zoneClock(timezone)
+  } catch {
+    return undefined
+  }
+  const read = { cron: trigger.cron, timezone, spec: parsed.spec, zone }
+  schedules.set(trigger, read)
+  return read
+}
+
+function triggerPeriod(trigger: { cron?: string; timezone?: string }, at: number): number | undefined {
+  const read = scheduleOf(trigger)
+  if (!read) return undefined
+  const first = nextCron(read.spec, read.zone, at)
+  if (first === undefined) return undefined
+  const kept = schedules.get(trigger)
+  if (kept?.walked?.first === first) return kept.walked.period
+  const period = periodFrom(read.spec, read.zone, first)
+  if (kept) kept.walked = { first, period }
+  return period
+}
+
 /** An automation's grace (`waitGraceMs`) by its most frequent schedule; one without a schedule gets an event's. */
 export function automationGraceMs(triggers: ReadonlyArray<{ kind: string; cron?: string; timezone?: string }>, at: number): number {
-  const periods = triggers.flatMap((trigger) => (trigger.kind === "schedule" && trigger.cron ? [cronPeriodMs(trigger.cron, trigger.timezone ?? "UTC", at)] : [])).filter((period) => period !== undefined)
+  const periods = triggers.flatMap((trigger) => (trigger.kind === "schedule" && trigger.cron ? [triggerPeriod(trigger, at)] : [])).filter((period) => period !== undefined)
   return waitGraceMs(periods.length ? Math.min(...periods) : undefined)
 }
 

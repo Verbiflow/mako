@@ -320,18 +320,43 @@ const PREVIEW_MS = 20_000
 /** And a browser's, which starts itself first, on a machine that may be busy with the turn's other copies. */
 const POSTER_MS = 60_000
 
+/** The video helper's poster code, loaded at the first video a turn writes, not with every host's start. */
+const posterCode = () => import("@mako/control-runtime/video-poster")
+
+/** Writes a video's frame to `output` as a JPEG at most `side` on its longer side; false when it couldn't. */
+export type PosterTaker = (video: string, output: string, side: number, timeoutMs: number) => Promise<boolean>
+
 /**
- * A small picture of a video (a frame a second in) or a PDF (its first page), when a tool that makes one is here:
- * `ffmpeg` or else Chromium (a cloud machine's) for a video, `pdftoppm` for a PDF, or on a Mac its own `sips`. Into `folder`; undefined when none could.
+ * Mako's video helper (`mako-video poster`), where it is installed: on a Mac AVFoundation decodes the frame on the
+ * media engine, about a tenth of FFmpeg's CPU and a twentieth of its memory for a 4K recording; on Linux OpenH264
+ * decodes one key frame, where a cloud machine would otherwise start Chromium.
  */
-export async function previewOf(path: string, mime: string, folder: string): Promise<string | undefined> {
+const helperPoster: PosterTaker = async (video, output, side, timeoutMs) => {
+  const code = await posterCode()
+  const helper = code.videoPosterHelper()
+  return helper ? code.videoPoster(helper, video, output, side, timeoutMs) : false
+}
+
+/** A preview's longer side, in pixels. */
+const PREVIEW_SIDE = 640
+
+/**
+ * A small picture of a video (a frame from its first second) or a PDF (its first page), when a tool that makes one is
+ * here: Mako's video helper, else `ffmpeg`, else Chromium (a cloud machine's) for a video; `pdftoppm` for a PDF, or on
+ * a Mac its own `sips`. Into `folder`; undefined when none could.
+ */
+export async function previewOf(path: string, mime: string, folder: string, takePoster: PosterTaker = helperPoster): Promise<string | undefined> {
   const video = mime.startsWith("video/")
   if (!video && mime !== "application/pdf") return undefined
   await mkdir(folder, { recursive: true })
   const out = join(folder, `preview-${createHash("sha256").update(path).digest("hex").slice(0, 12)}`)
   const made = async (file: string) => ((await stat(file).catch(() => undefined))?.size ? file : undefined)
   const run = (command: string, args: string[]) => hostCommand(command, args, { timeout: PREVIEW_MS, maxBuffer: 64 * 1024 }).then(() => true, () => false)
-  if (video && (await run("ffmpeg", ["-v", "error", "-y", "-ss", "1", "-i", path, "-frames:v", "1", "-vf", "scale='min(640,iw)':-2", `${out}.jpg`]))) return made(`${out}.jpg`)
+  if (video && (await takePoster(path, `${out}.jpg`, PREVIEW_SIDE, PREVIEW_MS).catch(() => false))) {
+    const file = await made(`${out}.jpg`)
+    if (file) return file
+  }
+  if (video && (await run("ffmpeg", ["-v", "error", "-y", "-ss", "1", "-i", path, "-frames:v", "1", "-vf", `scale='min(${PREVIEW_SIDE},iw)':-2`, `${out}.jpg`]))) return made(`${out}.jpg`)
   // A cloud machine has no FFmpeg, but has Chromium, which decodes what a browser plays (H.264, VP9, AV1).
   if (video && !onMac()) {
     const poster = await chromiumPoster(path, `${out}-page`, POSTER_MS)
@@ -342,6 +367,6 @@ export async function previewOf(path: string, mime: string, folder: string): Pro
   }
   if (!video && (await run("pdftoppm", ["-png", "-r", "48", "-f", "1", "-l", "1", "-singlefile", path, out]))) return made(`${out}.png`)
   // Quick Look's `qlmanage` waits forever on a PDF it can't read; `sips` says so at once.
-  if (!video && onMac() && (await run("sips", ["-s", "format", "png", "-Z", "640", path, "--out", `${out}.png`]))) return made(`${out}.png`)
+  if (!video && onMac() && (await run("sips", ["-s", "format", "png", "-Z", String(PREVIEW_SIDE), path, "--out", `${out}.png`]))) return made(`${out}.png`)
   return undefined
 }

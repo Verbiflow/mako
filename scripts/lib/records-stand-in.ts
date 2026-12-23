@@ -14,6 +14,8 @@ export class RecordsStandIn {
   /** When each mark was first named by a bundle the stand-in took, by form. */
   readonly arrived = { originals: new Map<number, number>(), copies: new Map<number, number>() }
   readonly sent = { originals: 0, copies: 0 }
+  /** Bundles taken, by form: how many times each form of a session was pushed. */
+  readonly pushes = { originals: 0, copies: 0 }
   readonly calls: Record<string, number> = {}
   readonly holdings = new Map<string, Record<string, number>>()
   /** Each session's harness, by native id, as its bundles named it. */
@@ -105,6 +107,7 @@ export class RecordsStandIn {
 
   #take(form: "originals" | "copies", bundle: RecordBundle): RecordPushAnswer {
     const now = performance.now()
+    this.pushes[form] += 1
     const held = this.holdings.get(`${form}\n${bundle.nativeId}`) ?? {}
     this.harnesses.set(bundle.nativeId, bundle.harness)
     let versions = 0

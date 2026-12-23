@@ -1,5 +1,6 @@
 // A client making the same call, arguments and all, over and over is named once a minute by method and count; a long read's parts, pages read one after another, other subjects and an ordinary pace are not.
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
 import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
 import { RepeatedCalls } from "@mako/host/transport/repeated-calls"
 
@@ -21,5 +22,27 @@ assert.equal(said.length, 1, "while it lasts, at most once a minute")
 now += 61_000
 for (let n = 0; n < 40; n++) calls.note("desktop", "mako:live-read", ["c-2", { kind: "snapshot" }], undefined, now += 100)
 assert.equal(said.length, 2, "and again a minute later")
+
+// A long argument counts by its length and its ends, not hashed whole: every host call is noted.
+const big = (fill: string) => ["c-4", { files: [{ name: "a", base64: fill.repeat(8 * 1024 * 1024) }] }]
+const whole = (args: unknown[]) => createHash("sha256").update(JSON.stringify(args)).digest("base64")
+let noted = 0
+let hashed = 0
+// Alternating, so a busy machine slows both alike.
+for (let round = 0; round < 6; round++) {
+  const args = big(String(round))
+  let started = performance.now()
+  whole(args)
+  hashed += performance.now() - started
+  started = performance.now()
+  calls.note("desktop", "mako:machine-slot-take", args, undefined, now += 1)
+  noted += performance.now() - started
+}
+assert.ok(noted * 10 < hashed, `noting an 8 MB call costs a tenth of hashing it at most (${noted.toFixed(1)} ms against ${hashed.toFixed(1)} ms)`)
+const before = said.length
+for (let n = 0; n < 40; n++) calls.note("desktop", "mako:machine-slot-take", big(n % 2 ? "x" : "y"), undefined, now += 10)
+assert.equal(said.length, before, "long arguments that differ are different calls")
+for (let n = 0; n < 40; n++) calls.note("desktop", "mako:machine-slot-take", big("z"), undefined, now += 10)
+assert.equal(said.length, before + 1, "and the same long one forty times is a repeat")
 stop()
-console.log("PASS: a client repeating one call is named by method and count, once a minute")
+console.log(`PASS: a client repeating one call is named by method and count, once a minute; an 8 MB call is noted in ${(noted / 6).toFixed(2)} ms, hashed whole in ${(hashed / 6).toFixed(1)} ms`)

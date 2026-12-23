@@ -24,6 +24,7 @@ import { hostLog } from "../base/host-log.js"
 import { stagedCall } from "../base/live-steps.js"
 import { heldSubmission } from "../harnesses/index.js"
 import { unattachedNote } from "./live-assets.js"
+import { withoutFinReports } from "../contracts/fin-reports.js"
 
 export type SteerInput = Extract<LiveActionInput, { kind: "steer" | "steer-queued" }>
 
@@ -386,7 +387,9 @@ export class LiveActions {
       } else if (target === "gone")
         throw new AdmissionRefusedError("The selected turn is no longer running or has not started yet")
       const steering = driver?.steering
-      if (target === "running" && steering && steering.kind !== "supported")
+      // A harness that takes no steer is refused now, its turn running or still starting: parked until the run began,
+      // the steer waited on a run that may never say it started, and the queued message it took read as canceled.
+      if (steering && steering.kind !== "supported")
         throw new AdmissionRefusedError(`This provider can't steer an active turn: ${steering.reason}`)
       // A queued steer uses the owner's exact request checked above. A fresh one must pass source validation.
       const attachments = queued?.attachments ?? this.host.retainAttachments(input.attachments, input.id)
@@ -412,12 +415,13 @@ export class LiveActions {
         const held = heldSubmission(this.host.dependencies.writeHolds, current.firstWrite?.submitRuns, bindingId, text)
         if (held) await held
         let files = attachments
-        let words = text
+        // The harness hears the words without the reports' cards, which are the person's (`withoutFinReports`).
+        let words = withoutFinReports(text)
         if (attachments.some(file => file.inlineImage)) {
           try {
             const prepared = await this.host.driverAttachments(attachments)
             files = prepared.files
-            words = [text, unattachedNote(prepared.unattached)].filter(Boolean).join("\n\n")
+            words = [words, unattachedNote(prepared.unattached)].filter(Boolean).join("\n\n")
           } catch (error) {
             return { kind: "not-accepted", reason: errorMessage({ error }) }
           }

@@ -728,9 +728,11 @@ A separate action stays with its source and keeps its target and version until e
 
 ### What a prompt repeats about Fin reports
 
-A wake carries the first paragraph of an explicit finished result in its structured report card.
-The heading keeps the Fin and outcome. If any card fails validation or the block exceeds its limit,
-the prose still describes every result. Waited results, decisions and host explanations keep their words.
+A wake's words say every report whole: a one-paragraph result on its heading's line, a decision with its
+options and its `ask:` report ID, each artifact and action. Its structured report cards follow as a block
+(`appendFinReports`), which the journal keeps for the person's cards and the harness is never sent
+(`withoutFinReports`, at a prompt, a fold and a steer): the block said again what the words said, and was
+57% of the characters of 2,612 wakes leads' models read (2026-12-22). `test-wake-words.ts` holds both sides.
 
 Each prompt checks the current open questions and actions. It shows up to eight recent questions with
 who decides, shortening unchanged ones to a preview. Of the eight most recently updated pending actions,
@@ -1953,9 +1955,12 @@ nothing is checked two minutes after the last ask, and with no provider warm
 the job holds no timer.
 
 Only idle providers count against the warm limit. A window's existing
-`thread-watched` lease, a gateway subscription on the served link or a direct
-reader protects the provider. A saved page and the replay tail left when the
-last reader disconnected do not. A viewer starts a provider only for an Apex
+`thread-watched` lease protects the provider, on any device: a desk or the web
+app showing a Thread focused sends it to that Thread's own host. Another device
+following the stream does not, nor does a saved page or the replay tail left
+when the last reader disconnected: a desk left open elsewhere once kept an
+Apex's CLI, and a finished Fin's, up for hours, and one writing to the Thread
+wakes it ahead anyway (`mako:live-prewarm`). A viewer starts a provider only for an Apex
 whose Fins are at work: while watched it hears their results at once, so a
 window that starts showing it wakes it ahead (`Agents.threadWatched`, through
 `expect`). A typing signal protects the current draft through the idle window,
@@ -1973,6 +1978,17 @@ Diagnostics says why each provider that isn't hibernated stays up
 (`ProviderResidencyEntry.hold`): an active one's work, a resting one's first
 hold in the order below, or `idle` with when its window ends, and it counts the
 protected ones by hold (`test:warm-wakes` checks the holds it reads).
+
+A session that failed out of its turn (an account that signed out, a provider
+error) rests as a ready one does: it hibernates on its idle window and keeps
+its failure to show, and its next message, Retry or sign-in wakes it
+(`atRest`). Read as a running turn, one such CLI stayed up for a day. Every
+hold of a resting provider is looked at again once an idle window
+(`LiveHibernation.recheckHeld`): each hold's end is meant to say so, and a draft
+whose window was cleared under a hold that ended unheard once sat `composing`
+with no timer. A draft keeps its provider for that one window, and the
+composer says it again at its next key. A turn, a start or a close has its own
+end, so nothing is armed for it (`test:warm-wakes`, "resting").
 
 The host checks the queue, including messages still being admitted. A pending approval, an
 approval answer still on its way to the harness, an uncertain message
@@ -2710,7 +2726,11 @@ soonest by each commit that gives one a time (`LiveConversations.armWakes`),
 which replaced the 15 s held-wakes poll. The queue's order is the journal's:
 once a request moves from where it came (an interrupt, a Fin's resume), the
 journal keeps the order (`request_order`), so a restart or a crash reads it
-back as it was (`test:request-holds`, with a host killed by SIGKILL).
+back as it was (`test:request-holds`, with a host killed by SIGKILL). A commit writes
+only the requests it changed, walking the old list beside the new one, and
+writes the order only when a request came, moved or went: on a Thread of 4,000
+requests, rewriting every ID and the order for each change made 1.5 MB of
+garbage and took 4 to 34 ms (`scripts/test-mako-log.ts` counts the order's writes).
 
 A message its harness can't take for now waits and goes again by itself,
 never as a failure (`packages/host/src/contracts/delivery-retry.ts`). On

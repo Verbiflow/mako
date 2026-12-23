@@ -7,6 +7,7 @@ import { HostCallInputs } from "@mako/host/contracts/host-call-inputs"
 import { answerClientCall, isClientCall, openableLink, UNOPENABLE_LINK, type ClientAnswers } from "@mako/host/contracts/client-calls"
 import { invokeWithRecovery } from "@mako/host/contracts/host-call-recovery"
 import { hostCallReplay } from "@mako/host/contracts/host-call-policy"
+import { isVideoRead } from "@mako/host/contracts/runtime-value"
 import { HostCallTimeoutError, RuntimeDisconnectedError, HOST_OUTAGE_MESSAGE } from "@mako/host/contracts/host-connection"
 import { HostLiveness } from "@mako/host/contracts/host-liveness"
 import { setClientStorageScope } from "../lib/client-storage-scope"
@@ -57,7 +58,7 @@ export async function installWebBridge(): Promise<void> {
     if (!link.connected) throw new RuntimeDisconnectedError(false)
     const headers = new Headers({ "content-type": "application/json", "x-mako-client": "web", "x-mako-window": clientId, "x-mako-history": "1", [CORRELATION_HEADER]: correlationId })
     if (channel === "mako:control-preview") headers.set("accept", PREVIEW_MEDIA_TYPE)
-    if (channel === "mako:control-video") headers.set("accept", CONTROL_VIDEO_BATCH_TYPE)
+    if (isVideoRead(channel)) headers.set("accept", CONTROL_VIDEO_BATCH_TYPE)
     const body = encodeRuntimeCall(channel, args, attempt)
     let reply: Response
     try {
@@ -86,7 +87,7 @@ export async function installWebBridge(): Promise<void> {
       }
       return (await collectPreviewMedia(chunks())).preview
     }
-    if (channel === "mako:control-video" && reply.headers.get("content-type") === CONTROL_VIDEO_BATCH_TYPE) {
+    if (isVideoRead(channel) && reply.headers.get("content-type") === CONTROL_VIDEO_BATCH_TYPE) {
       const bytes = new Uint8Array(await reply.arrayBuffer())
       decodeControlVideoBatch(bytes)
       return bytes
@@ -99,7 +100,7 @@ export async function installWebBridge(): Promise<void> {
       throw new RuntimeDisconnectedError(true)
     }
     const value = runtimeReplyValue(result.data)
-    if (channel === "mako:control-preview" || channel === "mako:control-video") throw new Error("Preview delivery requires a matching Mako client and host.")
+    if (channel === "mako:control-preview" || isVideoRead(channel)) throw new Error("Preview delivery requires a matching Mako client and host.")
     return value
   }
   /**

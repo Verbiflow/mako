@@ -189,7 +189,12 @@ export function conversationShown(conversation: {
   background?: number | undefined
   promptedAt?: number | undefined
   asking?: ((conversationId: string) => FinAsking | undefined) | undefined
-  allowedFins?: ReadonlySet<string>
+  /**
+   * Whether a Fin's Thread may be shown asking from this row (the account's publication). Asked only when one asks: the
+   * publication behind it was computed again on every batch a Thread store write had dropped it after, 2 s of a
+   * 10-Fin load run's host thread for a check that is rarely needed.
+   */
+  finAllowed?: ((fin: string) => boolean) | undefined
   /** What its agent asked through Mako's tools (`LiveConversations.askWaiting`). */
   asked?: ((conversationId: string) => Waiting | undefined) | undefined
   fins?: ((conversationId: string) => ReportedSession["fins"]) | undefined
@@ -221,7 +226,7 @@ export function conversationShown(conversation: {
     shown.waitingOn = asked.line
     shown.waitingFor = asked.for
     delete shown.background
-  } else if (fin && (!conversation.allowedFins || conversation.allowedFins.has(fin.asking.fin))) {
+  } else if (fin && (!conversation.finAllowed || conversation.finAllowed(fin.asking.fin))) {
     shown.state = "waiting"
     shown.waitingOn = fin.waiting.line
     shown.waitingFor = fin.waiting.for
@@ -467,6 +472,7 @@ export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSes
   }
 
   const families = new Map<string, ReturnType<typeof ownerFins>>()
+  const published = sources.publication?.threads
   const bySession = new Map<string, ReportedSession>()
   const add = (row: ReportedSession) => {
     const allowed = sources.publication
@@ -490,11 +496,11 @@ export function ownedSessions(sources: ReportSources, quiet?: (rows: ReportedSes
     if (execution?.state === "elsewhere") continue
     const roster = sources.roster?.(session.id)
     if (roster?.length && !families.has(placed.thread))
-      families.set(placed.thread, ownerFins(roster, sources.publication?.threads, hidden, sources.lastMoved))
+      families.set(placed.thread, ownerFins(roster, published, hidden, sources.lastMoved))
     const shown = conversationShown({
       session, working: work.get(session.id), execution, waitingOn: sources.waitingOn,
       background: sources.background?.(session.id), promptedAt: summary.promptedAt, asked: sources.asked,
-      asking: sources.asking, allowedFins: sources.publication?.threads,
+      asking: sources.asking, finAllowed: published && ((fin) => published.has(fin)),
       fins: sources.roster ? () => families.get(placed.thread)?.listed : sources.fins,
     })
     const movedAt = Math.max(summary.createdAt, sources.lastMoved(session.id) ?? 0)
@@ -1094,8 +1100,6 @@ export class SessionPublisher {
    * conversation's updates as the gateway does, numbered with the same `n`, whether or not the gateway watches it too.
    */
   #direct: DirectSink | undefined
-  #stopDirect?: () => void
-  readonly #watchChanged?: (conversation: string) => void
   /** Updates sent again on a new link, and notices to read a conversation again sent in their place, for Diagnostics. */
   #resent = 0
   #notices = 0
@@ -1103,7 +1107,6 @@ export class SessionPublisher {
   constructor(options: {
     appPosition?: () => { epoch: string; revision: number }
     appsFollowing?: () => ReadonlySet<string> | undefined
-    watchChanged?: (conversation: string) => void
     /**
      * On a cloud machine: passing state (a running call's steps, an app's hint) for the Threads its runtime runs, whose
      * readers follow the Thread's stream rather than a conversation's (`MachineRuntime.passing`). Each goes as it goes
@@ -1157,7 +1160,6 @@ export class SessionPublisher {
     this.#label = options.label ?? ((harness) => harness)
     this.#appPosition = options.appPosition
     this.#appsFollowing = options.appsFollowing
-    this.#watchChanged = options.watchChanged
     this.#threadPassing = options.threadPassing
     this.#publication = options.publication
     this.#enrollment = options.enrollment
@@ -1232,8 +1234,6 @@ export class SessionPublisher {
     this.#unconfirmed.clear()
     this.#cancelDeadline()
     this.#current = undefined
-    this.#stopDirect?.()
-    this.#stopDirect = undefined
     this.#direct = undefined
   }
 
@@ -1397,7 +1397,7 @@ export class SessionPublisher {
     }
     this.#enroll(enrollment)
     if (current && current.link !== this.#reportedLink) this.#dirty = true
-    this.#setCurrent(current)
+    this.#current = current
     this.#cancelDeadline()
     if (!current || current.served.version < SESSIONS_VERSION) return
     const now = this.#now()
@@ -1604,7 +1604,7 @@ export class SessionPublisher {
    */
   linked(current: SessionLink): void {
     if (this.#closed) return
-    this.#setCurrent(current)
+    this.#current = current
     this.#resend()
     this.#reportAfter(0)
   }
@@ -1613,23 +1613,6 @@ export class SessionPublisher {
   direct(sink: DirectSink | undefined): void {
     if (this.#closed) return
     this.#direct = sink
-    this.#stopDirect?.()
-    this.#stopDirect = this.#watchChanged && sink?.onWatchChange?.(id => {
-      if (!this.#closed) this.#watchChanged?.(id)
-    })
-  }
-
-  /** Only a served link holds a provider. Keeping updates for a lost link is independent of who still sees them. */
-  watching(conversation: string): boolean {
-    return Boolean(this.#watched(conversation) || (this.#direct?.viewing?.(conversation) ?? this.#direct?.watches(conversation)))
-  }
-
-  #setCurrent(current: SessionLink | undefined): void {
-    const previous = this.#current
-    this.#current = current
-    const watching = this.#watching
-    if (watching && (previous?.link === watching.link) !== (current?.link === watching.link))
-      for (const id of watching.conversations) this.#watchChanged?.(id)
   }
 
   /** Whether anyone elsewhere watches `conversation`: through the gateway, or directly. */
@@ -1652,14 +1635,7 @@ export class SessionPublisher {
       const was = before[conversation] ?? WHOLE_LIVE_FORM
       if (form !== was) hostLog("sync", "a watched conversation's watchers read another live form; its updates go in it from now", { conversation, form, was })
     }
-    const previous = this.#watching
     this.#watching = { link, conversations: new Set(conversations), forms }
-    if (this.#watchChanged) {
-      const was = previous?.link === this.#current?.link ? previous?.conversations : undefined
-      const next = link === this.#current?.link ? this.#watching.conversations : undefined
-      for (const id of was ?? []) if (!next?.has(id)) this.#watchChanged(id)
-      for (const id of next ?? []) if (!was?.has(id)) this.#watchChanged(id)
-    }
     for (const conversation of this.#kept.keys()) if (!this.#watching.conversations.has(conversation)) this.#kept.delete(conversation)
     if (after) this.#after = { link, after }
     this.#resend()

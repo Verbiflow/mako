@@ -132,6 +132,13 @@ try {
   // The video helper, when this checkout can build one for Windows (`scripts/build-video-helper.mjs`); a declared
   // helper that isn't there fails below rather than shipping an app without it.
   execFileSync(process.execPath, [join(project, "scripts/build-video-helper.mjs"), "--require", "--if-fresh"], { cwd: project, stdio: "inherit" })
+  // mako-screen's addon, which shows this PC's screen to another device over UDP, ships beside Mako.exe where Cargo can
+  // build it; without it the host shows screens through the video helper (docs/screen-native.md).
+  execFileSync(process.execPath, [join(project, "scripts/build-screen-native.mjs"), "--addon", "--if-fresh"], { cwd: project, stdio: "inherit" })
+  if (existsSync(join(project, "build/mako-screen.node"))) {
+    helpers.push({ from: "build/mako-screen.node", to: "mako-screen.node" })
+    inputs.push("build/mako-screen.node")
+  } else console.warn("[package] mako-screen.node isn't built; this app shows screens through the video helper")
   for (const helper of helpers) {
     const builder = HELPER_BUILDS[helper.from]
     if (builder) execFileSync(process.execPath, [join(project, builder), "--require"], { cwd: project, stdio: "inherit" })
@@ -239,9 +246,10 @@ try {
   const resources = join(app, "resources")
   const archive = join(resources, "app.asar")
   assert.ok((await stat(join(app, `${pkg.build.productName}.exe`))).isFile(), `Missing ${pkg.build.productName}.exe`)
-  // electron-updater reads its feed from here; without it a signed build can't update.
-  const feed = await readFile(join(resources, "app-update.yml"), "utf8")
-  assert.match(feed, /provider: github/, "app-update.yml must name the GitHub release feed the Mac app reads")
+  // electron-updater reads its feed from here; without it a signed build can't update. electron-builder writes it for
+  // the installer, not for an unsigned `--dir` folder, which is run where it was built and never updates.
+  const feed = installer || signed ? await readFile(join(resources, "app-update.yml"), "utf8") : undefined
+  if (feed !== undefined) assert.match(feed, /provider: github/, "app-update.yml must name the GitHub release feed the Mac app reads")
   if (signed) {
     const executables = helpers.filter(({ to }) => to.endsWith(".exe")).map(({ to }) => join(app, to))
     verifyWindowsSigning([join(app, `${pkg.build.productName}.exe`), ...executables, ...(installer ? [installer] : [])], signing.publisher, feed)

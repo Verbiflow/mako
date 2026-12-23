@@ -11,6 +11,8 @@ import type { ChatMessage } from "../src/lib/types"
 import { createStore, keyedSubscriptions } from "../src/state/store"
 import { requestOf } from "../src/state/acp-state"
 import { rowChecker } from "../src/components/transcript/row-check"
+import { hasSettledProse, heldSettledProse, rememberSettledProse, SETTLED_PROSE_CHARS } from "../src/components/transcript/settled-prose"
+import { createElement } from "react"
 
 /**
  * What the transcript computes once and keeps: highlighted code, an opened edit's lines, the values its rows are
@@ -41,6 +43,26 @@ import { rowChecker } from "../src/components/transcript/row-check"
   await heavy.want("abcdef")
   assert.equal(heavy.get("123456"), undefined, "Past its weight too")
   assert.equal(heavy.get("abcdef"), 6)
+}
+
+// Settled prose's elements, kept by characters: a text kept again counts once and is the newest, and a read makes it so.
+{
+  const text = (letter: string, share: number) => letter.repeat(Math.floor(SETTLED_PROSE_CHARS * share))
+  const drawn = createElement("p")
+  const a = text("a", 0.4), b = text("b", 0.3), c = text("c", 0.25)
+  rememberSettledProse(a, drawn)
+  rememberSettledProse(a, drawn)
+  rememberSettledProse(b, drawn)
+  rememberSettledProse(c, drawn)
+  assert.ok(hasSettledProse(a) && hasSettledProse(b) && hasSettledProse(c), "A text kept twice counts its characters once: all three fit")
+  rememberSettledProse(a, drawn)
+  rememberSettledProse(text("d", 0.1), drawn)
+  assert.ok(hasSettledProse(a), "A text kept again is the newest, so it isn't the one that goes")
+  assert.ok(!hasSettledProse(b), "The least recently kept goes past the characters")
+  assert.equal(heldSettledProse(c), drawn)
+  rememberSettledProse(text("e", 0.3), drawn)
+  assert.ok(hasSettledProse(c), "A text read is the newest too")
+  assert.ok(!hasSettledProse(a))
 }
 
 // A code block's tokens: the worker is asked once, a second mount reads them in its first render, and a dozen
@@ -365,4 +387,4 @@ import { rowChecker } from "../src/components/transcript/row-check"
   assert.equal(writtenSoFar(undefined, last!), undefined)
 }
 
-console.log("PASS: results kept and made once, code tokens read synchronously on a second mount, edit lines read once per content, kept map values, per-conversation listeners, requests by id, and the row check's named rows")
+console.log("PASS: results kept and made once, settled prose counted once by its characters, code tokens read synchronously on a second mount, edit lines read once per content, kept map values, per-conversation listeners, requests by id, and the row check's named rows")

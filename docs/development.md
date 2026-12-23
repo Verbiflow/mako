@@ -123,6 +123,9 @@ It is fast because it waits for nothing a host doesn't need to run:
   sessions on 2026-12-22.
 - **Vite's prebundled dependencies are kept** between runs, and the page's modules are transformed while the host
   starts.
+- **The page is one bundle** (Vite's `experimental.bundledDev`), not ~1,130 modules each asked for on its own: a
+  browser with nothing cached drew the rail 0.6 s after asking for the page instead of 1.5 to 2.5 s. Edits still
+  arrive as hot updates. `--unbundled-page` serves the modules one by one.
 
 `npm run bench:dev-loop` measures it: from the command to a usable host, and real edits to host sources from the
 save to the restarted host answering (`-- --desk` for the desk, drawn in headless Chromium). On 2026-12-22, on an
@@ -381,7 +384,9 @@ any write around the door (`watchDoor`), which the window's suites keep on too
 
 A window reads a conversation's earlier history, released turns and full
 outputs through a view the host captured (`LiveHistoryReader`). A
-conversation keeps its newest four views; its newest stays while memory holds
+conversation keeps its newest four views that a window read, and apart from
+them the newest four only a background copy read, so a copy reading each
+revision of a streaming conversation never pushes out a window's view; its newest stays while memory holds
 the conversation, since it shares what memory holds, and the rest stay while
 what they keep alive beyond memory fits 128 MB, so one conversation's stream
 never pushes out the view of another being read. A read naming a view the host

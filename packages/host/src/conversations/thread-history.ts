@@ -76,6 +76,20 @@ const RECORD_CHUNK = 200
 const RECORD_INDEXES = 64
 /** Nor one record past this many characters: it serves the call that opened it and isn't kept, whatever else is. */
 const OPENED_RECORD_CHARS = 64 * 1024 * 1024
+/**
+ * Nor one no call has read for this long. A reader paging through a session asks again within seconds; kept for the
+ * host's life, four sessions read once stayed at up to 256M characters, about 400 MB of heap.
+ */
+const OPENED_IDLE_MS = 3 * 60_000
+
+/** A native session read whole for the history tool, kept for its next call (`threadHistoryTools`). */
+interface OpenedRecord {
+  /** Its catalog row when it was read: a row that moved since is read again. */
+  stamp: string
+  chars: number
+  thread: Promise<Thread | null>
+  idle?: ReturnType<typeof setTimeout>
+}
 
 const ACTIONS = ["turns", "read", "search", "payload", "export", "list", "batch"] as const
 /** `thread` for a search of the caller's whole tree. */
@@ -115,6 +129,8 @@ export interface ThreadHistoryDeps {
   catalog: Pick<ThreadCatalog, "list" | "ref" | "open" | "entry"> & Partial<Pick<ThreadCatalog, "nativePath" | "page" | "referenceRows" | "thread">>
   /** Identity checks available now to the caller, never copied from the Thread being read. */
   dispatchCaller?(caller: string): DispatchCaller | undefined
+  /** How long a native session read whole stays for the next call once none reads it (`OPENED_IDLE_MS`); a test's is short. */
+  openedIdleMs?: number
   /** A Session's whole transcript as a file, the bundle a switch and an `@` chip hand over: a conversation's, or a native session's. */
   bundle?: {
     live(conversation: string): Promise<{ file: string } | null>
@@ -230,7 +246,20 @@ export interface ThreadHistoryTools {
 
 /** The history tool's reader, with the native sessions it last read whole. */
 export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools {
-  const opened = new Map<string, { stamp: string; chars: number; thread: Promise<Thread | null> }>()
+  const opened = new Map<string, OpenedRecord>()
+  const openedIdleMs = deps.openedIdleMs ?? OPENED_IDLE_MS
+  /** Lets go of `path`'s record, and of the timer that would have, which holds it too. */
+  const forgetOpened = (path: string, kept = opened.get(path)) => {
+    if (!kept) return
+    clearTimeout(kept.idle)
+    if (opened.get(path) === kept) opened.delete(path)
+  }
+  /** Keeps `kept` for the next call, until none reads it for `openedIdleMs`. */
+  const keepOpened = (path: string, kept: OpenedRecord) => {
+    clearTimeout(kept.idle)
+    kept.idle = setTimeout(() => forgetOpened(path, kept), openedIdleMs)
+    kept.idle.unref?.()
+  }
   /**
    * Each searched record's turn openers, counted a chunk of `RECORD_CHUNK` entries at a time: the count, and what
    * `opensTurn` reads of its last entry when that's a prompt (`PromptMark`, which the next chunk's first opener depends
@@ -368,24 +397,28 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
     const row = deps.catalog.ref(path)
     if (row && coldHistoryRow(row)) {
       // Never serve a cached transcript or restore a provider store for a broad history search.
-      opened.delete(path)
+      forgetOpened(path)
       return Promise.resolve(null)
     }
     if (!row) return deps.catalog.open(path)
     const stamp = JSON.stringify([row.harness, row.nativeId, row.identity, row.sessionId, row.threadId, row.bytes, row.updatedAt, row.revision, row.title])
     const held = opened.get(path)
-    opened.delete(path)
     if (held?.stamp === stamp) {
+      // The most recently read goes last.
+      opened.delete(path)
       opened.set(path, held)
+      keepOpened(path, held)
       return held.thread
     }
-    const kept = { stamp, chars: 0, thread: deps.catalog.open(path) }
+    forgetOpened(path, held)
+    const kept: OpenedRecord = { stamp, chars: 0, thread: deps.catalog.open(path) }
     opened.set(path, kept)
+    keepOpened(path, kept)
     void kept.thread.then((thread) => {
       kept.chars = thread ? thread.entries.reduce((sum, entry) => sum + entryChars(entry), 0) : 0
       // One record too big to keep is let go once its caller has it: the newest alone once stayed, whatever its size.
       if (kept.chars > OPENED_RECORD_CHARS) {
-        if (opened.get(path) === kept) opened.delete(path)
+        forgetOpened(path, kept)
         return
       }
       let total = 0
@@ -393,11 +426,9 @@ export function threadHistoryTools(deps: ThreadHistoryDeps): ThreadHistoryTools 
       for (const [key, value] of opened) {
         if (opened.size <= 1 || (opened.size <= OPENED_THREADS && total <= OPENED_CHARS)) break
         total -= value.chars
-        opened.delete(key)
+        forgetOpened(key, value)
       }
-    }, () => {
-      if (opened.get(path) === kept) opened.delete(path)
-    })
+    }, () => forgetOpened(path, kept))
     return kept.thread
   }
 

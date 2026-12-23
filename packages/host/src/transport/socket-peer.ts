@@ -31,8 +31,17 @@ export const AGENT_DOORS: ReadonlySet<string> = new Set([...AGENT_TOOLS.map((too
 /** Reads that are the person's alone: their accounts, sign-ins, tokens and the clouds their projects reach. */
 const PERSON_READS = /account|sign-in|token|login|secret|credential|telemetry|cloud-access/
 
-/** Whether a call needs to know who makes it: anything but a read that says nothing of the person's accounts. */
+/**
+ * Calls that act only under a key another call handed out, which itself said who asked: a window's reads of another
+ * device's screen and its pointer and keys there (`mako:screen-view-open`'s key). They go many times a second, and
+ * reading who calls takes `lsof` on every new connection, which would add its time to every frame and click. A caller
+ * that couldn't open has no key.
+ */
+const KEYED: ReadonlySet<string> = new Set(["mako:screen-view-read", "mako:screen-view-input"])
+
+/** Whether a call needs to know who makes it: anything but a read that says nothing of the person's accounts, or a keyed call. */
 export function peerMatters(channel: string): boolean {
+  if (KEYED.has(channel)) return false
   return AGENT_DOORS.has(channel) || hostCallReplay(channel) !== "read" || PERSON_READS.test(channel)
 }
 
@@ -48,14 +57,22 @@ const HandleSchema = z.lazy(() => z.object({ _handle: z.object({ fd: z.number().
 /** A door's caller naming a Session. */
 const AgentCallerSchema = z.lazy(() => z.object({ kind: z.literal("agent"), session: z.string() }).loose())
 
-/** The pids that hold the other end of the host's accepted socket `fd`, from `lsof`'s socket addresses. */
-async function peerPids(fd: number): Promise<number[]> {
+/** A Unix socket some process of the person's holds, as `lsof` names it. */
+export interface SocketRow {
+  pid: number
+  fd?: number
+  device?: string
+  peer?: string
+}
+
+/** Every Unix socket the person's processes hold, from one `lsof` read: about 100 ms however few are wanted. */
+export async function unixSockets(): Promise<SocketRow[]> {
   const uid = process.getuid?.()
   const { stdout } = await hostCommand("/usr/sbin/lsof", ["-nP", "-U", "-a", ...(uid === undefined ? [] : ["-u", String(uid)]), "-F", "pfdn"], { maxBuffer: 64 * 1024 * 1024, timeout: 5_000 })
     .catch((error: { stdout?: string }) => ({ stdout: error.stdout ?? "" }))
-  const rows: Array<{ pid: number; fd?: number; device?: string; peer?: string }> = []
+  const rows: SocketRow[] = []
   let pid = 0
-  let row: (typeof rows)[number] | undefined
+  let row: SocketRow | undefined
   for (const line of stdout.split("\n")) {
     const value = line.slice(1)
     if (line.startsWith("p")) pid = Number(value)
@@ -63,17 +80,34 @@ async function peerPids(fd: number): Promise<number[]> {
     else if (line.startsWith("d") && row) row.device = value
     else if (line.startsWith("n") && row && value.startsWith("->")) row.peer = value.slice(2)
   }
+  return rows
+}
+
+/** The pids that hold the other end of the host's accepted socket `fd`, by its socket addresses in `rows`. */
+function peerPids(rows: readonly SocketRow[], fd: number): number[] {
   // An accepted socket names the path it was accepted on, and its client's socket names it as its peer.
   const own = rows.find((each) => each.pid === process.pid && each.fd === fd)
   if (!own?.device) return []
   return [...new Set(rows.filter((each) => each.pid !== process.pid && (each.peer === own.device || (own.peer !== undefined && each.device === own.peer))).map((each) => each.pid))]
 }
 
-/** Tells who each connection's caller is, once per connection; undefined where it can't be read (not macOS, `lsof` refused). */
+/**
+ * Tells who each connection's caller is, once per connection; undefined where it can't be read (not macOS, `lsof`
+ * refused). Connections that arrive together share one `lsof` read: each waits for the next read to begin, which sees
+ * it, so ten Fins sending at once cost one read, not ten (each ~100 ms of a busy Mac's `lsof`, its output parsed on
+ * the host's loop).
+ */
 export class SocketPeers {
   readonly #connections = new WeakMap<Socket, Promise<SocketPeer | undefined>>()
+  readonly #scanSockets: () => Promise<SocketRow[]>
   #table?: { at: number; read: Promise<Map<number, Row>> }
+  #running?: Promise<SocketRow[]>
+  #next?: Promise<SocketRow[]>
   #warned = false
+
+  constructor(scanSockets: () => Promise<SocketRow[]> = unixSockets) {
+    this.#scanSockets = scanSockets
+  }
 
   of(socket: Socket): Promise<SocketPeer | undefined> {
     let known = this.#connections.get(socket)
@@ -88,7 +122,8 @@ export class SocketPeers {
     const fd = HandleSchema.safeParse(socket).data?._handle.fd
     if (!onMac() || fd === undefined) return undefined
     try {
-      const [pids, cached] = await Promise.all([peerPids(fd), this.#processes()])
+      const [rows, cached] = await Promise.all([this.#sockets(), this.#processes()])
+      const pids = peerPids(rows, fd)
       if (!pids.length) throw new Error("lsof named no process at the other end")
       // A caller newer than the table read a moment ago reads it again.
       const table = pids.every((pid) => cached.has(pid)) ? cached : await this.#processes(true)
@@ -98,6 +133,21 @@ export class SocketPeers {
       this.#warned = true
       return undefined
     }
+  }
+
+  /**
+   * A read of the sockets that begins after this call: one already running may have begun before its caller
+   * connected. Every caller until it begins shares it: those of this turn, and all who come while one runs.
+   */
+  #sockets(): Promise<SocketRow[]> {
+    this.#next ??= (this.#running ?? Promise.resolve([])).catch(() => []).then(() => new Promise<void>((resolve) => setImmediate(resolve))).then(() => {
+      this.#next = undefined
+      const running = this.#scanSockets()
+      this.#running = running
+      void running.finally(() => { if (this.#running === running) this.#running = undefined }).catch(() => undefined)
+      return running
+    })
+    return this.#next
   }
 
   #processes(fresh = false) {

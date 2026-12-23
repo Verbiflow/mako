@@ -23,6 +23,7 @@ import { everyWhileShown } from "@/lib/window-shown"
 import { memo, startTransition, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react"
 import { RailAnnouncer } from "@/components/rail/thread-status"
 import type { RailAsk } from "@/lib/rail-announcement"
+import { busyArchivedPaths, railListed, splitRailListing } from "@/lib/rail-listing"
 import {
   Popover,
   PopoverContent,
@@ -59,6 +60,7 @@ import {
   type ThreadFolderActivity,
 } from "@/lib/thread-folders"
 import { useRowFlip } from "@/components/rail/use-row-flip"
+import type { ThreadRef } from "@/lib/types"
 import { useFoldAway } from "@/components/rail/use-fold-away"
 import { EMPTY_FOLD, foldThreads, foldedThreadState, presenceStatusOf, unreadReview, type FoldedThread, type FoldRow, type ThreadFold } from "@/lib/thread-fold"
 import { matchesRailSearch, railSearchStore, setRailSearching, useRailSearch } from "@/state/rail-search"
@@ -73,6 +75,7 @@ import {
   useThreads,
   type ThreadStatus,
 } from "@/state/threads"
+import { restsIdle } from "@/state/thread-status"
 import { actions, useCanChooseFolder, useSession } from "@/state/session"
 import { useTabs } from "@/state/tabs"
 import { IfCanChooseFolder, IfCanReveal } from "@/components/ui/machine-gate"
@@ -192,9 +195,37 @@ const staysHidden = (folder: ThreadFolder, hidden: readonly string[]) => folder.
 
 /** When a row's Thread began: its first Session's start, of every Session a folded row stands for. */
 function threadStarted(row: { createdAt?: number; startedAt?: string }, folded: FoldedThread | undefined): number {
-  const starts = (folded?.members ?? []).map((member) => rowStarted(member.kind === "native" ? member.ref : member.presence)).filter((at) => !Number.isNaN(at))
+  const starts = folded ? folded.members.map((member) => rowStarted(member.kind === "native" ? member.ref : member.presence)).filter((at) => !Number.isNaN(at)) : []
   const at = starts.length ? Math.min(...starts) : rowStarted(row)
   return at === Number.MAX_SAFE_INTEGER ? Number.NaN : at
+}
+
+/**
+ * The text of each time the organised list orders rows by, kept from one change to the next: it made every row's again
+ * on each. A few thousand at most are kept.
+ */
+const orderTimes = new Map<number, string>()
+
+function orderTime(at: number): string {
+  let text = orderTimes.get(at)
+  if (text === undefined) {
+    if (orderTimes.size >= 4096) orderTimes.clear()
+    text = new Date(at).toISOString()
+    orderTimes.set(at, text)
+  }
+  return text
+}
+
+/** When a catalog row's file last changed, read from its text once per row. */
+const fileTimes = new WeakMap<ThreadRef, number>()
+
+function fileUpdated(ref: ThreadRef): number {
+  let at = fileTimes.get(ref)
+  if (at === undefined) {
+    at = ref.updatedAt ? Date.parse(ref.updatedAt) : Number.NaN
+    fileTimes.set(ref, at)
+  }
+  return at
 }
 
 /** A row of the organised list: a catalog row or a conversation, when it last moved, when its Thread began, and its Thread. */
@@ -416,14 +447,18 @@ export function AgentThreads() {
     searchActive || ((!filter.length || filter.includes(row.harness)) && (scope !== "workspace" || threadBelongsToWorkspace(row, cwd))),
   [searchActive, filter, scope, cwd])
   const unboundLiveAgents = useMemo(() => unbound.filter(inScope), [unbound, inScope])
-  const matched = useMemo(() => {
+  // A mark changing reads only the archived Threads again, and builds the list again only when one starts or stops
+  // working (`rail-listing.ts`).
+  const listing = useMemo(
+    () => splitRailListing(all, inScope, (ref) => archivedThread(ref, archiveKeys), grouping === "archived"),
+    [all, inScope, archiveKeys, grouping]
+  )
+  const busyArchived = useMemo(() => {
+    if (!listing.archived.length) return ""
     const statusState = { ...threadsStore.get(), attention, working, externalActivity }
-    return all.filter(
-      (ref) =>
-        (grouping === "archived" ? archivedThread(ref, archiveKeys) : !archivedThread(ref, archiveKeys) || ["working", "background", "external-active", "needs-permission"].includes(threadStatus(ref, statusState).kind)) &&
-        inScope(ref)
-    )
-  }, [all, inScope, archiveKeys, grouping, attention, working, externalActivity])
+    return busyArchivedPaths(listing, (ref) => threadStatus(ref, statusState))
+  }, [listing, attention, working, externalActivity])
+  const matched = useMemo(() => railListed(all, listing, busyArchived), [all, listing, busyArchived])
 
   // A Thread with several Sessions is one row, wherever they run: its first
   // Session's row stands for the rest, which leave the list before anything
@@ -463,6 +498,9 @@ export function AgentThreads() {
     const nextStatuses: Record<string, ThreadStatus> = {}
     for (const ref of shownRefs) {
       const folded = fold.byLead.get(ref.path)
+      // Most Threads rest, and say so without a status read (`restsIdle`). They have no entry: every reader takes none
+      // as idle, with no priority and doing nothing.
+      if (!folded && restsIdle(ref, state)) continue
       // A folded Thread counts each fact any of its Sessions holds: one
       // running and one finished is a running Thread and one to review.
       const foldState = folded ? foldedThreadState(folded.members, (member) => threadStatus(member, state)) : undefined
@@ -617,7 +655,7 @@ export function AgentThreads() {
     const add = (row: ProjectRow) => {
       const key = projectRowKey(row)
       const time = shownTimes.get(key) ?? rowTimes.get(key)
-      const at = time ? new Date(time.at).toISOString() : "path" in row ? shownRanks[key]?.at ?? row.updatedAt ?? "" : ""
+      const at = time ? orderTime(time.at) : "path" in row ? shownRanks[key]?.at ?? row.updatedAt ?? "" : ""
       rows.push({
         key, at, row, thread: rowThread(row, threadOf),
         created: threadStarted(row, fold.byLead.get(key)),
@@ -647,7 +685,7 @@ export function AgentThreads() {
   const oldestListed = useMemo(() => {
     let oldest = Number.POSITIVE_INFINITY
     for (const ref of nativeRefs) {
-      const at = ref.updatedAt ? Date.parse(ref.updatedAt) : Number.NaN
+      const at = fileUpdated(ref)
       if (at < oldest) oldest = at
     }
     return Number.isFinite(oldest) ? oldest : undefined

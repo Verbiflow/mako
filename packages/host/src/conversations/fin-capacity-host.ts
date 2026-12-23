@@ -86,7 +86,8 @@ export class FinCapacity {
       this.#tight = memory !== undefined || (reading.freeBytes !== undefined && reading.freeBytes < memoryKept(hardware.memoryBytes))
     }
     this.#working = working
-    this.#deps.costs.save()
+    // Not awaited: a busy disk holds the write, never this look; a failed one is tried again at the next look.
+    void this.#deps.costs.save().catch(() => undefined)
     if (this.atOnce() > before.fins || this.builds() > before.builds) for (const listener of this.#listeners) listener()
     if (reading) this.#memoryRead(memoryShort(reading) !== undefined)
   }

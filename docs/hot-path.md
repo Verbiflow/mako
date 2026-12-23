@@ -41,6 +41,15 @@ record lands on what streamed travels as its frames alone
 renderer side components subscribe through selectors, so a token wakes the one
 turn rendering it — not the rail, the stage strip, or the titlebar's readings.
 
+**The page subscribes to the host's events once** (`getMako().onEvent`,
+`src/lib/bridge.ts`). The preload decodes each event, and the context bridge
+copies it into the page, once for each of the preload's listeners: with the
+desk's eleven, a status push of 13,000 changed files (1.6 MB) took 118 ms to
+reach the last of them, 13 ms with one. Every listener in the page shares that
+one subscription, hears events in the order it subscribed, and a listener that
+throws is reported without keeping the event from the rest
+(`scripts/test-bridge-events.ts`).
+
 **A hidden window draws nothing, so it does nothing for drawing**
 (`lib/window-shown.ts`, `state/window-hidden.ts`). While
 `document.visibilityState` is hidden (minimized, hidden, another Space) a
@@ -153,6 +162,14 @@ Four rules hold this together, and each has a specific failure it prevents:
   (`docs/peer-reading.md`, "Following a head over the native base").
   Without that proof each new head restarted the copy, and a Thread
   that changed every ten seconds re-read the same older pages forever.
+  The owner answers each such read at the cost of the page, not of the
+  Thread: a view keeps what its last page counted of the blocks before it
+  (`countedBefore`), and the next revision's view counts on from there;
+  the few requests a window reads trimmed are found once per list
+  (`shownRequests`); and a page of plain JSON under 64K characters is
+  framed by `JSON.stringify` rather than value by value (`wholeRoom`). On
+  a copy of a 19,772-block Thread a streaming head read went from about
+  4 ms and 1.1 MB of garbage to about 1 ms and 0.5 MB.
 - **History crosses between devices as what changed.** Even proved, the
   newest page itself (about 200 KB of JSON, 64 entries) went whole on
   every change, and a window showing another device's Thread read its
@@ -193,7 +210,9 @@ Four rules hold this together, and each has a specific failure it prevents:
   rest in idle moments (`FIRST_TURNS`); the answers of turns about to mount
   are parsed ahead in the prose worker (`warmSettledProse`), a text block
   at a time as a reply's parts draw them (`drawnProse`), so mounting one
-  builds elements from a tree and parses nothing. A row coming in restyles itself, never the
+  builds elements from a tree and parses nothing. A drawn answer's elements are kept by its text for when it mounts
+  again (`settled-prose.ts`), up to 800,000 characters: they hold about 40 bytes of heap a character, so the bound is
+  characters, not answers (`docs/public-audits/2026-12-22/caches/desk.md`). A row coming in restyles itself, never the
   page: no `group-has-[…]`, whose universal last part restyles all of `main` for
   any element added, so write `[.group:has(…)_&]:…`
   (`check-sibling-selectors.mjs`, in lint, refuses a `:has()` with a universal last part). Its mounted rows are also held against the
@@ -216,7 +235,11 @@ Four rules hold this together, and each has a specific failure it prevents:
   own. A conversation keeps at most 24 MB of
   finished turns (`CONVERSATION_MEMORY` in `live-residency.ts`), the one being
   read included: what's on screen, near it, read in the last minute or still
-  at work stays, and the rest come back as the reader nears them. Preserve
+  at work stays, and the rest come back as the reader nears them. A
+  conversation the window only lists keeps its requests' states, senders and
+  times but, past its newest four, not an answered message's words or the
+  Fins' reports a digest carried (`listedRequests`): opening it reads them
+  again. On a desk running for days, 41 conversations' requests held 50 MB. Preserve
   prompt identity, prepend anchors and complete answer-copy data. Only actual
   user scrolling may release follow mode; virtualizer size adjustments must not.
   The transcript reads input on its own scroller. A window-wide gesture
@@ -315,6 +338,20 @@ Four rules hold this together, and each has a specific failure it prevents:
   second, and that alone was about a third of the app's CPU while an answer
   streamed at 50 words a second (`docs/public-audits/2026-12-20/streaming-cpu`).
   Drawn as it lands, a paint is the only frame a word costs.
+- **A paint reads what it added, not the answer.** What a streaming answer
+  draws (`streamingMarkdown`) and where its parse may be cut (`streamPieces`)
+  are read line by line, and a line reads by the lines above it alone, so one
+  answer's readings are kept between its paints (`StreamCuts`): a paint reads
+  the whole lines added since the last and its unfinished last line. Read
+  whole each time, a 200 KB answer cost 1.8 ms a paint in those two scans and
+  a whole stream of it 67 times what it costs now. The checks that a text
+  goes on from what was drawn of it (the pacer's `answerGrew`, the prose's
+  own words, the growing code block) compare the two heads as strings
+  (`startsWithText`): V8's `startsWith` goes a character at a time, 350 µs on
+  150 KB against 5 µs, and the prose's check runs on every batch and every
+  line said ahead. `test-performance-budgets.ts` holds both, and
+  `test-streaming-markdown.ts` holds the kept readings to the whole ones on
+  every prefix of answers built to change them.
 - **Heavy content is made once, off the page.** A code block's tokens come
   from a worker and are kept by language and source (`codeHighlights`), so a
   block mounting again draws its colours in its first render and an answer's
@@ -325,7 +362,15 @@ Four rules hold this together, and each has a specific failure it prevents:
   `test-render-caches.ts` holds each to once.
 
 The rail bounds mounted rows through folder pagination and an explicit search
-result cap; it never renders the full catalog. A virtualized list takes its rows
+result cap; it never renders the full catalog. It still reads every listed Thread (up to the list's cap) on each
+change, so each read is made to cost a lookup for a Thread that didn't change: a catalog row that only grew, as a
+Fin's does each time it writes its transcript, goes into the list in its place without the list being observed,
+sorted and checked again (`grewInPlace` in `threads.ts`, held by `test-rail-ref-growth.ts`); what the rail reads of
+a row (its archive and identity keys, its times, whether a conversation reads it) is kept by the row object, which
+an unchanged row stays; and a Thread nothing marks and no conversation reads rests idle without a status read
+(`restsIdle`), with no entry in the rail's status records (`test-rail-ref-caches.ts`). `npm run bench:rail-scale`
+measures it at 5,400 Threads, `npm run test:rail-scale-budget` fails over budget, and both fail unless the rail
+after its changes draws what the same world read afresh draws. A virtualized list takes its rows
 from `useVirtualRows` (`src/lib/virtual-rows.ts`), which hands the component the
 rows in view and the list's height as values. react-virtual's `useVirtualizer`
 has the component read them off one mutable object, which the React Compiler
@@ -428,7 +473,9 @@ mostly the machine's: they rose with a load of 40 to 90 on 14 cores.
 
 A window or a peer reads a conversation's history through a view, a capture of one revision
 (`conversations/live-history-reader.ts`). Views keep alive what memory no longer holds of their conversation, so the
-host lets them go past `VIEW_BYTES` (128 MB) and past `VIEWS_PER_CONVERSATION` of one conversation. Weighing every
+host lets them go past `VIEW_BYTES` (128 MB) and past `VIEWS_PER_CONVERSATION` a window read of one conversation, or
+as many a background copy alone read (`COPY_VIEWS`): counted apart, a copy's capture of each revision never pushes out
+the view a window reads, which the window would then read again whole. Weighing every
 view exactly walks every block of every held conversation and view into one set, 20 to 30 ms at the median and
 seconds at worst on a busy host; done after each capture and in reads, it was the largest cost inside the host's
 loop holds. So a read never weighs the views. A capture weighs only its own view and its conversation's older ones, by

@@ -368,7 +368,7 @@ function completeMove(conversationId: string, move: string, step: Extract<Thread
   }
   for (const id of new Set([...locations, ...refreshes])) {
     if (locations.includes(id)) receiveLive(id, { from: "said" }, () => updateAcpConversation(id, (conversation) => (conversation.kind === "live" ? { ...conversation, elsewhere: CLOUD_WHERE, ...machine && { placedOn: machine } } : conversation)))
-    if (refreshes.includes(id)) void hydrateLive(id, true)
+    if (refreshes.includes(id)) void hydrateLive(id, true, false, false, "moved")
   }
 }
 
@@ -595,7 +595,7 @@ function completeReturn(conversationId: string, move: string, step: Extract<Thre
   }
   for (const id of new Set([...locations, ...refreshes])) {
     if (locations.includes(id)) receiveLive(id, { from: "said" }, () => updateAcpConversation(id, (conversation) => (conversation.kind === "live" ? { ...conversation, elsewhere: undefined } : conversation)))
-    if (refreshes.includes(id)) void hydrateLive(id, true)
+    if (refreshes.includes(id)) void hydrateLive(id, true, false, false, "moved")
   }
 }
 

@@ -7,9 +7,11 @@ import { historyTurns, releaseEntries } from "@/state/transcript-residency"
 import { promptAuthors } from "@/state/person-prompts"
 import { projectAcp } from "@/state/live-projection"
 import { replaceAcpConversation } from "@/state/acp-state"
+import { letGoLive } from "@/state/live-door"
 import { subscribeThreadCache, sweepThreadResidency } from "@/state/thread-viewing"
 import { liveToolFinished } from "@mako/sessions/live-content"
 import { ContentWeights, residencyPlan, type ResidencyBudget } from "@mako/host/contracts/residency"
+import type { LiveRequest } from "@mako/host/contracts/live-conversations"
 import { whenIdle } from "@/lib/idle"
 
 /**
@@ -34,6 +36,48 @@ export const CONVERSATION_MEMORY = 24 * 1024 * 1024
 const UNREAD_TAIL_TURNS = 3
 /** How often a conversation under the window's budget is looked at for turns past its own. */
 const TRIM_MS = 5_000
+
+/** The newest requests of a conversation the window only lists that stay whole, whatever their state. */
+const LISTED_WHOLE_REQUESTS = 4
+/** Lists `listedRequests` made or found with nothing left to lighten, so a sweep walks each list once. */
+const listedLight = new WeakSet<readonly LiveRequest[]>()
+
+/**
+ * The requests a conversation the window only lists keeps. Each answered or canceled one but the newest few goes without
+ * its words, attachments, Fins' reports and receipts, which its open transcript reads; opening it reads its requests
+ * whole again from the host. What the rail, the inbox, waits and reviews read stays: ids, states, who sent each and
+ * when, failures, holds, spend and what each turn changed. A failed or interrupted request stays whole, as sending it
+ * again reads its words.
+ *
+ * Unloading a conversation let its transcript go but kept every request it ever had, words and Fins' reports with them:
+ * a desk running for days held 50 MB of strings in 41 conversations' requests, 26 MB of it in one Apex's 4,048
+ * (`scripts/test-listed-requests.ts`).
+ */
+export function listedRequests(requests: LiveRequest[]): LiveRequest[] {
+  if (listedLight.has(requests)) return requests
+  const whole = requests.length - LISTED_WHOLE_REQUESTS
+  let lightened: LiveRequest[] | undefined
+  requests.forEach((request, index) => {
+    if (index >= whole || (request.status !== "completed" && request.status !== "canceled") || isLight(request)) return
+    lightened ??= [...requests]
+    lightened[index] = lightRequest(request)
+  })
+  const kept = lightened ?? requests
+  listedLight.add(kept)
+  return kept
+}
+
+function isLight(request: LiveRequest): boolean {
+  return !request.text && !request.attachments.length && request.displayText === undefined &&
+    request.nativeDelivery === undefined && request.context === undefined && !request.digest?.notices.length && !request.digest?.lines
+}
+
+function lightRequest(request: LiveRequest): LiveRequest {
+  const { digest } = request
+  // A digest's presence still says the turn was a Fins' news and not the person's: only its reports go.
+  return { ...request, text: "", attachments: [], displayText: undefined, nativeDelivery: undefined, context: undefined,
+    ...(digest && { digest: { ...digest, notices: [], lines: undefined } }) }
+}
 
 /** Conversations whose transcript something on screen or in flight still reads. */
 function inUse(): Set<string> {
@@ -86,6 +130,13 @@ export function watchLiveResidency(budget = WINDOW_MEMORY, conversationBytes = C
     }
     const evicted = new Set(residencyPlan(candidates, budget).evict)
     for (const key of evicted) unloadLive(key)
+    // A conversation only listed, just now or long since, keeps its requests' states but not their words: the window
+    // lets those go on its own, with no word from the host (`letGoLive`).
+    for (const conversation of Object.values(acpStore.get().conversations)) {
+      if (conversation.kind !== "live" || conversation.hydrated || !conversation.requests) continue
+      const requests = listedRequests(conversation.requests)
+      if (requests !== conversation.requests) letGoLive(conversation.key, () => replaceAcpConversation(conversation.key, { ...conversation, requests }))
+    }
     // Whole inactive conversations go first. If their removal was insufficient, or one conversation holds more than
     // its own share, release finished cold turns inside the conversations the panes still read.
     const now = Date.now()

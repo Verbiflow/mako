@@ -40,6 +40,14 @@ and, on a second socket, the ports its Threads serve ("A device's ports", below)
 The gateway still handles the account stream, device list and presence,
 REST, phone previews, file and media watches, SSH and cloud Threads.
 
+One media watch goes direct only: a device's own screen, which a paired desktop
+views (`watchRuntime`, `docs/screen-view.md`). The gateway relays media only for a
+Thread's runtime, so while a device's media is watched its direct route is taken
+and kept whatever the gateway's speed, and the device's calls take it too until the
+last watch ends; then the usual re-check may move them back to the gateway. A watch
+with no direct route ends as unavailable and asks for the device's routes again at
+once, rather than after the usual wait, so the next watch finds the route.
+
 The gateway is the only place that knows the account as a whole, and the only
 way in to a cloud machine.
 
@@ -165,8 +173,12 @@ is open on it:
   when the addresses change. The tailnet route is reachable only from the
   person's tailnet, and only where its ACLs allow.
 - **Bounded.** The listener accepts up to 64 connections at once and up to
-  4 MiB per incoming message. A client too slow to follow is closed and follows
-  again.
+  4 MiB per incoming message. A client too slow to follow, with more than 8 MiB
+  waiting for it, is closed and follows again. Each `a direct connection ended`
+  line says who ended it (`by=device` with its `reason`, such as `too-slow` with
+  the `buffered` bytes, or `by=client` with the code it closed with) and how long
+  it lasted (`ageMs`), so a link dropping every few minutes can be told apart
+  from a client leaving.
 - **Compressed when offered.** The listener accepts `permessage-deflate` when a
   client offers it in its handshake, as a host's client and every browser do,
   with 8 KiB windows (about 100 KB of zlib state a connection) and messages

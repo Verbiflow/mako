@@ -43,6 +43,12 @@ const messageSchema = z.lazy(() => z.discriminatedUnion("kind", [
 export const PROGRAM_TIME_LIMIT_MS = 60_000
 export const PROGRAM_YIELD_MS = 10_000
 const MAX_RETAINED_CELLS = 8
+/**
+ * The program thread lives as long as its task. V8 grows a young generation it never gives back: left to itself it
+ * reached 30 MB in Electron (64 MB in Node 24) after 1,500 cells while the thread's live objects stayed near 20 MB.
+ * 8 MB holds it at about 6 MB for more frequent, smaller scavenges (`npm run bench:control-worker-memory`).
+ */
+export const PROGRAM_THREAD_LIMITS = { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 8 } as const
 
 export const ControlProgramRequestSchema = z.lazy(() => z
   .object({
@@ -383,7 +389,7 @@ export class ControlProgramRuntime {
     if (!this.worker) {
       const created = new Worker(
         existsSync(compiled) ? compiled : new URL("./worker.ts", import.meta.url),
-        { env: {}, resourceLimits: { maxOldGenerationSizeMb: 128 } }
+        { env: {}, resourceLimits: PROGRAM_THREAD_LIMITS }
       )
       // A timer or abandoned promise can fail after a cell returned. Per-run
       // listeners have gone by then; an unhandled Worker error would otherwise

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, powerMonitor, protocol, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebPreferences } from "electron"
+import { app, BrowserWindow, Menu, clipboard, dialog, ipcMain, powerMonitor, protocol, session, shell, type IpcMainEvent, type IpcMainInvokeEvent, type WebPreferences } from "electron"
 import { WindowShutdown } from "@mako/host/application/window-shutdown"
 import { createHash, randomUUID } from "node:crypto"
 import { cp, mkdir, access, lstat, mkdtemp, realpath, rename, rm, stat } from "node:fs/promises"
@@ -20,7 +20,7 @@ import type { CheckoutBuilder } from "./windows-checkout.js"
 import { defaultProfile, CHECKOUT_PRODUCTION, desktopLaunch, installedDesktop, menuRecovery, needsLoginItem, restartArgs, SIGN_IN, windowsTaskbar, type DesktopDisconnect } from "./desktop-launch.js"
 import { elapsedMs, endHungHost, holdsAny, HostReconnect, later, shareAttachment } from "./host-reconnect.js"
 import { invokeRuntime, invokeRuntimeEncoded, invokeRuntimePreview, invokeRuntimeVideo, probeRuntime, requestPreviewFrame, runtimeFile, settleRuntime, subscribeRuntime } from "@mako/host/transport/connection"
-import { decodeRuntimeValue, encodeRuntimeValue } from "@mako/host/contracts/runtime-value"
+import { decodeRuntimeValue, encodeRuntimeValue, isVideoRead } from "@mako/host/contracts/runtime-value"
 import { previewFramesSocket, runtimeEventRouting } from "@mako/host/contracts/runtime"
 import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
@@ -40,6 +40,7 @@ import { watchRendererHealth } from "./renderer-health.js"
 import { buildMetadataAt } from "@mako/host/base/build-identity"
 import { dataKeyPath, userRootFor } from "@mako/host/base/host-environment"
 import { SecretKeyLink } from "./secret-key-link.js"
+import { launchDone, launchStep, launchSteps } from "./launch-steps.js"
 import { desktopWrappingKeys, electronSafeStorage } from "./secure-storage-electron.js"
 import { DesktopLink } from "./desktop-link.js"
 import { deskPageAnswers, machineAnswers } from "./desktop-answers-electron.js"
@@ -52,7 +53,7 @@ import { deskUrlPolicy } from "@mako/host/control/desk-policy"
 import { guardDeskNavigation } from "./desk-browser-navigation.js"
 import { previewHost } from "./preview-host.js"
 import { installDevEval } from "./dev-eval.js"
-import { AppshotShortcutHolder } from "./appshot-shortcut-electron.js"
+import type { AppshotShortcutHolder } from "./appshot-shortcut-electron.js"
 import type { MenuBar } from "./menu-bar.js"
 import { LifecycleStateSchema } from "@mako/host/contracts/app-lifecycle"
 import type { AppshotFeedbackWindows } from "./appshot-feedback-electron.js"
@@ -81,10 +82,19 @@ const uiRoot = clientRoot(dataRoot, flavor)
 app.setPath("userData", uiRoot)
 const log = installHostLog(join(logsRoot(uiRoot), "desktop.log"))
 const crashes = installCrashReporting({ root: uiRoot, directory: join(dataRoot, "crashes"), version: app.getVersion(), source: `desktop pid=${process.pid}`, native: electronNativeCrashes })
+launchStep("main")
 hostLog("desktop", "starting", { pid: process.pid, build: buildMetadataAt(app.getAppPath()).makoBuild?.id, version: app.getVersion(), dataRoot, uiRoot })
 protocol.registerSchemesAsPrivileged(privilegedSchemes())
 const rendererBundle = join(directory, "../dist")
 
+/** Whether the first window's launch steps were logged (`launch-steps.ts`). */
+let launchLogged = false
+/** Logs the launch's steps once its first window has both shown and its desk. */
+function logLaunch() {
+  if (launchLogged || !launchDone()) return
+  launchLogged = true
+  hostLog("desktop", "launch steps", launchSteps())
+}
 const launch = { dataRoot, executable: process.execPath, args: app.isPackaged ? [] : [app.getAppPath()], cwd: process.cwd(), env: process.env }
 const clients = new Map<number, { id: string; link: HostLiveness; sent: () => number; reconnectNow(): Promise<void>; dispose(): void }>()
 const DISCONNECTED_MESSAGE = HOST_OUTAGE_MESSAGE
@@ -176,7 +186,10 @@ const appshotFeedback = () => feedbackWindows ??= import("./appshot-feedback-ele
   const window = lastWindow()
   if (window) surfaceWindow(window)
 }))
-const appshotShortcut = new AppshotShortcutHolder(
+// Loaded when a window first asks for the shortcut, as it loads: its checks and the system's shortcuts it reads with
+// (64 KB with their contracts) stay off the path to the first window.
+let shortcutHolder: Promise<AppshotShortcutHolder> | undefined
+const appshotShortcut = () => shortcutHolder ??= import("./appshot-shortcut-electron.js").then(({ AppshotShortcutHolder }) => new AppshotShortcutHolder(
   (front) => {
     const window = lastWindow()
     if (!window || window.isDestroyed() || window.webContents.isLoadingMainFrame()) {
@@ -193,7 +206,7 @@ const appshotShortcut = new AppshotShortcutHolder(
     onHint: (hint) => void appshotFeedback().then(windows => windows.hint(hint)),
     store: join(uiRoot, "appshot-shortcut.json"),
   },
-)
+))
 
 /**
  * Which desk windows are wholly covered (`window-cover-electron.ts`), from the Mac helper the host's sleep watch is: a
@@ -460,7 +473,7 @@ const clientAnswers: ClientAnswers<IpcMainInvokeEvent> = {
     const window = BrowserWindow.fromWebContents(event.sender)
     if (window) surfaceWindow(window)
   },
-  "mako:appshot-shortcut": (_event, shortcut) => appshotShortcut.set(role === "desktop" ? shortcut : null),
+  "mako:appshot-shortcut": async (_event, shortcut) => (await appshotShortcut()).set(role === "desktop" ? shortcut : null),
   "mako:appshot-feedback": async (_event, feedback) => { (await appshotFeedback()).show(feedback) },
   // The person pressed Try now on a lost link: no reload, the client's own reconnect, now; it settles with that try.
   "mako:reconnect-host": (event) => clients.get(event.sender.id)?.reconnectNow(),
@@ -612,13 +625,20 @@ async function openWindow(options: { preview?: boolean; agentView?: string; id?:
   if (!agentView) personWindowOpened = true
   // A window of the person's brings the Dock icon back, which the last one's closing hid (`toMenuBar`).
   if (!agentView && menuBar) void app.dock?.show()
+  if (!agentView) launchStep("window")
   const reveal = () => {
     if (agentView || shown || hidden || window.isDestroyed() || app.commandLine.hasSwitch("background")) return
     shown = true
     window.show()
     window.maximize()
   }
-  window.once("ready-to-show", reveal)
+  window.once("ready-to-show", () => {
+    if (!agentView) {
+      launchStep("shown")
+      logLaunch()
+    }
+    reveal()
+  })
   let subscription: (() => void) | undefined
   let closed = false
   let sent = 0
@@ -692,6 +712,7 @@ async function openWindow(options: { preview?: boolean; agentView?: string; id?:
   if (!sharedPreview && process.env.MAKO_PROFILE) query.set("profile", process.env.MAKO_PROFILE)
   if (sharedPreview || options.preview) query.set("preview", id)
   if (agentView) query.set("preview", agentView)
+  if (!agentView) launchStep("document")
   try {
     if (isDev) {
       const url = new URL(devServerUrl())
@@ -781,7 +802,10 @@ async function start() {
     }
   }
   await app.whenReady()
+  launchStep("ready")
   closeOnSignals()
+  // Before the first window writes this build's compiled scripts, and never waited on: they compile on this launch anyway.
+  if (!isDev) void retireOldDeskCode()
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: "Mako", submenu: [{ role: "about" }, { label: "Updates…", click: () => requestCommand("app.updates") }, { label: "Restart Mako", click: () => requestCommand("app.restart") }, { type: "separator" }, { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit" }] },
     { label: "File", submenu: [{ label: "Open Project…", accelerator: "CmdOrCtrl+O", click: () => requestCommand("workspace.open") }] },
@@ -796,10 +820,12 @@ async function start() {
     { role: "viewMenu" }, { role: "windowMenu" },
   ]))
   await serveWindows()
+  launchStep("served")
   const first = randomUUID()
   const opening = openWindow({ id: first })
   opening.catch(() => undefined)
   runtime = await attaching
+  launchStep("host")
   // A host without its own usable wrap needs the desktop before a window reads a secret.
   secretKeys = new SecretKeyLink(() => runtime.socket, dataKeyPath(userRootFor({ dataRoot, appData: app.getPath("appData"), home: homedir() })), { wrapping: desktopWrappingKeys(app.getName()), safeStorage: electronSafeStorage() })
   await secretKeys.attached()
@@ -943,6 +969,17 @@ async function start() {
   app.on("activate", () => { if (!personWindows().length) showMako() })
 }
 
+/** Lets go of the compiled code of earlier builds once this one first starts (`desk-code-cache.ts`). */
+async function retireOldDeskCode(): Promise<void> {
+  try {
+    const { retireOldDeskCode: retire } = await import("./desk-code-cache.js")
+    if (await retire(rendererBundle, uiRoot, () => session.defaultSession.clearCodeCaches({})) === "cleared")
+      hostLog("desktop", "old builds' compiled code let go")
+  } catch (error) {
+    hostWarn("desktop", "old builds' compiled code couldn't be let go", { error: error instanceof Error ? error.message : String(error) })
+  }
+}
+
 /** The agent views app: windows for the host that started it, while it's there, and nothing for a person. */
 async function startAgentViews() {
   app.dock?.hide()
@@ -1060,13 +1097,15 @@ async function serveWindows() {
         const [stream, key, after] = own.of(channel).parse(raw)
         return requestPreviewFrame(frames, stream, key, after).catch(() => "ended" as const)
       }
-      if (channel === "mako:control-video")
-        return invokeWithRecovery(channel, () => invokeRuntimeVideo(runtime.socket, client.id, raw), client.link)
+      if (isVideoRead(channel))
+        return invokeWithRecovery(channel, () => invokeRuntimeVideo(runtime.socket, client.id, channel, raw), client.link)
       const correlationId = randomUUID()
       const early = channel === "mako:boot" ? takeEarlyBoot(client) : undefined
       const encoded = (early && await early.catch(() => undefined)) ?? await invokeWithRecovery(channel, (attempt) => invokeRuntimeEncoded(runtime.socket, client.id, channel, raw, attempt, { history: true, correlationId }), client.link).catch(interruptedAnswer)
       if (encoded instanceof Object) return encoded
       if (channel === "mako:boot") {
+        launchStep("booted")
+        logLaunch()
         if (pendingCommand) { sendEvent(event.sender, { type: "app-command", command: pendingCommand }); pendingCommand = null }
         if (pendingProject) { sendEvent(event.sender, { type: "app-open-project", path: pendingProject }); pendingProject = null }
         if (pendingSubject) { sendEvent(event.sender, { type: "notification-activated", id: randomUUID(), subject: pendingSubject }); pendingSubject = null }
@@ -1093,7 +1132,7 @@ app.on("before-quit", (event) => {
   }
   menuBar?.dispose()
   desktopNotifier.dispose()
-  appshotShortcut.dispose()
+  void shortcutHolder?.then((holder) => holder.dispose())
   void feedbackWindows?.then(windows => windows.dispose())
   secretKeys?.dispose()
   updates?.dispose()

@@ -51,6 +51,11 @@ export function automationsFile(project: string): string {
   return join(project, AUTOMATIONS_FILE)
 }
 
+/** When the project's file last changed; undefined when it can't be read, which reading it again says why. */
+export async function automationFileChanged(project: string): Promise<number | undefined> {
+  return stat(automationsFile(project)).then((info) => info.mtimeMs, () => undefined)
+}
+
 /** The project's automations, or why there are none. */
 export async function readAutomationFile(project: string): Promise<AutomationFileReading> {
   const path = automationsFile(project)

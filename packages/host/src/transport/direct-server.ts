@@ -17,6 +17,7 @@ import {
   LIVE_FORM_PARAM,
   decodeClientFrame,
   encodeGatewayClientFrame,
+  encodeMediaMessage,
   offeredCredential,
   problem,
   sessionStream,
@@ -27,9 +28,12 @@ import {
   readsLiveForm,
   saidWindowForm,
   type GatewayClientFrame,
+  type MediaStreamId,
   type WindowLiveForm,
   type Operation,
+  type Problem,
   type Reply,
+  type RuntimeMediaHandler,
 } from "@mako/protocol"
 import { ConnectionTokenError, type ConnectionPrincipal } from "@mako/protocol/connection-token"
 import { DIRECT_FRAME_BYTES, DIRECT_SEQ_BASE } from "@mako/protocol/direct-routes"
@@ -66,6 +70,8 @@ export type DirectServerOptions = {
   removed(deviceId: string): boolean
   /** Runs one of this host's calls, by operation, as the gateway's link does, once per operation ID. */
   handle(operation: Operation): Promise<Reply>
+  /** The device's own live streams, such as its screen, which only a direct connection watches; none refuses a watch. */
+  media?: RuntimeMediaHandler
   /**
    * The ports this device's Threads share, and how a stream reaches one (`port-tunnel.ts`): without it, the port
    * tunnel's path is refused as any other unknown route is.
@@ -84,9 +90,16 @@ type Connection = {
   form: WindowLiveForm
   expiry: ReturnType<typeof setTimeout> | undefined
   conversations: Set<string>
+  /** Its media streams, by the name it gave each, and the name the handler knows each by: unique across connections. */
+  media: Map<MediaStreamId, MediaStreamId>
   /** A port tunnel's connection carries its streams, and nothing else but its token's renewal. */
   tunnel?: TunnelMux
+  /** When it opened, for how long it lasted (`#forget`). */
+  opened: number
 }
+
+/** Why a direct connection ended, for its log line: this device's own reason, or the code its client closed with. */
+type Ending = { by: "device"; code: number; reason: string } | { by: "client"; code: number }
 
 /**
  * Messages on a direct connection are deflated when the client offers it in its handshake, as a host's client and
@@ -186,7 +199,7 @@ export class DirectServer {
   }
 
   #serve(socket: WebSocket, principal: ConnectionPrincipal, ephemeral: boolean, form: WindowLiveForm): void {
-    const connection: Connection = { socket, principal, ephemeral, form, expiry: undefined, conversations: new Set() }
+    const connection: Connection = { socket, principal, ephemeral, form, expiry: undefined, conversations: new Set(), media: new Map(), opened: performance.now() }
     this.#connections.add(connection)
     this.#expireAt(connection)
     this.#log.info("a device connected directly", { stage: "connect", route: "direct", outcome: "ok", connections: this.#connections.size })
@@ -196,8 +209,8 @@ export class DirectServer {
       if (text === PING) return this.#sendText(connection, PONG)
       void this.#frame(connection, text)
     })
-    socket.on("close", () => this.#forget(connection))
-    socket.on("error", () => this.#forget(connection))
+    socket.on("close", (code) => this.#forget(connection, { by: "client", code }))
+    socket.on("error", () => this.#forget(connection, { by: "client", code: 1006 }))
   }
 
   /**
@@ -211,7 +224,7 @@ export class DirectServer {
       socket.send(frame, { binary: true })
       return true
     }, ports.open)
-    const connection: Connection = { socket, principal, ephemeral: true, form: COMPACT_LIVE_FORM, expiry: undefined, conversations: new Set(), tunnel }
+    const connection: Connection = { socket, principal, ephemeral: true, form: COMPACT_LIVE_FORM, expiry: undefined, conversations: new Set(), media: new Map(), tunnel, opened: performance.now() }
     this.#connections.add(connection)
     this.#expireAt(connection)
     this.#watchShared()
@@ -237,8 +250,8 @@ export class DirectServer {
         this.#end(connection, 1003, "not a tunnel frame")
       }
     })
-    socket.on("close", () => this.#forget(connection))
-    socket.on("error", () => this.#forget(connection))
+    socket.on("close", (code) => this.#forget(connection, { by: "client", code }))
+    socket.on("error", () => this.#forget(connection, { by: "client", code: 1006 }))
   }
 
   /** While any tunnel carries a stream, a port no Thread shares any more has its streams closed. */
@@ -297,12 +310,57 @@ export class DirectServer {
         return
       }
       case "media-watch":
-      case "ssh-open":
-        return this.#send(connection, { type: "media-ended", stream: frame.stream, problem: problem("unavailable", "Watched through the gateway, not a direct route", crypto.randomUUID(), "not-applied", { status: 503 }) })
-      case "media-ack":
-      case "media-unwatch":
+        return this.#watchMedia(connection, frame.stream, frame.request)
+      case "media-ack": {
+        const served = connection.media.get(frame.stream)
+        if (served) this.#options.media?.acked(served, frame.received)
         return
+      }
+      case "media-unwatch":
+        return this.#unwatchMedia(connection, frame.stream)
+      case "ssh-open":
+        return this.#send(connection, { type: "media-ended", stream: frame.stream, problem: problem("unavailable", "Opened through the gateway, not a direct route", crypto.randomUUID(), "not-applied", { status: 503 }) })
     }
+  }
+
+  /**
+   * A device's own stream (`RuntimeMediaWatchRequest`), watched by this connection, or watched again with a new request.
+   * Its messages go out as binary, in the media format, under the name the client gave it.
+   */
+  #watchMedia(connection: Connection, stream: MediaStreamId, request: Payload): void {
+    const media = this.#options.media
+    if (!media) return this.#send(connection, { type: "media-ended", stream, problem: problem("not-found", "This device serves no live stream", crypto.randomUUID(), "not-applied", { status: 404 }) })
+    let served = connection.media.get(stream)
+    if (!served) {
+      served = crypto.randomUUID().replaceAll("-", "")
+      connection.media.set(stream, served)
+    }
+    const own = served
+    const current = () => this.#connections.has(connection) && connection.media.get(stream) === own
+    media.watch(own, request, {
+      send: (data) => {
+        const socket = connection.socket
+        if (!current() || socket.readyState !== socket.OPEN) return false
+        if (socket.bufferedAmount > BUFFERED_MOST) {
+          this.#end(connection, 1013, "too slow")
+          return false
+        }
+        socket.send(encodeMediaMessage(stream, data))
+        return true
+      },
+      end: (why?: Problem) => {
+        if (!current()) return
+        connection.media.delete(stream)
+        this.#send(connection, { type: "media-ended", stream, ...(why && { problem: why }) })
+      },
+    }, connection.principal.deviceId)
+  }
+
+  #unwatchMedia(connection: Connection, stream: MediaStreamId): void {
+    const served = connection.media.get(stream)
+    if (!served) return
+    connection.media.delete(stream)
+    this.#options.media?.unwatched(served)
   }
 
   async #call(connection: Connection, operation: Operation): Promise<void> {
@@ -350,15 +408,17 @@ export class DirectServer {
   }
 
   #end(connection: Connection, code: number, reason: string): void {
+    // How much was waiting to go when this device ended it: a client too slow to follow ends with more than it can take.
+    const buffered = connection.socket.bufferedAmount
     try {
       connection.socket.close(code, reason)
     } catch {
       connection.socket.terminate()
     }
-    this.#forget(connection)
+    this.#forget(connection, { by: "device", code, reason }, buffered)
   }
 
-  #forget(connection: Connection): void {
+  #forget(connection: Connection, ending: Ending, buffered?: number): void {
     if (!this.#connections.delete(connection)) return
     clearTimeout(connection.expiry)
     if (connection.tunnel) {
@@ -370,7 +430,11 @@ export class DirectServer {
       connection.tunnel.close()
     }
     for (const conversation of connection.conversations) this.watchers.unwatch(conversation, connection)
-    this.#log.info("a direct connection ended", { stage: "connect", route: "direct", outcome: "closed", connections: this.#connections.size })
+    for (const stream of connection.media.keys()) this.#unwatchMedia(connection, stream)
+    // Who ended it and why: the device (a client too slow, a token run out) or its client, by the code it closed with.
+    this.#log.info("a direct connection ended", { stage: "connect", route: "direct", outcome: "closed", connections: this.#connections.size,
+      by: ending.by, code: ending.code, ...ending.by === "device" && { reason: ending.reason.replaceAll(" ", "-") },
+      ageMs: Math.round(performance.now() - connection.opened), ...buffered !== undefined && { buffered } })
   }
 
   #send(connection: Connection, frame: GatewayClientFrame): void {
@@ -399,9 +463,6 @@ const STATUS_WORDS = { 401: "Unauthorized", 403: "Forbidden", 404: "Not Found", 
  * gateway and here alike.
  */
 export interface DirectSink {
-  /** A replay tail can outlive the last reader. Only an attached reader holds a provider. */
-  viewing?(conversation: string): boolean
-  onWatchChange?(listener: (conversation: string) => void): () => void
   watches(conversation: string): boolean
   /**
    * `compact`: the update in the compact live form, where it has one; `rostered`, in the rosters' form, where its roster
@@ -439,16 +500,6 @@ export class DirectWatchers<W> implements DirectSink {
   readonly #deliver: (watcher: W, frame: GatewayClientFrame, ephemeral?: boolean) => void
   readonly #formOf: (watcher: W) => WindowLiveForm
   #updates = 0
-  #changed?: (conversation: string) => void
-
-  onWatchChange(listener: (conversation: string) => void): () => void {
-    this.#changed = listener
-    for (const id of this.#watched.keys()) if (this.viewing(id)) listener(id)
-    return () => {
-      this.#changed = undefined
-      for (const id of this.#watched.keys()) if (this.viewing(id)) listener(id)
-    }
-  }
 
   /** `deliver`: where each watcher's frames go, and whether it's passing state. `formOf`: the live form a watcher reads. */
   constructor(runtimeId: string, deliver: (watcher: W, frame: GatewayClientFrame, ephemeral?: boolean) => void, formOf: (watcher: W) => WindowLiveForm, now: () => number = Date.now) {
@@ -460,10 +511,6 @@ export class DirectWatchers<W> implements DirectSink {
 
   readings() {
     return { watched: this.#watched.size, updates: this.#updates }
-  }
-
-  viewing(conversation: string): boolean {
-    return Boolean(this.#watched.get(conversation)?.watchers.size)
   }
 
   watches(conversation: string): boolean {
@@ -480,9 +527,7 @@ export class DirectWatchers<W> implements DirectSink {
     }
     clearTimeout(watched.linger)
     watched.linger = undefined
-    const first = !watched.watchers.size
     watched.watchers.add(watcher)
-    if (first) this.#changed?.(conversation)
     const stream = sessionStream(this.#runtimeId, conversation)
     const at = new Date(this.#now()).toISOString()
     const reads = this.#formOf(watcher)
@@ -495,7 +540,6 @@ export class DirectWatchers<W> implements DirectSink {
   unwatch(conversation: string, watcher: W): void {
     const watched = this.#watched.get(conversation)
     if (!watched?.watchers.delete(watcher) || watched.watchers.size) return
-    this.#changed?.(conversation)
     watched.linger = setTimeout(() => {
       if (this.#watched.get(conversation) === watched && !watched.watchers.size) this.#watched.delete(conversation)
     }, LINGER_MS)
@@ -528,7 +572,6 @@ export class DirectWatchers<W> implements DirectSink {
     for (const [id, watched] of this.#watched) {
       clearTimeout(watched.linger)
       this.#watched.delete(id)
-      if (watched.watchers.size) this.#changed?.(id)
     }
   }
 }

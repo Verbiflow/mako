@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { spawn } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
 import { readFile, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
@@ -238,28 +238,39 @@ export class PackagedApp {
     this.socket = undefined
     const child = this.child
     if (child && child.exitCode === null) {
-      process.kill(-child.pid, "SIGTERM")
+      signalTree(child.pid, "SIGTERM")
       await Promise.race([new Promise((resolve) => child.once("exit", resolve)), delay(5000)])
-      try {
-        process.kill(-child.pid, "SIGKILL")
-      } catch {
-        /* The desktop's process group has exited. */
-      }
+      signalTree(child.pid, "SIGKILL")
     }
     this.child = undefined
     this.hostPid = undefined
     const host = await this.host()
     if (!host) return
     // `ensureRuntime` starts the host detached, so it leads its own process group.
-    process.kill(graceful ? host.pid : -host.pid, "SIGTERM")
+    if (graceful) process.kill(host.pid, "SIGTERM")
+    else signalTree(host.pid, "SIGTERM")
     const gone = async () => { try { process.kill(host.pid, 0); return false } catch { return true } }
     const deadline = Date.now() + (graceful ? 30_000 : 5000)
     while (!(await gone()) && Date.now() < deadline) await delay(100)
-    try {
-      process.kill(-host.pid, "SIGKILL")
-    } catch {
-      /* The host's process group has exited. */
-    }
+    signalTree(host.pid, "SIGKILL")
+  }
+}
+
+/**
+ * Signals a process this probe started and every process under it: its process group where there are groups, the
+ * process tree through `taskkill` on Windows, which has neither groups nor signals (a forced end only). One that has
+ * already exited is left alone.
+ */
+function signalTree(pid, signal) {
+  if (process.platform === "win32") {
+    if (signal === "SIGKILL") spawnSync("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore", windowsHide: true })
+    else spawnSync("taskkill", ["/pid", String(pid), "/T"], { stdio: "ignore", windowsHide: true })
+    return
+  }
+  try {
+    process.kill(-pid, signal)
+  } catch {
+    /* Its process group has exited. */
   }
 }
 

@@ -1,6 +1,10 @@
 import { atNormalPriority } from "@mako/host/base/background-priority"
 import { enableMainCompileCache } from "@mako/host/base/compile-cache"
 import { forgetStartingRepository } from "@mako/git/environment"
+import { launchStep } from "./launch-steps.js"
+
+// How long Electron took to run the bundle's first line, for the launch's steps.
+launchStep("entry")
 
 if (process.env.MAKO_RUNTIME_TRACE === "1") console.info("[mako-entry]", process.type === "browser" ? "client" : "host")
 if (process.type === "browser") {

@@ -10,7 +10,9 @@ them. Both keep the tools to lead Fins because they can start one after a
 harness has cached its listing. An automation run also gets `automation_run`.
 Simulator tools depend on setup or borrowing and project consent. A listing
 before the first turn can precede that consent check. The host checks access
-again when a tool runs.
+again when a tool runs. Their inputs are built once and shared by every
+server: an HTTP harness's server is made for each request, and converting the
+simulator inputs each time cost 12 ms (`npm run bench:mako-mcp -- --simulators`).
 
 A harness with a tool budget gets a shorter listing (`fields=0`). Each tool
 keeps its description, field names, types and choices. The listing keeps
@@ -25,6 +27,20 @@ in this Thread's worktree gets its folder and branch before `worktree_move`
 validates a requested branch or base. A Session in another Thread's worktree
 can still move out. For a move across several repositories omit `base` so
 each starts at its own commit.
+
+Every listing leaves out what absence says the same: the SDK's default
+`execution: { taskSupport: "forbidden" }` on each tool, zod's safe-integer
+bounds and the patterns zod writes beside the `uuid` and offset `date-time`
+formats (`compactSchema`). Together that was about 1,150 tokens a role. A
+tool's annotations list only the hints that differ from what MCP says their
+absence means (`readOnlyHint: false`, `destructiveHint: true`,
+`idempotentHint: false`, `openWorldHint: true`), about 370 tokens more: a
+read-only tool still says `readOnlyHint: true`, which Claude Code and Mako read
+for approvals, and a destructive one says nothing, as MCP reads it.
+`mako-computer`'s manifest (`tools/computer-manifest.ts`) is written through
+the same `compactToolLists`, so it loses the same defaults, hints included, and
+its `$schema` as well: 520 → 417 tokens. `test:tool-budget` holds it under 550 tokens and the documentation its
+first `js` answer carries under 1,300 (986 today).
 
 `npm run test:tool-budget` measures each role and checks the UTF-8 bytes
 counted by `fitTools`, including a run with simulators, `mako-computer` and
@@ -71,6 +87,18 @@ value is answered as an MCP error naming it. A harness connects to them as its
 session opens, before its first turn (Grok, OpenCode, agy): the handshake and the
 listings go on the grant alone, and a call needs the binding's turn, as on `mako`. `npm run test:mcp`
 (`test-mcp-list.ts`, `test-mcp-proxy.ts`) holds it.
+
+Each request a grant makes to an HTTP server that names a value takes the
+value under that grant's one lease (`GrantedSecrets.lend`). The first takes
+the borrowing folder's lock and opens the record. A repeat is answered from
+the lease it holds while the borrowing state's stamp (`LocalBorrowing.stamp`,
+a stat without the lock) is the one it was lent over: a revoke, replacement or
+deletion by any host over the folder moves it, and the next request asks the
+broker again. Asked every time, a request waited for the lock and a hash of the
+whole state, which holds every worktree's file leases: with 800 of them (1 MB)
+the hop added 21 ms and 9 ms of CPU to a call; answered from the lease, 2 ms
+and 0.8 ms (`npm run bench:mcp-proxy -- --leases 800`, which also times the
+stdio path and a grant's stdio start).
 
 A stdio server runs once per Thread on purpose: each harness session, or each
 grant Mako starts one for, gets its own process in that Thread's checkout.

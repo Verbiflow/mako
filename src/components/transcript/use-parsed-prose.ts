@@ -1,6 +1,7 @@
 import { startTransition, useEffect, useId, useState } from "react"
 import type { Root } from "hast"
 import { requestProse, cancelProse } from "@/lib/prose-parser-client"
+import { startsWithText } from "@/lib/text-head"
 
 /**
  * From this length a streaming piece is parsed in the prose worker, not on the page. Measured on a CI Mac on the phone's
@@ -25,7 +26,7 @@ export function useParsedProse(text: string, streaming: boolean) {
       else setFailed(true)
     })
   }, [owner, text, enabled])
-  return enabled && result && text.startsWith(result.text) ? result : null
+  return enabled && result && startsWithText(text, result.text) ? result : null
 }
 
 /**

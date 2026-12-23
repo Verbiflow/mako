@@ -21,6 +21,8 @@ import { runSuite } from "./lib/run-suite.mjs"
 export const STEPS = [
   // What an agent's desk browser holds a profile host up for, and for how long (DeskBrowser.busy).
   [2, "tsx scripts/test-desk-browser-hold.ts"],
+  // A new desk build lets go of the last builds' compiled code once, on its first start (electron/desk-code-cache.ts).
+  [1, "tsx scripts/test-desk-code-cache.ts"],
   // Worktree trash claims across hosts sharing it, and an orphan's repository pruned (worktree-spares).
   [3, "tsx scripts/test-trash-claims.ts"],
   // The protocol's conformance suite, every host call over the socket and the gateway, the host as a cloud machine's runtime and the way back from the cloud.
@@ -628,6 +630,8 @@ export const STEPS = [
   [3, "tsx scripts/test-released-live-turn.ts"],
   // Threads at work that no pane shows let their finished turns go within the window's budget, as they stream.
   [1, "tsx --tsconfig tsconfig.app.json scripts/test-running-residency.ts"],
+  // A conversation the window only lists keeps its requests' states, not their words or its Fins' reports.
+  [2, "tsx --tsconfig tsconfig.app.json scripts/test-listed-requests.ts"],
   [1, "tsx scripts/test-transport-agreement.ts"],
   [1, "node scripts/test-ui-feedback.mjs"],
   // The helpers' C port of sharp's resize, compared byte for byte with sharp (it compiles with the runner's cc).
@@ -1135,6 +1139,9 @@ function install(need) {
   return installing.get(need)
 }
 
+// The suites assert Mako's sentences as a Mac says them, as checks.yml sets for CI: without it a gate run on a Linux
+// machine of one's own failed test:protocol where the host says "this computer" (`@mako/protocol/computer-words`).
+process.env.MAKO_COMPUTER_WORDS ??= "mac"
 // Parts run their scripts' tools as npm would, from the repository's own bin.
 process.env.PATH = `${new URL("../node_modules/.bin", import.meta.url).pathname}:${process.env.PATH}`
 // Every Electron a part starts on a Linux runner composites in software from the start: there's no GL, and Chromium's
