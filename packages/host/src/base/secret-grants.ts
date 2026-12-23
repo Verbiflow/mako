@@ -75,6 +75,11 @@ export class GrantedSecrets implements Secrets {
   readonly #held = new Map<string, Held>()
   /** By need as `#held`: which day's lease it's on, when past its first (`dayCorrelation`). */
   readonly #days = new Map<string, number>()
+  /**
+   * The leases this store lent, by need as `#held`, until released (`releaseLent`) or past their time: a borrower that
+   * never releases (a model connection's launch) leaves its lease to expire, and it's forgotten here then.
+   */
+  readonly #lent = new Map<string, { thread: string; correlationId: string; lease: string; expiresAt: number }>()
 
   /** `more`: the sources of any other broker sharing `folder` (the device's checkouts), so either answers what the other asks. */
   constructor(inner: Secrets, folder?: string, more: Partial<Record<Kind, SourceFn>> = {}) {
@@ -152,11 +157,30 @@ export class GrantedSecrets implements Secrets {
       this.#days.set(key, day)
     }
     if ("lease" in lent) {
+      for (const [each, known] of this.#lent) if (known.expiresAt <= now) this.#lent.delete(each)
+      this.#lent.set(key, { thread: borrower.thread, correlationId, lease: lent.lease.id, expiresAt: lent.lease.expiresAt })
       for (const [each, kept] of this.#held) if (now - kept.at >= HELD_MS || this.#held.size >= HELD_LIMIT) this.#held.delete(each)
       // The stamp read before the borrow: a change since, its own included, makes the next one ask again.
       this.#held.set(key, { stamp, lease: structuredClone(lent.lease), record: { ...lent.record }, at: now })
     }
     return lent
+  }
+
+  /**
+   * Ends, as released, the leases lent to `thread` under a `correlationId` starting with `correlationPrefix`: one
+   * grant's, as it closes. Released, a lease is no longer live in the borrowing state, and the log says so. Only that
+   * prefix's: another launch's leases, of the same Thread and value too, have their own correlation and stay.
+   */
+  async releaseLent(thread: string, correlationPrefix: string): Promise<void> {
+    const leases: string[] = []
+    for (const [key, lent] of this.#lent)
+      if (lent.thread === thread && lent.correlationId.startsWith(correlationPrefix)) {
+        leases.push(lent.lease)
+        this.#lent.delete(key)
+        this.#held.delete(key)
+        this.#days.delete(key)
+      }
+    await this.broker.releaseAll(leases)
   }
 
   async #lend(kind: SecretKind, name: string, borrower: Omit<Borrower, "account" | "place">, why: string, correlationId: string): Promise<Lent> {

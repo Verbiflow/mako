@@ -82,7 +82,10 @@ async function checkWindow() {
   }
   // A press aims where the target was on a painted frame, and only once it held still for two: the fields render
   // before the readings above them land and move them (16 px when those come half a second late), and a press sent
-  // before the page's first frame can reach nothing.
+  // before the page's first frame can reach nothing. Still isn't enough for a toast: it renders below the window and
+  // slides in only once its effect has run and its transition moves, and a window that paints no frames for a while
+  // holds the transition at its start. Two reads there agreed on a button below the window (CI's Linux runner,
+  // "covers ... at {x:732,y:994}: nothing"), so the target must also be in the window with no transition moving it.
   const settle = (selector) => evaluate(`(async () => {
       const found = document.querySelector(${JSON.stringify(selector)})
       found.scrollIntoView({ block: "center" })
@@ -92,10 +95,12 @@ async function checkWindow() {
         const timer = setTimeout(read, 100)
         requestAnimationFrame(read)
       })
+      const moving = () => document.getAnimations().some((animation) => animation.playState === "running" && animation.effect?.target?.contains(found))
+      const inView = (box) => box.x + box.width / 2 >= 0 && box.x + box.width / 2 < innerWidth && box.y + box.height / 2 >= 0 && box.y + box.height / 2 < innerHeight
       let before = await frame()
       for (let frames = 0; frames < 60; frames += 1) {
         const now = await frame()
-        if (now.x === before.x && now.y === before.y && now.width === before.width && now.height === before.height) break
+        if (now.x === before.x && now.y === before.y && now.width === before.width && now.height === before.height && inView(now) && !moving()) break
         before = now
       }
       return { x: Math.round(before.x + before.width / 2), y: Math.round(before.y + before.height / 2) }

@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto"
 import { constants, createWriteStream } from "node:fs"
-import { copyFile, cp, lstat, mkdir, readdir, readFile, readlink, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises"
+import { copyFile, lstat, mkdir, readdir, readFile, readlink, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, matchesGlob, relative, sep } from "node:path"
 import type { Git } from "@mako/git"
 import { z } from "zod"
@@ -9,6 +9,7 @@ import { belowAgents } from "../base/background-priority.js"
 import { errorMessage } from "../base/error-message.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { nodePlatform, onMac, onWindows } from "../base/platform.js"
+import { physicalFiles } from "../base/physical-files.js"
 import { hostSpawn } from "../base/host-command.js"
 import { processRunner } from "@mako/git/process-runner"
 import { shellCommand } from "../base/shell-command.js"
@@ -252,14 +253,15 @@ async function sourceFiles(git: Git, checkout: string): Promise<string[]> {
 
 /** `files` copied from `from` into `to`, cloned where the volume shares blocks; a file the tree no longer has is left out. */
 async function copySource(from: string, to: string, files: readonly string[], scratch: string): Promise<void> {
+  const disk = await physicalFiles()
   await Promise.all([...new Set(files.map((file) => dirname(file)))].map((folder) => mkdir(join(to, folder), { recursive: true })))
-  const kinds = await mapLimit(files, 32, async (file) => ({ file, info: await lstat(join(from, file)).catch(() => undefined) }))
+  const kinds = await mapLimit(files, 32, async (file) => ({ file, info: await disk.lstat(join(from, file)).catch(() => undefined) }))
   for (const { file, info } of kinds) if (info?.isSymbolicLink()) await symlink(await readlink(join(from, file)), join(to, file)).catch(() => {})
   const regular = kinds.filter(({ info }) => info?.isFile()).map(({ file }) => file)
   if (onMac()) await cloneFiles(regular.map((file) => [join(from, file), join(to, file)] as const), scratch, false)
   await mapLimit(regular, 32, async (file) => {
-    if (await lstat(join(to, file)).then(() => true, () => false)) return
-    await copyFile(join(from, file), join(to, file), constants.COPYFILE_FICLONE).catch(() => {})
+    if (await disk.lstat(join(to, file)).then(() => true, () => false)) return
+    await disk.copyFile(join(from, file), join(to, file), constants.COPYFILE_FICLONE).catch(() => {})
   })
 }
 
@@ -308,12 +310,13 @@ async function runInstall(command: string, cwd: string, env: NodeJS.ProcessEnv, 
 /** Removes everything under `root` but `kept` (relative paths) and what leads to them. */
 async function keepOnly(root: string, kept: readonly string[]): Promise<void> {
   const keep = new Set(kept.map((path) => path.split(sep).join("/")))
+  const disk = await physicalFiles()
   const trim = async (folder: string) => {
-    for (const entry of await readdir(join(root, folder), { withFileTypes: true }).catch(() => [])) {
+    for (const entry of await disk.readdir(join(root, folder), { withFileTypes: true }).catch(() => [])) {
       const path = folder ? `${folder}/${entry.name}` : entry.name
       if (keep.has(path)) continue
       if (entry.isDirectory() && [...keep].some((item) => item.startsWith(`${path}/`))) await trim(path)
-      else await rm(join(root, path), { recursive: true, force: true })
+      else await disk.rm(join(root, path), { recursive: true, force: true })
     }
   }
   await trim("")
@@ -472,7 +475,7 @@ export class SharedInstalls {
       if (done) return done
       const began = performance.now()
       const folder = this.folder(key)
-      await rm(folder, { recursive: true, force: true })
+      await (await physicalFiles()).rm(folder, { recursive: true, force: true })
       await mkdir(folder, { recursive: true })
       const log = this.log(key)
       await writeFile(log, `${new Date(this.now()).toISOString()} building the install for ${key} from ${checkout}\n`)
@@ -519,7 +522,7 @@ export class SharedInstalls {
         const to = join(folder, entry)
         if (!cloned[index]) {
           // A full copy: only where the volume can't share blocks, and once per install, never per checkout.
-          await rm(to, { recursive: true, force: true })
+          await (await physicalFiles()).rm(to, { recursive: true, force: true })
           await cpTree(source, to)
         }
         const lockfile = step.inputs.find((input) => basename(input) === "package-lock.json" && `${dirname(input)}/node_modules`.replace(/^\.\//, "") === entry)
@@ -700,6 +703,7 @@ export class SharedInstalls {
  * without Developer Mode, so links are left out there: the step's install makes its workspace links again.
  */
 async function cpTree(from: string, to: string): Promise<void> {
-  const filter = onWindows() ? async (source: string) => !(await lstat(source)).isSymbolicLink() : undefined
-  await cp(from, to, { recursive: true, verbatimSymlinks: true, force: false, errorOnExist: true, ...filter && { filter } })
+  const disk = await physicalFiles()
+  const filter = onWindows() ? async (source: string) => !(await disk.lstat(source)).isSymbolicLink() : undefined
+  await disk.cp(from, to, { recursive: true, verbatimSymlinks: true, force: false, errorOnExist: true, ...filter && { filter } })
 }

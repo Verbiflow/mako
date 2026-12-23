@@ -204,6 +204,12 @@ proof of the sync reader needs; packaging's startup check
 (`scripts/test-packaged-startup.mjs`) fails if its run left a row in the person's
 session ledger.
 
+A UI test that esbuild bundles for Node (`esbuild scripts/test-<name>.tsx --bundle ...`) is built with `--splitting`
+into its own `--outdir`, as the desk's own build is. Without it, every `import()` the rendered components reach, such
+as each piece in `src/desk/pieces.ts`, is inlined, and the external imports inside are hoisted to the bundle's top: the
+file viewer's `pdfjs-dist/...?url` worker then fails to load in Node before the test runs a line. Split, those pieces
+stay in chunks Node loads only when the test asks for one.
+
 ### Chromium-only APIs
 
 The desk runs in Chromium in the app and in any browser through the web client, Safari included. WebKit has no

@@ -179,6 +179,11 @@ function readRuns(raw: readonly unknown[], of: string, dropped: string[]): Autom
 /** The top-level mark of a `state.json` this layout wrote. A build before the run files doesn't keep it. */
 const RUNS_FILES_MARK = "runsFiles"
 const DAY_MS = 24 * 60 * 60_000
+/**
+ * How many gate keys, newest first, `state.json` keeps a covered run of for an older build. Each costs about 300 bytes
+ * on every save (1.5 MB inline when 54 automations had 86 each); after a downgrade, a key older than these runs once more.
+ */
+export const GATE_KEYS_INLINE = 10
 
 /** An automation as `state.json` keeps it: its runs only as far as `inlineRuns`. */
 interface WrittenEntry extends Omit<Entry, "runs"> {
@@ -204,7 +209,7 @@ function written(state: State, needs: ReadonlyMap<string, OlderNeeds>): Omit<Sta
  * still going (fired or queued) or whose receipt the account hasn't confirmed, whole; and slimmed (`slimRun`), the
  * newest run (the row it shows), the day's runs up to it that count toward a daily limit or that a repeat finds again
  * (a Run now's, an event's: a schedule's slot is never fired twice, `scheduledThrough` says so), the newest covered run
- * of each gate key, and the newest that started (its Thread's "last run").
+ * of each of the newest `GATE_KEYS_INLINE` gate keys, and the newest that started (its Thread's "last run").
  */
 export function inlineRuns(runs: readonly AutomationRun[], needs?: OlderNeeds): AutomationRun[] {
   const since = (runs[0]?.at ?? 0) - DAY_MS
@@ -220,9 +225,10 @@ export function inlineRuns(runs: readonly AutomationRun[], needs?: OlderNeeds): 
     }
     const key = run.gate?.key
     const covers = key !== undefined && COVERED_STATUSES.has(run.status) && needs?.gate !== false
-    const newKey = covers && !keys.has(key)
+    // Only the newest keys: an older build reruns a key older than those once, a cost taken for a smaller file.
+    const newKey = covers && !keys.has(key) && keys.size < GATE_KEYS_INLINE
     const firstStarted = !started && run.startedAt !== undefined
-    if (covers) keys.add(key)
+    if (newKey) keys.add(key)
     if (run.startedAt !== undefined) started = true
     // Its limit's worth of the day's counted runs is all its check needs; one with no limit needs none.
     const counts = run.at > since && COUNTED_STATUSES.has(run.status) && (needs === undefined || counted < (needs.maxRunsPerDay ?? 0))

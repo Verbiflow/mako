@@ -363,6 +363,8 @@ export interface Heard {
   conversation: string
   harness: string
   text: string
+  /** The words Mako shows for it, where they differ from the harness's (`withoutFinReports`: a wake's with its reports' cards). */
+  shown?: string
 }
 
 /**
@@ -857,7 +859,7 @@ export class AgentsWorld {
               if (answer.kind !== "accepted") return answer
             }
             this.steers.push({ conversation: id, text: input.text, ...(input.shown !== undefined && { shown: input.shown }), at: Date.now() })
-            this.options.heard?.({ kind: "steer", conversation: id, harness, text: input.text })
+            this.options.heard?.({ kind: "steer", conversation: id, harness, text: input.text, ...(input.shown !== undefined && { shown: input.shown }) })
             return { kind: "accepted" as const }
           },
         },
@@ -902,7 +904,7 @@ export class AgentsWorld {
           appendFileSync(path, `${JSON.stringify({ type: "user", text, messageId: dispatch.attemptId } satisfies Entry)}\n`)
         }
         this.prompts.push({ conversation: id, harness, text, ...(dispatch.shown !== undefined && { shown: dispatch.shown }), at: Date.now(), ...(settings && { settings }), attachments })
-        this.options.heard?.({ kind: "prompt", conversation: id, harness, text })
+        this.options.heard?.({ kind: "prompt", conversation: id, harness, text, ...(dispatch.shown !== undefined && { shown: dispatch.shown }) })
         // A hand-off's new session reports under its own binding, through the callback its start was given, fenced as a real driver's is.
         const session = { ...(this.live.snapshot(id)?.session ?? state(binding)), id: binding }
         const emit = this.emits.get(binding) ?? ((event: LiveDriverEvent) => this.live.observe(event))

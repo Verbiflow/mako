@@ -107,6 +107,16 @@ need's lease has expired, the broker's answer to that need stays "expired", so
 A revoke or a replaced value still ends the launch's lease, and a record whose
 own expiry has passed isn't lent again.
 
+As a grant closes, `McpProxy.close` stops its stdio servers and then releases
+its leases (`GrantedSecrets.releaseLent`): only that grant's, by the correlation
+its leases were lent under, so another launch of the same Thread keeps its own.
+A value lent after its grant closed (a request already under way) is released
+as it's lent. Released, a lease no longer stands live for the rest of its day,
+and the lease log says `released`. Its record stays in the borrowing state for
+`RETIRE_MS` (7 days), as an expired one does, so the state shrinks only by the
+day a lease would have stood: 300 launches a day with two values each, after 9
+days, 6.6 MB kept against 5.8 MB released (`npx tsx scripts/bench-secret-leases.ts`).
+
 A stdio server runs once per Thread on purpose: each harness session, or each
 grant Mako starts one for, gets its own process in that Thread's checkout.
 Running one copy for every Thread was tried (#2769) and removed. It saved
