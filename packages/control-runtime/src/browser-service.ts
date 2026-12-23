@@ -1932,9 +1932,6 @@ export class BrowserService {
           signal,
           authorize
         )
-        // The navigation retired the guard the claim installed on about:blank. This call chose the new document,
-        // so it watches that one too, or the tab would refuse input until something observed it.
-        await this.watchInput(this.binding(owner, target), signal)
         return { ...target, navigation }
       } catch (error) {
         if (!(error instanceof BrowserFault)) throw error
@@ -2722,8 +2719,8 @@ export class BrowserService {
         }
         return result
       }
-      case "navigate":
-        return navigatePage(
+      case "navigate": {
+        const navigation = await navigatePage(
           binding.connection,
           binding.sessionId,
           pageUrl(command.url, this.entry(binding.target.browser).definition.transport),
@@ -2731,6 +2728,11 @@ export class BrowserService {
           command.waitUntil ?? "load",
           command.timeoutMs
         )
+        // The navigation retired the input guard of the document it left. The caller chose this one, so it is
+        // watched too: input right after a navigation, or after openTab, needs no observation first.
+        await this.watchInput(binding, signal)
+        return navigation
+      }
       case "close": {
         binding.intentionalDetach = true
         const key = this.key(binding.target)
