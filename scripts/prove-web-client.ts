@@ -5,6 +5,7 @@ import { mkdir, readdir, rm, utimes, writeFile } from "node:fs/promises"
 import { createRequire } from "node:module"
 import { connect, createServer, type Socket } from "node:net"
 import { join } from "node:path"
+import { pathToFileURL } from "node:url"
 import { createInterface } from "node:readline"
 import { parseArgs } from "node:util"
 import { z } from "zod"
@@ -32,7 +33,8 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * - `access <harness> <mode>`: the person chooses that access for the harness here, as the desk's composer does; it goes
  *   to their account. `ACCESS <the host's choices>`
  * - `choices`: the access choices as this host holds them now, after the account's word. `CHOICES <the host's choices>`
- * - `app-start`, `app-stop`: `api`'s app (with `--app` or `--recipe`) started or stopped, as Run and Stop do. `APP <outcome>`
+ * - `app-start`, `app-stop`: `api`'s app (with `--app`, `--socket` or `--recipe`) started or stopped, as Run and Stop do. `APP <outcome>`
+ * - `shared`: the ports this Mac shares with the person's other devices, as a phone's preview reaches them. `SHARED <ports>`
  * - `session <conversation>`: that Session as this Mac's host holds it: its access mode and its model.
  *   `SESSION {"mode": …, "model": …}`
  * - `heard <words>`: the model named by the newest conversation request the scripted model heard those words in, of
@@ -56,10 +58,12 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  *
  * With `--app`, `api` has an app of its own: a recipe that serves a small page on the Thread's port, started once the
  * host is ready, for a phone to open through the gateway. With `--recipe`, the same app, left stopped until `app-start`.
+ * With `--socket`, the app started is one a phone's WebSockets reach (`SOCKET_SERVER`) rather than the page.
+ * `READY` says the Mac's device ID, which a phone names to open its apps.
  *
- *   npx tsx --tsconfig tsconfig.scripts.json scripts/prove-web-client.ts --root <scratch> --cloud http://127.0.0.1:20021 [--keep] [--app | --recipe]
+ *   npx tsx --tsconfig tsconfig.scripts.json scripts/prove-web-client.ts --root <scratch> --cloud http://127.0.0.1:20021 [--keep] [--app | --recipe | --socket]
  */
-const { values } = parseArgs({ options: { root: { type: "string" }, cloud: { type: "string" }, keep: { type: "boolean", default: false }, app: { type: "boolean", default: false }, recipe: { type: "boolean", default: false } } })
+const { values } = parseArgs({ options: { root: { type: "string" }, cloud: { type: "string" }, keep: { type: "boolean", default: false }, app: { type: "boolean", default: false }, recipe: { type: "boolean", default: false }, socket: { type: "boolean", default: false } } })
 if (!values.root || !values.cloud) throw new Error("--root and --cloud are required")
 const root = values.root
 const home = join(root, "home")
@@ -126,6 +130,55 @@ createServer((request, response) => {
   response.writeHead(200, { "content-type": "text/html; charset=utf-8" })
   response.end(page(served))
 }).listen(Number(process.env.PORT), "127.0.0.1")
+`
+
+/**
+ * The `api` project's app with `--socket`: a development server's live side, for a phone's WebSockets through the
+ * gateway. It picks the first subprotocol offered and echoes every message as it came, text as text and binary as
+ * binary, except two texts: `burst <bytes> <pieces>` sends that many bytes in that many binary messages, piece `n`
+ * filled with byte `n % 256`, then `burst-done <bytes>`; `close` closes the socket from the app's side. Over HTTP,
+ * `/ping` answers `pong`, `/bytes/<n>` that many bytes, and `/sockets` what its sockets did (how many opened, are
+ * open, and each one's close code), so a phone can see the app's side of a socket it closed. `ws` is this checkout's,
+ * by its file URL.
+ */
+const SOCKET_SERVER = (ws: string) => `import { createServer } from "node:http"
+import ws from ${JSON.stringify(ws)}
+const sockets = { opened: 0, open: 0, closed: [] }
+const server = createServer((request, response) => {
+  if (request.url === "/ping") return response.writeHead(200, { "content-type": "text/plain" }).end("pong")
+  if (request.url === "/sockets") return response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify(sockets))
+  const bytes = /^\\/bytes\\/(\\d+)$/.exec(request.url ?? "")
+  if (bytes) return response.writeHead(200, { "content-type": "application/octet-stream" }).end(Buffer.alloc(Number(bytes[1]), 7))
+  response.writeHead(404, { "content-type": "text/plain" }).end("not here")
+})
+const live = new ws.WebSocketServer({ server, handleProtocols: (offered) => [...offered][0] ?? false })
+live.on("connection", (socket) => {
+  sockets.opened++
+  sockets.open++
+  socket.on("close", (code) => {
+    sockets.open--
+    sockets.closed.push(code)
+  })
+  socket.on("message", (data, binary) => {
+    const text = binary ? undefined : data.toString()
+    const burst = text && /^burst (\\d+) (\\d+)$/.exec(text)
+    if (burst) {
+      const bytes = Number(burst[1])
+      const pieces = Number(burst[2])
+      const size = Math.ceil(bytes / pieces)
+      let sent = 0
+      for (let piece = 0; sent < bytes; piece++) {
+        const length = Math.min(size, bytes - sent)
+        socket.send(Buffer.alloc(length, piece % 256), { binary: true })
+        sent += length
+      }
+      return socket.send(\`burst-done \${sent}\`)
+    }
+    if (text === "close") return socket.close(1000, "the app is done")
+    socket.send(data, { binary })
+  })
+})
+server.listen(Number(process.env.PORT), "127.0.0.1")
 `
 
 /** One exchange of a Codex session, as its rollout keeps it: a message, its reasoning, a command and its output, an answer. */
@@ -339,10 +392,13 @@ await mkdir(join(api, "test"), { recursive: true })
 await mkdir(join(api, "src", "payments"), { recursive: true })
 await writeFile(join(api, "src", "payments", "retry.ts"), RETRY)
 await writeFile(join(api, "CHANGELOG.md"), "# Changelog\n\n## Unreleased\n\n")
-if (values.app || values.recipe) {
+/** Whether `api` has an app, and whether it starts once the host is ready. */
+const runsApp = values.app || values.socket
+const hasApp = runsApp || values.recipe
+if (hasApp) {
   await mkdir(join(api, ".mako"), { recursive: true })
   await writeFile(join(api, ".mako", "recipe.json"), JSON.stringify({ processes: { web: { command: "node server.mjs", port: "{port}", values: { PORT: "{port}" } } } }, null, 2))
-  await writeFile(join(api, "server.mjs"), APP_SERVER)
+  await writeFile(join(api, "server.mjs"), values.socket ? SOCKET_SERVER(pathToFileURL(createRequire(import.meta.url).resolve("ws")).href) : APP_SERVER)
 }
 await writeFile(join(api, "test", "payments.mjs"), `const runs = Number(process.argv.at(-1)) || 1\nfor (let run = 1; run <= runs; run++) await new Promise((done) => setTimeout(done, 100))\nconsole.log(\`✓ 412 passed (\${runs} runs)\`)\n`)
 // A repository with its first commit, as a real project is: a turn's changes are counted against it.
@@ -387,7 +443,7 @@ const client = randomUUID()
 const call = (channel: string, args: unknown[]) => invokeRuntime(socket, client, channel, args)
 await assertOwnHarnessStores(call, dataRoot)
 
-const AccountSchema = z.object({ state: z.object({ status: z.string(), url: z.string().optional(), account: z.object({ entitlements: z.array(z.string()) }).loose().optional() }).loose() }).loose()
+const AccountSchema = z.object({ state: z.object({ status: z.string(), url: z.string().optional(), device: z.object({ id: z.string() }).loose().optional(), account: z.object({ entitlements: z.array(z.string()) }).loose().optional() }).loose() }).loose()
 let account = AccountSchema.parse(await call("mako:cloud-sign-in", []))
 if (account.state.status === "signing-in") console.log(`SIGN IN ${account.state.url ?? ""}`)
 for (const deadline = Date.now() + 5 * 60_000; !(account.state.status === "signed-in" && account.state.account?.entitlements.includes("cloud")); ) {
@@ -398,12 +454,12 @@ for (const deadline = Date.now() + 5 * 60_000; !(account.state.status === "signe
 // A committed recipe runs once the person approves it as written (`RecipeApprovals`): approved here as the card's
 // Approve does, so the app starts, now or at `app-start`.
 const Approval = z.object({ approval: z.object({ project: z.string(), fingerprint: z.string() }).optional() }).loose()
-if (values.app || values.recipe) {
+if (hasApp) {
   const waiting = Approval.parse(await call("mako:thread-app", [api])).approval
   if (waiting) await call("mako:recipe-approve", [waiting.project, waiting.fingerprint])
 }
-if (values.app) await call("mako:thread-app-start", [api])
-console.log(`READY ${JSON.stringify({ dataRoot, sessions: SESSIONS.length + 1 })}`)
+if (runsApp) await call("mako:thread-app-start", [api])
+console.log(`READY ${JSON.stringify({ dataRoot, sessions: SESSIONS.length + 1, device: account.state.device?.id ?? null })}`)
 
 /** The Mac off the network: what the relay carries dropped, and nothing more let in. */
 function cut(): Promise<void> {
@@ -418,7 +474,7 @@ const stop = async () => {
   // Its sign-out reaches the cloud, so its device leaves the account.
   if (!relay.listening) await listen(relayPort)
   // Its app is a process of its own: stopped here, or it outlives the host.
-  if (values.app || values.recipe) await call("mako:thread-app-stop", [api]).catch(() => undefined)
+  if (hasApp) await call("mako:thread-app-stop", [api]).catch(() => undefined)
   await call("mako:cloud-sign-out", []).catch(() => undefined)
   // The root goes once the host has gone: a host still writing its records into it fails the removal.
   const exited = host.exitCode === null && host.signalCode === null ? new Promise((resolve) => host.once("exit", resolve)) : Promise.resolve()
@@ -482,6 +538,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   } else if (line.trim() === "choices") console.log(`CHOICES ${JSON.stringify(await call("mako:access-choices", []))}`)
   else if (line.trim() === "app-start") console.log(`APP ${JSON.stringify(await call("mako:thread-app-start", [api]))}`)
   else if (line.trim() === "app-stop") console.log(`APP ${JSON.stringify(await call("mako:thread-app-stop", [api]))}`)
+  else if (line.trim() === "shared") console.log(`SHARED ${JSON.stringify(await call("mako:shared-ports", []))}`)
   else if (line.startsWith("session ")) {
     const snapshot = SnapshotSchema.parse(await call("mako:live-snapshot", [line.trim().split(/\s+/)[1]]))
     console.log(`SESSION ${JSON.stringify({ mode: snapshot.session.currentMode, model: snapshot.session.settings?.model ?? null })}`)
