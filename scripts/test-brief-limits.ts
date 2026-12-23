@@ -26,6 +26,8 @@ import { testScratch } from "./lib/test-scratch.mjs"
  */
 
 const root = testScratch("mako-brief-limits-")
+/** A host call's answer read as an object, so an earlier host's capabilities can be told without `longBriefs`. */
+const JsonObjectSchema = z.record(z.string(), z.json())
 const long = (n: number, tag: string) => `${tag} ${"x".repeat(n - tag.length - 2)}.`
 
 async function until(what: string, done: () => boolean, timeoutMs = 8_000): Promise<void> {
@@ -175,7 +177,7 @@ test("a placed Fin gets a long boundary whole: as a boundary where it's kept, in
         session ??= gateway.connectClient(actor)
         const send = gatewayHostCalls(await session, { runtimeId: `d-${target.device}`, actor }).call(channel, args)
         const value = decodeRuntimeValue(await sendWithRepeats(channel, send, { runtime: `d-${target.device}` }))
-        const offers = channel === "mako:agents-capabilities" && earlier.has(target.device) ? z.record(z.string(), z.json()).safeParse(value) : undefined
+        const offers = channel === "mako:agents-capabilities" && earlier.has(target.device) ? JsonObjectSchema.safeParse(value) : undefined
         if (!offers?.success) return value
         const { longBriefs: _, ...older } = offers.data
         return older
