@@ -369,16 +369,20 @@ async function startedBy({ rows, groups, since, mark, marked, owner, parts }: { 
 /**
  * Has `servers` keep what is a server among what the provider's agents had let go of (`owned`), and answers everything
  * kept, which nothing here ends: `groups` can hold a server kept from an earlier conversation of a shared provider.
- * `attached` is what the provider held itself until it went.
+ * `attached` is what the provider held itself until it went, and what that has started since counts too: a reading
+ * would have found it under the provider, and a record written before an MCP server's helper started still names the
+ * server, so the helper is never taken for something the agent let go of.
  */
 async function sparedServers(servers: LeftServers | undefined, groups: NotedGroups, rows: readonly Row[] | undefined, leader: number, attached: ReadonlySet<string>, owned: readonly OwnedGroups[]): Promise<ReadonlySet<string>> {
   if (!servers || !rows || !groups.size) return new Set()
+  const index = new TableIndex(rows, process.pid)
+  const still = new Set(rows.filter((row) => attached.has(identity(row))).flatMap((row) => [row, ...index.descendants(row)]).map(identity))
   try {
     for (const { owner, groups } of owned) {
-      spread(groups, rows, new TableIndex(rows, process.pid), leader)
+      spread(groups, rows, index, leader)
       // All of a held group ends, so one in it that was never noted itself may be the server.
       const held = new Set(heldGroups(groups, rows).map(Math.abs))
-      const left = rows.filter((row) => row.pgid !== leader && held.has(row.pgid) && !attached.has(identity(row)))
+      const left = rows.filter((row) => row.pgid !== leader && held.has(row.pgid) && !still.has(identity(row)))
       if (left.length) await servers.keep({ owner, left, rows })
     }
     return await servers.kept()
