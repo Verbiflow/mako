@@ -115,9 +115,17 @@ function hostTimeline(launchedAt) {
   return { host: at(/ host starting /), core: at(/ domains core loaded /) }
 }
 
-/** The desktop's own steps (`electron/launch-steps.ts`), from its log, as ms after `launchedAt`. */
-function desktopTimeline(launchedAt) {
-  const line = logSince(join(packaged.clientFolder, "logs", "desktop.log"), launchedAt).find((each) => / desktop launch steps /.test(each))
+/**
+ * The desktop's own steps (`electron/launch-steps.ts`), from its log, as ms after `launchedAt`. It logs them once the
+ * window is shown and has its boot, so they're read after the window's, given a moment to reach the file.
+ */
+async function desktopTimeline(launchedAt) {
+  const read = () => logSince(join(packaged.clientFolder, "logs", "desktop.log"), launchedAt).find((each) => / desktop launch steps /.test(each))
+  let line = read()
+  for (let tries = 0; !line && tries < 20; tries += 1) {
+    await delay(100)
+    line = read()
+  }
   if (!line) return {}
   const fields = Object.fromEntries([...line.slice(line.indexOf(" launch steps ")).matchAll(/(\w+)=(\d+)/g)].map(([, key, value]) => [key, Number(value)]))
   const { origin, ...steps } = fields
@@ -137,7 +145,9 @@ try {
   for (let run = 0; run < Number(values.runs); run += 1) {
     const launchedAt = Date.now()
     await packaged.start()
-    const timeline = { run: run === 0 ? "first launch" : "relaunch", ...desktopTimeline(launchedAt), ...(await windowTimeline(launchedAt)), ...hostTimeline(launchedAt) }
+    // The window's first: the desktop logs its steps once the window has its boot, which the window waits for.
+    const desk = await windowTimeline(launchedAt)
+    const timeline = { run: run === 0 ? "first launch" : "relaunch", ...(await desktopTimeline(launchedAt)), ...desk, ...hostTimeline(launchedAt) }
     // The window keeps its copy as it goes away (`keepDeskSnapshot`); a quit by signal may not reach `pagehide`.
     await packaged.evaluate(`window.dispatchEvent(new PageTransitionEvent("pagehide")), true`)
     await delay(500)
