@@ -10,7 +10,7 @@ import { Paragraph } from "./paragraph"
 import { useParsedProse, useSettledProse } from "./use-parsed-prose"
 import { useStreamedText } from "./use-live-answer"
 import { forgetWarmedProse, WARM_PROSE_CHARS, warmedProse } from "@/lib/prose-parser-client"
-import { rememberSettledProse, settledProse } from "./settled-prose"
+import { hasSettledProse, heldSettledProse, rememberSettledProse } from "./settled-prose"
 import {
   parseSettledProse,
   skipMarkdownParse,
@@ -29,7 +29,7 @@ import {
 import type { PromptReference, SentProse } from "@/lib/prompt-markdown"
 import { isSkillName } from "@/lib/skill-references"
 import { ProseStreamingContext } from "./prose-layout-context"
-import { growingFence, streamPieces, streamingMarkdown } from "@/lib/streaming-markdown"
+import { growingFence, StreamCuts } from "@/lib/streaming-markdown"
 import { ChangingLabel } from "@/components/ui/changing-label"
 import { useCopy } from "@/components/ui/use-copy"
 import {
@@ -158,9 +158,11 @@ export const Prose = memo(function Prose({
   const settling = streamed && !streaming && pieceable
   const offThread = settling && throttled.length >= WARM_PROSE_CHARS
   const whole = useSettledProse(throttled, offThread, previewList)
+  // Kept for the answer's life, so each paint reads only the lines it added (`StreamCuts`).
+  const [cuts] = useState(() => new StreamCuts())
   const pieces = useMemo(
-    () => (live ? streamPieces(streamingMarkdown(throttled)) : settling ? streamPieces(throttled) : [throttled]),
-    [live, settling, throttled]
+    () => (live ? cuts.pieces(cuts.drawn(throttled)) : settling ? cuts.pieces(throttled) : [throttled]),
+    [live, settling, throttled, cuts]
   )
   // The on-page parse of a short answer or a failed worker keeps its piece boundaries too, so a selection survives.
   const wholeTree = useMemo(() => {
@@ -181,7 +183,7 @@ export const Prose = memo(function Prose({
   // A settled answer's tree, where it was parsed before this turn mounted (`warmSettledProse`): read once per text,
   // so prose drawn without one isn't drawn again when its tree arrives late.
   const ahead = useMemo(
-    () => (streaming || settling || sent || urlTransform || settledProse.has(growing) ? undefined : warmedProse(growing)),
+    () => (streaming || settling || sent || urlTransform || hasSettledProse(growing) ? undefined : warmedProse(growing)),
     [growing, streaming, settling, sent, urlTransform]
   )
   const tree = fence ?? parsed?.tree ?? ahead
@@ -213,12 +215,8 @@ export const Prose = memo(function Prose({
   const rendered = useMemo(() => {
     // The whole answer's tree has landed: its last part, already grouped (`parseSettledProse`).
     if (lastPart) return treeMarkdown(lastPart)
-    const cached = settled ? settledProse.get(source) : undefined
-    if (cached) {
-      settledProse.delete(source)
-      settledProse.set(source, cached)
-      return cached
-    }
+    const cached = settled ? heldSettledProse(source) : undefined
+    if (cached) return cached
     const element = Markdown({
       remarkPlugins: plugins,
       rehypePlugins,

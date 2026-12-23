@@ -14,7 +14,7 @@ import { ARTIFACTS_WORK, diffText, RunArtifacts, turnOf, type ArtifactAccount, t
 import { branchDiff } from "@mako/host/media/branch-diff"
 import { machineArtifactAccount, sendArtifactFile } from "@mako/host/media/artifact-accounts"
 import type { ArtifactBlobBody } from "@mako/host/contracts/artifact-blobs"
-import { measure, turnChanges, unsavedPaths } from "@mako/host/media/artifact-files"
+import { measure, previewOf, turnChanges, unsavedPaths, type PosterTaker } from "@mako/host/media/artifact-files"
 import { fileSpan } from "@mako/host/base/file-span"
 import { sniffMime, kindOfMime } from "@mako/host/media/file-type"
 
@@ -558,4 +558,40 @@ test("a host restarted carries on with the turns it hadn't copied", async () => 
   assert.deepEqual(left, { queue: [], copied: { "c-r": "req-1" } }, "nothing left to copy, and the turn copied once")
   assert.ok(claims.length === 1 && claims[0]![1] === "t-c-r", "and which Thread listed its file, kept for the host after this one")
   await assert.rejects(readFile(join(out, "left-by-a-crash")), "a crashed copy's scratch is gone")
+})
+
+test("a video's preview is taken by Mako's video helper first, at most 640 on its longer side; a helper that fails falls through", async () => {
+  const folder = await mkdtemp(join(scratch, "preview-"))
+  const video = join(folder, "clip.mp4")
+  await writeFile(video, "not a video")
+  const asked: Array<{ video: string; side: number }> = []
+  const helper: PosterTaker = async (path, output, side) => {
+    asked.push({ video: path, side })
+    await writeFile(output, PNG)
+    return true
+  }
+  const made = await previewOf(video, "video/mp4", join(folder, "out"), helper)
+  assert.deepEqual(asked, [{ video, side: 640 }])
+  assert.ok(made?.endsWith(".jpg"), "the helper's frame is the preview")
+  assert.deepEqual(await readFile(made!), PNG)
+
+  let tried = 0
+  const fails: PosterTaker = async () => {
+    tried++
+    throw new Error("no helper here")
+  }
+  const empty: PosterTaker = async () => {
+    tried++
+    return true
+  }
+  const text = join(folder, "notes.txt")
+  await writeFile(text, "hello")
+  assert.equal(await previewOf(text, "text/plain", join(folder, "out"), fails), undefined, "only a video or a PDF has a preview")
+  assert.equal(tried, 0, "and a file that isn't a video never starts the helper")
+  // On a Mac no Chromium is tried after FFmpeg, so a video nothing reads has no preview, and quickly.
+  if (process.platform === "darwin") {
+    assert.equal(await previewOf(video, "video/mp4", join(folder, "fails"), fails), undefined, "a helper that throws fails nothing")
+    assert.equal(await previewOf(video, "video/mp4", join(folder, "empty"), empty), undefined, "nor one that says it wrote a frame it didn't")
+    assert.equal(tried, 2)
+  }
 })
