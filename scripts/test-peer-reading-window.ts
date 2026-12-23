@@ -222,7 +222,7 @@ test("a copy's page comes with its calls as the copy keeps them, and reads as a 
     { type: "thinking", id: "think", text: "Thinking it over" },
   )
   const owner = new LiveHistoryReader()
-  const sent: Record<"lean" | "whole", number> = { lean: 0, whole: 0 }
+  const sent = { lean: 0, whole: 0 }
   const answered = (how: "lean" | "whole") => async (input: LiveHistoryRead) => {
     // An owner from before reads the request without the field, and sends the calls whole.
     const asked = how === "whole" ? LiveHistoryReadSchema.parse(JSON.parse(JSON.stringify(input, (key, value) => key === "lean" ? undefined : value))) : input
