@@ -16,7 +16,7 @@ import {
 } from "./ids.js"
 import { MediaStreamIdSchema } from "./media.js"
 import type { LiveForm } from "./live-form.js"
-import { PortRequestSchema } from "./ports.js"
+import { PortRequestSchema, PortSocketRequestSchema } from "./ports.js"
 import { SessionsReportSchema } from "./thread-listing.js"
 import type { Payload } from "./payload.js"
 import { GRANTS_PUSH_LINK_VERSION, PROJECTLESS_BORROWER_LINK_VERSION, VersionRangeSchema } from "./version.js"
@@ -281,6 +281,12 @@ export const GatewayFrameEnvelopeSchema = z.lazy(() => z.discriminatedUnion("typ
    * media: its head, then its body. `media-ack` and `media-unwatch` pace and stop it as they do a watch.
    */
   PortRequestSchema.extend({ type: z.literal("port-open"), stream: MediaStreamIdSchema }).strict(),
+  /**
+   * A WebSocket to an app this runtime serves on one of its ports (version 44 on, `ports.ts`), on `stream`: its head
+   * comes back as a port request's does, then each side's messages as media. `media-ack` and `media-unwatch` pace and
+   * end it as they do a watch.
+   */
+  PortSocketRequestSchema.extend({ type: z.literal("port-socket"), stream: MediaStreamIdSchema }).strict(),
   /**
    * A client asks for the SSH server of the machine that runs this Thread (version 15 on, `ssh.ts`), on `stream`: its
    * bytes follow as binary messages once the runtime says `ssh-opened`. `media-ack` and `media-unwatch` pace and end

@@ -39,6 +39,9 @@ import {
   MEDIA_MESSAGE_LIMIT,
   PORT_BODY_LIMIT,
   PORTS_VERSION,
+  PORT_SOCKET_LINK_VERSION,
+  encodePortSocketMessage,
+  decodePortSocketMessage,
   QUIET_VERSION,
   ADVERTISE_LINK_VERSION,
   LEND_LINK_VERSION,
@@ -118,7 +121,7 @@ describe("versions", () => {
   })
   test("envelopes stay at version 1 on every link version, so a runtime from before link version 2 reads every operation", () => {
     assert.equal(PROTOCOL_VERSION, 1)
-    assert.equal(SUPPORTED_VERSIONS.max, 43)
+    assert.equal(SUPPORTED_VERSIONS.max, 44)
     const operation = { v: 1, id: crypto.randomUUID(), op: "thread.send", target: { kind: "thread", threadId: "th-1" }, input: Payload.of({}), correlationId: crypto.randomUUID(), actor: { kind: "client", client: "desktop", deviceId: "d-1" }, attempt: 1 }
     assert.equal(decodeOperation(encodeOperation(operation)).v, 1)
   })
@@ -2077,7 +2080,15 @@ describe("a runtime's port requests", () => {
       },
       acked: (stream, received) => calls.push(["acked", stream, received]),
       closed: (stream) => calls.push(["closed", stream]),
+      ...(options.sockets && {
+        socket: (stream, request, sender) => {
+          calls.push(["socket", stream, request])
+          senders.set(stream, sender)
+        },
+        message: (stream, data) => calls.push(["message", stream, [...data]]),
+      }),
     }
+    link.receiveMedia = (listener) => (link.mediaListener = listener)
     link.push({ ...enrolled, version })
     const runtime = await serveRuntime(link, { runtimeId: "d-laptop", build: "test", handle: async (operation) => answer(operation, null), ports: options.noPorts ? undefined : ports })
     return { link, runtime, calls, senders }
@@ -2118,6 +2129,39 @@ describe("a runtime's port requests", () => {
     assert.throws(() => GatewayFrameEnvelopeSchema.parse({ type: "port-open", stream: "port-req-3", ...request, body: "x".repeat(PORT_BODY_LIMIT * 2) }))
     const files = { to: { kind: "files" }, method: "GET", path: "/file/asset/abc/def/shot.png", headers: [["range", "bytes=0-"]] }
     assert.deepEqual(decodeGatewayFrame(encodeGatewayFrame({ type: "port-open", stream: "port-req-4", ...files })), { type: "port-open", stream: "port-req-4", ...files })
+  })
+
+  test("a WebSocket to a port reaches the handler, and its messages cross whole each way with their kinds", async () => {
+    const { link, runtime, calls, senders } = await served(PORT_SOCKET_LINK_VERSION, { sockets: true })
+    const asked = { port: 5173, path: "/?token=abc", headers: [["origin", "https://p-x.example"]], protocols: ["vite-hmr"] }
+    link.push(decodeGatewayFrame(encodeGatewayFrame({ type: "port-socket", stream: "port-sock-1", ...asked })))
+    while (!calls.length) await settle()
+    assert.deepEqual(calls, [["socket", "port-sock-1", asked]])
+    const sender = senders.get("port-sock-1")
+    sender.send(encodePortHead({ status: 101, headers: [["sec-websocket-protocol", "vite-hmr"]] }))
+    sender.send(encodePortSocketMessage({ text: true, data: new TextEncoder().encode('{"type":"connected"}') }))
+    assert.equal(decodePortHead(link.media[0].data).status, 101)
+    assert.deepEqual(decodePortSocketMessage(link.media[1].data), { text: true, data: new TextEncoder().encode('{"type":"connected"}') })
+    link.mediaListener(encodeMediaMessage("port-sock-1", encodePortSocketMessage({ text: false, data: Uint8Array.of(9) })))
+    assert.deepEqual(calls[1], ["message", "port-sock-1", [0, 9]])
+    link.push({ type: "media-ack", stream: "port-sock-1", received: 21 })
+    link.push({ type: "media-unwatch", stream: "port-sock-1" })
+    while (calls.length < 4) await settle()
+    assert.deepEqual(calls.slice(2), [["acked", "port-sock-1", 21], ["closed", "port-sock-1"]])
+    runtime.close()
+    await runtime.done
+  })
+
+  test("a runtime on a link before port sockets, or that opens none, ends a WebSocket at once", async () => {
+    for (const [version, options] of [[PORT_SOCKET_LINK_VERSION - 1, { sockets: true }], [PORT_SOCKET_LINK_VERSION, {}]]) {
+      const { link, runtime, calls } = await served(version, options)
+      link.push({ type: "port-socket", stream: "port-sock-2", port: 5173, path: "/", headers: [], protocols: [] })
+      while (!link.sent.some((frame) => frame.type === "media-end")) await settle()
+      assert.equal(problemType(link.sent.find((frame) => frame.type === "media-end").problem), "unsupported-version")
+      assert.deepEqual(calls, [])
+      runtime.close()
+      await runtime.done
+    }
   })
 })
 
