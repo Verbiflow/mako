@@ -100,6 +100,13 @@ the hop added 21 ms and 9 ms of CPU to a call; answered from the lease, 2 ms
 and 0.8 ms (`npm run bench:mcp-proxy -- --leases 800`, which also times the
 stdio path and a grant's stdio start).
 
+A lease lasts a day (`LEASE_TTL_MS`), and a launch can run longer. Once a
+need's lease has expired, the broker's answer to that need stays "expired", so
+`GrantedSecrets.lend` lends the next day's lease under a correlation of its own
+(`~day<n>` after the grant's). A host started since walks to the current one.
+A revoke or a replaced value still ends the launch's lease, and a record whose
+own expiry has passed isn't lent again.
+
 As a grant closes, `McpProxy.close` stops its stdio servers and then releases
 its leases (`GrantedSecrets.releaseLent`): only that grant's, by the correlation
 its leases were lent under, so another launch of the same Thread keeps its own.
