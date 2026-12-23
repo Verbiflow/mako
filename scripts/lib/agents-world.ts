@@ -378,7 +378,8 @@ export class AgentsWorld {
   readonly prompts: { conversation: string; harness: string; text: string; at: number; settings?: SessionSettings; attachments: PromptAttachment[] }[] = []
   /** Every session a driver started or resumed, with the selection it was started on. */
   readonly starts: { conversation: string; harness: string; resume?: string; tuning?: SessionSettings }[] = []
-  readonly steers: { conversation: string; text: string; at: number }[] = []
+  /** Each steer as its harness took it, and, where Mako shows other words for it, those (`shown`). */
+  readonly steers: { conversation: string; text: string; shown?: string; at: number }[] = []
   /** Conversations whose Threads the person archived (`AgentsDeps.archived`). */
   readonly archived = new Set<string>()
   /** Every answer to an approval a driver was sent: its conversation, its harness's request, and the answer. */
@@ -852,7 +853,7 @@ export class AgentsWorld {
               const answer = await new Promise<ProviderSteerResult>((resolve) => this.heldSteers.set(id, resolve))
               if (answer.kind !== "accepted") return answer
             }
-            this.steers.push({ conversation: id, text: input.text, at: Date.now() })
+            this.steers.push({ conversation: id, text: input.text, ...(input.shown !== undefined && { shown: input.shown }), at: Date.now() })
             this.options.heard?.({ kind: "steer", conversation: id, harness, text: input.text })
             return { kind: "accepted" as const }
           },

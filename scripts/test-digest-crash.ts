@@ -6,7 +6,6 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DIGEST_AGAIN, DIGEST_RESTART_HINT } from "@mako/host/contracts/children"
 import { withoutMakoFraming } from "@mako/sessions"
-import { readFinReports } from "@mako/host/contracts/fin-reports"
 import { LiveJournal } from "@mako/host/conversations/live-journal"
 import { AgentsWorld, HARNESSES, TESTED_HARNESSES, type Heard } from "./lib/agents-world.ts"
 
@@ -55,10 +54,16 @@ function deliveryPayload(text: string): string {
   return text.replace(/^<mako-local-control>[\s\S]*?<\/mako-local-control>\n\n/, "")
 }
 
+/** A digest's own line naming the ask it carries: the harness is sent the words without the cards (`withoutFinReports`). */
+function asksLine(text: string, report: string): boolean {
+  return deliveryPayload(text).split("\n").includes(`    ask: ${report}`)
+}
+
 function questionWords(text: string, report: string, label: string): void {
-  const payload = readFinReports(deliveryPayload(text))
-  assert.ok(payload.text.includes(QUESTION), `${label}: the delivered prose contains the original question`)
-  assert.ok(payload.reports.find((card) => card.report === report)?.line.includes(QUESTION), `${label}: the matching report card contains the original question`)
+  const payload = deliveryPayload(text)
+  assert.ok(!payload.includes("<mako-reports>"), `${label}: the harness is sent the words without the cards`)
+  assert.ok(asksLine(payload, report), `${label}: the delivered words name the ask`)
+  assert.ok(payload.includes(QUESTION), `${label}: the delivered prose contains the original question`)
 }
 
 async function host(root: string, harness: string, point: Point): Promise<void> {
@@ -152,8 +157,8 @@ async function next(root: string, point: Point): Promise<void> {
     const fin = world.store.journalPlacement(readFileSync(join(root, "fin"), "utf8"))!
     const question = world.store.reportsOf(fin.thread).find((report) => report.id.endsWith(":question"))!
     assert.ok(question, `${label}: the original question is stored`)
-    // Later inputs can repeat this question in pending control context. Only its structured report card is delivery.
-    const deliveries = (heard: readonly Heard[]) => heard.filter((line) => line.conversation === apex && readFinReports(line.text).reports.some((report) => report.report === question.id))
+    // Later inputs can repeat this question in pending control context. Only the digest's own line naming its ask is delivery.
+    const deliveries = (heard: readonly Heard[]) => heard.filter((line) => line.conversation === apex && asksLine(line.text, question.id))
     const told = () => deliveries(lines())
     const uncertain = point.startsWith("digest-sent") || point === "digest-unreadable" || point === "digest-hint-failed" || point === "folded-sent"
     const recovered = () => lines().filter(line => line.conversation === apex && withoutMakoFraming(line.text).includes(DIGEST_RESTART_HINT))
@@ -221,7 +226,7 @@ async function next(root: string, point: Point): Promise<void> {
       const mentions = observed.filter((line) => line.conversation === apex && line.text.includes(QUESTION))
       const entries = mentions.map((line) => {
         const payload = deliveryPayload(line.text)
-        return { kind: line.kind, payload, contextOnly: !payload.includes(QUESTION), reports: readFinReports(line.text).reports.map((report) => report.report) }
+        return { kind: line.kind, payload, contextOnly: !payload.includes(QUESTION), asks: asksLine(line.text, question.id) }
       })
       appendFileSync(evidence, `${JSON.stringify({ point, harness: told()[0]!.harness, report: question.id, rawQuestionEntries: mentions.length, payloadQuestionEntries: entries.filter((entry) => !entry.contextOnly).length, reportDeliveries: deliveries(observed).length, plantedDuplicateDeliveries: deliveries(planted).length, duplicateRejected: true, missingQuestionRejected: true, entries })}\n`)
     }

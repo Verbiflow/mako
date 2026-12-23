@@ -608,8 +608,8 @@ export function digest(notices: readonly Notice[], counts: string, facts?: (noti
   // Progress that answers its Apex's messages (`answers`): the reply it was owed.
   const answering = fins.filter((notice) => notice.report.status === "progress" && !notice.report.handoff && !notice.report.awaits && notice.report.answers?.length)
   const lines = [FROM_AGENTS]
-  // Explicit results have their summary in the card. Keep full fallback words until the complete block fits.
-  const headings = new Map<number, string>()
+  // Every report's words are said here in full: the harness is sent these without the cards (`withoutFinReports`),
+  // which are the person's.
   const cards: FinReportCard[] = []
   if (results.length) {
     lines.push(results.length === 1 ? "The result you waited for:" : `The ${results.length} results you waited for:`)
@@ -644,7 +644,7 @@ export function digest(notices: readonly Notice[], counts: string, facts?: (noti
       }
       const asked = report.question ?? reportPhase(report) ?? "it asks for a decision."
       const waiting = waitingWords(report.waitingOn)
-      lines.push(`  • ${label} is ${report.status === "blocked" ? "blocked" : "asking"}: ${asked}${waiting ? ` · ${waiting}` : ""}`)
+      lines.push(`  • ${label} is ${report.status === "blocked" ? "blocked" : "asking"}: ${asked}${waiting ? ` · ${waiting}` : ""}`, `    ask: ${report.id}`)
       cards.push(card(notice, asked))
       // What it said beside the question: why it asks, as a cut turn's what cut it and what it had in flight.
       lines.push(...body(report.summary, asked))
@@ -684,8 +684,7 @@ export function digest(notices: readonly Notice[], counts: string, facts?: (noti
       const heading = `  • ${label} ${reportWord(report)}`
       const result = card(notice, opening(report.summary) || (report.status === "done" ? "It finished." : "It failed."))
       const rest = body(report.summary, result.line)
-      // One paragraph stays on its heading's line, and is its card's alone once the cards fit, unless the host inferred it.
-      if (!rest.length && !report.implicit) headings.set(lines.length, heading)
+      // One paragraph stays on its heading's line.
       lines.push(rest.length ? `${heading}:` : `${heading}: ${result.line}`, ...rest)
       cards.push(result)
       acting(notice)
@@ -773,9 +772,7 @@ export function digest(notices: readonly Notice[], counts: string, facts?: (noti
   lines.push((results.length || replies.length) && !decisions.length && !persons.length && !finished.length && !handoffs.length && !awaiting.length && !answering.length && !unanswered.length && !quiets.length && !collisions.length && !drifts.length
     ? "Go on with it: reply to the person, start more work, or end your turn."
     : `${clipped ? "agents_read gives a clipped report in full. " : unfinished.length || quiets.length || unanswered.length ? "" : "Each report is whole here. "}Reply to the person, start more work, or end your turn.`)
-  return appendFinReports(lines.join("\n"), cards, headings.size
-    ? () => lines.map((line, index) => headings.get(index) ?? line).join("\n")
-    : undefined)
+  return appendFinReports(lines.join("\n"), cards)
 }
 
 /** A notice's report as the person's card of it reads, with the line its digest entry gave it. */
