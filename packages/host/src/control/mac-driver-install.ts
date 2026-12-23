@@ -2,6 +2,8 @@ import assert from "node:assert/strict"
 import { createHash, randomUUID } from "node:crypto"
 import { createReadStream } from "node:fs"
 import { cp, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, symlink, writeFile } from "node:fs/promises"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
+import { z } from "zod"
 import { homedir } from "node:os"
 import { dirname, join, relative, sep } from "node:path"
 import { hostCommand } from "../base/host-command.js"
@@ -12,7 +14,7 @@ import { hostCommand } from "../base/host-command.js"
  * (`cua-embedded.ts`), and macOS keeps its Accessibility and Screen Recording grants for the signing identity rather
  * than the path, so every version signed by the same certificate keeps them.
  */
-export function macDriverPaths(home: string = homedir()): { root: string; link: string } {
+export function macDriverPaths(home: string = homedir()) {
   return { root: join(home, "Library/Application Support/mako/control-drivers"), link: join(home, ".local/bin/cua-driver") }
 }
 
@@ -43,7 +45,7 @@ export function driverRequirement(identity: string): string {
 
 export async function fileSha256(path: string): Promise<string> {
   const hash = createHash("sha256")
-  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer)
+  for await (const chunk of createReadStream(path)) hash.update(chunk)
   return hash.digest("hex")
 }
 
@@ -78,8 +80,8 @@ async function withInstallLock<T>(root: string, version: string, work: (owner: s
   try {
     await mkdir(lock, { mode: 0o700 })
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "EEXIST")
-      throw new Error(`A driver installation owns ${lock}. An interrupted installation leaves this lock for inspection; it is not removed automatically.`)
+    if (error instanceof Error && "code" in error && error.code === "EEXIST")
+      throw new Error(`A driver installation owns ${lock}. An interrupted installation leaves this lock for inspection; it is not removed automatically.`, { cause: error })
     throw error
   }
   const token = join(lock, "owner.json")
@@ -154,34 +156,32 @@ export async function installControlDriver({ source, root, link, version, binary
         const prior = await readReceipt(receipt)
         if (prior?.binarySha256 === binarySha256) rollback = prior.previous
       }
-      const record = { app, link, previous: rollback, version, binarySha256, state: "prepared" as "prepared" | "selected", activatedAt: new Date().toISOString() }
-      const save = async () => {
-        const temp = `${receipt}.${owner}.tmp`
-        await writeFile(temp, JSON.stringify(record, null, 2), { mode: 0o600 })
-        await rename(temp, receipt)
-      }
-      await save()
+      const record = { app, link, previous: rollback, version, binarySha256, activatedAt: new Date().toISOString() }
+      // Written before the launcher moves and again after, so an interrupted install's receipt says it never selected.
+      const save = (state: "prepared" | "selected") => writeFileAtomically(receipt, JSON.stringify({ ...record, state }, null, 2), { mode: 0o600 })
+      await save("prepared")
       if (previous !== binary) {
         await symlink(binary, pending)
         await rename(pending, link)
       }
       assert.equal(await readlink(link), binary)
-      record.state = "selected"
-      await save()
-      return { ...record, receipt, binary }
+      await save("selected")
+      return { ...record, state: "selected", receipt, binary }
     } finally {
       await rm(pending, { force: true })
     }
   })
 }
 
-async function readReceipt(path: string): Promise<{ previous: string | null; binarySha256: string } | null> {
-  return readFile(path, "utf8")
-    .then((text) => JSON.parse(text) as { previous: string | null; binarySha256: string })
-    .catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return null
-      throw error
-    })
+/** What an install's receipt says this module needs: the build it selected and what was selected before it. */
+const ReceiptSchema = z.object({ previous: z.string().nullable(), binarySha256: z.string() })
+
+async function readReceipt(path: string): Promise<z.infer<typeof ReceiptSchema> | null> {
+  const text = await readFile(path, "utf8").catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null
+    throw error
+  })
+  return text === null ? null : ReceiptSchema.parse(JSON.parse(text))
 }
 
 /** Orders two driver versions (`0.28.2+mako.34`): by the upstream release, then Mako's release on top of it. */

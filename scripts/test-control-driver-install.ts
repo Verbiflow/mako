@@ -103,6 +103,12 @@ try {
       }
     }
     const log = () => undefined
+    await assert.rejects(
+      prepareShippedDriver({ project, identity, root, log, allowBuild: false, verify: verifyStandIn, build }),
+      /isn't in place and this build doesn't build it/,
+      "packaging after the updater's own driver step never builds under packaging's limit"
+    )
+    assert.equal(builds, 0)
     const stamp = await prepareShippedDriver({ project, identity, root, log, verify: verifyStandIn, build })
     assert.deepEqual(stamp, { version, binarySha256: sha(`driver ${version}`) })
     assert.equal(builds, 1, "a version not yet in place is built once")

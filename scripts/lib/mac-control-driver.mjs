@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process"
 import { createHash } from "node:crypto"
-import { readFile, rename, writeFile } from "node:fs/promises"
+import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { promisify } from "node:util"
 import { fileSha256, macDriverPaths, prepareControlDriver, verifyMacDriver } from "@mako/host/control/mac-driver-install"
+import { writeFileAtomically } from "@mako/lazy/atomic-file"
 import { ownedScratch } from "./owned-scratch.mjs"
 
 const run = promisify(execFile)
@@ -98,9 +99,9 @@ async function buildFromSource({ project, pinned, identity, log }) {
  * 3. Built from source and signed with `identity` (`buildFromSource`), in a scratch folder removed afterwards.
  *
  * The version goes in place without being selected (`prepareControlDriver`): the running app's driver doesn't change.
- * `verify` and `build` are replaced only by tests.
+ * With `allowBuild` false only the first two are tried. `verify` and `build` are replaced only by tests.
  */
-export async function prepareShippedDriver({ project, identity, root = macDriverPaths().root, log = console.log, verify = verifyMacDriver, build = buildFromSource }) {
+export async function prepareShippedDriver({ project, identity, root = macDriverPaths().root, log = console.log, allowBuild = true, verify = verifyMacDriver, build = buildFromSource }) {
   const pinned = await pinnedDriver(project)
   const { version } = pinned.manifest
   const versionRoot = join(root, version)
@@ -119,9 +120,7 @@ export async function prepareShippedDriver({ project, identity, root = macDriver
     const { binarySha256 } = provenance
     await prepareControlDriver({ source: join(packageRoot, "CuaDriverLocal.app"), root, version, verify: (candidate) => verify(candidate, { binarySha256, identity }) })
     // Written beside the immutable version, so the next build finds what vouches for it.
-    const temp = join(versionRoot, `provenance.json.${process.pid}.tmp`)
-    await writeFile(temp, JSON.stringify(provenance, null, 2), { mode: 0o600 })
-    await rename(temp, join(versionRoot, "provenance.json"))
+    await writeFileAtomically(join(versionRoot, "provenance.json"), JSON.stringify(provenance, null, 2), { mode: 0o600 })
     return { version, binarySha256 }
   }
   const checkoutPackage = join(project, "release/control-driver", version)
@@ -130,6 +129,7 @@ export async function prepareShippedDriver({ project, identity, root = macDriver
     log(`[control-driver] ${version} from the checkout's signed package`)
     return prepare(checkoutPackage, provenance)
   }
+  if (!allowBuild) throw new Error(`${version} isn't in place and this build doesn't build it`)
   const built = await build({ project, pinned, identity, log })
   try {
     return await prepare(built.root, built.provenance)
