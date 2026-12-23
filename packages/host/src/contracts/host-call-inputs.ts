@@ -5561,6 +5561,7 @@ const inputs = {
         ])
         .optional(),
     ]),
+  "mako:shared-ports": () => z.tuple([]),
   "mako:shares": () => z.tuple([]),
   "mako:shutdown-ack": () => z.tuple([z.string()]),
   "mako:simulator-setup": () => z.tuple([z.boolean().optional()]),
@@ -6909,6 +6910,7 @@ const domains = new Map<HostChannel, HostMethodDomain>([
   ["mako:share-change", "usage"],
   ["mako:share-stop", "usage"],
   ["mako:share-thread", "usage"],
+  ["mako:shared-ports", "workspaces"],
   ["mako:shares", "usage"],
   ["mako:shutdown-ack", "application"],
   ["mako:simulator-setup", "control"],

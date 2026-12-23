@@ -179,19 +179,25 @@ export const PlacedSchema = z.lazy(() => z.object({
 }))
 export type Placed = z.infer<typeof PlacedSchema>
 
+/** A brief's limits, where it's checked (`fitBrief`) and kept. */
+export const BRIEF_OBJECTIVE_LIMIT = 200_000
+export const BRIEF_ITEM_LIMIT = 20_000
+export const BRIEF_LIST_LIMIT = 32
+const briefList = () => z.array(z.string().min(1).max(BRIEF_ITEM_LIMIT)).max(BRIEF_LIST_LIMIT)
+
 /**
  * Compact, structured Decision Packet compiled from the parent conversation and inherited verbatim by sub-Fins so
  * workers never lose product intent or re-introduce explicitly rejected alternatives.
  */
 const DecisionPacketSchema = z.lazy(() => z.object({
   /** What we are trying to achieve and the user's framing. */
-  goal: z.string().min(1).max(4_000).optional(),
+  goal: z.string().min(1).max(BRIEF_ITEM_LIMIT).optional(),
   /** Key architectural, UX, or product decisions made in the parent conversation and why. */
-  decisions: z.array(z.string().min(1).max(2_000)).max(32).optional(),
+  decisions: briefList().optional(),
   /** Alternatives explicitly rejected and why — prevents workers from reinventing ruled-out paths. */
-  rejected: z.array(z.string().min(1).max(2_000)).max(32).optional(),
+  rejected: briefList().optional(),
   /** Exact reference files/components to imitate or non-goals not to touch. */
-  patterns: z.array(z.string().min(1).max(2_000)).max(32).optional(),
+  patterns: briefList().optional(),
   /** Parent Thread/turn pointer for pull-on-demand `thread_history` lookups (never pushed in bulk). */
   sourceRef: z.string().min(1).max(512).optional(),
 }))
@@ -199,11 +205,11 @@ export type DecisionPacket = z.infer<typeof DecisionPacketSchema>
 
 /** What a child is asked to do, readable two levels down: the parent's intent, and how it knows it's done. */
 export const BriefSchema = z.lazy(() => z.object({
-  objective: z.string().min(1).max(200_000),
-  doneWhen: z.array(z.string().min(1).max(2_000)).max(32).optional(),
-  boundaries: z.array(z.string().min(1).max(2_000)).max(32).optional(),
+  objective: z.string().min(1).max(BRIEF_OBJECTIVE_LIMIT),
+  doneWhen: briefList().optional(),
+  boundaries: briefList().optional(),
   /** What its report must carry. */
-  output: z.string().max(2_000).optional(),
+  output: z.string().max(BRIEF_ITEM_LIMIT).optional(),
   /** Structured Decision Packet from the parent conversation; inherited verbatim by sub-Fins unless replaced. */
   packet: DecisionPacketSchema.optional(),
 }))
@@ -222,7 +228,7 @@ export type WakeOn = z.infer<typeof WakeOnSchema>
  * harness, model, access, folder and branch) is its Thread's and Session's,
  * read there: a child continued on another harness is that Thread's fact.
  */
-const ChildSpecSchema = z.lazy(() => z.object({
+export const ChildSpecSchema = z.lazy(() => z.object({
   brief: BriefSchema,
   harness: z.string().min(1).max(64).optional(),
   model: z.string().min(1).max(256).optional(),
@@ -1497,6 +1503,8 @@ export interface AgentsCapabilities {
   peers?: 1
   /** This host takes files with a placed start and a message (`CarriedFile`). */
   files?: 1
+  /** This host keeps a brief's items up to `BRIEF_ITEM_LIMIT`; to one before it, what's over 2,000 goes in the objective. */
+  longBriefs?: 1
   /** How many Fins this device runs at once, and how many are at work or on their way now, as `advertise` says them. */
   slots: { used: number; of: number }
   /** The harnesses a Fin can run on here. */
