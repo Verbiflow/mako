@@ -9,10 +9,10 @@ import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { test } from "node:test"
 import { Inbox, Payload, type ClientSessionOverSockets, type MediaDelivery, type MediaStreamId, type MediaWatch, type Problem } from "@mako/protocol"
-import { newRunnerSigner, newNonce, signDeviceCall, signRunnerCert, type CarriedAuth } from "@mako/protocol/device-trust"
+import { callDigest, newRunnerSigner, newNonce, signDeviceCall, signRunnerCert, type CarriedAuth } from "@mako/protocol/device-trust"
 import { decodeControlVideo, type ControlVideoPacket } from "@mako/control-runtime/contracts"
 import type { VideoSource } from "@mako/control-runtime/browser"
-import { SCREEN_VIEW_ACTION, SCREEN_VIEW_THREAD, type ScreenInputEvent, type ScreenViewSource } from "@mako/host/contracts/screen-view"
+import { SCREEN_VIEW_ACTION, SCREEN_VIEW_THREAD, screenViewDigestParts, type ScreenInputEvent, type ScreenViewSource } from "@mako/host/contracts/screen-view"
 import { ScreenViews } from "@mako/host/control/screen-view"
 import { windowsInputBatch, windowsScanCode } from "@mako/host/control/screen-input"
 import type { TrustCheck, TrustOutcome } from "@mako/host/control/device-trust"
@@ -214,4 +214,48 @@ test("the last window to leave ends the watch and the capture", async () => {
   assert.equal(stopped, before + 1)
   screens.close()
   views.close()
+})
+
+test("a watch still being checked takes the box asked meanwhile, and one left meanwhile never captures", async () => {
+  /** The trust checks asked and not yet answered: the test answers each once the other side has arrived. */
+  const asked: (() => void)[] = []
+  const gated = { refresh: async () => undefined, check: async () => new Promise<TrustOutcome>((resolve) => asked.push(() => resolve({ run: true, trust: "free" }))) }
+  const answerNext = async () => {
+    for (const deadline = Date.now() + 3_000; asked.length === 0 && Date.now() < deadline;) await new Promise((resolve) => setTimeout(resolve, 10))
+    asked.shift()?.()
+  }
+  let size: (() => unknown) | undefined
+  let started = 0
+  const source: VideoSource = async (consumer) => {
+    started++
+    size = () => consumer.size()
+    return { stop: async () => undefined, resized: async () => undefined, key: () => undefined }
+  }
+  const raced = new ScreenViews({ helper: () => undefined, input: false, trust: () => gated, capture: () => source, inputFor: () => ({ send: () => true, close: () => undefined }) })
+  const served = raced.media()
+  const ended: (Problem | undefined)[] = []
+  const sender = { send: () => true, end: (problem?: Problem) => void ended.push(problem) }
+  const watch = async (box?: { width: number; height: number }) => {
+    const id = randomUUID()
+    const proof = await signed({ thread: SCREEN_VIEW_THREAD, action: SCREEN_VIEW_ACTION, digest: await callDigest(screenViewDigestParts({ session: id, source: display })) })
+    return { id, request: Payload.of({ kind: "screen-view", session: id, source: display, ...(box && { box }), proof }) }
+  }
+
+  const left = await watch()
+  served.watch("left", left.request, sender, viewerDevice)
+  served.unwatched("left")
+  await answerNext()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.equal(started, 0, "a viewer gone before its check ends starts no capture")
+
+  const kept = await watch({ width: 320, height: 180 })
+  served.watch("kept", kept.request, sender, viewerDevice)
+  served.watch("kept", Payload.of({ kind: "screen-view", session: kept.id, source: display, box: { width: 640, height: 360 }, proof: null }), sender, viewerDevice)
+  await answerNext()
+  for (const deadline = Date.now() + 3_000; started === 0 && Date.now() < deadline;) await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.deepEqual(ended, [], "the box asked meanwhile isn't taken for a new unsigned watch")
+  assert.equal(started, 1)
+  assert.deepEqual(size?.(), { width: 640, height: 360 }, "the capture takes the box asked last")
+  served.unwatched("kept")
+  raced.close()
 })

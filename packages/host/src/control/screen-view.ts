@@ -10,6 +10,7 @@ import {
   screenViewDigestParts,
   type ScreenInputEvent,
   type ScreenViewSource,
+  type ScreenViewWatch,
 } from "../contracts/screen-view.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { PreviewVideo } from "./preview-video.js"
@@ -60,6 +61,11 @@ export class ScreenViews {
   readonly #byStream = new Map<MediaStreamId, Session>()
   /** The same watches, by the session their input names. */
   readonly #bySession = new Map<string, Session>()
+  /**
+   * Watches whose signed request is still being checked, by stream: the box a viewer asks for meanwhile is kept for
+   * when it opens, and one that ends meanwhile never opens, so nothing captures for a viewer already gone.
+   */
+  readonly #checking = new Map<MediaStreamId, { box: ScreenViewWatch["box"]; ended: boolean }>()
 
   constructor(options: ScreenViewsOptions) {
     this.#options = options
@@ -109,7 +115,15 @@ export class ScreenViews {
       if (known.id !== watch.session) return end("conflict", "A stream shows one screen view")
       return this.#videos.get(sourceKey(known.source))?.watch(stream, watch.box, this.#sender(stream, sender))
     }
-    const refused = await this.#refusal(device, watch.session, watch.source, watch.proof)
+    const checking = this.#checking.get(stream)
+    if (checking) {
+      checking.box = watch.box
+      return
+    }
+    const pending = { box: watch.box, ended: false }
+    this.#checking.set(stream, pending)
+    const refused = await this.#refusal(device, watch.session, watch.source, watch.proof).finally(() => this.#checking.delete(stream))
+    if (pending.ended) return
     if (refused) {
       hostWarn("screen-view", "refused a screen view", { reason: refused })
       return end("forbidden", refused)
@@ -129,7 +143,7 @@ export class ScreenViews {
       this.#videos.set(key, video)
     }
     hostLog("screen-view", "a device watches this screen", { source: watch.source.kind, viewers: this.#byStream.size })
-    video.watch(stream, watch.box, this.#sender(stream, sender))
+    video.watch(stream, pending.box, this.#sender(stream, sender))
   }
 
   /** Why the viewing desktop may not see this screen, or nothing when it may: its signed request, as device settings check one. */
@@ -182,6 +196,8 @@ export class ScreenViews {
   }
 
   #end(stream: MediaStreamId): void {
+    const checking = this.#checking.get(stream)
+    if (checking) checking.ended = true
     const session = this.#byStream.get(stream)
     if (!session) return
     this.#videos.get(sourceKey(session.source))?.unwatched(stream)
