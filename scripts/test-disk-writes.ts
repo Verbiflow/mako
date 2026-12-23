@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { randomBytes } from "node:crypto"
 import { spawn } from "node:child_process"
-import { constants, copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -36,18 +36,6 @@ async function stretch(name: string, budgetMb: number, work: () => Promise<void>
   results.push({ stretch: name, wroteMb: megabytes(written() - before), budgetMb })
 }
 
-/** Whether a copy on this volume shares its blocks, as every Mac's does: elsewhere a view's copy is written whole. */
-function sharesBlocks(): boolean {
-  if (process.platform === "darwin") return true
-  try {
-    writeFileSync(join(root, "probe"), "probe")
-    copyFileSync(join(root, "probe"), join(root, "probe-copy"), constants.COPYFILE_FICLONE_FORCE)
-    return true
-  } catch {
-    return false
-  }
-}
-
 async function sweep(): Promise<void> {
   const db = new DatabaseSync(join(root, "records.sqlite"))
   db.exec("PRAGMA journal_mode = WAL; CREATE TABLE versions (id INTEGER PRIMARY KEY, chunks BLOB NOT NULL); CREATE TABLE chunks (hash BLOB PRIMARY KEY) WITHOUT ROWID; BEGIN")
@@ -72,7 +60,8 @@ async function view(): Promise<void> {
   const entries = Array.from({ length: 3_000 }, (_, index) => entry(index))
   const resume = (at: number) => ({ byte: 0, entry: at, seal: { identity: "", from: 0, to: 0, sha256: "" } })
   await views.write(path, { bytes: 1, mtimeMs: 1 }, { ref, entries, resume: resume(entries.length - 10) }, 50)
-  await stretch("a session of 9 MB read as it grows, 20 times", 12, async () => {
+  // Each continuation writes its own entries, on any volume: a copy of the view was 9 MB a time where it isn't a clone.
+  await stretch("a session of 9 MB read as it grows, 20 times", 6, async () => {
     for (let grown = 2; grown < 22; grown++) {
       entries.push(entry(entries.length))
       const at = entries.length - 10
@@ -115,8 +104,7 @@ function host(): Promise<{ code: number | null; output: string }> {
 try {
   const hosted = host()
   await sweep()
-  if (sharesBlocks()) await view()
-  else console.log("a growing session's view: not measured, since this volume makes no clones")
+  await view()
   await borrowing()
   const { code, output } = await hosted
   const said = /The host and its session reader wrote .*/.exec(output)?.[0]
