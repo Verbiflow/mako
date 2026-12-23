@@ -173,8 +173,12 @@ is open on it:
   when the addresses change. The tailnet route is reachable only from the
   person's tailnet, and only where its ACLs allow.
 - **Bounded.** The listener accepts up to 64 connections at once and up to
-  4 MiB per incoming message. A client too slow to follow is closed and follows
-  again.
+  4 MiB per incoming message. A client too slow to follow, with more than 8 MiB
+  waiting for it, is closed and follows again. Each `a direct connection ended`
+  line says who ended it (`by=device` with its `reason`, such as `too-slow` with
+  the `buffered` bytes, or `by=client` with the code it closed with) and how long
+  it lasted (`ageMs`), so a link dropping every few minutes can be told apart
+  from a client leaving.
 - **Compressed when offered.** The listener accepts `permessage-deflate` when a
   client offers it in its handshake, as a host's client and every browser do,
   with 8 KiB windows (about 100 KB of zlib state a connection) and messages

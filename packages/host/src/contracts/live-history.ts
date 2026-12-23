@@ -44,6 +44,12 @@ export const PROJECT_PAGE_FRAMES = 4
  */
 const LeanPage = z.literal(true)
 
+/**
+ * Why a window reads a conversation's newest page again, logged by its host and the owner (`docs/tracing.md`). Any
+ * short slug, so an owner older or newer than the window takes what it doesn't know; an older one ignores it.
+ */
+const ReadCause = z.string().regex(/^[a-z][a-z-]{0,31}$/)
+
 /** An answer asked for packed against `base`, the reader's last newest page (`transport/history-packing.ts`). */
 export const HistoryPackSchema = z.lazy(() => z.object({
   zstd: z.literal(1),
@@ -61,7 +67,7 @@ export const LiveHistoryReadSchema = z.lazy(() => z.discriminatedUnion("kind", [
     prefix: z.union([z.literal(true), z.uuid()]).optional(),
     from: LiveHistoryCursorSchema.optional(), epoch: z.string().optional(),
     ifCurrent: z.object({ token: z.string().uuid(), revision: z.number().int().nonnegative() }).optional(),
-    pack: HistoryPackSchema.optional(), lean: LeanPage.optional() }),
+    pack: HistoryPackSchema.optional(), lean: LeanPage.optional(), why: ReadCause.optional() }),
   z.object({ kind: z.literal("earlier"), passive: PassivePage.optional(), via: FinPath.optional(), token: z.string().uuid(), before: LiveHistoryCursorSchema,
     lean: LeanPage.optional() }),
   z.object({ kind: z.literal("range"), token: z.string().uuid(), from: LiveHistoryCursorSchema, to: LiveHistoryCursorSchema }),

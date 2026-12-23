@@ -504,6 +504,29 @@ console.log("PASS: conditional refresh owner/epoch and eviction fences")
 }
 
 {
+  // A background copy reading a streaming conversation at each revision keeps its own newest four views, and never
+  // pushes out the one a window reads: that window would otherwise read its whole page again.
+  const live = auditSnapshot(20)
+  live.session = { ...live.session, id: auditId(7150) }
+  live.epoch = "streaming"
+  let current = live
+  const reader = new LiveHistoryReader(undefined, undefined, undefined, (id) => id === live.session.id ? current : undefined)
+  const shown = reader.capture(current).history!.token
+  for (let revision = 1; revision <= 12; revision++) {
+    const blocks = current.blocks.slice()
+    blocks[blocks.length - 1] = { type: "text", id: "streamed", text: `streamed ${revision}` }
+    current = { ...current, revision: current.revision + 1, blocks }
+    reader.capture(current, undefined, undefined, true)
+    await tick()
+  }
+  const revisions = reader.viewsOf(live.session.id).map((view) => view.revision)
+  assert.deepEqual(revisions.toSorted((a, b) => a - b), [live.revision, ...[3, 2, 1, 0].map((back) => current.revision - back)], "the window's view and the copy's newest four")
+  const detail = await reader.read(live.session.id, { kind: "detail", token: shown, at: { kind: "live", index: 0 } }, async () => current)
+  assert.ok(detail, "the window still reads from the view it holds")
+  console.log("PASS: a copy reading each revision keeps four views of its own and leaves the window's alone")
+}
+
+{
   // Memory stays bounded: views added past VIEW_BYTES go, least recently used first, once the capture that took the
   // total over has gone out, without waiting for a read or the timer.
   const heavy = (n: number): LiveSnapshot => {

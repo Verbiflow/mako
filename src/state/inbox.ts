@@ -441,7 +441,7 @@ export function useInboxRosters(): void {
     for (const key of pending ? pending.split("\n") : []) {
       if (rostersAsked.has(key)) continue
       rostersAsked.add(key)
-      void hydrateLive(key, true)
+      void hydrateLive(key, true, false, false, "inbox")
     }
   }, [pending])
 }

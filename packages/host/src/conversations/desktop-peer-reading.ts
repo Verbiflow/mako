@@ -29,6 +29,7 @@ interface DesktopOptions {
   roster: NonNullable<PeerReadingOptions["roster"]>
   released(id: string, resumed: boolean): void
   accessChanged(id: string, refusal: PeerRefusal | null): void
+  busyRefreshMs?: PeerReadingOptions["busyRefreshMs"]
 }
 
 type Viewers = Map<string, "offline" | "recovering" | "preview">
@@ -69,6 +70,7 @@ export class DesktopPeerReading {
       enrollment: () => this.#enrollment,
       authorized: key => this.authorized(key),
       roster: options.roster,
+      ...options.busyRefreshMs !== undefined && { busyRefreshMs: options.busyRefreshMs },
       accessChanged: (key, refusal) => {
         const row = this.current(key.conversation)
         if (refusal) this.#closeViews(key.conversation)

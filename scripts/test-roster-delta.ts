@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import { randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { request } from "node:http"
+import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { COMPACT_LIVE_FORM, ROSTER_LIVE_FORM, WHOLE_LIVE_FORM, saidLiveForm, saidWindowForm } from "@mako/protocol/live-form"
 import { applyRosterPatch, compactLiveBatch, expandLiveBatch, rosteredLiveBatch, type CompactLiveBatch, type LiveBatch } from "@mako/host/contracts/live-conversations"
@@ -66,8 +67,9 @@ function contract(): void {
 
 /** Real conversations and socket transport in a scratch root; only scripted drivers, no native harness or live host. */
 async function traffic(): Promise<void> {
-  const root = mkdtempSync("/tmp/mako-roster-wire-")
-  const socket = join(root, "host.sock")
+  const root = mkdtempSync(join(tmpdir(), "mako-roster-wire-"))
+  // Windows listens on a named pipe, never a path in a folder.
+  const socket = process.platform === "win32" ? `\\\\.\\pipe\\mako-roster-wire-${randomUUID()}` : join(root, "host.sock")
   const server = await startWebHost(socket, async () => undefined, async () => new Response("fixture"))
   const world = new AgentsWorld({ root: join(root, "world"), events: (event) => server.event(event), script: () => "ok" })
   const windows = [rosterWindow(), rosterWindow()]

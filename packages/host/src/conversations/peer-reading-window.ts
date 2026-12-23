@@ -37,6 +37,13 @@ function due(row: PeerReadingRow): number {
 
 const ROWS = 8192
 const REFRESH_MS = 10_000
+/**
+ * A Session at work changes its head with each update, and each read of it again parsed and stored a page of 130–200 KB:
+ * on one desktop, 943 pages and 151 MB in half an hour, its heap swinging 530 to 1,271 MB. Its head goes again a minute
+ * after the last while it works, and within `REFRESH_MS` once its turn ends, so the copy is whole when it's quiet.
+ */
+const BUSY_REFRESH_MS = 60_000
+
 const PAGE_INTERVAL = 250
 const ROTATION = 32
 // A fresh view after expiry gets up to one second of service at the
@@ -65,6 +72,8 @@ export interface PeerReadingOptions {
   accessChanged?(key: PeerReadingKey, refusal: PeerRefusal | null): void
   /** Only a complete, current owner answer can replace the index's same-device Fin routes. */
   roster?(key: PeerReadingKey, locations: readonly PeerLocation[], stamp: Stamp): void
+  /** How long a busy Session's next head waits after its last: `BUSY_REFRESH_MS` unless given. */
+  busyRefreshMs?: number
 }
 
 type PrefixProof = NonNullable<LiveHistoryChunk["prefix"]> & { displaced?: number; resident?: LiveHistoryChunk["resident"] }
@@ -786,7 +795,7 @@ export class PeerReadingWindow {
         // A stream frame can queue a head while the same pinned earlier
         // turn is waiting. The head wins as soon as it can actually run.
         if (this.#heads.has(job)) {
-          const ready = (job.started ?? -Infinity) + REFRESH_MS
+          const ready = (job.started ?? -Infinity) + this.#refreshAfter(job.row)
           if (head && ready > now) {
             this.#schedule(ready)
             continue
@@ -865,6 +874,11 @@ export class PeerReadingWindow {
         return
       }
     }
+  }
+
+  /** How long after its last head a Thread's next one goes out. */
+  #refreshAfter(row: PeerReadingRow): number {
+    return row.busy && !row.rosterOnly ? this.#options.busyRefreshMs ?? BUSY_REFRESH_MS : REFRESH_MS
   }
 
   #charge(weight: number, cost: number): void {
