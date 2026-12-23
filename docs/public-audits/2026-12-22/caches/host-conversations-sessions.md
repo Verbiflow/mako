@@ -30,7 +30,7 @@ Hit rates are measured where the row says how. "Not measured" means no counter e
 | Prompt indexes | `conversations/prompt-index.ts` | Each conversation's prompts, live and native earlier | Conversation | Per conversation held | With the reader | Snapshot revision | Not measured | Per host | OK |
 | History tool: records read whole | `conversations/thread-history.ts` `opened` | Whole native sessions | Path + catalog row stamp | 4 sessions, 256M characters, none over 64M | LRU; idle 3 min (this pass) | Row stamp moved: read again | `test-history-opened-idle.ts`: calls 100 ms apart share one read | A cold row is never served from it | Fixed (idle expiry) |
 | History tool: turn indexes | same, `indexes` | Turn-opener counts per 200-entry chunk | Record path + view identity | 64 records (`RECORD_INDEXES`), numbers only | LRU | An append extends; a rewrite counts again | Not measured; numbers only | | OK |
-| Session views on disk | `packages/sessions/src/view-cache.ts` `ViewCache` | Decoded sessions, one SQLite file each (`~/.mako/views`) | sha256 of the record path; stamp (bytes, mtime, revision) and decoder build checked | 512 MiB | Least recently used by file mtime (touched on each read) | Stamp or translator build differs: decoded again; `continued` extends a grown record | On one Mac: 152 views, 512 MiB, at its budget. The largest is 127 MB, one quarter of the budget; its whole decode took 10.1 s. A record that grows is continued (564 times for one) | Writes are serialized per process; publish by rename; Windows readers read a hard-linked snapshot. `continued` cloned the file: copy-on-write on APFS, Btrfs and XFS, **a full copy on NTFS and ext4** (measured: 126 MB a continuation on both) | Fixed temporaries. **Fixed** since: a continuation writes its own entries into a file of its own beside the earlier ones' (`ViewMeta.parts`), 126 MB → 0.08 MB a continuation on NTFS and ext4. Open: one view taking a quarter of the budget |
+| Session views on disk | `packages/sessions/src/view-cache.ts` `ViewCache` | Decoded sessions, one SQLite file each (`~/.mako/views`) | sha256 of the record path; stamp (bytes, mtime, revision) and decoder build checked | 512 MiB | Least recently used by file mtime (touched on each read) | Stamp or translator build differs: decoded again; `continued` extends a grown record | On one Mac: 152 views, 512 MiB, at its budget. The largest is 127 MB, one quarter of the budget; its whole decode took 10.1 s. A record that grows is continued (564 times for one) | Writes are serialized per process; publish by rename; Windows readers read a hard-linked snapshot. `continued` cloned the file: copy-on-write on APFS, Btrfs and XFS, **a full copy on NTFS and ext4** (measured: 126 MB a continuation on both) | Fixed temporaries. **Fixed** since: a continuation writes its own entries into a file of its own beside the earlier ones' (`ViewMeta.parts`), 126 MB → 0.08 MB a continuation on NTFS and ext4. The view a quarter of the budget: below |
 | Session views held open | same, `open` | Open readers | Path + inode | 8 (`OPEN_VIEWS`) | LRU | Replaced file: new inode | Not measured | | OK |
 | Session views in memory | same, `memory`; `catalog.ts` `memoryViews` | Fast-decoding sessions (< 10 ms), and every view of a catalog that writes none | Path | 192 MiB and 16 views (`MEMORY_VIEW_BYTES`, `MEMORY_VIEWS`) | LRU | Same stamp check | Not measured | Weighed by compressed bytes; a whole view by characters × 2 | OK |
 | Decodes in flight | `catalog.ts` `decoding` | Shared decode promise | Path + stamp | In flight only | On settle | | Two asks share one decode | | OK |
@@ -53,6 +53,28 @@ Hit rates are measured where the row says how. "Not measured" means no counter e
   freshness wants: another device may have written meanwhile. `AwakeClock` is for limits on work.
 - **No class- or module-level Map or Set in `packages/host/src`, `packages/sessions/src`, `packages/protocol/src` or
   `packages/git/src` only grows**: a static check of `.set`/`.add` with no delete, clear or size bound found none.
+
+## The view a quarter of the budget
+
+On one Mac, the largest of 159 views (536 MB in all) was 133 MB: a Codex conversation of three months, decoded with
+the 12 earlier rollouts it continues, into 38,582 entries and 259 million characters. It took 10.1 s to decode.
+
+- **Why it's that large**: shell commands' output, kept whole. 24,838 `exec_command` entries hold 207 million of the
+  characters, many near Codex's own 1 MiB cap on an output. Tool rows are 92 MB of zstd bodies and 16 MB of brief
+  forms (the head a page shows). Text, thinking and the person's messages are 3 MB. Few outputs repeat: identical
+  ones are 1.1 MB.
+- **Paged already**: a page reads 200 rows' brief forms and an entry its own row, so no read costs the view's size.
+  The one cost that grew with it, the copy each continuation made, now writes only what changed.
+- **Worth its share**: it saves 76 ms of decoding per MB it weighs, against a median of 31 for the 159 views and 1.3
+  for the cheapest. An eviction by size would drop the one view that is slowest to make again; evicting by decode
+  time saved per byte, then by age, would keep it and drop the views that are cheap to decode again first.
+- **What would shrink it, measured on its rows**: compressing each row at zstd level 19 instead of 3 saves 8%.
+  Compressing 1 MiB runs of rows together saves 21% but loses reading a row on its own. Briefs of rows whose
+  compressed body is under 16 KB are 16.0 of the 16.3 MB: trimming those bodies as a page reads them would save
+  12% of the file, for a decompression of each such row a page shows.
+
+Not changed: splitting or paging it further buys no read, and the decode-cost eviction and the dropped small briefs
+are trade-offs of their own, left for whoever owns the view cache's budget.
 
 ## Not verified
 
