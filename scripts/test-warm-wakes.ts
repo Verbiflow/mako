@@ -1053,21 +1053,19 @@ async function idleRaces(): Promise<void> {
   const starts: { id: string; resume?: string }[] = []
   const link = await createFakeGateway().connectRuntime()
   const direct = new DirectWatchers<string>("d-" + randomUUID(), () => {}, () => 1)
-  const publisher = new SessionPublisher({ rows: () => [], watchChanged: key => live.idleChanged(key) })
+  const publisher = new SessionPublisher({ rows: () => [] })
   publisher.linked({ link, served: { version: 28, live: () => true, sessions: () => true, ephemeral: () => true } })
   publisher.direct(direct)
   let busy = false
   let limit = 2
   let reads = 0
   let checkpoint: Promise<string | undefined> | undefined
-  let onFlush: (() => void) | undefined
   let turns = 0
   const driver = restingDriver(() => live, folder, closed, starts)
   const prompt = driver.prompt
   driver.prompt = (...args) => { turns++; return prompt(...args) }
   const live = new LiveConversations({
-    appPath: folder, root: join(folder, "journals"), driver: () => driver, history: async () => null, emit: () => onFlush?.(),
-    watchedElsewhere: key => publisher.watching(key),
+    appPath: folder, root: join(folder, "journals"), driver: () => driver, history: async () => null, emit: () => {},
     workspaceBusy: () => busy, warmLimit: () => limit,
     checkpoint: async () => { reads++; return checkpoint ?? "current" },
     resumeVerdict: async () => ({ kind: "resumable", record: "same" }),
@@ -1089,26 +1087,20 @@ async function idleRaces(): Promise<void> {
   }
   try {
     await seeded(live, folder, id)
-    await race(() => publisher.watch(link, [id]))
-    publisher.watch(link, [])
-    onFlush = () => publisher.watch(link, [id])
-    checkpoint = Promise.resolve("on flush")
-    assert.equal(live.hibernateIfIdle(id), true)
-    await new Promise<void>(resolve => setImmediate(resolve))
-    onFlush = undefined
-    assert.equal(publisher.watching(id), true)
-    assert.deepEqual(closed, [], "the checkpoint notification itself brought a reader")
-    publisher.report(undefined)
-    assert.equal(live.warmProviders(), 1, "a lost link holds no stale reader")
+    // Another device following its stream holds nothing: a window that shows it focused says so itself, wherever it
+    // runs (the `watched` lease), and one that writes to it wakes it ahead. A desk left open elsewhere once kept an
+    // Apex's CLI, and a finished Fin's, up for hours.
+    publisher.watch(link, [id])
+    direct.watch(id, "peer", 0)
+    assert.equal(live.warmProviders(), 1, "a gateway subscription and a direct reader leave it warm, counted in the pool")
+    assert.equal(live.residency().entries.find(entry => entry.conversationId === id)?.hold, "idle")
     checkpoint = Promise.resolve(undefined)
     assert.equal(live.hibernateIfIdle(id), true)
     await new Promise<void>(resolve => setImmediate(resolve))
     assert.deepEqual(closed, [], "without a checkpoint nothing closes")
     checkpoint = undefined
-    await race(() => { direct.watch(id, "peer", 0) })
     direct.unwatch(id, "peer")
-    assert.equal(direct.watches(id), true, "the replay tail remains")
-    assert.equal(live.warmProviders(), 1, "a replay tail alone holds no provider")
+    publisher.watch(link, [])
     publisher.direct(undefined)
     await race(() => { busy = true })
     busy = false
@@ -1144,10 +1136,76 @@ async function idleRaces(): Promise<void> {
     await until("the next message", () => live.snapshot(id)?.requests.at(-1)?.status === "completed")
     assert.deepEqual(starts.map(start => start.resume), [undefined, id])
     assert.equal(turns, 3, "each message reached the same native session once")
-    console.log(`idle races: 6 mid-read holds, reentrant attach, missing checkpoint, draft release in ${(released - release).toFixed(2)} ms including submit, 100 empty pressure events with 0 checkpoint reads, 1 shared resume and turn in ${(performance.now() - wake).toFixed(2)} ms (fixture driver)`)
+    console.log(`idle races: 4 mid-read holds, readers elsewhere holding nothing, missing checkpoint, draft release in ${(released - release).toFixed(2)} ms including submit, 100 empty pressure events with 0 checkpoint reads, 1 shared resume and turn in ${(performance.now() - wake).toFixed(2)} ms (fixture driver)`)
   } finally {
     publisher.close()
     direct.close()
+    await live.stop()
+  }
+}
+
+// ── What rests lets its process go, and what works never does, looked at again each idle window. On one Mac a CLI that
+// failed out of its turn (its account signed out) was read as a turn for a day, and a draft whose window was cleared
+// under a hold that ended unheard sat "composing" with no timer: each held 170 MB for nothing.
+async function restingHoldsLetGo(): Promise<void> {
+  const idleMs = 100
+  const folder = mkdtempSync(join(root, "resting-"))
+  const closed: string[] = []
+  const starts: { id: string; resume?: string }[] = []
+  let busy = new Set<string>()
+  let live: LiveConversations
+  const driver = restingDriver(() => live, folder, closed, starts)
+  live = new LiveConversations({
+    appPath: folder, root: join(folder, "journals"), driver: () => driver, history: async () => null, emit: () => {},
+    providerIdleMs: idleMs, providerWarmLimit: 8,
+    workspaceBusy: (id) => busy.has(id),
+    resumeVerdict: async () => ({ kind: "resumable", record: "same" }),
+  })
+  const connection = (id: string) => live.snapshot(id)?.session.connection
+  const session = (id: string) => live.snapshot(id)!.session
+  const [failed, unheard, asked, background, running] = Array.from({ length: 5 }, () => randomUUID())
+  try {
+    // Each is held as its seed turn ends, inside its first window.
+    // Never: an open question, background work, a turn that runs. Held through many windows and their rechecks.
+    await seeded(live, folder, asked)
+    const observationId = randomUUID()
+    live.observe({ type: "live-permission", request: { id: "ask", observationId, sessionId: asked, title: "Run it?", options: [{ optionId: "allow", name: "Allow", kind: "allow_once" }] } })
+    await seeded(live, folder, background)
+    live.observe({ type: "live-session", session: { ...session(background), backgroundTasks: 1 } })
+    await seeded(live, folder, running)
+    live.observe({ type: "live-session", session: { ...session(running), status: "running" } })
+    // Rests: a session that failed out of its turn, and one whose hold ends without word of it.
+    await seeded(live, folder, failed)
+    live.observe({ type: "live-session", session: { ...session(failed), status: "failed", error: "Signed out" } })
+    await seeded(live, folder, unheard)
+    busy = new Set([unheard])
+    assert.equal(live.prewarm(unheard), "kept-warm", "the person writes to it while its checkout is busy")
+    assert.equal(live.residency().entries.find(entry => entry.conversationId === unheard)?.hold, "composing")
+    busy = new Set()
+    await until("the failed one and the unheard hold's to hibernate", () => connection(failed) === "hibernated" && connection(unheard) === "hibernated", idleMs * 100)
+    assert.deepEqual(new Set(closed), new Set([failed, unheard]))
+    assert.equal(session(failed).status, "failed", "a failed one keeps its failure to show")
+    assert.equal(session(failed).error, "Signed out")
+    await pause(idleMs * 8)
+    for (const id of [asked, background, running]) assert.equal(connection(id), "connected", "an open question, background work and a running turn are never let go")
+    const holds = Object.fromEntries(live.residency().entries.map(entry => [entry.conversationId, entry.hold]))
+    assert.deepEqual([holds[asked], holds[background], holds[running]], ["waiting-on-person", "background-tasks", "turn"])
+    assert.equal(closed.length, 2)
+
+    // Each lets go once its work ends.
+    live.observe({ type: "live-permission-ended", id: asked, requestId: "ask", observationId, source: "native-resolution" })
+    live.observe({ type: "live-session", session: { ...session(background), backgroundTasks: 0 } })
+    live.observe({ type: "live-session", session: { ...session(running), status: "ready" } })
+    await until("each to hibernate once its work ended", () => [asked, background, running].every(id => connection(id) === "hibernated"), idleMs * 100)
+
+    // The failed one's next message wakes its own native session.
+    const request = randomUUID()
+    live.submit(failed, request, "again")
+    await until("the failed one's message", () => live.snapshot(failed)?.requests.some(asked => asked.id === request && asked.status === "completed") === true)
+    assert.equal(starts.filter(start => start.id === failed).at(-1)?.resume, failed, "it resumes its own native session")
+    assert.equal(session(failed).status, "ready")
+    console.log("resting: a failed session and a hold that ended unheard let go within two windows; an open question, background work and a turn held through eight")
+  } finally {
     await live.stop()
   }
 }
@@ -1178,6 +1236,7 @@ async function readOnlyLedger(): Promise<void> {
 try {
   await idleRaces()
   await readOnlyLedger()
+  await restingHoldsLetGo()
   await readersAndQuestions()
   await apexRestsWhileItsFinWorks()
   ruleTable()
