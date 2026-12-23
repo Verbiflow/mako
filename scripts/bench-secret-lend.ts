@@ -8,6 +8,7 @@ import { z } from "zod"
 import { step, type BrokerState } from "@mako/protocol/borrow"
 import { aesSealer, fileSecrets, type Secrets } from "@mako/host/base/secrets"
 import { GrantedSecrets } from "@mako/host/base/secret-grants"
+import { secretBorrowingFolder } from "@mako/host/base/host-secrets"
 
 /**
  * What one launch's lend of a saved key costs (`GrantedSecrets.lend`), p50 wall and CPU over `--lends`, beside as many
@@ -26,9 +27,12 @@ const lends = Counts.parse([options.lends])[0]! || 1
 
 const p50 = (values: number[]) => [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)]!
 
-/** The lending store and the broker beside it over the device's shared folder, as a host opens them. */
+/**
+ * The lending store as a host opens it, in the saved keys' own folder, and a broker beside it over the device's shared
+ * folder, as an older build lends there.
+ */
 function opened(home: string, store: Secrets): { lending: GrantedSecrets; beside: GrantedSecrets } {
-  return { lending: new GrantedSecrets(store, join(home, "borrowing")), beside: new GrantedSecrets(store, join(home, "borrowing")) }
+  return { lending: new GrantedSecrets(store, secretBorrowingFolder(home), {}, join(home, "borrowing")), beside: new GrantedSecrets(store, join(home, "borrowing")) }
 }
 
 for (const count of others) {
@@ -58,7 +62,7 @@ for (const count of others) {
       stepped.push(performance.now() - started)
     }
     console.log(`${count} other leases, ${own} own: lend p50 ${p50(wall).toFixed(2)} ms wall, ${p50(cpu).toFixed(2)} ms CPU; step p50 ${p50(stepped).toFixed(3)} ms over ${Object.keys(state.leases).length} leases`)
-    await Promise.all([lending.broker.close(), beside.broker.close()])
+    await Promise.all([lending.close(), beside.close()])
   } finally {
     await rm(home, { recursive: true, force: true })
   }

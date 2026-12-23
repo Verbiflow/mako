@@ -85,6 +85,14 @@ export function secretKeyFile(userRoot: string, { env, cloudMachine }: { env: No
  * when the desktop changes. On attach it can use its own existing item.
  * First use, migration and recovery still go through the desktop.
  */
+/**
+ * Where the saved keys' borrowing state and lease log are kept: a folder of their own, beside the device's shared
+ * `borrowing` folder they were kept in until the worktrees' carried files made a lend there cost tens of milliseconds.
+ */
+export function secretBorrowingFolder(userRoot: string): string {
+  return join(userRoot, "secret-borrowing")
+}
+
 export function openHostSecrets({ userRoot, wrapping, safeStorage, legacy, handoverUntil = 0, keyFile }: HostSecretsInput): HostSecrets {
   const path = dataKeyPath(userRoot)
   const wrapped = wrappedKey(path, { wrapping, safeStorage, migrate: false })
@@ -149,7 +157,7 @@ export function openHostSecrets({ userRoot, wrapping, safeStorage, legacy, hando
     secrets: new GrantedSecrets(adoptingLegacy(fileSecrets(join(userRoot, "secrets"), aesSealer(key)), {
       encryption: safeStorage,
       ...legacyFiles(legacy),
-    }), join(userRoot, "borrowing")),
+    }), secretBorrowingFolder(userRoot), {}, join(userRoot, "borrowing")),
     handover: {
       async wanted() {
         if (!own && !received) {
@@ -245,7 +253,7 @@ export function hostSecretStore({ userRoot, appName }: Pick<HostEnvironment, "us
       const { secrets } = host()
       return secrets instanceof GrantedSecrets ? secrets.version(kind, name) : undefined
     },
-    close: async () => { if (opened?.secrets instanceof GrantedSecrets) await opened.secrets.broker.close() },
+    close: async () => { if (opened?.secrets instanceof GrantedSecrets) await opened.secrets.close() },
     adoptLegacy: (files) => {
       legacy.push(files)
     },
