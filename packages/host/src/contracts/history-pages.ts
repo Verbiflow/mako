@@ -256,14 +256,36 @@ function shownRequest(request: ShownRequest): ShownRequest {
 }
 
 /**
+ * Where in each list of requests a window reads one other than as it's kept (`shownRequest`), found once for the list:
+ * a long Thread's 4,047 requests, 3 of them shown otherwise, were looked through and copied into a new list on each
+ * read, 2 ms of a streaming conversation's every read. Paging puts a request where it was, its manifests and
+ * attachments unchanged, so where a list's are stays true.
+ */
+const shownAt = new WeakMap<ShownRequest[], number[]>()
+
+function shownRequests(requests: ShownRequest[]): ShownRequest[] {
+  let at = shownAt.get(requests)
+  if (!at) {
+    at = []
+    for (let index = 0; index < requests.length; index++) {
+      const request = requests[index]!
+      if (request.context?.some((manifest) => manifest.resources) || savedAttachments(request)) at.push(index)
+    }
+    shownAt.set(requests, at)
+  }
+  if (!at.length) return requests
+  const shown = requests.slice()
+  for (const index of at) shown[index] = shownRequest(requests[index]!)
+  return shown
+}
+
+/**
  * What a window reads of a snapshot's requests and control: each the same object unless a manifest in it named its
  * resources (`shownManifest`) or a completed request held its attachments' bytes (`savedAttachments`). A 122 MB Fin's
  * first read was 10 MB, 4.7 MB of it its transfers' and merges' manifests.
  */
 function shownSnapshot(snapshot: LiveSnapshot): LiveSnapshot {
-  const requests = snapshot.requests.some((request) => request.context?.some((manifest) => manifest.resources) || savedAttachments(request))
-    ? snapshot.requests.map(shownRequest)
-    : snapshot.requests
+  const requests = shownRequests(snapshot.requests)
   const control = snapshot.control
   const named = control && (control.merges.some((merge) => merge.manifest.resources) ||
     control.transfers.some((transfer) => transfer.state.kind === "accepted" && transfer.state.manifest.resources))
