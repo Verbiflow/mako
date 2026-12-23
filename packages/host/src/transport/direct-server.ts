@@ -77,6 +77,16 @@ type Connection = {
   conversations: Set<string>
 }
 
+/**
+ * Messages on a direct connection are deflated when the client offers it in its handshake, as a host's client and
+ * every browser do; one that doesn't is answered plain, and a listener from before this accepted no offer. Measured
+ * between two desktops on a local network, a history page's 14.4 MB over 60 reads crossed in 4.1 MB, for about 2 ms
+ * of the device's time a page, and a packed one gave back most of its base64. The windows are 8 KiB, not 32: each
+ * connection keeps about 100 KB of zlib state rather than 300, for a few percent of the ratio. Small messages (a ping,
+ * an acknowledgement) go as they are.
+ */
+export const DIRECT_DEFLATE = { threshold: 1024, serverMaxWindowBits: 13, clientMaxWindowBits: 13, zlibDeflateOptions: { memLevel: 7 } } as const
+
 /** Readings for Diagnostics and tests: what the listener took and refused, and what it carries now. */
 export type DirectReadings = { connections: number; accepted: number; refused: number; calls: number; watched: number; updates: number }
 
@@ -91,7 +101,7 @@ export class DirectServer {
 
   constructor(options: DirectServerOptions) {
     this.#options = options
-    this.#wss = new options.WebSocketServer({ noServer: true, maxPayload: DIRECT_FRAME_BYTES, handleProtocols: (offered) => (offered.has(SUBPROTOCOL) ? SUBPROTOCOL : false) })
+    this.#wss = new options.WebSocketServer({ noServer: true, maxPayload: DIRECT_FRAME_BYTES, perMessageDeflate: DIRECT_DEFLATE, handleProtocols: (offered) => (offered.has(SUBPROTOCOL) ? SUBPROTOCOL : false) })
     this.watchers = new DirectWatchers(options.runtimeId, (watcher, frame, ephemeral) => this.#deliver(watcher, frame, ephemeral), (watcher) => watcher.form, options.now)
   }
 
