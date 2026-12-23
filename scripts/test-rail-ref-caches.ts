@@ -61,7 +61,7 @@ function world(seed: number) {
     cwd: "/Users/someone/code/p",
     title: `Thread ${n}`,
     updatedAt: new Date(Date.UTC(2026, 11, 1, 0, 0, n)).toISOString(),
-    ...(r.chance(0.85) && { nativeId: `n-${seed}-${r.chance(0.1) ? 0 : n}` }),
+    nativeId: `n-${seed}-${r.chance(0.1) ? 0 : n}`,
     ...(r.chance(0.15) && { identity: `id-${seed}-${n}` }),
     ...(r.chance(0.7) && { sessionId: `s-${seed}-${n}` }),
     ...(r.chance(0.7) && { threadId: `t-${seed}-${n}` }),

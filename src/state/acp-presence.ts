@@ -302,10 +302,11 @@ export function readsThreadRefs(
  * What the rail keys each catalog row by, made once per row: it reads every row again on each change, and a row
  * that hasn't changed is the same object.
  */
-const sessionKeys = new WeakMap<object, string>()
-const identityKeys = new WeakMap<object, string>()
+type KeyedRow = { path: string; harness?: string; nativeId?: string; identity?: string }
+const sessionKeys = new WeakMap<KeyedRow, string>()
+const identityKeys = new WeakMap<KeyedRow, string>()
 
-function refKey(keys: WeakMap<object, string>, ref: object, make: () => string): string {
+function refKey(keys: WeakMap<KeyedRow, string>, ref: KeyedRow, make: () => string): string {
   let key = keys.get(ref)
   if (key === undefined) {
     key = make()
@@ -315,7 +316,7 @@ function refKey(keys: WeakMap<object, string>, ref: object, make: () => string):
 }
 
 /** A row under its conversation's title, the same object while the row and the title are. */
-const retitled = new WeakMap<object, { title: string; ref: object }>()
+const retitled = new WeakMap<KeyedRow, { title: string; ref: KeyedRow }>()
 
 /** Preserve native references while choosing one row for an app-owned conversation. */
 export function canonicalThreadRefs<T extends { path: string; harness?: string; nativeId?: string; identity?: string; title?: string; threadId?: string; sessionId?: string }>(
@@ -377,6 +378,7 @@ export function canonicalThreadRefs<T extends { path: string; harness?: string; 
     }
     const held = retitled.get(ref)
     if (held?.title === title) {
+      // SAFETY: an entry's ref is `{ ...key, title }` for the key it's held by, so it's a T whenever its key is.
       listed.push(held.ref as T)
       continue
     }

@@ -48,7 +48,7 @@ type Change = { kind: "ref"; ref: ThreadRef } | { kind: "removed"; path: string 
  * A world's catalog and the changes the host sends after it, its paths and native ids under `root`: what the window
  * learns of a native id stays learned, so two plays never share one.
  */
-function world(seed: number, root: string): { list: ThreadRef[]; changes: Change[] } {
+function world(seed: number, root: string) {
   const r = random(seed)
   const count = r.chance(0.5) ? 40 + r.int(80) : THREAD_LIST_CAP - 30 + r.int(90)
   const row = (n: number, extra: Partial<ThreadRef> = {}): ThreadRef => ({
@@ -87,8 +87,8 @@ function world(seed: number, root: string): { list: ThreadRef[]; changes: Change
     else if (roll < 0.76) ref = { ...some, nativeId: `${root}:n-moved-${step}` }
     else if (roll < 0.79) ref = { ...some, title: `Renamed ${step}` }
     else if (roll < 0.83) ref = { ...some, active: r.chance(0.5) }
-    else if (roll < 0.86) ref = { ...some, parent: { nativeId: "n-0" } } as ThreadRef
-    else if (roll < 0.88) ref = { ...some, nativeAgent: { kind: "internal-review" } } as ThreadRef
+    else if (roll < 0.86) ref = { ...some, parent: { thread: "thread-0", session: "session-0" } }
+    else if (roll < 0.88) ref = { ...some, nativeAgent: { kind: "internal-review" } }
     else if (roll < 0.91) ref = { ...some, path: `${root}/moved-${step}.jsonl`, updatedAt: at((clock += 1)) }
     else if (roll < 0.95) {
       changes.push({ kind: "removed", path: some.path })
@@ -101,7 +101,8 @@ function world(seed: number, root: string): { list: ThreadRef[]; changes: Change
   return { list, changes }
 }
 
-const strip = (root: string, value: unknown) => JSON.stringify(value).replaceAll(root, "<root>")
+/** What the window holds after a change, with its world's root named alike in either play. */
+const strip = (root: string, held: { threads: readonly ThreadRef[]; seen: string[] }) => JSON.stringify(held).replaceAll(root, "<root>")
 
 /** The window's list and what it has seen moving after each change, as the desk plays them or each by the full pass. */
 function play(seed: number, root: string, fullPass: boolean) {
