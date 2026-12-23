@@ -11,7 +11,10 @@ them), an optional gate (a command whose exit 1 skips and whose JSON `key` dedup
 Definitions are the project's `.mako/automations.json` (the reader takes the first shape too and keeps what it can't
 read word for word); on/off is the account's, one for every device ("One switch for every device" below); next runs,
 run records, approvals, agents' proposals and this device's copy of the switch are the host's, in
-`<dataRoot>/automations/state.json` (`AutomationStore`), keyed by project and id. `Automations`
+`<dataRoot>/automations/state.json` (`AutomationStore`), keyed by project and id, each automation's run records in a
+file of their own beside it (`runs/<hash of project and id>.json`, `runsFileName`): a run rewrites its automation's
+hundred records, not every automation's (a state of 54 automations' full history was 6 MB, written four times a run).
+A `state.json` an older build wrote keeps its runs inline; they're read from there and move out with the next write. `Automations`
 (`workspaces/automations.ts`) serves every project a window has open and every one with an automation on, ticked by
 `AutomationScheduler` (`HostJobs` here, the cloud account's Durable Object later). A run is recorded before its
 Thread starts, under `automation:<id>:<occurrence>` (a schedule's occurrence is `scheduleOccurrence(slot)`).
@@ -60,8 +63,8 @@ recorded approved with a note, its ask cleared and its agent told it's on, nothi
 it finds so as it starts. An id that leaves its file keeps nothing. A proposal is approved only from its card in Automations or the Inbox (`decide`): its ask, wherever it's
 drawn (its Thread, a Fin's row, a phone), only declines and points there, and an allow sent through it is refused.
 A run's agent reads an event's words, a commit's subject and the gate's output only fenced as untrusted after the
-brief. A cloud machine's report of a decision is never one: the Mac decides. The state file is read record by record,
-a bad one passed over and the file copied aside first.
+brief. A cloud machine's report of a decision is never one: the Mac decides. The state file and each runs file are read
+record by record, a bad one passed over and its file copied aside first.
 `npm run test:automations` holds all of it.
 
 A definition reads as a filled-in form wherever it's shown, never as code (`AutomationFormView`,

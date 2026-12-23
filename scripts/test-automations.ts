@@ -14,7 +14,7 @@ import { PROPOSAL_TTL_MS } from "@mako/host/contracts/config-proposals"
 import { USER_AUTOMATIONS, AutomationDefinitionSchema, automationClientKey, automationDiff, automationFingerprint, branchFor, isApproved, scheduleOccurrence, type AutomationDefinitionInput, type AutomationRun } from "@mako/host/contracts/automations"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import { parseAutomationFile } from "@mako/host/workspaces/automation-file"
-import { AutomationStore } from "@mako/host/workspaces/automation-store"
+import { AutomationStore, automationRunConversations, runsFileName } from "@mako/host/workspaces/automation-store"
 import { Automations, automationUuid, AutomationNotStartedError, gateContext, type AutomationClaims, type AutomationLaunch, type AutomationThreadReading, type GateOutcome } from "@mako/host/workspaces/automations"
 import { reserveStanding, standingTarget } from "@mako/host/workspaces/automation-start"
 
@@ -267,6 +267,45 @@ await test("persistence across a host restart: on, next run and run records", as
   assert.equal(iso(view?.local.nextRunAt), "2026-11-20T03:00:00.000Z", "its next run kept")
   assert.deepEqual(statuses(second, folder, "nightly"), ["fired"], "its run kept")
   assert.equal(view?.standing, "running")
+})
+
+await test("each automation's runs are a file of their own: a run writes its own, and an older state file's inline runs move out", async () => {
+  const folder = await project([
+    { id: "a", name: "A", prompt: brief, triggers: [{ kind: "manual" }] },
+    { id: "b", name: "B", prompt: brief, triggers: [{ kind: "manual" }] },
+  ])
+  const state = join(scratch, "runs-files-state")
+  const world = makeWorld(state, [folder])
+  await turnOn(world, folder, "a")
+  await turnOn(world, folder, "b")
+  const first = await byHand(world, folder, "a", "a1")
+  assert.ok("run" in first)
+  await byHand(world, folder, "b", "b1")
+  const aFile = join(state, "runs", runsFileName(folder, "a"))
+  const bFile = join(state, "runs", runsFileName(folder, "b"))
+  const bBefore = await readFile(bFile, "utf8")
+  const kept = JSON.parse(await readFile(join(state, "state.json"), "utf8"))
+  assert.equal(kept.projects[folder].automations.a.runs, undefined, "state.json holds no runs")
+  assert.equal(JSON.parse(await readFile(aFile, "utf8")).runs.length, 1)
+  await end(world, first.run, "done")
+  assert.equal(JSON.parse(await readFile(aFile, "utf8")).runs[0].status, "completed", "a's run file has its end")
+  assert.equal(await readFile(bFile, "utf8"), bBefore, "b's file isn't written for a's run")
+  assert.ok((await automationRunConversations(state)).has(first.run.thread!.conversation), "a gate's reader finds run Threads in the run files")
+  // A state file an older build wrote, its runs inline: read as they were, moved out with the next write.
+  const older = join(scratch, "runs-inline-state")
+  await mkdir(older, { recursive: true })
+  const inline = { ...kept, projects: { [folder]: { automations: { ...kept.projects[folder].automations, a: { ...kept.projects[folder].automations.a, runs: JSON.parse(await readFile(aFile, "utf8")).runs } } } } }
+  await writeFile(join(older, "state.json"), JSON.stringify(inline))
+  assert.ok((await automationRunConversations(older)).has(first.run.thread!.conversation), "the reader takes the older layout too")
+  const reread = makeWorld(older, [folder])
+  await reread.automations.start()
+  assert.deepEqual(statuses(reread, folder, "a"), ["completed"], "inline runs read")
+  await reread.automations.setEnabled(folder, "b", false)
+  assert.equal(JSON.parse(await readFile(join(older, "state.json"), "utf8")).projects[folder].automations.a.runs, undefined, "moved out on the next write")
+  assert.equal(JSON.parse(await readFile(join(older, "runs", runsFileName(folder, "a")), "utf8")).runs.length, 1)
+  const again = makeWorld(older, [folder])
+  await again.automations.start()
+  assert.deepEqual(statuses(again, folder, "a"), ["completed"], "and read back from their file")
 })
 
 await test("an idle tick writes nothing: the state file changes when a slot comes or the next run moves, and a restart finds the same", async () => {
@@ -772,22 +811,23 @@ await test("4. an oversized reason is clamped as it's written, and a state file 
   const next = makeWorld(state, [folder])
   assert.equal((await viewOf(next, folder, "h")).local.enabled, true)
   assert.equal(runsOf(next, folder, "g").length, 1)
-  // A record written by an older build that doesn't read: the rest kept, the file copied aside before any write.
-  const path = join(state, "state.json")
-  const raw = JSON.parse(await readFile(path, "utf8"))
-  raw.projects[folder].automations.g.runs[0].why = "y".repeat(3000)
-  await writeFile(path, JSON.stringify(raw))
+  // A record written by an older build that doesn't read: the rest kept, its file copied aside before any write.
+  const runsPath = join(state, "runs", runsFileName(folder, "g"))
+  const raw = JSON.parse(await readFile(runsPath, "utf8"))
+  raw.runs[0].why = "y".repeat(3000)
+  await writeFile(runsPath, JSON.stringify(raw))
   const third = makeWorld(state, [folder])
   assert.equal((await viewOf(third, folder, "h")).local.enabled, true, "the other automation stays on")
   assert.equal((await viewOf(third, folder, "g")).local.enabled, true, "its own state stays, only the bad run is passed over")
   assert.equal(runsOf(third, folder, "g").length, 0)
   const { readdir } = await import("node:fs/promises")
-  assert.equal((await readdir(state)).filter((name) => name.startsWith("state.json.unread-")).length, 1, "the file was copied aside")
+  assert.equal((await readdir(join(state, "runs"))).filter((name) => name.startsWith(`${runsFileName(folder, "g")}.unread-`)).length, 1, "the runs file was copied aside")
   // Not JSON at all: load settles, and the file is copied aside before anything is written over it.
+  const path = join(state, "state.json")
   await writeFile(path, "{ not json")
   const fourth = makeWorld(state, [folder])
   await fourth.automations.start()
-  assert.equal((await readdir(state)).filter((name) => name.startsWith("state.json.unread-")).length, 2)
+  assert.equal((await readdir(state)).filter((name) => name.startsWith("state.json.unread-")).length, 1)
 })
 
 const standing = AutomationDefinitionSchema.parse({ id: "daily", name: "Daily", thread: "standing", prompt: brief })

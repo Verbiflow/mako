@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { parseArgs } from "node:util"
@@ -89,11 +89,10 @@ function pastRun(project: string, id: string, index: number, at: number): Automa
 
 interface Counts {
   saves: number
-  bytes: number
   heads: number
   starts: number
 }
-const counts: Counts = { saves: 0, bytes: 0, heads: 0, starts: 0 }
+const counts: Counts = { saves: 0, heads: 0, starts: 0 }
 const threads = new Map<string, AutomationThreadReading>()
 let startedAt: number | undefined
 
@@ -103,7 +102,14 @@ const save = store.save.bind(store)
 store.save = async (required?: boolean) => {
   counts.saves += 1
   await save(required)
-  counts.bytes += (await stat(store.path).catch(() => ({ size: 0 }))).size
+}
+/** The store's bytes on disk: `state.json`, and each automation's runs file where the store keeps them apart. */
+async function storeBytes(): Promise<{ state: number; runs: number; files: number }> {
+  const state = (await stat(store.path).catch(() => ({ size: 0 }))).size
+  const folder = join(stateFolder, "runs")
+  const names = (await readdir(folder).catch((): string[] => [])).filter((name) => name.endsWith(".json"))
+  const sizes = await Promise.all(names.map((name) => stat(join(folder, name)).then((info) => info.size)))
+  return { state, runs: sizes.reduce((sum, size) => sum + size, 0), files: names.length }
 }
 const user = new UserAutomations(join(root, "user"), { timezone: () => "America/New_York" })
 const projects: string[] = []
@@ -158,14 +164,35 @@ try {
     for (let index = runsEach - 1; index >= 0; index -= 1) store.putRun(pastRun(project, id, index, clock.now - (index + 1) * HOUR))
   }
   await store.save()
-  const fileBytes = (await stat(store.path)).size
+  const bytes = await storeBytes()
+  const fileBytes = bytes.state + bytes.runs
+  // What one save writes: `state.json`, and one automation's runs file when a run changed (all of it, kept whole).
+  const saveBytes = bytes.state + (bytes.files ? bytes.runs / bytes.files : 0)
   const totalRuns = all.length * runsEach
   say(`world: ${projects.length} projects × ${per} + ${all.length - projects.length * per} of the person's own = ${all.length} automations on, ${totalRuns.toLocaleString()} runs kept`)
-  say(`storage: state.json ${kb(fileBytes)}, ${(fileBytes / Math.max(1, totalRuns)).toFixed(0)} bytes a run`)
+  say(`storage: ${kb(fileBytes)} (state.json ${kb(bytes.state)}${bytes.files ? `, ${bytes.files} runs files ${kb(bytes.runs)}` : ""}), ${(fileBytes / Math.max(1, totalRuns)).toFixed(0)} bytes a run; a save writes ${kb(saveBytes)}`)
+  // What one whole-file write costs, and reading the file back as a host starts.
+  const saveTimes: number[] = []
+  for (let round = 0; round < 5; round += 1) {
+    const started = performance.now()
+    await save()
+    saveTimes.push(performance.now() - started)
+  }
+  const loadTimes: number[] = []
+  for (let round = 0; round < 3; round += 1) {
+    const fresh = new AutomationStore(stateFolder)
+    const started = performance.now()
+    await fresh.load()
+    loadTimes.push(performance.now() - started)
+  }
+  say(`  one save ${ms(median(saveTimes))}; reading it all as a host starts ${ms(median(loadTimes))}`)
+  results.saveMs = median(saveTimes)
+  results.loadMs = median(loadTimes)
   results.automations = all.length
   results.runsKept = totalRuns
   results.stateBytes = fileBytes
   results.bytesPerRun = Math.round(fileBytes / Math.max(1, totalRuns))
+  results.saveBytes = Math.round(saveBytes)
 
   // Idle: ticks 30 s apart over a stretch with no slot due (10:00:20 to 10:20:20 holds none of the crons above).
   await automations.tick(clock.now)
@@ -192,7 +219,7 @@ try {
   const idleSaves = (counts.saves - before.saves) / tickCount
   const idleHeads = (counts.heads - before.heads) / tickCount
   say(`idle tick: median ${ms(median(idle))}, p95 ${ms(p95(idle))}; ${idleSaves.toFixed(2)} store writes and ${idleHeads.toFixed(2)} HEAD reads a tick`)
-  say(`  an hour idle at one tick every 30 s: ${ms(median(idle) * 120)} of the loop, ${(idleSaves * 120).toFixed(0)} writes (${kb(idleSaves * 120 * fileBytes)}), ${(idleHeads * 120).toFixed(0)} HEAD reads (2 git processes each)`)
+  say(`  an hour idle at one tick every 30 s: ${ms(median(idle) * 120)} of the loop, ${(idleSaves * 120).toFixed(0)} saves, ${(idleHeads * 120).toFixed(0)} HEAD reads (2 git processes each)`)
   results.idleTickMs = median(idle)
   results.idleTickP95Ms = p95(idle)
   results.idleWritesPerHour = idleSaves * 120
@@ -218,12 +245,12 @@ try {
   const settleMs = performance.now() - settleStarted
   const settleWrites = counts.saves - settleBefore.saves
   const writesPerRun = (startWrites + settleWrites) / fired
-  say(`a run: ${fired} slots due in one tick; ${ms(toStart)} from the tick to the first Thread's start, the tick ${ms(dueTick)}; ${startWrites} writes to start them, ${settleWrites} to settle (${ms(settleMs)}): ${writesPerRun.toFixed(1)} whole-file writes a run, ${kb(writesPerRun * fileBytes)} written a run`)
+  say(`a run: ${fired} slots due in one tick; ${ms(toStart)} from the tick to the first Thread's start, the tick ${ms(dueTick)}; ${startWrites} writes to start them, ${settleWrites} to settle (${ms(settleMs)}): ${writesPerRun.toFixed(1)} saves a run, ${kb(writesPerRun * saveBytes)} written a run`)
   say(`  due to start: the scheduler ticks every 30 s ±10%, so a slot waits 0–33 s for its tick (16.5 s on average) before this`)
   results.dueTickMs = dueTick
   results.tickToStartMs = toStart
   results.writesPerRun = writesPerRun
-  results.bytesWrittenPerRun = writesPerRun * fileBytes
+  results.bytesWrittenPerRun = writesPerRun * saveBytes
 
   // History: an automation's runs, a project's reading, the whole list, as the desk asks for them.
   const target = all[0]!
