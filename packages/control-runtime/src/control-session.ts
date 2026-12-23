@@ -1394,13 +1394,51 @@ export function createControlSession(
     const change = placeChange(taken, now)
     if (change) throw new ControlFault("window-changed", placeRefusalMessage(change), "not-dispatched")
   }
+  type DriverInvocation = { beforeDispatch?: (args: ComputerArguments) => void; viewOwner?: "sdk" | "driver" }
+  // Input on its way to each app, until it reaches the driver. The driver honours tokens from a window's newest
+  // snapshot only, and an input waits on checks before it is sent (Stop, focus, the pointer's glide), so a read
+  // issued after it, such as act's read while the driver answers, must not overtake it and make its token stale.
+  const undispatched = new Map<number, Set<Promise<void>>>()
+  const appOf = (args: ComputerArguments) => {
+    const token = tokenSchema.safeParse(args.element_token).data
+    const snapshotId = token ? token.split(":")[0]! : snapshotIdSchema.safeParse(args.snapshot_id).data
+    return positiveInteger.safeParse(args.pid).data ?? (snapshotId ? snapshots.get(snapshotId)?.pid : undefined)
+  }
+  const driverInvoker = (sdkPlace?: () => Promise<void>) => {
+    const invoke = driverCall(sdkPlace)
+    return async (name: string, inputArguments: ComputerArguments, signal: AbortSignal, invocation: DriverInvocation = {}) => {
+      const app = appOf(inputArguments)
+      if (app === undefined) return invoke(name, inputArguments, signal, invocation)
+      if (NATIVE_READ_TOOLS.has(name)) {
+        await Promise.all(undispatched.get(app) ?? [])
+        return invoke(name, inputArguments, signal, invocation)
+      }
+      let sent!: () => void
+      const dispatch = new Promise<void>((resolve) => { sent = resolve })
+      const pending = undispatched.get(app) ?? new Set()
+      undispatched.set(app, pending.add(dispatch))
+      try {
+        return await invoke(name, inputArguments, signal, {
+          ...invocation,
+          beforeDispatch: (args) => {
+            sent()
+            invocation.beforeDispatch?.(args)
+          },
+        })
+      } finally {
+        sent()
+        pending.delete(dispatch)
+        if (!pending.size && undispatched.get(app) === pending) undispatched.delete(app)
+      }
+    }
+  }
   // The SDK resolves a view before starting the mutation, which retires it. Keep its check local
   // to that invocation so the same screenshot can be checked again after pointer motion.
-  const driverInvoker = (sdkPlace?: () => Promise<void>) => async (
+  const driverCall = (sdkPlace?: () => Promise<void>) => async (
     name: string,
     inputArguments: ComputerArguments,
     signal: AbortSignal,
-    invocation: { beforeDispatch?: (args: ComputerArguments) => void; viewOwner?: "sdk" | "driver" } = {}
+    invocation: DriverInvocation = {}
   ) => {
     const available = await tools()
     const connection = client
