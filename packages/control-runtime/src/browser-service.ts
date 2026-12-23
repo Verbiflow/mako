@@ -1932,6 +1932,9 @@ export class BrowserService {
           signal,
           authorize
         )
+        // The navigation retired the guard the claim installed on about:blank. This call chose the new document,
+        // so it watches that one too, or the tab would refuse input until something observed it.
+        await this.watchInput(this.binding(owner, target), signal)
         return { ...target, navigation }
       } catch (error) {
         if (!(error instanceof BrowserFault)) throw error
