@@ -455,7 +455,7 @@ const EARLIER_WORDS = [
  * `turns` earlier exchanges ahead of the Apex's own, for a long Thread (`?mock&app=apex&turns=260`): each a prompt,
  * a few tool calls, and an answer of prose, a list and code of varying length, so the transcript windows its rows.
  */
-function earlierTurns(turns: number): EarlierTurns {
+function earlierTurns(turns: number, heavy = false, calls = 0): EarlierTurns {
   const requests: LiveRequest[] = []
   const blocks: Entry[] = []
   for (let turn = 0; turn < turns; turn += 1) {
@@ -474,8 +474,62 @@ function earlierTurns(turns: number): EarlierTurns {
       ...Array.from({ length: lines }, (_, line) => `const step${line} = measure(${turn}, ${line})`),
       "```",
     ].join("\n\n") })
+    // Every tenth turn: a real working day has a long run or a big edit now and then, not in every turn.
+    if (heavy && turn % 10 === 0) blocks.push(...heavyBlocks(turn))
   }
+  if (calls > 0) blocks.push(...longRun(calls))
   return { requests, blocks }
+}
+
+/**
+ * One long autonomous run at the end of the earlier turns (`&calls=800`): a Fin working for an hour does hundreds of
+ * calls in a single turn, a line of its words every few calls, and the transcript windows turns, not what's in one.
+ */
+function longRun(calls: number): Entry[] {
+  const blocks: Entry[] = []
+  for (let call = 0; call < calls; call += 1) {
+    if (call % 6 === 0) blocks.push({ type: "text", text: `Step ${call / 6 + 1}: ${EARLIER_WORDS[call % EARLIER_WORDS.length]}` })
+    const kind = call % 3 === 0 ? "execute" : call % 3 === 1 ? "read" : "edit"
+    const path = `src/run/part-${call % 40}.ts`
+    blocks.push(kind === "execute"
+      ? { type: "tool", id: `apex-run-${call}`, toolKind: "execute", title: `npm test -- part-${call % 40}`, input: `{"command":"npm test -- part-${call % 40}"}`, output: `PASS ${path} (${call % 17 + 2} ms)\nTests: ${call % 9 + 1} passed`, status: "completed" }
+      : kind === "read"
+        ? { type: "tool", id: `apex-run-${call}`, toolKind: "read", title: `Read ${path}`, input: `{"path":"${path}"}`, output: "export function part() {}", status: "completed" }
+        : { type: "tool", id: `apex-run-${call}`, toolKind: "edit", title: `Edit ${path}`, input: `{"path":"${path}"}`, output: "", status: "completed", details: [{ type: "diff", path, oldText: `export const step = ${call}`, newText: `export const step = ${call + 1}` }] })
+  }
+  blocks.push({ type: "text", text: "All parts pass now; the run is done." })
+  return blocks
+}
+
+/**
+ * What a working turn adds beyond prose (`&heavy=1`, for the transcript's bench): thinking, a command whose output runs
+ * to thousands of lines, an edit's diff of a long file, a table and a longer fence in another language.
+ */
+/** How many lines a heavy turn's command printed: `&lines=60000` for a log of a few megabytes. */
+const OUTPUT_LINES = Number(new URLSearchParams(globalThis.location?.search).get("lines") ?? 3_000)
+
+function heavyBlocks(turn: number): Entry[] {
+  const file = Array.from({ length: 1_200 }, (_, line) => `export const row${line} = render(${line}, { turn: ${turn}, kept: ${line % 3 === 0} })`)
+  const edited = file.map((line, index) => (index % 40 === 7 ? `${line} // changed in turn ${turn}` : line))
+  const output = Array.from({ length: OUTPUT_LINES }, (_, line) => `PASS src/part-${line % 97}/case-${line}.test.ts (${(line % 13) + 1} ms) ${"·".repeat(line % 30)}`).join("\n")
+  return [
+    { type: "thinking", text: `Turn ${turn + 1} needs the suite run again. ${EARLIER_WORDS[turn % EARLIER_WORDS.length]} `.repeat(6) },
+    { type: "tool", id: `apex-heavy-run-${turn}`, toolKind: "execute", title: "npm test", input: "{\"command\":\"npm test\"}", output, status: "completed" },
+    {
+      type: "tool", id: `apex-heavy-edit-${turn}`, toolKind: "edit", title: `Edit src/rows/row-${turn % 50}.ts`,
+      input: `{"path":"src/rows/row-${turn % 50}.ts"}`, status: "completed", output: "",
+      details: [{ type: "diff", path: `src/rows/row-${turn % 50}.ts`, oldText: file.join("\n"), newText: edited.join("\n") }],
+    },
+    { type: "text", text: [
+      "| File | Lines | What changed |",
+      "| --- | --- | --- |",
+      ...Array.from({ length: 16 }, (_, row) => `| src/rows/row-${row}.ts | ${row * 17 + 4} | The reader keeps its place while rows above settle |`),
+      "",
+      "```python",
+      ...Array.from({ length: 60 }, (_, line) => `def step_${line}(value: int) -> int:\n    return value * ${line} + ${turn}`),
+      "```",
+    ].join("\n") },
+  ]
 }
 
 /**
@@ -497,7 +551,7 @@ function journalTurns(url: string): EarlierTurns {
  */
 export function apexSnapshot(): LiveSnapshot {
   const search = new URLSearchParams(globalThis.location?.search)
-  const earlier = search.has("journal") ? journalTurns(search.get("journal")!) : earlierTurns(Number(search.get("turns") ?? 0))
+  const earlier = search.has("journal") ? journalTurns(search.get("journal")!) : earlierTurns(Number(search.get("turns") ?? 0), search.get("heavy") === "1", Number(search.get("calls") ?? 0))
   // Where a bench's cold open starts: the scene is built, the window not yet drawn.
   performance.mark("mock-apex-scene")
   // `&apex=quiet`: the person hasn't written since the wake, so the transcript ends on what its Fins reported.
