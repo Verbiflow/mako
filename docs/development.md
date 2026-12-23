@@ -68,6 +68,78 @@ to arrive than it does here, and two processes' doings come in either order. The
 - **Never raise a timeout or retry to make a check pass.** Run a changed check 30 times in a row with a busy loop per
   core before calling it fixed.
 
+## Testing a host or desk change
+
+Test a change to the host or the desk on a throwaway host, never on the person's: the host they run is running
+their agents, and restarting it, attaching to it or starting another host on its data disturbs them.
+
+```sh
+npm run dev:host                      # a throwaway host; restarts on every host edit
+npm run dev:desk                      # the same host, with the desk as a web page on it
+npm run dev:host -- --name second     # any number side by side, one name each
+npm run dev:host -- --once            # start, print, stop: a check that it starts
+```
+
+`dev:host` prints the host's socket and data root, then a line for each edit to `packages/host/src` or a package
+the host imports, saying how long the restart took, and what the type check found. `dev:desk` prints the page's
+address: the Thread's fourth port inside Mako (`--port` or `DEV_DESK_PORT` for another), on the Thread's own host
+name. Renderer edits reach the page through Vite; host edits restart the host and the page reconnects. Ctrl+C stops
+the host and removes its root; `--keep` leaves it to look at. Call the host as a window does with
+`startDevHost(...).call` (`scripts/lib/dev-host.mjs`), or read it with
+`node packages/host/dist/mako-host.js inspect --data-root <data>`.
+
+What a throwaway host shares with the person's host, and with other throwaway hosts: nothing.
+
+- **Its root** is `$MAKO_THREAD_SCRATCH_DIR/mako-dev-hosts/<name>` (the system's temporary folder outside Mako),
+  outside the application-data folder, which makes it an isolated host (`HostEnvironment.isolated`): its Thread
+  store, secrets, accounts, attribution and catalog are in its data root, and it starts no shared catalog reader and
+  no login sync.
+- **Its socket or Windows pipe and its locks** are named after its data root.
+- **Its home** is a scratch one in its root, so the harnesses it starts read and write none of the person's
+  sessions, settings or sign-ins, and a Mac's login keychain isn't reachable from it. Its secrets are sealed with a
+  key file in its root (`MAKO_SECRET_KEY_FILE`).
+- **Its environment** has none of the launch variables of the host a Fin runs under (`MAKO_*`), no harness key or
+  endpoint and no cloud. It is signed in nowhere, so it has no device identity and no device links.
+- **Its lifetime** is its launcher's: the launcher holds the host's lease, and a launcher that is killed leaves a
+  host that stops itself 15 seconds later; the next start of the same name removes what it left.
+
+`npm run test:dev-host` holds all of this: two throwaway hosts beside each other under a launcher whose environment
+names another host, sharing no socket, root, home, process or preference.
+
+It is fast because it waits for nothing a host doesn't need to run:
+
+- **No Electron build.** A host is Node; the desk needs only the host and the renderer, which Vite compiles.
+  `npm run build:electron` took 11 to 38 s even with nothing to rebuild.
+- **No type check before the restart.** The host compiles with `verbatimModuleSyntax` and `erasableSyntaxOnly`, so
+  each changed file is transpiled alone (`scripts/lib/host-build.mjs`), byte for byte what tsgo writes, in
+  milliseconds. tsgo took 1 to 1.5 s for an edit inside a function and 15.5 s for one that changed an exported type.
+  The type check runs beside the new host and reports when it's done. The packages the host imports go through
+  `tsgo -b`, only when one of them changed.
+- **Bundled as the packaged app is** (`scripts/bundle-main.mjs`, incrementally). Unbundled, a start spends most of
+  its time resolving and reading ~1,500 modules. `--unbundled` runs the package's own modules.
+- **One compile cache** for every throwaway host of the checkout (`MAKO_COMPILE_CACHE_DIR`); with a cold one in each
+  new root, a start took 9 to 13 s.
+- **Nothing of the person's to read.** The fixture desk discovers the person's real catalog: 31.5 s for 5,762
+  sessions on 2026-12-22.
+- **Vite's prebundled dependencies are kept** between runs, and the page's modules are transformed while the host
+  starts.
+
+`npm run bench:dev-loop` measures it: from the command to a usable host, and real edits to host sources from the
+save to the restarted host answering (`-- --desk` for the desk, drawn in headless Chromium). On 2026-12-22, on an
+M3 Max at load average 30 to 40 from other Threads' builds, each pair measured back to back. "Before" is
+`npm run build:electron` and a host started on a new data root, until it answers a window's first call:
+
+| | Before | Throwaway host |
+|---|---|---|
+| Host edit inside a function, to a usable host | 6.0 to 22.8 s, median 22.0 s | 1.3 to 2.5 s, median 1.4 s |
+| Host edit to an exported type, to a usable host | 13.5 to 24.3 s, median 18.1 s | 1.2 to 2.3 s, median 1.7 s |
+| Command to a usable host | `build:electron` with nothing to build, 11 to 15 s, then 2.4 to 9.1 s | 2.2 to 3.7 s |
+| Command to the desk drawn | `desk:fixture` 14.8 s with the build current, 66 s with a build to do | 5.8 to 14.1 s |
+| Host edit to the open desk answering | `build:electron`, then the fixture host replaced | 2.3 to 6.8 s |
+
+Use `npm run desk:fixture` to look at the person's real Threads without being able to change them, and
+`scripts/desk-iterate.mjs` (below) for an Electron window.
+
 ## Working on the UI
 
 For a Mac desktop preview with hot updates, see [Desktop iteration](desktop-iteration.md).
