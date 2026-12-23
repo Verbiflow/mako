@@ -8,6 +8,13 @@ import { join } from "node:path"
 import { installKey, npmInstallMatches, SharedInstalls } from "@mako/host/workspaces/shared-installs"
 import { carryOutputs, LINKED_MARK } from "@mako/host/workspaces/worktree-carry"
 import { installsDue } from "@mako/host/workspaces/checkout-install"
+import { AppKeySchema, type ThreadEnvironment } from "@mako/host/contracts/thread-environments"
+import { environmentTools } from "@mako/host/workspaces/environment-tools"
+import { portListening } from "@mako/host/workspaces/thread-environment"
+import { ThreadProcesses } from "@mako/host/workspaces/thread-processes"
+import { publishDraft, recipePath, RecipeSchema, saveDraft } from "@mako/host/workspaces/thread-recipe"
+import { TraceRefresh } from "@mako/host/workspaces/app-probe"
+import { reapApps } from "./lib/reap-apps.ts"
 
 /**
  * Shared installs: a checkout's linked packages are the install of its own lockfile, never whatever the main checkout
@@ -91,6 +98,8 @@ const builds = () => readFileSync(ran, "utf8").split("\n").filter(Boolean)
 /** What `require(name)` gives in `checkout`, asked of a new process: this one caches how it resolved a name. */
 const version = (checkout: string, name: string) => execFileSync(process.execPath, ["-p", `require(${JSON.stringify(name)})`], { cwd: checkout }).toString().trim()
 
+const processes = new ThreadProcesses({ root: join(root, "records"), listening: portListening })
+const reap = reapApps(processes)
 try {
   // The main checkout installed once, then pulled forward to a new lockfile without installing again.
   sh(main, "node install.cjs")
@@ -222,7 +231,31 @@ try {
   assert.equal(version(fresh, "left-pad"), "1.1.0", "a fresh worktree runs its lockfile's packages")
   assert.ok(lstatSync(join(fresh, "node_modules", "left-pad")).isSymbolicLink())
 
+  // Through the app tools: a check in a worktree linked to the stale main checkout links its own install first, and
+  // runs no install in the checkout itself.
+  const recipes = join(root, "recipes")
+  const recipe = RecipeSchema.parse({ prepare: [{ ...step, command: `test ! -e .git && ${step.command}` }], checks: { quick: "node -e \"if (require('left-pad') !== '1.1.0') process.exit(1)\"" } })
+  const environment = (dataDir: string): ThreadEnvironment => ({ app: AppKeySchema.parse("folder-00000000000000cc"), host: "g.thread.localhost", port: 20_030, ports: 10, dataDir })
+  const saved = await saveDraft(gitRunner, recipes, main, recipe, environment(join(root, "data")), {})
+  await publishDraft(await recipePath(gitRunner, recipes, main), environment(join(root, "data")).app, saved.version.version, { at: Date.now(), on: "this Mac", checkout: main, steps: [] })
+  const g = worktree("g")
+  await carryOutputs(gitRunner, main, g, recipe.prepare)
+  assert.equal(version(g, "left-pad"), "1.0.0", "linked to the stale main checkout, as before")
+  const tools = environmentTools({ git: gitRunner, cwd: () => g, environment: async () => environment(join(root, "data")), launchedWith: () => undefined, processes, traces: new TraceRefresh(), recipesRoot: recipes, settleMs: 15_000, installs })
+  assert.match(await tools.status("c1"), /links the shared install of its inputs before the next start or check/, "app_status says the packages don't fit yet")
+  assert.match(await tools.status("c1"), /package-lock\.json changed since they were linked/)
+  const recipeKey = await installKey(gitRunner, g, recipe.prepare[0]!)
+  const beforeCheck = builds().length
+  assert.match(await tools.check("c1", "quick"), /passed/i, "the check ran on the packages its lockfile names")
+  assert.equal(builds().length, beforeCheck + 1, "the recipe's command is another key, built once in the store")
+  assert.ok(builds().at(-1)!.startsWith(`${store}/${recipeKey} `), "in the shared install, not the checkout")
+  assert.match(readlinkSync(join(g, "node_modules", "left-pad")), new RegExp(`^${store}/${recipeKey}/`))
+  assert.match(await tools.status("c1"), /: up to date\n/)
+  assert.match(await tools.check("c1", "quick"), /passed/i)
+  assert.equal(builds().length, beforeCheck + 1, "nothing more to install once it fits")
+
   console.log("shared installs: a checkout's packages are its own lockfile's, detected by key, built once per key from the nearest install, linked in milliseconds by the next checkout, swapped whole on a lockfile change with other checkouts and the old install untouched, one build for concurrent asks, a busy or stale lock handled, a failed build leaving nothing, unused installs removed, and a fresh worktree linked to its own")
 } finally {
+  await reap()
   rmSync(root, { recursive: true, force: true })
 }
