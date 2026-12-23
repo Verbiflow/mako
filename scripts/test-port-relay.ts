@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { test } from "node:test"
-import { decodePortHead, problemType, type MediaSender, type Problem } from "@mako/protocol"
+import { decodePortHead, decodePortSocketMessage, encodePortSocketMessage, PORT_SOCKET_WINDOW_BYTES, problemType, type MediaSender, type Problem } from "@mako/protocol"
 import { mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -231,4 +231,92 @@ test("an answer the link can't carry ends the phone's request with a problem, an
   assert.equal(rejections, 0, "nothing escaped into the host")
   assert.deepEqual(served.asked.map((asked) => asked.url), ["/cookie", "/"])
   served.close()
+})
+
+/** A WebSocket app on the loopback, as a dev server's live-update socket: it echoes, says its subprotocol and what it was asked. */
+async function socketApp() {
+  const { WebSocketServer } = await import("ws")
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0, handleProtocols: (protocols) => (protocols.has("vite-hmr") ? "vite-hmr" : false) })
+  const asked: Array<{ url: string; cookie: string | undefined }> = []
+  server.on("connection", (socket, request) => {
+    asked.push({ url: request.url ?? "", cookie: request.headers.cookie })
+    socket.send(JSON.stringify({ type: "connected" }))
+    socket.on("message", (data, isBinary) => {
+      if (!isBinary && data.toString() === "flood") {
+        for (let index = 0; index < 40; index++) socket.send(Buffer.alloc(128 * 1024, index), { binary: true })
+        return
+      }
+      if (!isBinary && data.toString() === "bye") return socket.close(1000)
+      socket.send(data, { binary: isBinary })
+    })
+  })
+  await new Promise<void>((resolve) => server.once("listening", resolve))
+  // SAFETY: a server listening on a TCP port is addressed by an AddressInfo.
+  return { port: (server.address() as AddressInfo).port, asked, close: () => server.close() }
+}
+
+/** Waits until `ready` holds, failing after two seconds. */
+async function until(ready: () => boolean, what: string): Promise<void> {
+  const deadline = Date.now() + 2_000
+  while (!ready()) {
+    if (Date.now() > deadline) assert.fail(`timed out waiting for ${what}`)
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+}
+
+test("a phone's WebSocket to a Thread's app opens on the loopback, keeps its messages whole and their kinds, and closes", async () => {
+  const served = await socketApp()
+  const relay = new PortRelay({ allowed: async () => new Set([served.port]), signedFiles: undefined })
+  const stream = sender()
+  relay.socket("port-sock-1", { port: served.port, path: "/?token=abc", headers: [["cookie", "s=1"], ["sec-websocket-key", "from-the-phone"], ["host", "p-x.example"]], protocols: ["vite-hmr"] }, stream.made)
+  await until(() => stream.sent.length >= 2, "the head and the app's first message")
+  const head = decodePortHead(stream.sent[0]!)
+  assert.equal(head.status, 101)
+  assert.deepEqual(head.headers, [["sec-websocket-protocol", "vite-hmr"]])
+  assert.deepEqual(decodePortSocketMessage(stream.sent[1]!), { text: true, data: new Uint8Array(Buffer.from('{"type":"connected"}')) })
+  assert.deepEqual(served.asked, [{ url: "/?token=abc", cookie: "s=1" }])
+  relay.message("port-sock-1", encodePortSocketMessage({ text: false, data: new Uint8Array([1, 2, 3]) }))
+  relay.message("port-sock-1", encodePortSocketMessage({ text: true, data: new Uint8Array(Buffer.from("hello")) }))
+  await until(() => stream.sent.length >= 4, "both echoes")
+  assert.deepEqual(decodePortSocketMessage(stream.sent[2]!), { text: false, data: new Uint8Array([1, 2, 3]) })
+  assert.deepEqual(decodePortSocketMessage(stream.sent[3]!), { text: true, data: new Uint8Array(Buffer.from("hello")) })
+  relay.message("port-sock-1", encodePortSocketMessage({ text: true, data: new Uint8Array(Buffer.from("bye")) }))
+  await stream.finished
+  assert.equal(stream.ended()?.problem, undefined, "an app's ordinary close ends the stream without a problem")
+  served.close()
+})
+
+test("a WebSocket's app is read no further than the window ahead of what the gateway passed on", async () => {
+  const served = await socketApp()
+  const relay = new PortRelay({ allowed: async () => new Set([served.port]), signedFiles: undefined })
+  const stream = sender()
+  relay.socket("port-sock-2", { port: served.port, path: "/", headers: [], protocols: [] }, stream.made)
+  await until(() => stream.sent.length >= 2, "the head")
+  relay.message("port-sock-2", encodePortSocketMessage({ text: true, data: new Uint8Array(Buffer.from("flood")) }))
+  const bytes = () => stream.sent.slice(2).reduce((sum, each) => sum + each.byteLength, 0)
+  await until(() => bytes() > PORT_SOCKET_WINDOW_BYTES, "a window's worth")
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.ok(bytes() < PORT_SOCKET_WINDOW_BYTES + 3 * 128 * 1024, `held near the window, not all 5 MiB: ${bytes()}`)
+  // Each acknowledgement lets one more window through, until all forty came.
+  await until(() => {
+    relay.acked("port-sock-2", bytes())
+    return stream.sent.length === 2 + 40
+  }, "the rest as they're acknowledged")
+  relay.closed("port-sock-2")
+  served.close()
+})
+
+test("a WebSocket to a port no Thread's app serves is refused, and one nothing listens on ends with a problem", async () => {
+  const served = await socketApp()
+  const refused = sender()
+  new PortRelay({ allowed: async () => new Set([1]), signedFiles: undefined }).socket("port-sock-3", { port: served.port, path: "/", headers: [], protocols: [] }, refused.made)
+  await refused.finished
+  assert.equal(refused.ended()?.problem?.status, 404)
+  assert.deepEqual(served.asked, [])
+  served.close()
+  const closed = sender()
+  new PortRelay({ allowed: async () => new Set([served.port]), signedFiles: undefined }).socket("port-sock-4", { port: served.port, path: "/", headers: [], protocols: [] }, closed.made)
+  await closed.finished
+  assert.equal(closed.ended()?.problem?.status, 502)
+  assert.equal(closed.sent.length, 0, "no head for a socket that never opened")
 })
