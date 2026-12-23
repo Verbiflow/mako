@@ -224,6 +224,7 @@ try {
   const isolated = /scratchHostHome\(|scratchHarnessHome\(|enterScratchHome\(|seedScratchHome\(|sandboxed\(|assertScratchEnvironment\(|proofDataRoot\(|new PackagedApp\(|authoringWorld\(|\bHOME:\s*(?!homedir\(\)|process\.env)[\w(]/
   /** Scripts the rules above match where no real harness runs, or none in the person's stores; each says why. */
   const exempt = {
+    "bench-rail-scale.mjs": "times the rail's fixture page in Electron; liveStartMs is a measure's name, and no harness runs",
     "audit-native-claude-initialization.ts": "audits each account's Claude start; its one turn keeps no session (persistSession: false)",
     "eval-briefs.ts": "run by hand, never in CI, on this computer's Claude sign-in; its turns keep no session (persistSession: false) and read no settings (settingSources: [])",
     "lib/claude-recovery-controls.ts": "drives test-claude-sdk.ts's injected Agent SDK queries; no Claude runs",
