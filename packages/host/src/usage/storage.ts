@@ -51,7 +51,7 @@ const KNOWN = new Map([
     detail: "Every version of every session, compressed and shared between versions, so a conversation reads as it was at any turn and syncs. After each sync pass, what a deleted session alone used is removed, and a pack is rewritten once a fifth of it is no longer used.",
   }],
   ["worktrees", { label: "Thread worktrees", detail: "Checkouts of Threads on their own branch. A finished Fin's or an archived Thread's installed packages go after a quiet day; the checkout goes once it's clean, pushed and quiet for a week, and comes back with the next message." }],
-  ["thread-data", { label: "Thread data and scratch", detail: "What agents keep for each Thread: scratch goes three quiet days after its Thread finishes, or once it's archived, and over its budget (5% of the disk, 10 to 64 GB) the longest quiet Threads' goes first. Folders from before scratch had a place of its own go once their Thread is archived." }],
+  ["thread-data", { label: "Thread data and scratch", detail: "What agents keep for each Thread. Mako removes none of it by itself unless you turn that on in \"Thread scratch and Fins' data\": then scratch goes some quiet days after its Thread finishes, or once it's archived, and over its budget (5% of the disk, 10 to 64 GB) the longest quiet Threads' goes first." }],
   ["archive", { label: "Archived Threads", detail: "What an archived Thread kept, to bring it back." }],
   ["transcripts", { label: "Transcripts", detail: "Readable copies of sessions, written for agents to read." }],
   ["views", { label: "Views", detail: "Prepared views of sessions, made again when needed." }],
