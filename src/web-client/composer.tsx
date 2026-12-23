@@ -230,6 +230,20 @@ export function Composer({
   const [edited, setEdited] = useState<{ id?: string; aside: string }>({ aside: "" })
   // Where the caret last stood in the person's own words, for after an edit.
   const caret = useRef<number | undefined>(undefined)
+  const editingNow = useRef(false)
+  useLayoutEffect(() => {
+    editingNow.current = editing !== undefined
+  })
+  const noteCaret = useCallback(() => {
+    if (!editingNow.current) caret.current = input.current?.selectionStart
+  }, [])
+  // The field's own `selectionchange` as well as React's `onSelect`: `onSelect` follows the field's focus events, and a
+  // page without the window's focus gets none, so a caret placed there was never heard.
+  useEffect(() => {
+    const node = input.current
+    node?.addEventListener("selectionchange", noteCaret)
+    return () => node?.removeEventListener("selectionchange", noteCaret)
+  }, [noteCaret])
   if (editing?.id !== edited.id) {
     if (editing) {
       setEdited(edited.id === undefined ? { id: editing.id, aside: text } : { ...edited, id: editing.id })
@@ -241,7 +255,9 @@ export function Composer({
   }
   const editingKey = editing?.draftKey
   const lastEditKey = useRef<string | undefined>(undefined)
-  useEffect(() => {
+  // Before the `selectionchange` for the words written back, which finds the caret at their end: placed after it, that
+  // end would be kept in place of where the person left it.
+  useLayoutEffect(() => {
     const was = lastEditKey.current
     lastEditKey.current = editingKey
     // The edit over, its words are let go: after `useDraft` kept them one last time as the key changed.
@@ -558,9 +574,7 @@ export function Composer({
             placeholder={dictation.listening ? "Listening…" : (suggested?.text ?? placeholder)}
             aria-label="Message"
             className="web-composer-input"
-            onSelect={(event) => {
-              if (!editing) caret.current = event.currentTarget.selectionStart
-            }}
+            onSelect={noteCaret}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
             onKeyDown={(event) => {

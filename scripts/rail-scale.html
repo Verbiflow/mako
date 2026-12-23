@@ -1,2 +1,5 @@
 <!doctype html>
-<html lang="en" class="dark"><head><meta charset="UTF-8"/><title>Mako rail at scale</title></head><body><div id="root"></div><script type="module" src="/src/dev/rail-scale-check.tsx"></script></body></html>
+<html lang="en" class="dark"><head><meta charset="UTF-8"/><title>Mako rail at scale</title>
+<!-- ?clock=<ms> holds the page's clock still from its first module on, so two pictures of the rail read every age alike. -->
+<script>{ const clock = Number(new URLSearchParams(location.search).get("clock")); if (clock) Date.now = () => clock }</script>
+</head><body><div id="root"></div><script type="module" src="/src/dev/rail-scale-check.tsx"></script></body></html>

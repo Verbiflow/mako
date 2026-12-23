@@ -149,6 +149,17 @@ export function threadStatus(
 }
 
 /**
+ * Whether `threadStatus` says idle of `ref` without reading it further: nothing marks it (working, asking, seen moving,
+ * active in another app, open there) and no conversation reads it. Most of a person's Threads rest so, and the rail
+ * asks of every one on each change.
+ */
+export function restsIdle(ref: ThreadRef, state: ThreadsState): boolean {
+  const { path } = ref
+  return !state.attention[path] && !state.working[path] && !state.externalActivity[path] && !state.observed[path] &&
+    ref.active === undefined && !ref.locked && !acpForThread(acpStore.get(), ref)
+}
+
+/**
  * The facts `threadStatus` reads from the live store, as one string. A row's status selector subscribes to the
  * Threads store; a row that also subscribes to this repaints when its live conversation's state, approval, Fin asks
  * or background work move (a Fin answered elsewhere, its last one going idle) and not on every streamed token.

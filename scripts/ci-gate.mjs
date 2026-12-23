@@ -21,6 +21,8 @@ import { runSuite } from "./lib/run-suite.mjs"
 export const STEPS = [
   // What an agent's desk browser holds a profile host up for, and for how long (DeskBrowser.busy).
   [2, "tsx scripts/test-desk-browser-hold.ts"],
+  // A new desk build lets go of the last builds' compiled code once, on its first start (electron/desk-code-cache.ts).
+  [1, "tsx scripts/test-desk-code-cache.ts"],
   // Worktree trash claims across hosts sharing it, and an orphan's repository pruned (worktree-spares).
   [3, "tsx scripts/test-trash-claims.ts"],
   // The protocol's conformance suite, every host call over the socket and the gateway, the host as a cloud machine's runtime and the way back from the cloud.

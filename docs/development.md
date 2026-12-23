@@ -123,6 +123,9 @@ It is fast because it waits for nothing a host doesn't need to run:
   sessions on 2026-12-22.
 - **Vite's prebundled dependencies are kept** between runs, and the page's modules are transformed while the host
   starts.
+- **The page is one bundle** (Vite's `experimental.bundledDev`), not ~1,130 modules each asked for on its own: a
+  browser with nothing cached drew the rail 0.6 s after asking for the page instead of 1.5 to 2.5 s. Edits still
+  arrive as hot updates. `--unbundled-page` serves the modules one by one.
 
 `npm run bench:dev-loop` measures it: from the command to a usable host, and real edits to host sources from the
 save to the restarted host answering (`-- --desk` for the desk, drawn in headless Chromium). On 2026-12-22, on an

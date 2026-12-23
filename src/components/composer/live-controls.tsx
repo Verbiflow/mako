@@ -1,4 +1,4 @@
-import { AgentsToggle } from "@/components/inspector/agents-panel"
+import { AgentsToggle } from "@/components/inspector/agents-toggle"
 import { useState } from "react"
 import { RadioGroup } from "radix-ui"
 import { CheckIcon, ShieldAlertIcon, ShieldIcon } from "lucide-react"

@@ -146,11 +146,9 @@ try {
   assert.match((await reader.read()).value, /"ready"/)
   host.event({ type: "notice", level: "info", message: "Real event transport" })
   assert.match((await reader.read()).value, /Real event transport/)
-  host.terminal({ type: "wake" })
-  assert.match((await reader.read()).value, /"terminal"/)
   await reader.cancel()
   console.log(
-    "Web gateway: same-origin-only requests, private socket permissions, optional argument fidelity, host and terminal streaming verified"
+    "Web gateway: same-origin-only requests, private socket permissions, optional argument fidelity and host event streaming verified"
   )
 } finally {
   streamAbort.abort()

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto"
-import type { Borrower, Grant, Kind, SourceAnswer, SourceAsk } from "@mako/protocol/borrow"
+import type { Borrower, Grant, Kind, Lease, SourceAnswer, SourceAsk } from "@mako/protocol/borrow"
 import { LocalBorrowing, type LocalBorrowingOptions, type SourceFn } from "./local-borrowing.js"
 import { DEVICE_ACCOUNT, SECRET_KINDS, secretGrantId, type Lent, type SecretKind, type SecretListing, type SecretRecord, type Secrets, type SecretWrite, type SecretCondition } from "./secrets.js"
 
@@ -41,11 +41,25 @@ function secretGrant(record: SecretListing, at: number): Grant {
   return grant
 }
 
+/** Leases lent and kept to answer their need again: one a grant's server and value, so a few at a time. */
+const HELD_LIMIT = 64
+/** How long a kept lease answers before the broker is asked again, so a value isn't held in memory for good. */
+const HELD_MS = 5 * 60_000
+
+/** A lease lent, the record it lent, and the borrowing state it was lent over (`LocalBorrowing.stamp`). */
+interface Held {
+  stamp: string
+  lease: Lease
+  record: SecretRecord
+  at: number
+}
 
 export class GrantedSecrets implements Secrets {
   readonly broker: LocalBorrowing
   readonly #inner: Secrets
   #seeded: Promise<void> | undefined
+  /** By need: kind, name, borrower and `correlationId`. */
+  readonly #held = new Map<string, Held>()
 
   /** `more`: the sources of any other broker sharing `folder` (the device's checkouts), so either answers what the other asks. */
   constructor(inner: Secrets, folder?: string, more: Partial<Record<Kind, SourceFn>> = {}) {
@@ -98,6 +112,26 @@ export class GrantedSecrets implements Secrets {
    */
   async lend(kind: SecretKind, name: string, borrower: Omit<Borrower, "account" | "place">, why: string, correlationId: string): Promise<Lent> {
     await this.seed()
+    // The same need again (each request a grant makes to a server on Mako's list) is the lease it already holds. While
+    // the state stands as it was when that was lent, nothing ended or replaced it, here or in another host over the
+    // folder: answered without the broker's lock and a pass over its whole state, megabytes on a Mac with worktrees.
+    const key = JSON.stringify([kind, name, borrower.thread, borrower.repository ?? null, correlationId])
+    const stamp = await this.broker.stamp()
+    const now = Date.now()
+    const held = this.#held.get(key)
+    if (held && held.stamp === stamp && now - held.at < HELD_MS && held.lease.expiresAt > now)
+      return { lease: structuredClone(held.lease), record: { ...held.record } }
+    this.#held.delete(key)
+    const lent = await this.#lend(kind, name, borrower, why, correlationId)
+    if ("lease" in lent) {
+      for (const [each, kept] of this.#held) if (now - kept.at >= HELD_MS || this.#held.size >= HELD_LIMIT) this.#held.delete(each)
+      // The stamp read before the borrow: a change since, its own included, makes the next one ask again.
+      this.#held.set(key, { stamp, lease: structuredClone(lent.lease), record: { ...lent.record }, at: now })
+    }
+    return lent
+  }
+
+  async #lend(kind: SecretKind, name: string, borrower: Omit<Borrower, "account" | "place">, why: string, correlationId: string): Promise<Lent> {
     const answer = await this.broker.borrow({
       kind: "credential",
       ref: secretRef(kind, name),

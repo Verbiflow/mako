@@ -77,7 +77,7 @@ Hit rates are "not measured" where no run exercised the cache; the cell says wha
 
 | Folder | Measured | Bounded by | Verdict |
 | --- | --- | --- | --- |
-| A desk window's `Code Cache/js` (`<data>-ui-desktop`) | 127 MB, 4,803 entries written over 16 days; 399 distinct `mako-app://desk/assets/<hash>.js` chunks in a sample of 400 | Chromium's own size limit only | One build's JS cache is about 4.25 MB (`docs/renderer-loading.md`), so about 120 MB is bytecode for chunks no current build loads. Clearing it once per build change would cost one cold compile after each update. Handed to the startup work, which owns the code cache |
+| A desk window's `Code Cache/js` (`<data>-ui-desktop`) | 127 MB, 4,803 entries written over 16 days; 399 distinct `mako-app://desk/assets/<hash>.js` chunks in a sample of 400 | Chromium's own size limit only | One build's JS cache is about 4.25 MB (`docs/renderer-loading.md`), so about 120 MB is bytecode for chunks no current build loads. Fixed in a follow-up: `electron/desk-code-cache.ts` clears the whole cache once when a new build first starts, whose scripts compile cold on that launch anyway. Clearing by URL can't do it: `clearCodeCaches({ urls })` leaves each script's bytecode on disk (`docs/renderer-loading.md`) |
 | `Cache`, `GPUCache` of the same folder | 1.5 MB, 3.6 MB | Chromium | Keep |
 | The agent browser's `Partitions/preview` caches | 39 MB HTTP, 16 MB code, 0.5 MB GPU | Chromium | Keep |
 | Fixture desks' client folders (`mako-fixture-*-ui-*`) | 610 MB in five, left after their desks | Nothing, before this branch | Fixed: removed with their desk |

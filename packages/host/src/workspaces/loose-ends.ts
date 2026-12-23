@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
 import { present } from "../base/present.js"
 import { USER_AUTOMATIONS } from "../contracts/automations.js"
+import { automationRunConversations } from "./automation-store.js"
 import { readPullWaits, type LooseEndsGitHub, type PullWaitsReading } from "./loose-ends-github.js"
 
 /**
@@ -112,7 +113,7 @@ const HeldSummary = z.lazy(() => z.looseObject({
   }),
 }))
 const StateFile = z.lazy(() => z.looseObject({
-  projects: z.record(z.string(), z.looseObject({ automations: z.record(z.string(), z.looseObject({ local: z.looseObject({ memory: z.looseObject({ text: z.string() }).optional() }).optional(), runs: z.array(z.looseObject({ thread: z.looseObject({ conversation: z.string() }).optional() })).default([]) })).default({}) })).default({}),
+  projects: z.record(z.string(), z.looseObject({ automations: z.record(z.string(), z.looseObject({ local: z.looseObject({ memory: z.looseObject({ text: z.string() }).optional() }).optional() })).default({}) })).default({}),
   proposals: z.array(z.looseObject({ id: z.string(), status: z.string(), at: z.number(), automation: z.string(), change: z.string(), by: z.looseObject({ conversation: z.string(), title: z.string().optional() }).optional() })).default([]),
 }))
 
@@ -163,7 +164,7 @@ export async function readLooseEnds(input: LooseEndsInput): Promise<LooseEndsRea
   }
   const memory = input.memory ?? state?.projects[USER_AUTOMATIONS]?.automations["loose-ends"]?.local?.memory?.text ?? ""
   // Automations' own Threads are theirs to report on, never loose ends of the person's.
-  const runThreads = new Set(Object.values(state?.projects ?? {}).flatMap((project) => Object.values(project.automations).flatMap((entry) => entry.runs.flatMap((run) => (run.thread ? [run.thread.conversation] : [])))))
+  const runThreads = await automationRunConversations(join(dataRoot, "automations"))
 
   const archives = await readOnly(join(dataRoot, "thread-archives.sqlite"), unread, "the archive")
   const archived = archives ? rows(archives, KeyRow, "SELECT key FROM archives").map((row) => row.key) : []

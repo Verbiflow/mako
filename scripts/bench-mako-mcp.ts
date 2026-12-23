@@ -14,20 +14,24 @@ import { makoRegistrars } from "./lib/mako-tool-list.ts"
  * whole server, and the bytes each answers. Services are stubs (`makoRegistrars`): what's timed is the server, not a
  * tool's work.
  *
- *   npm run bench:mako-mcp [-- --role fin] [--calls 200] [--lists 50]
+ * `--simulators` adds the simulator tools, as a Mac that runs simulators for a project that allows them lists them.
+ *
+ *   npm run bench:mako-mcp [-- --role fin] [--calls 200] [--lists 50] [--simulators]
  */
 const { values } = parseArgs({
   options: {
     role: { type: "string", default: "fin" },
     calls: { type: "string", default: "200" },
     lists: { type: "string", default: "50" },
+    simulators: { type: "boolean", default: false },
   },
 })
 const role = z.enum(AGENT_TOOL_ROLES).parse(values.role) satisfies AgentToolRole
 const calls = z.coerce.number().int().positive().parse(values.calls)
 const lists = z.coerce.number().int().positive().parse(values.lists)
 
-const REGISTRARS = ["workspace", "environment", "pull requests", "diff comments", "issues", "thread history", "show", "variables", "agents", "thread"]
+const simulators = values.simulators
+const REGISTRARS = ["workspace", "environment", "pull requests", "diff comments", "issues", "thread history", "show", "variables", "agents", "thread", ...simulators ? ["simulators"] : []]
 
 const ping: MakoTools = (server, conversationId) => {
   server.registerTool("bench_ping", { description: "Answers at once.", inputSchema: { n: z.number().optional() } }, () => {
@@ -42,7 +46,7 @@ function percentile(sorted: readonly number[], share: number): string {
 
 const rounds = 30
 const spent = REGISTRARS.map(() => 0)
-const registrars = makoRegistrars(role)
+const registrars = makoRegistrars(role, { simulators })
 for (let round = -5; round < rounds; round++)
   registrars.forEach((register, index) => {
     const started = performance.now()
@@ -91,4 +95,4 @@ async function overHttp(label: string, tools: readonly MakoTools[]) {
 
 console.log(`\n${role}: each request over the loopback listener (both ends in this process)`)
 await overHttp("one tool", [ping])
-await overHttp(`${role}'s server`, [...makoRegistrars(role), ping])
+await overHttp(`${role}'s server`, [...makoRegistrars(role, { simulators }), ping])

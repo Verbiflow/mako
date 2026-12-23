@@ -46,6 +46,8 @@ export class WatcherPort {
   private lag = 0
   private next = 0
   private closed = false
+  private wanted = false
+  private wantedListener: ((wanted: boolean) => void) | undefined
 
   private constructor(server: Server, folder: string, at: PortAddress, linkMs: number) {
     this.server = server
@@ -87,6 +89,22 @@ export class WatcherPort {
     return this.watch({ t: "head", id: ++this.next, root }, { moved }, lost)
   }
 
+  /**
+   * Told whether a watch is asked here now, as that changes. A child kept for a port nobody watches through kept an
+   * idle host's watcher child alive for good, so the host is asked to send one only while it is (`ChildWatchBackend.serve`).
+   */
+  onWanted(listener: (wanted: boolean) => void): void {
+    this.wantedListener = listener
+    this.wanted = false
+    this.tell()
+  }
+
+  /** The host has no child to send: every watch asked here finds another way, and none is asked here again. */
+  refused(): void {
+    this.abandon()
+    this.close()
+  }
+
   close(): void {
     if (this.closed) return
     this.closed = true
@@ -96,6 +114,16 @@ export class WatcherPort {
     this.watches.clear()
     this.server.close()
     rmSync(this.folder, { recursive: true, force: true })
+    this.tell()
+  }
+
+  private tell(): void {
+    const wanted = !this.closed && this.watches.size > 0
+    if (wanted === this.wanted) return
+    this.wanted = wanted
+    // The child asked for now has its whole `LINK_MS`, not what's left since the last one went.
+    if (wanted && !this.link) this.awaitLink()
+    this.wantedListener?.(wanted)
   }
 
   private watch(asked: Watch["asked"], heard: Watch["heard"], lost: () => void): OwnWatch {
@@ -103,6 +131,7 @@ export class WatcherPort {
     const ready = new Promise<void>((resolve, reject) => {
       this.watches.set(asked.id, { asked, heard, pending: { resolve, reject }, lost })
     })
+    this.tell()
     this.send(asked)
     return {
       ready,
@@ -111,6 +140,7 @@ export class WatcherPort {
         if (!this.watches.delete(asked.id)) return
         watch?.pending?.reject(new Error("The watch closed before it began."))
         this.send({ t: "close", id: asked.id })
+        this.tell()
       },
     }
   }
@@ -171,10 +201,12 @@ export class WatcherPort {
       }
       case "failed":
         this.watches.delete(reply.id)
+        this.tell()
         if (watch.pending) return watch.pending.reject(new Error(reply.message))
         return watch.lost()
       case "gone":
         this.watches.delete(reply.id)
+        this.tell()
         return watch.heard.gone?.()
       case "changed":
         return watch.heard.changed?.(reply.paths)
@@ -195,6 +227,7 @@ export class WatcherPort {
   private abandon(): void {
     const left = [...this.watches.values()]
     this.watches.clear()
+    this.tell()
     for (const watch of left) {
       if (watch.pending) watch.pending.reject(new Error("The watcher didn't connect."))
       else watch.lost()

@@ -467,6 +467,38 @@ try {
     }
   }
 
+  // An account that keeps failing to answer isn't asked at every drain: the first time again at once, then after a
+  // wait that doubles. Before, each drain asked again, about twice a second for as long as the account failed.
+  {
+    const cloud = account()
+    const host = await world("lost-again", cloud.fins)
+    try {
+      const apex = await host.apex("claude")
+      cloud.always.add("reserve")
+      assert.equal(started(await host.agents.start(apex.caller, { ...START, cwd: host.root })).state, "queued")
+      const reserves = () => cloud.calls.filter((call) => call.startsWith("reserve ")).length
+      // Ends and places freeing come often while Fins work: each drains the queue.
+      const until = performance.now() + 3_000
+      while (performance.now() < until) {
+        host.agents.capacityChanged()
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      const asked = reserves()
+      assert.ok(asked <= 4, `the account was asked ${asked} times in 3 seconds of drains`)
+      // Once it answers, the start goes at its next try, within the wait.
+      cloud.always.delete("reserve")
+      for (let turn = 0; turn < 600 && !host.store.edges().all.some((each) => each.placed); turn++) {
+        host.agents.capacityChanged()
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      assert.ok(host.store.edges().all.some((each) => each.placed), "placed once the account answered")
+      assert.equal(new Set(cloud.calls.filter((call) => call.startsWith("reserve "))).size, 1, "every ask was the same start")
+      console.log(`lost answers again: the account was asked ${asked} times in 3 s of drains, then the start was placed`)
+    } finally {
+      await host.close()
+    }
+  }
+
   // A stop before the start was made: the account's cancel settles it, and nothing is placed.
   {
     const cloud = account()

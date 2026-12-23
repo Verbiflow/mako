@@ -2,6 +2,8 @@ import { runtimeConnection } from "@mako/host/transport/pipe"
 import { request as hostRequest } from "node:http"
 import { z } from "zod"
 
+const BINARY_ANSWERS = new Set(["application/vnd.mako.preview.v1", "application/vnd.mako.video-batch.v1"])
+
 /** The names a browser may give the loopback interface Vite listens on. */
 const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"]
 
@@ -102,7 +104,8 @@ export function webHostProxy(socket, { refuse, clients, follow } = {}) {
         }
         clients?.note(request.headers["user-agent"], origin)
         const headers = { "content-type": "application/json" }
-        if (request.headers.accept === "application/vnd.mako.preview.v1") headers.accept = request.headers.accept
+        // A preview's pictures and live video (a preview's, another device's screen) cross as bytes when asked for so.
+        if (BINARY_ANSWERS.has(request.headers.accept ?? "")) headers.accept = request.headers.accept
         if (request.headers["x-mako-window"]) headers["x-mako-window"] = request.headers["x-mako-window"]
         if (request.headers["x-mako-history"] === "1") headers["x-mako-history"] = "1"
         // The host validates it and mints its own when it's missing or malformed.

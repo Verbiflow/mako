@@ -40,6 +40,15 @@ interface AfterStand {
 /** A queued start for another device found that device full as it started there, or got no answer from it: it stays queued (`drain`). */
 const FILLED = "\0filled"
 
+/**
+ * A queued cloud start the account didn't answer is asked again at once the first time, then after `LOST_FIRST_MS`,
+ * doubling to `LOST_MOST_MS`. A device's lost start waits for that device to say what it offers again; the cloud has no
+ * such word, so every drain asked it again: one start the account kept failing was asked 665 times in 7 minutes, about
+ * twice a second, each a call to the account and a write of the queue (2026-12-22).
+ */
+const LOST_FIRST_MS = 2_000
+const LOST_MOST_MS = 60_000
+
 /** A queued spawn's notice that a Fin it was to start after didn't finish: `after:<op>`; once its Apex heard it, it's dropped. */
 export const HELD_PREFIX = "after:"
 
@@ -101,6 +110,8 @@ export class StartQueue {
   private readonly wakingForRoom = new Set<string>()
   /** Fins the person said to do first (`first`), by Thread, or by queued start's op: Now until their work ends. */
   private readonly firsts = new Set<string>()
+  /** Queued cloud starts the account didn't answer, by op: how many times in a row, and when each is asked again (`LOST_FIRST_MS`). */
+  private readonly lost = new Map<string, { times: number; at: number; timer?: ReturnType<typeof setTimeout> }>()
 
   constructor(parts: StartQueueParts) {
     this.deps = parts.deps
@@ -321,6 +332,8 @@ export class StartQueue {
         if (!working.has(where)) working.set(where, this.room.working(where))
         // Another device's room is its own word: one not asked since this host started waits until it is (`askRooms`).
         if (queued.away && queued.away.target.kind !== "cloud" && !this.places?.room(where)) continue
+        // Paced by the wall clock, which a test's stands-still clock doesn't stop.
+        if ((this.lost.get(spawn.op)?.at ?? 0) > performance.now()) continue
         if (this.room.awayFull(where, started) ?? (queued.away ? undefined : placeFull(this.room.placeLimit(where), working.get(where)! + started))) continue
         filled.set(where, started + 1)
         hostLog("agents", "start released", { op: spawn.op, waitedMs: this.now() - spawn.at, ...(queued.after?.length && { after: queued.after.map((ref) => ref.name).join(" ") }) })
@@ -330,8 +343,15 @@ export class StartQueue {
         start.launching = { where, tree: spawn.tree }
         start.answer = this.engine.launch(spawn.op, queued, start)
         void start.answer
-          .then((answer) => ("refused" in answer ? (queued.away && (answer.refused === "budget" || this.engine.placingLost(spawn.op)) ? FILLED : answer.why) : undefined), (error: Error) => `It didn't start: ${errorMessage({ error })}`)
+          .then((answer) => {
+            if (!("refused" in answer)) return undefined
+            if (!queued.away) return answer.why
+            const lost = this.engine.placingLost(spawn.op)
+            if (lost && queued.away.target.kind === "cloud") this.lostAgain(spawn.op)
+            return lost || answer.refused === "budget" ? FILLED : answer.why
+          }, (error: Error) => `It didn't start: ${errorMessage({ error })}`)
           .then((refused) => {
+            if (refused !== FILLED) this.answered(spawn.op)
             // A host shutting down leaves the row as it stands: the next host takes it from the store.
             if (this.stopped()) return void this.engine.retire(start)
             // Its place filled between that device's word and its start there, or that device didn't answer: it waits on
@@ -633,7 +653,32 @@ export class StartQueue {
 
   /** A spawn left the queue without starting: its Apex's roster drops it. */
   private unqueued(op: string): void {
+    this.answered(op)
     this.changeQueue((store) => store.unqueueSpawn(op))
+  }
+
+  /** The account didn't answer a queued cloud start again: it's asked again once its wait is up (`LOST_FIRST_MS`). */
+  private lostAgain(op: string): void {
+    const was = this.lost.get(op)
+    if (was?.timer) clearTimeout(was.timer)
+    const times = (was?.times ?? 0) + 1
+    const waitMs = times < 2 ? 0 : Math.min(LOST_MOST_MS, LOST_FIRST_MS * 2 ** (times - 2))
+    const timer = waitMs ? setTimeout(() => {
+      const now = this.lost.get(op)
+      if (now) now.timer = undefined
+      void this.drain()
+    }, waitMs) : undefined
+    timer?.unref?.()
+    this.lost.set(op, { times, at: performance.now() + waitMs, ...(timer && { timer }) })
+    if (waitMs) hostLog("agents", "a cloud start the account didn't answer waits", { op, times, waitMs })
+  }
+
+  /** A queued start's place answered, or it left the queue: it's asked again as any. */
+  private answered(op: string): void {
+    const was = this.lost.get(op)
+    if (!was) return
+    if (was.timer) clearTimeout(was.timer)
+    this.lost.delete(op)
   }
 
   /**
