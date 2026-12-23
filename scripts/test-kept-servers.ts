@@ -102,6 +102,48 @@ async function onlyServerLeft({ tag, port }: Case): Promise<void> {
 const kept = (name: string, extra: Partial<ConstructorParameters<typeof KeptServers>[0]> = {}) =>
   new KeptServers({ root: join(root, name), systemPorts: async () => SYSTEM_PORTS, graceMs: 2_000, ...extra })
 
+/** What this test reads of a ledger record: the noted groups, by their members. */
+const LedgerRecord = z.looseObject({ groups: z.array(z.looseObject({ pgid: z.number(), members: z.array(z.string()) })) })
+type LedgerRecord = z.infer<typeof LedgerRecord>
+
+/**
+ * The host dies with its harness: the next one keeps the server from the ledger's record alone, and ends the rest.
+ * `edit` changes the record the dead host left, given the MCP server's helper's pid.
+ */
+async function killedHost(tag: string, edit?: (record: LedgerRecord, helper: number) => LedgerRecord): Promise<void> {
+  const dataRoot = join(root, `${tag}-data`)
+  const servers = kept(tag)
+  const groups = new ProviderGroups({ ledger: new CommandGroupLedger(dataRoot, { host: 9_999_999 }), kill: () => {} })
+  const running = await open(tag, servers, { groups })
+  groups.servers = undefined
+  const folder = join(dataRoot, "runtime", "command-groups")
+  const copy = join(root, `${tag}-copy`)
+  const records = () => { try { return readdirSync(folder).filter((name) => name.endsWith(".json")) } catch { return [] } }
+  const record = () => { const [name] = records(); try { return name ? readFileSync(join(folder, name), "utf8") : "" } catch { return "" } }
+  // The record the host's last read wrote, which names the MCP server and its helper, not an earlier one still on
+  // disk: the ledger writes in turn, and on a slow runner the first was taken before the helper had started. From
+  // that one the next host took the helper, listening on a port of its own, for a server the agent left.
+  const helper = pidOf(`${tag}-mcp-mild`, "helper")
+  const noted = [pidOf(`${tag}-mcp-mild`, "server"), helper]
+  await until(`${tag}: what it started is kept`, () => records().length === 1 && noted.every((pid) => record().includes(`"${pid}:`)))
+  cpSync(folder, copy, { recursive: true })
+  running.child.kill("SIGKILL")
+  await once(running.child, "close")
+  await groups.settled()
+  if (edit) for (const name of readdirSync(copy)) {
+    const path = join(copy, name)
+    writeFileSync(path, JSON.stringify(edit(LedgerRecord.parse(JSON.parse(readFileSync(path, "utf8"))), helper)))
+  }
+  mkdirSync(folder, { recursive: true })
+  cpSync(copy, folder, { recursive: true })
+  const sweep = new CommandGroupLedger(dataRoot)
+  sweep.servers = servers
+  await sweep.sweep()
+  await onlyServerLeft(running)
+  await servers.end({ thread: tag }, "test")
+  assert.ok(!alive(pidOf(`${tag}-web-mild`)))
+}
+
 try {
   await Promise.all([
     (async () => {
@@ -174,35 +216,14 @@ try {
       await until("unread: its commands end", () => !alive(pidOf("unread-web-mild")))
       console.log("PASS: a harness gone before it was ever read leaves no guess at a server")
     })(),
-    (async () => {
-      // The host dies with its harness: the next one keeps the server from the ledger's record alone.
-      const dataRoot = join(root, "killed-data")
-      const servers = kept("killed")
-      const groups = new ProviderGroups({ ledger: new CommandGroupLedger(dataRoot, { host: 9_999_999 }), kill: () => {} })
-      const running = await open("killed", servers, { groups })
-      groups.servers = undefined
-      const folder = join(dataRoot, "runtime", "command-groups")
-      const records = () => { try { return readdirSync(folder).filter((name) => name.endsWith(".json")) } catch { return [] } }
-      const record = () => { const [name] = records(); try { return name ? readFileSync(join(folder, name), "utf8") : "" } catch { return "" } }
-      // The record the host's last read wrote, which names the MCP server and its helper, not an earlier one still on
-      // disk: the ledger writes in turn, and on a slow runner the first was taken before the helper had started. From
-      // that one the next host took the helper, listening on a port of its own, for a server the agent left.
-      const noted = [pidOf("killed-mcp-mild", "server"), pidOf("killed-mcp-mild", "helper")]
-      await until("killed: what it started is kept", () => records().length === 1 && noted.every((pid) => record().includes(`"${pid}:`)))
-      cpSync(folder, join(root, "killed-copy"), { recursive: true })
-      running.child.kill("SIGKILL")
-      await once(running.child, "close")
-      await groups.settled()
-      mkdirSync(folder, { recursive: true })
-      cpSync(join(root, "killed-copy"), folder, { recursive: true })
-      const sweep = new CommandGroupLedger(dataRoot)
-      sweep.servers = servers
-      await sweep.sweep()
-      await onlyServerLeft(running)
-      await servers.end({ thread: "killed" }, "test")
-      assert.ok(!alive(pidOf("killed-web-mild")))
-      console.log("PASS: the next host keeps the server of a harness that died with its host, and ends the rest")
-    })(),
+    killedHost("killed").then(() => console.log("PASS: the next host keeps the server of a harness that died with its host, and ends the rest")),
+    // The host died before the record of its last reading landed, so the one on disk was written before the MCP
+    // server's helper started and only the mark finds the helper, which listens on a port of its own choosing. What an
+    // attached process started is attached too, so it ends with its server rather than being kept.
+    killedHost("stale", (record, helper) => ({
+      ...record,
+      groups: record.groups.map((group) => ({ ...group, members: group.members.filter((id) => !id.startsWith(`${helper}:`)) })).filter((group) => group.members.length),
+    })).then(() => console.log("PASS: a record written before an MCP server's helper started still ends the helper with its server")),
   ])
 
   {
