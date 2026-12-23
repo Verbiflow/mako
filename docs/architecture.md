@@ -186,6 +186,12 @@ sign-in; a saved result stays saved (`test:stop-provider-checks`). A stop still 
 `stopping is slow` with its step and the named work open. A host that can't start says why on stderr and in `host.log`, stops
 through its lifecycle and exits 1.
 
+A desktop's host starts for the window the person just opened, so its start holds the foreground for that window's
+desk (`Foreground.awaitFirstDesk`, 10 s at most): what it takes up besides, the Fins the last host left and its routine
+work, waits until the first `mako:boot` answer has left the host (the server's `answered`, on the response's `finish`),
+not merely been made. A person-sized desk's answer is 0.6 MB, written over many turns of the loop; released as it was
+made, the resume took those turns and the desktop had its boot 1.3–2.1 s after the core loaded rather than 0.5–0.9 s.
+
 Each domain file has an `open…` factory that takes its dependencies and
 returns its services, and a `declare…Methods(methods, deps)` that declares the
 methods those services answer, next to their code. Methods are declared only
