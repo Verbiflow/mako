@@ -572,6 +572,10 @@ export function installElementPicker(options: ElementPickOptions, scan: typeof s
   baselineFrame.style.cssText = "position:fixed;width:0;height:0;border:0;visibility:hidden;pointer-events:none"
   layer.append(hover, tag, hint, panel)
   root.append(style, layer, baselineFrame)
+  // The comment field's focus moves the page's selection to the overlay, and removing the overlay would leave a caret
+  // in the page where there was none. Its ranges are live, so they follow the page's own edits until the pick ends.
+  const pageSelection = getSelection()
+  const pageRanges = pageSelection ? Array.from({ length: pageSelection.rangeCount }, (_, index) => pageSelection.getRangeAt(index).cloneRange()) : []
   document.documentElement.append(host)
 
   /* ---------- state ---------- */
@@ -923,6 +927,8 @@ export function installElementPicker(options: ElementPickOptions, scan: typeof s
     capture?.abort()
     for (const entry of chosen) disconnect(entry)
     host.remove()
+    pageSelection?.removeAllRanges()
+    for (const range of pageRanges) pageSelection?.addRange(range)
     baselineFrame = undefined
     document.dispatchEvent(new CustomEvent(endProbe))
     if (scope.__makoElementPick === api) delete scope.__makoElementPick

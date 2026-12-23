@@ -27,10 +27,13 @@ const capacity = async () => ({ free: shrink && ++spaceChecks >= 3 ? reserve + 4
 const device = randomUUID()
 const caller = { thread: "scratch", tier: "full" as const, label: "Scratch" }
 let account = "first"
+// The listing's expiry reads this clock, never Date.now: the device suites share one process, and a moved global clock
+// expires the other suites' certificates and tickets mid-call.
+let clockAhead = 0
 const host = new RemoteControlHost({
   start: async () => {}, running: () => false, call: async () => assert.fail(), stop: async () => {},
 }, () => "peer", {
-  store: new TransferStore(join(root, "remote"), capacity),
+  store: new TransferStore(join(root, "remote"), capacity, undefined, () => Date.now() + clockAhead),
   operations: new DeviceOperations(join(root, "operations.sqlite")),
   trust: {
     operationIdentity: async () => ({ env: "https://example.com", account, device }),
@@ -88,12 +91,11 @@ try {
     checks.push(entryChecks())
     assert.deepEqual([a.entries.length, b.entries.length, c.entries.length, c.next], [256, 256, 1, undefined])
     assert.deepEqual(checks, [513, 513, 513])
-    const future = Date.now() + 11 * 60_000
-    const clock = mock.method(Date, "now", () => future)
+    clockAhead = 11 * 60_000
     try {
-      await assert.rejects(page(a.next!, a.revision), /expired/)
+      await assert.rejects(page(a.next!, a.revision), /scratch listing expired/)
     } finally {
-      clock.mock.restore()
+      clockAhead = 0
     }
   } finally {
     stats.mock.restore()
