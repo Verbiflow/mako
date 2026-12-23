@@ -14,7 +14,25 @@ run records, approvals, agents' proposals and this device's copy of the switch a
 `<dataRoot>/automations/state.json` (`AutomationStore`), keyed by project and id, each automation's run records in a
 file of their own beside it (`runs/<hash of project and id>.json`, `runsFileName`): a run rewrites its automation's
 hundred records, not every automation's (a state of 54 automations' full history was 6 MB, written four times a run).
-A `state.json` an older build wrote keeps its runs inline; they're read from there and move out with the next write. `Automations`
+A `state.json` an older build wrote keeps its runs inline; they're read from there and move out with the next write.
+
+Going back to an older build (a rollback, or one started on the same data root) is safe. An older build doesn't know
+`runs/` and reads its runs from `state.json` alone. With none there it would run past a daily limit, start a second run
+while one is going, and run a gate key again. So `state.json` keeps inline what it decides by (`inlineRuns`):
+- every run still going or queued, whole;
+- slimmed to what decisions read: the newest run, the day's runs a daily limit counts (only as many as the limit), the
+  day's Run now and event runs (a repeat finds them again), the newest covered run of each gate key (only with a gate),
+  and the newest that started.
+
+A schedule's slot never runs twice either way: `scheduledThrough` says so, and a commit's HEAD is `local.head`. The
+store learns each automation's limit and gate from its definitions on the first tick; until then it keeps everything
+they could need. The cost is a few runs an automation; a gated one keeps one record per key, about 300 bytes each.
+
+The file carries a mark (`runsFiles: 1`) that an older build drops when it writes. Back on this build, a file without the
+mark is the older build's, newer than the run files. Its inline runs are read over each run file record by record
+(`mergeRuns`), so what it ran and settled is kept with the history it never saw; an automation it forgot loses its run
+file. While on the older build, its history shows only those slimmed runs (no results, reports or older runs); back on
+this one, all of it reads again. `Automations`
 (`workspaces/automations.ts`) serves every project a window has open and every one with an automation on, ticked by
 `AutomationScheduler` (`HostJobs` here, the cloud account's Durable Object later): every half minute, and at the
 minute of a slot that comes before the next of those (`soon`), so a run starts within a second of its slot rather than
