@@ -101,6 +101,8 @@ export interface DevicesProps {
   ssh?: SshSetupProps
   /** Whether the account's other devices can wake this one, and turning that on, where this window's host can (a Mac's). */
   ownWake?: OwnWake
+  /** Opens another desktop's screen in this window, live, to drive it; offered for a paired desktop, absent where this window can't. */
+  onScreen?(deviceId: string, name: string): void
   /**
    * Each device's Mako as it's brought along by itself (`followedRow`): Updating…, Up to date, or when it goes on. A
    * device left out reads by its record alone.
@@ -175,6 +177,7 @@ export function Devices(props: DevicesProps) {
       onApiRuns={props.onApiRuns && canManage(device.id) && device.apiRuns !== undefined ? (accept) => props.onApiRuns!(device.id, accept) : undefined}
       apiRunsBusy={props.apiRunsBusy === device.id}
       ownWake={device.id === current ? props.ownWake : undefined}
+      onScreen={props.onScreen && device.id !== current && device.kind === "desktop" && props.paired?.has(device.id) ? () => props.onScreen!(device.id, device.name) : undefined}
       followed={device.id === current ? undefined : props.followed?.get(device.id)}
       current={device.id === current}
       currentLabel={props.currentLabel}
@@ -300,8 +303,10 @@ function DeviceRow({
   apiRunsBusy,
   ownWake,
   followed,
+  onScreen,
 }: {
   ownWake?: OwnWake | undefined
+  onScreen?: (() => void) | undefined
   followed?: FollowedRow | undefined
   form: DevicesProps["form"]
   device: DeviceRecord
@@ -480,6 +485,11 @@ function DeviceRow({
         <Icon />
       </div>
       {body}
+      {onScreen && !confirming ? (
+        <Action size="xs" className="shrink-0" data-device-screen onClick={onScreen} title={localWords(`See ${device.name}'s screen here and use it with this Mac's pointer and keys`)}>
+          View screen
+        </Action>
+      ) : null}
       {current ? null : confirming ? (
         <div className="flex shrink-0 animate-enter items-center gap-1">
           <Action size="xs" disabled={removing} onClick={() => onConfirm(false)}>

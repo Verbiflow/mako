@@ -42,6 +42,7 @@ export const ALLOWED = {
   "src/components/settings/application-dialog.tsx": "quitting or restarting Mako stops work across the whole Mac, and opens from ⌘Q or the menu bar",
   "src/components/onboarding/guide.tsx": "What is where: a map of the whole window, opened by a key",
   "src/web-client/preview.tsx": "a Thread's running app, a viewer the size of the window",
+  "src/components/shell/screen-view.tsx": "another device's screen, a viewer the size of the window that takes its pointer and keys",
 }
 
 const RULES = [

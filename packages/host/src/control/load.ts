@@ -9,6 +9,7 @@ export { controlLine } from "../base/control-launch.js"
 export { ControlResidency } from "./residency.js"
 export { accountBorrowing, BorrowedSimulators } from "./simulators/borrowed.js"
 export { controlVideoMedia } from "./video-media.js"
+export { servedScreens, type ServedScreens } from "./screen-view-served.js"
 export { ControlSessions } from "./sessions.js"
 // The class itself is the domain's: the core takes it from `index.ts` as browser and computer use open.
 export type { RemoteControl, AccountDevice, RemoteCaller, RemoteControlDeps } from "./remote-control.js"
