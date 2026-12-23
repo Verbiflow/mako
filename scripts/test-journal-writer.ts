@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
 import { z } from "zod"
 import { fork } from "node:child_process"
 import { mock } from "node:test"
@@ -6,17 +7,20 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
-import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
+import type { LiveRequest, LiveSnapshot } from "@mako/host/contracts/live-conversations"
+import { TURN_CHANGES_VERSION, type TurnChanges } from "@mako/host/contracts/turn-changes"
 import { JournalWriter } from "@mako/host/conversations/journal-writer"
 import { JournalReaders } from "@mako/host/conversations/journal-readers"
 import { buildTurnIndex, coldScan, JournalWriteError, LiveJournal, readTurnIndex } from "@mako/host/conversations/live-journal"
+import { makoFacts, makoLogDifference } from "@mako/host/conversations/mako-log"
 import { auditSnapshot } from "./performance-audit-fixtures.ts"
 
 /**
  * A running turn's streamed flushes written by the journal writer (`npm run test:journal-writer`): the rows a reader
  * finds are the ones a commit on the journal's own connection would have left, in order, through a reader that follows
  * a write, a close and a stop with writes still waiting, a write that fails on the writer, and a host killed mid-stream
- * (everything it had settled is there, and what is there is a run of flushes with none missing).
+ * (everything it had settled is there, and what is there is a run of flushes with none missing). A turn's changes
+ * counted again go to the writer too; its first record, and any other change to a request, stay the journal's own.
  */
 const WORD = (at: number) => `w${at} `
 
@@ -52,6 +56,26 @@ function streaming(root: string, writer: JournalWriter | undefined) {
       snapshot = { ...previous, session: { ...previous.session, status: "ready" }, revision: previous.revision + 1 }
       journal.commit(snapshot, previous)
     },
+  }
+}
+
+/** A turn's changes as the attribution journal counts them, through entry `through`. */
+const counted = (turn: string, through: number, state: TurnChanges["state"] = "settled"): TurnChanges => ({
+  version: TURN_CHANGES_VERSION, state, thread: "fixture-thread", turn,
+  own: { files: 1, added: through, removed: 0 }, maybe: { files: 0, added: 0, removed: 0 }, others: { files: 0, added: 0, removed: 0 },
+  files: [], more: 0, journal: "fixture-journal", through, at: 1_790_000_000_000 + through,
+})
+
+const RequestRows = z.array(z.object({ id: z.string(), value: z.string() }))
+
+/** The requests a read of the journal's own rows finds, on a connection of the test's own. */
+function storedRequests(root: string, id: string): Map<string, string> {
+  const db = new DatabaseSync(join(root, `${id}.sqlite`), { readOnly: true })
+  try {
+    const rows = RequestRows.parse(db.prepare("SELECT id, value FROM requests").all())
+    return new Map(rows.map((row) => [row.id, row.value]))
+  } finally {
+    db.close()
   }
 }
 
@@ -130,6 +154,69 @@ try {
     assert.deepEqual(theirs.journal.read(), mine.journal.read() && { ...mine.journal.read()!, session: theirs.journal.read()!.session, revision: rest.revision + 5 })
     await Promise.all([mine.journal.close(), theirs.journal.close()])
     assert.deepEqual(reopened(join(root, "writer"), theirs.id), theirs.snapshot().blocks)
+    await writer.stop()
+  }
+
+  // A turn's changes counted again, as earlier turns are recounted after each turn ends: only that moved, so the writer
+  // writes the request's row. Its first record (`pending`) and any other change to a request are the journal's own.
+  {
+    const writer = new JournalWriter()
+    assert.ok(await writer.started())
+    const folder = join(root, "recounted")
+    const turn = streaming(folder, writer)
+    turn.end()
+    const ended = turn.snapshot()
+    const ids = new Map<string, string>()
+    const idOf = (name: string) => ids.get(name) ?? ids.set(name, randomUUID()).get(name)!
+    const request = (name: string, changes?: TurnChanges): LiveRequest => ({ id: idOf(name), createdAt: 1, status: "completed", text: `turn ${name}`, attachments: [], ...changes && { changes } })
+    let snapshot: LiveSnapshot = { ...ended, requests: [request("first", counted("first", 1)), request("second")], revision: ended.revision + 1 }
+    turn.journal.commit(snapshot, ended)
+    const next = (requests: LiveRequest[]) => {
+      const previous = snapshot
+      snapshot = { ...previous, requests, revision: previous.revision + 1 }
+      return turn.journal["streamed"](snapshot, previous, undefined) || (turn.journal.commit(snapshot, previous), false)
+    }
+    const [first, second] = snapshot.requests
+    assert.ok(first && second)
+    assert.equal(next([{ ...first, changes: counted("first", 2) }, second]), true, "a turn's changes counted again go to the writer")
+    await turn.journal.waitForWrites()
+    assert.equal(JSON.parse(storedRequests(folder, turn.id).get(idOf("first")) ?? "{}").changes.through, 2, "which writes the request's row")
+    assert.equal(next([snapshot.requests[0]!, { ...second, changes: { version: TURN_CHANGES_VERSION, state: "pending" } }]), false,
+      "a turn's first record, which a journal read back in counts from, is the journal's own commit")
+    assert.equal(next([{ ...snapshot.requests[0]!, changes: counted("first", 3), status: "failed" }, snapshot.requests[1]!]), false,
+      "and so is a count that comes with anything else of the request")
+    assert.equal(next([...snapshot.requests, request("third")]), false, "or a request that came")
+    assert.equal(next([{ ...snapshot.requests[0]!, changes: counted("first", 4) }, { ...snapshot.requests[1]!, changes: counted("second", 4, "settling") }, snapshot.requests[2]!]), true)
+    assert.deepEqual(turn.journal.read()?.requests, snapshot.requests, "a read of the journal follows the writer's rows")
+    await turn.journal.close()
+    const reread = new LiveJournal(folder, turn.id)
+    assert.deepEqual(reread.read()?.requests, snapshot.requests, "and a new host reads every count")
+    assert.equal(makoLogDifference(reread.makoLog(), makoFacts(snapshot)), undefined, "Mako's log folds to every count, none twice")
+    await reread.close()
+
+    // The writer can't write the rows: the journal writes the counts it gave it from memory.
+    const failing = streaming(join(root, "recount-failed"), writer)
+    failing.end()
+    const at = failing.snapshot()
+    let mine: LiveSnapshot = { ...at, requests: [request("only", counted("only", 1))], revision: at.revision + 1 }
+    failing.journal.commit(mine, at)
+    const broken = new DatabaseSync(join(root, "recount-failed", `${failing.id}.sqlite`))
+    broken.exec("CREATE TRIGGER refuse BEFORE UPDATE ON requests BEGIN SELECT RAISE(ABORT, 'refused'); END")
+    broken.close()
+    const before = mine
+    mine = { ...before, requests: [{ ...before.requests[0]!, changes: counted("only", 2) }], revision: before.revision + 1 }
+    assert.equal(failing.journal["streamed"](mine, before, undefined), true)
+    await failing.journal.waitForWrites()
+    const fixed = new DatabaseSync(join(root, "recount-failed", `${failing.id}.sqlite`))
+    fixed.exec("DROP TRIGGER refuse")
+    fixed.close()
+    assert.deepEqual(failing.journal.read()?.requests, mine.requests, "what the writer couldn't write, the journal wrote")
+    assert.equal(failing.journal["writes"], undefined, "and it writes its own from there")
+    await failing.journal.close()
+    assert.equal(JSON.parse(storedRequests(join(root, "recount-failed"), failing.id).get(idOf("only")) ?? "{}").changes.through, 2)
+    const recovered = new LiveJournal(join(root, "recount-failed"), failing.id)
+    assert.equal(makoLogDifference(recovered.makoLog(), makoFacts(mine)), undefined, "and its log holds the count once")
+    await recovered.close()
     await writer.stop()
   }
 
