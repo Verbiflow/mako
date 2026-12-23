@@ -389,7 +389,7 @@
   line-height: var(--cn-lh);
 }
 /* An output's lines: each its own row off the rule, a long one wrapping under its own first character. */
-[data-chat-style="console"] [data-tool-body] pre:has(> [data-tree-row]) {
+[data-chat-style="console"] [data-tool-body] pre:has(> [data-tree-row], > [data-output-part]) {
   margin-left: -3ch;
   padding-left: 3ch;
 }
@@ -425,7 +425,7 @@
 [data-chat-style="console"] [data-transcript-tool][data-tool-state="failed"] > [data-tool-body] [data-tree-row]::before {
   content: none;
 }
-[data-chat-style="console"] [data-transcript-tool][data-tool-state="failed"] > [data-tool-body] pre:has(> [data-tree-row]) {
+[data-chat-style="console"] [data-transcript-tool][data-tool-state="failed"] > [data-tool-body] pre:has(> [data-tree-row], > [data-output-part]) {
   margin-left: 0;
   padding-left: 0;
 }
@@ -488,7 +488,7 @@
 [data-chat-style="console"] [data-run-command]:not(:last-child) {
   background: var(--cn-lead) left bottom / 100% 1px no-repeat;
 }
-[data-chat-style="console"] [data-run] pre:has(> [data-tree-row]) {
+[data-chat-style="console"] [data-run] pre:has(> [data-tree-row], > [data-output-part]) {
   margin-left: 0;
   padding-left: 0;
 }
