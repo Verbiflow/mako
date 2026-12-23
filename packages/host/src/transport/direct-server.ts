@@ -384,7 +384,7 @@ export class DirectWatchers<W> implements DirectSink {
     const stream = sessionStream(this.#runtimeId, conversation)
     const at = new Date(this.#now()).toISOString()
     const reads = this.#formOf(watcher)
-    return watched.tail.opening(after).map((kept) => {
+    return watched.tail.opening(after, reads).map((kept) => {
       const frame = frameFor({ ...kept, at: kept.at ?? at }, reads)
       return { type: "event", event: { v: PROTOCOL_VERSION, stream, seq: frame.seq, at: frame.at, ...(frame.correlationId && { correlationId: frame.correlationId }), event: Payload.encoded(frame.text) } }
     })

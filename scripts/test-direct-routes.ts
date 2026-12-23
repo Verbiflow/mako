@@ -343,6 +343,22 @@ test("another host watching directly hears a roster as what changed, while every
   watchers.close()
 })
 
+test("a watcher back after its link dropped picks up the compact updates it missed, rather than reading again", () => {
+  const got: string[] = []
+  const watchers = new DirectWatchers<string>(runtimeId, (_, frame) => void (frame.type === "event" && got.push(frame.event.event.text)), () => DIRECT_LIVE_FORM, () => 1_000)
+  const [head] = watchers.watch("c", "mac", 0)
+  assert.ok(head?.type === "event")
+  const seen = head.event.seq
+  watchers.unwatch("c", "mac")
+  watchers.watch("c", "other", 0)
+  watchers.live("c", "whole 1", { n: 1, compact: "compact 1" })
+  watchers.live("c", "whole 2", { n: 2, compact: "compact 2", rostered: "rostered 2" })
+  const back = watchers.watch("c", "mac", seen).flatMap((frame) => frame.type === "event" ? [frame.event.event.text] : [])
+  assert.deepEqual(back.slice(1), ["compact 1", "rostered 2"], "the updates it missed, in the forms they went in")
+  assert.ok(!back[0]?.includes("reread"), "after the head notice, not the notice to read again")
+  watchers.close()
+})
+
 test("the Session publisher sends a conversation watched only directly to its direct watchers", () => {
   const live: Array<{ conversation: string; n: number; rostered?: string }> = []
   const publisher = new SessionPublisher({ rows: () => [], schedule: () => undefined })
