@@ -789,7 +789,8 @@ export class SessionCatalog {
         continue
       }
       try {
-        if (await this.open(path, false, true)) report.rebuilt += 1
+        // Its view is what's rebuilt: reading the session whole as well held a large one's every entry at once.
+        if (await this.served(path, true)) report.rebuilt += 1
         else report.failed += 1
       } catch {
         report.failed += 1
@@ -1098,7 +1099,7 @@ export class SessionCatalog {
     if (!this.records) return false
     const path = this.listedPath(asked)
     if (this.recordWriter?.retiredAt(path) && !this.byPath.has(path)) return false
-    const ref = this.byPath.get(path)?.ref ?? (await this.open(path, false))?.ref
+    const ref = this.byPath.get(path)?.ref ?? (await this.served(path))?.ref
     if (!ref || ref.archived) return false
     return this.records.hold(ref)
   }
@@ -2467,7 +2468,7 @@ export class SessionCatalog {
     // Side by side: captures take the store's turn one at a time, and the pushes overlap on the network.
     return mapLimit(paths, link.base === MOVE_RECORD_BASE ? 1 : paths.length, async (asked): Promise<SentRecords> => {
       const path = this.listedPath(asked)
-      const ref = this.byPath.get(path)?.ref ?? (await this.open(path, false))?.ref
+      const ref = this.byPath.get(path)?.ref ?? (await this.served(path))?.ref
       if (!ref) throw new Error(`No session is listed at ${asked}.`)
       if (!(await this.hold(path))) throw new Error(`Mako couldn't take ${ref.harness}'s session ${ref.nativeId} into its records whole, so it can't be sent.`)
       const report = await sync.push(ref.harness, ref.nativeId)
