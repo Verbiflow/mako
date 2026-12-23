@@ -21,11 +21,15 @@ export interface ThreadScratchEntry {
   retainedPath?: string
   privateBytes: number | null
   usedAt?: number
+  /** Since when its Thread and the root itself have been quiet, when its owner is known. */
+  quietAt?: number
   reason: string
   eligible: boolean
   /** `now` when eligible; `approve` when only a waiting period or an open ancestor keeps it; `keep` otherwise. */
   class?: "now" | "approve" | "keep"
   removed?: boolean
+  /** Removed before its quiet days because scratch was over its budget (`scratchBudgetBytes`). */
+  overBudget?: boolean
 }
 
 export interface ThreadScratchReport {
@@ -33,4 +37,6 @@ export interface ThreadScratchReport {
   at: number
   everyMs: number
   entries: ThreadScratchEntry[]
+  /** Scratch's budget and what the registered roots held at the pass, where it was measured. */
+  budget?: { bytes: number; usedBytes: number; freedBytes: number }
 }

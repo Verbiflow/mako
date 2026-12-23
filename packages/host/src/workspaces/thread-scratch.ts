@@ -8,7 +8,7 @@ import { edgeStopped } from "../contracts/agents.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import type { ThreadStore } from "../threads/index.js"
 import type { ThreadScratchEntry, ThreadScratchReport, ThreadScratchSettings } from "../contracts/thread-scratch.js"
-import type { ReclaimItem } from "../contracts/storage.js"
+import { SCRATCH_BUDGET_QUIET_MS, type ReclaimItem } from "../contracts/storage.js"
 
 export const SCRATCH_PASS_MS = 60 * 60_000
 export const ThreadScratchSettingsSchema = z.lazy(() => z.object({
@@ -38,6 +38,11 @@ class ScratchRefused extends Error {}
 /** A guard the person may waive (Settings › Maintenance, "Needs your OK"): a waiting period, or an ancestor still open. */
 class ScratchWaits extends ScratchRefused {}
 /**
+ * Who lets a waiting period go: nobody, the person (who waives every wait), or the budget, which waives only a Thread's
+ * quiet days and only for a Thread quiet since `quietBefore`.
+ */
+type Waiver = boolean | { quietBefore: number }
+/**
  * Scratch goes by default: agents are told it is disposable, and before it did, a Mac filled with 35 GB in one
  * Thread's scratch and nothing ever removed any. Three quiet days, since a personal Thread "finishes" with every turn.
  */
@@ -62,6 +67,13 @@ interface Deps {
   openFiles(): Promise<string[]>
   /** Exclusive bytes where the platform can measure them; null is never represented as zero. */
   privateBytes(path: string): Promise<number | null>
+  /**
+   * What this store's registered roots may hold together (`scratchBudgetBytes`). Over it, the roots whose Threads were
+   * quiet longest go before their quiet days, under every other guard. Absent or null: no budget.
+   */
+  budget?(): Promise<number | null>
+  /** A root's allocated bytes, as `du` counts them, for the budget; null unreadable. */
+  allocated?(path: string): Promise<number | null>
   now?(): number
 }
 
@@ -236,8 +248,8 @@ export class ThreadScratch {
     return false
   }
 
-  /** `waive`: the person agreed to remove it, so only a waiting period or an open ancestor no longer keeps it. */
-  async #inspect(thread: ThreadId, settings: ThreadScratchSettings, open: string[] | undefined, waive = false): Promise<ThreadScratchEntry> {
+  /** `waiver`: who agreed to remove it (`Waiver`), so a waiting period, or for the person an open ancestor, no longer keeps it. */
+  async #inspect(thread: ThreadId, settings: ThreadScratchSettings, open: string[] | undefined, waiver: Waiver = false): Promise<ThreadScratchEntry> {
     const entry: ThreadScratchEntry = { kind: this.kind, thread, title: this.#deps.title?.(thread), path: this.path(thread), privateBytes: null, reason: "Ownership is unavailable.", eligible: false, class: "keep" }
     // A waiting period or an open ancestor is noted and the rest still looked at, so "Needs your OK" lists only roots
     // nothing uses.
@@ -258,6 +270,9 @@ export class ThreadScratch {
       const owner = this.#deps.owner(thread)
       if (!owner) throw new ScratchRefused("The Thread is active, elsewhere, or its state is unknown.")
       const quietAt = Math.max(owner.quietAt, record.usedAt)
+      entry.quietAt = quietAt
+      // The budget waives the quiet days only, and only for a Thread quiet long enough; the person waives any wait.
+      const waive = waiver === true || (waiver !== false && this.kind !== "data" && quietAt <= waiver.quietBefore)
       const finished = owner.finishedAt !== undefined && owner.finishedAt >= record.usedAt
       const archived = this.#deps.archived?.(thread) === true, fin = this.#deps.fin?.(thread) === true
       const quiet = this.#now() - quietAt >= settings.idleDays * 86_400_000
@@ -314,7 +329,47 @@ export class ThreadScratch {
         planned.removed = true
       } catch (error) { planned.eligible = false; planned.class = "keep"; planned.reason = error instanceof ScratchRefused ? error.message : "Scratch cleanup is unknown; kept for review." }
     }
+    if (this.kind === "scratch") {
+      const budget = await this.#overBudget(report.entries)
+      if (budget) report.budget = budget
+    }
     return report
+  }
+
+  /**
+   * Over the budget, the roots only their quiet days keep go, the longest quiet first, until the rest are a sixteenth
+   * under it. Each is looked at again as it goes, with every guard but the quiet days.
+   */
+  async #overBudget(entries: ThreadScratchEntry[]): Promise<ThreadScratchReport["budget"]> {
+    const bytes = await this.#deps.budget?.().catch(() => null)
+    const allocated = this.#deps.allocated
+    if (!bytes || !allocated) return undefined
+    const sizes = new Map<ThreadScratchEntry, number>()
+    let used = 0
+    for (const entry of entries) {
+      if (entry.removed || this.#closed) continue
+      const size = await allocated(entry.path).catch(() => null)
+      if (size === null) continue
+      sizes.set(entry, size)
+      used += size
+    }
+    const budget = { bytes, usedBytes: used, freedBytes: 0 }
+    if (used <= bytes) return budget
+    const goal = bytes - bytes / 16, quietBefore = this.#now() - SCRATCH_BUDGET_QUIET_MS
+    const candidates = entries
+      .filter((entry) => entry.class === "approve" && !entry.removed && entry.quietAt !== undefined && entry.quietAt <= quietBefore && sizes.has(entry))
+      .sort((a, b) => a.quietAt! - b.quietAt!)
+    for (const entry of candidates) {
+      if (used <= goal || this.#closed) break
+      try {
+        await this.#retire(entry, { quietBefore }, (settings) => settings.mode === "remove")
+        const size = sizes.get(entry)!
+        Object.assign(entry, { removed: true, overBudget: true, eligible: true, class: "now", reason: "Scratch was over its budget, and this Thread had been quiet longest." })
+        used -= size
+        budget.freedBytes += size
+      } catch (error) { entry.reason = error instanceof ScratchRefused ? error.message : "Scratch cleanup is unknown; kept for review." }
+    }
+    return budget
   }
 
   /** Settings › Maintenance's rows: each registered root with how expendable it is. Sizes are the caller's to measure. */
@@ -343,7 +398,7 @@ export class ThreadScratch {
     return outcome
   }
 
-  async #retire(planned: { thread: ThreadId; path: string; generation?: string }, waive: boolean, enabled: (settings: ThreadScratchSettings) => boolean): Promise<void> {
+  async #retire(planned: { thread: ThreadId; path: string; generation?: string }, waive: Waiver, enabled: (settings: ThreadScratchSettings) => boolean): Promise<void> {
     await this.#settingsLocked(() => this.#locked(planned.thread, async () => {
       const settings = await this.settings(), open = await this.#deps.openFiles()
       const current = await this.#inspect(planned.thread, settings, open, waive)
@@ -354,7 +409,7 @@ export class ThreadScratch {
       if (this.#closed) throw new ScratchRefused("The host is stopping; scratch retirement was cancelled.")
       await this.#publish(this.#note(planned.thread), { ...record, retiring: true })
       if (this.#closed) throw new ScratchRefused("The host stopped after retirement intent; the generation is kept for review.")
-      if (this.kind === "data" && !waive && this.#deps.archived?.(planned.thread) !== true && this.#deps.ancestorsClosed?.(planned.thread) !== true) throw new ScratchRefused("An ancestor reopened after retirement intent; the generation is kept for review.")
+      if (this.kind === "data" && waive !== true && this.#deps.archived?.(planned.thread) !== true && this.#deps.ancestorsClosed?.(planned.thread) !== true) throw new ScratchRefused("An ancestor reopened after retirement intent; the generation is kept for review.")
       await rename(planned.path, retired)
       const info = await lstat(retired, { bigint: true })
       if (!sameFolder(record, info) || !info.isDirectory() || info.isSymbolicLink())

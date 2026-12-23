@@ -12,6 +12,21 @@ export function storageLowBytes(totalBytes: number): number {
 }
 
 /**
+ * What every Thread's registered scratch may hold together: 5% of the disk, at least 10 GiB and at most 64 GiB. Over
+ * it, the roots quiet longest go before their quiet days are up (`SCRATCH_BUDGET_QUIET_MS`). On 2026-12-22 a PC held
+ * 600 GB in 415 Threads' scratch, all written within four days, so the quiet days alone had freed none of it.
+ */
+const SCRATCH_BUDGET_MIN_BYTES = 10 * 1024 ** 3
+const SCRATCH_BUDGET_MAX_BYTES = 64 * 1024 ** 3
+const SCRATCH_BUDGET_SHARE = 0.05
+/** Over the budget, a root goes only once its Thread has been quiet this long: a turn tomorrow morning still finds it. */
+export const SCRATCH_BUDGET_QUIET_MS = 12 * 60 * 60_000
+
+export function scratchBudgetBytes(totalBytes: number): number {
+  return Math.min(SCRATCH_BUDGET_MAX_BYTES, Math.max(SCRATCH_BUDGET_MIN_BYTES, Math.round(totalBytes * SCRATCH_BUDGET_SHARE)))
+}
+
+/**
  * How expendable a folder is. `now`: its Thread is archived or finished and quiet, nothing reads it and it holds no
  * uncommitted work, so Mako removes it on its own (on its schedule, or when the disk runs low). `approve`: nothing
  * reads it, but it goes only when the person says so (a finished Thread not yet archived, a folder's shared app
