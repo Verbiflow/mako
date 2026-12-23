@@ -7,6 +7,9 @@ import { mkdtemp, realpath, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { PortRelay } from "@mako/host/transport/port-relay"
+import { HostMethods } from "@mako/host/transport/methods"
+import { unwatchedWork } from "@mako/host/base/event-loop"
+import { appPorts } from "@mako/host/usage/app-ports"
 import { FILE_PREVIEW_TTL_MS, fileIdentity, filePreviewUrl } from "@mako/host/workspaces/file-previews"
 import { readSignedFile, readWindowFile } from "@mako/host/workspaces/file-readers"
 import { MediaRenditions } from "@mako/host/workspaces/media-renditions"
@@ -71,6 +74,14 @@ async function app() {
   // SAFETY: a server listening on a TCP port is addressed by an AddressInfo.
   return { port: (server.address() as AddressInfo).port, asked, close: () => server.close() }
 }
+
+test("the relay reads this host's shared ports as the host itself, which another device's refusal doesn't stop", async () => {
+  const table = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
+  table.handle("mako:shared-ports", () => [{ port: 4321, name: "web", source: "app", thread: "thread-1" }])
+  // Another device may not read the list; the relay, this host's own code, always may.
+  await assert.rejects(table.invoke("mako:shared-ports", [], "gateway:desktop:other", false))
+  assert.deepEqual([...await appPorts((channel, args, client, history) => table.invoke(channel, args, client, history))], [4321])
+})
 
 test("a request to a Thread's app's port is made on the loopback and answered head first, then its body", async () => {
   const served = await app()
