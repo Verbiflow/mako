@@ -670,3 +670,25 @@ test("a device's own media goes directly, to the device that asked, and a watch 
   routed.close()
   await until(() => unwatched.includes(second.stream), "the closed connection's watch ending at the handler")
 })
+
+test("a device's own media takes its direct route even where the gateway answers sooner, which calls keep using", bounded, async () => {
+  const gateway = standInGateway(() => host.routes())
+  // The gateway answers in no time: a call has no reason to go directly.
+  const routed = directRoutedSession({ ...gateway.session, discoveryRtt: () => 0 }, {
+    learn: async () => host.routes(),
+    usable: (route) => route.cert !== undefined,
+    open: (route) => connect(route, clientsPath, token(phone)),
+    session: { credential: { token: async () => token(phone), renewInMs: () => 60_000 } },
+    retryMs: [200],
+  })
+  await routed.call({ v: PROTOCOL_VERSION, id: randomUUID(), op: "host.boot", target: { kind: "runtime", runtimeId }, correlationId: randomUUID(), actor: { kind: "client", client: "desktop", deviceId: phone }, attempt: 1, input: Payload.encoded("{\"args\":[]}") })
+  await until(() => { const route = routed.routeOf(runtimeId); return route?.via === "gateway" && route.why === "preferred" }, "the gateway kept for calls")
+  // A watch asks for the direct route: the first ends unavailable while it's found, and the next is carried on it.
+  const first = routed.watchRuntime!({ runtimeId, stream: "screen-three", request: Payload.of({ show: "display" }) })
+  assert.equal((await first.next(2_000)).kind, "ended")
+  await until(() => routed.routeOf(runtimeId)?.via === "direct", "the direct route taken for media")
+  const watch = routed.watchRuntime!({ runtimeId, stream: "screen-three", request: Payload.of({ show: "display" }) })
+  assert.equal((await watch.next(2_000)).kind, "data")
+  watch.close()
+  routed.close()
+})

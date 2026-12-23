@@ -168,6 +168,11 @@ type Device = {
   failures: number
   routed: Map<string, Routed>
   closed: boolean
+  /**
+   * Its own media was asked for, which only a direct route carries: any route that answers is taken, however the
+   * gateway compares, and kept while one of its watches is open. Cleared when the last watch closes.
+   */
+  media: { asked: boolean; open: number }
 }
 
 function fitsDirect(operation: Operation): boolean {
@@ -271,7 +276,7 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     const gatewayMs = gateway.discoveryRtt?.(device.runtimeId)
     if (directMs !== undefined) {
       device.pending = undefined
-      if (said?.runtimeId === device.runtimeId && gatewayMs !== undefined && faster(gatewayMs, directMs)) select(device)
+      if (said?.runtimeId === device.runtimeId && gatewayMs !== undefined && faster(gatewayMs, directMs) && !device.media.asked) select(device)
       return
     }
     const routes = (said?.runtimeId === device.runtimeId ? said.routes : []).filter((route) => eligible(route) && options.usable(route))
@@ -282,7 +287,8 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
       if (route && !order.some((other) => other.url === route.url)) order.push(route)
     }
     const active = new Set<Probe>()
-    let incumbent = gatewayMs
+    // Calls take a direct route only where it's faster; a device's own media has no other way.
+    let incumbent = device.media.asked ? undefined : gatewayMs
     let answered = false
     const next = () => {
       if (pending.signal.aborted) return
@@ -392,7 +398,7 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
   const deviceOf = (runtimeId: string, removed = false): Device => {
     let device = devices.get(runtimeId)
     if (device) return device
-    device = { runtimeId, state: { via: "gateway", why: "asking", failures: 0 }, timer: undefined, failures: 0, routed: new Map(), closed: false }
+    device = { runtimeId, state: { via: "gateway", why: "asking", failures: 0 }, timer: undefined, failures: 0, routed: new Map(), closed: false, media: { asked: false, open: 0 } }
     devices.set(runtimeId, device)
     if (!removed) void reach(device)
     return device
@@ -446,14 +452,22 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     watchRuntime(request) {
       const device = deviceOf(request.runtimeId)
       const direct = device.session
-      // The gateway relays media only for a Thread's runtime, so a device's own stream needs its direct route.
-      if (!direct?.watchRuntime) return endedWatch(problem("unavailable", "This device isn't reachable directly from here yet", crypto.randomUUID(), "not-applied", { status: 503 }))
+      device.media.asked = true
+      // The gateway relays media only for a Thread's runtime, so a device's own stream needs its direct route. One the
+      // gateway outran is looked for again now, to be taken whatever its speed; one that's down is tried on its schedule.
+      if (!direct?.watchRuntime) {
+        if (device.state.via === "gateway" && device.state.why === "preferred") void reach(device)
+        return endedWatch(problem("unavailable", "This device isn't reachable directly from here yet", crypto.randomUUID(), "not-applied", { status: 503 }))
+      }
       direct.users += 1
+      device.media.open += 1
       const inner: MediaWatch = direct.watchRuntime(request)
       let held = true
       const letGo = () => {
         if (!held) return
         held = false
+        device.media.open -= 1
+        if (!device.media.open) device.media.asked = false
         release(device, direct)
       }
       return {
