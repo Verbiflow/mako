@@ -12,7 +12,7 @@ import { z } from "zod"
 import { unwatchedWork } from "@mako/host/base/event-loop"
 import type { AgentRefused } from "@mako/host/contracts/agents"
 import { readFinReports } from "@mako/host/contracts/fin-reports"
-import { ReportActionSchema, type ReportAction } from "@mako/host/contracts/report-actions"
+import type { ReportAction } from "@mako/host/contracts/report-actions"
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import { AgentAnswerSchema, declareAgentMethods, registerAgentTools } from "@mako/host/conversations/agent-tools"
 import { HostMethods } from "@mako/host/transport/methods"
@@ -23,7 +23,24 @@ const StatusActions = z.object({
   total: z.number(),
   oldest: z.object({ agents_read: z.object({ child: z.string(), report: z.string() }) }),
 })
-const PageSchema = z.object({ items: z.array(ReportActionSchema), next: z.string().optional() })
+/**
+ * A follow-up as `agents_read` says it to a model: what to do, on what, at which version, without the IDs the reader
+ * asked by or the times (`agent-tool-compact.ts`); its disposition only once it isn't pending.
+ */
+const ActionReadSchema = z.object({
+  report: z.string(),
+  target: z.object({ ref: z.string(), version: z.string() }),
+  action: z.string(),
+  version: z.number(),
+  ago: z.string(),
+  disposition: z.looseObject({ kind: z.string() }).optional(),
+})
+type ActionRead = Omit<z.infer<typeof ActionReadSchema>, "ago">
+const PageSchema = z.object({ items: z.array(ActionReadSchema), next: z.string().optional() })
+/** What a read says of an action, without its age. */
+const said = ({ report, target, action, version, disposition }: z.infer<typeof ActionReadSchema>): ActionRead => ({ report, target, action, version, ...(disposition && { disposition }) })
+/** The same of an action as the store keeps it. */
+const asRead = ({ report, target, action, version, disposition }: ReportAction): ActionRead => ({ report, target, action, version, ...(disposition.kind !== "pending" && { disposition }) })
 const root = mkdtempSync(join(tmpdir(), "fin-reminders-"))
 const encoder = new Tiktoken(o200kBase)
 const measure = (kind: string, text: string) => {
@@ -104,17 +121,18 @@ try {
   const listed = await call("agents_list", {})
   const [source] = z.tuple([z.object({ child: z.string(), pendingActions: z.number(), pendingQuestions: z.number() })]).parse(listed.children)
   assert.deepEqual(source, { child: fin.child, pendingActions: 28, pendingQuestions: 1 })
-  const recovered: ReportAction[] = []
+  const recovered: ActionRead[] = []
   let afterAction: string | undefined
   do {
     const read = await call("agents_read", afterAction ? { child: source.child, afterAction } : actions.oldest.agents_read)
-    if (!afterAction) assert.deepEqual(ReportActionSchema.parse(read.followUp), results[0]!.followUp)
     const page = PageSchema.parse(read.actions)
-    recovered.push(...page.items)
+    // The report asked by is the first of its page, and said there once, not again as its own follow-up.
+    if (!afterAction) assert.ok(page.items[0]?.report === results[0]!.id && read.followUp === undefined, JSON.stringify(read.followUp))
+    recovered.push(...page.items.map(said))
     afterAction = page.next
     assert.ok(recovered.length <= results.length)
   } while (afterAction)
-  assert.deepEqual(recovered, results.map(result => result.followUp))
+  assert.deepEqual(recovered, results.map(result => asRead(result.followUp!)))
   const { report: id, target, version } = recovered[11]!
   await call("agents_settle", { to: child, report: id, version, target, disposition: { kind: "defer", reason: "Still waiting.", resume: "Review slot opens." }, clientKey: "defer" })
   const changed = await send("Continue.")
@@ -128,7 +146,7 @@ try {
   const again = await send("Continue.")
   measure("Unchanged after wake", again)
   const read = await call("agents_read", { child, report: id })
-  assert.deepEqual(ReportActionSchema.parse(read.followUp).target, target)
+  assert.deepEqual(ActionReadSchema.parse(read.followUp).target, target)
   const pending = z.object({ asks: z.array(z.object({ id: z.string() })) }).parse(read.pending)
   assert.deepEqual(pending.asks, [{ id: question.id }])
   assert.equal((await call("agents_answer", { to: child, ask: pending.asks[0]!.id, answer: "Park", clientKey: "park" })).ask, question.id)

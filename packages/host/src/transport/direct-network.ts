@@ -15,7 +15,7 @@ import { hostExecFile } from "../base/host-command.js"
 import { hostLog, hostWarn } from "../base/host-log.js"
 import { directCertificateCurrent, makeDirectCertificate, type DirectCertificate } from "./direct-cert.js"
 import type { DirectRoutesReading } from "../contracts/direct-routes.js"
-import { DirectServer, type DirectSink } from "./direct-server.js"
+import { DirectServer, type DirectServerOptions, type DirectSink } from "./direct-server.js"
 
 /**
  * Where a device's direct routes listen (`direct-routes.ts`), and only there:
@@ -214,6 +214,8 @@ export type DirectRoutesHostOptions = {
   handle(operation: Operation): Promise<Reply>
   /** The host's Session publisher, told where direct watchers are. */
   sink?(sink: DirectSink | undefined): void
+  /** The ports this device's Threads share with the account's other devices, and how one is reached (`DirectServer`). */
+  ports?: DirectServerOptions["ports"]
   tailscale?: TailscaleRun
   /** `ws`, loaded when direct routes start (`heavy.ws`): the transport's entry stays free of heavy packages. */
   webSockets: () => Promise<typeof import("ws")>
@@ -275,6 +277,7 @@ export class DirectRoutesHost {
       verify: async (token) => this.#keys.verify(token, connectionTokenClaims((await this.#options.ownToken().catch(() => undefined)) ?? "")?.iss),
       removed: (deviceId) => (this.#removed.get(deviceId) ?? 0) > Date.now(),
       handle: (operation) => this.#options.handle(operation),
+      ...(this.#options.ports && { ports: this.#options.ports }),
     })
     this.#server = server
     this.#options.sink?.(server.watchers)

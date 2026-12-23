@@ -2,7 +2,7 @@ import { z } from "zod"
 import { ACCESS_TIER_NAMES } from "./access.js"
 import { sha256Hex } from "./sha256.js"
 import { PROPOSAL_FIELDS } from "./config-proposals.js"
-import { BriefSchema, PlaceSchema, ReportStatusSchema, type Brief } from "./agents.js"
+import { BRIEF_OBJECTIVE_LIMIT, BriefSchema, PlaceSchema, ReportStatusSchema, type Brief } from "./agents.js"
 import { knownTimezone, parseCron } from "./automation-cron.js"
 import { ExternalAddressSchema, ExternalRequestSchema, externalTrigger, AwayOrderSchema, WhenAwayWordSchema, automationClientKey, automationGraceMs, awayOrder, DEFAULT_AWAY_ORDER, PLACEMENT_REASONS, PLACEMENT_STEPS, scheduleOccurrence, type AwayStep } from "@mako/protocol/automations-cloud"
 import type { JsonValue } from "./json.js"
@@ -280,8 +280,11 @@ export function automationOwner(definition: Pick<AutomationDefinition, "to">): s
 export const AutomationDefinitionSchema = z.object({
   id: AutomationIdSchema,
   name: z.string().trim().min(1).max(120),
-  /** `agents_start`'s brief: objective, doneWhen, boundaries, output. */
-  prompt: BriefSchema,
+  /**
+   * `agents_start`'s brief: objective, doneWhen, boundaries, output. A run sends it as one message (`automationBriefText`),
+   * so all of it together fits what a Fin's objective holds, and a run never cuts it.
+   */
+  prompt: BriefSchema.refine((brief) => automationBriefText(brief).length <= BRIEF_OBJECTIVE_LIMIT, { message: `An automation's prompt holds at most ${BRIEF_OBJECTIVE_LIMIT.toLocaleString("en-US")} characters in all.` }),
   start: AutomationStartSchema.default({ access: "edits", place: "here", whenAway: "queue" as const }),
   thread: AutomationThreadSchema.default("new"),
   to: AutomationToSchema.default("new"),

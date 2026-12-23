@@ -7,8 +7,9 @@ import { meetings, overlapWhy, touchesRefusal, touchPath, type OverlapMate } fro
 import { FinRequirementsSchema } from "../contracts/fin-requirements.js"
 import { sameRequirements } from "./fin-requirements.js"
 import { accessModeId } from "../contracts/access.js"
-import { childAccess, ruleWords, childMode, type Brief, PlaceSchema, type CarriedFile, type PlacedRules, LEAD_ROLE, STARTED_IT, FIN_WORD, type AgentCaller, type ChildStart, type Report, type ThreadParent, edgeStopped } from "../contracts/agents.js"
+import { childAccess, ruleWords, childMode, type Brief, PlaceSchema, type CarriedFile, type PlacedRules, LEAD_ROLE, STARTED_IT, FIN_WORD, type AgentCaller, type ChildStart, type ChildSpec, type Report, type ThreadParent, edgeStopped } from "../contracts/agents.js"
 import { capitalized, mergeDecisionPacket, briefText, finName } from "../contracts/children.js"
+import { askedRefusal, fitBrief } from "../contracts/brief-fit.js"
 import type { KeyedAdmission } from "../base/keyed-admission.js"
 import { finTuningLine } from "../contracts/fin-tuning.js"
 import { AFTER_LIMIT } from "../contracts/native-agents.js"
@@ -423,7 +424,18 @@ export class FinStarts {
   }
 
   async admit(apex: Apex, rawInput: AgentsStartInput, start: StartRecord): Promise<AgentsStartResult> {
-    const input: AgentsStartInput = { ...rawInput, brief: this.inheritedBrief(apex, rawInput.brief) }
+    // Checked once, here, against what its record keeps: a start is refused now, naming the field, or it starts. What
+    // runs over an item's limit is carried into the objective and said in the answer, never refused later.
+    const fitted = fitBrief(this.inheritedBrief(apex, rawInput.brief))
+    if ("refused" in fitted) return refuse(rawInput.clientKey, "conflict", fitted.refused)
+    const input: AgentsStartInput = { ...rawInput, brief: fitted.brief }
+    const unkept = askedRefusal(askedOf(input))
+    if (unkept) return refuse(rawInput.clientKey, "conflict", unkept)
+    const answer = await this.admitFitted(apex, input, start)
+    return fitted.carried && !("refused" in answer) ? { ...answer, note: [answer.note, fitted.carried].filter(Boolean).join(" ") } : answer
+  }
+
+  private async admitFitted(apex: Apex, input: AgentsStartInput, start: StartRecord): Promise<AgentsStartResult> {
     const store = this.store()!
     const place = input.place === undefined ? HERE : PlaceSchema.safeParse(input.place).data
     if (input.requires !== undefined) {
@@ -642,21 +654,7 @@ export class FinStarts {
       role: input.role ?? "worker",
       origin: "started",
       ...(apex.source && { source: apex.source }),
-      asked: {
-        brief: input.brief,
-        harness,
-        ...(input.model && { model: input.model }),
-        ...(input.reasoning && { reasoning: input.reasoning }),
-        ...(input.fast !== undefined && { fast: input.fast }),
-        ...(input.rule !== undefined && { rule: input.rule }),
-        access: tier,
-        ...(input.place && { place: input.place }),
-        ...(input.workspace && { workspace: input.workspace }),
-        ...(input.mode && { mode: input.mode }),
-        ...(input.wake && { wake: input.wake }),
-        ...(input.touches?.length && { touches: input.touches }),
-        ...(input.proceed && { proceed: input.proceed }),
-      },
+      asked: { ...askedOf(input), harness, access: tier },
       op,
       startedBy: { kind: "agent", session: SessionIdSchema.parse(apex.session) },
       // Its Apex is on another device: its notices go to that device's runtime, or to the account where that device
@@ -839,5 +837,24 @@ export class FinStarts {
 
   endHolds(): void {
     for (const hold of this.holds) hold.end()
+  }
+}
+
+/** What a start asked for, as its Fin's record keeps it (`ChildSpec`): the same when it's checked and when it's kept. */
+function askedOf(input: AgentsStartInput): Omit<ChildSpec, "harness"> & { harness?: string } {
+  return {
+    brief: input.brief,
+    ...(input.harness && { harness: input.harness }),
+    ...(input.model && { model: input.model }),
+    ...(input.reasoning && { reasoning: input.reasoning }),
+    ...(input.fast !== undefined && { fast: input.fast }),
+    ...(input.rule !== undefined && { rule: input.rule }),
+    ...(input.access && { access: input.access }),
+    ...(input.place && { place: input.place }),
+    ...(input.workspace && { workspace: input.workspace }),
+    ...(input.mode && { mode: input.mode }),
+    ...(input.wake && { wake: input.wake }),
+    ...(input.touches?.length && { touches: input.touches }),
+    ...(input.proceed && { proceed: input.proceed }),
   }
 }

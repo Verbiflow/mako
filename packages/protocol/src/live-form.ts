@@ -74,11 +74,11 @@ export function readingLiveForm(path: string, form: WindowLiveForm = LIVE_FORM):
 }
 
 /** The form every reader of a stream reads, with how many read it and how many of them read only form 1 (`whole`). */
-export type ReadersForm = { form: LiveForm; readers: number; whole: number }
+export type ReadersForm<F extends WindowLiveForm = LiveForm> = { form: F | typeof WHOLE_LIVE_FORM; readers: number; whole: number }
 
 /** The form every one of `readers` reads, and why, for the logs that say it. Form 1 for none, since a reader who comes later may read no other. */
-export function readersForm(readers: Iterable<LiveForm>): ReadersForm {
-  let common: LiveForm | undefined
+export function readersForm<F extends WindowLiveForm>(readers: Iterable<F>): ReadersForm<F> {
+  let common: F | undefined
   let count = 0
   let whole = 0
   for (const form of readers) {

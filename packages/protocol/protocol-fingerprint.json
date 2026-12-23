@@ -2,9 +2,9 @@
   "link": {
     "versions": {
       "PROTOCOL_VERSION": 1,
-      "LINK_VERSION": 43
+      "LINK_VERSION": 44
     },
-    "sha256": "109f94f0ca6f284a90216db7e6d689e17b752ce80fc613e76107c565d099e967",
+    "sha256": "59d5afcd5b878a9df79b7464f551a1a49c2d68c41815ba153a648c7910c97057",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -674,9 +674,23 @@
       "moves:ReturnReasonRequestSchema": "8c8298a4fd77e4a1",
       "moves:ReturnReleaseRequestSchema": "8e0e79bd9a86a01c",
       "moves:ReturnStateSchema": "5187cb8be2cd2f9f",
+      "port-tunnel:TUNNEL_ACK_EVERY_BYTES": "9c3e3e92d4ad0b30",
+      "port-tunnel:TUNNEL_CHUNK_BYTES": "f1de634787fe5cc0",
+      "port-tunnel:TUNNEL_FRAME.ack": "4b227777d4dd1fc6",
+      "port-tunnel:TUNNEL_FRAME.data": "4e07408562bedb8b",
+      "port-tunnel:TUNNEL_FRAME.end": "e7f6c011776e8db7",
+      "port-tunnel:TUNNEL_FRAME.finish": "ef2d127de37b942b",
+      "port-tunnel:TUNNEL_FRAME.open": "6b86b273ff34fce1",
+      "port-tunnel:TUNNEL_FRAME.opened": "d4735e3a265e16ee",
+      "port-tunnel:TUNNEL_FRAME_BYTES": "76d7ebde6e71bdd5",
+      "port-tunnel:TUNNEL_STREAMS_MOST": "51e8ea280b44e169",
+      "port-tunnel:TUNNEL_WINDOW_BYTES": "107f41ed92e01eb5",
       "ports:PORT_BODY_LIMIT": "9c3e3e92d4ad0b30",
+      "ports:PORT_SOCKET_ACK_EVERY_BYTES": "54faea9b3eeffce2",
+      "ports:PORT_SOCKET_WINDOW_BYTES": "107f41ed92e01eb5",
       "ports:PortHeadSchema": "394c761dfea0bf83",
       "ports:PortRequestSchema": "0a32f9240a032662",
+      "ports:PortSocketRequestSchema": "e6ffde250f0bbf05",
       "ports:PortTargetSchema": "be7fb67fa162c90e",
       "preferences:MACHINE_PREFERENCES[0]": "0b028224d70ec1e7",
       "preferences:MACHINE_PREFERENCES[1]": "02cbe7cd190d74fa",
@@ -766,7 +780,7 @@
       "run-artifacts:Sha256Schema": "5fb4cce1fbe14e75",
       "run-artifacts:SkippedArtifactSchema": "917323cff28feca6",
       "runtime-frames:ACTIVITY_HEARTBEAT_MS": "d55d01d0341ed0ba",
-      "runtime-frames:GatewayFrameEnvelopeSchema": "558799fc3d90376e",
+      "runtime-frames:GatewayFrameEnvelopeSchema": "f246dd619d5c331c",
       "runtime-frames:LiveFormSchema": "46c58fde83864592",
       "runtime-frames:RuntimeFrameEnvelopeSchema": "300dced5dd45d068",
       "runtime-outbox:MAX_EVENT_BYTES": "aa1e50acc912c068",
@@ -1004,7 +1018,7 @@
       "version:FORKS_VERSION": "4523540f1504cd17",
       "version:GRANTS_PUSH_LINK_VERSION": "c6f3ac57944a5314",
       "version:LEND_LINK_VERSION": "c2356069e9d1e79c",
-      "version:LINK_VERSION": "44cb730c420480a0",
+      "version:LINK_VERSION": "71ee45a3c0db9a98",
       "version:LOST_TURN_LINK_VERSION": "0b918943df0962bc",
       "version:MEDIA_VERSION": "4e07408562bedb8b",
       "version:MOVES_VERSION": "4fc82b26aecb47d2",
@@ -1012,6 +1026,7 @@
       "version:NUMBERED_LIVE_VERSION": "19581e27de7ced00",
       "version:PASSING_THREAD_VERSION": "59e19706d51d39f6",
       "version:PORTS_VERSION": "7902699be42c8a8e",
+      "version:PORT_SOCKET_LINK_VERSION": "71ee45a3c0db9a98",
       "version:PROJECTLESS_BORROWER_LINK_VERSION": "e29c9c180c6279b0",
       "version:PROJECT_IDENTITY_VERSION": "44cb730c420480a0",
       "version:PROMPTED_VERSION": "8527a891e2241369",
@@ -1024,7 +1039,7 @@
       "version:SESSIONS_VERSION": "ef2d127de37b942b",
       "version:SESSION_ORDER_VERSION": "785f3ec7eb32f30b",
       "version:SSH_VERSION": "e629fa6598d73276",
-      "version:SUPPORTED_VERSIONS.max": "44cb730c420480a0",
+      "version:SUPPORTED_VERSIONS.max": "71ee45a3c0db9a98",
       "version:SUPPORTED_VERSIONS.min": "6b86b273ff34fce1",
       "version:THREAD_MARKS_VERSION": "35135aaa6cc23891",
       "version:TREE_NOTICES_LINK_VERSION": "624b60c58c9d8bfb",
@@ -1051,20 +1066,7 @@
       "wake:WakeMediumSchema": "b4ebf49c01dad4a1",
       "wake:WakeSendAnswerSchema": "e147887a7baf014e"
     },
-    "compatibleChanges": [
-      {
-        "sha256": "11ee64f0a3805395954f6aae7d2e7fc66a4c0ace4a5f74185f1c0731e921d1a1",
-        "reason": "rules-changed and skills-changed are new account event types: a build before them passes over an event of a type it doesn't know, never refuses it (test-cloud-account.ts, 'an unknown kind is passed over, never refused'), and keeps its ten-minute looks"
-      },
-      {
-        "sha256": "31c231ed9f3670506a1c1cf4d31b7b9752c83403be89758c3b68a96b9ee25618",
-        "reason": "Removed the inactive project-preparation schemas (manifest, slot requests, receipts, GitHub roles): no host, gateway or desk build sends or reads them since their only user, the source-project publisher, was deleted on 2026-12-04; packages/protocol/test/handoff-project.mjs keeps the slot and copier checks."
-      },
-      {
-        "sha256": "7f0a6f1d7612b2e6920f88f17f4e8d04ed33f938d345e21278397654ea5e2d50",
-        "reason": "Removed exports no build reads: CloudRunsSchema (hosts read the runs page run by run with their own lenient schema, and the gateway builds the page without it) and LISTING_VERSION (the listing frame is still decoded and dropped by its schema in runtime-frames.ts, which is unchanged). No shape on the wire changed; npm run test:protocol passes."
-      }
-    ]
+    "compatibleChanges": []
   },
   "public-api": {
     "versions": {

@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises"
 import { z } from "zod"
 import { hostLog, hostWarn } from "@mako/host/base/host-log"
 import { wrappedKey } from "@mako/host/base/data-key"
-import { SecretLocked, SecretUnavailable } from "@mako/host/base/secrets"
+import { SecretLocked, SecretUnavailable } from "@mako/host/base/secret-basics"
 import type { LegacySafeStorage } from "@mako/host/base/secure-storage"
 import type { WrappingKeys } from "@mako/host/base/wrapping-keys"
 

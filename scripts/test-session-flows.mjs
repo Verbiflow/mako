@@ -844,8 +844,9 @@ const FLOWS = [
     },
   },
   {
-    // A message sent while the turn waits on the person's answer is never lost: an agent that takes no prompt then
-    // (agy) isn't sent it, so it's refused and the person's composer sends it after the turn; one that takes it hears it.
+    // A message sent while the turn waits on the person's answer is never lost: it isn't sent to an agent that takes no
+    // prompt then (agy), but waits and goes into the turn once the answer lets it go on, and the agent hears it; a turn
+    // that ends first refuses it, and the person's composer sends it after.
     name: "steer-waiting",
     declared: (driver, tools) => {
       const steering = declares(tools, driver, "steering")
@@ -862,9 +863,14 @@ const FLOWS = [
       })
       const action = randomUUID()
       const word = `waited-${randomUUID().slice(0, 8)}`
-      await h.owner.act(id, { kind: "steer", id: action, requestId, text: `Also put the word ${word} in your final reply.`, attachments: [] })
+      // A steer to a turn waiting on the person's approval waits on its own receipt and goes in once the turn can take it
+      // (`LiveActions.turnAt`): the approval is answered while it waits, as the person would, and only then is it settled.
+      const steering = h.owner.act(id, { kind: "steer", id: action, requestId, text: `Also put the word ${word} in your final reply.`, attachments: [] })
+      steering.catch(() => {})
+      await h.wait(id, "the steer to be recorded", (snapshot) => snapshot?.control?.actions?.some((entry) => entry.input?.id === action), 30_000)
       const approval = h.snapshot(id).permissions.find((permission) => permission.implementsPlan)
       await h.owner.permission(id, approval.id, { kind: "choice", optionId: approval.implementsPlan.approve })
+      await steering
       await h.wait(id, "the turn to end", (snapshot) => !ACTIVE.has(snapshot?.requests.find((request) => request.id === requestId)?.status ?? "queued"))
       const receipt = h.snapshot(id).control?.actions?.find((entry) => entry.input?.id === action)
       const drawn = h.snapshot(id).blocks.some((block) => block.type === "user" && block.steeringFor === requestId)

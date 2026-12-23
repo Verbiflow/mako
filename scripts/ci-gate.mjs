@@ -195,6 +195,8 @@ export const STEPS = [
   [31, "npm run test:orch-comms"],
   // A lead Fin's Decision Packet, overlap with another Apex's queued and placed Fins, scope drift, role routing.
   [8, "npx tsx scripts/test-lead-fleet-orchestration.ts"],
+  // A brief's limits: long items start their Fin and reach it whole, overflow carried, refusals before anything is made.
+  [3, "npm run test:brief-limits"],
   // Every harness's definitions, decoders, recorded pairs and spend readers, and the native-store layer's own suite.
   [2, "npx tsx --tsconfig tsconfig.app.json scripts/test-harness-definitions.ts"],
   // What the model saw in a turn: Claude's and Codex's readers, held values hidden, the size cap and the desk-only door.
@@ -618,6 +620,8 @@ export const STEPS = [
   [3, "tsx scripts/test-transcript-residency.ts"],
   // Restoring a released live turn recaptures the window; what the original capture never held stays refused.
   [3, "tsx scripts/test-released-live-turn.ts"],
+  // Threads at work that no pane shows let their finished turns go within the window's budget, as they stream.
+  [1, "tsx --tsconfig tsconfig.app.json scripts/test-running-residency.ts"],
   [1, "tsx scripts/test-transport-agreement.ts"],
   [1, "node scripts/test-ui-feedback.mjs"],
   // The helpers' C port of sharp's resize, compared byte for byte with sharp (it compiles with the runner's cc).
