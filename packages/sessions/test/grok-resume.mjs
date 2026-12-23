@@ -158,6 +158,31 @@ function grokFin(seed, steps, plans = 0.04) {
   return { body: Buffer.from(text(rows)), child: text(childRows) }
 }
 
+/**
+ * One turn that shows a plan, works on, then rewrites the plan where the first stands: a decode cut anywhere in it
+ * continues, since the turn's points stay at or before its first plan.
+ */
+function replannedTurn() {
+  let ms = Date.UTC(2026, 11, 22, 3, 0, 0)
+  let events = 0
+  const line = (method, update) => {
+    ms += 700
+    return { timestamp: Math.floor(ms / 1000), method, params: { sessionId: SESSION, update, _meta: { eventId: `event-${events++}`, agentTimestampMs: ms } } }
+  }
+  const acp = (update) => line("session/update", update)
+  const call = (id) => [
+    acp({ sessionUpdate: "tool_call", toolCallId: id, title: "read_file", kind: "read", status: "pending", rawInput: { path: id } }),
+    acp({ sessionUpdate: "tool_call_update", toolCallId: id, status: "completed", content: [{ type: "content", content: { type: "text", text: `read ${id}\n` } }] }),
+  ]
+  const plan = (status) => acp({ sessionUpdate: "plan", entries: [{ content: "Build the tree", priority: "high", status }, { content: "Ship it", priority: "medium", status: "pending" }] })
+  const say = (words) => acp({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: words } })
+  return Buffer.from(text([
+    acp({ sessionUpdate: "user_message_chunk", content: { type: "text", text: "Plan the tree, then build it." }, _meta: { promptIndex: 0 } }),
+    ...call("call_1"), plan("in_progress"), say("Planned. "), ...call("call_2"), say("Read it. "), ...call("call_3"), plan("completed"), say("Built."),
+    line("_x.ai/session/update", { sessionUpdate: "turn_completed", prompt_id: "p-0", stop_reason: "end_turn", usage: { inputTokens: 10, outputTokens: 5 } }),
+  ]))
+}
+
 const root = await mkdtemp(join(tmpdir(), "mako-grok-resume-"))
 try {
   const workspace = join(root, ".grok", "sessions", "%2Fwork%2Fapp")
@@ -174,6 +199,9 @@ try {
     await writeFile(join(childFolder, "updates.jsonl"), made.child)
     return made.body
   }
+  const replanned = replannedTurn()
+  const { resets: replans } = await checkCuts("grok replanned turn", provider, path, replanned, cutsOf(replanned, 1, Infinity, 0))
+  assert.equal(replans, 0, "a turn that rewrites its plan continues from every cut")
   for (const [seed, plans] of [[1, 0], [2, 0], [3, 0.04], [4, 0.04]]) {
     const body = await record(seed, 150, plans)
     const cuts = cutsOf(body, seed, 150)

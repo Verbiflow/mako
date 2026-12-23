@@ -94,7 +94,8 @@ reading 7 to 11 MB/s (`npm run bench:syncd-steady -- --busy-mib 20 --account`);
 sharing the budget, 13% and 0.5 MB/s. A harness's decoder now also marks where a
 decode can start again inside a turn (`SessionProvider.readFrom`): Claude Code's,
 Codex's and Grok's where a reply opens once every call before it has settled, a
-Cursor child's plain transcript at any line. Devin.app's journal still starts
+Cursor child's plain transcript at any line. A Grok turn's points stop at its
+first plan, since every later plan rewrites that one where it stands. Devin.app's journal still starts
 again only at a prompt (its turns are assembled whole before they reach the sink),
 and stores kept in databases (Cursor's, OpenCode's, Devin's) are read whole. So a
 copy's view is brought up to date from the lines since the last copy: on a 20 MiB Claude Code

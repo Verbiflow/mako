@@ -281,14 +281,20 @@ async function rewindInProgress(): Promise<void> {
   console.log("PASS: a rewind keeps what it goes to and from, every repository's, while it runs and after a crash")
 }
 
+/**
+ * A preview's hold in this test: long enough to outlast the preview and the eviction pass after it on a loaded runner,
+ * where the two took past 1.5 s beside the other cases. The product's is 30 minutes.
+ */
+const PREVIEW_HOLD_MS = 10_000
+
 async function previewHold(): Promise<void> {
-  const world = new World("preview", { previewTtlMs: 1_500 }), cwd = world.repository("app")
+  const world = new World("preview", { previewTtlMs: PREVIEW_HOLD_MS }), cwd = world.repository("app")
   world.journal(cwd, [await world.turn(cwd), await world.turn(cwd)])
   const target = world.points[0]!, preview = await world.store.preview(target.id)
   await world.evictAll()
   assert.ok(world.has(target.id) && world.has(preview.current.id), "what the person is looking at stays while they decide")
   assert.equal(world.rows().records.size, 2)
-  await delay(1_600)
+  await delay(PREVIEW_HOLD_MS + 100)
   await world.store.budget.maintain()
   assert.equal(world.has(preview.current.id), false, "the preview's own capture is no turn's: it goes once the hold is over, within the budget or not")
   assert.ok(world.has(target.id), "and nothing else does within the budget")
