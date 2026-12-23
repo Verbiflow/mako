@@ -2,14 +2,14 @@ import { DatabaseSync, type StatementSync } from "node:sqlite"
 import { parentPort } from "node:worker_threads"
 import { z } from "zod"
 import { prepareRangeWrite } from "./journal-append-ranges.js"
-import { STREAM_ACTIVITY } from "./last-moved.js"
+import { KEEP_ACTIVITY, STREAM_ACTIVITY } from "./last-moved.js"
 import { errorMessage } from "../base/error-message.js"
 
 /**
  * The writer of running turns' streamed rows (`JournalWriter`): each journal it is given has a connection here, and
  * each message is one transaction on it, in the order the host sent them. It writes only what a flush of a running
- * turn appends (a block whole, a block's growth, activity, the revision); everything else of a journal is still its host's own
- * connection's to write, which waits for this one to be idle first.
+ * turn appends (a block whole, a block's growth, activity, the revision) and a turn's changes counted again; everything
+ * else of a journal is still its host's own connection's to write, which waits for this one to be idle first.
  *
  * A journal's cell says how far it got: `[0]` the last message done, `[1]` the last that failed. The host reads it
  * without waiting for a message, and waits on it when it must have everything written before it goes on.
@@ -18,6 +18,9 @@ const OpSchema = z.lazy(() => z.union([
   z.tuple([z.literal("block"), z.number().int().nonnegative(), z.string(), z.tuple([z.string(), z.number(), z.string().nullable(), z.string().nullable()]).nullable()]),
   z.tuple([z.literal("activity"), z.number().nonnegative()]),
   z.tuple([z.literal("append"), z.number().int().nonnegative(), z.number().int().nonnegative(), z.string(), z.string().nullable()]),
+  z.tuple([z.literal("request"), z.string(), z.string()]),
+  z.tuple([z.literal("log"), z.number(), z.string(), z.string(), z.number().int()]),
+  z.tuple([z.literal("moved"), z.number().nonnegative()]),
 ]))
 const AskSchema = z.lazy(() => z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("open"), key: z.number(), path: z.string(), cell: z.instanceof(SharedArrayBuffer), keptBytes: z.number() }),
@@ -32,6 +35,10 @@ interface Connection {
   block: StatementSync
   clear: StatementSync
   append: StatementSync
+  request: StatementSync
+  /** Mako's log, appended in the order the host gave it, and the activity time it moves with the log's end. */
+  log: StatementSync
+  moved: StatementSync
   rangeWrite?: StatementSync
   /** The turn index's line of a block, written or dropped with the block, and the revision the index is whole through. */
   turn: StatementSync
@@ -65,6 +72,9 @@ parentPort?.on("message", (message) => {
           block: db.prepare("INSERT OR REPLACE INTO blocks VALUES (?, ?)"),
           clear: db.prepare("DELETE FROM block_appends WHERE block_id=?"),
           append: db.prepare("INSERT INTO block_appends VALUES (?, ?, ?)"),
+          request: db.prepare("INSERT INTO requests VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET value=excluded.value"),
+          log: db.prepare("INSERT INTO log (at, kind, value, origin, schema) VALUES (?, ?, ?, 'host', ?)"),
+          moved: db.prepare(KEEP_ACTIVITY),
           turn: db.prepare("INSERT OR REPLACE INTO turn_index VALUES (?, ?, ?, ?, ?)"),
           noTurn: db.prepare("DELETE FROM turn_index WHERE id=?"),
           through: db.prepare("INSERT OR REPLACE INTO progress VALUES (2, ?)"),
@@ -96,6 +106,9 @@ parentPort?.on("message", (message) => {
       if (ask.indexed) connection.through.run(ask.revision)
       for (const op of ask.ops) {
         if (op[0] === "activity") connection.activity.run(op[1])
+        else if (op[0] === "request") connection.request.run(op[1], op[2])
+        else if (op[0] === "log") connection.log.run(op[1], op[2], op[3], op[4])
+        else if (op[0] === "moved") connection.moved.run(op[1])
         else if (op[0] === "block") {
           connection.block.run(op[1], op[2])
           connection.clear.run(op[1])

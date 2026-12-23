@@ -4,11 +4,17 @@ import { errorMessage } from "../base/error-message.js"
 import { hostWarn } from "../base/host-log.js"
 import { workerLimits } from "../base/worker-limits.js"
 
-/** One row a streamed flush writes: a block whole (its appends cleared), or what a block grew by, at its place among its appends. */
+/**
+ * One row a streamed flush writes: a block whole (its appends cleared), what a block grew by, at its place among its
+ * appends, or a request whose turn's counted changes moved (`LiveJournal.streamed`).
+ */
 export type JournalWriteOp =
   | ["block", index: number, value: string, turn: [type: string, steering: number, request: string | null, message: string | null] | null]
   | ["activity", at: number]
   | ["append", index: number, sequence: number, value: string, patch: string | null]
+  | ["request", id: string, value: string]
+  | ["log", at: number, kind: string, value: string, schema: number]
+  | ["moved", at: number]
 
 /** A journal's streamed writes, in the writer's hands. */
 export interface JournalWrites {
@@ -58,7 +64,8 @@ interface Handle {
  * tokens held. A journal hands its streamed rows here (`LiveJournal.writeWith`); they are written in order, one
  * transaction a message, and while one is being written what comes meanwhile waits as one message more, so a slow
  * disk grows a transaction and no queue. What the host must know written before it goes on (a request, a status, a
- * turn's end) it still commits itself, after `settle`.
+ * turn's end) it still commits itself, after `settle`; a turn's changes counted again, which a journal read back in
+ * counts again, come here.
  *
  * `settle` waits on the host's thread, so nothing is given to a worker that hasn't yet said it runs (`ready`): a thread
  * still starting is a wait whose length nobody bounds (85 ms here, over a second on a loaded machine), and the host,
