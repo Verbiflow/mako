@@ -116,6 +116,12 @@ disk otherwise after a restart, so a folder with the registered inode that was m
 is still the Thread's. On 2026-12-19 a Mac's restart had 516 of them refused: agents started without a scratch folder,
 and no scratch was removed.
 
+Every retirement removes trees with `removeTree` (`base/physical-files.ts`), the disk as it is. The host runs under
+Electron's Node, whose `node:fs` takes an `.asar` file for a folder: its `rm` stopped with ENOTEMPTY in every
+`node_modules/electron` and every packaged app an agent built in scratch. On 2026-12-23 one Mac had 34 checkouts with
+a half-removed `.retired-packages-*` beside them and three scratch generations (1 GiB) held "unconfirmed" for good.
+A scratch pass now finishes a generation renamed aside when the folder there is still the registered one.
+
 A Fin made from another Thread's worktree records that worktree as its source. Once that one is gone, the Fin's
 checkout couldn't retire ("Restore the original project before retiring this checkout."). The cold pass points it at
 its repository's own main checkout first (`reanchorStranded`): only when that checkout holds its commit, and no other
