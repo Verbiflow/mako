@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto"
-import { lstat, readdir, rename, rm } from "node:fs/promises"
+import { lstat, readdir, rename } from "node:fs/promises"
 import { join, sep } from "node:path"
 import { AppKeySchema, type AppKey } from "../contracts/thread-environments.js"
 import { ThreadIdSchema, type ThreadId } from "../contracts/thread-identity.js"
 import type { ReclaimClass, ReclaimItem } from "../contracts/storage.js"
 import { localWords } from "@mako/protocol/computer-words"
 import { hostLog } from "../base/host-log.js"
+import { removeTree } from "../base/physical-files.js"
 import { OpenFileIndex } from "./open-file-index.js"
 import { TreeWalks, type FolderFacts } from "./tree-walks.js"
 
@@ -302,7 +303,7 @@ export class AppDataRetention {
     const moved = await lstat(aside)
     if (moved.ino !== info.ino || moved.dev !== info.dev) throw new Kept("The folder changed as it was removed; it is kept aside for review.")
     // Links inside are removed as links, never followed.
-    await rm(aside, { recursive: true, force: false })
+    await removeTree(aside)
   }
 }
 

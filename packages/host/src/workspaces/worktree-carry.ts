@@ -1,6 +1,7 @@
 import { hostCommand } from "../base/host-command.js"
 import { randomUUID } from "node:crypto"
 import { constants } from "node:fs"
+import { removeTree } from "../base/physical-files.js"
 import { present, presentOnly } from "../base/present.js"
 import { copyFile, cp, link, lstat, mkdir, readdir, readFile, readlink, realpath, rename, rm, symlink, writeFile } from "node:fs/promises"
 import { basename, dirname, isAbsolute, join, matchesGlob, relative, resolve, sep } from "node:path"
@@ -1062,7 +1063,7 @@ export async function ownBytes(path: string, skipped: readonly string[] = []): P
 /** Deletes a tree in the background band; tens of thousands of files take seconds nobody should wait for. */
 export async function removeBelowAgents(path: string): Promise<void> {
   // Windows has no /bin/rm (and would read the path from the drive's root): Node removes it.
-  if (onWindows()) return rm(path, { recursive: true, force: true, maxRetries: 5 })
+  if (onWindows()) return removeTree(path, { force: true, maxRetries: 5 })
   const [command, args] = belowAgents("/bin/rm", ["-rf", path])
-  await execute(command, args).catch(() => rm(path, { recursive: true, force: true }))
+  await execute(command, args).catch(() => removeTree(path, { force: true }))
 }

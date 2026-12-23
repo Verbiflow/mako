@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { lstat, mkdir, readFile, realpath, rename, rm, rmdir } from "node:fs/promises"
 import { dirname, join, sep } from "node:path"
+import { removeTree } from "../base/physical-files.js"
 import { relativeInFolder, strictlyInside } from "../base/real-folders.js"
 import { setImmediate } from "node:timers/promises"
 import { z } from "zod"
@@ -319,7 +320,7 @@ export class WorktreeRetention {
           const aside = join(dirname(packages.path), `.retired-packages-${randomUUID()}`)
           await rename(packages.path, aside)
           await this.#deps.packagesRemoved(planned.path)
-          await rm(aside, { recursive: true })
+          await removeTree(aside)
         }
         // Commits only on this Mac go only with the person's OK (`reclaim`), never by a pass of Mako's own.
         if ((report.settings.mode === "checkout" || planned.finished) && !planned.checkoutSkip && !planned.localOnly) {
