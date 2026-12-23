@@ -4,10 +4,10 @@ mako-screen (`native/screen`) is the faster path for a screen view (`docs/screen
 the served device's GPU and sends the picture sealed over UDP straight to the viewer. The viewer's input goes back the
 same way. It's Rust, with C++ only where a vendor's API is C++ (AMD's AMF). It builds two ways from one core crate:
 
-- `mako-screen.node`, a napi-rs addon the host loads in-process (`packages/host/src/base/screen-native.ts`). It's about
-  1.5 MB on macOS.
-- `mako-screen`, a standalone binary for benchmarks and for driving a stream without a host. It's 0.9 MB on macOS,
-  1.6 MB on Windows and 2.2 MB on Linux arm64. It has no runtime besides the OS's own libraries.
+- `mako-screen.node`, a napi-rs addon the host loads in-process (`packages/host/src/base/screen-native.ts`). It's
+  1.5 MB on macOS and 1.8 MB on Windows.
+- `mako-screen`, a standalone binary for benchmarks and for driving a stream without a host. It's 1.4 MB on macOS,
+  1.7 MB on Windows and 2.2 MB on Linux arm64. It has no runtime besides the OS's own libraries.
 
 Where a device has no addon, or the view shows nothing, screen views use the video helper's stream as before.
 
