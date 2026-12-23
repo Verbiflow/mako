@@ -67,6 +67,23 @@ try {
       assert.deepEqual({ ...inbound[0]!, at: 0, key: "" }, { key: "", at: 0, way: "in", peer: "App", kind: "ask", state: "owed", conversation: inbound[0]!.conversation }, "Billing's list: an ask in from App, owed")
       // Its rail row counts it: one message from another Apex waiting for its turn, nothing owed yet, nothing queued.
       assert.deepEqual(world.apexes.list().find((apex) => apex.thread === billingThread)?.health, { waiting: 1, owes: 0, queued: 0 }, "Billing holds one")
+      // The router, belonging and an Apex's briefing read the same entries without the health only a rail row shows.
+      assert.deepEqual(world.apexes.entries(), world.apexes.list().map(({ health: _health, ...entry }) => entry), "entries are the list without its health")
+      // The account's mail is one table for every Apex: a list reads it once, not once an Apex.
+      const mailReads = { out: 0, sent: 0 }
+      const { mailOut, mailSent } = world.store
+      world.store.mailOut = () => {
+        mailReads.out += 1
+        return mailOut.call(world.store)
+      }
+      world.store.mailSent = (since) => {
+        mailReads.sent += 1
+        return mailSent.call(world.store, since)
+      }
+      world.apexes.list()
+      world.store.mailOut = mailOut
+      world.store.mailSent = mailSent
+      assert.deepEqual(mailReads, { out: 1, sent: 1 }, "a list reads the account's mail once")
       const outbound = world.apexes.between(appThread)
       assert.deepEqual([outbound[0]!.way, outbound[0]!.peer, outbound[0]!.state], ["out", "Billing", "owed"], "App's list: the same ask out, waiting")
       world.release(billing.conversation)

@@ -994,7 +994,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       }
       router = new ApexRouter({
         records: () => records,
-        apexes: () => made.list(),
+        apexes: () => made.entries(),
         ledApexes,
         recent,
         working: (conversation) => live.session(conversation)?.status === "running",
@@ -1004,7 +1004,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
       belonging = new ApexBelonging({
         store,
         threads: () => deps.belongingThreads?.() ?? [],
-        apexes: () => [...made.list(), ...ledApexes()].map((apex) => ({ ...apex, fins: recent(apex.thread) })),
+        apexes: () => [...made.entries(), ...ledApexes()].map((apex) => ({ ...apex, fins: recent(apex.thread) })),
         route: (ask, options) => routed.route(ask, options),
         attach: async (apex, thread, title) => {
           const led = made.profileOf(apex) ? undefined : { name: ledApexes().find((each) => each.thread === apex)?.name ?? title }

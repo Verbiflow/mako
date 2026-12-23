@@ -372,7 +372,7 @@ await test("an external comment goes to its approved Fin once and only the exact
   const session = crypto.randomUUID()
   const routes: AutomationRoutes = new AutomationRoutes({
     apexes: () => ({
-      list: () => [{ thread: apex, name: "Support", handle: "support", description: "Help", createdAt: 1, from: "new", by: "person", folder }],
+      entries: () => [{ thread: apex, name: "Support", handle: "support", description: "Help", createdAt: 1, from: "new", by: "person", folder }],
       named: () => assert.fail("no fuzzy lookup"), deliver: () => assert.fail("no standing conversation"), tell: () => {},
     }),
     live: { held: () => undefined, editQueued: () => {} },
