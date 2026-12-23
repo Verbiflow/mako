@@ -49,7 +49,7 @@ fails a Mac package without it and any package that carries `ffmpeg` or `ffprobe
 
 | Target | Evidence and packaging status |
 | --- | --- |
-| macOS ARM64 desktop | Signed app recipe, bundled media, startup and archive recording checks. Patched native executable is separately installed. |
+| macOS ARM64 desktop | Signed app recipe, bundled media, startup and archive recording checks. The pinned native driver ships alongside each locally signed build and is selected on its first launch ([updates](updates-and-exit.md#the-computer-use-driver-ships-with-each-mac-build)). |
 | macOS ARM64 native | +mako.21 signed and installed for new launches; exact AppKit file selection/cancellation passes. The earlier +19 60-second 1080p source capture reached 57.35 distinct fps with unchanged foreground. Background settling/gestures/cursor recording pass; earlier activation-recovery evidence is retained. Existing daemons were not restarted. General proactive focus protection remains open. |
 | Linux ARM64 native | +mako.19 passes current KWin/labwc/Weston semantic jobs. Earlier +mako.17 packaged portal input/helper 10; four Sway scale/rotation/load workflows and forty hidden jobs pass. Earlier +mako.14 covers eleven transforms/scales. Prior GNOME/libei acceptance remains scoped to GNOME 46. FFmpeg comes from the runtime image. |
 | Linux x64 native | +mako.19 packaged; native AMD acceptance passes thirty exact-value jobs, 400/400 concurrent synthetic keystrokes, X11 gesture/recording/interruption, three Sway scale/rotation cases, current CLI browser/native jobs and eleven lifecycle scenarios. |

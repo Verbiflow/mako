@@ -333,6 +333,52 @@ approved: the build needs none of the ones npm's `allowScripts` would hold
 back, and `test-local-update-dependencies.mjs` (in `test:update-source`)
 names each and fails when one arrives or leaves.
 
+### The computer-use driver ships with each Mac build
+
+Windows, Linux and the cloud build the driver `vendor/cua-driver/release.json` pins in CI and ship it with Mako. Until
+2026-12-23 a Mac got a new driver only when someone ran `scripts/install-control-driver.mjs` by hand from a checkout
+holding the signed package, so a Mac sat on +24 while main pinned +33. Now every locally signed Mac build ships it
+alongside the app:
+
+1. **Prepare.** Settings' builder runs `scripts/prepare-control-driver.mjs` before packaging, as a step of its own
+   allowed 45 minutes awake (`DRIVER_STEP_MS`). It puts the pinned version under
+   `~/Library/Application Support/mako/control-drivers/<version>/` without selecting it
+   (`scripts/lib/mac-control-driver.mjs`, `prepareControlDriver`). In order it takes: the version already there,
+   whose hash matches its `provenance.json` (or a hand install's `installation.json`) and whose signature meets the
+   driver's requirement with this Mac's identity, so an unchanged pin builds and signs nothing; else the checkout's
+   own `release/control-driver/<version>/` package; else it builds one. Building fetches upstream Cua at the pinned
+   commit, applies `release.patch` (as CI does for Windows and Linux), compiles and signs it with
+   `package-control-driver.mjs` in a scratch folder, and removes the folder. That took 13.5 minutes at two jobs and
+   niceness 10 here, with about 2.2 GB of scratch, and happens only when the pin moves. It needs Rust's `cargo`.
+2. **Stamp.** `package-mac.mjs --local` takes what that step put in place (`MAKO_CONTROL_DRIVER_PREPARED` keeps it
+   from building under packaging's 20-minute limit; `npm run package:mac:local` and `update:local` build it inline)
+   and stamps its version and executable hash into the app as `makoControlDriver`, signed with the rest of the app.
+   A build that couldn't prepare one, for want of `cargo` or the network, ships without the stamp and logs why; the
+   update still goes in and the Mac keeps its driver.
+3. **Select on first launch.** The host of the app at the install target (`localInstallTarget`, so never packaging's
+   own startup checks of a new build, nor any other copy) selects the stamped version before it starts a driver
+   daemon (`settleShippedDriver`, `selectShippedDriver` in `control/mac-driver-install.ts`): it checks the binary's
+   hash against the stamp and the app's signature against `identifier "com.trycua.driver.local"` and this build's
+   own signer, then moves `~/.local/bin/cua-driver` to it atomically and records the previous target in the
+   version's `installation.json` for rollback. A daemon already running keeps its executable. An unmanaged launcher
+   (a regular file, or a link Mako didn't make) is left alone and logged.
+4. **Prune.** Then it removes versions nothing needs (`pruneControlDrivers`). It keeps the selected one, its rollback
+   target, a newer one (an update built and waiting to install prepared it) and any a running process executes
+   (`lsof`). It prunes nothing while another installer holds the lock or when the launcher isn't one of its versions.
+
+`npm run control:driver:install` still installs the checkout's package by hand, through the same code, and prunes
+the same way. `npm run test:control-driver-install` covers install, prepare, selection, refusal, the no-rebuild
+path and pruning with stand-in packages.
+
+**Signing.** Both the driver and Mako are signed with the Mac's local certificate, not a Developer ID, and nothing is
+notarized. The checks above work within that: the stamp sits inside a sealed app, and the requirement names the
+certificate's leaf hash. macOS keys Accessibility and Screen Recording to the designated requirement, so every version
+signed by the same certificate keeps the person's grants. A Developer ID would let CI build and sign the Mac driver
+once per pin, as it does for Windows. A release could carry it, inside the app or as a release asset, and a Mac with
+no Rust would still get the driver. The requirement would then name the team (`anchor apple generic and certificate
+leaf[subject.OU] = "<team>"`) instead of a certificate on this Mac. Notarization would let Gatekeeper accept the
+driver where it now fails `spctl`. Neither changes the selection or pruning steps.
+
 ### Building and installing by itself
 
 Shutdown stops both the lifecycle timer and automatic update checks before the
