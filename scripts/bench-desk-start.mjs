@@ -71,6 +71,9 @@ const env = {
   XDG_CACHE_HOME: join(home, ".cache"),
   MAKO_TELEMETRY: "off",
 }
+// On Windows a host publishes its pipe and the pipe's secret under LOCALAPPDATA (`transport/pipe.ts`): this process
+// reads them from the same scratch folder the package was given, or it never finds the profile's host.
+if (process.platform === "win32") process.env.LOCALAPPDATA = env.LOCALAPPDATA
 // Hidden: the window draws and is timed as a shown one, without coming up over the person's own.
 const packaged = new PackagedApp({ executable, root, workspace, env, args: ["--background"] })
 
