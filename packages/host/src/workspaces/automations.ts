@@ -1435,6 +1435,7 @@ export class Automations {
     }
     for (const definition of file.definitions) {
       const local = this.#local(project, definition)
+      this.#olderNeeds(project, definition, local)
       if (!local.enabled || local.paused) continue
       if (!isApproved(local, automationFingerprint(definition))) {
         store.setLocal(project, definition.id, { ...local, paused: { kind: "changed", reason: CHANGED_REASON, at: now } })
@@ -1446,6 +1447,16 @@ export class Automations {
       await this.#schedule(project, definition, local, now)
       if (definition.triggers.some((trigger) => trigger.kind === "commit")) await this.noticeHead(project, undefined, definition)
     }
+  }
+
+  /**
+   * What a build from before the run files decides this automation's runs by, after a downgrade: the higher daily limit
+   * and either gate of its file's definition and the approved one, which either build may run from.
+   */
+  #olderNeeds(project: string, definition: AutomationDefinition, local: AutomationLocal): void {
+    const approved = this.#approvedDefinition(local)
+    const limits = [definition.limits.maxRunsPerDay, approved?.limits.maxRunsPerDay].filter((limit) => limit !== undefined)
+    this.#deps.store.olderNeeds(project, definition.id, { ...(limits.length > 0 && { maxRunsPerDay: Math.max(...limits) }), gate: definition.gate !== undefined || approved?.gate !== undefined })
   }
 
   /**
