@@ -4,7 +4,7 @@ import { test } from "node:test"
 import { z } from "zod"
 import { Payload, PROTOCOL_VERSION, type ClientSession, type Operation, type Reply } from "@mako/protocol"
 import { LiveHistoryChunkSchema, LiveHistoryReadSchema, type LiveHistoryChunk, type LiveHistoryRead } from "../packages/host/src/contracts/live-history.js"
-import { decodeRuntimeArgs } from "../packages/host/src/contracts/runtime.js"
+import { decodeRuntimeArgs, RuntimeArgsSchema } from "../packages/host/src/contracts/runtime.js"
 import { gatewayHostCalls } from "../packages/host/src/transport/gateway-client.js"
 import { dictionaries, HistoryBases, historyKey, packHistoryChunk, PackedHistoryError, sha256, unpackedRead } from "../packages/host/src/transport/history-packing.js"
 
@@ -25,7 +25,7 @@ const page = (end: number, record = randomUUID()): LiveHistoryChunk => {
 
 type Owner = { packs: boolean; bases: HistoryBases; reads: LiveHistoryRead[]; sent: number[]; frame(input: LiveHistoryRead): LiveHistoryChunk }
 
-const CallInput = z.object({ args: z.array(z.union([z.object({ kind: z.literal("absent") }), z.object({ kind: z.literal("value"), value: z.unknown() })])) })
+const CallInput = z.object({ args: RuntimeArgsSchema })
 const HistoryCall = z.tuple([z.string(), LiveHistoryReadSchema])
 
 /** A session as the host's account makes one: its calls answered by `answer`, its history bases its own. */
