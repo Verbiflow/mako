@@ -1,9 +1,10 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { parseArgs } from "node:util"
+import { z } from "zod"
 import { performance } from "node:perf_hooks"
 import { Session } from "node:inspector/promises"
 import { scheduleOccurrence, automationClientKey, type AutomationDefinitionInput, type AutomationRun } from "@mako/host/contracts/automations"
@@ -24,7 +25,10 @@ import { UserAutomations } from "@mako/host/workspaces/user-automations"
  *
  * `--cpu-prof <file>` keeps a profile of the idle ticks alone.
  *
- *   npm run bench:automations [-- --projects 5] [--per 10] [--runs 100] [--ticks 40] [--budget-tick-ms 0] [--budget-read-ms 0] [--budget-run-writes 0] [--json <file>] [--cpu-prof <file>]
+ * `--gated <share>` is the share of each project's automations with a gate (one in ten by default): its runs each have a
+ * key of their own, as a gate's dedupe makes them, and `state.json` keeps the newest run of each inline for an older build.
+ *
+ *   npm run bench:automations [-- --projects 5] [--per 10] [--runs 100] [--ticks 40] [--gated 0.1] [--budget-tick-ms 0] [--budget-read-ms 0] [--budget-run-writes 0] [--json <file>] [--cpu-prof <file>]
  */
 const { values } = parseArgs({
   options: {
@@ -32,6 +36,7 @@ const { values } = parseArgs({
     per: { type: "string", default: "10" },
     runs: { type: "string", default: "100" },
     ticks: { type: "string", default: "40" },
+    gated: { type: "string", default: "0.1" },
     "budget-tick-ms": { type: "string", default: "0" },
     "budget-read-ms": { type: "string", default: "0" },
     "budget-run-writes": { type: "string", default: "0" },
@@ -43,6 +48,9 @@ const projectCount = Number(values.projects)
 const per = Number(values.per)
 const runsEach = Number(values.runs)
 const tickCount = Number(values.ticks)
+const gatedShare = Number(values.gated)
+/** Whether a project's automation has a gate: the first `--gated` share of each project's. */
+const gatedAt = (index: number) => index < Math.round(gatedShare * per)
 
 const MINUTE = 60_000
 const HOUR = 60 * MINUTE
@@ -68,11 +76,12 @@ function definitionsFor(project: number): AutomationDefinitionInput[] {
     // One in ten also runs on each commit: the trigger whose tick reads HEAD.
     triggers: [{ kind: "schedule", cron: CRONS[index % CRONS.length]!, timezone: "America/New_York" }, ...(index === 9 ? [{ kind: "commit" as const }] : [])],
     limits: { overlap: "skip", timeoutMin: 30, tokenBudget: 200_000 },
+    ...(gatedAt(index) && { gate: { command: "check", timeoutS: 30 } }),
   }))
 }
 
 /** A past run as a real one keeps it: started, ended, its Thread, its report and usage, its gate's key. */
-function pastRun(project: string, id: string, index: number, at: number): AutomationRun {
+function pastRun(project: string, id: string, index: number, at: number, gated: boolean): AutomationRun {
   const occurrence = scheduleOccurrence(at)
   return {
     occurrence, automation: id, project, clientKey: automationClientKey(id, occurrence),
@@ -83,7 +92,7 @@ function pastRun(project: string, id: string, index: number, at: number): Automa
       result: { status: "done" as const, summary: "Checked the pinned harnesses: two moved. Claude Code 2.1.4 → 2.1.6 changes the permission prompt's wire; Codex 0.92 → 0.93 adds a model. Nothing for the adapters yet. ".repeat(2) },
       report: { decision: index % 2 ? "silent" as const : "notify" as const, outcome: "findings" as const, title: "Two harnesses moved", summary: "Claude Code and Codex moved; no adapter change needed yet, read the notes", at: at + 4 * MINUTE },
       usage: { tokens: 48_000 + index * 10, usd: 0.21 },
-      gate: { key: `key-${index}`, context: { key: `key-${index}`, items: [{ title: "something", ref: "thread:claude:abc" }] } },
+      ...(gated && { gate: { key: `key-${index}`, context: { key: `key-${index}`, items: [{ title: "something", ref: "thread:claude:abc" }] } } }),
     }),
   }
 }
@@ -98,6 +107,7 @@ const threads = new Map<string, AutomationThreadReading>()
 /** What ticks asked the scheduler for besides the half minute (`soon`). */
 const soons: number[] = []
 let startedAt: number | undefined
+let gateKeys = 0
 
 const stateFolder = join(root, "state")
 const store = new AutomationStore(stateFolder)
@@ -106,6 +116,15 @@ store.save = async (required?: boolean) => {
   counts.saves += 1
   await save(required)
 }
+/** `state.json` as far as the runs it keeps inline. */
+const InlineStateSchema = z.object({ projects: z.record(z.string(), z.object({ automations: z.record(z.string(), z.object({ runs: z.array(z.json()).optional() })) })) })
+
+/** The bytes of the runs `state.json` keeps inline, as last written. */
+async function inlineBytesWritten(): Promise<number> {
+  const kept = InlineStateSchema.parse(JSON.parse(await readFile(store.path, "utf8")))
+  return Object.values(kept.projects).flatMap((entry) => Object.values(entry.automations)).reduce((sum, held) => sum + (held.runs?.length ? JSON.stringify(held.runs).length : 0), 0)
+}
+
 /** The store's bytes on disk: `state.json`, and each automation's runs file where the store keeps them apart. */
 async function storeBytes(): Promise<{ state: number; runs: number; files: number }> {
   const state = (await stat(store.path).catch(() => ({ size: 0 }))).size
@@ -139,8 +158,8 @@ const automations = new Automations({
   },
   threadOf: (conversation) => threads.get(conversation) ?? { state: "unknown" },
   stopThread: async () => {},
-  // The person's gates are their own commands; each skips here so a due default costs no Thread.
-  runGate: async () => ({ exit: 1, stdout: "", stderr: "" }),
+  // A project's gate finds something new each time; the person's own skip, so a due default costs no Thread.
+  runGate: async (project) => (projects.includes(project) ? { exit: 0, stdout: JSON.stringify({ key: `new-${(gateKeys += 1)}` }), stderr: "" } : { exit: 1, stdout: "", stderr: "" }),
   head: async () => {
     counts.heads += 1
     return { head: "0".repeat(40), branch: "main", subject: "A commit" }
@@ -167,16 +186,19 @@ try {
   // Each automation's history: `--runs` past runs, an hour apart, newest first.
   const all = (await automations.read()).projects.flatMap((reading) => reading.automations.map((view) => ({ project: reading.project, id: view.definition.id })))
   for (const { project, id } of all) {
-    for (let index = runsEach - 1; index >= 0; index -= 1) store.putRun(pastRun(project, id, index, clock.now - (index + 1) * HOUR))
+    const gated = projects.includes(project) && gatedAt(Number(id.split("-").at(-1)))
+    for (let index = runsEach - 1; index >= 0; index -= 1) store.putRun(pastRun(project, id, index, clock.now - (index + 1) * HOUR, gated))
   }
   await store.save()
   const bytes = await storeBytes()
   const fileBytes = bytes.state + bytes.runs
   // What one save writes: `state.json`, and one automation's runs file when a run changed (all of it, kept whole).
-  const saveBytes = bytes.state + (bytes.files ? bytes.runs / bytes.files : 0)
+  let saveBytes = bytes.state + (bytes.files ? bytes.runs / bytes.files : 0)
   const totalRuns = all.length * runsEach
   say(`world: ${projects.length} projects × ${per} + ${all.length - projects.length * per} of the person's own = ${all.length} automations on, ${totalRuns.toLocaleString()} runs kept`)
   say(`storage: ${kb(fileBytes)} (state.json ${kb(bytes.state)}${bytes.files ? `, ${bytes.files} runs files ${kb(bytes.runs)}` : ""}), ${(fileBytes / Math.max(1, totalRuns)).toFixed(0)} bytes a run; a save writes ${kb(saveBytes)}`)
+  results.inlineBeforeReadBytes = await inlineBytesWritten()
+  say(`  before a tick reads the definitions, inline for an older build: ${kb(results.inlineBeforeReadBytes)} (all it might need)`)
   // What one whole-file write costs, and reading the file back as a host starts.
   const saveTimes: number[] = []
   for (let round = 0; round < 5; round += 1) {
@@ -198,7 +220,6 @@ try {
   results.runsKept = totalRuns
   results.stateBytes = fileBytes
   results.bytesPerRun = Math.round(fileBytes / Math.max(1, totalRuns))
-  results.saveBytes = Math.round(saveBytes)
 
   // Idle: ticks 30 s apart over a stretch with no slot due (10:00:20 to 10:20:20 holds none of the crons above).
   await automations.tick(clock.now)
@@ -230,6 +251,15 @@ try {
   const idleHeads = (counts.heads - before.heads) / tickCount
   say(`idle tick: median ${ms(median(idle))} (CPU ${ms(median(idleCpu))}), p95 ${ms(p95(idle))}; ${idleSaves.toFixed(2)} store writes and ${idleHeads.toFixed(2)} HEAD reads a tick`)
   say(`  an hour idle at one tick every 30 s: ${ms(median(idle) * 120)} of the loop, ${(idleSaves * 120).toFixed(0)} saves, ${(idleHeads * 120).toFixed(0)} HEAD reads with git (2 processes each)`)
+  // What `state.json` keeps inline for a build from before the run files (`inlineRuns`), once a tick read what each
+  // definition makes that build decide by (its daily limit, its gate), and what a save writes then.
+  await store.save()
+  const read = await storeBytes()
+  saveBytes = read.state + (read.files ? read.runs / read.files : 0)
+  results.inlineBytes = await inlineBytesWritten()
+  say(`  after it, inline for an older build: ${kb(results.inlineBytes)}; state.json ${kb(read.state)}, a save writes ${kb(saveBytes)}`)
+  results.stateJsonBytes = read.state
+  results.saveBytes = Math.round(saveBytes)
   results.idleTickMs = median(idle)
   results.idleTickCpuMs = median(idleCpu)
   results.idleTickP95Ms = p95(idle)
