@@ -3466,7 +3466,10 @@ servers for it, and what those servers left behind ends a few seconds later (`en
 One thing goes on: a server its agent left running by hand, such as `nohup npm run dev &`. Mako closes an idle harness
 minutes after a turn, so before 2026-12-21 a server left for the person to open was gone when they did. As a provider
 goes, `KeptServers` (`workspaces/kept-servers.ts`) is asked about each process the provider no longer held in its last
-reading (an MCP server and what it runs are still held, so they never count). It keeps one that listens on a port below
+reading (an MCP server and what it runs are still held, so they never count). What a process the provider held has
+started since counts as held too: the host can die before its last reading's record lands, and the record then names
+an MCP server but not the helper it started after, which only the mark finds and which listens on a port of its own,
+so the helper ends with its server rather than being kept. It keeps one that listens on a port below
 those the system hands out, with the script it runs under and all that started. A port the system picked is a tool's
 daemon or a test's leftover, and one with `--remote-debugging-…` is a tool's browser: those end. Each is a file in
 `~/.mako/kept-servers/`, so it outlives the host too, and a host that starts reads the ledger the same way for one that
