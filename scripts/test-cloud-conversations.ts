@@ -409,7 +409,10 @@ test("another device's conversation keeps where it runs through its live batches
     assert.ok(folder)
     const reply = await folder.call("mako:thread-app", [CLONE])
     assert.ok(reply !== "here")
-    assert.deepEqual(decodeRuntimeValue(reply.value), { ...app, project: device }, "the device answers without offering its loopback address here")
+    // The device's own address (app.thread.localhost:20000) is a loopback there; here it's this computer's stand-in.
+    const { address, ...rest } = AppAnswer.parse(decodeRuntimeValue(reply.value))
+    assert.deepEqual(rest, { ...app, project: device }, "the device's app as it answered")
+    assert.ok(address && address.host.endsWith(".device.localhost") && address.port !== 20000, `the device's address is replaced by one served here: ${JSON.stringify(address)}`)
     assert.equal(folder.where, placed(conversation)?.where)
     assert.ok((await router.route("mako:live-snapshot", [conversation])).handled)
     await until("its device told it's watched", () => watched.some((conversations) => conversations.includes(conversation)))
@@ -4099,7 +4102,8 @@ test("another device's app, looked at from here while that device is off, is sai
   }
   const awake = await look()
   assert.ok(awake.kind === "ready" && awake.phase === "running")
-  assert.equal(awake.address, undefined, "a device's loopback address isn't this Mac's to open")
+  // Its loopback address points at the wrong computer here: it's replaced by this computer's own for the Thread and port.
+  assert.ok(awake.address?.host.endsWith(".device.localhost") && awake.address.port !== 21000, `the device's address is replaced by one served here: ${JSON.stringify(awake.address)}`)
 
   await studioRuntime.close()
   const away = await look()
