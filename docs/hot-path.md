@@ -41,6 +41,15 @@ record lands on what streamed travels as its frames alone
 renderer side components subscribe through selectors, so a token wakes the one
 turn rendering it — not the rail, the stage strip, or the titlebar's readings.
 
+**The page subscribes to the host's events once** (`getMako().onEvent`,
+`src/lib/bridge.ts`). The preload decodes each event, and the context bridge
+copies it into the page, once for each of the preload's listeners: with the
+desk's eleven, a status push of 13,000 changed files (1.6 MB) took 118 ms to
+reach the last of them, 13 ms with one. Every listener in the page shares that
+one subscription, hears events in the order it subscribed, and a listener that
+throws is reported without keeping the event from the rest
+(`scripts/test-bridge-events.ts`).
+
 **A hidden window draws nothing, so it does nothing for drawing**
 (`lib/window-shown.ts`, `state/window-hidden.ts`). While
 `document.visibilityState` is hidden (minimized, hidden, another Space) a
