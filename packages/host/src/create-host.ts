@@ -328,10 +328,13 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
       madeDirectory: () => { runtimeDirectoryMade = true },
       peerGate: async (socket, channel, args) => {
         if (!peerMatters(channel)) return
-        const peer = await peers.of(socket)
-        // Before the core has loaded no harness runs here, so no caller is a Thread's agent of this host.
+        // Before the core has loaded no harness runs here, so no caller is a Thread's agent of this host; and while
+        // every harness that runs is on full access outside an API run, none would be refused. Either way the caller
+        // isn't read: that's an `lsof` of every socket of the person's, ~100 ms per new connection.
         const loaded = core.current()
-        if (!peer || !loaded) return
+        if (!loaded?.anyLimitedAgent()) return
+        const peer = await peers.of(socket)
+        if (!peer) return
         const refusal = peerRefusal(channel, args, loaded.peerAgents(peer.lineage), (session) => loaded.conversationOfSession(session))
         if (!refusal) return
         hostWarn("socket", "refused a call from a Thread's agent", { channel, pid: peer.pid })
