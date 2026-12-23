@@ -1197,7 +1197,6 @@ async function restingHoldsLetGo(): Promise<void> {
     live.observe({ type: "live-session", session: { ...session(background), backgroundTasks: 0 } })
     live.observe({ type: "live-session", session: { ...session(running), status: "ready" } })
     await until("each to hibernate once its work ended", () => [asked, background, running].every(id => connection(id) === "hibernated"), idleMs * 100)
-      .catch((error: unknown) => { throw new Error(`${String(error)}: ${JSON.stringify(live.residency().entries.map(entry => [entry.state, entry.hold]))}`) })
 
     // The failed one's next message wakes its own native session.
     const request = randomUUID()
