@@ -63,6 +63,7 @@ import { CloudRunStartSchema, dataMarker, eventMarker, untrustedDataText, untrus
 import type { JsonObject, JsonValue } from "../contracts/json.js"
 import { automationFileChanged, readAutomationFile, writeAutomationFile, type AutomationFileReading } from "./automation-file.js"
 import { shippedWidens } from "./automation-defaults.js"
+import { headSignature } from "./automation-head.js"
 import type { UserAutomationReading } from "./user-automations.js"
 import type { AutomationStore } from "./automation-store.js"
 import { ConfigProposals } from "../base/config-proposals.js"
@@ -306,6 +307,8 @@ const DAY_MS = 24 * 60 * 60_000
  * more than the tick's interval, so every slot is aimed at, and short enough that a sleep can't stretch the wait.
  */
 const SOON_WITHIN_MS = 45_000
+/** A commit trigger's HEAD is read with git at least this often, whatever its files say (`headSignature`). */
+const HEAD_REREAD_MS = 10 * 60_000
 /** Past its minute when the tick for it runs: a timer's clock and the wall clock can disagree by a little. */
 const SOON_MARGIN_MS = 250
 /** A fired run younger than this whose Thread this host doesn't know starts again, under the same conversation. */
@@ -348,6 +351,8 @@ export class Automations {
   #elsewhere: AutomationElsewhere[] = []
   /** Proposals being applied now: their own decision settles them, never `#settleOnAlready`. */
   readonly #applying = new Set<string>()
+  /** Each project's last HEAD read with git, and the signature of its files then (`#head`). */
+  readonly #heads = new Map<string, { signature: string; read: { head: string; branch?: string; subject?: string }; at: number }>()
 
   constructor(deps: AutomationsDeps) {
     this.#deps = deps
@@ -1537,7 +1542,7 @@ export class Automations {
       return local.enabled && !local.paused && runsHere(local) && isApproved(local, automationFingerprint(definition))
     })
     if (!enabled.length) return
-    const read = await this.#deps.head(project).catch(() => undefined)
+    const read = await this.#head(project)
     const current = head ?? read?.head
     if (!current) return
     for (const definition of enabled) {
@@ -1550,6 +1555,22 @@ export class Automations {
       if (trigger?.branch && read?.branch !== trigger.branch) continue
       await this.fire(project, definition, { kind: "commit", head: current, ...(read?.subject && { subject: read.subject.slice(0, 400) }) }, `commit-${current.slice(0, 40)}`)
     }
+  }
+
+  /**
+   * The project's HEAD, its branch and subject: read with git, or the last read again while the files git moves HEAD
+   * with haven't changed (`headSignature`), which every tick of a commit trigger would otherwise ask two processes for.
+   * Read again with git at least every `HEAD_REREAD_MS` whatever the files say.
+   */
+  async #head(project: string): Promise<{ head: string; branch?: string; subject?: string } | undefined> {
+    const signature = await headSignature(project).catch(() => undefined)
+    const kept = this.#heads.get(project)
+    const now = this.#now()
+    if (signature !== undefined && kept?.signature === signature && now - kept.at < HEAD_REREAD_MS) return kept.read
+    const read = await this.#deps.head(project).catch(() => undefined)
+    if (signature !== undefined && read) this.#heads.set(project, { signature, read, at: now })
+    else this.#heads.delete(project)
+    return read
   }
 
   /** Runs whose Thread ended unheard, or ran past their time. */

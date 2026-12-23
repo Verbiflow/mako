@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
 import { mkdir, mkdtemp, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -119,6 +120,9 @@ for (let index = 0; index < projectCount; index += 1) {
   const folder = join(root, `project-${index}`)
   await mkdir(join(folder, ".mako"), { recursive: true })
   await writeFile(join(folder, ".mako", "automations.json"), JSON.stringify({ version: 2, automations: definitionsFor(index) }, null, 2))
+  // A repository with a commit, as a project is: what a commit trigger's tick looks at.
+  execFileSync("git", ["-c", "user.name=Someone", "-c", "user.email=someone@example.com", "-c", "commit.gpgsign=false", "init", "-q", "-b", "main"], { cwd: folder })
+  execFileSync("git", ["-c", "user.name=Someone", "-c", "user.email=someone@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "first"], { cwd: folder })
   projects.push(folder)
 }
 const automations = new Automations({
@@ -206,11 +210,15 @@ try {
     await profiler.post("Profiler.enable")
     await profiler.post("Profiler.start")
   }
+  const idleCpu: number[] = []
   for (let tick = 0; tick < tickCount; tick += 1) {
     clock.now += 30_000
     const started = performance.now()
+    const cpu = process.cpuUsage()
     await automations.tick(clock.now)
     idle.push(performance.now() - started)
+    const used = process.cpuUsage(cpu)
+    idleCpu.push((used.user + used.system) / 1000)
     if (clock.now > Date.parse("2026-12-01T10:29:00Z")) clock.now = Date.parse("2026-12-01T10:00:20Z")
   }
   if (profiler && values["cpu-prof"]) {
@@ -220,9 +228,10 @@ try {
   }
   const idleSaves = (counts.saves - before.saves) / tickCount
   const idleHeads = (counts.heads - before.heads) / tickCount
-  say(`idle tick: median ${ms(median(idle))}, p95 ${ms(p95(idle))}; ${idleSaves.toFixed(2)} store writes and ${idleHeads.toFixed(2)} HEAD reads a tick`)
-  say(`  an hour idle at one tick every 30 s: ${ms(median(idle) * 120)} of the loop, ${(idleSaves * 120).toFixed(0)} saves, ${(idleHeads * 120).toFixed(0)} HEAD reads (2 git processes each)`)
+  say(`idle tick: median ${ms(median(idle))} (CPU ${ms(median(idleCpu))}), p95 ${ms(p95(idle))}; ${idleSaves.toFixed(2)} store writes and ${idleHeads.toFixed(2)} HEAD reads a tick`)
+  say(`  an hour idle at one tick every 30 s: ${ms(median(idle) * 120)} of the loop, ${(idleSaves * 120).toFixed(0)} saves, ${(idleHeads * 120).toFixed(0)} HEAD reads with git (2 processes each)`)
   results.idleTickMs = median(idle)
+  results.idleTickCpuMs = median(idleCpu)
   results.idleTickP95Ms = p95(idle)
   results.idleWritesPerHour = idleSaves * 120
   results.idleHeadReadsPerHour = idleHeads * 120
