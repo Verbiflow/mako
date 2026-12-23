@@ -230,9 +230,25 @@ async function burst(grouping: string, count: number, only?: "marks" | "live" | 
 const drawn = () => [...document.querySelectorAll<HTMLElement>("[data-flip-key]")].map((node) => `${node.dataset.flipKey}\t${node.textContent}`)
 
 /**
+ * The rows once they hold still for five frames running (a search closed a moment ago leaves through a transition,
+ * which a loaded machine can keep pending for a while), or as they stand after two seconds.
+ */
+async function settledRows(): Promise<string[]> {
+  let rows = drawn()
+  for (let still = 0, waited = 0; still < 5 && waited < 120; waited += 1) {
+    await new Promise((done) => setTimeout(done, 16))
+    const now = drawn()
+    still = now.join("\n") === rows.join("\n") ? still + 1 : 0
+    rows = now
+  }
+  return rows
+}
+
+/**
  * Whether the rail, mounted in `grouping` and taken through a run of every kind of change (`burst`) and a mark left
  * on, draws the rows it draws when the same world is read afresh: every catalog row a copy nothing remembers, the rail
- * mounted again. The clock stands still meanwhile, so every age reads the same. Answers the first row that differs.
+ * mounted again. The clock stands still meanwhile, so every age reads the same. Answers the first row that differs,
+ * or the first row when there's none to compare.
  */
 async function same(grouping: string): Promise<{ rows: number; differs?: { at: number; kept: string; afresh: string } }> {
   const clock = Date.now
@@ -242,15 +258,13 @@ async function same(grouping: string): Promise<{ rows: number; differs?: { at: n
     await burst(grouping, 10)
     const [working, asking] = [refs[(5 * 37) % refs.length]!, refs[(9 * 37) % refs.length]!]
     flushSync(() => threadsStore.set({ working: { [working.path]: { kind: "working", since: now } }, attention: { [asking.path]: { kind: "review", at: now, unread: true } } }))
-    await frames()
-    const kept = drawn()
+    const kept = await settledRows()
     flushSync(() => root.render(null))
     threadsStore.set({ threads: structuredClone(threadsStore.get().threads) })
     flushSync(() => root.render(rail()))
-    await frames()
-    const afresh = drawn()
+    const afresh = await settledRows()
     const at = kept.findIndex((row, index) => row !== afresh[index])
-    if (at === -1 && kept.length === afresh.length) return { rows: kept.length }
+    if (at === -1 && kept.length && kept.length === afresh.length) return { rows: kept.length }
     const first = at === -1 ? Math.min(kept.length, afresh.length) : at
     return { rows: kept.length, differs: { at: first, kept: kept[first] ?? "(none)", afresh: afresh[first] ?? "(none)" } }
   } finally {
