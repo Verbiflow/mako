@@ -216,7 +216,11 @@ Four rules hold this together, and each has a specific failure it prevents:
   own. A conversation keeps at most 24 MB of
   finished turns (`CONVERSATION_MEMORY` in `live-residency.ts`), the one being
   read included: what's on screen, near it, read in the last minute or still
-  at work stays, and the rest come back as the reader nears them. Preserve
+  at work stays, and the rest come back as the reader nears them. A
+  conversation the window only lists keeps its requests' states, senders and
+  times but, past its newest four, not an answered message's words or the
+  Fins' reports a digest carried (`listedRequests`): opening it reads them
+  again. On a desk running for days, 41 conversations' requests held 50 MB. Preserve
   prompt identity, prepend anchors and complete answer-copy data. Only actual
   user scrolling may release follow mode; virtualizer size adjustments must not.
   The transcript reads input on its own scroller. A window-wide gesture
