@@ -8,11 +8,27 @@ import { warmProse } from "@/lib/prose-parser-client"
  * turn scrolled back into view reuses them instead of parsing again.
  */
 const SETTLED_PROSE_ENTRIES = 600
-const SETTLED_PROSE_CHARS = 6_000_000
-export const settledProse = new Map<string, ReactElement>()
+export const SETTLED_PROSE_CHARS = 6_000_000
+const settledProse = new Map<string, ReactElement>()
 let settledProseChars = 0
 
+/** The elements drawn for `text`, if they're kept; a read makes them the newest kept. */
+export function heldSettledProse(text: string): ReactElement | undefined {
+  const element = settledProse.get(text)
+  if (element === undefined) return undefined
+  settledProse.delete(text)
+  settledProse.set(text, element)
+  return element
+}
+
+/** Whether `text`'s elements are kept. Reads only. */
+export function hasSettledProse(text: string): boolean {
+  return settledProse.has(text)
+}
+
+/** Keeps `element` for `text`, the newest kept: in place of what `text` had, which counts no more. */
 export function rememberSettledProse(text: string, element: ReactElement) {
+  if (settledProse.delete(text)) settledProseChars -= text.length
   settledProse.set(text, element)
   settledProseChars += text.length
   while (
