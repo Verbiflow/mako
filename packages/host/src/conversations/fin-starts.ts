@@ -54,6 +54,9 @@ const OVERLAP_RETRY_MS = 15 * 60_000
 /** Keys held for that per conversation: past it the oldest goes. */
 const OVERLAP_RETRIES_KEPT = 32
 
+/** What a start refused for a place no host speaks is told: the places there are. */
+const PLACE_WORDS = "place is here, device:<name> or cloud."
+
 /** A `wait` start holding for its Fin: the Apex's conversation whose turn made the call, and how it hears the Fin move. */
 interface Hold {
   child: string
@@ -844,8 +847,6 @@ export class FinStarts {
 }
 
 /** What a start asked for, as its Fin's record keeps it (`ChildSpec`): the same when it's checked and when it's kept. */
-const PLACE_WORDS = "place is here, device:<name> or cloud."
-
 function askedOf(input: AgentsStartInput): Omit<ChildSpec, "harness"> & { harness?: string } {
   return {
     brief: input.brief,
