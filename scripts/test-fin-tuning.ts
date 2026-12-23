@@ -40,7 +40,7 @@ const catalogs = new Map<string, readonly SessionModel[]>([
 const LABELS = new Map([["claude", "Claude"], ["codex", "Codex"], ["cursor", "Cursor"], ["devin", "Devin"], ["grok", "Grok"], ["opencode", "OpenCode"]])
 /** Mako's pick for each harness, as its profile declares it (`HarnessDefaults.work`); OpenCode names none. */
 const MAKO = new Map<string, NonNullable<FinTuningInput["recommended"]>>([
-  ["claude", { model: "claude-opus-5-5", options: { effort: "high", fast: false } }],
+  ["claude", { model: "claude-opus-5-6", options: { effort: "high", fast: false } }],
   ["codex", { model: "gpt-6.1-sol", options: { effort: "medium", serviceTier: "default" } }],
   ["cursor", { model: "claude-opus-5-5", options: { effort: "high", fast: "false" } }],
   ["devin", { model: "swe-2", options: { effort: "high" } }],
@@ -72,16 +72,22 @@ function refused(harness: string, input: Partial<Omit<FinTuningInput, "label" | 
   assert.equal(same.line, "Opus 5.5 · Extra high · Fast")
   const plain = ran("claude")
   assert.equal(plain.source, "mako", "with nothing the person chose, Mako's pick")
-  assert.deepEqual(plain.settings, MAKO.get("claude"))
+  assert.deepEqual(plain.settings, { model: "claude-opus-5-6", options: { effort: "high" } }, "Mako's pick, less the fast switch Opus 5.6 has off here")
+  assert.equal(plain.line, "Opus 5.6 · High")
   const named = ran("claude", { apex, asked: { model: "sonnet 5", reasoning: "extra high" } })
   assert.deepEqual(named.settings, { model: "claude-sonnet-5", options: { effort: "xhigh" } }, "a named model by its name, and a level in words")
   assert.equal(named.source, "asked")
-  const faster = ran("claude", { asked: { fast: true } })
+  const faster = ran("claude", { used: { model: "claude-opus-5-5", options: { effort: "high" } }, asked: { fast: true } })
   assert.deepEqual(faster.settings, { model: "claude-opus-5-5", options: { effort: "high", fast: true } }, "fast without a model puts the person's model on its fast lane")
-  refused("claude", { asked: { model: "haiku", reasoning: "high" } }, /Haiku 4\.5 on Claude has no reasoning levels.*Opus 5\.5 \(low, medium, high, xhigh or max\)/)
-  refused("claude", { asked: { model: "opus 5.5", reasoning: "ultra" } }, /takes reasoning low, medium, high, xhigh or max, not ultra/)
-  refused("claude", { asked: { model: "gpt-6" } }, /Claude has no model "gpt-6"\. Its models: Opus 5\.5 \(claude-opus-5-5\)/)
-  refused("claude", { asked: { model: "sonnet 5.5" } }, /lists Sonnet 5\.5 but can't start it/)
+  // Claude Code runs Opus 5.6 fast only on Google Cloud; elsewhere it lists 5.6 without a fast lane, and Mako never
+  // calls it fast: a Fin asked for fast on it is refused with the models that have one.
+  refused("claude", { asked: { fast: true } }, /Opus 5\.6 on Claude has no fast lane.*Opus 5\.5 \(claude-opus-5-5\), Fable 5\.2 \(claude-fable-5-2\)/)
+  refused("claude", { asked: { model: "claude-haiku-4-5-20251001", reasoning: "high" } }, /Haiku 4\.5 on Claude has no reasoning levels.*Opus 5\.6 \(low, medium, high, xhigh or max\)/)
+  refused("claude", { asked: { model: "opus 5.6", reasoning: "ultra" } }, /takes reasoning low, medium, high, xhigh or max, not ultra/)
+  refused("claude", { asked: { model: "gpt-6" } }, /Claude has no model "gpt-6"\. Its models: Opus 5\.6 \(claude-opus-5-6\)/)
+  const sonnet = ran("claude", { asked: { model: "sonnet 5.6", reasoning: "medium" } })
+  assert.deepEqual(sonnet.settings, { model: "claude-sonnet-5-6", options: { effort: "medium" } })
+  assert.equal(sonnet.line, "Sonnet 5.6 · Medium")
   const dated = ran("claude", { asked: { model: "claude-haiku-4-5-20251001" } })
   assert.equal(dated.line, "Haiku 4.5", "a model without levels shows none")
 }
