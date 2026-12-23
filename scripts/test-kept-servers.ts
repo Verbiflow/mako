@@ -183,7 +183,12 @@ try {
       groups.servers = undefined
       const folder = join(dataRoot, "runtime", "command-groups")
       const records = () => { try { return readdirSync(folder).filter((name) => name.endsWith(".json")) } catch { return [] } }
-      await until("killed: what it started is kept", () => records().length === 1)
+      const record = () => { const [name] = records(); try { return name ? readFileSync(join(folder, name), "utf8") : "" } catch { return "" } }
+      // The record the host's last read wrote, which names the MCP server and its helper, not an earlier one still on
+      // disk: the ledger writes in turn, and on a slow runner the first was taken before the helper had started. From
+      // that one the next host took the helper, listening on a port of its own, for a server the agent left.
+      const noted = [pidOf("killed-mcp-mild", "server"), pidOf("killed-mcp-mild", "helper")]
+      await until("killed: what it started is kept", () => records().length === 1 && noted.every((pid) => record().includes(`"${pid}:`)))
       cpSync(folder, join(root, "killed-copy"), { recursive: true })
       running.child.kill("SIGKILL")
       await once(running.child, "close")
