@@ -191,7 +191,10 @@ export function createHost(config: HostConfig, owner: HostOwner): Host {
       // Every saved journal's listing, read on worker threads while this thread loads the modules below: listed on it as
       // the conversations opened, the person's 369 journals were the core's longest step once it stopped waiting for
       // the Fins' resume. One that fails is listed there as before.
-      const journals = listJournalsAhead(join(environment.dataRoot, "conversations")).catch((error: Error) => {
+      // Kept between starts for a build that names itself (a package's stamp, a checkout's build by content).
+      const build = environment.build.makoBuild?.id ?? config.development?.build
+      const kept = build ? { file: join(environment.dataRoot, "journal-listings.v8"), build } : undefined
+      const journals = listJournalsAhead(join(environment.dataRoot, "conversations"), kept).catch((error: Error) => {
         hostWarn("journal", "the journals weren't listed ahead; the conversations list them", { error: error.message })
         return undefined
       })
