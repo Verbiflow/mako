@@ -40,6 +40,7 @@ import { watchRendererHealth } from "./renderer-health.js"
 import { buildMetadataAt } from "@mako/host/base/build-identity"
 import { dataKeyPath, userRootFor } from "@mako/host/base/host-environment"
 import { SecretKeyLink } from "./secret-key-link.js"
+import { launchStep, launchSteps } from "./launch-steps.js"
 import { desktopWrappingKeys, electronSafeStorage } from "./secure-storage-electron.js"
 import { DesktopLink } from "./desktop-link.js"
 import { deskPageAnswers, machineAnswers } from "./desktop-answers-electron.js"
@@ -81,10 +82,13 @@ const uiRoot = clientRoot(dataRoot, flavor)
 app.setPath("userData", uiRoot)
 const log = installHostLog(join(logsRoot(uiRoot), "desktop.log"))
 const crashes = installCrashReporting({ root: uiRoot, directory: join(dataRoot, "crashes"), version: app.getVersion(), source: `desktop pid=${process.pid}`, native: electronNativeCrashes })
+launchStep("main")
 hostLog("desktop", "starting", { pid: process.pid, build: buildMetadataAt(app.getAppPath()).makoBuild?.id, version: app.getVersion(), dataRoot, uiRoot })
 protocol.registerSchemesAsPrivileged(privilegedSchemes())
 const rendererBundle = join(directory, "../dist")
 
+/** Whether the first window's launch steps were logged (`launch-steps.ts`). */
+let launchLogged = false
 const launch = { dataRoot, executable: process.execPath, args: app.isPackaged ? [] : [app.getAppPath()], cwd: process.cwd(), env: process.env }
 const clients = new Map<number, { id: string; link: HostLiveness; sent: () => number; reconnectNow(): Promise<void>; dispose(): void }>()
 const DISCONNECTED_MESSAGE = HOST_OUTAGE_MESSAGE
@@ -612,13 +616,21 @@ async function openWindow(options: { preview?: boolean; agentView?: string; id?:
   if (!agentView) personWindowOpened = true
   // A window of the person's brings the Dock icon back, which the last one's closing hid (`toMenuBar`).
   if (!agentView && menuBar) void app.dock?.show()
+  if (!agentView) launchStep("window")
   const reveal = () => {
     if (agentView || shown || hidden || window.isDestroyed() || app.commandLine.hasSwitch("background")) return
     shown = true
     window.show()
     window.maximize()
   }
-  window.once("ready-to-show", reveal)
+  window.once("ready-to-show", () => {
+    if (!agentView) {
+      launchStep("shown")
+      if (!launchLogged) hostLog("desktop", "launch steps", launchSteps())
+      launchLogged = true
+    }
+    reveal()
+  })
   let subscription: (() => void) | undefined
   let closed = false
   let sent = 0
@@ -692,6 +704,7 @@ async function openWindow(options: { preview?: boolean; agentView?: string; id?:
   if (!sharedPreview && process.env.MAKO_PROFILE) query.set("profile", process.env.MAKO_PROFILE)
   if (sharedPreview || options.preview) query.set("preview", id)
   if (agentView) query.set("preview", agentView)
+  if (!agentView) launchStep("document")
   try {
     if (isDev) {
       const url = new URL(devServerUrl())
@@ -781,6 +794,7 @@ async function start() {
     }
   }
   await app.whenReady()
+  launchStep("ready")
   closeOnSignals()
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: "Mako", submenu: [{ role: "about" }, { label: "Updates…", click: () => requestCommand("app.updates") }, { label: "Restart Mako", click: () => requestCommand("app.restart") }, { type: "separator" }, { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit" }] },
@@ -796,10 +810,12 @@ async function start() {
     { role: "viewMenu" }, { role: "windowMenu" },
   ]))
   await serveWindows()
+  launchStep("served")
   const first = randomUUID()
   const opening = openWindow({ id: first })
   opening.catch(() => undefined)
   runtime = await attaching
+  launchStep("host")
   // A host without its own usable wrap needs the desktop before a window reads a secret.
   secretKeys = new SecretKeyLink(() => runtime.socket, dataKeyPath(userRootFor({ dataRoot, appData: app.getPath("appData"), home: homedir() })), { wrapping: desktopWrappingKeys(app.getName()), safeStorage: electronSafeStorage() })
   await secretKeys.attached()
