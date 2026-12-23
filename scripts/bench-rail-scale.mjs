@@ -14,7 +14,9 @@ import { fileURLToPath } from "node:url"
  * React's development build spends most of a commit logging each component's changed props to the performance
  * timeline, ten times what the rail itself costs, and timed that instead. `--dev` serves it from Vite's dev server.
  *
- *   node scripts/bench-rail-scale.mjs [--threads 5400] [--runs 5] [--groupings apexes,project,recent] [--dev]
+ * `--budget` fails when a median is over its budget (`RAIL_BUDGETS`): `npm run test:rail-scale-budget`.
+ *
+ *   node scripts/bench-rail-scale.mjs [--threads 5400] [--runs 5] [--groupings apexes,project,recent] [--dev] [--budget]
  */
 if (process.versions.electron) {
   const { app } = await import("electron")
@@ -102,4 +104,29 @@ async function bench() {
     results.push({ asked: grouping, grouping: samples[0].grouping, threads, mountCommitMs: pick("mountCommitMs"), mountWallMs: pick("mountWallMs"), startWorkMs: pick("startWorkMs"), finishWorkMs: pick("finishWorkMs"), liveStartMs: pick("liveStartMs"), liveFinishMs: pick("liveFinishMs"), rowGrowsMs: pick("rowGrowsMs"), rowGrowsWallMs: pick("rowGrowsWallMs"), keystrokeMs: pick("keystrokeMs"), steadyMarkMs: pick("steadyMarkMs"), steadyLiveMs: pick("steadyLiveMs"), steadyGrowMs: pick("steadyGrowMs"), steadyKeystrokeMs: pick("steadyKeystrokeMs"), steadyMarkWallMs: pick("steadyMarkWallMs"), steadyLiveWallMs: pick("steadyLiveWallMs"), steadyGrowWallMs: pick("steadyGrowWallMs"), steadyKeystrokeWallMs: pick("steadyKeystrokeWallMs"), rows: pick("rows"), domNodes: pick("domNodes") })
   }
   console.log(JSON.stringify(results, null, 2))
+  if (!args.includes("--budget")) return
+  if (threads !== BUDGET_THREADS) throw new Error(`The rail's budgets are for ${BUDGET_THREADS} Threads`)
+  const over = results.flatMap((result) => Object.entries(RAIL_BUDGETS).flatMap(([key, budget]) =>
+    result[key] > budget ? [`${result.grouping}: ${key} ${result[key]} ms, over its ${budget} ms`] : []))
+  if (over.length) throw new Error(`The rail is over budget:\n${over.join("\n")}`)
+  console.log(`Every grouping within the rail's budgets at ${threads} Threads`)
+}
+
+/**
+ * What the rail may cost at 5,400 Threads (`--budget`), the median of its runs in any grouping, in React commit ms.
+ * Each is about 1.6 times its slowest grouping on a busy Mac (2026-12-22), so a run on a loaded machine passes and a
+ * change that makes a mark or a row's growth pass over every Thread again, or rebuilds the rows, does not.
+ */
+const BUDGET_THREADS = 5400
+const RAIL_BUDGETS = {
+  mountCommitMs: 25,
+  startWorkMs: 4.5,
+  finishWorkMs: 4.5,
+  liveStartMs: 4.5,
+  liveFinishMs: 4.5,
+  keystrokeMs: 20,
+  steadyMarkMs: 3,
+  steadyLiveMs: 4,
+  steadyGrowMs: 5,
+  steadyKeystrokeMs: 4,
 }
