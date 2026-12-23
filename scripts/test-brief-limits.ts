@@ -1,9 +1,21 @@
 import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
 import { join } from "node:path"
 import { test } from "node:test"
+import { z } from "zod"
+import type { Actor, ClientSession } from "@mako/protocol"
+import { createFakeGateway } from "@mako/protocol/fake-gateway"
+import { unwatchedWork } from "@mako/host/base/event-loop"
+import { gatewayHostCalls, sendWithRepeats } from "@mako/host/contracts/gateway-host-calls"
+import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
+import type { PlaceDevice, PlaceLink } from "@mako/host/conversations/agent-places"
+import { declareAgentMethods } from "@mako/host/conversations/agent-tools"
+import { remoteKey } from "@mako/host/conversations/placed-checkouts"
+import { serveHostThroughGateway } from "@mako/host/transport/gateway"
+import { HostMethods } from "@mako/host/transport/methods"
 import { AutomationDefinitionSchema } from "@mako/host/contracts/automations"
 import { BRIEF_ITEM_LIMIT, BRIEF_LIST_LIMIT, BRIEF_OBJECTIVE_LIMIT, BriefSchema } from "@mako/host/contracts/agents"
-import { BRIEF_TOTAL_LIMIT, fitBrief } from "@mako/host/contracts/brief-fit"
+import { BRIEF_TOTAL_LIMIT, EARLIER_BRIEF_LIMITS, fitBrief } from "@mako/host/contracts/brief-fit"
 import { AgentsWorld, type Script } from "./lib/agents-world.ts"
 import { testScratch } from "./lib/test-scratch.mjs"
 
@@ -134,5 +146,87 @@ test("a 5,000-character boundary starts its Fin, now and after another, and reac
   } finally {
     held?.()
     await w.close()
+  }
+})
+
+test("to an earlier host the brief fits what it keeps, so its start can't fail there", () => {
+  const boundary = long(5_000, "BOUNDARY-EARLIER")
+  const fitted = fitBrief({ objective: "Do it", boundaries: [boundary, "short"], packet: { goal: long(3_000, "GOAL") } }, EARLIER_BRIEF_LIMITS)
+  assert.ok(!("refused" in fitted), JSON.stringify(fitted))
+  assert.deepEqual(fitted.brief.boundaries, ["short"])
+  assert.ok(fitted.brief.objective.includes(boundary))
+  assert.equal(fitted.brief.packet?.goal, long(3_000, "GOAL"), "a goal of 3,000 fits the earlier 4,000")
+})
+
+test("a placed Fin gets a long boundary whole: as a boundary where it's kept, in its objective on an earlier host", async () => {
+  const REMOTE = "git@github.com:acme/brief-limits.git"
+  const gateway = createFakeGateway()
+  const devices: { id: string; name: string; world: AgentsWorld; close(): Promise<void> }[] = []
+  // The second device answers as a host from before long briefs: its capabilities leave `longBriefs` out.
+  const earlier = new Set<string>()
+  const linkOf = (self: string): PlaceLink => {
+    let session: Promise<ClientSession> | undefined
+    const actor: Actor = { kind: "client", client: "desktop", deviceId: self }
+    return {
+      self: async () => self,
+      devices: async (): Promise<PlaceDevice[]> => devices.map((d) => ({ id: d.id, name: d.name, platform: "Linux" })),
+      call: async (target, channel, args) => {
+        assert.equal(target.kind, "device")
+        session ??= gateway.connectClient(actor)
+        const send = gatewayHostCalls(await session, { runtimeId: `d-${target.device}`, actor }).call(channel, args)
+        const value = decodeRuntimeValue(await sendWithRepeats(channel, send, { runtime: `d-${target.device}` }))
+        const offers = channel === "mako:agents-capabilities" && earlier.has(target.device) ? z.record(z.string(), z.json()).safeParse(value) : undefined
+        if (!offers?.success) return value
+        const { longBriefs: _, ...older } = offers.data
+        return older
+      },
+    }
+  }
+  const opened = new Map<string, string>()
+  const makeDevice = async (name: string) => {
+    const id = randomUUID()
+    const world: AgentsWorld = new AgentsWorld({
+      root: join(root, `placed-${name}`),
+      script: async (turn) => {
+        for (const tag of ["Placed now", "Placed earlier"]) if (turn.text.includes(tag)) opened.set(tag, turn.text)
+        return "ok"
+      },
+      noRoomWatch: true,
+      away: linkOf(id),
+      remoteOf: async () => REMOTE,
+      checkoutOf: async (remote) => (remoteKey(remote) === remoteKey(REMOTE) ? { folder: world.root } : { refused: "not found" }),
+    })
+    const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (v) => v, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
+    declareAgentMethods(methods, () => world.agents)
+    const served = await serveHostThroughGateway(await gateway.connectRuntime(), { runtimeId: `d-${id}`, build: "test", invoke: (channel, args, client, history, correlationId) => methods.invoke(channel, args, client, history, correlationId) })
+    const entry = { id, name, world, close: async () => { served.close(); await world.close() } }
+    devices.push(entry)
+    return entry
+  }
+  const mac = await makeDevice("mac")
+  const box = await makeDevice("box")
+  const old = await makeDevice("old-box")
+  earlier.add(old.id)
+  const boundary = long(5_000, "BOUNDARY-PLACED")
+  const edgeOn = (world: AgentsWorld, name: string) => world.store.edges().all.find((edge) => edge.name === name)
+  try {
+    const apex = await mac.world.apex("claude", "full")
+    const now = await mac.world.agents.start(apex.caller, { brief: { objective: "Placed now", boundaries: [boundary] }, name: "placed-now", place: "device:box", cwd: mac.world.root, clientKey: "placed-now" })
+    assert.ok(!("refused" in now), JSON.stringify(now))
+    assert.doesNotMatch(now.note ?? "", /went whole into the objective/, "nothing moved for a host that keeps long items")
+    await until("the placed Fin's first prompt", () => opened.has("Placed now"))
+    assert.ok(opened.get("Placed now")!.includes(`- ${boundary}`), "it reads the boundary as a boundary")
+    assert.deepEqual(edgeOn(box.world, "placed-now")?.asked.brief.boundaries, [boundary])
+
+    const then = await mac.world.agents.start(apex.caller, { brief: { objective: "Placed earlier", boundaries: [boundary, "short"] }, name: "placed-earlier", place: "device:old-box", cwd: mac.world.root, clientKey: "placed-earlier" })
+    assert.ok(!("refused" in then), JSON.stringify(then))
+    assert.match(then.note ?? "", /boundaries \(an item over 2,000 characters\)/, "the answer says what moved for the earlier host")
+    await until("the earlier host's Fin's first prompt", () => opened.has("Placed earlier"))
+    assert.ok(opened.get("Placed earlier")!.includes(boundary), "every word reaches it")
+    const kept = edgeOn(old.world, "placed-earlier")?.asked.brief
+    assert.deepEqual(kept?.boundaries, ["short"])
+    assert.ok([...kept?.boundaries ?? [], ...kept?.doneWhen ?? []].every((item) => item.length <= EARLIER_BRIEF_LIMITS.item), "nothing over what an earlier host keeps")
+  } finally {
+    for (const device of devices) await device.close()
   }
 })

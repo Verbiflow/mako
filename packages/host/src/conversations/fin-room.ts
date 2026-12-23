@@ -127,7 +127,7 @@ export class FinRoom {
     const of = this.deviceLimit().atOnce
     const used = this.full(HERE) ? of : Math.min(of, this.working(HERE) + this.waitingForRoom(HERE))
     const cloud = this.cloudStanding()
-    return { orchestration: { version: ORCHESTRATION_VERSION }, slots: { used, of }, harnesses: [...this.deps.harnesses()], ...(cloud && { cloud }), ...(this.deps.verifySource && { committedSource: 1 as const, projectSource: 1 as const }), ...(this.deps.projectCheckoutOf && { projectCheckout: 1 as const }), peers: 1 as const, files: 1 as const, ...(this.deps.deviceMoves && { moves: this.deps.deviceMoves }) }
+    return { orchestration: { version: ORCHESTRATION_VERSION }, slots: { used, of }, harnesses: [...this.deps.harnesses()], ...(cloud && { cloud }), ...(this.deps.verifySource && { committedSource: 1 as const, projectSource: 1 as const }), ...(this.deps.projectCheckoutOf && { projectCheckout: 1 as const }), peers: 1 as const, files: 1 as const, longBriefs: 1 as const, ...(this.deps.deviceMoves && { moves: this.deps.deviceMoves }) }
   }
 
   /** Why a cloud machine doesn't run `harness`, as its definition declares; undefined when one does, or nothing declares it. */

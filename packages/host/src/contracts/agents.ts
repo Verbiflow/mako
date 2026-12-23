@@ -1503,6 +1503,8 @@ export interface AgentsCapabilities {
   peers?: 1
   /** This host takes files with a placed start and a message (`CarriedFile`). */
   files?: 1
+  /** This host keeps a brief's items up to `BRIEF_ITEM_LIMIT`; to one before it, what's over 2,000 goes in the objective. */
+  longBriefs?: 1
   /** How many Fins this device runs at once, and how many are at work or on their way now, as `advertise` says them. */
   slots: { used: number; of: number }
   /** The harnesses a Fin can run on here. */
