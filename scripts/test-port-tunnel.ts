@@ -14,6 +14,8 @@ import { certificateFingerprint } from "@mako/host/transport/direct-cert"
 import { DirectRoutesHost } from "@mako/host/transport/direct-network"
 import { loopbackOpener } from "@mako/host/transport/port-tunnel"
 import { DevicePreviews } from "@mako/host/conversations/device-previews"
+import { AgentPorts, agentPorts } from "@mako/host/workspaces/agent-ports"
+import type { Row } from "@mako/host/base/process-table"
 
 /*
  * A device's port tunnel, end to end in one process: a device's direct listener (`DirectRoutesHost`) on loopback with
@@ -252,4 +254,34 @@ test("with no direct route, the browser's connections go through the gateway's p
   } finally {
     direct = true
   }
+})
+
+test("a port is an agent's when its process descends from a harness started for a Thread", async () => {
+  const row = (pid: number, ppid: number, command: string): Row => ({ pid, ppid, pgid: pid, rssKb: 0, startedMs: 0, command })
+  const rows = [
+    row(10, 1, "mako-host"),
+    row(20, 10, "opencode serve --port 4096"),
+    row(21, 20, "pwsh -c npm run dev"),
+    row(22, 21, "node C:/work/app/node_modules/vite/bin/vite.js"),
+    row(23, 21, "chrome --remote-debugging-port=9222"),
+    row(30, 10, "node recipe-web.js"),
+    row(40, 1, "postgres"),
+    row(50, 99, "node orphan-of-a-gone-shell.js"),
+    row(60, 22, "node --inspect=9229 worker.js"),
+  ]
+  const listening = [{ port: 4096, pid: 20 }, { port: 5173, pid: 22 }, { port: 5173, pid: 22 }, { port: 9222, pid: 23 }, { port: 3000, pid: 30 }, { port: 5432, pid: 40 }, { port: 8080, pid: 50 }, { port: 9229, pid: 60 }]
+  const providers = new Map([[20, { thread: "thread-a", session: "s", since: 0 }]])
+  assert.deepEqual(agentPorts(rows, listening, providers), [{ port: 5173, pid: 22, command: "node C:/work/app/node_modules/vite/bin/vite.js", thread: "thread-a" }], "the harness's own port, a browser's or debugger's control port, the recipe's, the system's and an orphan's aren't")
+  let reads = 0
+  let now = 0
+  const ports = new AgentPorts({ providers: () => providers, read: async () => { reads += 1; return { rows, listening } }, now: () => now })
+  assert.equal((await ports.current()).length, 1)
+  now = 1_000
+  await ports.current()
+  assert.equal(reads, 1, "asks a moment apart share one reading")
+  now = 10_000
+  await ports.current()
+  assert.equal(reads, 2)
+  const idle = new AgentPorts({ providers: () => new Map(), read: async () => { throw new Error("read with no harness running") } })
+  assert.deepEqual(await idle.current(), [], "with no harness running, nothing is read")
 })

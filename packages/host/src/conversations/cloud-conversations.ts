@@ -459,6 +459,8 @@ const FILE_READS: ReadonlySet<string> = new Set(["mako:read-live-file", "mako:re
 
 /** An app's view with servers agents left running there (`KeptServerView`). */
 const KeptServersSchema = z.lazy(() => z.object({ servers: z.array(z.object({ ports: z.tuple([z.number().int()], z.number().int()) }).loose()) }).loose())
+/** An app's view with the ports its agents' processes listen on (`AgentPortView`). */
+const ListeningSchema = z.lazy(() => z.object({ listening: z.array(z.object({ port: z.number().int() }).loose()) }).loose())
 /** An app's view with an address, as `mako:thread-app` answers for a running one. */
 const ReadyAddressSchema = z.lazy(() => z.object({ kind: z.literal("ready"), address: z.object({ host: z.string(), port: z.number().int() }) }).loose())
 
@@ -3266,9 +3268,15 @@ export class CloudConversations {
     const runtime = entry.runtime
     const reached = async (port: number) => (runtime ? this.#devicePreviews.address(runtime, entry.threadId, port) : this.#previews.address(entry.threadId, port))
     const servers = KeptServersSchema.safeParse(view)
-    const beside = servers.success && { servers: await Promise.all(servers.data.servers.map(async (server) => ({ ...server, address: await reached(server.ports[0]) }))) }
+    const listening = ListeningSchema.safeParse(view)
+    const beside = {
+      ...servers.success && { servers: await Promise.all(servers.data.servers.map(async (server) => ({ ...server, address: await reached(server.ports[0]) }))) },
+      ...listening.success && { listening: await Promise.all(listening.data.listening.map(async (each) => ({ ...each, address: await reached(each.port) }))) },
+    }
     if (ready.success) return encodeRuntimeValue({ ...ready.data, ...beside, address: await reached(ready.data.address.port) })
-    return encodeRuntimeValue(servers.success ? { ...servers.data, ...beside } : view)
+    // Each schema is loose: either parse holds the whole view.
+    const whole = servers.success ? servers.data : listening.success ? listening.data : undefined
+    return encodeRuntimeValue(whole ? { ...whole, ...beside } : view)
   }
 
   /**
