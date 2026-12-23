@@ -57,6 +57,8 @@ import { backgroundWorkCode } from "@/desk/pieces"
 import { Shimmer } from "@/components/ui/shimmer"
 import { formatDuration } from "@/lib/format"
 import { ChatStyleContext } from "./chat-style"
+import { WindowedLines } from "./windowed-output"
+import { lineCount, WINDOW_LINES } from "./output-lines"
 
 /**
  * One tool invocation, collapsed to a single line by default. The row is the
@@ -502,21 +504,24 @@ export function Output({
   const clipped = view !== "full" && long
   const end = running || view === "end"
   const shown = !clipped ? normalized : end ? `…\n${normalized.slice(-CLAMP).replace(/^[\uDC00-\uDFFF]/, "")}` : `${normalized.slice(0, CLAMP).replace(/[\uD800-\uDBFF]$/, "")}\n…`
+  // Shown whole, a huge output draws only the lines near its view; a clipped or running one is never that long.
+  const lines = useMemo(() => (clipped || running ? 0 : lineCount(shown)), [clipped, running, shown])
+  const className = cn(
+    "font-mono text-label leading-[1.6] break-words whitespace-pre-wrap",
+    dense ? "max-h-40 overflow-y-auto" : "max-h-[26rem] overflow-y-auto",
+    // Console frames a failed call in red instead: its output reads in the text's own colour.
+    isError ? (consoleLook ? "text-foreground" : "text-negative/90") : "text-muted-foreground"
+  )
 
   return (
     <CopyableBlock label="output" text={normalized}>
-      <pre
-        key={clipped ? (end ? "end" : "start") : "full"}
-        ref={end && clipped && !running ? showLastLine : undefined}
-        className={cn(
-          "font-mono text-label leading-[1.6] break-words whitespace-pre-wrap",
-          dense ? "max-h-40 overflow-y-auto" : "max-h-[26rem] overflow-y-auto",
-          // Console frames a failed call in red instead: its output reads in the text's own colour.
-          isError ? (consoleLook ? "text-foreground" : "text-negative/90") : "text-muted-foreground"
-        )}
-      >
-        {consoleLook ? <TreeRows text={shown} /> : shown}
-      </pre>
+      {lines > WINDOW_LINES ? (
+        <WindowedLines key="full" text={shown} rows={consoleLook} className={className} label={`Output, ${lines.toLocaleString()} lines`} />
+      ) : (
+        <pre key={clipped ? (end ? "end" : "start") : "full"} ref={end && clipped && !running ? showLastLine : undefined} className={className}>
+          {consoleLook ? <TreeRows text={shown} /> : shown}
+        </pre>
+      )}
       {long ? (
         <div className="mt-1 flex flex-wrap gap-x-3 text-label text-muted-foreground">
           {!running && clipped ? (

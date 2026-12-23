@@ -43,7 +43,7 @@ function fixture(t: TestContext) {
     }
   }
   function viewer() {
-    const cache = new PeerReadingWindow({ folder, authorized: () => true, read: async () => assert.fail("the owner is asleep") })
+    const cache = new PeerReadingWindow({ busyRefreshMs: 10_000, folder, authorized: () => true, read: async () => assert.fail("the owner is asleep") })
     cleanup.defer(() => cache.close())
     cache.account(row.account)
     cache.update(row)

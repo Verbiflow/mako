@@ -389,7 +389,10 @@ const TurnEnded = z.lazy(() => z.object({ type: z.literal("turn_ended"), status:
 
 /**
  * Cursor's plain agent transcript, one message a line. A call keeps its name
- * and arguments; Cursor writes no id and no result for it.
+ * and arguments; Cursor writes no id and no result for it. A line never
+ * changes what an earlier one drew, so a decode can start again at any
+ * line, knowing nothing: a child's transcript is one long turn, and a view
+ * of it continued as it grows reads only what is new.
  */
 export class CursorTranscriptTranslator implements RecordTranslator {
   private readonly sink: EntrySink
@@ -409,6 +412,7 @@ export class CursorTranscriptTranslator implements RecordTranslator {
 
   push(raw: string, place?: LinePlace): void {
     this.sink.reading(lineRecord(place))
+    this.sink.turn()
     let value: unknown
     try {
       value = JSON.parse(raw)
@@ -432,7 +436,6 @@ export class CursorTranscriptTranslator implements RecordTranslator {
     if (role === "user") {
       const text = message.content.map((part) => ("text" in part ? part.text : "")).join("")
       const query = /<user_query>\n?([\s\S]*?)\n?<\/user_query>/.exec(text)?.[1] ?? text
-      this.sink.turn()
       this.sink.push({ kind: "user", text: query.trim() })
       return
     }

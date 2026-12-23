@@ -134,7 +134,12 @@ interface DevinTranslator extends RecordTranslator {
   unavailable(kind: string, reason: UnreadRecord["reason"], sample: NativeRecordSample): void
 }
 
-/** What a journal's translator knew before a turn's first line (`TurnPoint.state`). */
+/**
+ * What a journal's translator knew before a turn's first line (`TurnPoint.state`). A decode starts again only at a
+ * prompt: `AcpSavedTurns` holds the open turn's blocks until the next prompt commits them, and the turn's later lines
+ * reach back into it by design (each todo_write rewrites its plan in place, a call's updates land on the call), so
+ * nothing inside a turn stands still until it ends (`test/devin-resume.mjs`).
+ */
 const DevinTurnStateSchema = z.lazy(() => z.object({ started: z.boolean(), title: z.string().optional() }))
 
 export class DevinLocalProvider implements SessionProvider {
