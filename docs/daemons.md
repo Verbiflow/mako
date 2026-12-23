@@ -84,6 +84,15 @@ batch of a 342,965-row Cursor chat 1.4 s, and between them they timed out the
 host's 3 s status request 31 times in a day and a half. A copy waits for its
 turn by the work it costs (`MS_PER_MIB`, 100 ms a MiB: 15 s for 146 MB), and a
 Session changed before its turn goes when the turn comes, not at the next look.
+The copies of Sessions at work also share one budget (`COPIES_SHARE`, a twentieth
+of a core between them): each waits its last copy's time, times the Sessions at
+work, over that share. A Fin's transcript is one long turn, and a view's decode
+starts again only where a turn begins, so its copy costs the whole decode, about
+4.6 ms a MiB. Paced by size alone each Session at work took a twentieth of a core:
+ten Fins at work on 20 MiB transcripts held the daemon at 33 to 46% of a core,
+reading 7 to 11 MB/s (`npm run bench:syncd-steady -- --busy-mib 20 --account`);
+sharing the budget, 13% and 0.5 MB/s. A device that's online is read live, so a
+copy a few seconds further behind is never what a reader sees.
 Captures of Sessions outside the scope (the backfill's) look at nothing, and
 captures during a look are looked at together after it, one look at a time.
 
