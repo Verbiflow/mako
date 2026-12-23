@@ -40,7 +40,7 @@ import { watchRendererHealth } from "./renderer-health.js"
 import { buildMetadataAt } from "@mako/host/base/build-identity"
 import { dataKeyPath, userRootFor } from "@mako/host/base/host-environment"
 import { SecretKeyLink } from "./secret-key-link.js"
-import { launchStep, launchSteps } from "./launch-steps.js"
+import { launchDone, launchStep, launchSteps } from "./launch-steps.js"
 import { desktopWrappingKeys, electronSafeStorage } from "./secure-storage-electron.js"
 import { DesktopLink } from "./desktop-link.js"
 import { deskPageAnswers, machineAnswers } from "./desktop-answers-electron.js"
@@ -89,6 +89,12 @@ const rendererBundle = join(directory, "../dist")
 
 /** Whether the first window's launch steps were logged (`launch-steps.ts`). */
 let launchLogged = false
+/** Logs the launch's steps once its first window has both shown and its desk. */
+function logLaunch() {
+  if (launchLogged || !launchDone()) return
+  launchLogged = true
+  hostLog("desktop", "launch steps", launchSteps())
+}
 const launch = { dataRoot, executable: process.execPath, args: app.isPackaged ? [] : [app.getAppPath()], cwd: process.cwd(), env: process.env }
 const clients = new Map<number, { id: string; link: HostLiveness; sent: () => number; reconnectNow(): Promise<void>; dispose(): void }>()
 const DISCONNECTED_MESSAGE = HOST_OUTAGE_MESSAGE
@@ -629,8 +635,7 @@ async function openWindow(options: { preview?: boolean; agentView?: string; id?:
   window.once("ready-to-show", () => {
     if (!agentView) {
       launchStep("shown")
-      if (!launchLogged) hostLog("desktop", "launch steps", launchSteps())
-      launchLogged = true
+      logLaunch()
     }
     reveal()
   })
@@ -1086,6 +1091,8 @@ async function serveWindows() {
       const encoded = (early && await early.catch(() => undefined)) ?? await invokeWithRecovery(channel, (attempt) => invokeRuntimeEncoded(runtime.socket, client.id, channel, raw, attempt, { history: true, correlationId }), client.link).catch(interruptedAnswer)
       if (encoded instanceof Object) return encoded
       if (channel === "mako:boot") {
+        launchStep("booted")
+        logLaunch()
         if (pendingCommand) { sendEvent(event.sender, { type: "app-command", command: pendingCommand }); pendingCommand = null }
         if (pendingProject) { sendEvent(event.sender, { type: "app-open-project", path: pendingProject }); pendingProject = null }
         if (pendingSubject) { sendEvent(event.sender, { type: "notification-activated", id: randomUUID(), subject: pendingSubject }); pendingSubject = null }
