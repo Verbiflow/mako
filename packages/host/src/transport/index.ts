@@ -6,7 +6,7 @@
  */
 export { HostMethods, type HostMethodsOptions, type RoutedCall } from "./methods.js"
 export { startWebHost, type HostInvoke } from "./server.js"
-export { CarriedOperations, gatewayCompactLine, gatewayEventLine, historyChangedNotice, hostOperationHandler, serveHostThroughGateway, type GatewayHostOptions } from "./gateway.js"
+export { CarriedOperations, directRosteredLine, gatewayCompactLine, gatewayEventLine, historyChangedNotice, hostOperationHandler, serveHostThroughGateway, type GatewayHostOptions } from "./gateway.js"
 export { PortRelay } from "./port-relay.js"
 export { TunnelMux, loopbackOpener, type TunnelOpener, type TunnelReadings } from "./port-tunnel.js"
 export { DirectServer, DirectWatchers, type DirectSink, type DirectReadings } from "./direct-server.js"

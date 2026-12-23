@@ -4,7 +4,7 @@
       "PROTOCOL_VERSION": 1,
       "LINK_VERSION": 44
     },
-    "sha256": "091d12347c09e7a1cdd5fde890e4fb5764130449fc90ce538451e13bf07ac6d2",
+    "sha256": "59d5afcd5b878a9df79b7464f551a1a49c2d68c41815ba153a648c7910c97057",
     "keys": {
       "access-choices:ACCESS_CHOICES_MAX": "e29c9c180c6279b0",
       "access-choices:ACCESS_CHOICES_PATH": "6760ec130fb00f9a",
@@ -609,6 +609,7 @@
       "land-lease:LandLeaseAskSchema": "d52ae4edd1e86190",
       "land-lease:LandedSchema": "44341628b1cc5c72",
       "live-form:COMPACT_LIVE_FORM": "d4735e3a265e16ee",
+      "live-form:DIRECT_LIVE_FORM": "4e07408562bedb8b",
       "live-form:EPHEMERAL_PARAM": "ba17e1ac67cbb260",
       "live-form:LIVE_FORM": "d4735e3a265e16ee",
       "live-form:LIVE_FORM_PARAM": "844546be553b9dcb",

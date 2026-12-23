@@ -125,7 +125,7 @@ export type PackedHistoryChunk = LiveHistoryChunk & {
  * snapshot are different pages, so each is the other's poor base. Both ends key their bases with it.
  */
 export function historyKey(reader: string, conversation: string, input: LiveHistoryRead): string {
-  const flavor = input.kind === "snapshot" ? `${input.passive ?? "window"}${input.wide ? ".wide" : ""}` : input.kind
+  const flavor = input.kind === "snapshot" ? `${input.passive ?? "window"}${input.wide ? ".wide" : ""}${input.lean ? ".lean" : ""}` : input.kind
   return `${reader}\n${conversation}\n${flavor}`
 }
 

@@ -3585,6 +3585,7 @@ const inputs = {
           pack: z
             .object({ zstd: z.literal(1), base: z.string().optional() })
             .optional(),
+          lean: z.literal(true).optional(),
         }),
         z.object({
           kind: z.literal("earlier"),
@@ -3605,6 +3606,7 @@ const inputs = {
               })
             )
             .optional(),
+          lean: z.literal(true).optional(),
         }),
         z.object({
           kind: z.literal("range"),
