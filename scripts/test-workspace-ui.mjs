@@ -220,7 +220,7 @@ async function checkWindow() {
   assert.ok(Math.abs(level - tick.y) < 2, `the card opens level with its tick: its middle at ${level}, the tick at ${tick.y}`)
   const opened = await evaluate(cardSays)
   const copyAt = await evaluate(`(() => { const r = document.querySelector('[data-navigator-flyout] [data-copy-question]').getBoundingClientRect(); return {x: r.x + r.width / 2, y: r.y + r.height / 2}; })()`)
-  const way = [...Array.from({ length: 6 }, (_, step) => ({ x: tick.x - step - 1, y: tick.y - ((step + 1) * tick.pitch * 1.2) / 6 }))]
+  const way = Array.from({ length: 6 }, (_, step) => ({ x: tick.x - step - 1, y: tick.y - ((step + 1) * tick.pitch * 1.2) / 6 }))
   const turn = way.at(-1)
   for (let step = 1; step <= 12; step += 1) way.push({ x: turn.x + ((copyAt.x - turn.x) * step) / 12, y: turn.y + ((copyAt.y - turn.y) * step) / 12 })
   const crossed = new Set()
