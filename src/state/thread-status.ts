@@ -29,7 +29,7 @@ export type ThreadStatus =
   | { kind: "external-open"; app: string }
   | { kind: "external-active"; app?: string }
 
-export const IDLE_STATUS: ThreadStatus = { kind: "idle" }
+const IDLE_STATUS: ThreadStatus = { kind: "idle" }
 const OBSERVED_STATUS: ThreadStatus = { kind: "observed" }
 const EXTERNAL_ACTIVE_STATUS: ThreadStatus = { kind: "external-active" }
 

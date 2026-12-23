@@ -75,7 +75,7 @@ import {
   useThreads,
   type ThreadStatus,
 } from "@/state/threads"
-import { IDLE_STATUS, restsIdle } from "@/state/thread-status"
+import { restsIdle } from "@/state/thread-status"
 import { actions, useCanChooseFolder, useSession } from "@/state/session"
 import { useTabs } from "@/state/tabs"
 import { IfCanChooseFolder, IfCanReveal } from "@/components/ui/machine-gate"
@@ -236,9 +236,6 @@ const NO_FOLDERS: ThreadFolder[] = []
 const NO_ROWS: ProjectRow[] = []
 const NO_THREADS: ReadonlySet<string> = new Set()
 const NO_RANKS: FolderRanks = {}
-const IDLE_PRIORITY = threadStatusPriority(IDLE_STATUS)
-/** What a Thread at rest does, the same for each: nothing. */
-const RESTING: ThreadFolderActivity = { running: false, needsInput: false, failed: false, unread: false, active: false, observed: false }
 /** How long what the rail ranks on stays still, once the catalog is ready, before it's saved for the next window. */
 const SAVE_QUIET_MS = 2_000
 
@@ -501,13 +498,9 @@ export function AgentThreads() {
     const nextStatuses: Record<string, ThreadStatus> = {}
     for (const ref of shownRefs) {
       const folded = fold.byLead.get(ref.path)
-      // Most Threads rest, and say so without a status read (`restsIdle`).
-      if (!folded && restsIdle(ref, state)) {
-        nextStatuses[ref.path] = IDLE_STATUS
-        nextPriorities[ref.path] = IDLE_PRIORITY
-        nextActivity[ref.path] = RESTING
-        continue
-      }
+      // Most Threads rest, and say so without a status read (`restsIdle`). They have no entry: every reader takes none
+      // as idle, with no priority and doing nothing.
+      if (!folded && restsIdle(ref, state)) continue
       // A folded Thread counts each fact any of its Sessions holds: one
       // running and one finished is a running Thread and one to review.
       const foldState = folded ? foldedThreadState(folded.members, (member) => threadStatus(member, state)) : undefined
