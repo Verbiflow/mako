@@ -35,9 +35,8 @@ struct Session {
 
 pub struct VtDecoder {
     session: Option<Session>,
+    /// The callback's place for its picture. It's handed to VideoToolbox by address, which an Arc keeps put.
     output: Arc<Mutex<Option<Cf>>>,
-    /// The callback's place for its picture; boxed so its address stays put.
-    refcon: Box<Arc<Mutex<Option<Cf>>>>,
 }
 
 unsafe impl Send for VtDecoder {}
@@ -45,7 +44,7 @@ unsafe impl Send for VtDecoder {}
 impl VtDecoder {
     pub fn new() -> VtDecoder {
         let output = Arc::new(Mutex::new(None));
-        VtDecoder { refcon: Box::new(output.clone()), output, session: None }
+        VtDecoder { output, session: None }
     }
 
     fn open(&mut self, sps: &[u8], pps: &[u8]) -> Result<(), String> {
@@ -72,7 +71,7 @@ impl VtDecoder {
                 (kCVPixelBufferPixelFormatTypeKey, number_i32(kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange as i32).0),
                 (kCVPixelBufferIOSurfacePropertiesKey, surface.0),
             ]);
-            let callback = DecompressionCallback { callback: decoded, refcon: &*self.refcon as *const _ as *mut c_void };
+            let callback = DecompressionCallback { callback: decoded, refcon: Arc::as_ptr(&self.output) as *mut c_void };
             let mut session: CFTypeRef = ptr::null();
             let status = VTDecompressionSessionCreate(ptr::null(), format.0, ptr::null(), destination.0, &callback, &mut session);
             let session = Cf::owned(session).filter(|_| status == 0).ok_or(format!("VideoToolbox made no decoder ({status})"))?;
@@ -90,7 +89,7 @@ impl Default for VtDecoder {
 }
 
 extern "C" fn decoded(refcon: *mut c_void, _frame: *mut c_void, status: OSStatus, _flags: u32, image: CFTypeRef, _pts: CMTime, _duration: CMTime) {
-    let output = unsafe { &*(refcon as *const Arc<Mutex<Option<Cf>>>) };
+    let output = unsafe { &*(refcon as *const Mutex<Option<Cf>>) };
     if status == 0 {
         *output.lock().unwrap() = Cf::retained(image);
     }

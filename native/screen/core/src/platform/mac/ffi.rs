@@ -346,7 +346,7 @@ pub fn number_f64(value: f64) -> Cf {
 
 pub fn dictionary(pairs: &[(CFTypeRef, CFTypeRef)]) -> Cf {
     unsafe {
-        let d = CFDictionaryCreateMutable(std::ptr::null(), 0, &kCFTypeDictionaryKeyCallBacks as *const _ as *const c_void, &kCFTypeDictionaryValueCallBacks as *const _ as *const c_void);
+        let d = CFDictionaryCreateMutable(std::ptr::null(), 0, &kCFTypeDictionaryKeyCallBacks as *const _, &kCFTypeDictionaryValueCallBacks as *const _);
         for (key, value) in pairs {
             CFDictionarySetValue(d, *key, *value);
         }
