@@ -14,6 +14,8 @@ type RouteLevel = (typeof ROUTE_LEVELS)[number]
 export const ROUTE_MIN_WORDS = 6
 /** The longest the router waits for the model; past it the answer is `unsure`, and the work goes where it would. */
 export const ROUTE_TIMEOUT_MS = 4_000
+/** How long an answer for the same words in the same folder stands, on the host and in a draft's composer. */
+export const ROUTE_KEPT_MS = 10 * 60_000
 /** The most of a task's words the router reads. */
 const ROUTE_TASK_CHARS = 4_000
 

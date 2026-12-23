@@ -196,6 +196,17 @@ export async function readMp4(path: string, limit = 100_000): Promise<Mp4Video |
   }
 }
 
+/**
+ * How far apart a video's key frames are at most, counting from the last to its end, read from its index alone: a
+ * stream-copy cut starts at most that much before where it was asked to. Unknown for a file Mediabunny can't read.
+ */
+export async function mp4KeyFrameGap(path: string): Promise<number | undefined> {
+  const video = await readMp4(path).catch(() => undefined)
+  const keys = video?.packets.filter((packet) => packet.key).map((packet) => packet.timestamp).sort((a, b) => a - b)
+  if (!video || !keys?.length) return undefined
+  return Math.max(...keys.map((at, index) => (keys[index + 1] ?? video.duration) - at))
+}
+
 /** One unit of a file's video track: its presentation time in seconds, its bytes and, on a key unit, the avcC. */
 interface Mp4Unit {
   timestamp: number

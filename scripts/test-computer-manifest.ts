@@ -3,9 +3,8 @@ import { readFileSync } from "node:fs"
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { LATEST_PROTOCOL_VERSION, ListToolsRequestSchema, type JSONRPCMessage } from "@modelcontextprotocol/sdk/types.js"
-import { createControlMcpServer } from "@mako/control-runtime/mcp"
 import { listedComputerServer } from "@mako/host/tools/conversation-mcp"
-import { COMPUTER_MANIFEST_FILE, computerManifestText, liveComputerManifest } from "./computer-manifest.mjs"
+import { COMPUTER_MANIFEST_FILE, computerManifestText, listingComputerServer, liveComputerManifest } from "./computer-manifest.mjs"
 
 /**
  * An agent's `computer` server answers its handshake and `tools/list` from a manifest, with Local Control's server
@@ -41,9 +40,7 @@ async function answers(server: McpServer): Promise<string[]> {
   return heard
 }
 
-const live = await answers(createControlMcpServer(async () => {
-  throw new Error("A server asked only what it lists calls nothing")
-}))
+const live = await answers(listingComputerServer())
 const listed = await answers(listedComputerServer(McpServer, ListToolsRequestSchema))
 assert.equal(live.length, 5)
 assert.deepEqual(listed, live, "the manifest's server answers an agent as Local Control's does, byte for byte")

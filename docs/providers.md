@@ -1900,7 +1900,11 @@ six words, Apexes with no description or in another folder, none left (no call),
 minutes, a slow answer (four seconds), a malformed one or a handle it wasn't offered read as no answer. The model reads
 each Apex's description, folder, whether it's working and its last three Fins' titles, and answers a level: `clear`
 addresses the draft to that Apex (its "To" chip with why beside it; × keeps it a Thread, not offered again for that
-draft), `likely` offers "Send to" with the second Apex it may be, `unsure` and `none` show nothing. The phone asks its
+draft), `likely` offers "Send to" with the second Apex it may be, `unsure` and `none` show nothing. The composer asks
+once a draft has been still 1.5 s (`ROUTE_STILL_MS` in `src/lib/apex-route-chip.ts`). At 600 ms, a pause between
+clauses asked again; at 1.5 s a hesitant typist's draft makes about 3.3 calls instead of 5.5, and the chip for new
+words comes about 0.9 s later (`scripts/bench-apex-route-pause.ts`). Words already answered `clear` or `likely` in
+the same folder show their chip at once: the composer keeps its last 50 answers for as long as the host would. The phone asks its
 Mac's router as it sends and offers the Apexes it names. `test-apex-routing.ts` (in `test:apexes`) holds the guards
 and the reading of answers, `test-apex-route-note.ts` what an answer does to the draft's "To" chip and offer, and `eval-orch-tools/route-replay.ts` replays the
 prompt on recorded tasks, by hand.
@@ -2972,7 +2976,9 @@ per record (`RECORD_INDEXES`, one number a page and what `opensTurn` reads of
 its last prompt, with the view it was counted from: counted on only where an
 append extends that view, again after a rewrite, `extendsView`),
 so a later search parses its window and two pages more; the cache of records read
-whole keeps none past `OPENED_RECORD_CHARS`. At most `SEARCH_CHARS`
+whole keeps none past `OPENED_RECORD_CHARS`, and none no call read for three minutes
+(`OPENED_IDLE_MS`, `test-history-opened-idle.ts`): kept for the host's life, four read once
+held up to 256M characters, about 400 MB of heap. At most `SEARCH_CHARS`
 (4M characters) a call, newest turns first and whole, numbered as `read`
 numbers them (`ColdJournal.turnOpeners`); what it left is named as a `turns`
 range that reaches it. It gives way to the host every 64 turns and between

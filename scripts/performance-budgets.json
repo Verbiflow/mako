@@ -1,10 +1,12 @@
 {
-  "at": "002b6be1e04d73c2493907b1a9843dffb3ae1646",
+  "at": "9f9e51960e98f16e3f6d32c2f17336b50fd5cd77",
   "budgets": {
     "host queues a streamed answer x20": 0.248,
     "host delivers streamed output": 0.457,
     "host delivers resent output": 0.114,
     "renderer reduces a streamed answer": 0.269,
+    "renderer cuts a streamed answer at each paint": 0.316,
+    "transcript checks a streamed answer grew": 0.078,
     "usage folds 20,000 observations x10": 0.442,
     "tool identity resolves every declared name": 0.396
   }

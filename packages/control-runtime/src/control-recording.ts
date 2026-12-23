@@ -1,5 +1,5 @@
 import { z } from "zod"
-import { Mp4Writer, mp4Units, readMp4, retimeMp4 } from "./mp4.js"
+import { Mp4Writer, mp4KeyFrameGap, mp4Units, readMp4, retimeMp4 } from "./mp4.js"
 import { onLinux, onMac } from "./platform.js"
 import { VideoHelper } from "./video-helper.js"
 import { RecordingEncoder } from "./recording-encoder.js"
@@ -39,6 +39,7 @@ import {
 import {
   RECORDING_IDLE_HOLD_MS,
   RecordingOptionsSchema,
+  recordingTrimGuidance,
   type RecordingOptions,
   type RecordingReceipt,
   type ControlTarget,
@@ -232,6 +233,8 @@ export class ControlRecording {
   private sourceVideo: string | undefined
   private sourceFrames: number | undefined
   private video: string | undefined
+  /** The longest stretch from a key frame of the finished video to the next or to its end, in seconds. */
+  private keyFrameGap: number | undefined
   private timeline: string | undefined
   private dimensions: RecordingReceipt["dimensions"]
   readonly target: ControlTarget
@@ -314,7 +317,10 @@ export class ControlRecording {
       skippedFrameSlots: this.skippedFrameSlots,
       unchangedFrameSlots: this.unchangedFrameSlots,
     }
-    if (this.video) receipt.video = this.video
+    if (this.video) {
+      receipt.video = this.video
+      receipt.trim = recordingTrimGuidance(this.keyFrameGap)
+    }
     if (this.poster) receipt.poster = this.poster
     if (this.timeline) receipt.timeline = this.timeline
     if (this.dimensions) receipt.dimensions = this.dimensions
@@ -689,6 +695,7 @@ export class ControlRecording {
         this.encodedFrames = result.retainedFrames ?? this.outputFrames
         if (result.error) this.error ??= result.error
       } else if (!this.video) await this.encodeNativeOverlay()
+      if (this.video) this.keyFrameGap = await mp4KeyFrameGap(this.video)
       this.timeline = join(this.directory, "timeline.json")
       await writeFile(
         this.timeline,

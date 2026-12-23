@@ -1,0 +1,317 @@
+diff --git a/libs/cua-driver/rust/Cargo.lock b/libs/cua-driver/rust/Cargo.lock
+index 33ba064..ad5961e 100644
+--- a/libs/cua-driver/rust/Cargo.lock
++++ b/libs/cua-driver/rust/Cargo.lock
+@@ -1151,7 +1151,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "cua-driver"
+-version = "0.28.2+mako.33"
++version = "0.28.2+mako.34"
+ dependencies = [
+  "anyhow",
+  "async-trait",
+@@ -1190,7 +1190,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "cua-driver-bindgen"
+-version = "0.28.2+mako.33"
++version = "0.28.2+mako.34"
+ dependencies = [
+  "cbindgen",
+  "uniffi",
+@@ -1198,7 +1198,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "cua-driver-contract"
+-version = "0.28.2+mako.33"
++version = "0.28.2+mako.34"
+ dependencies = [
+  "schemars",
+  "serde",
+@@ -1208,7 +1208,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "cua-driver-core"
+-version = "0.28.2+mako.33"
++version = "0.28.2+mako.34"
+ dependencies = [
+  "anyhow",
+  "async-trait",
+@@ -1246,7 +1246,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "cua-driver-sdk"
+-version = "0.28.2+mako.33"
++version = "0.28.2+mako.34"
+ dependencies = [
+  "async-trait",
+  "core-foundation",
+@@ -1269,7 +1269,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "cua-driver-testkit"
+-version = "0.28.2+mako.33"
++version = "0.28.2+mako.34"
+ dependencies = [
+  "core-foundation",
+  "image",
+@@ -1284,7 +1284,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "cua-driver-uia"
+-version = "0.28.2+mako.33"
++version = "0.28.2+mako.34"
+ dependencies = [
+  "anyhow",
+  "cua-driver-core",
+@@ -1299,7 +1299,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "cursor-overlay"
+-version = "0.28.2+mako.33"
++version = "0.28.2+mako.34"
+ dependencies = [
+  "anyhow",
+  "cua-driver-contract",
+@@ -1316,7 +1316,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "cursor-theme-cli"
+-version = "0.28.2+mako.33"
++version = "0.28.2+mako.34"
+ dependencies = [
+  "anyhow",
+  "cursor-overlay",
+@@ -3240,7 +3240,7 @@ checksum = "a89322df9ebe1c1578d689c92318e070967d1042b512afbe49518723f4e6d5cd"
+ 
+ [[package]]
+ name = "pip-preview"
+-version = "0.28.2+mako.33"
++version = "0.28.2+mako.34"
+ dependencies = [
+  "serde_json",
+ ]
+@@ -3298,7 +3298,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
+ 
+ [[package]]
+ name = "platform-linux"
+-version = "0.28.2+mako.33"
++version = "0.28.2+mako.34"
+ dependencies = [
+  "anyhow",
+  "ashpd",
+@@ -3352,7 +3352,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "platform-macos"
+-version = "0.28.2+mako.33"
++version = "0.28.2+mako.34"
+ dependencies = [
+  "anyhow",
+  "async-trait",
+@@ -3392,7 +3392,7 @@ dependencies = [
+ 
+ [[package]]
+ name = "platform-windows"
+-version = "0.28.2+mako.33"
++version = "0.28.2+mako.34"
+ dependencies = [
+  "anyhow",
+  "async-trait",
+diff --git a/libs/cua-driver/rust/Cargo.toml b/libs/cua-driver/rust/Cargo.toml
+index 0c3c682..c9c7b2d 100644
+--- a/libs/cua-driver/rust/Cargo.toml
++++ b/libs/cua-driver/rust/Cargo.toml
+@@ -17,7 +17,7 @@ members = [
+ ]
+ 
+ [workspace.package]
+-version = "0.28.2+mako.33"
++version = "0.28.2+mako.34"
+ edition = "2021"
+ authors = ["trycua"]
+ license = "MIT"
+diff --git a/libs/cua-driver/rust/crates/platform-macos/src/apps/mod.rs b/libs/cua-driver/rust/crates/platform-macos/src/apps/mod.rs
+index 78981e9..8dff0f1 100644
+--- a/libs/cua-driver/rust/crates/platform-macos/src/apps/mod.rs
++++ b/libs/cua-driver/rust/crates/platform-macos/src/apps/mod.rs
+@@ -398,22 +398,42 @@ pub(crate) fn locate_by_name(name: &str) -> Option<AppLocator> {
+ }
+ 
+ /// Read `CFBundleIdentifier` from an `.app` bundle's `Info.plist`.
+-/// Falls back to shelling out to `plutil` (already used elsewhere in
+-/// this file) to avoid pulling in a plist crate just for this.
+ fn bundle_id_for_app_path(app_path: &str) -> Option<String> {
+-    let plist = format!("{app_path}/Contents/Info.plist");
+-    let out = Command::new("/usr/bin/plutil")
+-        .args(["-extract", "CFBundleIdentifier", "raw", "-o", "-", &plist])
+-        .output()
+-        .ok()?;
+-    if !out.status.success() {
+-        return None;
++    InfoPlist::read(std::path::Path::new(&format!("{app_path}/Contents/Info.plist")))?.string("CFBundleIdentifier")
++}
++
++/// An `Info.plist`, XML or binary, parsed in this process by Core Foundation. Each value was read by spawning
++/// `plutil -extract <key> raw`, two or three for every installed app, so `list_apps` started some three hundred
++/// processes and took 2 to 4 seconds on a Mac with a hundred apps; parsing the file here takes well under a
++/// millisecond.
++struct InfoPlist(core_foundation::dictionary::CFDictionary);
++
++impl InfoPlist {
++    fn read(path: &std::path::Path) -> Option<Self> {
++        use core_foundation::{
++            data::CFData,
++            propertylist::{create_with_data, kCFPropertyListImmutable, CFPropertyList},
++        };
++        let bytes = std::fs::read(path).ok()?;
++        let (list, _format) = create_with_data(CFData::from_buffer(&bytes), kCFPropertyListImmutable).ok()?;
++        // SAFETY: `CFPropertyListCreateWithData` returned a non-null list this caller owns (the create rule).
++        let list = unsafe { CFPropertyList::wrap_under_create_rule(list) };
++        list.downcast_into().map(Self)
+     }
+-    let bid = String::from_utf8_lossy(&out.stdout).trim().to_string();
+-    if bid.is_empty() {
+-        None
+-    } else {
+-        Some(bid)
++
++    /// A top-level string value, trimmed as `plutil`'s output was; `None` when absent, empty or not a string.
++    fn string(&self, key: &str) -> Option<String> {
++        use core_foundation::{
++            base::{CFType, TCFType},
++            string::CFString,
++        };
++        let key = CFString::new(key);
++        let value = self.0.find(key.as_CFTypeRef())?;
++        // SAFETY: a dictionary's value is a valid CF object it retains for as long as `self` lives; the get rule retains
++        // it again for this wrapper.
++        let value = unsafe { CFType::wrap_under_get_rule(*value) };
++        let text = value.downcast::<CFString>()?.to_string().trim().to_string();
++        (!text.is_empty()).then_some(text)
+     }
+ }
+ 
+@@ -543,67 +563,19 @@ pub(crate) fn unix_secs_to_rfc3339(secs: i64) -> String {
+ }
+ 
+ fn read_app_plist(plist_path: &std::path::Path) -> Option<AppInfo> {
+-    let bundle_id_out = Command::new("plutil")
+-        .args([
+-            "-extract",
+-            "CFBundleIdentifier",
+-            "raw",
+-            "-o",
+-            "-",
+-            plist_path.to_str()?,
+-        ])
+-        .output()
+-        .ok()?;
+-    if !bundle_id_out.status.success() {
+-        return None;
+-    }
+-    let bundle_id = String::from_utf8_lossy(&bundle_id_out.stdout)
+-        .trim()
+-        .to_string();
+-    if bundle_id.is_empty() {
+-        return None;
+-    }
+-
+-    let name_out = Command::new("plutil")
+-        .args([
+-            "-extract",
+-            "CFBundleDisplayName",
+-            "raw",
+-            "-o",
+-            "-",
+-            plist_path.to_str()?,
+-        ])
+-        .output()
+-        .ok();
+-    let name = name_out
+-        .filter(|o| o.status.success())
+-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+-        .filter(|s| !s.is_empty())
++    let plist = InfoPlist::read(plist_path)?;
++    let bundle_id = plist.string("CFBundleIdentifier")?;
++    let name = plist
++        .string("CFBundleDisplayName")
++        .or_else(|| plist.string("CFBundleName"))
+         .unwrap_or_else(|| {
+-            // Fallback: CFBundleName.
+-            Command::new("plutil")
+-                .args([
+-                    "-extract",
+-                    "CFBundleName",
+-                    "raw",
+-                    "-o",
+-                    "-",
+-                    plist_path.to_str().unwrap_or(""),
+-                ])
+-                .output()
+-                .ok()
+-                .filter(|o| o.status.success())
+-                .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+-                .filter(|s| !s.is_empty())
+-                .unwrap_or_else(|| {
+-                    plist_path
+-                        .parent()
+-                        .and_then(|p| p.parent())
+-                        .and_then(|p| p.file_stem())
+-                        .and_then(|s| s.to_str())
+-                        .unwrap_or("")
+-                        .to_string()
+-                })
++            plist_path
++                .parent()
++                .and_then(|p| p.parent())
++                .and_then(|p| p.file_stem())
++                .and_then(|s| s.to_str())
++                .unwrap_or("")
++                .to_string()
+         });
+ 
+     if name.is_empty() {
+@@ -716,7 +688,40 @@ pub fn format_app_list(apps: &[AppInfo]) -> String {
+ 
+ #[cfg(test)]
+ mod tests {
+-    use super::{finder_folder_handoff, unix_secs_to_rfc3339};
++    use super::{finder_folder_handoff, read_app_plist, unix_secs_to_rfc3339};
++
++    /// An `Info.plist` is read in this process, XML or binary: the display name, else the bundle name, else the
++    /// bundle's file name (a value that isn't a string counts as missing, where `plutil` printed a number); no
++    /// identifier, no app.
++    #[test]
++    fn info_plist_is_read_in_process() {
++        let root = std::env::temp_dir().join(format!("cua-info-plist-{}", std::process::id()));
++        let plist = |bundle: &str, keys: &str| {
++            let contents = root.join(bundle).join("Contents");
++            std::fs::create_dir_all(&contents).unwrap();
++            let path = contents.join("Info.plist");
++            std::fs::write(&path, format!(r#"<?xml version="1.0" encoding="UTF-8"?>
++<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
++<plist version="1.0"><dict>{keys}</dict></plist>"#)).unwrap();
++            path
++        };
++        let shown = plist("Shown.app", "<key>CFBundleIdentifier</key><string> com.example.shown </string><key>CFBundleDisplayName</key><string>Shown Name</string><key>CFBundleName</key><string>Shown</string>");
++        let app = read_app_plist(&shown).unwrap();
++        assert_eq!((app.name.as_str(), app.bundle_id.as_deref()), ("Shown Name", Some("com.example.shown")));
++        let named = plist("Named.app", "<key>CFBundleIdentifier</key><string>com.example.named</string><key>CFBundleDisplayName</key><string></string><key>CFBundleName</key><string>Named</string>");
++        assert_eq!(read_app_plist(&named).unwrap().name, "Named");
++        let bare = plist("Bare Tool.app", "<key>CFBundleIdentifier</key><string>com.example.bare</string><key>CFBundleName</key><integer>4</integer>");
++        assert_eq!(read_app_plist(&bare).unwrap().name, "Bare Tool");
++        let binary = plist("Binary.app", "<key>CFBundleIdentifier</key><string>com.example.binary</string><key>CFBundleName</key><string>Binary</string>");
++        assert!(std::process::Command::new("/usr/bin/plutil").args(["-convert", "binary1"]).arg(&binary).status().unwrap().success());
++        assert!(std::fs::read(&binary).unwrap().starts_with(b"bplist"));
++        assert_eq!(read_app_plist(&binary).unwrap().bundle_id.as_deref(), Some("com.example.binary"));
++        let anonymous = plist("Anonymous.app", "<key>CFBundleName</key><string>Anonymous</string>");
++        assert!(read_app_plist(&anonymous).is_none());
++        std::fs::write(&anonymous, b"not a plist").unwrap();
++        assert!(read_app_plist(&anonymous).is_none());
++        let _ = std::fs::remove_dir_all(&root);
++    }
+ 
+     #[test]
+     fn finder_folder_handoff_is_narrowly_selected() {

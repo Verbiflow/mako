@@ -300,6 +300,8 @@ interface SimulatorsRecorded {
   path?: string
   /** For a caller under a session lease, the stopped recording given to its lease (the file stays on its Mac). */
   artifact?: SimulatorArtifact
+  /** How to cut a clip from it cheaply, with the recording. */
+  trim?: string
 }
 export type SimulatorsRecordResult = SimulatorsRecorded | SimulatorRefused
 

@@ -17,6 +17,7 @@
 import { createReadStream, statSync, type Stats } from "node:fs"
 import { open, stat, type FileHandle } from "node:fs/promises"
 import { dirname, isAbsolute, join, relative, sep } from "node:path"
+import { pipeline } from "node:stream"
 import { createZstdDecompress } from "node:zlib"
 import { frameHeader } from "./zstd-frames.js"
 import type { RecordRef } from "./entries.js"
@@ -143,8 +144,19 @@ async function plainSize(path: string): Promise<number> {
   return size
 }
 
+/**
+ * A zstd file's plain bytes, decoded as they're read. Joined by `pipeline`, not `pipe`: a reader that stops early
+ * (an entry's original bytes, a comparison that differs) destroys the decoder, and `pipe` left the file open under it,
+ * paused, for the life of the process: the sync daemon held some 900 of Codex's rollouts open after a day. `pipeline`
+ * closes the file with the decoder and hands the decoder a read's error, which `pipe` dropped, leaving the read
+ * waiting forever.
+ */
 function decodedChunks(path: string): AsyncIterable<Buffer> {
-  return createReadStream(path, { highWaterMark: CHUNK }).pipe(createZstdDecompress({ chunkSize: CHUNK }))
+  const decoder = createZstdDecompress({ chunkSize: CHUNK })
+  pipeline(createReadStream(path, { highWaterMark: CHUNK }), decoder, () => {
+    // The decoder carries any error to its reader; a reader that stopped early ended it on purpose.
+  })
+  return decoder
 }
 
 /** A run of a record's plain bytes and the offset of its first. */
