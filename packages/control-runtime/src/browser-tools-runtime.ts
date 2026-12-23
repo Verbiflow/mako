@@ -35,7 +35,7 @@ export function actionNameOf(
 ): string {
   return ActionLiteral.parse([...(schema._zod.propValues?.action ?? [])])[0]
 }
-const ActionLiteral = z.tuple([z.string()])
+const ActionLiteral = z.lazy(() => z.tuple([z.string()]))
 
 /** Every browser action, in the order the API reference lists them. */
 export const BROWSER_ACTIONS = BrowserCommandSchema.options.map(actionNameOf)
