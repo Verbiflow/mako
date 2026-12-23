@@ -2,8 +2,8 @@ import assert from "node:assert/strict"
 import { join } from "node:path"
 import { test } from "node:test"
 import { AutomationDefinitionSchema } from "@mako/host/contracts/automations"
-import { BRIEF_ITEM_LIMIT, BRIEF_LIST_LIMIT, BRIEF_OBJECTIVE_LIMIT, BRIEF_TOTAL_LIMIT, BriefSchema } from "@mako/host/contracts/agents"
-import { fitBrief } from "@mako/host/contracts/brief-fit"
+import { BRIEF_ITEM_LIMIT, BRIEF_LIST_LIMIT, BRIEF_OBJECTIVE_LIMIT, BriefSchema } from "@mako/host/contracts/agents"
+import { BRIEF_TOTAL_LIMIT, fitBrief } from "@mako/host/contracts/brief-fit"
 import { AgentsWorld, type Script } from "./lib/agents-world.ts"
 import { testScratch } from "./lib/test-scratch.mjs"
 
@@ -78,6 +78,9 @@ test("every brief the earlier limits allowed still reads", () => {
 test("an automation's prompt takes the same long items", () => {
   const parsed = AutomationDefinitionSchema.safeParse({ id: "long-brief", name: "Long brief", prompt: { objective: "Check it", boundaries: [long(5_000, "AUTO")] } })
   assert.ok(parsed.success, JSON.stringify(parsed.error?.issues))
+  // A run sends it as one message, so all of it fits one objective, and is refused when it's saved, never cut in a run.
+  const whole = AutomationDefinitionSchema.safeParse({ id: "too-long", name: "Too long", prompt: { objective: long(BRIEF_OBJECTIVE_LIMIT - 10, "AUTO"), boundaries: ["one more line"] } })
+  assert.ok(!whole.success && whole.error.issues.some((issue) => /at most 200,000 characters in all/.test(issue.message)), JSON.stringify(whole.error?.issues))
 })
 
 test("a 5,000-character boundary starts its Fin, now and after another, and reaches it intact", async () => {
