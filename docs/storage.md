@@ -532,8 +532,13 @@ A write is right when it is in proportion to what changed. What wasn't, and what
   look again and then leave the sweep to the next pass, ten minutes later, so a busy Mac swept for hours. The names
   are kept in a fixed amount of memory (`NameFilter`), and a version added since only matters to a page that drops
   something, because it can only name more chunks.
-- **A growing session's view** (`view-cache.ts`) was copied whole for each addition. The copy is a clone, and entries
-  held already as they are stay.
+- **A growing session's view** (`view-cache.ts`) was copied whole for each addition: a clone on APFS, Btrfs and XFS,
+  but every byte on NTFS and ext4, 126 MB a time for a view that size (Windows and Linux, `bench:view-continuation`).
+  A continuation now writes only the entries from the first one that changed, into a file of its own, and keeps the
+  files before it as they are (`ViewMeta.parts`): the view's file it replaces stays under a part's name by a hard
+  link, which writes nothing. It folds in the newest parts that hold no more than it does, so a view is a handful of
+  files, at most eight, and what a part holds is written again only about as many times as the parts double. 30
+  continuations of a 126 MB view wrote 3.8 GB on NTFS and ext4 and now 2 MB; on APFS 18 MB and now 9 MB.
 - **Clones.** Node's `COPYFILE_FICLONE` is a clone only on Linux: on macOS it writes every byte and says nothing.
   `@mako/lazy/clone-file` starts `cp -c` there. Use it for any copy that needn't be written again.
 - **The borrowing record** (`borrowing-snapshot.ts`) is written only when it changed. What a device says of itself, its
