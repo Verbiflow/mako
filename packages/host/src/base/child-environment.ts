@@ -15,6 +15,9 @@ const MAKO_RUNTIME_ENV = [
   "MAKO_CLIENT_ID",
   "MAKO_MACHINE_AGENT_FD",
   "VITE_DEV_SERVER_URL",
+  // A throwaway host's own key file and compile cache (`npm run dev:host`): a host an agent starts under it keeps its own.
+  "MAKO_SECRET_KEY_FILE",
+  "MAKO_COMPILE_CACHE_DIR",
 ]
 
 /** The environment a process the host starts for the person or an agent gets: the host's own, less its runtime variables. */
