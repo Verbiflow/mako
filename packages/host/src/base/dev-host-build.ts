@@ -2,7 +2,11 @@ import { createHash } from "node:crypto"
 import { existsSync, readFileSync, readdirSync } from "node:fs"
 import { join, relative } from "node:path"
 
-/** What a development host runs: the app's entry build and each local package's compiled output. */
+/**
+ * What a development host runs: the app's entry build and each local package's compiled output, those that are built.
+ * A host started from the packages alone (`npm run dev:host`, a test's) has no `dist-electron`, and hashing one that
+ * isn't there ended its start.
+ */
 export function devHostBuildDirectories(root: string): string[] {
   const packages = join(root, "packages")
   const compiled = existsSync(packages)
@@ -10,9 +14,8 @@ export function devHostBuildDirectories(root: string): string[] {
         .filter((entry) => entry.isDirectory())
         .sort((a, b) => a.name.localeCompare(b.name))
         .map((entry) => join(packages, entry.name, "dist"))
-        .filter((dist) => existsSync(dist))
     : []
-  return [join(root, "dist-electron"), ...compiled]
+  return [join(root, "dist-electron"), ...compiled].filter((directory) => existsSync(directory))
 }
 
 /** Snapshot once at development host startup, never recompute for health calls.

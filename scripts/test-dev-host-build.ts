@@ -22,8 +22,12 @@ try {
   assert.notEqual(changed, original, "implementation changes require a new host even when its methods match")
   writeFileSync(sessions, "corrected parser")
   assert.notEqual(devHostBuild(root), changed, "compiled runtime package changes also invalidate the host")
+  rmSync(join(root, "dist-electron"), { recursive: true })
+  const packagesOnly = devHostBuild(root)
+  writeFileSync(sessions, "parser, again")
+  assert.notEqual(devHostBuild(root), packagesOnly, "a host run from the packages alone, with no dist-electron, still has a build")
   const info = { protocol: 1, instanceId: "11111111-1111-4111-8111-111111111111", pid: 1, version: "0.0.1", methods: [] }
   assert.equal(RuntimeInfoSchema.parse(info).devBuild, undefined, "legacy hosts remain discoverable for upgrade")
   assert.equal(RuntimeInfoSchema.parse({ ...info, devBuild: original }).devBuild, original, "health parsing retains loaded build identity")
-  console.log("PASS: changed executable/package code, unchanged rebuild, and legacy/new health payloads")
+  console.log("PASS: changed executable/package code, unchanged rebuild, a build of the packages alone, and legacy/new health payloads")
 } finally { rmSync(root, { recursive: true, force: true }) }
