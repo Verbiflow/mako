@@ -243,7 +243,6 @@ export function mergeDecisionPacket(
       if (!trimmed || seen.has(trimmed)) continue
       seen.add(trimmed)
       out.push(trimmed)
-      if (out.length >= 32) break
     }
     return out.length ? out : undefined
   }
