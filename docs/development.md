@@ -373,7 +373,7 @@ any write around the door (`watchDoor`), which the window's suites keep on too
 A window reads a conversation's earlier history, released turns and full
 outputs through a view the host captured (`LiveHistoryReader`). A
 conversation keeps its newest four views that a window read, and apart from
-them the newest one only a background copy read, so a copy reading each
+them the newest four only a background copy read, so a copy reading each
 revision of a streaming conversation never pushes out a window's view; its newest stays while memory holds
 the conversation, since it shares what memory holds, and the rest stay while
 what they keep alive beyond memory fits 128 MB, so one conversation's stream

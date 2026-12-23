@@ -466,8 +466,8 @@ console.log("PASS: conditional refresh owner/epoch and eviction fences")
 }
 
 {
-  // A background copy reading a streaming conversation at each revision keeps one view of its own, and never pushes
-  // out the one a window reads: that window would otherwise read its whole page again.
+  // A background copy reading a streaming conversation at each revision keeps its own newest four views, and never
+  // pushes out the one a window reads: that window would otherwise read its whole page again.
   const live = auditSnapshot(20)
   live.session = { ...live.session, id: auditId(7150) }
   live.epoch = "streaming"
@@ -482,10 +482,10 @@ console.log("PASS: conditional refresh owner/epoch and eviction fences")
     await tick()
   }
   const revisions = reader.viewsOf(live.session.id).map((view) => view.revision)
-  assert.deepEqual(revisions.toSorted((a, b) => a - b), [live.revision, current.revision], "the window's view and the copy's newest")
+  assert.deepEqual(revisions.toSorted((a, b) => a - b), [live.revision, ...[3, 2, 1, 0].map((back) => current.revision - back)], "the window's view and the copy's newest four")
   const detail = await reader.read(live.session.id, { kind: "detail", token: shown, at: { kind: "live", index: 0 } }, async () => current)
   assert.ok(detail, "the window still reads from the view it holds")
-  console.log("PASS: a copy reading each revision keeps one view and leaves the window's alone")
+  console.log("PASS: a copy reading each revision keeps four views of its own and leaves the window's alone")
 }
 
 {

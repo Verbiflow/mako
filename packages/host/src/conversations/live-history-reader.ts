@@ -57,11 +57,11 @@ interface View {
 }
 
 /**
- * Of a conversation's views only a background copy has read (no `shownAt`), the newest: a copy asks again with its
- * newest alone. They're kept apart from a window's, so a copy's capture of each revision never pushes out the view a
- * window is reading, which it would then read again whole.
+ * Of a conversation's views only a background copy has read (no `shownAt`), as many as a window's, for the prefix it
+ * proves across them (`peer-history-prefix.ts`). They're kept apart from a window's, so a copy's capture of each
+ * revision never pushes out the view a window is reading, which it would then read again whole.
  */
-const COPY_VIEWS = 1
+const COPY_VIEWS = VIEWS_PER_CONVERSATION
 
 /** How many of one conversation's views like `view`, a window's or only a copy's, are kept. */
 function viewsKept(view: View): number {

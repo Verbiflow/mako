@@ -3676,8 +3676,9 @@ for (const table of ["blocks", "base"] as const) for (const pressure of [
         return next
       }
       if (pressure.includes("captures")) {
+        // A window's captures leave a copy's view alone (`COPY_VIEWS`): another copy's push it out.
         for (let i = 0; i < 4; i++)
-          owner.capture(commit(resident.snapshot.blocks.with(-1, { type: "text", text: "change " + i })))
+          owner.capture(commit(resident.snapshot.blocks.with(-1, { type: "text", text: "change " + i })), undefined, undefined, true)
         await turn()
         assert.deepEqual(owner.viewsOf(row.conversation).map(view => view.revision), [2, 3, 4, 5])
       }
