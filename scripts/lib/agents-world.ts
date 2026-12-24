@@ -589,6 +589,7 @@ export class AgentsWorld {
       ...(this.options.readAccountApexes && { readAccountApexes: this.options.readAccountApexes }),
       ...(this.options.remoteOf && { remoteOf: this.options.remoteOf }),
       ...(this.options.checkoutOf && { checkoutOf: this.options.checkoutOf }),
+      ...(this.options.publicationOwner && { owner: () => this.options.publicationOwner }),
       ...(this.options.folderSource && { folderSource: this.options.folderSource }),
       ...(this.options.projectIdentity && { projectIdentity: this.options.projectIdentity }),
       ...(this.options.projectCheckoutOf && { projectCheckoutOf: this.options.projectCheckoutOf }),

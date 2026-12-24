@@ -10,7 +10,7 @@ import type { KeyedAdmission } from "../base/keyed-admission.js"
 import { hostCallSchema } from "../contracts/host-call-inputs.js"
 import { finTuningLine } from "../contracts/fin-tuning.js"
 import { cloneableRemote, PlaceProjectSchema } from "../contracts/place-checkout.js"
-import type { ThreadStore } from "../threads/index.js"
+import { PLACED_ACCOUNT_CHANGED, type ThreadStore } from "../threads/index.js"
 import { namedUuid } from "./cloud-moves.js"
 import { APEX_PREFIX } from "./apex-messages.js"
 import type { AgentPlaces } from "./agent-places.js"
@@ -88,7 +88,7 @@ interface FinsHereEngine {
 
 /** What `FinsHere` is built on. */
 interface FinsHereParts {
-  deps: Pick<AgentsDeps, "accountApexes" | "carryHome" | "checkoutOf" | "projectCheckoutOf" | "relayedTrust" | "verifySource">
+  deps: Pick<AgentsDeps, "accountApexes" | "carryHome" | "checkoutOf" | "owner" | "projectCheckoutOf" | "relayedTrust" | "verifySource">
   store: () => ThreadStore | undefined
   now: () => number
   places: AgentPlaces | undefined
@@ -241,6 +241,8 @@ export class FinsHere {
     if (!store) return { refused: "unavailable", why: `${FIN_WORD}s need the Thread store, which didn't open on this device.` }
     if (input.version !== ORCHESTRATION_VERSION)
       return { refused: "unsupported", why: `This device speaks version ${ORCHESTRATION_VERSION} of placing ${FIN_WORD}s and the caller version ${input.version}. Update Mako on ${input.version > ORCHESTRATION_VERSION ? "this device" : "the caller's"}.` }
+    // The account this device was signed in to as the call passed its grant: the Fin is that account's, or doesn't start.
+    const admittedUnder = this.deps.owner?.()
     const caller: ApexCaller = { kind: "apex", device: input.parent.device, thread: input.parent.thread, session: input.parent.session, ...(input.parent.conversation && { conversation: input.parent.conversation }), access: input.parent.access, ...(input.parent.records === true && { records: true as const }) }
     // A cloud Apex's start, relayed by the account (`relayedCloud`): its device is the account's word.
     if (relayed) this.callers.fromAccount(caller)
@@ -322,6 +324,10 @@ export class FinsHere {
     // The person's own instruction files, on a cloud machine: under its home before the Fin's harness starts.
     const home = input.home && this.deps.carryHome ? GlobalInstructionFilesSchema.safeParse(input.home).data : undefined
     if (home?.length) await this.deps.carryHome!(home).catch((error) => hostWarn("agents", "a placed Fin's instruction files couldn't be written", { op: input.op, error: errorMessage({ error }) }))
+    // A clone can take minutes: the person may have switched this device to another account since it was admitted.
+    if (this.deps.owner?.() !== admittedUnder) return refuse(input.op, "conflict", PLACED_ACCOUNT_CHANGED)
+    // Its mark is what says it was placed, and under which account (`startFin`), never the shape of its edge.
+    store.markPlacedStart(input.op, caller.device, admittedUnder)
     const started = await this.finStarts.admitOnce(caller, {
       brief: input.brief,
       name: input.name,

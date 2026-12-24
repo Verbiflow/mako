@@ -7,7 +7,7 @@ import type { Statements } from "./thread-split.js"
  * Raised when what counts as proof changes, so every store is looked at again once. A store records the version, owner
  * and enrollment it was last looked at for in `store_meta` (`JOURNAL_OWNERS_KEY`).
  */
-export const JOURNAL_OWNERS_VERSION = 2
+export const JOURNAL_OWNERS_VERSION = 3
 export const JOURNAL_OWNERS_KEY = "journal-owners"
 
 /**
@@ -75,7 +75,10 @@ interface Context {
   edgeOf(thread: string): ThreadParent | undefined
   /** Whether `edge` is an agent's own start of a Fin on this device (`localFinLaunch`). */
   localLaunch(edge: ThreadParent): boolean
-  /** Whether `edge` is an Apex's start of a Fin here from another of the account's devices (`placedFinLaunch`). */
+  /**
+   * Whether `edge` is an Apex's start of a Fin here from another of the account's devices made before this store kept
+   * placements' marks (`placedFinLaunch`): since then only its mark proves one, and its start owned it already.
+   */
   placedLaunch(edge: ThreadParent): boolean
 }
 
@@ -85,7 +88,7 @@ const LAUNCHED = new Set(["started", "new", "fork"])
 /**
  * Which journals without an owner the current account can be proven to have started: Mako minted their Session for a
  * launch (`LAUNCHED`) after this computer's current sign-in began, by the person here, by an agent of a Thread this
- * account owns, or by an Apex on another device placing it here, it has run only here, a fork's source is this
+ * account owns, or by an Apex on another device placing it here before placements were marked, it has run only here, a fork's source is this
  * account's, and nothing ties it to another account. A placement reaches this device only from a device on the account
  * it's signed in to, checked against that account's key list, so one made since this sign-in began is this account's
  * as surely as the person's own launch is; its Apex's Thread is on that device, never here to be proven. A

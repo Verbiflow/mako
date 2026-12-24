@@ -65,7 +65,7 @@ import { enableSharedWal } from "../base/sqlite-wal.js"
 import { handTree, isApex, keepPlaceSources, keepPreSplitCopy, liveSession, placeBesideFin, placeBesideFins, retireStaleCheckIns, SPLIT_TABLES, splitApex, splitThreadId, splitThreads, type Statements } from "./thread-split.js"
 import { newPeerSends } from "./peer-sends.js"
 import { reviewForks, type ForkPair } from "./review-forks.js"
-import { JOURNAL_OWNERS_KEY, JOURNAL_OWNERS_VERSION, planOwners, type OwnerProof, type OwnersPlan } from "./journal-owners.js"
+import { ENROLLMENT_MARGIN_MS, JOURNAL_OWNERS_KEY, JOURNAL_OWNERS_VERSION, planOwners, type OwnerProof, type OwnersPlan } from "./journal-owners.js"
 import { ThreadHandles, type HandleFound } from "./thread-handles.js"
 import { ADD_SOURCE, API_RUN_TABLE, APEX_TABLES, changesChildNatives, CLAIM_NATIVE, EDGE_TABLES, ENVIRONMENT_TABLE, EXECUTION_TABLES, heldBy, ISSUE_TABLE, MARK_TABLE, PLACEMENT_LOG, PLACEMENT_LOG_KEEP, PURPOSE_TABLE, RETIRED_WORKTREE_TABLE, SCHEMA, TITLE_COLUMNS, TITLE_TABLES, WORKTREE_REPOSITORY_TABLE, WORKTREE_TABLE, writesExecutions, writesPublication } from "./store-tables.js"
 import { MetaRowSchema, SessionRowSchema, LocatorRowSchema, LocatorPathRowSchema, AnsweredAskRowSchema, ReportStampRowSchema, AsksStampRowSchema, DeliveredAtRowSchema, RefusedNoticeRowSchema, PendingActionRowSchema, SessionDetailSchema, MembershipRowSchema, ThreadRowSchema, ThreadPlaceRowSchema, OperationRowSchema, PlacementSchema, CountSchema, ReminderCounts, ReportPositionSchema, FirstJournalSchema, VersionSchema, TotalChangesSchema, PlacementChangeRowSchema, ExecutionRowSchema, SessionExecutionRowSchema, ForkRowSchema, SeqRowSchema, JournalThreadRowSchema, SeqRecordRowSchema, ThreadConversationRowSchema, ThreadTitleRowSchema, GroupMemberRowSchema, groupMember, MovePhaseSchema, MoveRowSchema, MoveBeganSchema, MovedSchema, JournalRowSchema, NativeRowSchema, ChildNativeRowSchema, RetiredWorktreeSchema, WorktreeRowSchema, WorktreeRepositoryRowSchema, IssueRowSchema, linkHow, LooseRecordSchema, SplitOriginRowSchema, DerivedRowSchema, PlaceOriginRowSchema, PeerSendRowSchema, MarkRowSchema, PurposeRowSchema, TitleRowSchema, NAMED_THREADS, TITLE_ROW, UNNAMED, TITLE_SETTLED, TITLE_LEASE_MS, GeneratedTitleRowSchema, TitleChangeRowSchema, ColumnRowSchema, PurposeKindSchema, LegacyBackgroundAgentSchema, RecordRowSchema, LimitNoticeRowSchema, FinMoveRowSchema, ReportRowSchema, KeptAnswerSchema, keptAnswer, KeptPullWakeSchema, keptPullWake, FinPullSchema, ApexMessageSchema, ApexSentRowSchema, MailSentRowSchema, MAIL_SENT_KEPT_MS, MailOutRowSchema, apexMessage, keptTurnWait, QueuedSpawnRowSchema, EnvironmentRowSchema, EnvironmentTaken, environmentValues, type ExecutionRow, type KeptMark, type KeptSince, type MoveRow, type MovePhase, type ReleasedMove, type WorktreeRepository, type IssueRow, type TitleRow, type KeptAnswer, type KeptPullWake, type FinPull, type ApexMessage, type WaitingReport } from "./store-rows.js"
@@ -281,6 +281,14 @@ export interface SessionPublication {
 const PENDING_FIN = "pending-fin"
 /** Who owned a placing Apex's journal: its account, or its launch's while it's a Fin still being vouched for (none if neither). */
 const PlacerRowSchema = z.lazy(() => z.object({ owner: z.string().nullable() }))
+const OwnersLookedSchema = z.lazy(() => z.tuple([z.number(), z.string(), z.number()]))
+const LaunchedAtSchema = z.lazy(() => z.object({ at: z.number().nullable() }))
+/** A placement's mark: the device whose Apex placed it, and the account this device was signed in to as it admitted it. */
+const PlacedStartRowSchema = z.lazy(() => z.object({ device: z.string(), owner: z.string().nullable() }))
+/** When this store first kept placements' marks: a placed launch older than that is proven by its shape and sign-in. */
+const PLACED_MARKS_KEY = "placed-starts-since"
+/** Why a placed start whose device changed accounts while it was being placed doesn't run here. */
+export const PLACED_ACCOUNT_CHANGED = "This device was signed in to another account when it took this start, so it doesn't run here: start it again."
 
 function freshBindings(facts: JournalFacts): boolean {
   return !facts.threadPath && !facts.bindings.some(binding => binding.nativeId || binding.path)
@@ -293,10 +301,11 @@ function localFinLaunch(edge: ThreadParent): boolean {
 }
 
 /**
- * Whether `edge` is a start this device made for an Apex on another device of its account (`mako:agents-place`): its
- * Apex's Session is that device's, so no publication here can vouch for it as one vouches for a local Fin's. The call
- * that asked for it is the account's word instead: only the account's own devices, checked against its key list, or
- * the account itself, reach a placement here.
+ * Whether `edge` has the shape of a start this device made for an Apex on another device of its account
+ * (`mako:agents-place`). The shape alone proves nothing: any caller of `mako:live-start` can write such an edge. A start
+ * is placed here only by its mark (`placed_starts`, `markPlacedStart`), which `place` writes once the call has passed
+ * its grant; the shape is proof only for a launch older than the marks, from the pass for launches before ownership
+ * was recorded (`ownLaunches`).
  */
 function placedFinLaunch(edge: ThreadParent): boolean {
   return edge.origin === "started" && !!edge.remote && !edge.remote.source && !edge.placed && !edge.run &&
@@ -755,6 +764,10 @@ export class ThreadStore {
     return this.write(() => {
       if (this.sql("SELECT 1 FROM journals WHERE conversation_id=?").get(facts.conversationId))
         throw new Error("That conversation already has a journal.")
+      // A placement admitted under one account never starts under another: its brief and transcript are that account's.
+      const marked = parent.remote && !parent.remote.source ? this.placedStart(parent.op) : undefined
+      const placedHere = marked?.device === parent.remote?.device ? marked : undefined
+      if (placedHere && (placedHere.owner ?? undefined) !== creator) throw new Error(PLACED_ACCOUNT_CHANGED)
       const placed = this.registerJournal(facts, actor)
       const edge = this.keepEdge({ ...parent, child: placed.thread, createdAt: this.now() })
       if (edge.child !== placed.thread || edge.op !== parent.op) throw new Error("That start already belongs to another Thread.")
@@ -767,14 +780,29 @@ export class ThreadStore {
         this.sql("INSERT INTO journal_accounts VALUES (?, ?, ?, ?)").run(facts.conversationId, placed.session, placed.thread, pending ? PENDING_FIN : creator)
         if (pending) this.sql("INSERT INTO fin_launches VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
           .run(facts.conversationId, placed.session, placed.thread, creator, this.deviceId, edge.parent, edge.parentSession, edge.op, edge.createdAt, facts.createdAt)
-      } else if (creator && this.self.kind === "device" && !facts.session && !facts.ancestry && freshBindings(facts) && placedFinLaunch(edge)) {
+      } else if (creator && placedHere && this.self.kind === "device" && !facts.session && !facts.ancestry && freshBindings(facts) && placedFinLaunch(edge)) {
         // A Fin placed here is this account's from its start, as a Thread the person starts here is: without an owner
-        // its row never reached the account's list, so no other device could open it, its Apex's least of all.
+        // its row never reached the account's list, so no other device could open it, its Apex's least of all. Only
+        // its mark says it was placed, under the account that admitted it: an edge of the same shape is anyone's.
         this.sql("INSERT INTO journal_accounts VALUES (?, ?, ?, ?)").run(facts.conversationId, placed.session, placed.thread, creator)
       }
       commit()
       return edge
     })
+  }
+
+  /**
+   * `mako:agents-place` admitted `op` for an Apex on `device`, under `owner`, the account this device was signed in to
+   * as it did (`FinsHere.place`): the one proof that the start it launches was placed here (`startFin`). Written
+   * again by each admission of the op, so a start that waited out an account switch is held to the account now.
+   */
+  markPlacedStart(op: string, device: string, owner: string | undefined): void {
+    this.write(() => void this.sql("INSERT OR REPLACE INTO placed_starts (op, device, owner) VALUES (?, ?, ?)").run(op, device, owner ?? null))
+  }
+
+  private placedStart(op: string): { device: string; owner: string | null } | undefined {
+    const row = this.sql("SELECT device, owner FROM placed_starts WHERE op = ?").get(op)
+    return row ? PlacedStartRowSchema.parse(row) : undefined
   }
 
   /** A legacy tab was allocated before it had a Thread of its own. Its receipt names the old
@@ -1098,21 +1126,29 @@ export class ThreadStore {
    */
   ownLaunches(proof: OwnerProof, options: { dryRun?: boolean; again?: boolean } = {}): OwnersPlan | undefined {
     const done = JSON.stringify([JOURNAL_OWNERS_VERSION, proof.owner, proof.enrolledAt])
+    // A launch of the shape of a placement is proven by it only from before placements were marked (`placed_starts`).
+    const marksSince = Number(this.meta(PLACED_MARKS_KEY) ?? Infinity)
     const plan = () => {
       const edges = this.edges()
       return planOwners(this.prepared, proof, {
         device: this.deviceId, executionOwner: ownerColumns(this.self)[1], principal: this.localPrincipal,
-        edgeOf: thread => edges.of(thread), localLaunch: localFinLaunch, placedLaunch: placedFinLaunch,
+        edgeOf: thread => edges.of(thread), localLaunch: localFinLaunch, placedLaunch: (edge) => placedFinLaunch(edge) && edge.createdAt < marksSince,
       })
     }
     if (options.dryRun) return plan()
-    const looked = () => !options.again && this.meta(JOURNAL_OWNERS_KEY) === done
+    // Looked at already by this proof or a newer one's: a newer host sharing the store proves more, never less.
+    const looked = () => {
+      if (options.again) return false
+      const [version, owner, enrolledAt] = OwnersLookedSchema.safeParse(JSON.parse(this.meta(JOURNAL_OWNERS_KEY) ?? "null")).data ?? []
+      return version !== undefined && version >= JOURNAL_OWNERS_VERSION && owner === proof.owner && enrolledAt === proof.enrolledAt
+    }
     if (!this.writable || this.self.kind !== "device" || !proof.owner || looked()) return
     return this.write(() => {
       if (looked()) return
       const found = plan()
       for (const { conversation, session, thread } of found.owned)
         this.sql("INSERT OR IGNORE INTO journal_accounts VALUES (?, ?, ?, ?)").run(conversation, session, thread, proof.owner)
+      this.placersBefore(proof, marksSince)
       this.sql("INSERT OR REPLACE INTO store_meta (key, value) VALUES (?, ?)").run(JOURNAL_OWNERS_KEY, done)
       return found
     })
@@ -1421,11 +1457,37 @@ export class ThreadStore {
    * Its journals must agree; a Fin's own Apex still being vouched for (`PENDING_FIN`) is its launch's. Inside a write.
    */
   private keepPlacer(edge: ThreadParent): void {
-    const owners = new Set(this.sql(`SELECT CASE WHEN a.owner = ? THEN f.owner ELSE a.owner END AS owner FROM journal_accounts a
-      LEFT JOIN fin_launches f ON f.conversation = a.conversation WHERE a.session = ?`).all(PENDING_FIN, edge.parentSession)
-      .map((row) => PlacerRowSchema.parse(row).owner))
+    const owners = this.placingOwners(edge.parentSession)
     const [owner] = owners
     if (owners.size === 1 && owner) this.sql("INSERT OR REPLACE INTO placed_accounts VALUES (?, ?)").run(edge.child, owner)
+  }
+
+  /** Who owns a placing Apex's Session's journals now: its account, or its launch's while it's a Fin being vouched for. */
+  private placingOwners(session: string): Set<string | null> {
+    return new Set(this.sql(`SELECT CASE WHEN a.owner = ? THEN f.owner ELSE a.owner END AS owner FROM journal_accounts a
+      LEFT JOIN fin_launches f ON f.conversation = a.conversation WHERE a.session = ?`).all(PENDING_FIN, session)
+      .map((row) => PlacerRowSchema.parse(row).owner))
+  }
+
+  /**
+   * The account of each Fin this device placed elsewhere before placements kept it (`keepPlacer`), where the sign-in
+   * proves it: the Fin was placed, and its Apex launched here, since this computer's current enrollment began, so its
+   * Apex was this account's from its launch and when it placed it; and its Apex's Session is this account's now. One
+   * placed by an Apex launched before the sign-in, or placed since the marks began without its account, stays as it is:
+   * its Apex may have been assigned only later. Inside the owner pass's write.
+   */
+  private placersBefore(proof: OwnerProof, marksSince: number): void {
+    const since = proof.enrolledAt + ENROLLMENT_MARGIN_MS
+    for (const edge of this.edges().all) {
+      if (!edge.placed || edge.createdAt < since || edge.createdAt >= marksSince) continue
+      if (this.sql("SELECT 1 FROM placed_accounts WHERE child = ?").get(edge.child)) continue
+      const launched = this.sql("SELECT min(created_at) AS at FROM journals WHERE session_id = ?").get(edge.parentSession)
+      const at = launched ? LaunchedAtSchema.parse(launched).at : null
+      if (at === null || at < since) continue
+      const owners = this.placingOwners(edge.parentSession)
+      const [owner] = owners
+      if (owners.size === 1 && owner === proof.owner) this.sql("INSERT OR IGNORE INTO placed_accounts VALUES (?, ?)").run(edge.child, owner)
+    }
   }
 
   /** An internal reviewer run's edge, closed if a build from before that rule left it open; inside a write. */
@@ -5034,7 +5096,9 @@ export class ThreadStore {
       CREATE TABLE IF NOT EXISTS journal_natives (
         conversation TEXT NOT NULL, harness TEXT NOT NULL, native TEXT NOT NULL,
         PRIMARY KEY (conversation, harness, native));
-      CREATE TABLE IF NOT EXISTS placed_accounts (child TEXT PRIMARY KEY, owner TEXT NOT NULL)`)
+      CREATE TABLE IF NOT EXISTS placed_accounts (child TEXT PRIMARY KEY, owner TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS placed_starts (op TEXT PRIMARY KEY, device TEXT NOT NULL, owner TEXT)`)
+    this.db.prepare("INSERT OR IGNORE INTO store_meta (key, value) VALUES (?, ?)").run(PLACED_MARKS_KEY, String(this.now()))
     this.db.exec(EXECUTION_TABLES)
     this.db.exec(PLACEMENT_LOG)
     this.db.prepare("DELETE FROM placement_changes WHERE seq <= (SELECT max(seq) FROM placement_changes) - ?").run(PLACEMENT_LOG_KEEP)

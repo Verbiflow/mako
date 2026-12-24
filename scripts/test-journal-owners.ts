@@ -127,11 +127,17 @@ test("a Fin an Apex on another device placed here since this sign-in began is th
   const since = placed("since")
   // A Fin that followed its Apex away from here is no placement: its Apex's move says nothing of who started it.
   const followed = placed("followed", { account: "account", device: randomUUID(), name: "MacBook" })
+  // This build opened the store only now, as an upgrade does: the placements above are an older build's, unmarked.
+  const upgraded = new DatabaseSync(store.path)
+  upgraded.prepare("UPDATE store_meta SET value = ? WHERE key = 'placed-starts-since'").run(String(clock++))
+  upgraded.close()
+  // Since then, only a placement's mark says it was placed: an edge of its shape, which any caller can write, isn't one.
+  const unmarked = placed("unmarked")
   const plan = store.ownLaunches(proof(enrolledAt))!
   assert.deepEqual(plan.owned.map(row => row.session), [since.session], "the Fin placed since the sign-in, with no Apex here to prove it by")
   assert.equal(plan.kept["before-enrollment"], 1, "one placed before it could have been placed under another account")
-  assert.equal(plan.kept["not-a-launch"], 1, "one that followed its Apex is no launch here")
+  assert.equal(plan.kept["not-a-launch"], 2, "one that followed its Apex, and one with no mark since the marks began, are no launch here")
   const published = store.publication(owner)
-  assert.ok(published.threads.has(since.thread) && !published.threads.has(before.thread) && !published.threads.has(followed.thread))
+  assert.ok(published.threads.has(since.thread) && !published.threads.has(before.thread) && !published.threads.has(followed.thread) && !published.threads.has(unmarked.thread))
   store.close()
 })
