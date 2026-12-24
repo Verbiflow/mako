@@ -3109,7 +3109,7 @@ for (const via of ["gateway", "direct"]) {
 }
 
 /** The real route picker over an in-memory socket. The gateway can lose the owner while its direct ping is in flight. */
-async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies) {
+async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, more: Partial<CloudConversationsOptions> = {}) {
   const { account, gateway } = await cloudMachine()
   const deviceId = randomUUID()
   const runtimeId = `d-${deviceId}`
@@ -3188,7 +3188,7 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies) {
     })
     return routed
   }
-  const { router, events } = conversations(account, join(scratch, randomUUID(), "peer.json"), copies)
+  const { router, events } = conversations(account, join(scratch, randomUUID(), "peer.json"), copies, undefined, undefined, more)
   await router.start()
   await until("peer listed", () => router.summaries().length === sessions.length)
   events.length = 0
@@ -3209,6 +3209,7 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies) {
     relocate: () => notify?.({ seq: 2, event: { type: "sessions-listed", sessions: [{ ...first, generation: 2 }] } }),
     hear: (seq: number, messages: WaitingMessage[]) => notify?.({ seq, event: { type: "messages-waiting", session: first.session, messages } }),
     link: () => notify?.("linked"), remove: () => routed?.removed(runtimeId), change: () => notify?.("account-changed"), drop: () => socket.emit("close"),
+    quiet: (seq: number) => notify?.({ seq, event: { type: "device-quiet", deviceId, since: new Date().toISOString(), why: "sleep" } }),
     unlist: () => notify?.({ seq: 2, event: { type: "sessions-unlisted", sessions: [first.session] } }), dispose: () => router.dispose() }
 }
 
@@ -3446,7 +3447,8 @@ test("a listed Session without history shows only its own waiting messages and p
 })
 
 test("an offline copy only accepts a new message for its own conversation and Session", async () => {
-  const peer = await peerRoutes("lan")
+  // Off, not linking again: nothing waits for it (`RELINK_MS`).
+  const peer = await peerRoutes("lan", undefined, { relinkMs: 0 })
   const calls: string[] = []
   peer.account.waitMessage = async (_session, id) => { calls.push(id); return [] }
   peer.account.unwaitMessage = peer.account.editWaiting = async () => []
@@ -3459,7 +3461,7 @@ test("an offline copy only accepts a new message for its own conversation and Se
 })
 
 for (const replacement of [false, true]) test(`a Free desktop can edit and remove without a copy, replacement ID ${replacement}`, async () => {
-  const peer = await peerRoutes("lan")
+  const peer = await peerRoutes("lan", undefined, { relinkMs: 0 })
   const { conversation, session } = peer.first
   const from = (await peer.account.deviceId())!
   const at = new Date().toISOString()
@@ -3556,11 +3558,65 @@ test("a peer route cannot duplicate a queued prompt or redirect a send whose out
     if (unknown) await assert.rejects(sent, (error) => error instanceof RuntimeDisconnectedError && error.unconfirmed)
     else assert.ok((await sent).handled)
     await new Promise<void>((resolve) => setImmediate(resolve))
-    assert.deepEqual(queued, unknown ? [] : [request])
+    // Refused unapplied, it's sent once more, to the same owner, now back on the new route (`RELINK_MS`), and never
+    // also queued; one whose outcome is unknown is neither sent again nor queued.
+    assert.deepEqual(queued, [])
     assert.deepEqual(peer.gatewayCalls, ["host.live-prompt"])
-    assert.deepEqual(peer.ownerCalls, unknown ? [] : ["mako:live-state"])
+    assert.deepEqual(peer.ownerCalls, unknown ? [] : ["mako:live-state", "mako:live-prompt"])
+    assert.deepEqual(peer.direct.filter((operation) => operation.op === "host.live-prompt").length, unknown ? 0 : 1)
     assert.equal((await peer.read())?.epoch, "owner")
   }
+})
+
+// F8: a device whose link went quiet replaces it, and the account says it's off until the new one is in, a moment later.
+// What the person asks of it meanwhile (an approval, a message) waits for it and reaches it, rather than being refused
+// as off or queued for a device that's back.
+const allow = (id: string) => ["mako:live-permission", [id, "ask-1", { kind: "choice", optionId: "allow_once" }]] as const
+
+test("an approval the account refuses while its device links again reaches it once it's back, and so does the next message", async () => {
+  const peer = await peerRoutes("lan")
+  peer.control.online = true
+  assert.equal((await peer.read())?.epoch, "owner")
+  peer.account.waitMessage = async () => assert.fail("nothing is queued for a device that's back")
+  peer.control.online = false
+  setTimeout(() => { peer.control.online = true }, 300)
+  const [channel, args] = allow(peer.first.conversation)
+  assert.ok((await peer.router.route(channel, [...args])).handled)
+  assert.ok((await peer.router.route("mako:live-prompt", [peer.first.conversation, randomUUID(), "Review", []])).handled)
+  assert.deepEqual(peer.ownerCalls.filter((each) => each !== "mako:live-read" && each !== "mako:live-state"), ["mako:live-permission", "mako:live-prompt"], "each reached it once")
+})
+
+test("after a read found its device off, an approval and a message asked a moment later wait for it to link again and reach it", async () => {
+  const peer = await peerRoutes("lan")
+  peer.control.online = true
+  assert.equal((await peer.read())?.epoch, "owner")
+  peer.control.online = false
+  assert.equal(await peer.read(), null, "read from its copy while it's off")
+  peer.account.waitMessage = async () => assert.fail("nothing is queued for a device that's back")
+  setTimeout(() => { peer.control.online = true }, 300)
+  const [channel, args] = allow(peer.first.conversation)
+  assert.ok((await peer.router.route(channel, [...args])).handled)
+  assert.ok((await peer.router.route("mako:live-prompt", [peer.first.conversation, randomUUID(), "Review", []])).handled)
+  assert.deepEqual(peer.ownerCalls.filter((each) => each !== "mako:live-read" && each !== "mako:live-state"), ["mako:live-permission", "mako:live-prompt"])
+})
+
+test("a device still off after the wait is refused as off, and one that said it's going to sleep isn't waited for", async () => {
+  const peer = await peerRoutes("lan", undefined, { relinkMs: 400 })
+  const [channel, args] = allow(peer.first.conversation)
+  let started = performance.now()
+  await assert.rejects(peer.router.route(channel, [...args]), /is off/)
+  assert.ok(performance.now() - started >= 350, "it waited for the device to link again")
+  started = performance.now()
+  await assert.rejects(peer.router.route(channel, [...args]), /is off/)
+  assert.ok(performance.now() - started < 300, "past the wait, it's off at once")
+  assert.ok(!peer.ownerCalls.includes("mako:live-permission"))
+
+  const asleep = await peerRoutes("lan")
+  asleep.quiet(2)
+  await until("the account says it's asleep", () => asleep.router.summaries().some((summary) => summary.quietSince !== undefined))
+  started = performance.now()
+  await assert.rejects(asleep.router.route(channel, [...allow(asleep.first.conversation)[1]]), /is off/)
+  assert.ok(performance.now() - started < 1_000, "a device that said it's sleeping isn't waited for")
 })
 
 for (const signal of ["account", "move check"]) test(`a returning owner heard through the ${signal} restores live controls before the next wake probe`, async () => {
@@ -3997,7 +4053,7 @@ test("another Mac's conversation while that Mac is off reads from the copy it ke
       return { header: { copy: 1, harness, nativeId, title: "Retry the webhooks", cwd: CLONE, translator: "t-1", total: entries.length, stamp: "n:7", at }, entries: entries.slice(start, end), start, total: entries.length }
     },
   }
-  const { router, events } = conversations(machine.account, join(scratch, "copies", "conversations.json"), copies, 200)
+  const { router, events } = conversations(machine.account, join(scratch, "copies", "conversations.json"), copies, 200, undefined, { relinkMs: 0 })
   await router.start()
   await until("listed", () => router.summaries().some((summary) => summary.session.id === conversation))
 
