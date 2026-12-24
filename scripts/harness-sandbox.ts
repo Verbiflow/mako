@@ -2,11 +2,12 @@ import type { ChildProcessWithoutNullStreams } from "node:child_process"
 import { existsSync } from "node:fs"
 import { mkdir, mkdtemp, readdir, realpath } from "node:fs/promises"
 import { homedir, tmpdir } from "node:os"
-import { isAbsolute, join, relative, resolve, sep } from "node:path"
+import { join } from "node:path"
 import { createInterface } from "node:readline"
 import { z } from "zod"
 import type { JsonObject } from "@mako/host/contracts/json"
 import { removeScratch } from "./lib/scratch-processes.mjs"
+import { HARNESS_FOLDERS, PROFILE_VARIABLES, inside, profileEnv } from "./lib/sealed-profile.ts"
 
 /**
  * A harness run sealed off from the person's own: a throwaway home and
@@ -18,7 +19,25 @@ import { removeScratch } from "./lib/scratch-processes.mjs"
 export const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi
 
 /** Credentials, endpoints and homes a harness would otherwise take from this shell. */
-const INHERITED = /^(ANTHROPIC_|CLAUDE|CODEX_|OPENAI_|XAI_|GROK_|OPENCODE_|DEVIN_|WINDSURF_|CURSOR_|MAKO_)/
+const INHERITED = /^(ANTHROPIC_|CLAUDE|CODEX_|OPENAI_|XAI_|GROK_|GEMINI_|OPENCODE_|DEVIN_|WINDSURF_|CURSOR_|MAKO_)/
+/** Every folder a sealed run must name inside its sandbox. */
+const SEALED = [...PROFILE_VARIABLES, "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"] as const
+
+/**
+ * A sealed home's own variables: its profile (`profileEnv`) and the XDG folders under it. Claude's config folder is
+ * left to default: Claude Code finds the home through Node, which reads `USERPROFILE`, and a `CLAUDE_CONFIG_DIR`
+ * would move its state file away from `~/.claude.json`, where a run's setup writes it as the person's would be.
+ * Makes the folders a harness requires to exist.
+ */
+export async function sealedHomeEnv(home: string): Promise<NodeJS.ProcessEnv> {
+  const env = {
+    ...profileEnv(home),
+    XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local", "share"),
+    XDG_STATE_HOME: join(home, ".local", "state"), XDG_CACHE_HOME: join(home, ".cache"),
+  }
+  for (const folder of [env.APPDATA, env.LOCALAPPDATA, env.CODEX_HOME, env.GROK_HOME]) await mkdir(folder, { recursive: true })
+  return env
+}
 
 export interface Sandbox {
   root: string
@@ -35,15 +54,10 @@ export async function sandboxed<T>(prefix: string, harness: string, work: (sandb
   const home = join(root, "home")
   const project = join(root, "project")
   await mkdir(join(project, ".git"), { recursive: true })
-  await mkdir(home, { recursive: true })
   // Codex sets up nothing in a home that sits inside TMPDIR, so temporary files get a sibling folder.
   await mkdir(join(root, "tmp"))
   const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !INHERITED.test(name)))
-  Object.assign(env, {
-    HOME: home, TMPDIR: join(root, "tmp"),
-    XDG_CONFIG_HOME: join(home, ".config"), XDG_DATA_HOME: join(home, ".local", "share"),
-    XDG_STATE_HOME: join(home, ".local", "state"), XDG_CACHE_HOME: join(home, ".cache"),
-  })
+  Object.assign(env, await sealedHomeEnv(home), { TMPDIR: join(root, "tmp") })
   assertSealed(env, root, `${prefix} ${harness}`)
   const unprivate = root.replace(/^\/private/, "")
   try {
@@ -63,20 +77,19 @@ export async function sandboxed<T>(prefix: string, harness: string, work: (sandb
  * Refuses an environment a harness could reach the person's own Mako or
  * homes from: a variable naming their Mako session, Thread or host (a
  * harness run with `MAKO_SESSION_ID` from a Thread's shell is linked to that
- * Thread as a Fin of it), or a home or harness folder outside the sandbox.
+ * Thread as a Fin of it), a home, profile or harness folder outside the
+ * sandbox, or one of `SEALED` unset, which on Windows means the person's own.
  */
 export function assertSealed(env: NodeJS.ProcessEnv, root: string, what: string): void {
-  const inherited = Object.keys(env).filter((name) => INHERITED.test(name))
+  const required: ReadonlySet<string> = new Set(SEALED)
+  const folders: ReadonlySet<string> = new Set([...SEALED, ...HARNESS_FOLDERS])
+  const inherited = Object.keys(env).filter((name) => INHERITED.test(name) && !folders.has(name))
   if (inherited.length) throw new Error(`${what}: refused, its environment still holds ${inherited.sort().join(", ")} from this shell`)
-  for (const name of ["HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"]) {
+  for (const name of folders) {
     const value = env[name]
+    if (value === undefined && !required.has(name)) continue
     if (!value || !inside(value, root)) throw new Error(`${what}: refused, its ${name} (${value ?? "unset"}) is outside its sandbox (${root})`)
   }
-}
-
-function inside(path: string, folder: string): boolean {
-  const from = relative(resolve(folder), resolve(path))
-  return !isAbsolute(from) && from !== ".." && !from.startsWith(`..${sep}`)
 }
 
 /** Sessions named after a sandbox in the person's own stores, which a harness that ignored the sandbox would leave. */

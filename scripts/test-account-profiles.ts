@@ -80,7 +80,8 @@ else if (args[0] === 'delete-generic-password') { delete stores[id]; fs.writeFil
 else process.exit(1);
 `, { mode: 0o700 })
   process.env.PATH = `${bin}:${original.PATH ?? ""}`
-  for (const key of ["CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CODEX_HOME", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"]) delete process.env[key]
+  // MAKO_HARNESS_BUILDS, as a Thread's shell has it, would run the person's own copies of the CLIs instead of the stand-ins on PATH.
+  for (const key of ["MAKO_HARNESS_BUILDS", "CLAUDE_CONFIG_DIR", "CLAUDE_SECURESTORAGE_CONFIG_DIR", "CODEX_HOME", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY", "CODEX_API_KEY", "ANTHROPIC_BASE_URL", "OPENAI_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"]) delete process.env[key]
   const nativeClaude = join(root, ".claude"), nativeCodex = join(root, ".codex")
   await mkdir(join(nativeClaude, "projects"), { recursive: true })
   await mkdir(join(nativeCodex, "sessions"), { recursive: true })
@@ -285,7 +286,8 @@ else signIn();
       assert.equal(launch.env[key], undefined, `${key} in the environment never signs the default account in as someone else`)
     assert.equal(launch.account.name, "default")
     assert.equal(launch.account.dir, capability.provider === "claude" ? nativeClaude : nativeCodex)
-    assert.equal(launch.env[capability.provider === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME"], undefined)
+    // Claude finds its home through Node, which honors USERPROFILE; Codex is told its own, as it ignores USERPROFILE on Windows.
+    assert.equal(launch.env[capability.provider === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME"], capability.provider === "claude" ? undefined : nativeCodex)
     assert.equal(launch.env[capability.provider === "claude" ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY"], undefined)
     assert.equal(launch.env[capability.provider === "claude" ? "ANTHROPIC_BASE_URL" : "OPENAI_BASE_URL"], undefined)
     await accounts.assertLaunch(capability.provider, launch)
@@ -524,6 +526,8 @@ else signIn();
   const grokDefault = await grok.accountEnv(null, { ...process.env, GROK_AUTH_PROVIDER_COMMAND: "/wrong/provider", GROK_AUTH_PROVIDER_ACCESS_TOKEN: "wrong-api-identity" })
   for (const key of ["XAI_API_KEY", "GROK_AUTH_PROVIDER_COMMAND", "GROK_AUTH_PROVIDER_ACCESS_TOKEN"])
     assert.equal(grokDefault[key], undefined, `${key} never runs the default account, Grok's own sign-in, as someone else`)
+  for (const launched of [grokDefault, grokEnv])
+    assert.equal(launched.GROK_HOME, join(root, ".grok"), "every Grok account is told the home Mako reads, never left to find the system's own")
   await rm(join(accountDir("grok", grokName), "auth.json"))
   const lapsed = (await grok.listAccounts(null)).find(account => account.name === grokName)
   assert.equal(lapsed?.signedOut, true)

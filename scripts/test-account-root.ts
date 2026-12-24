@@ -63,7 +63,7 @@ try {
   assert.equal(await installed.accounts.deviceAccountReady("codex", "default"), false, "the active named account cannot stand in for a signed-out default")
   const own = await isolated.accounts.launch("codex", {})
   assert.deepEqual(own.selection, { kind: "selectable", name: null })
-  assert.equal(own.env.CODEX_HOME, undefined)
+  assert.equal(own.env.CODEX_HOME, join(home, ".codex"), "its own login, named to Codex")
   assert.deepEqual((await isolated.accounts.list()).map((account) => [account.harness, account.name]), [["codex", "default"], ["claude", "default"]])
   // Codex lists its models whatever its login: its own login read without credentials is what says it can't run, unless
   // another provider in its config stands in for one. A key in the host's environment doesn't: no launch passes it on.
@@ -84,7 +84,7 @@ try {
     assert.equal(await installed.accounts.deviceAccountReady("codex", "default"), true)
     const pinned = await installed.accounts.launch("codex", {}, { account: "default" })
     assert.deepEqual(pinned.selection, { kind: "selectable", name: null, pinned: true })
-    assert.equal(pinned.env.CODEX_HOME, undefined)
+    assert.equal(pinned.env.CODEX_HOME, join(home, ".codex"))
     await rm(join(home, ".codex", "auth.json"))
   } finally {
     for (const [name, value] of Object.entries(keys)) if (value !== undefined) process.env[name] = value

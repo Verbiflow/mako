@@ -2,12 +2,13 @@ import { execFile, execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
-import { delimiter, dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
+import { delimiter, dirname, join, resolve } from "node:path"
 import { promisify } from "node:util"
 import { z } from "zod"
 import { executableCandidates } from "@mako/host/base/executable"
 import { CURSOR_CLI_KEYCHAIN_ACCOUNT, CURSOR_CLI_KEYCHAIN_SERVICE } from "@mako/host/harnesses/cursor/sdk/cli-keychain"
 import { removeScratchSync } from "./lib/scratch-processes.mjs"
+import { HARNESS_FOLDERS, PROFILE_VARIABLES, inside, profileEnv } from "./lib/sealed-profile.ts"
 
 /**
  * A home of its own for the real harness CLIs, signed in as this machine's
@@ -60,7 +61,7 @@ const run = promisify(execFile)
 const SECURITY = "/usr/bin/security"
 
 /** Credentials, endpoints, homes and the parent Claude Code session a harness would otherwise take from this shell, and where npm installs globals (a harness's own updater installs there). */
-const INHERITED = /^(ANTHROPIC_|CLAUDE|CODEX_|OPENAI_|XAI_|GROK_|OPENCODE_|DEVIN_|WINDSURF_|CURSOR_|MAKO_|XDG_|npm_config_prefix$|NPM_CONFIG_PREFIX$)/
+const INHERITED = /^(ANTHROPIC_|CLAUDE|CODEX_|OPENAI_|XAI_|GROK_|GEMINI_|OPENCODE_|DEVIN_|WINDSURF_|CURSOR_|MAKO_|XDG_|npm_config_prefix$|NPM_CONFIG_PREFIX$)/
 
 const ClaudeKeychain = z.object({ claudeAiOauth: z.object({ accessToken: z.string(), expiresAt: z.number() }).loose() }).loose()
 /** Who the person is signed in to Claude as, from Claude's state file: names the account, holds no secret. */
@@ -272,15 +273,19 @@ export function seedScratchHome(root: string, signIns: PersonSignIns, options: S
   sweepScratchHomes()
   const expiries: number[] = []
   const env: NodeJS.ProcessEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !INHERITED.test(name)))
+  const profile = profileEnv(home)
   Object.assign(env, {
     // The XDG folders are left to default under the home: `cursor-agent` keeps its chats under `XDG_CONFIG_HOME` when it's set, where Mako's reader doesn't look.
-    HOME: home,
-    CLAUDE_CONFIG_DIR: join(home, ".claude"), CODEX_HOME: join(home, ".codex"), GROK_HOME: join(home, ".grok"),
+    // The profile is named on every platform (`profileEnv`): on Windows, programs take their home and settings from it.
+    ...profile,
+    CLAUDE_CONFIG_DIR: join(home, ".claude"),
     GROK_TELEMETRY_ENABLED: "0", GROK_DISABLE_AUTOUPDATER: "1", OPENCODE_DISABLE_AUTOUPDATE: "1", DISABLE_AUTOUPDATER: "1",
     PATH: harnessPath(real),
   })
   mkdirSync(home, { recursive: true, mode: 0o700 })
   chmodSync(home, 0o700)
+  // Codex refuses a CODEX_HOME that doesn't exist.
+  for (const folder of [profile.APPDATA, profile.LOCALAPPDATA, profile.CODEX_HOME, profile.GROK_HOME]) mkdirSync(folder, { recursive: true, mode: 0o700 })
   const dispose = own(home, keep)
 
   if (signIns.claude) {
@@ -387,12 +392,7 @@ export function enterScratchHome(root: string, options: ScratchHomeOptions = {})
 }
 
 /** The variables that say where a harness or its installer writes: each must be inside the scratch home. */
-const WRITES_UNDER = ["HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GROK_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "npm_config_prefix", "NPM_CONFIG_PREFIX"] as const
-
-function inside(path: string, folder: string): boolean {
-  const from = relative(resolve(folder), resolve(path))
-  return !isAbsolute(from) && from !== ".." && !from.startsWith(`..${sep}`)
-}
+const WRITES_UNDER = [...PROFILE_VARIABLES, ...HARNESS_FOLDERS, "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "npm_config_prefix", "NPM_CONFIG_PREFIX"] as const
 
 /**
  * Refuses an environment an installer or a harness could write the person's
@@ -413,6 +413,10 @@ export function assertScratchEnvironment(env: NodeJS.ProcessEnv | undefined, wha
     const value = env[name]
     if (value && !inside(value, home)) throw new Error(`${what}: refused, ${name} (${value}) is outside its scratch home (${home})`)
   }
+  // On Windows an unset profile variable is the person's own profile: programs fall back to the system's folder.
+  if (process.platform !== "win32") return
+  const unset = PROFILE_VARIABLES.filter((name) => !env[name])
+  if (unset.length) throw new Error(`${what}: refused, it names no ${unset.join(", ")}, so on Windows it would use the person's own profile (${real})`)
 }
 
 /**
