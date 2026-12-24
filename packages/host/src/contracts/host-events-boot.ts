@@ -197,6 +197,12 @@ type HostEventBody =
   | { type: "live-listed"; summaries: LiveListing[]; ownerBack?: true }
   /** Conversations the account no longer lists here: gone from every window. */
   | { type: "live-unlisted"; ids: string[] }
+  /**
+   * The answers this host is sending another device or cloud Thread changed (`contracts/held-answers.ts`): every one on
+   * its way, sent or held while that device can't be reached, and the one that just ended, if one did. Older windows
+   * ignore it.
+   */
+  | { type: "held-answers"; held: import("./held-answers.js").HeldAnswer[]; ended?: import("./held-answers.js").HeldAnswerEnd }
   /** The device stream lost its place. Only the owner can say which revision is current. */
   | { type: "live-stream-gap"; id: string }
   | { type: "live-owner-connection"; ids: string[]; connected: boolean }

@@ -50,7 +50,7 @@ import { SessionIdSchema, ThreadIdSchema, type ThreadId } from "@mako/host/contr
 import { ThreadStore } from "@mako/host/threads/store"
 import type { CloudPrepareLaunch, CloudRepository } from "@mako/host/contracts/cloud-threads"
 import { folderUnmade, githubRepositoryUrl, startFailure } from "@mako/host/contracts/cloud-threads"
-import { decodeRuntimeEvent, decodeRuntimeValue, encodeRuntimeEvent, encodeRuntimeValue, runtimeEventLine, type RuntimeEvent } from "@mako/host/contracts/runtime-value"
+import { decodeRuntimeEvent, decodeRuntimeValue, encodeRuntimeEvent, encodeRuntimeValue, runtimeEventLine, type EncodedValue, type RuntimeEvent } from "@mako/host/contracts/runtime-value"
 import type { HostEvent } from "@mako/host/contracts/host-events-boot"
 import type { ThreadAppView } from "@mako/host/contracts/thread-app"
 import { finLocation } from "@mako/host/conversations/fin-location"
@@ -3109,7 +3109,8 @@ for (const via of ["gateway", "direct"]) {
 }
 
 /** The real route picker over an in-memory socket. The gateway can lose the owner while its direct ping is in flight. */
-async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies) {
+/** `elsewhere`: a second device, with a conversation of its own, listed beside the first. */
+async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies, elsewhere?: "elsewhere") {
   const { account, gateway } = await cloudMachine()
   const deviceId = randomUUID()
   const runtimeId = `d-${deviceId}`
@@ -3119,10 +3120,12 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies) {
     runsOn: { kind: "device", deviceId }, generation: 1,
   })
   const first = row(), second = row(), unopened = row()
-  const sessions = [first, second, unopened]
+  const otherId = randomUUID()
+  const other: ListedSession = { ...row(), runsOn: { kind: "device", deviceId: otherId } }
+  const sessions = elsewhere ? [first, second, unopened, other] : [first, second, unopened]
   account.cloudBlocked = async () => "no-cloud"
   account.sessionListings = async () => ({ sessions, seq: 1 })
-  account.devices = async () => ({ devices: [{ id: deviceId, name: "Studio" }], current: (await account.deviceId())! })
+  account.devices = async () => ({ devices: [{ id: deviceId, name: "Studio" }, ...elsewhere ? [{ id: otherId, name: "Laptop" }] : []], current: (await account.deviceId())! })
   let notify: ((change: AccountListHeard | "account-changed" | "linked") => void) | undefined
   account.onThreadListings = (listener) => ((notify = listener), () => {})
   const control = { holdRefusal: false, holdProof: false, unknown: false, online: false, wrongId: false, loseReply: false, linkDown: false }
@@ -3132,9 +3135,7 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies) {
   const answers: string[] = []
   const checks: string[] = []
   const missing = new Set<string>()
-  const owner = await serveHostThroughGateway(await gateway.connectRuntime(), {
-    runtimeId, build: "test",
-    invoke: async (channel, args) => {
+  const ownerInvoke = async (channel: string, args: unknown[]): Promise<EncodedValue> => {
       ownerCalls.push(channel)
       const listed = sessions.find((session) => session.conversation === args[0])
       assert.ok(listed)
@@ -3153,9 +3154,15 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies) {
       const live: LiveSnapshot = { ...summary, epoch: "owner", revision: 1, base: null, blocks: [], requests: [], permissions: [] }
       if (channel === "mako:live-read") return encodeRuntimeValue(await history.read(listed.conversation, LiveHistoryReadSchema.parse(args[1]), async () => live))
       return encodeRuntimeValue(live)
-    },
-  })
+  }
+  const owner = await serveHostThroughGateway(await gateway.connectRuntime(), { runtimeId, build: "test", invoke: ownerInvoke })
   after(() => owner.close())
+  const laptop = elsewhere ? await serveHostThroughGateway(await gateway.connectRuntime(), { runtimeId: `d-${otherId}`, build: "test", invoke: ownerInvoke }) : undefined
+  after(() => laptop?.close())
+  let batches = 0
+  /** A device's events for a conversation of its own: the first's, or the other device's (`elsewhere`). */
+  const batch = (from = owner, conversation = first.conversation) => from.live(conversation, Payload.encoded(runtimeEventLine("event",
+    encodeRuntimeEvent({ type: "live-batch", batch: { id: conversation, revision: 2 + batches, updates: [] } })).slice(0, -1)), { n: ++batches })
   const gatewayCalls: string[] = []
   const gatewayIds: string[] = []
   const direct: Operation[] = []
@@ -3223,7 +3230,8 @@ async function peerRoutes(kind: "lan" | "tailnet", copies?: CloudCopies) {
   }
   const listings = () => events.filter((event) => event.type === "live-listed").map((event) =>
     decodeRuntimeEvent<Extract<HostEvent, { type: "live-listed" }>>(event.payload).summaries)
-  return { router, account, first, second, control, read, connect, listings, checks, missing, ownerCalls, answers, gatewayCalls, gatewayIds, direct, proof, refused,
+  return { router, account, first, second, control, read, connect, listings, checks, missing, ownerCalls, answers, batch, events, gatewayCalls, gatewayIds, direct, proof, refused,
+    other: laptop && { conversation: other.conversation, batch: () => batch(laptop, other.conversation) },
     relocate: () => notify?.({ seq: 2, event: { type: "sessions-listed", sessions: [{ ...first, generation: 2 }] } }),
     hear: (seq: number, messages: WaitingMessage[]) => notify?.({ seq, event: { type: "messages-waiting", session: first.session, messages } }),
     link: () => notify?.("linked"), remove: () => routed?.removed(runtimeId), change: () => notify?.("account-changed"), drop: () => socket.emit("close"),
@@ -3300,6 +3308,91 @@ test("an answer held while the link was down fails with its loss when the host s
   void peer.dispose()
   await assert.rejects(sent, RuntimeDisconnectedError)
   assert.deepEqual(peer.answers, [])
+})
+
+/** What the host told its windows of the answers it's sending (`held-answers`). */
+function heldTold(events: Array<{ type: string; payload: string }>) {
+  return events.filter((event) => event.type === "held-answers").map((event) =>
+    decodeRuntimeEvent<Extract<HostEvent, { type: "held-answers" }>>(event.payload))
+}
+
+test("a held answer goes again only when its own device may be back, never at another device's events", async (t) => {
+  const peer = await peerRoutes("lan", undefined, "elsewhere")
+  peer.control.online = true
+  await peer.read(peer.other!.conversation)
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  // The owner takes the answer and its link drops with the reply on its way: it's held until the owner is heard again.
+  peer.control.loseReply = true
+  const sent = peer.router.route("mako:live-permission", [peer.first.conversation, "approval", { kind: "choice", optionId: "allow" }])
+  await soon("tried", () => peer.gatewayCalls.includes("host.live-permission"))
+  await outlastRepeats(t)
+  const tries = peer.gatewayCalls.filter((op) => op === "host.live-permission").length
+  // The other device streams on: twenty of its events reach this Mac.
+  const heard = peer.events.filter((event) => event.type === "live-batch").length
+  for (let n = 0; n < 20; n++) peer.other!.batch()
+  await soon("the other device's events", () => peer.events.filter((event) => event.type === "live-batch").length >= heard + 20)
+  await outlastRepeats(t)
+  assert.equal(peer.gatewayCalls.filter((op) => op === "host.live-permission").length, tries, "another device's events send nothing again")
+  // The owner's own events say it's there: the answer goes once more, and its first reply is the answer.
+  peer.control.online = true
+  peer.batch()
+  assert.ok((await sent).handled)
+  assert.equal(peer.gatewayCalls.filter((op) => op === "host.live-permission").length, tries + 1)
+  assert.deepEqual(peer.answers, ["approval"])
+})
+
+test("the host tells every window which answers it's sending, and how a held one ended", async (t) => {
+  const peer = await peerRoutes("lan")
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  peer.control.linkDown = true
+  const answer = { conversationId: peer.first.conversation, requestId: "approval" }
+  const sent = peer.router.route("mako:live-permission", [answer.conversationId, answer.requestId, { kind: "choice", optionId: "allow" }])
+  await soon("tried", () => peer.gatewayCalls.length > 0)
+  assert.deepEqual(heldTold(peer.events).at(-1), { type: "held-answers", held: [answer] }, "said as on its way at once")
+  await outlastRepeats(t)
+  assert.deepEqual(peer.router.heldAnswers(), [answer], "a window that comes back reads it")
+  peer.control.online = true
+  peer.control.linkDown = false
+  peer.link()
+  assert.ok((await sent).handled)
+  assert.deepEqual(heldTold(peer.events).at(-1), { type: "held-answers", held: [], ended: { ...answer, outcome: "taken" } })
+  assert.deepEqual(peer.router.heldAnswers(), [])
+})
+
+test("a held answer the person takes back is never sent again, and the card hears so", async (t) => {
+  const peer = await peerRoutes("lan")
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  peer.control.linkDown = true
+  const answer = { conversationId: peer.first.conversation, requestId: "approval" }
+  const sent = peer.router.route("mako:live-permission", [answer.conversationId, answer.requestId, { kind: "choice", optionId: "allow" }])
+  sent.catch(() => undefined)
+  await soon("tried", () => peer.gatewayCalls.length > 0)
+  await outlastRepeats(t)
+  const tries = peer.gatewayCalls.length
+  assert.deepEqual(peer.router.heldAnswers(answer), [])
+  await assert.rejects(sent, /took your answer back/)
+  peer.control.online = true
+  peer.control.linkDown = false
+  peer.link()
+  await soon("back", () => true)
+  assert.equal(peer.gatewayCalls.length, tries, "nothing goes once it's taken back")
+  assert.deepEqual(peer.answers, [])
+  assert.partialDeepStrictEqual(heldTold(peer.events).at(-1), { held: [], ended: { ...answer, outcome: "cancelled" } })
+})
+
+test("an answer held for a Thread the account no longer lists here is let go, and the card hears why", async (t) => {
+  const peer = await peerRoutes("lan")
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  peer.control.linkDown = true
+  const answer = { conversationId: peer.first.conversation, requestId: "approval" }
+  const sent = peer.router.route("mako:live-permission", [answer.conversationId, answer.requestId, { kind: "choice", optionId: "allow" }])
+  sent.catch(() => undefined)
+  await soon("tried", () => peer.gatewayCalls.length > 0)
+  await outlastRepeats(t)
+  t.mock.timers.reset()
+  peer.unlist()
+  await assert.rejects(sent, /no longer listed/)
+  assert.partialDeepStrictEqual(heldTold(peer.events).at(-1), { held: [], ended: { ...answer, outcome: "dropped" } })
 })
 
 test("an answer to a device the cloud found off is refused as any change there is, never held", async () => {
