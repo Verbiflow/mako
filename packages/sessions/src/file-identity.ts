@@ -12,8 +12,10 @@ export interface FileIdentity {
   id: string
   bytes: number
   /**
-   * Its modification time in nanoseconds: a rewrite in place at the same size moves only this, where the file system's
-   * clock is finer than the time between the two writes (FAT keeps 2 s, HFS+ 1 s, exFAT 10 ms).
+   * Its modification time in nanoseconds: a rewrite in place at the same size moves only this, when the two writes are
+   * further apart than the tick files are stamped from. That's the file system's on FAT (2 s), HFS+ (1 s) and exFAT
+   * (10 ms), and the kernel's elsewhere, however fine the time it stores: about 15.6 ms on Windows, 1 to 10 ms on Linux
+   * before 6.13.
    */
   written: string
 }

@@ -174,20 +174,24 @@ on macOS, where the folder's watch hears none until the file closes, inotify on 
 on Windows. Nothing looks at the files between writes. Its row, capture and push keep the pace, as for a Session nobody
 reads. The watch stays on the file that's there: a file replaced, gone or back is watched again when its watch or the
 root's hears it and at the 15 s active look. A file whose watch couldn't be made (out of file handles, inotify's watches
-used up) has no watch to hear it: the root's renames and each 15 s look try again, and its run is told only when the
-file moved since the last look (its size or modification time) or once the watch is made. The refusal is logged once,
-not at each look. A file is also looked at once after its watch is made, as macOS registers it only when the event loop
-next waits: a file replaced before that left the watch on one nobody writes, and a write before that, even one at the
-same size, went unheard. Those two looks are the only places a file's size and modification time stand in for a watch,
-and a rewrite at the same size within the file system's clock (2 s on FAT, 1 s on HFS+, 10 ms on exFAT; NTFS, APFS and
-ext4 keep nanoseconds) moves neither. Its change time is as coarse and an in-place rewrite keeps its inode, so neither
-would close it; the run reads that write at its next one. A run watches only the files its entries are written to
-(`entryPaths`): Codex's state database, where every Codex thread's name is kept, changes about ten times a turn, and
-each change told every watched Codex run to read its tail. A harness that keeps every session's entries in one database
-(OpenCode, Devin CLI, Cursor's desktop store and its SDK index) can't be narrowed that way: each of its runs is still
-told at every session's write there. `packages/sessions/test/held-writes.mjs` feeds the catalog the sequences a Windows
-watch and a macOS watch report, `packages/sessions/test/write-watches.mjs` drives the watch through replaced, missing
-and failed files, and `scripts/test-followed-run-writes.ts` drives a run's watch end to end.
+used up) has no watch to hear it: the root's renames, each 15 s look and another run's watch of it try again. Its runs
+are told once the watch is made, or when the file moved (its size or modification time) since they were last told: a
+refusal goes on from that telling, so a write is never taken as told by a look that didn't tell it. A watch that fails
+is made again and its runs told once, for a write it may have missed before it failed. The refusal is logged once, and
+again only after a watch was made. A file is also looked at once after its watch is made, as macOS registers it only
+when the event loop next waits: a file replaced before that left the watch on one nobody writes, and a write before
+that, even one at the same size, went unheard. Those looks are the only places a file's size and modification time stand
+in for a watch, and a rewrite at the same size within one tick of the clock the system stamps files with moves neither.
+That tick is the file system's on FAT (2 s), HFS+ (1 s) and exFAT (10 ms), and the kernel's elsewhere: about 15.6 ms on
+Windows, 1 to 10 ms on Linux before 6.13, about a microsecond on APFS. Its change time comes from the same clock and an
+in-place rewrite keeps its inode, so neither would close it; the run reads that write at its next one. A run watches
+only the files its entries are written to (`entryPaths`): Codex's state database, where every Codex thread's name is
+kept, changes about ten times a turn, and each change told every watched Codex run to read its tail. A harness that
+keeps every session's entries in one database (OpenCode, Devin CLI, Cursor's desktop store and its SDK index) can't be
+narrowed that way: each of its runs is still told at every session's write there.
+`packages/sessions/test/held-writes.mjs` feeds the catalog the sequences a Windows watch and a macOS watch report,
+`packages/sessions/test/write-watches.mjs` drives the watch through replaced, missing and failed files, and
+`scripts/test-followed-run-writes.ts` drives a run's watch end to end.
 
 ## Joining an account from Windows
 
