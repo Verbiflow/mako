@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { createHash, randomUUID } from "node:crypto"
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs"
+import { chmodSync, closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, statSync, writeSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -814,6 +814,86 @@ test("a copy an older build saved with no listed revision is given its own when 
   assert.equal(listedOf()?.listed, null)
   new PeerReadingStore(path).close()
   assert.equal(listedOf()?.listed, listedOf()?.revision)
+})
+
+test("a copy whose listed revision isn't its own keeps it when the store opens again", t => {
+  const path = folder(t)
+  const older = { ...listed(), online: false }
+  const updated = { ...listed(), online: false }
+  const store = new PeerReadingStore(path)
+  for (const row of [older, updated])
+    store.save(readingId(row), row, peerSnapshot(row, new LiveHistoryReader().capture(snapshot(row)))!, Date.now())
+  store.close()
+  const db = new DatabaseSync(join(path, "peer-reading.db"))
+  cleanup(t).defer(() => db.close())
+  // One an older build saved with none, and one saved while a repair kept the owner's revision apart from its own.
+  db.prepare("UPDATE copies SET listed=NULL WHERE id=?").run(readingId(older))
+  db.prepare("UPDATE copies SET listed='what the owner said before' WHERE id=?").run(readingId(updated))
+  new PeerReadingStore(path).close()
+  const listedOf = (row: PeerReadingRow) => db.prepare("SELECT listed, revision FROM copies WHERE id=?").get(readingId(row))
+  assert.equal(listedOf(older)?.listed, listedOf(older)?.revision)
+  assert.equal(listedOf(updated)?.listed, "what the owner said before")
+})
+
+/**
+ * A store holding `row`'s copy and, if `unlisted`, one an older build saved with no listed revision, then `others`
+ * copies' rows on pages of their own after them, as `file`.
+ */
+function olderCopies(t: TestContext, { unlisted = true, others = 0 } = {}) {
+  const path = folder(t)
+  const row = { ...listed(), online: false }
+  const older = { ...listed(), online: false }
+  const store = new PeerReadingStore(path)
+  for (const each of [row, older])
+    store.save(readingId(each), each, peerSnapshot(each, new LiveHistoryReader().capture(snapshot(each)))!, Date.now())
+  store.close()
+  const db = new DatabaseSync(join(path, "peer-reading.db"))
+  if (unlisted) db.prepare("UPDATE copies SET listed=NULL WHERE id=?").run(readingId(older))
+  const other = db.prepare(`INSERT INTO copies (id,account,device,activity,stamp,at,total,bytes,pages,first,blocks,base,revision,epoch,version,complete,listed)
+    VALUES (?,'account','other',1,'stamp',1,1,1,1,'first',0,0,?,NULL,1,1,?)`)
+  for (let index = 0; index < others; index++) other.run(`other ${index}`, `revision ${index}`, `revision ${index}`)
+  db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+  db.close()
+  return { path, file: join(path, "peer-reading.db"), row }
+}
+
+/** Opens the store in `path`, saying what it logged of the copies an older build saved. */
+function openLogged(t: TestContext, path: string) {
+  const logged: HostLogFields[] = []
+  const stop = followHostLog(line => {
+    if (line.message.includes("older build")) logged.push(line.fields ?? {})
+  })
+  try {
+    const store = new PeerReadingStore(path)
+    cleanup(t).defer(() => store.close())
+    return { store, logged }
+  } finally { stop() }
+}
+
+test("a store this desktop can't write to still opens its copies, and lists an older build's once it can", t => {
+  const { path, file, row } = olderCopies(t)
+  chmodSync(file, 0o444)
+  const { store, logged } = openLogged(t, path)
+  assert.equal(store.head(readingId(row))?.listed, store.head(readingId(row))?.revision, "a copy with its own revision opens")
+  assert.deepEqual(logged.map(fields => fields.outcome), ["deferred"])
+  // SQLite made its journal files as the store's own: writable again, all three are.
+  for (const each of [file, `${file}-wal`, `${file}-shm`]) if (existsSync(each)) chmodSync(each, 0o644)
+  new PeerReadingStore(path).close()
+  const db = new DatabaseSync(file, { readOnly: true })
+  cleanup(t).defer(() => db.close())
+  assert.equal(db.prepare("SELECT count(*) AS n FROM copies WHERE listed IS NULL").get()?.n, 0)
+})
+
+test("a store with a damaged page still opens, and reads the copies it can", t => {
+  // The last page holds only other copies' rows. None is unlisted, so finding that reads no copy.
+  const { path, file, row } = olderCopies(t, { unlisted: false, others: 300 })
+  const size = statSync(file).size
+  const fd = openSync(file, "r+")
+  try { writeSync(fd, Buffer.alloc(4096, 0xab), 0, 4096, size - 4096) }
+  finally { closeSync(fd) }
+  const { store, logged } = openLogged(t, path)
+  assert.deepEqual(logged, [])
+  assert.equal(store.head(readingId(row))?.listed, store.head(readingId(row))?.revision, "a copy with its own revision opens")
 })
 
 for (const lock of ["old reader", "writer"]) test(`a blocked retirement survives a restart with a pinned ${lock}`, async t => {

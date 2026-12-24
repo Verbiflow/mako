@@ -9,6 +9,7 @@ import { z } from "zod"
 import { PageOutputMime as Mime } from "../contracts/live-history.js"
 import { INLINE_OUTPUT_BYTES } from "../contracts/git-workspace-search.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
+import { hostWarn } from "../base/host-log.js"
 import type { CopyPage } from "@mako/sessions/copy-reader"
 import { EntrySchema } from "@mako/sessions/entries"
 import { PAGE_ITEMS } from "../contracts/history-pages.js"
@@ -65,6 +66,9 @@ export const ReadingBusy = z.lazy(() => z.union([
   z.instanceof(PinnedLog),
   z.object({ code: z.literal("ERR_SQLITE_ERROR"), errcode: z.int().refine(code => (code & 255) === 5) }),
 ]))
+
+/** What SQLite refuses with, whatever the reason: busy, read-only, full or damaged. */
+const StoreFailure = z.lazy(() => z.object({ code: z.literal("ERR_SQLITE_ERROR"), errcode: z.int() }))
 
 const Stored = z.lazy(() => z.object({ body: z.string(), tail: z.number() }).optional())
 const Entries = z.lazy(() => z.array(EntrySchema).max(PAGE_ITEMS))
@@ -255,16 +259,32 @@ export class PeerReadingStore {
     }
     if (!this.#db.prepare("SELECT 1 FROM pragma_table_info('copies') WHERE name='listed'").get())
       this.#write(() => this.#db.exec("ALTER TABLE copies ADD COLUMN listed TEXT"))
-    // A copy saved before the owner's revision was kept apart from this desktop's repairs, here or by an older build
-    // after a rollback: outside a repair the two were one, and a copy saved during one will not match, so its outputs
-    // wait for the owner as they did. Looked for on every open, since an older build saves copies without it. Another
-    // connection holding the file leaves it to the next open: meanwhile such a copy counts only by its own revision.
-    if (this.#db.prepare("SELECT 1 FROM copies WHERE listed IS NULL LIMIT 1").get()) {
-      try { this.#write(() => this.#db.exec("UPDATE copies SET listed=revision WHERE listed IS NULL")) }
-      catch (error) { if (!ReadingBusy.safeParse(error).success) throw error }
-    }
+    this.#listOlderCopies()
     this.#db.exec(`CREATE TEMP VIEW readable AS SELECT * FROM copies
       WHERE retired=0 AND NOT EXISTS (SELECT 1 FROM access.pending p WHERE p.id=copies.id)`)
+  }
+
+  /**
+   * Gives a copy saved before the owner's revision was kept apart from this desktop's repairs, here or by an older build
+   * after a rollback, its own revision as the owner's: outside a repair the two were one, and a copy saved during one
+   * will not match, so its outputs wait for the owner as they did. Looked for on every open, since an older build saves
+   * copies without it, through an index of only those copies (`unlisted`, which every build keeps up), so an open reads
+   * none of the others. What keeps it from finishing (another connection holding the file, a file it can't write to,
+   * a full disk, a damaged page) is logged and left to the next open: meanwhile such a copy counts only by its own
+   * revision (`copyListed`), and every other copy opens as it would.
+   */
+  #listOlderCopies(): void {
+    try {
+      if (!this.#db.prepare("SELECT 1 FROM sqlite_master WHERE type='index' AND name='unlisted'").get())
+        this.#write(() => this.#db.exec("CREATE INDEX unlisted ON copies(id) WHERE listed IS NULL"))
+      if (this.#db.prepare("SELECT 1 FROM copies INDEXED BY unlisted WHERE listed IS NULL LIMIT 1").get())
+        this.#write(() => this.#db.exec("UPDATE copies SET listed=revision WHERE listed IS NULL"))
+    } catch (error) {
+      const failed = StoreFailure.safeParse(error)
+      if (!failed.success) throw error
+      hostWarn("peer-reading", "copies an older build saved keep their own revision until the reading store can be written", {
+        stage: "open", outcome: "deferred", code: failed.data.errcode })
+    }
   }
 
   /** Keep the newest passive references without displacing explicit opens. Charge one body per

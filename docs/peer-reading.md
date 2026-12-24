@@ -851,7 +851,11 @@ Once the listing says the conversation changed, they wait for the owner again. E
 owner's revision as one short digest beside its own. An older build saves copies without that
 digest, so after a rollback and an upgrade a copy can hold none, or a past one. One with none takes
 its own revision as the owner's each time the desktop opens its copies, which is what it was outside
-a repair. A past one can't be told from the owner's: a copy current by its own revision still counts,
+a repair. An index of only such copies, which any build keeps up, finds them without reading the
+others, so a large or damaged store opens as fast as it did. If the store can't be written to (another
+connection holds it, the file is read-only, the disk is full or a page is damaged), the desktop logs
+it and opens its copies anyway, leaving those to the next open; meanwhile one counts only by its own
+revision. A past one can't be told from the owner's: a copy current by its own revision still counts,
 so its files open as before, but a repair while its owner is off withholds them until the owner
 reads it again.
 
