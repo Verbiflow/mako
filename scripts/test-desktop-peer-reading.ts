@@ -6,7 +6,7 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { test, type TestContext } from "node:test"
-import { LINK_VERSION, Payload, PROTOCOL_VERSION, problem } from "@mako/protocol"
+import { LINK_VERSION, Payload, PROTOCOL_VERSION, problem, type Subscription } from "@mako/protocol"
 import { createFakeGateway } from "@mako/protocol/fake-gateway"
 import type { AccountListHeard } from "@mako/protocol/account-sessions"
 import type { WaitingMessage } from "@mako/protocol/waiting"
@@ -31,7 +31,6 @@ import { ConversationMedia, NOT_THIS_CONVERSATIONS, TurnMedia } from "@mako/host
 import { mergedBase } from "@mako/host/conversations/stream-merging"
 import { turnMedia } from "@mako/sessions/turn-media"
 import { LiveAssets } from "@mako/host/conversations/live-assets"
-import { DesktopPeerReading } from "@mako/host/conversations/desktop-peer-reading"
 import { imageReference, retainedPreview, toolImageMime } from "@mako/host/conversations/tool-images"
 import { assetDigest } from "@mako/host/contracts/retained-image"
 import { reduceLiveUpdates } from "@mako/sessions/live-content"
@@ -189,6 +188,8 @@ async function pair(t: TestContext, count = 1, options: {
   const reader = new LiveHistoryReader()
   const prompts: unknown[][] = []
   const watched = new Set<string>()
+  /** The streams this desktop follows now, by name, for a test to end one as a dropped link would. */
+  const follows = new Map<string, Subscription>()
   const account = (local: string): CloudAccount => ({
     token: async () => undefined, gateway: () => new URL("https://example.com"), id: async () => state.enrolled ? state.account : undefined,
     accountId: () => state.enrolled ? state.account : undefined, sessionEnrollment: () => state.enrolled ? local : undefined,
@@ -209,7 +210,11 @@ async function pair(t: TestContext, count = 1, options: {
         if (options.unpublished && !operation.passive && operation.op === "host.live-read") await state.beforeReply()
         state.bytes += Buffer.byteLength(JSON.stringify(response))
         return response
-      }, subscribe: (request) => client.subscribe(request),
+      }, subscribe: (request) => {
+        const subscription = client.subscribe(request)
+        follows.set(request.stream, subscription)
+        return subscription
+      },
       watch: (request) => client.watch(request), ssh: (request) => client.ssh(request), close() {}, wake() {}, probe() {},
     }),
     devices: async () => {
@@ -511,7 +516,7 @@ async function pair(t: TestContext, count = 1, options: {
     finally { db.close() }
   }
   const filled = (total = count + 2) => t.waitFor(() => assert.equal(saved().length, total), { timeout: 5000 + total * 350 })
-  return { account, snapshot, home, reader, nested, third, parents, treePublication, published, prompts, queued, eventsFor, owned, page, output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, operations, events, bridge, now, notice, change, get router() { return router },
+  return { account, snapshot, home, reader, nested, third, parents, treePublication, published, prompts, queued, eventsFor, owned, page, output, root, windows, state, row, sibling, mac, agents, hidden, publish, calls, ids, saved, filled, watched, follows, operations, events, bridge, now, notice, change, get router() { return router },
     batch: (epoch?: string, compact = false) => {
       const batch = { id: parent, epoch, revision: state.revision, updates: [] }
       const line = compact
@@ -535,6 +540,12 @@ async function pair(t: TestContext, count = 1, options: {
       beforeLaunch?.()
       router = await launch(windows)
       await t.waitFor(() => assert.ok(router.has(ready ?? (catalog.has("listed-parent") ? row.conversation : sibling.conversation))))
+    },
+    /** The owner goes off, as a computer put to sleep: its host gone and the account saying so, with this desktop running on. */
+    asleep: () => {
+      owner.close()
+      state.quiet = true
+      change({ type: "device-quiet", deviceId: mac, since: new Date().toISOString(), why: "sleep" })
     },
     online: async (listed = true) => {
       owner = await serve()
@@ -858,6 +869,21 @@ test("desktop tool images survive an old journal and an offline restart without 
  * desktop's bookkeeping did.
  */
 async function offlineAfterRepair(t: TestContext, repair?: (d: Awaited<ReturnType<typeof pair>>, id: string) => Promise<void>) {
+  const { d, id, path, expected } = await toolImageRead(t)
+  await d.offline()
+  /** The images the saved history page shows. */
+  const shown = async () => {
+    const page = await d.bridge.liveSnapshot(id)
+    return page?.base?.entries.flatMap(entry => entry.type === "tool" ? entry.attachments ?? [] : []).map(attachment => attachment.source)
+  }
+  const image = [{ kind: "file", path: imageReference(path) }]
+  assert.deepEqual(await shown(), image)
+  await (repair ? repair(d, id) : repaired(t, d))
+  return { d, id, path, expected, shown, image }
+}
+
+/** A desktop that read an owner's tool image while the owner was on. */
+async function toolImageRead(t: TestContext) {
   const jpeg = await sharp({ create: { width: 64, height: 64, channels: 3, background: "#3c5a7d" } }).jpeg().toBuffer()
   let path = ""
   const d = await pair(t, 1, { publishOutputs: async (_, row, root, blocks) => {
@@ -872,16 +898,7 @@ async function offlineAfterRepair(t: TestContext, repair?: (d: Awaited<ReturnTyp
   const expected = "data:image/jpeg;base64," + jpeg.toString("base64")
   await d.filled()
   assert.equal((await d.bridge.readLiveFile(id, path, "preview")).previewUrl, expected)
-  await d.offline()
-  /** The images the saved history page shows. */
-  const shown = async () => {
-    const page = await d.bridge.liveSnapshot(id)
-    return page?.base?.entries.flatMap(entry => entry.type === "tool" ? entry.attachments ?? [] : []).map(attachment => attachment.source)
-  }
-  const image = [{ kind: "file", path: imageReference(path) }]
-  assert.deepEqual(await shown(), image)
-  await (repair ? repair(d, id) : repaired(t, d))
-  return { d, id, path, expected, shown, image }
+  return { d, id, path, expected }
 }
 
 /** Reads the account's list again whole, as after it skipped a number, and returns once the repair is over. */
@@ -899,36 +916,30 @@ test("an owner that's off still opens its saved tool image after the listing is 
   assert.equal((await d.bridge.readLiveFile(id, imageReference(path), "preview")).previewUrl, expected)
 })
 
-/** The reading the host keeps, latest first, for a test to mark one conversation as its stream's reread does (`#reread`). */
-function keptReading(t: TestContext): () => DesktopPeerReading {
-  const update = DesktopPeerReading.prototype.update
-  t.after(() => { DesktopPeerReading.prototype.update = update })
-  const readings = new Set<DesktopPeerReading>()
-  DesktopPeerReading.prototype.update = function (...args) {
-    readings.add(this)
-    return update.apply(this, args)
-  }
-  return () => [...readings].at(-1)!
+/**
+ * Ends this desktop's follow of `id`'s stream as a dropped link would, once the gateway has let go of what went by: taken
+ * up again, the stream says to read the conversation again, and the host does (`#reread`).
+ */
+async function rereadStream(t: TestContext, d: Awaited<ReturnType<typeof pair>>, id: string) {
+  const stream = `session:d-${d.mac}:${id}`
+  await t.waitFor(() => assert.ok(d.follows.has(stream)))
+  const from = d.events.length
+  d.follows.get(stream)!.close()
+  await t.waitFor(() => assert.ok(d.events.slice(from).some(event => event.type === "live-stream-gap" &&
+    decodeRuntimeEvent<Extract<HostEvent, { type: "live-stream-gap" }>>(event.payload).id === id)), { timeout: 10_000 })
 }
 
-test("an owner that's off still opens its saved tool image after its conversation's own stream was read again", async t => {
-  const reading = keptReading(t)
-  const { d, id, path, expected } = await offlineAfterRepair(t, async (_, id) => { reading().gap(id) })
-  assert.equal((await d.bridge.readLiveFile(id, imageReference(path), "preview")).previewUrl, expected)
-})
-
-test("a conversation this desktop read again while its owner slept is checked with the owner once it wakes", async t => {
-  const reading = keptReading(t)
-  const d = await pair(t, 1)
-  await d.filled()
-  const id = d.row.conversation
-  d.change({ type: "device-quiet", deviceId: d.mac, since: new Date().toISOString(), why: "sleep" })
+test("an owner that's off still opens its saved tool image after its conversation's own stream was read again, and has its copy checked once it wakes", async t => {
+  const { d, id, path, expected } = await toolImageRead(t)
+  d.asleep()
   await t.waitFor(() => assert.ok(d.router.summaries().find(row => row.session.id === id)?.quietSince))
   // Its stream was read again meanwhile: what this desktop holds may have missed something the owner said.
-  reading().gap(id)
+  await rereadStream(t, d, id)
+  // Only this desktop's bookkeeping changed, not what the owner said: what it answered before still opens.
+  assert.equal((await d.bridge.readLiveFile(id, imageReference(path), "preview")).previewUrl, expected)
   const from = d.calls.length
   // The owner waking is a change of the listing's own, which keeps that mark until the copy is checked.
-  d.change({ type: "device-quiet", deviceId: d.mac, since: null })
+  await d.online()
   await t.waitFor(() => assert.ok(d.calls.slice(from).some((channel, index) => channel === "mako:live-read" && d.ids[from + index] === id)), { timeout: 30_000 })
 })
 
@@ -955,6 +966,13 @@ test("an owner back after the listing was repaired while it was off has its copy
   await d.online()
   // The repair may have missed what the owner said: its copy is checked with it, as one newest read.
   await t.waitFor(() => assert.ok(reads(from) >= 1), { timeout: 10_000 })
+  // Past the next refresh (an injected clock), the owner sleeps and wakes again, which asks for its head: the copy it
+  // has now stands for what the owner said, so it isn't read again.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.now() + 11_000 })
+  d.change({ type: "device-quiet", deviceId: d.mac, since: new Date().toISOString(), why: "sleep" })
+  await t.waitFor(() => assert.ok(d.router.summaries().find(row => row.session.id === id)?.quietSince))
+  d.change({ type: "device-quiet", deviceId: d.mac, since: null })
+  await t.waitFor(() => assert.ok(!d.router.summaries().find(row => row.session.id === id)?.quietSince))
   await new Promise(resolve => setTimeout(resolve, 1_500))
   assert.equal(reads(from), 1)
 })
