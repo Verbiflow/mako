@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { randomUUID } from "node:crypto"
+import { createHash, randomUUID } from "node:crypto"
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -9,7 +9,7 @@ import type { Entry, RecordRef } from "@mako/sessions/entries"
 import { reduceLiveUpdates } from "@mako/sessions/live-content"
 import { withHostClient } from "@mako/host/base/host-client"
 import type { LiveBatch, LiveSnapshot } from "@mako/host/contracts/live-conversations"
-import { readHistoryParts } from "@mako/host/contracts/live-history"
+import { readHistoryParts, type LiveHistoryPage } from "@mako/host/contracts/live-history"
 import { PAGE_ITEMS } from "@mako/host/contracts/history-pages"
 import { LiveAssets } from "@mako/host/conversations/live-assets"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
@@ -40,15 +40,17 @@ const blocks: Entry[] = [
   { type: "text", id: "msg_1", text: "Done image.", stream: frames(200, 300) },
   // A long turn after it: the image's row is older than the newest page of blocks.
   { type: "user", requestId: "r2", text: "Keep going", stream: frames(300, 400) },
-  ...Array.from({ length: PAGE_ITEMS * 2 }, (_, n): Entry => ({ type: "text", id: `later_${n}`, text: `Step ${n}.` })),
+  ...Array.from({ length: PAGE_ITEMS * 2 }, (_, n): Entry => ({ type: "tool", id: `later_${n}`, name: "exec", status: "completed", input: `step ${n}`, output: "ok", stream: frames(400 + n * 10, 410 + n * 10) })),
 ]
-const covered = 3
+const covered = blocks.length
 const record: Entry[] = [
   { type: "user", id: "@0", text: "<environment_context>…</environment_context>\n\nLook at the image", record: { ranges: [[0, 90]] } },
   { type: "tool", id: "call_img", name: "view_image", status: "completed", input: "{\"path\":\"card/a.png\"}", attachments: [inline], record: { ranges: [[90, 180]] } },
   { type: "text", id: "@180", text: "Done image.", record: { ranges: [[180, 300]] } },
+  { type: "user", id: "@300", text: "Keep going", record: { ranges: [[300, 400]] } },
+  ...Array.from({ length: PAGE_ITEMS * 2 }, (_, n): Entry => ({ type: "tool", id: `later_${n}`, name: "exec", status: "completed", input: `step ${n}`, output: "ok", record: { ranges: [[400 + n * 10, 410 + n * 10]] } })),
 ]
-const page = (): ThreadPage => ({ ref: { harness, nativeId: "native-1", path, bytes: 300 }, entries: record, start: 0, total: record.length, hasEarlier: false, checkpoint: 1 })
+const page = (): ThreadPage => ({ ref: { harness, nativeId: "native-1", path, bytes: 4000 }, entries: record, start: 0, total: record.length, hasEarlier: false, checkpoint: 1 })
 const id = randomUUID()
 const journal = new LiveJournal(root, id)
 journal.commit({
@@ -65,13 +67,28 @@ const owner = new LiveConversations({
   history: async (at) => (at === path ? page() : null),
 })
 const reader = new LiveHistoryReader()
+/** An attachment as a desk loads it: its name and type, and its file or the hash of its inline bytes. */
+const shown = (attachment: AttachmentContent | undefined) => {
+  if (!attachment) return undefined
+  const { name, mimeType, source } = attachment
+  return { name, mimeType, ...source.kind === "inline" ? { inline: createHash("sha256").update(source.data).digest("hex") } : { source } }
+}
 const image = (entries: readonly Entry[] | undefined) => {
   const call = entries?.find((entry): entry is Extract<Entry, { type: "tool" }> => entry.type === "tool" && entry.id === "call_img")
-  return call?.attachments?.[0]
+  return shown(call?.attachments?.[0])
 }
-/** The record's copy of the image as `client` reads the conversation's newest page. */
-const read = (client: string) => withHostClient(client, async () => image((await readHistoryParts<LiveSnapshot>({ kind: "snapshot" },
-  (part) => reader.read(id, part, () => owner.windowSnapshot(id)))).base?.entries))
+/** The record's copy of the image as `client` reads the conversation: its newest page, then earlier ones back to the image. */
+const read = (client: string) => withHostClient(client, async () => {
+  const snapshot = () => owner.windowSnapshot(id)
+  const first = await readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, (part) => reader.read(id, part, snapshot))
+  let found = image(first.base?.entries)
+  for (let before = first.history?.before; !found && before;) {
+    const page = await readHistoryParts<LiveHistoryPage>({ kind: "earlier", token: first.history!.token, before }, (part) => reader.read(id, part, snapshot))
+    found = image(page.base?.entries)
+    before = page.history.before
+  }
+  return found
+})
 
 try {
   const merged = (await owner.refreshedSnapshot(id))!
@@ -82,16 +99,17 @@ try {
   // The same image, from a batch and from a read by the person's other device, ends with one source on both desks.
   const fromBatch = image(carried.entries)
   const fromRead = await read("gateway:desktop:other-device")
+  assert.ok(fromBatch && fromRead, "both hold the image")
   assert.deepEqual(fromBatch, fromRead, "a batch and a read carry the image the same way")
-  assert.deepEqual(fromBatch, retained, "as the file the stream retained")
-  assert.deepEqual(await read("app"), retained, "this computer's windows read the same file")
+  assert.deepEqual(fromBatch, shown(retained), "as the file the stream retained")
+  assert.deepEqual(await read("app"), shown(retained), "this computer's windows read the same file")
   assert.ok(!JSON.stringify(merged.base).includes(inline.source.kind === "inline" ? inline.source.data.slice(0, 64) : ""), "memory holds no base64 of it")
   console.log("PASS: a batch, another device's read and this computer's windows hold one retained file for a covered image")
 
   // A shared page's viewer reads no file here: it is shown the record's bytes, as before.
-  assert.deepEqual(await read("gateway:web:share-0123456789abcdef"), inline, "a shared page's viewer reads the image inline")
+  assert.deepEqual(await read("gateway:web:share-0123456789abcdef"), shown(inline), "a shared page's viewer reads the image inline")
   const { inlinedBase } = await import("@mako/host/conversations/stream-merging")
-  assert.deepEqual(image(inlinedBase(merged.base!, (row) => merged.blocks[row]).entries), inline, "so does its whole snapshot")
+  assert.deepEqual(image(inlinedBase(merged.base!, (row) => merged.blocks[row]).entries), shown(inline), "so does its whole snapshot")
   console.log("PASS: a shared page's viewer is shown the record's inline copy")
 
   // A watcher that drew the image from a batch, and never paged it, loads it: the merge says which row holds it.
