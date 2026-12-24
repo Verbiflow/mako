@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
-import { mkdir, mkdtemp, rename, rm } from "node:fs/promises"
+import { createHash } from "node:crypto"
+import { appendFileSync } from "node:fs"
+import { mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -11,8 +13,9 @@ import { OpenCodeProvider } from "../dist/providers/opencode.js"
 import { NativeStores } from "../dist/read-only-sqlite.js"
 
 /**
- * OpenCode, Devin's CLI and Cursor's desktop chats keep every session in one database, so a write by any session of
- * the harness changes the files every watched run of it watches (`watchWrites`). Each such write told every run, and
+ * OpenCode, Devin's CLI and Cursor's desktop chats keep every session in one database, and Cursor's SDK agents stream
+ * every run into one index, so a write by any session of the harness changes a file every watched run of it watches
+ * (`watchWrites`). Each such write told every run, and
  * each read its tail for nothing. A write to a shared store is now checked against the watched sessions' stamps, read
  * in one query (`statShared`), and told only to the runs whose session moved; a write to a watched session is always
  * told, whatever happened to the store or the catalog in between.
@@ -133,8 +136,39 @@ async function cursor(home) {
   return Object.assign(world, { name: "Cursor", file, id, provider: () => new CursorProvider(new NativeStores(false), home), write: (i) => say(i) })
 }
 
+/** Cursor's SDK agents: each keeps its blobs in its own store, and every agent's runs stream their events into index.db. */
+async function cursorSdk(home) {
+  const sdkRoot = join(home, ".mako", "cursor-sdk")
+  const id = (i) => `agent-${i}`
+  const store = (i) => join(sdkRoot, "agents", `agent-${createHash("sha256").update(id(i)).digest("hex")}`, "store.db")
+  for (let i = 0; i <= RUNS; i++) {
+    await mkdir(join(store(i), ".."), { recursive: true })
+    await writeFile(store(i), "")
+  }
+  const file = join(sdkRoot, "index.db")
+  const world = { db: new DatabaseSync(file) }
+  const db = { exec: (sql) => world.db.exec(sql), prepare: (sql) => world.db.prepare(sql) }
+  db.exec(`PRAGMA journal_mode=WAL;
+    CREATE TABLE agents (agent_id TEXT PRIMARY KEY, workspace_ref TEXT NOT NULL, status TEXT NOT NULL, latest_checkpoint_ref_json TEXT, name TEXT, metadata_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+    CREATE TABLE runs (run_id TEXT PRIMARY KEY, agent_id TEXT NOT NULL, turn_number INTEGER NOT NULL, status TEXT NOT NULL, model TEXT, model_params_json TEXT, start_checkpoint_ref_json TEXT, latest_checkpoint_ref_json TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+    CREATE TABLE run_events (run_id TEXT NOT NULL, seq INTEGER NOT NULL, offset TEXT NOT NULL, event_type TEXT NOT NULL, payload_json TEXT, payload_ref TEXT, idempotency_key TEXT, created_at TEXT NOT NULL, PRIMARY KEY (run_id, seq), UNIQUE(run_id, offset));`)
+  const at = "2026-12-24T10:00:00.000Z"
+  const seqs = new Map()
+  for (let i = 0; i <= RUNS; i++) {
+    db.prepare("INSERT INTO agents (agent_id, workspace_ref, status, created_at, updated_at) VALUES (?, ?, 'RUNNING', ?, ?)").run(id(i), home, at, at)
+    db.prepare("INSERT INTO runs (run_id, agent_id, turn_number, status, created_at, updated_at) VALUES (?, ?, 1, 'RUNNING', ?, ?)").run(`run-${i}`, id(i), at, at)
+  }
+  // As a run streams: an event, its agent's and run's rows untouched.
+  const write = (i) => {
+    const seq = (seqs.get(i) ?? 0) + 1
+    seqs.set(i, seq)
+    db.prepare("INSERT INTO run_events VALUES (?, ?, ?, 'run_stream_event', '{}', NULL, NULL, ?)").run(`run-${i}`, seq, `o${seq}`, new Date().toISOString())
+  }
+  return Object.assign(world, { name: "Cursor SDK", file, id, pathOf: store, provider: () => new CursorProvider(new NativeStores(false), home), write, own: (i) => appendFileSync(store(i), "x") })
+}
+
 const measured = []
-for (const make of [opencode, devin, cursor]) {
+for (const make of [opencode, devin, cursor, cursorSdk]) {
   const home = await mkdtemp(join(tmpdir(), "mako-shared-store-moves-"))
   const catalogs = []
   try {
@@ -145,7 +179,8 @@ for (const make of [opencode, devin, cursor]) {
       catalogs.push(catalog)
       await catalog.scan()
       catalog.startWatching()
-      const pathOf = (i) => catalog.list().find((ref) => ref.nativeId === world.id(i))?.path
+      // An SDK agent's run is watched by its store's path, listed or not.
+      const pathOf = world.pathOf ?? ((i) => catalog.list().find((ref) => ref.nativeId === world.id(i))?.path)
       for (let i = 0; i <= RUNS; i++) assert.ok(pathOf(i), `${world.name} lists session ${i}`)
       const watch = (i) => {
         const run = { told: [], stop: null }
@@ -190,6 +225,14 @@ for (const make of [opencode, devin, cursor]) {
     const after = told(runs)
     assert.deepEqual(after.filter((_, n) => n !== 2), before.filter((_, n) => n !== 2), `${world.name}: only the written session's run is told`)
     assert.ok(after[2] > before[2] && after[2] <= before[2] + 2, `${world.name}: the written session's run is told of it`)
+
+    // A write to a session's own store, beside the shared one, tells its run at once, and only it.
+    if (world.own) {
+      const others = told(runs).filter((_, n) => n !== 4)
+      await toldOf(runs[4], () => world.own(5), "a write to an SDK agent's own store")
+      await delay(300)
+      assert.deepEqual(told(runs).filter((_, n) => n !== 4), others, `${world.name}: a session's own store tells no other run`)
+    }
 
     // Never missed: each of a run's writes is told, one after another, and the last of a burst after it landed.
     for (let write = 0; write < 5; write++) await toldOf(runs[0], () => world.write(1), `write ${write} to a watched session`)
