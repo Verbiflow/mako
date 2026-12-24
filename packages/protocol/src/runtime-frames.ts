@@ -31,7 +31,7 @@ import { GRANTS_PUSH_LINK_VERSION, PROJECTLESS_BORROWER_LINK_VERSION, VersionRan
  * after them, unread (`wire.ts`).
  */
 /** A live form (`live-form.ts`) as a frame says it. */
-export const LiveFormSchema = z.union([z.literal(1), z.literal(2)]) satisfies z.ZodType<LiveForm>
+export const LiveFormSchema = z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]) satisfies z.ZodType<LiveForm>
 
 export const RuntimeFrameEnvelopeSchema = z.lazy(() => z.discriminatedUnion("type", [
   z

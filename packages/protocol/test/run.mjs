@@ -93,8 +93,13 @@ import {
   followAgainInMs,
   readStreamNotice,
   streamNoticeText,
+  BASE_PATCH_LIVE_FORM,
+  BASE_PATCH_LIVE_VERSION,
   COMPACT_LIVE_FORM,
   COMPACT_LIVE_VERSION,
+  LIVE_FORM,
+  ROSTER_LIVE_FORM,
+  linkLiveForm,
   PASSING_THREAD_VERSION,
   WHOLE_LIVE_FORM,
   clientEndpointPath,
@@ -121,7 +126,7 @@ describe("versions", () => {
   })
   test("envelopes stay at version 1 on every link version, so a runtime from before link version 2 reads every operation", () => {
     assert.equal(PROTOCOL_VERSION, 1)
-    assert.equal(SUPPORTED_VERSIONS.max, 44)
+    assert.equal(SUPPORTED_VERSIONS.max, 45)
     const operation = { v: 1, id: crypto.randomUUID(), op: "thread.send", target: { kind: "thread", threadId: "th-1" }, input: Payload.of({}), correlationId: crypto.randomUUID(), actor: { kind: "client", client: "desktop", deviceId: "d-1" }, attempt: 1 }
     assert.equal(decodeOperation(encodeOperation(operation)).v, 1)
   })
@@ -1118,12 +1123,37 @@ describe("the live form", () => {
     await gateway.close()
   })
 
+  test("a live update with its roster or page as what changed goes only on a link that carries forms 3 and 4", async () => {
+    const gateway = createFakeGateway()
+    const sent = []
+    const tap = (link) => ({ ...link, send: (frame) => { sent.push(frame); link.send(frame) } })
+    const newer = await serveRuntime(tap(await gateway.connectRuntime()), { runtimeId: "d-new", build: "test", handle: async (operation) => answer(operation, null) })
+    const older = await serveRuntime(tap(await gateway.connectRuntime()), { runtimeId: "d-old", build: "test", versions: { min: 1, max: BASE_PATCH_LIVE_VERSION - 1 }, handle: async (operation) => answer(operation, null) })
+    assert.equal(newer.live("c-1", Payload.of({}), { n: 1, form: BASE_PATCH_LIVE_FORM }), true)
+    assert.equal(older.live("c-1", Payload.of({}), { n: 1, form: BASE_PATCH_LIVE_FORM }), false, "a gateway before them would refuse the frame")
+    assert.equal(older.live("c-1", Payload.of({}), { n: 2, form: ROSTER_LIVE_FORM }), false)
+    assert.equal(older.live("c-1", Payload.of({}), { n: 3, form: COMPACT_LIVE_FORM }), true)
+    assert.deepEqual(sent.filter((frame) => frame.type === "live").map(({ n, form }) => [n, form]), [[1, BASE_PATCH_LIVE_FORM], [3, COMPACT_LIVE_FORM]])
+    newer.close()
+    older.close()
+    await gateway.close()
+  })
+
+  test("a runtime is told the form its readers read only as far as its link carries: 2 at most before link version 45", () => {
+    assert.equal(BASE_PATCH_LIVE_VERSION, 45)
+    assert.deepEqual([1, 2, 3, 4].map((form) => linkLiveForm(form, BASE_PATCH_LIVE_VERSION - 1)), [1, 2, 2, 2])
+    assert.deepEqual([1, 2, 3, 4].map((form) => linkLiveForm(form, BASE_PATCH_LIVE_VERSION)), [1, 2, 3, 4])
+  })
+
   test("a client says the form it reads on its connection's route; a gateway reads one it doesn't know as the newest it does, and none as form 1", () => {
     assert.equal(clientEndpointPath({ kind: "runtime", runtimeId: "d 1" }, COMPACT_LIVE_FORM), "/v1/runtimes/d%201/clients?live=2")
     assert.equal(clientEndpointPath({ kind: "thread", threadId: "th-1" }), "/v1/threads/th-1/connect")
     assert.equal(clientEndpointPath({ kind: "account", accountId: "a-1" }, COMPACT_LIVE_FORM), "/v1/accounts/a-1/connect?live=2")
     const declared = (search) => declaredLiveForm(new URL(`wss://gateway.test/v1/threads/th-1/connect${search}`))
-    assert.deepEqual(["?live=2", "?live=9", "", "?live=1", "?live=two"].map(declared), [COMPACT_LIVE_FORM, COMPACT_LIVE_FORM, WHOLE_LIVE_FORM, WHOLE_LIVE_FORM, WHOLE_LIVE_FORM])
+    assert.deepEqual(["?live=2", "?live=3", "?live=4", "?live=9", "", "?live=1", "?live=0", "?live=two"].map(declared),
+      [COMPACT_LIVE_FORM, ROSTER_LIVE_FORM, BASE_PATCH_LIVE_FORM, BASE_PATCH_LIVE_FORM, WHOLE_LIVE_FORM, WHOLE_LIVE_FORM, WHOLE_LIVE_FORM, WHOLE_LIVE_FORM])
+    assert.equal(clientEndpointPath({ kind: "runtime", runtimeId: "d-1" }, LIVE_FORM), "/v1/runtimes/d-1/clients?live=4", "this build says page patches")
+    assert.deepEqual(readersForm([BASE_PATCH_LIVE_FORM, COMPACT_LIVE_FORM, ROSTER_LIVE_FORM]), { form: COMPACT_LIVE_FORM, readers: 3, whole: 0 })
     assert.deepEqual(readersForm([COMPACT_LIVE_FORM, WHOLE_LIVE_FORM, COMPACT_LIVE_FORM]), { form: WHOLE_LIVE_FORM, readers: 3, whole: 1 })
     assert.deepEqual(readersForm([]), { form: WHOLE_LIVE_FORM, readers: 0, whole: 0 }, "a reader who comes later may read no other")
   })

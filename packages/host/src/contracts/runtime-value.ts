@@ -1,5 +1,5 @@
 import type { Json } from "@mako/protocol"
-import { BASE_PATCH_LIVE_FORM, COMPACT_LIVE_FORM, ROSTER_LIVE_FORM, WHOLE_LIVE_FORM, readsLiveForm, type LiveForm, type WindowLiveForm } from "@mako/protocol/live-form"
+import { BASE_PATCH_LIVE_FORM, COMPACT_LIVE_FORM, ROSTER_LIVE_FORM, WHOLE_LIVE_FORM, readsLiveForm, type LiveForm } from "@mako/protocol/live-form"
 import type { HostEvent } from "./host-events-boot.js"
 
 /**
@@ -56,14 +56,14 @@ export interface RuntimeEvent extends RuntimeEventRouting {
    * The live form `payload` is in, when above 1: a batch heard so from another device, which this host has in no other.
    * A reader of an older form is told to read the conversation again in its place.
    */
-  form?: WindowLiveForm
+  form?: LiveForm
 }
 
 /**
  * What a reader of live form `reads` is sent of `event`: its payload in the newest form the reader reads, or undefined
  * when it has none the reader reads, where the notice that its conversation changed goes instead (`historyChangedNotice`).
  */
-export function payloadFor(event: RuntimeEvent, reads: WindowLiveForm): string | undefined {
+export function payloadFor(event: RuntimeEvent, reads: LiveForm): string | undefined {
   if (event.patched !== undefined && reads >= BASE_PATCH_LIVE_FORM) return event.patched
   if (event.rostered !== undefined && reads >= ROSTER_LIVE_FORM) return event.rostered
   if (event.compact !== undefined && reads >= COMPACT_LIVE_FORM) return event.compact

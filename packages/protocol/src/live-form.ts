@@ -1,40 +1,48 @@
 /**
  * How a conversation's live updates are written on their way to a reader. Each reader says the newest form it reads,
- * and a runtime writes an update in a newer form than the oldest one its readers read only where the gateway said every
- * one of them reads it:
+ * and a runtime writes an update in a newer form than the oldest one its readers read only where every one of them reads
+ * it (`readersForm`):
  * - 1, whole: what an update changed, each value in full, with the line's route ahead of it. Every build reads it.
  * - 2, compact: what an update changed relative to the update before it, which an older reader would misread as whole
  *   (`COMPACT_LIVE_FORM`); its line is the update alone, read by its own first characters.
  * - 3, rosters: form 2, with a roster as the entries that changed (`ROSTER_LIVE_FORM`), which a reader of form 2 would
- *   miss and go on showing the old one. Only a host's own windows read it, and another host over a direct route, so
- *   it's no form of the gateway's link (`LiveForm`): a window says `WINDOW_LIVE_FORM`, a host `DIRECT_LIVE_FORM` (`direct-routes.ts`).
- * - 4, page patches: form 3, with a history page as what changed of it (`BASE_PATCH_LIVE_FORM`), read by the readers of form 3.
+ *   miss and go on showing the old one.
+ * - 4, page patches: form 3, with a history page as what changed of it (`BASE_PATCH_LIVE_FORM`).
  *
- * A client says the form it reads when it connects (`LIVE_FORM_PARAM` on its connection's URL), for every subscription
- * of that connection; one that says nothing reads form 1. From link version 13 (`COMPACT_LIVE_VERSION`), the gateway
- * tells a runtime the form every current reader of each of its watched conversations reads (`watch`'s `forms`) and of
- * each Thread it runs (`live-form`), again each time that changes; the runtime marks an update it writes in a form above
- * 1 (`live`'s and `event`'s `form`), and the gateway gives a reader of an older form the notice to read the conversation
- * again in its place (`streamNotice: "reread"`). So a reader never sees a form it doesn't read, and a reader that comes or
- * goes changes what's written from the runtime's next update on, with nothing missed or applied twice between.
+ * A host's own windows say theirs (`WINDOW_LIVE_FORM`), another host over a direct route its own (`DIRECT_LIVE_FORM`,
+ * `direct-routes.ts`), and a client of the gateway its own, on its connection's URL (`LIVE_FORM_PARAM`), for every
+ * subscription of that connection; one that says nothing reads form 1. From link version 13 (`COMPACT_LIVE_VERSION`),
+ * the gateway tells a runtime the form every current reader of each of its watched conversations reads (`watch`'s
+ * `forms`) and of each Thread it runs (`live-form`), again each time that changes; the runtime marks an update it writes
+ * in a form above 1 (`live`'s and `event`'s `form`), and the gateway gives a reader of an older form the notice to read
+ * the conversation again in its place (`streamNotice: "reread"`). So a reader never sees a form it doesn't read, and a
+ * reader that comes or goes changes what's written from the runtime's next update on, with nothing missed or applied
+ * twice between. The gateway's link carries forms 3 and 4 from link version 45 (`BASE_PATCH_LIVE_VERSION`): a runtime on
+ * an older one is told form 2 at most (`linkLiveForm`), and a gateway from before them reads any form above 2 its
+ * clients say as 2.
  *
  * Imports no code, so a window's preload reads it without bundling zod.
  */
-export type LiveForm = 1 | 2
+export type LiveForm = 1 | 2 | 3 | 4
 
 export const WHOLE_LIVE_FORM = 1 satisfies LiveForm
 export const COMPACT_LIVE_FORM = 2 satisfies LiveForm
-export const ROSTER_LIVE_FORM = 3
-export const BASE_PATCH_LIVE_FORM = 4
+export const ROSTER_LIVE_FORM = 3 satisfies LiveForm
+export const BASE_PATCH_LIVE_FORM = 4 satisfies LiveForm
 
-/** The forms of a host's event stream, which only its own windows and other hosts read past `LiveForm`. */
-export type WindowLiveForm = LiveForm | typeof ROSTER_LIVE_FORM | typeof BASE_PATCH_LIVE_FORM
-
-/** The newest form this build reads and writes. */
-export const LIVE_FORM: LiveForm = COMPACT_LIVE_FORM
+/** The newest form this build reads and writes, which a client of the gateway says it reads. */
+export const LIVE_FORM: LiveForm = BASE_PATCH_LIVE_FORM
 
 /** The newest form a window reads from its own host. */
-export const WINDOW_LIVE_FORM: WindowLiveForm = BASE_PATCH_LIVE_FORM
+export const WINDOW_LIVE_FORM: LiveForm = BASE_PATCH_LIVE_FORM
+
+/** The first link version whose gateway may tell a runtime, and take from it, forms 3 and 4 (`version.ts`). */
+export const BASE_PATCH_LIVE_VERSION = 45
+
+/** The form a runtime on a link at `version` is told its readers read, where they read `form`: 2 at most before forms 3 and 4 went on the link. */
+export function linkLiveForm(form: LiveForm, version: number): LiveForm {
+  return version >= BASE_PATCH_LIVE_VERSION || form <= COMPACT_LIVE_FORM ? form : COMPACT_LIVE_FORM
+}
 
 /** The query parameter a client's connection says the form it reads in. */
 export const LIVE_FORM_PARAM = "live"
@@ -54,14 +62,8 @@ export function declaredEphemeral(url: URL): boolean {
 /** The form a reader says it reads, as text (a URL's parameter, a header): form 1 when it says none, the newest this build knows for a newer one. */
 export function saidLiveForm(said: string | null | undefined): LiveForm {
   const form = Number(said)
-  return said && Number.isInteger(form) && form >= COMPACT_LIVE_FORM ? COMPACT_LIVE_FORM : WHOLE_LIVE_FORM
-}
-
-/** The form a reader of a host's event stream says it reads (`saidLiveForm`). */
-export function saidWindowForm(said: string | null | undefined): WindowLiveForm {
-  const form = Number(said)
-  if (!said || !Number.isInteger(form)) return WHOLE_LIVE_FORM
-  return form >= BASE_PATCH_LIVE_FORM ? BASE_PATCH_LIVE_FORM : form === ROSTER_LIVE_FORM ? ROSTER_LIVE_FORM : saidLiveForm(said)
+  if (!said || !Number.isInteger(form) || form <= WHOLE_LIVE_FORM) return WHOLE_LIVE_FORM
+  return form >= BASE_PATCH_LIVE_FORM ? BASE_PATCH_LIVE_FORM : form === ROSTER_LIVE_FORM ? ROSTER_LIVE_FORM : COMPACT_LIVE_FORM
 }
 
 /** The form a connection's URL says its client reads (`saidLiveForm`). */
@@ -70,16 +72,16 @@ export function declaredLiveForm(url: URL): LiveForm {
 }
 
 /** A client connection's path, saying it reads `form`. */
-export function readingLiveForm(path: string, form: WindowLiveForm = LIVE_FORM): string {
+export function readingLiveForm(path: string, form: LiveForm = LIVE_FORM): string {
   return form === WHOLE_LIVE_FORM ? path : `${path}${path.includes("?") ? "&" : "?"}${LIVE_FORM_PARAM}=${form}`
 }
 
 /** The form every reader of a stream reads, with how many read it and how many of them read only form 1 (`whole`). */
-export type ReadersForm<F extends WindowLiveForm = LiveForm> = { form: F | typeof WHOLE_LIVE_FORM; readers: number; whole: number }
+export type ReadersForm = { form: LiveForm; readers: number; whole: number }
 
 /** The form every one of `readers` reads, and why, for the logs that say it. Form 1 for none, since a reader who comes later may read no other. */
-export function readersForm<F extends WindowLiveForm>(readers: Iterable<F>): ReadersForm<F> {
-  let common: F | undefined
+export function readersForm(readers: Iterable<LiveForm>): ReadersForm {
+  let common: LiveForm | undefined
   let count = 0
   let whole = 0
   for (const form of readers) {
@@ -91,6 +93,6 @@ export function readersForm<F extends WindowLiveForm>(readers: Iterable<F>): Rea
 }
 
 /** Whether a reader of `reads` reads an update written in `form` (absent: form 1). */
-export function readsLiveForm(reads: WindowLiveForm, form: WindowLiveForm | undefined): boolean {
+export function readsLiveForm(reads: LiveForm, form: LiveForm | undefined): boolean {
   return (form ?? WHOLE_LIVE_FORM) <= reads
 }

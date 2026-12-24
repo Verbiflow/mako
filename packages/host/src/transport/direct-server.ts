@@ -27,10 +27,10 @@ import {
   portTunnelPath,
   readersForm,
   readsLiveForm,
-  saidWindowForm,
+  saidLiveForm,
   type GatewayClientFrame,
   type MediaStreamId,
-  type WindowLiveForm,
+  type LiveForm,
   type Operation,
   type Problem,
   type Reply,
@@ -88,7 +88,7 @@ type Connection = {
   principal: ConnectionPrincipal
   ephemeral: boolean
   /** The live form its URL says it reads: another host's says the rosters' one (`DIRECT_LIVE_FORM`). */
-  form: WindowLiveForm
+  form: LiveForm
   expiry: ReturnType<typeof setTimeout> | undefined
   conversations: Set<string>
   /** Its media streams, by the name it gave each, and the name the handler knows each by: unique across connections. */
@@ -172,7 +172,7 @@ export class DirectServer {
       if (principal.userId !== this.#options.account()) return refuse(403, "account-mismatch")
       if (this.#options.removed(principal.deviceId)) return refuse(403, "removed")
       this.#readings.accepted += 1
-      this.#wss.handleUpgrade(request, socket, head, (ws) => (tunnel ? this.#serveTunnel(ws, principal) : this.#serve(ws, principal, declaredEphemeral(url), saidWindowForm(url.searchParams.get(LIVE_FORM_PARAM)))))
+      this.#wss.handleUpgrade(request, socket, head, (ws) => (tunnel ? this.#serveTunnel(ws, principal) : this.#serve(ws, principal, declaredEphemeral(url), saidLiveForm(url.searchParams.get(LIVE_FORM_PARAM)))))
     }, (error) => refuse(401, error instanceof ConnectionTokenError ? error.reason : "unverified"))
   }
 
@@ -199,7 +199,7 @@ export class DirectServer {
     this.#wss.close()
   }
 
-  #serve(socket: WebSocket, principal: ConnectionPrincipal, ephemeral: boolean, form: WindowLiveForm): void {
+  #serve(socket: WebSocket, principal: ConnectionPrincipal, ephemeral: boolean, form: LiveForm): void {
     const connection: Connection = { socket, principal, ephemeral, form, expiry: undefined, conversations: new Set(), media: new Map(), opened: performance.now() }
     this.#connections.add(connection)
     this.#expireAt(connection)
@@ -480,10 +480,10 @@ type Watched<W> = { tail: LiveTail; watchers: Set<W>; linger: ReturnType<typeof 
 type LiveForms = { n: number; correlationId?: string; compact?: string; rostered?: string; patched?: string }
 
 /** An update as written for its watchers, and its form when above 1. */
-type Written = { line: string; form?: WindowLiveForm }
+type Written = { line: string; form?: LiveForm }
 
 /** `text`, or the newest of its other forms that `reads`, the form every watcher reads, takes. */
-function writtenFor(text: string, forms: LiveForms, reads: WindowLiveForm): Written {
+function writtenFor(text: string, forms: LiveForms, reads: LiveForm): Written {
   if (forms.patched !== undefined && readsLiveForm(reads, BASE_PATCH_LIVE_FORM)) return { line: forms.patched, form: BASE_PATCH_LIVE_FORM }
   if (forms.rostered !== undefined && readsLiveForm(reads, ROSTER_LIVE_FORM)) return { line: forms.rostered, form: ROSTER_LIVE_FORM }
   if (forms.compact !== undefined && readsLiveForm(reads, COMPACT_LIVE_FORM)) return { line: forms.compact, form: COMPACT_LIVE_FORM }
@@ -501,11 +501,11 @@ export class DirectWatchers<W> implements DirectSink {
   readonly #now: () => number
   readonly #watched = new Map<string, Watched<W>>()
   readonly #deliver: (watcher: W, frame: GatewayClientFrame, ephemeral?: boolean) => void
-  readonly #formOf: (watcher: W) => WindowLiveForm
+  readonly #formOf: (watcher: W) => LiveForm
   #updates = 0
 
   /** `deliver`: where each watcher's frames go, and whether it's passing state. `formOf`: the live form a watcher reads. */
-  constructor(runtimeId: string, deliver: (watcher: W, frame: GatewayClientFrame, ephemeral?: boolean) => void, formOf: (watcher: W) => WindowLiveForm, now: () => number = Date.now) {
+  constructor(runtimeId: string, deliver: (watcher: W, frame: GatewayClientFrame, ephemeral?: boolean) => void, formOf: (watcher: W) => LiveForm, now: () => number = Date.now) {
     this.#runtimeId = runtimeId
     this.#deliver = deliver
     this.#formOf = formOf
