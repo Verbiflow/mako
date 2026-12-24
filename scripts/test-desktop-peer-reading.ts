@@ -20,6 +20,7 @@ import { withHostClient } from "@mako/host/base/host-client"
 import { compactLiveBatch, isCompactBatch, type LiveSnapshot } from "@mako/host/contracts/live-conversations"
 import { LiveHistoryReadSchema, readHistoryParts, type LiveHistoryPage } from "@mako/host/contracts/live-history"
 import { createMakoBridge } from "@mako/host/contracts/renderer-bridge"
+import { CopyHistory } from "@mako/host/contracts/copy-history"
 import { decodeRuntimeEvent, decodeRuntimeValue, encodeRuntimeEvent, encodeRuntimeValue, runtimeEventLine, type RuntimeEvent } from "@mako/host/contracts/runtime-value"
 import { Git } from "@mako/git"
 import { readSignedFile } from "@mako/host/workspaces/file-readers"
@@ -1072,6 +1073,27 @@ test("a page of an off owner's copy read as its Session is placed again is refus
   d.change({ type: "sessions-listed", sessions: [{ ...d.row, generation: d.row.generation + 1 }] })
   release.resolve()
   await assert.rejects(page, /This Session has changed/)
+})
+
+test("a page of an off owner's copy answered as the listing's repair begins loads once the repair lists its Session", async t => {
+  const { d } = await heldImage(t)
+  await d.offline()
+  // The copy answers, and only then does a repair begin, before the answer is judged.
+  const call = CopyHistory.prototype.call
+  t.after(() => { CopyHistory.prototype.call = call })
+  let repaired: PromiseWithResolvers<void> | undefined
+  const begun = Promise.withResolvers<void>()
+  CopyHistory.prototype.call = async function (...args) {
+    CopyHistory.prototype.call = call
+    const answer = await call.apply(this, args)
+    repaired = await repairing(d)
+    begun.resolve()
+    return answer
+  }
+  const page = d.bridge.liveSnapshot(d.row.conversation)
+  await begun.promise
+  repaired!.resolve()
+  assert.equal((await page)?.session.id, d.row.conversation)
 })
 
 test("a tool image asked for during a repair is judged by the list read it waited for, not each one a flapping link begins", async t => {
