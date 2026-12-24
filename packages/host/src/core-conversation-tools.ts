@@ -1,6 +1,7 @@
 import type { LoginPath } from "./base/login-path.js"
 import type { BuildLane } from "./conversations/index.js"
 import { decodeRuntimeValue } from "./contracts/runtime-value.js"
+import { sessionAccessTier } from "./contracts/access.js"
 import { controlArtifactsRoot, controlRecordingsRoot } from "@mako/control/program/artifacts"
 import { homedir } from "node:os"
 import { join } from "node:path"
@@ -280,6 +281,18 @@ export async function openConversationTools({ methods, deviceInventory, publicat
   const issueLinks = threads.store && !fixtureDesk ? openIssueLinks(threads.store, shell.jobs, shell.subscribed, emit) : undefined
   late.issueLinks = issueLinks
   const keys = new KeylessCalls()
+  /** The simulator tools' way to the host for a conversation's server: its caller through the turn, or its grant's. */
+  const simulatorDoor = (conversationId: () => string, conversation: string | undefined): Parameters<typeof simulatorTools.register>[1] => ({
+    invoke: async (channel, args) => decodeRuntimeValue(await methods.invoke(channel, args)),
+    caller: () => {
+      const session = threads.store?.journalPlacement(conversationId())?.session
+      return session ? { kind: "agent", session } : undefined
+    },
+    granted: () => {
+      const session = conversation === undefined ? undefined : threads.store?.journalPlacement(conversation)?.session
+      return session ? { kind: "agent", session } : undefined
+    },
+  })
   late.agentServers = await startConversationMcp(live, (bindingId, operation, signal, steps) => controlSessions.request(bindingId, operation, signal, steps), [
     ...workspaceMovers.agentTools,
     ...(issueLinks ? [(server, conversationId, conversation) => registerIssueTools(server, {
@@ -307,17 +320,7 @@ export async function openConversationTools({ methods, deviceInventory, publicat
       invoke: async (channel, args) => ThreadMoveAnswerSchema.parse(decodeRuntimeValue(await methods.invoke(channel, args))),
       caller: () => ({ kind: "agent", session: threads.store?.journalPlacement(conversationId())?.session ?? "" }),
     }, conversation === undefined ? undefined : late.conversations?.agents?.toolRole(conversation), conversation !== undefined && automationStore.runsOf(conversation).length > 0),
-    (server, conversationId, conversation) => simulatorTools.register(server, {
-      invoke: async (channel, args) => decodeRuntimeValue(await methods.invoke(channel, args)),
-      caller: () => {
-        const session = threads.store?.journalPlacement(conversationId())?.session
-        return session ? { kind: "agent", session } : undefined
-      },
-      granted: () => {
-        const session = conversation === undefined ? undefined : threads.store?.journalPlacement(conversation)?.session
-        return session ? { kind: "agent", session } : undefined
-      },
-    }),
+    (server, conversationId, conversation) => simulatorTools.register(server, simulatorDoor(conversationId, conversation)),
   ], async (conversationId, event, body, binding, waitMs) => {
     const cwd = live.session(conversationId)?.cwd
     if (!cwd) return event === "hook" ? undefined : {}
@@ -334,6 +337,21 @@ export async function openConversationTools({ methods, deviceInventory, publicat
     const delivery = providerHost.liveDrivers.toolDelivery.get(binding)
     return conversationGateAnswer(event, body, { thread: delivery?.calls(thread) ?? thread, conversation: conversationId, binding, notes: callNotes, pending: pendingNotes, holds: writeHolds, finStop: () => late.conversations?.agents?.finStop(conversationId), keptNotes: () => late.conversations?.agents?.keptNotes(conversationId), ...spawns && { spawns }, builds: { gate: buildLane, waitMs } })
   }, (conversationId, steps) => emit({ type: "tool-steps", conversationId, steps }), (conversationId) => workspaces.environments?.launchedWith(conversationId)?.scratchDir,
-  mcpProxy, { heard: (call) => toolRefusals.heard(call), harnessOf: (conversationId) => live.session(conversationId)?.harness })
+  mcpProxy, { heard: (call) => toolRefusals.heard(call), harnessOf: (conversationId) => live.session(conversationId)?.harness },
+  // Everything the registrars above read as they register (`RegisteredFrom`): equal inputs list equal tools.
+  (conversation, authorized) => JSON.stringify([
+    late.conversations?.agents?.toolRole(conversation) ?? null,
+    automationStore.runsOf(conversation).length > 0,
+    // registerPullRequestTools: full access read through the turn, false before one.
+    (() => {
+      try {
+        authorized()
+      } catch {
+        return false
+      }
+      return sessionAccessTier(live.session(conversation)) === "full"
+    })(),
+    simulatorTools.lists(simulatorDoor(authorized, conversation)),
+  ]))
   return { mcpProxy, workspaceMovers, turnMedia, lifecycle, archiveInCloud, machineArtifacts }
 }

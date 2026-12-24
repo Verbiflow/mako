@@ -82,8 +82,9 @@ export class SimulatorTools {
     return schema
   }
 
-  register(server: McpServer, door: SimulatorToolDoor): void {
-    if (!this.#borrowed && (!this.#setup || !iosAvailability(this.#setup).ready)) return
+  /** Whether a server for `door`'s agent lists the simulator tools now (`register`), as what a server is registered from reads it. */
+  lists(door: Pick<SimulatorToolDoor, "caller" | "granted">): boolean {
+    if (!this.#borrowed && (!this.#setup || !iosAvailability(this.#setup).ready)) return false
     // A server built as its agent launches has no turn yet to name its Thread by. Its grant's Session decides, as a
     // turn's would: a harness that lists once at launch (agy) isn't handed eight tools its project never allowed. With
     // no Session known yet (Claude's in-process server), its tools are offered, and `Simulators` decides each call.
@@ -93,7 +94,11 @@ export class SimulatorTools {
     } catch {
       caller = door.granted?.() ?? "not yet"
     }
-    if (caller !== "not yet" && !this.offered(caller?.session)) return
+    return caller === "not yet" || this.offered(caller?.session)
+  }
+
+  register(server: McpServer, door: SimulatorToolDoor): void {
+    if (!this.lists(door)) return
     for (const tool of SIMULATOR_TOOLS) {
       server.registerTool(tool.mcp.name, { description: tool.mcp.description, inputSchema: this.#schema(tool), annotations: tool.mcp.annotations }, async (input) => {
         try {
