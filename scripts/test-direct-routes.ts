@@ -49,7 +49,7 @@ import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
 import { CarriedOperations } from "@mako/host/transport/gateway"
 import { RouteCounts } from "@mako/host/transport/route-counts"
 import { SessionPublisher } from "@mako/host/conversations/session-report"
-import { encodeRuntimeEvent, readEventLine } from "@mako/host/contracts/runtime-value"
+import { encodeRuntimeEvent, readEventLine, runtimeEventLine } from "@mako/host/contracts/runtime-value"
 import { numberFloor } from "@mako/host/base/update-numbers"
 
 /*
@@ -654,6 +654,52 @@ test("what an owner keeps of a conversation is bounded by its bytes as well as i
   // One update larger than the bound is kept alone, so the follower just before it still has it.
   kept.keep("c", { n: kept.number("c"), text: "y".repeat(GATEWAY_KEPT.bytes + 1) }, GATEWAY_KEPT)
   assert.equal(kept.readings().updates, 1)
+})
+
+test("an owner's numbering goes on above what the gateway says it relayed, and a direct follower that has the last update given here isn't sent to read again", () => {
+  const reserved: number[] = []
+  const kept = new KeptUpdates({ base: 1_000, reserve: (upTo) => reserved.push(upTo) })
+  const update = (conversation: string) => ({ n: kept.number(conversation), text: "x" })
+  for (let count = 0; count < 2; count++) kept.keep("c", update("c"), GATEWAY_KEPT)
+  // Another run of this host's, or another host, numbered past it: the gateway relayed up to 5,000.
+  kept.relayed("c", 5_000)
+  assert.equal(kept.head("c"), 5_000)
+  assert.deepEqual(kept.since("c", 1_002, DIRECT_LIVE_FORM), [], "the follower with the last given here missed nothing")
+  kept.keep("c", update("c"), GATEWAY_KEPT)
+  assert.deepEqual(kept.since("c", 1_002, DIRECT_LIVE_FORM)?.map((each) => each.n), [5_001], "it's sent the next, not told to read again")
+  assert.deepEqual(kept.since("c", 1_001, DIRECT_LIVE_FORM)?.map((each) => each.n), [1_002, 5_001])
+  assert.equal(kept.since("c", 3_000, DIRECT_LIVE_FORM), undefined, "a number never given here is another numbering's")
+  assert.equal(kept.since("c", 5_000, DIRECT_LIVE_FORM), undefined)
+  // Only the update after the raise kept: a follower that has the one before it still is sent it.
+  kept.bound("c", { updates: 1, bytes: GATEWAY_KEPT.bytes })
+  assert.deepEqual(kept.since("c", 1_002, DIRECT_LIVE_FORM)?.map((each) => each.n), [5_001])
+  assert.equal(kept.since("c", 1_001, DIRECT_LIVE_FORM), undefined, "one further back reads again")
+  // A conversation not numbered here: whichever is numbered next begins above it, reserved on disk first.
+  kept.relayed("d", 9_000)
+  assert.ok(kept.open("d") >= 9_000)
+  assert.ok(reserved.at(-1)! > 9_000, `reserved up to ${reserved.at(-1)}`)
+  // A number the direct route couldn't carry is no number this host gave.
+  kept.relayed("e", Number.MAX_SAFE_INTEGER)
+  assert.ok(kept.open("e") < DIRECT_SEQ_BASE)
+})
+
+test("what an owner gives up of a conversation keeps of its newest batch only the notice to read it again at it, whatever the batch's size", () => {
+  const kept = new KeptUpdates({ base: 1_000, reserve: () => {} })
+  const bound = { updates: 1, bytes: GATEWAY_KEPT.bytes }
+  // SAFETY: a batch as a live driver sends one, filled only as far as the notice reads it, with a long title.
+  const large = runtimeEventLine("event", encodeRuntimeEvent({ type: "live-batch", batch: { id: "c", revision: 7, epoch: "e-1", updates: [], sessionChanges: { title: "w".repeat(100_000) } } } as never)).slice(0, -1)
+  kept.keep("c", { n: kept.number("c"), text: large, batch: true }, bound)
+  kept.keep("c", { n: kept.number("c"), text: "s".repeat(50) }, bound)
+  kept.keep("c", { n: kept.number("c"), text: "t".repeat(50) }, bound)
+  const after = kept.after("c", 1_000)!
+  assert.deepEqual(after.missed, [{ n: 1_003, text: "t".repeat(50) }])
+  assert.equal(after.gone, true)
+  const notice = readEventLine(after.batch!)
+  assert.equal(notice?.type, "live-batch")
+  assert.deepEqual(JSON.parse(notice!.payload).batch, { id: "c", revision: 7, epoch: "e-1", updates: [], historyChanged: true })
+  assert.ok(after.batch!.length < 200, `the notice is ${after.batch!.length} bytes`)
+  assert.deepEqual(kept.readings(), { conversations: 1, updates: 1, bytes: 50 + after.batch!.length }, "the step kept, and the notice in the batch's place")
+  assert.equal(kept.after("c", 1_001)?.batch, undefined, "a batch the gateway relayed makes no notice")
 })
 
 test("an owner keeps a direct tail's worth of a conversation watched only directly, the gateway's while it watches too, and none once nobody does", (t) => {

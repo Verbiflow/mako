@@ -1,5 +1,8 @@
+import { DIRECT_SEQ_BASE } from "@mako/protocol/direct-routes"
 import { COMPACT_LIVE_FORM, type LiveForm, readsLiveForm } from "@mako/protocol/live-form"
+import { readEventLine, runtimeEventLine } from "../contracts/runtime-value.js"
 import type { NumberFloor } from "../base/update-numbers.js"
+import { historyChangedNotice } from "./gateway.js"
 
 /**
  * One update of a watched conversation, numbered by its owner and kept to be sent again. While the gateway watches it:
@@ -7,9 +10,10 @@ import type { NumberFloor } from "../base/update-numbers.js"
  * the newer form the gateway's watchers read (a roster or a history page as what changed), where they read one. While
  * only direct watchers do: the one line they were sent, in the form they all read, as a direct tail kept it before
  * (`text` whole, else `compact` or `formed`). Its lines alone: the event would hold every other form it has (its batch's
- * history page among them) for as long as it's kept.
+ * history page among them) for as long as it's kept. `batch` when it's one of the conversation's batches, not a move's
+ * step: a notice to read the conversation again is made from one.
  */
-export type KeptUpdate = { n: number; text?: string; compact?: string; formed?: { line: string; form: LiveForm }; correlationId?: string }
+export type KeptUpdate = { n: number; text?: string; compact?: string; formed?: { line: string; form: LiveForm }; correlationId?: string; batch?: true }
 
 /** One kept update as a reader of some live form is sent it: the newest line it reads, and that line's form above 1. */
 export type ServedUpdate = { n: number; line: string; form?: LiveForm; correlationId?: string }
@@ -59,11 +63,29 @@ export function servedFor(update: KeptUpdate, reads: LiveForm): ServedUpdate | u
   return { n: update.n, line, ...(formed && { form: formed.form }), ...(update.correlationId && { correlationId: update.correlationId }) }
 }
 
+/** An update's newest line kept, whichever form it's in. */
+function lineOf(update: KeptUpdate): string | undefined {
+  return update.text ?? update.compact ?? update.formed?.line
+}
+
 /**
  * One conversation's numbering and what's kept of it: `head`, its last number; `from`, the number its numbering here
- * began after; and its last few updates, in order with no number missing. `given`: the last number given and not kept.
+ * began after; and its last few updates, each following the one before it with no update between. `given`: the last
+ * number given and not kept, and `givenBatch`, the last batch not kept: its number and the notice to read the
+ * conversation again at it, all a follower that missed it needs. `raised`: where the gateway said it relayed past
+ * `head` (`relayed`), the head before, which the next update follows, as nothing was numbered between; `skips`, each
+ * kept update that follows a number other than the one below it, and the number it follows.
  */
-type Numbered = { head: number; from: number; updates: KeptUpdate[]; bytes: number; given?: number }
+type Numbered = {
+  head: number
+  from: number
+  updates: KeptUpdate[]
+  bytes: number
+  given?: number
+  givenBatch?: { n: number; notice: string }
+  raised?: number
+  skips?: Map<number, number>
+}
 
 /**
  * The owner's numbering of its conversations' updates (`n`), one count per conversation, and the last few updates of
@@ -109,16 +131,41 @@ export class KeptUpdates {
     this.#numbered.delete(conversation)
   }
 
+  /**
+   * The gateway relayed `conversation` up to `n` (`watch`'s `after`), which a run before this one numbered, or another
+   * host: its clock was ahead, or the reservation on disk was lost or never written. The gateway takes an update
+   * numbered no higher for one it relayed already and tells no watcher, so this numbering goes on above it. Its next
+   * update follows the last one given here, so a follower that has that one isn't sent to read the conversation again.
+   * A number the direct route couldn't carry (`DIRECT_SEQ_BASE` plus it past the largest exact integer) is no number
+   * this host gave: it's ignored.
+   */
+  relayed(conversation: string, n: number): void {
+    if (n > Number.MAX_SAFE_INTEGER - DIRECT_SEQ_BASE) return
+    const numbered = this.#numbered.get(conversation)
+    if (!numbered) {
+      this.#given(n)
+      return
+    }
+    if (n <= numbered.head) return
+    numbered.raised ??= numbered.head
+    numbered.head = this.#given(n)
+  }
+
   /** Keeps `conversation`'s update just numbered; the oldest go past `bound`, and what was kept after a gap is let go. */
   keep(conversation: string, update: KeptUpdate, bound: KeptBound): void {
     const numbered = this.#open(conversation)
     const last = numbered.updates.at(-1)?.n ?? numbered.from
-    if (last !== update.n - 1) {
+    const follows = numbered.raised ?? update.n - 1
+    delete numbered.raised
+    if (last !== follows) {
       // Something numbered here before it isn't kept: a follower further back than the update before it reads again.
+      const lostBatch = numbered.updates.filter((lost) => lost.batch).at(-1)
+      if (lostBatch) giveUp(numbered, lostBatch)
       numbered.updates = []
       numbered.bytes = 0
+      numbered.skips = undefined
       numbered.given = update.n - 1
-    }
+    } else if (follows !== update.n - 1) (numbered.skips ??= new Map()).set(update.n, follows)
     numbered.updates.push(update)
     numbered.bytes += keptBytes(update)
     trim(numbered, bound)
@@ -141,13 +188,18 @@ export class KeptUpdates {
   }
 
   /**
-   * `conversation`'s kept updates after `after`, for a link whose gateway relayed up to it: `missed`, or `gone` when
-   * some of what came after it is no longer kept.
+   * `conversation`'s kept updates after `after`, for a link whose gateway relayed up to it: `missed`; `gone` when some
+   * of what came after it is no longer kept; and `batch`, a line of the newest batch after it, kept or the notice in
+   * place of one given up, which the notice to read the conversation again is made from (none where only a move's
+   * steps went by).
    */
-  after(conversation: string, after: number): { missed: KeptUpdate[]; gone: boolean } | undefined {
+  after(conversation: string, after: number): { missed: KeptUpdate[]; gone: boolean; batch?: string } | undefined {
     const numbered = this.#numbered.get(conversation)
     if (!numbered?.updates.length) return undefined
-    return { missed: numbered.updates.filter((update) => update.n > after), gone: numbered.given !== undefined && numbered.given > after }
+    const missed = numbered.updates.filter((update) => update.n > after)
+    const kept = missed.filter((update) => update.batch).at(-1)
+    const batch = kept ? lineOf(kept) : numbered.givenBatch && numbered.givenBatch.n > after ? numbered.givenBatch.notice : undefined
+    return { missed, gone: numbered.given !== undefined && numbered.given > after, ...(batch !== undefined && { batch }) }
   }
 
   /**
@@ -157,10 +209,16 @@ export class KeptUpdates {
   since(conversation: string, after: number, reads: LiveForm): ServedUpdate[] | undefined {
     if (after === this.head(conversation)) return []
     const numbered = this.#numbered.get(conversation)
-    const first = numbered?.updates[0]?.n
-    if (!numbered || first === undefined || after > numbered.head || after < first - 1) return undefined
+    if (!numbered || after > numbered.head) return undefined
+    // It holds every update up to the one the first it lacks follows, and that one alone: any other number is from
+    // before what's kept, or one never given here (a raise's, `relayed`).
+    let at = numbered.updates.findIndex((update) => update.n > after)
+    if (at === -1) at = numbered.updates.length
+    const first = numbered.updates[0]
+    const follows = at > 0 ? numbered.updates[at - 1]!.n : first ? numbered.skips?.get(first.n) ?? first.n - 1 : numbered.from
+    if (after !== follows) return undefined
     const served: ServedUpdate[] = []
-    for (const update of numbered.updates.slice(after - first + 1)) {
+    for (const update of numbered.updates.slice(at)) {
       const one = servedFor(update, reads)
       if (!one) return undefined
       served.push(one)
@@ -174,7 +232,7 @@ export class KeptUpdates {
     let bytes = 0
     for (const numbered of this.#numbered.values()) {
       updates += numbered.updates.length
-      bytes += numbered.bytes
+      bytes += numbered.bytes + (numbered.givenBatch?.notice.length ?? 0)
     }
     return { conversations: this.#numbered.size, updates, bytes }
   }
@@ -199,9 +257,24 @@ export class KeptUpdates {
 
 /** The oldest of `kept` go past `bound`; the newest stays, however large, so its follower is resumed from it. */
 function trim(kept: Numbered, bound: KeptBound): void {
+  let lostBatch: KeptUpdate | undefined
   while (kept.updates.length > bound.updates || (kept.bytes > bound.bytes && kept.updates.length > 1)) {
     const given = kept.updates.shift()!
     kept.bytes -= keptBytes(given)
     kept.given = given.n
+    kept.skips?.delete(given.n)
+    if (given.batch) lostBatch = given
   }
+  if (lostBatch) giveUp(kept, lostBatch)
+}
+
+/**
+ * The batch `update` is no longer kept: the notice to read its conversation again at it stays in its place, a line of a
+ * few hundred bytes whatever the batch's size, made once as it goes.
+ */
+function giveUp(kept: Numbered, update: KeptUpdate): void {
+  const line = lineOf(update)
+  const head = line === undefined ? null : readEventLine(line)
+  const notice = head?.type === "live-batch" ? historyChangedNotice({ type: head.type, conversation: head.conversation, payload: head.payload }) : null
+  if (notice) kept.givenBatch = { n: update.n, notice: runtimeEventLine("event", notice).slice(0, -1) }
 }

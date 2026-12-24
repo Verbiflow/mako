@@ -1662,7 +1662,11 @@ export class SessionPublisher {
     }
     this.#watching = { link, conversations: new Set(conversations), forms }
     for (const conversation of this.#kept.conversations()) this.#keepFor(conversation)
-    if (after) this.#after = { link, after }
+    if (after) {
+      // What the gateway relayed may be numbered past this host's numbers (`KeptUpdates.relayed`): they go on above it.
+      for (const [conversation, n] of Object.entries(after)) this.#kept.relayed(conversation, n)
+      this.#after = { link, after }
+    }
     this.#resend()
     for (const conversation of this.#appsFollowing?.() ?? []) this.appReady(conversation)
   }
@@ -1703,14 +1707,16 @@ export class SessionPublisher {
       const reads = linkLiveForm(this.#formOf(conversation), current.served.version)
       if (kept.gone || missed.some((update) => !servedFor(update, reads))) {
         // More went by than was kept, or some was kept only in a form its watchers don't read (as only direct watchers
-        // read it): its watchers read the conversation again rather than miss part of it.
-        const newest = missed.at(-1)!
-        const head = readEventLine(newest.text ?? newest.compact ?? newest.formed!.line)
+        // read it): its watchers read the conversation again rather than miss part of it, at its newest batch, kept or
+        // given up, whatever went after it (a move's steps). Where only steps went by, there's nothing to read again.
+        const head = kept.batch === undefined ? null : readEventLine(kept.batch)
         const notice = head?.type === "live-batch" ? historyChangedNotice({ type: head.type, conversation: head.conversation, payload: head.payload }) : null
         const line = notice && gatewayEventLine("event", notice)
-        if (line && line.fit !== "too-large") current.served.live(conversation, Payload.encoded(line.text), { n: missed.at(-1)!.n })
-        this.#notices += 1
-        hostLog("sync", "a watched conversation missed more than was kept on a new link; its watchers read it again", { conversation, missed: missed.length })
+        if (line && line.fit !== "too-large") {
+          current.served.live(conversation, Payload.encoded(line.text), { n: missed.at(-1)!.n })
+          this.#notices += 1
+          hostLog("sync", "a watched conversation missed more than was kept on a new link; its watchers read it again", { conversation, missed: missed.length })
+        }
         continue
       }
       for (const update of missed) this.#send(current, conversation, update)
@@ -1782,10 +1788,11 @@ export class SessionPublisher {
     const gatewayForm = this.#formOf(conversation)
     const lines = liveLines(event, direct ? LIVE_FORM : gatewayForm)
     const sent = direct ? this.#direct!.live(conversation, line.text, { n, ...(correlationId && { correlationId }), ...lines }) : undefined
-    const update: KeptUpdate = this.#watching?.conversations.has(conversation) !== true && sent ? { n, ...keptAsSent(sent), ...(correlationId && { correlationId }) } : (() => {
+    const batch = event.type === "live-batch" ? { batch: true as const } : undefined
+    const update: KeptUpdate = this.#watching?.conversations.has(conversation) !== true && sent ? { n, ...keptAsSent(sent), ...(correlationId && { correlationId }), ...batch } : (() => {
       const { line: formedLine, form } = writtenFor(line.text, lines, gatewayForm)
       return { n, text: line.text, ...(lines.compact !== undefined && { compact: lines.compact }),
-        ...(form !== undefined && form > COMPACT_LIVE_FORM && { formed: { line: formedLine, form } }), ...(correlationId && { correlationId }) }
+        ...(form !== undefined && form > COMPACT_LIVE_FORM && { formed: { line: formedLine, form } }), ...(correlationId && { correlationId }), ...batch }
     })()
     this.#kept.keep(conversation, update, this.#keptBound(conversation))
     const current = this.#watched(conversation)
