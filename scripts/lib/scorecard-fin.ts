@@ -12,8 +12,10 @@ import type { ListedSession } from "@mako/protocol/thread-listing"
  * The scorecard's `--fin` run: a Fin placed on the other device (`agents_start` with `place: device:<name>`), and
  * whether each side can open it. The owner's Apex places it on the watcher; then, on the owner, its index row must
  * name the watcher and the Fin's conversation, its desk must open the Fin's row to that conversation, and the host
- * must answer a snapshot of it; on the watcher, its desk must list the Fin as a Thread of its own, and its index row
- * must keep its Apex as its parent. Nothing here asks a real model: each device's Codex answers from the stand-in.
+ * must answer a snapshot of it; on the watcher, its desk must list the Fin as a Thread of its own and open it from under
+ * its Apex's row, and its index row must keep its Apex as its parent. Then the owner writes to it and its desk follows
+ * the reply, and with the owner's host stopped the watcher still opens it (`follows`). Nothing here asks a real model:
+ * each device's Codex answers from the stand-in.
  */
 
 /** A device as the driver asks it, as `scorecard-sync.ts` holds one. */
@@ -24,12 +26,24 @@ interface FinPeer {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
+// Each schema is made once here: one made in a function is made and compiled again on every call.
+const IndexRowSchema = z.record(z.string(), z.union([z.string(), z.number(), z.null()]))
+const ActedSchema = z.object({ error: z.string().optional() }).loose()
+const ReadySchema = z.object({ pairings: z.array(z.object({ id: z.string(), ready: z.boolean().optional() }).loose()) }).loose()
+const FinIndexSchema = z.object({ device: z.string().nullable(), conversation: z.string().nullable(), parent: z.string().nullable() }).loose().nullable()
+const DeskSchema = z.object({
+  roster: z.boolean(),
+  opening: z.object({ kind: z.string(), key: z.string().optional() }).loose().nullable(),
+  listed: z.array(z.object({ parent: z.string().nullable(), elsewhere: z.string().nullable() }).loose()),
+}).loose()
+const ItemsSchema = z.record(z.string(), z.string())
+
 /** A device's Thread index row, read from its file as the host left it (read-only, beside the host's own connection). */
 export function indexRow(dataRoot: string, thread: string): JsonValue {
   const db = new DatabaseSync(join(dataRoot, "thread-index.sqlite"), { readOnly: true })
   try {
     const row = db.prepare("SELECT thread, origin, device, parent, conversation, state FROM threads WHERE thread = ?").get(thread)
-    return row ? z.record(z.string(), z.union([z.string(), z.number(), z.null()])).parse(row) : null
+    return row ? IndexRowSchema.parse(row) : null
   } finally {
     db.close()
   }
@@ -78,16 +92,16 @@ const View = z.object({
  */
 async function pair(owner: FinPeer, watcher: FinPeer): Promise<void> {
   const act = async (it: FinPeer, change: JsonObject) => {
-    const acted = z.object({ error: z.string().optional() }).loose().parse(await it.ask("call", { channel: "mako:device-trust-act", args: [change] }))
+    const acted = ActedSchema.parse(await it.ask("call", { channel: "mako:device-trust-act", args: [change] }))
     if (acted.error) throw new Error(`${it.name} ${String(change.kind)}: ${acted.error}`)
   }
   const view = async (it: FinPeer) => View.parse(await it.ask("call", { channel: "mako:device-trust", args: [] }))
   const until = async <T>(what: string, found: () => Promise<T | undefined>): Promise<T> => {
-    for (const deadline = Date.now() + 30_000; Date.now() < deadline; await sleep(250)) {
+    for (const deadline = Date.now() + 60_000; Date.now() < deadline; await sleep(250)) {
       const value = await found()
       if (value !== undefined) return value
     }
-    throw new Error(`pairing: ${what} never came`)
+    throw new Error(`pairing: ${what} never came; the owner's trust: ${JSON.stringify(await owner.ask("call", { channel: "mako:device-trust", args: [] }))}`)
   }
   await act(owner, { kind: "refresh" })
   await until("the owner's key on the list", async () => (await view(owner)).key?.listed || undefined)
@@ -104,8 +118,7 @@ async function pair(owner: FinPeer, watcher: FinPeer): Promise<void> {
   // The watcher's reveal is the account's to carry: the owner reads it before it takes the code.
   await until("the watcher's reveal on the owner", async () => {
     await act(owner, { kind: "refresh" })
-    return z.object({ pairings: z.array(z.object({ id: z.string(), ready: z.boolean().optional() }).loose()) }).loose()
-      .parse(await owner.ask("call", { channel: "mako:device-trust", args: [] })).pairings.find((each) => each.id === asking.id && each.ready)
+    return ReadySchema.parse(await owner.ask("call", { channel: "mako:device-trust", args: [] })).pairings.find((each) => each.id === asking.id && each.ready)
   })
   await act(owner, { kind: "pair-confirm", pairing: asking.id, code })
   await until("the watcher's key on the list", async () => {
@@ -137,7 +150,7 @@ export async function placedFinProof(owner: FinPeer, watcher: FinPeer, conversat
   const read = async () => {
     // The Fin's conversation is its device's to say: the watcher's own row of its Thread.
     const watcherIndex = await watcher.ask("indexRow", { thread: child })
-    const finConversation = z.object({ conversation: z.string().nullable() }).loose().nullable().parse(watcherIndex)?.conversation ?? null
+    const finConversation = FinIndexSchema.parse(watcherIndex)?.conversation ?? null
     const snapshot = finConversation ? await owner.ask("call", { channel: "mako:live-snapshot", args: [finConversation] }).catch((error: Error) => ({ error: error.message })) : null
     const answered = Snapshot.safeParse(snapshot).data?.threadId === child
     return {
@@ -154,17 +167,19 @@ export async function placedFinProof(owner: FinPeer, watcher: FinPeer, conversat
     }
   }
   const opens = (seen: Awaited<ReturnType<typeof read>>) => {
-    const ownerIndex = z.object({ device: z.string().nullable(), conversation: z.string().nullable() }).loose().nullable().parse(seen.ownerIndex)
-    const ownerDesk = z.object({ opening: z.object({ kind: z.string() }).loose().nullable() }).loose().parse(seen.ownerDesk)
-    const watcherIndex = z.object({ parent: z.string().nullable() }).loose().nullable().parse(seen.watcherIndex)
-    const watcherDesk = z.object({ listed: z.array(z.object({ parent: z.string().nullable(), elsewhere: z.string().nullable() }).loose()) }).loose().parse(seen.watcherDesk)
+    const ownerIndex = FinIndexSchema.parse(seen.ownerIndex)
+    const ownerDesk = DeskSchema.parse(seen.ownerDesk)
+    const watcherIndex = FinIndexSchema.parse(seen.watcherIndex)
+    const watcherDesk = DeskSchema.parse(seen.watcherDesk)
     return {
       ownerIndexNamesIt: !!ownerIndex?.device && ownerIndex.conversation === seen.finConversation,
-      ownerDeskOpensIt: ownerDesk.opening?.kind === "conversation",
+      ownerDeskOpensIt: ownerDesk.roster && ownerDesk.opening?.kind === "conversation" && ownerDesk.opening.key === seen.finConversation,
       ownerSnapshotAnswers: seen.ownerSnapshot === "answered",
       watcherIndexKeepsParent: watcherIndex?.parent === apex.threadId,
       // On its own device the Fin is a Thread of its own: its Apex's Thread isn't there (`listedUnderApex`).
       watcherListsItsOwn: watcherDesk.listed.length > 0 && watcherDesk.listed.every((each) => each.parent === null && each.elsewhere === null),
+      // And its Apex's row there, from the owner's device, names it and opens it as itself, never read through the owner.
+      watcherOpensItFromItsApex: watcherDesk.roster && watcherDesk.opening?.kind === "conversation" && watcherDesk.opening.key === seen.finConversation,
     }
   }
   await sleep(3_000)
@@ -175,5 +190,29 @@ export async function placedFinProof(owner: FinPeer, watcher: FinPeer, conversat
     last = await read()
     checks = opens(last)
   }
-  return { child, apexThread: apex.threadId, first, last, checks, ok: Object.values(checks).every(Boolean), msFromPlacing: Date.now() - placedAt }
+  // What follows opening it is tried only once both sides open it; until then the run has failed already.
+  const opened = Object.values(checks).every(Boolean) && last.finConversation ? await follows(owner, watcher, apex.threadId, child, last.finConversation) : undefined
+  const all = { ...checks, ...opened }
+  return { child, apexThread: apex.threadId, first, last, checks: all, ok: opened !== undefined && Object.values(all).every(Boolean), msFromPlacing: Date.now() - placedAt }
+}
+
+/**
+ * Once both open it: the owner's desk opens the Fin's conversation and writes to it, as the person does from under its
+ * Apex; its reply must reach that desk, which follows its turns, and the watcher's. Then the owner's host stops, as a
+ * device that goes quiet: the watcher's desk must still open the Fin, as itself, from under its Apex's row.
+ */
+async function follows(owner: FinPeer, watcher: FinPeer, apex: string, child: string, conversation: string): Promise<Record<string, boolean>> {
+  await owner.ask("open", { conversation })
+  // The stand-in model answers `CARD-text-<n>` with its markers (`mktext<n>w<i>`): the desk draws them as `text<n>`.
+  await owner.ask("call", { channel: "mako:live-prompt", args: [conversation, randomUUID(), "CARD-text-91 from the Apex's device", []] })
+  const drawn = async (it: FinPeer) => ItemsSchema.parse(await it.ask("items", { conversation }))["text91"] !== undefined
+  let ownerDeskFollowsIt = false
+  for (const deadline = Date.now() + 60_000; !ownerDeskFollowsIt && Date.now() < deadline; await sleep(500)) ownerDeskFollowsIt = await drawn(owner)
+  const there = JSON.stringify(await watcher.ask("call", { channel: "mako:live-snapshot", args: [conversation] }))
+  const watcherRanTheMessage = there.includes("CARD-text-91") && there.includes("mktext91w1")
+  await owner.ask("stop").catch(() => undefined)
+  await sleep(3_000)
+  const quiet = DeskSchema.parse(await watcher.ask("finDesk", { apex, child }))
+  const watcherOpensItWithItsApexGone = quiet.opening?.kind === "conversation" && quiet.opening.key === conversation
+  return { ownerDeskFollowsIt, watcherRanTheMessage, watcherOpensItWithItsApexGone }
 }

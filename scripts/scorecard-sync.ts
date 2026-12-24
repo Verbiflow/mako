@@ -813,7 +813,8 @@ async function driver(): Promise<void> {
     const report = await placedFinProof(owner, watcher, conversation, watcher.name, mkdtempSync(join(values.root ?? tmpdir(), "fin-")), () => cloud.listed())
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
     if (values.out) writeFileSync(values.out, JSON.stringify(report, null, 2))
-    await Promise.allSettled([owner.ask("stop"), watcher.ask("stop")])
+    // The run stops the owner's host itself (a quiet Apex device): its device answers no second stop.
+    await Promise.race([Promise.allSettled([owner.ask("stop"), watcher.ask("stop")]), sleep(5_000)])
     await sleep(2_000)
     for (const tunnel of tunnels) tunnel.kill()
     ownerLink.close()
