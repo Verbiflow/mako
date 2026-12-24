@@ -653,17 +653,12 @@ async function device(): Promise<void> {
 
 /**
  * Ends a host whose device was killed outright, through the host's own stop by signal (SIGTERM to the group it leads),
- * and past 30 s kills that group. Whether it's gone.
+ * and past 30 s kills that group. Whether it's gone. A process under that id that isn't a host of this checkout is
+ * another's that took the id since: it's left alone, and the host counts as gone.
  */
 async function endHost(pid: number): Promise<boolean> {
-  const alive = () => {
-    try {
-      process.kill(pid, 0)
-      return true
-    } catch {
-      return false
-    }
-  }
+  const entry = join(process.cwd(), "dist-electron", "entry.js")
+  const alive = () => spawnSync("ps", ["-ww", "-o", "command=", "-p", String(pid)], { encoding: "utf8" }).stdout.includes(entry)
   const signal = (name: NodeJS.Signals) => {
     try {
       process.kill(-pid, name)
@@ -940,13 +935,14 @@ async function driver(): Promise<void> {
     const it = await Promise.race([reaching.catch(() => undefined), sleep(Math.max(0, reachBy + 5_000 - Date.now())).then(() => undefined)])
     if (!it) return
     // Its host has 30 s to stop, and a SIGTERM and a kill past that, 10 s each: this waits out all of them.
-    const stopped = await Promise.race([it.ask("stop").catch(() => null), sleep(60_000)])
-    for (const what of StoppedSchema.safeParse(stopped).data?.left ?? []) leftBehind(`the ${name} device: ${what}`)
+    const stopped = StoppedSchema.safeParse(await Promise.race([it.ask("stop").catch(() => null), sleep(60_000)]))
+    for (const what of stopped.data?.left ?? []) leftBehind(`the ${name} device: ${what}`)
     if (!(await Promise.race([it.gone.then(() => true), sleep(10_000).then(() => false)]))) return leftBehind(`the ${name} device didn't end when stopped`)
     if (values.keep || ![...it.folders].some((folder) => existsSync(folder))) return
     // A device here killed outright stopped nothing: its host goes through its own stop, by signal, as the device's
-    // would have, and then its folders, once nothing it started is left to write into them.
-    for (const pid of it.hosts) if (!(await endHost(pid))) leftBehind(`the ${name} device's host ${pid} didn't end`)
+    // would have, and then its folders, once nothing it started is left to write into them. One that answered its stop
+    // has stopped its host itself, whose process id may since be another's.
+    if (!stopped.success) for (const pid of it.hosts) if (!(await endHost(pid))) leftBehind(`the ${name} device's host ${pid} didn't end`)
     for (const folder of it.folders) {
       try {
         rmSync(folder, { recursive: true, force: true, maxRetries: 5 })
