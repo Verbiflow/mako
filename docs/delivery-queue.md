@@ -205,8 +205,9 @@ and answer again once the link was back (`test:cloud-conversations`, `scripts/te
 
 ### Messages and steers whose answer was lost
 
-A message or a steer sent from one device to a Thread another runs is held the same way when the link goes down, but
-it never goes again as itself. A repeat of one could reach an owner without the first one's receipt and be taken twice:
+A message or a steer sent from one device to a Thread another runs is held the same way (`HeldWrites`), but only
+when its answer was lost after it may have reached its owner, and it never goes again as itself. One lost before its
+owner took it, known unsent, goes back to its outbox at once, which sends it again in order as it did before. A repeat of one could reach an owner without the first one's receipt and be taken twice:
 a cloud machine made again from the Thread's save, a host started again, or the device the Thread moved to. Before it
 first goes, the sender notes the owner's host process, the `epoch` its live events carry (`LiveConversations.epoch`,
 drawn anew by each start of a host). Once the link is back it sends `mako:live-resend` with that epoch and the first
@@ -220,6 +221,21 @@ The sender only knows the epoch from the owner's live events, which every open T
 whose events it hasn't heard is followed by its receipt, as before. A cloud machine's epoch isn't its data root's name:
 machines are made from one snapshot of an image, so a restored machine can share the lost one's name and generation.
 Its host draws its epoch after it's started again as that machine, from randomness the machine made its own.
+
+The owner takes a resend only where the message would be routed here (`HostMethods.invokeHere`): a conversation that
+moved away from that process since, to another device or a cloud Thread, answers `unproven` rather than being sent on
+as itself to its new owner, which may lack the first's receipt. The check is made where every call is routed
+(`CloudConversations.route` with `here`), so a move between the epoch check and the routing can't slip through. A
+resend lost on its way is held again and goes once more under its one operation id at the next sign its owner may be
+back, which the gateway and the owner answer as they answered the first (`CarriedOperations`).
+
+A held message shows in its outbox row as on its way once the link to its device is back, in place of "Mako won't
+send this again", and the host's word on how it ended reaches every window (`held-writes`): taken, or still unknown,
+the row reads its receipt at once; refused before it was taken, the row says it wasn't sent and Send now sends it
+again. Dismissing the row stops the host sending it again; its first try may still have reached the owner. One held
+for a Thread the account no longer lists here is let go. Before, the row said "won't send this again" while the host
+did send it, and a refusal after the window stopped waiting left the row checking for a receipt that never came
+(`test:cloud-conversations`, `scripts/test-durable-outbox.ts`).
 
 Direct messages and answers to a Fin also have request IDs. If the reply is lost, the Fin may have moved
 to a host that lacks the receipt. Reconnecting never resends the message or answer.

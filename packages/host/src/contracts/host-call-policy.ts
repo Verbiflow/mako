@@ -488,8 +488,6 @@ const replays = [
   "mako:live-permission",
   /** `LiveActions.submit`: the action id. */
   "mako:live-action",
-  /** The message's or steer's id, in the process the first went to (`live-resend.ts`). */
-  "mako:live-resend",
   "mako:live-steer-queued",
   /** `LiveConversations.fork`: the fork id and source point. */
   "mako:live-fork",
@@ -793,7 +791,7 @@ export const readOnlyHostCalls: ReadonlySet<string> = new Set<string>(reads)
 export const replayableHostCalls: ReadonlySet<string> = new Set<string>(replays)
 
 /** The outbox follows these writes by receipt. Even a repeat under the original ID may reach a restored
- * owner that no longer has the first receipt. Only a known refusal permits a second dispatch (or `live-resend.ts`). */
+ * owner that no longer has the first receipt. Only a known refusal permits a second dispatch. */
 export const receiptOnlyOnLoss = new Set(["mako:move-hand-over", "mako:live-prompt", "mako:live-continue-turn", "mako:live-continue", "mako:live-action", "mako:live-start", "mako:live-transfer", "mako:live-edit-queued"])
 
 export function hostCallReplay(channel: string): HostCallReplay {
