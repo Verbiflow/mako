@@ -1,4 +1,4 @@
-import { AnswerTime, CLOSE_CODES, PING, PONG, subprotocols } from "@mako/protocol"
+import { answerTime, CLOSE_CODES, sendPing, subprotocols, type AnswerTime } from "@mako/protocol"
 
 /**
  * One live connection from this Mac to the Mako cloud, kept open for as long as it's wanted: opened with the
@@ -328,10 +328,9 @@ export class CloudLink {
     try { this.#ping(open) } catch { this.#closed(open, 1006, "unanswered") }
   }
 
-  /** A ping on `open`, timed so its answer measures the connection's round trip. */
+  /** A ping on `open`, counted so its answer measures the connection's round trip. */
   #ping(open: Open): void {
-    open.answer.pinged()
-    open.socket.send(PING)
+    sendPing(open.socket)
   }
 
   /**
@@ -378,7 +377,7 @@ export class CloudLink {
     url.protocol = url.protocol === "https:" ? "wss:" : "ws:"
     const socket = new WebSocket(url, subprotocols(token))
     const dialed = Date.now()
-    const open: Open = { socket, token, opened: false, openedAt: 0, lastHeard: dialed, detach: undefined, received: 0, answer: new AnswerTime() }
+    const open: Open = { socket, token, opened: false, openedAt: 0, lastHeard: dialed, detach: undefined, received: 0, answer: answerTime(socket) }
     socket.addEventListener("open", () => {
       open.answer.opened(Date.now() - dialed)
       if (open === this.#open) return this.#opened(open)
@@ -386,9 +385,8 @@ export class CloudLink {
       open.opened = true
       open.openedAt = Date.now()
     })
-    socket.addEventListener("message", (event) => {
+    socket.addEventListener("message", () => {
       if (open !== this.#open) return
-      if (event.data === PONG) open.answer.answered()
       open.lastHeard = Date.now()
       open.received += 1
       // A send after this frame needs its own check, even in the same millisecond.

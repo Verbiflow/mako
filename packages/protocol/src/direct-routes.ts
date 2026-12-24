@@ -3,7 +3,7 @@ import { problem, type Operation, type Problem, type Reply } from "./envelope.js
 import type { MediaWatch } from "./media.js"
 import type { Subscribe } from "./events.js"
 import { LinkClosedError, type Subscription } from "./gateway.js"
-import { PING, PONG } from "./heartbeat.js"
+import { PONG, sendPing } from "./heartbeat.js"
 import { BASE_PATCH_LIVE_FORM, type WindowLiveForm } from "./live-form.js"
 import { encodeClientFrame } from "./wire.js"
 import {
@@ -607,7 +607,7 @@ async function probe(
     if (settled) return
     try {
       sent = now()
-      socket.send(PING)
+      sendPing(socket)
     } catch {
       fail()
     }

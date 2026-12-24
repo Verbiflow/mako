@@ -17,7 +17,7 @@ import {
   type RuntimeLink,
   type Subscription,
 } from "./gateway.js"
-import { AnswerTime, PING, PONG } from "./heartbeat.js"
+import { type AnswerTime, PONG, answerTime, sendPing } from "./heartbeat.js"
 import { EPHEMERAL_PARAM, type WindowLiveForm, WHOLE_LIVE_FORM, readingLiveForm } from "./live-form.js"
 import {
   BinaryMessageSchema,
@@ -170,7 +170,11 @@ export function runtimeLinkOverSocket(socket: MessageSocket): RuntimeLink {
     if (!closed && socket.readyState === OPEN) socket.send(data)
   }
   return {
-    send: (frame) => send(encodeRuntimeFrame(frame)),
+    send: (frame) => {
+      if (frame.type !== "ping") return send(encodeRuntimeFrame(frame))
+      // Counted on the socket, which the link that keeps the connection pings too (`answerTime`).
+      if (!closed && socket.readyState === OPEN) sendPing(socket)
+    },
     sendUnchecked: send,
     sendMedia: send,
     receiveMedia: (listener) => {
@@ -208,8 +212,8 @@ type Connection = {
   socket: Promise<MessageSocket>
   /** When anything last came from the gateway on it, a pong included. */
   heard: number
-  /** The shortest round trip it has shown, past which each check's answer time runs. */
-  answer: AnswerTime
+  /** Its socket's answer time once it's open, past which each check's answer time runs (`answerTime`). */
+  answer?: AnswerTime
   /** Ends it now: its calls are answered unknown and its subscriptions end, for their readers to follow again. */
   drop(): void
   calls: Map<string, Array<(reply: Reply) => void>>
@@ -256,7 +260,7 @@ function stopChecks(connection: Connection): void {
  */
 function checkConnection(connection: Connection, slackMs: number, onPong?: (ms: number) => void): void {
   if (connection.stopping) return
-  const answerMs = connection.answer.within(slackMs)
+  const answerMs = connection.answer?.within(slackMs) ?? slackMs
   const deadline = Date.now() + answerMs
   const pending = connection.check
   if (pending && pending.deadline <= deadline) return
@@ -273,8 +277,7 @@ function checkConnection(connection: Connection, slackMs: number, onPong?: (ms: 
   void connection.socket.then((socket) => {
     if (connection.check !== check || socket.readyState !== OPEN) return
     if (onPong) check.sent = Date.now()
-    connection.answer.pinged()
-    socket.send(PING)
+    sendPing(socket)
   }, () => undefined)
 }
 
@@ -394,13 +397,15 @@ export function clientSessionOverSockets(
     const connection: Connection = {
       socket: Promise.resolve(open(endpoint)).then((socket) => {
         const asked = Date.now()
+        const opening = socket.readyState !== OPEN
         return opened(socket).then((ready) => {
-          connection.answer.opened(Date.now() - asked)
+          connection.answer = answerTime(ready)
+          // A socket handed over open (a direct route's, probed already) has its round trips measured on it.
+          if (opening) connection.answer.opened(Date.now() - asked)
           return ready
         })
       }),
       heard: Date.now(),
-      answer: new AnswerTime(),
       drop: () => {
         void connection.socket.then((socket) => socket.close(4000, "silent"), () => undefined)
         lost()
@@ -460,7 +465,6 @@ export function clientSessionOverSockets(
         socket.addEventListener("message", (event) => {
           if (connection.stopping) return
           connection.heard = Date.now()
-          if (event.data === PONG) connection.answer.answered(connection.heard)
           const check = connection.check
           clearCheck(connection)
           if (check?.sent !== undefined && event.data === PONG) check.onPong?.(connection.heard - check.sent)
@@ -541,8 +545,7 @@ export function clientSessionOverSockets(
             // Timers stop while the machine sleeps and the wall clock doesn't: the first beat after a wake finds it.
             if (silentMs !== undefined && Date.now() - connection.heard > silentMs) return connection.drop()
             if (connection.check || socket.readyState !== OPEN) return
-            connection.answer.pinged()
-            socket.send(PING)
+            sendPing(socket)
           }, heartbeatMs)
         // `silentMs` is the backstop; a connection quiet past a heartbeat is asked at once whether it's alive.
         if (quietMs !== undefined)

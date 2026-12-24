@@ -44,3 +44,33 @@ export class AnswerTime {
     this.#ms = this.#ms === undefined ? ms : Math.min(this.#ms, ms)
   }
 }
+
+/** What a heartbeat needs of a socket: to send on it, and to hear what comes back. */
+export interface HeartbeatSocket {
+  send(data: string): void
+  addEventListener(type: "message", listener: (event: { data: unknown }) => void): void
+}
+
+const answerTimes = new WeakMap<HeartbeatSocket, AnswerTime>()
+
+/**
+ * `socket`'s answer time, kept with the socket rather than with any one of its users: a runtime's link and the link
+ * that keeps its connection both ping it, and the gateway answers every ping in order. Made at the first ask, it hears
+ * each pong from then on.
+ */
+export function answerTime(socket: HeartbeatSocket): AnswerTime {
+  const kept = answerTimes.get(socket)
+  if (kept) return kept
+  const made = new AnswerTime()
+  socket.addEventListener("message", (event) => {
+    if (event.data === PONG) made.answered()
+  })
+  answerTimes.set(socket, made)
+  return made
+}
+
+/** A ping on `socket`, counted so the pong that answers it measures its round trip. Every ping goes out here. */
+export function sendPing(socket: HeartbeatSocket): void {
+  answerTime(socket).pinged()
+  socket.send(PING)
+}

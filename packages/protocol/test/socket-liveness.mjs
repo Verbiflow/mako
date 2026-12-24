@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { setImmediate } from "node:timers/promises"
-import { AnswerTime, Payload, PING, PONG, PROTOCOL_VERSION, clientSessionOverSockets, encodeGatewayClientFrame, sessionStream } from "../dist/index.js"
+import { AnswerTime, Payload, PING, PONG, PROTOCOL_VERSION, answerTime, clientSessionOverSockets, encodeGatewayClientFrame, runtimeLinkOverSocket, sendPing, sessionStream } from "../dist/index.js"
 
 class Socket extends EventTarget {
   readyState = 1
@@ -72,6 +72,8 @@ test("any incoming frame answers only this socket and a fresh check can fail in 
   session.probe(stream, 40)
   await tick(0)
   sockets[0].hear(encodeGatewayClientFrame({ type: "event", event: { v: PROTOCOL_VERSION, stream, seq: 1, at: new Date().toISOString(), event: Payload.of({}) } }))
+  // The gateway answers every ping, after whatever it sent before it.
+  sockets[0].hear(PONG)
   await tick(3000)
   assert.deepEqual(sockets.map(s => s.closes), [[], [4000]])
   session.probe(stream, 50)
@@ -281,4 +283,20 @@ test("pings out together are each answered in turn: a later ping's pong never me
   assert.equal(answer.within(1_500), 4_500, "the second pong answers the ping sent at 1 s, not the one at 3.5 s")
   answer.answered(6_000)
   assert.equal(answer.within(1_500), 4_000, "the shortest round trip shown is the connection's")
+})
+
+test("a runtime link's heartbeat and the probes of what keeps its connection are counted on one socket: neither's pong is taken for the other's", async (t) => {
+  const tick = clock(t)
+  const socket = new Socket()
+  const link = runtimeLinkOverSocket(socket)
+  answerTime(socket).opened(3_200)
+  link.send({ type: "ping" })
+  await tick(2_500)
+  sendPing(socket)
+  assert.equal(socket.pings, 2)
+  await tick(700)
+  socket.hear(PONG)
+  await tick(2_500)
+  socket.hear(PONG)
+  assert.equal(answerTime(socket).within(0), 3_200, "the first pong answers the runtime link's ping, sent 3.2 s before it")
 })
