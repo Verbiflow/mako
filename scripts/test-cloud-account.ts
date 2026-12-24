@@ -2088,8 +2088,10 @@ test("a runtime link silent while it sends what another device watches is asked 
     mac.accounts.liveSent()
     await waitFor(() => cloud.enrolments.length === 2, "replaced by a new link")
   })
-  // Found by its probe going unanswered (1.5 s), and by no longer wait: what ran out, not the runner's clock.
-  assert.deepEqual(stallWaits.filter((ms) => ms >= 1_000), [1_500], `found in ${Date.now() - stalled} ms, by its probe`)
+  // Found by its probe going unanswered (1.5 s past the link's loopback round trip, a few milliseconds), and by no
+  // longer wait: what ran out, not the runner's clock.
+  const ranOutMs = stallWaits.filter((ms) => ms >= 1_000)
+  assert.ok(ranOutMs.length === 1 && ranOutMs[0]! >= 1_500 && ranOutMs[0]! < 1_600, `found in ${Date.now() - stalled} ms, by its probe: ${ranOutMs.join(", ")} ms ran out`)
 })
 
 test("a device removed while its runtime is connected signs out, and its runtime stops", async () => {
