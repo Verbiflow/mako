@@ -42,6 +42,8 @@ function streaming(root: string, writer: JournalWriter | undefined) {
       if (words % 3 === 2) blocks.push({ type: "tool", id: `call-${words}`, name: "Bash", status: "completed", input: "ls", output: `listing ${words}` })
       // And now and then a block the turn index has a line for: a message the person steered in.
       if (words % 7 === 6) blocks.push({ type: "user", id: `steer-${words}`, text: "and this", requestId: `request-${words}`, steeringFor: "request-0" })
+      // And one the reply index has a line for: a marker.
+      if (words % 5 === 4) blocks.push({ type: "event", id: `mark-${words}`, label: "Context compacted" })
       words += 1
       snapshot = { ...previous, blocks, revision: previous.revision + 1, activityAt: 1_000 + words }
       journal.commit(snapshot, previous)
@@ -288,6 +290,10 @@ try {
     const writer = new JournalWriter()
     assert.ok(await writer.started())
     const turn = streaming(join(root, "failed"), writer)
+    // Its indexes whole, as a journal's are once a reader has built them: what the journal writes itself keeps them.
+    assert.ok(buildTurnIndex(turn.journal["connection"]!, coldScan(turn.journal["connection"]!)))
+    turn.journal["indexed"] = true
+    turn.journal["repliesIndexed"] = true
     for (let flush = 0; flush < 10; flush += 1) turn.flush()
     turn.journal["settleWrites"]()
     const other = new DatabaseSync(join(root, "failed", `${turn.id}.sqlite`))
@@ -296,6 +302,9 @@ try {
     for (let flush = 0; flush < 10; flush += 1) turn.flush()
     assert.deepEqual(turn.journal.read()?.blocks, turn.snapshot().blocks, "what the writer couldn't write, the journal wrote")
     assert.equal(turn.journal["writes"], undefined, "and it writes its own from there")
+    const made = scans(join(root, "failed"), turn.id)
+    assert.ok(made.walked.replies.some((line) => line.id >= 10), "markers among what the journal wrote itself")
+    assert.deepEqual(made.indexed, made.walked, "and both indexes with them, as a walk reads them")
     assert.equal(other.prepare("SELECT at FROM activity").get()?.at, 1_020, "writer recovery keeps the last output time")
     turn.flush()
     turn.end()
@@ -333,10 +342,10 @@ try {
     assert.ok(words.length >= known, `${words.length} flushes were kept of the ${known} the host knew written`)
     assert.deepEqual(words, Array.from({ length: words.length }, (_, at) => WORD(at).trim()), "the flushes kept are every one from the first, in order")
     // A call's block came with its flush: none is there without the words before it.
-    for (const block of blocks.slice(1)) assert.ok((block.type === "tool" || block.type === "user") && Number(block.id?.split("-")[1]) < words.length)
+    for (const block of blocks.slice(1)) assert.ok((block.type === "tool" || block.type === "user" || block.type === "event") && Number(block.id?.split("-")[1]) < words.length)
     // Each block and its line of the turn index went in one transaction: whatever the kill cut, the index says what a walk says.
     const kept = scans(folder, auditSnapshot(0).session.id)
-    assert.ok(kept.indexed && kept.indexed.turns.length > 10, "the killed host's index is whole")
+    assert.ok(kept.indexed && kept.indexed.turns.length > 10 && (kept.indexed.replies?.length ?? 0) > 10, "the killed host's indexes are whole")
     assert.deepEqual(kept.indexed, kept.walked, "a host killed mid-stream leaves an index that equals a walk")
   }
 
@@ -384,6 +393,10 @@ try {
     same("after a block changed kind")
     commit({ ...snapshot, revision: snapshot.revision + 1, session: { ...snapshot.session, status: "ready" } })
     same("after the turn's end")
+    // A marker becomes words in place while no turn runs: the host's own commit takes its line out with it.
+    assert.ok(snapshot.blocks.some((block) => block.id === "note-18"))
+    commit({ ...snapshot, revision: snapshot.revision + 1, blocks: snapshot.blocks.map((block) => block.id === "note-18" ? { type: "text", id: "note-18", text: "not a marker" } : block) })
+    same("after a marker became words while no turn ran")
     // A rewind: the blocks from the turn's prompt on are gone.
     commit({ ...snapshot, revision: snapshot.revision + 1, blocks: snapshot.blocks.slice(0, snapshot.blocks.findIndex((block) => block.id === "ask-2")) })
     same("after a rewind")
