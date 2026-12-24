@@ -83,12 +83,25 @@ const FUNCTION_KINDS: ReadonlySet<ts.SyntaxKind> = new Set([ts.SyntaxKind.Functi
  * holds for what comes after it in the function it's called in (functions inside that one too), or, called outside any
  * function, for the rest of the script.
  */
-function unguardedReads(name: string, text: string): string[] {
-  const source = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, name.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
+function parsed(name: string, text: string): ts.SourceFile {
+  return ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true, name.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
+}
+/** Where `text`'s comments are, as [start, end). */
+function commentsIn(source: ts.SourceFile): [number, number][] {
+  const text = source.getFullText()
   const comments: [number, number][] = []
+  const visit = (node: ts.Node) => {
+    for (const range of [...ts.getLeadingCommentRanges(text, node.getFullStart()) ?? [], ...ts.getTrailingCommentRanges(text, node.getEnd()) ?? []]) comments.push([range.pos, range.end])
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  return comments
+}
+function unguardedReads(name: string, text: string): string[] {
+  const source = parsed(name, text)
+  const comments = commentsIn(source)
   const guards: { at: number; scope: [number, number] }[] = []
   const visit = (node: ts.Node, scope: [number, number]) => {
-    for (const range of [...ts.getLeadingCommentRanges(text, node.getFullStart()) ?? [], ...ts.getTrailingCommentRanges(text, node.getEnd()) ?? []]) comments.push([range.pos, range.end])
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && GUARDS.has(node.expression.text)) guards.push({ at: node.getStart(), scope })
     const inner: [number, number] = FUNCTION_KINDS.has(node.kind) ? [node.getStart(), node.getEnd()] : scope
     ts.forEachChild(node, (child) => visit(child, inner))
@@ -192,6 +205,46 @@ function loadsLaunchGuard(name: string, seen = new Set<string>()): boolean {
 const starters = [...sources].filter(([, text]) => STARTS_A_HARNESS.some((starts) => starts(text))).map(([name]) => name)
 for (const name of starters) if (!loadsLaunchGuard(name)) faults.push(`scripts/${name}: can start a harness, so it loads the launch guard: import "${relative(dirname(join(scripts, name)), join(scripts, LAUNCH_GUARD)).replace(/^(?!\.)/, "./")}" first`)
 
+// No file in the repository opts in: only the person does, for a run of their own. A suite, workflow or script that
+// set MAKO_REAL_MODELS would run real models whoever ran it. In code (comments aside) an assignment, an object key or
+// a command line that sets it; in any other file (package.json, a workflow, a config) any mention. Markdown is where
+// the person reads how to set it, and isn't checked.
+const OPT_IN_CODE = [
+  new RegExp(String.raw`(?:MAKO_REAL_MODELS|\$\{REAL_MODELS_VARIABLE\})=1\s+(?:npm|npx|node|tsx|sh|bash|env|exec|\.\/|scripts\/)`, "g"),
+  /\bMAKO_REAL_MODELS["'`]?\s*:/g,
+  /\[\s*(?:REAL_MODELS_VARIABLE|["'`]MAKO_REAL_MODELS["'`])\s*\]\s*(?::|=(?!=))/g,
+  /\.MAKO_REAL_MODELS\s*=(?!=)/g,
+]
+/** Files that set it, each with how many times and why no run of theirs reaches a real model through it. */
+const OPT_IN_EXEMPT = {
+  "scripts/test-real-model-guard.ts": { sets: 10, why: "its probes, children that start only stand-ins, and its patterns" },
+  "scripts/test-live-provider-test.ts": { sets: 3, why: "realModelsAllowed's own cases, a pure function, and the shell's value put back" },
+  "scripts/harness-checklist.ts": { sets: 1, why: "the checklist's line for the person, which docs/adding-a-harness.md is generated from" },
+} satisfies Record<string, { sets: number; why: string }>
+function optInsIn(file: string, text: string): number {
+  if (/\.(?:[cm]?[jt]sx?)$/.test(file)) {
+    const comments = commentsIn(parsed(file, text))
+    return OPT_IN_CODE.flatMap((pattern) => [...text.matchAll(pattern)]).filter((match) => !comments.some(([start, end]) => match.index >= start && match.index < end)).length
+  }
+  return text.split("\n").filter((line) => line.includes("MAKO_REAL_MODELS") && !/^\s*(?:#|\/\/)/.test(line)).length
+}
+const tracked = execFileSync("git", ["ls-files"], { cwd: root, encoding: "utf8" }).split("\n")
+  .filter((file) => file && !/\.(?:md|png|jpe?g|gif|ico|icns|webp|woff2?|ttf|otf|pdf|zip|gz|tgz|sqlite|db|wasm|node|mp4|mov|webm|wav|mp3)$/i.test(file) && existsSync(join(root, file)) && statSync(join(root, file)).isFile())
+for (const file of Object.keys(OPT_IN_EXEMPT)) assert.ok(tracked.includes(file), `the opt-in exemption for ${file} names a file in the repository`)
+const optIns = tracked.flatMap((file) => {
+  const sets = optInsIn(file, readFileSync(join(root, file), "utf8"))
+  const allowed = file in OPT_IN_EXEMPT ? OPT_IN_EXEMPT[file as keyof typeof OPT_IN_EXEMPT].sets : 0
+  return sets > allowed ? [`${file}: sets ${REAL_MODELS_VARIABLE} (${sets}); only the person sets it, for a run of their own`]
+    : sets < allowed ? [`${file}: OPT_IN_EXEMPT allows ${allowed} and it sets ${REAL_MODELS_VARIABLE} ${sets} times; lower the count`] : []
+})
+faults.push(...optIns)
+for (const [file, sample, sets] of [
+  ["package.json", `"test:live": "MAKO_REAL_MODELS=1 npm run test:acp-registry"`, 1],
+  [".github/workflows/x.yml", `    env:\n      MAKO_REAL_MODELS: "1"\n    # MAKO_REAL_MODELS stays unset`, 1],
+  ["scripts/x.ts", `spawn("npm", ["test"], { env: { ...process.env, MAKO_REAL_MODELS: "1" } })\nprocess.env.MAKO_REAL_MODELS = "1"\nconst env = { [REAL_MODELS_VARIABLE]: "1" }`, 3],
+  ["scripts/y.ts", `// MAKO_REAL_MODELS=1 npm run test:session-flows\nconsole.log("MAKO_REAL_MODELS=1 runs it")`, 0],
+] as const) assert.equal(optInsIn(file, sample), sets, `an opt-in set in ${file} is counted`)
+
 // Chains and CI. A suite whose every test is real refuses at the first, which is what running it means. One that mixes
 // them would stop at its first real test without the opt-in and lose the rest: that test runs with --if-real-models
 // and calls requireRealModels first, so it says it skipped. A script that calls realModelsFor around its real part, or
@@ -226,11 +279,9 @@ const ciFiles = [
   ...readdirSync(join(root, ".github", "workflows")).map((name) => join(".github", "workflows", name)),
   ...readdirSync(scripts).filter((name) => /^ci-.*\.mjs$/.test(name)).map((name) => join("scripts", name)),
 ]
-/** A CI line that opts in on purpose runs its command with the variable set, as `MAKO_REAL_MODELS=1 npm run …`. */
-const optsIn = new RegExp(`(?:^|\\s)${REAL_MODELS_VARIABLE}=1\\s+\\S`)
 for (const file of ciFiles) {
   readFileSync(join(root, file), "utf8").split("\n").forEach((line, index) => {
-    if (/^\s*(?:#|\/\/|\*)/.test(line) || optsIn.test(line)) return
+    if (/^\s*(?:#|\/\/|\*)/.test(line)) return
     for (const part of line.split("&&")) hold(`${file}:${index + 1}`, part)
   })
 }
