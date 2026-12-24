@@ -26,7 +26,7 @@ import { edgeStopped, FIN_WORD, type LimitNoticeChoice, type LimitWaitChoice, ty
 import type { WorktreeRestored } from "../contracts/thread-worktrees.js"
 import { noteCarried } from "@mako/sessions/record-carried"
 import { runsInCloud } from "../contracts/cloud-placement.js"
-import { GATEWAY_CLIENT, hostClient, hostHistoryPaging, hostSocketCall, machineCall, NOT_THE_PERSON, shareReader } from "../base/host-client.js"
+import { GATEWAY_CLIENT, hostClient, hostHistoryPaging, hostSocketCall, machineCall, NOT_THE_PERSON, readsNoFile, shareReader } from "../base/host-client.js"
 import type { Foreground } from "../base/foreground.js"
 import { markedOrOwned, markedProcesses } from "../base/marked-processes.js"
 import { PROCESS_READS } from "./agent-runs.js"
@@ -58,6 +58,7 @@ import { NativeRequests } from "./native-requests.js"
 import { SharedConversations, type ConversationRoutingResult } from "./shared-conversations.js"
 import { finLocation } from "./fin-location.js"
 import { LiveHistoryReader } from "./live-history-reader.js"
+import { inlinedBase } from "./stream-merging.js"
 import { LiveHistoryReadSchema, type LiveHistoryRead } from "../contracts/live-history.js"
 import { createContinuationPlanner, type ContinuationPlanner } from "./continuation.js"
 import { WorkspaceSnapshots, type ConversationFiles, type Workspaces, type WorkspaceMovers } from "../workspaces/index.js"
@@ -133,7 +134,7 @@ import { DeviceArrivals, DeviceHandOverInputSchema, DeviceMoveAnswerInputSchema,
 import { arriveMove, MoveArrivalInputSchema, MoveReadyInputSchema, MoveStageInputSchema, readyForMove, stageMove, type MoveArrivalDeps, type MoveArrivalWire, type MoveReadyWire, type MoveStageInput } from "./move-arrival.js"
 import type { SlotFolders } from "./slot-folders.js"
 import { departMove, followMove, MoveDepartureInputSchema, MoveFollowInputSchema, MoveStayInputSchema, stayMove, type MoveDepartureDeps, type MoveDepartureInput, type MoveFollowInput, type MoveStayInput } from "./move-departure.js"
-import type { LiveStartOptions } from "../contracts/live-conversations.js"
+import type { LiveSnapshot, LiveStartOptions } from "../contracts/live-conversations.js"
 import type { FileReadPurpose } from "../contracts/git-workspace-search.js"
 import type { FileFoldersOptions, FileGrepOptions } from "../contracts/file-index.js"
 import type { NativeRequestInput } from "../contracts/native-requests.js"
@@ -1469,7 +1470,11 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:live-sign-in-resume", (id: string, anyway: boolean) => live.resumeSignIn(id, anyway))
   methods.handle("mako:live-folder-remake", (id: string) => live.folderRemake(id))
   methods.handle("mako:live-folder-choose", (id: string, folder: string) => live.folderChoose(id, folder))
-  methods.handle("mako:live-earlier", (id: string) => live.earlier(id))
+  // A whole snapshot read by a caller that reads no file here (a shared page's viewer) carries the record's image bytes
+  // where the merge put the stream's retained files (`inlinedBase`); a paged one gets them page by page (`LiveHistoryReader`).
+  const filesInline = (snapshot: LiveSnapshot): LiveSnapshot =>
+    snapshot.base && readsNoFile() ? { ...snapshot, base: inlinedBase(snapshot.base, (row) => snapshot.blocks[row]) } : snapshot
+  methods.handle("mako:live-earlier", async (id: string) => filesInline(await live.earlier(id)))
   methods.handle("mako:live-bind", (id: string, path: string) => live.bind(id, path))
   const localFin = (parent: string, thread: string) => {
     const placement = threads.store?.journalPlacement(parent)
@@ -1518,7 +1523,7 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     await restored(id)
     const snapshot = await live.refreshedSnapshot(id)
     if (!snapshot || !published) return snapshot
-    return publishedWork(hostHistoryPaging() ? history.capture(snapshot) : snapshot, published)
+    return publishedWork(hostHistoryPaging() ? history.capture(snapshot) : filesInline(snapshot), published)
   }))
   methods.handle("mako:live-context-breakdown", (id: string) => live.contextBreakdown(id))
   // What the model saw in a turn: this computer's desk alone may ask (`LOCAL_ONLY` in `transport/callers.ts`).

@@ -48,7 +48,7 @@ export class HistoryVersions {
 export interface HistoryBlocks {
   readonly length: number
   at(index: number): Entry | undefined
-  /** The owner can substitute retained references for inline bytes before a saved preview is measured. */
+  /** A saved entry as this reader is shown it, before its preview is measured: for one that reads no file here, the merge's retained images back inline. */
   saved?(entry: Entry, index: number): Entry
   before(index: number, covered: number): PageCounts
 }

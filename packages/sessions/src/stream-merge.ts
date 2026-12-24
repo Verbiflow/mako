@@ -181,7 +181,7 @@ const ITEMS_PER_STEP = 256
 
 /** `mergeStream` as `Steps`: the same merge, stopping every `ITEMS_PER_STEP` items. */
 export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Entry[], differences: readonly StreamDifference[] = [], cutOff?: ReadonlySet<string>,
-  onAttachments?: (merged: number, streamed: number) => void): Steps<StreamMerge> {
+  onAttachments?: (entry: Entry, merged: number, streamed: number) => Entry): Steps<StreamMerge> {
   const cut = cutOffEntries(stream, cutOff)
   const left = yield* units(record)
   const right = yield* units(stream)
@@ -279,11 +279,13 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
     }
   /** An item that moved across a steered prompt, where a declared steer's order explains it. */
   const acrossSteer = (at: number, streamed: number) => steerOrder && steers.some(([inRecord, inStream]) => (inRecord > at) !== (inStream > streamed))
-  // Keep the alignment available to a host paging large tool results without putting row numbers on entries.
+  // A call that streamed attachments goes to the host with the stream row it pairs with: the host keeps that row
+  // without putting row numbers on entries, and answers the call as it holds it (its retained files for the record's bytes).
   const appendPair = (a: Unit, b: Unit) => {
     const entry = stream[b.from]!
-    if (onAttachments && entry.type === "tool" && entry.attachments?.length) onAttachments(entries.length, b.from)
-    entries.push(...merged(record, a, stream, b))
+    const pair = merged(record, a, stream, b)
+    if (onAttachments && entry.type === "tool" && entry.attachments?.length && pair[0]) pair[0] = onAttachments(pair[0], entries.length, b.from)
+    entries.push(...pair)
   }
   const fromRecord = (index: number) => {
     const a = left[index]!

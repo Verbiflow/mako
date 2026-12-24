@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto"
+import { readFileSync } from "node:fs"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
@@ -45,6 +46,33 @@ export function retainedPreview(entry: Entry, block: Entry | undefined): Entry {
       return attachment
     changed = true
     return kept
+  })
+  return changed ? { ...entry, attachments } : entry
+}
+
+/**
+ * `entry` with each image `retainedPreview` took from `block` given back inline: the journal file's bytes, checked
+ * against the hash it is named by, which the record's inline copy had. What a reader that reads no file of this
+ * computer is shown (a shared page's viewer). A file that can't be read, or reads otherwise, stays as it is.
+ */
+export function inlinedPreview(entry: Entry, block: Entry | undefined): Entry {
+  if (entry.type !== "tool" || !entry.attachments?.length || block?.type !== "tool" || !entry.id || entry.id !== block.id ||
+      entry.attachments.length !== block.attachments?.length) return entry
+  const retained = block.attachments
+  let changed = false
+  const attachments = entry.attachments.map((attachment, index) => {
+    const image = retainedImage(attachment)
+    const kept = retained[index]!.source
+    if (!image || kept.kind !== "file" || kept.path !== image.path) return attachment
+    let bytes: Buffer
+    try {
+      bytes = readFileSync(image.path)
+    } catch {
+      return attachment
+    }
+    if (bytes.length > INLINE_OUTPUT_BYTES || createHash("sha256").update(bytes).digest("hex") !== image.digest) return attachment
+    changed = true
+    return { ...attachment, source: { kind: "inline" as const, data: bytes.toString("base64") } }
   })
   return changed ? { ...entry, attachments } : entry
 }

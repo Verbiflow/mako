@@ -1,0 +1,104 @@
+import assert from "node:assert/strict"
+import { randomUUID } from "node:crypto"
+import { mkdtempSync, rmSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import type { ThreadPage } from "@mako/sessions"
+import type { AttachmentContent } from "@mako/sessions"
+import type { Entry, RecordRef } from "@mako/sessions/entries"
+import { reduceLiveUpdates } from "@mako/sessions/live-content"
+import { withHostClient } from "@mako/host/base/host-client"
+import type { LiveBatch, LiveSnapshot } from "@mako/host/contracts/live-conversations"
+import { readHistoryParts } from "@mako/host/contracts/live-history"
+import { PAGE_ITEMS } from "@mako/host/contracts/history-pages"
+import { LiveAssets } from "@mako/host/conversations/live-assets"
+import { LiveConversations } from "@mako/host/conversations/live-conversations"
+import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
+import { LiveJournal } from "@mako/host/conversations/live-journal"
+
+// An image a tool viewed streams as a file Mako retains (`LiveAssets`); the turn's record holds the same bytes inline.
+// Once the record covers the turn, every reading on the person's devices holds the retained file: what a batch carries,
+// what a page read by another of their devices holds, and what this computer's windows read. A shared page's viewer,
+// which reads no file of this computer, is shown the record's bytes inline, as it always was.
+
+const harness = "codex"
+const path = "/tmp/rollout-retained.jsonl"
+const frames = (from: number, to: number): RecordRef => ({ file: "mako-streams:codex/rollout-retained.jsonl", ranges: [[from, to]] })
+const scratch = mkdtempSync(join(tmpdir(), "mako-retained-images-"))
+const root = join(scratch, "conversations")
+const bytes = Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), Buffer.alloc(40_000, 7)])
+const inline: AttachmentContent = { type: "attachment", name: "image", mimeType: "image/png", source: { kind: "inline", data: bytes.toString("base64") } }
+
+const [viewed] = reduceLiveUpdates([], new LiveAssets(join(root, "assets")).prepare({
+  kind: "tool", id: "call_img", title: "view_image", status: "completed", attachments: [inline],
+}))
+assert.ok(viewed?.type === "tool" && viewed.attachments?.[0]?.source.kind === "file", "the stream keeps the image as a file")
+const retained = viewed.attachments[0]!
+const blocks: Entry[] = [
+  { type: "user", requestId: "r1", text: "Look at the image", stream: frames(0, 100) },
+  { ...viewed, name: "view_image", input: "{\"path\":\"card/a.png\"}", stream: frames(100, 200) },
+  { type: "text", id: "msg_1", text: "Done image.", stream: frames(200, 300) },
+  // A long turn after it: the image's row is older than the newest page of blocks.
+  { type: "user", requestId: "r2", text: "Keep going", stream: frames(300, 400) },
+  ...Array.from({ length: PAGE_ITEMS * 2 }, (_, n): Entry => ({ type: "text", id: `later_${n}`, text: `Step ${n}.` })),
+]
+const covered = 3
+const record: Entry[] = [
+  { type: "user", id: "@0", text: "<environment_context>…</environment_context>\n\nLook at the image", record: { ranges: [[0, 90]] } },
+  { type: "tool", id: "call_img", name: "view_image", status: "completed", input: "{\"path\":\"card/a.png\"}", attachments: [inline], record: { ranges: [[90, 180]] } },
+  { type: "text", id: "@180", text: "Done image.", record: { ranges: [[180, 300]] } },
+]
+const page = (): ThreadPage => ({ ref: { harness, nativeId: "native-1", path, bytes: 300 }, entries: record, start: 0, total: record.length, hasEarlier: false, checkpoint: 1 })
+const id = randomUUID()
+const journal = new LiveJournal(root, id)
+journal.commit({
+  session: { id, harness, nativeId: "native-1", cwd: scratch, connection: "disconnected", status: "ready", modes: [], currentMode: null, configOptions: [] },
+  revision: 0, createdAt: 1, base: null, permissions: [], requests: [], blocks,
+  control: { activeBindingId: id, transfers: [], actions: [], merges: [], bindings: [{ id, provider: harness, nativeId: "native-1", path, includesBase: true, coveredBlocks: covered }] },
+})
+journal.close()
+
+const batches: LiveBatch[] = []
+const owner = new LiveConversations({
+  root, appPath: root, driver: () => undefined,
+  emit: (event) => { if (event.type === "live-batch") batches.push(event.batch) },
+  history: async (at) => (at === path ? page() : null),
+})
+const reader = new LiveHistoryReader()
+const image = (entries: readonly Entry[] | undefined) => {
+  const call = entries?.find((entry): entry is Extract<Entry, { type: "tool" }> => entry.type === "tool" && entry.id === "call_img")
+  return call?.attachments?.[0]
+}
+/** The record's copy of the image as `client` reads the conversation's newest page. */
+const read = (client: string) => withHostClient(client, async () => image((await readHistoryParts<LiveSnapshot>({ kind: "snapshot" },
+  (part) => reader.read(id, part, () => owner.windowSnapshot(id)))).base?.entries))
+
+try {
+  const merged = (await owner.refreshedSnapshot(id))!
+  assert.equal(merged.baseCoveredBlocks, covered, "the record covers the image's turn")
+  const carried = batches.findLast((batch) => batch.base)?.base
+  assert.ok(carried, "a batch carries the merged history")
+
+  // The same image, from a batch and from a read by the person's other device, ends with one source on both desks.
+  const fromBatch = image(carried.entries)
+  const fromRead = await read("gateway:desktop:other-device")
+  assert.deepEqual(fromBatch, fromRead, "a batch and a read carry the image the same way")
+  assert.deepEqual(fromBatch, retained, "as the file the stream retained")
+  assert.deepEqual(await read("app"), retained, "this computer's windows read the same file")
+  assert.ok(!JSON.stringify(merged.base).includes(inline.source.kind === "inline" ? inline.source.data.slice(0, 64) : ""), "memory holds no base64 of it")
+  console.log("PASS: a batch, another device's read and this computer's windows hold one retained file for a covered image")
+
+  // A shared page's viewer reads no file here: it is shown the record's bytes, as before.
+  assert.deepEqual(await read("gateway:web:share-0123456789abcdef"), inline, "a shared page's viewer reads the image inline")
+  const { inlinedBase } = await import("@mako/host/conversations/stream-merging")
+  assert.deepEqual(image(inlinedBase(merged.base!, (row) => merged.blocks[row]).entries), inline, "so does its whole snapshot")
+  console.log("PASS: a shared page's viewer is shown the record's inline copy")
+
+  // A watcher that drew the image from a batch, and never paged it, loads it: the merge says which row holds it.
+  assert.ok(retained.source.kind === "file")
+  assert.equal(owner.toolImage(id, retained.source.path), "image/png", "an image older than the newest page loads from its row")
+  console.log("PASS: an image a batch carried loads on the watcher however old its row")
+} finally {
+  await owner.stop()
+  rmSync(scratch, { recursive: true, force: true })
+}

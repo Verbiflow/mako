@@ -13,9 +13,9 @@ import { inSlices } from "@mako/sessions/slices"
 import { ContentWeights } from "../contracts/residency.js"
 import type { Entry } from "@mako/sessions/entries"
 import { readOriginal, readStreamOriginal, type EntryOriginal } from "@mako/sessions/record-original"
-import { GATEWAY_CLIENT, hostClient, personalDevice } from "../base/host-client.js"
+import { GATEWAY_CLIENT, hostClient, personalDevice, readsNoFile } from "../base/host-client.js"
 import { historyReading, type HistorySource, type ProofMiss, type ViewLoss } from "./owner-history-log.js"
-import { retainedPreview, toolImages } from "./tool-images.js"
+import { inlinedPreview, toolImages } from "./tool-images.js"
 import { answerMedia, type ServedAnswer } from "../media/index.js"
 import { writtenMaskVersion, type WrittenMask } from "../base/written-mask.js"
 import { markPrefix, prefixGap, VIEWS_PER_CONVERSATION } from "./peer-history-prefix.js"
@@ -208,10 +208,19 @@ export class LiveHistoryReader {
   private pageBlocks(view: View): HistoryBlocks {
     const live = blocksOf(view)
     const before = view.cold ? live.before.bind(live) : (index: number, covered: number) => this.counted(view, index, covered)
-    // The person's other desktop, browser or phone reads a page's pictures by reference, when it draws them; a shared
-    // page's viewer, which reads no file, keeps them inline as before.
-    if (!personalDevice()) return view.cold ? live : { ...live, before }
     const rows = view.snapshot.base && coveredAttachments(view.snapshot.base)
+    // The merge put the stream's retained file in place of the record's inline copy of each image it covers
+    // (`mergedBaseSteps`). This computer's windows read that file, and the person's other desktop, browser or phone
+    // reads it by reference, when it draws it. A reader through the gateway that is none of those (a shared page's
+    // viewer, a machine) reads no file here: it gets the record's bytes back inline, as it always has.
+    if (!personalDevice()) {
+      const plain = view.cold ? live : { ...live, before }
+      if (!rows || !readsNoFile()) return plain
+      return { ...plain, saved: (entry, index) => {
+        const row = rows.get(index)
+        return row === undefined ? entry : inlinedPreview(entry, live.at(row))
+      } }
+    }
     return {
       length: live.length,
       at: index => {
@@ -226,10 +235,8 @@ export class LiveHistoryReader {
       saved: (entry, index) => {
         this.rememberAnswer(view.id, entry)
         const row = rows?.get(index)
-        if (row === undefined) return entry
-        const preview = retainedPreview(entry, live.at(row))
-        this.rememberImages(view.id, preview, row)
-        return preview
+        if (row !== undefined) this.rememberImages(view.id, entry, row)
+        return entry
       },
     }
   }
