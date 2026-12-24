@@ -33,7 +33,9 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * Each device also plays a desk: its host's events go through the desk's own state (`src/state/live-recovery.ts`), and
  * an item is shown when it is in what the desk draws (`projectAcp`, the approval asked and the Fins listed). Every item
  * carries unique markers (`mk<kind><n>w<i>`). Its latency is from the owner's desk showing a marker to the watcher's.
- * An item is complete when the watcher draws exactly what the owner draws for it. Where the two differ, they're read
+ * An item is complete when the watcher draws exactly what the owner draws for it, compared once the watcher holds the
+ * revision the owner's desk held as its turn ended: a turn's last items carry no marker (its closing words, a call's
+ * result), and how long after the owner the watcher held them is `lastMs`. Where the two differ, they're read
  * again for up to 30 s (`settle`): the revision each held as they were compared, and when they drew the same, or how
  * they still differ, say whether the watcher drew the item late or never.
  *
@@ -202,7 +204,7 @@ const CommandSchema = z.object({ id: z.number(), op: z.string(), args: z.record(
 /** What a device's command answers: anything JSON can carry, written as its line. */
 type Answer = JsonValue | object | undefined | void
 /** A device's line to the driver: an answer, its being ready, or a marker its desk drew. */
-type DeviceLine = { id: number; value: Answer } | { id: number; error: string } | { ev: "ready"; at: number; platform: string } | { ev: "seen"; marker: string; at: number } | { ev: "events-ended"; at: number }
+type DeviceLine = { id: number; value: Answer } | { id: number; error: string } | { ev: "ready"; at: number; platform: string } | { ev: "seen"; marker: string; at: number } | { ev: "revision"; conversation: string; revision: number; at: number } | { ev: "events-ended"; at: number }
 type Op = (args: JsonObject) => Promise<Answer>
 const AccountSchema = z.object({
   state: z.object({ status: z.string(), url: z.string().optional(), device: z.object({ id: z.string() }).loose().optional(), account: z.object({ entitlements: z.array(z.string()) }).loose().optional() }).loose(),
@@ -242,9 +244,16 @@ async function device(): Promise<void> {
     const shown = projection.projectAcp(held)
     return JSON.stringify({ messages: shown.messages, plan: shown.plan, files: shown.files, permission: held.permission, fins: held.nativeAgents })
   }
+  /** The newest revision the desk has said it holds of each conversation. */
+  const held = new Map<string, number>()
   const scan = () => {
     const at = now()
     for (const conversation of followed) {
+      const revision = acp?.acpStore.get().conversations[conversation]?.revision
+      if (revision !== undefined && revision > (held.get(conversation) ?? -1)) {
+        held.set(conversation, revision)
+        say({ ev: "revision", conversation, revision, at })
+      }
       const text = drawn(conversation)
       for (const match of text.matchAll(MARKER))
         if (!seen.has(match[0])) {
@@ -610,7 +619,14 @@ type Peer = {
   bound: number
   /** When its desk first drew each marker, on the driver's clock. */
   seen: Map<string, number>
+  /** When its desk first held each revision of each conversation, on the driver's clock, oldest first. */
+  revisions: Map<string, Array<{ revision: number; at: number }>>
   platform: string
+}
+
+/** When `it`'s desk first held `conversation` at `revision` or later, on the driver's clock. */
+function reached(it: Peer, conversation: string, revision: number): number | undefined {
+  return it.revisions.get(conversation)?.find((held) => held.revision >= revision)?.at
 }
 
 /** A device whose channel is a process's stdio, or a loopback connection to it through a tunnel. */
@@ -634,7 +650,8 @@ function peer(name: string, channel: Channel): Promise<Peer> {
   const waiting = new Map<number, { resolve: (value: JsonValue) => void; reject: (error: Error) => void; op: string }>()
   let next = 1
   const seen = new Map<string, number>()
-  const it: Peer = { name, offset: 0, bound: 0, seen, platform: "",
+  const revisions = new Map<string, Array<{ revision: number; at: number }>>()
+  const it: Peer = { name, offset: 0, bound: 0, seen, revisions, platform: "",
     ask: (op, askArgs = {}) => new Promise((resolve, reject) => {
       const id = next++
       waiting.set(id, { resolve, reject, op })
@@ -659,6 +676,12 @@ function peer(name: string, channel: Channel): Promise<Peer> {
         return resolve(it)
       }
       if (message.ev === "seen") return void (seen.has(message.marker) || seen.set(message.marker, message.at - it.offset))
+      if (message.ev === "revision") {
+        const held = revisions.get(message.conversation) ?? []
+        held.push({ revision: message.revision, at: message.at - it.offset })
+        revisions.set(message.conversation, held)
+        return
+      }
       if (message.ev) return progress(`[${name}] ${line}`)
       const held = waiting.get(message.id)
       if (!held) return
@@ -825,7 +848,7 @@ async function driver(): Promise<void> {
   type Drawn = { kind?: string; sha256?: string; size?: number; error?: string }
   /** The revisions the two desks held as they were compared, and when they drew the same after (`ms`), or how they still differed. */
   type Settle = { ownerRevision?: number; watcherRevision?: number; ms?: number; diff?: string }
-  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; sameWords?: boolean; settle?: Settle; error?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn } }
+  type Sample = { kind: Kind; round: number; disturbance: string; markers: string[]; ownerAt: Array<number | undefined>; watcherAt: Array<number | undefined>; complete: boolean | null; diff?: string; sameWords?: boolean; settle?: Settle; lastMs?: number; error?: string; writeMs?: number; openMs?: number; image?: { owner: Drawn; watcher: Drawn } }
   const samples: Sample[] = []
   const markersOf = (kind: Kind, n: number): string[] => {
     switch (kind) {
@@ -891,9 +914,17 @@ async function driver(): Promise<void> {
       await disturbed
       await sleep(500)
       await idle(owner, id)
-      // What the watcher still has to catch up, after a disturbance or a slow link.
+      // What the watcher still has to catch up, after a disturbance or a slow link: every marker, and the turn's last
+      // items, which carry none (its closing words, a call's result), held once it holds the revision the owner does.
       for (const deadline = Date.now() + 30_000; Date.now() < deadline && markers.some((marker) => !watcher.seen.has(marker)); await sleep(100));
-      await sleep(1_000)
+      const last = StatusSchema.parse(await owner.ask("status", { conversation: id }))?.revision
+      if (last !== undefined) {
+        // Asked of the desk, as every device's answers; when it first held it is said by a device of this build.
+        const holds = async () => (StatusSchema.parse(await watcher.ask("status", { conversation: id }))?.revision ?? -1) >= last
+        for (const deadline = Date.now() + 30_000; Date.now() < deadline && !(await holds()); await sleep(50));
+        const mineAt = reached(owner, id, last), theirsAt = reached(watcher, id, last)
+        if (mineAt !== undefined && theirsAt !== undefined) sample.lastMs = Math.round(theirsAt - mineAt)
+      }
       // A write from the watcher: from its call to the owner's desk drawing what it caused.
       const caused = kind === "approval" ? { from: answeredAt, marker: `mkask${n}w2` } : kind === "watcher-send" ? { from: sentAt, marker: `mksent${n}w1` } : undefined
       const landed = caused?.from !== undefined ? owner.seen.get(caused.marker) : undefined
@@ -986,6 +1017,7 @@ async function driver(): Promise<void> {
       ownerStall: survived("owner-stall"),
       writeMs: steady.flatMap((sample) => (sample.writeMs === undefined ? [] : [sample.writeMs])),
       openMs: steady.flatMap((sample) => (sample.openMs === undefined ? [] : [sample.openMs])),
+      lastMs: steady.flatMap((sample) => (sample.lastMs === undefined ? [] : [sample.lastMs])),
       errors: steady.flatMap((sample) => (sample.error ? [sample.error] : [])),
     }
   })
