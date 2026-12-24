@@ -133,7 +133,7 @@ import { openAsk } from "@mako/host/contracts/children"
 import { PORT_QUESTION, WAKE_QUESTIONS, WAKE_QUESTIONS_TITLE } from "./mock-questions"
 import type { LiveInputQuestion } from "@mako/host/contracts/live-questions"
 import { ELSEWHERE_ROWS, ONE_PROJECT_RECORDS, ONE_PROJECT_ROWS, oneProjectScene, PROJECT_IDENTITY_SCENE, projectIdentityCloudHistory, projectIdentityRefs, sceneIdentity } from "./mock-project-identity"
-import { AWAY_DEVICE_SCENE, AWAY_FOLDER, AWAY_IDENTITY, AWAY_LOCAL, awayDeviceRefs, awayDeviceSnapshot, awayDeviceSummaries } from "./mock-away-device"
+import { AWAY_DEVICE_SCENE, AWAY_FOLDER, AWAY_IDENTITY, AWAY_LOCAL, awayChart, awayDeviceRefs, awayDeviceSnapshot, awayDeviceSummaries, awayRepairing } from "./mock-away-device"
 import { apexWorktrees, apexWorktreeSummaries, benchChild, benchApexes, CHURN, apexRefs, apexSnapshots, apexSummaries, apexThreadSpend, APEX_CONVERSATION, APEX_THREAD, APEX_TITLE } from "./mock-apex-thread"
 
 /** What the mock host suggests after the cloud Thread's turn (`?app=cloud-thread&prompt-suggestion`). */
@@ -718,18 +718,30 @@ export function installMockBridge() {
       return summaries
     }
     boot.live.push(...listed(search.has("quiet") ? Date.now() - 20 * 60_000 : undefined))
+    awayRepairing(search.has("repairing"))
     Reflect.set(window, "awayScene", {
       away: () => emit({ type: "live-listed", summaries: listed(Date.now()) }),
       back: () => emit({ type: "live-listed", summaries: listed(), ownerBack: true }),
+      repaired: () => {
+        awayRepairing(false)
+        emit({ type: "live-listed", summaries: listed(), ownerBack: true })
+      },
       linkAsks,
     })
   }
   /** `?app=long-thread`: one Thread of 2,400 questions, read a page at a time (`mock-long-thread`). */
   const longThread = scene === "long-thread" ? longSnapshot() : undefined
-  const longRead = longThread && longReader(longThread)
+  let longRepairing = longThread !== undefined && new URLSearchParams(window.location.search).has("repairing")
+  const longRead = longThread && longReader(longThread, () => longRepairing)
   if (longThread) {
     liveSnapshots.set(LONG_CONVERSATION, longThread)
     boot.live.push(longSummary(longThread))
+    Reflect.set(window, "longScene", {
+      repaired: () => {
+        longRepairing = false
+        emit({ type: "live-listed", summaries: [longSummary(longThread)], ownerBack: true })
+      },
+    })
   }
   if (scene === "busy") {
     BUSY_SESSIONS.forEach((entry, index) => liveSnapshots.set(entry.conversation, busySnapshot(index)))
@@ -3383,7 +3395,7 @@ export function installMockBridge() {
     liveFilesFolders: async (_id: string, paths: string[], options?: FileFoldersOptions) => mockFileIndex().folders(paths, options),
     liveFilesFind: async (_id: string, query: string, limit?: number) => mockFileIndex().find(query, limit),
     liveFilesGrep: async (_id: string, query: string) => mockGrep(query),
-    readLiveFile: async (_id: string, path: string) => ({
+    readLiveFile: async (_id: string, path: string) => awayChart(path) ?? ({
       path,
       contents: "Mock file",
       size: 9,

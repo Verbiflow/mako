@@ -11,6 +11,9 @@ import type { ThreadRef } from "@/lib/types"
  * Mako's journal, read a page at a time as a host serves it: the snapshot holds the newest page, earlier pages and
  * ranges come from the same contract functions the host's reader calls, and the prompt index from the same build.
  * What the turn navigator is checked against: a tick for every question, loaded or not.
+ * `&repairing`: this desk's host is reading the account's list again after it missed an update, so an earlier page is
+ * refused as the host refuses a read it can't confirm yet, until `window.longScene.repaired()` says the repair
+ * completed, as the host says it (`live-listed` with `ownerBack`).
  */
 
 export const LONG_THREAD = "10a90000-0000-4000-8000-0000000010a9"
@@ -119,7 +122,10 @@ export function longSummary(snapshot: LiveSnapshot): LiveSummary {
 export const LONG_TITLE = TITLE
 
 /** A paged reader of the scene's one conversation, answering each read as the host's reader would. */
-export function longReader(snapshot: LiveSnapshot): (input: LiveHistoryRead) => HistoryValue {
+/** What the host says of a read while its listing is read again and couldn't be yet (`UNREPAIRED` in the host). */
+const UNREPAIRED = "This computer couldn't read the account's Threads again after it missed an update, so it can't confirm this Session yet. Open it again once it's connected."
+
+export function longReader(snapshot: LiveSnapshot, repairing: () => boolean = () => false): (input: LiveHistoryRead) => HistoryValue {
   const token = "10a90000-0000-4000-8000-00000000703e"
   const versions = new HistoryVersions()
   const live = arrayBlocks(snapshot.blocks)
@@ -131,6 +137,7 @@ export function longReader(snapshot: LiveSnapshot): (input: LiveHistoryRead) => 
       return historyCapture(token, snapshot, versions, input.epoch === EPOCH ? input.from : undefined, live)
     }
     if (input.kind === "part" || input.token !== token) throw expired()
+    if (input.kind === "earlier" && repairing()) throw new Error(UNREPAIRED)
     if (input.kind === "earlier") return historyPage(token, snapshot, input.before, versions, live)
     if (input.kind === "range") return historyRange(token, snapshot, input.from, input.to, versions, live)
     if (input.kind === "prompts") return snapshotPromptIndex(token, snapshot, live, input.before)
