@@ -3779,6 +3779,8 @@ test("an answer refused as off while the account doesn't call its device quiet g
   assert.deepEqual(peer.gatewayCalls.slice(calls), [], "no look, no try")
   // The device links again: the account says so, though it never called it quiet (`device-quiet` with no `since`).
   peer.wake(2)
+  // Nothing else wakes it: no peer is marked off, so no check of the device answers first.
+  await soon("taken on the account's word alone", () => peer.answers.length > 0)
   assert.ok((await sent).handled)
   assert.deepEqual(peer.answers, ["approval"], "taken once")
 })
