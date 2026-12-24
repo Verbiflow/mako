@@ -62,9 +62,11 @@ function readVerdict(id: string, read: ReadOut, snapshot: Pick<LiveSnapshot, "re
   if (!snapshot) return "take"
   // Of a conversation its host stopped listing here while it was out: nothing the window holds, nor brings back.
   if (read.unlisted) return "past"
-  // Behind a batch of its own start the stream sent while it was out, taken or not: older, so a window that holds it
-  // keeps only its view, and one that doesn't never takes it.
-  if (read.heard && snapshot.epoch === read.heard.epoch && snapshot.revision < read.heard.revision) return "older"
+  // Behind a batch of its own start the stream sent while it was out: older, so a window that holds it keeps only its
+  // view, and one that doesn't never takes it. Unless every batch after it, through the newest heard, waits on it
+  // here: taken, it replays them (`takeSnapshot`), which brings it to where the stream is, as reading again would.
+  if (read.heard && snapshot.epoch === read.heard.epoch && snapshot.revision < read.heard.revision &&
+      !waitsOn(id, read.heard.epoch, snapshot.revision, read.heard.revision)) return "older"
   if (read.revision < 0) return "take"
   // A copy's revision is a timestamp. Even an older owner without an epoch supersedes it on reconnect.
   if (!read.moved && !snapshot.copy && acpStore.get().conversations[id]?.copy) return "take"
@@ -74,6 +76,17 @@ function readVerdict(id: string, read: ReadOut, snapshot: Pick<LiveSnapshot, "re
   if (order !== undefined || (fresh && !read.moved) || snapshot.epoch === currentStarts.get(id)) return "take"
   if (acpStore.get().conversations[id]) readAfresh(id)
   return "past"
+}
+
+/**
+ * Whether this window holds, waiting on a read of `id`, every batch of start `epoch` numbered after `revision` through
+ * `through`: none taken, none dropped from the buffer (`applyBatch` keeps the newest 128).
+ */
+function waitsOn(id: string, epoch: string, revision: number, through: number): boolean {
+  const waiting = new Set((pending.get(id) ?? []).flatMap((batch) => (batch.epoch === epoch ? [batch.revision] : [])))
+  if (through - revision > waiting.size) return false
+  for (let next = revision + 1; next <= through; next++) if (!waiting.has(next)) return false
+  return true
 }
 
 /** Every read out of this conversation hears the revision it now stands at here. */

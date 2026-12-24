@@ -400,7 +400,10 @@ doesn't hold is refused, and host.log says why under `history`. The window then
 takes a current view and reads once more (`withLiveView` in
 `live-recovery.ts`); a snapshot its stream overtook still gives its view when
 every batch since merged in order (`takeView`), and rereads that bring nothing
-newer back off, then stop after five retries. This also covers reopening a
+newer back off, then stop after five retries. A snapshot the stream overtook
+while the window was waiting on it, every batch since held for it and none
+taken, is taken and those batches replayed on it (`waitsOn`): reading again
+would only bring the same batches back inside a second whole window. This also covers reopening a
 listed Thread whose owner keeps answering behind the listing, even when
 there is no buffered batch. Leaving it cancels that listing’s next retry.
 A client making the same call about the same thing 40 times in 10 s is named in host.log under `rpc` (`RepeatedCalls`), and a
