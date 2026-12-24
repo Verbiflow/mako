@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { PortTaken } from "./lib/scorecard-command.ts"
-import { cleanUpDevice, commandLine, deviceCommand, deviceRoots, drawPort, END_PROCESSES, endDevice, endProcessesInput, forwardPort, LIST_RUNS, lingering, listProcessesHere, outlasting, portShared, runnerScript, shellProblem, START_SKEW_US, strayListeners, sweep, type RemoteProcess, type RemoteProcesses, type RemoteRuns } from "./lib/scorecard-sweep.ts"
+import { cleanUpDevice, commandLine, deviceCommand, deviceRoots, drawPort, END_PROCESSES, endDevice, endProcessesInput, forwardPort, LIST_RUNS, lingering, listProcessesHere, outlasting, portShared, runnerScript, shellProblem, START_SKEW_US, strayListeners, sweep, type PortOwners, type RemoteProcess, type RemoteProcesses, type RemoteRuns } from "./lib/scorecard-sweep.ts"
 
 // What the scorecard's sweep takes on a remote Windows computer (scripts/scorecard-sync.ts): only what a scorecard
 // run provably made and ended without its cleanup, never another tool's task or file, nor a live run's.
@@ -270,7 +270,7 @@ assert.deepEqual((await cleanUp({ lookingFails: true, lists: [listing(processes)
 // another drawn for one taken or shared, its ssh ended, three times at most; anything else fails as what it is.
 {
   type Fake = { up: Promise<void>; child: { kill: () => boolean } }
-  const run = async (outcomes: (string | Error)[], { taken = new Set<number>(), owners = (_port: number): { known: boolean; owners: number[] } => ({ known: true, owners: [1] }), span = 10, attempts = 3 } = {}) => {
+  const run = async (outcomes: (string | Error)[], { taken = new Set<number>(), owners = (_port: number): PortOwners => ({ known: true, owners: [1] }), span = 10, attempts = 3 } = {}) => {
     const opened: number[] = []
     const killed: number[] = []
     const said: string[] = []

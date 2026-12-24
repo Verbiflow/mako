@@ -113,13 +113,14 @@ $owners = @()
 try { $owners = @(Get-NetTCPConnection -ErrorAction Stop | Where-Object { [string]$_.State -eq 'Listen' -and [int64]$_.LocalPort -eq [int64]$v.port } | ForEach-Object { [int64]$_.OwningProcess } | Sort-Object -Unique) } catch { $known = $false }
 [ordered]@{ known = $known; owners = $owners } | ConvertTo-Json -Compress`
 export const PortOwnersSchema = z.object({ known: z.boolean(), owners: z.array(z.number()) })
+export type PortOwners = z.infer<typeof PortOwnersSchema>
 
 /**
  * Why a tunnel's `-R` port on the remote computer, just set up, is no use: another process listens on it too, which
  * Windows allows a second listener beside, so the run's device could reach a stale tunnel and never its own link. Nothing
  * when it's the tunnel's alone, or when that can't be told.
  */
-export function portShared(port: number, { known, owners }: z.infer<typeof PortOwnersSchema>): string | undefined {
+export function portShared(port: number, { known, owners }: PortOwners): string | undefined {
   if (!known || owners.length < 2) return undefined
   return `port ${port} on the remote computer is taken: processes ${owners.join(", ")} all listen on it`
 }
@@ -142,7 +143,7 @@ export function drawPort(taken: Set<number>, { from, span }: { from: number; spa
 export async function forwardPort<T extends { up: Promise<void>; child: { kill: () => boolean } } = Tunnel>({ taken, range, open, owners, say, attempts = 3, random }: {
   taken: Set<number>; range: { from: number; span: number }
   open: (port: number) => T
-  owners: (port: number) => Promise<z.infer<typeof PortOwnersSchema>>
+  owners: (port: number) => Promise<PortOwners>
   say: (line: string) => void; attempts?: number; random?: () => number
 }): Promise<{ port: number; tunnel: T }> {
   for (let attempt = 1; ; attempt++) {
