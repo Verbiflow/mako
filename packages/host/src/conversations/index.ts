@@ -654,6 +654,7 @@ export async function openConversations(deps: ConversationsDeps): Promise<Conver
     startable: (provider) => host.liveDrivers.startable(provider, environment.appRoot),
     accountRemoving: harnesses.accountRemoval.removing,
     history: catalog.page,
+    historyReading: (path, since) => catalog.page(path, undefined, undefined, { reading: since === undefined ? {} : { since } }),
     historyPaged: (id, unchanged) => history.paged(id, unchanged),
     historyReleased: (id) => history.released(id),
     historyLoaded: (id) => history.loaded(id),

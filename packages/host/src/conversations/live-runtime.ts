@@ -536,6 +536,12 @@ export interface Dependencies {
   /** A harness's id as people read it (the registry's label), in the transcripts a handoff writes and the note it sends. */
   harnessLabel?(harness: string): string
   history(path: string, before?: number): Promise<ThreadPage | null>
+  /**
+   * `history`'s newest page, naming the decode it was read from and, `since` an earlier decode's name, how many of its
+   * first entries are that one's (`ThreadPage.reading`): a merge of the record reads only the pages after what it
+   * merged before. Without it, every merge reads the whole record.
+   */
+  historyReading?(path: string, since: string | undefined): Promise<ThreadPage | null>
   /** `history` from the view an earlier build decoded of the unchanged record; null when there is none (`ThreadPageOptions.stale`). */
   staleHistory?(path: string, before?: number): Promise<ThreadPage | null>
   /**

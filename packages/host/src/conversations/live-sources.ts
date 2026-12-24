@@ -94,6 +94,12 @@ export class LiveSources {
   /** A history page read from its session whose merge was overtaken: the next `readBase` merges it without reading again. */
   private readonly pagesRead = new WeakMap<Resident, { source: BaseSource; page: ThreadPage }>()
   private readonly baseHolds = new WeakMap<Resident, Promise<void>>()
+  /**
+   * The decode of its session's record a base was last merged from (`ThreadPage.reading`), and the requests cut off as
+   * it was: the next merge reads only the record's pages after what that decode still holds (`splicedRecord`). Keyed by
+   * the base itself, so a base replaced any other way is merged from the whole record, and keeps nothing alive.
+   */
+  private readonly mergedFrom = new WeakMap<ThreadPage, { reading: string; cutOff: string }>()
   /** Spans of a first session read again by this build (`refreshSpan`), one at a time per conversation. */
   private readonly spanRefreshes = new WeakMap<Resident, Promise<void>>()
   /** Why a history that went on in several sessions keeps its copy though its first session is held: its reading wasn't found exact. */
@@ -964,9 +970,19 @@ export class LiveSources {
     const { dependencies } = this.access
     const before = resident.snapshot
     const generation = resident.generation
+    // A completion or a recovery reads the record whole, as it always has; any other merge names the decode it reads.
+    const named = completing ? undefined : dependencies.historyReading
+    const cutOff = [...cutOffRequests(before.requests)].sort().join("\n")
     const work = (async (): Promise<LiveSnapshot> => {
       try {
-        const latest = await dependencies.history(path)
+        const merged0 = base ? this.mergedFrom.get(base) : undefined
+        const since = merged0?.cutOff === cutOff ? merged0.reading : undefined
+        const answered = named ? await named(path, since) : await dependencies.history(path)
+        const reading = answered?.reading
+        // The decode's name is the merge's to keep, never the base's: a page is compared whole (`samePage`).
+        const latest = answered && withoutReading(answered)
+        /** `page` is the base merged from this decode of the record: the next merge reads from where it is. */
+        const mergedNow = (page: ThreadPage) => { if (reading) this.mergedFrom.set(page, { reading: reading.id, cutOff }) }
         if (!latest || latest.ref.copyOnly) this.missing.add(resident)
         else this.missing.delete(resident)
         if (!latest || latest.ref.nativeId !== nativeId || latest.ref.harness !== provider)
@@ -981,33 +997,46 @@ export class LiveSources {
           !(isFork(resident.snapshot) && resident.snapshot.baseSupplied === undefined && (recordLiveStart(resident.snapshot) ?? 0) > 0)
         if (sameRevision && !recovering) {
           if (completing) completion?.applied()
+          if (base && resident.snapshot.base === base) mergedNow(base)
           return this.access.stamp(resident.snapshot)
         }
-        const read = await captureNativeHistory(path, async (path, before) => {
+        const whole = () => captureNativeHistory(path, async (path, before) => {
           const page = before === undefined ? latest : await dependencies.history(path, before)
           if (recovering && (!page || page.ref.copyOnly || page.preview || page.unread?.length || page.ref.path !== path ||
             page.ref.nativeId !== nativeId || page.ref.harness !== provider)) throw new Error("The native recovery source could not be verified")
           return page
         })
-        if (recovering && (!read || read.start !== 0 || read.entries.length !== read.total)) return this.access.stamp(resident.snapshot)
-        const seeded = read && binding?.seeded
-          ? withSeed(read, capturedThread(before, 0, true).entries, binding.seeded) ?? read
-          : read
-        // The merge reads every block the record covers; paged ones are read back first, between other work.
-        const coveredBlocks = seeded ? await readBack(before.blocks.slice(0, covered)) : []
         // Until the base first covers live blocks, it is the history they
         // continue; a base read from another store says nothing of where.
         const first = (before.baseCoveredBlocks ?? 0) === 0
-        const recordStart = !seeded || covered === 0 ? undefined
-          : first ? await inSlices(firstLiveStartSteps(base, seeded, coveredBlocks))
-            : base?.ref.nativeId === seeded.ref.nativeId ? recordLiveStart(before) : undefined
-        // A fork's own record holds the turns it inherited; they merge with
-        // its parent's history: the copy it began from, then the reading
-        // that merge left (`inheritedOf`).
-        const inherited = !recordStart || !base || !isFork(before) ? undefined
-          : first ? await readBack(base.entries) : before.baseSupplied !== undefined ? await readBack(inheritedOf(before) ?? []) : await this.parentHistory(before)
-        // A slice at a time, as every merge of a whole history (`readBaseNow`); what changed meanwhile is checked below.
-        const merged = seeded && await inSlices(mergedBaseSteps(seeded, coveredBlocks, covered, recordStart, { inherited, cutOff: cutOffRequests(before.requests) }))
+        // A record the decode merged before still holds: only its pages after that are read. Not a first merge, a seeded
+        // session's or a fork's, whose record merges with a history from elsewhere.
+        const tailed = since && reading?.unchanged !== undefined && base && latest && !first && !binding?.seeded && !isFork(before)
+          ? await this.splicedRecord(path, latest, base, reading.unchanged, recordLiveStart(before)) : null
+        const spliced = tailed?.spliced ? tailed.page : null
+        const merging = async (read: ThreadPage | null) => {
+          const seeded = read && binding?.seeded
+            ? withSeed(read, capturedThread(before, 0, true).entries, binding.seeded) ?? read
+            : read
+          // The merge reads every block the record covers; paged ones are read back first, between other work.
+          const coveredBlocks = seeded ? await readBack(before.blocks.slice(0, covered)) : []
+          const recordStart = !seeded || covered === 0 ? undefined
+            : first ? await inSlices(firstLiveStartSteps(base, seeded, coveredBlocks))
+              : base?.ref.nativeId === seeded.ref.nativeId ? recordLiveStart(before) : undefined
+          // A fork's own record holds the turns it inherited; they merge with
+          // its parent's history: the copy it began from, then the reading
+          // that merge left (`inheritedOf`).
+          const inherited = !recordStart || !base || !isFork(before) ? undefined
+            : first ? await readBack(base.entries) : before.baseSupplied !== undefined ? await readBack(inheritedOf(before) ?? []) : await this.parentHistory(before)
+          // A slice at a time, as every merge of a whole history (`readBaseNow`); what changed meanwhile is checked below.
+          const merged = seeded && await inSlices(mergedBaseSteps(seeded, coveredBlocks, covered, recordStart, { inherited, cutOff: cutOffRequests(before.requests) }))
+          return { merged, recordStart }
+        }
+        // Past what an alignment is tried for, the record stands alone: the record's own entries, never the base's.
+        const tried = spliced && await merging(spliced)
+        const read = tried && !tried.merged?.merge?.unaligned ? spliced : tailed && !tailed.spliced ? tailed.page : await whole()
+        if (recovering && (!read || read.start !== 0 || read.entries.length !== read.total)) return this.access.stamp(resident.snapshot)
+        const { merged, recordStart } = tried && read === spliced ? tried : await merging(read)
         const baseLiveStart = merged?.liveStart ?? recordStart
         // A fork whose parent can't give its inherited turns back has them as its record does: nothing supplied.
         const baseSupplied = merged?.supplied ?? (recordStart && isFork(before) ? 0 : undefined)
@@ -1030,6 +1059,7 @@ export class LiveSources {
             if (!current()) return this.access.stamp(resident.snapshot)
           }
           resident.snapshot = next
+          mergedNow(refreshed)
           this.access.flush(resident)
           if (completing) { completion?.applied(); if (recovering) recovery?.applied() }
           // A block the record held before was compared then; the record standing alone is one finding.
@@ -1042,7 +1072,7 @@ export class LiveSources {
               mismatches: merged.merge.unaligned ? merged.merge.mismatches : merged.merge.mismatches.filter((mismatch) => mismatch.at >= known),
             })
           }
-        }
+        } else if (refreshed && base && resident.snapshot.base === base && current()) mergedNow(base)
         if (recovering && resident.snapshot === before && this.access.resident(id) === resident && resident.generation === generation &&
           resident.snapshot.control?.compactionRecovery?.id === recovery?.id && resident.snapshot.control?.activeBindingId === recovery?.bindingId &&
           resident.snapshot.control?.compactionRecovery?.state.kind === "reconcile" && !this.access.admission.closed) recovery?.applied()
@@ -1055,6 +1085,43 @@ export class LiveSources {
     this.refreshes.set(id, work)
     void work.finally(() => this.refreshes.delete(id)).catch(() => {})
     return work
+  }
+
+  /**
+   * The record as a merge reads it, from only the pages after what the base already merged: `base`'s entries up to the
+   * newest prompt the decode `latest` was read from holds as the one `base` was merged from did (among its first
+   * `unchanged` entries, `ThreadPage.reading`), then the record's own entries from that prompt on. A merge is
+   * idempotent (`mergeStream`): what it made of the turns before the prompt matches itself, and the turns from it on
+   * merge as they would from the whole record. Before the live start the base is the record's own entries, so a prompt
+   * there must stand where the record has it. Read back to its start without finding one, it is the whole record, read
+   * once (`spliced` false). Null where it can't begin, or the pages moved under it: the whole record is read then.
+   */
+  private async splicedRecord(path: string, latest: ThreadPage, base: ThreadPage, unchanged: number, liveStart: number | undefined): Promise<{ page: ThreadPage; spliced: boolean } | null> {
+    if (unchanged === 0 || base.start !== 0 || base.hasEarlier || unchanged > latest.total || base.translator !== latest.translator ||
+        base.ref.harness !== latest.ref.harness || base.ref.nativeId !== latest.ref.nativeId) return null
+    // Where each prompt stands in the base, by its id: a merged prompt keeps its record's.
+    const prompts = new Map<string, number>()
+    base.entries.forEach((entry, index) => { if (entry.type === "user" && entry.id !== undefined) prompts.set(entry.id, index) })
+    const pages = [latest]
+    for (let page = latest; ;) {
+      for (let at = page.entries.length - 1; at >= 0; at--) {
+        const index = page.start + at
+        const entry = page.entries[at]!
+        // A steered prompt joins a turn already running, and can move across what it streamed beside (`StreamDifference`).
+        if (index >= unchanged || entry.type !== "user" || entry.id === undefined || entry.steeringFor !== undefined) continue
+        const held = prompts.get(entry.id)
+        if (held === undefined) continue
+        if ((liveStart === undefined || index < liveStart) && held !== index) return null
+        const tail = pages.reverse().flatMap((read) => read.entries).slice(index - page.start)
+        return { page: { ...latest, entries: [...base.entries.slice(0, held), ...tail], start: 0, hasEarlier: false }, spliced: true }
+      }
+      if (!page.hasEarlier) return page.start === 0 ? { page: { ...latest, entries: pages.reverse().flatMap((read) => read.entries), start: 0, hasEarlier: false }, spliced: false } : null
+      const earlier = await this.access.dependencies.history(path, page.start)
+      if (!earlier || nativeHistoryRevision(earlier) !== nativeHistoryRevision(latest) || earlier.start >= page.start ||
+          earlier.start + earlier.entries.length !== page.start) return null
+      pages.push(earlier)
+      page = earlier
+    }
   }
 
   /**
@@ -1325,6 +1392,14 @@ export function updateBinding(dependencies: Pick<Dependencies, "driver" | "nativ
       ),
     },
   }
+}
+
+/** `page` without the name of the decode it was read from, which only the merge that asked keeps. */
+function withoutReading(page: ThreadPage): ThreadPage {
+  if (page.reading === undefined) return page
+  const rest = { ...page }
+  delete rest.reading
+  return rest
 }
 
 function isFork(snapshot: LiveSnapshot): boolean {
