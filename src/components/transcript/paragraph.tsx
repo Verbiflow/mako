@@ -10,6 +10,7 @@ import type { AttachmentContent } from "@mako/sessions"
 import { FilePreviewCollection } from "./attachment-collection"
 import { inlineFileSpellings, type InlineFileSpelling } from "@/lib/inline-file-links"
 import { useContext, useEffect, useRef, type ComponentProps, type ReactNode } from "react"
+import { useVisible } from "./use-visible"
 import type { ExtraProps } from "react-markdown"
 import { useResolvedPreviews } from "./use-resolved-previews"
 import { AnswerMediaContext, ProseStreamingContext } from "./prose-layout-context"
@@ -42,10 +43,17 @@ const ABSOLUTE = /^(?:\/|[A-Za-z]:[\\/])/
  */
 function KeptLinkedMedia({ paths }: { paths: readonly string[] }) {
   const keeps = useContext(AnswerMediaContext)
+  // Its host is asked about nothing until the answer is near the screen: an earlier page scrolled past asks nothing.
+  const { ref, visible } = useVisible()
   const attachments = paths.map((path) => markdownMedia(path))
-  const answers = useMediaAnswers(useTranscriptSource(), attachments.map((attachment) => embeddedCheck(attachment, keeps)))
+  const answers = useMediaAnswers(useTranscriptSource(), attachments.map((attachment) => embeddedCheck(attachment, keeps)), visible)
   const kept = attachments.flatMap((attachment, at) => (answers[at]?.kind === "kept" ? [keptEmbed(attachment, answers[at])] : []))
-  return kept.length ? <TranscriptAttachments attachments={kept} /> : null
+  return (
+    <>
+      <span ref={ref} aria-hidden="true" />
+      {kept.length ? <TranscriptAttachments attachments={kept} /> : null}
+    </>
+  )
 }
 
 /** Uses the renderer's parsed tree; styled runs, links, and media stay native. */

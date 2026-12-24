@@ -45,6 +45,7 @@ import {
   type ReactElement,
   type ReactNode,
 } from "react"
+import { useVisible } from "./use-visible"
 import Markdown, { defaultUrlTransform } from "react-markdown"
 import {
   Dialog,
@@ -364,8 +365,15 @@ function MarkdownMedia({ src, alt }: ComponentProps<"img">) {
  * file where it is: the same as before the copy, and what a file the answer saw changed since comes back as.
  */
 function KeptMarkdownMedia({ attachment, keeps }: { attachment: AttachmentContent; keeps: AnswerMedia | undefined }) {
-  const [answer] = useMediaAnswers(useTranscriptSource(), [embeddedCheck(attachment, keeps)])
-  return <TranscriptAttachment attachment={keptEmbed(attachment, answer)} />
+  // Asked about once near the screen, as a turn's own media is (`TurnMedia`): an earlier page loads asking nothing.
+  const { ref, visible } = useVisible()
+  const [answer] = useMediaAnswers(useTranscriptSource(), [embeddedCheck(attachment, keeps)], visible)
+  return (
+    <>
+      <span ref={ref} aria-hidden="true" />
+      <TranscriptAttachment attachment={keptEmbed(attachment, answer)} />
+    </>
+  )
 }
 
 function CitationLink({ href, children, ...rest }: ComponentProps<"a"> & { "data-bare-file"?: boolean | string }) {
