@@ -1,10 +1,10 @@
 import assert from "node:assert/strict"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs"
 import { createServer } from "node:net"
 import { tmpdir } from "node:os"
 import { join, sep } from "node:path"
 import { z } from "zod"
-import { buildHost, hostBundler } from "./lib/host-build.mjs"
+import { buildHost, hostBundler, hostOutput, transpileHostSources } from "./lib/host-build.mjs"
 import { CHECKOUT, devHostEnv, startDevHost } from "./lib/dev-host.mjs"
 import { removeScratch } from "./lib/scratch-processes.mjs"
 
@@ -49,6 +49,17 @@ assert.ok(inherited.MAKO_SECRET_KEY_FILE.startsWith(paths.data + sep))
 
 // Built before the host's own modules are imported, so a fresh clone has them.
 await buildHost(CHECKOUT)
+// An output is replaced whole, never rewritten in place: the gate's other tests import this same build while this one
+// runs, and one read a half-written module (test-host-reconnect-stages, "does not provide an export named ...").
+{
+  const source = join(CHECKOUT, "packages", "host", "src", "base", "build-identity.ts"), output = hostOutput(CHECKOUT, source)
+  const before = statSync(output), was = readFileSync(output, "utf8")
+  await transpileHostSources(CHECKOUT, [source])
+  const after = statSync(output)
+  assert.notEqual(after.ino, before.ino, "a transpiled output is renamed over the old one, so a reader sees one whole file")
+  assert.equal(readFileSync(output, "utf8"), was, "and it is what was there, byte for byte")
+  assert.equal(after.mode & 0o777, 0o644, "readable as tsgo leaves it")
+}
 const { appDataFor } = await import("@mako/host/base/host-environment")
 const { runtimeLocation } = await import("@mako/host/transport/service")
 
