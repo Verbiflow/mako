@@ -598,6 +598,10 @@ couldn't place is `unplaced`. The viewing host writes one `live-read` `read newe
 as `reason`, the answer's `chars`, `durationMs` and whether it was asked only if changed (`conditional`); the owner's
 `owner history` line carries `why` as well. `grep 'read newest page' host.log | grep -o 'reason=[a-z-]*' | sort | uniq -c`
 says which causes cost the most. An owner older than the window ignores `why`; one newer takes any short slug.
+`base-changed` is now only a page change the window couldn't take into what it holds (`splicedBase`, `docs/hot-path.md`):
+a page of another history, one that begins past what it holds, a window that doesn't hold every live block from the
+page's covered point on, or a change under a turn it let go of. A page patch it couldn't read against its page is
+`unread-form`.
 
 ### Diagnosing a shallow offline copy
 

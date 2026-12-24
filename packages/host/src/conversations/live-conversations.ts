@@ -37,6 +37,7 @@ import {
   requestsDelta,
   compactLiveBatch,
   rosteredLiveBatch,
+  basePatchedLiveBatch,
   sessionDelta,
   sharedFields,
   sharedSession,
@@ -3521,8 +3522,10 @@ export class LiveConversations {
     // Readers hold `previous`; its updates were reduced against the blocks it held only when nothing replaced them since.
     const compact = compactLiveBatch(batch, { blocks: previous.blocks === delivered ? delivered : [], requests: previous.requests, ...(previous.control && { control: previous.control }) })
     const rostered = rosteredLiveBatch(compact, previous.nativeAgents)
+    // Its readers hold `previous.base`: a turn's end that added to the page sends what it added (`BasePatch`).
+    const patched = basePatchedLiveBatch(rostered ?? compact, previous.base)
     emittedBatches.publish(batch)
-    this.dependencies.emit({ type: "live-batch", batch, compact, ...(rostered && { rostered }) })
+    this.dependencies.emit({ type: "live-batch", batch, compact, ...(rostered && { rostered }), ...(patched && { patched }) })
     this.relocations.changed(resident)
     if (resident.relaunch) this.relaunchAtRest(resident)
     // A permission, question or edit can end between turns. Restore the idle deadline on that change alone.
