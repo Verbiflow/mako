@@ -39,9 +39,9 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * Kinds: streamed text, thinking, a command and its output, a large output (its rest read as its row opens), a file edit
  * and its diff, a plan, an image a tool viewed (complete when both desks load the same bytes), a question, an approval
  * (asked on the owner, answered from the watcher), and a message sent from the watcher.
- * Then each kind again while the watcher's link is cut, while it is stalled as a sleeping computer's is, and while the
- * owner's is. The
- * report says which is shown, complete, its p50 and p90, and whether it survived.
+ * Then each kind again while the watcher's link is cut, while it is stalled as a sleeping computer's is, while the
+ * owner's is, and while the owner's drops and is back seconds later (`owner-blip`). The report says which is shown,
+ * complete, its p50 and p90, and whether it survived.
  *
  * Every device reaches the fake gateway through a TCP link in the driver that the driver can cut or stall. A device
  * over SSH reaches it through a reverse tunnel to that link, so nothing listens beyond loopback on either computer.
@@ -870,7 +870,7 @@ async function driver(): Promise<void> {
   }
   let n = 0
   /** One item of `kind`: made on the owner, timed on both desks, compared once both settle. */
-  const item = async (kind: Kind, round: number, disturbance: "none" | "cut" | "stall" | "owner-stall") => {
+  const item = async (kind: Kind, round: number, disturbance: "none" | "cut" | "stall" | "owner-stall" | "owner-blip") => {
     n += 1
     const id = kind === "approval" ? approvals : conversation
     const markers = markersOf(kind, n)
@@ -904,6 +904,18 @@ async function driver(): Promise<void> {
           await sleep(8_000)
           ownerLink.thaw()
           directLink?.thaw()
+        }
+        if (disturbance === "owner-blip") {
+          // The owner's link drops with the watcher's write on its way to it (held in the frozen link, a second after
+          // the write), and is back five seconds later: well within the account's quiet threshold, so never said quiet.
+          ownerLink.freeze()
+          directLink?.freeze()
+          await sleep(2_000)
+          ownerLink.down()
+          directLink?.down()
+          await sleep(5_000)
+          ownerLink.up()
+          directLink?.up()
         }
       }
       let disturbed = disturbance === "none" || during ? Promise.resolve() : sleep(200).then(disturb)
@@ -1004,7 +1016,7 @@ async function driver(): Promise<void> {
     uploaded: since(deliveredBefore.uploaded, deliveredAfter.uploaded),
   } satisfies Delivered
   const steadyBytes = { ownerUp: ownerLink.bytes.up - bytesBefore.owner.up, watcherDown: watcherLink.bytes.down - bytesBefore.watcher.down, ...(directLink && { directDown: directLink.bytes.down - (bytesBefore.direct.down ?? 0) }), delivered }
-  for (const disturbance of ["cut", "stall", "owner-stall"] as const) for (const kind of kinds) await item(kind, 0, disturbance)
+  for (const disturbance of ["cut", "stall", "owner-stall", "owner-blip"] as const) for (const kind of kinds) await item(kind, 0, disturbance)
 
   /* -- the scorecard */
   const pct = (xs: number[], p: number) => (xs.length ? Math.round(xs[Math.min(xs.length - 1, Math.floor((p / 100) * xs.length))]! * 10) / 10 : null)
@@ -1032,6 +1044,7 @@ async function driver(): Promise<void> {
       cut: survived("cut"),
       stall: survived("stall"),
       ownerStall: survived("owner-stall"),
+      ownerBlip: survived("owner-blip"),
       writeMs: steady.flatMap((sample) => (sample.writeMs === undefined ? [] : [sample.writeMs])),
       openMs: steady.flatMap((sample) => (sample.openMs === undefined ? [] : [sample.openMs])),
       // Each write the watcher made under a disturbance: whether it went through, and how long until the owner drew it.
@@ -1040,8 +1053,8 @@ async function driver(): Promise<void> {
       errors: steady.flatMap((sample) => (sample.error ? [sample.error] : [])),
     }
   })
-  const table = ["| kind | shown | complete | p50 ms | p90 ms | link cut | watcher asleep | owner asleep |", "|---|---|---|---|---|---|---|---|",
-    ...card.map((row) => `| ${row.kind} | ${row.shown} | ${row.complete} | ${row.p50 ?? "-"} | ${row.p90 ?? "-"} | ${row.cut ?? "-"} | ${row.stall ?? "-"} | ${row.ownerStall ?? "-"} |`)].join("\n")
+  const table = ["| kind | shown | complete | p50 ms | p90 ms | link cut | watcher asleep | owner asleep | owner relinks |", "|---|---|---|---|---|---|---|---|---|",
+    ...card.map((row) => `| ${row.kind} | ${row.shown} | ${row.complete} | ${row.p50 ?? "-"} | ${row.p90 ?? "-"} | ${row.cut ?? "-"} | ${row.stall ?? "-"} | ${row.ownerStall ?? "-"} | ${row.ownerBlip ?? "-"} |`)].join("\n")
   const report = {
     ...head,
     card,
