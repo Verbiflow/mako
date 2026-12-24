@@ -66,8 +66,8 @@ export function* mergedBaseSteps(base: ThreadPage, blocks: readonly Entry[], cov
   const { cutOff } = options
   // Each merge stamps what it pairs anew: a stamp a base kept from an earlier merge, or a parent's history brought into
   // its fork, names a block of another reading.
-  const inherited = options.inherited && unstamped(options.inherited)
-  let entries = unstamped(base.entries)
+  const inherited = options.inherited && (unstamped(options.inherited) ?? options.inherited)
+  let entries = unstamped(base.entries) ?? base.entries
   let start = liveStart
   let supplied: number | undefined
   if (inherited?.length && liveStart !== undefined && base.start === 0 && !base.hasEarlier) {
@@ -127,8 +127,8 @@ export function* firstLiveStartSteps(base: ThreadPage | null, record: ThreadPage
   return span === undefined ? undefined : base.start + span
 }
 
-/** `entries` without the stamps an earlier merge gave them (`Entry.block`), each one that had one a new object; `entries` itself when none had. */
-function unstamped<List extends readonly Entry[]>(entries: List): List {
+/** `entries` without the stamps an earlier merge gave them (`Entry.block`), each one that had one a new object; undefined when none had. */
+function unstamped(entries: readonly Entry[]): Entry[] | undefined {
   let out: Entry[] | undefined
   for (let index = 0; index < entries.length; index++) {
     const entry = entries[index]!
@@ -138,5 +138,5 @@ function unstamped<List extends readonly Entry[]>(entries: List): List {
     out ??= [...entries]
     out[index] = rest
   }
-  return (out ?? entries) as List
+  return out
 }

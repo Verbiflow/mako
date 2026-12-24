@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import type { ThreadPage } from "@mako/sessions"
-import type { Entry, RecordRef } from "@mako/sessions/entries"
+import { z } from "zod"
+import { EntrySchema, type Entry, type RecordRef } from "@mako/sessions/entries"
 import { mergedBase } from "@mako/host/conversations/stream-merging"
 import { HistoryVersions, historyCapture } from "@mako/host/contracts/history-pages"
 import type { LiveSnapshot } from "@mako/host/contracts/live-conversations"
@@ -70,5 +71,13 @@ assert.equal(new Set(after.messages.map((message) => message.id)).size, after.me
 // A merge stamps anew: a base kept from an earlier merge, merged over other blocks, keeps no stamp of the first.
 const again = mergedBase(merged.base, blocks.slice(0, 1), 0, 0)
 assert.ok(again.base.entries.every((entry) => entry.block === undefined), "a base no block covers carries no stamp")
+
+// The stamp crosses builds either way, as the journal, the daemon's copies and the wire carry entries: a build from
+// before reads a stamped entry and drops the field it doesn't know, and this one reads an entry with none.
+const stamped = merged.base.entries.find((entry) => entry.type === "text")!
+assert.equal(EntrySchema.parse(stamped).block, stamped.block, "a stamped entry reads back with its stamp")
+assert.equal(EntrySchema.parse({ type: "text", id: "@90", text: "On it." }).block, undefined, "an entry from before reads with none")
+const before = z.object({ type: z.literal("text"), text: z.string(), id: z.string().optional(), record: z.unknown().optional(), stream: z.unknown().optional() })
+assert.ok(!("block" in before.parse(stamped)), "a reader from before drops it")
 
 console.log("merged identity: the record's copy of a turn keeps each live item's name, on every desk, whatever it holds of the blocks")
