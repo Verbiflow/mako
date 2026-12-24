@@ -1379,6 +1379,49 @@ test("a conversation moved to another device shows what its agent does there, wh
   assert.deepEqual([...new Set(activities())], [5_000, 1_000], "its new machine's, though its clock is behind the last one's")
 })
 
+test("a device's preview ends on its card even after its clock steps back, and what it did in the same millisecond shows", async () => {
+  const machine = await cloudMachine({ sockets: { heartbeatMs: 25_000 } }, {})
+  const studio = "4c2e8a1f-7b3d-4e9a-8f1c-2d6b9e3a5f71"
+  const conversation = randomUUID()
+  const source = randomUUID()
+  const acted = (updatedAt: number, status: "running" | "observed", ended?: true) => runtimeEventLine("event", encodeRuntimeEvent({ type: "control-activity",
+    activity: { conversationId: conversation, kind: "browser", operation: "click", target: "Save", status, updatedAt, sourceId: source, ...(ended && { sourceEnded: ended }) } })).slice(0, -1)
+  const runtime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), { runtimeId: `d-${studio}`, build: "test", watch: () => {}, invoke: async (channel) => JSON.stringify({ channel }) })
+  after(() => runtime.close())
+  const row: ListedSession = { session: randomUUIDFor(conversation), thread: "8e1d3c5a-2f7b-4a9e-b6d1-0c4f8a2e7b93", conversation, harness: "claude", title: "Click through the form", state: "working", folder: CLONE, createdAt: "2026-10-24T20:00:00.000Z", activityAt: "2026-10-24T20:00:00.000Z", generation: 1, runsOn: { kind: "device", deviceId: studio }, listedAt: "2026-10-24T20:00:01.000Z" }
+  machine.account.sessionListings = async () => ({ sessions: [row], seq: 1 })
+  machine.account.devices = async () => ({ devices: [{ id: studio, name: "Studio" }], current: (await machine.account.deviceId())! })
+  machine.account.onThreadListings = () => () => {}
+  const { router, events } = conversations(machine.account, join(scratch, "activity-ends", "conversations.json"))
+  await router.start()
+  await until("the Studio's conversation listed", () => router.summaries().some((summary) => summary.session.id === conversation))
+  assert.ok((await router.route("mako:live-snapshot", [conversation])).handled)
+  const shown = () => events.filter((event) => event.type === "control-activity").map((event) => {
+    const { activity } = decodeRuntimeEvent<Extract<HostEvent, { type: "control-activity" }>>(event.payload)
+    return `${activity.updatedAt} ${activity.sourceEnded ? "ended" : activity.status}`
+  })
+  // Sent again until it's relayed: its follower may not have subscribed yet. The gateway relays a number once.
+  for (const deadline = Date.now() + 3_000; !shown().includes("5000 running");) {
+    assert.ok(Date.now() < deadline, "timed out waiting for the first activity")
+    runtime.live(conversation, Payload.encoded(acted(5_000, "running")), { n: 1 })
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  // The Studio's clock steps back (an NTP correction), and the preview ends. The repeat of an activity older than the
+  // last shown still isn't shown: the end didn't lower the last time shown.
+  runtime.live(conversation, Payload.encoded(acted(1_000, "running", true)), { n: 2 })
+  runtime.live(conversation, Payload.encoded(acted(3_000, "running")), { n: 3 })
+  // Its clock right again: an activity and its result in the same millisecond, then the preview's end, then a repeat of
+  // the result it ended, which the end leaves behind it.
+  runtime.live(conversation, Payload.encoded(acted(7_000, "running")), { n: 4 })
+  runtime.live(conversation, Payload.encoded(acted(7_000, "observed")), { n: 5 })
+  runtime.live(conversation, Payload.encoded(acted(8_000, "running", true)), { n: 6 })
+  runtime.live(conversation, Payload.encoded(acted(7_000, "observed")), { n: 7 })
+  runtime.live(conversation, Payload.encoded(acted(9_000, "running")), { n: 8 })
+  await until("the last activity relayed", () => shown().includes("9000 running"))
+  assert.deepEqual(shown().filter((said, at, all) => all.indexOf(said) === at || said !== "5000 running"),
+    ["5000 running", "1000 ended", "7000 running", "7000 observed", "8000 ended", "9000 running"])
+})
+
 test("a device's routes asked for through the gateway are none only where its build refuses the call", async () => {
   const machine = await cloudMachine({ sockets: { heartbeatMs: 25_000 } }, {})
   const older = "6f1a2b3c-4d5e-4f60-8a7b-9c0d1e2f3a4b"

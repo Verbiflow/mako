@@ -3929,9 +3929,13 @@ export class CloudConversations {
       // brought a newer activity. An activity has no revision, so it's ordered by when it happened on the device: one
       // older than the last shown isn't shown. A cloud Thread's conversation comes on one route, as one log. A new
       // machine whose clock is behind the old one's can take it over, so its activity is shown as it comes.
+      // A preview's end always goes through, even one stamped after the device's clock stepped back: a source that
+      // ended never comes back (the next preview gets a new id), and both receivers ignore the end of a source they
+      // don't show, so even a repeated end can't take down a newer preview. It never lowers the last time shown.
       if (shown.runtime) {
-        if (activity.updatedAt < (this.#activityAt.get(shown) ?? -Infinity)) return
-        this.#activityAt.set(shown, activity.updatedAt)
+        const last = this.#activityAt.get(shown) ?? -Infinity
+        if (activity.updatedAt < last && !activity.sourceEnded) return
+        this.#activityAt.set(shown, Math.max(last, activity.updatedAt))
       }
       this.controlPreviews.activity(entry.threadId, activity)
       this.#options.emit({ type: "control-activity", payload: address ? JSON.stringify(event.data) : head.payload })
