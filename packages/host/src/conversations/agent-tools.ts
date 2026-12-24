@@ -43,6 +43,11 @@ const APEX_STARTS_BY_PLACING: AgentRefused = { refused: "access", why: "A Thread
  * says it's another device's Apex would read or act as whatever Thread it names, so none is answered.
  */
 const APEX_ACTS_THROUGH_ITS_GRANT: AgentRefused = { refused: "access", why: "A Thread on another device reaches this device only for the Fins it placed, through the calls this device's grant to it holds: place, cancel, list, read, send, answer, stop and move." }
+/**
+ * Another device's Apex reaches the Fins it placed here only from that device, held to the grant this device gave it:
+ * a call that says it's one from anywhere else (a browser, a phone, this computer's own socket) is held to no grant.
+ */
+const APEX_FROM_ITS_DEVICE: AgentRefused = { refused: "access", why: "A Thread on another device reaches the Fins it placed here only from that device, under the grant this device gave it." }
 
 // A newer stdio client can reach a host whose schema drops requires. Such a host must
 // see an invalid place, never an ordinary start. Only unwrap it with the requirements intact.
@@ -56,9 +61,10 @@ export function declareAgentMethods(methods: MethodTable, agents: () => (AgentOp
   const listResults = new AgentListResults()
   const machineAsPerson = (caller: AgentCaller) => caller.kind === "person" && machineCall()
   // A call from another of the person's devices that acts here is held to the grant this device gave its Apex first.
-  const held = async (channel: string, args: readonly AgentCallArgument[]): Promise<AgentRefused | undefined> => {
+  // One that says it's another device's Apex (`apex`) comes only that way: from anywhere else it's refused.
+  const held = async (channel: string, args: readonly AgentCallArgument[], apex: boolean): Promise<AgentRefused | undefined> => {
     const client = hostClient()
-    if (!trust || !client.startsWith(`${GATEWAY_CLIENT}desktop:`)) return undefined
+    if (!trust || !client.startsWith(`${GATEWAY_CLIENT}desktop:`)) return apex ? APEX_FROM_ITS_DEVICE : undefined
     return trust(client.slice(GATEWAY_CLIENT.length), channel, ArgsJson.parse(args))
   }
   // What an agent writes to other agents and the person (a brief, a report, a message, an answer) hides the held values
@@ -69,14 +75,14 @@ export function declareAgentMethods(methods: MethodTable, agents: () => (AgentOp
     // Admitted under the account this device is signed in to as the call arrives: its grant can wait on the person,
     // who may switch accounts meanwhile, and the Fin is never the account switched to.
     const place = agents()?.placing()
-    return (await held("mako:agents-place", [input])) ?? place?.(input) ?? UNAVAILABLE
+    return (await held("mako:agents-place", [input], true)) ?? place?.(input) ?? UNAVAILABLE
   })
   // Who sent a notice is read from how the call came (`accountCall`), never from the notice: only the account's own
   // delivery may say `from`.
   methods.handle("mako:agents-notice", (input: AgentsNoticeCall) => agents()?.notice(input, accountCall()) ?? UNAVAILABLE)
   // Mail from another host's Apex: only the account delivers it, so who's calling is read the same way.
   methods.handle("mako:apex-mail", (input: ApexMailCall): Promise<ApexMailAcked> | ApexMailAcked => agents()?.mail(input, accountCall()) ?? { refused: "unknown-recipient", why: "This host keeps no Threads." })
-  methods.handle("mako:agents-cancel", async (input: AgentsCancelInput) => (await held("mako:agents-cancel", [input])) ?? agents()?.cancel(input) ?? UNAVAILABLE)
+  methods.handle("mako:agents-cancel", async (input: AgentsCancelInput) => (await held("mako:agents-cancel", [input], true)) ?? agents()?.cancel(input) ?? UNAVAILABLE)
   methods.handle("mako:agents-start", (caller: AgentCaller, input: AgentsStartInput) => {
     if (machineAsPerson(caller)) return MACHINE_AS_PERSON
     // An Apex on another device starts a Fin here only by placing it (`mako:agents-place`), held to the grant this device
@@ -86,19 +92,19 @@ export function declareAgentMethods(methods: MethodTable, agents: () => (AgentOp
       ? { ...input, place: input.place.slice(REQUIRED_PLACE.length) } : input
     return agents()?.start(caller, hidden(start)) ?? UNAVAILABLE
   })
-  methods.handle("mako:agents-move", async (caller: AgentCaller, input: AgentsMoveInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : (await held("mako:agents-move", [caller, input])) ?? agents()?.move(caller, hidden(input)) ?? UNAVAILABLE)
+  methods.handle("mako:agents-move", async (caller: AgentCaller, input: AgentsMoveInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : (await held("mako:agents-move", [caller, input], caller.kind === "apex")) ?? agents()?.move(caller, hidden(input)) ?? UNAVAILABLE)
   // A link is a Thread's own act on a session here: a caller that says it's another device's Apex is held to no grant.
   methods.handle("mako:agents-link", (caller: AgentCaller, input: AgentsLinkInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : caller.kind === "apex" ? APEX_LINKS_NOTHING : agents()?.link(caller, hidden(input)) ?? UNAVAILABLE)
   methods.handle("mako:agents-list", async (caller: AgentCaller, input: AgentsListInput) => {
     if (machineAsPerson(caller)) return MACHINE_AS_PERSON
-    const refused = await held("mako:agents-list", [caller, input])
+    const refused = await held("mako:agents-list", [caller, input], caller.kind === "apex")
     if (refused) return refused
     const result = await agents()?.list(caller, input) ?? UNAVAILABLE
     return input.presentation === "summary" ? listResults.summarize(caller, result) : result
   })
   methods.handle("mako:agents-read", async (caller: AgentCaller, input: AgentsReadInput) => {
     if (machineAsPerson(caller)) return MACHINE_AS_PERSON
-    const refused = await held("mako:agents-read", [caller, input])
+    const refused = await held("mako:agents-read", [caller, input], caller.kind === "apex")
     if (refused) return refused
     const service = agents()
     if (!service) return UNAVAILABLE
@@ -109,10 +115,10 @@ export function declareAgentMethods(methods: MethodTable, agents: () => (AgentOp
     return service.read(caller, input)
   })
   methods.handle("mako:agents-report", (caller: AgentCaller, input: AgentsReportInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : caller.kind === "apex" ? APEX_ACTS_THROUGH_ITS_GRANT : agents()?.report(caller, hidden(input)) ?? UNAVAILABLE)
-  methods.handle("mako:agents-send", async (caller: AgentCaller, input: AgentsSendInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : (await held("mako:agents-send", [caller, input])) ?? agents()?.send(caller, hidden(input)) ?? UNAVAILABLE)
+  methods.handle("mako:agents-send", async (caller: AgentCaller, input: AgentsSendInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : (await held("mako:agents-send", [caller, input], caller.kind === "apex")) ?? agents()?.send(caller, hidden(input)) ?? UNAVAILABLE)
   methods.handle("mako:agents-settle", (caller: AgentCaller, input: AgentsSettleInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : caller.kind === "apex" ? APEX_ACTS_THROUGH_ITS_GRANT : agents()?.settle(caller, hidden(input)) ?? UNAVAILABLE)
-  methods.handle("mako:agents-answer", async (caller: AgentCaller, input: AgentsAnswerInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : (await held("mako:agents-answer", [caller, input])) ?? agents()?.answer(caller, hidden(input)) ?? UNAVAILABLE)
-  methods.handle("mako:agents-stop", async (caller: AgentCaller, input: AgentsStopInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : (await held("mako:agents-stop", [caller, input])) ?? agents()?.stop(caller, input) ?? UNAVAILABLE)
+  methods.handle("mako:agents-answer", async (caller: AgentCaller, input: AgentsAnswerInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : (await held("mako:agents-answer", [caller, input], caller.kind === "apex")) ?? agents()?.answer(caller, hidden(input)) ?? UNAVAILABLE)
+  methods.handle("mako:agents-stop", async (caller: AgentCaller, input: AgentsStopInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : (await held("mako:agents-stop", [caller, input], caller.kind === "apex")) ?? agents()?.stop(caller, input) ?? UNAVAILABLE)
   methods.handle("mako:agents-wait", (caller: AgentCaller, input: AgentsWaitInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : caller.kind === "apex" ? APEX_ACTS_THROUGH_ITS_GRANT : agents()?.wait(caller, input) ?? UNAVAILABLE)
   methods.handle("mako:agents-status", (caller: AgentCaller, input: AgentsStatusInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : caller.kind === "apex" ? APEX_ACTS_THROUGH_ITS_GRANT : agents()?.status(caller, input) ?? UNAVAILABLE)
   methods.handle("mako:turn-wait", async (caller: AgentCaller, input: TurnWaitInput): Promise<TurnWaitResult> =>

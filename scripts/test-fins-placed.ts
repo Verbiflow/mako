@@ -36,7 +36,6 @@ import { readLocalThreads } from "@mako/host/threads/thread-index-sources"
 import { ThreadIndex } from "@mako/host/threads/thread-index"
 import { PLACED_ACCOUNT_CHANGED, ThreadStore } from "@mako/host/threads/store"
 import { namedUuid } from "@mako/host/conversations/cloud-moves"
-import { JOURNAL_OWNERS_KEY, JOURNAL_OWNERS_VERSION } from "@mako/host/threads/journal-owners"
 import { DatabaseSync } from "node:sqlite"
 import { acpStore } from "../src/state/acp-state.ts"
 import { finOpening, threadChildren } from "../src/state/apex-fins.ts"
@@ -145,7 +144,8 @@ async function device(account: Account, name: string, script: Script, options: P
   })
   // The host's own method table, with the schemas a real host checks each call's arguments by.
   const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
-  declareAgentMethods(methods, () => world.agents, trust)
+  // A real host always holds another device's calls to its grants: here each is allowed unless the case says otherwise.
+  declareAgentMethods(methods, () => world.agents, trust ?? (async () => undefined))
   let served: ServedRuntime | undefined
   const made: Device = {
     id,
@@ -1774,16 +1774,6 @@ async function placedFinKeepsItsAccount(): Promise<void> {
     given.close()
     assert.equal(owned.world.store.publication(OWNER).placed?.has(signedIn.fin), true, "and again once it does")
 
-    // An Apex whose Session's journals don't agree on one account names its Fin for none of them.
-    const split = await owned.world.apex("codex", "full")
-    const splitApex = owned.world.store.journalPlacement(split.conversation)!
-    const disagree = new DatabaseSync(owned.world.store.path)
-    disagree.prepare("INSERT INTO journal_accounts VALUES (?, ?, ?, ?)").run(randomUUID(), splitApex.session, splitApex.thread, OTHER)
-    disagree.close()
-    const splitFin = started(await owned.world.agents.start(split.caller, { brief: { objective: "Fix the grid." }, harness: "codex", name: "split", place: "device:Studio", clientKey: "split", cwd: owned.world.root })).child!
-    await owned.world.settle()
-    assert.equal(owned.world.store.publication(OWNER).placed?.has(splitFin), false, "an Apex of two accounts names its Fin for neither")
-    assert.equal(owned.world.store.publication(OTHER).placed?.has(splitFin), false, "nor for the other")
 
     const assigned = await place(unowned, "rail")
     assert.equal(unowned.world.store.publication(OWNER).placed?.has(assigned.fin), false, "its Apex owned by no account yet")
@@ -1806,9 +1796,7 @@ async function placedFinKeepsItsAccount(): Promise<void> {
 }
 
 const RefusedSchema = z.lazy(() => z.object({ refused: z.string().optional() }).loose())
-const LaunchedSchema = z.lazy(() => z.object({ at: z.number() }))
 const CountSchema = z.lazy(() => z.object({ n: z.number() }))
-const OriginSchema = z.lazy(() => z.object({ origin: z.string() }))
 
 /**
  * Only a placement starts a Fin here for an Apex on another device, held to the grant this device gave it: a caller of
@@ -1867,10 +1855,18 @@ async function forgedPlacementsAreRefused(): Promise<void> {
       assert.match(String(read.why), /grant to it holds/, `${channel}: refused because no grant holds it`)
       assert.ok(!JSON.stringify(answer).includes("its result"), `${channel}: and reads nothing of the Fin`)
     }
+    // Its real Apex's own name and device, from a browser or phone signed in to the account, or this computer's own
+    // socket: no grant holds either, so neither reads the Fin.
+    for (const client of ["gateway:web:phone-1", "app"]) {
+      const answer = decodeRuntimeValue(await studio.methods.invoke("mako:agents-read", [{ ...named, device: mac.id }, { child: "grid" }], client))
+      const read = RefusedSchema.parse(answer)
+      assert.equal(read.refused, "access", `${client}: an Apex caller from anywhere but its device is refused (${JSON.stringify(answer).slice(0, 200)})`)
+      assert.match(String(read.why), /only from that device/, `${client}: refused because only its device reaches its Fins`)
+    }
     const reports = new DatabaseSync(studio.world.store.path, { readOnly: true })
     assert.equal(CountSchema.parse(reports.prepare("SELECT count(*) AS n FROM thread_reports WHERE record LIKE '%Forged.%'").get()).n, 0, "no report was filed as the Fin")
     reports.close()
-    console.log("forged placements: a made-up Apex caller starts, links, waits, reads status, reports, settles and waits a turn on nothing, and a placement's edge no placement admitted is nobody's, even after the owner pass")
+    console.log("forged placements: a made-up Apex caller starts, links, waits, reads status, reports, settles and waits a turn on nothing, one from a browser or this computer's socket reads nothing, and a placement's edge no placement admitted is nobody's, even after the owner pass")
   } finally {
     await mac.close()
     await studio.close()
@@ -1961,85 +1957,127 @@ async function placementKeepsItsAccount(): Promise<void> {
 }
 
 /**
- * A Fin placed before placements kept their account is named under its Apex once the owner pass proves it: placed, by
- * an Apex launched here, since this computer's current sign-in began. One whose Apex launched before then may have been
- * assigned later, so it isn't.
+ * A Fin an older build placed, with no mark and no word of its Apex's account, stays as it was on main: nobody's where
+ * it runs, and named under no Apex where its Apex runs, whenever the owner pass looks. Its shape can't say whose its
+ * Apex was: an Apex of another account, or of none, places one of the same shape. Before, the first pass after an
+ * upgrade listed both under the account the device it runs on is signed in to (review of #3098, 2026-12-24).
  */
-async function olderPlacementsAreNamed(): Promise<void> {
+async function olderPlacementsStayUnlisted(): Promise<void> {
   const cloud = account()
+  const OTHER = JSON.stringify(["https://example.com", "other"])
   const mac = await device(cloud, "MacBook", () => "Noted.", { publicationOwner: OWNER })
   const studio = await device(cloud, "Studio", (turn) => (isBrief(turn.text) ? "The grid is fixed." : "Done."), { publicationOwner: OWNER })
+  const listedOnStudio = (fin: string) => studio.world.store.publication(OWNER).threads.has(fin)
+  const pass = (store: ThreadStore) => store.ownLaunches({ owner: OWNER, enrolledAt: Date.now() - 60 * 60_000, journalHere: () => true }, { again: true })
   try {
+    // Where it runs: placed by an Apex of another account, and by one of none, as no build marks them.
     const apex = await mac.world.apex("codex", "full")
+    const input = (key: string, owner?: string): AgentsPlaceInput => ({ ...lateStart(mac, apex), op: `start:${mac.world.store.journalPlacement(apex.conversation)!.session}:${key}`, clientKey: key, name: key, ...(owner && { owner }) })
+    const other = placedOk(await studio.world.agents.place(input("legacy-other", OTHER)))
+    const none = placedOk(await studio.world.agents.place(input("legacy-none")))
+    await studio.world.settle()
+    // As a store first opened by the build before this one after those placements (`placements-marked-since`): it took
+    // an unmarked placement's shape as proof then.
+    const upgraded = new DatabaseSync(studio.world.store.path)
+    upgraded.prepare("INSERT OR REPLACE INTO store_meta (key, value) VALUES ('placements-marked-since', ?)").run(String(Date.now() + 60_000))
+    upgraded.close()
+    pass(studio.world.store)
+    assert.equal(listedOnStudio(other.child), false, "an older placement by an Apex of another account stays nobody's after the owner pass")
+    assert.equal(listedOnStudio(none.child), false, "and one by an Apex of no account")
+
+    // Where its Apex runs: placed by this build, then as an older build left it, with no account on its edge.
     const fin = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the grid." }, harness: "codex", name: "grid", place: "device:Studio", clientKey: "grid", cwd: mac.world.root })).child!
     await mac.world.settle()
-    const store = mac.world.store
-    // As an older build left it: no account kept for the placement, which it made before this build opened the store.
-    const older = new DatabaseSync(store.path)
-    older.prepare("DELETE FROM placed_accounts WHERE child = ?").run(fin)
-    older.prepare("UPDATE store_meta SET value = ? WHERE key = 'placements-marked-since'").run(String(Date.now() + 60_000))
-    const launchedAt = LaunchedSchema.parse(older.prepare("SELECT min(created_at) AS at FROM journals WHERE conversation_id = ?").get(apex.conversation)).at
+    assert.equal(mac.world.store.publication(OWNER).placed?.has(fin), true, "placed by this build, it's named under its Apex")
+    const older = new DatabaseSync(mac.world.store.path)
+    const { record } = EdgeRowSchema.parse(older.prepare("SELECT record FROM thread_parents WHERE child_thread = ?").get(fin))
+    const edge = EdgeRecordSchema.parse(JSON.parse(record))
+    const placed = Object.fromEntries(Object.entries(EdgeRecordSchema.parse(edge.placed)).filter(([key]) => key !== "owner"))
+    older.prepare("UPDATE thread_parents SET record = ? WHERE child_thread = ?").run(JSON.stringify({ ...edge, placed }), fin)
     older.close()
-    assert.equal(store.publication(OWNER).placed?.has(fin), false, "an older placement isn't named")
-    // Signed in after the Apex launched: its Apex may have been assigned only later, so it stays as it is.
-    store.ownLaunches({ owner: OWNER, enrolledAt: launchedAt - 10 * 60_000 + 1, journalHere: () => true })
-    assert.equal(store.publication(OWNER).placed?.has(fin), false, "an Apex launched before the sign-in proves nothing")
-    // Another host's journal, in a store the installed app and `dev` share, proves nothing of this host's account.
-    store.ownLaunches({ owner: OWNER, enrolledAt: launchedAt - 60 * 60_000 + 1, journalHere: () => false })
-    assert.equal(store.publication(OWNER).placed?.has(fin), false, "an Apex whose journal isn't this host's proves nothing")
-    // A Session Mako adopted rather than launched is the account's only once the person says so, maybe after it placed.
-    const adopted = new DatabaseSync(store.path)
-    const apexSession = store.journalPlacement(apex.conversation)!.session
-    const origin = OriginSchema.parse(adopted.prepare("SELECT origin FROM sessions WHERE id = ?").get(apexSession)).origin
-    adopted.prepare("UPDATE sessions SET origin = 'imported' WHERE id = ?").run(apexSession)
-    adopted.close()
-    store.ownLaunches({ owner: OWNER, enrolledAt: launchedAt - 60 * 60_000 + 2, journalHere: () => true })
-    assert.equal(store.publication(OWNER).placed?.has(fin), false, "an adopted Apex proves nothing")
-    const launched = new DatabaseSync(store.path)
-    launched.prepare("UPDATE sessions SET origin = ? WHERE id = ?").run(origin, apexSession)
-    // Its Apex another account's now: the pass names it for nobody, neither the account signed in nor the Apex's.
-    const OTHER = JSON.stringify(["https://example.com", "other"])
-    launched.prepare("UPDATE journal_accounts SET owner = ? WHERE conversation = ?").run(OTHER, apex.conversation)
-    launched.close()
-    store.ownLaunches({ owner: OWNER, enrolledAt: launchedAt - 60 * 60_000 + 3, journalHere: () => true })
-    assert.equal(store.publication(OTHER).placed?.has(fin), false, "an Apex another account owns proves nothing for the account signed in")
-    const mine = new DatabaseSync(store.path)
-    mine.prepare("UPDATE journal_accounts SET owner = ? WHERE conversation = ?").run(OWNER, apex.conversation)
-    mine.close()
-    store.ownLaunches({ owner: OWNER, enrolledAt: launchedAt - 60 * 60_000, journalHere: () => true })
-    assert.equal(store.publication(OWNER).placed?.has(fin), true, "placed by an Apex launched here since the sign-in began, it's named")
-    // Placed since this build opened the store and kept no account: its Apex had no one account then, so none is given.
-    const since = new DatabaseSync(store.path)
-    since.prepare("DELETE FROM placed_accounts WHERE child = ?").run(fin)
-    since.prepare("UPDATE store_meta SET value = ? WHERE key = 'placements-marked-since'").run(String(launchedAt))
-    since.close()
-    store.ownLaunches({ owner: OWNER, enrolledAt: launchedAt - 60 * 60_000 - 1, journalHere: () => true })
-    assert.equal(store.publication(OWNER).placed?.has(fin), false, "one placed since the store kept accounts, without one, stays unnamed")
+    pass(mac.world.store)
+    assert.equal(mac.world.store.publication(OWNER).placed?.has(fin), false, "one an older build placed, which says no account, is named for none, whatever the pass")
     const marks = new DatabaseSync(studio.world.store.path, { readOnly: true })
-    assert.equal(CountSchema.parse(marks.prepare("SELECT count(*) AS n FROM placed_admissions").get()).n, 0, "the placement's mark went once its start launched")
+    assert.equal(CountSchema.parse(marks.prepare("SELECT count(*) AS n FROM placed_admissions").get()).n, 0, "the placements' marks went once their starts launched")
     marks.close()
-    console.log("older placements: named under their Apex once the sign-in proves the Apex was the account's when it placed them")
+    console.log("older placements: an unmarked placement stays nobody's where it runs, and one with no account on its edge is named under no Apex, whatever the owner pass")
   } finally {
     await mac.close()
     await studio.close()
   }
 }
 
-/** A newer host's owner pass counts as looked for an older one sharing the store: neither runs it again at each start. */
-function newerOwnerPassCounts(): void {
-  const path = join(root, `owners-${randomUUID().slice(0, 8)}`, "threads.sqlite")
-  const store = new ThreadStore(path)
+/**
+ * A placed Fin's record travels with its Apex (`MoveTree`), and where its Apex arrives (`adoptTree`, which keeps each as
+ * `keepEdge` does here) it's named under its Apex only for the account it was placed for, while that account owns the
+ * Apex there. An Apex placed for another account, for none (an older build's), or re-owned since it placed, names it for
+ * nobody.
+ */
+async function carriedPlacementsKeepTheirAccount(): Promise<void> {
+  const cloud = account()
+  const OTHER = JSON.stringify(["https://example.com", "other"])
+  const laptop = await device(cloud, "Laptop", () => "Noted.", { publicationOwner: OWNER })
   try {
-    const proof = { owner: OWNER, enrolledAt: 1_000, journalHere: () => true }
-    const newer = new DatabaseSync(path)
-    newer.prepare("INSERT OR REPLACE INTO store_meta (key, value) VALUES (?, ?)").run(JOURNAL_OWNERS_KEY, JSON.stringify([JOURNAL_OWNERS_VERSION + 1, OWNER, 1_000]))
-    newer.close()
-    assert.equal(store.ownLaunches(proof), undefined, "a newer proof's pass is this one's too")
-    assert.ok(store.ownLaunches({ ...proof, enrolledAt: 2_000 }), "a new sign-in is looked at again")
+    const apex = await laptop.world.apex("codex", "full")
+    const kept = laptop.world.store.journalPlacement(apex.conversation)!
+    const studio = { kind: "device" as const, device: randomUUID(), name: "Studio" }
+    const arrive = (key: string, owner?: string) => laptop.world.store.keepEdge({
+      child: ThreadIdSchema.parse(randomUUID()), parent: kept.thread, parentSession: kept.session, name: key, role: "worker", origin: "started",
+      asked: { brief: { objective: key }, harness: "codex", access: "auto" }, op: `start:${kept.session}:${key}`, startedBy: { kind: "agent", session: kept.session }, createdAt: Date.now(),
+      placed: { target: studio, recorded: true, ...(owner && { owner }) },
+    }).child
+    const mine = arrive("mine", OWNER)
+    const others = arrive("others", OTHER)
+    const older = arrive("older")
+    const named = () => laptop.world.store.publication(OWNER).placed
+    assert.equal(named()?.has(mine), true, "placed for the account its Apex is here, it's named")
+    assert.equal(named()?.has(others), false, "placed for another account, it isn't")
+    assert.equal(named()?.has(older), false, "nor one whose record says no account")
+    // The Apex re-owned since: its Session is another account's now.
+    const reowned = new DatabaseSync(laptop.world.store.path)
+    reowned.prepare("UPDATE journal_accounts SET owner = ? WHERE conversation = ?").run(OTHER, apex.conversation)
+    reowned.close()
+    assert.equal(named()?.has(mine), false, "its Apex re-owned, it's named for the account it was placed for no longer")
+    assert.equal(laptop.world.store.publication(OTHER).placed?.has(mine), false, "nor for the Apex's account now")
+    assert.equal(laptop.world.store.publication(OTHER).placed?.has(others), true, "while one placed for that account is, under the Apex it owns")
+    console.log("carried placements: named only for the account they were placed for, while it owns their Apex where it arrives")
   } finally {
-    store.close()
+    await laptop.close()
   }
-  console.log("owner pass: a newer host's pass counts, a new sign-in doesn't")
+}
+
+/**
+ * A Fin that leads, launched while its Apex was still being vouched for, places for its Apex's account once the person
+ * assigns that Apex: it is the account's then, as a Fin of its Apex. Before that, it places nothing.
+ */
+async function placedByAPendingLead(): Promise<void> {
+  const cloud = account()
+  const mac = await device(cloud, "MacBook", () => "Noted.", { publicationOwner: OWNER })
+  const studio = await device(cloud, "Studio", (turn) => (isBrief(turn.text) ? "The grid is fixed." : "Done."), { publicationOwner: OWNER })
+  try {
+    const apex = await mac.world.apex("codex", "full")
+    const kept = mac.world.store.journalPlacement(apex.conversation)!
+    const unassigned = new DatabaseSync(mac.world.store.path)
+    unassigned.prepare("DELETE FROM journal_accounts WHERE conversation = ?").run(apex.conversation)
+    unassigned.close()
+    const lead = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Lead the sidebar work." }, role: "lead", harness: "codex", name: "lead", clientKey: "lead", cwd: mac.world.root }))
+    await until("the lead's turn", () => mac.world.live.session(lead.conversation!) !== undefined)
+    const early = await mac.world.agents.start(mac.world.caller(lead.conversation!), { brief: { objective: "Fix the grid." }, harness: "codex", name: "early", place: "device:Studio", clientKey: "early", cwd: mac.world.root })
+    assert.equal(refused(early).refused, "access", "its Apex no account's yet, the lead places nothing")
+    const assigned = new DatabaseSync(mac.world.store.path)
+    assigned.prepare("INSERT INTO journal_accounts VALUES (?, ?, ?, ?)").run(apex.conversation, kept.session, kept.thread, OWNER)
+    assigned.close()
+    const fin = started(await mac.world.agents.start(mac.world.caller(lead.conversation!), { brief: { objective: "Fix the grid." }, harness: "codex", name: "grid", place: "device:Studio", clientKey: "grid", cwd: mac.world.root })).child!
+    await until("the Fin's turn on Studio", () => studio.world.prompts.some((prompt) => isBrief(prompt.text)))
+    await mac.world.settle()
+    await studio.world.settle()
+    assert.ok(studio.world.store.publication(OWNER).threads.has(fin), "its Apex assigned, the lead's Fin is the account's where it runs")
+    assert.equal(mac.world.store.publication(OWNER).placed?.has(fin), true, "and named under the lead")
+    console.log("placed by a pending lead: nothing until its Apex is the account's, then a Fin that account's on both devices")
+  } finally {
+    await mac.close()
+    await studio.close()
+  }
 }
 
 /**
@@ -2071,21 +2109,18 @@ async function placedFinIsNotHanded(): Promise<void> {
   }
 }
 
-/** A store an older host last wrote, without the table of placing accounts, is read by a reader without failing. */
+/** A reader of a store names no placed Fin: it vouches for no Session, so none is its account's Apex. */
 function olderStoreIsRead(): void {
   const path = join(root, `older-${randomUUID().slice(0, 8)}`, "threads.sqlite")
   new ThreadStore(path).close()
-  const older = new DatabaseSync(path)
-  older.exec("DROP TABLE placed_accounts")
-  older.close()
   const reader = new ThreadStore(path, { readOnly: true })
   try {
     assert.equal(reader.writable, false)
-    assert.equal(reader.publication(OWNER).placed?.size, 0, "a reader names no placed Fin, and never looks for the table")
+    assert.equal(reader.publication(OWNER).placed?.size, 0, "a reader names no placed Fin")
   } finally {
     reader.close()
   }
-  console.log("older store: a reader of a store from before placed Fins were named publishes without failing")
+  console.log("older store: a reader names no placed Fin")
 }
 
 /** A listener of edges that fails is its own failure: the write it heard has committed, and says so. */
@@ -2190,8 +2225,8 @@ async function placementTakesItsApexsAccount(): Promise<void> {
 }
 
 /**
- * The two placement tables stay bounded by what is live: a mark goes once its start launches, or at the next open once
- * its op has an edge or it is a day old (its host stopped between); a placement's account goes with its edge.
+ * Placements' marks stay bounded by what is live: a mark goes once its start launches, or at the next open once its op
+ * has an edge or it is a day old (its host stopped between).
  */
 async function placementRowsAreBounded(): Promise<void> {
   const cloud = account()
@@ -2209,23 +2244,19 @@ async function placementRowsAreBounded(): Promise<void> {
     const apex = await mac.world.apex("codex", "full")
     const fin = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the grid." }, harness: "codex", name: "grid", place: "device:Studio", clientKey: "grid", cwd: mac.world.root })).child!
     await mac.world.settle()
-    assert.equal(count(mac, "SELECT count(*) AS n FROM placed_accounts"), 1, "its Apex's device keeps the placement's account")
-    assert.ok(mac.world.store.releaseEdge(fin, ["started"]), "the person takes the Fin out of its Apex")
-    assert.equal(count(mac, "SELECT count(*) AS n FROM placed_accounts"), 0, "and its account goes with its edge")
+    assert.equal(count(studio, "SELECT count(*) AS n FROM placed_admissions"), 0, "its mark went once its start launched")
 
-    // Left as a host that stopped between a mark and its start, and an account whose edge an older build removed.
+    // Left as a host that stopped between a mark and its start.
     const left = new DatabaseSync(studio.world.store.path)
     const edgeOp = studio.world.store.edges().of(fin)!.op
     left.prepare("INSERT INTO placed_admissions (op, device, admitted, owner, at) VALUES (?, ?, ?, ?, ?)").run(edgeOp, mac.id, OWNER, OWNER, Date.now())
     left.prepare("INSERT INTO placed_admissions (op, device, admitted, owner, at) VALUES (?, ?, ?, ?, ?)").run("start:old:mark", mac.id, OWNER, OWNER, Date.now() - 25 * 60 * 60_000)
     left.prepare("INSERT INTO placed_admissions (op, device, admitted, owner, at) VALUES (?, ?, ?, ?, ?)").run("start:fresh:mark", mac.id, OWNER, OWNER, Date.now())
-    left.prepare("INSERT INTO placed_accounts VALUES (?, ?)").run(randomUUID(), OWNER)
     left.close()
     await studio.world.restart()
     assert.equal(count(studio, "SELECT count(*) AS n FROM placed_admissions"), 1, "at the next open, a mark whose start launched or that is a day old goes")
     assert.equal(count(studio, "SELECT count(*) AS n FROM placed_admissions WHERE op = 'start:fresh:mark'"), 1, "and one still in reach stays")
-    assert.equal(count(studio, "SELECT count(*) AS n FROM placed_accounts"), 0, "as does an account with no edge")
-    console.log("placement rows: marks go once launched or a day old, and a placement's account goes with its edge")
+    console.log("placement rows: marks go once launched, or at the next open once their start has an edge or they're a day old")
   } finally {
     await mac.close()
     await studio.close()
@@ -2247,8 +2278,9 @@ const CASES = {
   "placement-account": placementKeepsItsAccount,
   "placement-owner": placementTakesItsApexsAccount,
   "placement-rows": placementRowsAreBounded,
-  "older-placements": olderPlacementsAreNamed,
-  "owner-pass": newerOwnerPassCounts,
+  "older-placements": olderPlacementsStayUnlisted,
+  "carried-placements": carriedPlacementsKeepTheirAccount,
+  "placed-by-pending-lead": placedByAPendingLead,
   "placed-hand": placedFinIsNotHanded,
   "project-folder": projectFolderOnAnotherDevice,
   "placed-rules": placedFinReadsItsRules,

@@ -333,9 +333,9 @@ export class FinsHere {
     if (home?.length) await this.deps.carryHome!(home).catch((error) => hostWarn("agents", "a placed Fin's instruction files couldn't be written", { op: input.op, error: errorMessage({ error }) }))
     // A clone can take minutes: the person may have switched this device to another account since it was admitted.
     if (this.deps.owner?.() !== admittedUnder) return refuse(input.op, "conflict", PLACED_ACCOUNT_CHANGED)
-    // Its mark is what says it was placed, and whose it is (`startFin`), never the shape of its edge: its Apex's account,
-    // when its Apex's device says that is the account this device took it under, or nobody's.
-    store.markPlacedStart(input.op, caller.device, admittedUnder, input.owner !== undefined && input.owner === admittedUnder ? admittedUnder : undefined)
+    // Its mark is what says it was placed, and whose it is (`startFin`), never the shape of its edge: its Apex's account
+    // as its Apex's device said it, which is this one's only when it's the account this device took it under.
+    store.markPlacedStart(input.op, caller.device, admittedUnder, input.owner)
     const started = await this.finStarts.admitOnce(caller, {
       brief: input.brief,
       name: input.name,

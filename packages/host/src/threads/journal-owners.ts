@@ -7,7 +7,7 @@ import type { Statements } from "./thread-split.js"
  * Raised when what counts as proof changes, so every store is looked at again once. A store records the version, owner
  * and enrollment it was last looked at for in `store_meta` (`JOURNAL_OWNERS_KEY`).
  */
-export const JOURNAL_OWNERS_VERSION = 3
+export const JOURNAL_OWNERS_VERSION = 1
 export const JOURNAL_OWNERS_KEY = "journal-owners"
 
 /**
@@ -29,8 +29,7 @@ export const ENROLLMENT_MARGIN_MS = 10 * 60_000
  * - `conflict`: something here ties it to another account: an owner or reservation of another account on its Session,
  *   its Thread, a child or the Thread it was opened from, a native record another Session or journal claims, or a
  *   record from another device.
- * - `not-a-launch`: nothing says who started it: neither the person here, nor an agent's start of it as a Fin here, nor
- *   an Apex's placement of it here from another of the account's devices.
+ * - `not-a-launch`: nothing says who started it: neither the person here nor an agent's start of it as a Fin here.
  * - `parent`: the Thread that started it as a Fin, or the Session it was forked from, isn't this account's.
  * - `shared`: its Thread holds a Session no launch speaks for, or its Session another journal that stays unowned.
  */
@@ -75,20 +74,15 @@ interface Context {
   edgeOf(thread: string): ThreadParent | undefined
   /** Whether `edge` is an agent's own start of a Fin on this device (`localFinLaunch`). */
   localLaunch(edge: ThreadParent): boolean
-  /** Whether `edge` is an Apex's start of a Fin here from another of the account's devices (`placedFinLaunch`). */
-  placedLaunch(edge: ThreadParent): boolean
 }
 
 /** Mako minted these Sessions for a launch here: a new Thread, a tab beside one, or a fork of one. */
-export const LAUNCHED: ReadonlySet<string> = new Set(["started", "new", "fork"])
+const LAUNCHED = new Set(["started", "new", "fork"])
 
 /**
  * Which journals without an owner the current account can be proven to have started: Mako minted their Session for a
- * launch (`LAUNCHED`) after this computer's current sign-in began, by the person here, by an agent of a Thread this
- * account owns, or by an Apex on another device placing it here, it has run only here, a fork's source is this
- * account's, and nothing ties it to another account. A placement reaches this device only from a device on the account
- * it's signed in to, checked against that account's key list, so one made since this sign-in began is this account's
- * as surely as the person's own launch is; its Apex's Thread is on that device, never here to be proven. A
+ * launch (`LAUNCHED`) after this computer's current sign-in began, by the person here or by an agent of a Thread this
+ * account owns, it has run only here, a fork's source is this account's, and nothing ties it to another account. A
  * Thread is owned whole or not at all, since publication withholds a Thread any of whose Sessions isn't. Every other
  * journal stays as it is, counted by why. Reads only; the store writes the result (`ThreadStore.ownLaunches`).
  */
@@ -180,7 +174,6 @@ function rowReason(row: Row, since: number, context: Context, disputed: Readonly
   if (row.merged || !row.thread || row.threadOwner !== context.principal) return "merged"
   if (row.otherAccount || row.elsewhere || disputed.has(row.conversation)) return "conflict"
   const edge = context.edgeOf(row.thread)
-  if (edge && context.placedLaunch(edge)) return undefined
   if (edge?.remote || edge?.placed || edge?.run) return "not-a-launch"
   if (edge && context.localLaunch(edge)) return undefined
   // A fork or tab the person opened beside a Fin takes that Fin's parent (`placeBesideFin`): a place, not a launch.
@@ -194,7 +187,7 @@ function threadReason(thread: string, group: readonly Row[], members: readonly s
   const mine = new Set(group.map(row => row.session))
   if (members.some(session => !owned.has(session) && (!mine.has(session) || blocked.has(session)))) return "shared"
   const edge = context.edgeOf(thread)
-  if (edge && !context.placedLaunch(edge) && (threadOf.get(edge.parentSession) !== edge.parent || !owned.has(edge.parentSession))) return "parent"
+  if (edge && (threadOf.get(edge.parentSession) !== edge.parent || !owned.has(edge.parentSession))) return "parent"
   if (group.some(row => row.source && !owned.has(row.source))) return "parent"
   return undefined
 }

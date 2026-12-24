@@ -504,37 +504,32 @@ Only a placement starts a Fin here for an Apex on another device, and only the c
 `mako:agents-start`, `mako:agents-link`, `mako:agents-report`, `mako:agents-settle`, `mako:agents-wait`,
 `mako:agents-status` and `mako:turn-wait` refuse a caller that says it's another device's Apex, since nothing holds
 such a caller to the Thread it names. Another device's Apex places, cancels, lists, reads, messages, answers, stops and
-moves only under the grant this device gave it, checked against the account's key list (`held` in `agent-tools.ts`).
+moves only from that device (`gateway:desktop:`) and under the grant this device gave it, checked against the
+account's key list (`held` in `agent-tools.ts`). A call that says it's such an Apex from anywhere else, a browser or a
+phone signed in to the account or this computer's own socket, is refused: nothing holds it to the Apex it names.
 Nothing places on a device for a cloud Apex: a machine's runtime can't call `mako:agents-place` (`runtimeAllows`), and
-the account relays a cloud Apex's start only to a cloud machine (`relayedCloud`). The person, on this computer's
-socket or a browser or phone signed in to the account, is held to no grant, since they can start the same Thread here
-themselves (`mako:live-start`). Without an owner a placed Fin's row never left its device, and its Apex's device listed
-it with nothing to open.
+the account relays a cloud Apex's start only to a cloud machine (`relayedCloud`), calling it directly. Without an owner
+a placed Fin's row never left its device, and its Apex's device listed it with nothing to open.
 
-Its Apex's row names it among its Fins (`SessionPublication.placed`, `namesFin`) when the account that owned the Apex's
-Session as it placed the Fin is the one listing now and still owns that Session (`placed_accounts`, kept only when
-the Session's journals agree on one account, and gone with its edge): a Session the person assigns to an account later
-brings none of the Fins it placed before, and a placed Fin isn't handed to another Apex, which would write its edge
-again under the Apex's account now. A Fin that followed its Apex to another device and stayed there as its Apex came
-back is placed from then on (`keepReturningFin`). It was never admitted by a placement, so its own launch record here
-names it: its journals here are all that account's, none still being vouched for, and its Apex's Session is that
-account's alone, as it would be listed had it stayed (`test-device-moves.ts`, the partial group move). On the device it
-runs on, that row names it too, and it opens there as its own conversation (`finOpening`), never read through the
-Apex's device, which may be quiet.
+Its Apex's row names it among its Fins (`SessionPublication.placed`, `namesFin`) for the account it was placed for,
+which its edge keeps (`Placed.owner`, the account its start said), and only while that account still owns the Apex's
+Session: a Session the person assigns to an account later brings none of the Fins it placed before, and a placed Fin
+isn't handed to another Apex. The edge carries that account when its Apex moves (`MoveTree`), so where the Apex
+arrives the Fin is named only for the account it was placed for, while that account owns the Apex there. A Fin that
+followed its Apex to another device and stayed there as its Apex came back is placed from then on
+(`keepReturningFin`). No placement admitted it, so its own launch record here says whose it is: every journal of it
+here is that account's, none still being vouched for, as it would be listed had it stayed (`test-device-moves.ts`, the
+partial group move). On the device it runs on, that row names it too, and it opens there as its own conversation
+(`finOpening`), never read through the Apex's device, which may be quiet.
 
-A Fin an older build placed before this build first opened the store (`placements-marked-since` in `store_meta`) is
-owned where it runs by the pass for launches from before ownership was recorded (`ThreadStore.ownLaunches`), when it
-was placed since this device's current sign-in began. For those alone the pass takes the edge's shape as proof, as it
-did before placements were marked. One an older build placed since then (a build sharing the store, or one rolled back
-to) carries no word of its Apex's account, so it stays nobody's: the account's ownership wins over listing it. On its
-Apex's device the same pass names an older placement under its Apex when it came before that point, both it and its
-Apex's launch came since the sign-in began, its Apex is a Session Mako launched in this host's own folder (as the pass
-proves any launch), and the Apex's Session is that account's now. One placed by an Apex launched before the sign-in,
-adopted, or another host's sharing the store, or placed since that point without an account kept, stays unnamed
-there: nothing recorded whose its Apex was when it placed it, and it may have been assigned only later. It is still
-its own Thread on the device it runs on (on the account's list when that device owns it), and opens from its Apex's device by its index row.
+A Fin an older build placed stays as it was before: nobody's where it runs, and named under no Apex where its Apex runs.
+Its edge has no mark there and no account here, and its shape can't say whose its Apex was: an Apex of another account,
+or of none yet, places one of the same shape, so taking the shape as proof would list another account's work under this
+one. The owner pass (`ThreadStore.ownLaunches`) never owns a placement. It is still its own Thread on the device it runs
+on, and opens from its Apex's device by its index row.
 `test-fins-placed.ts` (`found`, `found-account`, `forged-placements`, `placement-account`, `placement-owner`,
-`placement-rows`, `older-placements`, `placed-hand`) and `test-journal-owners.ts` hold this.
+`placement-rows`, `older-placements`, `carried-placements`, `placed-by-pending-lead`, `placed-hand`) and
+`test-journal-owners.ts` hold this.
 The device still checks catalog paths, archives and account ownership.
 Working in the parent alone never gives a quiet Fin live priority. Its reading copy follows its own activity.
 A Thread about to go cold is pushed first, whatever its age.

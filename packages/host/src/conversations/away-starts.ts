@@ -386,8 +386,9 @@ export class AwayStarts {
     const files = await this.reach.filesFrom(apex, input.files)
     if ("refused" in files) return refuse(op, "conflict", files.refused)
     const carried = await carriedFiles(files)
-    // Written before the call leaves: from here whether a Fin runs there is that device's to say, so a stop asks it.
-    this.keepAway(op, (away) => ({ ...away, sent: away.sent ?? this.now() }))
+    // Written before the call leaves: from here whether a Fin runs there is that device's to say, so a stop asks it. The
+    // account it's placed for goes with it, for its edge here whichever answer brings it (`keepPlacedEdge`).
+    this.keepAway(op, (away) => ({ ...away, sent: away.sent ?? this.now(), ...(owner && { owner }) }))
     this.rows.forget(apex.thread)
     const placed = await this.places.place(target, {
       version: ORCHESTRATION_VERSION,
@@ -436,7 +437,7 @@ export class AwayStarts {
       void this.engine.cancelAway(op)
       return refuse(op, "conflict", `${capitalized(STARTED_IT)} stopped it before it started.`)
     }
-    const edge = this.keepPlacedEdge(op, queued, placed)
+    const edge = this.keepPlacedEdge(op, { ...queued, away: { ...queued.away!, ...(owner && { owner }) } }, placed)
     this.places.took(input.place ?? "")
     hostLog("agents", "start placed", { op, child: edge.child, place: input.place ?? "", harness: placed.harness, access: placed.access, ms: Math.round(performance.now() - began), ...(placed.deduped && { deduped: true }) })
     this.rows.childMoved(edge, false)
@@ -525,6 +526,8 @@ export class AwayStarts {
         // What it runs on there, as its place said: its roster and an API run's Fin say it as one started here does.
         ...(placed.model && { model: placed.model }),
         ...(placed.words && { runsOn: placed.words }),
+        // The account its start said it's placed for: the one its Apex's row names it for, wherever that Apex goes.
+        ...(queued.away?.owner && { owner: queued.away.owner }),
       },
       ...(closed && { closedAt: closed.at, closedReason: stopReason(closed.why) }),
     })

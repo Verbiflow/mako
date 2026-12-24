@@ -605,7 +605,9 @@ A placement's `owner` (`AgentsPlaceInput`, the account whose its Apex is) raised
 two devices must share to place at all: raising it would stop every placement between a device on this build and one
 on the build before. A device from before reads the call by a schema that drops keys it doesn't know, so it starts
 the Fin as it always did, nobody's; and a device of this build given no `owner` by one from before starts it as
-nobody's too. `test-fins-placed.ts` (`placement-owner`) places with no owner, another account's and its own.
+nobody's too. `test-fins-placed.ts` (`placement-owner`) places with no owner, another account's and its own. The
+account a Fin was placed for also rides on its edge (`Placed.owner`), which a move carries as it is (`MoveTree`'s
+records are JSON): a build from before reads the edge by a schema that drops the key, and names the Fin for nobody.
 
 A snapshot or part read can ask for its answer packed (`pack`, `transport/history-packing.ts`), which raised no
 version either: an owner from before it drops the hint when it parses the read and answers plain JSON, and an owner

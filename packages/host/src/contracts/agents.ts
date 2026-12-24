@@ -169,6 +169,14 @@ export const PlacedSchema = z.lazy(() => z.object({
   /** This Fin stayed behind during a move. Its source supports selecting a report question by ID. */
   routed: z.literal(true).optional(),
   /**
+   * The account it was placed for: its Apex's, as this device held its Apex as it placed it (`AgentsPlaceInput.owner`),
+   * or, for a Fin that stayed where it went as its Apex came back, the account it was launched for here. Its Apex's row
+   * names it only for that account, while the account still owns its Apex (`SessionPublication.placed`); it travels
+   * with the edge when its Apex moves. Absent from a placement an older build made, or from an Apex no account held:
+   * named for none.
+   */
+  owner: z.string().min(1).max(512).optional(),
+  /**
    * When this device last took a report of it, by this device's own clock: what its closing and its record's idle
    * time count from (`PlacedFins.placedIdle`), never the report's own time, which is its device's clock.
    */
