@@ -118,6 +118,7 @@ import {
   threadsStore,
 } from "@/state/threads"
 import { acp, acpStore, activeAcp, activeLiveAcp } from "@/state/acp"
+import { openWhenListed } from "@/state/open-when-listed"
 import { cloudStepped, worktreeMade, worktreeStepped } from "@/state/acp-start"
 import { awayHeld, checkoutStayed, followStopped, threadMoveStepped, threadReturnStepped } from "@/state/cloud-moves"
 import { threadContinueStepped } from "@/state/cloud-continues"
@@ -689,19 +690,12 @@ function followEdits(git: GitStatus) {
 }
 
 /**
- * The menu bar's row for an agent at work (`electron/menu-bar.ts`). A window the row just opened may not have read its
- * conversations yet: it opens the row's once they're there, or gives up after a few seconds.
+ * The menu bar's row for an agent at work (`electron/menu-bar.ts`): opened as the person's own open, once this window
+ * lists it. A window the row just opened may not have read its conversations yet, and another device's is listed here
+ * only once the account's word reaches this host, seconds later on a slow link.
  */
-const MENU_BAR_OPEN_WAIT_MS = 8_000
 function openConversationFromMenuBar(id: string): void {
-  if (acp.open(id)) return
-  const stop = acpStore.subscribe(() => {
-    if (acp.open(id)) {
-      stop()
-      clearTimeout(timer)
-    }
-  })
-  const timer = setTimeout(stop, MENU_BAR_OPEN_WAIT_MS)
+  openWhenListed(id, "menu-bar", (key) => acp.open(key))
 }
 
 function applyToActive(event: HostEvent) {
