@@ -4,6 +4,7 @@ import { z } from "zod"
 import { app } from "electron"
 import { randomUUID } from "node:crypto"
 import { join } from "node:path"
+import { isDeepStrictEqual } from "node:util"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { NativeRequests } from "@mako/host/conversations/native-requests"
 import { declareApplicationMethods, Updates } from "@mako/host/application"
@@ -144,21 +145,42 @@ async function checkRuntime() {
   const one = randomUUID()
   const two = randomUUID()
   const notifications = new Map<string, string>()
-  const unsubscribers = [one, two].map((client) =>
-    subscribeRuntime(
+  /** Every request each client heard, on any of its streams, in order. */
+  const heard = new Map<string, { requestId: string; action: string }[]>()
+  const unsubscribers: (() => void)[] = []
+  /** A window stream for `client`; `marks` counts the notices it read, each sent after anything the host owed it. */
+  const listen = (client: string) => {
+    const stream = { ready: false, marks: 0, off: () => {} }
+    stream.off = subscribeRuntime(
       socket,
       client,
       (packet) => {
-        if (packet.channel !== "event" || packet.type !== "app-shutdown") return
+        if (packet.channel === "ready") stream.ready = true
+        if (packet.channel !== "event") return
+        if (packet.type === "notice") stream.marks++
+        if (packet.type !== "app-shutdown") return
         const parsed = z
-          .object({ type: z.literal("app-shutdown"), requestId: z.string() })
+          .object({ type: z.literal("app-shutdown"), requestId: z.string(), action: z.string() })
           .safeParse(JSON.parse(packet.payload))
-        if (parsed.success) notifications.set(client, parsed.data.requestId)
+        if (!parsed.success) return
+        notifications.set(client, parsed.data.requestId)
+        heard.set(client, [...(heard.get(client) ?? []), { requestId: parsed.data.requestId, action: parsed.data.action }])
       },
       () => {},
       { role: "window" }
     )
-  )
+    unsubscribers.push(stream.off)
+    return stream
+  }
+  /** Waits for a notice sent to `stream`'s client after it opened: whatever the host owed that stream came before it. */
+  const settled = async (client: string, stream: { ready: boolean; marks: number }) => {
+    await wait(() => stream.ready)
+    const before = stream.marks
+    host.event({ type: "notice", level: "info", message: "mark" }, `web:${client}`)
+    await wait(() => stream.marks > before)
+  }
+  listen(one)
+  const twoStream = listen(two)
   const wait = async (test: () => boolean) => {
     const until = Date.now() + 5000
     while (!test()) {
@@ -205,15 +227,11 @@ async function checkRuntime() {
     )
     assert.deepEqual(sent, ["first"])
     const late = randomUUID()
-    const disconnectLate = subscribeRuntime(
-      socket,
-      late,
-      () => {},
-      () => {},
-      { role: "window" }
-    )
-    unsubscribers.push(disconnectLate)
+    const lateStream = listen(late)
     await wait(() => host.windows().length === 3)
+    // A window that opened after the request isn't one the quit waits on: asked, it would save and close itself.
+    await settled(late, lateStream)
+    assert.equal(heard.get(late), undefined, "a window that opened during the quit isn't asked")
     await invokeRuntime(socket, one, "mako:shutdown-ack", [
       notifications.get(one),
     ])
@@ -224,13 +242,24 @@ async function checkRuntime() {
     const refused = LifecycleStateSchema.parse(await closing)
     assert.equal(refused.operation.kind, "error")
     assert.deepEqual(completed, [])
-    disconnectLate()
+    lateStream.off()
     await wait(() => host.windows().length === 2)
     notifications.clear()
     const retry = invokeRuntime(socket, one, "mako:lifecycle-command", [
       { kind: "wait", action: "quit" },
     ])
     await wait(() => notifications.size === 2)
+    // A listed window that opens a stream while the quit waits hears this request again there, and only it does.
+    const asked = { requestId: notifications.get(one), action: "quit" }
+    const heardBefore = { one: heard.get(one)?.length ?? 0, two: heard.get(two)?.length ?? 0 }
+    // It goes to the client, so its older stream, still open here, hears it too.
+    const reconnected = listen(one)
+    await wait(() => (heard.get(one)?.length ?? 0) > heardBefore.one)
+    await settled(one, reconnected)
+    const again = heard.get(one)?.slice(heardBefore.one) ?? []
+    assert.ok(again.length > 0 && again.every((said) => isDeepStrictEqual(said, asked)), `a window that reconnects hears the live request, for the same action: ${JSON.stringify(again)}`)
+    await settled(two, twoStream)
+    assert.equal(heard.get(two)?.length, heardBefore.two, "no other window hears it again")
     await invokeRuntime(socket, one, "mako:shutdown-ack", [
       notifications.get(one),
     ])
@@ -239,13 +268,18 @@ async function checkRuntime() {
     ])
     await retry
     assert.deepEqual(completed, ["quit"])
+    // Once the quit has ended nothing asks again: a window that hears a finished request can't answer it.
+    const heardAfter = heard.get(two)?.length
+    const after = listen(two)
+    await settled(two, after)
+    assert.equal(heard.get(two)?.length, heardAfter, "a window that opens a stream after the quit isn't asked")
     // A word for a request that isn't the current one is refused: a desk that took it would close while the host stays.
     await assert.rejects(
       invokeRuntime(socket, one, "mako:shutdown-ack", [randomUUID()]),
       /no longer active/
     )
     console.log(
-      "Real Electron host and private-socket clients: shared deferred operation, cross-window cancellation, exact-run stop, held queue, blocked new sends, all-window shutdown acknowledgements and a stale word refused passed"
+      "Real Electron host and private-socket clients: shared deferred operation, cross-window cancellation, exact-run stop, held queue, blocked new sends, all-window shutdown acknowledgements, a request said again only to a listed window that reconnects while it waits, and a stale word refused passed"
     )
   } catch (error) {
     console.error(error)
