@@ -782,4 +782,58 @@ const window = (id: string) => {
   unlistLive([id])
   console.log("PASS: each read again names its cause: an open, a gap in the numbering, changed history, a missed event")
 }
+{
+  // A watcher that misses the batch bringing a turn's record (the merged base its owner drew from then on) catches up
+  // to it: the next batch is a gap in the numbering, and a missed event on the link is a gap too. Either way it reads
+  // again and draws the record's copy as the owner does, words, names and all (the scorecard's command samples).
+  const { mergedBase } = await import("@mako/host/conversations/stream-merging")
+  const { projectLive } = await import("../src/state/live-projection")
+  const usage = { input: 10, output: 2 }
+  const frames = (from: number, to: number) => ({ file: "mako-streams:codex/rollout-catch-up.jsonl", ranges: [[from, to]] as [number, number][] })
+  for (const missed of ["next-batch", "link-gap"] as const) {
+    const owner = { ...conversation(missed === "next-batch" ? 61 : 62, 0), elsewhere: "Studio" }
+    const id = owner.session.id
+    const request = auditId(missed === "next-batch" ? 661 : 662)
+    owner.requests = [{ id: request, text: "Run it", attachments: [], status: "completed", createdAt: 1 }]
+    owner.blocks = [
+      { type: "user", requestId: request, text: "Run it", stream: frames(0, 10) },
+      { type: "tool", id: "call_cmd", name: "shell", status: "completed", input: "{\"command\":\"echo 1\"}", output: "1", endedAt: 5, stream: frames(10, 20) },
+      { type: "text", id: "msg_done", text: "Done command 1.", stream: frames(20, 30) },
+    ]
+    const record = [
+      { type: "user" as const, id: "@0", text: "Run it", record: { ranges: [[0, 10]] as [number, number][] } },
+      { type: "tool" as const, id: "call_cmd", name: "shell", status: "completed" as const, input: "{\"command\":\"echo 1\"}", output: "1", model: "gpt-test", usage, at: 4, record: { ranges: [[10, 20]] as [number, number][] } },
+      { type: "text" as const, id: "@20", text: "Done command 1.", model: "gpt-test", usage, at: 6, record: { ranges: [[20, 30]] as [number, number][] } },
+    ]
+    const reader = new LiveHistoryReader()
+    mock.method(getMako(), "liveRead", (asked: string, input: LiveHistoryRead) => reader.read(asked, input, async () => owner))
+    listLive([owner])
+    acpStore.set({ activeKey: id })
+    assert.ok(await hydrateLive(id, false, false, false, "open"))
+    const drawn = () => projectLive({ ...window(id), session: owner.session }).messages
+      .map((message) => [message.id, ...message.blocks.map((block) => block.type === "text" ? block.text : block.type === "toolCall" ? block.id : block.type)])
+    const live = drawn()
+    // The record lands: the owner takes the merged base, and the batch saying so never reaches this window.
+    const merged = mergedBase({ ref: { harness: "codex", nativeId: "native-catch-up", path: "/tmp/rollout-catch-up.jsonl", bytes: 30 }, entries: record, start: 0, total: record.length, hasEarlier: false, checkpoint: 1 },
+      owner.blocks, owner.blocks.length, 0)
+    owner.base = merged.base
+    owner.baseCoveredBlocks = owner.blocks.length
+    owner.revision += 1
+    const ownerDraws = projectLive({ ...owner, session: owner.session }).messages
+      .map((message) => [message.id, ...message.blocks.map((block) => block.type === "text" ? block.text : block.type === "toolCall" ? block.id : block.type)])
+    assert.notDeepEqual(ownerDraws, live, "the record's copy draws otherwise than the live blocks: its call's usage ends the reply")
+    assert.deepEqual(drawn(), live, "until it hears of it, the watcher draws the live copy")
+    if (missed === "next-batch") {
+      owner.revision += 1
+      applyLiveBatch({ id, revision: owner.revision, epoch: owner.epoch, updates: [] })
+    } else refreshAfterGap(id)
+    await sleep(30)
+    assert.equal(window(id).revision, owner.revision, "the watcher reads again up to the owner's revision")
+    assert.deepEqual(drawn(), ownerDraws, `after a missed batch (${missed}), the watcher draws the record's copy as the owner does`)
+    acpStore.set({ activeKey: null })
+    unlistLive([id])
+    mock.restoreAll()
+  }
+  console.log("PASS: a watcher that missed the record's batch catches up to the owner's copy, by the next batch or a gap on its link")
+}
 process.exit(0)
