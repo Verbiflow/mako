@@ -1,5 +1,5 @@
 import assert from "node:assert/strict"
-import { appendFile, mkdir, mkdtemp, rename, rm, stat, unlink, writeFile } from "node:fs/promises"
+import { appendFile, mkdir, mkdtemp, rename, rm, stat, truncate, unlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, sep } from "node:path"
 import { DatabaseSync } from "node:sqlite"
@@ -214,6 +214,18 @@ try {
   watches.hear(rollout(mac), "rename")
   await until(() => moves.get(rollout(mac)).length > before2, "a replaced file inside a pace", PACE_MS / 2)
   measured.push(`a file replaced inside a pace moved its row in ${moves.get(rollout(mac)).at(-1).at - replacedAt} ms`)
+
+  // One rewritten smaller in place inside a pace (the same file, so the same inode) is another file's content: now.
+  for (const text of ["Grown inside a pace.", "And again."]) {
+    await appendFile(rollout(mac), message("assistant", text))
+    watches.hear(rollout(mac), "rename")
+  }
+  const shrunkAt = Date.now()
+  const shrinkFrom = moves.get(rollout(mac)).length
+  await truncate(rollout(mac), (await stat(rollout(mac))).size - 40)
+  watches.hear(rollout(mac), "rename")
+  await until(() => moves.get(rollout(mac)).length > shrinkFrom, "a file that shrank inside a pace", PACE_MS / 2)
+  measured.push(`a file that shrank inside a pace moved its row in ${moves.get(rollout(mac)).at(-1).at - shrunkAt} ms`)
 
   // One deleted inside a pace goes from the list at once.
   await write(rollout(mac), message("assistant", "Before it goes."))

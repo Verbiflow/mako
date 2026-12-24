@@ -177,11 +177,20 @@ const MISSING = "-"
 function stampOf(info: Stats): string {
   return info.nlink === 0 ? MISSING : `${info.ino}:${info.size}:${info.mtimeMs}`
 }
-/** Which file is at `path` now, whatever it holds (its device and inode), or null when none is. */
-function fileIdentity(path: string): string | null {
+/**
+ * Which file is at `path` now, whatever it holds, and its size; null when none is. A file is its device, its inode and
+ * its birth time: an inode number a file system gave again to a file made in a deleted one's place (ext4 does) comes
+ * with a new birth time, and NTFS, which can give a file made in a deleted one's place its birth time back, numbers it
+ * anew. Where a file system keeps no birth time, a file smaller than when last heard was replaced or rewritten.
+ */
+interface FileIdentity {
+  id: string
+  bytes: number
+}
+function fileIdentity(path: string): FileIdentity | null {
   try {
     const info = statSync(path)
-    return info.nlink === 0 ? null : `${info.dev}:${info.ino}`
+    return info.nlink === 0 ? null : { id: `${info.dev}:${info.ino}:${info.birthtimeMs}`, bytes: info.size }
   } catch {
     return null
   }
@@ -459,7 +468,7 @@ export class SessionCatalog {
    * (`paceWrite`), and which file the path held when one was heard by name (`fileIdentity`). Kept a pace after its last
    * look: the sessions at work, and their streams.
    */
-  private paced = new Map<string, { lookedAt: number; later: NodeJS.Timeout | null; file?: string }>()
+  private paced = new Map<string, { lookedAt: number; later: NodeJS.Timeout | null; file?: FileIdentity }>()
   private listeners = new Set<(event: CatalogEvent) => void>()
   private follows = new Map<string, FollowState>()
   private writeWatches = new Map<string, WriteWatch>()
@@ -2917,8 +2926,8 @@ export class SessionCatalog {
    * A change heard at `path`, a file its pace may hold (`paceWrite`), told by what happened to the file rather than by
    * the event's name. macOS names a write to a file its writer opens and closes each time (Claude Code's transcript) a
    * `rename`, where Windows and Linux name it a `change`: a `rename` whose path holds the same file as when one was last
-   * heard there is a write, and paced alike on every platform. A file that went, appeared or was replaced by another is
-   * looked at now.
+   * heard there, no smaller, is a write, and paced alike on every platform. A file that went, appeared, was replaced by
+   * another or shrank is looked at now.
    */
   private heardWrite(path: string, heard: HeardChange, look: () => void): void {
     const file = heard === "rename" ? fileIdentity(path) : undefined
@@ -2933,10 +2942,11 @@ export class SessionCatalog {
    * file's last look is up, when `look` runs once. A file not looked at for a pace, or one `file` says isn't the file
    * last heard there, is looked at now, and false says so.
    */
-  private paceWrite(path: string, look: () => void, file?: string): boolean {
+  private paceWrite(path: string, look: () => void, file?: FileIdentity): boolean {
     const now = Date.now()
     const pace = this.paced.get(path)
-    if (!pace || (file !== undefined && file !== pace.file) || now - pace.lookedAt >= this.writePaceMs) {
+    const other = file !== undefined && (file.id !== pace?.file?.id || file.bytes < pace.file.bytes)
+    if (!pace || other || now - pace.lookedAt >= this.writePaceMs) {
       if (pace?.later) clearTimeout(pace.later)
       const known = file ?? pace?.file
       this.paced.set(path, known === undefined ? { lookedAt: now, later: null } : { lookedAt: now, later: null, file: known })
@@ -2944,6 +2954,7 @@ export class SessionCatalog {
     }
     // Heard, so a sweep that finds it changed before its look doesn't count it as missed.
     this.heardAt.set(path, now)
+    if (file) pace.file = file
     if (pace.later) return true
     pace.later = setTimeout(() => {
       pace.later = null
