@@ -145,7 +145,11 @@ export type DirectRouteState =
   | { via: "gateway"; why: "asking" | "none" | "unreachable" | "preferred" | "removed"; retryAt?: number; failures: number }
 
 export type DirectRoutingOptions = {
-  /** Asks the device, through the gateway, how else it's reached; undefined or a throw when it says nothing. */
+  /**
+   * Asks the device, through the gateway, how else it's reached: undefined when it says nothing of it (a build from
+   * before direct routes), and a throw when it couldn't be asked (the gateway or the device didn't answer), which says
+   * nothing of its routes.
+   */
   learn(runtimeId: string): Promise<DirectRoutes | undefined>
   /** Whether this client can use a route: a browser can't trust a device's own certificate, so it takes only `tailnet`. */
   usable(route: DirectRoute): boolean
@@ -330,13 +334,20 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
     device.pending = pending
     clearTimeout(device.timer)
     if (device.state.via === "gateway") set(device, { ...device.state, why: device.state.why === "none" ? "none" : "asking" })
-    const said = await options.learn(device.runtimeId).catch(() => undefined)
+    const asked = await options.learn(device.runtimeId).then((said) => ({ said }), () => undefined)
     if (pending.signal.aborted) return
+    const said = asked?.said
     const gatewayMs = gateway.discoveryRtt?.(device.runtimeId)
     if (directMs !== undefined) {
       device.pending = undefined
       if (said?.runtimeId === device.runtimeId && gatewayMs !== undefined && faster(gatewayMs, directMs) && !device.media.asked) select(device)
       return
+    }
+    if (!asked) {
+      // Not asked, as through a cut or a stall: tried again on the backoff, as a route that didn't answer, not after
+      // `DIRECT_RELEARN_MS` as a device that says it has none.
+      device.pending = undefined
+      return down(device, "unreachable")
     }
     const routes = (said?.runtimeId === device.runtimeId ? said.routes : []).filter((route) => eligible(route) && options.usable(route))
     // Try one of each kind before a second interface on the same network.

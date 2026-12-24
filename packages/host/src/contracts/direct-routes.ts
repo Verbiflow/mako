@@ -2,6 +2,7 @@ import { z } from "zod"
 import type { Actor, ClientSession, LiveForm } from "@mako/protocol"
 import { DirectRoutesSchema, type DirectRoutes } from "@mako/protocol/direct-routes"
 import { gatewayHostCalls } from "./gateway-host-calls.js"
+import { HostCallTimeoutError, RuntimeDisconnectedError } from "./host-connection.js"
 import { decodeRuntimeValue } from "./runtime-value.js"
 
 /** The host call another device answers with how else it's reached (`@mako/protocol/direct-routes`). */
@@ -9,11 +10,15 @@ const DIRECT_ROUTES_CALL = "mako:direct-routes"
 
 /**
  * Asks a device, through the gateway, how else it's reached: a passive look, which wakes nothing and counts as no one.
- * Undefined from a device that says nothing of it (a build from before direct routes refuses the call).
+ * Undefined from a device that says nothing of it (a build from before direct routes refuses the call); a throw where
+ * the gateway or the device didn't answer, which says nothing of its routes.
  */
 export async function askDirectRoutes(gateway: ClientSession, runtimeId: string, actor: Actor): Promise<DirectRoutes | undefined> {
-  const value = await gatewayHostCalls(gateway, { runtimeId, actor, passive: true }).call(DIRECT_ROUTES_CALL, [])(1)
-  return DirectRoutesSchema.safeParse(decodeRuntimeValue(value)).data
+  const value = await gatewayHostCalls(gateway, { runtimeId, actor, passive: true }).call(DIRECT_ROUTES_CALL, [])(1).catch((error: unknown) => {
+    if (error instanceof RuntimeDisconnectedError || error instanceof HostCallTimeoutError) throw error
+    return undefined
+  })
+  return value === undefined ? undefined : DirectRoutesSchema.safeParse(decodeRuntimeValue(value)).data
 }
 
 /** The host call a device answers with what a conversation's direct watchers were sent after a number (`DirectWatchers.tail`). */

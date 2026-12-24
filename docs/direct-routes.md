@@ -328,6 +328,10 @@ session. The person never sees which way a call went.
      its own). Where none answers, the network both go over was cut or
      stalled, which says nothing of the route: it's tried again at the step it
      was on, rather than backing off further with each disturbance.
+   - A device that says it has no route is asked again after 10 min
+     (`DIRECT_RELEARN_MS`). A lookup that went unanswered (the gateway or the
+     device didn't answer, as through a stall) says nothing of its routes, and
+     is tried again on the backoff above.
    - A returning route competes under the same conditions as on first contact.
 
 When the gateway confirms a device call never reached its owner, a desktop

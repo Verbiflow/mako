@@ -488,6 +488,26 @@ for (const gatewayAnswers of [false, true]) test(`a direct connection that ends 
   routed.close()
 })
 
+test("a lookup of a device's routes that couldn't be made, as through a stall, is tried again on the backoff, not after the minutes of a device that has none", bounded, async () => {
+  const gateway = standInGateway(() => host.routes())
+  let lookups = 0
+  const routed = directRoutedSession(gateway.session, {
+    // The first lookup goes unanswered: the gateway or the device didn't answer it.
+    learn: async () => {
+      if (lookups++ === 0) throw new Error("the lookup went unanswered")
+      return host.routes()
+    },
+    usable: (route) => route.cert !== undefined,
+    open: (route) => connect(route, clientsPath, token(phone)),
+    session: { credential: { token: async () => token(phone), renewInMs: () => 60_000 } },
+    retryMs: [100],
+  })
+  await routed.call({ v: PROTOCOL_VERSION, id: randomUUID(), op: "host.boot", target: { kind: "runtime", runtimeId }, correlationId: randomUUID(), actor: { kind: "client", client: "desktop", deviceId: phone }, attempt: 1, input: Payload.encoded("{\"args\":[]}") })
+  await until(() => routed.routeOf(runtimeId)?.via === "direct", "the routes asked for again and the direct one taken")
+  assert.equal(lookups, 2)
+  routed.close()
+})
+
 test("a follower back on the direct route from the gateway resumes from its place there, rather than reading again", bounded, async () => {
   const gateway = standInGateway(() => host.routes())
   const sockets: WebSocket[] = []
