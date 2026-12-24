@@ -14,7 +14,7 @@ import { hostLog, hostWarn } from "../base/host-log.js"
 import type { LifecycleWork } from "../contracts/app-lifecycle.js"
 import type { MediaCheck } from "../contracts/turn-media.js"
 import { folderFiles, measure, previewOf, turnWrites, type Measured } from "./artifact-files.js"
-import { recordCheck } from "./conversation-media.js"
+import { EMBEDDED, recordCheck } from "./conversation-media.js"
 import { evidenceStat, localEvidencePath, snapshot } from "./evidence-file.js"
 import { onMac, onWindows } from "../base/platform.js"
 import type { TurnMedia } from "./turn-media.js"
@@ -102,7 +102,6 @@ const KEEP_MS = 5 * 60_000
 /** A turn's upload is tried this many times, these apart, before it's given up and said in the log. */
 const TRIES = 3
 const RETRY_MS = [2_000, 10_000]
-const EMBEDDED = /!\[([^\]\n]{0,200})\]\((\/[^)\s]+)\)/g
 
 /**
  * Which turns a copy covers: those after the last copied (`after`, its request), to the one that ended at `endedAt`.

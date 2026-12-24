@@ -44,7 +44,8 @@ export function previewableMediaUrl(url: string): boolean {
  */
 export function embeddedCheck(attachment: AttachmentContent, keeps: { callId: string; at: number } | undefined): MediaCheck | undefined {
   const path = attachment.source?.kind === "file" ? attachment.source.path : undefined
-  if (!keeps || !path?.startsWith("/") || !mediaKind(path)) return undefined
+  // An absolute path on either system: a Windows device's answer embeds `C:\…`.
+  if (!keeps || !path || !/^(?:\/|[A-Za-z]:[\\/])/.test(path) || !mediaKind(path)) return undefined
   return { callId: keeps.callId, path, evidence: "embedded", endedAt: Math.round(keeps.at) }
 }
 

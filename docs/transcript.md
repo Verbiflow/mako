@@ -142,6 +142,14 @@ answer keeps its own lookup time.
 For remote media the window sends batches to `mako:live-turn-media` with the
 conversation ID. Only its owner checks them against its records. An older
 owner that cannot answer never sends the viewer to its own disk.
+Records include the answers: a picture, PDF or recording an answer embeds
+(`![](…)`), links or names by its absolute path counts as named, in either
+system's path style. The owner keeps that picture as a content-addressed copy, and the window draws
+the copy's thumbnail, so another device sees the picture an answer links in
+prose as it sees one it embeds. A path no answer names, a hidden folder's file or
+a key's folder is never kept this way (`ConversationMedia`,
+`scripts/test-gateway-confinement.ts`). A window's own claim that an answer
+embedded a file is still refused from another device.
 
 An answer's file names are links. `inlineFileTarget` (`src/lib/file-citations.ts`)
 turns inline code into one when the whole span reads as a path with a known

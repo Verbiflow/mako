@@ -1343,7 +1343,7 @@ export class CloudConversations {
               return this.#liveWorkspace(entry, "mako:read-file", [absolute ? "./" + relative : relative])
             }
             return { handled: true, value: encodeRuntimeValue(withheldFile(path,
-              "This path can’t be opened from the shared workspace and has no saved copy. Open it on the computer running the Thread.")) }
+              "This file is outside this Thread’s folders and wasn’t shown in it, so only the computer running the Thread opens it.")) }
           }
           return { handled: true, value: encodeRuntimeValue(withheldFile(path, NO_TRANSCRIPT_COPY)) }
         }
