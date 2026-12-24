@@ -150,6 +150,13 @@ prose as it sees one it embeds. A path no answer names, a hidden folder's file o
 a key's folder is never kept this way (`ConversationMedia`,
 `scripts/test-gateway-confinement.ts`). A window's own claim that an answer
 embedded a file is still refused from another device.
+The owner holds only a long conversation's newest page in memory. An earlier
+page's answers are named as the owner serves that page to another desktop
+(`LiveHistoryReader.servedAnswers`, bounded like the tool images it remembers),
+so scrolling back is what makes them keepable, and nothing is read ahead of it.
+The window asks about an answer's picture only once it is near the screen
+(`useVisible`), so a loaded page that is scrolled past asks for no thumbnails
+(`scripts/test-desktop-peer-reading.ts`).
 
 An answer's file names are links. `inlineFileTarget` (`src/lib/file-citations.ts`)
 turns inline code into one when the whole span reads as a path with a known
