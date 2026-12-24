@@ -542,14 +542,20 @@ export function sendWaitingNow(conversation: string, requestId?: string): Promis
 /**
  * Messages the host holds by their ids, after their answer was lost on the way to the device or cloud Thread that runs
  * them: it sends each again once the link there is back, through the host the first went to (`HeldWrites`). Its row
- * says so instead of "won't send this again", and dismissing it stops the host from sending it.
+ * says so instead of "won't send this again", and dismissing it while it waits stops the host from sending it.
  */
-const hostHeldStore = createStore<{ ids: ReadonlySet<string> }>({ ids: new Set() })
+const hostHeldStore = createStore<{ held: ReadonlyMap<string, MessageHeld> }>({ held: new Map() })
 const useHostHeld = createHook(hostHeldStore)
 
-/** Whether the host holds message `requestId` to send again once its device can be reached. */
-export function useMessageHeld(requestId: string): boolean {
-  return useHostHeld((state) => state.ids.has(requestId))
+/**
+ * How the host holds a message: `waiting` for its device with no try on its way, when the person can dismiss it, or
+ * `sending` it again, a try that may still land.
+ */
+export type MessageHeld = "waiting" | "sending"
+
+/** Whether the host holds message `requestId` to send again once its device can be reached, and how (`MessageHeld`). */
+export function useMessageHeld(requestId: string): MessageHeld | undefined {
+  return useHostHeld((state) => state.held.get(requestId))
 }
 
 /**
@@ -558,7 +564,7 @@ export function useMessageHeld(requestId: string): boolean {
  * its receipt is read; refused before it was taken, its row says so and can go again. One the person dismissed is gone.
  */
 export function heldMessagesChanged(held: readonly HeldWrite[], ended?: HeldWriteEnd): void {
-  hostHeldStore.set({ ids: new Set(held.flatMap((write) => write.kind === "message" ? [write.requestId] : [])) })
+  hostHeldStore.set({ held: new Map(held.flatMap((write) => write.kind === "message" ? [[write.requestId, write.waiting ? "waiting" : "sending"] as const] : [])) })
   if (ended?.kind !== "message") return
   if (ended.outcome === "taken" || ended.outcome === "unconfirmed" || ended.outcome === "dropped") {
     void sendWaitingNow(ended.conversationId)
@@ -574,15 +580,18 @@ export function heldMessagesChanged(held: readonly HeldWrite[], ended?: HeldWrit
 
 /**
  * Takes a waiting message out of this device's outbox, between tries. A try the host never answered may still have
- * reached it: then the host's queue shows it, where it can be removed too.
+ * reached it: then the host's queue shows it, where it can be removed too. One the host holds goes only while it
+ * waits for its device, since a try on its way may still land (`MessageHeld`).
  */
 export function discardWaiting(conversation: string, requestId: string): boolean {
+  const hostHeld = hostHeldStore.get().held.get(requestId)
+  if (hostHeld === "sending") return false
   // Removing a preparing row prevents beginDelivery from taking it, even if the upload finishes later.
   const attempt = preparing.get(requestId)
   if ((deliveries.has(requestId) || dispatched.has(requestId)) && !(attempt && deliveryState(requestId) === "ready")) return false
   settleMessage(requestId)
   // Held by the host to go again: it stays unsent from here. Its first try may still have reached the owner.
-  if (hostHeldStore.get().ids.has(requestId))
+  if (hostHeld)
     void getMako().heldWrites({ kind: "message", conversationId: conversation, requestId }).then((held) => heldMessagesChanged(held), () => undefined)
   if (attempt) {
     // A cancelled upload can return the same boolean as acceptance. Preserve any recovery copy.

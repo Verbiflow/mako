@@ -242,7 +242,8 @@ export function PromptQueue({ onEdit }: { onEdit: (request: PendingPrompt, body:
  */
 function OutboxLine({ conversation, request }: { conversation: string; request: PendingPrompt }) {
   const held = useCloudHold(conversation)
-  // Its answer was lost on the way, and the host sends it again, once, when the device that runs it can be reached.
+  // Its answer was lost on the way, and the host sends it again, once, when the device that runs it can be reached. It
+  // can be removed only while the host waits for that device: a try on its way may still land.
   const hostHeld = useMessageHeld(request.id)
   const words = request.refused ? "This message wasn’t sent." : hostHeld ? "On its way once the link to its device is back." : held ? request.checking ? "Delivery hasn’t been confirmed" : "Waiting for recovery" : request.checking ? "Delivery hasn’t been confirmed. Mako won’t send this again." : request.waiting
     ? `${request.waiting.replace(/\.$/, "")}. It goes by itself${request.steering ? ", into the turn or after it" : ""}.`
@@ -255,9 +256,9 @@ function OutboxLine({ conversation, request }: { conversation: string; request: 
           {!held && !hostHeld && <button type="button" data-outbox-action="send" className="pressable px-2 py-0.5 text-foreground hover:bg-fill-hover" onClick={() => void sendWaitingNow(conversation, request.id)}>
             {request.checking ? "Check status" : "Send now"}
           </button>}
-          <button type="button" data-outbox-action="remove" className="pressable px-2 py-0.5 hover:bg-fill-hover hover:text-foreground" onClick={() => discardWaiting(conversation, request.id)}>
+          {hostHeld !== "sending" && <button type="button" data-outbox-action="remove" className="pressable px-2 py-0.5 hover:bg-fill-hover hover:text-foreground" onClick={() => discardWaiting(conversation, request.id)}>
             {request.checking ? "Dismiss" : "Remove"}
-          </button>
+          </button>}
         </>
       ) : null}
     </div>

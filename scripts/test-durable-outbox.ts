@@ -504,7 +504,12 @@ if (!reloaded) {
       })
       reset()
       const dismissed = await lostOnItsWay("dismissed while held")
+      // A resend on its way may still land: its row can't be removed until the host holds it waiting again.
       heldMessagesChanged([dismissed])
+      assert.equal(discardWaiting(conversation, dismissed.requestId), false, "a held message with a try on its way stays")
+      assert.deepEqual(cancels, [])
+      assert.deepEqual(outbox(), [dismissed.requestId])
+      heldMessagesChanged([{ ...dismissed, waiting: true }])
       assert.ok(discardWaiting(conversation, dismissed.requestId))
       await until(() => cancels.length > 0)
       assert.deepEqual(cancels, [dismissed], "the host is told not to send it again")
@@ -533,7 +538,7 @@ if (!reloaded) {
       await until(() => !outbox().includes(dropped.requestId), 500)
       assert.deepEqual(host.took.map((each) => each.id), [taken.requestId, dropped.requestId], "its receipt settles it")
       heldWrites.mock.restore()
-      console.log("Durable outbox: a message the host holds can be dismissed, and its host's word refuses or settles its row")
+      console.log("Durable outbox: a message the host holds can be dismissed while it waits, and its host's word refuses or settles its row")
     }
 
     // 6. The page restarts mid-delivery: the reloaded page sends what the outbox kept once, and nothing the host already took.
