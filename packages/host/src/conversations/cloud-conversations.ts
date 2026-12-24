@@ -1961,7 +1961,7 @@ export class CloudConversations {
     const row = this.#reading?.current(entry.conversationId)
     const valid = () => !this.#closed && this.#entries.get(entry.conversationId) === entry && (!key || this.finAuthorized(key)) &&
       (!this.#reading || !!entry.runtime && this.#reading.member(entry.runtime.slice(2))) &&
-      (!row || this.#reading?.authorized(row) && this.#reading.current(entry.conversationId) === row)
+      (!row || !!this.#reading?.authorized(row))
     if (!valid()) throw new Error("This Session has changed. Open it again from its Thread.")
     this.#reading?.checkRefusal(entry.conversationId)
     if (channel === "mako:read-live-file" && row && !hostClient().startsWith(GATEWAY_CLIENT)) {
@@ -1980,6 +1980,11 @@ export class CloudConversations {
       this.#routes.info("saved copy unavailable", { ...fallback, outcome: "failed", elapsedMs: Math.round(performance.now() - began) })
       throw error
     }
+    // A repair begun while the copy was read is waited out as before it, then the answer judged by the repaired listing.
+    if (row && this.#reading) await this.#afterRepair(this.#reading, entry.conversationId).catch((error: unknown) => {
+      this.#copyHistory.released(entry.conversationId)
+      throw error
+    })
     this.#reading?.checkRefusal(entry.conversationId)
     if (!valid()) {
       this.#copyHistory.released(entry.conversationId)
@@ -2064,9 +2069,22 @@ export class CloudConversations {
         const roster = this.#finIndex.children(row, child => reading.authorized(child) && !reading.denied(child.conversation))
         conversation.listed = { ...conversation.listed, ...roster }
       }
-      const captured = await this.#reading.capture(row, conversation, hostClient(), !!interrupted)
-      if (this.#reading.current(entry.conversationId) !== row || !this.#reading.authorized(row))
-        throw new Error("This Session has changed. Open it again from its Thread.")
+      const reading = this.#reading
+      const changed = () => new Error("This Session has changed. Open it again from its Thread.")
+      const repairs = reading.repairs
+      let captured = await reading.capture(row, conversation, hostClient(), !!interrupted)
+      // No copy is read while the listing is repaired (the window holds every reading until it is). One that began
+      // during this read is waited out, and the copy read for the reading the repaired listing has, as a read asked now
+      // would be.
+      const repaired = !captured && reading.repairs !== repairs
+      await this.#afterRepair(reading, entry.conversationId)
+      // The same reading, relisted or repaired meanwhile, still answers with its copy; another placement doesn't.
+      if (!reading.authorized(row)) throw changed()
+      if (repaired) {
+        captured = await reading.capture(reading.current(entry.conversationId)!, conversation, hostClient(), !!interrupted)
+        await this.#afterRepair(reading, entry.conversationId)
+        if (!reading.authorized(row)) throw changed()
+      }
       if (captured) return captured
     }
     if (interrupted) throw interrupted

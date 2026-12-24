@@ -41,6 +41,7 @@ import { placeLink, deviceCallArgs } from "@mako/host/conversations/place-link"
 import { desktopProjectSource, ProjectSync, publishedProject } from "@mako/host/conversations/project-sync"
 import { PlacedCheckouts } from "@mako/host/conversations/placed-checkouts"
 import { CloudConversations } from "@mako/host/conversations/cloud-conversations"
+import { DesktopPeerReading } from "@mako/host/conversations/desktop-peer-reading"
 import { peerLocation, readPeerChunk, type PeerHistoryAccess } from "@mako/host/conversations/peer-history-access"
 import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
 import { AdmissionRefusedError, PEER_FILES_DENIED, PEER_REFUSALS } from "@mako/host/contracts/host-connection"
@@ -1025,6 +1026,52 @@ test("a tool image of an owner that's off, asked for while the listing's repair 
   const answer = d.bridge.readLiveFile(d.row.conversation, imageReference(path), "preview")
   repaired.resolve()
   await assert.rejects(answer, /couldn't read the account's Threads again/)
+})
+
+/**
+ * An owner that's off, and a page of its history read from this desktop's copy, held as the copy is read until
+ * `release` resolves.
+ */
+async function heldCopy(t: TestContext) {
+  const { d } = await heldImage(t)
+  await d.offline()
+  const capture = DesktopPeerReading.prototype.capture
+  t.after(() => { DesktopPeerReading.prototype.capture = capture })
+  const asked = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  DesktopPeerReading.prototype.capture = async function (...args) {
+    DesktopPeerReading.prototype.capture = capture
+    asked.resolve()
+    await release.promise
+    return capture.apply(this, args)
+  }
+  const page = d.bridge.liveSnapshot(d.row.conversation)
+  await asked.promise
+  return { d, page, release }
+}
+
+test("a page of an off owner's copy read as the listing's repair begins loads once the repair lists its Session", async t => {
+  const { d, page, release } = await heldCopy(t)
+  const repaired = await repairing(d)
+  release.resolve()
+  repaired.resolve()
+  assert.equal((await page).session.id, d.row.conversation)
+})
+
+test("a page of an off owner's copy read as its Session is relisted still loads", async t => {
+  const { d, page, release } = await heldCopy(t)
+  // The owner coming back after a stall is relisted as it was, at a later time, while the page is read.
+  const ended = new Date().toISOString()
+  d.change({ type: "sessions-listed", sessions: [{ ...d.row, activityAt: ended, changedAt: ended }] })
+  release.resolve()
+  assert.equal((await page).session.id, d.row.conversation)
+})
+
+test("a page of an off owner's copy read as its Session is placed again is refused", async t => {
+  const { d, page, release } = await heldCopy(t)
+  d.change({ type: "sessions-listed", sessions: [{ ...d.row, generation: d.row.generation + 1 }] })
+  release.resolve()
+  await assert.rejects(page, /This Session has changed/)
 })
 
 test("a tool image asked for during a repair is judged by the list read it waited for, not each one a flapping link begins", async t => {

@@ -67,6 +67,7 @@ export class DesktopPeerReading {
   #local?: string
   #gap?: string
   #repair = false
+  #repairs = 0
 
   constructor(options: DesktopOptions) {
     this.#options = options
@@ -304,6 +305,7 @@ export class DesktopPeerReading {
       if (held) this.#publish({ ...held, revision: crypto.randomUUID() })
     } else {
       this.#repair = true
+      this.#repairs++
       this.#pending.clear()
       for (const row of this.#rows.values()) this.#window.update({ ...row, online: false })
     }
@@ -321,6 +323,11 @@ export class DesktopPeerReading {
   /** The listing is being read again after it missed something: until it is, no reading can say it's authorized. */
   get repairing(): boolean {
     return this.#repair
+  }
+
+  /** How many repairs have begun: a read that sees it move had one begin, and perhaps end, while it read. */
+  get repairs(): number {
+    return this.#repairs
   }
 
   #withdraw(key: PeerReadingKey): void {
@@ -439,8 +446,12 @@ export class DesktopPeerReading {
   }
 
   async capture(row: PeerReadingRow, conversation: CopyConversation, client: string, recovering = false) {
-    // Only fresh owner evidence can clear a refusal. A saved page may predate it.
-    const current = () => this.current(row.conversation) === row && this.authorized(row) && !this.#window.refusal(row)
+    // Only fresh owner evidence can clear a refusal. A saved page may predate it. The same reading relisted meanwhile
+    // still has this copy; a repair under way is waited out and judged by its caller (`CloudConversations`).
+    const current = () => {
+      const now = this.#rows.get(row.conversation)
+      return !!now && sameReading(now, row) && this.#granted(now) && !this.#window.refusal(row)
+    }
     if (!current()) return null
     const local = await this.#window.capture(row, conversation)
     const copy = await retainedCapture(this.#options.account(), row, conversation, local, current)
