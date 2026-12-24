@@ -1823,6 +1823,31 @@ test("a turn's end is kept whole only while a gateway watcher reads only the who
   publisher.close()
 })
 
+test("a turn's end sent whole to a direct watcher stays whole while it watches, and goes once it leaves where every gateway watcher reads patches", async () => {
+  const served = { version: BASE_PATCH_LIVE_VERSION, sessions: () => true, ephemeral: () => false, live: () => true }
+  const publisher = new SessionPublisher({ rows: () => [row(1)], now: () => NOW, schedule: () => {} })
+  const link = { link: await newLink(), served }
+  publisher.linked(link)
+  publisher.watch(link.link, ["c-1"], undefined, { "c-1": BASE_PATCH_LIVE_FORM })
+  // A direct watcher of an older build, sent each update whole: its form isn't said to the publisher.
+  let watching = true
+  let unwatched: ((conversation: string) => void) | undefined
+  publisher.direct({ watches: () => watching, from: (given) => void (unwatched = given?.unwatched), live: (_conversation, text) => (watching ? { line: text } : undefined), ephemeral: () => {} })
+  const batch = pagedBatch(1, 10 * 1024)
+  publisher.event("event", batch)
+  const whole = runtimeEventLine("event", batch).length - 1
+  const others = batch.compact!.length + batch.patched!.length
+  assert.equal(publisher.kept().bytes, whole + others, "kept whole for the direct watcher, and compact and as the patch for the gateway's")
+  // The gateway says again what its watchers read: the whole line stays while the direct watcher may read only it.
+  publisher.watch(link.link, ["c-1"], undefined, { "c-1": BASE_PATCH_LIVE_FORM })
+  assert.equal(publisher.kept().bytes, whole + others, "still whole while the direct watcher watches")
+  // It leaves, its linger over: no watcher reads only the whole line, and it goes.
+  watching = false
+  unwatched!("c-1")
+  assert.equal(publisher.kept().bytes, others, "the whole line no watcher reads goes")
+  publisher.close()
+})
+
 test("a gateway watcher that reads only the whole form, joining mid-turn, is sent each update it missed whole or told to read the conversation again, never a line it can't read", async () => {
   const sent: Array<SentPage & { n: number }> = []
   const served = { version: BASE_PATCH_LIVE_VERSION, sessions: () => true, ephemeral: () => false,
