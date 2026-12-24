@@ -142,6 +142,14 @@ answer keeps its own lookup time.
 For remote media the window sends batches to `mako:live-turn-media` with the
 conversation ID. Only its owner checks them against its records. An older
 owner that cannot answer never sends the viewer to its own disk.
+Records include the answers: a picture, PDF or recording an answer embeds
+(`![](…)`), links or names by its absolute path counts as named, in either
+system's path style. The owner keeps that picture as a content-addressed copy, and the window draws
+the copy's thumbnail, so another device sees the picture an answer links in
+prose as it sees one it embeds. A path no answer names, a hidden folder's file or
+a key's folder is never kept this way (`ConversationMedia`,
+`scripts/test-gateway-confinement.ts`). A window's own claim that an answer
+embedded a file is still refused from another device.
 
 An answer's file names are links. `inlineFileTarget` (`src/lib/file-citations.ts`)
 turns inline code into one when the whole span reads as a path with a known
@@ -200,6 +208,15 @@ What a page loads beside it comes through its signed URL's folder grant
 (`verifyFilePreview`): styles, scripts and modules, data, pictures, fonts,
 media, WebAssembly, and what a 3-D page fetches (models, their buffers and
 textures, shaders), each with its type (`text/javascript`, `application/wasm`).
+Both go by one list of types, `PAGE_ASSETS` in `base/page-assets.ts`. A shown
+page is drawn from the copy the host kept of it (`keepPage`), on its own device
+and every other, so that copy takes what the page loads, not only what its
+markup links: it follows names from the page to its stylesheets, scripts and
+modules, JSON and glTF files, and from each to what it names in turn, keeping
+those that are files of the page's folder, at most 200 and 50 MB. A name in a
+script is looked for beside the page, where `fetch` resolves it, and beside the
+script, where `import` does. A page kept by an older build keeps the copy it
+had, since its original folder may have changed since.
 A name below the page's folder may be a link elsewhere in the Thread's folder
 the page was read in (`lib -> ../shared/lib`, the grant's `root`), never
 outside it and never to a hidden file. A window loads the page on its own

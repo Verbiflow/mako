@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
+import { createHash, randomBytes } from "node:crypto"
 import { once } from "node:events"
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises"
 import { request } from "node:http"
@@ -238,4 +239,127 @@ test("the copies stay under their bound, the least recently loaded going first",
   const kept = await readdir(join(root, "bounded", left[0]!))
   assert.deepEqual(kept, ["other.png"])
   assert.deepEqual(await readFile(join(root, "bounded", left[0]!, "other.png")), Buffer.concat([PNG_1x1, Buffer.alloc(16)]))
+})
+
+/** An owner's file, as this host fetches it: each ask's range, and the bytes that came, counted. */
+function countedFiles(folder: string, blockBytes: number) {
+  const asks: Array<string | undefined> = []
+  let moved = 0
+  const ownerFiles = new OwnerFiles({ gateway: () => undefined, token: async () => undefined })
+  const options = {
+    folder: join(root, folder),
+    blockBytes,
+    fetch: async (who: FileOwner, url: string, init: { signal: AbortSignal; range?: string }) => {
+      asks.push(init.range)
+      const answer = await ownerFiles.fetch(who, url, init)
+      const counted = answer.body?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({ transform: (chunk, out) => { moved += chunk.byteLength; out.enqueue(chunk) } }))
+      return new Response(counted ?? null, { status: answer.status, headers: answer.headers })
+    },
+  }
+  return { owned: () => new OwnedFiles(options), asks, moved: () => moved }
+}
+
+/** Waits for what the copy does after its reads: putting a whole file together. */
+async function settled(folder: string, until: (names: string[]) => boolean): Promise<string[]> {
+  const deadline = Date.now() + 3_000
+  for (;;) {
+    const [key] = await readdir(join(root, folder))
+    const names = (await readdir(join(root, folder, key!))).sort()
+    if (until(names) || Date.now() > deadline) return names
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+}
+
+test("a recording another host made plays from the blocks its player asks for, each fetched once, and nothing moves before", async () => {
+  const BLOCK = 64 * 1024
+  const clip = randomBytes(5 * BLOCK + 123)
+  await writeFile(join(files, "clip.mp4"), clip)
+  const { owned: make, asks, moved } = countedFiles("clip", BLOCK)
+  const owned = make()
+  const url = read(await signed("clip.mp4")).previewUrl
+  assert.equal(moved(), 0, "signed for this host, a file not loaded moves nothing")
+
+  // A player probing its header: the first block, no more.
+  const head = await readSignedFile(new Request(url, { headers: { range: "bytes=0-1023" } }), renditions, owned)
+  assert.equal(head.status, 206)
+  assert.equal(head.headers.get("content-range"), `bytes 0-1023/${clip.length}`)
+  assert.equal(head.headers.get("content-type"), "video/mp4")
+  assert.deepEqual(Buffer.from(await head.arrayBuffer()), clip.subarray(0, 1024))
+  assert.deepEqual(asks, [`bytes=0-${BLOCK - 1}`])
+  assert.equal(moved(), BLOCK)
+
+  // Its index at the end: the last block, as the player asks for it.
+  const tail = await readSignedFile(new Request(url, { headers: { range: "bytes=-100" } }), renditions, owned)
+  assert.equal(tail.status, 206)
+  assert.deepEqual(Buffer.from(await tail.arrayBuffer()), clip.subarray(clip.length - 100))
+  assert.deepEqual(asks.slice(1), [`bytes=${5 * BLOCK}-${clip.length - 1}`])
+  assert.equal(moved(), BLOCK + 123)
+
+  // Played through by two windows at once: every block comes once, in runs ahead of the reader.
+  const both = await Promise.all([1, 2].map(() => readSignedFile(new Request(url), renditions, owned)))
+  assert.deepEqual(both.map((answer) => answer.status), [200, 200])
+  assert.equal(both[0]!.headers.get("content-length"), String(clip.length))
+  for (const answer of both) assert.deepEqual(Buffer.from(await answer.arrayBuffer()), clip)
+  assert.equal(moved(), clip.length, "no block twice")
+  assert.ok(asks.length < 2 + 4, `blocks asked for together: ${asks.join(", ")}`)
+
+  // Whole, it's one file kept as any other, and read again without asking.
+  assert.deepEqual(await settled("clip", (names) => names.length === 1), ["clip.mp4"])
+  const again = await readSignedFile(new Request(url, { headers: { range: "bytes=10-19" } }), renditions, make())
+  assert.deepEqual(Buffer.from(await again.arrayBuffer()), clip.subarray(10, 20))
+  assert.equal(moved(), clip.length)
+})
+
+test("a recording read in part is taken up where it stopped: after a restart only the blocks never read are fetched", async () => {
+  const BLOCK = 64 * 1024
+  const clip = randomBytes(4 * BLOCK)
+  await writeFile(join(files, "resumed.mp4"), clip)
+  const { owned: make, asks, moved } = countedFiles("resumed", BLOCK)
+  const url = read(await signed("resumed.mp4")).previewUrl
+  const middle = await readSignedFile(new Request(url, { headers: { range: `bytes=${2 * BLOCK}-${2 * BLOCK + 9}` } }), renditions, make())
+  assert.deepEqual(Buffer.from(await middle.arrayBuffer()), clip.subarray(2 * BLOCK, 2 * BLOCK + 10))
+  assert.equal(moved(), 2 * BLOCK, "the first block, which says what it is, and the one read")
+
+  // Another run of this host, on the same folder.
+  const whole = await readSignedFile(new Request(url), renditions, make())
+  assert.deepEqual(Buffer.from(await whole.arrayBuffer()), clip)
+  assert.equal(moved(), clip.length, "the two blocks it had were read from here")
+  assert.ok(asks.slice(2).every((range) => !range?.startsWith(`bytes=0-`) && !range?.startsWith(`bytes=${2 * BLOCK}-`)), asks.join(", "))
+})
+
+test("a content-addressed copy is kept by its digest across new signatures, and one whose bytes aren't that digest is kept nowhere", async () => {
+  const BLOCK = 64 * 1024
+  const bytes = randomBytes(3 * BLOCK + 5)
+  const digest = createHash("sha256").update(bytes).digest("hex")
+  await writeFile(join(files, `${digest}.mp4`), bytes)
+  const { owned: make, moved } = countedFiles("digest", BLOCK)
+  const owned = make()
+  const first = await readSignedFile(new Request(read(await signed(`${digest}.mp4`)).previewUrl), renditions, owned)
+  assert.deepEqual(Buffer.from(await first.arrayBuffer()), bytes)
+  assert.deepEqual(await settled("digest", (names) => names.length === 1), [`${digest}.mp4`])
+  // The owner kept the same bytes again: another file to its file system, the same copy here.
+  await rm(join(files, `${digest}.mp4`))
+  await writeFile(join(files, `${digest}.mp4`), bytes)
+  const second = await readSignedFile(new Request(read(await signed(`${digest}.mp4`)).previewUrl), renditions, owned)
+  assert.deepEqual(Buffer.from(await second.arrayBuffer()), bytes)
+  assert.equal(moved(), bytes.length)
+
+  const liar = "0".repeat(64)
+  await writeFile(join(files, `${liar}.png`), PNG_1x1)
+  const { owned: other } = countedFiles("liar", BLOCK)
+  const refused = await readSignedFile(new Request(read(await signed(`${liar}.png`)).previewUrl), renditions, other())
+  assert.equal(refused.status, 502)
+  assert.match(await refused.text(), /another file/)
+  assert.deepEqual(await readdir(join(root, "liar")), [])
+})
+
+test("a recording played through is asked for a run at a time, never a block at a time", async () => {
+  const BLOCK = 16 * 1024
+  const clip = randomBytes(80 * BLOCK)
+  await writeFile(join(files, "long.mp4"), clip)
+  const { owned, asks, moved } = countedFiles("long", BLOCK)
+  const played = await readSignedFile(new Request(read(await signed("long.mp4")).previewUrl), renditions, owned())
+  assert.deepEqual(Buffer.from(await played.arrayBuffer()), clip)
+  assert.equal(moved(), clip.length)
+  assert.ok(asks.length <= 80 / 8 + 4, `${asks.length} asks: ${asks.join(", ")}`)
 })

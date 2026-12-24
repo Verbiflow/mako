@@ -1,4 +1,5 @@
 import { toast } from "sonner"
+import { archiveAnywayWords } from "@mako/host/contracts/cloud-archive"
 import { ACTION_TOAST_MS } from "@/lib/toast-duration"
 import { createHook, createStore } from "@/state/store"
 import type { WebClient } from "./client"
@@ -32,15 +33,15 @@ export async function archiveThread(client: WebClient, thread: WebThread, option
 }
 
 /**
- * Archives a Thread from this browser and says how it went: archived, or why not, with "Archive anyway" where its owner
- * allows it. `step` hears each step's words while it goes, then `undefined`.
+ * Archives a Thread from this browser and says how it went: archived, or why not, with "Try again" and "Archive
+ * anyway" where its owner allows it. `step` hears each step's words while it goes, then `undefined`.
  */
 export async function archiveAndSay(client: WebClient, thread: WebThread, step: (words: string | undefined) => void, onArchived: () => void, anyway = false): Promise<void> {
   step("Archiving…")
   try {
     const outcome = await archiveThread(client, thread, { anyway, step })
     if (outcome.kind === "refused") {
-      if (outcome.anyway) toast.error("Not archived", { description: outcome.reason, action: { label: "Archive anyway", onClick: () => void archiveAndSay(client, thread, step, onArchived, true) }, duration: ACTION_TOAST_MS })
+      if (outcome.anyway) toast.error("Not archived", { description: archiveAnywayWords(outcome.reason), action: { label: "Try again", onClick: () => void archiveAndSay(client, thread, step, onArchived) }, cancel: { label: "Archive anyway", onClick: () => void archiveAndSay(client, thread, step, onArchived, true) }, duration: ACTION_TOAST_MS })
       else toast.error("Not archived", { description: outcome.reason })
       return
     }
@@ -117,7 +118,7 @@ async function ask(client: WebClient, thread: WebThread, anyway = false): Promis
     const outcome = await archiveThread(client, thread, { anyway })
     if (outcome.kind === "refused") {
       hide(thread.id, false)
-      if (outcome.anyway) toast.error("Not archived", { description: outcome.reason, action: { label: "Archive anyway", onClick: () => void retry(client, thread) }, duration: ACTION_TOAST_MS })
+      if (outcome.anyway) toast.error("Not archived", { description: archiveAnywayWords(outcome.reason), action: { label: "Try again", onClick: () => void retry(client, thread, false) }, cancel: { label: "Archive anyway", onClick: () => void retry(client, thread, true) }, duration: ACTION_TOAST_MS })
       else toast.error("Not archived", { description: outcome.reason })
       return
     }
@@ -135,7 +136,7 @@ async function ask(client: WebClient, thread: WebThread, anyway = false): Promis
   }
 }
 
-function retry(client: WebClient, thread: WebThread): Promise<void> {
+function retry(client: WebClient, thread: WebThread, anyway: boolean): Promise<void> {
   hide(thread.id, true)
-  return ask(client, thread, true)
+  return ask(client, thread, anyway)
 }

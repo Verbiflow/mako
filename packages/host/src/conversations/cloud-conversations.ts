@@ -40,7 +40,7 @@ import { GATEWAY_CLIENT, hostClient, hostCorrelation, hostHistoryPaging, withHos
 import { hostLog, hostWarn, logOutcome } from "../base/host-log.js"
 import { bootFolder, CloudRepositorySchema, githubRepositoryUrl, type CloudPrepareLaunch, type CloudPrepareOutcome, type CloudProjectsOffer, type CloudRepository, type CloudStartStep } from "../contracts/cloud-threads.js"
 import { deferredWhenAsleep, hostCallReplay } from "../contracts/host-call-policy.js"
-import { AdmissionRefusedError, FIN_SESSION_UNAVAILABLE, HostCallTimeoutError, OwnerUnavailableError, PEER_FILES_DENIED, PEER_REFUSALS, peerReadRefusal, RuntimeDisconnectedError } from "../contracts/host-connection.js"
+import { AdmissionRefusedError, CloudRecoveryError, FIN_SESSION_UNAVAILABLE, HostCallTimeoutError, OwnerUnavailableError, PEER_FILES_DENIED, PEER_REFUSALS, peerReadRefusal, RuntimeDisconnectedError } from "../contracts/host-connection.js"
 import { ForkInputSchema } from "../contracts/conversation-control.js"
 import { sameListedFolder, sessionAfter, type CompactLiveBatch, type HeardLiveBatch, type LiveRequest, type LiveStartOptions, type LiveSummary } from "../contracts/live-conversations.js"
 import { sameWaiting, type WaitingMessage } from "@mako/protocol/waiting"
@@ -441,6 +441,26 @@ function desktopLookup(channel: string, runtime?: string): boolean {
     !!runtime?.startsWith("d-") && hostClient().startsWith("gateway:desktop:")
 }
 
+/**
+ * Whether a call to a Thread is Mako's own sending, never the person's: a continuation of a cut turn
+ * (`mako:live-continue-turn`), or a message whose options name a service as its sender (a turn wait firing, Fix failing
+ * checks telling the Thread). The person's message names none.
+ */
+function makosOwnSend(channel: string, args: readonly unknown[]): boolean {
+  if (channel === "mako:live-continue-turn") return true
+  return channel === "mako:live-prompt" && SentBySchema.safeParse(args[5]).data?.actor.kind === "service"
+}
+/** A message's options, as far as they name who sent it. */
+const SentBySchema = z.lazy(() => z.object({ actor: z.object({ kind: z.string() }).loose() }).loose())
+
+/**
+ * What a window asks of a cloud Thread by itself as it shows the Thread, with nobody acting: the files its transcript
+ * names, the place a limit moved it from, the machine's last setup. Each goes passive, so the gateway answers at once
+ * while the machine can't take it. Asked as a person's call, each waited in the Thread's queue for its machine, up to
+ * half an hour for one that couldn't start, and the Thread couldn't be archived meanwhile ("A message is on its way").
+ */
+const WINDOW_LOOKS: ReadonlySet<string> = new Set(["mako:resolve-file-references", "mako:agents-back-place", "mako:checkout-refresh"])
+
 // Only reads of the same immutable answer can share it. Watches renew a lease, and calls that change work never join.
 const SHARED_LOOKUPS = new Set(["mako:git-status", "mako:pull-request", "mako:live-read", "mako:live-state", "mako:live-prompt-versions"])
 
@@ -583,6 +603,13 @@ export class CloudConversations {
    * way meanwhile, each of which wakes it: while there are any, it's waking.
    */
   readonly #sleeping = new Map<string, { calls: number }>()
+  /**
+   * Cloud Threads whose move to a new machine failed: the Thread's object said so in its stream (a `failed` machine
+   * notice), or refused a call as needing recovery. None of Mako's own sends (`makosOwnSend`) goes to one until it's
+   * heard at work again (`#heardAwake`); the person's message still goes, as it's what tries the move again. Mako's
+   * sends once went every 8 minutes for days to a Thread whose move kept failing (2026-12-13 to 12-17), each a new call.
+   */
+  readonly #moveFailed = new Set<string>()
   /** The account's Threads as every device lists them: what puts another device's cloud conversations here. */
   readonly #list = new AccountSessions()
   /** This Mac's device, whose own Sessions are its own, and the names of the account's devices, for where a Session runs. */
@@ -1316,7 +1343,7 @@ export class CloudConversations {
               return this.#liveWorkspace(entry, "mako:read-file", [absolute ? "./" + relative : relative])
             }
             return { handled: true, value: encodeRuntimeValue(withheldFile(path,
-              "This path can’t be opened from the shared workspace and has no saved copy. Open it on the computer running the Thread.")) }
+              "This file is outside this Thread’s folders and wasn’t shown in it, so only the computer running the Thread opens it.")) }
           }
           return { handled: true, value: encodeRuntimeValue(withheldFile(path, NO_TRANSCRIPT_COPY)) }
         }
@@ -3381,6 +3408,14 @@ export class CloudConversations {
   /** The Thread's machine was heard awake: a call answered there, or its events came. */
   #heardAwake(threadId: string): void {
     if (this.#sleeping.delete(threadId)) this.#tellMachine(threadId, "awake")
+    if (this.#moveFailed.delete(threadId)) hostLog("cloud-conversations", "a cloud Thread whose move failed is at work again; Mako's own sends go to it", { stage: "send", outcome: "released" })
+  }
+
+  /** The Thread's move to a new machine failed (`#moveFailed`): its notice said so, or a call was refused as needing recovery. */
+  #heldForRecovery(threadId: string, why: "notice" | "refused"): void {
+    if (this.#moveFailed.has(threadId)) return
+    this.#moveFailed.add(threadId)
+    hostLog("cloud-conversations", "a cloud Thread's move failed; Mako's own sends wait for its person", { stage: "send", outcome: "held", reason: why })
   }
 
   #tellMachine(threadId: string, machine: CloudMachineState): void {
@@ -3396,6 +3431,10 @@ export class CloudConversations {
    */
   async #call(entry: Entry, channel: string, args: readonly unknown[], passive?: boolean): Promise<EncodedValue> {
     if (entry.runtime && entry.finOf && (channel === "mako:live-read" || channel === "mako:live-snapshot")) passive = true
+    if (!entry.runtime && WINDOW_LOOKS.has(channel)) passive = true
+    // Opening a cloud Thread still wakes its machine for its transcript and changes, but a read never waits out a machine
+    // that can't start: the gateway answers it once the wake fails, so it can't hold the Thread's queue (and its archive).
+    const refuseUnstarted = !entry.runtime && !passive && hostCallReplay(channel) === "read"
     const connection = await this.#connected()
     const peer = entry.runtime ? this.#peer(entry.runtime) : undefined
     const correlationId = hostCorrelation()
@@ -3429,7 +3468,7 @@ export class CloudConversations {
       } : undefined
       const head = reading?.foreground(conversationId, channel, args, watched, restored)
       const accepts = channel === "mako:read-live-file" && row && reading?.beginOutput(row)
-      const value = await this.#callThread(threadId, channel, args, { entry, conversationId, runtime, correlationId, ...passive && { passive } }, connection)
+      const value = await this.#callThread(threadId, channel, args, { entry, conversationId, runtime, correlationId, ...passive && { passive }, ...refuseUnstarted && { refuseUnstarted } }, connection)
         .finally(head?.resume)
       if (row && (this.#session !== connection || this.#entries.get(conversationId) !== entry || !reading?.authorized(row) || accepts && !accepts(value)))
         throw new Error("This Session has changed. Open it again from its Thread.")
@@ -3530,6 +3569,10 @@ export class CloudConversations {
       // Keep the sender's path just until remotePromptArgs replaces its chip.
       return encodeRuntimeValue(files.map((file, index) => ({ ...file, path: staged[index]?.path })))
     }
+    if (!how.runtime && this.#moveFailed.has(threadId) && makosOwnSend(channel, args)) {
+      hostLog("cloud-conversations", "a cloud Thread whose move failed takes none of Mako's own sends until its person writes", { op: hostOperationName(channel), stage: "send", outcome: "held" })
+      throw new CloudRecoveryError(false, how.conversationId)
+    }
     const outgoing = await remotePromptArgs(this.#inputs, channel, args, this.#options.staged, upload)
     const send = gateway.call(channel, outgoing, correlationId)
     // A call kept for the machine's next wake (a close) neither wakes it nor, answered by the cloud, says it's awake.
@@ -3544,6 +3587,9 @@ export class CloudConversations {
       if (hostCallReplay(channel) === "read") current()
       if (wakes) this.#heardAwake(threadId)
       return value
+    } catch (error) {
+      if (!how.runtime && error instanceof CloudRecoveryError) this.#heldForRecovery(threadId, "refused")
+      throw error
     } finally {
       ended?.()
     }
@@ -3838,6 +3884,7 @@ export class CloudConversations {
     const conversationIds = [...this.#entries.values()].filter((each) => each.threadId === entry.threadId).map((each) => each.conversationId)
     if (!conversationIds.length) return
     hostLog("cloud-conversations", "the cloud's word on a cloud Thread's work", { stage: "machine", state: notice.data.state, savedAt: notice.data.savedAt ?? -1 })
+    if (notice.data.state === "failed") this.#heldForRecovery(entry.threadId, "notice")
     this.#options.emit(encodeRuntimeEvent({ type: "cloud-machine-notice", conversationIds, notice: notice.data }))
   }
 

@@ -7,6 +7,8 @@ import type { McpListChange } from "../contracts/mcp-skills-integrations.js"
 import type { Secrets } from "../base/secrets.js"
 import { McpList, mcpListPath, type McpProjectOf } from "./mcp-list.js"
 import { mcpListingsPath } from "./mcp-listing-store.js"
+import { McpFailures, mcpFailuresPath } from "./mcp-failures.js"
+import { StdioListings, stdioListingsPath } from "./stdio-listings.js"
 import { integrationCatalog } from "./integrations.js"
 import { mcpSync, type McpSync } from "./mcp-sync.js"
 import { nativeAuthoring, type NativeAuthoring } from "./native-authoring.js"
@@ -45,6 +47,10 @@ export interface Tools {
   mcpSync: McpSync
   /** Mako's own MCP servers, which every harness gets; absent without a user root and a secret store to keep them in. */
   mcpList?: McpList
+  /** What the person's stdio servers answered as they started, which launches answer their handshakes from. */
+  stdioListings: StdioListings
+  /** The person's stdio servers that failed to start on this device, which launches leave out for a while. */
+  mcpFailures: McpFailures
   skills: SkillRegistry
   /** What a note says of the skills a Thread reaches, kept until a skill is written (`SkillSnapshots`). */
   skillSnapshots: SkillSnapshots
@@ -73,7 +79,9 @@ export function skillBackups(dataRoot: string): string {
  */
 export function openTools(harnesses: ToolHarnesses, dataRoot: string, idle?: () => Promise<void>, userRoot?: string, repository?: (folder: string) => string, secrets?: Secrets, projectOf?: McpProjectOf): Tools {
   const mcpList = userRoot === undefined || !secrets ? undefined : new McpList(mcpListPath(userRoot), secrets, projectOf)
-  const mcp = mcpRegistry(harnesses, idle, { ...userRoot !== undefined && { listings: mcpListingsPath(userRoot) }, ...repository && { repository }, ...mcpList && { list: mcpList } })
+  const mcpFailures = new McpFailures(userRoot === undefined ? undefined : mcpFailuresPath(userRoot))
+  const stdioListings = new StdioListings(userRoot === undefined ? undefined : stdioListingsPath(userRoot))
+  const mcp = mcpRegistry(harnesses, idle, { ...userRoot !== undefined && { listings: mcpListingsPath(userRoot) }, ...repository && { repository }, ...mcpList && { list: mcpList }, failures: mcpFailures })
   const skills = skillRegistry(harnesses)
   const skillSnapshots = new SkillSnapshots(skills)
   const synced = skillSync(harnesses, skills, skillBackups(dataRoot))
@@ -82,6 +90,8 @@ export function openTools(harnesses: ToolHarnesses, dataRoot: string, idle?: () 
   return {
     mcp,
     ...mcpList && { mcpList },
+    stdioListings,
+    mcpFailures,
     mcpSync: mcpSync(harnesses, mcp, files),
     skills,
     skillSnapshots,
@@ -130,6 +140,8 @@ export function declareToolMethods(methods: MethodTable, { tools, control, works
     await presentMachine(machine).open(plugins)
   })
   methods.handle("mako:mcp-discover", () => workspace().then(mcp.discover))
+  // The person's Try again on a server that waits after failed starts: the next launch starts it.
+  methods.handle("mako:mcp-retry", (server: string) => tools.mcpFailures.forgetNamed(server))
   /** Someone is writing a new conversation's first message in `cwd`; listing its MCP servers now lets the launch find them cached. */
   methods.handle("mako:launch-prewarm", (cwd: string) => {
     if (isAbsolute(cwd)) void mcp.discover(cwd).catch(() => undefined)
@@ -198,7 +210,8 @@ export function declareToolMethods(methods: MethodTable, { tools, control, works
   )
 }
 export { retireLegacyMcpServers, type LegacyMcpOutcome } from "./mcp-legacy.js"
-export { McpProxy } from "./mcp-proxy.js"
+export { McpProxy, type HandedStdio } from "./mcp-proxy.js"
+export { ownStdioServers, throughMakoEndpoint } from "./handed-stdio.js"
 export { SkillAccount } from "./skill-account.js"
 export { RulesAccount, accountRulesRoot } from "./rules-account.js"
 export { SkillTool, declareSkillToolMethods } from "./skill-tool.js"

@@ -5,6 +5,8 @@ import { readFile } from "node:fs/promises"
 import { z } from "zod"
 import { cliListingCache, type CliListingCache } from "./mcp-cli-cache.js"
 import { mcpListingStore, type CliListing } from "./mcp-listing-store.js"
+import type { McpFailures } from "./mcp-failures.js"
+import { stdioKey } from "./stdio-listings.js"
 import type { McpList } from "./mcp-list.js"
 import type { McpReadFormat, ProviderMcpSource } from "./mcp-source.js"
 import type { ToolHarnesses } from "./harnesses.js"
@@ -523,7 +525,7 @@ export interface McpRegistry {
  * listed borrows another checkout's listing for the harnesses a start doesn't wait for. `kept.list` is Mako's own
  * list, whose servers every harness gets.
  */
-export function mcpRegistry(harnesses: ToolHarnesses, idle?: () => Promise<void>, kept: { listings?: string; repository?: (folder: string) => string; list?: Pick<McpList, "definitions" | "missing" | "signIns"> & Partial<Pick<McpList, "enrollment">> } = {}): McpRegistry {
+export function mcpRegistry(harnesses: ToolHarnesses, idle?: () => Promise<void>, kept: { listings?: string; repository?: (folder: string) => string; list?: Pick<McpList, "definitions" | "missing" | "signIns"> & Partial<Pick<McpList, "enrollment">>; failures?: Pick<McpFailures, "backoff"> } = {}): McpRegistry {
   const cliListings = cliListingCache<CliListing>({ refreshAfterMs: 5 * 60_000, limit: 64, idle, ...kept.listings !== undefined && { store: mcpListingStore(kept.listings) } })
   /** Each folder's repository as last read: a kept listing's folder is asked about on every start in a new one. */
   const repositories = new Map<string, string>()
@@ -618,7 +620,10 @@ export function mcpRegistry(harnesses: ToolHarnesses, idle?: () => Promise<void>
     await Promise.all(
       servers.map(async (server) => {
         if (server.transport === "stdio" && server.command) {
-          server.availability = (await canExecute(server.command, process.env))
+          // One that failed launch after launch waits, here as on every launch, until its wait is over or Try again.
+          const waiting = await kept.failures?.backoff(stdioKey({ command: server.command, args: server.args ?? [], envNames: server.envNames }))
+          if (waiting) server.waiting = waiting
+          server.availability = !waiting && (await canExecute(server.command, process.env))
             ? "available"
             : "unavailable"
           return
