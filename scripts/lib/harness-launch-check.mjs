@@ -30,8 +30,6 @@ const HARMLESS = new Set(["--version", "-v", "-V", "version", "--help", "-h", "h
 const onWindows = process.platform === "win32"
 const GUARD = pathToFileURL(join(import.meta.dirname, "harness-launch-guard.mjs")).href
 const SHIM = join(import.meta.dirname, "harness-shim.mjs")
-/** Raised when the shims change, so no process runs an older folder's. */
-const SHIM_VERSION = "5"
 const SHIMS_PREFIX = "mako-harness-shims-"
 
 /** `path` as one file or folder however it's named: a link resolved, and the case folded where the file system ignores it. */
@@ -305,21 +303,23 @@ let shims
 function shimFolder() {
   if (shims) return shims
   const names = harnessNames().sort()
-  const id = createHash("sha256").update([SHIM_VERSION, SHIM, process.execPath, ...names].join("\0")).digest("hex").slice(0, 16)
+  // Named for everything in it, so a change to a shim or a startup file is a new folder, never an older one reused.
+  const contents = [...names.map(shimText), ...ZSH_FILES.map((file) => zshText(file, "", names)), bashText("")]
+  const id = createHash("sha256").update([SHIM, process.execPath, ...names, ...contents].join("\0")).digest("hex").slice(0, 16)
   const ready = (folder) => existsSync(join(folder, ".ready")) && ours(folder)
   const inherited = shimFoldersOn(process.env[pathKey(process.env)]).find((folder) => basename(folder).startsWith(`${SHIMS_PREFIX}${id}`) && ready(folder))
-  const named = join(tmpdir(), `${SHIMS_PREFIX}${id}`)
-  let folder = inherited ?? named
+  const usual = join(tmpdir(), `${SHIMS_PREFIX}${id}`)
+  let folder = inherited ?? usual
   if (!ready(folder)) {
-    const making = mkdtempSync(`${named}-`)
+    const making = mkdtempSync(`${usual}-`)
     for (const name of names) {
       const file = join(making, onWindows ? `${name}.cmd` : name)
       writeFileSync(file, shimText(name))
       chmodSync(file, 0o755)
     }
     // A private folder when the name is taken by one that can't be used; it keeps the name it was made with.
-    const own = existsSync(named)
-    const final = own ? making : named
+    const own = existsSync(usual)
+    const final = own ? making : usual
     if (!onWindows) {
       mkdirSync(join(making, "zsh"))
       for (const file of ZSH_FILES) writeFileSync(join(making, "zsh", file), zshText(file, final, names))
@@ -328,8 +328,8 @@ function shimFolder() {
     writeFileSync(join(making, ".ready"), "")
     if (own) folder = making
     else {
-      try { renameSync(making, named) } catch { rmSync(making, { recursive: true, force: true }) }
-      folder = named
+      try { renameSync(making, usual) } catch { rmSync(making, { recursive: true, force: true }) }
+      folder = usual
     }
     if (!ready(folder)) throw new Error(`The launch guard couldn't make its shims in ${folder}`)
   }
