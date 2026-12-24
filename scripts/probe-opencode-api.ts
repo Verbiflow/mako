@@ -1,10 +1,12 @@
+import "./lib/harness-launch-guard.mjs"
 import "./lib/scratch-git.mjs"
 /**
  * The OpenCode requests Mako sends that `harness:decode-pairs` doesn't, run
  * through Mako's own client against one OpenCode executable in a sealed home:
  * adding an MCP server, a slash command, forking whole and before a message,
- * and a form's state around its cancel. No model answers; the provider points
- * at a closed port. Use it on an older release to check what `legacy-api.ts`
+ * and a form's state around its cancel. No model answers: the one provider it
+ * enables points at a closed port, and no sign-in, key or config of this
+ * shell's reaches it. Use it on an older release to check what `legacy-api.ts`
  * says of it:
  *
  *   npm run probe:opencode-api -- /path/to/opencode
@@ -17,6 +19,8 @@ import { join } from "node:path"
 import { startOpenCodeApi } from "@mako/host/harnesses/opencode/native-api"
 import { OpenCodeServers } from "@mako/host/harnesses/opencode/servers"
 import { ProviderLaunchTrace } from "@mako/host/harnesses/provider-launch"
+import { withoutAccounts } from "./lib/account-variables.mjs"
+import { openCodeStandIn } from "./scripted-harness-env.ts"
 
 const command = process.argv[2]
 if (!command) throw new Error("Usage: npm run probe:opencode-api -- <opencode executable>")
@@ -25,7 +29,7 @@ const project = join(home, "project")
 await mkdir(project)
 execFileSync("git", ["init", "-q", project])
 const env = {
-  ...process.env,
+  ...withoutAccounts(process.env),
   HOME: home,
   XDG_CONFIG_HOME: join(home, ".config"),
   XDG_DATA_HOME: join(home, ".local", "share"),
@@ -33,7 +37,7 @@ const env = {
   XDG_CACHE_HOME: join(home, ".cache"),
   OPENCODE_DISABLE_AUTOUPDATE: "1",
   OPENCODE_DISABLE_MODELS_FETCH: "1",
-  OPENCODE_CONFIG_CONTENT: JSON.stringify({ provider: { anthropic: { options: { baseURL: "http://127.0.0.1:9/v1", apiKey: "unused" } } } }),
+  OPENCODE_CONFIG_CONTENT: JSON.stringify(openCodeStandIn("http://127.0.0.1:9/v1", "unused")),
 }
 const api = await startOpenCodeApi({
   servers: new OpenCodeServers(), command, cwd: project, env, conversationId: "probe-opencode-api",
