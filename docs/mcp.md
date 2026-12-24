@@ -14,8 +14,23 @@ turn would, so a harness that lists once at launch (agy) isn't handed eight
 tools its project never allowed. A server built before its Session is known
 (Claude's in-process one) lists them and leaves consent to the call. The host
 checks access again when a tool runs. Their inputs are built once and shared by every
-server: an HTTP harness's server is made for each request, and converting the
-simulator inputs each time cost 12 ms (`npm run bench:mako-mcp -- --simulators`).
+server: converting the simulator inputs each time cost 12 ms (`npm run bench:mako-mcp -- --simulators`).
+
+An HTTP harness's requests are stateless, each answered by a server of its own.
+That server isn't registered each time: a grant registers the `mako` server once
+for each set of inputs its requests have (`RegisteredFrom`), and each request
+answers with a bare server carrying that registration's handlers and, once
+listed, its listing. The inputs are everything a registrar reads as it registers,
+not only as a tool runs: the URL's listing options, the Thread's role, whether
+it's in an automation run, full access as a turn reads it, whether its
+simulators are offered. A new fit of the person's servers registers again, since
+`more_tools` reaches the servers it was registered with. A registrar that comes
+to read something new as it registers adds it to the host's `RegisteredFrom`
+(`core-conversation-tools.ts`), or its listing goes stale. Built per request, a
+call took 2.2–3.6 ms of the host's CPU and a listing 10–14 ms; kept, 0.5–1 ms and
+0.9–2 ms (`npm run bench:mako-mcp`, which fails past 1.5 and 3.5 ms;
+`test-mako-registrations.ts`). Claude's in-process server is built once per grant
+already.
 
 A harness with a tool budget gets a shorter listing (`fields=0`). Each tool
 keeps its description, field names, types and choices. The listing keeps
