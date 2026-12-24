@@ -3557,7 +3557,7 @@ test("a second answer to the same device while the first is held is held too, no
   first.catch(() => undefined)
   await soon("tried", () => peer.gatewayCalls.length > 0)
   await outlastRepeats(t)
-  let outcome: unknown = "pending"
+  let outcome = "pending"
   const second = peer.router.route("mako:live-permission", [peer.second.conversation, "approval-2", { kind: "choice", optionId: "allow" }])
   second.then(() => (outcome = "handled"), (error: Error) => (outcome = error.message))
   await soon("settled or tried", () => outcome !== "pending" || peer.gatewayCalls.filter((op) => op === "host.live-permission").length > 1)

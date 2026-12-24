@@ -190,7 +190,9 @@ way as the link dropped to the next link too, since the device settles a repeat 
 what it keeps for a device) it answers as unknown at once, and the try repeats it under its id, which the gateway then
 keeps for the next link. So an answer waits here only once its device has been away past that threshold, and the
 account then says when it woke; a watcher without that gateway would wait here until something else said the owner
-was back. Another device's events
+was back. A cloud Thread has no such word, and needs none: the gateway keeps a call whose machine dropped it, and
+queues a repeat of its id until the machine runs, waking it, so the answer's own repeats hand it over; its delivery
+brings the Thread's events, which send it once more to read the answer kept by its id. Another device's events
 say nothing of it: before, every followed Thread's event sent every held answer again, one gateway call each while
 their owner slept. A repeat joins the first run while the owner keeps it (`CarriedOperations`, ten minutes
 after it settles); the owner's own receipt answers one after that. Nothing is timed or capped beyond the repeats any
