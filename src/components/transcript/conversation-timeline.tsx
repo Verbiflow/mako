@@ -71,7 +71,7 @@ import { wokeAfterRest, type WokeAfterRest } from "@/lib/woke-after-rest"
 import { keptEntries } from "@/lib/kept-entries"
 import { RowHeights, estimateRow, sameFacts, type KeptRow, type RowFacts } from "@/lib/row-heights"
 import { whenIdle } from "@/lib/idle"
-import { useReadAgain } from "@/state/transcript-owner"
+import { readAgainCount, useReadAgain } from "@/state/transcript-owner"
 
 /** Room to show the jump button, independent of the pixel rounding at the actual end. */
 const JUMP_DISTANCE = 96
@@ -2221,6 +2221,7 @@ function Timeline({
     if (!onLoadEarlier) return
     begin()
     const id = ++flight.current
+    const askedAt = readAgainCount(source.liveId)
     void onLoadEarlier()
       .catch(() => {})
       .finally(() => {
@@ -2228,11 +2229,17 @@ function Timeline({
         // shows — an empty page, a refused request — so nothing above will
         // settle this request; end it here, after any render it did cause.
         setTimeout(() => {
-          if (awaitingEarlier.current && flight.current === id)
-            endEarlier(false)
+          if (!awaitingEarlier.current || flight.current !== id) return
+          endEarlier(false)
+          // Said readable again since it was asked, before this stalled (`readAgain`): asked once more, not left
+          // stalled until the reader scrolls.
+          if (readAgainCount(source.liveId) === askedAt) return
+          stalled.current = false
+          requestAnimationFrame(() => wake.current())
         }, 0)
       })
   }, [
+    source.liveId,
     more,
     hidden,
     hasEarlier,
