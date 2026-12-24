@@ -80,15 +80,17 @@ merged.base.entries.forEach((entry, index) => {
 })
 // What a base holds before its live part names no block: a stamp left there by an earlier reading goes.
 const stale: Entry = { type: "text", id: "@-1", text: "Before the live part.", block: 9, record: { ranges: [[0, 1]] } }
+// A fork's inherited turns are its parent's merged history, stamped with the parent's places: none of them stays.
+// Codex keeps no warning in its record, so the parent's stream supplies the one it showed.
+const parent: Entry[] = [{ type: "user", requestId: "p1", text: "Start", block: 0 }, { type: "event", label: "Warning", detail: "Slow network", block: 1 }, { type: "text", id: "m_p", text: "Started.", block: 2 }]
+const fork = mergedBase({ ...page, entries: [{ type: "user", id: "@p0", text: "Start" }, { type: "text", id: "@p1", text: "Started." }, ...record], total: record.length + 2 },
+  blocks, 4, 2, { inherited: parent })
+assert.equal(fork.supplied, 1, "the fork's history keeps what its parent's stream supplied")
+assert.ok(fork.base.entries.slice(0, fork.liveStart).every((entry) => entry.block === undefined), "a fork keeps none of its parent's places")
+assert.deepEqual(fork.base.entries.slice(fork.liveStart).map((entry) => entry.block), [0, 1, 2, 3], "and stamps its own")
 const behind = mergedBase({ ...page, entries: [stale, ...record], total: record.length + 1 }, blocks, 4, 1)
 assert.equal(behind.base.entries[0]!.block, undefined, "a stamp before the live part goes")
 assert.deepEqual(behind.base.entries.slice(1).map((entry) => entry.block), [0, 1, 2, 3], "and the live part is stamped as before")
-// A fork's inherited turns are its parent's merged history, stamped with the parent's places: none of them stays.
-const parent: Entry[] = [{ type: "user", requestId: "p1", text: "Start", block: 0 }, { type: "text", id: "m_p", text: "Started.", block: 1 }]
-const fork = mergedBase({ ...page, entries: [{ type: "user", id: "@p0", text: "Start" }, { type: "text", id: "@p1", text: "Started." }, ...record], total: record.length + 2 },
-  blocks, 4, 2, { inherited: parent })
-assert.ok(fork.base.entries.slice(0, fork.liveStart).every((entry) => entry.block === undefined), "a fork keeps none of its parent's places")
-assert.deepEqual(fork.base.entries.slice(fork.liveStart).map((entry) => entry.block), [0, 1, 2, 3], "and stamps its own")
 // A stamp past the blocks the base covers names nothing: those blocks are drawn live, by those places. (The record's
 // reply stamped with the place of the next turn's live reply would be named as that reply is.)
 const messageIds = (projection: typeof live) => projection.messages.map((message) => message.id)

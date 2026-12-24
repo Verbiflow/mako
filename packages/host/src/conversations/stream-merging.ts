@@ -69,8 +69,9 @@ export function* mergedBaseSteps(base: ThreadPage, blocks: readonly Entry[], cov
   let supplied: number | undefined
   if (inherited?.length && liveStart !== undefined && base.start === 0 && !base.hasEarlier) {
     const prefix = Math.min(liveStart, entries.length)
-    // A parent's history brought into its fork carries the parent's places, which name blocks of another reading.
-    const merge = yield* mergeStreamSteps(entries.slice(0, prefix), inherited, streamDifferences(base.ref.harness), undefined, unplaced)
+    // A parent's history brought into its fork carries the parent's places, which name blocks of another reading: it
+    // is all before the live part, which keeps no stamp (below).
+    const merge = yield* mergeStreamSteps(entries.slice(0, prefix), inherited, streamDifferences(base.ref.harness))
     if (!merge.unaligned) {
       supplied = merge.entries.length - prefix
       entries = [...merge.entries, ...entries.slice(prefix)]
