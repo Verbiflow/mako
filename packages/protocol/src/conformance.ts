@@ -168,6 +168,29 @@ export function runGatewayConformance(
   )
 
   scenario(
+    "the owner's number of each update (`n`) reaches only a client that said it reads them (`numbered`): on every update, and on the notice a subscription opens with",
+    async (gateway) => {
+      const runtime = await gateway.connectRuntime()
+      runtime.send({ type: "enroll", runtimeId: "rt-live", versions: SUPPORTED_VERSIONS, build: "conformance", threads: [] })
+      expect(await runtime.next(), "enrolled")
+      const stream = sessionStream("rt-live", "c-1")
+      const numbered = (await gateway.connectClient(phone, { numbered: true })).subscribe({ stream, after: 0 })
+      assert.deepEqual(expect(await runtime.next(), "watch").conversations, ["c-1"])
+      const older = (await gateway.connectClient(desktop)).subscribe({ stream, after: 0 })
+      notice(await numbered.next())
+      notice(await older.next())
+      live(runtime, 7)
+      const [said, unsaid] = [await numbered.next(), await older.next()]
+      assert.equal(said.n, 7, "a client that reads the owner's numbers hears each update's")
+      assert.equal(unsaid.n, undefined, "one that didn't say so hears none, so its strict frames stay as they were")
+      const again = (await gateway.connectClient(phone, { numbered: true })).subscribe({ stream, after: 0 })
+      assert.equal(notice(await again.next()).n, 7, "the notice opening a subscription says the owner's number at the head")
+      const olderAgain = (await gateway.connectClient(desktop)).subscribe({ stream, after: 0 })
+      assert.equal(notice(await olderAgain.next()).n, undefined)
+    }
+  )
+
+  scenario(
     "passing state (`ephemeral`) reaches only the watchers that read it, takes no number, and is never kept: past a tail's worth of it, a watcher back resumes from the tail",
     async (gateway) => {
       const runtime = await gateway.connectRuntime()
