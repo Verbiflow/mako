@@ -31,25 +31,55 @@ $files = @(Get-ChildItem -LiteralPath $folder -File -Filter "MakoScorecard-*" -E
 
 /** A task that has never run: one being set up. */
 const NEVER_RAN = 267011
+/** The names the scorecard gives a device's task, runner and log: its run, and the device's role. */
+const NAME = /^(MakoScorecard-([0-9a-f]{8})-(?:owner|watcher))\.(cmd|log)$/
+const TASK = /^MakoScorecard-([0-9a-f]{8})-(?:owner|watcher)$/
+/** A runner's folder, which it removes once its device has ended: the run's own, named after its task. */
+const HOME = /^rmdir \/s \/q "?([^"\r\n]+?)"?(?: 2>nul)?\s*$/m
 
-/** What a run that ended without its cleanup left, and nothing of a live run's. */
+/** Whether `text` is the runner the scorecard writes for run `run`: its device command, for that run. */
+function runnerOf(text: string, run: string): boolean {
+  return text.includes("call node_modules\\.bin\\tsx.cmd") && text.includes("scripts/scorecard-sync.ts --role device") && text.includes(`--run ${run}`)
+}
+
+/**
+ * What a scorecard run that ended without its cleanup left, and only what it provably made: a task named as the
+ * scorecard names one, whose action is a headless console running the runner of that very name in the folder runners
+ * go to; a runner of that name holding that run's device command; that runner's own folder; a log of that name the
+ * device wrote. Nothing of a run whose tunnel is up, nor of a task running or not yet run.
+ */
 export function sweep(runs: RemoteRuns): Sweep {
-  const ended = (name: string) => {
-    const run = /^MakoScorecard-([0-9a-f]{8})-/.exec(name)?.[1]
-    return !(run && runs.live.includes(run))
-  }
-  const exists = (path: string) => runs.files.some((file) => `${runs.folder}\\${file.name}`.toLowerCase() === path.toLowerCase())
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+  const at = (name: string) => `${runs.folder}\\${name}`
+  const live = (run: string) => runs.live.includes(run)
+  const file = (name: string) => runs.files.find((each) => same(each.name, name))
   const found: Sweep = { tasks: [], paths: [] }
-  for (const task of runs.tasks) {
-    const runner = task.arguments.replace(/^--headless\s+/, "")
-    if (task.state === "Running" || !ended(task.name) || (exists(runner) && task.lastResult === NEVER_RAN)) continue
-    found.tasks.push(task.name)
-    found.paths.push(runner, runner.replace(/\.cmd$/, ".log"))
+  /** A runner's path, its log's and its folder's, once the runner is shown to be run `run`'s. */
+  const runnerAndFolder = (task: string, run: string): string[] | undefined => {
+    const text = file(`${task}.cmd`)?.text
+    if (text === undefined) return []
+    if (!runnerOf(text, run)) return undefined
+    const home = HOME.exec(text)?.[1]
+    return [at(`${task}.cmd`), ...(home && same(home.split("\\").at(-1) ?? "", task) ? [home] : [])]
   }
-  for (const file of runs.files) {
-    const name = file.name.replace(/\.cmd$/, "")
-    if (!file.name.endsWith(".cmd") || !ended(name) || runs.tasks.some((task) => task.name === name)) continue
-    found.paths.push(`${runs.folder}\\${file.name}`, `${runs.folder}\\${name}.log`)
+  for (const task of runs.tasks) {
+    const run = TASK.exec(task.name)?.[1]
+    const runner = /^--headless\s+"?([^"]+?)"?\s*$/.exec(task.arguments)?.[1]
+    const program = task.execute.split("\\").at(-1) ?? ""
+    if (!run || live(run) || !same(program, "conhost.exe") || !runner || !same(runner, at(`${task.name}.cmd`))) continue
+    if (task.state === "Running" || (file(`${task.name}.cmd`) && task.lastResult === NEVER_RAN)) continue
+    const own = runnerAndFolder(task.name, run)
+    if (!own) continue
+    found.tasks.push(task.name)
+    found.paths.push(...own.slice(0, 1), at(`${task.name}.log`), ...own.slice(1))
+  }
+  for (const each of runs.files) {
+    const [, task = "", run = "", kind] = NAME.exec(each.name) ?? []
+    if (!kind || live(run) || runs.tasks.some((other) => same(other.name, task)) || found.paths.includes(at(each.name))) continue
+    if (kind === "cmd") {
+      const own = runnerAndFolder(task, run)
+      if (own) found.paths.push(...own.slice(0, 1), at(`${task}.log`), ...own.slice(1))
+    } else if (!file(`${task}.cmd`) && each.text.includes("its folder is ") && !found.paths.includes(at(each.name))) found.paths.push(at(each.name))
   }
   return found
 }
