@@ -75,6 +75,8 @@ const settled = (held: Preferences, unsent: Preferences): Preferences =>
  */
 const SyncFailureCodeSchema = z.lazy(() => z.object({ code: z.union([z.string(), z.number()]).optional(), status: z.number().optional() }).loose())
 function failureFields(error: Error) {
+  // A timed-out or abandoned request says so by name: its numeric code (a DOMException's 23 for a timeout) doesn't.
+  if (error.name === "TimeoutError" || error.name === "AbortError") return { reason: error.name === "TimeoutError" ? "timeout" : "aborted", errorClass: error.name }
   const said = SyncFailureCodeSchema.safeParse(error).data
   const code = said?.code ?? said?.status
   return { reason: code === undefined ? "account-unreachable" : String(code).slice(0, 40), errorClass: error.name.slice(0, 40) }
@@ -106,6 +108,8 @@ export class PreferenceStore {
   #stored: Stored = { held: {}, unsent: {}, offered: [] }
   #readAt = -1
   #syncing: Promise<void> = Promise.resolve()
+  /** Settles each time the link comes back (`linked`, `bind`): see `#behind`. */
+  #relink = Promise.withResolvers<void>()
   #queued = false
   #last: string | undefined
   #refused: PreferenceRefusal[] = []
@@ -127,6 +131,7 @@ export class PreferenceStore {
     this.#retry = false
     this.#stored = { held: {}, unsent: {}, offered: [] }
     this.#syncing = Promise.resolve()
+    this.#relinked()
     this.#queued = false
     this.#last = undefined
     this.#refused = []
@@ -181,7 +186,23 @@ export class PreferenceStore {
   /** Repair a failed request on reconnect, without duplicating a successful startup read. */
   linked(): void {
     this.#links++
+    this.#relinked()
     if (this.#retry) void this.sync()
+  }
+
+  #relinked(): void {
+    this.#relink.resolve()
+    this.#relink = Promise.withResolvers<void>()
+  }
+
+  /**
+   * What a new read or write waits for: the ones before it, or the link coming back, whichever is first. A request made
+   * before a machine paused can hang on its dead connection until it times out (20 s), and a move's check queued behind
+   * it would wait as long after the machine resumed. Going on beside it is safe: the account settles edits by their IDs,
+   * and an older answer arriving after a newer one is skipped (`heard`).
+   */
+  #behind(): Promise<void> {
+    return Promise.race([this.#syncing, this.#relink.promise])
   }
 
   /** Every preference in effect: for each, the later of the account's and an edit made here it hasn't taken yet. */
@@ -340,7 +361,7 @@ export class PreferenceStore {
     const account = this.#account
     if (!account || this.#queued) return this.#syncing
     this.#queued = true
-    this.#syncing = this.#syncing.then(() => {
+    this.#syncing = this.#behind().then(() => {
       if (account !== this.#account) return
       this.#queued = false
       return this.#sync(account)
@@ -354,7 +375,7 @@ export class PreferenceStore {
   /** Background sync can keep working offline. A move needs a positive answer before warming the destination. */
   syncForMove(): Promise<void> {
     const account = this.#account
-    const run = this.#syncing.then(() => this.#sync(account, true))
+    const run = this.#behind().then(() => this.#sync(account, true))
     this.#syncing = run.catch((error: Error) => {
       this.#deps.log?.("the account's preferences couldn't be checked for a move", { outcome: "failed", ...failureFields(error) })
     })
