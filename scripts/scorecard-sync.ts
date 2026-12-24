@@ -20,6 +20,7 @@ import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
 import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
+import { connected, peer, spawned, type Peer } from "./lib/scorecard-peer.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
 /**
@@ -718,77 +719,6 @@ function link(name: string, upstreamPort: number, delayMs = 0) {
 /** Counts by kind, each less what it was at `before`. */
 function since(before: Delivered["replies"], after: Delivered["replies"]): Delivered["replies"] {
   return Object.fromEntries(Object.entries(after).map(([kind, now]) => [kind, { n: now.n - (before[kind]?.n ?? 0), bytes: now.bytes - (before[kind]?.bytes ?? 0) }]))
-}
-
-type Peer = {
-  name: string
-  ask: (op: string, args?: JsonObject) => Promise<JsonValue>
-  /** This device's clock less the driver's, and the error bound of that. */
-  offset: number
-  bound: number
-  /** When its desk first drew each marker, on the driver's clock. */
-  seen: Map<string, number>
-  platform: string
-  /** Settles when its channel closes: the device has ended, or can no longer be reached. */
-  gone: Promise<string>
-}
-
-/** A device whose channel is a process's stdio, or a loopback connection to it through a tunnel. */
-type Channel = { input: NodeJS.ReadableStream; output: NodeJS.WritableStream; log?: NodeJS.ReadableStream; exited: Promise<string>; process?: ChildProcess }
-
-function spawned(command: string, args: string[], env: NodeJS.ProcessEnv = process.env): Channel {
-  const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"], env })
-  // A device gone takes its input with it (EPIPE); its exit says so, through `exited`.
-  child.stdin?.on("error", (error) => progress(`a device's input: ${error.message}`))
-  return { input: child.stdout!, output: child.stdin!, log: child.stderr!, exited: new Promise((resolve) => child.once("exit", (code) => resolve(`exited ${code}`))), process: child }
-}
-
-/** A loopback connection to `port`; one a tunnel accepted for a device not listening yet closes at once. */
-function connected(port: number): Promise<Channel> {
-  return new Promise((resolve, reject) => {
-    const socket = connect({ port, host: "127.0.0.1", noDelay: true })
-    socket.once("connect", () => resolve({ input: socket, output: socket, exited: new Promise((done) => socket.once("close", () => done("closed its connection"))) }))
-    socket.once("error", reject)
-  })
-}
-
-function peer(name: string, channel: Channel): Promise<Peer> {
-  const waiting = new Map<number, { resolve: (value: JsonValue) => void; reject: (error: Error) => void; op: string }>()
-  let next = 1
-  const seen = new Map<string, number>()
-  const it: Peer = { name, offset: 0, bound: 0, seen, platform: "", gone: channel.exited,
-    ask: (op, askArgs = {}) => new Promise((resolve, reject) => {
-      const id = next++
-      waiting.set(id, { resolve, reject, op })
-      channel.output.write(`${JSON.stringify({ id, op, args: askArgs })}\n`)
-    }),
-  }
-  channel.log?.on("data", (chunk: Buffer) => progress(`[${name}] ${chunk.toString().trimEnd()}`))
-  return new Promise((resolve, reject) => {
-    void channel.exited.then((why) => {
-      reject(new Error(`${name} ${why}`))
-      for (const held of waiting.values()) held.reject(new Error(`${name} ${why} before answering ${held.op}`))
-    })
-    createInterface({ input: channel.input }).on("line", (line) => {
-      let message
-      try {
-        message = JSON.parse(line)
-      } catch {
-        return progress(`[${name}] ${line}`)
-      }
-      if (message.ev === "ready") {
-        it.platform = message.platform
-        return resolve(it)
-      }
-      if (message.ev === "seen") return void (seen.has(message.marker) || seen.set(message.marker, message.at - it.offset))
-      if (message.ev) return progress(`[${name}] ${line}`)
-      const held = waiting.get(message.id)
-      if (!held) return
-      waiting.delete(message.id)
-      if (message.error) held.reject(new Error(`${name} ${held.op}: ${message.error}`))
-      else held.resolve(JsonSchema.parse(message.value ?? null))
-    })
-  })
 }
 
 /** The fields that say how an item is kept, not what a desk draws of it: a record's entry and the live item differ in them. */

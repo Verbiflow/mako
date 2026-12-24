@@ -1,0 +1,84 @@
+import { spawn, type ChildProcess } from "node:child_process"
+import { connect } from "node:net"
+import { createInterface } from "node:readline"
+import { z } from "zod"
+import type { JsonObject, JsonValue } from "@mako/host/contracts/json"
+
+/**
+ * The scorecard driver's side of a device (`scripts/scorecard-sync.ts`): the channel it reaches the device through, and
+ * the asks it sends down it, one JSON line each, answered by id.
+ */
+const progress = (line: string) => process.stderr.write(`${line}\n`)
+const JsonSchema = z.json()
+
+export type Peer = {
+  name: string
+  ask: (op: string, args?: JsonObject) => Promise<JsonValue>
+  /** This device's clock less the driver's, and the error bound of that. */
+  offset: number
+  bound: number
+  /** When its desk first drew each marker, on the driver's clock. */
+  seen: Map<string, number>
+  platform: string
+  /** Settles when its channel closes: the device has ended, or can no longer be reached. */
+  gone: Promise<string>
+}
+
+/** A device whose channel is a process's stdio, or a loopback connection to it through a tunnel. */
+export type Channel = { input: NodeJS.ReadableStream; output: NodeJS.WritableStream; log?: NodeJS.ReadableStream; exited: Promise<string>; process?: ChildProcess }
+
+export function spawned(command: string, args: string[], env: NodeJS.ProcessEnv = process.env): Channel {
+  const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"], env })
+  // A device gone takes its input with it (EPIPE); its exit says so, through `exited`.
+  child.stdin?.on("error", (error) => progress(`a device's input: ${error.message}`))
+  return { input: child.stdout!, output: child.stdin!, log: child.stderr!, exited: new Promise((resolve) => child.once("exit", (code) => resolve(`exited ${code}`))), process: child }
+}
+
+/** A loopback connection to `port`; one a tunnel accepted for a device not listening yet closes at once. */
+export function connected(port: number): Promise<Channel> {
+  return new Promise((resolve, reject) => {
+    const socket = connect({ port, host: "127.0.0.1", noDelay: true })
+    socket.once("connect", () => resolve({ input: socket, output: socket, exited: new Promise((done) => socket.once("close", () => done("closed its connection"))) }))
+    socket.once("error", reject)
+  })
+}
+
+export function peer(name: string, channel: Channel): Promise<Peer> {
+  const waiting = new Map<number, { resolve: (value: JsonValue) => void; reject: (error: Error) => void; op: string }>()
+  let next = 1
+  const seen = new Map<string, number>()
+  const it: Peer = { name, offset: 0, bound: 0, seen, platform: "", gone: channel.exited,
+    ask: (op, askArgs = {}) => new Promise((resolve, reject) => {
+      const id = next++
+      waiting.set(id, { resolve, reject, op })
+      channel.output.write(`${JSON.stringify({ id, op, args: askArgs })}\n`)
+    }),
+  }
+  channel.log?.on("data", (chunk: Buffer) => progress(`[${name}] ${chunk.toString().trimEnd()}`))
+  return new Promise((resolve, reject) => {
+    void channel.exited.then((why) => {
+      reject(new Error(`${name} ${why}`))
+      for (const held of waiting.values()) held.reject(new Error(`${name} ${why} before answering ${held.op}`))
+    })
+    createInterface({ input: channel.input }).on("line", (line) => {
+      let message
+      try {
+        message = JSON.parse(line)
+      } catch {
+        return progress(`[${name}] ${line}`)
+      }
+      if (message.ev === "ready") {
+        it.platform = message.platform
+        return resolve(it)
+      }
+      if (message.ev === "seen") return void (seen.has(message.marker) || seen.set(message.marker, message.at - it.offset))
+      if (message.ev) return progress(`[${name}] ${line}`)
+      const held = waiting.get(message.id)
+      if (!held) return
+      waiting.delete(message.id)
+      if (message.error) held.reject(new Error(`${name} ${held.op}: ${message.error}`))
+      else held.resolve(JsonSchema.parse(message.value ?? null))
+    })
+  })
+}
+
