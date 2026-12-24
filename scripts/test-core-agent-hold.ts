@@ -17,18 +17,28 @@ import { HostMethods } from "../packages/host/src/transport/methods.ts"
 
 type Parts = Parameters<typeof declareCoreConversationMethods>[0]
 
-/** A stand-in for a part the hold never reads: any read or call of it answers with itself. */
-const standIn = new Proxy(function standIn() {}, {
-  get: (_target, key) => {
-    if (key === "then") return undefined
-    if (key === Symbol.toPrimitive) return () => "stand-in"
-    if (key === Symbol.iterator || key === Symbol.asyncIterator) return function* none() {}
-    if (key === "toJSON") return () => null
-    return standIn
-  },
-  apply: () => standIn,
-  construct: () => ({}),
-})
+/** A part the hold never reads, as the declarations read it: each read of it, and each call, another such part. */
+interface StandInPart {
+  (): StandInPart
+  readonly [key: string]: StandInPart
+}
+
+/** A stand-in for such a part: any read of it answers with itself, and a call with another. */
+function standInPart(): StandInPart {
+  // SAFETY: the proxy answers every read with itself and every call with another stand-in, as `StandInPart` says.
+  return new Proxy(function standIn() {}, {
+    get: (_target, key, self) => {
+      if (key === "then") return undefined
+      if (key === Symbol.toPrimitive) return () => "stand-in"
+      if (key === Symbol.iterator || key === Symbol.asyncIterator) return function* none() {}
+      if (key === "toJSON") return () => null
+      return self
+    },
+    apply: () => standInPart(),
+    construct: () => ({}),
+  }) as StandInPart
+}
+const standIn = standInPart()
 
 const link = { gatewayUrl: "https://gateway.test", machine: "m-0123456789abcdef", credential: "machine-secret" }
 const mac = randomUUID()
