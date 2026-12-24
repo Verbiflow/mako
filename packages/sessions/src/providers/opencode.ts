@@ -221,6 +221,42 @@ export class OpenCodeProvider implements SessionProvider {
   }
 
   /**
+   * `stat` for several sessions at once, one query a database: the same session query, its sessions picked by key, so
+   * a write to one session is told only to the run watching it, at a cost set by the sessions asked about.
+   */
+  async statShared(paths: string[]): Promise<Map<string, NativeFile> | null> {
+    const groups = new Map<string, { database: string; table: "session" | "session_v2"; ids: Map<string, string> }>()
+    for (const path of paths) {
+      const target = parseSessionPath(path, this.databasePaths())
+      if (!target) continue
+      const table = target.v2 ? "session_v2" : "session"
+      const key = `${target.database}\n${table}`
+      const group = groups.get(key) ?? { database: target.database, table, ids: new Map<string, string>() }
+      group.ids.set(target.id, path)
+      groups.set(key, group)
+    }
+    const found = new Map<string, NativeFile>()
+    for (const { database: file, table, ids } of groups.values()) {
+      const opened = await this.connection(file)
+      if (!opened) return null
+      const { database, info } = opened
+      try {
+        const kind = table === "session_v2" ? "current" : storeKind(database, file)
+        if (!kind) continue
+        for (const row of sessionRowsOf(database, kind, [...ids.keys()], table)) {
+          const path = ids.get(row.id)
+          // The newest write the stamp takes in, a message's as much as the row's: `revisionOf` keeps it in thousands.
+          if (path) found.set(path, { path, bytes: row.revision, mtimeMs: Math.max(row.updatedAt ?? 0, Math.floor(row.revision / 1000)), revision: rowState(row), storeBytes: info.size })
+        }
+      } catch {
+        this.drop(file)
+        return null
+      }
+    }
+    return found
+  }
+
+  /**
    * The connection to the database at `path` that every read here shares:
    * held until the file is replaced or a strict snapshot of it goes stale,
    * and dropped when a read through it fails.
@@ -522,9 +558,18 @@ function sessionRows(
 ): SessionRow[] {
   const other = sessionTable === "session" ? "session_v2" : "session"
   const rows = database
-    .prepare(sessionQuery(kind, false, sessionTable, hasColumn(database, sessionTable, "revert"), hasTable(database, other) ? other : undefined))
+    .prepare(sessionQuery(kind, "all", sessionTable, hasColumn(database, sessionTable, "revert"), hasTable(database, other) ? other : undefined))
     .all(limit)
   return rows
+    .map(parseSessionRow)
+    .filter((row): row is SessionRow => row !== null)
+}
+
+/** The sessions of `ids` in the store, by the query `sessionRow` reads one with. */
+function sessionRowsOf(database: DatabaseSync, kind: StoreKind, ids: string[], sessionTable: string): SessionRow[] {
+  return database
+    .prepare(sessionQuery(kind, "some", sessionTable, hasColumn(database, sessionTable, "revert")))
+    .all(JSON.stringify(ids))
     .map(parseSessionRow)
     .filter((row): row is SessionRow => row !== null)
 }
@@ -536,7 +581,7 @@ function sessionRow(
   sessionTable = "session"
 ): SessionRow | null {
   const stored = database
-    .prepare(sessionQuery(kind, true, sessionTable, hasColumn(database, sessionTable, "revert")))
+    .prepare(sessionQuery(kind, "one", sessionTable, hasColumn(database, sessionTable, "revert")))
     .get(id)
   return stored ? parseSessionRow(stored) : null
 }
@@ -549,11 +594,13 @@ function sessionRow(
  * whole in `session`. A store OpenCode 2 created has no `session` table at
  * all. `shadow` is the other generation's table, when the store has both.
  * `staged` says the table has a `revert` column, which stores from before
- * `/undo` lack.
+ * `/undo` lack. `pick` reads one session by id, the sessions a JSON array of
+ * ids names (by the table's key, child sessions included), or every top-level
+ * session, newest first.
  */
 function sessionQuery(
   kind: StoreKind,
-  one: boolean,
+  pick: "one" | "some" | "all",
   sessionTable: string,
   staged: boolean,
   shadow?: "session" | "session_v2"
@@ -570,14 +617,18 @@ function sessionQuery(
   const model = kind === "current" ? ", s.model AS model" : ""
   // Equal times keep the v1 copy, which a migration wrote whole.
   const newer = shadow === "session" ? ">=" : ">"
-  const where = one
+  const where = pick === "one"
     ? "s.id = ?"
-    : shadow
+    : pick === "some"
+      ? "s.id IN (SELECT value FROM json_each(?))"
+      : shadow
       ? `s.parent_id IS NULL AND NOT EXISTS (SELECT 1 FROM ${shadow} other WHERE other.id = s.id AND other.time_updated ${newer} s.time_updated)`
       : "s.parent_id IS NULL"
-  const suffix = one
+  const suffix = pick === "one"
     ? "LIMIT 1"
-    : "ORDER BY s.time_updated DESC, s.id DESC LIMIT ?"
+    : pick === "some"
+      ? ""
+      : "ORDER BY s.time_updated DESC, s.id DESC LIMIT ?"
   return `SELECT s.id AS id, s.directory AS directory, s.title AS title,
                  s.time_created AS time_created, s.time_updated AS time_updated,
                  s.time_archived AS time_archived, ${staged ? "s.revert" : "NULL"} AS revert, p.worktree AS project_worktree,
