@@ -1945,12 +1945,11 @@ export class SessionCatalog {
     } catch (error) {
       // Not watched: gone between the look and the watch, or no watch to be had (out of file handles, inotify's watches
       // used up, no permission). A watch of no file, so the root's next rename for it or the active look tries again.
-      const code = (error as NodeJS.ErrnoException).code
-      held.seen = code === "ENOENT" ? null : held.file
+      const why = error instanceof Error && "code" in error ? String(error.code) : String(error)
+      held.seen = why === "ENOENT" ? null : held.file
       held.file = null
       // Once a refusal, not at each look that tries again: its run is told only at those looks until a watch is made.
       if (held.seen && !refused) {
-        const why = code ?? String(error)
         console.warn("A session's file could not be watched; its run is told at the 15 s look until it can be", file, why)
       }
     }
