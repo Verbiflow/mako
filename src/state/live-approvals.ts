@@ -1,7 +1,6 @@
 import { getMako } from "@/lib/bridge"
 import { acpStore, agentAccess } from "@/state/acp-state"
 import { latestPendingQuestion } from "@mako/host/contracts/live-questions"
-import { hostInterruption } from "@mako/host/contracts/host-connection"
 import { readBackLive } from "@/state/live-recovery"
 import { ANSWERED_DIFFERENTLY } from "@mako/host/contracts/approval-response"
 import type { LivePermissionResponse } from "@mako/host/contracts/providers-acp"
@@ -12,13 +11,30 @@ import type { HeldWrite, HeldWriteEnd } from "@mako/host/contracts/held-writes"
 /**
  * Answers on their way, by the approval's or question's id: this window's own calls still out (`calling`), and every
  * answer its host is sending, from any window (`host`: sent, or held while the device that asked can't be reached, so
- * it goes once the link is back). The card says the answer is on its way rather than asking again. `waited`: this
- * window's answers whose own call stopped waiting (45 s) before the host settled them, by id to their conversation:
- * the host's word on how each ended (`held-writes`) is said here.
+ * it goes once the link is back). The card says the answer is on its way rather than asking again.
  */
 const sendingStore = createStore<{ calling: ReadonlySet<string>; host: ReadonlyMap<string, HeldWrite> }>({ calling: new Set(), host: new Map() })
 const useSending = createHook(sendingStore)
+
+/**
+ * This window's own calls still out, by id: whether its host held the answer meanwhile (`held`), and how the host said
+ * it ended (`ended`), if it has. A held answer's end is the host's word, not the call's: taken back, the call fails with
+ * the host's "took your answer back", which isn't a failure to say.
+ */
+type Call = { conversationId: string; held?: true; ended?: HeldWriteEnd }
+const calls = new Map<string, Call>()
+
+/**
+ * This window's answers whose own call ended before the host said how they ended (its 45 s wait, or a held answer's
+ * failure), by id to their conversation: the host's word (`held-writes`) is said as it comes.
+ */
 const waited = new Map<string, string>()
+
+/**
+ * Answers the person took back in this window, by id to their conversation, while the host still has them. One whose
+ * try was already on its way may land anyway, and the card would go from sending to answered with nothing said.
+ */
+const takingBack = new Map<string, string>()
 
 /** Whether an answer to `requestId` is on its way, from this window or another. */
 export function answerSending(requestId: string): boolean {
@@ -32,10 +48,11 @@ export function useAnswerSending(requestId: string): boolean {
 
 /**
  * Whether the host holds `requestId`'s answer waiting for the device that asked, which the person can take back before
- * it goes. One whose try is on its way can't be: it may land.
+ * it goes. One whose try is on its way can't be: it may land. The window that gave it shows this as soon as the host
+ * says so, though its own call is still out: that call ends with the host's word.
  */
 export function useAnswerHeld(requestId: string): boolean {
-  return useSending((state) => !!state.host.get(requestId)?.waiting && !state.calling.has(requestId))
+  return useSending((state) => !!state.host.get(requestId)?.waiting)
 }
 
 function calling(requestId: string, on: boolean): void {
@@ -49,19 +66,39 @@ function calling(requestId: string, on: boolean): void {
 }
 
 function hostHolds(held: readonly HeldWrite[]): void {
-  sendingStore.set({ host: new Map(held.flatMap((write) => write.kind === "answer" ? [[write.requestId, write] as const] : [])) })
+  const of = new Map(held.flatMap((write) => write.kind === "answer" ? [[write.requestId, write] as const] : []))
+  sendingStore.set({ host: of })
+  for (const [requestId, call] of calls) if (of.get(requestId)?.conversationId === call.conversationId) call.held = true
+  // A take-back the host no longer has ended: the end of one whose try was on its way comes with the list it leaves.
+  for (const [requestId, conversationId] of takingBack) if (of.get(requestId)?.conversationId !== conversationId) takingBack.delete(requestId)
 }
 
-/** The host's answers on their way changed (`held-writes`): one this window stopped waiting for is said as it ended. */
-export function heldAnswersChanged(held: readonly HeldWrite[], ended?: HeldWriteEnd): void {
+/**
+ * The host's answers on their way changed (`held-writes`). One taken back here that landed anyway is said; one this
+ * window's call is out for ends with that call; one this window stopped waiting for is said as it ended.
+ */
+export function heldAnswersChanged(held: readonly HeldWrite[], write?: HeldWriteEnd): void {
+  const ended = write?.kind === "answer" ? write : undefined
+  if (ended && ended.outcome === "taken" && takingBack.get(ended.requestId) === ended.conversationId)
+    toast("Your answer was already sent", { description: "It reached the device that asked before you took it back." })
   hostHolds(held)
-  if (ended?.kind !== "answer" || waited.get(ended.requestId) !== ended.conversationId) return
-  waited.delete(ended.requestId)
-  // Taken back here: the person did that themselves, and the card asks again, unless a try may have landed first: then
-  // it's read back, and said if it didn't.
-  if (ended.outcome === "cancelled" && !ended.perhapsTaken) return
+  if (!ended) return
+  const call = calls.get(ended.requestId)
+  if (call?.conversationId === ended.conversationId) call.ended = ended
+  else if (waited.get(ended.requestId) === ended.conversationId) {
+    waited.delete(ended.requestId)
+    void hostEnded(ended)
+  }
+}
+
+/**
+ * How the host said a held answer of this window's ended. Taken back here: the person did that themselves, and the card
+ * asks again, unless a try may have landed first: then it's read back, and said if it didn't. True when it was taken.
+ */
+function hostEnded(ended: HeldWriteEnd): Promise<boolean> {
+  if (ended.outcome === "cancelled" && !ended.perhapsTaken) return Promise.resolve(false)
   const reason = ended.outcome === "taken" ? undefined : "perhapsTaken" in ended && ended.perhapsTaken ? `${ended.reason} It may have reached its device before the link dropped.` : ended.reason
-  void settled(ended.conversationId, ended.requestId, reason)
+  return settled(ended.conversationId, ended.requestId, reason)
 }
 
 /**
@@ -84,9 +121,11 @@ export async function heldAnswersRead(held: readonly HeldWrite[]): Promise<void>
 export async function takeBackAnswer(requestId: string): Promise<void> {
   const held = sendingStore.get().host.get(requestId)
   if (!held) return
-  // A host that's away says what it holds again as it's back (`readHeldWrites`).
+  takingBack.set(requestId, held.conversationId)
+  // A host that's away says what it holds again as it's back (`readHeldWrites`), and hasn't taken it back.
   const left = await getMako().heldWrites({ kind: "answer", conversationId: held.conversationId, requestId }).catch(() => undefined)
   if (left) hostHolds(left)
+  else takingBack.delete(requestId)
 }
 
 /** Whether conversation `id` still asks `requestId`, as its approval or its question waiting for an answer. */
@@ -128,14 +167,20 @@ export async function answerLiveApproval(id: string, requestId: string, response
   // One answer at a time: a second click while the first is on its way would only be refused.
   if (answerSending(requestId)) return false
   let failure: unknown
+  const call: Call = { conversationId: id }
+  calls.set(requestId, call)
   calling(requestId, true)
   try { await getMako().livePermission(id, requestId, response) } catch (error) { failure = error }
+  calls.delete(requestId)
   calling(requestId, false)
-  // This window stopped waiting, not its host, which sends the answer until the device that asked takes it or refuses
-  // it: the card says so while the host has it, and its end is said when the host says it (`heldAnswersChanged`).
-  if (failure instanceof Error && hostInterruption(failure)?.interruption === "timeout" && sendingStore.get().host.has(requestId)) {
+  if (failure === undefined) return settled(id, requestId)
+  // Its host held the answer: how it ended is the host's word (`heldAnswersChanged`), said now if it came while the call
+  // was out, or as it comes. This window may have stopped waiting (45 s) while the host still sends it, or the person
+  // took it back, in this window or another, and the call failed with that.
+  if (call.held) {
+    if (call.ended) return hostEnded(call.ended)
     waited.set(requestId, id)
     return false
   }
-  return settled(id, requestId, failure === undefined ? undefined : failure instanceof Error ? failure.message : String(failure))
+  return settled(id, requestId, failure instanceof Error ? failure.message : String(failure))
 }

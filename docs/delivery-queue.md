@@ -182,13 +182,17 @@ it didn't raise, and a question's answer goes as the request of the question's i
 watcher's host with its operation id and sent again as that same operation each time something says its owner may be
 back: this computer's own link to the gateway opening again or a wake (every owner), or, for that owner alone, a
 direct route to it opening or closing, the account saying it woke (`device-quiet` with no `since`), its own events
-arriving, or a check of it answering, and a cloud Thread's machine once it answers. Nothing on the watcher polls for an
-owner that's back. A device whose link blips for less than the account's quiet threshold is never said quiet, so never
+arriving, or a check of it answering, and a cloud Thread's machine once it answers. Nothing on the watcher polls while an
+answer waits. A device whose link blips for less than the account's quiet threshold is never said quiet, so never
 said awake, and one whose agent waits for this very answer sends no events, so the gateway covers that case: it keeps a
 call for a device whose link just dropped until its next link and sends it there, and carries an answer already on its
-way as the link dropped to the next link too, since the device settles a repeat by its key. So an answer meets an
-unknown outcome only once the device has been away past that threshold, and the account then says when it woke; a
-watcher without that gateway would wait here until something else said the owner was back. Another device's events
+way as the link dropped to the next link too, since the device settles a repeat by its key. One it couldn't keep (past
+what it keeps for a device) it answers as unknown at once, and the try repeats it under its id, which the gateway then
+keeps for the next link. So an answer waits here only once its device has been away past that threshold, and the
+account then says when it woke; a watcher without that gateway would wait here until something else said the owner
+was back. A cloud Thread has no such word, and needs none: the gateway keeps a call whose machine dropped it, and
+queues a repeat of its id until the machine runs, waking it, so the answer's own repeats hand it over; its delivery
+brings the Thread's events, which send it once more to read the answer kept by its id. Another device's events
 say nothing of it: before, every followed Thread's event sent every held answer again, one gateway call each while
 their owner slept. A repeat joins the first run while the owner keeps it (`CarriedOperations`, ten minutes
 after it settles); the owner's own receipt answers one after that. Nothing is timed or capped beyond the repeats any
@@ -205,17 +209,21 @@ The host tells its windows which answers it's sending, and how each ended (`held
 a window reads the list with `mako:held-writes` as it starts and after a reconnect). Every window's card says
 "Sending your answer…" while its own call is out or its host has the answer, and takes no second click. A window
 whose own call stopped waiting (45 seconds) hears how the answer ended from its host: taken, read back; refused, said,
-and the card asks again; or gone with a host that stopped, said, and asked again. The card's Take back shows only
-while the answer waits for its owner (`waiting`), with no try on its way: a try out may still land, so one taken back
-then stays on its way until that try ends, and the same answer given again goes after it rather than joining the one
-taken back. One taken back after a try may have reached the owner ends `perhapsTaken`, and the window reads it back and
-says it may have been taken. An answer held for a Thread the account no longer lists here, one that moved to another
-device or a cloud Thread, and every one when this Mac signs in to another account is let go, and the card says why.
-A take-back the host can't answer (it's away) changes nothing; the window reads what's held again as it's back.
-Before, the card waited for the approval to leave the conversation, so a refusal, a host restart or an owner found
-off left it on "Sending…" with its buttons off until a reload. Before that, the answer failed as "check that your last
-action went through", and the person had to look and answer again once the link was back (`test:cloud-conversations`,
-`scripts/test-live-door.ts`, and the scorecard's `--write-while-down`).
+and the card asks again; or gone with a host that stopped, said, and asked again. The card's Take back shows in
+every window as soon as the host says the answer waits for its owner (`waiting`), with no try on its way, including the
+window that gave it while its own call is still out: that call then ends with the host's word on how the answer ended,
+so a take-back is never said as a failure. Before, that window showed Take back only once its call's 45 seconds were
+up, about 16 seconds after the others. A try out may still land, so one taken back then stays on its way until that try
+ends, and the same answer given again goes after it rather than joining the one taken back. If that try lands, the
+window where Take back was pressed says the answer was already sent, rather than the card going from sending to
+answered with nothing said. One taken back after a try may have reached the owner ends `perhapsTaken`, and the window
+reads it back and says it may have been taken. An answer held for a Thread the account no longer lists here, one that
+moved to another device or a cloud Thread, and every one when this Mac signs in to another account is let go, and the
+card says why. A take-back the host can't answer (it's away) changes nothing; the window reads what's held again as
+it's back. Before, the card waited for the approval to leave the conversation, so a refusal, a host restart or an
+owner found off left it on "Sending…" with its buttons off until a reload. Before that, the answer failed as "check
+that your last action went through", and the person had to look and answer again once the link was back
+(`test:cloud-conversations`, `scripts/test-live-door.ts`, and the scorecard's `--write-while-down`).
 
 ### Messages and steers whose answer was lost
 
@@ -227,8 +235,9 @@ Thread's save, a host started again, or the device the Thread moved to. Before i
 owner's host process, the `epoch` its live events carry (`LiveConversations.epoch`, drawn anew by each start of a
 host). Once the link is back it sends `mako:live-resend` with that epoch and the first call's arguments
 (`contracts/live-resend.ts`). Only that same process takes it. That process holds every message and steer it took, so
-it answers a repeat by its id as it answered the first, or refuses it before taking it and says why. Any other host
-answers `unproven`, unread. So does one too old to know the call, which fails it. Then the message ends as a lost
+it answers a repeat by its id as it answered the first, or refuses it before taking it and says why. A refusal of
+one it holds under that id (a workspace rewind under way refuses every message) says nothing of the first, so it's
+`unproven`. Any other host answers `unproven`, unread. So does one too old to know the call, which fails it. Then the message ends as a lost
 reply, as it did before, and the outbox follows it by its receipt. So a message or steer reaches its harness at most
 once, and a held one goes on its own unless its owner's host changed while it waited.
 
@@ -248,16 +257,29 @@ moved away from that process since, to another device or a cloud Thread, answers
 as itself to its new owner, which may lack the first's receipt. The check is made where every call is routed
 (`CloudConversations.route` with `here`), so a move between the epoch check and the routing can't slip through. A
 resend lost on its way is held again and goes once more under its one operation id at the next sign its owner may be
-back, which the gateway and the owner answer as they answered the first (`CarriedOperations`).
+back, which the gateway and the owner answer as they answered the first (`CarriedOperations`). One the gateway
+answers as unknown while its owner may already be back (a call it couldn't keep across the owner's relink) goes again
+once at once, since no later sign may come; still away, its owner refuses it unapplied, and it waits.
+
+A Thread's held writes go again in the order they were made: each waits for the try before it to end, so two messages
+from two windows, or an answer and a message, reach the owner as they were sent. A message made again while one with
+its id was dismissed but its resend still out goes after that resend, and through its owner's check by that id when
+the resend may have landed, so it's never taken twice.
 
 A held message shows in its outbox row as on its way once the link to its device is back, in place of "Mako won't
 send this again", and the host's word on how it ended reaches every window (`held-writes`): taken, or still unknown,
 the row reads its receipt at once; refused before it was taken, the row says it wasn't sent and Send now sends it
-again. Dismissing the row stops the host sending it again; its first try may still have reached the owner. One held
-for a Thread the account no longer lists here, one that moved, and every one when this Mac signs in to another account
-is let go; since its first try may have reached its owner, the row then reads its receipt as for one still unknown.
-While it waits, its device is watched as for a held answer. Before, the row said "won't send this again" while the host
-did send it, and a refusal after the window stopped waiting left the row checking for a receipt that never came
+again. Its row offers Remove only while the host waits for its device with no try on its way (`waiting`), and removing
+it then stops the host sending it again; its first try may still have reached the owner. While a try is on its way it
+may still land, so the row offers nothing until that try is answered or lost. The window that sent it may still wait
+for its own call while the host holds it (45 s on a desktop, 5 minutes on the web): removing it there goes through the
+host all the same, and the row reads Sending… until the host says how it ended, then reads its receipt, since the
+first try may have landed. One held for a Thread the account no longer lists here, one that moved, and every one when
+this Mac signs in to another account is let go; since its first try may have reached its owner, the row then reads its
+receipt as for one still unknown. While it waits, its device is watched as for a held answer. Before, the row said
+"won't send this again" while the host did send it, a refusal after the window stopped waiting left the row checking
+for a receipt that never came, Remove did nothing in the window still waiting for its call, and it showed while a
+resend was on its way, which could land after the row was gone
 (`test:cloud-conversations`, `scripts/test-durable-outbox.ts`).
 
 Direct messages and answers to a Fin also have request IDs. If the reply is lost, the Fin may have moved
