@@ -851,6 +851,109 @@ test("desktop tool images survive an old journal and an offline restart without 
   await assert.rejects(d.bridge.readLiveFile(id, imageReference(paths[0]!)))
 })
 
+/**
+ * A desktop that read an owner's tool image, with the owner then off and the account's list read again whole after it
+ * skipped a number: nothing the owner said changed, only this desktop's bookkeeping did.
+ */
+async function offlineAfterRepair(t: TestContext) {
+  const jpeg = await sharp({ create: { width: 64, height: 64, channels: 3, background: "#3c5a7d" } }).jpeg().toBuffer()
+  let path = ""
+  const d = await pair(t, 1, { publishOutputs: async (_, row, root, blocks) => {
+    const image = toolImage(root, jpeg)
+    blocks.push(image.entry)
+    path = image.path
+    const writer = new LiveJournal(join(root, "conversations"), row.conversation)
+    try { writer.commit({ ...listedSummary(row, "Studio", undefined), requests: [], base: null, permissions: [], blocks }) }
+    finally { writer.close() }
+  } })
+  const id = d.row.conversation
+  const expected = "data:image/jpeg;base64," + jpeg.toString("base64")
+  await d.filled()
+  assert.equal((await d.bridge.readLiveFile(id, path, "preview")).previewUrl, expected)
+  await d.offline()
+  /** The images the saved history page shows. */
+  const shown = async () => {
+    const page = await d.bridge.liveSnapshot(id)
+    return page?.base?.entries.flatMap(entry => entry.type === "tool" ? entry.attachments ?? [] : []).map(attachment => attachment.source)
+  }
+  const image = [{ kind: "file", path: imageReference(path) }]
+  assert.deepEqual(await shown(), image)
+  await repaired(t, d)
+  return { d, id, path, expected, shown, image }
+}
+
+/** Reads the account's list again whole, as after it skipped a number, and returns once the repair is over. */
+async function repaired(t: TestContext, d: Awaited<ReturnType<typeof pair>>) {
+  let over = false
+  t.after(followHostLog(line => {
+    if (line.scope === "peer-reading" && line.fields?.outcome === "reconnect") over = true
+  }))
+  d.notice({ gap: { after: d.state.seq, seq: ++d.state.seq, why: "skipped" } })
+  await t.waitFor(() => assert.ok(over))
+}
+
+test("an owner that's off still opens its saved tool image after the listing is repaired", async t => {
+  const { d, id, path, expected } = await offlineAfterRepair(t)
+  assert.equal((await d.bridge.readLiveFile(id, imageReference(path), "preview")).previewUrl, expected)
+})
+
+test("an owner that's off no longer opens its saved tool image once the listing says its conversation changed", async t => {
+  const { d, id, path } = await offlineAfterRepair(t)
+  // What the owner said changed (a later turn, as the account lists it) can rule out the file it answered before.
+  const later = new Date().toISOString()
+  d.change({ type: "sessions-listed", sessions: [{ ...d.row, activityAt: later, changedAt: later }] })
+  await t.waitFor(() => assert.rejects(d.bridge.readLiveFile(id, imageReference(path), "preview"), /isn’t saved here/))
+})
+
+test("an owner that's off still shows its saved tool images on older history pages after the listing is repaired", async t => {
+  const jpeg = await sharp({ create: { width: 64, height: 64, channels: 3, background: "#7d3c5a" } }).jpeg().toBuffer()
+  const paths: string[] = []
+  const d = await pair(t, 1, { harness: "claude", publishOutputs: async (_, row, root, blocks, snapshot) => {
+    blocks.length = 0
+    const entries: LiveSnapshot["blocks"] = []
+    for (let i = 0; i < 583; i++) {
+      if (i >= 370 && i < 373) {
+        const bytes = Buffer.concat([jpeg], 4000 + i)
+        const { entry, attachment, path } = toolImage(root, bytes)
+        paths.push(path)
+        blocks.push(entry)
+        entries.push({ ...entry, attachments: [{ ...attachment, source: { kind: "inline", data: bytes.toString("base64") } }] })
+      } else {
+        const event = { type: "event" as const, id: String(i), label: "Step " + i }
+        entries.push(event)
+        blocks.push(event)
+      }
+    }
+    snapshot.baseCoveredBlocks = blocks.length
+    snapshot.baseLiveStart = 0
+    snapshot.base = mergedBase({ ref: { harness: "claude", nativeId: "session", path: "fixture" },
+      start: 0, total: entries.length, hasEarlier: false, entries }, blocks, blocks.length, 0).base
+    const writer = new LiveJournal(join(root, "conversations"), row.conversation)
+    try { writer.commit(snapshot) } finally { writer.close() }
+  } })
+  const id = d.row.conversation
+  /** Every page of the history, newest first then each older one, as a window scrolls back through it. */
+  const read = async () => {
+    const first = await readHistoryParts<LiveSnapshot>({ kind: "snapshot" }, part => d.bridge.liveRead(id, part))
+    assert.ok(first.history)
+    const all = [...first.base?.entries ?? []]
+    for (let before = first.history.before; before;) {
+      const page = await readHistoryParts<LiveHistoryPage>({ kind: "earlier", token: first.history.token, before }, part => d.bridge.liveRead(id, part))
+      all.unshift(...page.base?.entries ?? [])
+      before = page.history.before
+    }
+    return turnMedia(all, "claude").map(item => item.path)
+  }
+  await read()
+  await d.filled(10)
+  for (const path of paths) assert.equal((await d.bridge.readLiveFile(id, path, "preview")).generatedSha256, assetDigest(path))
+  await d.offline()
+  assert.deepEqual(await read(), paths.map(imageReference))
+  // Once the repair is over, the pages must still show the images they showed.
+  await repaired(t, d)
+  assert.deepEqual(await read(), paths.map(imageReference))
+})
+
 test("a desktop sees journal images inside a refreshed native history and its offline pages", async t => {
   const jpeg = await sharp({ create: { width: 480, height: 300, channels: 3, background: "#326678" } }).jpeg().toBuffer()
   const paths: string[] = []

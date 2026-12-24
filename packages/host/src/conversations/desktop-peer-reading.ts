@@ -267,7 +267,7 @@ export class DesktopPeerReading {
   }
 
   #effective(row: PeerReadingRow) {
-    return this.#gap ? { ...row, revision: row.revision + this.#gap } : row
+    return this.#gap ? { ...row, repair: (row.repair ?? "") + this.#gap } : row
   }
 
   /** Only a history answer can supersede another window's refusal. Share the counter across
@@ -295,7 +295,7 @@ export class DesktopPeerReading {
     this.#window.diagnostics.transition("gap")
     if (id) {
       const held = this.#rows.get(id)
-      if (held) this.#publish({ ...held, revision: crypto.randomUUID() })
+      if (held) this.#publish({ ...held, repair: crypto.randomUUID() })
     } else {
       this.#repair = true
       this.#pending.clear()
