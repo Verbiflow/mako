@@ -210,6 +210,8 @@ type Device = {
   /** Stops waiting to hear the gateway again: a lookup that couldn't be made, as the network was down, waits for it. */
   relink?: () => void
   failures: number
+  /** Each young end of its direct connection, so the gateway heard after one counts for that one however late it comes. */
+  drops: number
   routed: Map<string, Routed>
   closed: boolean
   /**
@@ -302,14 +304,17 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
    * gateway is heard on a connection that was open (`heard`), so the route failed on its own and backs off. Not heard is
    * a cut or a stall of the network both go over, which says nothing of the route: it's tried again at the step it was
    * on. Asked before the followers move, so a connection they open on the gateway doesn't answer for the old ones.
+   * Heard after its step ran out and the route was tried again, as on a slow link, it still counts, for the next step;
+   * only another young end since leaves it to that one's verdict.
    */
   const judge = (device: Device) => {
+    const drop = ++device.drops
     const judged = device.state
     const from = now()
     void gateway.heard?.(DIRECT_PROBE_MS).then((heard) => {
-      if (!heard || device.state !== judged || device.pending || device.session) return
+      if (!heard || device.drops !== drop || device.closed || closed) return
       device.failures += 1
-      retry(device, "unreachable", from)
+      if (device.state === judged && !device.pending && !device.session) retry(device, "unreachable", from)
     })
   }
 
@@ -501,7 +506,7 @@ export function directRoutedSession(gateway: ClientSessionOverSockets, options: 
   const deviceOf = (runtimeId: string, removed = false): Device => {
     let device = devices.get(runtimeId)
     if (device) return device
-    device = { runtimeId, state: { via: "gateway", why: "asking", failures: 0 }, timer: undefined, failures: 0, routed: new Map(), closed: false, media: { asked: false, open: 0 } }
+    device = { runtimeId, state: { via: "gateway", why: "asking", failures: 0 }, timer: undefined, failures: 0, drops: 0, routed: new Map(), closed: false, media: { asked: false, open: 0 } }
     devices.set(runtimeId, device)
     if (!removed) void reach(device)
     return device

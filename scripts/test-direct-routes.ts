@@ -37,7 +37,7 @@ import { ConnectionKeysSchema, ConnectionTokenError, verifyConnectionToken } fro
 import { DIRECT_LIVE_FORM, DIRECT_SEQ_BASE, directRoutedSession, type DirectRoute, type DirectRoutes } from "@mako/protocol/direct-routes"
 import { LINGER_MS, StreamCursor, readStreamNotice, streamNoticeText } from "@mako/protocol/live-tail"
 import { certificateFingerprint } from "@mako/host/transport/direct-cert"
-import { DIRECT_TAIL_CHARS, DirectWatchers, type DirectReader } from "@mako/host/transport/direct-server"
+import { DIRECT_TAIL_BYTES, DirectWatchers, type DirectReader } from "@mako/host/transport/direct-server"
 import { KEPT_UPDATES, KeptUpdates } from "@mako/host/transport/kept-updates"
 import { directTailAnswer } from "@mako/host/usage/cloud-account-methods"
 import { DIRECT_TAILNET_PORT, DirectRoutesHost, REMOVED_HELD_MS, localNetworkAddresses, serveHolder, tailnetName, type TailscaleRun } from "@mako/host/transport/direct-network"
@@ -480,16 +480,22 @@ test("a device logs each direct watcher joining, with its place and what it was 
   assert.deepEqual(said, ["opened", "joined new 0 0 1", "left 0", "joined resumed " + (head.event.seq + 1) + " 1 1", "left 0", "closed", "opened", "joined reread " + (head.event.seq + 2) + " 0 1"])
 })
 
-test("a direct tail too large for one gateway message is read again instead", () => {
+test("a direct tail too large for one gateway message is read again instead, by its bytes as they go", () => {
   const { watchers, live } = fedWatchers()
-  const [head] = watchers.watch("c", "mac", 0)
-  assert.ok(head?.type === "event")
-  // A kept update may be 768 KiB, and its quotes are escaped twice on the way: 300,000 of them weigh 1.2 MB there.
-  live("c", `{"quoted":"${"\"".repeat(300_000)}"}`)
-  assert.equal(watchers.tail("c", head.event.seq, DIRECT_LIVE_FORM), undefined, "over the bound: read again")
-  live("c", "small")
-  assert.deepEqual(watchers.tail("c", head.event.seq + 1, DIRECT_LIVE_FORM), { head: head.event.seq + 2, lines: ["small"] }, "under it: told")
-  assert.ok(JSON.stringify(JSON.stringify({ head: 0, lines: ["x".repeat(DIRECT_TAIL_CHARS)] })).length > DIRECT_TAIL_CHARS)
+  const told = (line: string) => {
+    const conversation = randomUUID()
+    const [head] = watchers.watch(conversation, "mac", 0)
+    assert.ok(head?.type === "event")
+    live(conversation, line)
+    return watchers.tail(conversation, head.event.seq, DIRECT_LIVE_FORM)
+  }
+  // Its quotes are escaped twice on the way, in the call's answer and the frame around it: 200,000 of them weigh 400 KB
+  // escaped once, and 800 KB there.
+  assert.equal(told(`{"quoted":"${"\"".repeat(200_000)}"}`), undefined, "over the bound as escaped twice: read again")
+  // A character outside ASCII is one unit and three bytes: 300,000 of them weigh 900 KB.
+  assert.equal(told(`{"text":"${"中".repeat(300_000)}"}`), undefined, "over the bound in bytes: read again")
+  assert.deepEqual(told("small")?.lines, ["small"], "under it: told")
+  assert.ok(400_000 < DIRECT_TAIL_BYTES && DIRECT_TAIL_BYTES < 800_000)
   watchers.close()
 })
 
@@ -588,6 +594,39 @@ for (const gatewayAnswers of [false, true]) test(`a direct connection that ends 
   routed.close()
 })
 
+test("a direct connection that ends young is the route's failure when the gateway is heard only after its retry was made", bounded, async () => {
+  const gateway = standInGateway(() => host.routes())
+  const sockets: WebSocket[] = []
+  let answered = 0
+  // A slow link: the gateway's answer comes after the first step's wait has run out and the route was tried again.
+  const routed = directRoutedSession({ ...gateway.session, heard: async () => {
+    await new Promise((resolve) => setTimeout(resolve, 400))
+    answered += 1
+    return true
+  } }, {
+    learn: async () => host.routes(),
+    usable: (route) => route.cert !== undefined,
+    open: (route) => {
+      const socket = connect(route, clientsPath, token(phone))
+      sockets.push(socket)
+      return socket
+    },
+    session: { credential: { token: async () => token(phone), renewInMs: () => 60_000 } },
+    retryMs: [100, 20_000],
+  })
+  await routed.call({ v: PROTOCOL_VERSION, id: randomUUID(), op: "host.boot", target: { kind: "runtime", runtimeId }, correlationId: randomUUID(), actor: { kind: "client", client: "desktop", deviceId: phone }, attempt: 1, input: Payload.encoded("{\"args\":[]}") })
+  for (let cut = 1; cut <= 3; cut++) {
+    await until(() => routed.routeOf(runtimeId)?.via === "direct" && answered === cut - 1, `the direct route taken, and the last cut judged, before cut ${cut}`)
+    for (const socket of sockets.splice(0)) socket.terminate()
+    await until(() => routed.routeOf(runtimeId)?.via === "gateway", `on the gateway after cut ${cut}`)
+  }
+  const route = routed.routeOf(runtimeId)
+  assert.ok(route?.via === "gateway")
+  assert.equal(route.failures, 2, "the two judged late, counted")
+  assert.ok(route.retryAt! - Date.now() > 10_000, "and the route backs off rather than being tried every step")
+  routed.close()
+})
+
 for (const gatewayAnswers of [false, true]) test(`a lookup of a device's routes that couldn't be made, not one of a device that has none, ${gatewayAnswers ? "counts against the route where the gateway answers, and backs off" : "waits, with nothing scheduled or counted while the gateway isn't heard, and asks again when it is"}`, bounded, async () => {
   const gateway = standInGateway(() => host.routes())
   let lookups = 0
@@ -638,7 +677,7 @@ for (const gatewayAnswers of [false, true]) test(`a lookup of a device's routes 
     assert.equal(asked.length, 1, "the gateway asked once whether it's alive")
     // The network comes back: the gateway is heard, and the routes are asked for at once.
     down = false
-    for (const heard of [...listeners]) heard()
+    for (const heard of listeners) heard()
     await until(() => routed.routeOf(runtimeId)?.via === "direct", "the routes asked for again and the direct one taken")
     assert.equal(lookups, 2)
     assert.equal(listeners.size, 0)

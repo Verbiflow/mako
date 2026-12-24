@@ -38,7 +38,7 @@ import { LINGER_MS, streamNoticeText } from "@mako/protocol/live-tail"
 import type { DirectTail } from "../contracts/direct-routes.js"
 import { operationFields, replyFields } from "../contracts/gateway-host-calls.js"
 import { OperationLog } from "./operation-log.js"
-import { writtenFor, type LiveLines } from "./gateway.js"
+import { fitsBytes, writtenFor, type LiveLines } from "./gateway.js"
 import type { KeptUpdates } from "./kept-updates.js"
 import { TunnelMux, type TunnelOpener, type TunnelReadings } from "./port-tunnel.js"
 
@@ -492,10 +492,11 @@ export type DirectSource = Pick<KeptUpdates, "head" | "since"> & {
 const NO_SOURCE: DirectSource = { head: () => 0, since: (_conversation, after) => (after === 0 ? [] : undefined), unwatched: () => {} }
 
 /**
- * The most a direct tail answer carries, as encoded: below the 1 MiB a gateway message may carry, as a snapshot's chunk
- * (`SNAPSHOT_CHUNK_CHARS`) is. A tail that would weigh more is read again instead: one kept update can be 768 KiB.
+ * The most a direct tail answer carries, in UTF-8 bytes as encoded: a quarter below the 1 MiB a gateway message may
+ * carry, which leaves the reply's envelope room. A tail that would weigh more is read again instead: one kept update
+ * can be 768 KiB.
  */
-export const DIRECT_TAIL_CHARS = 512 * 1024
+export const DIRECT_TAIL_BYTES = 768 * 1024
 
 /** An update's number on its runtime, its trace, and the forms it has besides whole. */
 type LiveForms = LiveLines & { n: number; correlationId?: string }
@@ -580,7 +581,7 @@ export class DirectWatchers<W> implements DirectSink {
     if (!updates) return undefined
     const tail = { head: updates.length ? DIRECT_SEQ_BASE + updates.at(-1)!.n : after, lines: updates.map((update) => update.line) }
     // Its lines are escaped again in the call's answer, and that again in the frame around it.
-    return JSON.stringify(JSON.stringify(tail)).length > DIRECT_TAIL_CHARS ? undefined : tail
+    return fitsBytes(JSON.stringify(JSON.stringify(tail)), DIRECT_TAIL_BYTES) ? tail : undefined
   }
 
   unwatch(conversation: string, watcher: W): void {

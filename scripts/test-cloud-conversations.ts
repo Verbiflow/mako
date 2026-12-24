@@ -1108,6 +1108,7 @@ for (const [said, answer] of [
   ["reads it again once where the device's direct route kept nothing so far back", "gone"],
   ["reads it again once where the device is a build from before the call", "older"],
   ["reads it again once where the device doesn't answer in time", "silent"],
+  ["relays nothing of the answer where the conversation went while it was asked", "forgotten"],
 ] as const) test(`a follower that drops from a device's direct route to the gateway, which numbers the stream its own way, ${said}`, async () => {
   const machine = await cloudMachine({ sockets: { heartbeatMs: 25_000 } }, {})
   const studio = "3b7e1d9a-6c2f-4a8e-9d1b-5f0e4c3a2b18"
@@ -1115,6 +1116,8 @@ for (const [said, answer] of [
   const stream = sessionStream(`d-${studio}`, conversation)
   // SAFETY: a batch as the Studio's live driver sends it, filled only as far as the router and summary read it.
   const line = (revision: number) => runtimeEventLine("event", encodeRuntimeEvent({ type: "live-batch", batch: { id: conversation, revision, epoch: "e-1", updates: [], sessionChanges: { status: "running" } } } as never)).slice(0, -1)
+  // What the agent did on the Studio's screen, which has no revision: only when it was says which came first.
+  const acted = (updatedAt: number) => runtimeEventLine("event", encodeRuntimeEvent({ type: "control-activity", activity: { conversationId: conversation, kind: "browser", operation: "click", target: "Save", status: "running", updatedAt } })).slice(0, -1)
   // The Studio's direct route numbers the stream from its own base: a follower that heard up to `place` there.
   const opened = DIRECT_SEQ_BASE + 1_000
   const place = opened + 1
@@ -1127,14 +1130,23 @@ for (const [said, answer] of [
       asked.push(args)
       if (answer === "older") throw new Error("Unknown Mako host method")
       if (answer === "silent") return new Promise<string>(() => {})
-      return JSON.stringify(answer === "gone" ? null : { head: place + 2, lines: [line(3), line(4)] })
+      if (answer === "forgotten") {
+        // Unlisted while the Studio answers: no longer followed here, so nothing of the answer goes to a window.
+        for (const listener of listeners) listener({ seq: 2, event: { type: "sessions-unlisted", sessions: [row.session] } })
+        await until("the conversation gone", () => !router.summaries().some((summary) => summary.session.id === conversation))
+      }
+      return JSON.stringify(answer === "gone" ? null : { head: place + 4, lines: [line(3), acted(1), line(4), acted(2)] })
     },
   })
   after(() => studioRuntime.close())
   const row: ListedSession = { session: randomUUIDFor(conversation), thread: "2c8f4e1a-9b3d-4f7e-a6c5-8d1e0b2f3a49", conversation, harness: "claude", title: "Tidy the routes", state: "working", folder: CLONE, createdAt: "2026-10-24T20:00:00.000Z", activityAt: "2026-10-24T20:00:00.000Z", generation: 1, runsOn: { kind: "device", deviceId: studio }, listedAt: "2026-10-24T20:00:01.000Z" }
   machine.account.sessionListings = async () => ({ sessions: [row], seq: 1 })
   machine.account.devices = async () => ({ devices: [{ id: studio, name: "Studio" }], current: (await machine.account.deviceId())! })
-  machine.account.onThreadListings = () => () => {}
+  const listeners = new Set<(heard: AccountListHeard | "account-changed") => void>()
+  machine.account.onThreadListings = (listener) => {
+    listeners.add(listener)
+    return () => listeners.delete(listener)
+  }
   // Its first subscription is the Studio's direct route: opened at its head, one batch, and then the route's lost.
   const gatewaySession = machine.account.session
   let direct = true
@@ -1162,12 +1174,24 @@ for (const [said, answer] of [
     decodeRuntimeEvent<Extract<HostEvent, { type: "live-stream-gap" }>>(event.payload).id === conversation).length
   // On the gateway now, which watches the conversation before it says it can't resume from a number of the direct route.
   await until("the Studio told it's watched through the gateway", () => watched.at(-1)?.includes(conversation) === true)
-  // The gateway relays the last batch the direct route sent too, as a batch both routes carried while it moved.
-  studioRuntime.live(conversation, Payload.encoded(line(4)), { n: 1 })
-  studioRuntime.live(conversation, Payload.encoded(line(5)), { n: 2 })
+  if (answer === "forgotten") {
+    await until("the Studio asked", () => asked.length === 1)
+    await until("the conversation gone", () => !router.summaries().some((summary) => summary.session.id === conversation))
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    assert.deepEqual(revisions(), [2], "nothing of the answer relayed")
+    assert.equal(rereads(), 0, "nor is it read again")
+    return
+  }
+  // The gateway relays what the direct route sent last too, as both routes carried it while it moved.
+  studioRuntime.live(conversation, Payload.encoded(acted(1)), { n: 1 })
+  studioRuntime.live(conversation, Payload.encoded(line(4)), { n: 2 })
+  studioRuntime.live(conversation, Payload.encoded(line(5)), { n: 3 })
   await until("the gateway's next batch relayed", () => revisions().includes(5), DIRECT_TAIL_MS + 3_000)
+  const activities = events.filter((event) => event.type === "control-activity")
+    .map((event) => decodeRuntimeEvent<Extract<HostEvent, { type: "control-activity" }>>(event.payload).activity.updatedAt)
   if (answer === "tail") {
     assert.deepEqual(revisions(), [2, 3, 4, 5], "what went by while it moved, then the gateway's, each once and in order")
+    assert.deepEqual(activities, [1, 2], "what the agent did, never going back to what it did before")
     assert.equal(rereads(), 0, "no window reads it again")
   } else {
     assert.deepEqual(revisions(), [2, 4, 5], "nothing invented in between")
@@ -1178,7 +1202,7 @@ for (const [said, answer] of [
   const subscribed = placed.length
   machine.network!.cut()
   await until("followed again", () => placed.length > subscribed)
-  assert.equal(placed.at(-1)?.direct, answer === "tail" ? place + 2 : place, "its direct place")
+  assert.equal(placed.at(-1)?.direct, answer === "tail" ? place + 4 : place, "its direct place")
 })
 
 test("a device's routes asked for through the gateway are none only where its build refuses the call", async () => {

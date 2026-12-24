@@ -2529,6 +2529,27 @@ describe("client frames", () => {
       session.close()
     }
   })
+  test("asking whether the gateway is heard counts only the connections open when it asked, not one opened since", async () => {
+    const pairs = []
+    const session = clientSessionOverSockets(() => {
+      const pair = socketPair()
+      pairs.push(pair)
+      return pair[0]
+    })
+    try {
+      void session.call({ ...operation, id: crypto.randomUUID(), input: Payload.of({}) })
+      await new Promise((resolve) => setImmediate(resolve))
+      const answered = session.heard(100)
+      // Another Thread's connection, opened after the ask, answers; the one asked stays silent.
+      void session.call({ ...operation, id: crypto.randomUUID(), target: { kind: "thread", threadId: "th-2" }, input: Payload.of({}) })
+      await new Promise((resolve) => setImmediate(resolve))
+      assert.equal(pairs.length, 2)
+      pairs[1][1].send(PONG)
+      assert.equal(await answered, false, "a connection opened since says nothing of the ones that were")
+    } finally {
+      session.close()
+    }
+  })
   test("a wait to hear the gateway again is told of anything that comes on a connection, a later one included, until it stops", async () => {
     const [near, far] = socketPair()
     const session = clientSessionOverSockets(() => near)
