@@ -199,8 +199,9 @@ try {
   } finally {
     writeFileSync(retained.source.path, held)
   }
-  const elsewhere = join(scratch, "elsewhere", basename(retained.source.path))
-  mkdirSync(join(scratch, "elsewhere"))
+  // Named as a retained file is, in another profile's folder.
+  const elsewhere = join(scratch, "elsewhere", "conversations", "assets", basename(retained.source.path))
+  mkdirSync(join(scratch, "elsewhere", "conversations", "assets"), { recursive: true })
   copyFileSync(retained.source.path, elsewhere)
   const moved = { ...merged.base!, entries: merged.base!.entries.map((entry) => entry.type === "tool" && entry.id === "call_img"
     ? { ...entry, attachments: entry.attachments!.map((attachment) => ({ ...attachment, source: { kind: "file" as const, path: elsewhere } })) } : entry) }
@@ -210,7 +211,7 @@ try {
   console.log("PASS: a mismatched file or one the block doesn't hold fails closed")
 
   // A journal moved or restored without its retained files: the record's inline copy stays, here and for every reader.
-  const gone = join(scratch, "gone", basename(retained.source.path))
+  const gone = join(scratch, "gone", "conversations", "assets", basename(retained.source.path))
   const lost = blocks.map((entry) => entry.type === "tool" && entry.id === "call_img"
     ? { ...entry, attachments: [{ ...retained, source: { kind: "file" as const, path: gone } }] } : entry)
   assert.deepEqual(image(mergedBase(page(), lost, covered, 0).base.entries), shown(inline), "a retained file that isn't here leaves the record's copy")
