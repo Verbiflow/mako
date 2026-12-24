@@ -76,13 +76,13 @@ async function during<Value>(step: MachineRestoreStep, work: () => Value | Promi
   }
 }
 
-const STEP_WORDS: Record<MachineRestoreStep, string> = {
+const STEP_WORDS = {
   save: "reading the save",
   fin: "reading the saved Fin",
   checkout: "laying down its checkout",
   sessions: "opening its sessions",
   continue: "continuing its cut turn",
-}
+} as const satisfies Record<MachineRestoreStep, string>
 
 /** A restore's failure with the step it failed in (`MachineRestoreFailure.step`), which the machine's runtime says. */
 export class RestoreStepError extends Error {
