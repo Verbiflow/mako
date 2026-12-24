@@ -6,7 +6,6 @@ import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import { existsSync } from "node:fs"
 import { cp, mkdir, rm, symlink } from "node:fs/promises"
-import { homedir } from "node:os"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
@@ -17,12 +16,16 @@ import { devinCheckpoint, devinFork } from "@mako/host/harnesses/devin/fork"
 import { environmentForExecutable } from "@mako/host/base/executable"
 import { rpcPeer, sandboxed, stop } from "./harness-sandbox.js"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
+import { requireRealModels } from "./lib/real-models.mjs"
+import { personSignInFile } from "./scratch-harness-home.ts"
+
+requireRealModels("Devin fork", "no prompt, but starts sessions on the person's Devin account")
 
 const nativeStores = new NativeStores(false)
 const devinAcpSource = createDevinAcpSource(nativeStores)
 
 const executable = devinExecutable()
-const signedIn = join(homedir(), ".local/share/devin/credentials.toml")
+const signedIn = personSignInFile(".local/share/devin/credentials.toml")
 if (!executable || !existsSync(signedIn)) {
   console.log(`devin fork: Devin is ${executable ? "not signed in" : "not installed"}; skipped`)
   process.exit(0)

@@ -25,6 +25,7 @@ import type * as ProfileCache from "@mako/host/harnesses/provider-profile-cache"
 import type * as Providers from "@mako/host/harnesses/harness-host"
 import { DiscoveryProcesses } from "@mako/host/harnesses/discovery-process"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
+import { assertRealModels } from "./lib/real-models.mjs"
 
 const nativeStores = new NativeStores(false)
 
@@ -438,6 +439,7 @@ function assertLiveProfile(profile: HarnessProfile): void {
 
 assertFixtureProfiles()
 if (process.argv.includes("--live")) {
+  assertRealModels("check-harness-models --live", "model discovery on each harness, signed in as the person")
   // Native SDK children execute JavaScript directly; tsx's import remapping
   // does not apply to their separate processes. Use the built host for live checks.
   const built = (path: string) => new URL(`../packages/host/dist/harnesses/${path}`, import.meta.url).href

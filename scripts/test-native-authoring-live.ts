@@ -38,6 +38,7 @@ import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { codexBinary } from "./harness-binaries.ts"
 import { authoringWorld, type AuthoringWorld } from "./native-authoring-world.ts"
 import { enterScratchHome } from "./scratch-harness-home.ts"
+import { realModelsFor } from "./lib/real-models.mjs"
 
 /**
  * What Mako writes, read back by the harness itself, in scratch homes with
@@ -379,6 +380,7 @@ async function cursorTurn(host: ProfileHost, cwd: string, model: string | undefi
 }
 
 async function cursor(): Promise<string> {
+  if (!realModelsFor("Cursor authoring", "a turn to Cursor's model, signed in as the person")) return "Cursor: skipped"
   const root = await realpath(await mkdtemp(join(tmpdir(), "mako-authoring-cursor-live-")))
   // From here on this process, and the host it starts, run as the scratch home: the last leg, so no other leg moves.
   const { env, dispose } = enterScratchHome(root)

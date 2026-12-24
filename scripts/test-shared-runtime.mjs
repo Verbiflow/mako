@@ -11,6 +11,10 @@ import { runtimeLocation } from "@mako/host/transport/service"
 import { runtimeInfo, invokeRuntime } from "@mako/host/transport/connection"
 import { manualDevUpdates } from "../electron/dev-updates.mjs"
 import { spawnHost } from "./lib/host-launch.mjs"
+import { requireRealModels } from "./lib/real-models.mjs"
+
+// Its transport check starts no provider; the rest runs a Devin turn signed in as the person.
+if (!process.argv.includes("--transport-only")) requireRealModels("shared runtime", "a turn to the person's Devin account (--transport-only sends nothing)")
 
 const root = await mkdtemp(join(tmpdir(), "mako-shared-runtime-"))
 const dataRoot = join(root, "host-data")

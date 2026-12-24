@@ -20,6 +20,9 @@ import { dirname, join, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { requireRealModels } from "./lib/real-models.mjs"
+
+requireRealModels("provider e2e", "prompts to the named harness, signed in as the person")
 
 const nativeStores = new NativeStores(false)
 

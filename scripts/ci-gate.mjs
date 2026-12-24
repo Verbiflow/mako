@@ -672,7 +672,8 @@ export const STEPS = [
   [7, "tsx scripts/test-cursor-sdk.ts"],
   [1, "tsx scripts/test-cursor-seed-readback.ts"],
   [1, "tsx scripts/test-daemon-vintage.ts"],
-  [1, "tsx scripts/test-devin-fork.ts"],
+  // Devin's fork runs on the person's Devin account: skipped here, as it always was on a runner with no Devin.
+  [1, "tsx scripts/test-devin-fork.ts --if-real-models"],
   [1, "tsx scripts/test-devin-permissions.ts"],
   [1, "tsx scripts/test-devin-resume.ts"],
   [1, "tsx scripts/test-devin-session-mcp.ts"],

@@ -12,6 +12,10 @@ import {
 import { createHarnessHost, detachedHarnessContext } from "@mako/host/harnesses/harness-host"
 import { acpReadable, acpWritable } from "@mako/host/harnesses/acp-stream"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
+import { requireRealModels } from "./lib/real-models.mjs"
+
+// Each ACP harness starts in the person's own home and is asked how it signs in.
+requireRealModels("ACP sign-in probe", "sign-in requests to each harness, as the person")
 
 const nativeStores = new NativeStores(false)
 

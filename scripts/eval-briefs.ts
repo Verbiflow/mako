@@ -23,6 +23,9 @@ import { notesForBrief, personLines, sharedBlock, siblingLines, withSharedNotes,
 import { errorMessage } from "@mako/host/base/error-message"
 import { mapLimit } from "@mako/protocol/map-limit"
 import { z } from "zod"
+import { requireRealModels } from "./lib/real-models.mjs"
+
+requireRealModels("eval:briefs", "real turns to Claude on this computer's sign-in")
 
 const run = promisify(execFile)
 const args = process.argv.slice(2)

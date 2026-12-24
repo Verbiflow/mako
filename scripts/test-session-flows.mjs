@@ -47,6 +47,9 @@ import { CONTINUATIONS, SWITCHED } from "./session-flows-continuations.mjs"
 import { NativeStores } from "@mako/sessions/read-only-sqlite"
 import { REVIEW_FENCE, makoReviewReport } from "@mako/sessions/review"
 import { testScratch } from "./lib/test-scratch.mjs"
+import { requireRealModels } from "./lib/real-models.mjs"
+
+requireRealModels("session flows", "prompts on each named harness, signed in as the person")
 
 const nativeStores = new NativeStores(false)
 
