@@ -82,8 +82,15 @@ export function wantPromptIndex(id: string): void {
         indexes.set((state) => ({ held: { ...state.held, [id]: { refused: window.epoch } } }))
       else {
         failedAt.set(id, Date.now())
-        // Refused while the host couldn't confirm the conversation: asked again once it says it can.
-        if (error instanceof Error && unrepairedRead(error.message)) whenReadAgain(id, askedAt, () => askWhenHeld(id))
+        // Refused while the host couldn't confirm the conversation: asked again once it says it can. One ask a
+        // conversation: a later refusal (the next demand, 5 s on) replaces the one before.
+        if (error instanceof Error && unrepairedRead(error.message)) {
+          reasking.get(id)?.()
+          reasking.set(id, whenReadAgain(id, askedAt, () => {
+            reasking.delete(id)
+            askWhenHeld(id)
+          }))
+        }
       }
     } finally {
       release()
@@ -93,14 +100,23 @@ export function wantPromptIndex(id: string): void {
   reading.set(id, work)
 }
 
-/** Conversations whose index was refused during a repair, to be read again once this window holds a view of them. */
+/** Conversations whose index was refused during a repair, each with how to stop waiting for the host to say it can. */
+const reasking = new Map<string, () => void>()
+/** Those the host said it can read, waiting for this window to hold a view of them again. */
 const askAgain = new Set<string>()
 let stopAsking: (() => void) | undefined
+
+/** How many conversations wait to have their index asked for again, and whether the window's store is watched for one. */
+export function promptIndexWaits() {
+  return { reasking: reasking.size, askAgain: askAgain.size, watching: stopAsking !== undefined }
+}
 
 /**
  * Reads conversation `id`'s index again as soon as this window holds a view of it. The host says it can be read as the
  * same listing has the window read its view again, so at that moment there's often no view to read the index against;
- * nothing else asks once it lands, since the window's start is where it was.
+ * nothing else asks once it lands, since the window's start is where it was. It waits only while that view is read
+ * again: one the window let go of asks when it's opened again, as its start moves, and one whose whole history it holds
+ * has no index to read.
  */
 function askWhenHeld(id: string): void {
   failedAt.delete(id)
@@ -113,8 +129,9 @@ function askHeld(): void {
   const { conversations } = acpStore.get()
   for (const id of askAgain) {
     const held = conversations[id]
-    if (!held || windowOf(held)) askAgain.delete(id)
-    if (held && windowOf(held)) wantPromptIndex(id)
+    if (held?.kind === "live" && !held.hydrated && held.history?.before) continue
+    askAgain.delete(id)
+    if (windowOf(held)) wantPromptIndex(id)
   }
   if (askAgain.size) return
   stopAsking?.()
