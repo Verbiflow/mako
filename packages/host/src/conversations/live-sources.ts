@@ -1045,7 +1045,15 @@ export class LiveSources {
         // What the history said before keeps its objects, so the journal writes, the weights measure and the views
         // hold only the turns it gained, and nothing below compares it whole on one stretch of the loop.
         const refreshed = merged && (base ? { ...merged.base, entries: await sharedEntries(base.entries, merged.base.entries) } : merged.base)
-        const current = () => this.access.resident(id) === resident && resident.snapshot === before &&
+        // What the merge read is still what the conversation holds: every block (one added meanwhile could be what the
+        // record went on with), the page, its bindings and the turns cut off. Only that: a turn's request moves just
+        // after its session settles, as its merge reads the record (its run named, its checkpoint saved), and a fence
+        // on the whole snapshot threw nearly every turn's merge away. A completion or a recovery is of the very
+        // requests it read, so it holds them all.
+        const current = () => this.access.resident(id) === resident &&
+          (resident.snapshot === before || (!completing && resident.snapshot.base === before.base &&
+            resident.snapshot.baseSource === before.baseSource && resident.snapshot.control?.bindings === before.control?.bindings &&
+            resident.snapshot.blocks.length === before.blocks.length && sameMergeInputs(before, resident.snapshot, before.blocks.length))) &&
           resident.generation === generation && (completing || (!resident.opening && !resident.transferring)) && !this.access.admission.closed
         if (refreshed && current() &&
             ((before.baseCoveredBlocks ?? 0) !== covered || before.baseSupplied !== baseSupplied || !base || !samePage(base, refreshed))) {
@@ -1053,7 +1061,7 @@ export class LiveSources {
           // it adds (`holdBase`); the same history, moved or decoded by
           // another build, is still the one it holds.
           const sameHistory = base !== null && (before.baseCoveredBlocks ?? 0) === covered && sameEntries(base.entries, refreshed.entries)
-          const next = { ...before, base: refreshed, baseCoveredBlocks: covered, baseLiveStart, baseSupplied, baseSource: sameHistory ? before.baseSource : undefined }
+          const next = { ...resident.snapshot, base: refreshed, baseCoveredBlocks: covered, baseLiveStart, baseSupplied, baseSource: sameHistory ? before.baseSource : undefined }
           // An idle read no longer stages the history. A changed record can be the first work that needs
           // a copy, so give it the same sliced write as a turn and check ownership again after yielding.
           if (before.baseSource && storedBase(next)) {
@@ -1374,12 +1382,12 @@ function isFork(snapshot: LiveSnapshot): boolean {
 
 /**
  * Whether `now` merges with a history read from its session as `before` did:
- * the same blocks covered, each the same entry or its paged copy, the same
- * live start and the same turns cut off.
+ * the same blocks covered (the base's, or the `covered` its record now does),
+ * each the same entry or its paged copy, the same live start and the same
+ * turns cut off.
  */
-function sameMergeInputs(before: LiveSnapshot, now: LiveSnapshot): boolean {
-  const covered = before.baseCoveredBlocks ?? 0
-  if ((now.baseCoveredBlocks ?? 0) !== covered || now.baseLiveStart !== before.baseLiveStart || now.baseSupplied !== before.baseSupplied ||
+function sameMergeInputs(before: LiveSnapshot, now: LiveSnapshot, covered = before.baseCoveredBlocks ?? 0): boolean {
+  if ((now.baseCoveredBlocks ?? 0) !== (before.baseCoveredBlocks ?? 0) || now.baseLiveStart !== before.baseLiveStart || now.baseSupplied !== before.baseSupplied ||
       now.control?.ancestry !== before.control?.ancestry || now.blocks.length < covered) return false
   if (now.requests !== before.requests) {
     const was = cutOffRequests(before.requests)

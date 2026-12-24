@@ -64,7 +64,11 @@ the turn ends, once, whether anyone reads the conversation or not
 (`checkpointIdle`), a record moved outside Mako as its store says so
 (`recordMoved`), and a read moves nothing (`readSnapshot`): only one that loads
 a conversation from disk, or finds a turn's copy that didn't land, merges the
-record (`scripts/test-record-copy-at-turn-end.ts`). A paged window, which read everything it
+record (`scripts/test-record-copy-at-turn-end.ts`). The merge holds only to what
+it read (every block, the page, the turns cut off): a turn's request
+moves just after its session settles (its run named, its checkpoint saved), and
+a merge fenced on the whole snapshot was thrown away at almost every turn's end
+(45 merges in one scorecard run). A paged window, which read everything it
 held again for every page change (9 of a watcher's 12 reads in six turns), now
 takes the new page into what it holds (`splicedBase`, `splicePage`): its earlier
 entries stay, the page's replace the rest from where it began, and its view and
