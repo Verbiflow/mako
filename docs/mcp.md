@@ -468,8 +468,9 @@ A cloud machine's check is its read of the account's preferences (`syncForMove`)
 credential renews, which a standby does as it resumes, often just as a continue's `host.move-ready` reaches it.
 A renewal is the same machine of the same account, so the store keeps its account and each request goes on the
 credential current then (`followMachineLink`). Only a link to another machine or gateway binds the store anew. A
-request made before the machine paused can hang on its dead connection until it times out, so once the link is back
-a check no longer waits behind it (`PreferenceStore.linked`). A refused check says the Thread stays where it was,
+request made before the machine paused can hang on its dead connection until it times out. Once the link is back
+(`PreferenceStore.linked`, on a new link or a renewed credential), a check doesn't wait behind it. A wake that renews
+nothing doesn't count as the link coming back. A refused check says the Thread stays where it was,
 without sending the person anywhere. The host's log says why, as `account-changed`, `no-answer`, `mcp-changed`,
 `timeout`, or the account's HTTP status.
 
