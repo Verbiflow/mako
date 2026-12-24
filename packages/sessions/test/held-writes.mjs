@@ -79,6 +79,13 @@ try {
     asked.push({ at: Date.now(), path: ref.path })
     wrote(ref)
   }
+  // When each look at a file began: what the pace spaces. A row moves when its look's read ends, which load can stretch.
+  const looks = new Map()
+  const looked = catalog["looked"].bind(catalog)
+  catalog["looked"] = (path) => {
+    looks.set(path, [...(looks.get(path) ?? []), performance.now()])
+    looked(path)
+  }
   await catalog.scan()
   catalog.startWatching()
   await until(() => watches.roots.size > 0, "the roots are watched")
@@ -93,6 +100,7 @@ try {
 
   // Turns as a Codex reply writes them: a few items at a time, a pause while the model streams, then the next few.
   const started = Date.now()
+  const looksBefore = looks.get(rollout(busy))?.length ?? 0
   for (let burst = 0; burst < 20; burst++) {
     for (let item = 0; item < 4; item++) {
       await write(rollout(busy), message("assistant", `Item ${item} of burst ${burst}.`))
@@ -110,8 +118,11 @@ try {
   assert.ok(busyMoves <= macLike, `the busy session's row moved ${busyMoves} times in ${span} ms, more than once a pace (${macLike})`)
   const busyAsks = asked.filter((each) => each.path === rollout(busy)).length
   assert.ok(busyAsks <= macLike, `its capture was asked for ${busyAsks} times, more than once a pace`)
-  const gaps = moves.get(rollout(busy)).slice(1).map((move, index) => move.at - moves.get(rollout(busy))[index].at)
-  assert.ok(gaps.every((gap) => gap >= PACE_MS - 50), `row moves came closer than a pace: ${gaps.join(", ")} ms`)
+  const busyLooks = looks.get(rollout(busy)).slice(looksBefore)
+  const gaps = busyLooks.slice(1).map((at, index) => Math.round(at - busyLooks[index]))
+  // A timer may fire up to a millisecond early, as it's set in whole ones.
+  assert.ok(gaps.every((gap) => gap >= PACE_MS - 2), `looks came closer than a pace: ${gaps.join(", ")} ms`)
+  measured.push(`its looks began ${gaps.join(", ")} ms apart`)
 
   // The first write after a quiet pace is looked at at once: a session that starts moving shows that it did.
   await delay(PACE_MS + 50)
