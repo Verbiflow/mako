@@ -35,7 +35,7 @@ export const ROUTES_LEAD = "Prefer Mako's tools so the person can see the work, 
 
 const APP_LINE = {
   recipe: "- Prefer app_start to start this Thread's app, never a server started by hand: its processes stay this Thread's and outlive your turn. app_status says whether it's up (its address and each process's state), app_logs why a process isn't answering, app_check runs the recipe's checks, and port_holder says who has a port before you assume it's free or stop anything. A change to how the project installs, starts or is checked updates the recipe in the same turn: recipe_save, then recipe_publish once it works.",
-  none: "- Prefer recipe_guide when this project has no recipe yet, so app_start can run its app: the guide is how to set one up. Prefer port_holder to see who has a port before you assume it's free or stop anything.",
+  none: "- Prefer recipe_save with guide when this project has no recipe yet, so app_start can run its app: the guide is how to set one up. Prefer port_holder to see who has a port before you assume it's free or stop anything.",
 }
 
 function routes(thread: PrimerThread): string {

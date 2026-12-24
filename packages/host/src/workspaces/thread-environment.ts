@@ -114,8 +114,8 @@ function missingInstructions(environment: ThreadEnvironment): string | undefined
   const missing = environment.missing && missingText(environment.missing)
   if (!missing) return undefined
   const fix = environment.recipe?.kind === "ready"
-    ? "add each to the recipe's carry, prepare or leave (recipe_guide), then recipe_save and recipe_publish"
-    : "set up the project's recipe with recipe_guide"
+    ? "add each to the recipe's carry, prepare or leave (recipe_save guide), then recipe_save and recipe_publish"
+    : "set up the project's recipe: recipe_save with guide says how"
   return `This worktree has only what Git checks out and what the recipe brings, so it lacks ${missing}, which the main checkout (${environment.missing!.main}) has. If your work needs one, call worktree_bring with it: Mako brings it without anyone reading it. Never copy one yourself. So every new worktree gets them, ${fix}.`
 }
 
@@ -123,9 +123,9 @@ function recipeInstructions(environment: ThreadEnvironment): string | undefined 
   const recipe = environment.recipe
   if (!recipe) return undefined
   if (recipe.kind === "none" && recipe.unapproved) return `The project's recipe (committed in .mako/recipe.json, or a draft saved below full access) waits for the person's approval, so none of it runs yet: its values aren't in your shell and app_start can't start it. app_status shows its commands; don't set up another recipe in its place.`
-  // No recipe yet: the primer's app line names recipe_guide (`PrimerThread.noRecipe`).
+  // No recipe yet: the primer's app line names recipe_save's guide (`PrimerThread.noRecipe`).
   if (recipe.kind === "none") return undefined
-  if (recipe.kind === "invalid") return `The project's recipe is broken, so its values aren't set and its processes can't start: ${recipe.message}. Tell the user; recipe_guide says how to repair it.`
+  if (recipe.kind === "invalid") return `The project's recipe is broken, so its values aren't set and its processes can't start: ${recipe.message}. Tell the user; recipe_save with guide says how to repair it.`
   const names = Object.entries(environment.values ?? {}).map(([name, value]) => `${name}=${value}`)
   const processes = recipe.processes.map((entry) => entry.port === undefined ? entry.name : `${entry.name} on ${entry.port}`)
   return [

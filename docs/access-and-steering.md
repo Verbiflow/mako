@@ -392,7 +392,7 @@ The left rail adds more shell colour where the waves cross the list. Dates in th
 and bylines in the conversation use the palette’s muted text colour on Glass.
 
 An agent reads and changes it with the in-Thread `mako` server's
-`appearance_get` and `appearance_set` (`AppearanceTool`), offered to Threads and
+`appearance_set` (`AppearanceTool`; naming nothing to change, it reads the look), offered to Threads and
 Apexes but not Fins, and not on `mako-external`. Its change is an ordinary
 edit: the person's next choice replaces it, and it names the Thread and what it
 replaced, which Settings and a toast offer to Undo in one click. It works from

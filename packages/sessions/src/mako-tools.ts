@@ -154,6 +154,12 @@ function fin(given: string | undefined, answer: Fields | undefined): string {
   return named ? `fin:${named}` : "a Fin"
 }
 
+/** A wait held in the call for the named Fins' reports, all of them when it names none. */
+function heldWait(children: readonly string[]): Said {
+  const what = children.length === 1 ? fin(children[0], undefined) : children.length ? count(children.length, "Fin", "Fins") : "all Fins"
+  return { verb: verb("Wait on", "Waiting on", "Waited on"), what }
+}
+
 function count(amount: number, one: string, many: string): string {
   return `${amount} ${amount === 1 ? one : many}`
 }
@@ -292,14 +298,8 @@ const TOOLS: ReadonlyMap<string, MakoTool> = new Map<string, MakoTool>([
       return { verb: kept, what: fin(child, answer) }
     },
   }],
-  ["agents_wait", {
-    group: "agents",
-    say: ({ args }) => {
-      const children = texts(args["children"])
-      const what = children.length === 1 ? fin(children[0], undefined) : children.length ? count(children.length, "Fin", "Fins") : "all Fins"
-      return { verb: verb("Wait on", "Waiting on", "Waited on"), what }
-    },
-  }],
+  // In saved history: a held wait (`wait` with action hold) since the two merged.
+  ["agents_wait", { group: "agents", say: ({ args }) => heldWait(texts(args["children"])) }],
   ["pull_request_open", {
     group: "pull-request",
     say: ({ args, text: answer }) => {
@@ -379,14 +379,15 @@ const TOOLS: ReadonlyMap<string, MakoTool> = new Map<string, MakoTool>([
   ["recipe_save", {
     group: "recipe",
     say: ({ args }) => {
+      if (args["guide"] !== undefined) return { verb: READ, what: "the recipe guide" }
       const version = text(args["version"])
       return { verb: verb("Save", "Saving", "Saved"), what: version ? `version ${version} as a draft` : "a recipe draft" }
     },
   }],
   ["recipe_publish", { group: "recipe", say: () => ({ verb: verb("Publish", "Publishing", "Published"), what: "the recipe" }) }],
   ["recipe_approve", { group: "recipe", say: () => ({ verb: verb("Approve", "Approving", "Approved"), what: "the committed recipe" }) }],
-  ["app_status", { group: "app", say: () => ({ verb: READ, what: "the app's status" }) }],
-  ["app_start", { group: "app", say: ({ args }) => ({ verb: START, what: app(args) }) }],
+  ["app_status", { group: "app", say: ({ args }) => args["probe"] === true ? { verb: verb("Probe", "Probing", "Probed"), what: "the app" } : { verb: READ, what: "the app's status" } }],
+  ["app_start", { group: "app", say: ({ args }) => ({ verb: args["restart"] === true ? RESTART : START, what: app(args) }) }],
   ["app_stop", { group: "app", say: ({ args }) => ({ verb: STOP, what: app(args) }) }],
   ["app_restart", { group: "app", say: ({ args }) => ({ verb: RESTART, what: app(args) }) }],
   ["app_logs", { group: "app", say: ({ args }) => ({ verb: READ, what: ["app logs", aimed(text(args["process"]) ?? text(args["check"]), text(args["step"]))].filter(Boolean).join(" ") }) }],
@@ -407,6 +408,7 @@ const TOOLS: ReadonlyMap<string, MakoTool> = new Map<string, MakoTool>([
       const action = text(args["action"])
       if (action === "cancel") return { verb: verb("Stop waiting", "Stopping the wait", "Stopped waiting") }
       if (action === "list") return { verb: READ, what: "the wait" }
+      if (action === "hold") return heldWait(Array.isArray(args["on"]) ? args["on"].flatMap((item) => text(fields(item)?.["fin"]) ?? []) : [])
       const description = text(args["description"])
       const what = description ? description.replace(/^Waiting (?:for |on )?/i, "for ") : "for its work"
       // The call returns once the wait is armed, long before it ends: the waiting line says when it does.

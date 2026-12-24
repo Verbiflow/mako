@@ -143,7 +143,7 @@ try {
   await other.save(conversation, recipe({ values: { PORT: "{port}", THEIRS: "1" } }), "Their change")
   assert.match(await other.publish(conversation), /^Published version \d+ in /, "a recipe without verify is published once it starts")
   const second = first + 1
-  assert.equal(parseYaml(await tools.status(conversation)).recipe.version, `${first}, which this app's processes started with; version ${second} is published, and app_restart of the whole app runs it`)
+  assert.equal(parseYaml(await tools.status(conversation)).recipe.version, `${first}, which this app's processes started with; version ${second} is published, and app_start restart of the whole app runs it`)
   await tools.restart(conversation)
   assert.equal(parseYaml(await tools.status(conversation)).recipe.version, `${second}, published`)
   await tools.stop(conversation)
@@ -250,10 +250,10 @@ try {
 
   // A save says whom publishing reaches, and what those running now keep.
   assert.equal(reachLine({ others: 0, up: 0, versions: [] }), "No other checkout of this project has run its app on this Mac, so once it's published the next ones start with it.")
-  assert.equal(reachLine({ others: 1, up: 1, versions: [4] }), "Published, it reaches the other checkout of this project that has run its app on this Mac. It runs now and keeps the version it started with (version 4) until app_restart.")
-  assert.equal(reachLine({ others: 3, up: 3, versions: [3, 4] }), "Published, it reaches the 3 other checkouts of this project that have run its app on this Mac. All run now and keep the version they started with (version 3, version 4) until app_restart.")
-  assert.equal(reachLine({ others: 3, up: 1, versions: [4] }), "Published, it reaches the 3 other checkouts of this project that have run its app on this Mac. One running now keeps the version it started with (version 4) until app_restart; the rest take it at their next start.")
-  assert.equal(reachLine({ others: 3, up: 2, versions: [] }), "Published, it reaches the 3 other checkouts of this project that have run its app on this Mac. 2 running now keep the version they started with until app_restart; the rest take it at their next start.")
+  assert.equal(reachLine({ others: 1, up: 1, versions: [4] }), "Published, it reaches the other checkout of this project that has run its app on this Mac. It runs now and keeps the version it started with (version 4) until app_start with restart.")
+  assert.equal(reachLine({ others: 3, up: 3, versions: [3, 4] }), "Published, it reaches the 3 other checkouts of this project that have run its app on this Mac. All run now and keep the version they started with (version 3, version 4) until app_start with restart.")
+  assert.equal(reachLine({ others: 3, up: 1, versions: [4] }), "Published, it reaches the 3 other checkouts of this project that have run its app on this Mac. One running now keeps the version it started with (version 4) until app_start with restart; the rest take it at their next start.")
+  assert.equal(reachLine({ others: 3, up: 2, versions: [] }), "Published, it reaches the 3 other checkouts of this project that have run its app on this Mac. 2 running now keep the version they started with until app_start with restart; the rest take it at their next start.")
   assert.equal(reachLine({ others: 2, up: 0, versions: [] }), "Published, it reaches the 2 other checkouts of this project that have run its app on this Mac. None runs now, so each takes it at its next start.")
 
   console.log("recipe proof: a ready command decides when a process runs; targets pick processes and full checks; a failed verify keeps the draft; the agent's own check publishes once it says how it went, refused after a restart; a running app keeps its version until a whole restart; a draft from a replaced version is refused with what changed; app_status and Settings list the versions, and going back to one saves it as a new draft that's proved and published like any other, refused with why when it can't run here; cleanup runs with the Thread's values and its processes' own, and a save asks for one when a value names something for each Thread, and says whom publishing reaches")

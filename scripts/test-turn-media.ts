@@ -414,6 +414,9 @@ assert.equal(placeMadeMedia(plain, []), plain, "a turn that made nothing keeps i
   assert.equal(embeddedCheck(markdownMedia("./out/shot.png"), { callId: "answer:m3", at: 1 }), undefined, "a relative path isn't the host's to place")
   assert.equal(embeddedCheck(markdownMedia("/tmp/notes.txt"), { callId: "answer:m3", at: 1 }), undefined, "text isn't media")
   assert.deepEqual(embeddedCheck(markdownMedia(shot), { callId: "answer:m3", at: 5.4 }), { callId: "answer:m3", path: shot, evidence: "embedded", endedAt: 5 })
+  // A Windows device's answer embeds its own path style, and the window asks that device about it in its own spelling.
+  for (const windows of ["C:/Users/someone/shots/shot.jpg", String.raw`C:\Users\someone\shots\shot.jpg`])
+    assert.deepEqual(embeddedCheck(markdownMedia(windows), { callId: "answer:m4", at: 2 }), { callId: "answer:m4", path: String.raw`C:\Users\someone\shots\shot.jpg`, evidence: "embedded", endedAt: 2 })
   media.close()
 }
 

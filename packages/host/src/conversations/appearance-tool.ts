@@ -65,7 +65,9 @@ export class AppearanceTool {
     const values = await this.#values()
     const appearance = readPreference("appearance", values.appearance)
     const saved = readPreference("appearance.saved", values["appearance.saved"]) ?? []
-    if (input.theme === undefined && input.custom === undefined && input.background === undefined && input.sidebar === undefined && input.look === undefined) return { refused: "invalid", why: "Name a look, a palette (theme), your own (custom), a background or a sidebar." }
+    // Naming nothing to change reads the look in effect, as `appearance_get` did: the one tool both reads and sets it.
+    if (input.theme === undefined && input.custom === undefined && input.background === undefined && input.sidebar === undefined && input.look === undefined)
+      return input.save ? { refused: "invalid", why: "save keeps your own palette: pass it in custom." } : this.get(caller, { ...(input.tokens !== undefined && { tokens: input.tokens }) })
     const look = input.look === undefined ? undefined : lookNamed(input.look)
     if (input.look !== undefined && !look) return { refused: "invalid", why: `There's no look called ${input.look}: ${LOOKS.map((each) => each.name).join(", ")}.` }
     const askedBackground = input.background ?? look?.background

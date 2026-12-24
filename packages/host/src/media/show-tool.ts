@@ -1,4 +1,4 @@
-import { isAbsolute, resolve } from "node:path"
+import { basename, isAbsolute, resolve } from "node:path"
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { z } from "zod"
 import { MEDIA_META, SHOW_NAME_CHARS, type MediaReport } from "@mako/sessions/turn-media"
@@ -57,7 +57,7 @@ export function registerShowTool(server: McpServer, deps: ShowToolDeps, conversa
         }
         const report: MediaReport = { via: "show", files: shown, ...input.title && { title: input.title } }
         if (input.name) Object.assign(report, { name: input.name, version: deps.media.version(deps.thread(id) ?? id, input.name, shown.map((file) => file.digest ?? file.path)) })
-        const names = shown.map((file) => file.path.split("/").at(-1)).join(", ")
+        const names = shown.map((file) => basename(file.path)).join(", ")
         const as = report.version ? ` as ${input.name} v${report.version}` : ""
         return {
           content: [{ type: "text" as const, text: `Shown to the person in your reply${as}: ${names}. Don't embed these again.` }],

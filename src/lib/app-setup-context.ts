@@ -30,9 +30,9 @@ export function appSetupContext(view: ThreadAppView | undefined): AppContext | n
   const project = view.project
   const body =
     view.kind === "none"
-      ? `${project} has no recipe yet, so its Threads can't run their own copy of the app.\n\nUnless the message asks for something else: ${ENVIRONMENT_SETUP_PROMPT} Start with the mako server's recipe_guide; it says how, and how to prove it works.`
+      ? `${project} has no recipe yet, so its Threads can't run their own copy of the app.\n\nUnless the message asks for something else: ${ENVIRONMENT_SETUP_PROMPT} Start with the mako server's recipe_save with guide "index"; it says how, and how to prove it works.`
       : view.kind === "invalid"
-        ? `${project}'s recipe is broken: ${view.message}\n\nUnless the message asks for something else, fix it so every Thread can run and check its own copy again. app_status shows the recipe, recipe_guide explains every field, and recipe_save replaces it; prove the fix with app_restart and app_check.`
+        ? `${project}'s recipe is broken: ${view.message}\n\nUnless the message asks for something else, fix it so every Thread can run and check its own copy again. app_status shows the recipe, recipe_save's guide explains every field, and recipe_save replaces it; prove the fix with app_start restart and app_check.`
         : changeBody(project, view.processes.map((entry) => (entry.port ? `${entry.name} on port ${entry.port}` : entry.name)), view.checks.map((check) => [check.tier, check.command]))
   return attachment(project, body)
 }
@@ -54,7 +54,7 @@ function changeBody(project: string, processes: string[], checks: [string, strin
     processes.length ? `Its processes: ${processes.join(", ")}.` : "It starts no processes.",
     checks.length ? `Its checks: ${checks.map(([tier, command]) => `${tier} check \`${command}\``).join(", ")}.` : "It has no checks.",
   ].join(" ")
-  return `${project} has a recipe. ${summary}\n\nThe message says what to change about how ${project} installs, starts or is checked. app_status shows the whole recipe and recipe_save replaces it; prove the change with app_restart and app_check.`
+  return `${project} has a recipe. ${summary}\n\nThe message says what to change about how ${project} installs, starts or is checked. app_status shows the whole recipe and recipe_save replaces it; prove the change with app_start restart and app_check.`
 }
 
 function attachment(project: string, body: string): AppContext {

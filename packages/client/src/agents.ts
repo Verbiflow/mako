@@ -4,6 +4,7 @@ import { readFile } from "node:fs/promises"
 import { extname } from "node:path"
 import { parseArgs } from "node:util"
 import { heavy } from "@mako/host/base/heavy-packages"
+import { hideMergedTools } from "@mako/host/tools/compact-schema"
 import type { AgentCaller } from "@mako/host/contracts/agents"
 import { AGENT_TOOLS, ORCHESTRATION_INSTRUCTIONS, WAIT_LIMIT_MS, type AgentToolDefinition } from "@mako/host/contracts/agent-tools"
 import { SESSION_VARIABLE } from "@mako/host/contracts/thread-identity"
@@ -253,6 +254,7 @@ async function serveAgentsMcp(transport: HostTransport, cwd: string): Promise<vo
   const { McpServer, StdioServerTransport } = await heavy.mcpStdio.load("mako mcp")
   const server = new McpServer({ name: "mako", version: "1.0.0" }, { instructions: ORCHESTRATION_INSTRUCTIONS })
   heardToolCalls(server, (tool, code) => void toldHost(transport, "mcp", tool, code))
+  hideMergedTools(server)
   registerAgentTools(server, door(transport, cwd))
   registerThreadTools(server, { invoke: async (channel, args) => ThreadMoveAnswerSchema.parse(await transport.call(channel, args)), caller })
   const ended = new Promise<void>((resolve) => process.stdin.once("end", resolve))

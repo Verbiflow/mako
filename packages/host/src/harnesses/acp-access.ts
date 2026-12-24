@@ -1,3 +1,4 @@
+import { readsOnly, type ReadModeFields } from "../contracts/merged-tools.js"
 import type { SessionConfigOption, SessionMode, SessionModeState } from "@agentclientprotocol/sdk"
 import {
   ACCESS_TIERS,
@@ -208,9 +209,11 @@ export function acpReportedMode(
 export function readOnlyMakoOption(
   tool: string | undefined,
   readOnly: ((tool: string) => boolean) | undefined,
-  options: readonly { optionId: string; kind?: string }[]
+  options: readonly { optionId: string; kind?: string }[],
+  input?: ReadModeFields
 ): string | undefined {
-  if (tool === undefined || !readOnly?.(tool)) return undefined
+  // A merged tool's read-only mode (`readsOnly`), by the call's own fields, when the agent's request carries them.
+  if (tool === undefined || !readOnly || (!readOnly(tool) && !(input && readsOnly(tool, input)))) return undefined
   if (!options.every((option) => option.kind && /^(allow|reject)_(once|always)$/.test(option.kind))) return undefined
   return options.find((option) => option.kind === "allow_once")?.optionId
 }

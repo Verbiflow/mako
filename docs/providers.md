@@ -1149,7 +1149,7 @@ running `FOCUS_MS` (2 minutes) after the first of it, when that digest is
 steered in once (`asksApex`, `armFocus`); at most `WAKES_PER_MINUTE` digests
 an Apex (`agent-wakes.ts`): the Apex never polls. What it reads says so
 where it reads it: `agents_list` with Fins at work and none waiting on it,
-`agents_read` of one at work, an `agents_wait` that held its window for
+`agents_read` of one at work, a held `wait` that held its window for
 nothing, and `pull_request_status` while its head's checks run carry a
 `next` (`contracts/poll-words.ts`: their reports wake you; the exact `wait`
 on the pull request's checks), and the same read again in the same turn,
