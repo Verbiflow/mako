@@ -4476,6 +4476,14 @@ export class ThreadStore {
           if (execution.generation >= session.generation)
             throw new Error("This handoff is older than what this store knows about its Sessions")
         }
+        // The journals the account it left as may own here: those new to this store, or already filed in this Thread.
+        // One filed here under another Thread is that Thread's, whatever the handoff names it with.
+        const ownable = owner && this.carriedAccount(handoff) === owner
+          ? handoff.sessions.flatMap((session) => session.journals.filter((journal) => {
+            const placed = this.journalPlacement(journal)
+            return !placed || placed.thread === handoff.thread.id
+          }))
+          : []
         this.acceptThread(handoff, actor)
         this.rejoinFins(handoff.thread.id)
         const receipt = ClaimReceiptSchema.parse({
@@ -4484,12 +4492,11 @@ export class ThreadStore {
           sessions: handoff.sessions.map((session) => ({ id: session.id, generation: session.generation + 1 })),
         })
         for (const session of receipt.sessions) this.setExecution(session.id, this.self, session.generation, null, actor)
-        if (owner && this.carriedAccount(handoff) === owner) {
-          // The account it was the source's for, this device's too: each journal it names that this store holds for no
-          // account is that one's, as it was there. One this store holds for another stays that one's.
-          for (const session of handoff.sessions)
-            for (const journal of session.journals)
-              this.sql("INSERT OR IGNORE INTO journal_accounts VALUES (?, ?, ?, ?)").run(journal, session.id, handoff.thread.id, owner)
+        // The account it was the source's for, this device's too: each of those journals this store holds for no account
+        // is that one's, as it was there. One this store holds for another stays that one's.
+        for (const journal of ownable) {
+          const placed = this.journalPlacement(journal)
+          if (placed && owner) this.sql("INSERT OR IGNORE INTO journal_accounts VALUES (?, ?, ?, ?)").run(journal, placed.session, placed.thread, owner)
         }
         adopt?.()
         this.recordArrival(handoff, "arrived", JSON.stringify(receipt), actor)

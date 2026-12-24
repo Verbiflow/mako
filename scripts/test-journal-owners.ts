@@ -188,5 +188,13 @@ test("a move carries the account its Thread's journals were all launched for, an
   assert.deepEqual(ownersAt(same, toSame), [owner, owner], "its account's where it arrived signed in to that account")
   other.store.claim({ operationId: randomUUID(), handoff: released(toOther[0]!, other), actor: other.store.person(), owner: "other" })
   assert.deepEqual(ownersAt(other, toOther), [undefined, undefined], "and no one's where another account is")
-  for (const each of [source, same, other]) each.store.close()
+  // A journal this store already files under another of its Threads, held for no account, stays no one's though the
+  // handoff names it: the claim owns only journals new here or already in the Thread it takes.
+  const stray = world("carried-stray")
+  const named = thread(owner, owner)
+  const filed = stray.register(stray.facts({ conversationId: named[1]!.conversation }))
+  stray.store.claim({ operationId: randomUUID(), handoff: released(named[0]!, stray), actor: stray.store.person(), owner })
+  assert.notEqual(stray.store.journalPlacement(filed.conversation)?.thread, named[0]!.thread, "it stays in the Thread it was filed in")
+  assert.deepEqual(ownersAt(stray, named), [owner, undefined], "the Thread's own journal is its account's; the other Thread's stays no one's")
+  for (const each of [source, same, other, stray]) each.store.close()
 })
