@@ -55,7 +55,7 @@ one held), so nothing paged is read back and no long page is compared field by
 field; where what changed reaches into paged entries, every reader reads again. Before, a read of the record while the conversation was
 idle (another device's offline copy takes its newest page within 10 s of a
 turn's end) moved such a page by the turn the record gained, and every
-window, the owner's own included, read its whole window again: about 2.4 MB of
+window, the owner's own included, read its whole window again: 2.4 to 3.3 MB of
 a two-round scorecard run on one computer (`scripts/test-paged-page-patch.ts`).
 A paged window, which
 read everything it held again for every page change (9 of a watcher's 12 reads
