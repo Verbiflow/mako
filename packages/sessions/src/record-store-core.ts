@@ -135,10 +135,10 @@ export interface RecordStoreOptions {
   /**
    * Cuts each file as a device's reading copy (`ReadingCopies`), written again whole with a new head, its first line,
    * every few seconds while its Session works: the head a chunk of its own, the body as any file from there, and the
-   * body's bytes past its last cut, which grow at each write, finely (about 1.5 KiB a chunk, `fineChunks`). Cut with
+   * body's bytes past its last cut, which grow at each write, finely (3 to 4 KiB a chunk, `fineChunks`). Cut with
    * the body, a new head made its first 16 KiB a new chunk at each write, and the body's last chunk was cut again as
-   * it grew: each push of a busy Session's copy carried about 24 KiB for a line or two (`burst-cost.mjs`). A copy's
-   * chunks past its last coarse cut are about ten, and never 128. A rewrite's capture (`RewrittenFile`) takes it.
+   * it grew: each push of a busy Session's copy carried about 16 KiB for a line or two (`burst-cost.mjs`). A copy's
+   * chunks past its last coarse cut are about six, never more than 22. A rewrite's capture (`RewrittenFile`) takes it.
    */
   copyLayout?: boolean
   /**

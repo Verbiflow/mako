@@ -22,13 +22,15 @@ type ChunkSizes = { least: number; mask: number; most: number }
 const COARSE: ChunkSizes = { least: MIN_CHUNK, mask: CUT_MASK, most: MAX_CHUNK }
 
 /**
- * The finer cut of a reading copy's bytes past its last coarse cut (`RecordStoreOptions.copyLayout`): about 1.5 KiB a
+ * The finer cut of a reading copy's bytes past its last coarse cut (`RecordStoreOptions.copyLayout`): 3 to 4 KiB a
  * chunk, never past `FINE_MOST`, so a fine chunk is never as long as the shortest a coarse cut makes (`MIN_CHUNK` and
- * one byte) and a chunk's length says which cut made it. Its mask's bits are the coarse one's lowest, so a byte a
- * coarse cut may fall after, a fine one may too.
+ * one byte) and a chunk's length says which cut made it. No finer: a reader takes a copy's newest page from as many
+ * chunks at its end as a page's bytes take at the copy's average (`CopyReader.tailChunks`), and each fine chunk there
+ * reads that much less. A finer cut sent a little less of a growing copy: 1.5 KiB chunks posted 4% fewer bytes in
+ * `burst-cost.mjs`, and read a 4 MB copy's newest page in two requests, not one (`reading-copies.mjs`).
  */
 export const FINE_MOST = MIN_CHUNK
-const FINE: ChunkSizes = { least: 512, mask: (1 << 10) - 1, most: FINE_MOST }
+const FINE: ChunkSizes = { least: 3 * 1024, mask: (1 << 9) - 1, most: FINE_MOST }
 
 /** Each step shifts the 32-bit hash a bit left, so it holds only the last 32 bytes: the bytes of a chunk before those can't move a cut. */
 const WARM = 32

@@ -172,7 +172,7 @@ A device's reading copies are written again whole, with a new first line, at
 each write of a busy Session, so the copies' store cuts them as copies
 (`RecordStoreOptions.copyLayout`). The head is a chunk of its own, the body is
 cut as any file is, and the body's bytes past its last 16 KiB-average cut,
-which grow at every write, are cut finely, about 1.5 KiB a chunk. A rewrite's
+which grow at every write, are cut finely, 3 to 4 KiB a chunk. A rewrite's
 capture reads again only the bytes from that last cut and hashes only what's
 new. Cut with the body, the new head made the copy's first chunk new at every
 write, and the copy's last chunk was cut again as it grew. The version a push
@@ -180,7 +180,7 @@ carries is also kept until the account takes it (`RecordStoreCore.pushing`).
 A capture while the push waited used to drop it, and then the next push didn't
 know what the account held and carried every chunk again. In a burst of 180
 captures, a copy's 90 posts cost 1,483,302 bytes on main, 699,081 of them
-chunks the account held. They now cost 217,884, under twice what the
+chunks the account held. They now cost 227,627, under twice what the
 original's posts cost for the same writes (`test/burst-cost.mjs`). Any build
 reads such a copy, as every version is its chunks laid end to end. A copy a
 build before cut is read whole once (`test/copy-chunks.mjs`).
