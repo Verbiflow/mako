@@ -246,7 +246,7 @@ class Blocks {
       pull: async (controller) => {
         if (next > last) return controller.close()
         const index = next++
-        this.#ahead(index, Math.min(last, index + ahead))
+        this.#ahead(index, ahead, last)
         ahead = Math.min(RUN_BLOCKS, ahead * 2)
         const bytes = await this.#read(index)
         const from = index === Math.floor(part.start / this.#block) ? part.start - index * this.#block : 0
@@ -257,13 +257,16 @@ class Blocks {
     return new Response(body, { status: asked ? 206 : 200, headers })
   }
 
-  /** The blocks after `index` up to `until` that aren't here or coming, asked for while the reader reads this one. */
-  #ahead(index: number, until: number): void {
-    for (let next = index + 1; next <= until; next++)
-      if (!this.#filled.has(next) && !this.#fetching.has(next)) {
-        void this.#want(next, until - next + 1)
-        return
-      }
+  /**
+   * While the reader reads block `index`, the next `ahead` blocks that aren't here or coming, up to `last`: asked for
+   * as one run once what's here or coming ahead of the reader is half used, so a reader playing through asks a run at
+   * a time, never a block at a time.
+   */
+  #ahead(index: number, ahead: number, last: number): void {
+    let next = index + 1
+    while (next <= last && (this.#filled.has(next) || this.#fetching.has(next))) next++
+    if (next > last || next - index > Math.ceil(ahead / 2)) return
+    void this.#want(next, Math.min(ahead, last - next + 1))
   }
 
   /** Block `index`, fetched first when it isn't here. */

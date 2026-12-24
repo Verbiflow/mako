@@ -352,3 +352,14 @@ test("a content-addressed copy is kept by its digest across new signatures, and 
   assert.match(await refused.text(), /another file/)
   assert.deepEqual(await readdir(join(root, "liar")), [])
 })
+
+test("a recording played through is asked for a run at a time, never a block at a time", async () => {
+  const BLOCK = 16 * 1024
+  const clip = randomBytes(80 * BLOCK)
+  await writeFile(join(files, "long.mp4"), clip)
+  const { owned, asks, moved } = countedFiles("long", BLOCK)
+  const played = await readSignedFile(new Request(read(await signed("long.mp4")).previewUrl), renditions, owned())
+  assert.deepEqual(Buffer.from(await played.arrayBuffer()), clip)
+  assert.equal(moved(), clip.length)
+  assert.ok(asks.length <= 80 / 8 + 4, `${asks.length} asks: ${asks.join(", ")}`)
+})
