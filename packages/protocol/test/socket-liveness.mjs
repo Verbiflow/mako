@@ -591,25 +591,69 @@ test("a connection that never opens ends with the quiet check though nothing els
 
 test("a connection's checks stop with it: none is left running once it closes, from either end", async (t) => {
   // On mock timers, so a check left running fails here rather than keeping the process alive. The quiet check looks at
-  // its connection's opening each time it runs.
+  // its connection's opening each time it runs, and the heartbeat at its socket's state.
   const tick = clock(t)
   for (const end of ["session", "far end"]) {
     const socket = new Socket()
+    let looks = 0
+    let state = socket.readyState
+    Object.defineProperty(socket, "readyState", { get: () => (looks++, state), set: (value) => { state = value } })
     const looked = t.mock.method(answerTime(socket), "opening")
     const session = clientSessionOverSockets(() => socket, { heartbeatMs: 25_000 })
     session.subscribe({ stream, after: 0 })
     await tick(0)
     await tick(5_000)
     assert.equal(looked.mock.callCount(), 1, `its quiet check runs (${end})`)
-    const pings = socket.pings
+    const beforeBeat = looks
+    await tick(20_000)
+    assert.ok(looks > beforeBeat, `and its heartbeat (${end})`)
     if (end === "session") session.close()
     else socket.close(1006)
     await tick(0)
-    await tick(60_000)
-    assert.equal(looked.mock.callCount(), 1, `its quiet check stops once it's closed by the ${end}`)
-    assert.equal(socket.pings, pings, `and its heartbeat (${end})`)
+    const [quiet, beat] = [looked.mock.callCount(), looks]
+    // In steps: a long tick runs an interval once, at its end.
+    for (let at = 0; at < 60_000; at += 5_000) await tick(5_000)
+    assert.equal(looked.mock.callCount(), quiet, `its quiet check stops once it's closed by the ${end}`)
+    assert.equal(looks, beat, `and its heartbeat (${end})`)
     session.close()
   }
+})
+
+test("a call on a connection dropped while it opened is never written, though its socket opens after", async (t) => {
+  const tick = clock(t)
+  class Late extends Socket {
+    readyState = 0
+    frames = []
+    send(data) {
+      super.send(data)
+      if (data !== PING) this.frames.push(data)
+    }
+    // Its dial goes on though it was closed, as a socket's can when the close reaches it late.
+    close(code) {
+      this.closes.push(code)
+    }
+    open() {
+      this.readyState = 1
+      this.dispatchEvent(new Event("open"))
+    }
+  }
+  const socket = new Late()
+  // The token's request took 100 ms: the quiet check gives the dial 8.3 s, and looks at 5 s and 10 s.
+  const session = clientSessionOverSockets(() => socket, { heartbeatMs: 25_000, roundTrip: () => 100 })
+  const read = session.call({
+    v: PROTOCOL_VERSION, id: crypto.randomUUID(), op: "files.read", input: Payload.of({}),
+    target: { kind: "runtime", runtimeId: "device" }, actor: { kind: "client", client: "desktop", deviceId: "desktop" },
+    correlationId: crypto.randomUUID(), attempt: 1,
+  })
+  await tick(0)
+  await tick(10_000)
+  assert.deepEqual(socket.closes, [4000], "dropped")
+  const reply = await read
+  assert.equal(!reply.ok && reply.problem.outcome, "not-applied", "said never sent")
+  socket.open()
+  await tick(0)
+  assert.deepEqual(socket.frames, [], "and never written when the socket opens after all")
+  session.close()
 })
 
 test("a wake ends at once a connection not heard from in a heartbeat, opening or open", async (t) => {
