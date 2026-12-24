@@ -26,6 +26,37 @@ export const FOLDERS_MS = 20_000
  * came back. It keeps to this however its parts go, and its driver waits for this, so what it says stayed is heard.
  */
 export const DEVICE_STOP_MS = HOST_STOP_MS.asked + HOST_STOP_MS.signalled + HOST_STOP_MS.killed + FOLDERS_MS + 5_000
+/** What a device's folders leave of its stop's bound: 1 s before a second look, and 2 s for it. */
+const SECOND_LOOK_MS = 3_000
+
+/**
+ * A device's stop, within `DEVICE_STOP_MS`: its host's (`quit`), then its folders, each once nothing names it
+ * (`removeFolders`), given the time left but `SECOND_LOOK_MS`. A second later, a folder that came back (a process the
+ * host's stop didn't end, or a call under way as it started, that wrote into it) is said, and removed again by the bound.
+ */
+export async function stopDevice<F extends { path: string }>({ quit, keep, folders, refused, removeFolders, exists, contents, stays, sleep, now }: {
+  quit: () => Promise<void>; keep: boolean; folders: F[]; refused: string[]
+  removeFolders: (deadline: number, folders: F[]) => Promise<void>
+  exists: (path: string) => boolean; contents: (path: string) => string[]
+  stays: (what: string) => void; sleep: (ms: number) => Promise<void>; now: () => number
+}): Promise<void> {
+  const stopBy = now() + DEVICE_STOP_MS
+  await quit()
+  if (keep) return
+  for (const why of refused) stays(why)
+  await removeFolders(stopBy - SECOND_LOOK_MS, folders)
+  await sleep(1_000)
+  const back = folders.filter((folder) => exists(folder.path))
+  for (const { path } of back) stays(`its folder ${path} came back after its removal: ${contents(path).slice(0, 20).join(", ")}`)
+  if (back.length) await removeFolders(stopBy, back)
+}
+
+/**
+ * A device's stop, asked by its driver: its answer, or null once it's had `DEVICE_STOP_MS` and 10 s more, for its
+ * folders' removal itself, which no deadline bounds, and the answer's way back.
+ */
+export const askStop = <T>(ask: () => Promise<T>, sleep: (ms: number) => Promise<void>): Promise<T | null> =>
+  Promise.race([ask().catch(() => null), sleep(DEVICE_STOP_MS + 10_000).then(() => null)])
 /**
  * How a device ends once its driver went without stopping it (its channel closed or fell silent, or no driver came):
  * its runner on a remote computer then removes its log too, which nobody is left to read.

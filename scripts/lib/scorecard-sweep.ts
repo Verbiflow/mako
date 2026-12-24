@@ -390,7 +390,8 @@ export async function outlasting({ list, mark, besides = [], sleep, now, withinM
   list: () => Promise<RemoteProcesses>; mark: string; besides?: number[]
   sleep: (ms: number) => Promise<void>; now: () => number; withinMs?: number
 }): Promise<RemoteProcess[] | undefined> {
-  for (const deadline = now() + withinMs; ; await sleep(1_000)) {
+  // Never a look after `withinMs`: a caller with a deadline of its own counts on that.
+  for (const deadline = now() + withinMs; ; await sleep(Math.max(0, Math.min(1_000, deadline - now())))) {
     const listed = await list().catch(() => undefined)
     if (!listed?.known) return undefined
     const still = lingering(listed.processes, mark).filter((process) => !besides.includes(process.pid))
@@ -458,8 +459,9 @@ export function deviceFolders({ root, hostFolder, remote, run }: { root: string;
 }
 
 /**
- * Removes each of `folders` once nothing but `besides` names it (`outlasting`), every look within `deadline`, and says
- * why each that stays does: something still names it, what's there couldn't be listed, or no time was left to look.
+ * Removes each of `folders` once nothing but `besides` names it (`outlasting`), every look started by 1 s before
+ * `deadline` and bounded by it, and says why each that stays does: something still names it, what's there couldn't be
+ * listed, or no time was left to look. Its removal itself has no bound: its caller leaves room for it.
  */
 export async function removeUnnamed({ folders, list, besides = [], remove, stays, sleep, now, deadline }: {
   folders: OwnFolder[]; list: (withinMs: number) => Promise<RemoteProcesses>; besides?: number[]
@@ -468,11 +470,11 @@ export async function removeUnnamed({ folders, list, besides = [], remove, stays
 }): Promise<void> {
   for (const { path, mark } of folders) {
     const left = deadline - now()
-    if (left <= 0) {
+    if (left < 1_000) {
       stays(`its folder ${path} stays: no time was left to look for what still names it`)
       continue
     }
-    const still = await outlasting({ list: () => list(Math.max(1_000, deadline - now())), mark, besides, sleep, now, withinMs: Math.min(10_000, left) })
+    const still = await outlasting({ list: () => list(Math.max(1_000, deadline - now())), mark, besides, sleep, now, withinMs: Math.min(10_000, left - 1_000) })
     if (!still) stays(`its folder ${path} stays: what its host started couldn't be listed`)
     else if (still.length) stays(`its folder ${path} stays: ${still.map((each) => `${each.name} ${each.pid}`).join(", ")} outlived its host and still name it`)
     else

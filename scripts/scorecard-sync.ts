@@ -21,7 +21,7 @@ import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
 import { boundedCommand, openTunnel, SSH_OPTIONS, tunnelArgs } from "./lib/scorecard-command.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
-import { accepted, connected, DEVICE_STOP_MS, DRIVER_GONE, DRIVER_SILENCE_MS, FOLDERS_MS, HOST_STOP_MS, peer, spawned, watchSilence, type Peer } from "./lib/scorecard-peer.ts"
+import { accepted, askStop, connected, DRIVER_GONE, DRIVER_SILENCE_MS, FOLDERS_MS, HOST_STOP_MS, peer, spawned, stopDevice, watchSilence, type Peer } from "./lib/scorecard-peer.ts"
 import { cleanUpDevice, COPY_LOG, deviceCommand, deviceFolders, END_PROCESSES, endProcessesInput, LIST_PROCESSES, LIST_RUNS, listProcessesHere, makeDeviceRoot, MAKE_TASK, PORT_OWNERS, PortOwnersSchema, ProcessesSchema, readEarlierRuns, REMOTE_BOOT, remoteInput, remotePorts, REMOVE, removeUnnamed, runnerScript, strayListeners, type OwnFolder, type Sweep } from "./lib/scorecard-sweep.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
@@ -601,21 +601,14 @@ async function device(): Promise<void> {
    * Stops the host, then removes this device's folders once nothing it started is left to write into them. Once, and
    * within `DEVICE_STOP_MS`, which its driver waits for.
    */
-  const finish = () => (finished ??= (async () => {
-    const stopBy = Date.now() + DEVICE_STOP_MS
-    await quitHost(child, socket, client, stays)
-    await release?.()
-    if (values.keep) return
-    const { folders, refused } = deviceFolders({ root, hostFolder, remote: Boolean(values.listen), run: values.run })
-    for (const why of refused) stays(why)
-    await removeFolders(stopBy - 3_000, folders)
-    // Said rather than hidden: a process the host's stop didn't end, or a call still under way (a lease taken as the
-    // host started), that wrote into either folder after its removal.
-    await sleep(1_000)
-    const back = folders.filter((folder) => existsSync(folder.path))
-    for (const { path } of back) stays(`its folder ${path} came back after its removal: ${readdirSync(path, { recursive: true }).slice(0, 20).join(", ")}`)
-    if (back.length) await removeFolders(stopBy, back)
-  })())
+  const finish = () => (finished ??= stopDevice({
+    ...deviceFolders({ root, hostFolder, remote: Boolean(values.listen), run: values.run }),
+    quit: async () => {
+      await quitHost(child, socket, client, stays)
+      await release?.()
+    },
+    keep: Boolean(values.keep), removeFolders, exists: existsSync, contents: (path) => readdirSync(path, { recursive: true }).map(String), stays, sleep, now: Date.now,
+  }))
   // The last resort, for an exit that came some other way: no time to wait for the host's own stop there, nor to look
   // for what it started, so its folders are left to its driver's cleanup or a later run's sweep.
   process.once("exit", () => killHost(child))
@@ -943,7 +936,7 @@ async function driver(): Promise<void> {
     const it = await Promise.race([reaching.catch(() => undefined), sleep(Math.max(0, reachBy + 5_000 - Date.now())).then(() => undefined)])
     if (!it) return
     // Its stop answers within its own bound, its host's stop and its folders' (DEVICE_STOP_MS): this waits that and more.
-    const stopped = StoppedSchema.safeParse(await Promise.race([it.ask("stop").catch(() => null), sleep(DEVICE_STOP_MS + 10_000)]))
+    const stopped = StoppedSchema.safeParse(await askStop(() => it.ask("stop"), sleep))
     for (const what of stopped.data?.left ?? []) leftBehind(`the ${name} device: ${what}`)
     if (!(await Promise.race([it.gone.then(() => true), sleep(10_000).then(() => false)]))) return leftBehind(`the ${name} device didn't end when stopped`)
     if (values.keep || ![...it.folders].some((folder) => existsSync(folder))) return
