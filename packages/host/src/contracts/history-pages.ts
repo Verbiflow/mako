@@ -10,7 +10,7 @@ import type { ContextManifest } from "./conversation-control.js"
 import { CHILDREN_BINDING, type ChildStateReading } from "./native-agents.js"
 import type { LiveSnapshot } from "./live-conversations.js"
 import type { PromptIndex, PromptWords } from "./prompt-index.js"
-import { HISTORY_PARTS_IN_FLIGHT, PEER_PAGE_BYTES, PEER_PAGE_FRAMES, PROJECT_PAGE_FRAMES, type FinPath, type LiveHistoryRead, LIVE_HISTORY_CHUNK_CHARS, SNAPSHOT_CHUNK_CHARS, type LiveHistoryChunk, type LiveHistoryCursor, type LiveHistoryPage, type LiveHistorySnapshot, type LiveHistoryWindow } from "./live-history.js"
+import { HISTORY_PARTS_IN_FLIGHT, PEER_PAGE_BYTES, PEER_PAGE_FRAMES, PROJECT_PAGE_FRAMES, type FinPath, type LiveHistoryRead, LIVE_HISTORY_CHUNK_CHARS, SNAPSHOT_CHUNK_CHARS, type LiveHistoryChunk, type LiveHistoryCursor, type LiveHistoryPage, type LiveHistorySnapshot, type LiveHistoryWindow, begunAt } from "./live-history.js"
 
 /**
  * How a view of a conversation's history goes to a window, whichever reader holds the view: a host's of its own
@@ -242,11 +242,10 @@ export function historyRange(token: string, source: LiveSnapshot, from: LiveHist
   // Recompute the prefix's turn numbering from a page ending at `from`.
   const prefix = historyPage(token, source, from, versions, live)
   const turnStart = prefix.history.turnStart + prefix.blocks.filter(isTurnStart).length
-  const { replyOpened: _block, baseReplyOpened: _entry, ...window } = last.history
   return { blocks: allBlocks.slice(from.blocks - first.history.blockStart), base,
-    history: { ...window, blockStart: from.blocks, blockEnd: to.blocks, turnStart,
+    history: begunAt({ ...last.history, blockEnd: to.blocks }, { blockStart: from.blocks, turnStart,
       before: from.blocks > (source.baseCoveredBlocks ?? 0) || base?.hasEarlier ? from : null,
-      ...repliesOpened(source, live, from.blocks, from.base) } }
+      ...repliesOpened(source, live, from.blocks, from.base) }) }
 }
 
 /**
@@ -359,14 +358,10 @@ export function historyCapture(token: string, snapshot: LiveSnapshot, versions: 
     pages.push(page)
   }
   pages.reverse()
-  // The pages begin where the oldest does, and inside the reply it begins inside of.
-  const { replyOpened: _block, baseReplyOpened: _entry, ...newest } = tail.history
-  const { blockStart, turnStart, before, replyOpened, baseReplyOpened } = page.history
   return { ...shownSnapshot(snapshot), blocks: pages.flatMap(part => part.blocks),
     base: tail.base ? { ...tail.base, entries: pages.flatMap(part => part.base?.entries ?? []),
       start: page.base!.start, hasEarlier: page.base!.hasEarlier } : null,
-    history: { ...newest, blockStart, turnStart, before,
-      ...replyOpened !== undefined && { replyOpened }, ...baseReplyOpened && { baseReplyOpened } } }
+    history: begunAt(tail.history, page.history) }
 }
 
 function previewLive(block: Entry, index: number): Entry {

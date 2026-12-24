@@ -7,7 +7,7 @@ import { receiveLive, unlistedSince, unplacedReadAnswered, unplacedReadGoesOut }
 import { projectAcp, projectLive } from "@/state/live-projection"
 import { responseText, type Exchange } from "@/lib/exchanges"
 import type { LiveSnapshot } from "@/lib/types"
-import { readHistoryParts, type LiveHistoryCursor, type LiveHistoryRead, type LiveHistoryAddress, type LiveHistoryPage, type LiveHistorySnapshot } from "@mako/host/contracts/live-history"
+import { begunAt, readHistoryParts, type LiveHistoryCursor, type LiveHistoryRead, type LiveHistoryAddress, type LiveHistoryPage, type LiveHistorySnapshot } from "@mako/host/contracts/live-history"
 import { liveReadingSource, transcriptReaders } from "@/state/transcript-reading"
 import type { ReleasedTurn } from "@/state/transcript-residency"
 import { EntrySchema, type Entry } from "@mako/sessions/entries"
@@ -133,12 +133,7 @@ export function prependLiveHistory<T extends Pick<LiveSnapshot, "blocks" | "base
   const base = current.base && page.base ? {
     ...current.base, entries: [...page.base.entries, ...current.base.entries], start: page.base.start, hasEarlier: page.base.hasEarlier,
   } : current.base
-  // The window now begins where the page does, and inside the reply that one begins inside of.
-  const { replyOpened: _block, baseReplyOpened: _entry, ...newer } = current.history
-  const { blockStart, turnStart, before: earlier, replyOpened, baseReplyOpened } = page.history
-  return { ...current, base, blocks: [...page.blocks, ...current.blocks],
-    history: { ...newer, blockStart, turnStart, before: earlier,
-      ...replyOpened !== undefined && { replyOpened }, ...baseReplyOpened && { baseReplyOpened } } }
+  return { ...current, base, blocks: [...page.blocks, ...current.blocks], history: begunAt(current.history, page.history) }
 }
 
 /** A page can begin halfway through an answer. Copy reads its missing prefix

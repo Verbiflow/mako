@@ -108,6 +108,18 @@ export interface LiveHistoryWindow {
   baseReplyOpened?: ReplyOpener
 }
 
+/**
+ * `window` begun where `page` does, as when pages are put together: from its first block, with the turns and the
+ * cursor before that, and inside the reply that one begins inside of, if any.
+ */
+export function begunAt(window: LiveHistoryWindow, page: Pick<LiveHistoryWindow, "blockStart" | "turnStart" | "before" | "replyOpened" | "baseReplyOpened">): LiveHistoryWindow {
+  const { blockStart, turnStart, before, replyOpened, baseReplyOpened } = page
+  const begun: LiveHistoryWindow = { ...window, blockStart, turnStart, before }
+  delete begun.replyOpened
+  delete begun.baseReplyOpened
+  return { ...begun, ...replyOpened !== undefined && { replyOpened }, ...baseReplyOpened && { baseReplyOpened } }
+}
+
 /** The entry that opened a reply a page begins inside of: where it is, and what names it on a desk. */
 export interface ReplyOpener {
   at: number
