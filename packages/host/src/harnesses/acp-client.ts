@@ -1,3 +1,4 @@
+import { ReadModeFieldsSchema } from "../contracts/merged-tools.js"
 import type { Client, CreateElicitationRequest, CreateElicitationResponse, RequestPermissionRequest, SessionNotification } from "@agentclientprotocol/sdk"
 import { manualCompaction } from "@mako/sessions/events"
 import { z } from "zod"
@@ -96,7 +97,7 @@ export function acpClient(context: AcpClientContext) {
       }
       // One of Mako's own tools that only reads, where the agent asks whatever its server lists (`asksReadOnlyTools`).
       const own = source.asksReadOnlyTools?.tool(params.toolCall, live.mcpServers.map((server) => server.name))
-      const looked = readOnlyMakoOption(own, options.conversationTools?.readOnlyTool, params.options)
+      const looked = readOnlyMakoOption(own, options.conversationTools?.readOnlyTool, params.options, ReadModeFieldsSchema.safeParse(params.toolCall.rawInput).data)
       if (looked !== undefined) {
         hostLog("acp", "allowed one of Mako's own read-only tools", { harness, conversation: id, tool: own ?? null })
         return { outcome: { outcome: "selected" as const, optionId: looked } }
