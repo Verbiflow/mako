@@ -525,6 +525,8 @@ else signIn();
   const grokDefault = await grok.accountEnv(null, { ...process.env, GROK_AUTH_PROVIDER_COMMAND: "/wrong/provider", GROK_AUTH_PROVIDER_ACCESS_TOKEN: "wrong-api-identity" })
   for (const key of ["XAI_API_KEY", "GROK_AUTH_PROVIDER_COMMAND", "GROK_AUTH_PROVIDER_ACCESS_TOKEN"])
     assert.equal(grokDefault[key], undefined, `${key} never runs the default account, Grok's own sign-in, as someone else`)
+  for (const launched of [grokDefault, grokEnv])
+    assert.equal(launched.GROK_HOME, join(root, ".grok"), "every Grok account is told the home Mako reads, never left to find the system's own")
   await rm(join(accountDir("grok", grokName), "auth.json"))
   const lapsed = (await grok.listAccounts(null)).find(account => account.name === grokName)
   assert.equal(lapsed?.signedOut, true)
