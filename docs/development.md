@@ -354,7 +354,12 @@ only (`test-live-refresh.ts`).
 Every `live-batch` and `LiveSummary` carries the host's `epoch`, minted per
 `LiveConversations` instance: its start on its data root (`g<generation>.<root>.…`,
 `takeHostStart`, one past the last, kept on disk before it's used), or, from a
-build before starts, none. Revisions climb within one epoch, but a recovering
+build before starts, none. On a cloud machine the root is made from the machine
+runtime its agent started the host as (`MAKO_MACHINE_RUNTIME_ID`) and kept only
+for that runtime: a machine restored or forked from another's disk never says
+that one's epochs, however alike their randomness, so it never takes a resend
+meant for the lost host as its own (`live-resend.ts`). Revisions climb within
+one epoch, but a recovering
 host rewrites what it reopens at the same revision and two hosts never share a
 counter, so `live-recovery.ts` merges a batch onto held state only within the
 epoch, and orders what hosts said by their start, then revision (`olderThan`),

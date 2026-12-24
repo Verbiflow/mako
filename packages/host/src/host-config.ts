@@ -7,6 +7,8 @@ import { drawHostPipe, publishedHostPipe, runtimeIdentity, windowsRuntimeDirecto
 
 /** Set by a cloud machine's agent, which starts the host with its channel on this descriptor (`contracts/machine-agent.ts`). */
 const MACHINE_AGENT_FD_ENV = "MAKO_MACHINE_AGENT_FD"
+/** Set by a cloud machine's agent once the machine is booted: the machine runtime it starts the host as (`HostStart.runtime`). */
+const MACHINE_RUNTIME_ENV = "MAKO_MACHINE_RUNTIME_ID"
 
 /** What a host is started with: where it keeps its data, where clients reach it, and what it may launch. */
 export interface HostConfig {
@@ -58,6 +60,11 @@ export interface HostConfig {
   /** On a cloud machine, the agent's channel (`contracts/machine-agent.ts`): the host serves as the machine's runtime. */
   machineAgentFd?: number | undefined
   /**
+   * On a booted cloud machine, the machine runtime its agent started this host as (`<machine>.g<generation>`), which
+   * the host's start on its data root carries (`takeHostStart`), so a restored or forked machine's epochs are its own.
+   */
+  machineRuntime?: string | undefined
+  /**
    * Cloud Fins open on this host for a proof run (`MAKO_CLOUD_FIN_PROOF=open`), only on a host isolated from the
    * person's own (`HostEnvironment.isolated`): no shipping build or profile opens them, and a cloud whose starts are
    * closed still refuses each one.
@@ -82,6 +89,8 @@ export function processHostConfig(env: NodeJS.ProcessEnv = process.env): HostCon
   const executable = env.MAKO_HOST_EXECUTABLE ?? process.execPath
   const agentFd = env[MACHINE_AGENT_FD_ENV]
   if (agentFd !== undefined && !/^[3-9]$/.test(agentFd)) return { refused: `${MACHINE_AGENT_FD_ENV} names the agent's channel, a descriptor from 3 to 9`, code: 64 }
+  // Only hashed into the data root's name: any the agent gives is its own, and none (an unbooted machine's) leaves it random.
+  const machineRuntime = agentFd === undefined ? undefined : env[MACHINE_RUNTIME_ENV] || undefined
   // Windows: a pipe drawn for this start alone, whatever its launcher named; it is published once it listens.
   const identity = runtimeIdentity(environment.dataRoot)
   const pipe = onWindows() ? drawHostPipe(identity) : undefined
@@ -101,6 +110,7 @@ export function processHostConfig(env: NodeJS.ProcessEnv = process.env): HostCon
     gitTrace: env.MAKO_GIT_TRACE === "1",
     launchProfile: env.MAKO_LAUNCH_PROFILE === "1",
     machineAgentFd: agentFd === undefined ? undefined : Number(agentFd),
+    ...(machineRuntime && { machineRuntime }),
     cloudFinProof,
   }
 }

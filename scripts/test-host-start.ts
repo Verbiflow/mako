@@ -6,6 +6,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { takeHostStart } from "@mako/host/base/host-start"
 import { takeResent } from "@mako/host/contracts/live-resend"
+import { processHostConfig } from "@mako/host/host-config"
 import { encodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 
@@ -84,6 +85,16 @@ try {
   mkdirSync(unbooted)
   const image = takeHostStart(unbooted)
   assert.notEqual(takeHostStart(unbooted, "m-1.g1").root, image.root, "a host started before its machine was booted names no runtime: the booted one's start is under a new name")
+  // The runtime is what the machine's agent starts its host with; only a host started by one takes it.
+  const launched = { HOME: "/Users/someone", MAKO_WEB_SOCKET: join(root, "host.sock"), MAKO_DATA_ROOT: join(root, "data"), MAKO_PROD: "1", MAKO_MACHINE_RUNTIME_ID: "m-1.g2" }
+  const runtimeOf = (env: NodeJS.ProcessEnv) => {
+    const config = processHostConfig(env)
+    assert.ok(!("refused" in config), JSON.stringify(config))
+    return config.machineRuntime
+  }
+  assert.equal(runtimeOf({ ...launched, MAKO_MACHINE_AGENT_FD: "3" }), "m-1.g2", "a cloud machine's host starts as its runtime")
+  assert.equal(runtimeOf(launched), undefined, "a host no machine agent started has no machine runtime")
+  assert.equal(runtimeOf({ ...launched, MAKO_MACHINE_AGENT_FD: "3", MAKO_MACHINE_RUNTIME_ID: "" }), undefined, "an unbooted machine's host names none")
   console.log("Host start: one past the last on its data root, kept before it's used, begun again under a new name when lost or on another machine runtime, and said in every epoch")
 } finally {
   rmSync(root, { recursive: true, force: true })
