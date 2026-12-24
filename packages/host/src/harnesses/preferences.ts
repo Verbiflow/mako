@@ -86,7 +86,7 @@ function failureFields(error: Error) {
 const moveCheckFailed = (message: string, code: string) => Object.assign(new Error(message), { code })
 
 /** A promise the next relink settles (`PreferenceStore.#behind`). */
-function relinkSignal(): { promise: Promise<void>; resolve: () => void } {
+function relinkSignal() {
   let resolve = () => {}
   const promise = new Promise<void>((settle) => {
     resolve = settle
