@@ -287,7 +287,7 @@ three days with no definition and no host able to see it. A loaded job with no
 plist is booted out by the installed app.
 
 A profile host (dev, sandbox, test, a throwaway `npm run dev:host`) stops itself 15 seconds after nothing
-holds it: no client, no lifecycle work and no launcher lease (`host-idle.ts`;
+holds it: no client (a desk window, or a script or the CLI following it; an observer such as another host doesn't count), no lifecycle work and no launcher lease (`host-idle.ts`;
 the dev launcher holds a pid-keyed lease beside the host socket). Its
 `host.log` records what holds it each time that changes (`lifecycle idle
 watch holds=…`). The installed

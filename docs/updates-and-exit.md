@@ -13,14 +13,18 @@ client (on a Mac, to the menu bar); explicit Stop closes managed agents and hold
 Do not close a window with failed draft persistence or interpret a missing
 acknowledgement as consent.
 
-A window is a stream that says it is one: a desk window or the browser desk subscribes to `/events` with
-`x-mako-window-stream: 1` (`WINDOW_STREAM_HEADER`, `subscribeRuntime`'s `window`). Only those are asked to save and
-acknowledge, may own their window's sampling demand, or hold a profile host. Every other reader (a `@mako/client`
-script, the CLI, an agent view, another host, and a reader from before the header) is followed and never waited on.
-Until 2026-12-24 the host counted every stream not marked an observer as a window, so one `events()` from
-`@mako/client` held a quit for 15 s and then failed it. A reader that never draws anything can't forget a step it
-doesn't owe. A non-window reader still sends `x-mako-observer: 1`, so a host from before the header doesn't wait for
-it either. `scripts/test-window-shutdown-streams.ts` holds this.
+Each `/events` reader says what it is (`subscribeRuntime`'s `role`), and the host owes each kind something different:
+
+- **A window** (`x-mako-window-stream: 1`): a desk window or the browser desk, which hold drafts. Only windows are asked
+  to save and acknowledge before the host stops, and only a window may own its sampling demand.
+- **A follower** (says nothing): a `@mako/client` script, the CLI following a conversation, a reader from before
+  windows said so. It holds a profile host up and makes it attended, like a window, but a stopping host never waits for
+  it: it has no drafts.
+- **An observer** (`x-mako-observer: 1`): another host or an agent view. It holds nothing and is never waited on.
+
+Until 2026-12-24 a stopping host waited for every reader but an observer, so one `events()` from `@mako/client` held a
+quit for 15 s and then failed it. A follower can't get this wrong by leaving out a step it doesn't know about.
+`scripts/test-window-shutdown-streams.ts` and `scripts/test-follower-holds-host.mjs` hold this.
 
 A Thread's composer keeps its words under the Thread's path, however it is on screen: viewed, resumed, started, or
 a Session the host lists (`listedDraftKey` in `src/state/drafts.ts`). After a restart the Thread can open by its path
