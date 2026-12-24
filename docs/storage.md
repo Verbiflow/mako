@@ -484,6 +484,15 @@ owner. It uses the Fin's own start, journal activity,
 observed work and recorded result, leaving the parent's own time unchanged.
 A pending decision for the person keeps the parent listed. That decision alone
 does not qualify a copy. A Fin whose parent runs elsewhere has its own row.
+A Fin placed on this device by an Apex on another (`mako:agents-place`) is the account's from its start, as a Thread
+the person starts here is (`placedFinLaunch` in `startFin`): only the account's own devices, checked against its key
+list, or the account itself reach a placement. Without that owner its row never left its device, and its Apex's device
+listed it with nothing to open. Its Apex's row names it among its Fins (`SessionPublication.placed`, `namesFin`) when
+the account that owned the Apex's Session as it placed the Fin is the one listing now (`placed_accounts`): a Session
+the person assigns to an account later brings none of the Fins it placed before. On the device it runs on, that row
+names it too, and it opens there as its own conversation (`finOpening`), never read through the Apex's device, which
+may be quiet. A Fin placed by an older build keeps
+no owner, since only its launch could say whose it is. `test-fins-placed.ts found` holds this.
 The device still checks catalog paths, archives and account ownership.
 Working in the parent alone never gives a quiet Fin live priority. Its reading copy follows its own activity.
 A Thread about to go cold is pushed first, whatever its age.

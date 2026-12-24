@@ -34,9 +34,13 @@ Two worker threads do the work, so the host's loop only masks and forwards:
 The sources:
 
 - **Journals.** A turn starting or ending marks its journal; 1.5 s later the reader reads its excerpt again.
-- **The Thread store.** Read at start, when the host says Threads changed, and every 10 minutes, since a deletion by
-  another host says nothing here. The first read after a start forgets Threads the store no longer has. A merged
-  Thread's sessions go to the Thread it merged into.
+- **The Thread store.** Read at start, when the host says Threads changed, when an edge is added, released or its Fin
+  moves (`ThreadStore.onEdges`; a Fin's steps say nothing), and every 10 minutes, since a deletion by another host
+  says nothing here. The first read after a start forgets Threads the store no longer has. A merged Thread's sessions
+  go to the Thread it merged into. A Fin this device placed on another has a Thread here and nothing else, and this
+  device's row outranks the account's: its row names the device it runs on and its conversation there, `remote`, so it
+  opens from here (`readLocalThreads`). One moved on to the cloud names neither and opens by the account's list, and a
+  Thread that runs here names no device.
 - **The catalog.** Compared 1,000 rows per turn of the host's loop. Archived Threads are marked, and an unplaced
   native session the catalog drops is forgotten.
 - **Titles.** A rename reaches the row at once.
