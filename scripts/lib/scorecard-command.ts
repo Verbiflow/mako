@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process"
+import { spawn, type ChildProcess } from "node:child_process"
 
 /**
  * A command the scorecard (`scripts/scorecard-sync.ts`) runs on another computer through `program` (ssh), `what` it
@@ -38,4 +38,50 @@ export function boundedCommand(program: string, args: string[], { what, input, w
       else reject(new Error(`${what}: ${code} ${text}${said}`))
     })
   })
+}
+
+/** A tunnel's ssh session: `up` once its command there has said so, and `ended` with how it ended. */
+export type Tunnel = { child: ChildProcess; up: Promise<void>; ended: Promise<string> }
+
+/**
+ * Port forwards to another computer through `program` (ssh), given its `args` (options, forwards, host), that end with
+ * this process however it ends, SIGKILL too. The session runs a command there that reads its input until it closes, and
+ * ssh's input is a pipe only this process holds: when this process goes, the pipe closes, ssh passes that on, the
+ * command ends and the session with it, and with it its forwards and the listeners they hold there. Never `-N`, whose
+ * session runs no command: nothing tells it this process has gone, so it, and its listeners, would stay for good. The
+ * command names run `run`, so a sweep there sees the run is alive, and says `up` once the forwards are set up, which
+ * `up` waits for (a forward that failed ends ssh first, with ExitOnForwardFailure). `ended` says how it ended, with
+ * what ssh last said (a port taken there, say). In a group of its own, so a Ctrl-C at the terminal doesn't cut a
+ * remote device off while it's being stopped.
+ */
+export function openTunnel(program: string, args: string[], { run, what, upWithinMs = 30_000 }: { run: string; what: string; upWithinMs?: number }): Tunnel {
+  const child = spawn(program, [...args, `echo up& more > nul & rem MakoScorecard-${run}`], { stdio: ["pipe", "pipe", "pipe"], detached: true })
+  let said = ""
+  child.stderr.setEncoding("utf8").on("data", (chunk: string) => void (said = (said + chunk).slice(-2_000)))
+  const ended = new Promise<string>((resolve) => {
+    child.once("error", (error) => resolve(`${what} couldn't start: ${error.message}`))
+    child.once("close", (code, signal) => {
+      const last = said.trim().split(/\r?\n/).at(-1) ?? ""
+      const taken = /remote port forwarding failed for listen port (\d+)/i.exec(said)?.[1]
+      resolve(`${what} ended (${code ?? signal})${taken ? `: port ${taken} on the remote computer is taken` : last ? `: ${last}` : ""}`)
+    })
+  })
+  const up = new Promise<void>((resolve, reject) => {
+    let heard = ""
+    const late = setTimeout(() => {
+      reject(new Error(`${what} wasn't up in ${upWithinMs / 1000} s`))
+      child.kill()
+    }, upWithinMs)
+    child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
+      if (!(heard += chunk).includes("up")) return
+      clearTimeout(late)
+      resolve()
+    })
+    void ended.then((how) => {
+      clearTimeout(late)
+      reject(new Error(`${how}, before it was up`))
+    })
+  })
+  up.catch(() => undefined)
+  return { child, up, ended }
 }

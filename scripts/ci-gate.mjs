@@ -52,6 +52,8 @@ export const STEPS = [
   // How the scorecard runs a command on another computer: its answer whole, ended at its deadline, and a program that
   // can't be started never signals the scorecard's own process group.
   [2, "tsx scripts/test-scorecard-command.ts"],
+  // The scorecard's tunnels end with their driver, SIGKILLed too, and a port taken on the remote computer says so.
+  [3, "tsx scripts/test-scorecard-tunnel.ts"],
   // Agents' processes get the person's login shell's PATH, read from a real zsh and bash in a home of their own, a hung profile ended at its bound.
   [3, "npm run test:login-path"],
   // An agent's `computer` server answers its handshake and tools/list from a manifest, byte for byte as Local Control's server does.
