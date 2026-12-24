@@ -392,9 +392,16 @@ the account still marks quiet. A reply from a superseded check cannot
 replace the current one. The regular check still covers a failed reconnect.
 
 Each conversation's updates carry their owner's number (`n`). The owner's
-host numbers each conversation's updates in order, from the clock when it
-started (`KeptUpdates`), so a host started again numbers above anything it
-gave before. A client that reads these numbers says so as it connects
+host numbers each conversation's updates in order (`KeptUpdates`), every one
+of them, whether anyone watches it or not, so a follower back from its last
+number tells that something went by. A conversation's numbering is held only
+while someone watches it. Once nobody does, its numbering goes, and the next
+starts above every number the host gave. A follower from before then resumes
+only where nothing went by since, and reads the conversation again otherwise.
+The host reserves its numbers on its data root before it gives them
+(`numberFloor`, `update-numbers.json`), and a host started again numbers above
+what it reserved, so a clock set back never makes new updates read as repeats.
+A client that reads these numbers says so as it connects
 (`numbered=1`, `NUMBERED_PARAM`). The direct listener, and a gateway that
 relays them, then put `n` on every update and on the head and reread notices.
 The direct listener numbers its stream `DIRECT_SEQ_BASE` (2^52) plus `n`, far
@@ -420,15 +427,27 @@ watched conversation's updates for both routes alike:
 
 - 512 KB or 1,024 updates while the gateway watches it (`GATEWAY_KEPT`);
 - 256 KB or 512 while only direct watchers do (`DIRECT_KEPT`), what a direct
-  tail held before, so watching only directly costs no more memory; what's
-  kept shrinks to that as soon as the gateway stops watching;
+  tail held before. Each update is kept as they were sent it, one line in the
+  form they all read, as the tail kept it, so as many updates fit in it; what's
+  kept shrinks to that as soon as the gateway stops watching. An update kept
+  so goes to a new link's gateway watchers that don't read its form as the
+  notice to read the conversation again, never in part;
 - none once nobody watches it, after its last direct watcher's `LINGER_MS`
-  (30 s) linger.
+  (30 s) linger, or once the direct routes stop.
 
-So a follower that first subscribed through the gateway, or stayed on it past
-the linger, resumes the direct route from its number and reads nothing again.
 One further back than what's kept is told once to read the conversation again
 (`reread`) and given none of what's kept, so nothing is applied in part.
+
+The deployed gateway doesn't relay `n` yet. Until it does, a gateway frame
+says no owner's number, so a follower's place by `n` holds only across the
+direct route: back on it from its own place there while the owner keeps what
+came after, and through `mako:direct-tail`, which the owner answers from what
+it keeps. A follower that first subscribed through the gateway reads the
+conversation again on the direct route, as before. Once the gateway relays `n`
+to connections that say `numbered=1`, a follower that first subscribed through
+the gateway, or stayed on it past the linger, resumes the direct route from its
+number and reads nothing again: the protocol's conformance cases
+(`packages/protocol/src/conformance.ts`) hold a gateway to that.
 
 Where a route doesn't say `n` (a gateway or owner from before it), the
 follower keeps a place on each route (`StreamCursor.places`), as before:

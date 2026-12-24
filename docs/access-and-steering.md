@@ -1449,8 +1449,11 @@ on every update and notice of either route and keeps its place by it: on
 whichever route it moves to, it resumes from the last update it heard, and
 rereads once only where the owner no longer keeps what came after
 (`docs/direct-routes.md`). Where a gateway doesn't relay `n`, it keeps a place
-on each route as before. The owner numbers each conversation's updates
-(`live`'s `n`, `KeptUpdates`) and keeps a watched one's: 512 KB or 1,024
+on each route as before: the deployed gateway doesn't relay it yet, so until it
+does, a follower's place by `n` holds only across the direct route. The owner
+numbers every update of each conversation, watched or not, never below a number
+it gave before it last started (`live`'s `n`, `KeptUpdates`), and keeps a
+watched one's: 512 KB or 1,024
 updates while the gateway watches it (`GATEWAY_KEPT`), 256 KB or 512 while
 only direct watchers do (`DIRECT_KEPT`), none once nobody does. Its publisher
 learns its link when the link is served (`linked`), not at the next tick, and
