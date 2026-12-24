@@ -827,6 +827,11 @@ export class SessionReporter {
  */
 type KeptUpdate = { n: number; text: string; compact?: string; correlationId?: string }
 
+/** What a kept update counts against `KEPT_BYTES`: each line it keeps. */
+function keptBytes(update: KeptUpdate): number {
+  return update.text.length + (update.compact?.length ?? 0)
+}
+
 /** The runtime link a host serves its Sessions on, while it's up: the link itself (one per connection), and what serves on it. */
 export type SessionLink = { link: RuntimeLink; served: Pick<ServedRuntime, "version" | "sessions" | "live" | "ephemeral"> }
 
@@ -1675,7 +1680,7 @@ export class SessionPublisher {
       if (!kept || !this.#watching.conversations.has(conversation)) continue
       const missed = kept.updates.filter((update) => update.n > last)
       kept.updates = missed
-      kept.bytes = missed.reduce((sum, update) => sum + update.text.length, 0)
+      kept.bytes = missed.reduce((sum, update) => sum + keptBytes(update), 0)
       if (!missed.length) continue
       if (kept.given !== undefined && kept.given > last) {
         // More went by than was kept: its watchers read the conversation again rather than miss part of it.
@@ -1760,12 +1765,11 @@ export class SessionPublisher {
   #keep(conversation: string, update: KeptUpdate): void {
     let kept = this.#kept.get(conversation)
     if (!kept) this.#kept.set(conversation, (kept = { updates: [], bytes: 0 }))
-    const bytes = (each: KeptUpdate) => each.text.length + (each.compact?.length ?? 0)
     kept.updates.push(update)
-    kept.bytes += bytes(update)
+    kept.bytes += keptBytes(update)
     while (kept.updates.length > KEPT_UPDATES || (kept.bytes > KEPT_BYTES && kept.updates.length > 1)) {
       const given = kept.updates.shift()!
-      kept.bytes -= bytes(given)
+      kept.bytes -= keptBytes(given)
       kept.given = given.n
     }
   }

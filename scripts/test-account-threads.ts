@@ -1531,6 +1531,39 @@ test("a watched conversation's updates go out on a link as soon as it's served; 
   assert.equal(live.length, 6)
 })
 
+test("what's kept after a resend counts each line kept, its compact one too, so a conversation keeps no more than its bound", async () => {
+  const live: Array<{ revision: number; historyChanged?: boolean }> = []
+  const served = { version: 9, sessions: () => true, ephemeral: () => false, live: (_conversation: string, event: Payload) => {
+    const { batch } = z.object({ batch: z.object({ revision: z.number(), historyChanged: z.boolean().optional() }).loose() }).parse(JSON.parse(splitRuntimeEventLine(event.text)?.payload ?? "{}"))
+    live.push({ revision: batch.revision, ...(batch.historyChanged && { historyChanged: true }) })
+    return true
+  } }
+  const publisher = new SessionPublisher({ rows: () => [row(1)], now: () => NOW, schedule: () => {} })
+  // Each kept whole and compact, about 100 KB a line: two fit in what a conversation keeps (512 KB), three don't.
+  const text = "x".repeat(100 * 1024)
+  // SAFETY: a batch as a live driver sends one, with its compact form, filled only as far as the publisher reads it.
+  const batch = (revision: number) => encodeRuntimeEvent({ type: "live-batch", batch: { id: "c-1", revision, epoch: "e-1", updates: [{ kind: "text", text }] },
+    compact: { id: "c-1", revision, epoch: "e-1", updates: [{ kind: "text", text }] } } as never)
+  const first = { link: await newLink(), served }
+  publisher.linked(first)
+  publisher.watch(first.link, ["c-1"])
+  publisher.report(undefined)
+  publisher.event("event", batch(1))
+  publisher.event("event", batch(2))
+  // A new link: the gateway relayed neither, and both go again.
+  const second = { link: await newLink(), served }
+  publisher.linked(second)
+  publisher.watch(second.link, ["c-1"], { "c-1": 0 })
+  assert.deepEqual(live.map((each) => each.revision), [1, 2])
+  // Down again, a third: over the bound with both lines of each counted, so the first is given up.
+  publisher.report(undefined)
+  publisher.event("event", batch(3))
+  const third = { link: await newLink(), served }
+  publisher.linked(third)
+  publisher.watch(third.link, ["c-1"], { "c-1": 0 })
+  assert.deepEqual(live.slice(2), [{ revision: 3, historyChanged: true }], "the first was given up: its watchers read it again")
+})
+
 test("a report says when it went, and each row whose list-shown fields changed says when they did; an older link hears neither", async () => {
   let now = NOW
   let rows = [row(1)]
