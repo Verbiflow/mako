@@ -100,6 +100,11 @@ export type MachineRuntimeOptions = {
   /** The gateway the machine works through, as its agent linked it: what keeps its records and recipes in step. Null once silenced. */
   linked?(link: MachineGatewayLink | null): Promise<void>
   /**
+   * The link went on after a pause with nothing renewed (a wake, or the agent's same link again): a request the pause
+   * lost must not hold up the next, so the account's preferences stop waiting for it (`PreferenceStore.resumed`).
+   */
+  resumed?(): void
+  /**
    * Restores the Thread's save of an earlier generation (`restoreSave`), before this generation's runtime connects;
    * answers what it restored, or undefined when there was nothing to.
    */
@@ -660,6 +665,8 @@ export class MachineRuntime {
    * it's back the state says so (`lastWake`), which is what the agent holds the wake's chores for.
    */
   #woke(): void {
+    // Restoring too, before the link connects: a preferences read the restore made may be the one the pause lost.
+    this.#options.resumed?.()
     const cloud = this.#cloud
     if (!cloud) return
     const at = this.#now()
@@ -676,13 +683,16 @@ export class MachineRuntime {
     const current = this.#link
     // Restoring as this runtime: a renewed credential is kept for the link it connects with once it's done.
     if (current && sameRuntime(current, link) && this.#restoring === link.runtimeId) {
-      if (current.credential === link.credential) return
+      if (current.credential === link.credential) return this.#options.resumed?.()
       this.#link = link
       void this.#options.linked?.({ gatewayUrl: link.gatewayUrl, machine: link.machine, credential: link.credential }).catch((error: Error) => hostWarn("machine", "the gateway's link wasn't taken", { error: error.message }))
       return
     }
     if (current && sameRuntime(current, link) && this.#cloud) {
-      if (current.credential === link.credential) return this.#cloud.wake()
+      if (current.credential === link.credential) {
+        this.#options.resumed?.()
+        return this.#cloud.wake()
+      }
       // The agent renewed the machine's credential: the connection goes on, and its next one, the records and the
       // recipes use the new credential.
       this.#link = link
