@@ -1,4 +1,4 @@
-import { joined, type Entry, type EntryOf, type MakoCommand, type RecordRef } from "./entries.js"
+import { isReplyEntry, joined, type Entry, type EntryOf, type MakoCommand, type RecordRef } from "./entries.js"
 
 /**
  * One history of a conversation's turns from its two truths: the entries
@@ -179,9 +179,20 @@ export function finished<Result>(steps: Steps<Result>): Result {
 /** How many items a merge goes through between two stops. */
 const ITEMS_PER_STEP = 256
 
+/**
+ * What the merge says of each entry it gives (`mergeStreamSteps`'s `onMerged`), which the caller answers with the
+ * entry as it keeps it: the stream entry it was paired with or taken from (`row`), and the live place it stands for
+ * (`place`). Each place goes to one entry at most: a reply the stream opened is named by it on every desk, whatever
+ * the record split or added around it. Neither is given for what only the record holds.
+ */
+export interface MergedEntry {
+  row?: number
+  place?: number
+}
+
 /** `mergeStream` as `Steps`: the same merge, stopping every `ITEMS_PER_STEP` items. */
 export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Entry[], differences: readonly StreamDifference[] = [], cutOff?: ReadonlySet<string>,
-  onStreamed?: (entry: Entry, merged: number, streamed: number) => Entry): Steps<StreamMerge> {
+  onMerged?: (entry: Entry, merged: number, at: MergedEntry) => Entry): Steps<StreamMerge> {
   const cut = cutOffEntries(stream, cutOff)
   const left = yield* units(record)
   const right = yield* units(stream)
@@ -195,8 +206,13 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
   const same = (a: number, b: number) => !unkept(b) && sameUnit(record, left[a]!, stream, right[b]!)
   const steps = yield* align(left.length, right.length, same)
   if (!steps) {
+    const entries = [...record]
+    if (onMerged) for (let index = 0; index < entries.length; index++) {
+      if (index % ITEMS_PER_STEP === ITEMS_PER_STEP - 1) yield
+      entries[index] = onMerged(entries[index]!, index, {})
+    }
     return {
-      entries: [...record],
+      entries,
       supplied: 0,
       mismatches: [{ kind: "changed", type: record[0]?.type ?? stream[0]?.type ?? "text", stream: [...stream], record: [...record], at: 0 }],
       unaligned: true,
@@ -279,17 +295,34 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
     }
   /** An item that moved across a steered prompt, where a declared steer's order explains it. */
   const acrossSteer = (at: number, streamed: number) => steerOrder && steers.some(([inRecord, inStream]) => (inRecord > at) !== (inStream > streamed))
-  // Each entry the merge pairs with a stream item, or takes from the stream alone, goes to the caller with the stream
-  // entry that item begins at, which answers it as it holds it: the host stamps it with that block's place.
-  const streamed = (entry: Entry, from: number) => (onStreamed ? onStreamed(entry, entries.length, from) : entry)
+  // Each entry goes to the caller with what it stands for (`MergedEntry`). A run of what only the record holds waits
+  // for what follows it: when that is the words of a reply the stream opened, the run's first entry takes their place,
+  // as it opens that reply on the desk.
+  let loose: number | undefined
+  const merged = (entry: Entry, at: MergedEntry) => {
+    entries.push(onMerged ? onMerged(entry, entries.length, at) : entry)
+  }
+  const settle = (place?: number) => {
+    if (loose === undefined) return
+    if (onMerged) for (let index = loose; index < entries.length; index++)
+      entries[index] = onMerged(entries[index]!, index, index === loose && place !== undefined ? { place } : {})
+    loose = undefined
+  }
   const appendPair = (a: Unit, b: Unit) => {
-    for (const entry of merged(record, a, stream, b)) entries.push(streamed(entry, b.from))
+    // Words take the place of the wordless blocks just before them in their reply, the first of which opened it live.
+    let place = b.from
+    if (words(b) && !opensReply(stream[b.from]!))
+      while (place > 1 && drawsNothing(stream[place - 1]!) && !endsReply(stream[place - 1]!)) place--
+    const opens = words(b) && loose !== undefined
+    settle(opens ? place : undefined)
+    mergedPair(record, a, stream, b).forEach((entry, index) => merged(entry, { row: b.from, ...index === 0 && !opens && { place } }))
   }
   const fromRecord = (index: number) => {
     const a = left[index]!
     const pair = partner.get(index)
     if (!pair) {
       note("record-only", a, undefined)
+      loose ??= entries.length
       entries.push(...record.slice(a.from, a.to))
       return
     }
@@ -302,11 +335,12 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
     streamAt = b.to
     if (taken.has(index)) return
     if (declared(differences, "stream-only", stream[b.from]!, cut.has(b.from))) {
+      settle()
       let kept = 0
       for (let index = b.from; index < b.to; index++) {
         const entry = stream[index]!
         if (index > b.from && drawsNothing(entry)) continue
-        entries.push(streamed(entry, index))
+        merged(entry, { row: index, place: index })
         kept++
       }
       supplied += kept
@@ -343,6 +377,7 @@ export function* mergeStreamSteps(record: readonly Entry[], stream: readonly Ent
     while (next < streamed.length) fromStream(streamed[next++]!)
     start = end
   }
+  settle()
   return { entries, supplied, mismatches }
 }
 
@@ -402,11 +437,26 @@ function* units(entries: readonly Entry[]): Steps<Unit[]> {
   return found
 }
 
+/** An entry that opens a reply of its own on the desk, naming its model. */
+function opensReply(entry: Entry): boolean {
+  return isReplyEntry(entry) && entry.model !== undefined
+}
+
+/** An entry that ends its reply on the desk, carrying the turn's usage. */
+function endsReply(entry: Entry): boolean {
+  return isReplyEntry(entry) && entry.usage !== undefined
+}
+
 function drawsNothing(entry: Entry): boolean {
   return (entry.type === "text" || entry.type === "thinking") && !/\S/.test(entry.text)
 }
 
 /** Text or thinking with no words, which draws nothing. */
+function words(unit: Unit): boolean {
+  return (unit.type === "text" || unit.type === "thinking") && unit.key !== ""
+}
+
+/** Text or thinking with no words, as a unit. */
 function wordless(unit: Unit): boolean {
   return (unit.type === "text" || unit.type === "thinking") && unit.key === ""
 }
@@ -519,7 +569,7 @@ function matches(pattern: EntryPattern, entry: Entry, cutOff: boolean): boolean 
  * a prompt with Mako's words and facts, and a call with what its record
  * left out.
  */
-function merged(record: readonly Entry[], a: Unit, stream: readonly Entry[], b: Unit): Entry[] {
+function mergedPair(record: readonly Entry[], a: Unit, stream: readonly Entry[], b: Unit): Entry[] {
   let frames: RecordRef | undefined
   for (let index = b.from; index < b.to; index++) if (index === b.from || !drawsNothing(stream[index]!)) frames = joined(frames, stream[index]!.stream)
   const out: Entry[] = []
@@ -535,8 +585,11 @@ function merged(record: readonly Entry[], a: Unit, stream: readonly Entry[], b: 
 
 /** A prompt as Mako showed it, at the record's place: Mako's words and facts, the record's id, time and bytes. */
 function prompt(entry: EntryOf<"user">, streamed: EntryOf<"user">, frames: RecordRef | undefined): Entry {
-  if (streamed.requestId === undefined && !frames) return entry
+  // The prompt a steer went to, as the stream names it (its request): so on every desk, whatever page holds that prompt.
+  const steered = entry.steeringFor !== undefined && streamed.steeringFor !== undefined && entry.steeringFor !== streamed.steeringFor
+  if (streamed.requestId === undefined && !frames && !steered) return entry
   const next: EntryOf<"user"> = { ...entry }
+  if (steered) next.steeringFor = streamed.steeringFor
   if (streamed.requestId !== undefined) {
     next.text = streamed.text
     next.requestId = streamed.requestId
