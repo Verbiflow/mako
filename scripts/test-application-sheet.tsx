@@ -32,8 +32,12 @@ let candidates: HandOffCandidate[] = []
 let fails: string[] = []
 const commands: LifecycleCommand[] = []
 const builtFrom: Array<UpdateBuildFrom | "recommended"> = []
-const calls = { quit: 0, commands, builtFrom, measuredAgain: 0, handedOff: 0, checked: 0 }
+const acknowledged: string[] = []
+const calls = { quit: 0, commands, builtFrom, measuredAgain: 0, handedOff: 0, checked: 0, acknowledged }
 const bridge = {
+  acknowledgeShutdown: async (requestId: string) => {
+    acknowledged.push(requestId)
+  },
   lifecycleState: async () => lifecycle,
   installationState: async () => ({ distribution: "local" as const, build: null, source: null, local: { kind: "idle" as const }, checkout: null, reading: false, installed: null }),
   lifecycleCommand: async (command: LifecycleCommand) => {
@@ -265,4 +269,15 @@ console.log("PASS: Build builds the upstream or the checkout as chosen, Retry me
   assert.equal(calls.quit, quits + 1, "Quit closes the window and leaves the host, and its server, running")
   lifecycle = { ...lifecycle, background: undefined }
   console.log("PASS: a server left running is listed apart as what a restart stops, Restart now goes ahead for it, and Quit keeps it running")
+}
+{
+  // A stopping host asks a window again when it boots or reopens its stream: the window saves and answers once.
+  const quits = calls.quit
+  await Promise.all([application.shutdown("request-one"), application.shutdown("request-one")])
+  await application.shutdown("request-one")
+  assert.deepEqual(acknowledged, ["request-one"], "a request heard again is answered once")
+  assert.equal(calls.quit, quits + 1, "and closes the window once")
+  await application.shutdown("request-two")
+  assert.deepEqual(acknowledged, ["request-one", "request-two"], "a new request is answered")
+  console.log("PASS: a window answers each stopping host's request once, however often it hears it")
 }
