@@ -570,6 +570,9 @@ export class ThreadStore {
   private worktreesSeq = 0
   /** Who hears this device's worktrees change here (`onWorktrees`). */
   private readonly worktreeListeners = new Set<() => void>()
+  private readonly edgeListeners = new Set<() => void>()
+  /** The write under way added an edge or changed where its Fin runs: its listeners hear of it once it commits (`onEdges`). */
+  private edgesMoved = false
   private changeSeq = 0
   private titleSeq = 0
   /** Threads whose name another host changed since `takeExternalTitles` last ran. */
@@ -1400,6 +1403,7 @@ export class ThreadStore {
         ON CONFLICT (child_thread) DO UPDATE SET run_harness = excluded.run_harness, run_native_id = excluded.run_native_id,
           record = excluded.record, closed_at = excluded.closed_at`)
         .run(next.child, next.parent, next.name, next.op, next.run?.harness ?? null, next.run?.nativeId ?? null, JSON.stringify(next), next.createdAt, next.closedAt ?? null)
+      if (!previous) this.edgesMoved = true
       return next
     })
   }
@@ -1632,6 +1636,7 @@ export class ThreadStore {
       if (!previous.placed) return undefined
       const next: ThreadParent = { ...previous, placed: { ...previous.placed, ...standing } }
       this.sql("UPDATE thread_parents SET record = ? WHERE child_thread = ?").run(JSON.stringify(next), child)
+      if (standing.target) this.edgesMoved = true
       return next
     })
   }
@@ -2812,6 +2817,18 @@ export class ThreadStore {
     return () => this.worktreeListeners.delete(listener)
   }
 
+  /**
+   * Hears an edge committed here that changes what the Thread index reads of it: a new one (a Fin started here, or
+   * placed here or elsewhere), one released, or one whose Fin moved to another place. The index reads the store again
+   * for it, so a new Fin's row names its Apex, and one placed on another device that device and its conversation there,
+   * as soon as it's written rather than at the index's next full reading. A Fin's steps, which change none of that,
+   * say nothing.
+   */
+  onEdges(listener: () => void): () => void {
+    this.edgeListeners.add(listener)
+    return () => this.edgeListeners.delete(listener)
+  }
+
   private worktreesMoved(): void {
     this.forgetWorktrees()
     this.worktreeFolders.clear()
@@ -3295,6 +3312,7 @@ export class ThreadStore {
       const filed = edge?.origin === "linked" && edge.startedBy.kind === "person"
       if (!edge || (edge.origin !== "attached" && !filed && !also.some((origin) => origin === edge.origin))) return undefined
       this.sql("DELETE FROM thread_parents WHERE child_thread = ?").run(child)
+      this.edgesMoved = true
       return edge
     })
   }
@@ -4392,6 +4410,7 @@ export class ThreadStore {
       throw new Error("The parent or its Fin changed during the move. The Fin stays on its device.")
     const local = ThreadParentSchema.parse({ ...edge, placed: undefined, asked: { ...edge.asked, place: undefined } })
     this.sql("UPDATE thread_parents SET record = ? WHERE child_thread = ?").run(JSON.stringify(local), child)
+    this.edgesMoved = true
   }
 
   private takeHandoff(operationId: string, handoff: Handoff, actor: Actor, adopt?: () => void): ClaimReceipt {
@@ -4502,6 +4521,7 @@ export class ThreadStore {
       const placed = cloud ? { ...edge.placed, target: { kind: "cloud", thread: cloud }, moving: undefined } : edge.placed
       const next = ThreadParentSchema.parse({ ...previous, placed, remote: undefined, asked: edge.asked })
       this.sql("UPDATE thread_parents SET record = ? WHERE child_thread = ?").run(JSON.stringify(next), edge.child)
+      this.edgesMoved = true
       return next
     })
   }
@@ -5397,9 +5417,14 @@ export class ThreadStore {
       this.db.exec("COMMIT")
       this.committed()
       this.consumeChanges(false)
+      if (this.edgesMoved) {
+        this.edgesMoved = false
+        for (const listener of this.edgeListeners) listener()
+      }
       return result
     } catch (error) {
       this.db.exec("ROLLBACK")
+      this.edgesMoved = false
       this.published = undefined
       this.forgetPlacements()
       this.executions.clear()
