@@ -2568,7 +2568,8 @@ test("a copy saved before the owner's revision was kept apart from repairs keeps
     generatedSha256: createHash("sha256").update(contents).digest("hex"), size: contents.length, binary: false, truncated: false }))
   store.close()
   const db = new DatabaseSync(join(home, "peer-reading.db"))
-  db.exec("ALTER TABLE copies DROP COLUMN listed")
+  // A store from before the owner's revision had neither it nor the index of copies without it.
+  db.exec("DROP INDEX unlisted; ALTER TABLE copies DROP COLUMN listed")
   db.close()
   store = new PeerReadingStore(home)
   cleanup(t).defer(() => store.close())
