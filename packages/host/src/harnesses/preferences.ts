@@ -80,6 +80,9 @@ function failureFields(error: Error) {
   return { reason: code === undefined ? "account-unreachable" : String(code).slice(0, 40), errorClass: error.name.slice(0, 40) }
 }
 
+/** A move's preferences check that didn't pass, with a code its log can say (`failureFields`). */
+const moveCheckFailed = (message: string, code: string) => Object.assign(new Error(message), { code })
+
 const named = (preferences: Preferences) => ({ keys: Object.keys(preferences).join(","), ops: Object.values(preferences).map((entry) => entry.op).join(",") })
 
 /**
@@ -352,12 +355,14 @@ export class PreferenceStore {
   syncForMove(): Promise<void> {
     const account = this.#account
     const run = this.#syncing.then(() => this.#sync(account, true))
-    this.#syncing = run.catch(() => undefined)
+    this.#syncing = run.catch((error: Error) => {
+      this.#deps.log?.("the account's preferences couldn't be checked for a move", { outcome: "failed", ...failureFields(error) })
+    })
     return run
   }
 
   async #sync(account: PreferencesAccount | undefined, required = false): Promise<void> {
-    if (account !== this.#account) throw new Error("The account changed during the move’s preferences check.")
+    if (account !== this.#account) throw moveCheckFailed("The account changed during the move’s preferences check.", "account-changed")
     const links = this.#links
     this.#retry = false
     const correlationId = randomUUID()
@@ -377,11 +382,11 @@ export class PreferenceStore {
       throw error
     }
     if (account !== this.#account || (answer && answer.account !== account?.account)) {
-      if (required) throw new Error("The account changed during the move’s preferences check.")
+      if (required) throw moveCheckFailed("The account changed during the move’s preferences check.", "account-changed")
       return
     }
     if (!answer) {
-      if (required) throw new Error("The account didn’t answer the move’s preferences check.")
+      if (required) throw moveCheckFailed("The account didn’t answer the move’s preferences check.", "no-answer")
       return
     }
     if (answer.rejected && Object.keys(answer.rejected).length) {
@@ -389,7 +394,7 @@ export class PreferenceStore {
       this.#write({ ...this.#stored, unsent: Object.fromEntries(Object.entries(this.#read().unsent).filter(([key, entry]) => !sameEntry(entry, unsent[key]) || !answer.rejected?.[key])) })
     }
     this.heard(answer, true, correlationId)
-    if (required && this.#read().unsent["mcp.list"]) throw new Error("MCP definitions changed during the move’s preferences check.")
+    if (required && this.#read().unsent["mcp.list"]) throw moveCheckFailed("MCP definitions changed during the move’s preferences check.", "mcp-changed")
   }
 
   /**
