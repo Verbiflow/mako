@@ -139,6 +139,7 @@
     "bench:watcher": "tsx scripts/bench-watcher.ts",
     "bench:automations": "npm run -s build --workspace @mako/protocol && tsx scripts/bench-automations.ts",
     "bench:session-report": "tsx scripts/bench-session-report.ts",
+    "bench:journal-close": "tsx --tsconfig tsconfig.scripts.json scripts/bench-journal-close.ts",
     "bench:codex-side-route": "tsx scripts/bench-codex-side-route.ts",
     "bench:worktree-retire": "tsx scripts/bench-worktree-retire.ts",
     "bench:rail-scale": "node scripts/bench-rail-scale.mjs",

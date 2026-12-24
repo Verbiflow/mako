@@ -1005,6 +1005,9 @@ export class LiveJournal implements Sleeper {
   /** Times `sleep` asked the primer to checkpoint the WAL before closing (`SLEEP_ASKS`), and the one it waits on. */
   private sleepAsks = 0
   private walSettling?: Promise<boolean>
+  /** The primer taking hold of the file for the close (`holdForClose`), and what lets go of it once it holds it. */
+  private closeHolding?: Promise<void>
+  private closeHeld?: () => Promise<void>
   /** The connection is closed for good (`close`, `discard`): nothing opens it again. */
   private sealed = false
   /** Whether its last commit was of a running turn: its connection stays open through the turn, however quiet. */
@@ -1438,6 +1441,37 @@ export class LiveJournal implements Sleeper {
     }
     this.leaveWorker()
     this.rest()
+  }
+
+  /**
+   * Before `close`: the primer holds this journal's file on its worker, so the connection closed here isn't the last.
+   * Closing the last connection to a WAL database checkpoints its log and removes its files on the thread that closes
+   * it, a few milliseconds a journal on a busy disk; the worker's connection closes after this one (`leftWorker`) and
+   * does that there. Undefined when there's nothing to hold for: no connection open (one at rest closed it), a turn's
+   * place on the worker (whose connection already closes after this one), or no primer. `releaseHold` lets go of a
+   * hold no close followed.
+   */
+  holdForClose(): Promise<void> | undefined {
+    const primer = this.primer
+    if (this.closed || !this.connection || this.checkpoints || !primer || this.closeHolding || this.closeHeld) return undefined
+    const holding = primer.hold(this.path).then((release) => {
+      const wanted = this.closeHolding === holding && !this.closed
+      if (this.closeHolding === holding) this.closeHolding = undefined
+      // Let go of, or closed meanwhile with nothing held to close after it: the worker lets go of the file at once.
+      if (wanted) this.closeHeld = release
+      else if (release) void release()
+    })
+    this.closeHolding = holding
+    return holding
+  }
+
+  /** Lets go of a hold for a close (`holdForClose`) that didn't follow: closed, the close let go of it. */
+  releaseHold(): void {
+    if (this.closed) return
+    this.closeHolding = undefined
+    const held = this.closeHeld
+    this.closeHeld = undefined
+    if (held) void held()
   }
 
   /** Lets go of its place on the worker, which checkpoints what it left as it closes its connection. */
@@ -2234,10 +2268,15 @@ export class LiveJournal implements Sleeper {
     this.connection?.close()
   }
 
-  /** Once the worker holds no connection to this journal's file: the place it has, and one it was already leaving. */
+  /**
+   * Once the worker holds no connection to this journal's file: the place it has, one it was already leaving, and one
+   * it held for the close (`holdForClose`), whose close, after this thread's, checkpoints the log and removes its files.
+   */
   private leftWorker(): Promise<void> | undefined {
     const closed = this.checkpoints?.close()
-    return closed || this.left ? Promise.all([this.left, closed]).then(() => {}) : undefined
+    const held = this.closeHeld?.()
+    this.closeHeld = undefined
+    return closed || held || this.left ? Promise.all([this.left, closed, held]).then(() => {}) : undefined
   }
 
   /** Once the journal closed and what it waited on before tidying its file (`close`) is done. */

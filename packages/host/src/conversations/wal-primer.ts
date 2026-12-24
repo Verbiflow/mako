@@ -31,6 +31,7 @@ const { DatabaseSync } = require("node:sqlite")
 const { parentPort } = require("node:worker_threads")
 const { statSync } = require("node:fs")
 const journals = new Map()
+const held = new Map()
 parentPort.on("message", ({ id, kind, path, lease, pages }) => {
   try {
     if (kind === "prime") {
@@ -65,6 +66,17 @@ parentPort.on("message", ({ id, kind, path, lease, pages }) => {
       const bytes = statSync(journal.path + "-wal", { throwIfNoEntry: false })?.size ?? 0
       parentPort.postMessage({ id, kind, ok: true, bytes, log: row.log, checkpointed: row.checkpointed })
       return
+    } else if (kind === "hold") {
+      const db = new DatabaseSync(path)
+      try {
+        // A read takes the shared lock a connection to a WAL database keeps while it's open.
+        db.prepare("PRAGMA wal_checkpoint(NOOP)").get()
+        held.set(lease, db)
+      } catch (error) { db.close(); throw error }
+    } else if (kind === "drop") {
+      const db = held.get(lease)
+      held.delete(lease)
+      db?.close()
     } else if (kind === "release") {
       const journal = journals.get(lease)
       journals.delete(lease)
@@ -79,12 +91,13 @@ parentPort.on("message", ({ id, kind, path, lease, pages }) => {
 
 const ReplyId = z.number().int().positive()
 const Reply = z.lazy(() => z.union([
-  z.object({ id: ReplyId, kind: z.enum(["prime", "checkpoint", "open", "release"]), ok: z.boolean() }),
+  z.object({ id: ReplyId, kind: z.enum(["prime", "checkpoint", "open", "release", "hold", "drop"]), ok: z.boolean() }),
   z.object({ id: ReplyId, kind: z.literal("check"), ok: z.literal(true), bytes: z.number().nonnegative(), log: z.number().int(), checkpointed: z.number().int() }),
   z.object({ id: ReplyId, kind: z.literal("check"), ok: z.literal(false) }),
 ]))
 type Answer = z.infer<typeof Reply>
 type Ask = { kind: "prime"; path: string } | { kind: "checkpoint"; path: string } | { kind: "open"; lease: number; path: string } | { kind: "check"; lease: number; pages: number } | { kind: "release"; lease: number }
+  | { kind: "hold"; lease: number; path: string } | { kind: "drop"; lease: number }
 interface Generation {
   thread: Worker
   exited: Promise<void>
@@ -122,6 +135,8 @@ export class WalPrimer {
   private nextId = 1
   private readonly waiting = new Map<number, Pending>()
   private readonly leases = new Set<Lease>()
+  /** Files the worker holds for a close (`hold`), which keep it from retiring while idle. */
+  private holds = 0
   private idle: ReturnType<typeof setTimeout> | undefined
   private stopped = false
   private closing?: Promise<void>
@@ -145,6 +160,32 @@ export class WalPrimer {
   checkpoint(path: string): Promise<boolean> | undefined {
     if (this.stopped || this.waiting.size >= MAX_PENDING / 2) return undefined
     return this.ask(this.worker(), { kind: "checkpoint", path }).then((answer) => Boolean(answer?.ok))
+  }
+
+  /**
+   * A connection on the worker that holds a journal's file while the host's own closes, so that one isn't the last:
+   * closing the last connection to a WAL database checkpoints its log and removes its files on the thread that closes
+   * it, a few milliseconds a journal on a busy disk, and the memory sweep closed hundreds. Settles once the worker holds
+   * the file, with what lets it go, whose close then does that work on the worker; undefined when the worker can't
+   * take it now, and the host's close does it as before.
+   */
+  async hold(path: string): Promise<(() => Promise<void>) | undefined> {
+    if (this.stopped || this.waiting.size >= MAX_PENDING / 2) return undefined
+    const generation = this.worker()
+    const lease = this.nextId++
+    const answer = await this.ask(generation, { kind: "hold", lease, path })
+    if (!answer?.ok) return undefined
+    this.holds += 1
+    let dropping: Promise<void> | undefined
+    return () => dropping ??= (async () => {
+      // A worker that died or is retiring closed what it held as it went.
+      if (!generation.closing) {
+        const dropped = await this.ask(generation, { kind: "drop", lease })
+        if (!dropped?.ok) await this.retire(generation)
+      }
+      this.holds -= 1
+      this.rest()
+    })()
   }
 
   /** Foreground until this path's own connection is acknowledged; capacity refusal changes no policy. */
@@ -285,7 +326,7 @@ export class WalPrimer {
   private rest(): void {
     if (this.waiting.size) return
     this.generation?.thread.unref()
-    if (this.leases.size || this.stopped || !this.generation) return
+    if (this.leases.size || this.holds || this.stopped || !this.generation) return
     clearTimeout(this.idle)
     this.idle = setTimeout(() => { if (this.generation) void this.retire(this.generation) }, IDLE_MS)
     this.idle.unref()
