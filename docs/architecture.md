@@ -291,6 +291,15 @@ conversations?.live`) rather than a domain importing another's files.
   and the journal is walked and indexed again. `test:journal-writer` holds
   the index equal to the walk through appends, a block changing kind, a
   rewind, an older build's commit and a host killed mid-stream.
+- **And a reply index** (`reply_index`, `replyRowOf`): a line for each block
+  that changes where a reply opens or ends (a marker, a provider's retries, an
+  unread record line, a block naming its model or carrying the turn's usage),
+  kept as the turn index is and whole through `progress` row 3. A cold read
+  finds where the reply a page begins inside of opened from these lines
+  (`ColdJournal.replyOpened`), never by reading back through a long reply's
+  rows: for a 50,000-block reply, 0.1 ms after a 1 to 3 ms open, where
+  reading the rows back took 270 ms of CPU in 48 slices. Across the 60
+  largest journals on one machine it held 0.17 lines a turn (at most 3.2).
 - **The Thread store keeps what a commit didn't change.** The parent edges,
   each Thread's record and its conversations stand through a commit that
   wrote none of the tables they're read from, and are read again after one

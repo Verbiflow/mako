@@ -210,9 +210,16 @@ Four rules hold this together, and each has a specific failure it prevents:
   across a steer into the reply after it. The call keeps its own place, and
   is drawn where the record puts it. A page can begin inside a reply longer
   than a page, a long turn's live blocks being one reply: the host says where
-  that reply opened (`replyOpened`, `baseReplyOpened`, read from a cold
-  journal's rows too), so a desk holding only its later pages names it as one
-  holding all of it (`test-long-reply-names.ts`). Both read the one rule of
+  that reply opened (`replyOpened`, `baseReplyOpened`), so a desk holding
+  only its later pages names it as one holding all of it
+  (`test-long-reply-names.ts`). A cold journal answers from its reply index
+  (`reply_index`, below in `docs/architecture.md`) in a few lookups; one an
+  older build wrote reads the reply's rows back in steps until it is indexed
+  again. A whole base page a batch carries that begins before the window says
+  where its reply opened as of the merge that named it, and the desk takes
+  that opener with it (`splicedBase`), so a watcher whose page begins inside a
+  reply follows the owner when a later merge names the reply otherwise
+  (`test-live-base-patch.ts`). Both read the one rule of
   what opens, continues and ends a reply (`replyRole`, `continuesReply`,
   `endsReply` in `@mako/sessions`). A call keeps its live id beside its place
   where the record names it otherwise (OpenCode's `ses_…:call_1`, kept as
