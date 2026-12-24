@@ -42,11 +42,17 @@ export function spawned(command: string, args: string[], env: NodeJS.ProcessEnv 
   return { input: child.stdout!, output: child.stdin!, log: child.stderr!, exited: new Promise((resolve) => child.once("exit", (code) => resolve(`exited ${code}`))), process: child }
 }
 
-/** A loopback connection to `port`; one a tunnel accepted for a device not listening yet closes at once. */
-export function connected(port: number): Promise<Channel> {
+/**
+ * A loopback connection to `port`, saying first that it is run `run`'s driver, so only that run's device takes it; one a
+ * tunnel accepted for a device not listening yet closes at once.
+ */
+export function connected(port: number, run: string): Promise<Channel> {
   return new Promise((resolve, reject) => {
     const socket = connect({ port, host: "127.0.0.1", noDelay: true })
-    socket.once("connect", () => resolve({ input: socket, output: socket, exited: new Promise((done) => socket.once("close", () => done("closed its connection"))) }))
+    socket.once("connect", () => {
+      socket.write(`${JSON.stringify({ run })}\n`)
+      resolve({ input: socket, output: socket, exited: new Promise((done) => socket.once("close", () => done("closed its connection"))) })
+    })
     socket.once("error", reject)
   })
 }

@@ -78,6 +78,8 @@ const { values } = parseArgs({
     pace: { type: "string", default: "20" },
     only: { type: "string" },
     listen: { type: "string" },
+    /** The run a device over a loopback port belongs to: a connection that doesn't say it first is another run's. */
+    run: { type: "string" },
     keep: { type: "boolean", default: false },
     direct: { type: "boolean", default: false },
     /** Milliseconds each way the cloud is from both devices: a real gateway is tens off, which a direct route beats. */
@@ -279,7 +281,7 @@ async function quitHost(child: ChildProcess | undefined, socket: string, client:
  */
 async function device(): Promise<void> {
   // Over stdio, or, where the driver can't hold this process's stdio (a scheduled task), one loopback connection.
-  const channel = values.listen ? await accepted(Number(values.listen)) : { input: process.stdin, output: process.stdout }
+  const channel = values.listen ? await accepted(Number(values.listen), TextSchema.parse(values.run)) : { input: process.stdin, output: process.stdout }
   const say = (message: DeviceLine) => channel.output.write(`${JSON.stringify(message)}\n`)
   const root = values.root ? (mkdirSync(values.root, { recursive: true }), mkdtempSync(join(values.root, "run-"))) : mkdtempSync(join(tmpdir(), "mako-scorecard-"))
   let child: ChildProcess | undefined
@@ -635,20 +637,44 @@ async function device(): Promise<void> {
 }
 
 /**
- * The first connection to `port` on loopback, as a device's channel to its driver. A driver that hasn't come in five
- * minutes is gone (killed between starting this task and connecting), so this device ends rather than wait out its task.
+ * The first connection to `port` on loopback that says it is this run's driver (`run`), as a device's channel to it.
+ * One that doesn't is another run's driver that drew the same port, turned away so it can never stop this device. A
+ * driver that hasn't come in five minutes is gone (killed between starting this task and connecting), so this device
+ * ends rather than wait out its task.
  */
-function accepted(port: number): Promise<{ input: Socket; output: Socket }> {
+function accepted(port: number, run: string): Promise<{ input: Socket; output: Socket }> {
+  const hello = JSON.stringify({ run })
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => {
       server.close()
       reject(new Error(`no driver connected to port ${port} in five minutes`))
     }, 5 * 60_000)
     const server = createServer((connection) => {
-      clearTimeout(timer)
-      server.close()
       connection.setNoDelay(true)
-      resolve({ input: connection, output: connection })
+      connection.on("error", () => connection.destroy())
+      let head = Buffer.alloc(0)
+      const take = (chunk: Buffer) => {
+        head = Buffer.concat([head, chunk])
+        const end = head.indexOf(10)
+        if (end < 0) return void (head.length > 1024 && connection.destroy())
+        connection.off("data", take)
+        connection.pause()
+        if (head.subarray(0, end).toString() !== hello) {
+          process.stderr.write(`turned away a connection to port ${port} that isn't this run's driver\n`)
+          return void connection.destroy()
+        }
+        // What came after the first line is the driver's first command.
+        connection.unshift(head.subarray(end + 1))
+        clearTimeout(timer)
+        server.close()
+        resolve({ input: connection, output: connection })
+      }
+      connection.on("data", take)
+    })
+    // A port another run's device holds: said in this device's log, which the driver names when it never answers.
+    server.once("error", (error) => {
+      clearTimeout(timer)
+      reject(new Error(`couldn't listen on port ${port}: ${error.message}`))
     })
     server.listen(port, "127.0.0.1")
   })
@@ -907,7 +933,7 @@ async function driver(): Promise<void> {
     }
     const dir = TextSchema.parse(values["remote-dir"])
     const devicePort = 47_000 + Math.floor(Math.random() * 900)
-    const remoteArgs = ["--tsconfig", "tsconfig.scripts.json", ...script, "--listen", String(devicePort), ...(values["remote-root"] ? ["--root", values["remote-root"]] : []), ...(values["remote-codex"] ? ["--codex", values["remote-codex"]] : []), ...(values.keep ? ["--keep"] : [])]
+    const remoteArgs = ["--tsconfig", "tsconfig.scripts.json", ...script, "--listen", String(devicePort), "--run", runId, ...(values["remote-root"] ? ["--root", values["remote-root"]] : []), ...(values["remote-codex"] ? ["--codex", values["remote-codex"]] : []), ...(values.keep ? ["--keep"] : [])]
     const task = `MakoScorecard-${runId}-${name}`
     const runner = `${dir}\\..\\${task}.cmd`
     // `call`, so the runner goes on once the device ends and deletes itself: what says its task has ended, for the sweep
@@ -921,7 +947,7 @@ async function driver(): Promise<void> {
     tunnel("-L", `${devicePort}:127.0.0.1:${devicePort}`, "-R", `${port}:127.0.0.1:${port}`)
     for (const deadline = Date.now() + 180_000; ; await sleep(1_000)) {
       try {
-        return await peer(name, await connected(devicePort))
+        return await peer(name, await connected(devicePort, runId))
       } catch (error) {
         if (Date.now() > deadline) throw new Error(`the ${name} device never answered: ${String(error)}; its log is ${dir}\\..\\${task}.log`)
       }
