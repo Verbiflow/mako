@@ -33,6 +33,9 @@ import { listedApexOf, listedSummary } from "@mako/host/contracts/listed-convers
 import { ThreadIdSchema } from "@mako/host/contracts/thread-identity"
 import { conversationShown, ownedSessions, sessionOrderIn } from "@mako/host/conversations/session-report"
 import { readLocalThreads } from "@mako/host/threads/thread-index-sources"
+import { ThreadIndex } from "@mako/host/threads/thread-index"
+import { ThreadStore } from "@mako/host/threads/store"
+import { DatabaseSync } from "node:sqlite"
 import { acpStore } from "../src/state/acp-state.ts"
 import { finOpening, threadChildren } from "../src/state/apex-fins.ts"
 import { childStateOf } from "@mako/host/contracts/children"
@@ -1632,6 +1635,8 @@ async function placedFinIsFound(): Promise<void> {
       assert.equal(own?.parent, undefined, `${when}: a Thread of its own where it runs`)
       const keptParent = readLocalThreads(join(studio.world.root, "threads.sqlite"), undefined).patches.find((patch) => patch.thread === fin)
       assert.equal(keptParent?.parent, apexRow!.thread, `${when}: its index row there keeps its parent`)
+      const apexThere = readLocalThreads(join(studio.world.root, "threads.sqlite"), undefined).patches.find((patch) => patch.thread === apexRow!.thread)
+      assert.ok(apexThere && !("device" in apexThere), `${when}: its Apex's Thread there, no Fin of Studio's, keeps the device the account's list gave it`)
       acpStore.set({ activeKey: null, conversations: {}, threadSessions: {} })
       listLive([...studio.world.live.summaries(), listedSummary(apexRow!, "MacBook", quiet)])
       const fromApex = threadChildren(acpStore.get(), apexRow!.thread)
@@ -1660,6 +1665,133 @@ async function placedFinIsFound(): Promise<void> {
   } finally {
     await mac.close()
     await studio.close()
+  }
+}
+
+/**
+ * The same Fin, as the Apex's device's Thread index finds it through its own reader: its new edge is read as it commits,
+ * not at the index's next full reading ten minutes on; the hit opens by the device it runs on and its conversation
+ * there; and once it moves on to the cloud the hit names neither, again without waiting for that reading.
+ */
+async function placedFinIsIndexed(): Promise<void> {
+  const cloud = account()
+  const mac = await device(cloud, "MacBook", () => "Noted.", { publicationOwner: OWNER })
+  const studio = await device(cloud, "Studio", (turn) => (isBrief(turn.text) ? "The grid is fixed." : "Done."), { publicationOwner: OWNER })
+  const store = mac.world.store
+  const index = new ThreadIndex({
+    path: join(mac.world.root, "thread-index.sqlite"), store: store.path, journals: join(mac.world.root, "journals"),
+    device: () => store.deviceId, catalogRows: () => [], catalogRef: () => undefined, archived: () => new Set<string>(),
+    placement: (conversation) => store.journalPlacement(conversation)?.thread, edges: (listener) => store.onEdges(listener),
+  })
+  const opened = async (thread: string) => {
+    const found = await index.open(thread)
+    return found.kind === "remote" ? { kind: found.kind, device: found.device, conversation: found.conversation } : { kind: found.kind }
+  }
+  const settled = async (what: string, thread: string, expected: Awaited<ReturnType<typeof opened>>) => {
+    const deadline = Date.now() + 15_000
+    let last = await opened(thread)
+    while (JSON.stringify(last) !== JSON.stringify(expected)) {
+      if (Date.now() > deadline) assert.deepEqual(last, expected, what)
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      last = await opened(thread)
+    }
+  }
+  try {
+    const apex = await mac.world.apex("codex", "full")
+    index.start()
+    await settled("the index's first reading", store.journalPlacement(apex.conversation)!.thread, { kind: "conversation" })
+    const answer = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the grid." }, harness: "codex", name: "grid", place: "device:Studio", clientKey: "grid", cwd: mac.world.root }))
+    const fin = answer.child!
+    await until("the Fin's turn on Studio", () => studio.world.prompts.some((prompt) => isBrief(prompt.text)))
+    const conversation = conversationOf(studio, fin)
+    await settled("its new edge is read as it commits, and its hit opens it on Studio", fin, { kind: "remote", device: studio.id, conversation })
+    store.keepPlaced(fin, { target: { kind: "cloud", thread: randomUUID() } })
+    await settled("moved to the cloud, its hit names neither Studio nor the conversation it left", fin, { kind: "remote", device: undefined, conversation: undefined })
+    console.log("placed and indexed: the Mac's Thread index reads a placed Fin's edge as it commits, opens it on Studio, and forgets Studio once it moves to the cloud")
+  } finally {
+    await index.stop()
+    await mac.close()
+    await studio.close()
+  }
+}
+
+/**
+ * Its Apex's device names a placed Fin for the account that owned the Apex's Session when it was placed, and only while
+ * that account still owns it. Signed in to another account, the Mac names it for none; and an Apex the person assigned
+ * to an account only after it placed the Fin doesn't bring that Fin along, as an assigned Session never brings its Fins.
+ */
+async function placedFinKeepsItsAccount(): Promise<void> {
+  const cloud = account()
+  const OTHER = "account-other"
+  const owned = await device(cloud, "MacBook", () => "Noted.", { publicationOwner: OWNER })
+  const unowned = await device(cloud, "Laptop", () => "Noted.")
+  const studio = await device(cloud, "Studio", (turn) => (isBrief(turn.text) ? "The grid is fixed." : "Done."), { publicationOwner: OWNER })
+  try {
+    const place = async (on: Device, key: string) => {
+      const apex = await on.world.apex("codex", "full")
+      const fin = started(await on.world.agents.start(apex.caller, { brief: { objective: "Fix the grid." }, harness: "codex", name: key, place: "device:Studio", clientKey: key, cwd: on.world.root })).child!
+      await until(`${key} on Studio`, () => studio.world.store.edges().of(fin) !== undefined)
+      await on.world.settle()
+      return { apex, fin }
+    }
+    const signedIn = await place(owned, "grid")
+    assert.equal(owned.world.store.publication(OWNER).placed?.has(signedIn.fin), true, "named for the account that owned its Apex")
+    assert.equal(owned.world.store.publication(OTHER).placed?.has(signedIn.fin), false, "signed in to another account, named for none")
+
+    const assigned = await place(unowned, "rail")
+    assert.equal(unowned.world.store.publication(OWNER).placed?.has(assigned.fin), false, "its Apex owned by no account yet")
+    // The person assigns the Apex's Session, written as their review writes it (`confirmSessions`): the Session's
+    // journal is the account's from here on.
+    const apexPlace = unowned.world.store.journalPlacement(assigned.apex.conversation)!
+    const apexSession = apexPlace.session
+    const review = new DatabaseSync(unowned.world.store.path)
+    review.prepare("INSERT INTO journal_accounts VALUES (?, ?, ?, ?)").run(assigned.apex.conversation, apexSession, apexPlace.thread, OWNER)
+    review.close()
+    const after = unowned.world.store.publication(OWNER)
+    assert.ok(after.sessions.has(apexSession), "the Apex is the account's now")
+    assert.equal(after.placed?.has(assigned.fin), false, "and its Fin placed before that isn't brought along")
+    console.log("placed Fins keep their account: named only for the account that owned the Apex when placed, never for another or one assigned later")
+  } finally {
+    await owned.close()
+    await unowned.close()
+    await studio.close()
+  }
+}
+
+/** A store an older host last wrote, without the table of placing accounts, is read by a reader without failing. */
+function olderStoreIsRead(): void {
+  const path = join(root, `older-${randomUUID().slice(0, 8)}`, "threads.sqlite")
+  new ThreadStore(path).close()
+  const older = new DatabaseSync(path)
+  older.exec("DROP TABLE placed_accounts")
+  older.close()
+  const reader = new ThreadStore(path, { readOnly: true })
+  try {
+    assert.equal(reader.writable, false)
+    assert.equal(reader.publication(OWNER).placed?.size, 0, "a reader names no placed Fin, and never looks for the table")
+  } finally {
+    reader.close()
+  }
+  console.log("older store: a reader of a store from before placed Fins were named publishes without failing")
+}
+
+/** A listener of edges that fails is its own failure: the write it heard has committed, and says so. */
+async function edgeListenerFails(): Promise<void> {
+  const cloud = account()
+  const mac = await device(cloud, "MacBook", () => "Noted.", { publicationOwner: OWNER })
+  try {
+    const apex = await mac.world.apex("codex", "full")
+    let heard = 0
+    mac.world.store.onEdges(() => {
+      throw new Error("a listener's own failure")
+    })
+    mac.world.store.onEdges(() => heard++)
+    const fin = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the grid." }, harness: "codex", name: "grid", clientKey: "grid", cwd: mac.world.root })).child!
+    assert.ok(mac.world.store.edges().of(fin), "its edge committed")
+    assert.ok(heard > 0, "and the next listener heard it")
+    console.log("edge listeners: one that fails neither fails the committed write nor keeps the next from hearing it")
+  } finally {
+    await mac.close()
   }
 }
 
@@ -1702,6 +1834,10 @@ const CASES = {
   starts: startsOnAnotherDevice,
   found: placedFinIsFound,
   "found-by-lead": placedByAFinThatLeads,
+  "found-indexed": placedFinIsIndexed,
+  "found-account": placedFinKeepsItsAccount,
+  "older-store": olderStoreIsRead,
+  "edge-listener": edgeListenerFails,
   "project-folder": projectFolderOnAnotherDevice,
   "placed-rules": placedFinReadsItsRules,
   routed: operationsAreRouted,

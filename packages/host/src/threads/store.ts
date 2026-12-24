@@ -108,7 +108,8 @@ export const THREAD_STORE_READS = 1
  *
  * Later additions take no number, since a reader from an older build looks for its own: `retired_worktrees`, a table
  * such a build never reads, and the closing of internal reviewer runs' edges (`closeInternalRuns`), which it reads as
- * any closed edge. Both are done again, harmlessly, at every open.
+ * any closed edge. Both are done again, harmlessly, at every open. So is `placed_accounts`, which only a writer reads
+ * (`publication`): a reader of a store an older host last wrote never looks for it.
  */
 export const THREAD_STORE_MIGRATION = 7
 
@@ -1153,6 +1154,7 @@ export class ThreadStore {
     const sessions = new Set<string>()
     const threads = new Set<string>()
     const natives = new Map<string, string>()
+    const placed = new Set<string>()
     let review = !this.writable
     let unvouched: Set<string> | undefined
     if (this.writable) {
@@ -1214,10 +1216,11 @@ export class ThreadStore {
       }
       unvouched = new Set<string>()
       for (const row of rows) if (!sessions.has(String(row.session))) unvouched.add(String(row.session))
+      // Read only by a writer, which made `placed_accounts` at its open: a reader vouches for no Session, so would name
+      // nothing, and a store an older host wrote has no such table.
+      const placers = new Set(this.sql("SELECT child FROM placed_accounts WHERE owner = ?").all(owner).map((row) => String(row.child)))
+      for (const edge of this.edges().all) if (edge.placed && placers.has(edge.child) && sessions.has(edge.parentSession)) placed.add(edge.child)
     }
-    const placers = new Set(this.sql("SELECT child FROM placed_accounts WHERE owner = ?").all(owner).map((row) => String(row.child)))
-    const placed = new Set<string>()
-    for (const edge of this.edges().all) if (edge.placed && placers.has(edge.child) && sessions.has(edge.parentSession)) placed.add(edge.child)
     const value = { conversations, sessions, threads, natives, placed, review, ...unvouched && { unvouched } }
     this.published = { owner, value }
     return value
@@ -5426,20 +5429,19 @@ export class ThreadStore {
     if (this.depth > 0) return work()
     this.db.exec("BEGIN IMMEDIATE")
     this.depth += 1
+    let result: T
+    let moved: boolean
     try {
       // Other hosts' commits before this one are theirs; the rest are this write's.
       this.syncVersion(true)
       const raised = this.newer
       if (raised) throw declinedThreads(raised)
-      const result = work()
+      result = work()
       this.db.exec("COMMIT")
       this.committed()
       this.consumeChanges(false)
-      if (this.edgesMoved) {
-        this.edgesMoved = false
-        for (const listener of this.edgeListeners) listener()
-      }
-      return result
+      moved = this.edgesMoved
+      this.edgesMoved = false
     } catch (error) {
       this.db.exec("ROLLBACK")
       this.edgesMoved = false
@@ -5458,6 +5460,20 @@ export class ThreadStore {
       throw error
     } finally {
       this.depth -= 1
+    }
+    // After the transaction has closed: a listener sees the committed store, may write in a transaction of its own,
+    // and its failure is its own, never the write's that has already committed.
+    if (moved) this.edgesHeard()
+    return result
+  }
+
+  private edgesHeard(): void {
+    for (const listener of this.edgeListeners) {
+      try {
+        listener()
+      } catch (error) {
+        hostLog("threads", "an edge listener failed", { error: error instanceof Error ? error.message : String(error) })
+      }
     }
   }
 }

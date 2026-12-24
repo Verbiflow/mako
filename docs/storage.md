@@ -485,8 +485,11 @@ observed work and recorded result, leaving the parent's own time unchanged.
 A pending decision for the person keeps the parent listed. That decision alone
 does not qualify a copy. A Fin whose parent runs elsewhere has its own row.
 A Fin placed on this device by an Apex on another (`mako:agents-place`) is the account's from its start, as a Thread
-the person starts here is (`placedFinLaunch` in `startFin`): only the account's own devices, checked against its key
-list, or the account itself reach a placement. Without that owner its row never left its device, and its Apex's device
+the person starts here is (`placedFinLaunch` in `startFin`), whoever's call placed it: its owner is the account this
+device is signed in to, never one the call names. Another device's Apex places it only under the grant this device gave
+it, checked against the account's key list (`held` in `agent-tools.ts`); the account's own machines and the gateway
+come as the gateway stamps them; and the person, on this computer's socket or a browser or phone signed in to the
+account, is held to no grant, since they can start the same Thread here themselves (`mako:live-start`). Without that owner its row never left its device, and its Apex's device
 listed it with nothing to open. Its Apex's row names it among its Fins (`SessionPublication.placed`, `namesFin`) when
 the account that owned the Apex's Session as it placed the Fin is the one listing now (`placed_accounts`): a Session
 the person assigns to an account later brings none of the Fins it placed before. On the device it runs on, that row
