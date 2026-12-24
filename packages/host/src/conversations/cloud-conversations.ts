@@ -56,7 +56,7 @@ import { safeCorrelation, sampledTrace } from "../contracts/correlation.js"
 import { hostOperationName, hostOperations } from "../contracts/host-operations.js"
 import { sendWithRepeats } from "../contracts/gateway-host-calls.js"
 import { HeldAnswers, heldOnLoss } from "./held-answers.js"
-import type { HeldAnswer } from "../contracts/held-answers.js"
+import type { AnswerOf, HeldAnswer } from "../contracts/held-answers.js"
 import type { CloudAccount, CloudThreadMaking } from "../usage/index.js"
 import { carryError, ownerFileRead, type ElsewhereFolder, type FileOwner } from "../workspaces/index.js"
 import { CloudControlPreviews } from "./cloud-control-previews.js"
@@ -3009,7 +3009,7 @@ export class CloudConversations {
   }
 
   /** The answers held for devices this computer can't reach now; taking one back (`cancel`) first. */
-  heldAnswers(cancel?: HeldAnswer): HeldAnswer[] {
+  heldAnswers(cancel?: AnswerOf): HeldAnswer[] {
     if (cancel) this.#answers.cancel(cancel)
     return this.#answers.held()
   }
@@ -3973,7 +3973,7 @@ export class CloudConversations {
         this.#session?.session.close()
         this.#session = undefined
         this.#forgetPeers()
-        this.#answers.drop("all", "This Mac is signed in to another account now, so your answer wasn't sent.")
+        this.#answers.drop("all", localWords("This Mac is signed in to another account now, so your answer wasn't sent."))
         this.#accountId = undefined
         this.#repairThrough = 0
         this.#completeListing = false

@@ -1,4 +1,4 @@
-import type { HeldAnswer, HeldAnswerEnd } from "../contracts/held-answers.js"
+import type { AnswerOf, HeldAnswer, HeldAnswerEnd } from "../contracts/held-answers.js"
 import { OwnerUnavailableError, RuntimeDisconnectedError } from "../contracts/host-connection.js"
 
 /**
@@ -139,7 +139,7 @@ export class HeldAnswers<T> {
   }
 
   /** The person took back their answer to `answer.requestId` before it reached its device: it isn't sent again. */
-  cancel(answer: HeldAnswer): boolean {
+  cancel(answer: AnswerOf): boolean {
     return this.#stop((of) => of.conversationId === answer.conversationId && of.requestId === answer.requestId,
       { outcome: "cancelled", reason: "You took your answer back before it was sent." })
   }
