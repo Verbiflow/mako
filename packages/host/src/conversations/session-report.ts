@@ -825,8 +825,7 @@ export class SessionReporter {
  * event's own. Its lines alone: the event would hold every other form it has (its batch's history page among them)
  * for as long as the update is kept.
  */
-/** A watched conversation's update kept to send again on a new link; `batch` when it's a live batch, not a move's step. */
-type KeptUpdate = { n: number; text: string; compact?: string; correlationId?: string; batch?: true }
+type KeptUpdate = { n: number; text: string; compact?: string; correlationId?: string }
 
 /** What a kept update counts against `KEPT_BYTES`: each line it keeps. */
 function keptBytes(update: KeptUpdate): number {
@@ -1091,15 +1090,14 @@ export class SessionPublisher {
   readonly #changedAt = new Map<string, number>()
   /**
    * This runtime's number for each update it sends of a watched conversation (`live`'s `n`): from the clock at its start,
-   * up by one each, and above the last the gateway says it relayed (`watch`'s `after`), so a host started again numbers
-   * above what it sent before even when its clock is behind.
+   * up by one each, so a host started again numbers above what it sent before.
    */
   #n: number
   /**
    * By conversation watched on the last link the gateway named it on: its updates since, kept to send again on a new
    * link from where the gateway says it got to, and the highest number given up past the bound, if any.
    */
-  readonly #kept = new Map<string, { updates: Array<KeptUpdate>; bytes: number; given?: number; givenBatch?: KeptUpdate }>()
+  readonly #kept = new Map<string, { updates: Array<KeptUpdate>; bytes: number; given?: number }>()
   /** The gateway's word on a link not yet served: what it last relayed, to send the rest once the link is. */
   #after: { link: RuntimeLink; after: Readonly<Record<string, number>> } | undefined
   /** Each watched conversation's running js call's steps on their way out (`#relaySteps`): the newest not yet sent. */
@@ -1653,13 +1651,7 @@ export class SessionPublisher {
     }
     this.#watching = { link, conversations: new Set(conversations), forms }
     for (const conversation of this.#kept.keys()) if (!this.#watching.conversations.has(conversation)) this.#kept.delete(conversation)
-    if (after) {
-      this.#after = { link, after }
-      // The gateway takes an update whose number is no higher than the last it relayed of the stream for one it relayed
-      // already, and tells no watcher. A host started again numbers from its clock, which can be behind what its last
-      // run gave (a clock set back, or more updates than milliseconds), so it numbers on above what the gateway says.
-      for (const given of Object.values(after)) this.#n = Math.max(this.#n, given)
-    }
+    if (after) this.#after = { link, after }
     this.#resend()
     for (const conversation of this.#appsFollowing?.() ?? []) this.appReady(conversation)
   }
@@ -1697,25 +1689,18 @@ export class SessionPublisher {
       const missed = kept.updates.filter((update) => update.n > last)
       kept.updates = missed
       kept.bytes = missed.reduce((sum, update) => sum + keptBytes(update), 0)
-      // A batch given up that the gateway relayed needs no notice: its line isn't held for one.
-      if (kept.givenBatch && kept.givenBatch.n <= last) delete kept.givenBatch
       if (!missed.length) continue
       if (kept.given !== undefined && kept.given > last) {
-        // More went by than was kept: its watchers read the conversation again rather than miss part of it, at its
-        // newest batch, kept or given up, whatever went after it (a move's steps).
-        const newest = missed.filter((update) => update.batch).at(-1) ?? kept.givenBatch
-        const head = newest && readEventLine(newest.text)
+        // More went by than was kept: its watchers read the conversation again rather than miss part of it.
+        const head = readEventLine(missed.at(-1)!.text)
         const notice = head?.type === "live-batch" ? historyChangedNotice({ type: head.type, conversation: head.conversation, payload: head.payload }) : null
         const line = notice && gatewayEventLine("event", notice)
-        if (line && line.fit !== "too-large") {
-          current.served.live(conversation, Payload.encoded(line.text), { n: missed.at(-1)!.n })
-          this.#notices += 1
-          hostLog("sync", "a watched conversation missed more than was kept on a new link; its watchers read it again", { conversation, missed: missed.length })
-        }
+        if (line && line.fit !== "too-large") current.served.live(conversation, Payload.encoded(line.text), { n: missed.at(-1)!.n })
+        this.#notices += 1
+        hostLog("sync", "a watched conversation missed more than was kept on a new link; its watchers read it again", { conversation, missed: missed.length })
         kept.updates = []
         kept.bytes = 0
         delete kept.given
-        delete kept.givenBatch
         continue
       }
       for (const update of missed) this.#send(current, conversation, update)
@@ -1766,7 +1751,7 @@ export class SessionPublisher {
     const n = ++this.#n
     const correlationId = event.trace
     const compact = gatewayCompactLine(relayed)
-    const update: KeptUpdate = { n, text: line.text, ...(compact !== undefined && { compact }), ...(correlationId && { correlationId }), ...(event.type === "live-batch" && { batch: true }) }
+    const update: KeptUpdate = { n, text: line.text, ...(compact !== undefined && { compact }), ...(correlationId && { correlationId }) }
     // Direct watchers get it in every form it has, its roster's and page's too: the listener picks the newest they all read.
     if (this.#direct?.watches(conversation)) {
       const own = relayed === event ? { line, compact } : { line: gatewayEventLine(channel, event), compact: gatewayCompactLine(event) }
@@ -1795,7 +1780,6 @@ export class SessionPublisher {
       const given = kept.updates.shift()!
       kept.bytes -= keptBytes(given)
       kept.given = given.n
-      if (given.batch) kept.givenBatch = given
     }
   }
 

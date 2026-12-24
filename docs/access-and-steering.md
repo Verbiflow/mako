@@ -1446,13 +1446,7 @@ conversation's updates (`KEPT_BYTES`): its publisher learns its link when the
 link is served (`linked`), not at the next tick, and a new link's `watch`
 says what the gateway last relayed of each (`after`), so what went into a
 dead link's last moments is sent again, relayed once, or past the bound
-replaced by the notice to read it again, at the newest batch kept or given
-up, though a move's steps went after it. The owner numbers from its clock
-at start and from there on above that `after`: the gateway takes an update
-numbered no higher than the last it relayed for one it relayed already and
-tells no watcher, so a host started again with its clock behind its last
-run's numbers would otherwise go unheard on a link that stayed open until
-the clock passed them. A Mac's runtime link silent while it
+replaced by the notice to read it again. A Mac's runtime link silent while it
 sends what's watched is probed the same way (`CloudLink.probeIfSilent`), and
 a link that worked for `STABLE_MS` (5 s) comes back in a quarter second. A
 cloud Thread's watchers resume its log after the last event heard; the
