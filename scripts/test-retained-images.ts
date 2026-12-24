@@ -1,8 +1,10 @@
 import assert from "node:assert/strict"
 import { createHash, randomUUID } from "node:crypto"
-import { mkdtempSync, rmSync } from "node:fs"
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { basename, join } from "node:path"
+import { serveRuntime, sessionStream, type Subscription } from "@mako/protocol"
+import { createFakeGateway } from "@mako/protocol/fake-gateway"
 import type { ThreadPage } from "@mako/sessions"
 import type { AttachmentContent } from "@mako/sessions"
 import type { Entry, RecordRef } from "@mako/sessions/entries"
@@ -15,6 +17,14 @@ import { LiveAssets } from "@mako/host/conversations/live-assets"
 import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { LiveJournal } from "@mako/host/conversations/live-journal"
+import { SessionPublisher } from "@mako/host/conversations/session-report"
+import { inlinedBase, mergedBase } from "@mako/host/conversations/stream-merging"
+import { retainedPreview } from "@mako/host/conversations/tool-images"
+import { declareConversationMethods } from "@mako/host/conversations/index"
+import { HostMethods } from "@mako/host/transport/methods"
+import { DirectWatchers } from "@mako/host/transport/direct-server"
+import { unwatchedWork } from "@mako/host/base/event-loop"
+import { decodeRuntimeValue, readEventLine } from "@mako/host/contracts/runtime-value"
 
 // An image a tool viewed streams as a file Mako retains (`LiveAssets`); the turn's record holds the same bytes inline.
 // Once the record covers the turn, every reading on the person's devices holds the retained file: what a batch carries,
@@ -61,11 +71,50 @@ journal.commit({
 journal.close()
 
 const batches: LiveBatch[] = []
+// The owner's batches go out as its host sends them (`SessionPublisher`): through the gateway, which relays one line to
+// every watcher alike, a shared page's viewer among them, and over direct routes to the person's own devices.
+let publisher: SessionPublisher | undefined
 const owner = new LiveConversations({
   root, appPath: root, driver: () => undefined,
-  emit: (event) => { if (event.type === "live-batch") batches.push(event.batch) },
+  emit: (event) => {
+    if (event.type === "live-batch") batches.push(event.batch)
+    publisher?.own(event)
+  },
   history: async (at) => (at === path ? page() : null),
 })
+publisher = new SessionPublisher({ rows: () => [], now: () => 10_000, schedule: () => {}, filesInline: (conversation, base, most) => owner.inlinedBase(conversation, base, most) })
+const gateway = createFakeGateway()
+const link = await gateway.connectRuntime()
+const runtimeId = `d-${randomUUID()}`
+const served = await serveRuntime(link, {
+  runtimeId, build: "retained-images", handle: async () => { throw new Error("This proof makes no host calls") },
+  watch: (ids, after, forms) => publisher!.watch(link, ids, after, forms),
+})
+publisher.linked({ link, served })
+const directLines: string[] = []
+const direct = new DirectWatchers<string>("direct-test", (_watcher, frame) => void (frame.type === "event" && directLines.push(frame.event.event.text)), () => 1, () => 1_000)
+direct.watch(id, "watcher", 0)
+publisher.direct(direct)
+const viewer: Subscription = (await gateway.connectClient({ kind: "client", client: "web", deviceId: randomUUID() })).subscribe({ stream: sessionStream(runtimeId, id), after: 0 })
+await viewer.next(5_000)
+for (const end = Date.now() + 5_000; publisher.readings().watched === 0;) {
+  assert.ok(Date.now() < end, "the gateway says the viewer watches the conversation")
+  await new Promise((resolve) => setTimeout(resolve, 10))
+}
+/** A line as a shared page's viewer follows it (`followShare`): the batch it applies. */
+const heard = (line: string) => {
+  const head = readEventLine(line)
+  assert.ok(head?.type === "live-batch")
+  // SAFETY: the owner's host encoded this line from its own `live-batch` event, whole.
+  return (JSON.parse(head.payload) as { batch: LiveBatch }).batch
+}
+/** The page the viewer was carried, by the first batch that carries one. */
+const followedPage = async () => {
+  for (;;) {
+    const batch = heard((await viewer.next(5_000)).event.text)
+    if (batch.base || batch.historyChanged) return batch
+  }
+}
 const reader = new LiveHistoryReader()
 /** An attachment as a desk loads it: its name and type, and its file or the hash of its inline bytes. */
 const shown = (attachment: AttachmentContent | undefined) => {
@@ -113,9 +162,61 @@ try {
   // A shared page's viewer reads no file here: it is shown the record's bytes, as before: its page leaves the image
   // out, and the row opens inline.
   assert.deepEqual(await read("gateway:web:share-0123456789abcdef"), { page: "left out", opened: shown(inline) }, "a shared page's viewer reads the image inline")
-  const { inlinedBase } = await import("@mako/host/conversations/stream-merging")
-  assert.deepEqual(image(inlinedBase(merged.base!, (row) => merged.blocks[row]).entries), shown(inline), "so does its whole snapshot")
   console.log("PASS: a shared page's viewer is shown the record's inline copy")
+
+  // A shared page's viewer following the conversation live through the gateway: the batch that carried the merged page
+  // carries the record's bytes, which it draws without asking any device, as on main. A direct watcher, one of the
+  // person's devices, is carried the file.
+  const followed = await followedPage()
+  const drawn = call(followed.base?.entries)?.attachments?.[0]
+  assert.ok(drawn?.source.kind === "inline", "a viewer following live is carried the image inline")
+  assert.deepEqual(Buffer.from(drawn.source.data, "base64"), bytes, "and draws the record's bytes")
+  assert.deepEqual(image(heard(directLines.findLast((line) => line.includes('"base"'))!).base?.entries), fromBatch, "a direct watcher is carried the file")
+  console.log("PASS: a shared page's viewer following live draws a covered image from the bytes its batch carries")
+
+  // Its whole snapshot, read through the host's own method, as the gateway calls it for a viewer, a machine or another
+  // device: inline for those that read no file here, published or not, and the file for the person's devices.
+  const methods = new HostMethods({ cloudMachine: false, fixtureDesk: false, route: async () => ({ handled: false }),
+    presentHistory: (value) => value, breadcrumb() {}, declaring: async () => {}, work: unwatchedWork })
+  // SAFETY: only `mako:live-snapshot` runs, against this owner.
+  declareConversationMethods(methods, { conversations: { live: owner }, threads: {}, workspaces: {} } as never)
+  const snapshotOf = async (client: string) => {
+    // SAFETY: `mako:live-snapshot` answers a `LiveSnapshot`.
+    const read = decodeRuntimeValue(await methods.invoke("mako:live-snapshot", [id], client)) as LiveSnapshot
+    return image(read.base?.entries)
+  }
+  assert.deepEqual(await snapshotOf("gateway:web:share-0123456789abcdef"), shown(inline), "a viewer's whole snapshot holds the image inline")
+  assert.deepEqual(await snapshotOf("app"), fromBatch, "this computer's windows read the file")
+  console.log("PASS: a whole snapshot read through its method holds the image inline for a reader that reads no file here")
+
+  // Only the block's own retained file is read, and only for the bytes its name says: a file that reads otherwise, or a
+  // page that names a file elsewhere, keeps the reference and gives back nothing.
+  assert.ok(retained.source.kind === "file")
+  const held = readFileSync(retained.source.path)
+  writeFileSync(retained.source.path, Buffer.alloc(held.length, 9))
+  try {
+    assert.deepEqual(image(inlinedBase(merged.base!, (row) => merged.blocks[row], Infinity)!.entries), fromBatch, "a file that reads otherwise stays a reference")
+  } finally {
+    writeFileSync(retained.source.path, held)
+  }
+  const elsewhere = join(scratch, "elsewhere", basename(retained.source.path))
+  mkdirSync(join(scratch, "elsewhere"))
+  copyFileSync(retained.source.path, elsewhere)
+  const moved = { ...merged.base!, entries: merged.base!.entries.map((entry) => entry.type === "tool" && entry.id === "call_img"
+    ? { ...entry, attachments: entry.attachments!.map((attachment) => ({ ...attachment, source: { kind: "file" as const, path: elsewhere } })) } : entry) }
+  assert.equal(call(inlinedBase(moved, (row) => merged.blocks[row], Infinity)!.entries)?.attachments?.[0]?.source.kind, "file", "a file the block doesn't hold is never read")
+  assert.deepEqual(image(inlinedBase(merged.base!, (row) => merged.blocks[row], Infinity)!.entries), shown(inline), "the block's own file is")
+  assert.equal(inlinedBase(merged.base!, (row) => merged.blocks[row], 1_000), undefined, "images past what a line holds are read again instead")
+  console.log("PASS: a mismatched file or one the block doesn't hold fails closed")
+
+  // A journal moved or restored without its retained files: the record's inline copy stays, here and for every reader.
+  const gone = join(scratch, "gone", basename(retained.source.path))
+  const lost = blocks.map((entry) => entry.type === "tool" && entry.id === "call_img"
+    ? { ...entry, attachments: [{ ...retained, source: { kind: "file" as const, path: gone } }] } : entry)
+  assert.deepEqual(image(mergedBase(page(), lost, covered, 0).base.entries), shown(inline), "a retained file that isn't here leaves the record's copy")
+  assert.equal(retainedPreview(record[1]!, lost[1]), record[1], "the record's call stays as it is")
+  assert.deepEqual(image([retainedPreview(record[1]!, blocks[1])]), fromBatch, "and takes the file where it is here")
+  console.log("PASS: a merge keeps the record's inline copy where the retained file isn't on this computer")
 
   // A view that holds the call as a preview reads it again from the record when its row opens: the record's inline
   // copy, which still opens as the page showed it, and still named by the live block it merged with (its place, and
@@ -140,6 +241,10 @@ try {
   assert.equal(owner.toolImage(id, retained.source.path), "image/png", "an image older than the newest page loads from its row")
   console.log("PASS: an image a batch carried loads on the watcher however old its row")
 } finally {
+  viewer.close?.()
+  direct.close()
+  served.close()
+  link.close()
   await owner.stop()
   rmSync(scratch, { recursive: true, force: true })
 }

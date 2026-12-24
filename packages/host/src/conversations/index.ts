@@ -58,7 +58,7 @@ import { NativeRequests } from "./native-requests.js"
 import { SharedConversations, type ConversationRoutingResult } from "./shared-conversations.js"
 import { finLocation } from "./fin-location.js"
 import { LiveHistoryReader } from "./live-history-reader.js"
-import { inlinedBase } from "./stream-merging.js"
+import { readInlinedBase } from "./stream-merging.js"
 import { readsNoFile } from "./tool-images.js"
 import { LiveHistoryReadSchema, type LiveHistoryRead } from "../contracts/live-history.js"
 import { createContinuationPlanner, type ContinuationPlanner } from "./continuation.js"
@@ -1471,10 +1471,11 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:live-sign-in-resume", (id: string, anyway: boolean) => live.resumeSignIn(id, anyway))
   methods.handle("mako:live-folder-remake", (id: string) => live.folderRemake(id))
   methods.handle("mako:live-folder-choose", (id: string, folder: string) => live.folderChoose(id, folder))
-  // A whole snapshot read by a caller that reads no file here (a shared page's viewer) carries the record's image bytes
-  // where the merge put the stream's retained files (`inlinedBase`); a paged one gets them page by page (`LiveHistoryReader`).
-  const filesInline = (snapshot: LiveSnapshot): LiveSnapshot =>
-    snapshot.base && readsNoFile() ? { ...snapshot, base: inlinedBase(snapshot.base, (row) => snapshot.blocks[row]) } : snapshot
+  // A whole snapshot read by a caller that reads no file here (a shared page's viewer, a machine) carries the record's
+  // image bytes where the merge put the stream's retained files (`readInlinedBase`); a paged one gets them page by page
+  // (`LiveHistoryReader`). Whoever it is, published or not.
+  const filesInline = async (snapshot: LiveSnapshot): Promise<LiveSnapshot> =>
+    snapshot.base && readsNoFile() ? { ...snapshot, base: await readInlinedBase(snapshot.base, (row) => snapshot.blocks[row]) } : snapshot
   methods.handle("mako:live-earlier", async (id: string) => filesInline(await live.earlier(id)))
   methods.handle("mako:live-bind", (id: string, path: string) => live.bind(id, path))
   const localFin = (parent: string, thread: string) => {
@@ -1523,8 +1524,10 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   methods.handle("mako:live-snapshot", (id: string) => readPeerHistory(deps.peerHistory, id, async published => {
     await restored(id)
     const snapshot = await live.refreshedSnapshot(id)
-    if (!snapshot || !published) return snapshot
-    return publishedWork(hostHistoryPaging() ? history.capture(snapshot) : filesInline(snapshot), published)
+    if (!snapshot) return snapshot
+    if (published && hostHistoryPaging()) return publishedWork(history.capture(snapshot), published)
+    const read = await filesInline(snapshot)
+    return published ? publishedWork(read, published) : read
   }))
   methods.handle("mako:live-context-breakdown", (id: string) => live.contextBreakdown(id))
   // What the model saw in a turn: this computer's desk alone may ask (`LOCAL_ONLY` in `transport/callers.ts`).

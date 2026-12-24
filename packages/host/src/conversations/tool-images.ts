@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto"
-import { readFileSync } from "node:fs"
+import { readFileSync, statSync } from "node:fs"
+import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { DatabaseSync } from "node:sqlite"
 import { z } from "zod"
@@ -39,7 +40,10 @@ export function* toolImages(entry: Entry) {
   }
 }
 
-/** A desktop preview can use the journal file only for the same call, attachment slot and bytes. */
+/**
+ * A desktop preview can use the journal file only for the same call, attachment slot and bytes, and only where the file
+ * is here: a journal moved or restored without its assets keeps the record's inline copy.
+ */
 export function retainedPreview(entry: Entry, block: Entry | undefined): Entry {
   if (entry.type !== "tool" || entry.status !== "completed" || entry.unfinished || !entry.attachments?.length ||
       block?.type !== "tool" || block.status !== "completed" || block.unfinished || !entry.id || entry.id !== block.id ||
@@ -53,10 +57,49 @@ export function retainedPreview(entry: Entry, block: Entry | undefined): Entry {
     const image = retainedImage(kept)
     if (!image || image.mimeType !== mimeType || createHash("sha256").update(source.data, "base64").digest("hex") !== image.digest)
       return attachment
+    // The name says the bytes' hash; the size says the file is here and whole, as the record's copy is.
+    if (statSync(image.path, { throwIfNoEntry: false })?.size !== Buffer.byteLength(source.data, "base64")) return attachment
     changed = true
     return kept
   })
   return changed ? { ...entry, attachments } : entry
+}
+
+/**
+ * The images `retainedPreview` took from `block` into `entry`: each slot, and the file it reads. Only the block's own
+ * retained file, named by its bytes' hash, is ever read for a reader.
+ */
+function retainedSlots(entry: Entry, block: Entry | undefined): { index: number; path: string; digest: string }[] {
+  if (entry.type !== "tool" || !entry.attachments?.length || block?.type !== "tool" || !entry.id || entry.id !== block.id ||
+      entry.attachments.length !== block.attachments?.length) return []
+  const retained = block.attachments
+  return entry.attachments.flatMap((attachment, index) => {
+    const image = retainedImage(attachment)
+    const kept = retained[index]!.source
+    return image && kept.kind === "file" && kept.path === image.path ? [{ index, path: image.path, digest: image.digest }] : []
+  })
+}
+
+/** `bytes` as an inline source, when they are what the file is named by; else none, and the file reference stays. */
+function inlineSource(bytes: Buffer | undefined, digest: string) {
+  if (!bytes || bytes.length > INLINE_OUTPUT_BYTES || createHash("sha256").update(bytes).digest("hex") !== digest) return
+  return { kind: "inline" as const, data: bytes.toString("base64") }
+}
+
+function withSources(entry: Entry, sources: ReadonlyMap<number, AttachmentContent["source"]>): Entry {
+  if (entry.type !== "tool" || !entry.attachments || !sources.size) return entry
+  return { ...entry, attachments: entry.attachments.map((attachment, index) => {
+    const source = sources.get(index)
+    return source ? { ...attachment, source } : attachment
+  }) }
+}
+
+function readOrNone(path: string): Buffer | undefined {
+  try {
+    return readFileSync(path)
+  } catch {
+    return undefined
+  }
 }
 
 /**
@@ -65,25 +108,22 @@ export function retainedPreview(entry: Entry, block: Entry | undefined): Entry {
  * computer is shown (a shared page's viewer). A file that can't be read, or reads otherwise, stays as it is.
  */
 export function inlinedPreview(entry: Entry, block: Entry | undefined): Entry {
-  if (entry.type !== "tool" || !entry.attachments?.length || block?.type !== "tool" || !entry.id || entry.id !== block.id ||
-      entry.attachments.length !== block.attachments?.length) return entry
-  const retained = block.attachments
-  let changed = false
-  const attachments = entry.attachments.map((attachment, index) => {
-    const image = retainedImage(attachment)
-    const kept = retained[index]!.source
-    if (!image || kept.kind !== "file" || kept.path !== image.path) return attachment
-    let bytes: Buffer
-    try {
-      bytes = readFileSync(image.path)
-    } catch {
-      return attachment
-    }
-    if (bytes.length > INLINE_OUTPUT_BYTES || createHash("sha256").update(bytes).digest("hex") !== image.digest) return attachment
-    changed = true
-    return { ...attachment, source: { kind: "inline" as const, data: bytes.toString("base64") } }
-  })
-  return changed ? { ...entry, attachments } : entry
+  const sources = new Map<number, AttachmentContent["source"]>()
+  for (const { index, path, digest } of retainedSlots(entry, block)) {
+    const source = inlineSource(readOrNone(path), digest)
+    if (source) sources.set(index, source)
+  }
+  return withSources(entry, sources)
+}
+
+/** `inlinedPreview`, its files read one at a time off the loop: a whole history's images, for one reader. */
+export async function readInlinedPreview(entry: Entry, block: Entry | undefined): Promise<Entry> {
+  const sources = new Map<number, AttachmentContent["source"]>()
+  for (const { index, path, digest } of retainedSlots(entry, block)) {
+    const source = inlineSource(await readFile(path).catch(() => undefined), digest)
+    if (source) sources.set(index, source)
+  }
+  return withSources(entry, sources)
 }
 
 /** The copy keeps only an opaque location. Its actual grant is still scoped to the enrollment and page. */

@@ -3,7 +3,7 @@ import type { RemoteAppHint } from "../contracts/remote-app.js"
 import type { ThreadMarkEntry } from "../contracts/thread-marks.js"
 import { LISTED_ASK_OPTIONS, LISTED_LINEAGE, LISTED_PER_FRAME, LISTED_PER_OWNER, ReportedSessionSchema, rowsForLink, sameApex, sameHead, type ListedAsking, type ListedHead, type ListedMove, type ListedSession, type ListedState, type ReportedSession, type SessionsReport } from "@mako/protocol/thread-listing"
 import type { ArchiveSession } from "@mako/protocol/session-history"
-import type { ThreadRef } from "@mako/sessions"
+import type { ThreadPage, ThreadRef } from "@mako/sessions"
 import { listedUnderApex } from "../contracts/agents.js"
 import { finAskWaiting } from "../contracts/children.js"
 import type { FinAsk, NativeAgent } from "../contracts/native-agents.js"
@@ -14,10 +14,10 @@ import { coldHistoryRow, internalReviewSession, listedAsThread } from "../contra
 import { nativeStartedAt } from "../contracts/worked-at.js"
 import { leadSession, threadName } from "../contracts/thread-names.js"
 import type { ExternalThreadActivity } from "../contracts/host-events-boot.js"
-import type { LiveSummary } from "../contracts/live-conversations.js"
+import type { CompactLiveBatch, LiveBatch, LiveSummary } from "../contracts/live-conversations.js"
 import type { SessionExecution } from "../contracts/thread-execution.js"
 import { SessionIdSchema, ThreadIdSchema, type SessionId, type ThreadId, type ThreadPlacement } from "../contracts/thread-identity.js"
-import { COMPACT_LIVE_FORM, COMPACT_LIVE_VERSION, EPHEMERAL_LIVE_VERSION, Payload, SESSIONS_VERSION, WHOLE_LIVE_FORM, type LiveForm, type RuntimeLink, type ServedRuntime } from "@mako/protocol"
+import { COMPACT_LIVE_FORM, COMPACT_LIVE_VERSION, EPHEMERAL_LIVE_VERSION, MAX_EVENT_BYTES, Payload, SESSIONS_VERSION, WHOLE_LIVE_FORM, type LiveForm, type RuntimeLink, type ServedRuntime } from "@mako/protocol"
 import type { HostWork } from "../base/event-loop.js"
 import type { Foreground } from "../base/foreground.js"
 import type { HostEvent } from "../contracts/host-events-boot.js"
@@ -1025,6 +1025,7 @@ export class SessionPublisher {
   readonly #appsFollowing: (() => ReadonlySet<string> | undefined) | undefined
   readonly #threadPassing: ((event: RuntimeEvent) => void) | undefined
   readonly #publication?: () => SessionPublication
+  readonly #filesInline?: (id: string, base: ThreadPage, most: number) => ThreadPage | undefined
   readonly #enrollment?: () => string | undefined
   #listedFor?: string
   readonly #rows: () => readonly ReportedSession[] | undefined
@@ -1120,6 +1121,12 @@ export class SessionPublisher {
      */
     threadPassing?: (event: RuntimeEvent) => void
     publication?: () => SessionPublication
+    /**
+     * `base`, the page a batch of conversation `id` carries, with each image the merge took from this computer's
+     * retained files given back inline (`inlinedBase`): undefined past `most` bytes of them, or where the conversation
+     * holds another page by now.
+     */
+    filesInline?: (id: string, base: ThreadPage, most: number) => ThreadPage | undefined
     enrollment?: () => string | undefined
     /** This desktop's applied account listing, already held by the router. */
     behind?: (row: ReportedSession) => boolean | undefined
@@ -1168,6 +1175,7 @@ export class SessionPublisher {
     this.#appsFollowing = options.appsFollowing
     this.#threadPassing = options.threadPassing
     this.#publication = options.publication
+    this.#filesInline = options.filesInline
     this.#enrollment = options.enrollment
     this.#behind = options.behind
     this.#held = options.held
@@ -1730,7 +1738,7 @@ export class SessionPublisher {
    * goes as the notice to read the conversation again (`gatewayEventLine`), so the watcher reads it rather than the link
    * closing on it.
    */
-  event(channel: RuntimeEventChannel, event: RuntimeEvent): void {
+  event(channel: RuntimeEventChannel, event: RuntimeEvent, relayed: RuntimeEvent = event): void {
     if (channel !== "event") return
     if (event.type === "live-batch") this.#touch(event.conversation)
     const conversation = event.conversation
@@ -1738,18 +1746,19 @@ export class SessionPublisher {
     if (!conversation || !this.#watchedAnywhere(conversation)) return
     // A direct watch or a subscription from before an account change is not a history grant.
     if (event.type === "live-batch" && this.#publication && !this.#publication().conversations.has(conversation)) return
-    const line = gatewayEventLine(channel, event)
+    const line = gatewayEventLine(channel, relayed)
     if (line.fit === "too-large") return hostWarn("sessions", "a watched conversation's event too large for the gateway wasn't sent", { conversation, type: line.type, bytes: line.bytes })
     const n = ++this.#n
     const correlationId = event.trace
-    const compact = gatewayCompactLine(event)
+    const compact = gatewayCompactLine(relayed)
     const update: KeptUpdate = { n, text: line.text, ...(compact !== undefined && { compact }), ...(correlationId && { correlationId }) }
     // Direct watchers get it in every form it has, its roster's and page's too: the listener picks the newest they all read.
     if (this.#direct?.watches(conversation)) {
+      const own = relayed === event ? { line, compact } : { line: gatewayEventLine(channel, event), compact: gatewayCompactLine(event) }
       const rostered = directRosteredLine(event)
       const patched = directPatchedLine(event)
-      this.#direct.live(conversation, line.text, { n, ...(correlationId && { correlationId }), ...(compact !== undefined && { compact }),
-        ...(rostered !== undefined && { rostered }), ...(patched !== undefined && { patched }) })
+      if (own.line.fit !== "too-large") this.#direct.live(conversation, own.line.text, { n, ...(correlationId && { correlationId }),
+        ...(own.compact !== undefined && { compact: own.compact }), ...(rostered !== undefined && { rostered }), ...(patched !== undefined && { patched }) })
     }
     // Kept only for the gateway, which says on a new link what it got to (`watch`'s `after`).
     if (!this.#watching?.conversations.has(conversation)) return
@@ -1816,7 +1825,25 @@ export class SessionPublisher {
     const compact = published && event.compact ? publishedWork(event.compact, published) : event.compact
     // A roster's change is read against the roster a reader holds, so it goes only where nothing of the batch was left out.
     const outgoing = batch === event.batch && compact === event.compact ? event : { type: event.type, batch, compact }
-    this.event("event", encodeRuntimeEvent(outgoing))
+    const encoded = encodeRuntimeEvent(outgoing)
+    const relayed = this.#relayedPage(batch, compact)
+    this.event("event", encoded, relayed ? encodeRuntimeEvent({ type: event.type, ...relayed }) : encoded)
+  }
+
+  /**
+   * A batch's page as the gateway relays it to every watcher alike, a shared page's viewer and a machine among them,
+   * which read no file of this computer: the record's image bytes where the merge put this computer's retained files
+   * (`inlinedBase`). A page whose images come to more than a line holds says to read the conversation again, page by
+   * page, as a page too long to go does. Undefined where the batch goes as it is. Direct watchers are the person's own
+   * devices, which read the files.
+   */
+  #relayedPage(batch: LiveBatch, compact: CompactLiveBatch | undefined): { batch: LiveBatch; compact?: CompactLiveBatch } | undefined {
+    const base = batch.base
+    if (!base || !this.#filesInline || !this.#watching?.conversations.has(batch.id)) return
+    const inlined = this.#filesInline(batch.id, base, MAX_EVENT_BYTES)
+    if (inlined === base) return
+    const page = inlined ? { base: inlined } : { base: undefined, historyChanged: true }
+    return { batch: { ...batch, ...page }, ...(compact && { compact: { ...compact, ...page } }) }
   }
 
   /**
