@@ -7,6 +7,7 @@ import { toast } from "sonner"
 import { auditId, auditSnapshot } from "./performance-audit-fixtures"
 import { isHostReadTimeout } from "../src/lib/quiet-retry"
 import { HostCallTimeoutError, interruptionWords, RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
+import type { LiveSnapshot, LiveStartOptions } from "@mako/host/contracts/live-conversations"
 
 Object.defineProperty(globalThis, "window", { value: {}, configurable: true })
 const { installMockBridge } = await import("../src/dev/mock-bridge")
@@ -16,6 +17,7 @@ const { acpStore } = await import("../src/state/acp-state")
 const { failAroundTheDoor } = await import("./live-door-watch")
 const { receivingLive: receivingThroughTheDoor, readingLive: readingThroughTheDoor } = await import("../src/state/live-door")
 failAroundTheDoor(acpStore, receivingThroughTheDoor, readingThroughTheDoor)
+const { stagePrompt } = await import("../src/state/acp-pending")
 const { applyLiveSnapshot, applyLiveBatch, hydrateLive, retryLiveRead, listLive, unlistLive, hydrateLiveSummaries } = await import("../src/state/live-recovery")
 installMockBridge()
 const notices = mock.method(toast, "error", () => "fixture")
@@ -557,6 +559,7 @@ try {
     const held = acpStore.get().conversations[id]
     if (missing) {
       assert.equal(reads.mock.callCount(), 2, "an answer behind a batch the window never got is read again")
+      assert.equal(acpStore.get().conversations[id]?.revision, 10, "and isn't taken: what the window holds stays as it was")
       answers[1]!.resolve({ ...watched, revision: 13 })
       for (let i = 0; i < 5; i++) await tick()
       assert.equal(acpStore.get().conversations[id]?.revision, 13)
@@ -566,6 +569,124 @@ try {
       assert.match(JSON.stringify(held?.blocks), /said after the read went out and more/)
     }
     reads.mock.restore()
+  }
+  // The batch just before the newest heard is of another start: none of this start's batches is missing by revision
+  // alone, but the answer's start never sent the one between it and the newest, so it can't be taken.
+  {
+    const watched = { ...auditSnapshot(1, providers[0]!), epoch: "start-1", revision: 10 }
+    const id = auditId(702)
+    watched.session.id = id
+    applyLiveSnapshot(watched)
+    const answers: Array<PromiseWithResolvers<typeof watched>> = []
+    const reads = mock.method(getMako(), "liveSnapshot", async () => {
+      const answer = Promise.withResolvers<typeof watched>()
+      answers.push(answer)
+      return answer.promise
+    })
+    applyLiveBatch({ id, epoch: "start-1", revision: 11, updates: [], historyChanged: true })
+    await tick()
+    applyLiveBatch({ id, epoch: "start-0", revision: 12, updates: [{ kind: "text", text: "from a start before" }] })
+    applyLiveBatch({ id, epoch: "start-1", revision: 13, updates: [{ kind: "text", text: "said after the read went out" }] })
+    await tick()
+    answers[0]!.resolve({ ...watched, revision: 11 })
+    for (let i = 0; i < 5; i++) await tick()
+    assert.equal(acpStore.get().conversations[id]?.revision, 10, "a batch of another start doesn't stand for one of this start's")
+    assert.equal(reads.mock.callCount(), 2, "the conversation is read again")
+    answers[1]!.resolve({ ...watched, revision: 13 })
+    for (let i = 0; i < 5; i++) await tick()
+    assert.equal(acpStore.get().conversations[id]?.revision, 13)
+    reads.mock.restore()
+  }
+  // A batch the window took while the read was out (it came in order), then one that waits on a read: the answer is
+  // behind the batch it took, so it isn't taken whatever waits on it, and the window keeps what it took and reads again.
+  {
+    const watched = { ...auditSnapshot(1, providers[0]!), epoch: "start-1", revision: 10 }
+    const id = auditId(703)
+    watched.session.id = id
+    applyLiveSnapshot(watched)
+    const answers: Array<PromiseWithResolvers<typeof watched>> = []
+    const reads = mock.method(getMako(), "liveSnapshot", async () => {
+      const answer = Promise.withResolvers<typeof watched>()
+      answers.push(answer)
+      return answer.promise
+    })
+    const hydrating = hydrateLive(id)
+    await tick()
+    assert.equal(reads.mock.callCount(), 1)
+    applyLiveBatch({ id, epoch: "start-1", revision: 11, updates: [{ kind: "text", text: "taken while the read was out" }] })
+    assert.equal(acpStore.get().conversations[id]?.revision, 11, "a batch in order is taken while a read is out")
+    applyLiveBatch({ id, epoch: "start-1", revision: 12, updates: [], historyChanged: true })
+    await tick()
+    answers[0]!.resolve({ ...watched, revision: 10 })
+    for (let i = 0; i < 5; i++) await tick()
+    assert.equal(acpStore.get().conversations[id]?.revision, 11, "the answer behind a batch the window took isn't taken")
+    assert.match(JSON.stringify(acpStore.get().conversations[id]?.blocks), /taken while the read was out/)
+    assert.equal(reads.mock.callCount(), 2, "the conversation is read again")
+    answers[1]!.resolve({ ...watched, revision: 12 })
+    await hydrating
+    for (let i = 0; i < 5; i++) await tick()
+    assert.equal(acpStore.get().conversations[id]?.revision, 12)
+    reads.mock.restore()
+  }
+  // A start whose answer comes behind its own first batches, which waited on it: the start takes it as its own
+  // (`adoptStart`: the binding it replies on), the batches after it replayed. A prompt the start held that a replayed
+  // batch carries as a request is the request's alone, not staged again beside it.
+  {
+    const { beginStart, launch } = await import("../src/state/acp-start")
+    // The start is kept in the window's outbox until its receipt, as a window keeps it in its storage.
+    const kept = new Map<string, string>()
+    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: {
+      get length() { return kept.size },
+      key: (index: number) => [...kept.keys()][index] ?? null,
+      getItem: (key: string) => kept.get(key) ?? null,
+      setItem: (key: string, value: string) => kept.set(key, value),
+      removeItem: (key: string) => kept.delete(key),
+    } })
+    const harness = providers[0]!
+    const answer = Promise.withResolvers<LiveSnapshot>()
+    let asked: LiveStartOptions | undefined
+    const starts = mock.method(getMako(), "liveStart", async (_harness: string, _cwd: string, options: LiveStartOptions) => {
+      asked = options
+      return answer.promise
+    })
+    const starting = beginStart({ cwd: "/fixture", harness, blocks: [{ type: "user", text: "Start here" }], hiddenUserPrompt: null })
+    const id = starting.key
+    stagePrompt(id, { id: "follow-up", text: "And then this", attachments: [] })
+    const launched = launch(starting, {}, "Start here")
+    let done: boolean | undefined
+    void launched.then((value) => { done = value })
+    for (let i = 0; i < 200 && !asked && done === undefined; i++) await new Promise((resolve) => setTimeout(resolve, 5))
+    assert.ok(asked?.initialRequest, `the start goes out with its first message (launched: ${done})`)
+    const first = { ...asked.initialRequest, status: "completed" as const }
+    const followUp = { id: "follow-up", text: "And then this", status: "dispatching" as const }
+    // The batches that come before the start's answer read the conversation too: that read is still out.
+    const rereads: Array<PromiseWithResolvers<LiveSnapshot | null>> = []
+    const reads = mock.method(getMako(), "liveSnapshot", async () => {
+      const reread = Promise.withResolvers<LiveSnapshot | null>()
+      rereads.push(reread)
+      return reread.promise
+    })
+    applyLiveBatch({ id, epoch: "start-9", revision: 2, updates: [{ kind: "text", text: "Started" }] })
+    applyLiveBatch({ id, epoch: "start-9", revision: 3, updates: [{ kind: "text", text: " and going on" }], requests: [first, followUp] })
+    await tick()
+    const started = auditSnapshot(1, harness)
+    answer.resolve({ ...started, session: { ...started.session, id }, epoch: "start-9", revision: 1, requests: [first], blocks: [{ type: "user", requestId: first.id, text: "Start here" }] })
+    assert.equal(await launched, true, "the start is delivered")
+    for (let i = 0; i < 5; i++) await tick()
+    const held = acpStore.get().conversations[id]
+    assert.equal(held?.kind, "live")
+    assert.equal(held?.revision, 3, "the batches that waited on the answer are taken after it")
+    assert.match(JSON.stringify(held?.blocks), /Started and going on/)
+    assert.equal(held?.replyBindingId, id, "the start took its answer as its own")
+    assert.deepEqual(held?.requests?.map((request) => request.id), [first.id, "follow-up"])
+    assert.deepEqual(held?.pendingPrompts?.map((prompt) => prompt.id) ?? [], [], "a prompt a replayed batch carries isn't staged again")
+    assert.equal(starts.mock.callCount(), 1)
+    for (const reread of rereads) reread.resolve(null)
+    for (let i = 0; i < 5; i++) await tick()
+    assert.equal(acpStore.get().conversations[id]?.revision, 3)
+    reads.mock.restore()
+    starts.mock.restore()
+    Reflect.deleteProperty(globalThis, "localStorage")
   }
   assert.equal(sends.mock.callCount(), 0, "Hydration never resends prompts")
   console.log("PASS: all-six refresh outage, bounded retries, retained content, reconnect, genuine errors, dismissal and legacy IPC")
