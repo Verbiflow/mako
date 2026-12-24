@@ -226,7 +226,7 @@ async function device(): Promise<void> {
   const carried = { events: new Map<string, { n: number; bytes: number }>(), reads: { n: 0, bytes: 0 } }
   const followed = new Set<string>()
   const seen = new Map<string, number>()
-  const rereads: Array<{ at: number; why: string }> = []
+  const rereads: Array<{ at: number; why: string; bytes: number }> = []
   let state: typeof import("../src/state/live-recovery.ts") | undefined
   let acp: typeof import("../src/state/acp-state.ts") | undefined
   let projection: typeof import("../src/state/live-projection.ts") | undefined
@@ -340,7 +340,7 @@ async function device(): Promise<void> {
             carried.reads.n += 1
             carried.reads.bytes += encoded?.length ?? 0
             const why = WhySchema.safeParse(callArgs[1]).data?.why
-            rereads.push({ at: now(), why: why ?? channel })
+            rereads.push({ at: now(), why: why ?? channel, bytes: encoded?.length ?? 0 })
           }
           // SAFETY: the desk's bridge decodes each answer as the window does.
           return decodeRuntimeValue(encoded) as Result

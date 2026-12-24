@@ -1312,18 +1312,33 @@ export function sameHistory(left: ThreadPage["ref"], right: ThreadPage["ref"]): 
   return left.harness === right.harness && left.nativeId === right.nativeId && left.path === right.path
 }
 
-/** `next` as what changed of `held`, where it can be said so in fewer characters than `next` whole. */
-function basePatch(held: ThreadPage | null | undefined, next: ThreadPage): BasePatch | undefined {
+/** What of a page a batch can carry: at most `most` of its entries, each one `carries`. */
+export interface CarriedEntries {
+  most: number
+  carries: (entry: Entry) => boolean
+}
+
+/**
+ * `next` as what changed of `held`, where it can be said so in fewer characters than `next` whole. A page that can't go
+ * whole (`carried` given) is compared entry by entry by identity alone: its entries are paged, read back from the journal
+ * to be compared, or there are thousands of them, which the loop can't afford to compare field by field. A refresh keeps
+ * each entry it didn't change as the one held (`sharedEntries`), so what changed begins where they part; it's patched
+ * only where a batch can carry what changed, counted before anything is copied.
+ */
+function basePatch(held: ThreadPage | null | undefined, next: ThreadPage, carried?: CarriedEntries): BasePatch | undefined {
   if (!held || held.preview || next.preview || !sameHistory(held.ref, next.ref)) return undefined
   const heldEnd = held.start + held.entries.length
   if (next.start < held.start || next.start > heldEnd) return undefined
-  const end = Math.min(heldEnd, next.start + next.entries.length)
+  const nextEnd = next.start + next.entries.length
+  const end = Math.min(heldEnd, nextEnd)
+  const same = carried ? (now: Entry, was: Entry) => now === was : sameCanonical<Entry>
   let from = next.start
-  while (from < end && sameCanonical(next.entries[from - next.start], held.entries[from - held.start])) from += 1
+  while (from < end && same(next.entries[from - next.start]!, held.entries[from - held.start]!)) from += 1
+  if (carried && (nextEnd - from > carried.most || !next.entries.slice(from - next.start).every(carried.carries))) return undefined
   const { entries, ...page } = next
   const keptFrom = Math.max(next.start, from - SEALED_KEPT)
   const patch: BasePatch = { ...page, from, entries: entries.slice(from - next.start), kept: entries.slice(keptFrom - next.start, from - next.start).map(idSeal) }
-  return JSON.stringify(patch).length < JSON.stringify(next).length ? patch : undefined
+  return carried || JSON.stringify(patch).length < JSON.stringify(next).length ? patch : undefined
 }
 
 /**
@@ -1368,11 +1383,23 @@ export function splicePage(held: ThreadPage, next: ThreadPage): { page: ThreadPa
  * `batch` with its page as what changed of `held`, the one its readers hold at the revision before (`BasePatch`), for
  * readers of `BASE_PATCH_LIVE_FORM`; undefined where it carries no page or a whole one says it better. A reader that
  * can't read it reads the conversation again through its guarded snapshot path.
+ *
+ * A page too large to go whole goes as the notice that the history changed (`historyChanged`), which every reader of
+ * the whole page answers by reading the conversation again. `changed` is that page: its readers of patches hear what
+ * changed of it in the notice's place, where `carried` says a batch can carry the entries that changed.
  */
-export function basePatchedLiveBatch(batch: CompactLiveBatch, held: ThreadPage | null | undefined): CompactLiveBatch | undefined {
+export function basePatchedLiveBatch(batch: CompactLiveBatch, held: ThreadPage | null | undefined,
+  changed?: { page: ThreadPage; carried: CarriedEntries }): CompactLiveBatch | undefined {
   const { base, ...rest } = batch
-  const patch = base ? basePatch(held, base) : undefined
-  return patch && { ...rest, basePatch: patch }
+  if (base) {
+    const patch = basePatch(held, base)
+    return patch && { ...rest, basePatch: patch }
+  }
+  if (!changed || !batch.historyChanged) return undefined
+  const patch = basePatch(held, changed.page, changed.carried)
+  if (!patch) return undefined
+  Reflect.deleteProperty(rest, "historyChanged")
+  return { ...rest, basePatch: patch }
 }
 
 /** The form a batch line is in, as each reader is sent it: what the newest of its fields says. */
