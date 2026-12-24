@@ -403,9 +403,16 @@ every batch since merged in order (`takeView`), and rereads that bring nothing
 newer back off, then stop after five retries. A snapshot the stream overtook
 while the window was waiting on it, every batch since held for it and none
 taken, is taken and those batches replayed on it (`waitsOn`): reading again
-would only bring the same batches back inside a second whole window. This also covers reopening a
-listed Thread whose owner keeps answering behind the listing, even when
-there is no buffered batch. Leaving it cancels that listing’s next retry.
+would only bring the same batches back inside a second whole window. It goes
+to the read's own taker, as a current answer does: a start answered behind
+its own first batches is adopted as the start's (`adoptStart`: the binding it
+replies on, the follow-ups typed while it started), where it used to be taken
+without being adopted, and a prompt it held that a replayed batch carries isn't
+staged again beside its request. A capture or a conditional take that wants
+none of it no longer has it applied for it: the held batches already read the
+conversation again. This also covers reopening a listed Thread
+whose owner keeps answering behind the listing, even when there is no
+buffered batch. Leaving it cancels that listing’s next retry.
 A client making the same call about the same thing 40 times in 10 s is named in host.log under `rpc` (`RepeatedCalls`), and a
 window's console warnings and errors land in desktop.log under `renderer`.
 `test-live-view-recovery.ts`, `test-live-history-paging.ts` and
