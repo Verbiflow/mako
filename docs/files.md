@@ -173,7 +173,10 @@ covers only that file. A saved gallery page can also load the assets kept in its
 The reading host passes an answer on only while the reading it was asked for still holds: a refusal,
 a withdrawal or another owner retires it. A batch or a relist of the same reading doesn't, so a
 picture read while a watcher catches up after its link came back still loads
-(`DesktopPeerReading.beginOutput`).
+(`DesktopPeerReading.beginOutput`). While the account's list is read again after it missed an update,
+a read of another device's conversation, a file or a page of history, waits for that list read and
+is judged by what it left: refused as changed if the Session is gone, refused saying so if the list
+couldn't be read again.
 
 The URLs the owner signs for such a read are signed again by the reading host for that owner
 (`ownerFileRead`, `ownedFilePreviewUrl`), and its windows load them from it (`OwnedFiles`). Nothing
