@@ -1,7 +1,10 @@
 import { mediaTypeForPath } from "@/lib/media-types"
 import { z } from "zod"
 import { TranscriptAttachments } from "./attachment-collection"
-import { markdownMedia } from "@/lib/transcript-media"
+import { embeddedCheck, keptEmbed, markdownMedia } from "@/lib/transcript-media"
+import { mediaKind } from "@mako/sessions/turn-media"
+import { useMediaAnswers } from "@/state/turn-media"
+import { useTranscriptSource } from "./source-context"
 import { markdownFileTarget } from "@/lib/file-citations"
 import type { AttachmentContent } from "@mako/sessions"
 import { FilePreviewCollection } from "./attachment-collection"
@@ -9,7 +12,7 @@ import { inlineFileSpellings, type InlineFileSpelling } from "@/lib/inline-file-
 import { useContext, useEffect, useRef, type ComponentProps, type ReactNode } from "react"
 import type { ExtraProps } from "react-markdown"
 import { useResolvedPreviews } from "./use-resolved-previews"
-import { ProseStreamingContext } from "./prose-layout-context"
+import { AnswerMediaContext, ProseStreamingContext } from "./prose-layout-context"
 
 /**
  * Previews of the files a paragraph links, only for files the host found,
@@ -18,12 +21,31 @@ import { ProseStreamingContext } from "./prose-layout-context"
  */
 function InlinePreviews({ spellings, lone, className, children }: { spellings: InlineFileSpelling[]; lone: boolean; className?: string; children: ReactNode }) {
   const paths = useResolvedPreviews(spellings)
+  const remote = Boolean(useTranscriptSource().owner?.remote)
+  // Another device's files aren't read where they are for a preview: what an answer links comes from its host's copy.
+  const linked = remote ? spellings.filter((each) => !each.bare && ABSOLUTE.test(each.spelling) && mediaKind(each.spelling)) : []
   return (
     <div className={className}>
       {lone && paths?.length ? null : <p>{children}</p>}
       {paths?.length ? <FilePreviewCollection paths={paths} /> : null}
+      {linked.length ? <KeptLinkedMedia paths={linked.map((each) => each.spelling)} /> : null}
     </div>
   )
+}
+
+const ABSOLUTE = /^(?:\/|[A-Za-z]:[\\/])/
+
+/**
+ * The pictures, PDFs and recordings an answer in another device's Thread links, each drawn from the copy its host kept
+ * of it as the answer saw it (`embeddedCheck`): the host keeps only what its own records link, a smaller picture of it
+ * comes first, and a file it keeps none of stays a link.
+ */
+function KeptLinkedMedia({ paths }: { paths: readonly string[] }) {
+  const keeps = useContext(AnswerMediaContext)
+  const attachments = paths.map((path) => markdownMedia(path))
+  const answers = useMediaAnswers(useTranscriptSource(), attachments.map((attachment) => embeddedCheck(attachment, keeps)))
+  const kept = attachments.flatMap((attachment, at) => (answers[at]?.kind === "kept" ? [keptEmbed(attachment, answers[at])] : []))
+  return kept.length ? <TranscriptAttachments attachments={kept} /> : null
 }
 
 /** Uses the renderer's parsed tree; styled runs, links, and media stay native. */

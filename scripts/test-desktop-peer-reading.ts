@@ -268,6 +268,7 @@ async function pair(t: TestContext, count = 1, options: {
   const output = async (beforeSnapshot?: () => Promise<void>) => {
     const cwd = join(root, "project")
     const data = (thread: string) => join(root, ".mako", "thread-data", "owned", thread, "data")
+    const scratch = (thread: string) => join(root, ".mako", "thread-data", thread, "scratch")
     await mkdir(cwd)
     let at = Date.now()
     const media = new TurnMedia(join(root, "media"), () => at++)
@@ -297,13 +298,14 @@ async function pair(t: TestContext, count = 1, options: {
       toolImage: (id, path) => id === parent ? toolImageMime(join(root, "conversations"), id, path, reader.imageRow(id, path),
         state.cold ? undefined : snapshot.blocks) : undefined,
       shown: (id, path) => { checked.push(path); return media.shownFile(id, path) },
-      data, hide: value => value.replaceAll("private marker", "masked"), snapshot: async id => { await beforeSnapshot?.(); return id === parent ? snapshot : undefined },
+      data, scratch, parent: child => agents.some(agent => agent.child.thread === child) ? ThreadIdSchema.parse(row.thread) : undefined,
+      hide: value => value.replaceAll("private marker", "masked"), snapshot: async id => { await beforeSnapshot?.(); return id === parent ? snapshot : undefined },
     })
     const read = async (id: string, path: string, purpose?: "preview") =>
       files.read(cwd, path, undefined, purpose, "transcript", undefined, artifacts.lookup(id, path, purpose))
     outputArtifacts = artifacts
     readOutput = read
-    return { snapshot, media, data, read, root, artifacts, checked }
+    return { snapshot, media, data, scratch, read, root, artifacts, checked }
   }
   const publishing = options.publishOutputs && await output()
   const published = new Map<string, LiveSnapshot>()
@@ -1781,7 +1783,7 @@ test("an older owner’s successful Settings reply is a transcript miss on eithe
   const reads = () => d.calls.filter(channel => channel === "mako:peer-workspace").length
   const before = reads()
   for (const path of ["C:\\Users\\someone\\Project\\work", cwd + "-other/work", cwd + "/../work", "~/work"]) {
-    assert.match((await d.bridge.readLiveFile(id, path)).withheld ?? "", /saved copy/)
+    assert.match((await d.bridge.readLiveFile(id, path)).withheld ?? "", /outside this Thread’s folders/)
   }
   assert.match((await d.bridge.readLiveFile(id, cwd + "/work", "preview")).withheld ?? "", /saved copy/)
   assert.equal(reads(), before)
@@ -1838,40 +1840,59 @@ test("the viewer requests workspace access for a click, never an inline load or 
   assert.match(viewerStore.get().file?.withheld ?? "", /online/)
 })
 
-test("only a deliberate signed open reads a linked file in this Thread’s data folder", async t => {
+test("a file in the data or scratch folder of this Thread or its Fin opens through a signed read once the records name it", async t => {
   const d = await pair(t, 1, { snapshot: true })
-  const { snapshot, data, root } = await d.output()
+  const { snapshot, data, scratch, root } = await d.output()
   const id = d.row.conversation
   const folder = data(d.row.thread)
-  await mkdir(folder, { recursive: true })
+  const fin = d.agents[0]!.child.thread
+  for (const each of [folder, data(fin), scratch(d.row.thread)]) await mkdir(each, { recursive: true })
   const path = join(folder, "review.md")
   const sibling = join(folder, "other.md")
+  const unnamed = join(folder, "unnamed.md")
   const missing = join(folder, "gone.md")
   const external = join(root, "external.md")
-  const child = join(data(d.agents[0]!.child.thread), "report.md")
+  const child = join(data(fin), "report.md")
+  const picture = join(data(fin), "template", "whole.png")
+  const scratched = join(scratch(d.row.thread), "notes.md")
+  const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/aL8AAAAASUVORK5CYII=", "base64")
+  const large = Buffer.concat([PNG, Buffer.alloc(300 * 1024)])
+  await mkdir(dirname(picture), { recursive: true })
   await writeFile(path, "review")
-  await writeFile(sibling, "unrelated")
+  await writeFile(sibling, "named in prose")
+  await writeFile(unnamed, "never named")
   await writeFile(external, "outside")
-  snapshot.blocks.push({ type: "text", text: `[Review](${path}) [Missing](${missing}) [Outside](${external}) [Child](${child}) ${sibling}` })
+  await writeFile(child, "the Fin's")
+  await writeFile(picture, large)
+  await writeFile(scratched, "scratch")
+  // A link, a name in prose, and a Fin's brief naming its picture with `/`, as a Windows agent writes it.
+  snapshot.blocks.push({ type: "text", text: `[Review](${path}) [Missing](${missing}) [Outside](${external}) [Child](${child}) ${sibling} ${scratched}` })
+  snapshot.blocks.push({ type: "tool", id: "brief", name: "agents_start", status: "completed", input: JSON.stringify({ brief: `I viewed ${picture.replaceAll("\\", "/")}` }) })
   await d.filled()
   const reads = () => d.calls.filter(channel => channel === "mako:peer-workspace").length
   const before = reads()
-  for (const file of [sibling, external, child]) {
+  assert.ok((await d.bridge.readLiveFile(id, path, "preview")).withheld, "an inline load never reads live")
+  assert.equal(reads(), before)
+  for (const [file, contents] of [[path, "review"], [sibling, "named in prose"], [child, "the Fin's"], [scratched, "scratch"]] as const) {
+    const opened = await d.bridge.readLiveFile(id, file)
+    assert.equal(opened.contents, contents, file)
+    assert.equal(opened.generatedSha256, undefined)
+  }
+  const shown = await d.bridge.readLiveFile(id, picture.replaceAll("\\", "/"))
+  assert.ok(shown.previewUrl && !shown.previewUrl.startsWith("data:"), "a picture past the inline size goes by its own URL")
+  assert.equal(shown.media, "image")
+  const grant = await verifyFilePreview(shown.previewUrl)
+  assert.equal(grant.kind, "owned")
+  for (const file of [unnamed, external]) {
     const reply = await d.bridge.readLiveFile(id, file)
-    assert.match(reply.withheld ?? "", /outside|saved copy/i)
+    assert.match(reply.withheld ?? "", /outside|saved copy/i, file)
     assert.equal(reply.contents, "")
   }
-  assert.ok((await d.bridge.readLiveFile(id, path, "preview")).withheld)
-  assert.equal(reads(), before)
   const workspace = await d.router.folder(id)
   assert.ok(workspace)
-  const signed = await workspace.call("mako:read-file", [sibling])
+  const signed = await workspace.call("mako:read-file", [unnamed])
   assert.ok(signed !== "here")
-  assert.partialDeepStrictEqual(decodeRuntimeValue(signed.value), { contents: "" }, "the owner independently checks the exact link")
-  const opened = await d.bridge.readLiveFile(id, path)
-  assert.equal(opened.contents, "review")
-  assert.equal(opened.generatedSha256, undefined)
-  assert.equal(reads(), before + 2)
+  assert.partialDeepStrictEqual(decodeRuntimeValue(signed.value), { contents: "" }, "the owner independently checks that its records name it")
   assert.match((await d.bridge.readLiveFile(id, missing)).withheld ?? "", /no longer|not found/i)
   await withLinkedEvidence(path, async () => assert.ok((await d.bridge.readLiveFile(id, path)).withheld))
   await writeFile(path, "private marker")
@@ -1879,6 +1900,10 @@ test("only a deliberate signed open reads a linked file in this Thread’s data 
   await writeFile(path, "x".repeat(256 * 1024 + 1))
   assert.ok((await d.bridge.readLiveFile(id, path)).withheld)
   await writeFile(path, "edited")
+  // A Fin no longer on the Thread's roster keeps its folder to itself.
+  const removed = d.agents.shift()!
+  assert.ok((await d.bridge.readLiveFile(id, child)).withheld, "a stale roster grants nothing")
+  d.agents.unshift(removed)
   d.snapshot!.unpair()
   await assert.rejects(d.bridge.readLiveFile(id, path), /File access denied/)
   await d.offline()

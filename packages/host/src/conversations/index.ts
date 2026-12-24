@@ -1484,6 +1484,8 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
     toolImage: (id, path) => live.toolImage(id, path, history.imageRow(id, path)),
     snapshot: id => live.historySnapshot(id),
     data: thread => deps.workspaces.threadData?.path(thread),
+    scratch: thread => deps.workspaces.scratch?.path(thread),
+    parent: thread => threads.store?.edges().of(thread)?.parent,
     hide: text => redactHeld(text, deps.heldRedaction?.()),
   })
   methods.handle("mako:read-live-file", (id: string, path: string, purpose?: FileReadPurpose) => {

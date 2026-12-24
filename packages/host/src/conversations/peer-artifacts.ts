@@ -5,6 +5,7 @@ import { scrubSecrets } from "@mako/sessions/process-log"
 import { sensitivePath } from "@mako/git"
 import { heavy } from "../base/heavy-packages.js"
 import { hostClient } from "../base/host-client.js"
+import { onWindows } from "../base/platform.js"
 import { INLINE_OUTPUT_BYTES, LINKED_EVIDENCE, MISSING_FILE, withheldFile, type FileContents, type FileReadPurpose } from "../contracts/git-workspace-search.js"
 import { PAGE_OUTPUT_BYTES, PageOutputMime, type PageOutput } from "../contracts/live-history.js"
 import { SYNC_WINDOW_MS } from "./sync-window.js"
@@ -26,10 +27,16 @@ interface Sources {
   fin(parent: string, thread: string): ReturnType<typeof finLocation>
   snapshot(id: string): Promise<LiveSnapshot | null | undefined>
   data(thread: ThreadId): string | undefined
+  /** A Thread's scratch folder on this host. */
+  scratch?(thread: ThreadId): string | undefined
+  /** The Thread that started `thread`, when it's a Fin. */
+  parent?(thread: ThreadId): ThreadId | undefined
   hide(text: string): string
 }
 
 const LIVE = Symbol("signed evidence read")
+const VIDEO = /^video\/(?:mp4|webm|quicktime)$/
+const LIVE_MEDIA = /\.(?:png|jpe?g|gif|webp|pdf|mp4|m4v|webm|mov)$/i
 const DOCUMENT = /^\.(?:md|markdown|txt|csv|tsv|html?|json)$/i
 
 function document(path: string, contents: string, hide: Sources["hide"]): FileContents | undefined {
@@ -53,7 +60,9 @@ async function verified(path: string, digest: string | typeof LIVE, hide: Source
   const mimeType = imageMime ?? media?.mimeType ?? fileMimeTypeForPath(path)
   const text = !imageMime && (media ? media.kind === "html" : DOCUMENT.test(extname(path)))
   const inline = mimeType && (RASTER.test(mimeType) || mimeType === "application/pdf")
-  if (size > (!media || text ? INLINE_OUTPUT_BYTES : 500 * 1024 * 1024) || !media && !text && !inline) return
+  // A Thread's own file, read as it is now, is served by its own URL as a kept copy is: a picture, PDF or recording.
+  const own = digest === LIVE && !imageMime && !text && mimeType && (inline || VIDEO.test(mimeType))
+  if (size > (text || !media && !own ? INLINE_OUTPUT_BYTES : 500 * 1024 * 1024) || !media && !text && !inline && !own) return
   const expected = await realpath(file).catch(() => undefined)
   const copy = await openConfined(file, [], async real => real === expected)
   if (!copy) return
@@ -73,6 +82,8 @@ async function verified(path: string, digest: string | typeof LIVE, hide: Source
       }
       hash.update(buffer.subarray(0, length))
       at += length
+      // Nothing to compare a live read with: its type is checked, and its bytes go by their own URL.
+      if (own) break
     }
     const after = await copy.handle.stat()
     const actual = hash.digest("hex")
@@ -84,10 +95,11 @@ async function verified(path: string, digest: string | typeof LIVE, hide: Source
       return page
     }
     if (!size || !mimeType || media?.kind === "html") return
-    const kind = media?.kind ?? (mimeType === "application/pdf" ? "pdf" : "image")
-    // Only a verified retained binary can get a single-file URL. No source page can grant its siblings.
+    const kind = media?.kind ?? (mimeType === "application/pdf" ? "pdf" : VIDEO.test(mimeType) ? "video" : "image")
+    // Only a verified retained binary, or a Thread's own file read live, gets a single-file URL. No source page can
+    // grant its siblings.
     const previewUrl = size <= INLINE_OUTPUT_BYTES && inline ? `data:${mimeType};base64,${buffer.toString("base64")}`
-      : media && filePreviewUrl(copy.real, fileIdentity(after))
+      : (media || own) && filePreviewUrl(copy.real, fileIdentity(after))
     if (!previewUrl) return
     return { path, contents: "", size, binary: true, truncated: false, media: kind, mimeType, previewUrl,
       width: media?.width, height: media?.height, generatedSha256: digest === LIVE ? undefined : digest }
@@ -122,18 +134,19 @@ function eligible(path: string): boolean {
     !path.split(sep).some(part => part.startsWith(".") && part !== ".mako" || part.toLowerCase() === "keychains")
 }
 
-function linked(text: string, path: string) {
-  if (!text.includes(path)) return false
-  for (const link of text.matchAll(/\[[^[\]\r\n]{0,512}\]\(/g)) {
-    const start = link.index + link[0].length
-    if (!text.startsWith(path, start)) continue
-    const end = start + path.length
-    if (/^(?::\d+|#[^()\r\n]*)?\)/.test(text.slice(end, end + 512))) return true
-  }
-  return false
+/** Whether a conversation's records name `path`: in its prose, a call's input or output, or an effect. */
+function named(pages: (LiveSnapshot["blocks"] | undefined)[], path: string): boolean {
+  const spelled = [path, path.replaceAll("\\", "/")].map(each => JSON.stringify(each).slice(1, -1))
+  return pages.some(page => page?.some(entry => {
+    const text = JSON.stringify(entry)
+    return spelled.some(each => text.includes(each))
+  }))
 }
 
-/** A link never grants a read of its target. Recover a conversation's own output from its records instead. */
+/**
+ * A link alone never grants a read of its target. A conversation's output comes from its records (a show, a whole
+ * write, a Fin's report of its bytes), or from the folders its Thread and its Fins keep their work in.
+ */
 export class PeerArtifacts {
   readonly #sources: Sources
   #running = 0
@@ -213,7 +226,9 @@ export class PeerArtifacts {
 
   lookup(id: string, path: string, purpose?: FileReadPurpose, signedThread?: string) {
     const { access } = this.#sources
-    if (!access || !hostClient().startsWith("gateway:desktop:") || !assetDigest(path) && !eligible(path)) return
+    // A link written with `/` on Windows names the same file as with `\`.
+    const native = onWindows() && !assetDigest(path) && localEvidencePath(path) ? path.replaceAll("/", "\\") : path
+    if (!access || !hostClient().startsWith("gateway:desktop:") || !assetDigest(native) && !eligible(native)) return
     // The reader joins duplicates only until its next batch. A later open needs a fresh owner decision.
     return () => readPeerHistory(access, id, async () => {
       const queued = this.#running >= 2
@@ -223,7 +238,7 @@ export class PeerArtifacts {
         await new Promise<void>(start => waiting.push(start))
       } else this.#running++
       try {
-        const read = () => this.#read(id, path, purpose, signedThread)
+        const read = () => this.#read(id, native, purpose, signedThread).then(file => file && native !== path ? { ...file, path } : file)
         return await (queued ? readPeerHistory(access, id, read) : read())
       } finally {
         this.#release()
@@ -247,23 +262,47 @@ export class PeerArtifacts {
     // Inline loads never inspect a full snapshot or ask for live evidence.
     if (purpose) return
     const textFile = DOCUMENT.test(extname(path))
-    if (!textFile && !/\.(?:png|jpe?g|gif|webp|pdf)$/i.test(path)) return
+    if (!textFile && !LIVE_MEDIA.test(path)) return
     const snapshot = await this.#sources.snapshot(id)
     if (!snapshot || snapshot.session.id !== id || signedThread && signedThread !== snapshot.threadId) return
     const pages = [snapshot.base?.entries, snapshot.blocks]
     const text = textFile ? wholeWrite(pages, path) : undefined
     if (text === null) return
     if (text !== undefined) return signedThread ? undefined : document(path, text, this.#sources.hide)
-    // Only the owner knows the actual data directory. Check the same reply and folder again
-    // under the signed request. A link to another Thread still needs its original Fin report.
+    // Only the owner knows where its Threads keep their files. A file in the data or scratch folder of this Thread or
+    // one of its Fins, that this Thread's records name, is its own work: read as it is now, under the same signed
+    // request and grant as a file of its checkout. A file anywhere else still needs a Fin's report of its bytes.
     const thread = ThreadIdSchema.safeParse(snapshot.threadId).data
-    const root = thread && this.#sources.data(thread)
-    if (root && path.startsWith(root + sep)) {
-      if (!pages.some(page => page?.some(entry => entry.type === "text" && linked(entry.text, path)))) return
+    if (thread && this.#family(id, thread, path) && named(pages, path)) {
       if (!signedThread) return withheldFile(path, LINKED_EVIDENCE)
       return verified(path, LIVE, this.#sources.hide)
     }
     if (!signedThread) return this.#reported(id, path, snapshot)
+  }
+
+  /**
+   * Whether `path` is in the data or scratch folder of `thread` or of a Fin it started, at any depth: each step from
+   * `thread` down to the folder's own Thread a Fin of this host's roster, its journal shared as a Fin report's is.
+   */
+  #family(id: string, thread: ThreadId, path: string): boolean {
+    const { data, scratch, parent, fin } = this.#sources
+    const owner = path.split(sep).flatMap(part => {
+      const each = ThreadIdSchema.safeParse(part).data
+      return each && [data(each), scratch?.(each)].some(root => root && path.startsWith(root + sep)) ? [each] : []
+    })[0]
+    if (!owner) return false
+    const chain: ThreadId[] = []
+    for (let at: ThreadId | undefined = owner; at !== thread; at = parent?.(at)) {
+      if (!at || chain.includes(at) || chain.length > 32) return false
+      chain.unshift(at)
+    }
+    let conversation = id
+    for (const child of chain) {
+      const next = fin(conversation, child)?.agent.child?.conversation
+      if (!next) return false
+      conversation = next
+    }
+    return true
   }
 
   /** A Fin's digest alone grants nothing. Both journals must still be shared and the report must

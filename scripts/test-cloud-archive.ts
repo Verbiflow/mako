@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto"
 import type { ClientSession, Operation, Reply } from "@mako/protocol"
 import { ReturnBeginRequestSchema, ReturnReasonRequestSchema, ReturnReleaseRequestSchema, ReturnStateSchema, type ReturnDeparture, type ReturnState } from "@mako/protocol/moves"
 import type { ListedSession } from "@mako/protocol/thread-listing"
-import { CloudArchiver, listedArchiveInputs, readCloudArchivePlan, type CloudArchivePlan, type CloudReturnSteps } from "@mako/host/contracts/cloud-archive"
+import { archiveAnywayWords, CloudArchiver, listedArchiveInputs, readCloudArchivePlan, type CloudArchivePlan, type CloudReturnSteps } from "@mako/host/contracts/cloud-archive"
 import { fromHostOperation, hostFailure, hostSuccess } from "@mako/host/contracts/host-operations"
 import { encodeRuntimeValue, type EncodedValue } from "@mako/host/contracts/runtime-value"
 import type { JsonValue } from "@mako/host/contracts/json"
@@ -184,6 +184,26 @@ assert.deepEqual(INPUTS, { conversations: [ROWS[0]!.conversation], folder: FOLDE
   assert.equal(cloud.departs(), departs, "archived anyway, its machine isn't asked again")
   const kept = cloud.records.get(anyway)
   assert.deepEqual([kept?.phase, kept?.phase === "archived" && kept.departure], ["archived", undefined], "with nothing packed")
+}
+
+// A machine that can't start, and the cloud's save of its Thread: archived from it unasked when it holds all the
+// Thread's work; otherwise left as it was, with the cloud's own words of exactly what archiving anyway leaves out.
+{
+  const cloud = new Cloud()
+  const d = device(cloud)
+  const partial = "This Thread couldn't start in the cloud. Its last save is from 2026-12-13 02:41 UTC, and it may have changed its checkout after it: archived from that save, its history is kept, but not what changed in its checkout after 2026-12-13 02:41 UTC."
+  cloud.depart = async () => { throw new Error(partial) }
+  const unsure = randomUUID()
+  assert.deepEqual(await d.archiver.archive(THREAD, unsure, false, () => INPUTS), { kind: "refused", thread: THREAD, reason: partial, anyway: true })
+  assert.equal(cloud.records.get(unsure)?.phase, "cancelled", "it goes on as it was until its person says")
+  assert.equal(archiveAnywayWords(partial), partial, "said as the cloud said it")
+  assert.equal(archiveAnywayWords("This Thread couldn't start in the cloud. Try again in a moment."), "This Thread couldn't start in the cloud. Try again in a moment. Archived anyway, its history is kept but not its checkout's changes since it moved, and it can't be restored.", "a cloud from before says nothing of a save: the most it could lose")
+  cloud.depart = async () => { throw new Error("This Thread couldn't start in the cloud. Its last save, from 2026-12-13 02:41 UTC, holds all its work, so archiving it from that save loses nothing.") }
+  const fromSave = randomUUID()
+  assert.deepEqual(await d.archiver.archive(THREAD, fromSave, false, () => INPUTS), { kind: "archived", thread: THREAD }, "never asked to lose anything")
+  assert.equal(cloud.records.get(fromSave)?.phase, "archived", "archived from its beginning, as the cloud keeps the save")
+  assert.equal(d.plan(fromSave)?.phase, "archived")
+  assert.deepEqual(d.steps.slice(-2).map((step) => step.kind), ["packing", "ending"])
 }
 
 // A device that doesn't know what the machine runs can't ask it to pack: never archived without its checkout unasked.

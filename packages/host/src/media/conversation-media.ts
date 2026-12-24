@@ -1,6 +1,7 @@
 import { absolutePath } from "../base/path-style.js"
 import type { Entry } from "@mako/sessions/entries"
-import { turnMedia, type MediaCandidate } from "@mako/sessions/turn-media"
+import { mediaKind, turnMedia, type MediaCandidate } from "@mako/sessions/turn-media"
+import { sensitivePath } from "@mako/git"
 import type { MediaCheck, MediaConfirmation } from "../contracts/turn-media.js"
 import type { TurnMedia } from "./turn-media.js"
 
@@ -9,6 +10,13 @@ export type ConversationHistory = { harness: string; entries: readonly Entry[] }
 
 /** Said of a check that names no file of this conversation's records. */
 export const NOT_THIS_CONVERSATIONS = "This conversation's records don't name that file"
+
+/** A picture an answer embeds by its absolute path, on either system's path style: `![alt](/…)`, `![alt](C:\…)`. */
+export const EMBEDDED = /!\[([^\]\n]{0,200})\]\(((?:\/|[A-Za-z]:[\\/])[^)\s]+)\)/g
+/** The call a window names an answer's embed by (`landedMedia`): the answer, not a tool call. */
+const ANSWER_CALL = "answer:"
+/** How the records' embeds are found by path: the newest answer that embeds one is what it's kept as. */
+const EMBED_CALL = "embedded"
 
 /**
  * A conversation's turn media, judged by its own records, for another device: what it may have kept
@@ -29,7 +37,9 @@ export class ConversationMedia {
   /** Each asked check's answer, in order: a file the conversation's records name, confirmed as they state it. */
   async confirm(conversation: string, asked: readonly Pick<MediaCheck, "callId" | "path">[]): Promise<MediaConfirmation[]> {
     const named = await this.#named(conversation)
-    const checks = asked.map((check) => named.get(`${check.callId}\0${check.path}`))
+    // An answer's embed is asked by the answer the window drew; it's kept as the records' own embed of that path.
+    const checks = asked.map((check) => named.get(`${check.callId}\0${check.path}`) ??
+      (check.callId.startsWith(ANSWER_CALL) ? named.get(`${EMBED_CALL}\0${embedKey(check.path)}`) : undefined))
     const answers = await this.#media.confirm(checks.flatMap((check) => (check ? [check] : [])))
     let next = 0
     return checks.map((check) => (check ? answers[next++]! : { kind: "dropped", reason: NOT_THIS_CONVERSATIONS }))
@@ -51,8 +61,40 @@ export class ConversationMedia {
       const check = recordCheck(candidate)
       if (check) named.set(`${check.callId}\0${check.path}`, check)
     }
+    // A picture an answer embeds is the answer's, as a file a call made is the call's: kept as the records state it,
+    // the newest answer that embeds it saying when (as `runArtifacts` keeps it), never as a window names it.
+    for (const entry of history.entries) {
+      if (entry.type !== "text") continue
+      for (const path of answerMedia(entry.text)) {
+        const check: MediaCheck = { callId: `embedded:${entry.id}`, path, evidence: "embedded", ...(entry.at !== undefined && { endedAt: Math.round(entry.at) }) }
+        named.set(`${EMBED_CALL}\0${embedKey(path)}`, check)
+      }
+    }
     return named
   }
+}
+
+/** One spelling of a drive path, as a window writes it (`markdownFileTarget`) and an answer may not: `C:/a` is `C:\a`. */
+function embedKey(path: string): string {
+  return /^[A-Za-z]:[\\/]/.test(path) ? path.replaceAll("/", "\\") : path
+}
+
+/** A path the answer links or names as it is, on either system: `[x](/…)`, `![x](C:\…)`, or `C:/…/shot.png` in prose. */
+const LINKED = /\]\(((?:\/|[A-Za-z]:[\\/])[^)\s]+)\)|(?:^|[\s`'"(])((?:\/|[A-Za-z]:[\\/])[^\s`'"()<>]+)/g
+
+/**
+ * The pictures, PDFs, recordings and pages an answer embeds, links or names by absolute path: what a window draws in
+ * it. Never a hidden or sensitive file: a name in prose is how an answer shows its work, not a way to reach a key.
+ */
+function answerMedia(text: string): Set<string> {
+  const found = new Set<string>()
+  for (const match of text.matchAll(LINKED)) {
+    const path = (match[1] ?? match[2])?.replace(/[.,;:!?]+$/, "")
+    if (!path || !absolutePath(path) || !mediaKind(path)) continue
+    if (sensitivePath(path.toLowerCase().replaceAll("\\", "/")) || path.split(/[\\/]/).some((part) => part.startsWith(".") && part !== ".mako")) continue
+    found.add(path)
+  }
+  return found
 }
 
 /** A record's candidate as the check the host keeps it by; none for bytes the call returned itself. */

@@ -1,6 +1,6 @@
 import type { Options } from "@anthropic-ai/claude-agent-sdk"
 import type { ClaudeSdkConfiguration } from "./sdk-driver.js"
-import { acpMcpServers, MAKO_TOOL_TIMEOUT_MS } from "../../tools/index.js"
+import { acpMcpServers, MAKO_TOOL_TIMEOUT_MS, ownStdioServers, throughMakoEndpoint } from "../../tools/index.js"
 import { MAKO_THREAD_SERVER } from "../../contracts/mcp-reach.js"
 import type { AdmittedStartOptions } from "../live-driver.js"
 import { applyLayerEnvironment, layerOf } from "../mako-layer.js"
@@ -11,6 +11,7 @@ import { claudeRuntime } from "./runtime.js"
 import type { ProviderLaunchTrace } from "../provider-launch.js"
 import { ruleFolder } from "../../base/host-environment.js"
 import { claudeThreadPlugin } from "./thread-plugin.js"
+import { claudeMcpSource } from "./mcp.js"
 
 /**
  * `attachments`: where Mako stages a prompt's files (`stagedAttachmentsFolder`), outside the project, where Claude Code
@@ -41,11 +42,12 @@ export async function claudeSdkOptions(
     throw new Error("The host did not provide MCP discovery")
   const snapshot = await trace.step("mcp-preparation", input.mcpSnapshot)
   const mcpServers: NonNullable<Options["mcpServers"]> = {}
-  for (const server of acpMcpServers(
+  // Each one projected from another harness's file that runs a process is on Mako's endpoint, started on its first call.
+  for (const server of await throughMakoEndpoint(acpMcpServers(
     snapshot,
     "claude",
     ["stdio", "http"]
-  )) {
+  ), input.conversationTools, env)) {
     if ("command" in server) {
       mcpServers[server.name] = {
         type: "stdio",
@@ -65,8 +67,17 @@ export async function claudeSdkOptions(
       }
     }
   }
-  Object.assign(mcpServers, layer.servers)
   const tools = input.conversationTools
+  // The person's own stdio servers in Claude Code's file: Mako's endpoint serves each under its name, started on the
+  // agent's first call, so a session that never calls one holds no copy of it (a server Mako names here replaces the
+  // file's: checked on 2.1.356). Claude Code reads no `disabled` of a server's own, so one Mako shows off, or one
+  // waiting after failed starts, is denied by name and never starts.
+  const own = await ownStdioServers(snapshot, "claude", claudeMcpSource.readFormat)
+  for (const server of tools?.stdio ? own.handed : []) {
+    const url = await tools!.stdio!({ ...server, env })
+    if (url) mcpServers[server.name] = { type: "http", url, headers: { Authorization: `Bearer ${tools!.token}` } }
+  }
+  Object.assign(mcpServers, layer.servers)
   const primer = input.primer !== false
   const inProcess = primer && input.inProcessMako !== false ? tools?.makoServer : undefined
   if (inProcess && tools?.makoUrl)
@@ -100,7 +111,7 @@ export async function claudeSdkOptions(
     // `Co-Authored-By: Claude`, "Generated with Claude Code" or session link of its own, whatever the person's own
     // settings say: flag settings rank above theirs. The object form, and `includeCoAuthoredBy`, are what a configured
     // older build reads.
-    settings: { attribution: { commit: "", pr: "", sessionUrl: false }, includeCoAuthoredBy: false, ...tuning.fast !== undefined && { fastMode: tuning.fast } },
+    settings: { attribution: { commit: "", pr: "", sessionUrl: false }, includeCoAuthoredBy: false, ...tuning.fast !== undefined && { fastMode: tuning.fast }, ...own.off.length && { deniedMcpServers: own.off.map((serverName) => ({ serverName })) } },
     // These settings hold no credential, so the command line (`--settings`) is safe, and every build reads it, a
     // configured older one too. Said outright: SDK 0.3.346 warns once a process when it's unset beside
     // spawnClaudeCodeProcess, and a later SDK moves the default to stdin.

@@ -39,7 +39,7 @@ import { mergeWindows } from "../contracts/account-usage.js"
 import { CodexDecoder } from "./codex/decoder.js"
 import { nativeStream, streamRuntime, type NativeStream } from "./native-stream.js"
 import { environmentForExecutable } from "../base/executable.js"
-import { codexMcpConfig, mergeCodexConfig } from "../tools/index.js"
+import { acpMcpServers, codexMcpConfig, mergeCodexConfig, throughMakoEndpoint } from "../tools/index.js"
 import {
   clearTurnServerRequests,
   handleServerRequest,
@@ -251,6 +251,10 @@ export function createCodexEngine(context: Pick<HarnessContext, "dataRoot" | "st
       }
     }
     const started = codexLayer.apply(layerOf(options), id)
+    // Each stdio server projected from another harness's file runs on Mako's endpoint, started on the agent's first
+    // call: Codex is handed its address under the same name, which replaces the projected command in its config.
+    const handed = (await trace.step("mcp-preparation", () => throughMakoEndpoint(acpMcpServers(mcpSnapshot, "codex", ["stdio"]), options.conversationTools, env)))
+      .flatMap((server) => "url" in server ? [{ name: server.name, url: server.url }] : [])
     const live: Live = {
       id,
       cwd: workingDir,
@@ -278,7 +282,7 @@ export function createCodexEngine(context: Pick<HarnessContext, "dataRoot" | "st
       },
       tuning: options.tuning,
       emit,
-      makoServers: started.servers,
+      makoServers: [...started.servers, ...handed],
       instructions: started.instructions,
       mcpSnapshot,
       layerConfig: started.config,

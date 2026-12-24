@@ -128,7 +128,7 @@ export const threadLifecycle = {
         if (archived) acknowledgeThread(one)
       }
       if (cloud) {
-        cloudArchiveSettled(cloud, archived, () => void threadLifecycle.archive(targets, archived, announce, true))
+        cloudArchiveSettled(cloud, archived, () => void threadLifecycle.archive(targets, archived, announce, true), () => void threadLifecycle.archive(targets, archived, announce))
         return cloud.kind !== "refused"
       }
       if (announce) toast(archived ? "Thread archived. Running work is not stopped." : "Thread restored")

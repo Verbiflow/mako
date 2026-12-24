@@ -14,8 +14,9 @@ import type { CloudArchiveOutcome, CloudArchiveStep } from "./thread-lifecycle.j
  * archive key.
  *
  * A machine that refuses to pack (a turn just started) cancels the archive, and the Thread goes on as it was. One with
- * nothing to pack (no conversation started there) is archived without it. One that can't start is archived only if the
- * person says so (`anyway`): its records are kept, its checkout's changes since it last moved aren't.
+ * nothing to pack (no conversation started there) is archived without it. One that can't start is archived from the
+ * cloud's newest save of it, unasked when the cloud says that save holds all its work; otherwise only if the person says
+ * so (`anyway`), told exactly what the save leaves out, or that there's none, with trying again offered beside it.
  *
  * Each step is the cloud's to answer, and asked again it stands, so the plan is kept before each and a device that
  * stops mid-way settles it when it next starts: an archive begun is never left with its Thread fenced. Two asks for one
@@ -34,6 +35,20 @@ const BETWEEN_TURNS = /^A Thread goes back between turns: (.*?)\.?$/s
 
 /** What the Thread's machine is refused for when it can't start: the words the cloud's refusals use (`thread/core.ts`). */
 const UNSTARTED = /couldn't start in the cloud|didn't start in the cloud in time|Mako Cloud is full/
+
+/** The cloud's word, with an archive's refused departure, that its newest save holds all the Thread's work. */
+const SAVE_HOLDS_ALL = /holds all its work, so archiving it from that save loses nothing/
+
+/** The cloud's own account, with an archive's refused departure, of what archiving without the machine keeps. */
+const KEEPS_SAID = /Its last save is from|No save of its checkout reached the cloud/
+
+/**
+ * What archiving anyway keeps, after the refusal `reason`: the cloud's own account where it gave one, else the most it
+ * could lose (a cloud from before it said, which kept nothing of the checkout).
+ */
+export function archiveAnywayWords(reason: string): string {
+  return KEEPS_SAID.test(reason) ? reason : `${reason} Archived anyway, its history is kept but not its checkout's changes since it moved, and it can't be restored.`
+}
 
 const CloudArchivePlanSchema = z.lazy(() => z.object({
   op: z.uuid(),
@@ -230,6 +245,11 @@ export class CloudArchiver {
       .callThread(plan.thread, "mako:move-depart", [{ move: plan.op, folder: plan.folder, conversations: plan.conversations, device: plan.device }], plan.conversations[0], { refuseUnstarted: true })
       .then((value) => ({ departure: ReturnDepartureSchema.parse(decodeRuntimeValue(value)) }), (error: Error) => ({ reason: errorMessage({ error }) }))
     if ("reason" in packed) {
+      // Its machine can't start, and the cloud's save of it holds all its work: archived from that, nothing lost.
+      if (UNSTARTED.test(packed.reason) && SAVE_HOLDS_ALL.test(packed.reason)) {
+        this.#options.log.info("an archive's machine can't start; it's archived from its last save, which holds all its work", { op: plan.op, thread: plan.thread })
+        return undefined
+      }
       const turn = BETWEEN_TURNS.exec(packed.reason)?.[1]
       const reason = turn ? `This Thread is working (${turn}). Archive it once its turn ends.` : packed.reason
       const cancelled = await account.cancelReturn(plan.thread, plan.op, reason)

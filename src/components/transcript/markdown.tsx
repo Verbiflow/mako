@@ -28,7 +28,7 @@ import {
 } from "@/components/composer/reference-chip"
 import type { PromptReference, SentProse } from "@/lib/prompt-markdown"
 import { isSkillName } from "@/lib/skill-references"
-import { ProseStreamingContext } from "./prose-layout-context"
+import { AnswerMediaContext, ProseStreamingContext, type AnswerMedia } from "./prose-layout-context"
 import { growingFence, StreamCuts } from "@/lib/streaming-markdown"
 import { ChangingLabel } from "@/components/ui/changing-label"
 import { useCopy } from "@/components/ui/use-copy"
@@ -101,17 +101,7 @@ const EMPTY_SKILLS = new Map<string, SentSkill>()
 const PromptSkillsContext =
   createContext<ReadonlyMap<string, SentSkill>>(EMPTY_SKILLS)
 
-/** A landed answer whose embedded media the host keeps (`AnswerMedia`): absent for prose that keeps none. */
-const AnswerMediaContext = createContext<AnswerMedia | undefined>(undefined)
-
-/**
- * The answer an embed (`![](/tmp/shot.png)`) belongs to: the key the host keeps its copy under, and when the answer
- * landed, so the copy is the file as the answer saw it. A screenshot `/tmp` later loses still draws from it.
- */
-export interface AnswerMedia {
-  callId: string
-  at: number
-}
+export type { AnswerMedia }
 
 export const Prose = memo(function Prose({
   text,

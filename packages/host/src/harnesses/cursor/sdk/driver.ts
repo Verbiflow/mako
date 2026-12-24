@@ -14,7 +14,7 @@ import { errorMessage } from "../../../base/error-message.js"
 import type { ProviderLaunchTrace } from "../../provider-launch.js"
 import { CONNECTION_LOST_STOP, RETRIES_EXHAUSTED_STOP, type LivePermissionResponse, type LiveSessionState, type PromptAttachment } from "../../../contracts/providers-acp.js"
 import { createLiveEngine, type LiveEngineApi } from "../../live-engine.js"
-import { acpMcpServers, unlaunchableMcpServers, migrateRetiredMakoMcpFile } from "../../../tools/index.js"
+import { acpMcpServers, throughMakoEndpoint, unlaunchableMcpServers, migrateRetiredMakoMcpFile } from "../../../tools/index.js"
 import { UNATTENDED_SIGN_IN, type ProviderLiveDriver, type ProviderStartOptions, type ProviderSteerResult } from "../../live-driver.js"
 import type { CursorSdkAuth, CursorSdkProbeClient, CursorSdkSpawnOptions } from "./auth.js"
 import { CursorSdkClient, CursorSdkError, cursorLimitEvidence, cursorSdkPackages } from "./client.js"
@@ -185,11 +185,13 @@ export function promptText(text: string, attachments: readonly PromptAttachment[
   return appendPromptAttachments(text, files.map((file) => ({ name: file.name, mimeType: file.mimeType, path: file.path! })))
 }
 
-async function mcpServers(options: ProviderStartOptions): Promise<Record<string, SdkMcpServer>> {
+/** `env`: the launch's, which a stdio server on Mako's endpoint starts in, as the harness would have started it. */
+async function mcpServers(options: ProviderStartOptions, env: NodeJS.ProcessEnv): Promise<Record<string, SdkMcpServer>> {
   const servers: Record<string, SdkMcpServer> = {}
   if (options.mcpSnapshot) {
     const snapshot = await options.mcpSnapshot()
-    for (const server of acpMcpServers(snapshot, "cursor", ["stdio", "http", "sse"])) {
+    // Each stdio one on Mako's endpoint, started on the agent's first call, where the grant takes it.
+    for (const server of await throughMakoEndpoint(acpMcpServers(snapshot, "cursor", ["stdio", "http", "sse"]), options.conversationTools, env)) {
       if ("command" in server) {
         servers[server.name] = {
           type: "stdio",
@@ -712,7 +714,7 @@ export function createCursorSdkDriver(dependencies: CursorSdkDriverDependencies)
             join(cwd, ".cursor", "mcp.json")
           ),
         ]))
-        const servers = await trace.step("mcp-preparation", () => mcpServers(options))
+        const servers = await trace.step("mcp-preparation", () => mcpServers(options, options.accountLaunch.env))
         // A child's first call to Cursor pays its setup (`me` took 0.75–1.4 s first, 0.11 s after), which `open` paid
         // when nothing came before it (1.1 s cold, 0.36–0.40 s after a call; 2026-10-20). `me`, asked at once beside the
         // steps above, is that first call: `open` waits for it rather than paying it again.
