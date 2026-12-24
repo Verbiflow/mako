@@ -141,9 +141,14 @@ function takeAnswer<Answer>(read: LiveRead, snapshot: LiveSnapshot, answer: Answ
   if ((verdict === "older" && held) || (verdict === "waited" && behind(held, snapshot))) applyLiveSnapshot(snapshot)
 }
 
-/** Whether the window holds the conversation at a revision of `snapshot`'s start below it. */
+/**
+ * Whether the door would take `snapshot` over what the window holds of it (`takeSnapshot`'s order): a conversation it
+ * holds no revision of, an older start or an older revision of the same one, or one it can't place, as the account's
+ * copy is (its epoch names no start), which the door replaces with the device's own. One at or past it isn't taken twice.
+ */
 function behind(held: AcpConversation | undefined, snapshot: LiveSnapshot): boolean {
-  return held?.kind === "live" && held.epoch === snapshot.epoch && (held.revision ?? 0) < snapshot.revision
+  if (held?.kind !== "live") return false
+  return held.revision === undefined || olderLiveVersion({ revision: held.revision, ...(held.epoch && { epoch: held.epoch }) }, snapshot) !== false
 }
 
 function closeRead(read: LiveRead): void {
