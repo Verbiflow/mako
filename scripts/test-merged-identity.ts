@@ -45,11 +45,11 @@ assert.deepEqual(names(projectLive(covered).messages), names(live.messages), "a 
 assert.deepEqual(after.exchanges.map((exchange) => exchange.id), live.exchanges.map((exchange) => exchange.id), "each turn keeps its exchange")
 
 // The turn after what the record covers keeps its call's name too: a call isn't named by the turns counted since it.
-const edit = (projection: typeof live) => projection.messages.flatMap((message) => message.blocks).find((block) => block.type === "toolCall" && block.name === "apply_patch")?.id
+const edit = (projection: typeof live) => projection.messages.flatMap((message) => message.blocks).flatMap((block) => block.type === "toolCall" && block.name === "apply_patch" ? [block.id] : [])[0]
 assert.equal(edit(after), edit(live), "a call past what the record covers keeps its name")
 
 // What the record never merged with a held block keeps the record's own name, each once.
-const unheld = projectLive({ blocks: blocks.slice(4), history: { token: "view", blockStart: 4, turnStart: 0, before: null }, base: merged.base, baseCoveredBlocks: 4, session })
+const unheld = projectLive({ blocks: blocks.slice(4), history: { token: "view", blockStart: 4, blockEnd: blocks.length, turnStart: 0, earlierRequests: [], before: null }, base: merged.base, baseCoveredBlocks: 4, session })
 assert.ok(unheld.messages.some((message) => message.id.startsWith("native-assistant-")), "a view holding none of the covered blocks draws the record's names")
 assert.equal(new Set(after.messages.map((message) => message.id)).size, after.messages.length, "no two messages share a name")
 
