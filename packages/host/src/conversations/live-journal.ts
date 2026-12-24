@@ -2754,10 +2754,11 @@ function lowerBound<T>(sorted: readonly T[], value: number, key: (item: T) => nu
   return lo
 }
 
+/** What a block's line of the reply index says, as SQLite reads it of the block's row. */
+const REPLY_COLUMNS = `id, json_extract(value,'$.type') AS type, json_extract(value,'$.model') IS NOT NULL AS model,
+  json_extract(value,'$.usage') IS NOT NULL AS usage, json_extract(value,'$.retries') IS NOT NULL AS retries`
 /** What `replyOpened` reads of a block, newest first: what `ReplyFacts` says of it. */
-const REPLY_ROWS = `SELECT id, json_extract(value,'$.type') AS type, json_extract(value,'$.model') IS NOT NULL AS model,
-  json_extract(value,'$.usage') IS NOT NULL AS usage, json_extract(value,'$.retries') IS NOT NULL AS retries
-  FROM blocks WHERE id >= ? AND id <= ? ORDER BY id DESC`
+const REPLY_ROWS = `SELECT ${REPLY_COLUMNS} FROM blocks WHERE id >= ? AND id <= ? ORDER BY id DESC`
 /** How many rows `repliesOpenedSteps` reads between two stops. */
 const REPLY_ROWS_PER_STEP = 1024
 const ReplyRowSchema = z.lazy(() => z.object({ id: z.number().int().nonnegative(), type: z.string(), model: z.number().int(), usage: z.number().int(), retries: z.number().int() }))
@@ -2990,26 +2991,24 @@ export function coldScan(db: DatabaseSync): WalkedScan {
   for (const value of db.prepare(INDEX_ROWS).iterate()) {
     const row = IndexRowSchema.parse(value)
     if (row.type === "user" || row.type === "provider-turn") turns.push(TurnRowSchema.parse(row))
-    else if (row.type !== null) replies.push(ReplyRowSchema.parse(row))
+    else if (row.reply === 1) replies.push(ReplyRowSchema.parse(row))
   }
   return { revision, count: counted.count, last: counted.last, appended, turns, replies }
 }
 
 const TURN_ROWS = `SELECT id, json_extract(value,'$.type') AS type, json_extract(value,'$.steeringFor') IS NOT NULL AS steering,
   json_extract(value,'$.requestId') AS request, json_extract(value,'$.messageId') AS message FROM blocks`
-/** What a walk reads of each block for the turn index and the reply index (`replyRowOf`), only of the rows either keeps. */
-const INDEX_ROWS = `SELECT * FROM (SELECT id, json_extract(value,'$.type') AS type, json_extract(value,'$.steeringFor') IS NOT NULL AS steering,
-  json_extract(value,'$.requestId') AS request, json_extract(value,'$.messageId') AS message,
-  json_extract(value,'$.model') IS NOT NULL AS model, json_extract(value,'$.usage') IS NOT NULL AS usage,
-  json_extract(value,'$.retries') IS NOT NULL AS retries FROM blocks)
-  WHERE type IN ('user', 'provider-turn', 'event', 'unread') OR model OR usage ORDER BY id`
+/** The blocks with a line in the reply index (`replyRowOf` for one block): one definition for both walks below. */
+const HAS_REPLY_LINE = `(type IN ('event', 'unread') OR (type NOT IN ('user', 'provider-turn') AND (model OR usage)))`
+/** What a walk reads of each block for the turn index and the reply index, only of the rows either keeps. */
+const INDEX_ROWS = `SELECT *, ${HAS_REPLY_LINE} AS reply FROM (SELECT ${REPLY_COLUMNS}, json_extract(value,'$.steeringFor') IS NOT NULL AS steering,
+  json_extract(value,'$.requestId') AS request, json_extract(value,'$.messageId') AS message FROM blocks)
+  WHERE type IN ('user', 'provider-turn') OR ${HAS_REPLY_LINE} ORDER BY id`
 /** What a walk reads of each block for the reply index alone (`replyLines`), only of the rows it keeps. */
-const REPLY_LINES = `SELECT * FROM (SELECT id, json_extract(value,'$.type') AS type,
-  json_extract(value,'$.model') IS NOT NULL AS model, json_extract(value,'$.usage') IS NOT NULL AS usage,
-  json_extract(value,'$.retries') IS NOT NULL AS retries FROM blocks)
-  WHERE type IN ('event', 'unread') OR (type NOT IN ('user', 'provider-turn') AND (model OR usage)) ORDER BY id`
+const REPLY_LINES = `SELECT * FROM (SELECT ${REPLY_COLUMNS} FROM blocks) WHERE ${HAS_REPLY_LINE} ORDER BY id`
 const IndexRowSchema = z.lazy(() => z.object({ id: z.number().int().nonnegative(), type: z.string().nullable(), steering: z.number().int(),
-  request: z.string().nullable(), message: z.string().nullable(), model: z.number().int(), usage: z.number().int(), retries: z.number().int() }))
+  request: z.string().nullable(), message: z.string().nullable(), model: z.number().int(), usage: z.number().int(), retries: z.number().int(),
+  reply: z.number().int().nullable() }))
 
 /**
  * A journal read where it lies, for a window reading a conversation no host holds in memory (`LiveHistoryReader`'s cold

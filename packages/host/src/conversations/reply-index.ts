@@ -20,7 +20,7 @@ export const REPLY_INDEX_THROUGH = "INSERT OR REPLACE INTO progress VALUES (3, ?
 
 export type ReplyIndexRow = [type: string, model: number, usage: number, retries: number]
 
-/** A block's line of the reply index, as SQLite reads the same of its row (`REPLY_ROWS`); null for one that has none. */
+/** A block's line of the reply index, as a walk of its rows reads it (`HAS_REPLY_LINE`); null for one that has none. */
 export function replyRowOf(block: ReplyFacts): ReplyIndexRow | null {
   if (block.type === "user" || block.type === "provider-turn") return null
   const model = block.model !== undefined && block.model !== null ? 1 : 0
