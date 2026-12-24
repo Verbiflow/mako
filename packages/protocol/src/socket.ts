@@ -308,8 +308,9 @@ export type ClientSessionOverSockets = ClientSession & SshClient & {
   probe(stream: StreamId, answerMs?: number): void
   /**
    * Calls `heard` once, the next time anything comes on the connection that carries `stream` now (its heartbeat's answer
-   * among it); returns what stops it. A follower whose subscription is still open when it's called knows its link is
-   * sound, not only that it opened. Nothing happens without such a connection.
+   * among it) that leaves the stream open there; returns what stops it. A follower whose subscription is still open when
+   * it's called knows its link is sound, not only that it opened; a frame that ends the stream says nothing of the kind.
+   * Nothing happens without such a connection carrying the stream.
    */
   heardOn?(stream: StreamId, heard: () => void): () => void
 }
@@ -727,15 +728,26 @@ export function clientSessionOverSockets(
       return connections.get(endpointKey({ kind: "runtime", runtimeId }))?.discoveryRtt
     },
     heardOn(stream, heard) {
-      const carrying = connections.get(endpointKey(endpointOfStream(stream)))
-      if (!carrying) return () => {}
+      const key = endpointKey(endpointOfStream(stream))
+      const carrying = connections.get(key)
+      const open = carrying?.streams.get(stream)
+      if (!carrying || !open) return () => {}
+      let stopped = false
+      // Judged once what came is handled: a frame that ends the stream (`closing`, or `refused` for it) isn't a sound link.
+      const sound = () => !stopped && !carrying.stopping && connections.get(key) === carrying && carrying.streams.get(stream) === open
       const hear = (connection: Connection) => {
         if (connection !== carrying) return
-        hearing.delete(hear)
-        heard()
+        queueMicrotask(() => {
+          if (!sound() || !hearing.has(hear)) return
+          hearing.delete(hear)
+          heard()
+        })
       }
       hearing.add(hear)
-      return () => void hearing.delete(hear)
+      return () => {
+        stopped = true
+        hearing.delete(hear)
+      }
     },
     onHeard(heard) {
       const hear = () => heard()
