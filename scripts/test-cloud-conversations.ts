@@ -3311,7 +3311,7 @@ test("an answer held while the link was down fails with its loss when the host s
 })
 
 /** What the host told its windows of the answers it's sending (`held-answers`). */
-function heldTold(events: Array<{ type: string; payload: string }>) {
+function heldTold(events: RuntimeEvent[]) {
   return events.filter((event) => event.type === "held-answers").map((event) =>
     decodeRuntimeEvent<Extract<HostEvent, { type: "held-answers" }>>(event.payload))
 }
