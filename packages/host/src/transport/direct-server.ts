@@ -37,7 +37,7 @@ import {
 } from "@mako/protocol"
 import { ConnectionTokenError, type ConnectionPrincipal } from "@mako/protocol/connection-token"
 import { DIRECT_FRAME_BYTES, DIRECT_SEQ_BASE } from "@mako/protocol/direct-routes"
-import { LINGER_MS } from "@mako/protocol/live-tail"
+import { LINGER_MS, readStreamNotice } from "@mako/protocol/live-tail"
 import type { DirectTail } from "../contracts/direct-routes.js"
 import { operationFields, replyFields } from "../contracts/gateway-host-calls.js"
 import { OperationLog } from "./operation-log.js"
@@ -523,13 +523,19 @@ export class DirectWatchers<W> implements DirectSink {
       this.#watched.set(conversation, watched)
       this.#log.info("a conversation is watched directly", { route: "direct", stage: "watch", outcome: "opened" })
     }
+    const lingered = watched.linger !== undefined
     clearTimeout(watched.linger)
     watched.linger = undefined
     watched.watchers.add(watcher)
     const stream = sessionStream(this.#runtimeId, conversation)
     const at = new Date(this.#now()).toISOString()
     const reads = this.#formOf(watcher)
-    return watched.tail.opening(after, reads).map((kept) => {
+    const opening = watched.tail.opening(after, reads)
+    // Each watcher's place and what it was told, so a reread after a route move can be put in order with the watcher's.
+    const verdict = after === 0 ? "new" : readStreamNotice(opening[0]!.text)?.streamNotice === "reread" ? "reread" : "resumed"
+    this.#log.info("a watcher joined a conversation watched directly", { route: "direct", stage: "watch", outcome: "joined", reason: verdict,
+      after, head: watched.tail.head, updates: opening.length - 1, watchers: watched.watchers.size, lingered: lingered ? 1 : 0 })
+    return opening.map((kept) => {
       const frame = frameFor({ ...kept, at: kept.at ?? at }, reads)
       return { type: "event", event: { v: PROTOCOL_VERSION, stream, seq: frame.seq, at: frame.at, ...(frame.correlationId && { correlationId: frame.correlationId }), event: Payload.encoded(frame.text) } }
     })
@@ -551,9 +557,12 @@ export class DirectWatchers<W> implements DirectSink {
     if (!watched?.watchers.has(watcher)) return
     if (watched.watchers.size === 1) watched.left = this.#formOf(watcher)
     watched.watchers.delete(watcher)
+    this.#log.info("a watcher left a conversation watched directly", { route: "direct", stage: "watch", outcome: "left", head: watched.tail.head, watchers: watched.watchers.size })
     if (watched.watchers.size) return
     watched.linger = setTimeout(() => {
-      if (this.#watched.get(conversation) === watched && !watched.watchers.size) this.#watched.delete(conversation)
+      if (this.#watched.get(conversation) !== watched || watched.watchers.size) return
+      this.#watched.delete(conversation)
+      this.#log.info("a conversation watched directly went, its linger over", { route: "direct", stage: "watch", outcome: "closed", head: watched.tail.head })
     }, LINGER_MS)
     watched.linger.unref()
   }

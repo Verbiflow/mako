@@ -178,7 +178,14 @@ is open on it:
   line says who ended it (`by=device` with its `reason`, such as `too-slow` with
   the `buffered` bytes, or `by=client` with the code it closed with) and how long
   it lasted (`ageMs`), so a link dropping every few minutes can be told apart
-  from a client leaving.
+  from a client leaving. Each watcher of a conversation says when it joins
+  (`outcome=joined`, with its place `after`, the stream's `head` and what it
+  was told: `new`, `resumed` with its `updates`, or `reread`) and when it
+  leaves (`outcome=left`), and the conversation says when its linger ends
+  (`outcome=closed`). That puts a reread after a route move in order with the
+  watcher's own log. These fold to one line a minute each, like the device's
+  other call lines; `MAKO_GATEWAY_TRACE=1` says every one, as the sync
+  scorecard's `--keep` does.
 - **Compressed when offered.** The listener accepts `permessage-deflate` when a
   client offers it in its handshake, as a host's client and every browser do,
   with 8 KiB windows (about 100 KB of zlib state a connection) and messages

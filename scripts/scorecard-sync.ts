@@ -307,6 +307,8 @@ async function device(): Promise<void> {
         // Direct routes only where asked, and then on loopback alone, as on a local network the driver carries between them.
         ...(args.direct === true ? { MAKO_DIRECT_ROUTES: "1", MAKO_DIRECT_ADDRESSES: "127.0.0.1" } : { MAKO_DIRECT_ROUTES: "0" }),
         ...(saidPort !== undefined && { MAKO_DIRECT_SAID_PORT: String(saidPort) }),
+        // Logs kept to be read afterwards say each call and each direct watcher joining and leaving, none folded.
+        ...(values.keep && { MAKO_GATEWAY_TRACE: "1" }),
         // A Unix socket is named here; a Windows host draws its pipe's name as it listens and publishes it.
         ...(process.platform !== "win32" && { MAKO_WEB_SOCKET: socket }),
         // Codex on Windows finds its home from the system's profile folder, never USERPROFILE: named, it keeps to this

@@ -409,6 +409,33 @@ test("a watcher that left for the gateway is told what the direct route sent aft
   watchers.close()
 })
 
+test("a device logs each direct watcher joining, with its place and what it was told, leaving, and its linger's end", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] })
+  const said: string[] = []
+  const stop = followHostLog((line) => {
+    const fields = line.fields
+    if (line.scope === "direct" && fields?.stage === "watch") said.push([fields.outcome, fields.reason, fields.after, fields.updates, fields.watchers].filter((each) => each !== undefined).join(" "))
+  })
+  const trace = process.env.MAKO_GATEWAY_TRACE
+  // Unfolded, as a run whose logs are kept says them.
+  process.env.MAKO_GATEWAY_TRACE = "1"
+  const watchers = new DirectWatchers<string>(runtimeId, () => {}, () => DIRECT_LIVE_FORM, () => 1_000)
+  if (trace === undefined) delete process.env.MAKO_GATEWAY_TRACE
+  else process.env.MAKO_GATEWAY_TRACE = trace
+  const [head] = watchers.watch("c", "mac", 0)
+  assert.ok(head?.type === "event")
+  watchers.live("c", "whole 1", { n: 1, compact: "compact 1" })
+  watchers.unwatch("c", "mac")
+  watchers.live("c", "whole 2", { n: 2, compact: "compact 2" })
+  watchers.watch("c", "mac", head.event.seq + 1)
+  watchers.unwatch("c", "mac")
+  t.mock.timers.tick(LINGER_MS)
+  watchers.watch("c", "mac", head.event.seq + 2)
+  stop()
+  watchers.close()
+  assert.deepEqual(said, ["opened", "joined new 0 0 1", "left 0", "joined resumed " + (head.event.seq + 1) + " 1 1", "left 0", "closed", "opened", "joined reread " + (head.event.seq + 2) + " 0 1"])
+})
+
 test("the Session publisher sends a conversation watched only directly to its direct watchers", () => {
   const live: Array<{ conversation: string; n: number; rostered?: string }> = []
   const publisher = new SessionPublisher({ rows: () => [], schedule: () => undefined })
