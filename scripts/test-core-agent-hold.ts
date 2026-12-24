@@ -18,7 +18,7 @@ import { HostMethods } from "../packages/host/src/transport/methods.ts"
 type Parts = Parameters<typeof declareCoreConversationMethods>[0]
 
 /** A stand-in for a part the hold never reads: any read or call of it answers with itself. */
-const standIn: unknown = new Proxy(function standIn() {}, {
+const standIn = new Proxy(function standIn() {}, {
   get: (_target, key) => {
     if (key === "then") return undefined
     if (key === Symbol.toPrimitive) return () => "stand-in"
@@ -42,9 +42,10 @@ try {
   const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
   // A cloud machine's parts as the core has them: no device trust, a runner on the machine's own link.
   const real: Partial<Parts> = { methods, deviceTrust: undefined, machineRunner: new MachineRunner(() => link), machineLink: () => link, arrival: undefined, deviceArrivals: undefined, journalBackups: null, cloudConversations: undefined, cloudHandOffs: undefined }
+  const given = new Map(Object.entries(real))
   // SAFETY: every part the hold doesn't read is a stand-in that answers whatever the declarations read of it; the
   // agents' methods read only the hold before they reach an engine, which is a stand-in too.
-  const parts = new Proxy(real, { get: (target, key) => (key in target ? Reflect.get(target, key) : standIn), has: () => true }) as Parts
+  const parts = new Proxy(real, { get: (_target, key) => (given.has(String(key)) ? given.get(String(key)) : standIn), has: () => true }) as Parts
   declareCoreConversationMethods(parts)
 
   const listOf = async (device: string): Promise<string> => {
