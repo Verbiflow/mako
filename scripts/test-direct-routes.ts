@@ -103,6 +103,16 @@ const handler = async (operation: Operation): Promise<Reply> => {
   return { v: PROTOCOL_VERSION, id: operation.id, ok: true, value: Payload.encoded(JSON.stringify({ ran: operation.op })) }
 }
 let sink: Parameters<NonNullable<ConstructorParameters<typeof DirectRoutesHost>[0]["sink"]>>[0]
+// What the host's Session publisher holds and does: the owner's numbering of each conversation's updates, the last few
+// of each watched one kept for both routes, and each update sent to the direct watchers under its number.
+const published = new KeptUpdates(1_000)
+const publish = (conversation: string, text: string): number => {
+  const n = published.number(conversation)
+  if (!sink?.watches(conversation)) return n
+  published.keep(conversation, { n, text })
+  sink.live(conversation, text, { n })
+  return n
+}
 const tailscaleSaid: string[][] = []
 let tailscale: TailscaleRun = async (args) => {
   tailscaleSaid.push(args)
@@ -113,7 +123,10 @@ const hostOptions: ConstructorParameters<typeof DirectRoutesHost>[0] = {
   cloud: () => cloudUrl,
   ownToken: async () => token(mac),
   handle: (operation) => operations.run(operation, handler),
-  sink: (given) => (sink = given),
+  sink: (given) => {
+    sink = given
+    given?.from({ head: (conversation) => published.head(conversation), since: (conversation, after, reads) => published.since(conversation, after, reads), unwatched: (conversation) => published.drop(conversation) })
+  },
   tailscale: (args) => tailscale(args),
   addresses: () => ["127.0.0.1"],
   webSockets: () => import("ws"),
@@ -304,16 +317,15 @@ test("a watched conversation is numbered from far above any gateway's, kept, and
   assert.ok(notice.event.seq > DIRECT_SEQ_BASE, "above every number a gateway gives")
   await heardReads.next(2_000)
   assert.equal(sink?.watches(conversation), true)
-  sink!.live(conversation, "{\"one\":1}", { n: 7 })
-  sink!.live(conversation, "{\"one\":1}", { n: 7 })
+  publish(conversation, "{\"one\":1}")
   sink!.ephemeral(conversation, "{\"steps\":1}")
-  sink!.live(conversation, "{\"two\":2}", { n: 8 })
+  publish(conversation, "{\"two\":2}")
   const first = decodeGatewayClientFrame(await heardPlain.next(2_000))
   const second = decodeGatewayClientFrame(await heardPlain.next(2_000))
   assert.ok(first.type === "event" && second.type === "event")
   assert.equal(first.event.seq, notice.event.seq + 1)
   assert.equal(first.event.event.text, "{\"one\":1}")
-  assert.equal(second.event.seq, notice.event.seq + 2, "an update sent twice under one n is relayed once")
+  assert.equal(second.event.seq, notice.event.seq + 2, "numbered by the owner's numbers, one after another")
   const readsFrames = [await heardReads.next(2_000), await heardReads.next(2_000), await heardReads.next(2_000)].map((text) => decodeGatewayClientFrame(text).type)
   assert.deepEqual(readsFrames, ["event", "ephemeral", "event"])
   // A watcher back after a drop picks up from the tail.
@@ -712,7 +724,7 @@ test("a follower back on the direct route from the gateway resumes from its plac
   }
   let subscription = follow()
   assert.equal((await heard(subscription)).verdict, "notice")
-  sink!.live(conversation, "{\"revision\":1}", { n: 201 })
+  publish(conversation, "{\"revision\":1}")
   assert.deepEqual(await heard(subscription), { verdict: "apply", text: "{\"revision\":1}" })
   // The direct connection drops (a network blip): the follower follows on the gateway, which numbers the stream its own
   // way and can't place a direct number, so it reads again there, then hears the next update through it.
@@ -724,10 +736,10 @@ test("a follower back on the direct route from the gateway resumes from its plac
   onGateway.push({ v: PROTOCOL_VERSION, stream, seq: 5_000, at: new Date().toISOString(), event: Payload.encoded(streamNoticeText({ streamNotice: "reread", head: 5_000 })) })
   assert.equal((await heard(subscription)).verdict, "reread")
   // The owner sends each update to its direct watchers too while their stream lingers, and the gateway relays it.
-  sink!.live(conversation, "{\"revision\":2}", { n: 202 })
+  publish(conversation, "{\"revision\":2}")
   onGateway.push({ v: PROTOCOL_VERSION, stream, seq: 5_001, at: new Date().toISOString(), event: Payload.encoded("{\"revision\":2}") })
   assert.deepEqual(await heard(subscription), { verdict: "apply", text: "{\"revision\":2}" })
-  sink!.live(conversation, "{\"revision\":3}", { n: 203 })
+  publish(conversation, "{\"revision\":3}")
   // The direct route comes back: the follower moves onto it and resumes from its place there, hearing what came since,
   // the update it heard on the gateway among it (a host drops that by its revision), with nothing read again.
   await until(() => routed.routeOf(runtimeId)?.via === "direct", "the direct route back", 8_000)
@@ -775,7 +787,7 @@ test("a client reaches the device directly, falls back to the gateway when it st
   let subscription = routed.subscribe({ stream, after: 0 })
   const head = await subscription.next(2_000)
   assert.ok(head.seq > DIRECT_SEQ_BASE)
-  sink!.live(conversation, "{\"word\":1}", { n: 101 })
+  publish(conversation, "{\"word\":1}")
   assert.equal((await subscription.next(2_000)).event.text, "{\"word\":1}")
   // The device stops listening: its stream ends, the follower follows again through the gateway, and calls go there.
   await within(host.stop("a network change"), "the device's listener stopping")
@@ -791,8 +803,10 @@ test("a client reaches the device directly, falls back to the gateway when it st
   await until(() => routed.routeOf(runtimeId)?.via === "direct", "the direct route back", 8_000)
   await assert.rejects(subscription.next(3_000), "the gateway's subscription ends so the follower moves")
   subscription = routed.subscribe({ stream, after: head.seq })
+  // The listener started again numbers the stream by the owner's numbers as before: a follower resumes from its place.
   const back = await subscription.next(2_000)
-  assert.equal(readStreamNotice(back.event.text)?.streamNotice, "reread", "a number from before reads the conversation again")
+  assert.equal(readStreamNotice(back.event.text)?.streamNotice, "head", "a number from before the listener stopped still places it")
+  assert.equal((await subscription.next(2_000)).event.text, "{\"word\":1}", "and what came after it follows")
   subscription.close()
   // What the listener carried was counted on its route, both ways, and the way there and back was timed.
   const { times, carried } = routeCounts.reading()
