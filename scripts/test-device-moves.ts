@@ -38,6 +38,7 @@ import { PROJECT_CHECKOUT_FILE, projectCheckoutText, worktreeCheckout } from "@m
 import { PlaceReachInputSchema } from "@mako/host/contracts/device-move-check"
 import { ThreadParentSchema } from "@mako/host/contracts/agents"
 import { ThreadStore } from "@mako/host/threads/store"
+import { DatabaseSync } from "node:sqlite"
 
 /**
  * A Thread moving between two of the person's devices (docs/device-network.md), each end real: two Thread stores, two
@@ -610,6 +611,10 @@ function nativeStores(source: Device, destination: Device) {
   return { writer, home }
 }
 
+/** The accounts a group move's launches were for, as account keys are written (origin and account). */
+const OWNER = JSON.stringify(["https://example.com", "account"])
+const OTHER = JSON.stringify(["https://example.com", "other"])
+
 async function groupMove(scenario: "all" | "partial" | "lost" | "subset" | "large") {
   const source = device(`from-${scenario}`)
   const destination = device(`to-${scenario}`)
@@ -627,13 +632,21 @@ async function groupMove(scenario: "all" | "partial" | "lost" | "subset" | "larg
     return { ...placed, name, conversation }
   }
   const parent = start("parent")
-  const names = scenario === "large" ? Array.from({ length: 8 }, (_, i) => "fin-" + i) : ["one", "two", "three"]
+  const names = scenario === "large" ? Array.from({ length: 8 }, (_, i) => "fin-" + i) : scenario === "partial" ? ["one", "two", "three", "four"] : ["one", "two", "three"]
   const fins = names.map((name) => {
     const fin = start(name)
     const op = `start:${parent.session}:${name}`
     source.store.keepEdge({ parent: parent.thread, parentSession: parent.session, child: fin.thread, op, name, role: "worker", origin: "started", asked: { brief: { objective: name } }, createdAt: now(), startedBy: { kind: "agent", session: parent.session } })
     return { ...fin, child: fin.thread, op }
   })
+  if (scenario === "partial") {
+    // The account each was launched for here (`startFin`): the Apex and its first two Fins this account's, the third
+    // another's, the fourth none's.
+    const launched = new DatabaseSync(source.store.path)
+    for (const [item, owner] of [[parent, OWNER], [fins[0]!, OWNER], [fins[1]!, OWNER], [fins[2]!, OTHER]] as const)
+      launched.prepare("INSERT INTO journal_accounts VALUES (?, ?, ?, ?)").run(item.conversation, item.session, item.thread, owner)
+    launched.close()
+  }
   if (native) {
     const { writer, home } = native
     for (const { harness, nativeId, nativePath } of source.sessions.values()) {
@@ -758,7 +771,7 @@ async function groupMove(scenario: "all" | "partial" | "lost" | "subset" | "larg
   const expected = {
     large: fins.map(() => "destination"),
     all: ["destination", "destination", "destination"],
-    partial: ["destination", "source", "destination"],
+    partial: ["destination", "source", "destination", "destination"],
     lost: ["destination", "unconfirmed", "source"],
     subset: ["destination", "source"],
   }
@@ -809,7 +822,7 @@ async function groupMove(scenario: "all" | "partial" | "lost" | "subset" | "larg
     destination.store.beginMove({ move: back, actor, thread: parent.thread, target: source.store.self })
     const handoff = destination.store.release({ move: back, actor, operationId: randomUUID() })
     const receipt = source.store.claim({ handoff, actor: source.store.person(), operationId: randomUUID(), adopt: () => {
-      for (const fin of [fins[0]!, fins[2]!]) {
+      for (const fin of [fins[0]!, fins[2]!, fins[3]!]) {
         assert.ok(source.store.edges().of(fin.thread)?.remote, "a returning parent cannot make an absent child local")
         const edge = destination.store.edges().of(fin.thread)!
         source.store.keepReturningFin({ ...edge, placed: { recorded: true, routed: true, target: { kind: "device", device: destination.id, name: destination.name } } })
@@ -818,6 +831,13 @@ async function groupMove(scenario: "all" | "partial" | "lost" | "subset" | "larg
     destination.store.confirm({ receipt, actor, operationId: randomUUID() })
     assert.ok(source.store.edges().of(fins[0]!.thread)?.placed?.routed)
     assert.equal(source.store.edges().of(fins[1]!.thread)?.remote, undefined, "the child left here rejoins its parent")
+    // The Fins that stayed are placed now, and named under their Apex here by their own launch records: only one
+    // launched for the account its Apex is.
+    const named = source.store.publication(OWNER).placed
+    assert.equal(named?.has(fins[0]!.thread), true, "a Fin that stayed as its Apex came back is named under it")
+    assert.equal(named?.has(fins[2]!.thread), false, "one launched for another account isn't")
+    assert.equal(source.store.publication(OTHER).placed?.has(fins[2]!.thread), false, "for that account either, whose Apex it isn't")
+    assert.equal(named?.has(fins[3]!.thread), false, "nor one no account owns")
   }
   await destination.arrivals.resume()
   if (native) {

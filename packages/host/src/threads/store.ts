@@ -4631,9 +4631,26 @@ export class ThreadStore {
       const placed = cloud ? { ...edge.placed, target: { kind: "cloud", thread: cloud }, moving: undefined } : edge.placed
       const next = ThreadParentSchema.parse({ ...previous, placed, remote: undefined, asked: edge.asked })
       this.sql("UPDATE thread_parents SET record = ? WHERE child_thread = ?").run(JSON.stringify(next), edge.child)
+      this.keepReturnedPlacer(next)
       this.edgesMoved = true
       return next
     })
+  }
+
+  /**
+   * A Fin that followed its Apex away and stayed there as its Apex came back is named under its Apex as a placed Fin
+   * is (`placed_accounts`), by its own launch record here rather than a placement's mark: it was this Apex's local Fin,
+   * and its journals here keep the account they were written for (a launch under an Apex that account owned, the
+   * owner pass's proof of one, or the person's review). Only when every one of them is that account's, none still
+   * being vouched for, and its Apex's Session is that same account's alone: as it would be listed had it stayed.
+   * Inside a write.
+   */
+  private keepReturnedPlacer(edge: ThreadParent): void {
+    const fin = new Set(this.sql(`SELECT a.owner FROM memberships m JOIN journals j ON j.session_id = m.session_id
+      LEFT JOIN journal_accounts a ON a.conversation = j.conversation_id WHERE m.thread_id = ?`).all(edge.child).map((row) => PlacerRowSchema.parse(row).owner))
+    const owners = this.placingOwners(edge.parentSession)
+    const [owner] = owners
+    if (owners.size === 1 && owner && fin.size === 1 && fin.has(owner)) this.sql("INSERT OR REPLACE INTO placed_accounts VALUES (?, ?)").run(edge.child, owner)
   }
 
   /** The destination refused the Thread for good; it runs here again. */

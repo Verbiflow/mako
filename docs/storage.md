@@ -515,8 +515,12 @@ Its Apex's row names it among its Fins (`SessionPublication.placed`, `namesFin`)
 Session as it placed the Fin is the one listing now and still owns that Session (`placed_accounts`, kept only when
 the Session's journals agree on one account, and gone with its edge): a Session the person assigns to an account later
 brings none of the Fins it placed before, and a placed Fin isn't handed to another Apex, which would write its edge
-again under the Apex's account now. On the device it runs on, that row names it too, and it opens there as its own
-conversation (`finOpening`), never read through the Apex's device, which may be quiet.
+again under the Apex's account now. A Fin that followed its Apex to another device and stayed there as its Apex came
+back is placed from then on (`keepReturningFin`). It was never admitted by a placement, so its own launch record here
+names it: its journals here are all that account's, none still being vouched for, and its Apex's Session is that
+account's alone, as it would be listed had it stayed (`test-device-moves.ts`, the partial group move). On the device it
+runs on, that row names it too, and it opens there as its own conversation (`finOpening`), never read through the
+Apex's device, which may be quiet.
 
 A Fin an older build placed before this build first opened the store (`placements-marked-since` in `store_meta`) is
 owned where it runs by the pass for launches from before ownership was recorded (`ThreadStore.ownLaunches`), when it
