@@ -31,6 +31,7 @@ import { ConversationMedia, NOT_THIS_CONVERSATIONS, TurnMedia } from "@mako/host
 import { mergedBase } from "@mako/host/conversations/stream-merging"
 import { turnMedia } from "@mako/sessions/turn-media"
 import { LiveAssets } from "@mako/host/conversations/live-assets"
+import { DesktopPeerReading } from "@mako/host/conversations/desktop-peer-reading"
 import { imageReference, retainedPreview, toolImageMime } from "@mako/host/conversations/tool-images"
 import { assetDigest } from "@mako/host/contracts/retained-image"
 import { reduceLiveUpdates } from "@mako/sessions/live-content"
@@ -853,9 +854,10 @@ test("desktop tool images survive an old journal and an offline restart without 
 
 /**
  * A desktop that read an owner's tool image, with the owner then off and the account's list read again whole after it
- * skipped a number: nothing the owner said changed, only this desktop's bookkeeping did.
+ * skipped a number (or, with `repair`, another repair of this desktop's): nothing the owner said changed, only this
+ * desktop's bookkeeping did.
  */
-async function offlineAfterRepair(t: TestContext) {
+async function offlineAfterRepair(t: TestContext, repair?: (d: Awaited<ReturnType<typeof pair>>, id: string) => Promise<void>) {
   const jpeg = await sharp({ create: { width: 64, height: 64, channels: 3, background: "#3c5a7d" } }).jpeg().toBuffer()
   let path = ""
   const d = await pair(t, 1, { publishOutputs: async (_, row, root, blocks) => {
@@ -878,7 +880,7 @@ async function offlineAfterRepair(t: TestContext) {
   }
   const image = [{ kind: "file", path: imageReference(path) }]
   assert.deepEqual(await shown(), image)
-  await repaired(t, d)
+  await (repair ? repair(d, id) : repaired(t, d))
   return { d, id, path, expected, shown, image }
 }
 
@@ -894,6 +896,19 @@ async function repaired(t: TestContext, d: Awaited<ReturnType<typeof pair>>) {
 
 test("an owner that's off still opens its saved tool image after the listing is repaired", async t => {
   const { d, id, path, expected } = await offlineAfterRepair(t)
+  assert.equal((await d.bridge.readLiveFile(id, imageReference(path), "preview")).previewUrl, expected)
+})
+
+test("an owner that's off still opens its saved tool image after its conversation's own stream was read again", async t => {
+  // The reading the host keeps, as its stream's reread marks one conversation (`#reread`).
+  const update = DesktopPeerReading.prototype.update
+  t.after(() => { DesktopPeerReading.prototype.update = update })
+  let reading: DesktopPeerReading | undefined
+  DesktopPeerReading.prototype.update = function (...args) {
+    reading = this
+    return update.apply(this, args)
+  }
+  const { d, id, path, expected } = await offlineAfterRepair(t, async (_, id) => { reading!.gap(id) })
   assert.equal((await d.bridge.readLiveFile(id, imageReference(path), "preview")).previewUrl, expected)
 })
 
