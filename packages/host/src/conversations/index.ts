@@ -1195,6 +1195,8 @@ interface ConversationMethodsDeps {
   files: ConversationFiles
   /** Calls this host's own methods, as a client would. */
   invoke: HostMethods["invoke"]
+  /** Calls one, answered here or not at all (`HostMethods.invokeHere`). */
+  invokeHere: HostMethods["invokeHere"]
   /** The folder of the tab in front, where a fresh native run starts. */
   workspace(): Promise<string>
   emit(event: HostEvent): void
@@ -1588,9 +1590,10 @@ export function declareConversationMethods(methods: MethodTable, deps: Conversat
   })
   // A message or steer whose answer was lost, sent again once its sender's link is back: taken only by the process the
   // first went to, which answers a repeat by its id as it answered the first (`live-resend.ts`). It goes in as the
-  // sender's own call would, with the same checks of who sent it.
+  // sender's own call would, with the same checks of who sent it, and only here: a conversation that moved away since
+  // has its owner elsewhere, which may lack the first's receipt.
   methods.handle("mako:live-resend", (id: string, epoch: string, channel: ResentChannel, carried: ResentArgument[]) =>
-    takeResent(live.epoch, id, epoch, carried, (args) => deps.invoke(channel, args, hostClient())))
+    takeResent(live.epoch, id, epoch, carried, (args) => deps.invokeHere(channel, args, hostClient())))
   // A message whose history its provider refused goes on in a new session with the conversation ("Continue with history").
   methods.handle("mako:live-continue-with-history", (id: string, requestId: string) => live.continueWithHistory(id, requestId) ?? null)
   // A failed message sent again at a time: a usage limit's reset.

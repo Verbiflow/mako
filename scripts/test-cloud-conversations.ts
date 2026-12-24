@@ -29,7 +29,7 @@ import {
 import { directRoutedSession, type DirectRoute, type DirectRoutedSession } from "@mako/protocol/direct-routes"
 import { createFakeGateway, type FakeGatewayOptions } from "@mako/protocol/fake-gateway"
 import { Git } from "@mako/git"
-import { hostCallSchema } from "@mako/host/contracts/host-call-inputs"
+import { hostCallSchema, type HostChannel } from "@mako/host/contracts/host-call-inputs"
 import type { FolderSource, PlaceCheckout } from "@mako/host/contracts/place-checkout"
 import { changedFloor, CloudConversations, folderRepository, type CloudConversationsOptions, type CloudCopies } from "@mako/host/conversations/cloud-conversations"
 import { readMessage, writeMessage } from "@mako/sessions/context-wire"
@@ -66,6 +66,7 @@ import { TURN_CHANGES_VERSION } from "@mako/host/contracts/turn-changes"
 import { followHostLog, type HostLogLine } from "@mako/host/base/host-log"
 import { unwatchedWork } from "@mako/host/base/event-loop"
 import { HostMethods } from "@mako/host/transport/methods"
+import { runtimeArgs } from "@mako/host/contracts/runtime"
 import { withHostClient } from "@mako/host/base/host-client"
 import { hostOperationHandler, serveHostThroughGateway } from "@mako/host/transport/gateway"
 import type { CloudAccount } from "@mako/host/usage/cloud-account-methods"
@@ -3565,6 +3566,42 @@ test("a held message dismissed from its row is never sent again, and is said as 
   peer.link()
   await new Promise<void>((resolve) => setImmediate(resolve))
   assert.ok(!peer.gatewayCalls.includes("host.live-resend"), "never sent again")
+})
+
+test("a resend for a conversation that moved away from the process it named is unproven where it's routed, never sent on to its new owner", async () => {
+  const conversation = randomUUID()
+  /** Where calls about the conversation go: here, or the device it moved to, which may lack the first's receipt. */
+  let movedAway = false
+  const sentOn: string[] = []
+  const methods = new HostMethods({ fixtureDesk: false, presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork,
+    // As the host's router does: one about a conversation another host owns goes there, unless it's to be answered here.
+    route: async (channel, args, here) => {
+      if (!movedAway || args[0] !== conversation || channel === "mako:live-resend") return { handled: false }
+      if (here) return { handled: false, elsewhere: true }
+      sentOn.push(channel)
+      return { handled: true, value: encodeRuntimeValue({ id: "request", status: "queued" }) }
+    } })
+  // SAFETY: only the resend handler runs; the message it carries is routed away before its own handler would.
+  declareConversationMethods(methods, {
+    conversations: { live: { epoch: "owner" }, native: {}, runs: {}, history: {}, continuation: {} }, profiles: {},
+    threads: { catalog: {} }, workspaces: {}, movers: {}, lifecycle: {}, telemetry: {}, files: {}, emit() {},
+    invoke: (channel: string, args: unknown[], client: string) => methods.invoke(channel, args, client),
+    invokeHere: (channel: HostChannel, args: unknown[], client: string) => methods.invokeHere(channel, args, client),
+  } as never)
+  // The same process the first went to, its epoch unchanged: the Thread moved to another device while the link was down.
+  movedAway = true
+  const resent = await methods.invoke("mako:live-resend", [conversation, "owner", "mako:live-prompt", runtimeArgs([conversation, "request", "hello", []])], "gateway:desktop:viewer")
+  assert.deepEqual(decodeRuntimeValue(resent), { kind: "unproven" }, "its sender follows the first by its receipt")
+  assert.deepEqual(sentOn, [], "the message never went on as itself to the conversation's new owner")
+})
+
+test("a call to be answered here alone, about a conversation another device runs, is said elsewhere and goes nowhere", async () => {
+  const peer = await peerRoutes("lan")
+  peer.control.online = true
+  const routed = await peer.router.route("mako:live-prompt", [peer.first.conversation, "request", "hello", []], true)
+  assert.deepEqual(routed, { handled: false, elsewhere: true })
+  assert.deepEqual(peer.gatewayCalls, [], "nothing went to the device")
+  assert.deepEqual(peer.prompts, [])
 })
 
 for (const resume of ["wake", "linked"] as const)

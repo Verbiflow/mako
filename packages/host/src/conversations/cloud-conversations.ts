@@ -1121,8 +1121,12 @@ export class CloudConversations {
     return { handled: false, local: true }
   }
 
-  /** A call this router answers: a cloud start, or a call naming one of its conversations. */
-  async route(channel: string, args: unknown[]): Promise<ConversationRoutingResult> {
+  /**
+   * A call this router answers: a cloud start, or a call naming one of its conversations, answered where it runs. With
+   * `here`, the call is one this host answers itself or not at all (`invokeHere`): one naming such a conversation is
+   * said `elsewhere`, unsent.
+   */
+  async route(channel: string, args: unknown[], here?: true): Promise<ConversationRoutingResult> {
     if (channel === "mako:remote-fin") {
       // SAFETY: the dispatcher checked both IDs against the remote-fin argument schema.
       const [parent, thread] = args as [string, string]
@@ -1200,6 +1204,7 @@ export class CloudConversations {
     if (id.startsWith(VIEW_PREFIX) && hostClient().startsWith(GATEWAY_CLIENT)) return this.#localView(channel, id, args)
     const entry = await this.#current(id)
     if (!entry) return { handled: false }
+    if (here) return { handled: false, elsewhere: true }
     // A focus lease or a probe can loop just like a read. None can resolve ownership by asking its sender.
     if (desktopLookup(channel, entry.runtime) && hostClient() === `gateway:desktop:${entry.runtime?.slice("d-".length)}`)
       throw new AdmissionRefusedError(PEER_REFUSALS.placement)

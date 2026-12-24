@@ -141,6 +141,7 @@ export function declareCoreConversationMethods({ methods, toolRefusals, late, cl
     telemetry,
     files: conversationFiles,
     invoke: (channel, args, client, history, correlationId) => methods.invoke(channel, args, client, history, correlationId),
+    invokeHere: (channel, args, client) => methods.invokeHere(channel, args, client),
     workspace,
     emit,
     accessMode: (harness) => accessChoices.mode(harness),

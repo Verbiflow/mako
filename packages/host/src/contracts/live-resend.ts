@@ -32,13 +32,15 @@ export type LiveResent = z.infer<typeof LiveResentSchema>
 /**
  * The owner's side: `own`, its `LiveConversations.epoch`. A resend for another process, or whose arguments name another
  * conversation than it, is unproven, unread; one for this process goes in as the first did (`call`, the sender's own
- * call, checked as that), and a refusal before it was taken says why.
+ * call, checked as that), and a refusal before it was taken says why. `call` answers undefined for a conversation
+ * another host owns by the time it's routed: unproven too.
  */
-export async function takeResent(own: string, id: string, epoch: string, carried: ResentArgument[], call: (args: unknown[]) => Promise<EncodedValue>): Promise<LiveResent> {
+export async function takeResent(own: string, id: string, epoch: string, carried: ResentArgument[], call: (args: unknown[]) => Promise<EncodedValue | undefined>): Promise<LiveResent> {
   const args = decodeRuntimeArgs(carried)
   if (epoch !== own || args[0] !== id) return { kind: "unproven" }
   try {
-    return { kind: "taken", value: decodeRuntimeValue(await call(args)) }
+    const value = await call(args)
+    return value === undefined ? { kind: "unproven" } : { kind: "taken", value: decodeRuntimeValue(value) }
   } catch (error) {
     if (error instanceof AdmissionRefusedError) return { kind: "refused", reason: error.message }
     throw error
