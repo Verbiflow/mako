@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto"
 import { closeSync, fsyncSync, openSync, readFileSync, renameSync, writeSync } from "node:fs"
 import { join } from "node:path"
 import { z } from "zod"
+import { syncFolderSync } from "./published-files.js"
 
 /**
  * One start of a host on its data root: its generation there, one more than the last start's, and the data root's own
@@ -52,6 +53,8 @@ export function takeHostStart({ environment: { dataRoot }, machineRuntime: runti
     closeSync(descriptor)
   }
   renameSync(next, file)
+  // And the rename made durable: a power loss after it could otherwise bring back the start before, to be taken again.
+  syncFolderSync(dataRoot)
   return start
 }
 
