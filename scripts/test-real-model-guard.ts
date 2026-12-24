@@ -147,7 +147,7 @@ try {
   const refused = run(["--x"], quiet)
   assert.equal(refused.status, 1, "refused without the opt-in")
   assert.doesNotMatch(refused.stdout, /ran/, "and nothing after the guard ran")
-  assert.match(refused.stderr, /the probe: refused\. the probe sends one prompt to a stand-in\. It runs only with MAKO_REAL_MODELS=1/)
+  assert.match(refused.stderr, /^the probe: refused, it sends one prompt to a stand-in\. It runs only with MAKO_REAL_MODELS=1/)
 
   const skipping = run(["--x", IF_REAL_MODELS_FLAG], quiet)
   assert.equal(skipping.status, 0, "a chained part skips")
@@ -167,7 +167,7 @@ const saved = { optIn: process.env[REAL_MODELS_VARIABLE], home: process.env["HOM
 const nobody = join(tmpdir(), "mako-real-model-guard-nobody")
 delete process.env[REAL_MODELS_VARIABLE]
 try {
-  const refusal = /refused\. a run signed in as the person sends prompts to the person's own harness accounts/
+  const refusal = /refused a run signed in as the person: it sends prompts to the person's own harness accounts\. It runs only with MAKO_REAL_MODELS=1/
   assert.throws(() => readPersonSignIns(userInfo().homedir), refusal, "their home")
   if (process.platform !== "win32") {
     assert.throws(() => readPersonSignIns(nobody), refusal, "a stand-in folder under their HOME")

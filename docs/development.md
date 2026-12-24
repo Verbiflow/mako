@@ -91,7 +91,8 @@ the script is run, by name, in a chain or in CI:
 - an API key from the shell: `shellApiKey` (`CURSOR_API_KEY`, `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` and the others);
 - OpenCode Zen's hosted free models: `openCodeFreeModels`.
 
-Without the opt-in each throws before anything is sent: `<script>: refused. … It runs only with MAKO_REAL_MODELS=1`.
+Without the opt-in each throws before anything is sent: `<script>: refused a run signed in as the person: it sends … It
+runs only with MAKO_REAL_MODELS=1 …`.
 A script that is a real-model suite also calls `requireRealModels` first, so it refuses before it builds or starts
 anything. In a chain beside stand-in tests it runs with `--if-real-models`, which turns the refusal into a line
 (`Devin relocate: skipped, it sends two prompts to the person's Devin account (MAKO_REAL_MODELS=1 runs it)`) and lets

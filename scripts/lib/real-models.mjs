@@ -23,8 +23,9 @@ export function scriptName() {
   return basename(process.argv[1] ?? "this script")
 }
 
-function refusal(suite, sends) {
-  return `${suite} sends ${sends}. It runs only with ${REAL_MODELS_VARIABLE}=1, which the person sets for a run of their own; agents never do.`
+/** Why a run was refused, and the one thing that runs it. */
+function refusal(sends) {
+  return `it sends ${sends}. It runs only with ${REAL_MODELS_VARIABLE}=1, which the person sets for a run of their own; agents never do.`
 }
 
 /**
@@ -41,7 +42,7 @@ export function requireRealModels(suite, sends) {
     console.log(`${suite}: skipped, it sends ${sends} (${REAL_MODELS_VARIABLE}=1 runs it)`)
     process.exit(0)
   }
-  console.error(`${suite}: refused. ${refusal(suite, sends)}`)
+  console.error(`${suite}: refused, ${refusal(sends)}`)
   process.exit(1)
 }
 
@@ -61,7 +62,7 @@ export function realModelsFor(part, sends) {
  * model goes through one of those, so this is where the opt-in holds whichever suite, chain or CI job ran it.
  */
 export function assertRealModels(what, sends, env = process.env) {
-  if (!realModelsAllowed(env)) throw new Error(`${scriptName()}: refused. ${refusal(what, sends)}`)
+  if (!realModelsAllowed(env)) throw new Error(`${scriptName()}: refused ${what}: ${refusal(sends)}`)
 }
 
 /**

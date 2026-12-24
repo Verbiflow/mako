@@ -11,7 +11,7 @@ delete process.env[REAL_MODELS_VARIABLE]
 try {
   await assert.rejects(openCodeFreeModels("/not-a-test-executable", {
     MAKO_OPENCODE_MODEL: "synthetic/one", MAKO_OPENCODE_SECOND_MODEL: "synthetic/two",
-  }, "/not-a-test-root"), /refused\..*MAKO_REAL_MODELS=1/)
+  }, "/not-a-test-root"), /refused.*It runs only with MAKO_REAL_MODELS=1/)
 } finally {
   if (optIn !== undefined) process.env[REAL_MODELS_VARIABLE] = optIn
 }
@@ -25,6 +25,6 @@ for (const script of ["test-opencode-live.ts", "test-opencode-relocate-live.ts",
   assert.equal(child.status, 1, child.signal
     ? `${script} was still running after 10 s, ended by ${child.signal}; it printed: ${child.stderr.slice(-2_000) || "nothing"}`
     : `${script} refuses by default`)
-  assert.match(child.stderr, /refused\..*MAKO_REAL_MODELS=1/)
+  assert.match(child.stderr, /refused.*It runs only with MAKO_REAL_MODELS=1/)
 }
 console.log("PASS: live model tests refuse provider access by default")
