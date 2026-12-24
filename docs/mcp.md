@@ -96,8 +96,9 @@ reach a harness: such a server is never projected, and every launch is handed
 it as one of Mako's servers, on the binding's endpoint (`/servers/<name>`,
 `ToolGrant.servers`, `conversationServers`) with the grant's token, once its
 values are all saved. `McpProxy` (`tools/mcp-proxy.ts`) forwards an HTTP
-server's requests with its headers filled, and starts a stdio server itself as
-the grant is handed out (a harness that doesn't wait for a slow server, Grok,
+server's requests with its headers filled, and starts a stdio server itself on
+its first call (`tools/lazy-stdio.ts`, below), or as the grant is handed out when
+nothing of it is kept yet (a harness that doesn't wait for a slow server, Grok,
 would leave it unconnected for the turn), in the Thread's checkout, with the
 default environment on the login shell's PATH (an app opened from the Finder
 has launchd's, where `node` or `uvx` isn't found) and its own variables only,
@@ -159,6 +160,60 @@ what a server asks back (sampling, elicitation, `roots/list`) had to be refused
 while two Threads' calls were in flight, since stdio doesn't say which call
 asked. A list file from that build may still hold a `shared` map of the person's
 choices: it's passed over, and gone at the next write.
+
+### A stdio server starts on its first call
+
+Once per Thread still cost a process for every session that never called the
+server: seven open Claude Code sessions held seven copies of one person's
+budget server. Instead every stdio server Mako can reach is started when its
+session first needs it (`LazyStdio`, `tools/lazy-stdio.ts`):
+
+- Mako's list's, a Thread's own, and the ones Mako projects into a harness
+  (Claude Code, Codex, Cursor, OpenCode, and ACP harnesses that take HTTP) are
+  handed as Mako's endpoint (`/servers/<name>`), never as a command.
+- A harness's own server in its own file (Claude Code's `~/.claude.json`, user
+  scope) is handed the same way under its own name, which replaces the file's
+  copy for that launch (`ownStdioServers`, `tools/handed-stdio.ts`). Its
+  environment is read from the file as the server starts, never sent anywhere
+  else. One whose command, arguments or variables name a variable (`${...}`)
+  stays the harness's: Mako would expand it differently.
+
+The handshake and the first page of each list (`tools/list`, `prompts/list`,
+`resources/list`, `resources/templates/list`) are answered from what the server
+answered last (`StdioListings`, `mcp-stdio-listings.json` in the user root,
+mode 0600), keyed by its command, arguments and variable names, never values.
+So is what a harness asks before its handshake (Claude Code's
+`server/discover`, which most servers refuse). The first other request starts
+it, replays the harness's own `initialize` and `notifications/initialized`, and
+is answered once it's up; every start answers the lists again, so a changed
+server lists as it is from its next launch. A server with nothing kept starts as
+the harness connects, as before. A server that asks for `roots/list` is told the
+Thread's checkout; one that asks anything else back (sampling, elicitation) is
+refused once and left to its harness from its next launch, which can answer.
+agy measures every server's listing against its tool budget (`ToolListings`):
+that reads the kept listing too, rather than starting a copy to ask.
+
+`npm run bench:mcp-lazy -- --threads 7` stands in for that setup with pinned
+Claude Code against the scripted model: 7 idle sessions held 7 server
+processes, 542 MB (77 MB a Thread), before; none after. The first call, start
+included, took 127-628 ms model turn to model turn; the next took 10 ms.
+`scripts/test-lazy-stdio.ts` (in `npm run test:mcp`) holds the behaviour.
+
+### A server that's off, or keeps failing
+
+Claude Code ignores `disabled: true` on a server in `~/.claude.json`, so one the
+desk shows off still started. A harness's own server that's off, or waiting
+below, is now named in the launch's `deniedMcpServers` and doesn't start.
+
+A start that fails (its command isn't found, it exits or errs before answering
+`initialize`, or doesn't answer in 30 s) counts once per launch against the
+server (`McpFailures`, `mcp-failures.json` in the user root). After 3 launches
+in a row it waits 10 minutes, doubling to a day, and isn't started or handed
+meanwhile: the registry marks it `waiting` and unavailable. Settings ›
+Integrations › MCP servers shows why, in Mako's words (never the server's
+output, which can hold a value), when it's tried again, and Try again
+(`mako:mcp-retry`), which forgets its failures. A start that answers forgets
+them too.
 
 An agent changes these servers with the `mcp` tool on the `mako` server
 (`tools/mcp-tool.ts`, `contracts/mcp-tool.ts`): `list` names every server its

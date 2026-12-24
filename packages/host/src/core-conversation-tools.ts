@@ -260,6 +260,8 @@ export async function openConversationTools({ methods, deviceInventory, publicat
   // server's sign-in redirects back to (`McpOAuth`).
   const mcpProxy = tools.mcpList && new McpProxy({
     list: tools.mcpList,
+    listings: tools.stdioListings,
+    failures: tools.mcpFailures,
     cwd: (conversationId) => live.session(conversationId)?.cwd,
     threadList: (conversationId) => {
       const thread = threads.store?.journalPlacement(conversationId)?.thread

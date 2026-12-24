@@ -79,7 +79,7 @@ import { historyOnly, SessionUsage, type UsageObservation } from "./session-usag
 import { AcpModelWindow } from "./acp-usage.js"
 import type { JsonObject } from "../contracts/json.js"
 import { environmentForExecutable } from "../base/executable.js"
-import { acpMcpServers } from "../tools/index.js"
+import { acpMcpServers, throughMakoEndpoint } from "../tools/index.js"
 import type { McpRegistrySnapshot, McpTransport } from "../contracts/mcp-skills-integrations.js"
 import type { LivePermissionRequest, LivePermissionResponse, PromptAttachment, LiveSessionMode, LiveSessionState } from "../contracts/providers-acp.js"
 import { childInput } from "@mako/sessions/child-input"
@@ -475,7 +475,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
       live.closesSession = Boolean(initialized.agentCapabilities?.sessionCapabilities?.close)
       await handServers(live, initialized.agentCapabilities?.mcpCapabilities, {
         snapshot: mcpSnapshot, mako: makoMcp, prepared: preparedServers, configured: spec.prepareMcp !== undefined,
-      }, { delivery, fit: options.conversationTools?.fitTools, trace, executable, env })
+      }, { delivery, fit: options.conversationTools?.fitTools, tools: options.conversationTools, trace, executable, env })
       // Mako's blocks go into the agent's own system prompt where it offers that, and Mako's note leaves them out: with
       // them, what the agent's reach leaves Mako to say, as the note would carry it (`carriedBlocks`): on a launch with
       // no hook to answer its calls (`callsUnchecked`), the refused routes as rules too; and the project's instruction
@@ -612,6 +612,7 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
   }, launch: {
     delivery: ToolDelivery
     fit: ConversationTools["fitTools"]
+    tools: ConversationTools | undefined
     trace: AdmittedStartOptions["trace"]
     executable: string
     env: NodeJS.ProcessEnv
@@ -622,6 +623,8 @@ export function createAcpEngine(source: ProviderAcpSource, dependencies: AcpEngi
     if (capabilities?.sse) transports.push("sse")
     live.mcpServers = dependencies.servesMcp() ? acpMcpServers(servers.snapshot, harness, transports) : []
     const inConfig = servers.configured && dependencies.serversVia === "launch"
+    // An agent that takes HTTP servers in its session gets each stdio one on Mako's endpoint, started on its first call.
+    if (capabilities?.http && !inConfig) live.mcpServers = await throughMakoEndpoint(live.mcpServers, launch.tools, environmentForExecutable(launch.executable, launch.env))
     if (capabilities?.http) live.mcpServers.push(...mako)
     // An agent that takes HTTP servers neither in its session nor in a config of the launch's own never sees Mako's tools.
     else if (mako.length && !inConfig) hostWarn("acp", "Mako's servers not delivered: the agent takes no HTTP MCP servers", { harness, conversation: live.id })

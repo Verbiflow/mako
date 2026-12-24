@@ -253,9 +253,10 @@ export type MachineRuntimeState = {
   workspace?: { path: string; status: "opened" | "failed"; at: string; reason?: string }
   /**
    * A machine that replaced a lost one restores its Thread's save before its runtime connects: where that stands, and
-   * why its last try failed while it tries again.
+   * why its last try failed while it tries again. `failed` as the state: it gave up after `MACHINE_RESTORE_TRIES` and
+   * never connects; `told` once its Thread's object heard so.
    */
-  restore?: { state: "restoring" | "restored" | "none"; at: string; attempts: number; from?: number; ms?: number; failed?: string }
+  restore?: { state: "restoring" | "restored" | "none" | "failed"; at: string; attempts: number; from?: number; ms?: number; failed?: string; step?: string; told?: boolean }
   /** The machine's recordings and artifacts against their caps, as last swept (`MachineArtifacts`). */
   artifacts?: ArtifactCapState
   /** The recipe's refresh, as it last ran in the workspace (protocol 13). */

@@ -171,6 +171,20 @@ transcript grants no access to the current file. The owner answers `mako:read-li
 without searching the checkout, Git root or Thread data folder. A remote attachment preview
 covers only that file. A saved gallery page can also load the assets kept in its own folder.
 
+The URLs the owner signs for such a read are signed again by the reading host for that owner
+(`ownerFileRead`, `ownedFilePreviewUrl`), and its windows load them from it (`OwnedFiles`). Nothing
+moves until a window loads one, and then only what it reads. A file of one block (1 MiB) or less,
+or one the owner answers whole (a page it fitted to its frame), is fetched and kept whole. A larger
+one is fetched a block at a time as it's read, streamed on as each arrives, and kept as those
+blocks, each fetched once however many windows read it: a video's poster frame needs its first
+block or two, not the whole recording, and a seek fetches the blocks it lands on. A reader that
+keeps reading is asked ahead of, twice as far each block, up to eight. A fetch cut off loses only
+its unfinished block, and blocks kept before a restart are read from disk. Once every block is
+there, a file up to 128 MiB is put together whole. A content-addressed copy (`<sha256>.<ext>`)
+is kept by its digest and checked against it once whole; bytes that don't match are dropped. The
+copies stay within 512 MiB, the least recently loaded going first, never one being read.
+`scripts/test-owned-files.ts` counts what moves.
+
 The receiving host resolves links before checking workspace roots. It excludes the home
 folder and its ancestors, filesystem roots, Windows drive roots and network share roots.
 An ordinary project folder below one of these roots can still be shared.
@@ -178,17 +192,22 @@ An ordinary project folder below one of these roots can still be shared.
 Opening a link first asks for the exact bytes the Thread shared. A retained attachment,
 a gallery copy, a complete recorded write or a verified report can answer without a
 workspace grant. A Fin report needs the original digest, the exact file under that Fin’s
-data folder, its current place in the parent and both shared journals. A link in the parent
-alone gives no access to the Fin’s folder.
+data folder, its current place in the parent and both shared journals.
 
 When the person opens a file with no saved copy, the desktop requests a signed
 `mako:peer-workspace` read for that Thread. An absolute path in the listed checkout names
-one file there, even when another folder has a file of the same name. A reply can also
-link directly to a small document, raster image or PDF in its own Thread data folder.
-The owner checks the exact Markdown link and the folder again under the signed request.
-It rejects directory links, file links, hidden or sensitive paths, changed descriptors
-and files over 256 KiB. These live bytes stay out of the offline transcript cache.
-Neither scratch nor the shared app data folder is an evidence root.
+one file there, even when another folder has a file of the same name. So does a file in
+the data or scratch folder of the Thread, or of a Fin it started at any depth, that the
+Thread's records name anywhere: a link, prose, a Fin's brief, a call's input or output.
+That is the Thread's own work, so it opens without a report. The owner checks the folder,
+each Fin's place on its parent's roster and both shared journals, and that the records name
+the file, again under the signed request. A path written with `/` on Windows names the same
+file. It rejects directory links, file links, hidden or sensitive paths and changed
+descriptors. A document opens up to 256 KiB. A picture, PDF or recording past that goes by
+a single-file URL of its own, fetched as it's read (`OwnedFiles`), never one that grants its
+neighbours. These live bytes stay out of the offline transcript cache. The shared app data
+folder is not an evidence root, and a file anywhere else outside the checkout still needs a
+show, a whole write or a Fin's report of its bytes.
 
 Inline loads, tab refreshes and link detection never ask for a desktop file grant.
 The viewer distinguishes a missing file, an unsupported path, a copy that was never

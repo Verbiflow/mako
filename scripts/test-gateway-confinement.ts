@@ -318,6 +318,36 @@ try {
     const linkedSource = await linkToFile(home, copy)
     assert.equal(await realpath(linkedSource), home)
     withheld(await phone("c1", linkedSource), "a link cannot turn a grant for the copy into a grant for its source", NO_TRANSCRIPT_COPY)
+    // An answer that embeds or names a picture by its path, on either system's style, has it kept as the records state
+    // it, so another device draws it; a path the answer never names, or a hidden one it does, stays unkept.
+    const answered = join(shots, "answered.png")
+    // Bytes of its own: the store keeps one copy per content, and the shown copy above was swapped for a link.
+    await writeFile(answered, Buffer.from("89504e470d0a1a0a0000000d49484452000000040000000408060000009d74666b", "hex"))
+    const prose = join(shots, "prose.png")
+    await writeFile(prose, Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489", "hex"))
+    const windowsStyle = answered.replaceAll("\\", "/")
+    const hiddenShot = join(scratch, "elsewhere", ".ssh", "shot.png")
+    await writeFile(hiddenShot, Buffer.from("89504e470d0a1a0a", "hex"))
+    const said = (id: string, text: string): Entry => ({ type: "text", id, text, at: Date.now() })
+    histories.set("c3", { harness: "codex", entries: [
+      said("m1", `Here it is: ![shot](${answered}) and the close-up, ${prose}. Not this: [key](${hiddenShot})`),
+      said("m2", `Again, as \`${windowsStyle}\`.`),
+    ] })
+    const answers = new ConversationMedia(media, async (id) => histories.get(id) ?? null)
+    const [embed, named, unnamed, hidden] = await answers.confirm("c3", [
+      { callId: "answer:m1", path: answered }, { callId: "answer:m1", path: prose },
+      { callId: "answer:m1", path: other }, { callId: "answer:m1", path: hiddenShot },
+    ])
+    assert.ok(embed?.kind === "kept" && embed.media.file !== answered, "an answer's embed is kept, as Mako's copy")
+    assert.ok(named?.kind === "kept", "and a picture it names in prose")
+    assert.deepEqual([unnamed, hidden], [{ kind: "dropped", reason: NOT_THIS_CONVERSATIONS }, { kind: "dropped", reason: NOT_THIS_CONVERSATIONS }],
+      "a path the answer doesn't name, or a hidden one it does, isn't kept")
+    assert.deepEqual(await answers.confirm("c3", [{ callId: "show1", path: answered }]), [{ kind: "dropped", reason: NOT_THIS_CONVERSATIONS }],
+      "an answer's picture isn't a tool call's")
+    assert.deepEqual(await answers.confirm("c1", [{ callId: "answer:m1", path: answered }]), [{ kind: "dropped", reason: NOT_THIS_CONVERSATIONS }],
+      "nor another conversation's")
+    const answerRead = await files.read(root, embed?.kind === "kept" ? embed.media.file : "", owned, "preview", "transcript", (real) => answers.kept("c3", real))
+    assert.ok(answerRead.previewUrl && !answerRead.withheld, "the phone draws the answer's kept picture")
     files.close()
     media.close()
   }
