@@ -179,6 +179,24 @@ try {
   assert.deepEqual(projected[1], { type: "http", name: "remote", url: "https://example.com/mcp", headers: [] }, "an HTTP server is handed as it was")
   endpoint.revoke("acp", conversation)
   console.log("ok  over ACP each stdio server is handed as Mako's endpoint, under its own name, with no value")
+
+  // Antigravity measures each server's listing against its tool budget, then connects to what fits: one start, the
+  // first launch's, and none at all once its listing is kept.
+  const budget = server("budget")
+  for (const at of [1, 2]) {
+    const grant = endpoint.mint(`agy-${at}`, conversation)
+    const handed = await throughMakoEndpoint([{ name: "budget", command: budget.handed.command, args: [...budget.handed.args], env: [{ name: "FIXTURE_VALUE", value: VALUE }] }], grant, {})
+    const fitted = await grant.fitTools!(handed, 1_000_000, { cwd: checkout, env: {} })
+    assert.deepEqual(fitted.map((each) => each.name), ["budget"], "its listing was measured and fits")
+    const agy = new Client({ name: "antigravity", version: "1.0.0" })
+    await agy.connect(new StreamableHTTPClientTransport(new URL(("url" in handed[0]! && handed[0].url) || ""), { requestInit: { headers: { Authorization: `Bearer ${grant.token}` } } }))
+    assert.deepEqual((await agy.listTools()).tools.map((tool) => tool.name), ["echo", "roots", "ask"])
+    await settle()
+    assert.equal(await budget.starts(), 1, at === 1 ? "measuring and connecting started it once" : "a later launch measures and connects without starting it")
+    await agy.close()
+    endpoint.revoke(`agy-${at}`, conversation)
+  }
+  console.log("ok  a harness that measures its tool budget (Antigravity) starts each server once on its first launch, and not again until a call")
 } finally {
   endpoint.close()
   await listings.flush()
