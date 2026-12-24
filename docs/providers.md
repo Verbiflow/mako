@@ -491,11 +491,13 @@ held open on every platform, nothing decoded and nothing looked at between
 writes; not a database every Session shares that holds none of its entries,
 like Codex's names), so each write reaches its tail read within
 `READ_EVERY_MS`. A store every Session of a harness shares (OpenCode's,
-Devin's CLI's and Cursor's desktop chats' databases) changes whichever
-Session writes, so a write there is checked first: the watched Sessions'
-stamps are read in one query by key (the provider's `statShared`, over the
-columns its `stat` reads), at most once each `WRITE_TELL_MS` and only when a
-write is heard, and only the runs whose stamp moved are told. A Session with
+Devin's CLI's and Cursor's desktop chats' databases, and the index every
+Cursor SDK agent streams its runs into) changes whichever Session writes,
+so a write to one of those files (the provider's `sharedPaths`) is checked
+first: the watched Sessions' stamps are read in one query by key (its
+`statShared`, over the columns its `stat` reads, and for an SDK agent each
+run's newest streamed event), at most once each `WRITE_TELL_MS` and only
+when a write is heard, and only the runs whose stamp moved are told. A Session with
 nothing to compare (just watched, unstamped, its store unreadable or replaced
 on disk) is told, and so is one whose stamp is as late as the look, which a
 later write in the same millisecond could share
