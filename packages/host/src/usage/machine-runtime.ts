@@ -100,6 +100,11 @@ export type MachineRuntimeOptions = {
   /** The gateway the machine works through, as its agent linked it: what keeps its records and recipes in step. Null once silenced. */
   linked?(link: MachineGatewayLink | null): Promise<void>
   /**
+   * The link went on after a pause with nothing renewed (a wake, or the agent's same link again): a request the pause
+   * lost must not hold up the next, so the account's preferences stop waiting for it (`PreferenceStore.resumed`).
+   */
+  resumed?(): void
+  /**
    * Restores the Thread's save of an earlier generation (`restoreSave`), before this generation's runtime connects;
    * answers what it restored, or undefined when there was nothing to.
    */
@@ -662,6 +667,7 @@ export class MachineRuntime {
   #woke(): void {
     const cloud = this.#cloud
     if (!cloud) return
+    this.#options.resumed?.()
     const at = this.#now()
     void cloud.reconnect().then((how) => {
       if (this.#cloud !== cloud) return
@@ -682,7 +688,10 @@ export class MachineRuntime {
       return
     }
     if (current && sameRuntime(current, link) && this.#cloud) {
-      if (current.credential === link.credential) return this.#cloud.wake()
+      if (current.credential === link.credential) {
+        this.#options.resumed?.()
+        return this.#cloud.wake()
+      }
       // The agent renewed the machine's credential: the connection goes on, and its next one, the records and the
       // recipes use the new credential.
       this.#link = link
