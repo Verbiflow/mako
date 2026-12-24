@@ -658,7 +658,7 @@ try {
     for (let i = 0; i < 200 && !asked && done === undefined; i++) await new Promise((resolve) => setTimeout(resolve, 5))
     assert.ok(asked?.initialRequest, `the start goes out with its first message (launched: ${done})`)
     const first = { ...asked.initialRequest, status: "completed" as const }
-    const followUp = { id: "follow-up", text: "And then this", status: "dispatching" as const }
+    const followUp = { id: "follow-up", text: "And then this", attachments: [], status: "dispatching" as const }
     // The batches that come before the start's answer read the conversation too: that read is still out.
     const rereads: Array<PromiseWithResolvers<LiveSnapshot | null>> = []
     const reads = mock.method(getMako(), "liveSnapshot", async () => {
