@@ -27,8 +27,9 @@ export async function restoreAtStart(desk: StartingDesk, conversation: string, w
     const held = conversations[conversation]
     return activeKey === conversation && held?.kind === "live" && held.hydrated === true
   }
-  const live = (await desk.boot()).live
+  // From the start's boot read, as the scorecard has always timed it.
   const began = now()
+  const live = (await desk.boot()).live
   const stores = ["localStorage", "sessionStorage"] as const
   const before = stores.map((name) => Object.getOwnPropertyDescriptor(globalThis, name))
   const said = new Map([["mako:last-conversation", conversation]])
