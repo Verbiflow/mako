@@ -285,7 +285,8 @@ else signIn();
       assert.equal(launch.env[key], undefined, `${key} in the environment never signs the default account in as someone else`)
     assert.equal(launch.account.name, "default")
     assert.equal(launch.account.dir, capability.provider === "claude" ? nativeClaude : nativeCodex)
-    assert.equal(launch.env[capability.provider === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME"], undefined)
+    // Claude finds its home through Node, which honors USERPROFILE; Codex is told its own, as it ignores USERPROFILE on Windows.
+    assert.equal(launch.env[capability.provider === "claude" ? "CLAUDE_CONFIG_DIR" : "CODEX_HOME"], capability.provider === "claude" ? undefined : nativeCodex)
     assert.equal(launch.env[capability.provider === "claude" ? "ANTHROPIC_API_KEY" : "OPENAI_API_KEY"], undefined)
     assert.equal(launch.env[capability.provider === "claude" ? "ANTHROPIC_BASE_URL" : "OPENAI_BASE_URL"], undefined)
     await accounts.assertLaunch(capability.provider, launch)

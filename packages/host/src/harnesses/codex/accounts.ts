@@ -425,7 +425,16 @@ async function accountEnv(
   base: NodeJS.ProcessEnv
 ): Promise<NodeJS.ProcessEnv> {
   const env = nativeEnv(base)
-  if (!selection) return env
+  if (!selection) {
+    // The default account is the folder Mako reads, named to Codex: with no CODEX_HOME, Codex finds its home from
+    // the system's profile folder (on Windows the known folder, whatever USERPROFILE says), so a host whose profile
+    // variables point elsewhere would run on another login than the one it lists. Codex refuses a CODEX_HOME that
+    // doesn't exist, where it would have made its own.
+    const home = join(homedir(), HOME)
+    await mkdir(home, { recursive: true })
+    env.CODEX_HOME = home
+    return env
+  }
   const dir = root.dir("codex", selection)
   if (!existsSync(dir))
     throw new Error(
