@@ -142,7 +142,7 @@ const Started = z.object({ child: z.string().optional(), refused: z.string().opt
  * Places a Fin from the owner's Apex (`conversation`) on the watcher, named `watcherName` on the account's list, then
  * waits up to `ms` for both sides to open it, and answers what each said, before and after: the run's report.
  */
-export async function placedFinProof(owner: FinPeer, watcher: FinPeer, conversation: string, watcherName: string, root: string, listed: () => readonly ListedSession[], ms = 120_000): Promise<JsonObject> {
+export async function placedFinProof(owner: FinPeer, watcher: FinPeer, conversation: string, watcherName: string, root: string, listed: () => readonly ListedSession[], linkUp: (device: string) => boolean | undefined, ms = 120_000): Promise<JsonObject> {
   const apex = Snapshot.parse(await owner.ask("call", { channel: "mako:live-snapshot", args: [conversation] }))
   if (!apex.threadId || !apex.sessionId) throw new Error("the owner's Apex has no Thread yet")
   const cwd = cloneable(root)
@@ -189,7 +189,6 @@ export async function placedFinProof(owner: FinPeer, watcher: FinPeer, conversat
       watcherOpensItFromItsApex: watcherDesk.roster && watcherDesk.opening?.kind === "conversation" && watcherDesk.opening.key === seen.finConversation,
     }
   }
-  await sleep(3_000)
   const first = await read()
   let last = first
   let checks = opens(first)
@@ -198,7 +197,9 @@ export async function placedFinProof(owner: FinPeer, watcher: FinPeer, conversat
     checks = opens(last)
   }
   // What follows opening it is tried only once both sides open it; until then the run has failed already.
-  const opened = Object.values(checks).every(Boolean) && last.finConversation ? await follows(owner, watcher, apex.threadId, child, last.finConversation) : undefined
+  const ownerDevice = listed().find((row) => row.thread === apex.threadId)?.runsOn
+  const gone = () => ownerDevice?.kind === "device" && linkUp(ownerDevice.deviceId) === false
+  const opened = Object.values(checks).every(Boolean) && last.finConversation ? await follows(owner, watcher, apex.threadId, child, last.finConversation, gone) : undefined
   const all = { ...checks, ...opened }
   return { child, apexThread: apex.threadId, listStartedBy, first, last, checks: all, ok: opened !== undefined && Object.values(all).every(Boolean), msFromPlacing: Date.now() - placedAt }
 }
@@ -208,7 +209,7 @@ export async function placedFinProof(owner: FinPeer, watcher: FinPeer, conversat
  * Apex; its reply must reach that desk, which follows its turns, and the watcher's. Then the owner's host stops, as a
  * device that goes quiet: the watcher's desk must still open the Fin, as itself, from under its Apex's row.
  */
-async function follows(owner: FinPeer, watcher: FinPeer, apex: string, child: string, conversation: string): Promise<Record<string, boolean>> {
+async function follows(owner: FinPeer, watcher: FinPeer, apex: string, child: string, conversation: string, gone: () => boolean): Promise<Record<string, boolean>> {
   await owner.ask("open", { conversation })
   // The stand-in model answers `CARD-text-<n>` with its markers (`mktext<n>w<i>`): the desk draws them as `text<n>`.
   await owner.ask("call", { channel: "mako:live-prompt", args: [conversation, randomUUID(), "CARD-text-91 from the Apex's device", []] })
@@ -218,7 +219,9 @@ async function follows(owner: FinPeer, watcher: FinPeer, apex: string, child: st
   const there = JSON.stringify(await watcher.ask("call", { channel: "mako:live-snapshot", args: [conversation] }))
   const watcherRanTheMessage = there.includes("CARD-text-91") && there.includes("mktext91w1")
   await owner.ask("stop").catch(() => undefined)
-  await sleep(3_000)
+  // Read once the account has seen the owner's link close, so the watcher answers with its Apex's device gone.
+  for (const deadline = Date.now() + 30_000; !gone() && Date.now() < deadline; await sleep(250));
+  if (!gone()) return { ownerDeskFollowsIt, watcherRanTheMessage, ownerLinkClosed: false, watcherOpensItWithItsApexGone: false }
   const quiet = DeskSchema.parse(await watcher.ask("finDesk", { apex, child }))
   const watcherOpensItWithItsApexGone = quiet.opening?.kind === "conversation" && quiet.opening.key === conversation
   return { ownerDeskFollowsIt, watcherRanTheMessage, watcherOpensItWithItsApexGone }

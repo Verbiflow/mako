@@ -810,7 +810,7 @@ async function driver(): Promise<void> {
     throw new Error(`the owner's first turn (${firstTurn}, ${requests} bytes of requests) never reached the stand-in model: its harness may have used a real sign-in; stopping`)
   }
   if (values.fin) {
-    const report = await placedFinProof(owner, watcher, conversation, watcher.name, mkdtempSync(join(values.root ?? tmpdir(), "fin-")), () => cloud.listed())
+    const report = await placedFinProof(owner, watcher, conversation, watcher.name, mkdtempSync(join(values.root ?? tmpdir(), "fin-")), () => cloud.listed(), (id) => cloud.linkOf(id)?.up)
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
     if (values.out) writeFileSync(values.out, JSON.stringify(report, null, 2))
     // The run stops the owner's host itself (a quiet Apex device): its device answers no second stop.
