@@ -2963,40 +2963,53 @@ export class CloudAccounts {
           elapsedMs: ms, ...how, ...(id && { correlationId: id }), ...(joined && origin !== id && { parentCorrelationId: origin }), repeats: said.repeats })
       }
     }
-    const trace = this.#traces.follow(correlationId)
-    let response: CloudResponse
-    let fresh: Agent | undefined
-    let dispatcher: Agent | undefined
-    let admitting = false
-    try {
-      const { Agent, fetch: fetchWith } = await heavy.undici.load("a cloud request")
-      if (this.#closed) throw new CloudAccountError("The account connection is closed.")
-      this.#checkEnrollment(scope)
-      // A refused dial after a switch needs a token. An idle HTTP socket can be as stranded as the
-      // links themselves. Isolate this one refresh without interrupting any call already in flight.
-      if (route === "devices.token" && this.#freshRefresh) {
-        this.#freshRefresh = false
-        fresh = new Agent()
+    const signal = stoppingSignal(init.signal)
+    // A read can go twice. One that went out on a kept connection and heard nothing before it closed goes once more, on a
+    // new connection, as browsers do: the cloud most likely closed it as the read arrived. Anything else is said as is.
+    const repeatable = (init.method === "GET" || init.method === "HEAD") && init.body === undefined
+    for (let again = false; ; again = true) {
+      const trace = this.#traces.follow(correlationId)
+      let response: CloudResponse
+      let fresh: Agent | undefined
+      let dispatcher: Agent | undefined
+      let admitting = false
+      try {
+        const { Agent, fetch: fetchWith } = await heavy.undici.load("a cloud request")
+        if (this.#closed) throw new CloudAccountError("The account connection is closed.")
+        this.#checkEnrollment(scope)
+        // A refused dial after a switch needs a token. An idle HTTP socket can be as stranded as the
+        // links themselves. Isolate this one refresh without interrupting any call already in flight.
+        if (route === "devices.token" && this.#freshRefresh) {
+          this.#freshRefresh = false
+          fresh = new Agent()
+        }
+        dispatcher = fresh ?? this.#pool.dispatcher(Agent)
+        // Authentication and local validation are complete. A dropped admission may have allocated a machine.
+        admitting = finAdmission(route)
+        response = await fetchWith(url, { ...init, signal, headers: { ...init.headers, [CORRELATION_HEADER]: correlationId }, dispatcher })
+      } catch (error) {
+        const closedUnder = trace.unansweredOnKept && !signal.aborted && !this.#closed
+        if (closedUnder && dispatcher) this.#pool.closedUnder(dispatcher)
+        if (closedUnder && repeatable && !again) {
+          this.#options.log?.("cloud request", { route, stage: "http", outcome: "retry", reason: "kept-connection-closed", reached: trace.describe(),
+            ...(safeCorrelation(correlationId) && { correlationId: safeCorrelation(correlationId) }) })
+          continue
+        }
+        // How far it got: whether it ever left this Mac, and on which connection, which the cloud's log can't say.
+        report("unreachable", undefined, { reached: trace.describe() })
+        if (admitting) throw new CloudRecoveryError(true)
+        if (error instanceof Error && error.name === "TimeoutError") throw new CloudAccountError(`The Mako cloud didn't answer within ${Math.round((performance.now() - started) / 1000)} seconds.`)
+        throw error
+      } finally {
+        void fresh?.close().catch(() => undefined)
+        trace.end()
       }
-      dispatcher = fresh ?? this.#pool.dispatcher(Agent)
-      // Authentication and local validation are complete. A dropped admission may have allocated a machine.
-      admitting = finAdmission(route)
-      response = await fetchWith(url, { ...init, signal: stoppingSignal(init.signal), headers: { ...init.headers, [CORRELATION_HEADER]: correlationId }, dispatcher })
-    } catch (error) {
-      // How far it got: whether it ever left this Mac, and on which connection, which the cloud's log can't say.
-      report("unreachable", undefined, { reached: trace.describe() })
-      if (admitting) throw new CloudRecoveryError(true)
-      if (error instanceof Error && error.name === "TimeoutError") throw new CloudAccountError(`The Mako cloud didn't answer within ${Math.round((performance.now() - started) / 1000)} seconds.`)
-      throw error
-    } finally {
-      void fresh?.close().catch(() => undefined)
-      trace.end()
+      // How long the cloud took is the round trip the pool's connections allow for (`CloudPool`).
+      const roundTrip = trace.roundTripMs()
+      if (roundTrip !== undefined && dispatcher && !fresh) this.#pool.answered(dispatcher, roundTrip)
+      report(response.ok || expected.includes(response.status) ? "ok" : response.status < 500 ? "refused" : "failed", response.status, { reached: trace.describe() })
+      return response
     }
-    // How long the cloud took is the round trip the pool's connections allow for (`CloudPool`).
-    const roundTrip = trace.roundTripMs()
-    if (roundTrip !== undefined && dispatcher && !fresh) this.#pool.answered(dispatcher, roundTrip)
-    report(response.ok || expected.includes(response.status) ? "ok" : response.status < 500 ? "refused" : "failed", response.status, { reached: trace.describe() })
-    return response
   }
 
   // The live connections.

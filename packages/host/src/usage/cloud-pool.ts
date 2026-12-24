@@ -14,7 +14,8 @@ const KEEP_ALIVE_SLACK_MS = 2_000
  * it, and failed. So each pool takes off its margin and the round trip it was made for: the shortest this end has seen
  * from a call going out to its answer, which is never less than the path's (the server's own time is in it too).
  *
- * The first pool is made before any round trip is known, so it's replaced by one made for the first measured. The
+ * The first pool is made before any round trip is known, so it's replaced by one made for the first measured, and the
+ * measure starts over whenever it's shown wrong (a call on a kept connection heard nothing back: a slower path). The
  * cloud's own gateway says no keep-alive and keeps an idle connection minutes, so there undici's own few seconds stand
  * and this changes nothing; it holds a server that does say, however far off.
  */
@@ -39,6 +40,17 @@ export class CloudPool {
   answered(agent: Agent, ms: number): void {
     if (agent !== this.#agent) return
     this.#roundTrip = Math.min(this.#roundTrip ?? ms, ms)
+  }
+
+  /**
+   * A call went out on a kept connection of `agent` and heard nothing before it closed: the cloud had closed it first,
+   * so the round trip this pool allowed for was too short (a slower path). It starts over, measuring again, and the
+   * call sent again goes on a new connection.
+   */
+  closedUnder(agent: Agent): void {
+    if (agent !== this.#agent) return
+    this.#retire()
+    this.#roundTrip = undefined
   }
 
   /** Every connection dropped at once (after a wake, when the network may have dropped them all), and the measure. */
