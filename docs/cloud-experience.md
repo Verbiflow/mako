@@ -246,6 +246,14 @@ The host loads its HTTP client on the first cloud request, checkpoint transfer o
 that stays local needs no connection pool. A wake discards pooled connections so the next request
 cannot reuse a connection lost during sleep.
 
+A pooled connection is never reused past the moment its server closes it, as this end sees it. A server that says
+how long it keeps an idle connection (`Keep-Alive: timeout=`) counts from when it answered; this end hears the answer
+half a round trip later, and its next request arrives half a round trip after it's sent. So the pool takes the
+shortest round trip it has measured off the server's word, as well as undici's fixed two seconds, and on a path
+slower than the server's keep-alive it reuses nothing (`usage/cloud-pool.ts`). A server that says nothing keeps
+undici's four idle seconds. A read that went out on a kept connection and heard nothing before it closed goes once
+more on a new connection, as browsers do, and the pool measures again; a write is never sent twice.
+
 A gateway can answer heartbeats while one read waits for a wake that never answers. The host gives the read one
 minute across all attempts, including connection setup. At that point the socket forgets just that waiter. Other
 calls and subscriptions continue, and a late reply cannot answer a fresh read. If the reader closes its
