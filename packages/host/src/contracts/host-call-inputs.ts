@@ -4643,6 +4643,7 @@ const inputs = {
                 parent: z.string().optional(),
               })
             ),
+            account: z.string().optional(),
           })
           .optional(),
         nativeGroup: z.literal(true).optional(),
@@ -4992,6 +4993,7 @@ const inputs = {
                 parent: z.string().optional(),
               })
             ),
+            account: z.string().optional(),
           })
           .optional(),
       }),
