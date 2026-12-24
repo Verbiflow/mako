@@ -3,7 +3,7 @@ import { performance } from "node:perf_hooks"
 import { z } from "zod"
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { AGENT_TOOL_ROLES, type AgentToolRole } from "@mako/host/contracts/agent-tools"
-import { startConversationMcp, type MakoTools } from "@mako/host/tools/conversation-mcp"
+import { startConversationMcp, type MakoTools, type RegisteredFrom } from "@mako/host/tools/conversation-mcp"
 import { makoRegistrars } from "./lib/mako-tool-list.ts"
 
 /**
@@ -15,6 +15,9 @@ import { makoRegistrars } from "./lib/mako-tool-list.ts"
  * tool's work.
  *
  * `--simulators` adds the simulator tools, as a Mac that runs simulators for a project that allows them lists them.
+ *
+ * The host keeps each grant's server for what it's registered from (`RegisteredFrom`): the last run is that, and it fails past
+ * `CALL_BUDGET_MS` or `LIST_BUDGET_MS` of CPU a request.
  *
  *   npm run bench:mako-mcp [-- --role fin] [--calls 200] [--lists 50] [--simulators]
  */
@@ -40,6 +43,15 @@ const ping: MakoTools = (server, conversationId) => {
   })
 }
 
+/**
+ * The host's CPU a warm request to a role's whole server, kept for its inputs, may take on average, both ends of the
+ * loopback in this process: a call to a tool that answers at once, and a listing. Built each request they took 2.2–3.6
+ * and 10–14 ms; kept, 0.5–1 and 0.9–2 ms (2026-12-23, a busy laptop). CPU, not the round trip's wall time, which a busy
+ * machine moves by milliseconds: loose enough for one, tight enough that building per request fails.
+ */
+const CALL_BUDGET_MS = 1.5
+const LIST_BUDGET_MS = 3.5
+
 function percentile(sorted: readonly number[], share: number): string {
   return (sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * share))] ?? 0).toFixed(2)
 }
@@ -57,8 +69,8 @@ console.log(`\n${role}: registering each registrar's tools, mean of ${rounds} bu
 registrars.forEach((_, index) => console.log(`  ${REGISTRARS[index] ?? `registrar ${index}`}: ${(spent[index]! / rounds).toFixed(2)} ms`))
 console.log(`  all: ${(spent.reduce((sum, each) => sum + each, 0) / rounds).toFixed(2)} ms`)
 
-async function overHttp(label: string, tools: readonly MakoTools[]) {
-  const servers = await startConversationMcp({ authorizeAgent() {} }, async () => null, tools)
+async function overHttp(label: string, tools: readonly MakoTools[], registeredFrom?: RegisteredFrom) {
+  const servers = await startConversationMcp({ authorizeAgent() {} }, async () => null, tools, undefined, undefined, undefined, undefined, undefined, registeredFrom)
   try {
     const grant = servers.mint("binding", "conversation")
     if (!grant.makoUrl) throw new Error("No mako server")
@@ -85,9 +97,12 @@ async function overHttp(label: string, tools: readonly MakoTools[]) {
       const used = process.cpuUsage(cpu)
       ms.sort((a, b) => a - b)
       console.log(`  ${label} ${what}: p50 ${percentile(ms, 0.5)} ms, p95 ${percentile(ms, 0.95)} ms, ${((used.user + used.system) / count / 1000).toFixed(2)} ms of CPU, ${bytes} bytes`)
+      return (used.user + used.system) / count / 1000
     }
-    await time("tools/call", () => post("tools/call", { name: "bench_ping", arguments: {} }), calls)
-    await time("tools/list", () => post("tools/list", {}), lists)
+    return {
+      call: await time("tools/call", () => post("tools/call", { name: "bench_ping", arguments: {} }), calls),
+      list: await time("tools/list", () => post("tools/list", {}), lists),
+    }
   } finally {
     servers.close()
   }
@@ -95,4 +110,11 @@ async function overHttp(label: string, tools: readonly MakoTools[]) {
 
 console.log(`\n${role}: each request over the loopback listener (both ends in this process)`)
 await overHttp("one tool", [ping])
-await overHttp(`${role}'s server`, [...makoRegistrars(role, { simulators }), ping])
+await overHttp(`${role}'s server, built each request`, [...makoRegistrars(role, { simulators }), ping])
+// As the host serves it: registered once for what the grant's tools are registered from, its listing kept (`RegisteredFrom`).
+const kept = await overHttp(`${role}'s server, kept for its inputs`, [...makoRegistrars(role, { simulators }), ping], () => "bench")
+const over = [kept.call > CALL_BUDGET_MS && `tools/call took ${kept.call.toFixed(2)} ms of CPU, over ${CALL_BUDGET_MS} ms`, kept.list > LIST_BUDGET_MS && `tools/list took ${kept.list.toFixed(2)} ms of CPU, over ${LIST_BUDGET_MS} ms`].filter(Boolean)
+if (over.length) {
+  console.error(`\nOver budget: ${over.join("; ")}. Something a request does grew: a registrar ran per request, or the listing isn't kept.`)
+  process.exitCode = 1
+} else console.log(`\nWithin budget: tools/call under ${CALL_BUDGET_MS} ms of CPU, tools/list under ${LIST_BUDGET_MS} ms.`)
