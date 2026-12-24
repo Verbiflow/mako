@@ -20,7 +20,7 @@ import { LiveConversations } from "@mako/host/conversations/live-conversations"
 import { LiveHistoryReader } from "@mako/host/conversations/live-history-reader"
 import { LiveJournal } from "@mako/host/conversations/live-journal"
 import { SessionPublisher } from "@mako/host/conversations/session-report"
-import { inlinedBase, mergedBase } from "@mako/host/conversations/stream-merging"
+import { mergedBase, readInlinedBase } from "@mako/host/conversations/stream-merging"
 import { retainedPreview } from "@mako/host/conversations/tool-images"
 import { declareConversationMethods } from "@mako/host/conversations/index"
 import { HostMethods } from "@mako/host/transport/methods"
@@ -76,7 +76,8 @@ journal.close()
 
 const batches: LiveBatch[] = []
 // The owner's batches go out as its host sends them (`SessionPublisher`): through the gateway, which relays one line to
-// every watcher alike, a shared page's viewer among them, and over direct routes to the person's own devices.
+// every watcher alike, the person's devices and a shared page's viewer among them, and over direct routes to the
+// person's own devices.
 let publisher: SessionPublisher | undefined
 const owner = new LiveConversations({
   root, appPath: root, driver: () => undefined,
@@ -86,7 +87,7 @@ const owner = new LiveConversations({
   },
   history: async (at) => (at === path ? page() : null),
 })
-publisher = new SessionPublisher({ rows: () => [], now: () => 10_000, schedule: () => {}, filesInline: (conversation, base, most) => owner.inlinedBase(conversation, base, most) })
+publisher = new SessionPublisher({ rows: () => [], now: () => 10_000, schedule: () => {} })
 const gateway = createFakeGateway()
 const link = await gateway.connectRuntime()
 const runtimeId = `d-${randomUUID()}`
@@ -166,6 +167,7 @@ const read = (client: string) => withHostClient(client, async () => {
   return { page: found.attachmentsOmitted ? "left out" : shown(found.attachments?.[0]), opened: opened.type === "tool" ? shown(opened.attachments?.[0]) : undefined }
 })
 
+const share = "gateway:web:share-0123456789abcdef"
 try {
   const merged = (await owner.refreshedSnapshot(id))!
   assert.equal(merged.baseCoveredBlocks, covered, "the record covers the image's turn")
@@ -182,18 +184,20 @@ try {
 
   // A shared page's viewer reads no file here: it is shown the record's bytes, as before: its page leaves the image
   // out, and the row opens inline.
-  assert.deepEqual(await read("gateway:web:share-0123456789abcdef"), { page: "left out", opened: shown(inline) }, "a shared page's viewer reads the image inline")
+  assert.deepEqual(await read(share), { page: "left out", opened: shown(inline) }, "a shared page's viewer reads the image inline")
   console.log("PASS: a shared page's viewer is shown the record's inline copy")
 
-  // A shared page's viewer following the conversation live through the gateway: the batch that carried the merged page
-  // carries the record's bytes, which it draws without asking any device, as on main. A direct watcher, one of the
+  // Every watcher following the conversation live through the gateway hears one line: the person's other desktop or
+  // phone, which reads the file, and a shared page's viewer, which can't. The batch that carried the merged page says
+  // the history changed instead, and each reads it again with its own source (above). A direct watcher, one of the
   // person's devices, is carried the file.
   const followed = await followedPage()
-  const drawn = call(followed.base?.entries)?.attachments?.[0]
-  assert.ok(drawn?.source.kind === "inline", "a viewer following live is carried the image inline")
-  assert.deepEqual(Buffer.from(drawn.source.data, "base64"), bytes, "and draws the record's bytes")
+  assert.equal(followed.base, undefined, "the gateway's watchers aren't carried a page that suits only some of them")
+  assert.equal(followed.historyChanged, true, "and are told to read the history again")
+  assert.deepEqual(await read("gateway:web:phone"), { page: fromBatch, opened: fromBatch }, "the person's phone reads it again with the file")
+  assert.deepEqual(await read(share), { page: "left out", opened: shown(inline) }, "and a shared page's viewer with the record's bytes")
   assert.deepEqual(image(heard(directLines.findLast((line) => line.includes('"base"'))!).base?.entries), fromBatch, "a direct watcher is carried the file")
-  console.log("PASS: a shared page's viewer following live draws a covered image from the bytes its batch carries")
+  console.log("PASS: a gateway watcher reads a covered image again with its own source, and a direct watcher is carried the file")
 
   // Its whole snapshot, read through the host's own method, as the gateway calls it for a viewer, a machine or another
   // device: inline for those that read no file here, published or not, and the file for the person's devices.
@@ -201,12 +205,15 @@ try {
     presentHistory: (value) => value, breadcrumb() {}, declaring: async () => {}, work: unwatchedWork })
   // SAFETY: only `mako:live-snapshot` runs, against this owner.
   declareConversationMethods(methods, { conversations: { live: owner }, threads: {}, workspaces: {} } as never)
-  const snapshotOf = async (client: string) => {
-    const read = SnapshotEntriesSchema.parse(decodeRuntimeValue(await methods.invoke("mako:live-snapshot", [id], client)))
+  const snapshotOf = async (client: string, method = "mako:live-snapshot") => {
+    const read = SnapshotEntriesSchema.parse(decodeRuntimeValue(await methods.invoke(method, [id], client)))
     return image(read.base.entries)
   }
-  assert.deepEqual(await snapshotOf("gateway:web:share-0123456789abcdef"), shown(inline), "a viewer's whole snapshot holds the image inline")
+  assert.deepEqual(await snapshotOf(share), shown(inline), "a viewer's whole snapshot holds the image inline")
   assert.deepEqual(await snapshotOf("app"), fromBatch, "this computer's windows read the file")
+  // The whole history with its earlier pages read in, as an older reader asks for it.
+  assert.deepEqual(await snapshotOf(share, "mako:live-earlier"), shown(inline), "a viewer's earlier history holds the image inline")
+  assert.deepEqual(await snapshotOf("app", "mako:live-earlier"), fromBatch, "and this computer's windows' the file")
   console.log("PASS: a whole snapshot read through its method holds the image inline for a reader that reads no file here")
 
   // Only the block's own retained file is read, and only for the bytes its name says: a file that reads otherwise, or a
@@ -215,7 +222,7 @@ try {
   const held = readFileSync(retained.source.path)
   writeFileSync(retained.source.path, Buffer.alloc(held.length, 9))
   try {
-    assert.deepEqual(image(inlinedBase(merged.base!, (row) => merged.blocks[row], Infinity)!.entries), fromBatch, "a file that reads otherwise stays a reference")
+    assert.deepEqual(image((await readInlinedBase(merged.base!, (row) => merged.blocks[row])).entries), fromBatch, "a file that reads otherwise stays a reference")
   } finally {
     writeFileSync(retained.source.path, held)
   }
@@ -225,9 +232,8 @@ try {
   copyFileSync(retained.source.path, elsewhere)
   const moved = { ...merged.base!, entries: merged.base!.entries.map((entry) => entry.type === "tool" && entry.id === "call_img"
     ? { ...entry, attachments: entry.attachments!.map((attachment) => ({ ...attachment, source: { kind: "file" as const, path: elsewhere } })) } : entry) }
-  assert.equal(call(inlinedBase(moved, (row) => merged.blocks[row], Infinity)!.entries)?.attachments?.[0]?.source.kind, "file", "a file the block doesn't hold is never read")
-  assert.deepEqual(image(inlinedBase(merged.base!, (row) => merged.blocks[row], Infinity)!.entries), shown(inline), "the block's own file is")
-  assert.equal(inlinedBase(merged.base!, (row) => merged.blocks[row], 1_000), undefined, "images past what a line holds are read again instead")
+  assert.equal(call((await readInlinedBase(moved, (row) => merged.blocks[row])).entries)?.attachments?.[0]?.source.kind, "file", "a file the block doesn't hold is never read")
+  assert.deepEqual(image((await readInlinedBase(merged.base!, (row) => merged.blocks[row])).entries), shown(inline), "the block's own file is")
   console.log("PASS: a mismatched file or one the block doesn't hold fails closed")
 
   // A journal moved or restored without its retained files: the record's inline copy stays, here and for every reader.
@@ -250,7 +256,6 @@ try {
     ? { ...entry, attachments: [{ ...inline, source: { kind: "inline" as const, data: other } }] } : entry) })
   assert.equal(await hashed(() => assert.equal(call(mergedBase(changed(), blocks, covered, 0).base.entries)?.attachments?.[0]?.source.kind, "inline")), 1,
     "a copy that differs where the record held it is hashed again, and keeps its bytes")
-  const share = "gateway:web:share-0123456789abcdef"
   await read(share)
   assert.equal(await hashed(async () => assert.deepEqual(await read(share), { page: "left out", opened: shown(inline) })), 0,
     "a shared page's viewer reading the image again is given the file's bytes without their hash taken again")
@@ -271,7 +276,7 @@ try {
   const block = base.entries.find((entry) => entry.id === "call_img")?.block
   assert.equal(block, 1, "the merge stamps the call with its live block")
   assert.deepEqual(await opened("gateway:desktop:other-device"), { block, liveId: "ses_1:call_img", image: fromBatch }, "a reread row keeps its file and its name")
-  assert.deepEqual(await opened("gateway:web:share-0123456789abcdef"), { block, liveId: "ses_1:call_img", image: shown(inline) }, "and opens inline for a shared page's viewer")
+  assert.deepEqual(await opened(share), { block, liveId: "ses_1:call_img", image: shown(inline) }, "and opens inline for a shared page's viewer")
   console.log("PASS: a row read again from the record opens with the page's source and keeps the place it merged with")
 
   // A watcher that drew the image from a batch, and never paged it, loads it: the merge says which row holds it.

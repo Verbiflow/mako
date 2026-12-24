@@ -74,7 +74,6 @@ import { bareCommand } from "@mako/sessions/tool-identity"
 import { questionWaiting, requestWaiting, type Waiting } from "@mako/protocol/attention"
 import { askedWaiting } from "../contracts/agent-asks.js"
 import type { SessionSettings } from "@mako/sessions/settings"
-import type { ThreadPage } from "@mako/sessions"
 import { resumes, type ModelTraceCapability, type VerifiedSignIn } from "../harnesses/index.js"
 import { LiveAccounts } from "./live-accounts.js"
 import { LiveCompactions } from "./live-compactions.js"
@@ -82,7 +81,7 @@ import { LiveActions, type SteerInput, type SteerSender } from "./live-actions.j
 import { LiveApprovals } from "./live-approvals.js"
 import { LiveAsks } from "./live-asks.js"
 import { toolImageMime } from "./tool-images.js"
-import { inlinedBase, retainedRow } from "./stream-merging.js"
+import { retainedRow } from "./stream-merging.js"
 import { LiveAssets, promptFingerprint } from "./live-assets.js"
 import { namedUuid } from "./cloud-moves.js"
 import { LiveAutoContinue } from "./live-auto-continue.js"
@@ -1026,15 +1025,6 @@ export class LiveConversations {
   /** Only recorded work moves a conversation. A revision can change for a suggestion or a restored roster. */
   lastMoved(id: string): number | undefined {
     return this.records.lastMoved(id)
-  }
-
-  /**
-   * `base`, the page a batch of `id` carries, as a reader that reads no file here is shown it (`inlinedBase`): undefined
-   * where the conversation holds another page by now, or its images come to more than `most` bytes.
-   */
-  inlinedBase(id: string, base: ThreadPage, most: number): ThreadPage | undefined {
-    const snapshot = this.records.get(id)?.snapshot
-    return snapshot?.base === base ? inlinedBase(base, (row) => snapshot.blocks[row], most) : undefined
   }
 
   snapshot(id: string): LiveSnapshot | null {

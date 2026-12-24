@@ -237,8 +237,6 @@ export function openSessions({ methods, views, records, unknown, streams, catalo
   }
   const sessions = new SessionPublisher({
     ...deviceInventory && { publication, enrollment, behind: row => late.cloudConversations?.listingBehind(row), held: () => late.cloudConversations?.listedHere() },
-    // The gateway relays a batch to every watcher alike, a shared page's viewer among them: its page carries images inline.
-    filesInline: (id, base, most) => late.conversations?.live.inlinedBase(id, base, most),
     appsFollowing: () => late.movers?.sampler?.remoteConversations(),
     appPosition: () => viewHints.position("apps"),
     ...shell.machinePassing && { threadPassing: shell.machinePassing },

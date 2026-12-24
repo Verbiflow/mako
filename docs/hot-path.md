@@ -48,7 +48,10 @@ whose page differs reads the conversation again. A reader of form 3 or less,
 and the gateway's link, hear the page whole, as before. An image a tool viewed is
 in the page as the file its stream retained, not the record's inline copy
 (`mergedBaseSteps`): the page carries no base64 of it, and a batch, a read and
-this computer's windows all hold the same source for it. A page that can't go
+this computer's windows all hold the same source for it. The gateway's link
+hears such a page as the notice that the history changed: it relays one line
+to the person's devices and to a shared page's viewer alike, and only the
+first read the file (`docs/peer-reading.md`). A page that can't go
 whole (its entries paged, as a long conversation's are once a sweep passes, or
 more than 512 of them) goes to those readers as the notice that the history
 changed (`historyChanged`); a reader of form 4 hears what changed of it in the

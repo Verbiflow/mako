@@ -826,11 +826,13 @@ A caller through the gateway that is none of the person's devices (a shared page
 reads no file here, so its pages and whole snapshots carry the record's bytes back inline, read from
 the journal's file and checked against its hash (`inlinedPreview`). Only the file the merged live
 block holds is read; one that reads otherwise stays a reference. A whole snapshot, published or not,
-reads its files one at a time off the loop (`readInlinedBase`). The gateway relays a batch's line
-to every watcher of the conversation alike, so the page a batch carries there holds the record's
-bytes too (`SessionPublisher`, `inlinedBase`); one whose images come to more than a line holds says
-to read the conversation again, page by page. Direct routes carry the file: their watchers are the
-person's own devices.
+reads its files one at a time off the loop (`readInlinedBase`), and so does the whole earlier history
+(`mako:live-earlier`). The gateway relays a batch's line to every watcher of the conversation alike: the
+person's other devices, which read the file, and a shared page's viewer or a machine, which can't. No
+one copy of a page that holds such an image suits both, so the gateway's line says the history changed
+instead (`SessionPublisher`, `holdsRetainedImage`), and each watcher reads the page again with the
+source its kind reads. That costs those watchers a page read for each batch whose page holds a
+covered image. Direct routes carry the file: their watchers are the person's own devices.
 
 For older journals the owner remembers up to 512 block positions from the pages it served.
 Each read checks the current row again. Without a position it checks only the last 80 blocks,
