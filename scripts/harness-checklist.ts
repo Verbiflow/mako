@@ -185,7 +185,7 @@ export const BUILD_STEPS: readonly Step[] = [
   },
   {
     title: "Session flows",
-    what: "`npm run test:session-flows -- <harness>` passes every flow its declarations call for on the real CLI (a declared capability runs its flow), and `--record` then `--continue` passes.",
+    what: "`MAKO_REAL_MODELS=1 npm run test:session-flows -- <harness>`, run by the person (it signs in as them; agents never set it, `docs/development.md`), passes every flow its declarations call for on the real CLI (a declared capability runs its flow), and `--record` then `--continue` passes.",
     enforcedBy: "`test:session-flows`, `test:seventh-harness`",
   },
   {
