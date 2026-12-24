@@ -215,6 +215,23 @@ try {
     Object.assign(process.env, saved)
   }
 
+  // Given a home of its own, a packaged app takes none of this shell's keys: its host would sign in with them (Cursor's
+  // as the default Cursor account, Gemini's as Antigravity's).
+  const keys = { CURSOR_API_KEY: "the-shell's-cursor-key", GEMINI_API_KEY: "the-shell's-gemini-key" }
+  // npm's global prefix, as a shell under nvm holds it, is outside the app's home, which it refuses for its own reason.
+  const before = { CURSOR_API_KEY: process.env["CURSOR_API_KEY"], GEMINI_API_KEY: process.env["GEMINI_API_KEY"], npm_config_prefix: process.env["npm_config_prefix"] }
+  Object.assign(process.env, keys)
+  delete process.env["npm_config_prefix"]
+  try {
+    const own = new PackagedApp({ executable: "/usr/bin/false", root: join(root, "own"), workspace: root, env: { HOME: join(root, "own", "home") } }).environment()
+    for (const name of Object.keys(keys)) assert.equal(own[name], undefined, `a packaged app with a home of its own takes no ${name} from this shell`)
+  } finally {
+    for (const [name, value] of Object.entries(before)) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+  }
+
   // Every script that starts a harness session runs it in a scratch or sealed home, and none drives this Mac's own Mako.
   const files = [...readdirSync(scripts), ...readdirSync(join(scripts, "lib")).map((name) => join("lib", name)), ...readdirSync(join(scripts, "linux-host")).map((name) => join("linux-host", name))]
     .filter((name) => /\.(ts|mjs)$/.test(name) && name !== "test-scratch-home.ts")
