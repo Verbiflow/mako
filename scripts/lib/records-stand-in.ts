@@ -1,4 +1,4 @@
-import { createServer, type IncomingMessage, type Server } from "node:http"
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http"
 import { performance } from "node:perf_hooks"
 import { zstdDecompressSync } from "node:zlib"
 import { z } from "zod"
@@ -22,26 +22,31 @@ export class RecordsStandIn {
   readonly harnesses = new Map<string, string>()
   /** Versions sent again that the stand-in already held: an upload taken twice. */
   duplicates = 0
+  /** Chunks carried up that the stand-in already held, and their bytes as sent: an upload's bytes that bought nothing. */
+  readonly resent = { chunks: 0, bytes: 0 }
   server: Server | undefined
 
   /** `port` 0 listens on any free port; `gatewayMs` holds each upload's answer that long, as a busy account does. */
   constructor(private port: number, private readonly gatewayMs = 0) {}
 
   async start(): Promise<void> {
-    this.server = createServer((request, response) => {
-      void this.#answer(request).then(
-        ({ status, body }) => {
-          response.writeHead(status, { "content-type": "application/json" })
-          response.end(JSON.stringify(body))
-        },
-        (error: Error) => {
-          response.writeHead(500, { "content-type": "application/json" })
-          response.end(JSON.stringify({ title: error.message }))
-        }
-      )
-    })
+    this.server = createServer((request, response) => this.serve(request, response))
     await new Promise<void>((done) => this.server?.listen(this.port, "127.0.0.1", done))
     this.port = z.object({ port: z.number() }).parse(this.server.address()).port
+  }
+
+  /** Answers one request to a records route (`…/originals/…` or `…/records/…`), for a server of its own or a fake cloud's. */
+  serve(request: IncomingMessage, response: ServerResponse): void {
+    void this.#answer(request).then(
+      ({ status, body }) => {
+        response.writeHead(status, { "content-type": "application/json" })
+        response.end(JSON.stringify(body))
+      },
+      (error: Error) => {
+        response.writeHead(500, { "content-type": "application/json" })
+        response.end(JSON.stringify({ title: error.message }))
+      }
+    )
   }
 
   /** The links a daemon is given (`syncOriginals`, `syncCopies`) for this stand-in, as device `device`. */
@@ -100,7 +105,11 @@ export class RecordsStandIn {
   }
 
   #keep(chunk: { hash: string; codec: number; body: Uint8Array }): void {
-    if (this.chunks.has(chunk.hash)) return
+    if (this.chunks.has(chunk.hash)) {
+      this.resent.chunks += 1
+      this.resent.bytes += chunk.body.length
+      return
+    }
     const plain = chunk.codec === 1 ? zstdDecompressSync(chunk.body) : Buffer.from(chunk.body)
     this.chunks.set(chunk.hash, [...plain.toString("latin1").matchAll(/mk(\d+)x/g)].map((match) => Number(match[1])))
   }

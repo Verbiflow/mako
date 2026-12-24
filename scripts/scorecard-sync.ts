@@ -52,12 +52,15 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * stalls with the cloud's; `--cloud-delay <ms>` puts the cloud that far off each way, as a real gateway is, since a
  * direct route is taken only where it beats the cloud. The report also says what the watcher was sent through the
  * cloud, how much of it was a batch's whole history page, its host's calls through the cloud, and its desk's rereads.
+ * The cloud's records routes keep what each device pushes, as the account's do, and the report says what each form's
+ * pushes sent and what they carried that it held already (`records`); `--records-absent` answers them 404, as the
+ * stand-in did before it kept any, where every push fails and goes again.
  *
  * Before it measures anything the owner's first turn must reach the stand-in model, or the run stops: a harness that
  * found a real sign-in would answer it instead.
  *
  *   npm run scorecard:sync -- --remote <ssh host> --remote-dir <checkout there> [--owner local|remote] [--out <file>]
- *     [--direct --cloud-delay 30] [--rounds 3] [--only text,image] [--codex <folder with codex>]
+ *     [--direct --cloud-delay 30] [--rounds 3] [--only text,image] [--codex <folder with codex>] [--records-absent]
  *   npm run scorecard:sync -- --owner local   both devices on this computer, to check the scorecard itself
  */
 const { values } = parseArgs({
@@ -80,6 +83,7 @@ const { values } = parseArgs({
     direct: { type: "boolean", default: false },
     /** Milliseconds each way the cloud is from both devices: a real gateway is tens off, which a direct route beats. */
     "cloud-delay": { type: "string", default: "0" },
+    "records-absent": { type: "boolean", default: false },
   },
 })
 
@@ -668,7 +672,7 @@ async function align(it: Peer): Promise<void> {
 }
 
 async function driver(): Promise<void> {
-  const cloud = await fakeCloud()
+  const cloud = await fakeCloud({ records: !values["records-absent"] })
   const cloudPort = Number(new URL(cloud.url).port)
   await cloud.account()
   const tsx = join(process.cwd(), "node_modules", ".bin", "tsx")
@@ -750,7 +754,7 @@ async function driver(): Promise<void> {
   const conversation = randomUUID()
   const approvals = randomUUID()
   const kinds = z.array(z.enum(KINDS)).parse(values.only?.split(",") ?? KINDS)
-  const head = { at: new Date().toISOString(), owner: owner.platform, watcher: watcher.platform, route: values.direct ? "direct" : "cloud", cloudDelayMs: Number(values["cloud-delay"]), clockBound: Math.max(owner.bound, watcher.bound) }
+  const head = { at: new Date().toISOString(), owner: owner.platform, watcher: watcher.platform, route: values.direct ? "direct" : "cloud", records: values["records-absent"] ? "absent" : "kept", cloudDelayMs: Number(values["cloud-delay"]), clockBound: Math.max(owner.bound, watcher.bound) }
 
   const idle = async (it: Peer, id: string, ms = 120_000) => {
     for (const deadline = Date.now() + ms; Date.now() < deadline; await sleep(100)) {
@@ -906,6 +910,7 @@ async function driver(): Promise<void> {
     baseFrames: deliveredAfter.baseFrames - deliveredBefore.baseFrames, baseBytes: deliveredAfter.baseBytes - deliveredBefore.baseBytes,
     replies: since(deliveredBefore.replies, deliveredAfter.replies),
     uploaded: since(deliveredBefore.uploaded, deliveredAfter.uploaded),
+    records: since(deliveredBefore.records, deliveredAfter.records),
   } satisfies Delivered
   const steadyBytes = { ownerUp: ownerLink.bytes.up - bytesBefore.owner.up, watcherDown: watcherLink.bytes.down - bytesBefore.watcher.down, ...(directLink && { directDown: directLink.bytes.down - (bytesBefore.direct.down ?? 0) }), delivered }
   for (const disturbance of ["cut", "stall", "owner-stall"] as const) for (const kind of kinds) await item(kind, 0, disturbance)
@@ -955,7 +960,7 @@ async function driver(): Promise<void> {
     samples: samples.map(({ ownerAt: _o, watcherAt: _w, ...rest }) => rest).filter((sample) => sample.diff || sample.error || sample.complete === false || sample.image),
     table,
   }
-  process.stdout.write(`${table}\n\nsteady: owner sent ${steadyBytes.ownerUp} B, watcher took ${steadyBytes.watcherDown} B; its subscriptions ${delivered.frames} frames, ${delivered.bytes} B, of them ${delivered.baseFrames} carried a history page (${delivered.baseBytes} characters); replies ${JSON.stringify(delivered.replies)}; runtimes uploaded ${JSON.stringify(delivered.uploaded)}\n`)
+  process.stdout.write(`${table}\n\nsteady: owner sent ${steadyBytes.ownerUp} B, watcher took ${steadyBytes.watcherDown} B; its subscriptions ${delivered.frames} frames, ${delivered.bytes} B, of them ${delivered.baseFrames} carried a history page (${delivered.baseBytes} characters); replies ${JSON.stringify(delivered.replies)}; runtimes uploaded ${JSON.stringify(delivered.uploaded)}; records taken ${JSON.stringify(delivered.records)}\n`)
   if (values.out) writeFileSync(values.out, JSON.stringify(report, null, 2))
   await Promise.allSettled([owner.ask("stop"), watcher.ask("stop")])
   await sleep(2_000)

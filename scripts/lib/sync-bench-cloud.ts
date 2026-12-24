@@ -27,6 +27,7 @@ import { mayReplace, sameListed, type ListedSession, type SessionListings } from
 import type { JsonValue } from "@mako/host/contracts/json"
 import { WakeFactsSchema, type WakeFacts } from "@mako/protocol/wake"
 import type { WebConnection } from "../../src/web-client/gateway.ts"
+import { RecordsStandIn } from "./records-stand-in.ts"
 
 /**
  * The cloud `npm run bench:sync-latency` runs its devices against: the protocol's fake gateway served over HTTP and
@@ -83,6 +84,11 @@ export interface Delivered {
   replies: Record<string, { n: number; bytes: number }>
   /** What runtimes sent up their links, by frame type, and for an event, its type: how many and their bytes. */
   uploaded: Record<string, { n: number; bytes: number }>
+  /**
+   * What the account's records routes took (`RecordsStandIn`): each form's bundles taken and the bytes sent to it
+   * (`originals`, `copies`), and the chunks carried up that it already held (`resent`), whose bytes bought nothing.
+   */
+  records: Record<string, { n: number; bytes: number }>
 }
 
 /** A runtime's frame, as far as its kind: its type, and an event's own type. */
@@ -210,9 +216,10 @@ const TOKEN_SECONDS = 300
  * its conversations, and a cloud Thread's stream. The account's list is kept as a gateway keeps it: each runtime's
  * `sessions` report replaces the rows it may (`mayReplace`), and a row that changes as a list shows it (`sameListed`) is
  * said on the account's stream at once. It decides no presence, so a quiet device is never said; with `links`, each
- * device's `link` on the list says whether its runtime is linked now, as the account's does.
+ * device's `link` on the list says whether its runtime is linked now, as the account's does. Each device's records
+ * routes keep what they take, as the account's do (`RecordsStandIn`); with `records: false` they answer 404.
  */
-export async function fakeCloud(options: { links?: boolean } = {}): Promise<FakeBenchCloud> {
+export async function fakeCloud(options: { links?: boolean; records?: boolean } = {}): Promise<FakeBenchCloud> {
   const gateway = createFakeGateway({ renew: () => Math.floor(Date.now() / 1000) + TOKEN_SECONDS })
   const account = { id: randomUUID(), name: "Sync Bench", email: "sync-bench@example.com", image: null, entitlements: ["cloud"] }
   const devices = new Map<string, Device>()
@@ -223,7 +230,10 @@ export async function fakeCloud(options: { links?: boolean } = {}): Promise<Fake
   const sockets = new Set<ServerSocket>()
   const threadWatch = new Set<string>()
   const counted: AccountReports = { frames: 0, rows: 0, gone: 0, bytes: 0 }
-  const delivered: Delivered = { frames: 0, bytes: 0, baseFrames: 0, baseBytes: 0, replies: {}, uploaded: {} }
+  const delivered: Omit<Delivered, "records"> = { frames: 0, bytes: 0, baseFrames: 0, baseBytes: 0, replies: {}, uploaded: {} }
+  // Each device's records as the account keeps them: a push it takes is held, so the next sends only what's new.
+  // Without them every records route answers 404, as this cloud did before it kept any.
+  const records = options.records === false ? undefined : new RecordsStandIn(0)
   // Each device's runtime links open now, and when its last one opened or closed: its `link` on the list.
   const linked = new Map<string, { open: number; at: string }>()
   const wakeSaid = new Map<string, WakeFacts>()
@@ -353,6 +363,8 @@ export async function fakeCloud(options: { links?: boolean } = {}): Promise<Fake
       devices.delete(caller.id)
       return send(204)
     }
+    const own = `/v1/devices/${caller.id}`
+    if (records && (url.pathname.startsWith(`${own}/originals/`) || url.pathname.startsWith(`${own}/records/`))) return records.serve(request, response)
     send(404, { title: "Not found" })
   })
 
@@ -484,7 +496,14 @@ export async function fakeCloud(options: { links?: boolean } = {}): Promise<Fake
     name: "fake",
     local: true,
     reported: () => ({ ...counted }),
-    delivered: () => ({ ...delivered, replies: structuredClone(delivered.replies), uploaded: structuredClone(delivered.uploaded) }),
+    delivered: () => ({
+      ...delivered, replies: structuredClone(delivered.replies), uploaded: structuredClone(delivered.uploaded),
+      records: Object.fromEntries(records ? [
+        ["originals", { n: records.pushes.originals, bytes: records.sent.originals }],
+        ["copies", { n: records.pushes.copies, bytes: records.sent.copies }],
+        ["resent", { n: records.resent.chunks, bytes: records.resent.bytes }],
+      ] : []),
+    }),
     wakeSaid: (id) => wakeSaid.get(id),
     pinWake: (id, facts) => void wakePinned.set(id, facts),
     linkOf: (id) => {
