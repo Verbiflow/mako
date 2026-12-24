@@ -1571,7 +1571,11 @@ shows it, whether what it draws is what the owner draws (an image by its
 bytes, a long output once its row opens), how long after the owner it shows
 (p50 and p90), and whether it survives a cut link, a sleeping watcher and a
 sleeping owner. It also counts what the watcher was sent, how much of that
-was a whole history page, and its desk's rereads. `--direct` measures over a
+was a whole history page, and its desk's rereads. The watcher opens the
+owner's conversations as from its rail, each once its desk lists it, and the
+report says how long after the owner created it that was: what a person
+waits before the row is there to click. A conversation whose read then
+failed is shown as not opened. `--direct` measures over a
 direct route, with `--cloud-delay` putting the cloud as far off as a real
 one. It stops before measuring unless the owner's first turn reached the
 stand-in model, so a harness that found a real sign-in never answers it.

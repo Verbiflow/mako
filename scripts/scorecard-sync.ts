@@ -18,6 +18,7 @@ import { invokeRuntime, invokeRuntimeEncoded, runtimeFile, runtimeInfo, subscrib
 import { hostCommand, runtimeLocation } from "@mako/host/transport/service"
 import { WINDOW_LIVE_FORM } from "@mako/protocol/live-form"
 import { assertOwnHarnessStores } from "./lib/proof-host.ts"
+import { listingTimes, railOpen } from "./lib/scorecard-rail-open.ts"
 import { fakeCloud, type Delivered } from "./lib/sync-bench-cloud.ts"
 import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
 
@@ -52,6 +53,10 @@ import { scriptedModel, type ScriptedReply } from "./scripted-model.ts"
  * stalls with the cloud's; `--cloud-delay <ms>` puts the cloud that far off each way, as a real gateway is, since a
  * direct route is taken only where it beats the cloud. The report also says what the watcher was sent through the
  * cloud, how much of it was a batch's whole history page, its host's calls through the cloud, and its desk's rereads.
+ *
+ * The watcher opens the owner's conversations as from its rail: each once its desk lists it, which on a slow link is
+ * seconds after the owner created it. The report says how long that took (`opens`), a wait a person has before the row
+ * is there to click, and a conversation whose read then failed shows as not opened rather than as drawing nothing.
  *
  * Before it measures anything the owner's first turn must reach the stand-in model, or the run stops: a harness that
  * found a real sign-in would answer it instead.
@@ -97,6 +102,7 @@ type Kind = (typeof KINDS)[number]
 // Each schema is made once here: one made in a function is made and compiled again on every call.
 const TextSchema = z.string()
 const CountSchema = z.number()
+const RailOpenedSchema = z.object({ listedAt: z.number(), opened: z.boolean() })
 const MaybeCountSchema = z.number().optional()
 const FlagSchema = z.boolean()
 const JsonSchema = z.json()
@@ -229,6 +235,7 @@ async function device(): Promise<void> {
   const rereads: Array<{ at: number; why: string; bytes: number }> = []
   let state: typeof import("../src/state/live-recovery.ts") | undefined
   let acp: typeof import("../src/state/acp-state.ts") | undefined
+  let listings: ReturnType<typeof listingTimes> | undefined
   let projection: typeof import("../src/state/live-projection.ts") | undefined
 
   /** What the desk draws of `conversation`, as text: its transcript, its plan and files, the approval it asks and its Fins. */
@@ -355,6 +362,7 @@ async function device(): Promise<void> {
       Object.defineProperty(globalThis, "window", { configurable: true, value: { mako: bridge } })
       state = await import("../src/state/live-recovery.ts")
       acp = await import("../src/state/acp-state.ts")
+      listings = listingTimes(acp.acpStore, now)
       projection = await import("../src/state/live-projection.ts")
       const desk = state
       subscribeRuntime(socket, client, (packet) => {
@@ -379,39 +387,28 @@ async function device(): Promise<void> {
       return true
     },
     /**
-     * Opens a conversation in the desk, as a window opening its Thread does, and keeps its focus lease. With `rail`, as
-     * from its rail: once the desk lists it, which for another device's conversation on a slow link is seconds after its
-     * owner did (its report reaches the cloud, then the account's word reaches here). Opened before that, the read goes
-     * to this host, which has no such conversation, and a desk reads one again as it's listed only while it's the one
-     * on screen: a conversation opened before another never was read through the cloud, nor followed, nor watched.
+     * Opens a conversation in the desk, as a window opening its Thread does, and keeps its focus lease; says whether
+     * its read succeeded. With `rail`, as from its rail (`railOpen`): once the desk lists it, which for another
+     * device's conversation on a slow link is seconds after its owner created it, with when that was.
      */
     open: async (args) => {
       const conversation = TextSchema.parse(args.conversation)
       followed.add(conversation)
-      if (!state || !acp) throw new Error("no desk")
+      if (!state || !acp || !listings) throw new Error("no desk")
+      const desk = state
       const store = acp.acpStore
-      if (args.rail === true && !store.get().conversations[conversation]) {
-        await new Promise<void>((resolve, reject) => {
-          let timer: NodeJS.Timeout | undefined
-          const stop = store.subscribe(() => {
-            if (!store.get().conversations[conversation]) return
-            clearTimeout(timer)
-            stop()
-            resolve()
-          })
-          timer = setTimeout(() => {
-            stop()
-            reject(new Error(`the desk never listed ${conversation}`))
-          }, 60_000)
-        })
+      const show = async (id: string) => {
+        store.set({ activeKey: id })
+        const opened = await desk.hydrateLive(id, false, false, true, "open")
+        const lease = () => void call("mako:thread-watched", [id, true]).catch(() => undefined)
+        lease()
+        setInterval(lease, 20_000).unref()
+        scan()
+        return opened
       }
-      store.set({ activeKey: conversation })
-      const opened = await state.hydrateLive(conversation, false, false, true, "open")
-      const lease = () => void call("mako:thread-watched", [conversation, true]).catch(() => undefined)
-      lease()
-      setInterval(lease, 20_000).unref()
-      scan()
-      return opened
+      if (args.rail !== true) return show(conversation)
+      const { listedAt, opened } = await railOpen(store, listings, conversation, show)
+      return { listedAt, opened }
     },
     /** What the desk draws of each item family now, for comparing two devices' desks. */
     items: async (args) => {
@@ -811,6 +808,8 @@ async function driver(): Promise<void> {
     throw new Error(`${it.name}: ${id} never settled`)
   }
   await owner.ask("call", { channel: "mako:live-start", args: ["codex", ownerHost.api, { conversationId: conversation, modeId: "access:full", title: "Scorecard", initialRequest: { id: randomUUID(), text: "CARD-text-0 hello", attachments: [] } }] })
+  // When the owner created each, by the driver's clock: how long the watcher's desk took to list it is a person's wait.
+  const created = new Map([[conversation, now()]])
   await owner.ask("open", { conversation })
   // The owner's turn must reach the stand-in model: a harness that found a real sign-in stops the scorecard here.
   let heard = false
@@ -823,21 +822,20 @@ async function driver(): Promise<void> {
     throw new Error(`the owner's first turn (${firstTurn}, ${requests} bytes of requests) never reached the stand-in model: its harness may have used a real sign-in; stopping`)
   }
   await owner.ask("call", { channel: "mako:live-start", args: ["codex", ownerHost.api, { conversationId: approvals, modeId: "access:ask", title: "Scorecard approvals", initialRequest: { id: randomUUID(), text: "CARD-text-0 hello", attachments: [] } }] })
+  created.set(approvals, now())
   await owner.ask("open", { conversation: approvals })
   await idle(owner, approvals)
   progress(`tools offered: ${JSON.stringify(await owner.ask("tools"))}`)
   if (process.env.SCORECARD_PROMPTS) await owner.ask("dumpPrompt", { path: process.env.SCORECARD_PROMPTS })
-  // The watcher opens both, as a desk opening them from its rail.
-  for (const id of [conversation, approvals])
-    for (let attempt = 0; ; attempt++) {
-      try {
-        await watcher.ask("open", { conversation: id, rail: true })
-        break
-      } catch (error) {
-        if (attempt > 40) throw error
-        await sleep(500)
-      }
-    }
+  // The watcher opens both, as a desk opening them from its rail: each once it's listed, waited for once. One whose
+  // read then fails is said as not opened, so what it then didn't draw isn't taken for drawn nothing.
+  const opens = { main: { listedMs: NaN, opened: false }, approvals: { listedMs: NaN, opened: false } }
+  for (const [name, id] of [["main", conversation], ["approvals", approvals]] as const) {
+    const { listedAt, opened } = RailOpenedSchema.parse(await watcher.ask("open", { conversation: id, rail: true }))
+    opens[name] = { listedMs: Math.round(listedAt - watcher.offset - (created.get(id) ?? NaN)), opened }
+    progress(`the watcher's desk listed ${name} ${opens[name].listedMs} ms after its owner created it${opened ? "" : "; its read then failed, so it isn't open"}`)
+  }
+  const notOpened = (kind: Kind) => !opens[kind === "approval" ? "approvals" : "main"].opened
   await sleep(2_000)
 
   type Drawn = { kind?: string; sha256?: string; size?: number; error?: string }
@@ -979,7 +977,7 @@ async function driver(): Promise<void> {
     }
     return {
       kind,
-      shown: `${drawn}/${total}`,
+      shown: notOpened(kind) ? `not opened (${drawn}/${total})` : `${drawn}/${total}`,
       complete: steady.every((sample) => sample.complete === true) ? "yes" : steady.some((sample) => sample.complete === false) ? "no" : "unknown",
       p50: pct(lags, 50),
       p90: pct(lags, 90),
@@ -992,10 +990,12 @@ async function driver(): Promise<void> {
     }
   })
   const table = ["| kind | shown | complete | p50 ms | p90 ms | link cut | watcher asleep | owner asleep |", "|---|---|---|---|---|---|---|---|",
-    ...card.map((row) => `| ${row.kind} | ${row.shown} | ${row.complete} | ${row.p50 ?? "-"} | ${row.p90 ?? "-"} | ${row.cut ?? "-"} | ${row.stall ?? "-"} | ${row.ownerStall ?? "-"} |`)].join("\n")
+    ...card.map((row) => `| ${row.kind} | ${row.shown} | ${row.complete} | ${row.p50 ?? "-"} | ${row.p90 ?? "-"} | ${row.cut ?? "-"} | ${row.stall ?? "-"} | ${row.ownerStall ?? "-"} |`),
+    "", `listed by the watcher's desk after its owner created it: main ${opens.main.listedMs} ms, approvals ${opens.approvals.listedMs} ms`].join("\n")
   const report = {
     ...head,
     card,
+    opens,
     steadyBytes,
     // What the owner's direct listener carried: none of the watcher's calls or updates means it went through the cloud.
     ...(values.direct && { direct: { port: directPort, carried: directLink?.bytes, reading: await owner.ask("call", { channel: "mako:direct-routes-reading", args: [] }) } }),
