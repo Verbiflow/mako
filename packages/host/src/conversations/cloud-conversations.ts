@@ -495,6 +495,9 @@ function peerRead(channel: string): boolean {
   return channel === "mako:live-read" || channel === "mako:live-snapshot" || channel === "mako:read-live-file"
 }
 
+/** A read of another device's conversation whose listing couldn't be read again after it missed something. */
+const UNREPAIRED = "This computer couldn't read the account's Threads again after it missed an update, so it can't confirm this Session yet. Open it again once it's connected."
+
 /** The calls whose answer is a file its owner read, with the URLs it signed. */
 const FILE_READS: ReadonlySet<string> = new Set(["mako:read-live-file", "mako:read-file"])
 
@@ -1922,12 +1925,29 @@ export class CloudConversations {
     }
   }
 
+  /**
+   * A read of another device's conversation while the listing is read again after it missed something (a repair).
+   * The repair is the listing catching up, not the Session changing, so the read waits for the list read under way and
+   * is judged by what it left: a Session the repaired listing no longer has is refused as changed, and one it couldn't
+   * repair (the list read failed, or answered from before what it missed) is refused saying so. Whatever placement the
+   * repaired listing names is the one a read asked during it goes to; an answer already given is checked against the
+   * reading it was asked of by its caller.
+   */
+  async #afterRepair(reading: DesktopPeerReading, id: string): Promise<void> {
+    if (!reading.repairing) return
+    const held = reading.current(id)
+    while (reading.repairing && this.#listing) await this.#listing.catch(() => undefined)
+    if (!held) return
+    if (reading.repairing) throw new Error(UNREPAIRED)
+    if (!reading.current(id)) throw new Error("This Session has changed. Open it again from its Thread.")
+  }
+
   /** A call for a conversation whose device is off: answered from its copy in the account, as every client answers it (`CopyHistory`). */
   async #offCall(entry: Entry, channel: string, args: unknown[], interrupted?: Error): Promise<EncodedValue> {
     if (entry.runtime && !entry.readerClosed && (channel === "mako:live-read" || channel === "mako:live-snapshot")) this.#peers.get(entry.runtime)?.off?.readers.add(entry)
     const key = entry.finOf ? this.finKey(entry.conversationId) : undefined
     if (entry.finOf && !key) throw new Error("This Fin’s Session has changed. Open it again from its Thread.")
-    if (channel === "mako:read-live-file") await this.#reading?.repaired()
+    if (peerRead(channel) && this.#reading) await this.#afterRepair(this.#reading, entry.conversationId)
     const row = this.#reading?.current(entry.conversationId)
     const valid = () => !this.#closed && this.#entries.get(entry.conversationId) === entry && (!key || this.finAuthorized(key)) &&
       (!this.#reading || !!entry.runtime && this.#reading.member(entry.runtime.slice(2))) &&
@@ -3519,9 +3539,8 @@ export class CloudConversations {
     const ask = async (pending?: Map<string, Promise<EncodedValue>>) => {
       const { conversationId, runtime, threadId } = entry
       const reading = runtime && peerRead(channel) ? this.#reading : undefined
-      // A file asked for while the listing is repaired is judged by the repaired listing, not refused as it catches up.
+      if (reading) await this.#afterRepair(reading, conversationId)
       const file = channel === "mako:read-live-file"
-      if (file) await reading?.repaired()
       const path = peer?.path
       const off = peer?.off
       const row = reading?.current(conversationId)
@@ -3551,8 +3570,9 @@ export class CloudConversations {
       const accepts = file && row && reading?.beginOutput(row)
       const value = await this.#callThread(threadId, channel, args, { entry, conversationId, runtime, correlationId, ...passive && { passive }, ...refuseUnstarted && { refuseUnstarted } }, connection)
         .finally(head?.resume)
-      // And one answered as a repair began: only what the repaired listing says can withdraw it.
-      if (accepts) await reading?.repaired()
+      // One answered as a repair began is the owner's answer for the reading it was asked of: only the same reading, in
+      // the repaired listing, takes it.
+      if (row && reading) await this.#afterRepair(reading, conversationId)
       if (row && (this.#session !== connection || this.#entries.get(conversationId) !== entry || !reading?.authorized(row) || accepts && !accepts(value)))
         throw new Error("This Session has changed. Open it again from its Thread.")
       // A batch can retire the joined reads even when the listing still has the same revision.
