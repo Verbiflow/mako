@@ -666,29 +666,34 @@ function sameRef(left: RecordRef | undefined, right: RecordRef | undefined): boo
  * `same` says two agree; null past `MAX_STREAM_DIFFERENCES`. What both
  * start and end with is taken first, so two sides that agree cost one pass.
  */
-function* align(n: number, m: number, same: (a: number, b: number) => boolean): Steps<Step[] | null> {
+function* align(n: number, m: number, same: (a: number, b: number) => boolean, open = false): Steps<Step[] | null> {
   let head = 0
   while (head < n && head < m && same(head, head)) if (++head % ITEMS_PER_STEP === 0) yield
+  // `open`: the stream may go on past where the record ends, so their ends are no pair.
   let tail = 0
-  while (tail < n - head && tail < m - head && same(n - 1 - tail, m - 1 - tail)) if (++tail % ITEMS_PER_STEP === 0) yield
+  if (!open) while (tail < n - head && tail < m - head && same(n - 1 - tail, m - 1 - tail)) if (++tail % ITEMS_PER_STEP === 0) yield
   const steps: Step[] = []
   for (let index = 0; index < head; index++) steps.push({ kind: "same", record: index, stream: index })
-  const middle = yield* diff(head, n - tail, head, m - tail, same)
+  const middle = yield* diff(head, n - tail, head, m - tail, same, open)
   if (!middle) return null
   steps.push(...middle)
   for (let index = tail; index > 0; index--) steps.push({ kind: "same", record: n - index, stream: m - index })
   return steps
 }
 
-/** `align` from the two sides' ends: of the shortest scripts, one whose items alike are as late as they can be. */
+/**
+ * `align` from the two sides' ends, for a record that holds the end of the stream: of the shortest scripts, one whose
+ * items alike are as late as they can be, and the stream's items before what the record holds cost nothing, so a page
+ * of a long conversation's record aligns at the cost of the page.
+ */
 function* alignedFromEnd(n: number, m: number, same: (a: number, b: number) => boolean): Steps<Step[] | null> {
-  const steps = yield* align(n, m, (a, b) => same(n - 1 - a, m - 1 - b))
+  const steps = yield* align(n, m, (a, b) => same(n - 1 - a, m - 1 - b), true)
   if (!steps) return null
   return steps.reverse().map((step): Step => step.kind === "same" ? { kind: "same", record: n - 1 - step.record, stream: m - 1 - step.stream }
     : step.kind === "record" ? { kind: "record", record: n - 1 - step.record } : { kind: "stream", stream: m - 1 - step.stream })
 }
 
-function* diff(aFrom: number, aTo: number, bFrom: number, bTo: number, same: (a: number, b: number) => boolean): Steps<Step[] | null> {
+function* diff(aFrom: number, aTo: number, bFrom: number, bTo: number, same: (a: number, b: number) => boolean, open = false): Steps<Step[] | null> {
   const n = aTo - aFrom
   const m = bTo - bFrom
   const max = Math.min(n + m, MAX_STREAM_DIFFERENCES)
@@ -696,6 +701,7 @@ function* diff(aFrom: number, aTo: number, bFrom: number, bTo: number, same: (a:
   const frontier = new Int32Array(2 * max + 3)
   const trace: Int32Array[] = []
   let found = -1
+  let end = m
   let compared = 0
   for (let d = 0; d <= max && found < 0; d++) {
     // Stops between rounds, never inside one: a round is at most `MAX_STREAM_DIFFERENCES` diagonals and their runs of
@@ -716,16 +722,20 @@ function* diff(aFrom: number, aTo: number, bFrom: number, bTo: number, same: (a:
       }
       compared += x - from
       frontier[offset + k] = x
-      if (x >= n && y >= m) {
+      // Open, any place on the record's end is one: a path past the stream's end takes a step more than one to it.
+      if (x >= n && (open || y >= m)) {
         found = d
+        end = y
         break
       }
     }
   }
   if (found < 0) return null
+  // What the stream goes on with past the record's end, when it may (`open`).
   const steps: Step[] = []
+  for (let index = m - 1; index >= end; index--) steps.push({ kind: "stream", stream: bFrom + index })
   let x = n
-  let y = m
+  let y = end
   for (let d = found; d > 0; d--) {
     const before = trace[d]!
     const at = (k: number) => before[k + d + 1]!

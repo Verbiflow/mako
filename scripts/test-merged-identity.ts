@@ -267,6 +267,29 @@ const holding = (messages: ChatMessage[], text: string) => messages.find((messag
   const readIn = { ...whole.base, entries: [...firstPage, ...later.base.entries] }
   assert.deepEqual(drawn(readIn), drawn(whole.base), "with the pages before it read in, it draws as the whole: the warning once")
 }
+{
+  // A later page of a long conversation: the stream's thousands of items before what it holds don't keep it from
+  // aligning, and it is stamped as the whole is. Every prompt says the same, as the first block does: the page's first
+  // prompt is the page's turn's, not the first turn's, though the page's first item and the stream's are alike.
+  const turns: Entry[] = [], kept: Entry[] = []
+  let frame = 0
+  for (let n = 0; n < 900; n++) {
+    turns.push({ type: "user", requestId: `l${n}`, text: "Go on", stream: turnFrames(frame++) },
+      { type: "tool", id: `lc${n}`, name: "exec_command", status: "completed", input: `ls ${n}`, output: "ok", stream: turnFrames(frame++) },
+      { type: "text", id: `lm${n}`, text: `Done ${n}.`, stream: turnFrames(frame++) })
+    kept.push({ type: "user", id: `@lu${n}`, text: "Go on", record: { ranges: [[30 * n, 30 * n + 10]] } },
+      { type: "tool", id: `lc${n}`, name: "exec_command", status: "completed", input: `ls ${n}`, output: "ok", record: { ranges: [[30 * n + 10, 30 * n + 20]] } },
+      { type: "text", id: `@lt${n}`, text: `Done ${n}.`, record: { ranges: [[30 * n + 20, 30 * n + 30]] } })
+  }
+  // The record ends with what only it holds, so the page and the stream end otherwise.
+  kept.push({ type: "event", id: "@lend", label: "Context compacted", record: { ranges: [[27_000, 27_010]] } })
+  const start = kept.length - 13
+  const whole = mergedBase({ ...page, entries: kept, total: kept.length }, turns, turns.length, 0)
+  const later = mergedBase({ ...page, entries: kept.slice(start), start, total: kept.length, hasEarlier: true }, turns, turns.length, 0)
+  assert.ok(later.merge && !later.merge.unaligned, "a later page of a long conversation aligns")
+  assert.deepEqual(later.base.entries.map((entry) => entry.block), whole.base.entries.slice(start).map((entry) => entry.block), "and is stamped as the whole is")
+  assert.ok(later.base.entries.slice(0, -1).every((entry) => entry.block !== undefined), "each item the stream said names its block")
+}
 
 // The stamp crosses builds either way, as the journal, the daemon's copies and the wire carry entries: a build from
 // before reads a stamped entry and drops the field it doesn't know, and this one reads an entry with none.
