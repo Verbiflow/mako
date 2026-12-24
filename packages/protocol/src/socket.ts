@@ -213,6 +213,8 @@ type Connection = {
   made: Promise<MessageSocket>
   /** The socket once it's open. */
   socket: Promise<MessageSocket>
+  /** Whether it opened: a call is written only to an open socket, so one that never opened sent nothing. */
+  opened: boolean
   /** When anything last came from the gateway on it, a pong included. */
   heard: number
   /** Its socket's answer time once it's made, past which each check's answer time runs (`answerTime`). */
@@ -436,9 +438,11 @@ export function clientSessionOverSockets(
         connection.answer = answer
         return opened(socket).then((ready) => {
           answer.opened()
+          connection.opened = true
           return ready
         })
       }),
+      opened: false,
       heard: Date.now(),
       drop: () => {
         // Closed at once, even while it's opening: a socket left to open after it was given up holds its dial.
@@ -472,7 +476,8 @@ export function clientSessionOverSockets(
       connections.delete(key)
       stopChecks(connection)
       for (const [id, waiting] of connection.calls) {
-        const unsent = connection.unsent.has(id)
+        // Never written: its socket never opened, or a check held it. Its caller can repeat it.
+        const unsent = !connection.opened || connection.unsent.has(id)
         const reply: Reply = {
           v: PROTOCOL_VERSION,
           id,
