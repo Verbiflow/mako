@@ -36,7 +36,7 @@ import { ConnectionKeysSchema, ConnectionTokenError, verifyConnectionToken } fro
 import { DIRECT_LIVE_FORM, DIRECT_SEQ_BASE, directRoutedSession, type DirectRoute, type DirectRoutes } from "@mako/protocol/direct-routes"
 import { LINGER_MS, StreamCursor, readStreamNotice, streamNoticeText } from "@mako/protocol/live-tail"
 import { certificateFingerprint } from "@mako/host/transport/direct-cert"
-import { DIRECT_TAIL_CHARS, DirectWatchers } from "@mako/host/transport/direct-server"
+import { DIRECT_TAIL_BYTES, DirectWatchers } from "@mako/host/transport/direct-server"
 import { directTailAnswer } from "@mako/host/usage/cloud-account-methods"
 import { DIRECT_TAILNET_PORT, DirectRoutesHost, REMOVED_HELD_MS, localNetworkAddresses, serveHolder, tailnetName, type TailscaleRun } from "@mako/host/transport/direct-network"
 import { gatewayHostCalls } from "@mako/host/transport/gateway-client"
@@ -437,16 +437,22 @@ test("a device logs each direct watcher joining, with its place and what it was 
   assert.deepEqual(said, ["opened", "joined new 0 0 1", "left 0", "joined resumed " + (head.event.seq + 1) + " 1 1", "left 0", "closed", "opened", "joined reread " + (head.event.seq + 2) + " 0 1"])
 })
 
-test("a direct tail too large for one gateway message is read again instead", () => {
+test("a direct tail too large for one gateway message is read again instead, by its bytes as they go", () => {
   const watchers = new DirectWatchers<string>(runtimeId, () => {}, () => DIRECT_LIVE_FORM, () => 1_000)
-  const [head] = watchers.watch("c", "mac", 0)
-  assert.ok(head?.type === "event")
-  // A kept update may be 768 KiB, and its quotes are escaped twice on the way: 300,000 of them weigh 1.2 MB there.
-  watchers.live("c", `{"quoted":"${"\"".repeat(300_000)}"}`, { n: 1 })
-  assert.equal(watchers.tail("c", head.event.seq, DIRECT_LIVE_FORM), undefined, "over the bound: read again")
-  watchers.live("c", "small", { n: 2 })
-  assert.deepEqual(watchers.tail("c", head.event.seq + 1, DIRECT_LIVE_FORM), { head: head.event.seq + 2, lines: ["small"] }, "under it: told")
-  assert.ok(JSON.stringify(JSON.stringify({ head: 0, lines: ["x".repeat(DIRECT_TAIL_CHARS)] })).length > DIRECT_TAIL_CHARS)
+  const told = (line: string) => {
+    const conversation = randomUUID()
+    const [head] = watchers.watch(conversation, "mac", 0)
+    assert.ok(head?.type === "event")
+    watchers.live(conversation, line, { n: 1 })
+    return watchers.tail(conversation, head.event.seq, DIRECT_LIVE_FORM)
+  }
+  // Its quotes are escaped twice on the way, in the call's answer and the frame around it: 200,000 of them weigh 400 KB
+  // escaped once, and 800 KB there.
+  assert.equal(told(`{"quoted":"${"\"".repeat(200_000)}"}`), undefined, "over the bound as escaped twice: read again")
+  // A character outside ASCII is one unit and three bytes: 300,000 of them weigh 900 KB.
+  assert.equal(told(`{"text":"${"中".repeat(300_000)}"}`), undefined, "over the bound in bytes: read again")
+  assert.deepEqual(told("small")?.lines, ["small"], "under it: told")
+  assert.ok(800_000 > DIRECT_TAIL_BYTES && 400_000 < DIRECT_TAIL_BYTES && 300_000 < DIRECT_TAIL_BYTES)
   watchers.close()
 })
 

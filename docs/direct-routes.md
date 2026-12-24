@@ -410,8 +410,8 @@ on both routes reaches its windows once, by its revision.
   it says it can't resume, and the ask follows on its link to the device, so
   the two miss nothing between them.
   The device answers only for a conversation it still publishes, and only
-  with a tail that fits one gateway message (`DIRECT_TAIL_CHARS`, 512K
-  encoded characters).
+  with a tail that fits one gateway message with room to spare
+  (`DIRECT_TAIL_BYTES`, 768 KiB of UTF-8 as encoded).
 - Where neither route keeps what it missed (the tail's linger ran out, the
   tail is too large, or the device is a build from before the call), it reads
   the conversation again, once. So a move onto the direct route resumes only

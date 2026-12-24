@@ -41,7 +41,7 @@ import { LINGER_MS, readStreamNotice } from "@mako/protocol/live-tail"
 import type { DirectTail } from "../contracts/direct-routes.js"
 import { operationFields, replyFields } from "../contracts/gateway-host-calls.js"
 import { OperationLog } from "./operation-log.js"
-import { writtenFor, type LiveLines } from "./gateway.js"
+import { fitsBytes, writtenFor, type LiveLines } from "./gateway.js"
 import { TunnelMux, type TunnelOpener, type TunnelReadings } from "./port-tunnel.js"
 
 /**
@@ -483,10 +483,11 @@ export interface DirectSink {
 type Watched<W> = { tail: LiveTail; watchers: Set<W>; linger: ReturnType<typeof setTimeout> | undefined; left?: LiveForm }
 
 /**
- * The most a direct tail answer carries, as encoded: below the 1 MiB a gateway message may carry, as a snapshot's chunk
- * (`SNAPSHOT_CHUNK_CHARS`) is. A tail that would weigh more is read again instead: one kept update can be 768 KiB.
+ * The most a direct tail answer carries, in UTF-8 bytes as encoded: a quarter below the 1 MiB a gateway message may
+ * carry, which leaves the reply's envelope room. A tail that would weigh more is read again instead: one kept update
+ * can be 768 KiB.
  */
-export const DIRECT_TAIL_CHARS = 512 * 1024
+export const DIRECT_TAIL_BYTES = 768 * 1024
 
 /** An update's number on its runtime, its trace, and the forms it has besides whole. */
 type LiveForms = LiveLines & { n: number; correlationId?: string }
@@ -557,7 +558,7 @@ export class DirectWatchers<W> implements DirectSink {
     if (!frames?.every((frame) => readsLiveForm(reads, frame.form))) return undefined
     const tail = { head: frames.at(-1)?.seq ?? after, lines: frames.map((frame) => frame.text) }
     // Its lines are escaped again in the call's answer, and that again in the frame around it.
-    return JSON.stringify(JSON.stringify(tail)).length > DIRECT_TAIL_CHARS ? undefined : tail
+    return fitsBytes(JSON.stringify(JSON.stringify(tail)), DIRECT_TAIL_BYTES) ? tail : undefined
   }
 
   unwatch(conversation: string, watcher: W): void {
