@@ -23,8 +23,9 @@ cannot grant access. It has no machine route, archive client, provider, credenti
   stream gap that invalidates a previously complete revision sets `repair` instead: it queues the
   same read, but it is the desktop's own mark, not the owner's word, so saved files stay valid.
   The mark holds until the owner's revision moves: a listing that only says the owner woke or slept
-  keeps it, so the copy is still checked once the owner answers. (An owner at work again is a new
-  revision, since a Session's state is part of it, so its copy is read again anyway.)
+  keeps it, so the copy is still checked once the owner answers. (A Session that starts work again
+  is a new revision, since its state is part of it, so its copy is read again anyway. A Thread on its
+  way to another device counts as busy without a new revision, and keeps the mark as a wake does.)
   Set `online` false for a disconnected owner. Call `reconnect(device)` on a new link to resume
   interrupted reads. Reserve `read = beginRead()` just before a foreground newest request and
   pass `observe(row, snapshot, read)` the same number and the original row on completion.
