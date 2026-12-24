@@ -1205,6 +1205,66 @@ for (const [said, answer] of [
   assert.equal(placed.at(-1)?.direct, answer === "tail" ? place + 4 : place, "its direct place")
 })
 
+test("an idle conversation's follower moved from route to route subscribes again promptly each time, its backoff never growing", async () => {
+  const machine = await cloudMachine({ sockets: { heartbeatMs: 25_000 } }, {})
+  const studio = "8d4f2a6b-3c1e-4b9d-a7f0-2e5c8b1d4a63"
+  const conversation = randomUUID()
+  const stream = sessionStream(`d-${studio}`, conversation)
+  // The Studio's direct route numbers the stream from its own base; nothing goes by on it, as nothing goes by at all.
+  const opened = DIRECT_SEQ_BASE + 1_000
+  const studioRuntime = await serveHostThroughGateway(await machine.gateway.connectRuntime(), {
+    runtimeId: `d-${studio}`, build: "test", watch: () => {},
+    // Nothing went by on the direct route since its place.
+    invoke: async (channel) => JSON.stringify(channel === "mako:direct-tail" ? { head: opened, lines: [] } : { channel }),
+  })
+  after(() => studioRuntime.close())
+  const row: ListedSession = { session: randomUUIDFor(conversation), thread: "4e9b1c7d-2a8f-4d3e-b6c5-0f1a7e2d9c84", conversation, harness: "claude", title: "Wait for review", state: "idle", folder: CLONE, createdAt: "2026-10-24T20:00:00.000Z", activityAt: "2026-10-24T20:00:00.000Z", generation: 1, runsOn: { kind: "device", deviceId: studio }, listedAt: "2026-10-24T20:00:01.000Z" }
+  machine.account.sessionListings = async () => ({ sessions: [row], seq: 1 })
+  machine.account.devices = async () => ({ devices: [{ id: studio, name: "Studio" }], current: (await machine.account.deviceId())! })
+  machine.account.onThreadListings = () => () => {}
+  // Each subscription opens, on the direct route and the gateway in turn, and its route is lost soon after: a route
+  // move, with no update to apply in between.
+  const subscribedAt: number[] = []
+  const lost = (subscription: Subscription): Subscription => {
+    let opening = true
+    return {
+      next: async (ms) => {
+        if (opening) {
+          opening = false
+          return subscription.next(ms)
+        }
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        subscription.close()
+        throw new LinkClosedError()
+      },
+      close: () => subscription.close(),
+    }
+  }
+  const gatewaySession = machine.account.session
+  machine.account.session = (...args) => {
+    const inner = gatewaySession(...args)
+    const subscribe = (request: Parameters<ClientSession["subscribe"]>[0], places?: Parameters<ClientSession["subscribe"]>[1]): Subscription => {
+      if (request.stream !== stream) return inner.subscribe(request, places)
+      subscribedAt.push(performance.now())
+      if (subscribedAt.length % 2 === 0) return lost(inner.subscribe(request, places))
+      const frames = [{ seq: opened, text: streamNoticeText({ streamNotice: "head", head: opened }) }]
+        .map(({ seq, text }): EventFrame => ({ v: PROTOCOL_VERSION, stream, seq, at: new Date().toISOString(), event: Payload.encoded(text) }))
+      return lost({ next: async () => frames.shift() ?? Promise.reject(new LinkClosedError()), close: () => {} })
+    }
+    return { ...inner, subscribe }
+  }
+  const { router, events } = conversations(machine.account, join(scratch, "idle-moves", "conversations.json"))
+  await router.start()
+  await until("the Studio's conversation listed", () => router.summaries().some((summary) => summary.session.id === conversation))
+  assert.ok((await router.route("mako:live-snapshot", [conversation])).handled)
+  // Seven openings, three of them back on the direct route: a follower whose failures grew would wait 1, 2 and 5 s.
+  const deadline = performance.now() + 3_000
+  while (subscribedAt.length < 7 && performance.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 20))
+  const waits = subscribedAt.slice(1).map((at, index) => Math.round(at - subscribedAt[index]!))
+  assert.ok(subscribedAt.length >= 7 && Math.max(...waits) < 600, `each move followed again at once, not after a growing backoff: ${waits.join(", ")} ms`)
+  assert.equal(events.filter((event) => event.type === "live-stream-gap").length, 0, "and none of them read it again")
+})
+
 test("a device's routes asked for through the gateway are none only where its build refuses the call", async () => {
   const machine = await cloudMachine({ sockets: { heartbeatMs: 25_000 } }, {})
   const older = "6f1a2b3c-4d5e-4f60-8a7b-9c0d1e2f3a4b"
