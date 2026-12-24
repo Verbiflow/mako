@@ -19,7 +19,7 @@ import { gatewayHostCalls, sendWithRepeats } from "@mako/host/contracts/gateway-
 import { RuntimeDisconnectedError } from "@mako/host/contracts/host-connection"
 import { decodeRuntimeValue } from "@mako/host/contracts/runtime-value"
 import { OUTBOX_JOB, type PlaceDevice, type PlaceLink } from "@mako/host/conversations/agent-places"
-import { declareAgentMethods } from "@mako/host/conversations/agent-tools"
+import { declareAgentMethods, type AgentCallTrust } from "@mako/host/conversations/agent-tools"
 import { FROM_AGENTS } from "@mako/host/conversations/agent-wakes"
 import { remoteKey } from "@mako/host/conversations/placed-checkouts"
 import type { FolderSource, PlaceProject } from "@mako/host/contracts/place-checkout"
@@ -132,7 +132,7 @@ function linkOf(account: Account, self: string): PlaceLink {
   }
 }
 
-async function device(account: Account, name: string, script: Script, options: Partial<WorldOptions> = {}): Promise<Device> {
+async function device(account: Account, name: string, script: Script, options: Partial<WorldOptions> = {}, trust?: AgentCallTrust): Promise<Device> {
   const id = randomUUID()
   const world = new AgentsWorld({
     root: join(root, `${name}-${id.slice(0, 8)}`),
@@ -145,7 +145,7 @@ async function device(account: Account, name: string, script: Script, options: P
   })
   // The host's own method table, with the schemas a real host checks each call's arguments by.
   const methods = new HostMethods({ fixtureDesk: false, route: async () => ({ handled: false }), presentHistory: (value) => value, breadcrumb: () => {}, declaring: async () => {}, work: unwatchedWork })
-  declareAgentMethods(methods, () => world.agents)
+  declareAgentMethods(methods, () => world.agents, trust)
   let served: ServedRuntime | undefined
   const made: Device = {
     id,
@@ -1765,6 +1765,8 @@ async function placedFinKeepsItsAccount(): Promise<void> {
 
 const RefusedSchema = z.lazy(() => z.object({ refused: z.string().optional() }).loose())
 const LaunchedSchema = z.lazy(() => z.object({ at: z.number() }))
+const CountSchema = z.lazy(() => z.object({ n: z.number() }))
+const OriginSchema = z.lazy(() => z.object({ origin: z.string() }))
 
 /**
  * Only a placement starts a Fin here for an Apex on another device, held to the grant this device gave it: a caller of
@@ -1782,6 +1784,8 @@ async function forgedPlacementsAreRefused(): Promise<void> {
     const answer = RefusedSchema.parse(decodeRuntimeValue(asked))
     assert.equal(answer.refused, "access", "a caller that only says it's another device's Apex starts nothing")
     assert.equal(studio.world.store.edges().byOp(`start:${apexSession}:forged`), undefined, "and no Fin was written")
+    const linked = await studio.methods.invoke("mako:agents-link", [forged, { session: randomUUID(), harness: "codex", name: "linked" }])
+    assert.equal(RefusedSchema.parse(decodeRuntimeValue(linked)).refused, "access", "nor does it link a session here as its Fin")
 
     const op = `start:${apexSession}:shaped`
     await studio.world.live.start("codex", studio.world.root, {
@@ -1830,6 +1834,20 @@ async function placementKeepsItsAccount(): Promise<void> {
     assert.equal(answer.why, PLACED_ACCOUNT_CHANGED, "and says why")
     assert.equal(studio.world.store.edges().all.filter((edge) => edge.remote).length, 0, "Studio wrote no Fin")
 
+    // Switched while the person was asked to grant it: admitted under the account it arrived under, it doesn't start.
+    const asking = await device(cloud, "Loft", (turn) => (isBrief(turn.text) ? "The grid is fixed." : "Done."), { publicationOwner: OWNER }, async (_via, channel) => {
+      if (channel === "mako:agents-place") asking.world.options.publicationOwner = OTHER
+      return undefined
+    })
+    try {
+      const granted = await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the grid." }, harness: "codex", name: "grid-loft", place: "device:Loft", clientKey: "grid-loft", cwd: mac.world.root })
+      assert.ok("refused" in granted, "switched while its grant was asked, it doesn't start")
+      assert.equal(granted.why, PLACED_ACCOUNT_CHANGED, "and says why")
+      assert.equal(asking.world.store.edges().all.filter((edge) => edge.remote).length, 0, "the device wrote no Fin")
+    } finally {
+      await asking.close()
+    }
+
     // Admitted under one account, launched under another: the start fails before anything is written.
     const apexSession = SessionIdSchema.parse(randomUUID())
     const device_ = randomUUID()
@@ -1862,19 +1880,34 @@ async function olderPlacementsAreNamed(): Promise<void> {
     const fin = started(await mac.world.agents.start(apex.caller, { brief: { objective: "Fix the grid." }, harness: "codex", name: "grid", place: "device:Studio", clientKey: "grid", cwd: mac.world.root })).child!
     await mac.world.settle()
     const store = mac.world.store
-    const edge = store.edges().of(fin)!
-    // As an older build left it: no account kept for the placement, which predates the marks.
+    // As an older build left it: no account kept for the placement.
     const older = new DatabaseSync(store.path)
     older.prepare("DELETE FROM placed_accounts WHERE child = ?").run(fin)
-    older.prepare("UPDATE store_meta SET value = ? WHERE key = 'placed-starts-since'").run(String(edge.createdAt + 1))
     const launchedAt = LaunchedSchema.parse(older.prepare("SELECT min(created_at) AS at FROM journals WHERE conversation_id = ?").get(apex.conversation)).at
     older.close()
     assert.equal(store.publication(OWNER).placed?.has(fin), false, "an older placement isn't named")
     // Signed in after the Apex launched: its Apex may have been assigned only later, so it stays as it is.
     store.ownLaunches({ owner: OWNER, enrolledAt: launchedAt - 10 * 60_000 + 1, journalHere: () => true })
     assert.equal(store.publication(OWNER).placed?.has(fin), false, "an Apex launched before the sign-in proves nothing")
+    // Another host's journal, in a store the installed app and `dev` share, proves nothing of this host's account.
+    store.ownLaunches({ owner: OWNER, enrolledAt: launchedAt - 60 * 60_000 + 1, journalHere: () => false })
+    assert.equal(store.publication(OWNER).placed?.has(fin), false, "an Apex whose journal isn't this host's proves nothing")
+    // A Session Mako adopted rather than launched is the account's only once the person says so, maybe after it placed.
+    const adopted = new DatabaseSync(store.path)
+    const apexSession = store.journalPlacement(apex.conversation)!.session
+    const origin = OriginSchema.parse(adopted.prepare("SELECT origin FROM sessions WHERE id = ?").get(apexSession)).origin
+    adopted.prepare("UPDATE sessions SET origin = 'imported' WHERE id = ?").run(apexSession)
+    adopted.close()
+    store.ownLaunches({ owner: OWNER, enrolledAt: launchedAt - 60 * 60_000 + 2, journalHere: () => true })
+    assert.equal(store.publication(OWNER).placed?.has(fin), false, "an adopted Apex proves nothing")
+    const launched = new DatabaseSync(store.path)
+    launched.prepare("UPDATE sessions SET origin = ? WHERE id = ?").run(origin, apexSession)
+    launched.close()
     store.ownLaunches({ owner: OWNER, enrolledAt: launchedAt - 60 * 60_000, journalHere: () => true })
-    assert.equal(store.publication(OWNER).placed?.has(fin), true, "placed by an Apex launched since the sign-in began, it's named")
+    assert.equal(store.publication(OWNER).placed?.has(fin), true, "placed by an Apex launched here since the sign-in began, it's named")
+    const marks = new DatabaseSync(studio.world.store.path, { readOnly: true })
+    assert.equal(CountSchema.parse(marks.prepare("SELECT count(*) AS n FROM placed_starts").get()).n, 0, "the placement's mark went once its start launched")
+    marks.close()
     console.log("older placements: named under their Apex once the sign-in proves the Apex was the account's when it placed them")
   } finally {
     await mac.close()

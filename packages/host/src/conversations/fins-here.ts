@@ -236,13 +236,20 @@ export class FinsHere {
    * reports go to that device's runtime, or to the account where its Apex's device keeps a record of it
    * (`RemoteParent.account`).
    */
-  async place(input: AgentsPlaceInput, relayed = false): Promise<AgentsPlaced | AgentRefused> {
+  placing(): (input: AgentsPlaceInput) => Promise<AgentsPlaced | AgentRefused> {
+    const admitted = { owner: this.deps.owner?.() }
+    return (input) => this.place(input, false, admitted)
+  }
+
+  /** `admitted`: the account this device was signed in to as the call arrived (`placing`); now, without one. */
+  async place(input: AgentsPlaceInput, relayed = false, admitted: { owner: string | undefined } = { owner: this.deps.owner?.() }): Promise<AgentsPlaced | AgentRefused> {
     const store = this.store()
     if (!store) return { refused: "unavailable", why: `${FIN_WORD}s need the Thread store, which didn't open on this device.` }
     if (input.version !== ORCHESTRATION_VERSION)
       return { refused: "unsupported", why: `This device speaks version ${ORCHESTRATION_VERSION} of placing ${FIN_WORD}s and the caller version ${input.version}. Update Mako on ${input.version > ORCHESTRATION_VERSION ? "this device" : "the caller's"}.` }
-    // The account this device was signed in to as the call passed its grant: the Fin is that account's, or doesn't start.
-    const admittedUnder = this.deps.owner?.()
+    // The account this device was signed in to as the call arrived: the Fin is that account's, or doesn't start.
+    const admittedUnder = admitted.owner
+    if (this.deps.owner?.() !== admittedUnder) return refuse(input.op, "conflict", PLACED_ACCOUNT_CHANGED)
     const caller: ApexCaller = { kind: "apex", device: input.parent.device, thread: input.parent.thread, session: input.parent.session, ...(input.parent.conversation && { conversation: input.parent.conversation }), access: input.parent.access, ...(input.parent.records === true && { records: true as const }) }
     // A cloud Apex's start, relayed by the account (`relayedCloud`): its device is the account's word.
     if (relayed) this.callers.fromAccount(caller)
@@ -348,6 +355,8 @@ export class FinsHere {
       // It waits in one line, on the device that asked, which hears when there's room here (`askRooms`).
       queue: false,
     }, source && input.workspace.folder ? { source, root: input.workspace.folder } : undefined, { rules: placedRules(input.rules), ...(input.shared && { shared: input.shared.slice(0, SHARED_CHARS) }), ...(input.files?.length && { files: input.files }) })
+      // Its start has launched or been refused: the mark has done its work.
+      .finally(() => store.forgetPlacedStart(input.op))
     if ("refused" in started) return started
     const edge = started.child ? store.edges().of(started.child) : undefined
     if (!edge) return { refused: "budget", why: started.why ?? "This device has no room for it now." }

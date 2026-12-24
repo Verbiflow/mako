@@ -36,6 +36,7 @@ import { KeylessCalls } from "./keyless-calls.js"
 const UNAVAILABLE: AgentRefused = { refused: "unavailable", why: "Children need the Thread store, which didn't open on this host." }
 
 const MACHINE_AS_PERSON: AgentRefused = { refused: "access", why: NOT_THE_PERSON }
+const APEX_LINKS_NOTHING: AgentRefused = { refused: "access", why: "A Thread on another device links nothing here: it reaches this device only for the Fins it placed, under the grant this device gave it." }
 const APEX_STARTS_BY_PLACING: AgentRefused = { refused: "access", why: "A Thread on another device starts a Fin here by placing it, under the grant this device gave it." }
 
 // A newer stdio client can reach a host whose schema drops requires. Such a host must
@@ -59,7 +60,12 @@ export function declareAgentMethods(methods: MethodTable, agents: () => (AgentOp
   // as its names, as its transcript does: it travels to other devices, the account and pull requests.
   // Between hosts, for Fins placed across the person's devices: no door shows these to an agent.
   methods.handle("mako:agents-capabilities", () => agents()?.capabilities() ?? UNAVAILABLE)
-  methods.handle("mako:agents-place", async (input: AgentsPlaceInput) => (await held("mako:agents-place", [input])) ?? agents()?.place(input) ?? UNAVAILABLE)
+  methods.handle("mako:agents-place", async (input: AgentsPlaceInput) => {
+    // Admitted under the account this device is signed in to as the call arrives: its grant can wait on the person,
+    // who may switch accounts meanwhile, and the Fin is never the account switched to.
+    const place = agents()?.placing()
+    return (await held("mako:agents-place", [input])) ?? place?.(input) ?? UNAVAILABLE
+  })
   // Who sent a notice is read from how the call came (`accountCall`), never from the notice: only the account's own
   // delivery may say `from`.
   methods.handle("mako:agents-notice", (input: AgentsNoticeCall) => agents()?.notice(input, accountCall()) ?? UNAVAILABLE)
@@ -76,7 +82,8 @@ export function declareAgentMethods(methods: MethodTable, agents: () => (AgentOp
     return agents()?.start(caller, hidden(start)) ?? UNAVAILABLE
   })
   methods.handle("mako:agents-move", async (caller: AgentCaller, input: AgentsMoveInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : (await held("mako:agents-move", [caller, input])) ?? agents()?.move(caller, hidden(input)) ?? UNAVAILABLE)
-  methods.handle("mako:agents-link", (caller: AgentCaller, input: AgentsLinkInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : agents()?.link(caller, hidden(input)) ?? UNAVAILABLE)
+  // A link is a Thread's own act on a session here: a caller that says it's another device's Apex is held to no grant.
+  methods.handle("mako:agents-link", (caller: AgentCaller, input: AgentsLinkInput) => machineAsPerson(caller) ? MACHINE_AS_PERSON : caller.kind === "apex" ? APEX_LINKS_NOTHING : agents()?.link(caller, hidden(input)) ?? UNAVAILABLE)
   methods.handle("mako:agents-list", async (caller: AgentCaller, input: AgentsListInput) => {
     if (machineAsPerson(caller)) return MACHINE_AS_PERSON
     const refused = await held("mako:agents-list", [caller, input])
