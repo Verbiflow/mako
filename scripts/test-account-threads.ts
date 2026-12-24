@@ -8,6 +8,7 @@ import { HostMethods } from "@mako/host/transport/methods"
 import { unwatchedWork } from "@mako/host/base/event-loop"
 import { fixtureListener } from "./fixtures/host-listener.js"
 import { invokeRuntimeEncoded } from "@mako/host/transport/connection"
+import { GATEWAY_KEPT } from "@mako/host/transport/kept-updates"
 import { withHostClient } from "@mako/host/base/host-client"
 import { hostCallSchema, type HostArguments } from "@mako/host/contracts/host-call-inputs"
 import { hostCallReplay } from "@mako/host/contracts/host-call-policy"
@@ -1654,7 +1655,7 @@ for (const [what, skipped] of [
   publisher.close()
 })
 
-test("past what's kept on a new link where only a move's steps went by, its watchers aren't told to read the conversation again, and no notice is counted", async () => {
+test("past what's kept on a new link where only a move's steps went by, its watchers aren't told to read the conversation again, no notice is counted, and the steps still kept go again", async () => {
   const live: string[] = []
   const served = { version: 11, sessions: () => true, ephemeral: () => false, live: (_conversation: string, event: Payload) => (live.push(readEventLine(event.text)?.type ?? "unread"), true) }
   // SAFETY: a batch as a live driver sends one, filled only as far as the publisher reads it.
@@ -1674,8 +1675,9 @@ test("past what's kept on a new link where only a move's steps went by, its watc
   const second = { link: await newLink(), served }
   publisher.linked(second)
   publisher.watch(second.link, ["c-1"], { "c-1": NOW + 5 })
-  assert.deepEqual(live, [], "nothing to read again")
-  assert.equal(publisher.readings().notices, 0)
+  assert.equal(publisher.readings().notices, 0, "nothing to read again")
+  assert.deepEqual([...new Set(live)], ["thread-move-step"])
+  assert.equal(live.length, GATEWAY_KEPT.updates, "every step still kept, the newest last")
 })
 
 test("what's kept after a resend counts each line kept, its compact one too where its watchers read it, so a conversation keeps no more than its bound", async () => {

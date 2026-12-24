@@ -1709,7 +1709,8 @@ export class SessionPublisher {
       if (kept.gone || missed.some((update) => !servedFor(update, reads))) {
         // More went by than was kept, or some was kept only in a form its watchers don't read (as only direct watchers
         // read it): its watchers read the conversation again rather than miss part of it, at its newest batch, kept or
-        // given up, whatever went after it (a move's steps). Where only steps went by, there's nothing to read again.
+        // given up, whatever went after it (a move's steps). Where only steps went by, there's nothing to read again:
+        // the steps still kept go again, below, so a move's progress shows where it stands.
         const head = kept.batch === undefined ? null : readEventLine(kept.batch)
         const notice = head?.type === "live-batch" ? historyChangedNotice({ type: head.type, conversation: head.conversation, payload: head.payload }) : null
         const line = notice && gatewayEventLine("event", notice)
@@ -1717,8 +1718,8 @@ export class SessionPublisher {
           current.served.live(conversation, Payload.encoded(line.text), { n: missed.at(-1)!.n })
           this.#notices += 1
           hostLog("sync", "a watched conversation missed more than was kept on a new link; its watchers read it again", { conversation, missed: missed.length })
+          continue
         }
-        continue
       }
       for (const update of missed) this.#send(current, conversation, update)
       this.#resent += missed.length
